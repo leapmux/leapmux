@@ -214,27 +214,45 @@ func TestCreateUser_DuplicateUsernameErrorIsNotDoublePrefixed(t *testing.T) {
 		"the store's error already carries the conflict prefix; wrapping adds a second one")
 }
 
-func TestSetPendingEmailWithToken_RejectsAlreadyVerifiedEmail(t *testing.T) {
+// recordingSender accepts every message and keeps it.
+type recordingSender struct{ messages []mail.Message }
+
+func (s *recordingSender) Send(_ context.Context, message mail.Message) error {
+	s.messages = append(s.messages, message)
+	return nil
+}
+
+// A pending address never reports a conflict: the mint succeeds for a taken address, and
+// the message tells the owner of the address instead of confirming it.
+func TestMintPendingEmailVerification_ATakenAddressGetsTheNotice(t *testing.T) {
 	t.Parallel()
 
 	st := setupCreateUserTestDB(t)
-	ctx := context.Background()
-
-	// User A has verified email.
 	createSimpleUser(t, st, "user-a", "taken@example.com")
-
-	// User B exists without email.
 	userB := createSimpleUser(t, st, "user-b", "")
+	sender := &recordingSender{}
 
-	// User B tries to set pending_email to the already-verified address.
-	_, _, err := mintPendingEmailVerification(ctx, st, userB.ID, "taken@example.com", time.Now())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already in use")
-
-	// Verify that the mint did NOT set user B's pending_email.
-	updated, err := st.Users().GetByID(ctx, userB.ID)
+	sent, nextResend, err := issuePendingEmailVerification(t.Context(), st, sender,
+		mail.Renderer{BaseURL: func() string { return "https://hub.example.test" }},
+		userB.ID, "taken@example.com", time.Now, 10*time.Second)
 	require.NoError(t, err)
-	assert.Empty(t, updated.PendingEmail)
+	assert.True(t, sent)
+	assert.NotNil(t, nextResend)
+
+	updated, err := st.Users().GetByID(t.Context(), userB.ID)
+	require.NoError(t, err)
+	assert.Empty(t, updated.Email)
+	assert.Equal(t, "taken@example.com", updated.PendingEmail)
+	require.NotEmpty(t, updated.PendingEmailToken, "a row without a code would answer VerifyEmail differently")
+
+	require.Len(t, sender.messages, 1)
+	assert.Contains(t, sender.messages[0].Subject, "You already have an account")
+	assert.NotContains(t, sender.messages[0].Body, updated.PendingEmailToken)
+
+	// The code exists only in the row. Even with it, the address stays with its owner.
+	_, err = verifyPendingEmailToken(t.Context(), st, userB.ID, updated.PendingEmailToken, time.Now())
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 }
 
 func TestSetPendingEmailWithToken_StoresPendingForUnclaimedEmail(t *testing.T) {

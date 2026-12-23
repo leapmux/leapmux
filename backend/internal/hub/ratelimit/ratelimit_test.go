@@ -1000,18 +1000,19 @@ func TestElevationRefusalDoesNotSpendTheBudget(t *testing.T) {
 // email-change budget needs: its abuse loop SUCCEEDS per request (mint,
 // send, clear), so the window must spend on the requests that reached the
 // mail machinery, and neither a handler success nor a pre-work refusal may
-// reset or skip it. The refusals that answer before anything mails -- the
-// elevation prompt, validation, a taken address -- spend nothing, which is
-// what keeps the step-up retry (the transport resends once on
-// FailedPrecondition) at one slot instead of two.
+// reset or skip it. The refusals that answer without a mail -- the elevation
+// prompt, validation, and a taken address where the change needs no
+// verification -- spend nothing, which is what keeps the step-up retry (the
+// transport resends once on FailedPrecondition) at one slot instead of two.
 func TestEmailChangeCountsProceededRequests(t *testing.T) {
 	m := newTestManager(t)
 	upsertLimit(t, m, OpEmailChange, true, 6, 900)
 	spec, ok := procedureOperations[leapmuxv1connect.UserServiceRequestEmailChangeProcedure]
 	require.True(t, ok)
 
-	// Pre-work refusals spend nothing: an elevation prompt, a malformed
-	// address, and a taken address, each answered before any mint or send.
+	// Pre-work refusals spend nothing: an elevation prompt, an unchanged
+	// address, and a taken address of an immediate change, each answered
+	// without a mint or a send.
 	for _, refusal := range []error{
 		connect.NewError(connect.CodeFailedPrecondition, "elevation required"),
 		connect.NewError(connect.CodeInvalidArgument, "address unchanged"),

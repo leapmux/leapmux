@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	huboauth "github.com/leapmux/leapmux/internal/hub/oauth"
 	"github.com/leapmux/leapmux/internal/hub/password"
+	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -823,10 +824,17 @@ func TestSignUp_DuplicateEmail_Rejected(t *testing.T) {
 	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 }
 
-// With email verification, a taken address must look like a free one to the person who
-// signs up. The owner of the address learns the reason by email.
-func TestSignUp_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
-	t.Parallel()
+// pendingAddressFixture is a hub that verifies email addresses and limits requests as
+// the real one does. The account "owner" owns taken@example.com.
+type pendingAddressFixture struct {
+	auth   leapmuxv1connect.AuthServiceClient
+	user   leapmuxv1connect.UserServiceClient
+	store  store.Store
+	sender *mailSenderDouble
+}
+
+func newPendingAddressFixture(t *testing.T) *pendingAddressFixture {
+	t.Helper()
 	st := hubtestutil.OpenTestStore(t)
 	hubtestutil.CreateTestAdmin(t, st)
 	require.NoError(t, st.Users().Create(t.Context(), store.CreateUserParams{
@@ -836,40 +844,140 @@ func TestSignUp_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
 	enableSignup(t, set)
 	enableEmailVerification(t, set)
 	sender := &mailSenderDouble{}
-	interceptor, sc := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: st})
+	renderer := mail.Renderer{BaseURL: func() string { return "https://hub.example.test" }}
+	interceptor, sc := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{
+		SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Policy: servicetest.AuthPolicy(set),
+	})
 	t.Cleanup(sc.Stop)
+	lifecycle := auth.NewCredentialLifecycleEffects(sc, nil, nil)
 	authSvc := newInitializedAuthService(t, service.AuthServiceDeps{
 		SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Config: testConfig(), Settings: set,
-		Lifecycle: auth.NewCredentialLifecycleEffects(sc, nil, nil), Mail: sender,
-		Renderer: mail.Renderer{BaseURL: func() string { return "https://hub.example.test" }},
+		Lifecycle: lifecycle, Mail: sender, Renderer: renderer,
 	})
-	connectServer := connect.NewServer(interceptor)
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store: st, Config: testConfig(), Settings: set, Lifecycle: lifecycle, Mail: sender, Renderer: renderer,
+	})
+	connectServer := connect.NewServer(interceptor, ratelimit.NewInterceptor(ratelimit.NewManager(set)))
 	leapmuxv1connect.RegisterAuthServiceHandler(connectServer, authSvc)
+	leapmuxv1connect.RegisterUserServiceHandler(connectServer, userSvc)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	client := leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0))))
-
-	signUp := func(username, email string) *leapmuxv1.EmailVerificationStatus {
-		resp, err := client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{Username: username, Password: "password123", Email: email})
-		require.NoError(t, err)
-		return resp.GetSessionReport().GetEmailVerification()
+	transport := connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0))
+	return &pendingAddressFixture{
+		auth:   leapmuxv1connect.NewAuthServiceClient(connect.NewClient(transport)),
+		user:   leapmuxv1connect.NewUserServiceClient(connect.NewClient(transport)),
+		store:  st,
+		sender: sender,
 	}
-	free, taken := signUp("first", "free@example.com"), signUp("second", "taken@example.com")
-	assert.Equal(t, free.GetVerificationRequired(), taken.GetVerificationRequired())
-	assert.Equal(t, free.GetVerificationEmailSent(), taken.GetVerificationEmailSent())
+}
 
-	messages := sender.snapshot()
-	require.Len(t, messages, 2)
-	assert.Contains(t, messages[0].Subject, "Verify your email address")
-	assert.Equal(t, "taken@example.com", messages[1].To)
-	assert.Contains(t, messages[1].Subject, "You already have an account")
-	second, err := st.Users().GetByUsername(t.Context(), "second")
+// signUp creates an account and returns its answer and its session cookie.
+func (f *pendingAddressFixture) signUp(t *testing.T, username, email string) (pendingAddressAnswer, string) {
+	t.Helper()
+	ctx, info := connect.NewClientContext(t.Context())
+	resp, err := f.auth.SignUp(ctx, &leapmuxv1.SignUpRequest{Username: username, Password: "password123", Email: email})
+	require.NoError(t, err)
+	return answerOf(resp.GetSessionReport().GetEmailVerification(), nil),
+		sessionFromCookie(t, info.ResponseHeader().Get("Set-Cookie"))
+}
+
+// endCooldown lets the account ask for another message now.
+func (f *pendingAddressFixture) endCooldown(t *testing.T, username string) {
+	t.Helper()
+	user, err := f.store.Users().GetByUsername(t.Context(), username)
+	require.NoError(t, err)
+	past := time.Now().Add(-time.Minute).UTC()
+	require.NoError(t, f.store.Users().ClearPendingEmailCode(t.Context(), store.ClearPendingEmailCodeParams{
+		ID: user.ID, UnblockedAt: past, Now: past,
+	}))
+}
+
+// pendingAddressAnswer is what a caller learns from one call about a pending address. A
+// deadline reports only its presence, because two calls never give the same instant.
+type pendingAddressAnswer struct {
+	code        connect.Code
+	message     string
+	required    bool
+	sent        bool
+	hasDeadline bool
+}
+
+func answerOf(status *leapmuxv1.EmailVerificationStatus, err error) pendingAddressAnswer {
+	answer := pendingAddressAnswer{
+		required:    status.GetVerificationRequired(),
+		sent:        status.GetVerificationEmailSent(),
+		hasDeadline: status.GetNextResendAvailableAt() != nil,
+	}
+	if err != nil {
+		answer.code, answer.message = connect.CodeOf(err), err.Error()
+	}
+	return answer
+}
+
+// With email verification, a taken address must look like a free one to the person who
+// signs up, in every call that they can make afterward. The owner of the address learns
+// the reason by email.
+func TestSignUp_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+
+	// run performs the calls of one new account, in order.
+	run := func(username, email string) []pendingAddressAnswer {
+		signedUp, token := f.signUp(t, username, email)
+		resend := func() pendingAddressAnswer {
+			resp, err := f.user.ResendVerificationEmail(authedReq(t.Context(), &leapmuxv1.ResendVerificationEmailRequest{}, token))
+			return answerOf(resp.GetEmailVerification(), err)
+		}
+		signIn := func() pendingAddressAnswer {
+			resp, err := f.auth.Login(t.Context(), &leapmuxv1.LoginRequest{Username: username, Password: "password123"})
+			return answerOf(resp.GetSessionReport().GetEmailVerification(), err)
+		}
+		_, verifyErr := f.user.VerifyEmail(authedReq(t.Context(), &leapmuxv1.VerifyEmailRequest{VerificationToken: "ABC-DEF"}, token))
+		answers := []pendingAddressAnswer{signedUp, answerOf(nil, verifyErr), resend(), signIn()}
+		f.endCooldown(t, username)
+		answers = append(answers, resend())
+		f.endCooldown(t, username)
+		return append(answers, signIn())
+	}
+
+	free, taken := run("first", "free@example.com"), run("second", "taken@example.com")
+	assert.Equal(t, free, taken, "each call must give the same answer for both addresses")
+	sent := pendingAddressAnswer{required: true, sent: true, hasDeadline: true}
+	assert.Equal(t, sent, free[0], "the sign-up")
+	assert.Equal(t, connect.CodeNotFound, free[1].code, "a wrong code")
+	assert.Equal(t, connect.CodeResourceExhausted, free[2].code, "a resend inside the cooldown")
+	assert.Equal(t, pendingAddressAnswer{required: true, hasDeadline: true}, free[3], "a sign-in inside the cooldown")
+	assert.Equal(t, sent, free[4], "a resend after the cooldown")
+	assert.Equal(t, sent, free[5], "a sign-in after the cooldown")
+
+	second, err := f.store.Users().GetByUsername(t.Context(), "second")
 	require.NoError(t, err)
 	require.NotEmpty(t, second.PendingEmailToken)
-	assert.NotContains(t, messages[1].Body, second.PendingEmailToken, "the email must carry no code for the new account")
-	assert.NotContains(t, messages[1].Body, "verify-email")
+	assert.Empty(t, second.Email)
+	messages := map[string][]mail.Message{}
+	for _, message := range f.sender.snapshot() {
+		messages[message.To] = append(messages[message.To], message)
+	}
+	require.Len(t, messages["free@example.com"], 3, "the sign-up, the resend, and the sign-in each send one")
+	for _, message := range messages["free@example.com"] {
+		assert.Contains(t, message.Subject, "Verify your email address")
+	}
+	require.Len(t, messages["taken@example.com"], 3, "the owner gets a message where another person gets one")
+	for _, message := range messages["taken@example.com"] {
+		assertNoticeOfTakenAddress(t, message)
+		assert.NotContains(t, message.Body, second.PendingEmailToken, "the email must carry no code for the new account")
+	}
+}
+
+// assertNoticeOfTakenAddress checks that message tells the owner of an address about
+// their account, and offers nothing that confirms the address for another account.
+func assertNoticeOfTakenAddress(t *testing.T, message mail.Message) {
+	t.Helper()
+	assert.Contains(t, message.Subject, "You already have an account")
+	assert.NotContains(t, message.Body, "verify-email")
+	assert.NotContains(t, message.Body, "code")
 }
 
 func TestPromotePendingEmail_ClearsCompetingPendingEmails(t *testing.T) {

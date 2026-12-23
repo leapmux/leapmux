@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	gowebauthn "github.com/go-webauthn/webauthn/webauthn"
 	"github.com/leapmux/leapmux/internal/hub/password"
+	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1146,6 +1147,68 @@ func TestRequestEmailChange_CooldownRefusesASecondAddress(t *testing.T) {
 		"the refused mint must not overwrite the live code's address")
 }
 
+// When the hub verifies addresses, the reply to a change must not tell the caller who
+// has an account: a taken address gets the reply of a free one, and it waits as a
+// pending address that no code can confirm.
+func TestRequestEmailChange_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+
+	run := func(username, target string) []pendingAddressAnswer {
+		_, token := f.signUp(t, username, username+"@example.com")
+		change := func() pendingAddressAnswer {
+			resp, err := f.user.RequestEmailChange(authedReq(t.Context(), &leapmuxv1.RequestEmailChangeRequest{NewEmail: target}, token))
+			if err == nil {
+				assert.Equal(t, target, resp.GetUser().GetPendingEmail())
+			}
+			return answerOf(resp.GetEmailVerification(), err)
+		}
+		insideCooldown := change()
+		f.endCooldown(t, username)
+		return []pendingAddressAnswer{insideCooldown, change()}
+	}
+	free, taken := run("first", "free@example.com"), run("second", "taken@example.com")
+	assert.Equal(t, free, taken, "each call must give the same answer for both addresses")
+	assert.Equal(t, connect.CodeResourceExhausted, free[0].code, "a change inside the cooldown")
+	assert.Equal(t, pendingAddressAnswer{required: true, sent: true, hasDeadline: true}, free[1], "a change after the cooldown")
+
+	second, err := f.store.Users().GetByUsername(t.Context(), "second")
+	require.NoError(t, err)
+	assert.Empty(t, second.Email, "a pending address is not the address of the account")
+	assert.Equal(t, "taken@example.com", second.PendingEmail)
+	require.NotEmpty(t, second.PendingEmailToken)
+	last := f.sender.last()
+	require.NotNil(t, last)
+	assert.Equal(t, "taken@example.com", last.To)
+	assertNoticeOfTakenAddress(t, *last)
+	assert.NotContains(t, last.Body, second.PendingEmailToken)
+}
+
+// A taken address must spend the budget of a free one. An uncounted request would let
+// one session test any number of addresses.
+func TestRequestEmailChange_ATakenAddressSpendsTheBudget(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+	limits, ok := ratelimit.DefaultLimits(ratelimit.OpEmailChange)
+	require.True(t, ok)
+	_, token := f.signUp(t, "prober", "prober@example.com")
+
+	change := func() error {
+		f.endCooldown(t, "prober")
+		_, err := f.user.RequestEmailChange(authedReq(t.Context(), &leapmuxv1.RequestEmailChangeRequest{NewEmail: "taken@example.com"}, token))
+		return err
+	}
+	for i := range limits.MaxAttempts {
+		require.NoErrorf(t, change(), "request %d is inside the budget", i+1)
+	}
+	err := change()
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), "too many attempts")
+}
+
+// Without verification, the change writes the address of the account at once, so the
+// caller must learn that another account has it.
 func TestRequestEmailChange_DuplicateEmail_Rejected(t *testing.T) {
 	t.Parallel()
 

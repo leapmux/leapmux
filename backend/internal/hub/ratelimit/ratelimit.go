@@ -81,13 +81,17 @@ const (
 	// failed code clears, so a failures-only window never sees it. Not
 	// admissions, because the legitimate user's first attempt is usually
 	// REFUSED before anything mails: the step-up prompt answers
-	// FailedPrecondition and the transport retries once, a malformed or
-	// unchanged address answers InvalidArgument, and a taken address
-	// answers AlreadyExists -- none of them cost the relay anything, and
-	// the mint cooldown and the per-recipient budget independently cap
-	// every send. Proceeded outcomes only: success, a send the relay
-	// refused (Unavailable), and a mint the cooldown refused
+	// FailedPrecondition and the transport retries once, and a malformed or
+	// unchanged address answers InvalidArgument -- none of them cost the
+	// relay anything, and the mint cooldown and the per-recipient budget
+	// independently cap every send. Proceeded outcomes only: success, a send
+	// the relay refused (Unavailable), and a mint the cooldown refused
 	// (ResourceExhausted) -- the hammering loop hits exactly those.
+	//
+	// An address that another account owns spends the budget like a free one,
+	// because the caller gets the same answer. Only a change that writes the
+	// address at once answers AlreadyExists: an administrator's, or any on a
+	// hub that verifies no address. It mails nothing, so it spends nothing.
 	OpEmailChange Operation = "email_change"
 
 	// OpOAuthAnonymous limits the authorization server's ANONYMOUS endpoints --
@@ -256,9 +260,9 @@ type opSpec struct {
 	// An operation whose abuse loop succeeds per request needs this: a
 	// failures-only window never sees a caller the handler keeps answering.
 	// Counting happens in complete(), against the handler outcome, so the
-	// refusals that precede the work (elevation prompts, validation,
-	// taken-address checks) spend nothing, and provesCredential stays false
-	// for every such operation so a success never resets the window.
+	// refusals that precede the work (elevation prompts, validation) spend
+	// nothing, and provesCredential stays false for every such operation so a
+	// success never resets the window.
 	countsProceededRequests bool
 	// proceedsToBudget classifies a NON-NIL handler error as one that
 	// reached the thing the budget guards (nil always counts -- a success
@@ -320,8 +324,9 @@ var defaults = map[Operation]opSpec{
 		// failed after the request reached them (Unavailable), or the mint
 		// cooldown refused (ResourceExhausted) -- the hammering loop's own
 		// shape. FailedPrecondition (elevation prompt), InvalidArgument
-		// (malformed or unchanged address) and AlreadyExists (taken
-		// address) all answer before anything mails, so they spend nothing.
+		// (malformed or unchanged address) and AlreadyExists (a taken address,
+		// where the change needs no verification) all answer without a mail, so
+		// they spend nothing.
 		proceedsToBudget: func(err error) bool {
 			code := connect.CodeOf(err)
 			return code == connect.CodeUnavailable || code == connect.CodeResourceExhausted
@@ -806,9 +811,8 @@ func (m *Manager) complete(a *attempt, handlerErr error) {
 	// A proceeded-request budget spends on the outcomes that reached the
 	// thing it guards: success always proceeded, and the catalogue's
 	// predicate classifies the failures that did. Refusals that answer
-	// before the work -- the elevation prompt, validation, a taken
-	// address -- spend nothing, so a step-up retry costs the caller one
-	// slot, not two.
+	// before the work -- the elevation prompt, validation -- spend nothing,
+	// so a step-up retry costs the caller one slot, not two.
 	if spec, known := defaults[a.op]; a.countable && known && spec.countsProceededRequests {
 		if handlerErr == nil || spec.proceedsToBudget(handlerErr) {
 			// Fixed window anchored at the first proceeded request:

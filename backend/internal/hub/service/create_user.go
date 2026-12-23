@@ -238,12 +238,17 @@ func SetEmailAndClearCompeting(ctx context.Context, st store.Store, userID, emai
 }
 
 // CheckEmailAvailable checks that no other user has the given email in their
-// verified email column. An empty email always passes. Use excludeUserID
-// to skip the current user (for email changes).
+// email column. An empty email always passes. Use excludeUserID to skip the
+// current user (for email changes).
 //
-// Multiple users may have the same pending_email concurrently — this checks
-// only the verified email column. When a user promotes their
-// pending_email, promotePendingEmail clears competing pending_email entries.
+// It guards a write into users.email, and nothing else. A pending address must
+// never report a conflict, because the person who entered it did not prove that
+// it is theirs: a refusal would tell them that somebody with this address has an
+// account. mintPendingEmailVerification states the rule for such an address.
+//
+// Multiple users may have the same pending_email concurrently. When a user
+// promotes their pending_email, promotePendingEmail clears competing
+// pending_email entries.
 func CheckEmailAvailable(ctx context.Context, st store.Store, email, excludeUserID string) error {
 	if email == "" {
 		return nil
@@ -428,7 +433,8 @@ func ClearCompetingPendingEmails(ctx context.Context, st store.Store, email, own
 // the window behind, so the retry loop a failure invites still waits out
 // one short window.
 //
-// Returns (sent, nextResend, err): err signals a check or storage failure;
+// Returns (sent, nextResend, err): err signals the resend cooldown or a storage
+// failure;
 // sent=false means the mail send failed. nextResend is the deadline the
 // mint gate enforces, non-nil in BOTH outcomes -- the mint's own
 // unblocked_at after a successful send, and the failure window the clear
@@ -441,8 +447,8 @@ func ClearCompetingPendingEmails(ctx context.Context, st store.Store, email, own
 // account must verify -- a sign-up that requires verification leaves
 // users.email empty, so deleting the whole row leaves
 // ResendVerificationEmail with nothing to re-send to and the account
-// permanently unverifiable. Email-change callers that surface the failure
-// to the user inline can use issuePendingEmailVerificationOrFail instead.
+// permanently unverifiable. RequestEmailChange calls the two halves itself,
+// because it mints inside a transaction.
 func issuePendingEmailVerification(ctx context.Context, st store.Store, sender mail.Sender, renderer mail.Renderer, userID, email string, now func() time.Time, failureCooldown time.Duration) (bool, *time.Time, error) {
 	storedCode, blockedUntil, err := mintPendingEmailVerification(ctx, st, userID, email, now())
 	if err != nil {
@@ -476,10 +482,17 @@ type pendingEmailDelivery struct {
 	now             func() time.Time
 }
 
-// mintPendingEmailVerification performs the two STORE steps and nothing
-// else, and returns the code it minted together with the blocked-until
-// deadline the mint armed, so callers report the same deadline the gate
-// compares.
+// mintPendingEmailVerification performs the STORE step and nothing else, and
+// returns the code it minted together with the blocked-until deadline the mint
+// armed, so callers report the same deadline the gate compares.
+//
+// It does NOT ask whether another account owns the address, and no caller may ask
+// on its behalf: the answer would tell the caller who has an account. A taken
+// address gets a row with a code like any other, because a row without a code
+// makes VerifyEmail give a different answer. That code never leaves the hub:
+// verificationMessage alone decides which email goes out, and it sends the owner
+// of the address a notice in place of the code. promotePendingEmail still refuses
+// the address.
 //
 // Split from the send so a caller that needs the mint INSIDE a transaction
 // can take one. RequestEmailChange does: it moves the account's recovery
@@ -493,9 +506,6 @@ type pendingEmailDelivery struct {
 // so an unconditional mint sends a message per request to any address the
 // caller specifies.
 func mintPendingEmailVerification(ctx context.Context, st store.Store, userID, email string, now time.Time) (string, time.Time, error) {
-	if err := CheckEmailAvailable(ctx, st, email, userID); err != nil {
-		return "", time.Time{}, err
-	}
 	storedCode := verifycode.Generate()
 	blockedUntil := mintUnblockedAt(now)
 	expiresAt := now.UTC().Add(pendingEmailExpiry)

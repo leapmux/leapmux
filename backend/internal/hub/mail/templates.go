@@ -169,9 +169,10 @@ func (r Renderer) WorkerRegisteredEmail(to, workerID, ipAddress string) Message 
 // EmailAlreadyRegistered builds the email that replaces a verification code when
 // another account already owns the address.
 //
-// The Hub answers such a sign-up as it answers any other, so the answer does not
-// tell a stranger who has an account. The owner of the address learns the reason
-// here, because only they can read this email.
+// The Hub answers a sign-up, a resend, a sign-in, and an address change with such an
+// address as it answers any other, so the answer does not tell a stranger who has an
+// account. The owner of the address learns the reason here, because only they can
+// read this email.
 func (r Renderer) EmailAlreadyRegistered(to string) Message {
 	return Message{
 		To:      to,
