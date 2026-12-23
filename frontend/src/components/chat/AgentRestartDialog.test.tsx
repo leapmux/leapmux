@@ -215,6 +215,15 @@ describe('AgentRestartDialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('gives the reason and one hint for a recovery that no reply confirmed', async () => {
+    rpc.recoverAgentInputProcess.mockResolvedValueOnce({})
+    mount('login')
+    await waitFor(() => expect(button('Recover Login')).toBeEnabled())
+    await click('Recover Login')
+    expect(await screen.findByTestId('input-recovery-result-summary')).toHaveTextContent('Recovered 0 of 1 Codex tab.')
+    expect(screen.getByTestId('input-recovery-results')).toHaveTextContent(/Unconfirmed\s*Recovery could not be confirmed\. Check this tab before trying again\.$/)
+  })
+
   it('announces the only selected login target when the origin was excluded', async () => {
     const release = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
     rpc.recoverAgentInputProcess.mockReturnValueOnce(release.promise)

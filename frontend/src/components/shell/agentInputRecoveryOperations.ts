@@ -13,6 +13,7 @@ import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { inputRecoveryTargetKey, sameRecovery, validRecovery } from '~/models/agentInputRecovery'
+import { supersedesQueueSnapshot } from '~/stores/agentInputQueue.store'
 
 export const REQUEST_CONCURRENCY = 4
 
@@ -23,10 +24,14 @@ export function sameRecoverySnapshot(current: AgentInputQueueSnapshot | undefine
     && (current.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY) === (reply.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
 }
 
+function validSnapshot(reply: AgentInputQueueSnapshot | undefined): reply is AgentInputQueueSnapshot {
+  return !!reply && reply.revision >= 0n && Array.isArray(reply.items) && (!reply.processRecovery || validRecovery(reply.processRecovery))
+}
+
 // A single observation must agree across carriers. The queue store
 // orders distinct observations even when no queue item changed.
 export function applyRecoverySnapshot(store: QueueStore, id: string, reply: AgentInputQueueSnapshot | undefined): reply is AgentInputQueueSnapshot {
-  if (!reply || reply.revision < 0n || !Array.isArray(reply.items) || (reply.processRecovery && !validRecovery(reply.processRecovery)))
+  if (!validSnapshot(reply))
     return false
   const current = store.get(id)
   if (current?.revision === reply.revision && current.workerBootId === reply.workerBootId
@@ -34,6 +39,25 @@ export function applyRecoverySnapshot(store: QueueStore, id: string, reply: Agen
     return false
   }
   return store.apply(id, reply) && sameRecoverySnapshot(store.get(id), reply)
+}
+
+/**
+ * Apply the reply to a successful recovery, and return the newest state of the queue.
+ *
+ * The recovery releases the queue, which can send the retained input at once. So a broadcast can deliver a newer state
+ * before the reply arrives. The reply still confirms the recovery, and the newer state tells whether the new process
+ * needs a login. The result is undefined for an invalid reply, and for one that contradicts the state of the same
+ * observation.
+ */
+function settleRecoverySnapshot(store: QueueStore, id: string, reply: AgentInputQueueSnapshot | undefined): AgentInputQueueSnapshot | undefined {
+  if (!validSnapshot(reply))
+    return undefined
+  if (applyRecoverySnapshot(store, id, reply))
+    return reply
+  const current = store.get(id)
+  return current && supersedesQueueSnapshot(current, reply)
+    ? current
+    : undefined
 }
 
 export function replacementFailure(error: unknown) {
@@ -199,13 +223,16 @@ export function createAgentInputRecoveryOperations(deps: {
           },
           signal: guard.signal,
         })
-        if (!current(agentId, workerId) || !applyRecoverySnapshot(deps.store, agentId, snapshot))
-          return { target, status: 'unconfirmed', message: 'Check this tab before trying again.' }
-        if (requiresLoginRecovery(snapshot)) {
+        const settled = current(agentId, workerId)
+          ? settleRecoverySnapshot(deps.store, agentId, snapshot)
+          : undefined
+        if (!settled)
+          return { target, status: 'unconfirmed', message: 'Recovery could not be confirmed.' }
+        if (requiresLoginRecovery(settled)) {
           return {
             target,
             status: 'failed',
-            message: snapshot.processRecovery
+            message: settled.processRecovery
               ? `Sign in on ${workerName}, then choose Recover Login again.`
               : `Check the startup error and the queue on ${workerName}.`,
           }

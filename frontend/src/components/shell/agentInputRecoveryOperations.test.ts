@@ -1,11 +1,11 @@
-import type { AgentInputProcessRecovery, AgentInputRecoveryTarget } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInputProcessRecovery, AgentInputQueueSnapshot, AgentInputRecoveryTarget } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { InputRecoveryTarget } from '~/models/agentInputRecovery'
 import type { AgentTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
-import { AgentInputProcessRecoverySchema, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ChannelError } from '~/lib/channelError'
@@ -289,6 +289,93 @@ describe('createAgentInputRecoveryOperations', () => {
       { status: 'unconfirmed' },
     ])
     expect(store.get('current')?.processRecovery).toEqual(recovery(2n))
+  })
+
+  describe('when a broadcast delivers a newer queue state before the reply', () => {
+    /** Approve the recovery of one tab. `broadcast` arrives between the request and the reply, which has revision 3. */
+    async function recoverWith(broadcast: Partial<AgentInputQueueSnapshot>, reply: Partial<AgentInputQueueSnapshot> = {}) {
+      const { actions, store } = fixture()
+      const snapshot = (values: Partial<AgentInputQueueSnapshot>) => ({
+        ...create(AgentInputQueueSnapshotSchema, { revision: 3n, workerBootId: 'worker', observationSequence: 5n }),
+        ...values,
+      })
+      store.apply('current', snapshot({
+        revision: 2n,
+        observationSequence: 1n,
+        processRecovery: recovery(),
+      }))
+      rpc.recoverAgentInputProcess.mockImplementationOnce(async (_worker, _request, options) => {
+        options.assertBeforeSend()
+        store.apply('current', snapshot(broadcast))
+        return {
+          snapshot: snapshot(reply),
+        }
+      })
+      const [result] = await actions.recoverTargets([
+        candidate('current'),
+      ])
+      return {
+        result,
+        current: store.get('current'),
+      }
+    }
+
+    it.each<[string, Partial<AgentInputQueueSnapshot>]>([
+      [
+        'the queue already sends the retained input',
+        { revision: 4n, observationSequence: 6n },
+      ],
+      [
+        'the Worker observed the same revision again',
+        { observationSequence: 6n },
+      ],
+    ])('confirms the recovery: %s', async (_name, broadcast) => {
+      const { result, current } = await recoverWith(broadcast)
+      expect(result).toMatchObject({ status: 'recovered' })
+      expect(current).toMatchObject(broadcast)
+    })
+
+    it('reports the login that the new process needs again', async () => {
+      const { result, current } = await recoverWith({
+        revision: 4n,
+        observationSequence: 6n,
+        processRecovery: recovery(2n),
+      })
+      expect(result).toMatchObject({ status: 'failed', message: 'Sign in on Host worker-a, then choose Recover Login again.' })
+      expect(current?.processRecovery).toEqual(recovery(2n))
+    })
+
+    it('reports a queue that waits for a login without a process to recover', async () => {
+      const { result } = await recoverWith({ revision: 4n, observationSequence: 6n, pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY })
+      expect(result).toMatchObject({ status: 'failed', message: 'Check the startup error and the queue on Host worker-a.' })
+    })
+
+    it('does not confirm an invalid reply', async () => {
+      const { result } = await recoverWith({ revision: 4n, observationSequence: 6n }, {
+        processRecovery: {
+          ...recovery(),
+          processInstanceId: '',
+        },
+      })
+      expect(result).toMatchObject({ status: 'unconfirmed', message: 'Recovery could not be confirmed.' })
+    })
+  })
+
+  it('does not confirm the recovery of a tab that moved before the reply', async () => {
+    const { actions, apply, tabs } = fixture()
+    rpc.recoverAgentInputProcess.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend()
+      tabs[0]!.workerId = 'different-worker'
+      return {
+        snapshot: create(AgentInputQueueSnapshotSchema, { revision: 3n }),
+      }
+    })
+    expect(await actions.recoverTargets([
+      candidate('current'),
+    ])).toMatchObject([
+      { status: 'unconfirmed', message: 'Recovery could not be confirmed.' },
+    ])
+    expect(apply).not.toHaveBeenCalled()
   })
 
   it('discovers all known workers without retargeting the original process', async () => {
