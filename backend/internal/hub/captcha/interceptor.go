@@ -159,11 +159,11 @@ func (s *captchaVerificationStream) Receive(msg any) error {
 	// an Enabled pre-check would — without resolving the config a
 	// second time per protected request.
 	if err := s.manager.Verify(s.ctx, s.proc.action, proof.GetPayload()); err != nil {
-		// The failure limit answers with its own code and message, which say
-		// when to try again. It says nothing about this token.
-		var limited *connect.Error
+		// The failure limit answers with its own code and message; see
+		// limitRefusal.
+		var limited *limitRefusal
 		if errors.As(err, &limited) {
-			return limited
+			return limited.answer
 		}
 		// Uniform denial: a client cannot tell a replayed token from a
 		// failed check or from an outage.

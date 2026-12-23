@@ -201,17 +201,19 @@ const (
 	// codes could take over the machine of somebody else while it waits.
 	OpWorkerApproval Operation = "worker_approval"
 
-	// OpCaptcha limits FAILED captcha verifications, keyed by CLIENT ADDRESS.
+	// OpCaptcha limits the captcha tokens that reCAPTCHA or Turnstile REFUSES,
+	// keyed by CLIENT ADDRESS.
 	//
-	// With reCAPTCHA or Turnstile, each verification makes the hub send a request
-	// to the provider. The caller needs no account and no valid token for that, so
-	// without a limit one address drives outbound requests, and spends the
-	// provider quota of the operator, at request speed.
+	// Each verification makes the hub send a request to the provider. The caller
+	// needs no account and no valid token for that, so without a limit one address
+	// drives outbound requests, and spends the provider quota of the operator, at
+	// request speed. ALTCHA sends no request, so nothing limits it.
 	//
-	// It counts failures and not verifications, because everybody behind one
-	// address shares the budget, and a person who solved the captcha must never
-	// meet it. A success forgives nothing: one solved captcha would otherwise pay
-	// for any number of bad tokens.
+	// It counts failures only, so a person who solves the captcha uses up none of
+	// the budget. After the budget is spent, the hub refuses everybody at that
+	// address until the window ends, because only the provider can tell a good
+	// token from a bad one. A success forgives nothing: one solved captcha would
+	// otherwise pay for any number of bad tokens.
 	//
 	// ReserveCaptcha is its one entry point. No procedure routes to it, because
 	// the captcha interceptor verifies before a routed budget admits the request.

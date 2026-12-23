@@ -171,7 +171,7 @@ func specFor(p Provider) (providerSpec, bool) {
 
 // ProviderAlias returns the provider's human-facing alias. An enum value
 // outside the known set degrades to its number, which decrypts against no
-// real secret and never reaches the metric labels.
+// real secret.
 func ProviderAlias(p Provider) string {
 	if spec, ok := specFor(p); ok {
 		return spec.alias()

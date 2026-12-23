@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
@@ -131,6 +132,8 @@ type altchaSaltStoreOverride struct {
 
 func (s altchaSaltStoreOverride) AltchaSalts() store.AltchaSaltsStore { return s.salts }
 
+// A failed read of the used salts does not matter, because the write enforces the single
+// use. A failed write refuses the solution, and the operator must learn why.
 func TestManagerAltchaSaltStoreFailures(t *testing.T) {
 	failure := errors.New("salt ledger unavailable")
 	for _, lookupFails := range []bool{true, false} {
@@ -151,11 +154,20 @@ func TestManagerAltchaSaltStoreFailures(t *testing.T) {
 			challenge, err := e.m.AltchaChallengeJSON(t.Context())
 			require.NoError(t, err)
 			payload := solveChallenge(t, challenge)
+			logs := testutil.CaptureDefaultLogger(t)
 			err = e.m.Verify(t.Context(), "login", payload)
 			if lookupFails {
 				require.NoError(t, err)
+				assert.Empty(t, logs.String())
 			} else {
 				require.ErrorIs(t, err, ErrVerificationFailed)
+				assert.Equal(t, 1, strings.Count(logs.String(), failure.Error()), logs.String())
+
+				// A caller that left can make the write fail too, and that is no fault.
+				left, cancel := context.WithCancel(t.Context())
+				cancel()
+				require.ErrorIs(t, e.m.Verify(left, "login", payload), ErrVerificationFailed)
+				assert.Equal(t, 1, strings.Count(logs.String(), failure.Error()), logs.String())
 			}
 			assert.ErrorIs(t, e.m.Verify(t.Context(), "login", payload), ErrVerificationFailed)
 		})

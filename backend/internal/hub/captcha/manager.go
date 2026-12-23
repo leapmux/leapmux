@@ -22,6 +22,25 @@ import (
 // learn which check failed.
 var ErrVerificationFailed = errors.New("captcha verification failed")
 
+// limitRefusal carries the answer of the verification limit to the interceptor. It is
+// the one error that a client sees in place of the uniform denial: it says when to try
+// again, and nothing about the token. A type of its own keeps every other error out,
+// also a Connect error that a lower layer returns.
+type limitRefusal struct{ answer error }
+
+func (r *limitRefusal) Error() string { return r.answer.Error() }
+
+func (r *limitRefusal) Unwrap() error { return r.answer }
+
+// maxPayloadBytes limits the size of a token. A Turnstile token has at most 2,048
+// characters, and an ALTCHA payload has about 500. Google documents no maximum, so the
+// limit leaves room.
+//
+// Without a limit, the caller chooses how much the hub uploads to the provider. An
+// upload that the provider refuses, or that is not complete at the timeout, would then
+// look like an outage.
+const maxPayloadBytes = 8 << 10
+
 // Manager issues and verifies captcha challenges for the selected
 // provider (ALTCHA by default; reCAPTCHA v3 or Turnstile when the admin
 // CLI activates them). Configuration resolves from the shared settings
@@ -74,9 +93,10 @@ func WithTurnstileEndpoint(endpoint string) Option {
 // the request. The manager reports the outcome to done.
 type ReserveVerification func(ctx context.Context) (done func(failed bool), err error)
 
-// WithVerificationLimit limits the verifications that fail. The limit applies
-// before the provider call, so a caller with bad tokens cannot drive outbound
-// requests. A manager without it verifies every token.
+// WithVerificationLimit limits the verifications that an external provider
+// refuses. The limit applies before the provider call, so a caller with bad
+// tokens cannot drive outbound requests. A manager without it verifies every
+// token.
 func WithVerificationLimit(reserve ReserveVerification) Option {
 	return func(m *Manager) { m.reserve = reserve }
 }
@@ -103,6 +123,7 @@ func NewManager(st store.Store, set *settings.Manager, soloMode bool, opts ...Op
 		solo:      soloMode,
 		recaptcha: newSiteverifyClient(ProviderRecaptchaV3, recaptchaVerifyURL),
 		turnstile: newSiteverifyClient(ProviderTurnstile, turnstileVerifyURL),
+		reserve:   func(context.Context) (func(bool), error) { return func(bool) {}, nil },
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -192,16 +213,18 @@ func (m *Manager) Verify(ctx context.Context, action, payload string) error {
 	}
 	res, err := m.resolve(ctx)
 	if err != nil {
-		// A store or keystore outage fails every submission closed.
+		// A store or keystore outage fails every submission closed. The client
+		// sees the uniform denial, so only this line tells the operator why.
+		slog.WarnContext(ctx, "captcha verification failed closed", "error", err)
 		return fmt.Errorf("captcha verify: %w", err)
 	}
 	if !res.cfg.Enabled {
 		return nil
 	}
-	// A missing token is a provider-independent failure; one guard here
-	// keeps the uniform denial in exactly one place (ALTCHA's decode path
-	// produces the same outcome).
-	if payload == "" {
+	// A missing or an oversized token is a provider-independent failure; one
+	// guard here keeps the uniform denial in exactly one place. It costs the
+	// hub nothing, so it does not count against the limit.
+	if payload == "" || len(payload) > maxPayloadBytes {
 		return ErrVerificationFailed
 	}
 	spec, ok := specFor(res.cfg.Provider)
@@ -210,20 +233,7 @@ func (m *Manager) Verify(ctx context.Context, action, payload string) error {
 		// an enum value without a registered spec fails closed.
 		return ErrVerificationFailed
 	}
-	// Reserved AFTER the enabled test, so an administrator who turns a broken
-	// captcha off also frees everybody whose address already failed too often.
-	if m.reserve == nil {
-		return spec.verify(m, ctx, res, action, payload)
-	}
-	done, err := m.reserve(ctx)
-	if err != nil {
-		return err
-	}
-	failed := true // A panic counts as a failure, and still releases the reservation.
-	defer func() { done(failed) }()
-	err = spec.verify(m, ctx, res, action, payload)
-	failed = err != nil && !errors.Is(err, errProviderUnavailable)
-	return err
+	return spec.verify(m, ctx, res, action, payload)
 }
 
 // verifyAltcha decodes a base64 ALTCHA payload and checks signature,
@@ -267,12 +277,17 @@ func (m *Manager) verifyAltcha(ctx context.Context, res *resolvedConfig, payload
 	expiresAt := time.Unix(p.Challenge.Parameters.ExpiresAt, 0)
 	// Single-use enforcement lives in the store, so it holds across hub
 	// restarts and across instances sharing the database. A store failure
-	// fails closed with the uniform error, like every other captcha fault.
+	// fails closed with the uniform error, like every other captcha fault, and
+	// the log tells the operator why. A caller that left makes the write fail
+	// too, and that is no fault.
 	consumed, err := m.st.AltchaSalts().ConsumeAltchaSalt(ctx, store.ConsumeAltchaSaltParams{
 		Salt:      salt,
 		ExpiresAt: expiresAt,
 	})
 	if err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "captcha verification failed closed", "error", err)
+		}
 		return ErrVerificationFailed
 	}
 	if consumed == 0 {

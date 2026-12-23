@@ -147,7 +147,7 @@ Change a rate limit with `leapmux admin rate-limit set <operation>`, for example
 | Setting key | What it counts | For each | Default |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | Sign-ins with a wrong password | Client address | 10 in 15 minutes |
-| `rate_limit.captcha` | Failed captchas | Client address | 20 in 15 minutes |
+| `rate_limit.captcha` | Captchas that reCAPTCHA v3 or Turnstile refuses | Client address | 20 in 15 minutes |
 | `rate_limit.elevation` | Failed attempts to verify yourself before a sensitive change | User | 5 in 15 minutes |
 | `rate_limit.email_change` | Requests that send an email to a new address | User | 6 in 15 minutes |
 | `rate_limit.oauth_anonymous` | Requests to the OAuth endpoints without a sign-in | Client address | 600 in 10 minutes |
@@ -180,7 +180,7 @@ A captcha protects sign-in, sign-up, and account recovery against scripts. Chang
 | `captcha.turnstile` | `secret_key` | *(empty)* | A secret. |
 
 - **ALTCHA** is part of LeapMux and contacts no other server. It needs a page with HTTPS. The Hub therefore uses it only when `public_url` is an HTTPS address that other machines can reach, or when `public_url` is empty and `secure_cookies` is `true`. In every other case, the Hub accepts a sign-in without a captcha and writes a warning to its log.
-- **reCAPTCHA v3 and Turnstile** need a site key and a secret before you can select them. The Hub asks Google or Cloudflare about each attempt. After 20 failed captchas from one address, it refuses more attempts without asking, so that a script cannot use up your quota there. `rate_limit.captcha` changes this limit.
+- **reCAPTCHA v3 and Turnstile** need a site key and a secret before you can select them. The Hub asks Google or Cloudflare about each attempt. When they refuse 20 captchas from one address within 15 minutes, the Hub refuses every further attempt from that address without asking, also a correct one, until the 15 minutes end. So a script cannot use up your quota there. `rate_limit.captcha` changes this limit.
 
 ## Worker configuration
 
