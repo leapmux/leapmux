@@ -5,7 +5,7 @@ type: docs
 weight: 8
 sidebar:
   open: false
-source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
+source_blob: 68737c3f14eaf8338059704d289edaa16fb8d383
 ---
 
 本區段適用於執行 Hub 的人。Hub 是供團隊或您自己的機器連線的伺服器。如果您透過 LeapMux Desktop 或 `leapmux up` 在單一電腦上使用 LeapMux，則不需要閱讀本區段。
@@ -26,7 +26,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="設定" icon="cog" subtitle="在哪裡設定選項、哪個值優先，以及該選擇哪種資料庫。" >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="設定選項參考資料" icon="document-text" subtitle="所有選項、設定、健康檢查端點與指標。" >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="設定選項參考資料" icon="document-text" subtitle="所有選項、設定與健康檢查端點。" >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="反向代理" icon="globe-alt" subtitle="使用 Caddy、nginx、Traefik、HAProxy 或 Apache 提供 HTTPS。" >}}
 {{< /cards >}}
 

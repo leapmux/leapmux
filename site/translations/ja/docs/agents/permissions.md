@@ -3,7 +3,7 @@ title: "権限と承認"
 description: "新しいエージェントが確認なしで行うこと、確認の頻度を増減する方法、承認リクエスト・質問・計画に応答する方法を説明します。"
 type: docs
 weight: 4
-source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
+source_blob: 7d2c00c26ba68adc84618e8cc82523efbaf78d5a
 ---
 
 エージェントは、権限モードで許可されていない操作を行う前に、確認を求めます。このページでは、新しいエージェントが確認なしで行うこと、その動作を変更する方法、エージェントに応答する方法を説明します。
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-エージェントが自分のリクエストを承認することはできません。質問とシークレットには、[`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)を使用してください。シークレットの場合、このコマンドは、入力内容が表示されないプロンプトで入力を求めます。コマンドに直接書かれたシークレットは受け付けません。
+エージェントが自分のリクエストを承認したり、自分の権限を変更したりすることはできません。そのエージェントが開いたターミナルや別のエージェントが、これらの操作を代わりに行うこともできません。質問とシークレットには、[`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)を使用してください。シークレットの場合、このコマンドは、入力内容が表示されないプロンプトで入力を求めます。コマンドに直接書かれたシークレットは受け付けません。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 

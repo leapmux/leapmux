@@ -1,17 +1,17 @@
 ---
 title: "Référence de configuration"
-description: "Toutes les clés, options et variables d’environnement du Hub et du Worker, les paramètres du Hub et leurs limites, les contrôles d’état et les métriques."
+description: "Toutes les clés, options et variables d’environnement du Hub et du Worker de LeapMux, les paramètres du Hub avec leurs limites, et les contrôles d’état."
 type: docs
 weight: 14
 llms_full: false
-source_blob: 4e336c32b5f5b659c239b4d653d3dfdcd0e3b7eb
+source_blob: 05df69e4d387738f165fcb030cc7d8ba036a1146
 ---
 
 Cette page répertorie toutes les options du Hub et du Worker de LeapMux, avec leur valeur par défaut et leurs limites. La page [Configuration](/docs/self-hosting/configuration/) explique où définir une option et quelle valeur l’emporte.
 
 Un script peut lire les mêmes tableaux au format JSON depuis [`/config-reference.json`](/config-reference.json).
 
-{{< table-filter placeholder="Filtrer par clé, option ou métrique..." >}}
+{{< table-filter placeholder="Filtrer par clé ou option..." >}}
 
 ## Lire les tableaux {#how-to-read-the-tables}
 
@@ -65,17 +65,21 @@ Chaque modification s’applique immédiatement, sauf celle de `max_message_size
 | Clé du paramètre | Valeur | Valeur par défaut | Règles |
 | --- | --- | --- | --- |
 | `public_url` | Chaîne | *(vide)* | L’adresse que les utilisateurs ouvrent, par exemple `https://hub.example.com`. Uniquement le schéma, l’hôte et le port, sans chemin ni barre oblique finale. |
-| `secure_cookies` | Booléen | `false` | Utilise des cookies `__Host-`, qu’un navigateur accepte uniquement via HTTPS. |
+| `secure_cookies` | Booléen | `false` | Utilise des cookies `__Host-` pour toutes les adresses. Un navigateur les accepte uniquement via HTTPS. Le Hub les utilise aussi lorsque `public_url` commence par `https://` et que quelqu’un ouvre cette adresse. |
 | `trusted_proxy_ranges` | Liste de chaînes | `[]` | Au maximum 32 entrées. Consultez la section [Proxys inverses de confiance](/docs/self-hosting/configuration/#trusted-reverse-proxies). |
+| `trusted_proxy_header` | Chaîne | `x-forwarded` | L’en-tête que vos proxys définissent : `x-forwarded` pour `X-Forwarded-For` et `X-Forwarded-Proto`, ou `forwarded` pour `Forwarded`. Le Hub ignore l’autre. |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *(vide)* | `solo` uniquement. Au maximum 8 adresses avec un port, comme `192.168.1.20:4327`, ou `*:4327` pour toutes les interfaces. Aucun nom d’hôte. |
 | `signup_enabled` | Booléen | `false`, mais `true` en mode `dev` | Permet à toute personne qui peut accéder au Hub de créer un compte. |
 | `session_duration_seconds` | Entier | `604800` (7 jours) | La session d’un utilisateur prend fin après cette durée d’inactivité. De `300` à `315360000` (10 ans). |
 | `open_app_registration` | Booléen | `false` | Permet à tout appelant d’enregistrer une application OAuth. Consultez la page [Autorisation des applications](/docs/self-hosting/app-authorization/). |
 
-- **Lorsque vous activez `secure_cookies` :** tous les utilisateurs déjà connectés à leur compte doivent se connecter à nouveau, sauf ceux dont le proxy de confiance indiquait déjà `https`. Lorsque vous désactivez ce paramètre, tout le monde reste connecté.
-- **Lorsque vous ajoutez une entrée à `trusted_proxy_ranges` :** tant que `secure_cookies` a la valeur `false`, tous les utilisateurs qui accèdent à LeapMux par ce proxy doivent se connecter à nouveau, si le proxy indique `https`. Lorsque vous supprimez une entrée, tout le monde reste connecté.
+- **Lorsque le Hub commence à utiliser des cookies `__Host-` pour une adresse,** tous les utilisateurs qui s’étaient déjà authentifiés à cette adresse doivent se connecter à nouveau. Les modifications suivantes peuvent provoquer ce changement :
+  - Vous définissez `public_url` sur une adresse en `https://`. Cela concerne cette adresse.
+  - Vous activez `secure_cookies`. Cela concerne toutes les adresses.
+  - Vous ajoutez une entrée à `trusted_proxy_ranges`. Cela concerne tous les utilisateurs qui accèdent à LeapMux par ce proxy, si le proxy indique `https`.
+- **Lorsque vous annulez l’une de ces modifications,** tout le monde reste connecté.
 - **Sans `public_url` :** le Hub crée ses liens à partir de la première adresse TCP de `listen`. Pour `:4327`, `0.0.0.0:4327` et `[::]:4327`, l’hôte est `localhost`. Le schéma est `https` lorsque `secure_cookies` a la valeur `true`, ou lorsqu’un proxy de confiance indique `https` pour la requête.
-- **En mode `solo` :** les paramètres `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation` et `rate_limit.email_change` n’existent pas, car il n’y a qu’un seul compte et aucun e-mail.
+- **En mode `solo` :** les paramètres `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation` et `rate_limit.email_change` n’existent pas, car il n’y a qu’un seul compte et aucun e-mail.
 
 ### Paramètres des e-mails {#email-settings}
 
@@ -104,7 +108,7 @@ Chaque modification s’applique immédiatement, sauf celle de `max_message_size
 | `timeouts` | `agent_startup_seconds` | `300` | De `1` à `86400`. La durée maximale du démarrage d’un agent. |
 | `limits` | `max_connections_per_user` | `32` | `0` désigne l’absence de limite, sinon au minimum `4`. |
 | `limits` | `max_workers_per_user` | `64` | `0` désigne l’absence de limite. |
-| `max_message_size_bytes` | | `16777216` (16 Mio) | De `65519` à `67108864` (64 Mio). S’applique après un redémarrage. |
+| `max_message_size_bytes` | | `16777216` (16 Mio) | De `65511` à `67108864` (64 Mio). S’applique après un redémarrage. |
 | `queue_budget` | `relay_bytes` | `0` | `0` pour une valeur automatique, ou de 4 Mio à 8 Gio. S’applique après un redémarrage. |
 | `queue_budget` | `worker_bytes` | `0` | `0` pour une valeur automatique, ou de 4 Mio à 8 Gio. S’applique après un redémarrage. |
 | `queue_budget` | `userevents_bytes` | `0` | `0` pour une valeur automatique, ou d’environ 32 Mio à 8 Gio. S’applique après un redémarrage. |
@@ -125,10 +129,10 @@ Le Hub conserve des données en mémoire pendant qu’un client les lit lentemen
 
 Chaque part est de 8 Gio au maximum. Pour déterminer sa mémoire, le Hub prend la variable `GOMEMLIMIT`, sinon la limite de son conteneur, sinon la mémoire de la machine. Il écrit ces quantités dans son journal à chaque démarrage.
 
-Ne modifiez une valeur que si une [métrique](#outbound-queue-pool-metrics) vous en donne une raison :
+Ne modifiez une valeur que si le [journal du Hub](/docs/self-hosting/services/#check-status-and-logs) vous en donne une raison :
 
-- **`leapmux_sendq_pool_overcommits_total` augmente régulièrement :** il y a trop de connexions pour la mémoire disponible. Augmentez la valeur de ce pool.
-- **`leapmux_sendq_lane_sheds_total` augmente régulièrement :** un programme produit sa sortie plus vite qu’un client ne peut la lire, par exemple un terminal qui affiche un fichier volumineux. Augmenter la mémoire n’améliore la situation que temporairement.
+- **De nombreuses lignes avec `reason=pool_pressure` :** il y a trop de connexions pour la mémoire disponible. Augmentez la valeur correspondant à ce type de connexion.
+- **De nombreuses lignes avec `shed a channel that held the most queued bytes` :** un programme produit sa sortie plus vite qu’un client ne peut la lire, par exemple un terminal qui affiche un fichier volumineux. Augmenter la mémoire n’améliore la situation que temporairement.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -144,12 +148,15 @@ Modifiez une limitation de débit avec `leapmux admin rate-limit set <operation>
 | Clé du paramètre | Éléments comptés | Comptage par | Valeur par défaut |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | Authentifications avec un mot de passe erroné | Adresse du client | 10 en 15 minutes |
+| `rate_limit.captcha` | Échecs de captcha | Adresse du client | 20 en 15 minutes |
 | `rate_limit.elevation` | Échecs de confirmation d’identité avant une modification sensible | Utilisateur | 5 en 15 minutes |
 | `rate_limit.email_change` | Requêtes qui envoient un e-mail à une nouvelle adresse | Utilisateur | 6 en 15 minutes |
 | `rate_limit.oauth_anonymous` | Requêtes aux points de terminaison OAuth sans authentification | Adresse du client | 600 en 10 minutes |
 | `rate_limit.solo_password_setup` | Tentatives de définition du premier mot de passe (`solo` uniquement) | Adresse du client | 10 en 15 minutes |
+| `rate_limit.worker_registration` | Machines qui demandent un code pour s’enregistrer en tant que Worker | Adresse du client | 30 en 10 minutes |
+| `rate_limit.worker_approval` | Codes erronés dans **Register Worker** | Utilisateur | 10 en 15 minutes |
 
-Chacun de ces paramètres comporte les champs `enabled` (`true` ou `false`), `max_attempts` (de `1` à `1000`) et `window_seconds` (de `60` à `86400`). Un mot de passe correct remet à zéro le compteur de `rate_limit.login_anonymous`.
+Chacun de ces paramètres comporte les champs `enabled` (`true` ou `false`), `max_attempts` (de `1` à `1000`) et `window_seconds` (de `60` à `86400`). Un mot de passe correct ne retire du compteur de `rate_limit.login_anonymous` que les mots de passe erronés saisis pour le même nom d’utilisateur.
 
 Derrière un proxy, tous les utilisateurs ont l’adresse du proxy tant que vous n’avez pas défini `trusted_proxy_ranges`. Ils partagent alors une même limite.
 
@@ -174,7 +181,7 @@ Un captcha protège l’authentification, l’inscription et la récupération d
 | `captcha.turnstile` | `secret_key` | *(vide)* | Un secret. |
 
 - **ALTCHA** fait partie de LeapMux et ne contacte aucun autre serveur. Il nécessite une page en HTTPS. Le Hub ne l’utilise donc que lorsque `public_url` est une adresse HTTPS accessible depuis d’autres machines, ou lorsque `public_url` est vide et que `secure_cookies` a la valeur `true`. Dans tous les autres cas, le Hub accepte une authentification sans captcha et écrit un avertissement dans son journal.
-- **reCAPTCHA v3 et Turnstile** nécessitent une clé de site et un secret avant que vous puissiez les sélectionner. Le Hub interroge Google ou Cloudflare à chaque tentative, avant d’appliquer la limitation de débit. Un script qui effectue de nombreuses tentatives peut donc épuiser votre quota auprès de ce service.
+- **reCAPTCHA v3 et Turnstile** nécessitent une clé de site et un secret avant que vous puissiez les sélectionner. Le Hub interroge Google ou Cloudflare à chaque tentative. Après 20 échecs de captcha depuis une même adresse, il refuse les tentatives suivantes sans interroger ce service, afin qu’un script ne puisse pas y épuiser votre quota. Le paramètre `rate_limit.captcha` modifie cette limite.
 
 ## Configuration du Worker {#worker-configuration}
 
@@ -191,6 +198,7 @@ L’adresse du Hub n’est pas une option. `leapmux daemon worker register` l’
 | `log_level` | `--log-level` | `info` | Option du serveur | `debug`, `info`, `warn` ou `error`. |
 | `use_login_shell` | `--use-login-shell` | `true` | Oui | Démarre chaque agent dans votre shell de connexion, afin qu’il reçoive l’environnement de ce shell. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Toujours activé | Permet aux utilisateurs de se connecter à d’autres machines [par l’intermédiaire de ce Worker via SSH](/docs/self-hosting/managing-workers/#control-ssh-connections). |
+| `accept_worker_calls` | `--accept-worker-calls` | `true` | Oui | Permet aux agents et aux terminaux de vos autres Workers d’utiliser ce Worker. Consultez la section [Refuser les commandes de vos autres Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers). |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | Oui | Le mode du [chiffrement de bout en bout](/docs/security/cryptography/). Il n’existe qu’un seul mode. |
 
 `register --name` et un changement de nom dans l’application enregistrent un nom. Le Worker ignore alors `name`, `--name` et `LEAPMUX_WORKER_NAME`.
@@ -216,7 +224,7 @@ Ces options contrôlent le navigateur des onglets de navigateur. La page [Naviga
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Paramètre `timeouts` du Hub | La durée maximale du démarrage d’un agent. `0` désigne la valeur par défaut. |
 | `api_timeout` | `--api-timeout` | `10s` | Paramètre `timeouts` du Hub | Le délai d’attente maximal pour la réponse d’un agent à une requête. `0` désigne la valeur par défaut. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Oui | Le nombre d’agents qui démarrent en même temps après un redémarrage du Worker. `0` signifie 4, ou le nombre de processeurs s’il est inférieur. |
-| `max_message_size` | `--max-message-size` | `0` | Paramètre `max_message_size_bytes` du Hub | La taille maximale d’un message en octets, de `65519` à `67108864`. `0` signifie 16 Mio. La plus petite des deux valeurs, celle du Hub ou celle du Worker, s’applique. |
+| `max_message_size` | `--max-message-size` | `0` | Paramètre `max_message_size_bytes` du Hub | La taille maximale d’un message en octets, de `65511` à `67108864`. `0` signifie 16 Mio. La plus petite des deux valeurs, celle du Hub ou celle du Worker, s’applique. |
 | `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Oui | Le nombre de messages volumineux qu’un canal peut recevoir en même temps, chacun en plusieurs parties. `0` signifie 4. Le Hub n’en envoie qu’un à la fois : vous n’avez donc pas besoin de modifier cette option. |
 
 ### Options SQLite du Worker {#worker-sqlite-options}
@@ -296,81 +304,6 @@ Le Hub répond aux requêtes `GET` et `HEAD` vers ces chemins sans authentificat
 | `/version` | La version et le build du Hub, au format JSON. | Une vérification après une mise à niveau |
 
 Les [exemples de proxy](/docs/self-hosting/reverse-proxy/) exposent aussi ces chemins sur Internet. Ceux-ci ne montrent que l’état et la version du Hub.
-
-## Métriques Prometheus {#prometheus-metrics}
-
-Le Hub publie ses métriques à l’adresse `/metrics`. Ce chemin ne nécessite aucune authentification, et vous ne pouvez pas le désactiver. Consultez-le sur la machine du Hub depuis `http://127.0.0.1:4327/metrics`, et bloquez-le dans votre [proxy inverse](/docs/self-hosting/reverse-proxy/). Un Worker autonome ne publie aucune métrique.
-
-### Métriques HTTP et RPC {#http-and-rpc-metrics}
-
-| Métrique | Type | Labels | Signification |
-| --- | --- | --- | --- |
-| `leapmux_http_requests_total` | Compteur | `method`, `path`, `status` | Nombre total de requêtes HTTP traitées. |
-| `leapmux_http_request_duration_seconds` | Histogramme | `method`, `path` | La durée d’une requête HTTP. |
-| `leapmux_rpc_requests_total` | Compteur | `service`, `method`, `code` | Nombre total d’appels d’API traités. |
-| `leapmux_rpc_request_duration_seconds` | Histogramme | `service`, `method` | La durée d’un appel d’API. |
-
-Le label `path` ne contient le chemin réel que pour les appels d’API (`/leapmux.v1.…`), `/metrics`, `/livez` et `/readyz`. Pour tout autre chemin, comme `/ws/channel` ou un fichier de l’application web, sa valeur est `/static`.
-
-### Métriques d’exécution et d’activité WebSocket {#runtime-and-websocket-activity-metrics}
-
-| Métrique | Type | Labels | Signification |
-| --- | --- | --- | --- |
-| `leapmux_active_workers` | Jauge | — | Les Workers actuellement connectés. |
-| `leapmux_captcha_verifications_total` | Compteur | `provider`, `result` | Les captchas vérifiés. `provider` a la valeur `unknown` lorsque le Hub n’a pas pu lire ses paramètres. |
-| `leapmux_active_agents` | Jauge | — | Toujours 0 dans cette version. |
-| `leapmux_active_terminals` | Jauge | — | Toujours 0 dans cette version. |
-| `leapmux_ws_connections_active` | Jauge | — | Toujours 0 dans cette version. Utilisez `leapmux_sendq_pool_members`. |
-| `leapmux_ws_messages_total` | Compteur | — | Toujours 0 dans cette version. |
-
-### Métriques de synchronisation des événements utilisateur {#user-event-sync-metrics}
-
-Chaque fenêtre ouverte de l’application web dispose d’une connexion pour les événements utilisateur. Le Hub y envoie d’abord un instantané du compte, puis chaque modification.
-
-| Métrique | Type | Labels | Signification |
-| --- | --- | --- | --- |
-| `leapmux_userevents_subscribe_total` | Compteur | `mode`, `reason` | Les tentatives d’ouverture d’une telle connexion. |
-| `leapmux_userevents_subscribe_duration_seconds` | Histogramme | `mode` | Le temps nécessaire pour créer l’instantané. |
-| `leapmux_userevents_frames_dropped_total` | Compteur | `phase`, `bound` | Les messages qu’une connexion n’a pas pu recevoir. Le Hub ferme cette connexion, et le client se connecte à nouveau. |
-
-Les labels ont les valeurs suivantes :
-
-- **`mode` et `reason` :**
-  - `initial` et `ok` : le Hub a envoyé l’instantané.
-  - `initial` et `error` : la création de l’instantané a échoué.
-  - `lightweight` et `no_state` : le client n’a pas demandé d’instantané.
-  - `invalid` et `invalid` : le Hub a refusé la tentative avant de créer un instantané.
-- **`phase` :** `bootstrap` pour l’instantané, et `live` pour une modification ultérieure.
-- **`bound` :** la limite qui a arrêté le message :
-  - `frames` : le client est trop lent.
-  - `bytes` : la mémoire partagée était pleine à ce moment-là.
-  - `capacity` : le message est plus volumineux que la totalité de la mémoire. Une valeur valide de `userevents_bytes` empêche ce cas.
-
-### Métriques des pools de files d’attente sortantes {#outbound-queue-pool-metrics}
-
-Le Hub conserve les données destinées aux connexions lentes dans trois pools. Le label `pool` a la valeur `relay`, `worker` ou `userevents`. Consultez la section [Mémoire pour les connexions lentes](#memory-for-slow-connections).
-
-| Métrique | Type | Labels | Signification |
-| --- | --- | --- | --- |
-| `leapmux_sendq_pool_capacity_bytes` | Jauge | `pool` | La taille du pool. |
-| `leapmux_sendq_pool_used_bytes` | Jauge | `pool` | La mémoire utilisée. |
-| `leapmux_sendq_pool_members` | Jauge | `pool` | Les connexions qui utilisent le pool. |
-| `leapmux_sendq_pool_evictions_total` | Compteur | `pool` | Les connexions que le Hub a fermées pour libérer de la mémoire. |
-| `leapmux_sendq_pool_overcommits_total` | Compteur | `pool` | Le nombre de fois où une connexion a obtenu son minimum alors que le pool était plein. Une augmentation régulière signifie que le pool est trop petit. |
-| `leapmux_sendq_lane_sheds_total` | Compteur | `pool` | Les canaux que le Hub a fermés pour libérer de la mémoire, alors que leur connexion restait ouverte. Le client ouvre à nouveau le canal. |
-| `leapmux_sendq_giveups_total` | Compteur | `pool`, `reason` | Les connexions que le Hub a fermées parce que leur file d’attente a échoué. |
-
-`leapmux_sendq_giveups_total` a deux autres valeurs de label :
-
-- **`reason` :** `stall`, `write_timeout` ou `write_error` pour une connexion lente ou interrompue, `over_budget` pour une connexion qui a trop de données en attente, et `pool_pressure` pour un pool plein.
-- **`pool="worker_client"` :** la file d’attente du Worker des modes `solo` et `dev`, lequel s’exécute dans le processus du Hub.
-
-### Métriques des connexions et des admissions refusées {#connection-and-admission-refusal-metrics}
-
-| Métrique | Type | Labels | Signification |
-| --- | --- | --- | --- |
-| `leapmux_connections_refused_total` | Compteur | `reason` | Les connexions refusées : `too_many_connections` lorsque l’utilisateur a atteint sa limite, ou `credential` pour des identifiants expirés ou révoqués. |
-| `leapmux_worker_admissions_refused_total` | Compteur | `stage` | Les Workers au-delà de `max_workers_per_user` : `register` à l’enregistrement, ou `connect` à la connexion. |
 
 ## Pages associées {#related}
 

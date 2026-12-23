@@ -177,7 +177,7 @@ The address ranges of the two providers are part of LeapMux. LeapMux does not do
 
 - The Hub reads only the header that `trusted_proxy_header` selects. The default is `X-Forwarded-For` together with `X-Forwarded-Proto`, which most proxies write.
 - If your proxy writes `Forwarded` instead, select it in **Preferences → Administration → Network Access → Header of the trusted proxies**, or with `leapmux admin settings set trusted_proxy_header forwarded`. Your proxy must replace this header. Otherwise a client can choose its own address.
-- It reads the list of addresses from right to left and takes the first address that you do not trust.
+- The Hub reads the list of addresses from right to left and takes the first address that you do not trust.
 - If the header is malformed, or if you trust every address in it, the Hub does not know the address of the user. It never tries the other header.
 
 ## Choose a database

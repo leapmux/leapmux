@@ -28,7 +28,7 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **The first command** asks you to prove your identity in the browser if you did not do it recently. Before a script runs without you, run `leapmux worker key create` once, and answer the question. See [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+- **The first command** asks you to prove your identity in the browser if you did not do it recently. Before a script runs without you, run `leapmux worker key create` once, and prove your identity. The proof is valid for {{< duration elevation-window >}}, so a script that runs later needs a new one. See [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
 - **The key** works once, and it is valid for five minutes. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell. No flag takes the key itself.
 - **The last command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
 - **If `ssh` does not find `leapmux`** on the machine, write the full path of the program.
@@ -117,7 +117,7 @@ leapmux daemon worker start --accept-worker-calls=false
 
 You can also put `accept_worker_calls: false` into the config file of the Worker, or into `solo.yaml` for [the Worker of `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev).
 
-This Worker then refuses every command that an agent or a terminal on another Worker sends to it, also a tunnel. You can still use it in the app, and with the `leapmux` command outside LeapMux. The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
+This Worker then refuses every command and every tunnel from an agent or a terminal on another Worker. You can still use it in the app, and with the `leapmux` command outside LeapMux. The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
 
 A Worker that LeapMux started over SSH does not have this option.
 

@@ -12,7 +12,7 @@ If you have no proxy yet, use Caddy. It gets and renews the certificate by itsel
 ## Before you start
 
 - **The Hub runs, and it has an administrator.** The first person who opens a new Hub becomes its administrator. Create your account before you make the Hub reachable, for example with [`leapmux recover create-admin`](/docs/self-hosting/recover/).
-- **The Hub is not open to everybody yet.** Until it has an administrator, the Hub answers only at an IP address, at `localhost`, at a host name of its `listen` option, and at its public address. At every other host name it answers with the status `421`.
+- **Until the Hub has an administrator,** it answers only at an IP address, at `localhost`, at a host name of its `listen` option, and at its public address. At every other host name it answers with the status `421`.
 - **The Hub has its own host name,** such as `hub.example.com`, and the DNS entry points at your server. A path such as `https://example.com/leapmux` does not work.
 - **The ports 80 and 443 are open** in the firewall of the server.
 

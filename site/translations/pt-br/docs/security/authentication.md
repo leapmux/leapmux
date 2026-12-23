@@ -3,7 +3,7 @@ title: "Login e elevação"
 description: "Quem pode fazer login em um Hub do LeapMux, por que ele pede sua senha novamente, quais credenciais podem agir como você e quanto tempo cada uma dura."
 type: docs
 weight: 2
-source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
+source_blob: ed0d13f0c2c9b78f5f7a4da2c714688e8867c295
 ---
 
 Esta página responde a três perguntas: quem pode fazer login, por que o LeapMux às vezes pede sua senha novamente, e o que pode agir como você e por quanto tempo.
@@ -42,10 +42,11 @@ Uma comprovação é válida por **{{< duration elevation-window >}}**. Cada aç
 - Alterar ou definir uma senha, alterar o endereço de e-mail e desvincular um provedor de login
 - Adicionar, renomear e remover uma chave de acesso
 - Permitir que um aplicativo use a sua conta
+- Registrar um Worker: aprovar o código dele ou criar uma chave de registro
 - Registrar um aplicativo, editá-lo, avalizá-lo e definir se ele pode solicitar elevação
 - Administrar o Hub, mesmo que apenas para consultar os dados de administração
 
-Algumas ações apenas retiram o acesso. Elas não exigem elevação, porque você precisa poder executá-las rapidamente: **Revoke**, **Disconnect** e **Retire** para um aplicativo, **Sign Out** para uma sessão e **Deregister…** para um Worker.
+Algumas ações apenas retiram o acesso. Elas não exigem elevação, porque você precisa poder executá-las rapidamente: **Revoke**, **Disconnect** e **Retire** para um aplicativo, **Sign Out** para uma sessão, **Deny** para o código de um novo Worker e **Deregister…** para um Worker.
 
 ### Como você comprova a sua identidade {#how-you-prove-your-identity}
 
@@ -88,7 +89,12 @@ Nesses comandos, o Hub recusa tokens de serviço e outros aplicativos, mesmo com
 
 Uma credencial de aplicativo tem dois segredos. O token de acesso é válido por {{< duration access-token >}}. O token de atualização obtém um novo token de acesso. Se alguém usar um token de atualização antigo mais de 60 segundos depois da substituição dele, o Hub interpretará isso como um roubo e encerrará a credencial.
 
-Três códigos duram pouco tempo. O código de autorização de um aplicativo é válido por {{< duration authorization-code-ttl >}}, e um código de dispositivo, por {{< duration device-code-ttl >}}. A chave de registro de um Worker é válida por cinco minutos, e por mais tempo somente enquanto a caixa de diálogo dela permanecer aberta.
+Alguns segredos duram pouco tempo:
+
+- **O código de autorização** de um aplicativo é válido por {{< duration authorization-code-ttl >}}.
+- **Um código de dispositivo** é válido por {{< duration device-code-ttl >}}.
+- **O código de um novo Worker** é válido por dez minutos. Ele não concede nenhum acesso até que você o aprove.
+- **A chave de registro** de um Worker é válida por cinco minutos.
 
 ### O que um aplicativo nunca pode fazer {#what-an-app-can-never-do}
 
@@ -104,18 +110,19 @@ Um aplicativo com uma permissão `admin:` age em nome de um administrador, porta
 
 A sua senha não está nesta lista. Um aplicativo com a permissão `account:write` pode alterá-la se o registro dele permitir elevação e você confirmar no navegador. Quando você encerra o acesso do aplicativo, a nova senha permanece. Conceda `account:write` e elevação juntas somente a um aplicativo ao qual você confiaria a sua conta inteira.
 
-Quando o Hub pode enviar e-mails e o seu endereço está verificado, ele envia uma mensagem a você sempre que um aplicativo recebe uma credencial para a sua conta.
+Quando o Hub pode enviar e-mails e o seu endereço está verificado, ele envia uma mensagem a você sempre que um aplicativo recebe uma credencial para a sua conta e sempre que um Worker é registrado. Um Worker mantém o acesso quando você altera a sua senha; por isso, [cancele o registro](/docs/machines/workers/#remove-a-machine) de qualquer Worker que você não reconheça.
 
 ## Proteção contra tentativas de adivinhar credenciais {#protection-against-guessing}
 
-- **Limites de taxa:** O Hub limita senhas incorretas, comprovações de identidade malsucedidas, alterações do endereço de e-mail e solicitações sem login. Alguns limites são contados por endereço IP. Atrás de um proxy reverso, defina `trusted_proxy_ranges`. Caso contrário, o Hub vê um único endereço para todos os usuários, e as senhas incorretas de uma pessoa podem bloquear o acesso de todos.
+- **Limites de taxa:** O Hub limita senhas incorretas, captchas malsucedidos, comprovações de identidade malsucedidas, alterações do endereço de e-mail, códigos incorretos de novos Workers e solicitações sem login. Alguns limites são contados por endereço IP. Atrás de um proxy reverso, defina `trusted_proxy_ranges`. Caso contrário, o Hub vê um único endereço para todos os usuários, e as senhas incorretas de uma pessoa podem bloquear o acesso de todos.
+- **Nomes de usuário e endereços de e-mail:** Uma tentativa de login leva o mesmo tempo, exista ou não o nome de usuário. Quando o Hub pode enviar e-mails, um cadastro com um endereço que já tem uma conta recebe a mesma resposta que um cadastro com um endereço novo, e o Hub envia uma mensagem ao proprietário do endereço. Um cadastro ainda informa quando um nome de usuário já está em uso.
 - **Captcha:** Um captcha protege o login, o cadastro e a recuperação de contas. O captcha integrado precisa de HTTPS, portanto defina `public_url` com o endereço HTTPS. Sem esse endereço, o Hub aceita um login sem captcha e grava um aviso no log.
 
 A página [Referência de configuração](/docs/self-hosting/configuration-reference/#rate-limits) apresenta os valores e as regras exatas.
 
 ## Lista de verificação para administradores {#checklist-for-administrators}
 
-1. Disponibilize o Hub por HTTPS, defina `public_url`, `secure_cookies` e `trusted_proxy_ranges` e bloqueie `/metrics` no proxy. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/).
+1. Disponibilize o Hub por HTTPS e defina `public_url`, `secure_cookies` e `trusted_proxy_ranges`. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/).
 2. Crie o administrador antes que outras pessoas possam acessar o Hub.
 3. Faça backup do banco de dados e de `encryption.key` juntos e armazene a cópia de forma criptografada. Consulte [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/).
 4. Não salve um login com permissões `admin:` em uma conta do sistema operacional que também roda agentes.

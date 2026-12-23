@@ -3,7 +3,7 @@ title: "在容器中執行"
 description: "使用 Docker 或 Compose 執行 LeapMux Hub 或 Worker：先建立管理員、在映像檔中加入程式開發代理程式、保留資料，以及設定使用者。"
 type: docs
 weight: 4
-source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
+source_blob: fcf8c4fd1244af2c9c78dc3829f3ccef842c0c2d
 ---
 
 本頁說明如何在容器中執行 [Hub、Worker 或兩者](/docs/self-hosting/run-modes/)。映像檔公開提供，支援 x64 與 ARM64：`{{< container-image >}}`。
@@ -127,15 +127,14 @@ docker build -t my-leapmux .
 
 Worker 會主動連線至您的 Hub，因此其容器不會發布任何連接埠。
 
-1. 在 LeapMux 中，按一下 **Workers** 區段中的 **+**。請讓對話方塊保持開啟，因為其中包含註冊金鑰。
-2. 在臨時容器中註冊 Worker。從對話方塊複製位址與金鑰：
+1. 在臨時容器中註冊 Worker：
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
-     leapmux daemon worker register --hub https://hub.example.com \
-     --registration-key <key> --name docker-1
+     leapmux daemon worker register --hub https://hub.example.com --name docker-1
    ```
 
+2. 開啟命令輸出的位址，然後按一下 **Approve**。
 3. 使用相同的磁碟區啟動 Worker：
 
    ```bash

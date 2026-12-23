@@ -3,7 +3,7 @@ title: "Checkliste für den Produktivbetrieb"
 description: "Prüfen Sie einen LeapMux-Hub, bevor Ihr Team ihn verwendet: Konto, Datenbank, Administrator, HTTPS, Anmeldung, Worker, Sicherungen und Überwachung."
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 Gehen Sie diese Liste durch, bevor andere Personen Ihren Hub verwenden. Jeder Punkt beschreibt, was erfüllt sein muss, und verweist auf die Seite, die ihn erklärt.
@@ -41,7 +41,7 @@ Alle verbinden sich mit dem Proxy, auch die Worker. Ein Worker benötigt keinen 
 
 ## HTTPS {#https}
 
-- [ ] **Proxy:** Der Hub hat einen eigenen Hostnamen mit HTTPS, und der Proxy blockiert `/metrics`. Siehe [Reverse-Proxy](/docs/self-hosting/reverse-proxy/). (In der Anleitung)
+- [ ] **Proxy:** Der Hub hat einen eigenen Hostnamen mit HTTPS. Siehe [Reverse-Proxy](/docs/self-hosting/reverse-proxy/). (In der Anleitung)
 - [ ] **Einstellungen des Hubs:** Sie haben **Public base URL**, **Secure cookies** und **Trusted reverse proxies** festgelegt, [in dieser Reihenfolge](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Ohne die letzte Einstellung sieht der Hub für jeden Benutzer die Adresse des Proxys, sodass falsche Passworteingaben einer einzigen Person alle aussperren können. (In der Anleitung)
 
 ## Personen {#people}
@@ -57,10 +57,6 @@ Alle verbinden sich mit dem Proxy, auch die Worker. Ein Worker benötigt keinen 
 
 - [ ] **Sicherung:** Ein Job kopiert die Datenbank und `encryption.key` zusammen und bewahrt die Kopie verschlüsselt und auf einem anderen Rechner auf. Sie haben eine Kopie zum Test wiederhergestellt. Die Unterhaltungen der Agents liegen nicht auf dem Hub. Sichern Sie deshalb auch die Worker. Siehe [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/).
 - [ ] **Verfügbarkeit:** Ein Überwachungsdienst ruft [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) ab und alarmiert Sie, wenn die Antwort nicht `200` ist. Sie benötigen dies, weil [LeapMux einen Dienst nach einem Absturz nicht wieder startet](/docs/self-hosting/services/#after-a-crash).
-- [ ] **Metriken:** Prometheus liest `http://127.0.0.1:4327/metrics` auf dem Server. Beobachten Sie zuerst diese Werte:
-  - `leapmux_active_workers`: die Anzahl der verbundenen Worker
-  - `leapmux_connections_refused_total`: Verbindungen, die der Hub abgelehnt hat, zum Beispiel weil ein Benutzer das Limit erreicht hat
-  - `leapmux_sendq_pool_overcommits_total`: Ein stetiger Anstieg bedeutet, dass [der Arbeitsspeicher für langsame Verbindungen](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) zu klein ist.
 - [ ] **Logs:** Der Hub bewahrt die Logs des aktuellen Starts und der zehn Starts davor auf, [höchstens 12 MiB für jeden Start](/docs/self-hosting/services/#check-status-and-logs). Sammeln Sie die Logs auf einem anderen System, wenn Sie mehr benötigen.
 
 ## Das Ergebnis testen {#test-the-result}
@@ -69,15 +65,14 @@ Führen Sie diese Befehle auf Ihrem eigenen Computer aus und setzen Sie dabei de
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-Der erste Befehl gibt `ok` aus. Der zweite gibt `404` oder `403` aus. Der letzte gibt die Zeit aus, die eine Nachricht zum Worker und zurück benötigt.
+Der erste Befehl gibt `ok` aus. Der letzte gibt die Zeit aus, die eine Nachricht zum Worker und zurück benötigt.
 
 ## Verwandte Seiten {#related}
 
 - [Probleme mit Diensten und Containern beheben](/docs/troubleshooting/services-and-containers/): Der Hub startet nicht oder ist nicht erreichbar.
 - [In einem Container ausführen](/docs/self-hosting/containers/): derselbe Hub mit Docker oder Compose.
-- [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/): alle Schlüssel, Health-Endpunkte und Metriken.
+- [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/): alle Schlüssel und Health-Endpunkte.

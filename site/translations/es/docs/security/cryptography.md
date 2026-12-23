@@ -4,7 +4,7 @@ description: "Protocolo entre la aplicación y un Worker, para revisores: handsh
 type: docs
 weight: 5
 llms_full: false
-source_blob: 29a87ee1d4697286c4d7f8eae2dc895ac986db26
+source_blob: 3856924334d956547be99a2195612644de140caa
 ---
 
 Esta página especifica el canal cifrado entre un cliente y un Worker. Está dirigida a quien revisa el protocolo. Para saber qué protege el canal en la práctica, lea primero la página [Modelo de confianza](/docs/security/trust-model/).
@@ -57,7 +57,13 @@ El hash del handshake abarca estos valores, por lo que un cambio en uno de ellos
 - Las tres claves públicas estáticas del Worker
 - Todos los mensajes del handshake
 
-El Worker firma este hash en un dominio de firma independiente. El cliente verifica la firma antes de usar la sesión. Cada trama posterior autentica su ID de canal, su ID de correlación y sus indicadores (flags).
+El Worker firma este hash en un dominio de firma independiente. El cliente verifica la firma antes de usar la sesión. Cada trama posterior autentica su ID de canal y sus indicadores (flags).
+
+### Qué revela una trama {#what-a-frame-shows}
+
+El Hub lee dos elementos de cada trama: el ID de canal y un indicador que marca las partes de un mensaje dividido. Los necesita para retransmitir la trama y para limitar el tamaño de un mensaje.
+
+El ID de correlación, que vincula una solicitud con su respuesta, está dentro de la parte cifrada. Por lo tanto, el Hub no puede ver qué respuesta corresponde a cada solicitud. Sin embargo, sí ve el tamaño y la hora de cada trama.
 
 ### Modo {#mode}
 
@@ -73,7 +79,7 @@ El handshake no autentica al cliente. El Hub autentica al autor de la llamada y 
 
 | Propiedad | Valor | Efecto |
 | --- | --- | --- |
-| Texto en claro en una trama | 65 519 bytes | LeapMux divide un mensaje más grande en varias tramas. |
+| Bytes de un mensaje en una trama | 65 511 bytes | LeapMux divide un mensaje más grande en varias tramas. |
 | Mensajes con una misma clave, límite flexible | 2³¹ − 1 | El cliente reemplaza la clave. |
 | Mensajes con una misma clave, límite estricto | 2³² − 1 | El cifrado y el descifrado fallan. |
 | Antigüedad de una clave | 1 hora | El cliente reemplaza la clave. |

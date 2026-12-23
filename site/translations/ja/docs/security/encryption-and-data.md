@@ -3,7 +3,7 @@ title: "暗号化とデータ"
 description: "LeapMuxがHub、Worker、ブラウザーに保存するデータ、そのうち暗号化するもの、鍵ファイルの保護方法、鍵のローテーション方法を説明します。"
 type: docs
 weight: 4
-source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
+source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
 ---
 
 このページでは、LeapMuxがディスクに保存するデータを一覧で示し、それぞれの保護方法と、Hubの鍵を変更する方法を説明します。Hubを経由して転送されるデータについては、「[信頼モデル](/docs/security/trust-model/)」を参照してください。
@@ -37,7 +37,7 @@ Hubは、パスワードをArgon2idでハッシュ化してから、そのハッ
 - ID、時刻、カウンター、Workerの公開鍵
 - 現在のレイアウト（各タブの種類・Worker・位置、ファイルタブとアーティファクトタブの表示形式、タイルとウィンドウのサイズ）
 
-デバイスコードと未完了のサインインはメモリ上にだけ存在し、Hubを再起動すると失われます。
+デバイスコード、新しいWorkerを承認するためのコード、未完了のサインインはメモリ上にだけ存在し、Hubを再起動すると失われます。
 
 1回だけ使える2つのシークレットは、ペッパーを使わないダイジェスト（SHA-256）で保存します。アカウントの回復用リンクと、Workerがすでに使用した登録キーです。どちらも長いランダムな値です。
 
@@ -65,16 +65,16 @@ LeapMuxがSSH経由でWorkerを起動したマシンは、同じファイルを`
 
 ### ブラウザー {#in-the-browser}
 
-WebブラウザーとLeapMux Desktopは、アプリをすばやく開けるようにデータを保持します。このデータは暗号化されず、サインアウトしても削除されません。
+WebブラウザーとLeapMux Desktopは、アプリをすばやく開けるようにデータを保持します。このデータは暗号化されません。データはアカウントごとに分かれています。
 
 | データ | 使用しない場合の保持期間 |
 | --- | --- |
-| 表示したメッセージとコード | 7日間。この部分はアカウントごとに分かれていません。 |
+| 表示したメッセージとコード | 7日間、またはサインアウトするまで |
 | 入力したまま送信していないメッセージ | 7日間 |
 | タブのタイトル、閉じたタブ、Workerの名前、開いたフォルダー、使用量の数値 | 30日間 |
 | Workerの鍵と、このブラウザーの設定 | 1年間 |
 
-古い項目は、LeapMuxを開いたときに削除されます。そのため、二度とLeapMuxを開かないブラウザーでは、期限どおりに削除されません。共用のコンピューターをほかの人に渡す前に、ブラウザーでHubのサイトデータを消去してください。LeapMux Desktopの場合は、「[削除する](/docs/getting-started/installation/#remove)」に記載されている、ウィンドウのフォルダーを削除してください。
+サインアウトしたときに削除されるのは、表示したメッセージとコードだけです。ほかの項目は、保持期間が過ぎた後、LeapMuxを開いたときにだけ削除されます。そのため、二度とLeapMuxを開かないブラウザーには、保持期間を過ぎても残ります。共用のコンピューターをほかの人に渡す前に、ブラウザーでHubのサイトデータを消去してください。LeapMux Desktopの場合は、「[削除する](/docs/getting-started/installation/#remove)」に記載されている、ウィンドウのフォルダーを削除してください。
 
 ## Hubの鍵ファイル {#the-key-file-of-the-hub}
 
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 その後、次の手順ですべてを使える状態に戻します。
 
 1. ブラウザーと`leapmux auth login`でサインインし直し、ユーザーにも同じ操作を依頼します。パスワードとパスキーは引き続き使えます。
-2. 各Workerを登録し直します。`leapmux admin worker deregister <worker>`で古い登録を削除し、Workerを停止します。そのマシンの`credentials.json`を削除し、[新しい登録キーで登録します](/docs/machines/outbound-worker/)。Workerには新しいIDが割り当てられます。SoloモードとLeapMux DesktopのWorkerでは、この処理が自動的に行われます。
+2. 各Workerを登録し直します。`leapmux admin worker deregister <worker>`で古い登録を削除し、Workerを停止します。そのマシンの`credentials.json`を削除し、[もう一度登録します](/docs/machines/outbound-worker/)。Workerには新しいIDが割り当てられます。SoloモードとLeapMux DesktopのWorkerでは、この処理が自動的に行われます。
 3. [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script)で、スクリプト用の新しいトークンを発行します。
 4. Confidentialアプリは、シークレットが無効になっているため、それぞれ登録し直します。
 

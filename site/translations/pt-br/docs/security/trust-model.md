@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+source_blob: 8984234edc59b5340909862ca7ecf083b7d0ce66
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -46,10 +46,7 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória d
 | As preferências da sua conta e qual dos seus clientes está ativo | Seu uso de tokens e seus custos |
 | O horário e o tamanho de cada mensagem criptografada | O conteúdo de qualquer mensagem criptografada |
 
-Dois desses itens podem revelar mais do que você espera:
-
-- **Títulos dos workspaces.** Não coloque um segredo nem o nome de um projeto confidencial em um título.
-- **O nome do seu computador.** O `leapmux auth login` e o LeapMux Desktop identificam um login com `user@host`. No caso do comando, `--device-name` define outro rótulo.
+Os títulos dos workspaces podem revelar mais do que você espera. Não coloque um segredo nem o nome de um projeto confidencial em um título.
 
 ## Do que a criptografia não protege você {#what-the-encryption-does-not-protect-you-from}
 
@@ -97,9 +94,12 @@ Em uma aba de agente ou de terminal, o comando `leapmux` não precisa de login. 
 
 - **Ele acessa** todos os workspaces do proprietário e os agentes, terminais, arquivos e abas de navegador em **todos** os Workers do proprietário.
 - **Ele não pode** administrar o Hub, alterar a senha ou o perfil da conta, registrar um Worker ou cancelar o registro de um Worker, configurar ferramentas de desenvolvedor, nem criar, renomear, arquivar ou excluir um workspace.
+- **Ele não permite que um agente decida sobre as próprias permissões.** Um agente não pode responder às próprias solicitações, alterar as próprias permissões nem enviar a si mesmo um comando de barra (slash command) que o provedor dele executa. Um terminal ou um agente que ele abriu também não pode fazer isso por ele, em nenhum Worker. O inverso é possível: um agente pode responder às solicitações de um agente que ele abriu e alterar as permissões desse agente.
 - **Ele é encerrado** quando o último agente ou terminal no Worker é fechado, ou {{< duration access-token >}} depois que o Worker o renovou pela última vez. Depois que você cancela o registro desse Worker, o token não acessa nenhum outro Worker, e ninguém pode renová-lo.
 
-Esses limites evitam acidentes. Eles não detêm um programa hostil, porque um programa assim pode usar um login que você salvou na máquina. Portanto, não rode `leapmux auth login` com permissões `admin:` em uma conta do sistema operacional que também roda agentes.
+Esses limites evitam acidentes. Eles não detêm um programa hostil, porque um programa assim pode usar um login que você salvou na máquina ou digitar em um terminal que você abriu. Portanto, não rode `leapmux auth login` com permissões `admin:` em uma conta do sistema operacional que também roda agentes.
+
+Para manter os agentes dos seus outros Workers longe de uma máquina, [desative o acesso deles](/docs/self-hosting/managing-workers/#refuse-your-other-workers) nessa máquina.
 
 Se dois projetos não devem ter acesso um ao outro, dê a cada um uma conta própria do LeapMux e um Worker próprio que rode com uma conta própria do sistema operacional.
 
@@ -113,6 +113,8 @@ No modo Solo, o Hub e um Worker rodam no seu computador, e uma única conta, com
 
 {{< callout type="warning" >}}
 Até que a conta `solo` tenha uma senha, qualquer pessoa que consiga acessar a porta pode escolher a senha e assumir o controle do seu LeapMux. Defina a senha antes de adicionar um endereço que outros computadores possam acessar.
+
+Uma página da web que você abre não pode se aproveitar disso: até que a conta tenha uma senha, o LeapMux responde somente em `localhost`, em um endereço IP e nos endereços que você configurou.
 {{< /callout >}}
 
 Se outra pessoa tiver definido a senha primeiro, substitua-a no computador que roda o LeapMux. Isso encerra o login de todos os navegadores. No LeapMux Desktop, abra **Preferences → Account** e clique em **Change Password**. Com `leapmux up`, use [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).

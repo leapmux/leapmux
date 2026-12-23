@@ -3,7 +3,7 @@ title: "Berechtigungen und Genehmigungen"
 description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
-source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
+source_blob: 7d2c00c26ba68adc84618e8cc82523efbaf78d5a
 ---
 
 Ein Agent fragt Sie, bevor er etwas tut, das sein Berechtigungsmodus nicht erlaubt. Diese Seite erklärt, was ein neuer Agent ohne Rückfrage tut, wie Sie das ändern und wie Sie dem Agent antworten.
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-Ein Agent kann seine eigenen Anfragen nicht genehmigen. Verwenden Sie für Fragen und Secrets [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Dieser Befehl fragt ein Secret mit verdeckter Eingabe ab und akzeptiert kein Secret als Teil des Befehls.
+Ein Agent kann seine eigenen Anfragen nicht genehmigen und seine eigenen Berechtigungen nicht ändern. Auch Terminals und Agents, die er geöffnet hat, können dies nicht für ihn tun. Verwenden Sie für Fragen und Secrets [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Dieser Befehl fragt ein Secret mit verdeckter Eingabe ab und akzeptiert kein Secret als Teil des Befehls.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

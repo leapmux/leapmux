@@ -3,7 +3,7 @@ title: "Proxy inverso"
 description: "Dé a su Hub de LeapMux una dirección HTTPS con Caddy, nginx, Traefik, HAProxy o Apache: archivos probados, ajustes del Hub y comprobaciones."
 type: docs
 weight: 6
-source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
+source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
 ---
 
 El Hub no ofrece HTTPS por sí mismo. Coloque un proxy inverso delante de él, y los usuarios y los Workers se conectarán a `https://hub.example.com`. Esta página contiene archivos de configuración probados para cinco proxies.
@@ -13,6 +13,7 @@ Si todavía no tiene un proxy, use Caddy. Obtiene y renueva el certificado autom
 ## Antes de empezar {#before-you-start}
 
 - **El Hub está en ejecución y tiene un administrador.** La primera persona que abre un Hub nuevo se convierte en su administrador. Cree su cuenta antes de permitir el acceso al Hub, por ejemplo con [`leapmux recover create-admin`](/docs/self-hosting/recover/).
+- **Hasta que el Hub tenga un administrador,** responde solo en una dirección IP, en `localhost`, en un nombre de host de su opción `listen` y en su dirección pública. En cualquier otro nombre de host, responde con el estado `421`.
 - **El Hub tiene su propio nombre de host,** como `hub.example.com`, y la entrada DNS apunta a su servidor. Una ruta como `https://example.com/leapmux` no funciona.
 - **Los puertos 80 y 443 están abiertos** en el firewall del servidor.
 
@@ -109,11 +110,11 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 Abra `https://hub.example.com` e inicie sesión como administrador. Haga clic en el botón **Menu**, en la parte superior izquierda, y seleccione **Preferences…**. Después, cambie tres ajustes en **Administration**, en este orden:
 
-1. En **General**, asigne a **Public base URL** el valor `https://hub.example.com`. El Hub lo usa en los correos electrónicos y en el comando para registrar un Worker.
-2. En **General**, active **Secure cookies**. Esta acción cierra la sesión de todos los usuarios, también la suya. Vuelva a iniciar sesión y abra de nuevo las preferencias.
+1. En **General**, asigne a **Public base URL** el valor `https://hub.example.com`. El Hub lo usa en los correos electrónicos y en el comando para registrar un Worker. A partir de ese momento, también usa cookies seguras en esta dirección. Esto cierra la sesión de todos los usuarios, también la suya. Vuelva a iniciar sesión y abra de nuevo las preferencias.
+2. En **General**, active **Secure cookies**. A partir de entonces, el Hub las usa también en todas las demás direcciones.
 3. En **Network Access**, busque **Trusted reverse proxies**. Haga clic en **Add → IP Address or Range** y escriba `127.0.0.1`. Añada `::1` del mismo modo y haga clic en **Apply**. El Hub conoce ahora la dirección real de cada usuario. Si el Hub se ejecuta en un contenedor, o si el proxy está en otra máquina, use la dirección que se indica en [Otros tipos de instalación](#other-setups).
 
-No empiece por los proxies de confianza. Mientras **Secure cookies** está desactivado, ese paso cierra la sesión de todos los usuarios que acceden a LeapMux a través del proxy, también la suya, antes de que se guarden los otros dos ajustes.
+No empiece por los proxies de confianza. Ese paso cerraría la sesión de todos los usuarios que acceden a LeapMux a través del proxy, también la suya, antes de que se guardaran los otros dos ajustes.
 
 Si no ve estas páginas, haga clic en **Unlock Administration…** y verifique su identidad.
 
@@ -127,13 +128,14 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-### Comprobar HTTPS, HTTP/2 y la protección de `/metrics` {#verify-https-http2-and-metrics-protection}
+Los archivos de esta página escriben `X-Forwarded-For`, que el Hub lee de forma predeterminada. Para un proxy que escribe `Forwarded`, consulte [Cómo lee el Hub los encabezados](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers).
 
-Ejecute esto en otro equipo. El primer comando muestra `2 200`: la aplicación web responde por HTTP/2. El segundo muestra `404` o `403`: nadie puede leer las métricas desde el exterior.
+### Comprobar HTTPS y HTTP/2 {#verify-https-and-http2}
+
+Ejecute esto en otro equipo. El comando muestra `2 200`: la aplicación web responde por HTTP/2.
 
 ```bash
 curl -s -o /dev/null -w '%{http_version} %{http_code}\n' https://hub.example.com/
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ```
 
 ### Registrar e iniciar un Worker a través del proxy {#register-and-start-a-worker-through-the-proxy}
@@ -150,7 +152,6 @@ Si usa otro proxy, o si modifica un archivo, respete estas reglas:
 - **Espere al menos un minuto** antes de cerrar una conexión inactiva. El Hub envía un ping cada 10 segundos, por lo que una conexión en buen estado nunca permanece inactiva tanto tiempo.
 - **Conserve el encabezado `Host`.** El Hub rechaza un WebSocket cuando su `Host` es distinto de la dirección que aparece en el navegador.
 - **Elimine los encabezados `Forwarded` y `X-Forwarded-*` que envíe el cliente,** y vuelva a establecerlos a partir de la conexión real. De lo contrario, un cliente podría enviar una dirección falsa.
-- **Bloquee `/metrics`.** El Hub muestra allí sus métricas sin necesidad de iniciar sesión. Configure su herramienta de supervisión para que lea `http://127.0.0.1:4327/metrics` en el propio servidor.
 - **Permita solicitudes de hasta 16 MiB.** El valor predeterminado de nginx es 1 MiB, por lo que el archivo de configuración desactiva ese límite. El Hub tiene su propio límite.
 - **Use HTTP/1.1 para la conexión con el Hub.** Los navegadores pueden usar HTTP/2 para la conexión con el proxy.
 

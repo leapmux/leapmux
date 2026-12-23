@@ -3,7 +3,7 @@ title: "탭 안에서 쓰는 명령"
 description: "LeapMux의 탭이 에이전트나 스크립트에 제공하는 것(leapmux 명령, 로그인, 임시 파일용 폴더)과 탭에서 할 수 없는 일을 설명합니다."
 type: docs
 weight: 5
-source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+source_blob: d77c38c9bb6c4a0ce450bfa419a4df7acd7bc108
 ---
 
 LeapMux의 탭에서 실행되는 에이전트나 스크립트는 아무런 설정 없이 `leapmux` 명령을 쓸 수 있습니다. 이 페이지에서는 탭이 명령에 무엇을 제공하고 무엇을 거부하는지, 그리고 스크립트가 작업 상황을 사용자에게 알리는 방법을 설명합니다.
@@ -34,7 +34,7 @@ LeapMux는 이 정보를 `LEAPMUX_CONTROL_TAB_ID` 같은 환경 변수로 전달
 - **사용자 계정:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`는 탭의 자격 증명을 사용하지 않습니다. LeapMux가 Solo 모드로 실행되는 컴퓨터에서는 작동합니다. 다른 컴퓨터에서 쓰려면 그 컴퓨터에서 `leapmux auth login`을 먼저 실행해야 합니다. 그 뒤에는 그 컴퓨터의 에이전트도 이 로그인을 사용할 수 있습니다.
 - **다른 Hub:** `leapmux browser`, `leapmux artifact publish`, `leapmux artifact revise`는 이 탭을 대신해 동작하므로 `--hub`를 거부합니다. 다른 명령에 `--hub`를 쓰면 사용자 본인의 로그인을 사용합니다.
 - **SSH 컴퓨터:** `leapmux ssh list`와 `leapmux ssh get`만 작동합니다. `--ssh`를 쓰는 명령은 이미 연결된 컴퓨터만 사용할 수 있습니다.
-- **자신의 질문과 승인 요청:** 에이전트는 자신이 한 질문과 승인 요청에 스스로 답할 수 없습니다.
+- **자신의 권한:** 에이전트는 자신이 한 질문과 승인 요청에 스스로 답할 수 없습니다. 자신의 모델과 추론 강도는 바꿀 수 있지만, 권한은 바꿀 수 없습니다. `/clear`와 `/compact`를 제외하면 자신에게 슬래시 명령을 보낼 수도 없습니다. 그 에이전트가 연 터미널이나 다른 에이전트도 이 중 어느 것도 대신 해 줄 수 없습니다.
 - **자기 자신:** 탭은 `--allow-self`를 쓸 때만 자신을 닫거나 다시 시작할 수 있습니다.
 
 이 자격 증명으로 접근할 수 있는 범위는 [신뢰 모델](/docs/security/trust-model/)에서 설명합니다.

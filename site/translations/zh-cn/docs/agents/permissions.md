@@ -3,7 +3,7 @@ title: "权限与审批"
 description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
-source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
+source_blob: 7d2c00c26ba68adc84618e8cc82523efbaf78d5a
 ---
 
 智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-智能体不能批准自己的请求。对于问题和机密信息，请使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。该命令会在隐藏输入内容的提示符处要求输入机密信息，并拒绝直接写在命令中的机密信息。
+智能体不能批准自己的请求，也不能更改自己的权限。它打开的终端或智能体也不能代它执行这些操作。对于问题和机密信息，请使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。该命令会在隐藏输入内容的提示符处要求输入机密信息，并拒绝直接写在命令中的机密信息。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 

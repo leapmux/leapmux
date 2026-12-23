@@ -93,7 +93,7 @@ In an agent or a terminal tab, the `leapmux` command needs no sign-in. The Worke
 
 - **It reaches** all workspaces of the owner, and the agents, terminals, files, and browser tabs on **every** Worker of the owner.
 - **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace.
-- **It cannot give permissions to an agent that asks for itself.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. The same is true for the terminals and the agents that it opened, on every Worker.
+- **It does not let an agent decide about its own permissions.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. A terminal or an agent that it opened cannot do this for it either, on any Worker. The other direction works: an agent can answer the prompts of an agent that it opened, and change the permissions of that agent.
 - **It ends** when the last agent or terminal on the Worker closes, or {{< duration access-token >}} after the Worker last renewed it. After you deregister this Worker, the token reaches no other Worker, and nobody can renew it.
 
 These limits prevent accidents. They do not stop a hostile program, because such a program can use a sign-in that you saved on the machine, or type into a terminal that you opened. Therefore, do not run `leapmux auth login` with `admin:` permissions under an operating system account that also runs agents.

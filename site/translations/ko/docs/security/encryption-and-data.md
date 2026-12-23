@@ -3,7 +3,7 @@ title: "암호화와 데이터"
 description: "LeapMux가 Hub, Worker, 브라우저에 저장하는 데이터, 그중 암호화하는 것, 키 파일을 보호하는 방법, 키를 교체하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
+source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
 ---
 
 이 페이지에서는 LeapMux가 디스크에 저장하는 데이터의 목록과 각 데이터를 보호하는 방법, 그리고 Hub의 키를 바꾸는 방법을 설명합니다. Hub를 거쳐 전송되는 데이터에 대해서는 [신뢰 모델](/docs/security/trust-model/)을 참고하세요.
@@ -37,7 +37,7 @@ Hub는 비밀번호를 Argon2id로 해시한 다음 그 해시를 암호화합�
 - ID, 시각, 카운터, Worker의 공개 키
 - 현재 레이아웃: 각 탭의 종류·Worker·위치, 파일 탭과 아티팩트 탭의 보기 방식, 타일과 창의 크기
 
-기기 코드와 완료되지 않은 로그인은 메모리에만 있으며, Hub를 다시 시작하면 사라집니다.
+기기 코드, 새 Worker의 코드, 완료되지 않은 로그인은 메모리에만 있으며, Hub를 다시 시작하면 사라집니다.
 
 한 번만 쓸 수 있는 시크릿 두 가지는 페퍼 없이 다이제스트(SHA-256)로 저장합니다. 계정 복구 링크와, Worker가 이미 사용한 등록 키입니다. 둘 다 긴 무작위 값입니다.
 
@@ -65,16 +65,16 @@ LeapMux가 SSH로 연결해 Worker를 시작한 컴퓨터는 같은 파일을 `~
 
 ### 브라우저 {#in-the-browser}
 
-웹 브라우저와 LeapMux Desktop은 앱이 빠르게 열리도록 데이터를 보관합니다. 이 데이터는 암호화되지 않으며, 로그아웃해도 삭제되지 않습니다.
+웹 브라우저와 LeapMux Desktop은 앱이 빠르게 열리도록 데이터를 보관합니다. 이 데이터는 암호화되지 않습니다. 데이터는 계정마다 따로 보관됩니다.
 
 | 데이터 | 사용하지 않을 때 남아 있는 기간 |
 | --- | --- |
-| 이미 본 메시지와 코드 | 7일. 이 부분은 계정별로 분리되지 않습니다. |
+| 이미 본 메시지와 코드 | 7일, 또는 로그아웃할 때까지 |
 | 작성했지만 보내지 않은 메시지 | 7일 |
 | 탭 제목, 닫은 탭, Worker 이름, 열었던 폴더, 사용량 수치 | 30일 |
 | Worker의 키와 이 브라우저의 설정 | 1년 |
 
-LeapMux는 사용자가 앱을 열 때 오래된 항목을 삭제합니다. 따라서 LeapMux를 다시 열지 않는 브라우저에서는 제때 삭제할 수 없습니다. 공용 컴퓨터를 다른 사람에게 넘기기 전에 브라우저에서 Hub의 사이트 데이터를 지우세요. LeapMux Desktop의 경우 창 데이터가 있는 폴더를 삭제하세요. 폴더 목록은 [제거](/docs/getting-started/installation/#remove)에 있습니다.
+로그아웃하면 이미 본 메시지와 코드만 삭제됩니다. 그 밖의 항목은 기간이 지난 뒤 사용자가 LeapMux를 열 때만 삭제됩니다. 따라서 LeapMux를 다시 열지 않는 브라우저에는 더 오래 남아 있습니다. 공용 컴퓨터를 다른 사람에게 넘기기 전에 브라우저에서 Hub의 사이트 데이터를 지우세요. LeapMux Desktop의 경우 창 데이터가 있는 폴더를 삭제하세요. 폴더 목록은 [제거](/docs/getting-started/installation/#remove)에 있습니다.
 
 ## Hub의 키 파일 {#the-key-file-of-the-hub}
 
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 그런 다음 모든 것을 복구하세요.
 
 1. 브라우저와 `leapmux auth login`으로 다시 로그인하고, 다른 사용자에게도 똑같이 하도록 알리세요. 비밀번호와 패스키는 그대로 작동합니다.
-2. 각 Worker를 다시 등록하세요. `leapmux admin worker deregister <worker>`로 이전 항목을 제거하고 Worker를 중지하세요. 그 컴퓨터에서 `credentials.json`을 삭제하고 [새 등록 키로 등록하세요](/docs/machines/outbound-worker/). 그러면 새 ID가 부여됩니다. Solo 모드와 LeapMux Desktop의 Worker는 이 과정을 스스로 처리합니다.
+2. 각 Worker를 다시 등록하세요. `leapmux admin worker deregister <worker>`로 이전 항목을 제거하고 Worker를 중지하세요. 그 컴퓨터에서 `credentials.json`을 삭제하고 [다시 등록하세요](/docs/machines/outbound-worker/). 그러면 새 ID가 부여됩니다. Solo 모드와 LeapMux Desktop의 Worker는 이 과정을 스스로 처리합니다.
 3. [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script)로 스크립트에 쓸 새 토큰을 발급하세요.
 4. Confidential 앱은 시크릿이 무효가 되었으므로 하나씩 다시 등록하세요.
 

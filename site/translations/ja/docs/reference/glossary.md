@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
+source_blob: e1c5ba97ebfab649a3575e3bf5c59cb38a317999
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -202,7 +202,7 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ### Registration key（登録キー） {#registration-key}
 
-1台のマシンがHubに参加することを許可するキーです。使えるのは1回だけで、有効期間は5分間です。キーを表示するダイアログを開いている間は、有効期間が延長されます。「[SSHで接続できないマシンを追加する](/docs/machines/outbound-worker/#get-the-commands)」を参照してください。
+ブラウザーでの承認なしで、1台のマシンがHubに参加することを許可するキーです。スクリプトで使います。使えるのは1回だけで、有効期間は5分間です。「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
 
 ## S {#s}
 

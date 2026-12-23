@@ -3,7 +3,7 @@ title: "컨테이너에서 실행하기"
 description: "Docker나 Compose로 LeapMux Hub 또는 Worker를 실행하는 방법입니다. 관리자를 먼저 만들고, 이미지에 코딩 에이전트를 추가하고, 데이터를 보존하고, 사용자를 설정합니다."
 type: docs
 weight: 4
-source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
+source_blob: fcf8c4fd1244af2c9c78dc3829f3ccef842c0c2d
 ---
 
 이 페이지에서는 [Hub나 Worker, 또는 둘 다](/docs/self-hosting/run-modes/)를 컨테이너에서 실행하는 방법을 설명합니다. 이미지(`{{< container-image >}}`)는 공개되어 있으며 x64와 ARM64를 지원합니다.
@@ -127,15 +127,14 @@ docker build -t my-leapmux .
 
 Worker가 Hub에 연결하므로, Worker의 컨테이너는 포트를 게시하지 않습니다.
 
-1. LeapMux의 **Workers** 섹션에서 **+**\ 를 클릭하세요. 대화 상자에 등록 키가 있으므로 열어 두세요.
-2. 임시 컨테이너에서 Worker를 등록하세요. 주소와 키는 대화 상자에서 복사하세요.
+1. 임시 컨테이너에서 Worker를 등록하세요.
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
-     leapmux daemon worker register --hub https://hub.example.com \
-     --registration-key <key> --name docker-1
+     leapmux daemon worker register --hub https://hub.example.com --name docker-1
    ```
 
+2. 명령이 출력하는 주소를 열고 **Approve**를 클릭하세요.
 3. 같은 볼륨으로 Worker를 시작하세요.
 
    ```bash

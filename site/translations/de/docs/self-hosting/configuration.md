@@ -3,7 +3,7 @@ title: "Konfiguration"
 description: "Legen Sie die Optionen eines LeapMux-Hubs oder -Workers fest, sehen Sie, welcher Wert gilt, und wählen Sie Adressen, Proxys, Datenbank und Limits."
 type: docs
 weight: 5
-source_blob: 1d82b7682a87784989e3166c40a094e73c402f13
+source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
 ---
 
 Diese Anleitung zeigt, wo Sie eine Option eines Hubs oder eines Workers festlegen und welcher Wert gilt, wenn Sie sie zweimal festlegen. Danach hilft sie Ihnen, die Adressen, die Datenbank und die Limits eines Hubs zu wählen. Die [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/) führt jede Option auf.
@@ -155,7 +155,7 @@ Fügen Sie die Adresse des Proxys unter **Preferences → Administration → Net
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-Der Hub verwendet dann die tatsächliche Adresse für seine Ratenlimits und in der Liste der Sitzungen. Außerdem weiß er, dass der Benutzer über HTTPS verbunden ist, und setzt sichere Cookies. Wenn **Secure cookies** deaktiviert ist, müssen sich deshalb alle Personen, die LeapMux über diesen Proxy verwenden, erneut anmelden. Aktivieren Sie die Einstellung also zuerst, in [der Reihenfolge der Proxy-Seite](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+Der Hub verwendet dann die tatsächliche Adresse für seine Ratenlimits und in der Liste der Sitzungen. Außerdem weiß er, dass der Benutzer über HTTPS verbunden ist, und setzt sichere Cookies. Alle Personen, deren Anmeldung noch kein sicheres Cookie hat, müssen sich dann erneut anmelden. Legen Sie also zuerst die öffentliche Adresse fest, in [der Reihenfolge der Proxy-Seite](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 Sie können einen Eintrag in diesen Formen schreiben:
 
@@ -176,9 +176,10 @@ Die Adressbereiche der beiden Anbieter sind Teil von LeapMux. LeapMux lädt kein
 
 ### Wie der Hub die Header liest {#how-the-hub-reads-the-headers}
 
-- Der Hub liest `Forwarded`, wenn dieser Header vorhanden ist. Andernfalls liest er `X-Forwarded-For` und `X-Forwarded-Proto`.
-- Er liest die Liste der Adressen von rechts nach links und nimmt die erste Adresse, der Sie nicht vertrauen.
-- Wenn der Header fehlerhaft ist oder wenn Sie jeder Adresse darin vertrauen, kennt der Hub die Adresse des Benutzers nicht. Er versucht es nicht mit dem anderen Header.
+- Der Hub liest nur den Header, den `trusted_proxy_header` auswählt. Der Standard ist `X-Forwarded-For` zusammen mit `X-Forwarded-Proto`. Diese Header schreiben die meisten Proxys.
+- Wenn Ihr Proxy stattdessen `Forwarded` schreibt, wählen Sie diesen Header unter **Preferences → Administration → Network Access → Header of the trusted proxies** oder mit `leapmux admin settings set trusted_proxy_header forwarded` aus. Ihr Proxy muss diesen Header ersetzen. Andernfalls kann ein Client seine Adresse selbst bestimmen.
+- Der Hub liest die Liste der Adressen von rechts nach links und nimmt die erste Adresse, der Sie nicht vertrauen.
+- Wenn der Header fehlerhaft ist oder wenn Sie jeder Adresse darin vertrauen, kennt der Hub die Adresse des Benutzers nicht. Er versucht es nie mit dem anderen Header.
 
 ## Eine Datenbank wählen {#choose-a-database}
 
@@ -212,13 +213,11 @@ Dieser Befehl erlaubt 64 Verbindungen. `0` deaktiviert ein Limit.
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-Die Metriken `leapmux_connections_refused_total` und `leapmux_worker_admissions_refused_total` zählen die Ablehnungen.
-
 Der Hub begrenzt auch den Arbeitsspeicher, den langsame Verbindungen belegen können. Er wählt den Wert selbst. Wann Sie ihn ändern sollten, erklärt der Abschnitt [Arbeitsspeicher für langsame Verbindungen](/docs/self-hosting/configuration-reference/#memory-for-slow-connections).
 
 ## Verwandte Seiten {#related}
 
-- [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/): alle Schlüssel, Befehlszeilenoptionen, Einstellungen und Metriken.
+- [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/): alle Schlüssel, Befehlszeilenoptionen und Einstellungen.
 - [Reverse-Proxy](/docs/self-hosting/reverse-proxy/): HTTPS vor dem Hub, mit getesteten Dateien.
 - [Als Dienst ausführen](/docs/self-hosting/services/): einen Hintergrunddienst starten, stoppen und ändern.
 - [Vertrauensmodell](/docs/security/trust-model/): was der Hub sehen kann.

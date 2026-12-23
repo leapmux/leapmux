@@ -4,7 +4,7 @@ description: "O protocolo entre o aplicativo e um Worker, para quem o avalia: ha
 type: docs
 weight: 5
 llms_full: false
-source_blob: 29a87ee1d4697286c4d7f8eae2dc895ac986db26
+source_blob: 3856924334d956547be99a2195612644de140caa
 ---
 
 Esta página especifica o canal criptografado entre um cliente e um Worker. Ela se destina a quem avalia o protocolo. Para saber o que o canal protege na prática, leia primeiro a página [Modelo de confiança](/docs/security/trust-model/).
@@ -57,7 +57,13 @@ O hash do handshake abrange os valores a seguir, portanto uma alteração em um 
 - As três chaves públicas estáticas do Worker
 - Todas as mensagens do handshake
 
-O Worker assina esse hash em um domínio de assinatura separado. O cliente verifica a assinatura antes de usar a sessão. Cada quadro posterior autentica o ID do canal, o ID de correlação e os sinalizadores dele.
+O Worker assina esse hash em um domínio de assinatura separado. O cliente verifica a assinatura antes de usar a sessão. Cada quadro posterior autentica o próprio ID de canal e os próprios sinalizadores.
+
+### O que um quadro mostra {#what-a-frame-shows}
+
+O Hub lê duas partes de cada quadro: o ID do canal e um sinalizador que marca as partes de uma mensagem dividida. Ele precisa desses dados para retransmitir o quadro e para limitar o tamanho de uma mensagem.
+
+O ID de correlação, que associa uma solicitação à resposta dela, fica dentro da parte criptografada. Portanto, o Hub não consegue ver qual resposta pertence a qual solicitação. Ele ainda vê o tamanho e o horário de cada quadro.
 
 ### Modo {#mode}
 
@@ -73,7 +79,7 @@ O handshake não autentica o cliente. O Hub autentica o chamador e informa ao Wo
 
 | Propriedade | Valor | Efeito |
 | --- | --- | --- |
-| Texto não criptografado em um quadro | 65.519 bytes | O LeapMux divide uma mensagem maior em vários quadros. |
+| Bytes da mensagem em um quadro | 65.511 bytes | O LeapMux divide uma mensagem maior em vários quadros. |
 | Mensagens com uma mesma chave, limite flexível | 2³¹ − 1 | O cliente substitui a chave. |
 | Mensagens com uma mesma chave, limite rígido | 2³² − 1 | A criptografia e a descriptografia falham. |
 | Idade de uma chave | 1 hora | O cliente substitui a chave. |

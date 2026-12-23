@@ -5,7 +5,7 @@ type: docs
 weight: 8
 sidebar:
   open: false
-source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
+source_blob: 68737c3f14eaf8338059704d289edaa16fb8d383
 ---
 
 Esta sección está dirigida a la persona que administra un Hub, el servidor al que se conectan sus propias máquinas o los miembros de un equipo de trabajo. Si usa LeapMux en un solo equipo, con LeapMux Desktop o `leapmux up`, no la necesita.
@@ -26,7 +26,7 @@ Empiece por [Alojar un Hub en su servidor](/docs/guides/host-a-hub/), una guía 
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="Configuración" icon="cog" subtitle="Dónde definir una opción, qué valor prevalece y qué base de datos elegir." >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="Referencia de configuración" icon="document-text" subtitle="Todas las opciones, ajustes, endpoints de comprobación de estado y métricas." >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="Referencia de configuración" icon="document-text" subtitle="Todas las opciones, ajustes y endpoints de comprobación de estado." >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="Proxy inverso" icon="globe-alt" subtitle="HTTPS con Caddy, nginx, Traefik, HAProxy o Apache." >}}
 {{< /cards >}}
 

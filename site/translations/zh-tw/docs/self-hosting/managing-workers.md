@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
+source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -13,14 +13,14 @@ Worker 是機器上的 LeapMux 程式，負責在該機器上執行代理程式�
 規劃時，請先了解下列三點：
 
 - **Worker 會主動連線至 Hub。**\ 不會有任何連線連入 Worker，因此機器不需要開放連接埠。Worker 可以在防火牆後方與私人網路中運作。
-- **一個 Worker 只屬於一個帳號，**\ 也就是建立其註冊金鑰的帳號。其他使用者都無法使用該 Worker，即使是管理員也一樣。在團隊中，每個人各自註冊自己的 Worker。
+- **一個 Worker 只屬於一個帳號，**\ 也就是核准其代碼或建立其註冊金鑰的帳號。其他使用者都無法使用該 Worker，即使是管理員也一樣。在團隊中，每個人各自註冊自己的 Worker。
 - **代理程式以 Worker 的作業系統帳號執行。**\ 代理程式可以讀取並變更此帳號能存取的所有內容。請使用獨立的帳號，該帳號不得為 `root`，且無法在不輸入密碼的情況下使用 `sudo`。如需檢查方式的說明，請參閱[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)。
 
 LeapMux Desktop 與 `leapmux up` 都內建 Worker，該 Worker 不需要註冊。
 
 ## 透過指令碼註冊 {#register-from-a-script}
 
-機器（此處為 `build-box`）上必須已[安裝](/docs/getting-started/installation/) `leapmux` 命令。請在您自己的電腦上執行下列命令。執行之前，請先在該電腦上登入將會使用此 Worker 的帳號：
+新機器由使用者在瀏覽器中核准。指令碼則改用註冊金鑰。機器（此處為 `build-box`）上必須已[安裝](/docs/getting-started/installation/) `leapmux` 命令。請在您自己的電腦上執行下列命令。執行之前，請先在該電腦上登入將會使用此 Worker 的帳號：
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -29,8 +29,9 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **金鑰**只能使用一次，有效期間為 5 分鐘。`--registration-key-stdin` 會從標準輸入讀取金鑰，因此金鑰不會出現在處理程序清單中，也不會出現在 shell 的歷程記錄中。
-- **第二個命令**會安裝並啟動服務。`--yes` 表示同意安裝服務。在 macOS 與 Linux 上，`sudo` 仍可能要求輸入密碼，而 `ssh -t` 可讓您輸入密碼。
+- **第一個命令**會要求您在瀏覽器中證明身分，除非您最近已經證明過。如果指令碼要在您不在場時執行，請事先執行一次 `leapmux worker key create`，並證明您的身分。每次證明身分的有效期間為 {{< duration elevation-window >}}，因此如果指令碼在此之後才執行，您必須再次證明身分。請參閱[權限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
+- **金鑰**只能使用一次，有效期間為 5 分鐘。`--registration-key-stdin` 會從標準輸入讀取金鑰，因此金鑰不會出現在處理程序清單中，也不會出現在 shell 的歷程記錄中。沒有任何旗標可以直接指定金鑰本身。
+- **最後一個命令**會安裝並啟動服務。`--yes` 表示同意安裝服務。在 macOS 與 Linux 上，`sudo` 仍可能要求輸入密碼，而 `ssh -t` 可讓您輸入密碼。
 - **如果 `ssh` 找不到**機器上的 `leapmux`，請指定程式的完整路徑。
 
 接著使用 `leapmux worker ping name:build-box` 檢查連線。如果第一個命令顯示錯誤，請參閱[註冊失敗時](/docs/machines/outbound-worker/#when-registration-fails)。
@@ -65,12 +66,12 @@ Worker 會將下列檔案存放在資料目錄中，預設為 `~/.local/share/le
 
 變更 Hub 的位址，或為 Worker 更換新的金鑰時，也採用相同的步驟。此 Worker 之後會被視為全新的 Worker，舊的分頁不會移轉過去。Worker 上的代理程式與 shell 都會結束。
 
-請先在新的 Hub 上[建立註冊金鑰](/docs/machines/outbound-worker/#get-the-commands)，然後在機器上執行下列命令：
+在機器上執行下列命令。第三個命令會輸出一個位址。請先在該位址[核准代碼](/docs/machines/outbound-worker/#approve-the-code)，再啟動 Worker：
 
 ```bash
 leapmux daemon worker stop
 leapmux daemon worker deregister
-leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
@@ -106,6 +107,20 @@ Worker 可以[透過 SSH](/docs/machines/ssh-hosts/) 連線至其他機器。此
 | LeapMux 透過 SSH 啟動的 Worker | 否 | 否 |
 
 若要使用其他 SSH 檔案，請設定變數 `LEAPMUX_SSH_CONFIG` 與 `LEAPMUX_SSH_KNOWN_HOSTS`。在無法存取網際網路的環境中，`LEAPMUX_SSH_WORKER_BINARY` 用來指定 LeapMux 要複製到其他機器的程式。如需這些變數的清單，請參閱 [CLI 參考資料](/docs/reference/cli-reference/)。對於背景服務，請將這些變數寫入服務的[環境檔案](/docs/self-hosting/services/)。
+
+## 拒絕來自您其他 Worker 的存取 {#refuse-your-other-workers}
+
+在您任何一個 Worker 上執行的代理程式與終端機，都可以使用您帳號的其他所有 Worker，並在這些 Worker 上讀取檔案、開啟終端機與啟動代理程式。如果某台機器不得讓這些代理程式與終端機存取，請在該機器上停用此功能：
+
+```bash
+leapmux daemon worker start --accept-worker-calls=false
+```
+
+您也可以在 Worker 的設定檔中加入 `accept_worker_calls: false`。若為 [`solo` 的 Worker](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev)，請將此設定加入 `solo.yaml`。
+
+此後，這個 Worker 會拒絕其他 Worker 上的代理程式或終端機所傳來的所有命令，也會拒絕通道。您仍然可以在應用程式中使用這個 Worker，也可以在 LeapMux 以外透過 `leapmux` 命令使用。這個 Worker 上的代理程式仍然可以使用您的其他 Worker。若也要防止這種情況，請在其他 Worker 上停用此選項。
+
+LeapMux 透過 SSH 啟動的 Worker 沒有此選項。
 
 ## Worker 如何維持連線 {#how-a-worker-keeps-its-connection}
 

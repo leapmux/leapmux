@@ -4,7 +4,7 @@ description: "Le protocole entre l’application et un Worker, pour son évaluat
 type: docs
 weight: 5
 llms_full: false
-source_blob: 29a87ee1d4697286c4d7f8eae2dc895ac986db26
+source_blob: 3856924334d956547be99a2195612644de140caa
 ---
 
 Cette page spécifie le canal chiffré entre un client et un Worker. Elle s’adresse aux personnes qui évaluent le protocole. Pour savoir ce que le canal protège en pratique, lisez d’abord la page [Modèle de confiance](/docs/security/trust-model/).
@@ -57,7 +57,13 @@ Le hachage du handshake couvre les valeurs suivantes, de sorte que la modificati
 - Les trois clés publiques statiques du Worker
 - Chaque message du handshake
 
-Le Worker signe ce hachage dans un domaine de signature distinct. Le client vérifie la signature avant d’utiliser la session. Chaque trame ultérieure authentifie son ID de canal, son ID de corrélation et ses indicateurs.
+Le Worker signe ce hachage dans un domaine de signature distinct. Le client vérifie la signature avant d’utiliser la session. Chaque trame ultérieure authentifie son ID de canal et ses indicateurs.
+
+### Ce que montre une trame {#what-a-frame-shows}
+
+Le Hub lit deux éléments de chaque trame : l’ID de canal, et un indicateur qui marque les parties d’un message fragmenté. Il en a besoin pour transmettre la trame et pour limiter la taille d’un message.
+
+L’ID de corrélation, qui associe une requête à sa réponse, se trouve dans la partie chiffrée. Le Hub ne peut donc pas voir quelle réponse correspond à quelle requête. Il voit tout de même la taille et l’heure de chaque trame.
 
 ### Mode {#mode}
 
@@ -73,7 +79,7 @@ Le handshake n’authentifie pas le client. Le Hub authentifie l’appelant et c
 
 | Propriété | Valeur | Effet |
 | --- | --- | --- |
-| Texte en clair dans une trame | 65 519 octets | LeapMux divise un message plus grand en plusieurs trames. |
+| Données du message dans une trame | 65 511 octets | LeapMux divise un message plus grand en plusieurs trames. |
 | Messages avec une même clé, limite souple | 2³¹ − 1 | Le client remplace la clé. |
 | Messages avec une même clé, limite stricte | 2³² − 1 | Le chiffrement et le déchiffrement échouent. |
 | Âge d’une clé | 1 heure | Le client remplace la clé. |

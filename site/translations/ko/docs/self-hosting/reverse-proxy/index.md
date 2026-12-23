@@ -3,7 +3,7 @@ title: "리버스 프록시"
 description: "Caddy, nginx, Traefik, HAProxy, Apache로 LeapMux Hub에 HTTPS 주소를 만드는 방법입니다. 테스트를 마친 설정 파일, Hub 설정, 확인 방법을 제공합니다."
 type: docs
 weight: 6
-source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
+source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
 ---
 
 Hub는 HTTPS를 직접 제공하지 않습니다. Hub 앞에 리버스 프록시를 두면 사용자와 Worker가 `https://hub.example.com`에 연결합니다. 이 페이지에는 다섯 가지 프록시에서 테스트를 마친 설정 파일이 있습니다.
@@ -13,6 +13,7 @@ Hub는 HTTPS를 직접 제공하지 않습니다. Hub 앞에 리버스 프록시
 ## 시작하기 전에 {#before-you-start}
 
 - **Hub가 실행 중이고 관리자가 있어야 합니다.** 새 Hub를 처음 여는 사람이 관리자가 됩니다. Hub를 공개하기 전에 자신의 계정을 만드세요. 예를 들면 [`leapmux recover create-admin`](/docs/self-hosting/recover/)으로 만들 수 있습니다.
+- **관리자가 생기기 전까지** Hub는 IP 주소, `localhost`, `listen` 옵션에 있는 호스트 이름, 그리고 Hub의 공개 주소로 접속할 때만 응답합니다. 그 밖의 모든 호스트 이름으로 접속하면 상태 `421`로 응답합니다.
 - **Hub에 전용 호스트 이름이 있어야 합니다.** `hub.example.com` 같은 이름이며, 그 DNS 항목이 서버를 가리켜야 합니다. `https://example.com/leapmux` 같은 경로로는 작동하지 않습니다.
 - **서버의 방화벽에서 80 포트와 443 포트가 열려 있어야 합니다.**
 
@@ -109,11 +110,11 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 `https://hub.example.com`을 열고 관리자로 로그인하세요. 왼쪽 위에 있는 **Menu** 버튼을 클릭하고 **Preferences…**\ 를 선택하세요. 그런 다음 **Administration** 아래에 있는 설정 세 가지를 다음 순서로 변경하세요.
 
-1. **General**에서 **Public base URL**을 `https://hub.example.com`으로 설정하세요. Hub는 이 주소를 이메일과 Worker 등록 명령에 사용합니다.
-2. **General**에서 **Secure cookies**를 켜세요. 그러면 자신을 포함한 모든 사용자가 로그아웃됩니다. 다시 로그인하고 환경설정을 다시 여세요.
+1. **General**에서 **Public base URL**을 `https://hub.example.com`으로 설정하세요. Hub는 이 주소를 이메일과 Worker 등록 명령에 사용합니다. 또한 이때부터 이 주소에서 보안 쿠키를 사용합니다. 그러면 자신을 포함한 모든 사용자가 로그아웃됩니다. 다시 로그인하고 환경설정을 다시 여세요.
+2. **General**에서 **Secure cookies**를 켜세요. 그러면 Hub는 다른 모든 주소에서도 보안 쿠키를 사용합니다.
 3. **Network Access**에서 **Trusted reverse proxies**를 찾으세요. **Add → IP Address or Range**를 클릭하고 `127.0.0.1`을 입력하세요. 같은 방법으로 `::1`을 추가하고 **Apply**를 클릭하세요. 이제 Hub가 각 사용자의 실제 주소를 알 수 있습니다. Hub를 컨테이너에서 실행하거나 프록시가 다른 컴퓨터에 있다면 [다른 구성](#other-setups)에 나오는 주소를 사용하세요.
 
-신뢰하는 프록시부터 설정하지 마세요. **Secure cookies**가 꺼진 상태에서 그 단계를 먼저 하면, 나머지 두 설정을 저장하기도 전에 자신을 포함해 프록시를 통해 LeapMux를 쓰는 모든 사용자가 로그아웃됩니다.
+신뢰하는 프록시부터 설정하지 마세요. 그 단계를 먼저 하면, 나머지 두 설정을 저장하기도 전에 자신을 포함해 프록시를 통해 LeapMux를 쓰는 모든 사용자가 로그아웃됩니다.
 
 이 페이지들이 보이지 않으면 **Unlock Administration…**\ 을 클릭하고 본인 확인을 진행하세요.
 
@@ -127,13 +128,14 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-### HTTPS, HTTP/2, `/metrics` 차단 확인하기 {#verify-https-http2-and-metrics-protection}
+이 페이지의 파일을 쓰면 프록시가 `X-Forwarded-For`를 보내며, Hub는 기본적으로 이 헤더를 읽습니다. `Forwarded`를 보내는 프록시라면 [Hub가 헤더를 읽는 방법](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)을 참고하세요.
 
-다른 컴퓨터에서 다음 명령을 실행하세요. 첫 번째 명령이 `2 200`을 출력하면 웹 앱이 HTTP/2로 응답하는 것입니다. 두 번째 명령이 `404` 또는 `403`을 출력하면 외부에서는 아무도 메트릭을 읽을 수 없는 것입니다.
+### HTTPS와 HTTP/2 확인하기 {#verify-https-and-http2}
+
+다른 컴퓨터에서 다음 명령을 실행하세요. `2 200`이 출력되면 웹 앱이 HTTP/2로 응답하는 것입니다.
 
 ```bash
 curl -s -o /dev/null -w '%{http_version} %{http_code}\n' https://hub.example.com/
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ```
 
 ### 프록시를 통해 Worker 등록하고 시작하기 {#register-and-start-a-worker-through-the-proxy}
@@ -150,7 +152,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 - **데이터가 오가지 않는 연결도 1분 이상 유지한 뒤에 닫으세요.** Hub는 10초마다 ping을 보내므로, 정상적인 연결에서 그렇게 오래 데이터가 오가지 않는 경우는 없습니다.
 - **`Host` 헤더를 유지하세요.** WebSocket의 `Host`가 브라우저의 주소와 다르면 Hub가 거부합니다.
 - **클라이언트가 보낸 `Forwarded`와 `X-Forwarded-*` 헤더를 제거하고,** 실제 연결을 기준으로 다시 설정하세요. 그렇지 않으면 클라이언트가 거짓 주소를 보낼 수 있습니다.
-- **`/metrics`를 차단하세요.** Hub는 그곳에서 로그인 없이 메트릭을 보여 줍니다. 모니터링 도구는 서버 안에서 `http://127.0.0.1:4327/metrics`를 읽게 하세요.
 - **최대 16 MiB의 요청을 허용하세요.** nginx의 기본값은 1 MiB이므로, 위의 파일은 그 한도를 해제합니다. Hub에는 자체 한도가 있습니다.
 - **Hub에는 HTTP/1.1로 연결하세요.** 브라우저는 프록시에 HTTP/2로 연결해도 됩니다.
 

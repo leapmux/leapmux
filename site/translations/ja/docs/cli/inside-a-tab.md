@@ -3,7 +3,7 @@ title: "タブの中で使うコマンド"
 description: "LeapMuxのタブがエージェントやスクリプトに提供するもの（leapmuxコマンド、サインイン情報、一時ファイル用のフォルダー）と、タブではできないことを説明します。"
 type: docs
 weight: 5
-source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+source_blob: d77c38c9bb6c4a0ce450bfa419a4df7acd7bc108
 ---
 
 LeapMuxのタブの中で動作するエージェントやスクリプトは、セットアップなしで`leapmux`コマンドを使えます。このページでは、タブがコマンドに提供するもの、タブが拒否する操作、スクリプトから作業の状況をユーザーに知らせる方法を説明します。
@@ -34,7 +34,7 @@ LeapMuxは、この情報を`LEAPMUX_CONTROL_TAB_ID`などの環境変数で渡�
 - **自分のアカウント:** `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister`、`leapmux worker key`は、タブの認証情報を使いません。これらのコマンドは、LeapMuxがSoloモードで動作しているマシンで使えます。ほかのマシンでは、そのマシンで`leapmux auth login`を実行する必要があります。実行した後は、そのマシンのエージェントもこのサインインを使えます。
 - **別のHub:** `leapmux browser`、`leapmux artifact publish`、`leapmux artifact revise`は、そのタブのために動作するコマンドなので、`--hub`を指定できません。`--hub`を指定したほかのコマンドは、ユーザー自身のサインインを使います。
 - **SSHのマシン:** `leapmux ssh list`と`leapmux ssh get`だけを使えます。`--ssh`を指定したコマンドは、すでに接続されているマシンを使えます。
-- **自分が出したリクエスト:** エージェントは、自分が出した質問や承認リクエストに、自分で応答できません。
+- **自分の権限:** エージェントは、自分が出した質問や承認リクエストに、自分で応答できません。自分のモデルと推論強度は変更できますが、権限は変更できません。`/clear`と`/compact`を除き、自分自身にスラッシュコマンドを送ることもできません。エージェントが開いたターミナルや別のエージェントが、これらの操作を代わりに行うこともできません。
 - **自分自身:** タブが自分自身を閉じたり再起動したりできるのは、`--allow-self`を指定した場合だけです。
 
 この認証情報でアクセスできる範囲については、「[信頼モデル](/docs/security/trust-model/)」を参照してください。

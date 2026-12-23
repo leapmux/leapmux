@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+source_blob: 8984234edc59b5340909862ca7ecf083b7d0ce66
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -46,10 +46,7 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Ihre Kontoeinstellungen und welcher Ihrer Clients aktiv ist | Ihren Tokenverbrauch und Ihre Kosten |
 | Den Zeitpunkt und die Größe jeder verschlüsselten Nachricht | Den Inhalt verschlüsselter Nachrichten |
 
-Zwei dieser Angaben können mehr verraten, als Sie erwarten:
-
-- **Titel der Workspaces.** Schreiben Sie kein Secret und keinen Namen eines vertraulichen Projekts in einen Titel.
-- **Der Name Ihres Computers.** `leapmux auth login` und LeapMux Desktop kennzeichnen eine Anmeldung mit `user@host`. Beim Befehl legen Sie mit `--device-name` eine andere Bezeichnung fest.
+Die Titel von Workspaces können mehr verraten, als Sie erwarten. Schreiben Sie kein Secret und keinen Namen eines vertraulichen Projekts in einen Titel.
 
 ## Wovor die Verschlüsselung Sie nicht schützt {#what-the-encryption-does-not-protect-you-from}
 
@@ -97,9 +94,12 @@ In einem Agent- oder Terminal-Tab benötigt der Befehl `leapmux` keine Anmeldung
 
 - **Es erreicht** alle Workspaces des Besitzers sowie die Agents, Terminals, Dateien und Browser-Tabs auf **jedem** Worker des Besitzers.
 - **Es kann Folgendes nicht:** den Hub verwalten, das Passwort oder das Profil des Kontos ändern, einen Worker registrieren oder abmelden, Entwicklertools einrichten oder einen Workspace erstellen, umbenennen, archivieren oder löschen.
+- **Es erlaubt keinem Agent, über seine eigenen Berechtigungen zu entscheiden.** Ein Agent kann seine eigenen Anfragen nicht beantworten, seine Berechtigungen nicht ändern und sich selbst keinen Slash-Befehl senden, den sein Anbieter ausführt. Auch Terminals und Agents, die er geöffnet hat, können dies auf keinem Worker für ihn tun. Umgekehrt ist es möglich: Ein Agent kann die Anfragen eines Agents beantworten, den er selbst geöffnet hat, und dessen Berechtigungen ändern.
 - **Es wird ungültig,** wenn der letzte Agent oder das letzte Terminal auf dem Worker geschlossen wird, oder {{< duration access-token >}}, nachdem der Worker es zuletzt erneuert hat. Nachdem Sie diesen Worker abgemeldet haben, erreicht das Token keinen anderen Worker, und niemand kann es erneuern.
 
-Diese Grenzen schützen vor Versehen. Ein bösartiges Programm halten sie nicht auf, denn es kann eine Anmeldung verwenden, die Sie auf dem Rechner gespeichert haben. Führen Sie `leapmux auth login` mit `admin:`-Berechtigungen daher nicht unter einem Betriebssystemkonto aus, unter dem auch Agents laufen.
+Diese Grenzen schützen vor Versehen. Ein bösartiges Programm halten sie nicht auf, denn es kann eine Anmeldung verwenden, die Sie auf dem Rechner gespeichert haben, oder Text in ein Terminal eingeben, das Sie geöffnet haben. Führen Sie `leapmux auth login` mit `admin:`-Berechtigungen daher nicht unter einem Betriebssystemkonto aus, unter dem auch Agents laufen.
+
+Um die Agents Ihrer anderen Worker von einem Rechner fernzuhalten, [deaktivieren Sie deren Zugriff](/docs/self-hosting/managing-workers/#refuse-your-other-workers) auf dem betreffenden Rechner.
 
 Wenn zwei Projekte einander nicht erreichen dürfen, geben Sie jedem ein eigenes LeapMux-Konto und einen eigenen Worker unter einem eigenen Betriebssystemkonto.
 
@@ -113,6 +113,8 @@ Im Solo-Modus laufen der Hub und ein Worker auf Ihrem Computer, und ein einziges
 
 {{< callout type="warning" >}}
 Solange das Konto `solo` kein Passwort hat, können alle, die den Port erreichen, das Passwort festlegen und Ihre LeapMux-Instanz übernehmen. Legen Sie das Passwort fest, bevor Sie eine Adresse hinzufügen, die andere Computer erreichen können.
+
+Eine Webseite, die Sie öffnen, kann dies nicht ausnutzen: Solange das Konto kein Passwort hat, antwortet LeapMux nur unter `localhost`, unter einer IP-Adresse und unter den Adressen, die Sie konfiguriert haben.
 {{< /callout >}}
 
 Wenn eine andere Person das Passwort zuerst festgelegt hat, ersetzen Sie es auf dem Computer, auf dem LeapMux läuft. Dadurch wird jeder Browser abgemeldet. Öffnen Sie in LeapMux Desktop **Preferences → Account** und klicken Sie auf **Change Password**. Bei `leapmux up` verwenden Sie [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).

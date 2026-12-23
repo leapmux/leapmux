@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+source_blob: 8984234edc59b5340909862ca7ecf083b7d0ce66
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -46,10 +46,7 @@ flowchart LR
 | 您的帳號偏好設定，以及目前使用中的用戶端 | 您的 token 用量與費用 |
 | 每則加密訊息的時間與大小 | 任何加密訊息的內容 |
 
-其中兩項可能會透露比您預期更多的資訊：
-
-- **工作空間標題：**\ 請勿在標題中加入機密資訊或機密專案的名稱。
-- **您的電腦名稱：**\ `leapmux auth login` 與 LeapMux Desktop 會以 `user@host` 標示每次登入。使用命令時，可以透過 `--device-name` 選擇其他標示。
+工作空間標題透露的資訊可能比您預期的更多。請勿在標題中加入機密資訊或機密專案的名稱。
 
 ## 加密無法防範的風險 {#what-the-encryption-does-not-protect-you-from}
 
@@ -97,9 +94,12 @@ sudo -n true
 
 - **可存取的範圍：**\ 擁有者的所有工作空間，以及擁有者**每個** Worker 上的代理程式、終端機、檔案與瀏覽器分頁。
 - **無法執行的操作：**\ 管理 Hub、變更帳號的密碼或個人資料、註冊或取消註冊 Worker、設定開發者工具，以及建立、重新命名、封存或刪除工作空間。
+- **代理程式無法決定自己的權限：**\ 代理程式無法回應自己提出的要求、變更自己的權限，也無法傳送由其提供者執行的斜線命令給自己。不論在哪個 Worker 上，由該代理程式開啟的終端機與代理程式也無法代為執行這些操作。反過來則可行：代理程式可以回應由其開啟的代理程式所提出的要求，也可以變更該代理程式的權限。
 - **失效時機：**\ 關閉 Worker 上最後一個代理程式或終端機時，或是 Worker 上次為此權杖續期 {{< duration access-token >}}後。在您取消註冊此 Worker 之後，此權杖無法存取任何其他 Worker，也沒有人能為其續期。
 
-這些限制可以避免意外，但無法阻止惡意程式，因為惡意程式可以使用您儲存在該機器上的登入資訊。因此，如果某個作業系統帳號也會執行代理程式，請勿在該帳號下以 `admin:` 權限執行 `leapmux auth login`。
+這些限制可以避免意外，但無法阻止惡意程式，因為惡意程式可以使用您儲存在該機器上的登入資訊，或在您開啟的終端機中輸入內容。因此，如果某個作業系統帳號也會執行代理程式，請勿在該帳號下以 `admin:` 權限執行 `leapmux auth login`。
+
+若要防止您其他 Worker 上的代理程式存取某台機器，請在該機器上[停用這些代理程式的存取權](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
 
 如果兩個專案不得互相存取，請為每個專案準備專屬的 LeapMux 帳號，以及使用專屬作業系統帳號執行的 Worker。
 
@@ -113,6 +113,8 @@ sudo -n true
 
 {{< callout type="warning" >}}
 在 `solo` 帳號設定密碼之前，任何能連線至該連接埠的人都可以自行設定密碼，並取得 LeapMux 的控制權。請先設定密碼，再新增其他電腦能夠連線的位址。
+
+您開啟的網頁無法利用這一點：在帳號設定密碼之前，LeapMux 只會在 `localhost`、IP 位址，以及您設定的位址上回應。
 {{< /callout >}}
 
 如果其他人搶先設定了密碼，請在執行 LeapMux 的電腦上更換密碼。更換後，所有瀏覽器都會登出。在 LeapMux Desktop 中，請開啟 **Preferences → Account**，然後按一下 **Change Password**。如果使用 `leapmux up`，請執行 [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password)。

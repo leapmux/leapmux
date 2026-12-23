@@ -1,17 +1,17 @@
 ---
 title: "設定リファレンス"
-description: "LeapMuxのHubとWorkerのすべてのキー、フラグ、環境変数、Hubの各設定と指定できる範囲、ヘルスチェック用エンドポイント、すべてのメトリクスを掲載しています。"
+description: "LeapMuxのHubとWorkerのすべてのキー、フラグ、環境変数、Hubの各設定と指定できる範囲、ヘルスチェック用エンドポイントを掲載しています。"
 type: docs
 weight: 14
 llms_full: false
-source_blob: 4e336c32b5f5b659c239b4d653d3dfdcd0e3b7eb
+source_blob: 05df69e4d387738f165fcb030cc7d8ba036a1146
 ---
 
 このページには、LeapMuxのHubとWorkerのすべてのオプションを、デフォルト値と指定できる範囲とともに掲載しています。オプションを指定する場所と、どの値が優先されるかについては、「[設定](/docs/self-hosting/configuration/)」で説明しています。
 
 スクリプトでは、同じ表を[`/config-reference.json`](/config-reference.json)からJSONとして読み取れます。
 
-{{< table-filter placeholder="キー、フラグ、メトリクスで絞り込み..." >}}
+{{< table-filter placeholder="キーまたはフラグで絞り込み..." >}}
 
 ## 表の読み方 {#how-to-read-the-tables}
 
@@ -65,17 +65,21 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | 設定キー | 値 | デフォルト | 規則 |
 | --- | --- | --- | --- |
 | `public_url` | 文字列 | *（空）* | `https://hub.example.com`など、ユーザーが開くアドレスです。スキーム、ホスト、ポートだけを指定します。パスや末尾のスラッシュは付けません。 |
-| `secure_cookies` | ブール値 | `false` | `__Host-`で始まるCookieを使用します。ブラウザーは、このCookieをHTTPSでだけ受け入れます。 |
+| `secure_cookies` | ブール値 | `false` | すべてのアドレスで、`__Host-`で始まるCookieを使用します。ブラウザーは、このCookieをHTTPSでだけ受け入れます。この設定が無効の場合でも、`public_url`が`https://`で始まり、誰かがそのアドレスを開いた場合、HubはこのCookieを使用します。 |
 | `trusted_proxy_ranges` | 文字列のリスト | `[]` | 最大32個です。「[信頼済みリバースプロキシ](/docs/self-hosting/configuration/#trusted-reverse-proxies)」を参照してください。 |
+| `trusted_proxy_header` | 文字列 | `x-forwarded` | プロキシが書き込むヘッダーです。`X-Forwarded-For`と`X-Forwarded-Proto`の場合は`x-forwarded`、`Forwarded`の場合は`forwarded`を指定します。Hubは、もう一方のヘッダーを無視します。 |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *（空）* | `solo`だけで使用します。`192.168.1.20:4327`のようなポート付きのアドレス、またはすべてのインターフェイスを表す`*:4327`を、最大8個指定できます。ホスト名は指定できません。 |
 | `signup_enabled` | ブール値 | `false`。`dev`では`true` | Hubに接続できるすべての人に、アカウントの作成を許可します。 |
 | `session_duration_seconds` | 整数 | `604800`（7日間） | この時間使用しないと、自動的にサインアウトされます。`300`から`315360000`（10年）までの値を指定します。 |
 | `open_app_registration` | ブール値 | `false` | すべての呼び出し元に、OAuthアプリの登録を許可します。「[アプリの認可](/docs/self-hosting/app-authorization/)」を参照してください。 |
 
-- **`secure_cookies`を有効にする場合:** それまでにサインインしていた人は全員、もう一度サインインする必要があります。ただし、経由する信頼済みプロキシがすでに`https`と報告していたユーザーは除きます。無効にする場合は、全員のサインインが維持されます。
-- **`trusted_proxy_ranges`に項目を追加する場合:** `secure_cookies`が`false`の状態で、そのプロキシが`https`と報告している場合は、そのプロキシを経由してLeapMuxを使う人は全員、もう一度サインインする必要があります。項目を削除する場合は、全員のサインインが維持されます。
+- **あるアドレスに対して、Hubが`__Host-`で始まるCookieを使い始める場合:** それまでにそのアドレスでサインインしていた人は全員、もう一度サインインする必要があります。次の変更をすると、HubがこのCookieを使い始めることがあります。
+  - `public_url`に、`https://`で始まるアドレスを設定します。対象は、そのアドレスです。
+  - `secure_cookies`を有効にします。対象は、すべてのアドレスです。
+  - `trusted_proxy_ranges`に項目を追加します。対象は、そのプロキシを経由してLeapMuxを使うすべての人です。ただし、プロキシが`https`と報告する場合に限ります。
+- **これらの変更のいずれかを元に戻す場合:** 全員のサインインが維持されます。
 - **`public_url`を設定していない場合:** Hubは、`listen`にある最初のTCPアドレスからリンクを作成します。`:4327`、`0.0.0.0:4327`、`[::]:4327`の場合、ホストは`localhost`になります。`secure_cookies`が`true`の場合、または信頼済みプロキシがそのリクエストを`https`と報告した場合、スキームは`https`になります。
-- **`solo`の場合:** `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.elevation`、`rate_limit.email_change`の各設定はありません。アカウントが1つだけで、メールも使わないためです。
+- **`solo`の場合:** `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation`、`rate_limit.email_change`の各設定はありません。アカウントが1つだけで、メールも使わないためです。
 
 ### メールの設定 {#email-settings}
 
@@ -104,7 +108,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `timeouts` | `agent_startup_seconds` | `300` | `1`から`86400`までの値を指定します。エージェントの起動にかけられる最長時間です。 |
 | `limits` | `max_connections_per_user` | `32` | 無制限にする場合は`0`、上限を設ける場合は`4`以上を指定します。 |
 | `limits` | `max_workers_per_user` | `64` | `0`は無制限を意味します。 |
-| `max_message_size_bytes` | | `16777216`（16 MiB） | `65519`から`67108864`（64 MiB）までの値を指定します。再起動後に適用されます。 |
+| `max_message_size_bytes` | | `16777216`（16 MiB） | `65511`から`67108864`（64 MiB）までの値を指定します。再起動後に適用されます。 |
 | `queue_budget` | `relay_bytes` | `0` | 自動にする場合は`0`、それ以外は4 MiBから8 GiBまでの値を指定します。再起動後に適用されます。 |
 | `queue_budget` | `worker_bytes` | `0` | 自動にする場合は`0`、それ以外は4 MiBから8 GiBまでの値を指定します。再起動後に適用されます。 |
 | `queue_budget` | `userevents_bytes` | `0` | 自動にする場合は`0`、それ以外は約32 MiBから8 GiBまでの値を指定します。再起動後に適用されます。 |
@@ -125,10 +129,10 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 割り当てられる量は、それぞれ最大8 GiBです。Hubは、変数`GOMEMLIMIT`の値を自身のメモリ量とみなします。この変数がない場合はコンテナーの上限を、それもない場合はマシンのメモリを使用します。Hubは起動するたびに、割り当てた量をログに書き込みます。
 
-値を変更するのは、[メトリクス](#outbound-queue-pool-metrics)から必要だと判断できる場合だけにしてください。
+値を変更するのは、[Hubのログ](/docs/self-hosting/services/#check-status-and-logs)から必要だと判断できる場合だけにしてください。
 
-- **`leapmux_sendq_pool_overcommits_total`が増え続ける場合:** メモリに対して接続が多すぎます。そのプールの値を大きくしてください。
-- **`leapmux_sendq_lane_sheds_total`が増え続ける場合:** 大きなファイルを表示するターミナルなど、クライアントが読み取れる速度を超えて出力するプログラムがあります。メモリを増やしても、効果は長く続きません。
+- **`reason=pool_pressure`を含む行が多い場合:** メモリに対して接続が多すぎます。その種類の接続に対応する値を大きくしてください。
+- **`shed a channel that held the most queued bytes`を含む行が多い場合:** 大きなファイルを表示するターミナルなど、クライアントが読み取れる速度を超えて出力するプログラムがあります。メモリを増やしても、効果は長く続きません。
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -144,12 +148,15 @@ leapmux daemon hub restart
 | 設定キー | 数える対象 | 集計の単位 | デフォルト |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 誤ったパスワードによるサインイン | クライアントのアドレス | 15分間に10回 |
+| `rate_limit.captcha` | CAPTCHAの失敗 | クライアントのアドレス | 15分間に20回 |
 | `rate_limit.elevation` | 機密性の高い変更の前に行う本人確認の失敗 | ユーザー | 15分間に5回 |
 | `rate_limit.email_change` | 新しいアドレスにメールを送信するリクエスト | ユーザー | 15分間に6回 |
 | `rate_limit.oauth_anonymous` | サインインなしで行うOAuthエンドポイントへのリクエスト | クライアントのアドレス | 10分間に600回 |
 | `rate_limit.solo_password_setup` | 最初のパスワードを設定する試行（`solo`だけ） | クライアントのアドレス | 15分間に10回 |
+| `rate_limit.worker_registration` | Workerとして登録するためのコードを要求するマシン | クライアントのアドレス | 10分間に30回 |
+| `rate_limit.worker_approval` | **Register Worker**で入力された誤ったコード | ユーザー | 15分間に10回 |
 
-これらの設定には、それぞれ`enabled`（`true`または`false`）、`max_attempts`（`1`から`1000`まで）、`window_seconds`（`60`から`86400`まで）のフィールドがあります。正しいパスワードを入力すると、`rate_limit.login_anonymous`の回数は0に戻ります。
+これらの設定には、それぞれ`enabled`（`true`または`false`）、`max_attempts`（`1`から`1000`まで）、`window_seconds`（`60`から`86400`まで）のフィールドがあります。正しいパスワードを入力したときに`rate_limit.login_anonymous`の回数から除かれるのは、同じユーザー名での誤ったパスワードの分だけです。
 
 プロキシの背後では、`trusted_proxy_ranges`を設定するまで、すべてのユーザーのアドレスがプロキシのアドレスになります。その場合、全員が1つの上限を共有します。
 
@@ -174,7 +181,7 @@ CAPTCHAは、サインイン、サインアップ、アカウントの回復を�
 | `captcha.turnstile` | `secret_key` | *（空）* | シークレットです。 |
 
 - **ALTCHA**はLeapMuxに組み込まれており、ほかのサーバーには接続しません。使用するには、HTTPSのページが必要です。そのためHubがALTCHAを使用するのは、`public_url`がほかのマシンから接続できるHTTPSアドレスの場合と、`public_url`が空で`secure_cookies`が`true`の場合に限ります。それ以外の場合、HubはCAPTCHAなしでサインインを受け入れ、ログに警告を書き込みます。
-- **reCAPTCHA v3とTurnstile**は、サイトキーとシークレットを設定するまで選択できません。Hubは、レート制限を適用する前に、試行のたびにGoogleまたはCloudflareへ問い合わせます。そのため、スクリプトが大量に試行すると、これらのサービスのクォータを使い切るおそれがあります。
+- **reCAPTCHA v3とTurnstile**は、サイトキーとシークレットを設定するまで選択できません。Hubは、試行のたびにGoogleまたはCloudflareへ問い合わせます。1つのアドレスからCAPTCHAに20回失敗すると、Hubはそれ以降の試行を、問い合わせずに拒否します。これは、スクリプトがこれらのサービスのクォータを使い切れないようにするためです。この上限は、`rate_limit.captcha`で変更できます。
 
 ## Workerの設定項目 {#worker-configuration}
 
@@ -191,6 +198,7 @@ Hubのアドレスはオプションではありません。`leapmux daemon work
 | `log_level` | `--log-level` | `info` | サーバーのオプション | `debug`、`info`、`warn`、`error`のいずれかです。 |
 | `use_login_shell` | `--use-login-shell` | `true` | 可 | 各エージェントをログインシェルから起動し、そのシェルの環境を引き継がせます。 |
 | `ssh_enabled` | `--ssh-enabled` | `true` | 常に有効 | ユーザーが[このWorkerを経由してSSHで](/docs/self-hosting/managing-workers/#control-ssh-connections)ほかのマシンに接続することを許可します。 |
+| `accept_worker_calls` | `--accept-worker-calls` | `true` | 可 | 同じアカウントのほかのWorkerにあるエージェントとターミナルが、このWorkerを使うことを許可します。「[ほかのWorkerからのコマンドを拒否する](/docs/self-hosting/managing-workers/#refuse-your-other-workers)」を参照してください。 |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 可 | [エンドツーエンド暗号化](/docs/security/cryptography/)のモードです。モードは1つだけです。 |
 
 `register --name`を実行するか、アプリで名前を変更すると、名前が保存されます。それ以降、Workerは`name`、`--name`、`LEAPMUX_WORKER_NAME`を無視します。
@@ -216,7 +224,7 @@ Hubのアドレスはオプションではありません。`leapmux daemon work
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Hubの設定`timeouts` | エージェントの起動にかけられる最長時間です。`0`はデフォルト値を意味します。 |
 | `api_timeout` | `--api-timeout` | `10s` | Hubの設定`timeouts` | 1回のリクエストに対するエージェントの応答を待つ最長時間です。`0`はデフォルト値を意味します。 |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | 可 | Workerの再起動後に、同時に起動するエージェントの数です。`0`は4を意味します。ただし、CPUの数が4より少ない場合はCPUの数になります。 |
-| `max_message_size` | `--max-message-size` | `0` | Hubの設定`max_message_size_bytes` | メッセージの最大サイズ（バイト単位）です。`65519`から`67108864`までの値を指定します。`0`は16 MiBを意味します。HubとWorkerの値のうち、小さいほうが適用されます。 |
+| `max_message_size` | `--max-message-size` | `0` | Hubの設定`max_message_size_bytes` | メッセージの最大サイズ（バイト単位）です。`65511`から`67108864`までの値を指定します。`0`は16 MiBを意味します。HubとWorkerの値のうち、小さいほうが適用されます。 |
 | `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 可 | 1つのチャネルが、分割された大きなメッセージを同時に受信できる数です。`0`は4を意味します。Hubは一度に1つしか送信しないため、変更する必要はありません。 |
 
 ### WorkerのSQLiteのオプション {#worker-sqlite-options}
@@ -296,81 +304,6 @@ Hubは、次のパスへの`GET`リクエストと`HEAD`リクエストに、サ
 | `/version` | Hubのバージョンとビルド情報をJSONで返します。 | アップグレード後の確認 |
 
 [プロキシの設定例](/docs/self-hosting/reverse-proxy/)では、これらのパスもインターネットに公開されます。これらのパスからわかるのは、Hubの状態とバージョンだけです。
-
-## Prometheusメトリクス {#prometheus-metrics}
-
-Hubは、`/metrics`でメトリクスを提供します。このパスはサインインを必要とせず、無効にすることもできません。Hubのマシン上で`http://127.0.0.1:4327/metrics`から読み取り、[リバースプロキシ](/docs/self-hosting/reverse-proxy/)ではこのパスを遮断してください。スタンドアロンのWorkerは、メトリクスを提供しません。
-
-### HTTPとRPCのメトリクス {#http-and-rpc-metrics}
-
-| メトリクス | 種類 | ラベル | 意味 |
-| --- | --- | --- | --- |
-| `leapmux_http_requests_total` | カウンター | `method`、`path`、`status` | 処理したHTTPリクエストの総数です。 |
-| `leapmux_http_request_duration_seconds` | ヒストグラム | `method`、`path` | HTTPリクエストの処理時間です。 |
-| `leapmux_rpc_requests_total` | カウンター | `service`、`method`、`code` | 処理したAPI呼び出しの総数です。 |
-| `leapmux_rpc_request_duration_seconds` | ヒストグラム | `service`、`method` | API呼び出しの処理時間です。 |
-
-ラベル`path`に実際のパスが入るのは、API呼び出し（`/leapmux.v1.…`）、`/metrics`、`/livez`、`/readyz`の場合だけです。`/ws/channel`やWebアプリのファイルなど、ほかのパスはすべて`/static`になります。
-
-### ランタイムとWebSocketのアクティビティのメトリクス {#runtime-and-websocket-activity-metrics}
-
-| メトリクス | 種類 | ラベル | 意味 |
-| --- | --- | --- | --- |
-| `leapmux_active_workers` | ゲージ | — | 現在接続されているWorkerの数です。 |
-| `leapmux_captcha_verifications_total` | カウンター | `provider`、`result` | 検証したCAPTCHAの数です。Hubが設定を読み取れなかった場合、`provider`は`unknown`になります。 |
-| `leapmux_active_agents` | ゲージ | — | このバージョンでは常に0です。 |
-| `leapmux_active_terminals` | ゲージ | — | このバージョンでは常に0です。 |
-| `leapmux_ws_connections_active` | ゲージ | — | このバージョンでは常に0です。`leapmux_sendq_pool_members`を使用してください。 |
-| `leapmux_ws_messages_total` | カウンター | — | このバージョンでは常に0です。 |
-
-### ユーザーイベント同期のメトリクス {#user-event-sync-metrics}
-
-Webアプリの開いているウィンドウには、それぞれユーザーイベント用の接続があります。Hubはこの接続で、最初にアカウントのスナップショットを送信し、その後はすべての変更を送信します。
-
-| メトリクス | 種類 | ラベル | 意味 |
-| --- | --- | --- | --- |
-| `leapmux_userevents_subscribe_total` | カウンター | `mode`、`reason` | この接続を開こうとした回数です。 |
-| `leapmux_userevents_subscribe_duration_seconds` | ヒストグラム | `mode` | スナップショットの作成にかかった時間です。 |
-| `leapmux_userevents_frames_dropped_total` | カウンター | `phase`、`bound` | 接続が受け取れなかったメッセージの数です。Hubはその接続を閉じ、クライアントは再接続します。 |
-
-各ラベルの値は次のとおりです。
-
-- **`mode`と`reason`:**
-  - `initial`と`ok`: Hubがスナップショットを送信しました。
-  - `initial`と`error`: スナップショットの作成に失敗しました。
-  - `lightweight`と`no_state`: クライアントがスナップショットを要求しませんでした。
-  - `invalid`と`invalid`: Hubが、スナップショットを作成する前に要求を拒否しました。
-- **`phase`:** スナップショットの場合は`bootstrap`、その後の変更の場合は`live`です。
-- **`bound`:** メッセージを止めた上限です。
-  - `frames`: クライアントが遅すぎます。
-  - `bytes`: その時点で、接続間で共有しているメモリがいっぱいでした。
-  - `capacity`: メッセージのサイズがメモリ全体を超えています。`userevents_bytes`に有効な値を指定していれば、これは発生しません。
-
-### 送信キューのプールのメトリクス {#outbound-queue-pool-metrics}
-
-Hubは、低速な接続に送るデータを3つのプールに保持します。ラベル`pool`は、`relay`、`worker`、`userevents`のいずれかです。「[低速な接続のためのメモリ](#memory-for-slow-connections)」を参照してください。
-
-| メトリクス | 種類 | ラベル | 意味 |
-| --- | --- | --- | --- |
-| `leapmux_sendq_pool_capacity_bytes` | ゲージ | `pool` | プールのサイズです。 |
-| `leapmux_sendq_pool_used_bytes` | ゲージ | `pool` | 使用中のメモリです。 |
-| `leapmux_sendq_pool_members` | ゲージ | `pool` | プールを使用している接続の数です。 |
-| `leapmux_sendq_pool_evictions_total` | カウンター | `pool` | Hubがメモリを解放するために閉じた接続の数です。 |
-| `leapmux_sendq_pool_overcommits_total` | カウンター | `pool` | プールがいっぱいの状態で、接続に最小限の量を割り当てた回数です。増え続ける場合は、プールが小さすぎます。 |
-| `leapmux_sendq_lane_sheds_total` | カウンター | `pool` | Hubがメモリを解放するために閉じたチャネルの数です。チャネルが属する接続は開いたままです。クライアントは、チャネルを開き直します。 |
-| `leapmux_sendq_giveups_total` | カウンター | `pool`、`reason` | キューの処理に失敗したためにHubが閉じた接続の数です。 |
-
-`leapmux_sendq_giveups_total`には、さらに次の2種類のラベル値があります。
-
-- **`reason`:** 低速な接続または切断された接続の場合は`stall`、`write_timeout`、`write_error`のいずれか、待機中のデータが多すぎる接続の場合は`over_budget`、プールがいっぱいの場合は`pool_pressure`です。
-- **`pool="worker_client"`:** Hubのプロセス内で動作する、`solo`と`dev`のWorkerのキューです。
-
-### 接続とWorkerの受け入れ拒否のメトリクス {#connection-and-admission-refusal-metrics}
-
-| メトリクス | 種類 | ラベル | 意味 |
-| --- | --- | --- | --- |
-| `leapmux_connections_refused_total` | カウンター | `reason` | 拒否した接続の数です。ユーザーの上限に達した場合は`too_many_connections`、サインインの期限が切れたか取り消された場合は`credential`になります。 |
-| `leapmux_worker_admissions_refused_total` | カウンター | `stage` | `max_workers_per_user`を超えたWorkerの数です。登録時に拒否した場合は`register`、接続時に拒否した場合は`connect`になります。 |
 
 ## 関連ページ {#related}
 

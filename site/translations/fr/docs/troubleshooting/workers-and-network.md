@@ -3,7 +3,7 @@ title: "Résoudre les problèmes de machines et de réseau"
 description: "Machine hors ligne, Worker impossible à enregistrer, connexion SSH qui échoue ou Hub qui ne fonctionne pas derrière un proxy inverse : trouvez la solution."
 type: docs
 weight: 3
-source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
+source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
 ---
 
 Utilisez cette page lorsque LeapMux ne parvient pas à joindre l’une de vos machines, ou lorsqu’un Hub ne fonctionne pas derrière un proxy inverse. Chaque section commence par ce que vous voyez.
@@ -35,7 +35,7 @@ Le Worker réessaie de lui-même, au moins toutes les quatre minutes. Ne le red�
 | `HTTP 426 Upgrade Required` | Le proxy ne transmet pas les connexions WebSocket. | Configurez-le pour qu’il les transmette sous `/ws/`. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
 | `disconnected from hub, reconnecting...` à plusieurs reprises, toujours après la même durée | Le proxy ferme trop tôt les connexions inactives. | Réglez son délai d’expiration sur une minute ou plus. |
 | `the hub refused this worker's public keys` | Le Hub possède d’autres clés pour ce Worker. | Consultez la section [Le Hub a refusé les clés d’un Worker](#the-hub-refused-the-keys-of-a-worker). |
-| `the hub reports that this worker was deleted` | Quelqu’un a supprimé le Worker. | [Enregistrez-le](/docs/machines/outbound-worker/) avec une nouvelle clé. |
+| `the hub reports that this worker was deleted` | Quelqu’un a supprimé le Worker. | [Enregistrez-le de nouveau](/docs/machines/outbound-worker/). |
 
 Si le journal n’affiche aucune nouvelle tentative depuis plus de quatre minutes, redémarrez le Worker avec `leapmux daemon worker restart`. Cette commande arrête les agents et les shells du Worker, puis les agents redémarrent d’eux-mêmes.
 
@@ -60,7 +60,7 @@ Si le Hub ne connaît plus le jeton, enregistrez de nouveau le Worker :
 1. **Dans l’application :** si la liste **Workers** affiche encore la machine, choisissez **Deregister…** dans son menu.
 2. **Sur la machine :** exécutez `leapmux daemon worker stop`.
 3. **Sur la machine :** supprimez `credentials.json` dans le répertoire de données, `~/.local/share/leapmux/worker` par défaut.
-4. [Enregistrez la machine](/docs/machines/outbound-worker/) avec une nouvelle clé.
+4. [Enregistrez de nouveau la machine](/docs/machines/outbound-worker/).
 
 ### Le Worker n’est pas enregistré {#the-worker-is-unregistered}
 
@@ -140,7 +140,7 @@ Sur le serveur, consultez le journal du Hub avec `leapmux daemon hub logs` :
 
 ## Je dois sans cesse me reconnecter à mon compte derrière un proxy {#i-must-sign-in-again-and-again-behind-a-proxy}
 
-1. Regardez l’adresse dans votre navigateur. Si **Secure cookies** est activé, l’authentification ne fonctionne qu’à une adresse en `https://`. Avec `http://`, le navigateur refuse le cookie.
+1. Regardez l’adresse dans votre navigateur. Si **Secure cookies** est activé, ou si **Public base URL** contient le même hôte avec `https://`, l’authentification ne fonctionne qu’à une adresse en `https://`. Avec `http://`, le navigateur refuse le cookie.
 2. Effectuez [l’étape relative aux trois paramètres du Hub](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Respectez l’ordre indiqué dans cette étape. Tout le monde doit ensuite se connecter une nouvelle fois à son compte.
 3. Si l’authentification n’expire qu’après plusieurs jours sans utilisation, augmentez la [durée de session](/docs/self-hosting/configuration-reference/#hub-settings).
 
@@ -148,8 +148,8 @@ Sur le serveur, consultez le journal du Hub avec `leapmux daemon hub logs` :
 
 La liste des sessions affiche une seule adresse pour tout le monde, ou un mot de passe incorrect saisi par un utilisateur bloque les autres. Le Hub ne fait pas encore confiance à votre proxy.
 
-1. Ajoutez l’adresse du proxy dans **Preferences → Administration → Network Access → Trusted reverse proxies**. Pour un Hub dans un conteneur, il s’agit de [la passerelle du réseau Docker](/docs/self-hosting/reverse-proxy/#other-setups). Si **Secure cookies** est désactivé, toutes les personnes qui utilisent LeapMux par l’intermédiaire de ce proxy doivent se reconnecter à leur compte après cette modification.
-2. Si rien ne change, vérifiez que le proxy n’envoie pas d’en-tête `Forwarded` mal formé. Le Hub ne lit pas `X-Forwarded-For` lorsque `Forwarded` est présent.
+1. Ajoutez l’adresse du proxy dans **Preferences → Administration → Network Access → Trusted reverse proxies**. Pour un Hub dans un conteneur, il s’agit de [la passerelle du réseau Docker](/docs/self-hosting/reverse-proxy/#other-setups). Si **Secure cookies** est désactivé et que **Public base URL** ne contient pas `https://`, toutes les personnes qui utilisent LeapMux par l’intermédiaire de ce proxy doivent se reconnecter à leur compte après cette modification.
+2. Si rien ne change, vérifiez quel en-tête le proxy définit. Le Hub lit `X-Forwarded-For`, sauf si vous sélectionnez `Forwarded` dans **Header of the trusted proxies** sur la même page. Si le proxy ne définit que l’autre en-tête, le Hub ne connaît l’adresse d’aucun utilisateur.
 
 ## Pages associées {#related}
 

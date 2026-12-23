@@ -3,7 +3,7 @@ title: "Comandos dentro de uma aba"
 description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
 type: docs
 weight: 5
-source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+source_blob: d77c38c9bb6c4a0ce450bfa419a4df7acd7bc108
 ---
 
 Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
@@ -34,7 +34,7 @@ A credencial das abas permite menos do que o seu próprio login:
 - **A sua conta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` e `leapmux worker key` não usam a credencial das abas. Eles funcionam onde o LeapMux roda no modo Solo. Em outra máquina, precisam de um `leapmux auth login` nela. Depois disso, os agentes dessa máquina também podem usar esse login.
 - **Outro Hub:** `leapmux browser`, `leapmux artifact publish` e `leapmux artifact revise` recusam `--hub`, porque agem em nome desta aba. Outros comandos com `--hub` usam o seu próprio login.
 - **Máquinas SSH:** Somente `leapmux ssh list` e `leapmux ssh get` funcionam. Um comando com `--ssh` pode usar as máquinas que já estão conectadas.
-- **As próprias solicitações:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação.
+- **As próprias permissões:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação. Ele pode alterar o próprio modelo e o próprio nível de esforço, mas não as próprias permissões. Também não pode enviar a si mesmo um comando de barra (slash command), exceto `/clear` e `/compact`. Um terminal ou um agente que ele abriu também não pode fazer nada disso por ele.
 - **A própria aba:** Uma aba fecha ou reinicia a si mesma somente com `--allow-self`.
 
 A página [Modelo de confiança](/docs/security/trust-model/) explica o que essa credencial pode acessar.

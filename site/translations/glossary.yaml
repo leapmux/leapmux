@@ -819,6 +819,26 @@ terms:
     de: "End-to-End-Test"
     avoid:
       ja: ["エンドツーエンドテスト"]
+  - en: code of a new Worker
+    means: "The six characters that `leapmux daemon worker register` prints, and that a person approves in the app. The word stands alone in most sentences. It is no program code, no authorization code, and no registration key."
+    ko: "코드"
+    ja: "コード"
+    zh-cn: "验证码"
+    zh-tw: "代碼"
+    es: "código"
+    pt-br: "código"
+    fr: "code"
+    de: "Code"
+  - en: slash command
+    means: "A command that a person types into the message box of an agent, such as `/clear`."
+    ko: "슬래시 명령"
+    ja: "スラッシュコマンド"
+    zh-cn: "斜杠命令"
+    zh-tw: "斜線命令"
+    es: "comando de barra"
+    pt-br: "comando de barra"
+    fr: "commande slash"
+    de: "Slash-Befehl"
   - en: authorization code
     means: "The short-lived code that an app exchanges for a token (OAuth)."
     ko: "인가 코드"
@@ -1544,16 +1564,6 @@ terms:
     pt-br: "endpoint de verificação de integridade"
     fr: "point de terminaison de contrôle d’état"
     de: "Health-Endpunkt"
-  - en: metrics
-    means: "The measurements that the Hub publishes at `/metrics`."
-    ko: "메트릭"
-    ja: "メトリクス"
-    zh-cn: "指标"
-    zh-tw: "指標"
-    es: "métricas"
-    pt-br: "métricas"
-    fr: "métriques"
-    de: "Metriken"
   - en: tap
     means: "To touch a button on a phone."
     ko: "누르다"

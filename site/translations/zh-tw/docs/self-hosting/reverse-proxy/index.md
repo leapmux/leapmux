@@ -3,7 +3,7 @@ title: "反向代理"
 description: "使用 Caddy、nginx、Traefik、HAProxy 或 Apache 為 LeapMux Hub 提供 HTTPS 位址：經過測試的設定檔、Hub 的設定與檢查方式。"
 type: docs
 weight: 6
-source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
+source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
 ---
 
 Hub 本身不提供 HTTPS。請在 Hub 前方設置反向代理，讓使用者與 Worker 連線至 `https://hub.example.com`。本頁提供 5 種代理伺服器的設定檔，皆經過測試。
@@ -13,6 +13,7 @@ Hub 本身不提供 HTTPS。請在 Hub 前方設置反向代理，讓使用者�
 ## 開始之前 {#before-you-start}
 
 - **Hub 正在執行，且已有管理員。**\ 第一個開啟新 Hub 的人會成為該 Hub 的管理員。讓其他人能夠存取 Hub 之前，請先建立您的帳號，例如使用 [`leapmux recover create-admin`](/docs/self-hosting/recover/)。
+- **在 Hub 有管理員之前，**\ Hub 只會在 IP 位址、`localhost`、其 `listen` 選項中的主機名稱，以及其公開位址上回應。對於其他所有主機名稱，Hub 會回應狀態 `421`。
 - **Hub 有自己的主機名稱，**\ 例如 `hub.example.com`，且 DNS 記錄指向您的伺服器。無法使用 `https://example.com/leapmux` 之類的路徑。
 - **連接埠 80 與 443** 已在伺服器的防火牆中開放。
 
@@ -109,11 +110,11 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 開啟 `https://hub.example.com`，並以管理員身分登入。按一下左上角的 **Menu** 按鈕，然後選取 **Preferences…**。接著依照下列順序變更 **Administration** 下方的 3 項設定：
 
-1. 在 **General** 中，將 **Public base URL** 設為 `https://hub.example.com`。Hub 會在電子郵件與註冊 Worker 的命令中使用此 URL。
-2. 在 **General** 中，啟用 **Secure cookies**。這會將所有人登出，包括您自己。請重新登入，並再次開啟偏好設定。
+1. 在 **General** 中，將 **Public base URL** 設為 `https://hub.example.com`。Hub 會在電子郵件與註冊 Worker 的命令中使用此 URL。從此時起，Hub 也會在此位址使用安全 cookie。這會將所有人登出，包括您自己。請重新登入，並再次開啟偏好設定。
+2. 在 **General** 中，啟用 **Secure cookies**。此後，Hub 也會在其他所有位址使用安全 cookie。
 3. 在 **Network Access** 中，找到 **Trusted reverse proxies**。按一下 **Add → IP Address or Range**，並輸入 `127.0.0.1`。以相同的方式新增 `::1`，然後按一下 **Apply**。此後，Hub 就能得知每位使用者的真實位址。如果 Hub 在容器中執行，或代理伺服器位於其他機器上，請使用[其他部署方式](#other-setups)中的位址。
 
-請勿從受信任的代理伺服器開始設定。如果 **Secure cookies** 仍處於停用狀態，該步驟會在其他兩項設定儲存之前，將所有透過代理伺服器使用 LeapMux 的人登出，包括您自己。
+請勿從受信任的代理伺服器開始設定。否則，該步驟會在其他兩項設定儲存之前，將所有透過代理伺服器使用 LeapMux 的人登出，包括您自己。
 
 如果沒有看到這些頁面，請按一下 **Unlock Administration…**，然後驗證您的身分。
 
@@ -127,13 +128,14 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-### 驗證 HTTPS、HTTP/2 與 `/metrics` 的保護 {#verify-https-http2-and-metrics-protection}
+本頁的設定檔會寫入 `X-Forwarded-For`，也就是 Hub 預設讀取的標頭。如果代理伺服器寫入的是 `Forwarded`，請參閱 [Hub 如何讀取標頭](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。
 
-請在另一台電腦上執行下列命令。第一個命令會顯示 `2 200`，表示網頁應用程式透過 HTTP/2 回應。第二個命令會顯示 `404` 或 `403`，表示任何人都無法從外部讀取指標。
+### 驗證 HTTPS 與 HTTP/2 {#verify-https-and-http2}
+
+請在另一台電腦上執行下列命令。命令會顯示 `2 200`，表示網頁應用程式透過 HTTP/2 回應。
 
 ```bash
 curl -s -o /dev/null -w '%{http_version} %{http_code}\n' https://hub.example.com/
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ```
 
 ### 透過代理伺服器註冊並啟動 Worker {#register-and-start-a-worker-through-the-proxy}
@@ -150,7 +152,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 - **至少等待 1 分鐘，**\ 再關閉沒有流量的連線。Hub 每 10 秒會傳送一次 ping，因此正常的連線絕不會這麼久沒有流量。
 - **保留 `Host` 標頭。**\ 如果 WebSocket 的 `Host` 與瀏覽器中的位址不同，Hub 會拒絕該 WebSocket。
 - **移除來自用戶端的 `Forwarded` 與 `X-Forwarded-*` 標頭，**\ 並根據實際的連線重新設定。否則，用戶端可以傳送假的位址。
-- **封鎖 `/metrics`。**\ Hub 會在此路徑顯示指標，且不需要登入。請讓監控工具在伺服器本機上讀取 `http://127.0.0.1:4327/metrics`。
 - **允許最大 16 MiB 的請求。**\ nginx 的預設值為 1 MiB，因此本頁的設定檔會停用該限制。Hub 有自己的限制。
 - **使用 HTTP/1.1 連線至 Hub。**\ 瀏覽器可以使用 HTTP/2 連線至代理伺服器。
 

@@ -3,7 +3,7 @@ title: "Authentification et élévation de privilèges"
 description: "Qui peut se connecter à un Hub LeapMux, pourquoi il redemande votre mot de passe, quels identifiants peuvent agir en votre nom et leur durée de validité."
 type: docs
 weight: 2
-source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
+source_blob: ed0d13f0c2c9b78f5f7a4da2c714688e8867c295
 ---
 
 Cette page répond à trois questions : qui peut se connecter, pourquoi LeapMux vous redemande parfois votre mot de passe, et ce qui peut agir en votre nom, et pendant combien de temps.
@@ -42,10 +42,11 @@ Une preuve est valable pendant **{{< duration elevation-window >}}**. Chaque act
 - Modifier ou définir un mot de passe, modifier l’adresse e-mail et dissocier un fournisseur d’identité
 - Ajouter, renommer et supprimer une clé d’accès
 - Autoriser une application à utiliser votre compte
+- Enregistrer un Worker : approuver son code ou créer une clé d’enregistrement
 - Enregistrer une application, la modifier, s’en porter garant et choisir si elle peut demander une élévation
 - Administrer le Hub, y compris en simple lecture
 
-Certaines actions ne font que retirer un accès. Elles n’exigent aucune élévation, car vous devez pouvoir les effectuer rapidement : **Revoke**, **Disconnect** et **Retire** pour une application, **Sign Out** pour une session, et **Deregister…** pour un Worker.
+Certaines actions ne font que retirer un accès. Elles n’exigent aucune élévation, car vous devez pouvoir les effectuer rapidement : **Revoke**, **Disconnect** et **Retire** pour une application, **Sign Out** pour une session, **Deny** pour le code d’un nouveau Worker, et **Deregister…** pour un Worker.
 
 ### Comment prouver votre identité {#how-you-prove-your-identity}
 
@@ -88,7 +89,12 @@ Pour ces commandes, le Hub refuse les jetons de service et les autres applicatio
 
 Les identifiants d’application comportent deux secrets. Le jeton d’accès fonctionne pendant {{< duration access-token >}}. Le jeton d’actualisation permet d’en obtenir un nouveau. Si quelqu’un utilise un ancien jeton d’actualisation plus de 60 secondes après son remplacement, le Hub y voit un vol et invalide ces identifiants.
 
-Trois codes n’ont qu’une courte durée de vie. Le code d’autorisation d’une application fonctionne pendant {{< duration authorization-code-ttl >}}, et un code d’appareil pendant {{< duration device-code-ttl >}}. La clé d’enregistrement d’un Worker fonctionne pendant cinq minutes, et plus longtemps uniquement tant que sa boîte de dialogue reste ouverte.
+Certains secrets n’ont qu’une courte durée de vie :
+
+- **Le code d’autorisation** d’une application fonctionne pendant {{< duration authorization-code-ttl >}}.
+- **Un code d’appareil** fonctionne pendant {{< duration device-code-ttl >}}.
+- **Le code d’un nouveau Worker** fonctionne pendant dix minutes. Il ne donne aucun accès tant que vous ne l’avez pas approuvé.
+- **La clé d’enregistrement** d’un Worker fonctionne pendant cinq minutes.
 
 ### Ce qu’une application ne peut jamais faire {#what-an-app-can-never-do}
 
@@ -104,18 +110,19 @@ Une application dotée d’une autorisation `admin:` agit pour un administrateur
 
 Votre mot de passe ne figure pas dans cette liste. Une application dotée de l’autorisation `account:write` peut le modifier si son enregistrement permet l’élévation et si vous confirmez dans le navigateur. Lorsque vous mettez fin à l’accès de l’application, le nouveau mot de passe reste en place. N’accordez à la fois `account:write` et l’élévation qu’à une application à laquelle vous confieriez l’ensemble de votre compte.
 
-Lorsque le Hub peut envoyer des e-mails et que votre adresse est vérifiée, il vous écrit chaque fois qu’une application obtient des identifiants pour votre compte.
+Lorsque le Hub peut envoyer des e-mails et que votre adresse est vérifiée, il vous écrit chaque fois qu’une application obtient des identifiants pour votre compte, et chaque fois qu’un Worker est enregistré. Un Worker conserve son accès lorsque vous modifiez votre mot de passe : [annulez donc l’enregistrement](/docs/machines/workers/#remove-a-machine) d’un Worker que vous ne connaissez pas.
 
 ## Protection contre les attaques par force brute {#protection-against-guessing}
 
-- **Limitation de débit :** le Hub limite les mots de passe erronés, les échecs de preuve d’identité, les modifications de l’adresse e-mail et les requêtes sans authentification. Certaines limites s’appliquent par adresse IP. Derrière un proxy inverse, définissez `trusted_proxy_ranges`. Sinon, le Hub voit une seule adresse pour tous les utilisateurs, et les mots de passe erronés d’une seule personne peuvent bloquer l’accès de tous.
+- **Limitation de débit :** le Hub limite les mots de passe erronés, les échecs de captcha, les échecs de preuve d’identité, les modifications de l’adresse e-mail, les codes erronés saisis pour un nouveau Worker et les requêtes sans authentification. Certaines limites s’appliquent par adresse IP. Derrière un proxy inverse, définissez `trusted_proxy_ranges`. Sinon, le Hub voit une seule adresse pour tous les utilisateurs, et les mots de passe erronés d’une seule personne peuvent bloquer l’accès de tous.
+- **Noms d’utilisateur et adresses e-mail :** une authentification prend le même temps lorsque le nom d’utilisateur n’existe pas. Lorsque le Hub peut envoyer des e-mails, une inscription avec une adresse déjà associée à un compte obtient la même réponse qu’avec une nouvelle adresse, et le Hub écrit au propriétaire de l’adresse. Une inscription indique toutefois si un nom d’utilisateur est déjà pris.
 - **Captcha :** un captcha protège l’authentification, l’inscription et la récupération de compte. Le captcha intégré nécessite HTTPS : définissez donc `public_url` sur l’adresse HTTPS. Sans ce paramètre, le Hub accepte une authentification sans captcha et écrit un avertissement dans son journal.
 
 La page [Référence de configuration](/docs/self-hosting/configuration-reference/#rate-limits) indique les valeurs et les règles exactes.
 
 ## Liste de contrôle pour les administrateurs {#checklist-for-administrators}
 
-1. Rendez le Hub accessible via HTTPS, définissez `public_url`, `secure_cookies` et `trusted_proxy_ranges`, et bloquez `/metrics` dans le proxy. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/).
+1. Rendez le Hub accessible via HTTPS, et définissez `public_url`, `secure_cookies` et `trusted_proxy_ranges`. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/).
 2. Créez l’administrateur avant que d’autres personnes puissent accéder au Hub.
 3. Sauvegardez ensemble la base de données et `encryption.key`, et conservez la copie sous forme chiffrée. Consultez la page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/).
 4. N’enregistrez pas d’identifiants dotés d’autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.

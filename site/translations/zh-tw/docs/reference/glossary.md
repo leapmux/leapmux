@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
+source_blob: e1c5ba97ebfab649a3575e3bf5c59cb38a317999
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -202,7 +202,7 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ### Registration key（註冊金鑰） {#registration-key}
 
-允許一台機器加入 Hub 的金鑰。此金鑰只能使用一次，有效期間為 5 分鐘。只要顯示金鑰的對話方塊保持開啟，此時間就會延長。請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/#get-the-commands)。
+允許一台機器不經瀏覽器核准就加入 Hub 的金鑰。此金鑰供指令碼使用，只能使用一次，有效期間為 5 分鐘。請參閱[透過指令碼註冊](/docs/self-hosting/managing-workers/#register-from-a-script)。
 
 ## S {#s}
 

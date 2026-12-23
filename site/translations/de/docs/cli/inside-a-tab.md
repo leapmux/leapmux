@@ -3,7 +3,7 @@ title: "Befehle in einem Tab"
 description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
 type: docs
 weight: 5
-source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+source_blob: d77c38c9bb6c4a0ce450bfa419a4df7acd7bc108
 ---
 
 Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
@@ -34,7 +34,7 @@ Die Zugangsdaten der Tabs erlauben weniger als Ihre eigene Anmeldung:
 - **Ihr Konto:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` und `leapmux worker key` verwenden die Zugangsdaten der Tabs nicht. Dort, wo LeapMux im Solo-Modus läuft, funktionieren diese Befehle. Auf einem anderen Rechner müssen Sie zuerst `leapmux auth login` ausführen. Danach können auch die Agents auf dem Rechner diese Anmeldung verwenden.
 - **Ein anderer Hub:** `leapmux browser`, `leapmux artifact publish` und `leapmux artifact revise` lehnen `--hub` ab, weil sie für diesen Tab handeln. Andere Befehle mit `--hub` verwenden Ihre eigene Anmeldung.
 - **SSH-Rechner:** Nur `leapmux ssh list` und `leapmux ssh get` funktionieren. Ein Befehl mit `--ssh` kann die Rechner verwenden, die bereits verbunden sind.
-- **Eigene Anfragen:** Ein Agent kann seine eigenen Fragen und Genehmigungsanfragen nicht beantworten.
+- **Eigene Berechtigungen:** Ein Agent kann seine eigenen Fragen und Genehmigungsanfragen nicht beantworten. Er kann sein eigenes Modell und seinen Denkaufwand ändern, aber nicht seine Berechtigungen. Er kann sich selbst keinen Slash-Befehl senden, außer `/clear` und `/compact`. Auch Terminals und Agents, die er geöffnet hat, können nichts davon für ihn tun.
 - **Der Tab selbst:** Nur mit `--allow-self` kann ein Tab sich selbst schließen oder neu starten.
 
 Die Seite [Vertrauensmodell](/docs/security/trust-model/) erklärt, was mit diesen Zugangsdaten erreichbar ist.

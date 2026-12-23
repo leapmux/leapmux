@@ -68,7 +68,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-The first command prints `ok`. The second one prints `404` or `403`. The last one prints the time that a message needs to the Worker and back.
+The first command prints `ok`. The last one prints the time that a message needs to the Worker and back.
 
 ## Related
 

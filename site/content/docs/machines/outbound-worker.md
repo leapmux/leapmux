@@ -44,9 +44,9 @@ curl -sI https://hub.example.com/
 
 In LeapMux, click **+** in the **Workers** section of the left sidebar. **Register Worker** opens. Type a **Worker name**, for example `gpu-box`. For Windows, choose **PowerShell**.
 
-{{< screenshot src="register-worker-dialog" alt="The Register Worker dialog with a field for the Worker name, a choice between POSIX and PowerShell, and a command to register the machine, a field for the code that this command prints, and a command to start the Worker" caption="The dialog shows the three steps for the new machine." >}}
+{{< screenshot src="register-worker-dialog" alt="The Register Worker dialog with a field for the Worker name, a choice between POSIX and PowerShell, a command to register the machine, a field for the code that this command prints, and a command to start the Worker" caption="The dialog shows the three steps for the new machine." >}}
 
-The command contains no secret, so you can send it to the machine in any way.
+The first command contains no secret, so you can send it to the machine in any way.
 
 ### Run the command on the machine
 
@@ -70,7 +70,7 @@ Approve only a command that you ran yourself. Never approve a code that another 
 
 The command then prints `Approved by` with your username, and `Worker registered.` If it shows another username, that person owns the Worker now. Run `leapmux daemon worker deregister` on the machine, and do not start it.
 
-The code is valid for ten minutes. When the Hub can send email, it also writes to you about each new Worker.
+The code is valid for ten minutes. When the Hub can send email and your address is verified, it also writes to you about each new Worker.
 
 ### Start LeapMux on the machine
 
@@ -128,7 +128,7 @@ If the first command stopped before it printed a result, for example after `Ctrl
 | --- | --- | --- |
 | "no machine waits with this code" (in the dialog) | The code has a typing error, or it expired. | Check the code, or run the command again. |
 | "nobody approved the registration before its code expired" | The code is valid for ten minutes. | Run the command again, and approve the new code. |
-| "registration key invalid or already consumed" | A key from a script works once, for five minutes. | Create a new key, and run the command with it. |
+| "registration key invalid or already consumed" | A registration key, which only a script uses, works once and for five minutes. | Create a new key, and run the command with it. |
 | "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address of the other Hub. |
 | "this worker is already registered" | The machine has a registration. | Start LeapMux on it, or [register it again](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | "this account already has … workers registered" | You reached the limit of your Hub. | [Remove an old machine](/docs/machines/workers/#remove-a-machine), or ask the administrator to raise [the limit](/docs/self-hosting/configuration/#limits-for-each-user). |

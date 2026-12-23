@@ -3,7 +3,7 @@ title: "권한과 승인"
 description: "새 에이전트가 묻지 않고 하는 일을 알아보고, 더 자주 또는 덜 자주 묻게 하고, 승인 요청과 질문, 계획에 응답하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
+source_blob: 7d2c00c26ba68adc84618e8cc82523efbaf78d5a
 ---
 
 에이전트는 권한 모드가 허용하지 않는 작업을 하기 전에 사용자에게 묻습니다. 이 페이지에서는 새 에이전트가 묻지 않고 하는 일, 이를 바꾸는 방법, 에이전트에 응답하는 방법을 설명합니다.
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-에이전트는 자신의 요청을 승인할 수 없습니다. 질문과 시크릿에는 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)를 사용하세요. 이 명령은 입력을 숨기는 프롬프트에서 시크릿을 요청하며, 명령에 적은 시크릿은 거부합니다.
+에이전트는 자신의 요청을 승인하거나 자신의 권한을 바꿀 수 없습니다. 그 에이전트가 연 터미널이나 다른 에이전트도 대신 해 줄 수 없습니다. 질문과 시크릿에는 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)를 사용하세요. 이 명령은 입력을 숨기는 프롬프트에서 시크릿을 요청하며, 명령에 적은 시크릿은 거부합니다.
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 

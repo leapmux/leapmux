@@ -3,7 +3,7 @@ title: "Configuração"
 description: "Defina as opções de um Hub ou Worker do LeapMux, saiba qual valor prevalece e escolha endereços de escuta, proxies confiáveis, banco de dados e limites."
 type: docs
 weight: 5
-source_blob: 1d82b7682a87784989e3166c40a094e73c402f13
+source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
 ---
 
 Este guia mostra onde definir uma opção de um Hub ou de um Worker e qual valor prevalece quando você a define duas vezes. Depois, ele ajuda você a escolher os endereços, o banco de dados e os limites de um Hub. A página [Referência de configuração](/docs/self-hosting/configuration-reference/) lista todas as opções.
@@ -155,7 +155,7 @@ Adicione o endereço do proxy em **Preferences → Administration → Network Ac
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-Com isso, o Hub usa o endereço real nos limites de taxa e na lista de sessões. Ele também sabe que o usuário se conectou por HTTPS e define cookies seguros. Se **Secure cookies** estiver desativado, todas as pessoas que usam o LeapMux por esse proxy precisarão, portanto, fazer login novamente. Por isso, ative essa configuração primeiro, conforme [a ordem indicada na página do proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+Com isso, o Hub usa o endereço real nos limites de taxa e na lista de sessões. Ele também sabe que o usuário se conectou por HTTPS e define cookies seguros. Nesse momento, todas as pessoas cujo login ainda não tem um cookie seguro precisam fazer login novamente. Por isso, defina primeiro o endereço público, conforme [a ordem indicada na página do proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 Você pode escrever uma entrada em um destes formatos:
 
@@ -176,9 +176,10 @@ Os intervalos de endereços dos dois provedores fazem parte do LeapMux. O LeapMu
 
 ### Como o Hub lê os cabeçalhos {#how-the-hub-reads-the-headers}
 
-- O Hub lê `Forwarded` quando esse cabeçalho está presente. Caso contrário, ele lê `X-Forwarded-For` e `X-Forwarded-Proto`.
-- Ele lê a lista de endereços da direita para a esquerda e usa o primeiro endereço em que você não confia.
-- Se o cabeçalho estiver malformado ou se você confiar em todos os endereços dele, o Hub não saberá o endereço do usuário. Ele não tenta usar o outro cabeçalho.
+- O Hub lê somente o cabeçalho que `trusted_proxy_header` seleciona. O padrão é `X-Forwarded-For` junto com `X-Forwarded-Proto`, que a maioria dos proxies define.
+- Se o seu proxy definir `Forwarded` em vez desses cabeçalhos, selecione esse cabeçalho em **Preferences → Administration → Network Access → Header of the trusted proxies** ou com `leapmux admin settings set trusted_proxy_header forwarded`. O seu proxy precisa substituir esse cabeçalho. Caso contrário, um cliente pode escolher o próprio endereço.
+- O Hub lê a lista de endereços da direita para a esquerda e usa o primeiro endereço em que você não confia.
+- Se o cabeçalho estiver malformado ou se você confiar em todos os endereços dele, o Hub não saberá o endereço do usuário. Ele nunca tenta usar o outro cabeçalho.
 
 ## Escolher um banco de dados {#choose-a-database}
 
@@ -212,13 +213,11 @@ Este comando permite 64 conexões. `0` desativa um limite.
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-As métricas `leapmux_connections_refused_total` e `leapmux_worker_admissions_refused_total` contam as recusas.
-
 O Hub também limita a memória que as conexões lentas podem usar. Ele escolhe a quantidade automaticamente, e a seção [Memória para conexões lentas](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) explica quando alterá-la.
 
 ## Páginas relacionadas {#related}
 
-- [Referência de configuração](/docs/self-hosting/configuration-reference/): todas as chaves, opções, configurações e métricas.
+- [Referência de configuração](/docs/self-hosting/configuration-reference/): todas as chaves, opções e configurações.
 - [Proxy reverso](/docs/self-hosting/reverse-proxy/): HTTPS à frente do Hub, com arquivos testados.
 - [Rodar como serviço](/docs/self-hosting/services/): inicie, pare e altere um serviço em segundo plano.
 - [Modelo de confiança](/docs/security/trust-model/): o que o Hub pode ver.

@@ -3,7 +3,7 @@ title: "SSHで接続できないマシンを追加する"
 description: "ファイアウォールの内側にあるマシン、Windowsマシン、常時稼働のサーバーでエージェントを実行します。マシンをHubに登録し、そのマシンでLeapMuxを起動する方法を説明します。"
 type: docs
 weight: 5
-source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
+source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
 ---
 
 オフィスのワークステーションやWindowsコンピューターなど、`ssh`で接続できないマシンを追加します。マシンにLeapMuxをインストールすると、マシン側からHubに接続します。マシンでポートを開く必要はありません。
@@ -45,21 +45,33 @@ curl -sI https://hub.example.com/
 
 LeapMuxで、左サイドバーの**Workers**セクションにある\ **+**\ をクリックします。**Register Worker**が開きます。`gpu-box`のような名前を**Worker name**に入力します。Windowsの場合は、**PowerShell**を選択します。
 
-{{< screenshot src="register-worker-dialog" alt="Workerの名前を入力する欄、POSIXとPowerShellの選択肢、Workerを登録するコマンドと起動するコマンドが1つずつあるRegister Workerダイアログ" caption="新しいマシンで実行する2つのコマンドが、ダイアログに表示されます。" >}}
+{{< screenshot src="register-worker-dialog" alt="Workerの名前を入力する欄、POSIXとPowerShellの選択肢、マシンを登録するコマンド、そのコマンドが出力するコードを入力する欄、Workerを起動するコマンドがあるRegister Workerダイアログ" caption="新しいマシンを追加するための3つの手順が、ダイアログに表示されます。" >}}
 
-最後の手順まで、ダイアログを開いたままにします。最初のコマンドには登録キーが含まれています。この登録キーは1回だけ使用でき、5分間有効です。ダイアログが開いている間は、有効期間が延長されます。ダイアログを閉じると、登録キーは無効になります。
+最初のコマンドにシークレットは含まれていないため、どのような方法でマシンに送ってもかまいません。
 
-### マシンを登録する {#register-the-machine}
+### マシンでコマンドを実行する {#run-the-command-on-the-machine}
 
 最初のコマンドをコピーし、新しいマシンで実行します。PowerShell用のコマンドは、次の例より長くなります。ほかのシェルでは、次のようなコマンドです。
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'gpu-box'
 ```
 
 Soloモードの場合は、`--hub`の後ろのアドレスを確認します。`127.0.0.1`または`localhost`が含まれている場合は、`http://192.168.1.20:4327`のような、自分のコンピューターのネットワークアドレスに置き換えます。
 
-Hubがマシンを認識すると、`Worker registered.`と表示されます。Hubに接続できない場合、コマンドは最大5分間、接続を再試行します。
+コマンドは、アドレスと6文字のコードを出力し、待機します。Hubに接続できない場合、コマンドは最大5分間、接続を再試行します。
+
+### コードを承認する {#approve-the-code}
+
+ダイアログにコードを入力するか、サインイン済みのブラウザーでアドレスを開きます。LeapMuxに、マシンのIPアドレスとリクエストの時刻が表示されます。自分のマシンと一致するかどうかを確認し、**Approve**をクリックします。LeapMuxが、先に[本人確認](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)を求めることがあります。
+
+{{< callout type="warning" >}}
+承認するのは、自分で実行したコマンドだけにしてください。ほかの人から送られてきたコードは、絶対に承認しないでください。承認すると、そのマシンはユーザーのWorkerになり、ユーザーのワークスペースとほかのマシンにアクセスできるようになります。
+{{< /callout >}}
+
+承認すると、コマンドは`Approved by`に続けて自分のユーザー名を出力し、その後に`Worker registered.`と出力します。別のユーザー名が出力された場合、そのWorkerの所有者は、すでにそのユーザーになっています。そのマシンで`leapmux daemon worker deregister`を実行してください。Workerは起動しないでください。
+
+コードは10分間有効です。Hubがメールを送信でき、ユーザーのメールアドレスが確認済みの場合は、新しいWorkerが登録されるたびに、メールでも通知されます。
 
 ### マシンでLeapMuxを起動する {#start-leapmux-on-the-machine}
 
@@ -94,33 +106,31 @@ LeapMuxのダイアログに「gpu-box is online」と表示されます。**Clo
 
 ## コマンドラインでの操作 {#from-the-command-line}
 
-登録キーは、自分のコンピューターのシェルでも作成できます。一度サインインし、キーを作成してください。Soloモードでは、最初のコマンドを省略します。
+ダイアログを使わずに登録することもできます。上の手順の2つのコマンドを新しいマシンで実行し、最初のコマンドが出力するアドレスを開いてください。
+
+その後、自分のコンピューターから接続を確認し、エージェントを起動します。フォルダーは、新しいマシンにあるリポジトリに置き換えてください。ワークスペースが複数ある場合は、`--workspace <title>`を追加してください。Soloモードでは、最初のコマンドを省略します。
 
 ```bash
 leapmux auth login --hub https://hub.example.com
-leapmux worker key create
-```
-
-このキーを使って、上の手順の2つのコマンドを新しいマシンで実行してください。その後、接続を確認し、エージェントを起動します。フォルダーは、新しいマシンにあるリポジトリに置き換えてください。ワークスペースが複数ある場合は、`--workspace <title>`を追加してください。
-
-```bash
 leapmux worker ping name:gpu-box
 leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-project \
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-多数のマシンを準備する場合は、「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
+ブラウザーを使わずに多数のマシンを準備する場合は、「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 
 ### 登録に失敗する場合 {#when-registration-fails}
 
-`Ctrl+C`を押した場合やネットワーク障害が起きた場合など、最初のコマンドが結果を出力する前に停止したときは、もう一度実行してください。同じコマンドを使えます。新しいキーを指定したコマンドも使えます。Hubがすでにマシンを登録していた場合、LeapMuxはその登録を完了し、新しいキーを使いません。
+`Ctrl+C`を押した場合やネットワーク障害が起きた場合など、最初のコマンドが結果を出力する前に停止したときは、もう一度実行してください。Hubがすでにマシンを登録していた場合、LeapMuxはその登録を完了します。それ以外の場合は、新しいコードを表示します。
 
 | 表示されるメッセージ | 原因 | 対処 |
 | --- | --- | --- |
-| 「registration key invalid or already consumed」 | キーがすでに使用されたか、有効期限が切れたか、ダイアログが閉じられました。 | ダイアログをもう一度開き、新しいコマンドを実行します。 |
-| 「a pending registration for Hub … exists」 | 以前に別のHubで行った登録が完了していません。 | その登録を破棄するには、メッセージに表示されたファイルを削除し、コマンドをもう一度実行します。その登録を完了するには、その別のHubのアドレスとキーを指定してコマンドを実行します。 |
+| 「no machine waits with this code」（ダイアログに表示） | コードの入力が間違っているか、有効期限が切れています。 | コードを確認するか、コマンドをもう一度実行します。 |
+| 「nobody approved the registration before its code expired」 | コードの有効期間は10分間です。 | コマンドをもう一度実行し、新しいコードを承認します。 |
+| 「registration key invalid or already consumed」 | 登録キーは、スクリプトだけで使うキーです。1回だけ使用でき、有効期間は5分間です。 | 新しいキーを作成し、そのキーを指定してコマンドを実行します。 |
+| 「a pending registration for Hub … exists」 | 以前に別のHubで行った登録が完了していません。 | その登録を破棄するには、メッセージに表示されたファイルを削除し、コマンドをもう一度実行します。その登録を完了するには、その別のHubのアドレスを指定してコマンドを実行します。 |
 | 「this worker is already registered」 | マシンはすでに登録されています。 | そのマシンでLeapMuxを起動するか、[もう一度登録します](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)。 |
 | 「this account already has … workers registered」 | Hubの上限に達しました。 | [古いマシンを削除する](/docs/machines/workers/#remove-a-machine)か、[上限](/docs/self-hosting/configuration/#limits-for-each-user)を引き上げるように管理者に依頼します。 |
 

@@ -3,7 +3,7 @@ title: "加密與資料"
 description: "LeapMux 在 Hub、Worker 與瀏覽器中儲存哪些資料、加密哪些資料、如何保護金鑰檔案，以及如何輪替金鑰。"
 type: docs
 weight: 4
-source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
+source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
 ---
 
 本頁列出 LeapMux 儲存在磁碟上的資料、說明各部分的保護方式，並介紹如何變更 Hub 的金鑰。如需資料經過 Hub 傳輸時的說明，請參閱[信任模型](/docs/security/trust-model/)。
@@ -37,7 +37,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 - ID、時間、計數器，以及 Worker 的公開金鑰
 - 目前的版面配置：每個分頁的類型、所屬 Worker 與位置、檔案分頁與 artifact 分頁的檢視方式，以及 tile 與視窗的大小
 
-裝置代碼與未完成的登入只存在於記憶體中，Hub 重新啟動後就會失效。
+裝置代碼、新 Worker 的代碼與未完成的登入只存在於記憶體中，Hub 重新啟動後就會失效。
 
 有兩種只能使用一次的機密資訊，其摘要不使用 pepper（SHA-256）：帳號復原連結，以及 Worker 已使用過的註冊金鑰。兩者都是很長的隨機值。
 
@@ -65,16 +65,16 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 ### 在瀏覽器中 {#in-the-browser}
 
-網頁瀏覽器與 LeapMux Desktop 會保留資料，讓應用程式能快速開啟。這些資料未加密，登出也不會將其刪除。
+網頁瀏覽器與 LeapMux Desktop 會保留資料，讓應用程式能快速開啟。這些資料未加密。每個帳號都有各自的資料。
 
 | 資料 | 未使用時的保留時間 |
 | --- | --- |
-| 您檢視過的訊息與程式碼 | 7 天。這部分不會依帳號區隔。 |
+| 您檢視過的訊息與程式碼 | 7 天，或直到您登出為止 |
 | 您已撰寫但尚未傳送的訊息 | 7 天 |
 | 分頁標題、已關閉的分頁、Worker 的名稱、您開啟過的資料夾，以及用量數字 | 30 天 |
 | 您的 Worker 的金鑰，以及此瀏覽器的設定 | 1 年 |
 
-LeapMux 會在您開啟應用程式時刪除舊項目，因此如果您不再使用某個瀏覽器開啟 LeapMux，其中的項目就無法按時刪除。將共用電腦交給其他人之前，請先在瀏覽器中清除 Hub 的網站資料。若為 LeapMux Desktop，請刪除其視窗的資料夾，[移除](/docs/getting-started/installation/#remove)區段列出了這些資料夾。
+登出只會刪除您檢視過的訊息與程式碼。其他項目到期後，只有在您開啟 LeapMux 時，LeapMux 才會將其刪除。因此，如果您不再使用某個瀏覽器開啟 LeapMux，其中的項目就會保留更久。將共用電腦交給其他人之前，請先在瀏覽器中清除 Hub 的網站資料。若為 LeapMux Desktop，請刪除其視窗的資料夾，[移除](/docs/getting-started/installation/#remove)區段列出了這些資料夾。
 
 ## Hub 的金鑰檔案 {#the-key-file-of-the-hub}
 
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 接著，請讓所有項目恢復運作：
 
 1. 在瀏覽器中以及透過 `leapmux auth login` 重新登入，並通知使用者執行相同操作。密碼與密碼金鑰仍然有效。
-2. 重新註冊每個 Worker。使用 `leapmux admin worker deregister <worker>` 移除舊項目，然後停止該 Worker。刪除其機器上的 `credentials.json`，再[使用新的註冊金鑰註冊](/docs/machines/outbound-worker/)。該 Worker 會取得新的 ID。Solo 模式與 LeapMux Desktop 的 Worker 會自行完成這些步驟。
+2. 重新註冊每個 Worker。使用 `leapmux admin worker deregister <worker>` 移除舊項目，然後停止該 Worker。刪除其機器上的 `credentials.json`，再[重新註冊](/docs/machines/outbound-worker/)。該 Worker 會取得新的 ID。Solo 模式與 LeapMux Desktop 的 Worker 會自行完成這些步驟。
 3. 使用 [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) 為您的指令碼核發新的權杖。
 4. 重新註冊每個 Confidential 應用程式，因為其密鑰已失效。
 

@@ -3,7 +3,7 @@ title: "解決機器與網路問題"
 description: "解決機器顯示離線、Worker 無法註冊、SSH 連線失敗，以及 Hub 在反向代理後方無法運作的問題。"
 type: docs
 weight: 3
-source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
+source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
 ---
 
 如果 LeapMux 無法連線至您的某台機器，或 Hub 在反向代理後方無法運作，請參閱本頁。每個區段都從您看到的情況開始說明。
@@ -35,7 +35,7 @@ Worker 會自行重試，至少每 4 分鐘一次。Worker 的代理程式可能
 | `HTTP 426 Upgrade Required` | 代理伺服器沒有轉送 WebSocket 連線。 | 轉送 `/ws/` 下的 WebSocket 連線。請參閱[反向代理](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)。 |
 | 每隔相同的時間就反覆出現 `disconnected from hub, reconnecting...` | 代理伺服器過早關閉沒有流量的連線。 | 將代理伺服器的逾時設為 1 分鐘以上。 |
 | `the hub refused this worker's public keys` | Hub 為此 Worker 保存的是其他金鑰。 | 請參閱 [Hub 拒絕金鑰](#the-hub-refused-the-keys-of-a-worker)。 |
-| `the hub reports that this worker was deleted` | 有人移除了該 Worker。 | 使用新的註冊金鑰[註冊該 Worker](/docs/machines/outbound-worker/)。 |
+| `the hub reports that this worker was deleted` | 有人移除了該 Worker。 | [重新註冊該 Worker](/docs/machines/outbound-worker/)。 |
 
 如果記錄檔超過 4 分鐘都沒有出現新的連線嘗試，請使用 `leapmux daemon worker restart` 重新啟動 Worker。這會停止其代理程式與 shell。代理程式之後會自動再次啟動。
 
@@ -60,7 +60,7 @@ Worker 會保留其註冊資料，並再次嘗試。請先找出拒絕 Worker �
 1. **在應用程式中：**\ 如果 **Workers** 清單仍顯示該機器，請在該機器的選單中選擇 **Deregister…**。
 2. **在機器上：**\ 執行 `leapmux daemon worker stop`。
 3. **在機器上：**\ 刪除資料目錄中的 `credentials.json`。資料目錄預設為 `~/.local/share/leapmux/worker`。
-4. 使用新的註冊金鑰[註冊機器](/docs/machines/outbound-worker/)。
+4. 重新[註冊機器](/docs/machines/outbound-worker/)。
 
 ### Worker 未註冊 {#the-worker-is-unregistered}
 
@@ -140,7 +140,7 @@ ssh -o BatchMode=yes <machine> true
 
 ## 在代理伺服器後方必須反覆登入 {#i-must-sign-in-again-and-again-behind-a-proxy}
 
-1. 查看瀏覽器中的位址。如果 **Secure cookies** 已啟用，則只能在以 `https://` 開頭的位址登入。在以 `http://` 開頭的位址，瀏覽器會拒絕 cookie。
+1. 查看瀏覽器中的位址。如果 **Secure cookies** 已啟用，或 **Public base URL** 是相同主機的 `https://` 位址，則只能在以 `https://` 開頭的位址登入。在以 `http://` 開頭的位址，瀏覽器會拒絕 cookie。
 2. 完成 [3 項 Hub 設定的步驟](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)。請依照該步驟的順序進行。之後所有人都必須再登入一次。
 3. 如果登入狀態是在數天未使用後才失效，請延長[工作階段持續時間](/docs/self-hosting/configuration-reference/#hub-settings)。
 
@@ -148,8 +148,8 @@ ssh -o BatchMode=yes <machine> true
 
 工作階段清單中，每個人的位址都相同，或某位使用者輸入錯誤的密碼會導致其他人遭到封鎖。這表示 Hub 尚未信任您的代理伺服器。
 
-1. 在 **Preferences → Administration → Network Access → Trusted reverse proxies** 中新增代理伺服器的位址。如果 Hub 在容器中執行，此位址是 [Docker 網路的閘道](/docs/self-hosting/reverse-proxy/#other-setups)。如果 **Secure cookies** 已停用，透過此代理伺服器使用 LeapMux 的所有人在此變更後都必須重新登入。
-2. 如果沒有任何改變，請確認代理伺服器沒有傳送格式錯誤的 `Forwarded` 標頭。只要有 `Forwarded`，Hub 就不會讀取 `X-Forwarded-For`。
+1. 在 **Preferences → Administration → Network Access → Trusted reverse proxies** 中新增代理伺服器的位址。如果 Hub 在容器中執行，此位址是 [Docker 網路的閘道](/docs/self-hosting/reverse-proxy/#other-setups)。如果 **Secure cookies** 已停用，且 **Public base URL** 不含 `https://`，透過此代理伺服器使用 LeapMux 的所有人在此變更後都必須重新登入。
+2. 如果沒有任何改變，請檢查代理伺服器寫入的是哪一種標頭。除非您在同一頁面的 **Header of the trusted proxies** 中選取 `Forwarded`，否則 Hub 會讀取 `X-Forwarded-For`。如果代理伺服器只寫入另一種標頭，Hub 就無法得知任何使用者的位址。
 
 ## 相關頁面 {#related}
 

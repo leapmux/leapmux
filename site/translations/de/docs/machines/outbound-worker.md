@@ -3,7 +3,7 @@ title: "Einen Rechner ohne SSH-Zugang hinzufügen"
 description: "Führen Sie Agents hinter einer Firewall, unter Windows oder auf einem ständig laufenden Server aus: Rechner beim Hub registrieren und LeapMux dort starten."
 type: docs
 weight: 5
-source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
+source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
 ---
 
 Fügen Sie einen Rechner hinzu, den Sie nicht mit `ssh` erreichen können, zum Beispiel eine Workstation im Büro oder einen Windows-Computer. Sie installieren LeapMux auf dem Rechner, und der Rechner verbindet sich von selbst mit Ihrem Hub. Sie müssen dort keinen Port öffnen.
@@ -45,21 +45,33 @@ curl -sI https://hub.example.com/
 
 Klicken Sie in LeapMux im Abschnitt **Workers** der linken Seitenleiste auf **+**. Der Dialog **Register Worker** öffnet sich. Geben Sie unter **Worker name** einen Namen ein, zum Beispiel `gpu-box`. Für Windows wählen Sie **PowerShell** aus.
 
-{{< screenshot src="register-worker-dialog" alt="Der Dialog Register Worker mit einem Feld für den Namen des Workers, einer Auswahl zwischen POSIX und PowerShell, einem Befehl zum Registrieren und einem Befehl zum Starten des Workers" caption="Der Dialog zeigt zwei Befehle für den neuen Rechner." >}}
+{{< screenshot src="register-worker-dialog" alt="Der Dialog Register Worker mit einem Feld für den Namen des Workers, einer Auswahl zwischen POSIX und PowerShell, einem Befehl zum Registrieren des Rechners, einem Feld für den Code, den dieser Befehl ausgibt, und einem Befehl zum Starten des Workers" caption="Der Dialog zeigt die drei Schritte für den neuen Rechner." >}}
 
-Lassen Sie den Dialog bis zum letzten Schritt geöffnet. Der erste Befehl enthält einen Registrierungsschlüssel, der nur einmal funktioniert und fünf Minuten lang gültig ist. Der Dialog verlängert diese Zeit, solange er geöffnet ist. Wenn Sie ihn schließen, wird der Schlüssel ungültig.
+Der erste Befehl enthält kein Secret. Sie können ihn daher auf jedem beliebigen Weg an den Rechner senden.
 
-### Den Rechner registrieren {#register-the-machine}
+### Den Befehl auf dem Rechner ausführen {#run-the-command-on-the-machine}
 
 Kopieren Sie den ersten Befehl und führen Sie ihn auf dem neuen Rechner aus. Für PowerShell ist der Befehl länger. Für die anderen Shells sieht er so aus:
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'gpu-box'
 ```
 
 Im Solo-Modus prüfen Sie die Adresse nach `--hub`. Wenn sie `127.0.0.1` oder `localhost` enthält, ersetzen Sie sie durch die Netzwerkadresse Ihres Computers, zum Beispiel `http://192.168.1.20:4327`.
 
-Der Befehl gibt `Worker registered.` aus, sobald der Hub den Rechner kennt. Wenn der Befehl den Hub nicht erreichen kann, versucht er es bis zu fünf Minuten lang erneut.
+Der Befehl gibt eine Adresse und einen Code mit sechs Zeichen aus und wartet. Wenn der Befehl den Hub nicht erreichen kann, versucht er es bis zu fünf Minuten lang erneut.
+
+### Den Code genehmigen {#approve-the-code}
+
+Geben Sie den Code im Dialog ein oder öffnen Sie die Adresse in einem Browser, in dem Sie angemeldet sind. LeapMux zeigt die IP-Adresse des Rechners und den Zeitpunkt der Anfrage. Vergleichen Sie beides mit Ihrem Rechner und klicken Sie auf **Approve**. LeapMux kann Sie vorher auffordern, [Ihre Identität nachzuweisen](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+
+{{< callout type="warning" >}}
+Genehmigen Sie nur einen Befehl, den Sie selbst ausgeführt haben. Genehmigen Sie niemals einen Code, den Ihnen eine andere Person gesendet hat. Der Rechner wird zu Ihrem Worker und kann Ihre Workspaces und Ihre anderen Rechner erreichen.
+{{< /callout >}}
+
+Danach gibt der Befehl `Approved by` mit Ihrem Benutzernamen und `Worker registered.` aus. Wenn dort ein anderer Benutzername steht, gehört der Worker jetzt dieser Person. Führen Sie dann `leapmux daemon worker deregister` auf dem Rechner aus und starten Sie den Worker nicht.
+
+Der Code ist zehn Minuten lang gültig. Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, informiert er Sie außerdem per E-Mail über jeden neuen Worker.
 
 ### LeapMux auf dem Rechner starten {#start-leapmux-on-the-machine}
 
@@ -94,33 +106,31 @@ Nach einem Netzwerkfehler oder einem Neustart verbindet sich der Rechner von sel
 
 ## Über die Befehlszeile {#from-the-command-line}
 
-Sie können den Schlüssel auch in einer Shell auf Ihrem eigenen Computer erstellen. Melden Sie sich einmal an und erstellen Sie einen Schlüssel. Im Solo-Modus lassen Sie den ersten Befehl weg:
+Sie benötigen den Dialog nicht. Führen Sie die beiden Befehle aus den Schritten oben auf dem neuen Rechner aus und öffnen Sie die Adresse, die der erste Befehl ausgibt.
+
+Prüfen Sie dann von Ihrem eigenen Computer aus die Verbindung und starten Sie einen Agent. Ersetzen Sie den Ordner durch ein Repository auf dem neuen Rechner. Wenn Sie mehr als einen Workspace haben, fügen Sie `--workspace <title>` hinzu. Im Solo-Modus lassen Sie den ersten Befehl weg:
 
 ```bash
 leapmux auth login --hub https://hub.example.com
-leapmux worker key create
-```
-
-Führen Sie die beiden Befehle aus den Schritten oben mit diesem Schlüssel auf dem neuen Rechner aus. Prüfen Sie dann die Verbindung und starten Sie einen Agent. Ersetzen Sie den Ordner durch ein Repository auf dem neuen Rechner. Wenn Sie mehr als einen Workspace haben, fügen Sie `--workspace <title>` hinzu:
-
-```bash
 leapmux worker ping name:gpu-box
 leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-project \
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-Wie Sie viele Rechner vorbereiten, zeigt der Abschnitt [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
+Wie Sie viele Rechner ohne Browser vorbereiten, zeigt der Abschnitt [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 ### Wenn die Registrierung fehlschlägt {#when-registration-fails}
 
-Wenn der erste Befehl gestoppt wurde, bevor er ein Ergebnis ausgegeben hat, zum Beispiel nach `Ctrl+C` oder einem Netzwerkfehler, führen Sie ihn erneut aus. Sie können denselben Befehl oder einen Befehl mit einem neuen Schlüssel verwenden. Wenn der Hub den Rechner bereits registriert hat, schließt LeapMux diese Registrierung ab und verwendet den neuen Schlüssel nicht.
+Wenn der erste Befehl gestoppt wurde, bevor er ein Ergebnis ausgegeben hat, zum Beispiel nach `Ctrl+C` oder einem Netzwerkfehler, führen Sie ihn erneut aus. Wenn der Hub den Rechner bereits registriert hat, schließt LeapMux diese Registrierung ab. Andernfalls zeigt es einen neuen Code an.
 
 | Die Meldung lautet | Ursache | Was zu tun ist |
 | --- | --- | --- |
-| „registration key invalid or already consumed“ | Jemand hat den Schlüssel verwendet, er ist abgelaufen, oder der Dialog wurde geschlossen. | Öffnen Sie den Dialog erneut und führen Sie den neuen Befehl aus. |
-| „a pending registration for Hub … exists“ | Ein früherer Versuch mit einem anderen Hub wurde nicht abgeschlossen. | Um ihn zu verwerfen, löschen Sie die Datei, die in der Meldung steht, und führen Sie den Befehl erneut aus. Um ihn abzuschließen, führen Sie den Befehl mit der Adresse und einem Schlüssel des anderen Hubs aus. |
+| „no machine waits with this code“ (im Dialog) | Der Code enthält einen Tippfehler oder ist abgelaufen. | Prüfen Sie den Code oder führen Sie den Befehl erneut aus. |
+| „nobody approved the registration before its code expired“ | Der Code ist zehn Minuten lang gültig. | Führen Sie den Befehl erneut aus und genehmigen Sie den neuen Code. |
+| „registration key invalid or already consumed“ | Ein Registrierungsschlüssel, den nur ein Skript verwendet, funktioniert nur einmal und ist fünf Minuten lang gültig. | Erstellen Sie einen neuen Schlüssel und führen Sie den Befehl damit aus. |
+| „a pending registration for Hub … exists“ | Ein früherer Versuch mit einem anderen Hub wurde nicht abgeschlossen. | Um ihn zu verwerfen, löschen Sie die Datei, die in der Meldung steht, und führen Sie den Befehl erneut aus. Um ihn abzuschließen, führen Sie den Befehl mit der Adresse des anderen Hubs aus. |
 | „this worker is already registered“ | Für den Rechner gibt es bereits eine Registrierung. | Starten Sie LeapMux dort oder [registrieren Sie ihn erneut](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | „this account already has … workers registered“ | Sie haben das Limit Ihres Hubs erreicht. | [Entfernen Sie einen alten Rechner](/docs/machines/workers/#remove-a-machine) oder bitten Sie den Administrator, [das Limit](/docs/self-hosting/configuration/#limits-for-each-user) zu erhöhen. |
 

@@ -3,7 +3,7 @@ title: "Verschlüsselung und Daten"
 description: "Welche Daten LeapMux auf Hub, Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüsseldatei schützen und die Schlüssel rotieren."
 type: docs
 weight: 4
-source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
+source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
 ---
 
 Diese Seite führt die Daten auf, die LeapMux auf einem Datenträger speichert, beschreibt den Schutz jedes Teils und zeigt, wie Sie die Schlüssel eines Hubs wechseln. Zu Daten auf ihrem Weg durch den Hub siehe [Vertrauensmodell](/docs/security/trust-model/).
@@ -37,7 +37,7 @@ Der Hub hasht ein Passwort mit Argon2id, bevor er den Hash verschlüsselt.
 - IDs, Zeitstempel, Zähler und öffentliche Schlüssel von Workern
 - Das aktuelle Layout: der Typ, der Worker und die Position jedes Tabs, die Ansicht von Datei- und Artefakt-Tabs und die Größe von Kacheln und Fenstern
 
-Gerätecodes und nicht abgeschlossene Anmeldungen existieren nur im Arbeitsspeicher. Ein Neustart des Hubs macht sie ungültig.
+Gerätecodes, Codes neuer Worker und nicht abgeschlossene Anmeldungen existieren nur im Arbeitsspeicher. Ein Neustart des Hubs macht sie ungültig.
 
 Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-256): der Link für die Kontowiederherstellung und ein Registrierungsschlüssel, den ein Worker bereits verwendet hat. Beide sind lange Zufallswerte.
 
@@ -65,16 +65,16 @@ Ein Rechner, auf dem LeapMux einen Worker über SSH gestartet hat, speichert die
 
 ### Im Browser {#in-the-browser}
 
-Ihr Webbrowser und LeapMux Desktop bewahren Daten auf, damit die App schnell startet. Diese Daten sind nicht verschlüsselt, und beim Abmelden werden sie nicht gelöscht.
+Ihr Webbrowser und LeapMux Desktop bewahren Daten auf, damit die App schnell startet. Diese Daten sind nicht verschlüsselt. Jedes Konto hat seine eigenen Daten.
 
 | Daten | Wie lange sie ohne Nutzung gespeichert bleiben |
 | --- | --- |
-| Nachrichten und Code, die Sie angesehen haben | 7 Tage. Dieser Teil ist nicht nach Konten getrennt. |
+| Nachrichten und Code, die Sie angesehen haben | 7 Tage oder bis Sie sich abmelden |
 | Nachrichten, die Sie geschrieben, aber nicht gesendet haben | 7 Tage |
 | Titel von Tabs, geschlossene Tabs, Namen von Workern, Ordner, die Sie geöffnet haben, und Nutzungszahlen | 30 Tage |
 | Die Schlüssel Ihrer Worker und die Einstellungen dieses Browsers | 1 Jahr |
 
-LeapMux löscht alte Einträge, wenn Sie es öffnen. In einem Browser, den Sie nie wieder öffnen, kann LeapMux sie daher nicht rechtzeitig löschen. Bevor Sie einen gemeinsam genutzten Computer einer anderen Person überlassen, löschen Sie im Browser die Websitedaten des Hubs. Löschen Sie bei LeapMux Desktop die Ordner seines Fensters, die der Abschnitt [Entfernen](/docs/getting-started/installation/#remove) aufführt.
+Beim Abmelden werden nur die Nachrichten und der Code gelöscht, die Sie angesehen haben. Die anderen Einträge löscht LeapMux nach Ablauf der angegebenen Zeit, aber nur, wenn Sie es öffnen. In einem Browser, den Sie nie wieder öffnen, bleiben sie daher länger gespeichert. Bevor Sie einen gemeinsam genutzten Computer einer anderen Person überlassen, löschen Sie im Browser die Websitedaten des Hubs. Löschen Sie bei LeapMux Desktop die Ordner seines Fensters, die der Abschnitt [Entfernen](/docs/getting-started/installation/#remove) aufführt.
 
 ## Die Schlüsseldatei des Hubs {#the-key-file-of-the-hub}
 
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 Stellen Sie danach alles wieder her:
 
 1. Melden Sie sich erneut an, sowohl im Browser als auch mit `leapmux auth login`, und fordern Sie Ihre Benutzer auf, dasselbe zu tun. Passwörter und Passkeys funktionieren weiterhin.
-2. Registrieren Sie jeden Worker erneut. Entfernen Sie seinen alten Eintrag mit `leapmux admin worker deregister <worker>` und stoppen Sie den Worker. Löschen Sie `credentials.json` auf seinem Rechner und [registrieren Sie ihn mit einem neuen Registrierungsschlüssel](/docs/machines/outbound-worker/). Er erhält eine neue ID. Im Solo-Modus und in LeapMux Desktop erledigt der Worker dies selbst.
+2. Registrieren Sie jeden Worker erneut. Entfernen Sie seinen alten Eintrag mit `leapmux admin worker deregister <worker>` und stoppen Sie den Worker. Löschen Sie `credentials.json` auf seinem Rechner und [registrieren Sie ihn erneut](/docs/machines/outbound-worker/). Er erhält eine neue ID. Im Solo-Modus und in LeapMux Desktop erledigt der Worker dies selbst.
 3. Stellen Sie mit [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) neue Token für Ihre Skripte aus.
 4. Registrieren Sie jede Confidential-App erneut, weil ihr Secret ungültig ist.
 

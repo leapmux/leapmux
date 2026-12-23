@@ -3,7 +3,7 @@ title: "컴퓨터와 네트워크 문제 해결하기"
 description: "컴퓨터가 오프라인으로 표시되거나, Worker를 등록할 수 없거나, SSH 연결이 실패하거나, Hub가 리버스 프록시 뒤에서 작동하지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
+source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
 ---
 
 LeapMux가 컴퓨터에 연결하지 못하거나 Hub가 리버스 프록시 뒤에서 작동하지 않을 때 이 페이지를 참고하세요. 각 섹션은 겪고 있는 증상으로 시작합니다.
@@ -35,7 +35,7 @@ Worker는 적어도 4분에 한 번씩 스스로 다시 연결을 시도합니�
 | `HTTP 426 Upgrade Required` | 프록시가 WebSocket 연결을 전달하지 않습니다. | `/ws/` 아래의 WebSocket 연결을 전달하게 하세요. [리버스 프록시](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)를 참고하세요. |
 | `disconnected from hub, reconnecting...`이 매번 같은 시간이 지난 뒤에 반복됨 | 데이터가 오가지 않는 연결을 프록시가 너무 일찍 닫습니다. | 프록시의 제한 시간을 1분 이상으로 설정하세요. |
 | `the hub refused this worker's public keys` | Hub에 저장된 이 Worker의 키가 다릅니다. | [Hub가 Worker의 키를 거부할 때](#the-hub-refused-the-keys-of-a-worker)를 참고하세요. |
-| `the hub reports that this worker was deleted` | 누군가 이 Worker를 제거했습니다. | 새 키로 [등록하세요](/docs/machines/outbound-worker/). |
+| `the hub reports that this worker was deleted` | 누군가 이 Worker를 제거했습니다. | [다시 등록하세요](/docs/machines/outbound-worker/). |
 
 4분이 넘도록 로그에 새로운 시도가 나타나지 않으면 `leapmux daemon worker restart`로 Worker를 다시 시작하세요. 이렇게 하면 그 Worker의 에이전트와 셸이 종료되고, 에이전트는 그 뒤에 자동으로 다시 시작됩니다.
 
@@ -60,7 +60,7 @@ Hub가 토큰을 더는 알지 못하면 Worker를 다시 등록하세요.
 1. **앱에서:** **Workers** 목록에 컴퓨터가 아직 있으면 컴퓨터의 메뉴에서 **Deregister…**\ 를 선택하세요.
 2. **문제가 있는 컴퓨터에서:** `leapmux daemon worker stop`을 실행하세요.
 3. **문제가 있는 컴퓨터에서:** 데이터 디렉터리에 있는 `credentials.json`을 삭제하세요. 데이터 디렉터리의 기본 위치는 `~/.local/share/leapmux/worker`입니다.
-4. 새 키로 [컴퓨터를 등록하세요](/docs/machines/outbound-worker/).
+4. 컴퓨터를 [다시 등록하세요](/docs/machines/outbound-worker/).
 
 ### Worker가 등록되어 있지 않을 때 {#the-worker-is-unregistered}
 
@@ -140,7 +140,7 @@ LeapMux는 서버 키와 질문이 모두 같을 때만 저장된 비밀번호�
 
 ## 프록시를 거치면 계속 다시 로그인해야 할 때 {#i-must-sign-in-again-and-again-behind-a-proxy}
 
-1. 브라우저에 표시된 주소를 확인하세요. **Secure cookies**가 켜져 있으면 `https://` 주소에서만 로그인할 수 있습니다. `http://`에서는 브라우저가 쿠키를 거부합니다.
+1. 브라우저에 표시된 주소를 확인하세요. **Secure cookies**가 켜져 있거나 **Public base URL**이 같은 호스트의 `https://` 주소이면, `https://` 주소에서만 로그인할 수 있습니다. `http://`에서는 브라우저가 쿠키를 거부합니다.
 2. [Hub 설정 세 가지를 지정하는 단계](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)를 실행하세요. 그 단계의 순서를 지키세요. 그 뒤에는 모든 사용자가 한 번 더 로그인해야 합니다.
 3. 며칠 동안 사용하지 않은 뒤에만 로그인이 만료된다면 [세션 유효 기간](/docs/self-hosting/configuration-reference/#hub-settings)을 늘리세요.
 
@@ -148,8 +148,8 @@ LeapMux는 서버 키와 질문이 모두 같을 때만 저장된 비밀번호�
 
 세션 목록에 모든 사용자의 주소가 하나로 표시되거나, 한 사용자가 비밀번호를 틀리면 다른 사용자까지 차단됩니다. Hub가 아직 프록시를 신뢰하지 않는 것입니다.
 
-1. **Preferences → Administration → Network Access → Trusted reverse proxies**에서 프록시의 주소를 추가하세요. 컨테이너에 있는 Hub라면 [Docker 네트워크의 게이트웨이](/docs/self-hosting/reverse-proxy/#other-setups)입니다. **Secure cookies**가 꺼져 있으면, 이렇게 변경한 뒤 이 프록시를 통해 LeapMux를 쓰는 모든 사용자가 다시 로그인해야 합니다.
-2. 아무것도 달라지지 않으면 프록시가 형식이 잘못된 `Forwarded` 헤더를 보내지 않는지 확인하세요. `Forwarded`가 있으면 Hub는 `X-Forwarded-For`를 읽지 않습니다.
+1. **Preferences → Administration → Network Access → Trusted reverse proxies**에서 프록시의 주소를 추가하세요. 컨테이너에 있는 Hub라면 [Docker 네트워크의 게이트웨이](/docs/self-hosting/reverse-proxy/#other-setups)입니다. **Secure cookies**가 꺼져 있고 **Public base URL**이 `https://` 주소가 아니면, 이렇게 변경한 뒤 이 프록시를 통해 LeapMux를 쓰는 모든 사용자가 다시 로그인해야 합니다.
+2. 아무것도 달라지지 않으면 프록시가 어떤 헤더를 보내는지 확인하세요. Hub는 같은 페이지의 **Header of the trusted proxies**에서 `Forwarded`를 선택하지 않는 한 `X-Forwarded-For`를 읽습니다. 프록시가 다른 쪽 헤더만 보내면 Hub는 어떤 사용자의 주소도 알 수 없습니다.
 
 ## 관련 문서 {#related}
 

@@ -3,7 +3,7 @@ title: "설정"
 description: "LeapMux Hub와 Worker의 옵션을 설정하는 방법과 우선 적용되는 값을 설명하고, 수신 주소, 신뢰하는 프록시, 데이터베이스, 한도를 고르는 방법을 안내합니다."
 type: docs
 weight: 5
-source_blob: 1d82b7682a87784989e3166c40a094e73c402f13
+source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
 ---
 
 이 가이드에서는 Hub나 Worker의 옵션을 어디에서 설정하는지, 그리고 같은 옵션을 두 번 설정했을 때 어떤 값이 적용되는지 설명합니다. 이어서 Hub의 주소, 데이터베이스, 한도를 고르는 방법을 안내합니다. 모든 옵션의 목록은 [설정 참조](/docs/self-hosting/configuration-reference/)에 있습니다.
@@ -155,7 +155,7 @@ listen:
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-그러면 Hub는 요청 횟수 제한과 세션 목록에 실제 주소를 사용합니다. 또한 사용자가 HTTPS로 접속했다는 것을 알게 되어 보안 쿠키를 설정합니다. 따라서 **Secure cookies**가 꺼져 있으면, 이 프록시를 통해 LeapMux를 쓰는 모든 사용자가 다시 로그인해야 합니다. 그러므로 [리버스 프록시 페이지의 순서](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)대로 이 설정을 먼저 켜세요.
+그러면 Hub는 요청 횟수 제한과 세션 목록에 실제 주소를 사용합니다. 또한 사용자가 HTTPS로 접속했다는 것을 알게 되어 보안 쿠키를 설정합니다. 이때 아직 보안 쿠키 없이 로그인되어 있는 사용자는 모두 다시 로그인해야 합니다. 그러므로 [리버스 프록시 페이지의 순서](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)대로 공개 URL을 먼저 설정하세요.
 
 항목은 다음 형식으로 쓸 수 있습니다.
 
@@ -176,9 +176,10 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 ### Hub가 헤더를 읽는 방법 {#how-the-hub-reads-the-headers}
 
-- Hub는 `Forwarded`가 있으면 그것을 읽습니다. 없으면 `X-Forwarded-For`와 `X-Forwarded-Proto`를 읽습니다.
+- Hub는 `trusted_proxy_header`로 선택한 헤더만 읽습니다. 기본값은 `X-Forwarded-For`와 `X-Forwarded-Proto`이며, 대부분의 프록시가 이 두 헤더를 보냅니다.
+- 프록시가 이 두 헤더 대신 `Forwarded`를 보낸다면, **Preferences → Administration → Network Access → Header of the trusted proxies**에서 이 헤더를 선택하거나 `leapmux admin settings set trusted_proxy_header forwarded`를 실행하세요. 프록시는 클라이언트가 보낸 이 헤더를 반드시 자신의 값으로 교체해야 합니다. 그렇지 않으면 클라이언트가 자신의 주소를 마음대로 정할 수 있습니다.
 - 주소 목록을 오른쪽에서 왼쪽으로 읽으면서, 신뢰하지 않는 첫 번째 주소를 사용합니다.
-- 헤더의 형식이 잘못되었거나 헤더에 있는 모든 주소를 신뢰하는 경우, Hub는 사용자의 주소를 알 수 없습니다. 이때 다른 헤더를 읽어 보지는 않습니다.
+- 헤더의 형식이 잘못되었거나 헤더에 있는 모든 주소를 신뢰하는 경우, Hub는 사용자의 주소를 알 수 없습니다. 이때도 다른 헤더를 읽는 경우는 없습니다.
 
 ## 데이터베이스 선택하기 {#choose-a-database}
 
@@ -212,13 +213,11 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-거부한 횟수는 `leapmux_connections_refused_total`과 `leapmux_worker_admissions_refused_total` 메트릭에 기록됩니다.
-
 Hub는 느린 연결이 쓸 수 있는 메모리도 제한합니다. 그 크기는 Hub가 알아서 정하며, 변경해야 하는 경우는 [느린 연결을 위한 메모리](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)에서 설명합니다.
 
 ## 관련 문서 {#related}
 
-- [설정 참조](/docs/self-hosting/configuration-reference/): 모든 키, 플래그, 설정, 메트릭
+- [설정 참조](/docs/self-hosting/configuration-reference/): 모든 키, 플래그, 설정
 - [리버스 프록시](/docs/self-hosting/reverse-proxy/): 테스트를 마친 설정 파일로 Hub 앞에 HTTPS 적용하기
 - [서비스로 실행하기](/docs/self-hosting/services/): 백그라운드 서비스의 시작, 중지, 변경
 - [신뢰 모델](/docs/security/trust-model/): Hub가 볼 수 있는 것

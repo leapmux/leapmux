@@ -3,7 +3,7 @@ title: "Rodar em um contêiner"
 description: "Rode um Hub ou Worker do LeapMux com Docker ou Compose: crie primeiro o administrador, adicione um agente à imagem, mantenha os dados e defina o usuário."
 type: docs
 weight: 4
-source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
+source_blob: fcf8c4fd1244af2c9c78dc3829f3ccef842c0c2d
 ---
 
 Esta página mostra como rodar [um Hub, um Worker ou ambos](/docs/self-hosting/run-modes/) em um contêiner. As imagens são públicas, para x64 e ARM64: `{{< container-image >}}`.
@@ -127,15 +127,14 @@ Não use o modo `solo` em um contêiner. Ele escuta em `127.0.0.1` dentro do con
 
 Um Worker se conecta ao seu Hub, portanto o contêiner dele não publica nenhuma porta.
 
-1. No LeapMux, clique em **+** na seção **Workers**. Mantenha a caixa de diálogo aberta, porque ela contém a chave de registro.
-2. Registre o Worker em um contêiner temporário. Copie da caixa de diálogo o endereço e a chave:
+1. Registre o Worker em um contêiner temporário:
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
-     leapmux daemon worker register --hub https://hub.example.com \
-     --registration-key <key> --name docker-1
+     leapmux daemon worker register --hub https://hub.example.com --name docker-1
    ```
 
+2. Abra o endereço que o comando exibe e clique em **Approve**.
 3. Inicie o Worker com o mesmo volume:
 
    ```bash

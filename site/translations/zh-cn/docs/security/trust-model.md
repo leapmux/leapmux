@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+source_blob: 8984234edc59b5340909862ca7ecf083b7d0ce66
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -46,10 +46,7 @@ flowchart LR
 | 您的账户偏好设置，以及您的哪个客户端处于活动状态 | 您的 token 用量和费用 |
 | 每条加密消息的时间和大小 | 任何加密消息的内容 |
 
-其中有两项可能会透露比您预期更多的信息：
-
-- **工作空间标题：**\ 不要在标题中写入机密信息，也不要写入保密项目的名称。
-- **您的电脑名称：**\ `leapmux auth login` 和 LeapMux Desktop 会以 `user@host` 作为登录记录的名称。使用命令登录时，可以使用 `--device-name` 指定其他名称。
+工作空间标题可能会透露比您预期更多的信息。不要在标题中写入机密信息，也不要写入保密项目的名称。
 
 ## 加密无法防范的风险 {#what-the-encryption-does-not-protect-you-from}
 
@@ -97,9 +94,12 @@ sudo -n true
 
 - **可以访问：**\ 所有者的所有工作空间，以及所有者的**每一个** Worker 上的智能体、终端、文件和浏览器标签页。
 - **不能执行：**\ 管理 Hub，更改账户的密码或个人资料，注册或取消注册 Worker，设置开发者工具，以及创建、重命名、归档或删除工作空间。
+- **不能让智能体决定自己的权限：**\ 智能体无法回应自己发出的请求，无法更改自己的权限，也无法向自己发送由其提供方执行的斜杠命令。它打开的终端或智能体，无论位于哪个 Worker 上，也都无法代它执行这些操作。反过来则可以：智能体可以回应由它打开的智能体发出的请求，并更改该智能体的权限。
 - **失效时间：**\ Worker 上的最后一个智能体或终端关闭时，或者距 Worker 上次为其续期满 {{< duration access-token >}}时。取消注册该 Worker 后，该令牌无法访问任何其他 Worker，也没有人能够为其续期。
 
-这些限制可以防止意外操作，但无法阻止恶意程序，因为恶意程序可以使用您保存在该机器上的登录信息。因此，不要在同时用于运行智能体的操作系统账户下，使用 `admin:` 权限运行 `leapmux auth login`。
+这些限制可以防止意外操作，但无法阻止恶意程序，因为恶意程序可以使用您保存在该机器上的登录信息，也可以在您打开的终端中输入内容。因此，不要在同时用于运行智能体的操作系统账户下，使用 `admin:` 权限运行 `leapmux auth login`。
+
+如果不希望您的其他 Worker 上的智能体访问某台机器，请在该机器上[关闭它们的访问权限](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
 
 如果两个项目必须相互隔离，请为每个项目分配单独的 LeapMux 账户，并在单独的操作系统账户下运行单独的 Worker。
 
@@ -113,6 +113,8 @@ sudo -n true
 
 {{< callout type="warning" >}}
 在为 `solo` 账户设置密码之前，任何能够访问该端口的人都可以设定密码，从而完全控制您的 LeapMux。请先设置密码，再添加其他电脑可以访问的地址。
+
+您打开的网页无法利用这一点：在为该账户设置密码之前，LeapMux 只响应发往 `localhost`、IP 地址以及您所配置地址的请求。
 {{< /callout >}}
 
 如果他人抢先设置了密码，请在运行 LeapMux 的电脑上更换密码。此操作会使所有浏览器退出登录。在 LeapMux Desktop 中，打开 **Preferences → Account**，然后点击 **Change Password**。如果使用 `leapmux up`，请运行 [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password)。
