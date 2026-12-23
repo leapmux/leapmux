@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +37,16 @@ func (d developmentIPC) DispatchWith(ctx context.Context, c channel.Caller, req 
 	}
 	res, err := d.manager.ExecuteProcess(ctx, c, &r, 16384)
 	if err != nil {
-		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+		// Match the Worker: a retired process session is NotFound. The CLI
+		// ignores that code on a late stdin write after the final read.
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			_ = w.SendError(int32(codes.NotFound), err.Error())
+		case errors.Is(err, development.ErrRefused):
+			_ = w.SendError(int32(codes.FailedPrecondition), err.Error())
+		default:
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+		}
 		return
 	}
 	writeProtoResponse(w, res)
