@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { resolveStepCaptures } from './mockModelScript'
 import { assertSinglePDFMarker, expectPDFBytes, nextPDFRequest, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
 
-const root = '/repo [+] "docs" (x) & \\data/.leapmux/uploads/pdfs'
+const root = '/repo [+] "docs" (x) & \\data/.leapmux/uploads'
 const token = 'abcd1234abcde'
 const label = 'same "doc".pdf'
 const path = posix.join(root, token, '001.pdf')

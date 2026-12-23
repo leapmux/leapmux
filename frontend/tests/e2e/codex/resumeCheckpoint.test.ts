@@ -4,7 +4,7 @@ import { hasCodexPDFCheckpoint } from './resumeCheckpoint'
 
 const pdfInput = {
   marker: 'PDF-CHECKPOINT',
-  root: String.raw`C:\work & research\.leapmux\uploads\pdfs`,
+  root: String.raw`C:\work & research\.leapmux\uploads`,
   names: ['copy.pdf'],
   ordinal: 1,
 }

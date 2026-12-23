@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 835f530f07a065c0965707201579176dea8e8bcb
+source_blob: f5a65c0c1f6fee57d26b5392a41a28002f58dad5
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -34,7 +34,7 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 
 部分代理程式（例如 Codex）無法接收 PDF。對於這些代理程式，LeapMux 會將 PDF 儲存在代理程式所在的機器上，並將路徑提供給代理程式。代理程式接著會以自己的工具開啟檔案，並可能要求您授予權限。
 
-LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/pdfs/`。若不在 Git 儲存庫中，則使用代理程式的工作目錄。
+LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/`。若不在 Git 儲存庫中，則使用代理程式的工作目錄。
 
 - 同一個作業系統帳號的其他程式可以讀取該檔案。
 - LeapMux 會嘗試將該資料夾排除在 Git 之外。提交之前，請檢查已暫存的內容。

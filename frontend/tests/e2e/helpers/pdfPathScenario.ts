@@ -142,7 +142,7 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
   const delimiter = `PDF${approvalText}`
   const name = file?.name ?? `${uniqueMarker('document')}.pdf`
   const { source, bytes } = file?.original ?? pdfSource(name)
-  const root = join(options.directory, '.leapmux', 'uploads', 'pdfs')
+  const root = join(options.directory, '.leapmux', 'uploads')
   const prompt = context.modelScript.prompt(marker).replace('\n\n', ' ')
   const capture = options.native?.capture ?? pdfPathCapture(root, file?.ordinal ?? 1)
   const encode = 'require("node:fs").readFileSync(process.argv[1]).toString("base64")'

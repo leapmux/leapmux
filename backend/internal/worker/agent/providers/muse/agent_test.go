@@ -493,7 +493,7 @@ func TestMuseRetriedInputPDFIdentity(t *testing.T) {
 			text := "Read."
 			send := func() error { return agenttest.SendInput(a, text, files) }
 			require.ErrorIs(t, send(), agent.ErrDeliveryUncertain)
-			dir := filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads", "pdfs")
+			dir := filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads")
 			dirs, err := os.ReadDir(dir)
 			require.NoError(t, err)
 			require.Len(t, dirs, 1)

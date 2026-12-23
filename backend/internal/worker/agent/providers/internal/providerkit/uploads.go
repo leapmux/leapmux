@@ -108,12 +108,13 @@ func validUploadSegment(segment string) bool {
 
 // PlanUploadBatch plans a private upload batch under
 // <repopaths.Dir(workingDir)>/uploads/<category>/<batchName>.
+// When category is empty, the batch directory sits directly under uploads.
 // When batchName is empty, a unique random short ID is generated.
 func PlanUploadBatch(workingDir, category, batchName string, files []UploadFile) (UploadBatch, error) {
 	if !filepath.IsAbs(workingDir) {
 		return UploadBatch{}, errors.New("uploads require an absolute working directory")
 	}
-	if !validUploadSegment(category) {
+	if category != "" && !validUploadSegment(category) {
 		return UploadBatch{}, fmt.Errorf("invalid upload category %q", category)
 	}
 	if batchName == "" {

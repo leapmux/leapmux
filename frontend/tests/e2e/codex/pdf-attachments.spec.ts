@@ -131,7 +131,7 @@ codexTest('refuses an empty PDF by filename before a tool turn', async ({ native
   await expect(composerEditor(page)).toContainText(text)
   await expect(attachmentPills(page)).toContainText('empty.pdf')
   expect((await modelScript.status()).requests).toHaveLength(0)
-  expect(existsSync(join(agent.workingDir, '.leapmux', 'uploads', 'pdfs'))).toBe(false)
+  expect(existsSync(join(agent.workingDir, '.leapmux', 'uploads'))).toBe(false)
 })
 
 codexProcessTest('reads the earlier PDF after a Worker restart', async ({ native, separateHubWorker }) => {

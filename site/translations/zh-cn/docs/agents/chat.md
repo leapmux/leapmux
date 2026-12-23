@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 835f530f07a065c0965707201579176dea8e8bcb
+source_blob: f5a65c0c1f6fee57d26b5392a41a28002f58dad5
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -34,7 +34,7 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 
 某些智能体（例如 Codex）无法接收 PDF。对于这些智能体，LeapMux 会将 PDF 保存在智能体所在的机器上，并将路径告诉智能体。智能体随后用自己的工具打开该文件，并可能请求您的许可。
 
-LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/pdfs/` 中。如果不在 Git 仓库中，则使用智能体的工作目录。
+LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中。如果不在 Git 仓库中，则使用智能体的工作目录。
 
 - 同一操作系统账户下的其他程序可以读取该文件。
 - LeapMux 会尝试将该文件夹排除在 Git 之外。提交前，请检查已暂存的内容。

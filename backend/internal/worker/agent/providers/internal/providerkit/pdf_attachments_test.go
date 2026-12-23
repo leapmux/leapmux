@@ -202,7 +202,7 @@ func TestPDFInputWritesPrivateFiles(t *testing.T) {
 			require.NoError(t, err)
 			actual, err := filepath.EvalSymlinks(filepath.Dir(p.batch.dir))
 			require.NoError(t, err)
-			assert.Equal(t, filepath.Join(resolved, ".leapmux", "uploads", "pdfs"), actual)
+			assert.Equal(t, filepath.Join(resolved, ".leapmux", "uploads"), actual)
 			b, err := os.ReadFile(paths[0])
 			require.NoError(t, err)
 			assert.Equal(t, []byte{0, 255}, b)
@@ -392,7 +392,7 @@ func TestPlanUploadBatchCustomNameAndValidation(t *testing.T) {
 
 	_, err = PlanUploadBatch(dir, "../escape", "ok", nil)
 	require.ErrorContains(t, err, "invalid upload category")
-	_, err = PlanUploadBatch(dir, "", "ok", nil)
+	_, err = PlanUploadBatch(dir, ".", "ok", nil)
 	require.ErrorContains(t, err, "invalid upload category")
 	_, err = PlanUploadBatch(dir, "agent-1", "../escape", nil)
 	require.ErrorContains(t, err, "invalid upload batch name")
@@ -400,6 +400,12 @@ func TestPlanUploadBatchCustomNameAndValidation(t *testing.T) {
 	require.ErrorContains(t, err, "invalid upload batch name")
 	_, err = PlanUploadBatch("relative/dir", "agent-1", "ok", nil)
 	require.ErrorContains(t, err, "absolute working directory")
+
+	direct, err := PlanUploadBatch(dir, "", "ok", nil)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads", "ok"), direct.Dir(), "an empty category adds no directory level")
+	_, err = PlanUploadBatch(dir, "", "../escape", nil)
+	require.ErrorContains(t, err, "invalid upload batch name")
 
 	emptyDir := t.TempDir()
 	emptyBatch, err := PlanUploadBatch(emptyDir, "agent-1", "", nil)
