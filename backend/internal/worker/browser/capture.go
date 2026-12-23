@@ -485,13 +485,17 @@ func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64
 // runs. The caller must defer that function, and must hold castMu
 // (pauseScreencastForCrop) until it returns.
 func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
+	width, err := layoutClientWidth(ctx, p.call)
+	if err != nil {
+		return nil, err
+	}
 	show = func() {
 		showCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
 		defer cancel()
-		err := p.restoreScrollbars(showCtx, p.call)
+		err := p.restoreScrollbars(showCtx, p.call, width)
 		if errors.Is(err, errDialogOpen) {
 			// Chromium runs the commands when the dialog closes.
-			go func() { _ = p.restoreScrollbars(p.ctx, p.callDirect) }()
+			go func() { _ = p.restoreScrollbars(p.ctx, p.callDirect, width) }()
 		} else if err != nil {
 			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
 		}
@@ -524,10 +528,43 @@ func hideScrollbarsNow(ctx context.Context, call func(ctx context.Context, metho
 // hide_scrollbars preference and leaves it set, so a further capture cannot
 // show the scrollbars again. Clearing the device metrics override drops that
 // preference; the page's own override is applied again so the viewport stays.
-func (p *Page) restoreScrollbars(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) error {
+// Chromium's hideScrollbars setting only invalidates paint, and the metrics
+// commands can return before the layout with scrollbars is visible, so the
+// restore repeats until the layout viewport is as wide as it was before the
+// hide. width is that earlier CSS visual viewport width.
+func (p *Page) restoreScrollbars(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, width float64) error {
 	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: false}, nil); err != nil {
 		return err
 	}
+	// A dialog restore waits on the page context, which has no deadline.
+	// Bound the layout wait once Chromium can answer again.
+	waitCtx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, pageCallTimeout)
+		defer cancel()
+	}
+	for {
+		if err := p.layoutWithScrollbars(waitCtx, call); err != nil {
+			return err
+		}
+		got, err := layoutClientWidth(waitCtx, call)
+		if err != nil {
+			return err
+		}
+		if got == width {
+			return nil
+		}
+		if err := waitCtx.Err(); err != nil {
+			return fmt.Errorf("the page did not lay out with its scrollbars: %w", err)
+		}
+	}
+}
+
+// layoutWithScrollbars forces Chromium to lay the page out after the
+// scrollbars are shown. Clearing the override drops a stuck hide_scrollbars
+// preference; the page's own override keeps the session viewport.
+func (p *Page) layoutWithScrollbars(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) error {
 	if err := call(ctx, emulation.CommandClearDeviceMetricsOverride, nil, nil); err != nil {
 		return err
 	}
@@ -537,6 +574,19 @@ func (p *Page) restoreScrollbars(ctx context.Context, call func(ctx context.Cont
 	}
 	p.rememberMetricsOverride(params)
 	return nil
+}
+
+// layoutClientWidth is the CSS visual viewport width, which shrinks by a
+// classic scrollbar's gutter and stays the same with overlay scrollbars.
+func layoutClientWidth(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) (float64, error) {
+	var metrics cdppage.GetLayoutMetricsResult
+	if err := call(ctx, cdppage.CommandGetLayoutMetrics, nil, &metrics); err != nil {
+		return 0, err
+	}
+	if metrics.CSSVisualViewport == nil {
+		return 0, fmt.Errorf("the page reports no viewport")
+	}
+	return metrics.CSSVisualViewport.ClientWidth, nil
 }
 
 // measureClip is the region of a screenshot in document coordinates, in the

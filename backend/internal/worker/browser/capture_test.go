@@ -742,11 +742,16 @@ func TestScreenshotPausesScreencastAroundCapture(t *testing.T) {
 // scrollbarPage is a fake page whose vertical scrollbar takes 15 of 1000 CSS
 // px. Like Chromium, it applies Emulation.setScrollbarsHidden only with the
 // next capture beyond the viewport, and that capture leaves the scrollbars
-// hidden until Emulation.clearDeviceMetricsOverride.
+// hidden until Emulation.clearDeviceMetricsOverride. The metrics commands
+// return before that layout is visible: the next Page.getLayoutMetrics still
+// reports the hidden width, and the layout with scrollbars appears on the
+// following read.
 type scrollbarPage struct {
 	mu            sync.Mutex
 	hidden        bool
 	appliedHidden bool
+	layoutPending bool
+	restoreReads  int
 	shots         []capturedShot
 	hideErr       error
 	captureErr    error
@@ -776,7 +781,8 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
 		if !sp.hidden {
-			sp.appliedHidden = false
+			// Chromium can answer before the layout with scrollbars is done.
+			sp.layoutPending = true
 		}
 		return nil, nil
 	})
@@ -812,6 +818,15 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		return 985
 	}
 	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+		sp.mu.Lock()
+		if !sp.hidden && sp.layoutPending {
+			sp.restoreReads++
+			if sp.restoreReads >= 2 {
+				sp.appliedHidden = false
+				sp.layoutPending = false
+			}
+		}
+		sp.mu.Unlock()
 		return layoutMetricsAnswer(0, 0, width(), 800, width(), 3000), nil
 	})
 	f.server.hook("DOM.resolveNode", func(json.RawMessage) (any, error) {
