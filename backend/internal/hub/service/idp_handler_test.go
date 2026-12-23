@@ -2032,6 +2032,7 @@ func TestIdPProviderLookup_DistinguishesAbsenceFromStoreFailure(t *testing.T) {
 				}
 				req, err := http.NewRequest(http.MethodGet, target, nil)
 				require.NoError(t, err)
+				req.Header.Set("Sec-Fetch-Site", "same-origin")
 				if cookie != nil {
 					req.AddCookie(cookie)
 				}
@@ -2121,8 +2122,7 @@ func TestOAuthReauth_SeparatesCredentialRefusalFromStoreFailure(t *testing.T) {
 				}))
 				cookie.Value = auth.FormatSessionToken(expiredID, secret)
 			}
-			req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-			require.NoError(t, err)
+			req := reauthRequest(t, server, providerID)
 			if cookie != nil {
 				req.AddCookie(cookie)
 			}

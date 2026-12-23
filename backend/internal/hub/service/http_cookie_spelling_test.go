@@ -77,8 +77,7 @@ func TestOAuthReauthLegReadsTheHubsCookieSpelling(t *testing.T) {
 
 	// The plantable spelling does not, and the refusal is the one that says
 	// there is no session rather than a redirect to a provider.
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-	require.NoError(t, err)
+	req := reauthRequest(t, server, providerID)
 	req.AddCookie(sessionCookieNamed(auth.CookieName, cookie.Value))
 	resp, err := noRedirectClient().Do(req)
 	require.NoError(t, err)

@@ -438,7 +438,10 @@ var crossOrigin = http.NewCrossOriginProtection()
 // must not be able to extend it.
 //
 // The GET endpoint still RUNS. It only reads the session and renders a page.
-// What is refused is the write of the window.
+// What is refused is the write of the window. At a plain-HTTP address other than
+// localhost, this includes an address that the user typed or the CLI opened, because
+// the browser then does not state who started the request. The click on Allow states
+// it, and extends the window.
 //
 // A POST grants access, so another origin may not start one at all. SameSite=Lax
 // alone does not ensure this, because it treats every sibling subdomain as the
@@ -450,8 +453,8 @@ var crossOrigin = http.NewCrossOriginProtection()
 // browser state its Origin (see writePage).
 //
 // An app login is unaffected: the terminal or the app opens the address
-// itself, which is Sec-Fetch-Site: none, and the bounce back from /elevate is
-// same-origin.
+// itself, which is Sec-Fetch-Site: none where the browser sends the header, and the
+// bounce back from /elevate is same-origin.
 func (h *OAuthServerHandler) consentLeg(route oauthConsentRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(route.methods, r.Method) {
