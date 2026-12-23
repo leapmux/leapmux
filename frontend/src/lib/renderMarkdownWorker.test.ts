@@ -23,6 +23,7 @@ const {
 } = await import('~/lib/renderMarkdown')
 const { syntaxThemePair } = await import('~/lib/syntaxThemeState')
 const { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE } = await import('~/lib/markdownSourceFallback')
+const { storageAccountId } = await import('~/lib/browserStorage')
 const artifactStore = await import('~/lib/renderArtifactStore')
 const syntaxStyleClass = await import('~/lib/syntaxStyleClass')
 const { readInjectedSyntaxRules } = await import('~/lib/syntaxStyleClass.testkit')
@@ -556,11 +557,12 @@ describe('requestMarkdownDocument render priority', () => {
 })
 
 describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-start)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     _resetMarkdownCache()
     mockWorker.mockReset()
     vi.stubGlobal('indexedDB', new IDBFactory())
     artifactStore._resetArtifactStoreForTest()
+    await artifactStore.setArtifactOwner(storageAccountId())
   })
 
   afterEach(() => {

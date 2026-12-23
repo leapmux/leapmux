@@ -166,10 +166,10 @@ vi.mock('~/api/platformBridge', () => ({
 }))
 
 const mockLoadSystemInfo = vi.fn<() => Promise<void>>(() => Promise.resolve())
-const mockClearAccountArtifacts = vi.fn<(account: StorageAccount) => Promise<void>>().mockResolvedValue(undefined)
+const mockSetArtifactOwner = vi.fn<(account: StorageAccount | null) => Promise<void>>().mockResolvedValue(undefined)
 vi.mock('~/lib/renderArtifactStore', async importOriginal => ({
   ...await importOriginal<typeof import('~/lib/renderArtifactStore')>(),
-  clearAccountArtifacts: (account: StorageAccount) => mockClearAccountArtifacts(account),
+  setArtifactOwner: (account: StorageAccount | null) => mockSetArtifactOwner(account),
 }))
 vi.mock('~/lib/systemInfo', () => ({
   isDesktopApp: () => nativeAuth.active,
@@ -409,6 +409,11 @@ describe('AuthContext', () => {
     })
     expect(screen.getByTestId('username')).toHaveTextContent('none')
     expect(screen.getByTestId('bootstrap-error')).toHaveTextContent('none')
+    // The session ended while no page was open, so this answer is the only sign
+    // that the render cache must lose the text of its account.
+    await vi.waitFor(() => expect(mockSetArtifactOwner.mock.calls).toEqual([
+      [null],
+    ]))
   })
 
   it('records a bootstrap error when the hub is unreachable', async () => {
@@ -426,6 +431,8 @@ describe('AuthContext', () => {
     })
     expect(screen.getByTestId('bootstrap-error')).toHaveTextContent('connection refused')
     expect(screen.getByTestId('authenticated')).toHaveTextContent('no')
+    // No answer about the identity, so the text stays for the retry.
+    expect(mockSetArtifactOwner).not.toHaveBeenCalled()
   })
 
   // System info is a hard prerequisite, not an optional best-effort step: its
@@ -635,6 +642,8 @@ describe('AuthContext', () => {
     await vi.waitFor(() => expect(mockCloseAll).toHaveBeenCalledOnce())
     expect(mockResetTunnels).toHaveBeenCalledOnce()
     expect(screen.getByTestId('username')).toHaveTextContent('bob')
+    // The render cache holds the text of one account, and it moves to the new one.
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(storageAccountFor(window.location.origin, 'u2'))
   })
 
   // The elevation belongs to the identity that proved a factor, so an
@@ -2580,6 +2589,7 @@ describe('AuthContext openUserAdoption', () => {
 describe('AuthContext storage namespace', () => {
   beforeEach(() => {
     resetStorageAccountForTests()
+    mockSetArtifactOwner.mockClear()
   })
 
   afterEach(() => {
@@ -2779,7 +2789,6 @@ describe('AuthContext storage namespace', () => {
   // makes -- a draft flush, a layout snapshot -- belong to the account that
   // LEAVES. Clearing the namespace would make every one of them throw.
   it('keeps the namespace after a sign-out', async () => {
-    mockClearAccountArtifacts.mockClear()
     mockGetCurrentUser.mockResolvedValue({
       sessionReport: {
         user: { id: 'alice', username: 'alice', isAdmin: false },
@@ -2791,18 +2800,15 @@ describe('AuthContext storage namespace', () => {
     const endedAccounts: StorageAccount[] = []
     const stop = auth().onAccountEnd(account => endedAccounts.push(account))
 
-    expect(mockClearAccountArtifacts).not.toHaveBeenCalled()
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(storageAccountFor(window.location.origin, 'alice'))
     await auth().logout()
 
     expect(endedAccounts).toEqual([
       storageAccountFor(window.location.origin, 'alice'),
     ])
-    // The render cache holds the text of the account's chats and files.
-    expect(mockClearAccountArtifacts.mock.calls).toEqual([
-      [
-        storageAccountFor(window.location.origin, 'alice'),
-      ],
-    ])
+    // The render cache holds the text of the account's chats and files, and nobody
+    // may keep it.
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(null)
     expect(hasStorageAccount()).toBe(true)
     expect(storedKeyFor(KEY_BROWSER_PREFS)).toBe(accountStorageKey(storageAccountFor(window.location.origin, 'alice'), 'browser-prefs'))
     stop()
@@ -2825,6 +2831,7 @@ describe('AuthContext storage namespace', () => {
     expect(auth().isAuthenticated()).toBe(false)
     expect(auth().bootstrapError()).toBeNull()
     expect(error).toHaveBeenCalled()
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(null)
     error.mockRestore()
   })
 

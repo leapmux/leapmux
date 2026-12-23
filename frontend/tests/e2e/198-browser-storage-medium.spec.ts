@@ -10,9 +10,11 @@ import {
 } from '../../src/lib/browserStorage'
 import { IDB_TRUST_DATABASE_NAME } from '../../src/lib/idb'
 import { test } from './fixtures'
+import { createWorkspaceViaAPI, openPinnedModeAgentViaAPI } from './helpers/api'
 import { overrideThemeOnThisDevice } from './helpers/preferences'
 import { createTestDirectory } from './helpers/runDirectory'
-import { databaseStores, readEntry, webStorageKeys } from './helpers/storage'
+import { sendScriptedTurn } from './helpers/scriptedTurn'
+import { countRows, databaseStores, readEntry, webStorageKeys } from './helpers/storage'
 import { agentTabs, loginViaToken, openAppAs, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
@@ -37,7 +39,7 @@ import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 const DECLARED = {
   'leapmux-kv': ['entries'],
   [IDB_TRUST_DATABASE_NAME]: ['entries'],
-  'leapmux-render-cache': ['artifacts'],
+  'leapmux-render-cache': ['artifacts', 'owner'],
 } as const
 
 test.describe('browser storage medium', () => {
@@ -93,15 +95,39 @@ test.describe('browser storage medium', () => {
   // rendered markdown and highlighted code, so every behaviour it backs is
   // invisible when it silently falls back to re-rendering -- which is exactly
   // the shape of failure this file exists to catch.
-  test('builds the render cache with its declared store', async ({ page, leapmuxServer }) => {
+  test('builds the render cache with its declared stores', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
 
-    // Opened lazily, on the first artifact a render persists, so this polls for
-    // the same reason the checkpoint database above does.
+    // The app opens it when it learns which account signed in, to record the owner
+    // of the cached text. That runs beside the first paint, so this polls.
     await expect.poll(
       async () => (await databaseStores(page, 'leapmux-render-cache')) ?? [],
-      'the render cache must exist with its declared store',
+      'the render cache must exist with its declared stores',
     ).toEqual([...DECLARED['leapmux-render-cache']])
+  })
+
+  // The render cache holds the text of chats and files. A session can end while no
+  // page is open, so the load after it is the first one that can delete the text.
+  test('empties the render cache when the session ended before the page loads', async ({ page, leapmuxServer, modelScript }) => {
+    const { hubUrl, adminToken } = leapmuxServer
+    const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Render cache of an ended session')
+    await openPinnedModeAgentViaAPI(leapmuxServer, workspaceId)
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    await sendScriptedTurn(page, modelScript)
+    await expect.poll(
+      () => countRows(page, 'leapmux-render-cache', 'artifacts'),
+      'the app must store the rendered answer',
+    ).toBeGreaterThan(0)
+
+    await page.context().clearCookies()
+    await page.reload()
+
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
+    await expect.poll(
+      () => countRows(page, 'leapmux-render-cache', 'artifacts'),
+      'no text of the ended session may stay on disk',
+    ).toBe(0)
   })
 
   test('carries a preference change to a second tab', async ({ page, leapmuxServer }) => {

@@ -5,9 +5,12 @@ import { syntaxStyleClassName } from './syntaxStyleClass'
 
 async function importClient() {
   vi.resetModules()
-  // The fresh module graph has no account, and the store keeps nothing without one.
-  const { setStorageAccountForTests } = await import('./browserStorage')
+  // The fresh module graph has no account, and the store keeps nothing without one
+  // that owns it.
+  const { setStorageAccountForTests, storageAccountId } = await import('./browserStorage')
+  const { setArtifactOwner } = await import('./renderArtifactStore')
   setStorageAccountForTests('user-1')
+  await setArtifactOwner(storageAccountId())
   return await import('./highlightWorkerClient')
 }
 

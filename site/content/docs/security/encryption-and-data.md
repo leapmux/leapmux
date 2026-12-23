@@ -68,12 +68,12 @@ Your web browser and LeapMux Desktop keep data so that the app opens fast. This 
 
 | Data | How long it stays without use |
 | --- | --- |
-| Messages and code that you viewed | 7 days, or until you sign out |
+| Messages and code that you viewed | 7 days, or until your session ends or another account signs in |
 | Messages that you wrote but did not send | 7 days |
 | Titles of tabs, closed tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
-Signing out deletes only the messages and the code that you viewed. LeapMux deletes the other entries after their time has passed, but only when you open it. In a browser that you never open again, they therefore stay longer. Before you give a shared computer to another person, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
+When your session ends or another account signs in, LeapMux deletes only the messages and the code that you viewed. It deletes the other entries after their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer. Before you give a shared computer to another person, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
 
 ## The key file of the Hub
 

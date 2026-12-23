@@ -4,8 +4,9 @@ import type { CapturingWorker } from '~/test-support/fakeWorker'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installCapturingWorkers } from '~/test-support/fakeWorker'
+import { storageAccountId } from './browserStorage'
 import { plainRenderedMarkdown } from './markdownSegments'
-import { _resetArtifactStoreForTest, getArtifact, putArtifact } from './renderArtifactStore'
+import { _resetArtifactStoreForTest, getArtifact, putArtifact, setArtifactOwner } from './renderArtifactStore'
 import { _resetMarkdownCache, markdownArtifactNs, requestMarkdownDocument } from './renderMarkdown'
 import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
 import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
@@ -41,11 +42,12 @@ async function replyTo(text: string, reply: { document: RenderedMarkdown, styles
 }
 
 describe('renderMarkdown shared token-style classes', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     _resetMarkdownCache()
     _resetSyntaxStyleClassesForTest()
     spawnedByTest.push(installCapturingWorkers<MarkdownRenderRequest>())
     vi.stubGlobal('indexedDB', new IDBFactory())
+    await setArtifactOwner(storageAccountId())
   })
 
   afterEach(() => {

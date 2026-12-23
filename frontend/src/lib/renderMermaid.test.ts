@@ -1,4 +1,5 @@
 import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
+import type { ArtifactNamespace } from '~/lib/renderArtifactStore'
 import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
@@ -18,8 +19,12 @@ import { deferred } from '~/test-support/async'
 
 let storeAvailable = true
 const artifactStore = new Map<string, unknown>()
-let getArtifactImpl: (ns: string, source: string) => Promise<unknown> = (ns, source) =>
-  Promise.resolve(artifactStore.get(`${ns}\0${source}`))
+/** The key of an entry in `artifactStore`. */
+function artifactMapKey(ns: ArtifactNamespace, source: string): string {
+  return `${ns.account}\0${ns.name}\0${source}`
+}
+let getArtifactImpl: (ns: ArtifactNamespace, source: string) => Promise<unknown> = (ns, source) =>
+  Promise.resolve(artifactStore.get(artifactMapKey(ns, source)))
 
 const workerCalls: Array<{ source: string, fonts: { sans: string, mono: string }, nowMs: number | undefined }> = []
 let workerImpl: (source: string, fonts: { sans: string, mono: string }, nowMs: number | undefined) => Promise<MermaidRenderResult>
@@ -38,10 +43,9 @@ vi.mock('~/lib/mermaidWorkerClient', () => ({
 vi.mock('~/lib/renderArtifactStore', () => ({
   RENDER_ARTIFACT_CACHE_VERSION: 6,
   isArtifactStoreAvailable: () => storeAvailable,
-  accountArtifactNs: (account: string, ns: string) => `${account}|${ns}`,
-  getArtifact: (ns: string, source: string) => getArtifactImpl(ns, source),
-  putArtifact: (ns: string, source: string, value: unknown) => {
-    artifactStore.set(`${ns}\0${source}`, value)
+  getArtifact: (ns: ArtifactNamespace, source: string) => getArtifactImpl(ns, source),
+  putArtifact: (ns: ArtifactNamespace, source: string, value: unknown) => {
+    artifactStore.set(artifactMapKey(ns, source), value)
     return Promise.resolve()
   },
 }))
@@ -133,7 +137,7 @@ describe('renderMermaid', () => {
   afterEach(() => {
     mod._resetMermaidCache()
     setDiagramFonts(undefined, DEFAULT_MONO_FONT_FAMILY)
-    getArtifactImpl = (ns, source) => Promise.resolve(artifactStore.get(`${ns}\0${source}`))
+    getArtifactImpl = (ns, source) => Promise.resolve(artifactStore.get(artifactMapKey(ns, source)))
   })
 
   it('detects Gantt charts after YAML frontmatter, init directives, and %% single-line comments, and falls back when createdAt is absent or invalid', () => {

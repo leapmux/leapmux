@@ -1386,7 +1386,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/lib/presence/heartbeat.test.ts',
   'src/lib/presence/terminalPresence.test.ts',
   'src/lib/quoteUtils.test.ts',
-  'src/lib/renderArtifactStore.test.ts',
   'src/lib/resizeObserver.test.ts',
   'src/lib/scrollbarWidth.test.ts',
   'src/lib/settingsLabelCache.test.ts',

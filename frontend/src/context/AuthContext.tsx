@@ -18,13 +18,13 @@ import { showWarnToast } from '~/components/common/Toast'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
 import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
-import { KEY_ARTIFACT_CONTINUATION, prepareStorageAccount, sessionStorageRemove, setStorageAccount, storageAccountFor, storageAccountId, storageAccountUserId } from '~/lib/browserStorage'
+import { KEY_ARTIFACT_CONTINUATION, prepareStorageAccount, sessionStorageRemove, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWithPasskeyRequest, elevateWithPassword as elevateWithPasswordRequest } from '~/lib/elevation'
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { createLogger } from '~/lib/logger'
-import { clearAccountArtifacts } from '~/lib/renderArtifactStore'
+import { setArtifactOwner } from '~/lib/renderArtifactStore'
 import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { isAutoAuthenticated, isPasswordSetupGate, loadSystemInfo } from '~/lib/systemInfo'
 import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
@@ -550,6 +550,11 @@ export const AuthProvider: ParentComponent = (props) => {
       if (outgoing.userId)
         channelManager.closeAll()
     }
+    // The render cache holds the text of the chats and the files of one account.
+    // Nobody is an owner too: a session can end while the browser is closed, and
+    // the next person at this browser must not find its text. No await: the
+    // identity does not depend on the delete.
+    void setArtifactOwner(account)
     batch(() => {
       if (next && account)
         setStorageAccount(account, { newSession: advanceScope })
@@ -579,12 +584,6 @@ export const AuthProvider: ParentComponent = (props) => {
 
   const clearAuthUser = () => {
     advanceAuthSessionEpoch()
-    // The render cache holds the text of the account's chats and files. The next
-    // person at this browser must not find it. No await: the sign-out does not
-    // depend on the delete.
-    const account = storageAccountId()
-    if (account !== null)
-      void clearAccountArtifacts(account)
     // No await: the null branch takes none, so the signal still moves in this
     // turn. See `setUser`. A sign-out is an identity transition: the scope the
     // previous identity held retires even when nobody adopts the successor.
