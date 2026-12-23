@@ -505,8 +505,10 @@ func TestExpensiveMutationsAreRouted(t *testing.T) {
 		leapmuxv1connect.UserServiceDeactivatePasskeyAuthProcedure:     false,
 	}
 	// +3: the mail RPC, Login, and the solo first-password setup, each
-	// asserted on its own below.
-	assert.Len(t, procedureOperations, len(proving)+3,
+	// asserted on its own below. +4: the request for a Worker registration and the
+	// three procedures that look its code up. The service tests
+	// TestRegistrationApproval_Limits… drive those against their handlers.
+	assert.Len(t, procedureOperations, len(proving)+3+4,
 		"a procedure added to or removed from the routing map must be reflected here")
 	for procedure, provesCredential := range proving {
 		spec, ok := procedureOperations[procedure]
@@ -681,7 +683,7 @@ func TestInterceptorDoesNotReserveWhileReceivingTheRequest(t *testing.T) {
 }
 
 func TestKnownOperationsSortedAndEffectiveLimitsOverlay(t *testing.T) {
-	assert.Equal(t, []Operation{OpCaptcha, OpElevation, OpEmailChange, OpLoginAnonymous, OpOAuthAnonymous, OpSoloPasswordSetup}, KnownOperations())
+	assert.Equal(t, []Operation{OpCaptcha, OpElevation, OpEmailChange, OpLoginAnonymous, OpOAuthAnonymous, OpSoloPasswordSetup, OpWorkerApproval, OpWorkerRegistration}, KnownOperations())
 
 	// No row: defaults, enabled.
 	m := newTestManager(t)
@@ -1080,8 +1082,8 @@ func TestSpentFailureWindowStillAdmitsTheProceduresThatVerifyNothing(t *testing.
 			"%s verifies no secret, so a wrong-password burst must not deny it", procedure)
 		m.complete(a, nil)
 	}
-	require.Equal(t, 9, nonProving,
-		"the routing map must still carry the seven mutations an elevation admits, plus email change and the solo first-password setup")
+	require.Equal(t, 13, nonProving,
+		"the routing map must still carry the seven mutations an elevation admits, plus email change, the solo first-password setup, and the four procedures of a Worker registration")
 
 	// And the window is untouched by those admissions: a procedure that
 	// proves nothing must neither spend the budget nor clear it.
@@ -1134,10 +1136,11 @@ func TestLimitKeySummaryStatesTheCountedQuantity(t *testing.T) {
 	t.Parallel()
 
 	for op, wantSubstring := range map[Operation]string{
-		OpElevation:      "failed attempts per window",
-		OpEmailChange:    "mail-driving requests per window",
-		OpOAuthAnonymous: "admitted requests per window",
-		OpCaptcha:        "failed attempts per window",
+		OpElevation:          "failed attempts per window",
+		OpEmailChange:        "mail-driving requests per window",
+		OpOAuthAnonymous:     "admitted requests per window",
+		OpWorkerRegistration: "admitted requests per window",
+		OpCaptcha:            "failed attempts per window",
 	} {
 		key, ok := LimitKey(op)
 		require.True(t, ok, "%s must have a settings key", op)

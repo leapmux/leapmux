@@ -179,6 +179,24 @@ const (
 	// there, because solo is the only mode that serves this procedure at all.
 	OpSoloPasswordSetup Operation = "solo_password_setup"
 
+	// OpWorkerRegistration limits the machines that ask to register as a Worker with a
+	// code, keyed by CLIENT ADDRESS.
+	//
+	// The caller holds no credential, and each request takes an entry in a list of
+	// limited size until its code expires. Without a limit for each address, one of
+	// them could fill the list, and nobody could register with a code.
+	//
+	// It counts ADMITTED REQUESTS, like OpSoloPasswordSetup, because nothing here is a
+	// guess at a secret.
+	OpWorkerRegistration Operation = "worker_registration"
+
+	// OpWorkerApproval limits the wrong codes that a user enters to approve a Worker.
+	//
+	// The machine that shows a code becomes a Worker of the account that approves it, and
+	// that account can then open a terminal on the machine. So a user who could try many
+	// codes could take over the machine of somebody else while it waits.
+	OpWorkerApproval Operation = "worker_approval"
+
 	// OpCaptcha limits FAILED captcha verifications, keyed by CLIENT ADDRESS.
 	//
 	// With reCAPTCHA or Turnstile, each verification makes the hub send a request
@@ -355,6 +373,24 @@ var defaults = map[Operation]opSpec{
 		// A solo hub has no captcha.
 		hiddenInSolo: true,
 	},
+	OpWorkerApproval: {
+		// Ten typing errors are enough for a person. A guess hits one waiting machine
+		// with a probability of about one in 900 million.
+		limits:              Limits{MaxAttempts: 10, WindowSeconds: 900},
+		isCredentialFailure: func(err error) bool { return errors.Is(err, auth.ErrNoSuchRegistrationCode) },
+		// One user, and nobody else whose machine they could take over.
+		hiddenInSolo: true,
+	},
+	OpWorkerRegistration: {
+		// Thirty in ten minutes, the life of a code. A person registers one machine at
+		// a time, and a script that sets up many machines behind one address uses
+		// registration keys, which do not pass here.
+		limits:                  Limits{MaxAttempts: 30, WindowSeconds: 600},
+		isCredentialFailure:     func(error) bool { return false },
+		countsProceededRequests: true,
+		proceedsToBudget:        func(error) bool { return false },
+		keyByAddress:            true,
+	},
 	OpSoloPasswordSetup: {
 		// Ten in fifteen minutes. An operator sets the first password once,
 		// and a mistyped confirmation costs nothing here, because the
@@ -403,10 +439,11 @@ var limitKeys = func() map[Operation]*settings.Key[LimitValue] {
 		// requests that reached the mail machinery. An operator tuning a
 		// key must know which quantity the knobs raise.
 		countedQuantity := "failed attempts"
-		if spec.countsProceededRequests {
-			countedQuantity = "mail-driving requests"
-		} else if op == OpOAuthAnonymous {
+		switch {
+		case op == OpOAuthAnonymous, op == OpWorkerRegistration:
 			countedQuantity = "admitted requests"
+		case spec.countsProceededRequests:
+			countedQuantity = "mail-driving requests"
 		}
 		keys[op] = settings.NewKey[LimitValue](SettingKeyPrefix + string(op)).
 			WithDefault(LimitValue{
@@ -542,6 +579,13 @@ var procedureOperations = map[string]procedureSpec{
 	// no credential -- the caller chooses the password rather than guessing
 	// one -- so it counts admitted requests instead. See OpSoloPasswordSetup.
 	leapmuxv1connect.AuthServiceSetInitialSoloPasswordProcedure: {op: OpSoloPasswordSetup},
+	// The three that look a code up. None forgives a wrong code: a caller knows the
+	// code of their own machine, and could use it to clear their guesses.
+	leapmuxv1connect.WorkerManagementServiceGetRegistrationApprovalProcedure: {op: OpWorkerApproval, canFail: true},
+	leapmuxv1connect.WorkerManagementServiceApproveRegistrationProcedure:     {op: OpWorkerApproval, canFail: true},
+	leapmuxv1connect.WorkerManagementServiceDenyRegistrationProcedure:        {op: OpWorkerApproval, canFail: true},
+	// Anonymous, and it takes memory until the code expires. See OpWorkerRegistration.
+	leapmuxv1connect.WorkerConnectorServiceRequestRegistrationApprovalProcedure: {op: OpWorkerRegistration},
 }
 
 // effectiveLimit is the resolved per-operation policy.

@@ -370,6 +370,7 @@ func TestIDPrefix_WorkerAndIdPServices(t *testing.T) {
 			mail.NewStubSender(),
 			mail.Renderer{},
 			servicetest.NewSettingsManager(t, st),
+			servicetest.RegistrationApprovals(),
 		)
 
 		resp, err := workerSvc.ListWorkers(aliceCtx, &leapmuxv1.ListWorkersRequest{IdPrefix: "wrkA"})

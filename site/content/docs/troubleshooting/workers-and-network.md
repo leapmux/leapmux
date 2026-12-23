@@ -59,7 +59,7 @@ If the Hub does not know the token any more, register the Worker again:
 1. **In the app:** If the **Workers** list still shows the machine, choose **Deregister…** in its menu.
 2. **On the machine:** Run `leapmux daemon worker stop`.
 3. **On the machine:** Delete `credentials.json` in the data directory, `~/.local/share/leapmux/worker` by default.
-4. [Register the machine](/docs/machines/outbound-worker/) with a new key.
+4. [Register the machine](/docs/machines/outbound-worker/) again.
 
 ### The Worker is unregistered
 

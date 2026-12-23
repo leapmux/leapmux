@@ -48,18 +48,21 @@ function windowsArgument(value: string): string {
   return `"${escaped}"`
 }
 
-function powershellRegistration(hubUrl: string, registrationKey: string, workerName?: string): string {
+function powershellRegistration(hubUrl: string, workerName?: string): string {
   const namePart = workerName
     ? ` --name ${windowsArgument(workerName)}`
     : ''
-  const argumentsText = `daemon worker register --hub ${windowsArgument(hubUrl)} --registration-key ${windowsArgument(registrationKey)}${namePart}`
+  const argumentsText = `daemon worker register --hub ${windowsArgument(hubUrl)}${namePart}`
   // Direct native invocation in Windows PowerShell changes embedded quotes.
   // ProcessStartInfo bypasses that conversion on both PowerShell runtimes.
   return `& { $ErrorActionPreference = 'Stop'; $info = New-Object System.Diagnostics.ProcessStartInfo; $info.FileName = (Get-Command 'leapmux' -CommandType Application -ErrorAction Stop).Source; $info.UseShellExecute = $false; $info.Arguments = ${powershellQuote(argumentsText)}; $process = [System.Diagnostics.Process]::Start($info); try { $process.WaitForExit(); $code = $process.ExitCode } finally { $process.Dispose() }; $global:LASTEXITCODE = $code; if ($code -ne 0) { throw "Worker registration failed with exit code $code" } }`
 }
 
+/** Starts the Worker after its registration, in every shell. */
+export const START_COMMAND = 'leapmux daemon worker start'
+
 export interface RegistrationCommands {
-  /** `leapmux daemon worker register --hub … --registration-key …` */
+  /** `leapmux daemon worker register --hub …`, which prints a code for the user */
   register: string
   /** `leapmux daemon worker start` after registration succeeded */
   start: string
@@ -67,7 +70,6 @@ export interface RegistrationCommands {
 
 export interface CommandInputs {
   hubUrl: string
-  registrationKey: string
   shell: ShellKind
   /** Optional display name embedded as `--name …` when non-empty. */
   workerName?: string
@@ -81,8 +83,8 @@ export interface CommandInputs {
  * multiline command that would run the worker even after a failed
  * registration.
  */
-export function workerRegistrationCommands({ hubUrl, registrationKey, shell, workerName }: CommandInputs): RegistrationCommands | null {
-  if (!isSafeArgument(hubUrl) || !isSafeArgument(registrationKey))
+export function workerRegistrationCommands({ hubUrl, shell, workerName }: CommandInputs): RegistrationCommands | null {
+  if (!isSafeArgument(hubUrl))
     return null
   const trimmedName = workerName?.trim()
   if (trimmedName && !isSafeArgument(trimmedName))
@@ -92,9 +94,9 @@ export function workerRegistrationCommands({ hubUrl, registrationKey, shell, wor
     : ''
   return {
     register: shell === 'powershell'
-      ? powershellRegistration(hubUrl, registrationKey, trimmedName || undefined)
-      : `leapmux daemon worker register --hub ${posixQuote(hubUrl)} --registration-key ${posixQuote(registrationKey)}${posixNamePart}`,
-    start: 'leapmux daemon worker start',
+      ? powershellRegistration(hubUrl, trimmedName || undefined)
+      : `leapmux daemon worker register --hub ${posixQuote(hubUrl)}${posixNamePart}`,
+    start: START_COMMAND,
   }
 }
 

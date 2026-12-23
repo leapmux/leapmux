@@ -55,10 +55,10 @@ func TestWorkerManagementConstructor_RequiresSecretHasher(t *testing.T) {
 	settings := settingsregistry.NewManager(st)
 	sender := mail.NewDisabledSender()
 	assert.PanicsWithValue(t, "service: NewWorkerManagementService requires a secret hasher", func() {
-		NewWorkerManagementService(st, auth.SecretHasher{}, manager, nil, sender, mail.Renderer{}, settings)
+		NewWorkerManagementService(st, auth.SecretHasher{}, manager, nil, sender, mail.Renderer{}, settings, testRegistrationApprovals())
 	})
 	assert.NotPanics(t, func() {
-		NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), manager, nil, sender, mail.Renderer{}, settings)
+		NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), manager, nil, sender, mail.Renderer{}, settings, testRegistrationApprovals())
 	})
 }
 
@@ -118,4 +118,8 @@ func TestWebSocketConstructor_PreservesRegistryDiagnosticBeforeHasherDiagnostic(
 	assert.PanicsWithValue(t, "service: WebSocket handler requires an auth context registry", func() {
 		NewUserEventsHandler(nil, auth.SecretHasher{}, nil, nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 	})
+}
+
+func testRegistrationApprovals() *RegistrationApprovals {
+	return NewRegistrationApprovals(quartz.NewReal(), func(_ context.Context, userCode string) string { return userCode })
 }

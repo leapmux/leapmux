@@ -429,9 +429,9 @@ func TestLocalCommandsRejectInheritedHubFlag(t *testing.T) {
 	}
 
 	// daemon worker register defines its own required --hub flag and keeps it.
-	reg := runTestCLI(t, "daemon", "worker", "register", "--hub", "https://hub.example")
+	reg := runTestCLI(t, "daemon", "worker", "register", "--hub", "")
 	assert.Equal(t, cli.ExitUsage, reg.code)
-	assert.Contains(t, reg.stderr, "missing required flag --registration-key")
+	assert.Contains(t, reg.stderr, "--hub is empty")
 }
 
 func TestCompletionRegistersLmxAliasInEveryShell(t *testing.T) {

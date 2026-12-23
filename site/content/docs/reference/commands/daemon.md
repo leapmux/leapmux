@@ -877,6 +877,10 @@ leapmux daemon worker run --data-dir /data
 
 Register with a Hub and save the credentials (never starts the Worker).
 
+The command prints an address and a code. Open the address in a browser on any device, and approve the code. The Worker then belongs to the account that approved it. The command waits until you decide, for at most ten minutes.
+
+A script can register without a browser: create a key with `leapmux worker key create`, and pass it with `--registration-key-stdin`.
+
 The command saves an attempt record before it sends the first request. When the command fails or stops after the Hub accepted the key, run the same command again: it finishes that registration instead of using a second key.
 
 _Mutates state · Does not support `-q` / `--quiet`._
@@ -888,7 +892,6 @@ leapmux daemon worker register [flags]
 | Flag | Description |
 |---|---|
 | `--hub string` | URL of the Hub to register with: http[s]://..., unix:&lt;socket-path&gt;, or npipe:&lt;pipe-name&gt; (required) |
-| `--registration-key string` | registration key from the Register Worker dialog of the Hub |
 | `--name string` | Worker display name (default: hostname) |
 | `--timeout duration` | maximum wait for the Hub, such as 30s, 5m, or 1d (default: 5m) |
 | `--registration-key-stdin` | read one registration key from a pipe or file on standard input |
@@ -896,14 +899,17 @@ leapmux daemon worker register [flags]
 _Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-# Register with the key from the Register Worker dialog of the Hub.
-leapmux daemon worker register --hub https://hub.example.com --registration-key KEY
+# Register this machine, and approve it in the browser.
+leapmux daemon worker register --hub https://hub.example.com
 
 # Register with an explicit display name.
-leapmux daemon worker register --hub https://hub.example.com --registration-key KEY --name "GPU Box"
+leapmux daemon worker register --hub https://hub.example.com --name "GPU Box"
 
 # Register an instance in a data directory of its own.
-leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --registration-key KEY --data-dir /srv/leapmux-worker
+leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --data-dir /srv/leapmux-worker
+
+# Register from a script, with a key from a file.
+leapmux daemon worker register --hub https://hub.example.com --registration-key-stdin < registration.key
 ```
 
 #### `leapmux daemon worker deregister`

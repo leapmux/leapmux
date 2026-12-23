@@ -97,6 +97,7 @@ import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
 import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
+import { stringParam } from '~/lib/searchParam'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { generateId } from '~/lib/sync/id'
 import { printConsoleBanner } from '~/lib/systemInfo'
@@ -230,6 +231,7 @@ export const AppShell: Component = () => {
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
     deferInitialLoadToSync: () => true,
+    onApprovalClosed: () => setSearchParams({ registerWorker: undefined }, { replace: true }),
   })
 
   // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
@@ -829,6 +831,15 @@ export const AppShell: Component = () => {
       })
       setSearchParams({ newWorkspace: undefined, workerId: undefined }, { replace: true })
     }
+  })
+
+  // Open the approval of the code in a link that `leapmux daemon worker register` printed.
+  // The parameter stays in the address until the user closes the dialog. An account that
+  // proves its identity at a provider leaves the app for that, and returns to this address.
+  createEffect(() => {
+    const approvalCode = stringParam(searchParams.registerWorker)
+    if (approvalCode && auth.workerTrustScope().userId)
+      workerSection.openRegisterWorker({ approvalCode })
   })
 
   // The authenticated layout currently has one route, `/`. If it gains another

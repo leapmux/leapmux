@@ -1099,4 +1099,4 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--user string` | filter by user: username, "id:&lt;id&gt;", "username:&lt;name&gt;", or user ID prefix (omit for all users) |
 | `<app>` | An app's client id or unique prefix, as `leapmux admin app list` prints it. |
 | `<idp>` | A sign-in provider id or unique prefix, as `leapmux admin idp list` prints it. |
-| `<operation>` | One of: captcha, elevation, email_change, login_anonymous, oauth_anonymous, solo_password_setup. |
+| `<operation>` | One of: captcha, elevation, email_change, login_anonymous, oauth_anonymous, solo_password_setup, worker_approval, worker_registration. |

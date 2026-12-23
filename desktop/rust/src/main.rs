@@ -400,6 +400,7 @@ struct LocalWorkerStatusResponse {
     worker_id: String,
     error_message: String,
     reset_epoch: u64,
+    elevation_required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1130,6 +1131,7 @@ fn local_worker_status_from_proto(status: &proto::LocalWorkerStatus) -> LocalWor
         worker_id: status.worker_id.clone(),
         error_message: status.error_message.clone(),
         reset_epoch: status.reset_epoch,
+        elevation_required: status.elevation_required,
     }
 }
 
@@ -4857,6 +4859,7 @@ mod tests {
                     String::new()
                 },
                 reset_epoch: 7,
+                elevation_required: proto_state == proto::LocalWorkerState::Error,
             };
             apply_local_worker_status(&state, &status);
             let guard = state.lock().unwrap();
@@ -4875,10 +4878,9 @@ mod tests {
             assert_eq!(name, contracts_generated::EVENT_LOCAL_WORKER_STATUS_CHANGED);
             assert_eq!(payload.state, want_token);
             assert_eq!(payload.reset_epoch, 7);
-            assert_eq!(
-                serde_json::to_value(payload).unwrap()["instanceId"],
-                status.instance_id
-            );
+            let json = serde_json::to_value(payload).unwrap();
+            assert_eq!(json["instanceId"], status.instance_id);
+            assert_eq!(json["elevationRequired"], status.elevation_required);
         }
     }
 
@@ -4893,6 +4895,7 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 2,
+            elevation_required: false,
         };
         assert!(apply_local_worker_status(&state, &epoch2_disabled));
 
@@ -4904,6 +4907,7 @@ mod tests {
             worker_id: "wrk-stale-1".to_string(),
             error_message: String::new(),
             reset_epoch: 1,
+            elevation_required: false,
         };
         assert!(!apply_local_worker_status(&state, &stale_epoch1_connected));
         {
@@ -4927,6 +4931,7 @@ mod tests {
             worker_id: "wrk-epoch-2".to_string(),
             error_message: String::new(),
             reset_epoch: 2,
+            elevation_required: false,
         };
         assert!(apply_local_worker_status(&state, &epoch2_connected));
         {
@@ -4944,6 +4949,7 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 3,
+            elevation_required: false,
         };
         assert!(apply_local_worker_status(&state, &epoch3_disabled));
 
@@ -4954,6 +4960,7 @@ mod tests {
             worker_id: "wrk-stale-0".to_string(),
             error_message: String::new(),
             reset_epoch: 0,
+            elevation_required: false,
         };
         assert!(!apply_local_worker_status(&state, &stale_epoch0_starting));
         {
@@ -5041,6 +5048,7 @@ mod tests {
             worker_id: "wrk-live".to_string(),
             error_message: String::new(),
             reset_epoch: 1,
+            elevation_required: false,
         };
         let newer_disabled = proto::LocalWorkerStatus {
             instance_id: String::new(),
@@ -5049,6 +5057,7 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 2,
+            elevation_required: false,
         };
 
         let reviewed_instance = "82b4c19a-11ac-42fb-b484-de26a1a45a56";

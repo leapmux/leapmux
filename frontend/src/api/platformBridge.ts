@@ -302,6 +302,11 @@ export interface LocalWorkerStatus {
   workerId: string
   errorMessage: string
   resetEpoch: number
+  /**
+   * The Hub refused this request until the user proves a factor. Only the answer to the
+   * refused request holds it.
+   */
+  elevationRequired?: true
 }
 
 const SSH_SIGN_IN_ACTION_VALUES = [
@@ -740,6 +745,9 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
     errorMessage: asString(record.errorMessage),
     resetEpoch: record.resetEpoch,
     instanceId: record.instanceId,
+    ...(record.elevationRequired === true
+      ? { elevationRequired: true }
+      : {}),
   }
 }
 

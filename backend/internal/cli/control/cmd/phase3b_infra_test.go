@@ -575,7 +575,7 @@ type phase3bDirectHub struct {
 	lastDeregister  string
 	lastKeyExtended string
 	lastKeyRevoked  string
-	lastKeyEmailed  string
+	lastEmailed     string
 }
 
 func (h *phase3bDirectHub) GetListenStatus(_ context.Context, _ *leapmuxv1.GetListenStatusRequest) (*leapmuxv1.GetListenStatusResponse, error) {
@@ -618,7 +618,7 @@ func (h *phase3bDirectHub) RevokeRegistrationKey(_ context.Context, req *leapmux
 }
 
 func (h *phase3bDirectHub) EmailRegistrationInstructions(_ context.Context, req *leapmuxv1.EmailRegistrationInstructionsRequest) (*leapmuxv1.EmailRegistrationInstructionsResponse, error) {
-	h.lastKeyEmailed = req.GetRegistrationKey()
+	h.lastEmailed = req.GetCommand()
 	return &leapmuxv1.EmailRegistrationInstructionsResponse{}, nil
 }
 
@@ -664,7 +664,7 @@ func TestAdminNetworkAuthChangePasswordAndWorkerKeys(t *testing.T) {
 	assert.Equal(t, true, rev["revoked"])
 	assert.Equal(t, "lmx_reg_123", h.lastKeyRevoked)
 
-	em := runControl(t, "worker", "key", "email", "lmx_reg_123", "--hub", srv.URL).Data(t)
+	em := runControl(t, "worker", "email-instructions", "--command", "run this", "--hub", srv.URL).Data(t)
 	assert.Equal(t, true, em["sent"])
-	assert.Equal(t, "lmx_reg_123", h.lastKeyEmailed)
+	assert.Equal(t, "run this", h.lastEmailed)
 }

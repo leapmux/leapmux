@@ -725,6 +725,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	if err != nil {
 		return nil, acquired.close(err)
 	}
+	registrationApprovals := service.NewRegistrationApprovals(hubClock, service.NewRegistrationApprovalURL(setMgr, hubBaseURL))
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{
 		HubAuthorityID:    hubAuthorityID,
 		Hasher:            hasher,
@@ -738,6 +739,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		QueuePool:         workerQueuePool,
 		Clock:             hubClock,
 		DeregisterEffects: workerEffects,
+		Notices:           credentialNotices,
+		Approvals:         registrationApprovals,
 	})
 	// The worker pool's count term. Its members take no lease, so the per-user
 	// connection cap cannot see them, and nothing else keeps the floors this
@@ -785,7 +788,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	})
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(connectServer, connectorSvc)
 	mux.Handle(channelwire.WSRouteWorker, trackWebSocket(webSockets, service.NewWorkerStreamHandler(connectorSvc)))
-	mgmtSvc := service.NewWorkerManagementService(st, hasher, wMgr, workerEffects, mailSender, mailRenderer, setMgr)
+	mgmtSvc := service.NewWorkerManagementService(st, hasher, wMgr, workerEffects, mailSender, mailRenderer, setMgr, registrationApprovals)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
 
 	// Short-lived ceremony stores held in memory and swept periodically in Serve.

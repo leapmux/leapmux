@@ -115,7 +115,7 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connector).WithForcedKeepaliveProbesForTest(make(chan time.Time), time.Second))
 
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer,
-		service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, nil, mail.NewStubSender(), mail.Renderer{}, set))
+		service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, nil, mail.NewStubSender(), mail.Renderer{}, set, servicetest.RegistrationApprovals()))
 
 	channelSvc := service.NewChannelService(st, wMgr, cMgr, pendingReqs, sc)
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, channelSvc)

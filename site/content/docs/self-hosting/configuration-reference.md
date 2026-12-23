@@ -152,6 +152,8 @@ Change a rate limit with `leapmux admin rate-limit set <operation>`, for example
 | `rate_limit.email_change` | Requests that send an email to a new address | User | 6 in 15 minutes |
 | `rate_limit.oauth_anonymous` | Requests to the OAuth endpoints without a sign-in | Client address | 600 in 10 minutes |
 | `rate_limit.solo_password_setup` | Attempts to set the first password (`solo` only) | Client address | 10 in 15 minutes |
+| `rate_limit.worker_registration` | Machines that ask for a code to register as a Worker | Client address | 30 in 10 minutes |
+| `rate_limit.worker_approval` | Wrong codes in **Register Worker** | User | 10 in 15 minutes |
 
 Each of these settings has the fields `enabled` (`true` or `false`), `max_attempts` (from `1` to `1000`), and `window_seconds` (from `60` to `86400`). A correct password removes only the wrong passwords of the same username from the count of `rate_limit.login_anonymous`.
 

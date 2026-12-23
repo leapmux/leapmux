@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -127,12 +126,9 @@ func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet,
 		f.runtimeFlags[fl.Name] = true
 	})
 	if role == lifecycle.RoleWorker {
-		// A person may try a registration flag on a runtime command. The
-		// command accepts it only to refuse it with the command it belongs
-		// to, so help omits it.
-		for _, name := range workerRegistrationFlags {
-			internalconfig.HiddenFunc(fs, name, "", func(string) error { return nil })
-		}
+		// A person may try the Hub URL on a runtime command. The command accepts
+		// it only to refuse it with the command it belongs to, so help omits it.
+		internalconfig.HiddenFunc(fs, workerRegistrationHubFlag, "", func(string) error { return nil })
 	}
 	if timeout, ok := verbTimeout(verb); ok {
 		fs.Var(internalconfig.NewDurationFlag(&f.options.timeout, timeout), "timeout", "maximum wait for the operation, "+internalconfig.FlagExample)
@@ -203,7 +199,7 @@ func (f *lifecycleFlags) load(fs *pflag.FlagSet) (*lifecycleConfiguration, lifec
 		f.options.startup = kind
 	}
 	if f.worker != nil {
-		if err := refuseWorkerRegistrationFlags(fs); err != nil {
+		if err := refuseWorkerRegistrationHub(fs); err != nil {
 			return nil, f.options, err
 		}
 	}
@@ -227,24 +223,16 @@ func (f *lifecycleFlags) load(fs *pflag.FlagSet) (*lifecycleConfiguration, lifec
 	return configuration, f.options, err
 }
 
-// workerRegistrationFlags are the flags of `leapmux daemon worker register` that a
-// person may also try on a runtime command. The runtime commands accept them
-// only to refuse them with the command they belong to; help omits them.
-var workerRegistrationFlags = []string{"hub", "registration-key"}
+// workerRegistrationHubFlag is the flag of `leapmux daemon worker register` that a
+// person may also try on a runtime command.
+const workerRegistrationHubFlag = "hub"
 
-// refuseWorkerRegistrationFlags refuses a registration flag on a runtime
-// command. A registered Worker connects to the Hub URL that its registration
-// saved, so a runtime --hub could only redirect the saved credentials, and a
-// registration key has no use after registration.
-func refuseWorkerRegistrationFlags(fs *pflag.FlagSet) error {
-	var refused string
-	fs.Visit(func(f *pflag.Flag) {
-		if refused == "" && slices.Contains(workerRegistrationFlags, f.Name) {
-			refused = f.Name
-		}
-	})
-	if refused != "" {
-		return cli.Usagef("--%s belongs to `leapmux daemon worker register`; this command uses the saved registration", refused)
+// refuseWorkerRegistrationHub refuses --hub on a runtime command. A registered Worker
+// connects to the Hub URL that its registration saved, so a runtime --hub could only
+// redirect the saved credentials.
+func refuseWorkerRegistrationHub(fs *pflag.FlagSet) error {
+	if fs.Changed(workerRegistrationHubFlag) {
+		return cli.Usagef("--%s belongs to `leapmux daemon worker register`; this command uses the saved registration", workerRegistrationHubFlag)
 	}
 	return nil
 }

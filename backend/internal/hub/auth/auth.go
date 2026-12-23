@@ -226,6 +226,11 @@ func MustGetUser(ctx context.Context) (*UserInfo, error) {
 	return u, nil
 }
 
+// ErrNoSuchRegistrationCode means that no machine waits with the code that a user
+// entered to approve a Worker. The rate limiter counts it, so each handler that looks a
+// code up must wrap it.
+var ErrNoSuchRegistrationCode = errors.New("no machine waits with this code; check the code, or run the command on the machine again")
+
 // ErrInvalidCurrentPassword wraps a rejected password on the ELEVATION path.
 // verifyElevationPassword is its sole producer, for ElevateSession: an
 // account with no password, and a password that does not match, both report

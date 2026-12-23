@@ -11,6 +11,8 @@ export interface OpenRegisterWorkerOptions {
    * gateway comes online.
    */
   returnToSsh?: boolean
+  /** The code of the link that `leapmux daemon worker register` printed. */
+  approvalCode?: string | undefined
 }
 
 export interface WorkerRegistry {

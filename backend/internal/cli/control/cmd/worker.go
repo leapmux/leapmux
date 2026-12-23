@@ -88,16 +88,32 @@ func newWorkerCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runWorkerDeregister,
 		}),
-		cli.Group("key", "Create, extend, revoke, and email registration keys for new Workers",
+		cli.NewLeaf(cli.Leaf{
+			Use:              "email-instructions",
+			Mutates:          true,
+			QuietUnsupported: true,
+			Short:            "Email the command that registers a new Worker to your verified email address",
+			Examples: []cli.Example{
+				{Command: "leapmux worker email-instructions"},
+			},
+			Flags: func(fs *pflag.FlagSet) {
+				fs.String("command", "", "custom registration command line to embed in the email")
+			},
+			Run: runWorkerEmailInstructions,
+		}),
+		cli.Group("key", "Create, extend, and revoke registration keys for new Workers",
 			cli.NewLeaf(cli.Leaf{
 				Use:     "create",
 				Mutates: true,
 				Short:   "Create a registration key that a new Worker uses once, within five minutes",
 				Long: `Create a registration key for a new Worker, and print it. The key works once,
-and it expires after five minutes. On the new machine, pass it to
-"leapmux daemon worker register".`,
+and it expires after five minutes. On the new machine, pass it on the standard
+input of "leapmux daemon worker register --registration-key-stdin".
+
+A key is for a script. When a person registers the machine, run
+"leapmux daemon worker register" without a key, and approve its code in the app.`,
 				Next: []string{
-					"leapmux daemon worker register --hub <url> --registration-key <key>",
+					"leapmux daemon worker register --hub <url> --registration-key-stdin",
 				},
 				Examples: []cli.Example{
 					{Command: "leapmux worker key create"},
@@ -128,19 +144,6 @@ key that expired: create a new one.`,
 					{Command: "leapmux worker key revoke lmx_reg_..."},
 				},
 				Run: runWorkerKeyRevoke,
-			}),
-			cli.NewLeaf(cli.Leaf{
-				Use:              "email <key>",
-				Mutates:          true,
-				QuietUnsupported: true,
-				Short:            "Email Worker registration instructions to your verified email address",
-				Examples: []cli.Example{
-					{Command: "leapmux worker key email lmx_reg_..."},
-				},
-				Flags: func(fs *pflag.FlagSet) {
-					fs.String("command", "", "custom registration command line to embed in the email")
-				},
-				Run: runWorkerKeyEmail,
 			}),
 		),
 		cli.Group("pins", "Inspect and reset the Worker keys that this machine trusts",
@@ -853,31 +856,23 @@ func runWorkerKeyRevoke(inv *cli.Invocation) (any, error) {
 	}{Key: key, Revoked: true}, nil
 }
 
-func runWorkerKeyEmail(inv *cli.Invocation) (any, error) {
-	key, err := requireNonEmptyArg(inv, "key")
-	if err != nil {
-		return nil, err
-	}
+func runWorkerEmailInstructions(inv *cli.Invocation) (any, error) {
 	s, c, err := openDirectHubSession(inv)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
-	cmdLine := strings.TrimSpace(stringFlag(inv, "command"))
-	if cmdLine == "" {
-		cmdLine = "leapmux daemon worker register --hub " + c.HubURL + " --registration-key " + key
+	command := strings.TrimSpace(stringFlag(inv, "command"))
+	if command == "" {
+		command = "leapmux daemon worker register --hub " + c.HubURL
 	}
-	if _, err := c.WorkerManagementService().EmailRegistrationInstructions(s.ctx, &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: key,
-		Command:         cmdLine,
-	}); err != nil {
+	if _, err := c.WorkerManagementService().EmailRegistrationInstructions(s.ctx, &leapmuxv1.EmailRegistrationInstructionsRequest{Command: command}); err != nil {
 		return nil, err
 	}
 	return struct {
-		Key     string `json:"key"`
 		Command string `json:"command"`
 		Sent    bool   `json:"sent"`
-	}{Key: key, Command: cmdLine, Sent: true}, nil
+	}{Command: command, Sent: true}, nil
 }
 
 // The `worker pins` verbs read and change this machine's TOFU pin store

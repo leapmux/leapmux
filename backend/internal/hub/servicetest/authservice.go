@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/hub/auth"
@@ -34,6 +35,13 @@ func NewSettingsManager(t *testing.T, st store.Store) *settings.Manager {
 	m := settingsregistry.NewManager(st)
 	require.NoError(t, m.Load(context.Background()))
 	return m
+}
+
+// RegistrationApprovals returns an empty list of machines that wait for an approval.
+func RegistrationApprovals() *service.RegistrationApprovals {
+	return service.NewRegistrationApprovals(quartz.NewReal(), func(_ context.Context, userCode string) string {
+		return "http://hub.test/?registerWorker=" + userCode
+	})
 }
 
 // AuthPolicy adapts a settings manager to the auth interceptor's Policy

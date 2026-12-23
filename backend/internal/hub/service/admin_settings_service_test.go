@@ -455,7 +455,7 @@ func TestAdminSettingsService_SoloOmitsHiddenInSolo(t *testing.T) {
 		// for the same reason as smtp: no mail.
 		"captcha.altcha", "captcha.enabled", "captcha.recaptcha_v3",
 		"captcha.selected", "captcha.turnstile", "mail_limits",
-		"rate_limit.captcha", "rate_limit.elevation", "rate_limit.email_change",
+		"rate_limit.captcha", "rate_limit.elevation", "rate_limit.email_change", "rate_limit.worker_approval",
 		"signup_enabled",
 		// Both senders are unreachable: solo refuses sign-up and email
 		// change, and the solo user can never hold a verified address.
@@ -499,8 +499,8 @@ func TestAdminSettingsService_SoloOmitsHiddenInSolo(t *testing.T) {
 // lifetime, and whether its cookie carries the __Host- prefix.
 //
 // `rate-limits` proves that hiding applies per key. Elevation counts users,
-// so it hides in solo. The login, OAuth, and first-password setup limits
-// count client addresses on surfaces solo also serves, so they stay.
+// so it hides in solo. The login, OAuth, first-password setup, and
+// Worker registration limits count client addresses on surfaces solo also serves, so they stay.
 // Hiding the whole section would remove them from both the preferences
 // dialog and `leapmux control admin settings`.
 func TestAdminSettingsService_SoloSectionsGeneralSurvivesWithPublicURL(t *testing.T) {
@@ -519,6 +519,7 @@ func TestAdminSettingsService_SoloSectionsGeneralSurvivesWithPublicURL(t *testin
 		ratelimit.SettingKeyPrefix + string(ratelimit.OpLoginAnonymous),
 		ratelimit.SettingKeyPrefix + string(ratelimit.OpOAuthAnonymous),
 		ratelimit.SettingKeyPrefix + string(ratelimit.OpSoloPasswordSetup),
+		ratelimit.SettingKeyPrefix + string(ratelimit.OpWorkerRegistration),
 	}, solo["rate-limits"],
 		"solo keeps every address-keyed limit and drops the per-user ones; the first-password setup budget is solo-only, so hiding it here would hide it everywhere")
 

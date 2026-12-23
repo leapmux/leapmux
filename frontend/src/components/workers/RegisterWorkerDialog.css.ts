@@ -99,6 +99,33 @@ export const command = style({
   userSelect: 'all',
 })
 
+export const approval = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-3)',
+})
+
+export const codeInput = style({
+  width: '12ch',
+  fontFamily: 'var(--font-mono)',
+  textTransform: 'uppercase',
+})
+
+export const approvalRequest = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-3)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+})
+
+export const approvalActions = style({
+  display: 'flex',
+  justifyContent: 'flex-end',
+  gap: 'var(--space-2)',
+})
+
 export const footer = style([
   actionsFooter,
   { alignItems: 'center' },
@@ -123,7 +150,7 @@ export const continueSshButton = style({
   gap: 'var(--space-2)',
 })
 
-export const emailSentNotice = style({
+export const notice = style({
   margin: 0,
   display: 'inline-flex',
   alignItems: 'center',

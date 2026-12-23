@@ -57,6 +57,8 @@ var publicProcedureRationale = map[string]string{
 	// Self-authenticating against a worker credential the interceptor cannot
 	// parse. Each handler resolves the caller itself and refuses without it.
 	leapmuxv1connect.WorkerConnectorServiceRegisterProcedure:                       "handler validates the registration key in its own Authorization header",
+	leapmuxv1connect.WorkerConnectorServiceRequestRegistrationApprovalProcedure:    "the caller has no credential yet; its registration key admits nothing until a signed-in user approves the code, and ratelimit.OpWorkerRegistration limits the requests",
+	leapmuxv1connect.WorkerConnectorServicePollRegistrationApprovalProcedure:       "handler answers only the holder of the registration key in the Authorization header, and only with the decision",
 	leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure:         "AuthenticateWorkerBearer resolves the worker and its registrant from the auth_token, and scopes the response to that owner",
 	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                     "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
 	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:           "AuthenticateWorkerBearer derives the owner and hosting Worker; canonical validation restricts the tab commit",
@@ -318,6 +320,8 @@ var knownProcedurePaths = map[string]string{
 	"WorkerConnectorServiceRetireNativeAgentTabsProcedure":          leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure,
 	"WorkerConnectorServiceCheckNotificationWorkspaceProcedure":     leapmuxv1connect.WorkerConnectorServiceCheckNotificationWorkspaceProcedure,
 	"WorkerConnectorServiceListOwnedTabsForWorkerProcedure":         leapmuxv1connect.WorkerConnectorServiceListOwnedTabsForWorkerProcedure,
+	"WorkerConnectorServiceRequestRegistrationApprovalProcedure":    leapmuxv1connect.WorkerConnectorServiceRequestRegistrationApprovalProcedure,
+	"WorkerConnectorServicePollRegistrationApprovalProcedure":       leapmuxv1connect.WorkerConnectorServicePollRegistrationApprovalProcedure,
 	"WorkerConnectorServiceRegisterProcedure":                       leapmuxv1connect.WorkerConnectorServiceRegisterProcedure,
 	"WorkerConnectorServiceGetRegistrationChallengeProcedure":       leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure,
 	"WorkerConnectorServiceRecoverRegistrationProcedure":            leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure,

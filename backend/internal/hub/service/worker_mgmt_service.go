@@ -47,6 +47,9 @@ type WorkerManagementService struct {
 	// the admin surface holds the same instance, so both surfaces run exactly
 	// the same effects, and this struct keeps no second handle on any of them.
 	deregisterEffects *WorkerDeregisterEffects
+	// approvals holds the machines that wait for ApproveRegistration. The
+	// WorkerConnectorService holds the same instance, because the machines ask there.
+	approvals *RegistrationApprovals
 }
 
 // NewWorkerManagementService creates a new WorkerManagementService.
@@ -71,7 +74,7 @@ type WorkerManagementService struct {
 // through and the containment takes effect immediately rather than after the
 // cache TTL. renderer is a value type; it carries the hub URL used in the
 // registration email's footer.
-func NewWorkerManagementService(st store.Store, hasher auth.SecretHasher, mgr *workermgr.Manager, deregisterEffects *WorkerDeregisterEffects, sender mail.Sender, renderer mail.Renderer, set *settings.Manager) *WorkerManagementService {
+func NewWorkerManagementService(st store.Store, hasher auth.SecretHasher, mgr *workermgr.Manager, deregisterEffects *WorkerDeregisterEffects, sender mail.Sender, renderer mail.Renderer, set *settings.Manager, approvals *RegistrationApprovals) *WorkerManagementService {
 	if st == nil {
 		panic("service: NewWorkerManagementService requires a store")
 	}
@@ -87,10 +90,13 @@ func NewWorkerManagementService(st store.Store, hasher auth.SecretHasher, mgr *w
 	if hasher.IsZero() {
 		panic("service: NewWorkerManagementService requires a secret hasher")
 	}
+	if approvals == nil {
+		panic("service: NewWorkerManagementService requires the registration approvals")
+	}
 	return &WorkerManagementService{
 		hasher: hasher,
 		store:  st, workerMgr: mgr, mail: sender, renderer: renderer, set: set,
-		deregisterEffects: deregisterEffects,
+		deregisterEffects: deregisterEffects, approvals: approvals,
 	}
 }
 
@@ -98,26 +104,87 @@ func (s *WorkerManagementService) CreateRegistrationKey(
 	ctx context.Context,
 	_ *leapmuxv1.CreateRegistrationKeyRequest,
 ) (*leapmuxv1.CreateRegistrationKeyResponse, error) {
-	user, err := auth.MustGetUser(ctx)
+	key := id.Generate()
+	expiresAt, err := s.admitRegistrationKey(ctx, s.hasher.Hash(key))
 	if err != nil {
 		return nil, err
 	}
-
-	key := id.Generate()
-	expiresAt := time.Now().UTC().Add(RegistrationKeyTTL)
-	if err := s.store.RegistrationKeys().Create(ctx, store.CreateRegistrationKeyParams{
-		ID:        id.Generate(),
-		KeyHash:   s.hasher.Hash(key),
-		CreatedBy: user.ID,
-		ExpiresAt: expiresAt,
-	}); err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("create registration key: %w", err))
-	}
-
 	return &leapmuxv1.CreateRegistrationKeyResponse{
 		RegistrationKey: key,
 		ExpiresAt:       timestamppb.New(expiresAt),
 	}, nil
+}
+
+// admitRegistrationKey lets the holder of the key with the digest keyHash register one
+// Worker of the caller, and returns when the key expires.
+//
+// It demands a recently proven factor. A Worker outlives the session that registered
+// it: a password change does not remove it, and it reaches the other Workers of the
+// account. So a copied session cookie alone must not be able to add one.
+func (s *WorkerManagementService) admitRegistrationKey(ctx context.Context, keyHash []byte) (time.Time, error) {
+	user, err := auth.MustGetUser(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	expiresAt := time.Now().UTC().Add(RegistrationKeyTTL)
+	err = writeUnderElevation(ctx, s.store, time.Now, func(tx store.Store) error {
+		if err := tx.RegistrationKeys().Create(ctx, store.CreateRegistrationKeyParams{
+			ID: id.Generate(), KeyHash: keyHash, CreatedBy: user.ID, ExpiresAt: expiresAt,
+		}); err != nil {
+			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create registration key: %w", err))
+		}
+		return nil
+	})
+	return expiresAt, err
+}
+
+func (s *WorkerManagementService) GetRegistrationApproval(ctx context.Context, req *leapmuxv1.GetRegistrationApprovalRequest) (*leapmuxv1.GetRegistrationApprovalResponse, error) {
+	if _, err := auth.MustGetUser(ctx); err != nil {
+		return nil, err
+	}
+	entry, ok := s.approvals.pending(req.GetUserCode())
+	if !ok {
+		return nil, noSuchRegistration()
+	}
+	return &leapmuxv1.GetRegistrationApprovalResponse{
+		IpAddress:   entry.ipAddress,
+		RequestedAt: timestamppb.New(entry.requestedAt),
+		ExpiresAt:   timestamppb.New(entry.expiresAt),
+	}, nil
+}
+
+func (s *WorkerManagementService) ApproveRegistration(ctx context.Context, req *leapmuxv1.ApproveRegistrationRequest) (*leapmuxv1.ApproveRegistrationResponse, error) {
+	user, err := auth.MustGetUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = s.approvals.approve(req.GetUserCode(), user.Username, func(keyHash []byte) error {
+		_, err := s.admitRegistrationKey(ctx, keyHash)
+		return err
+	})
+	if errors.Is(err, auth.ErrNoSuchRegistrationCode) {
+		return nil, noSuchRegistration()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &leapmuxv1.ApproveRegistrationResponse{}, nil
+}
+
+// DenyRegistration needs no recently proven factor, because it only refuses access.
+func (s *WorkerManagementService) DenyRegistration(ctx context.Context, req *leapmuxv1.DenyRegistrationRequest) (*leapmuxv1.DenyRegistrationResponse, error) {
+	if _, err := auth.MustGetUser(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.approvals.deny(req.GetUserCode()); err != nil {
+		return nil, noSuchRegistration()
+	}
+	return &leapmuxv1.DenyRegistrationResponse{}, nil
+}
+
+// noSuchRegistration wraps the sentinel that ratelimit.OpWorkerApproval counts.
+func noSuchRegistration() error {
+	return wrappedConnectError(connect.CodeNotFound, auth.ErrNoSuchRegistrationCode)
 }
 
 func (s *WorkerManagementService) ExtendRegistrationKey(
@@ -222,18 +289,14 @@ func (s *WorkerManagementService) EmailRegistrationInstructions(
 		return nil, err
 	}
 
-	key := req.GetRegistrationKey()
 	command := req.GetCommand()
-	if key == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "registration_key is required")
-	}
 	if command == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "command is required")
 	}
 
-	// All recipient details come from the cached UserInfo, so this whole
-	// handler is one query (the getOwnedKey SELECT). Worst-case
-	// staleness is sessionCacheTTL — see UserInfo's doc comment.
+	// All recipient details come from the cached UserInfo, so this handler
+	// makes no query. Worst-case staleness is sessionCacheTTL — see UserInfo's
+	// doc comment.
 	if !user.EmailVerified || user.Email == "" {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "verified email address required to email instructions")
 	}
@@ -245,16 +308,6 @@ func (s *WorkerManagementService) EmailRegistrationInstructions(
 	// ErrEmailDisabled, which surfaces as a generic Unavailable.
 	if !settings.KeySMTP.Of(s.set.Snapshot(ctx)).Enabled() {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "hub is not configured to send email")
-	}
-
-	// Ownership + liveness checks: never email instructions for a dead
-	// key — the recipient would just be confused.
-	row, err := s.getOwnedKey(ctx, key, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !time.Now().UTC().Before(row.ExpiresAt) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "the registration key expired")
 	}
 
 	if err := s.mail.Send(ctx, s.renderer.RegistrationInstructions(user.Email, command)); err != nil {

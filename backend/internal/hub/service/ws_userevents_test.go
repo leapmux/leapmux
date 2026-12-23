@@ -1370,6 +1370,7 @@ func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
 		env.store, hubtestutil.TestSecretHasher(), env.wMgr,
 		service.NewWorkerDeregisterEffects(nil, env.notifier, env.broadcaster),
 		env.mailer, mail.Renderer{}, servicetest.NewSettingsManager(t, env.store),
+		servicetest.RegistrationApprovals(),
 	)
 	tv, sessionCache := newBearerValidator(t, env.store)
 	ownerBearer := issueScopedAPIBearer(t, env.store, tv, sessionCache, ownerUser.ID, "workspace:read worker:read")

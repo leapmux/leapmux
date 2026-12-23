@@ -11,19 +11,10 @@ import { createCaptchaForm } from '~/lib/captchaForm'
 import { formatErrorMessage } from '~/lib/errors'
 import { followDestination, postVerificationDestination, VERIFY_EMAIL_PATH } from '~/lib/postAuthNavigate'
 import { stringParam } from '~/lib/searchParam'
+import { normalizeUserCode } from '~/lib/userCode'
 import { useVerificationResend } from '~/lib/useVerificationResend'
 import { errorText, pageCard } from '~/styles/shared.css'
 import * as styles from './LoginPage.css'
-
-// normalizeCode strips the formatting characters (whitespace, hyphens) and
-// uppercases the result. It does NOT validate the alphabet — the
-// backend's `verifycode.Normalize` is the source of truth for charset
-// rules and rejects bad input with InvalidArgument. Forking the charset
-// list across the frontend/backend boundary would only create two places to
-// update.
-function normalizeCode(input: string): string {
-  return input.replace(/[\s-]/g, '').toUpperCase()
-}
 
 export const VerifyEmailPage: Component = () => {
   const auth = useAuth()
@@ -99,7 +90,7 @@ export const VerifyEmailPage: Component = () => {
   })
 
   async function submitCode(raw: string) {
-    const normalized = normalizeCode(raw)
+    const normalized = normalizeUserCode(raw)
     if (!normalized) {
       setError('Enter the 6-character code from your email.')
       return

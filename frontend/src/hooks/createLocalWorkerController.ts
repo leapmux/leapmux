@@ -3,6 +3,7 @@ import type { LocalWorkerState, LocalWorkerStatus, ReviewedLocalWorkerStop } fro
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { createEffect, createMemo, createSignal, getOwner, onCleanup } from 'solid-js'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
+import { promptForElevation } from '~/lib/elevationPrompt'
 import { formatErrorMessage } from '~/lib/errors'
 import { requestStopLocalWorkerConfirm } from '~/lib/localStopConfirm'
 
@@ -167,10 +168,18 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
         if (!confirmed || disposed || scope.signal.aborted)
           return false
       }
-      if (target)
+      if (target) {
         await platformBridge.stopReviewedLocalWorker(scope, target)
-      else
-        await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
+      }
+      else {
+        let answer = await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
+        // The app outside the webview registers the Worker, so the transport of the
+        // webview, which opens the prompt for its own requests, never sees this refusal.
+        if (answer.elevationRequired && await promptForElevation() && !disposed && !scope.signal.aborted)
+          answer = await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
+        if (answer.elevationRequired)
+          throw new Error('Verify your identity to use this computer as a Worker.')
+      }
       return !disposed && !scope.signal.aborted
     }
     catch (err) {

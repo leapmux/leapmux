@@ -507,13 +507,13 @@ func TestLifecycleStartupOptions(t *testing.T) {
 	}
 }
 
-// Every worker lifecycle command refuses the flags of `leapmux worker
-// register` and states the command that they belong to, before it reads any
+// Every worker lifecycle command refuses the --hub flag of `leapmux worker
+// register` and states the command that it belongs to, before it reads any
 // configuration or saves any argument.
-func TestWorkerLifecycleCommandsRefuseRegistrationFlags(t *testing.T) {
+func TestWorkerLifecycleCommandsRefuseTheRegistrationHub(t *testing.T) {
 	t.Parallel()
 	for _, verb := range []string{"start", "restart", "stop", "status", "enable", "disable"} {
-		for _, args := range [][]string{{"--hub", "https://hub.example"}, {"--hub=https://hub.example"}, {"--registration-key", "key"}, {"--registration-key=key"}} {
+		for _, args := range [][]string{{"--hub", "https://hub.example"}, {"--hub=https://hub.example"}} {
 			t.Run(verb+" "+args[0], func(t *testing.T) {
 				_, _, err := loadLifecycleCommand("worker", verb, append([]string{"--data-dir", t.TempDir()}, args...))
 				require.ErrorContains(t, err, "belongs to `leapmux daemon worker register`")
@@ -521,8 +521,8 @@ func TestWorkerLifecycleCommandsRefuseRegistrationFlags(t *testing.T) {
 		}
 	}
 	t.Run("the hub and the other modes do not know the worker flags", func(t *testing.T) {
-		_, _, err := loadLifecycleCommand("hub", "start", []string{"--data-dir", t.TempDir(), "--registration-key", "key"})
-		require.ErrorContains(t, err, "unknown flag: --registration-key")
+		_, _, err := loadLifecycleCommand("hub", "start", []string{"--data-dir", t.TempDir(), "--hub", "https://hub.example"})
+		require.ErrorContains(t, err, "unknown flag: --hub")
 	})
 }
 
@@ -535,8 +535,8 @@ func TestLifecycleCommandHelpIdentifiesTheCommand(t *testing.T) {
 		mode, verb string
 		absent     []string
 	}{
-		{"worker", "run", []string{"service-spec", "--hub ", "--registration-key "}},
-		{"worker", "start", []string{"service-spec", "--hub ", "--registration-key "}},
+		{"worker", "run", []string{"service-spec", "--hub "}},
+		{"worker", "start", []string{"service-spec", "--hub "}},
 		{"hub", "run", []string{"service-spec"}},
 		{"solo", "status", []string{"service-spec"}},
 		{"dev", "enable", []string{"service-spec"}},

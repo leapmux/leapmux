@@ -3,13 +3,12 @@ import type { ShellKind } from './workerRegistrationCommands'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
-import { timestampDate } from '@bufbuild/protobuf/wkt'
 import ArrowRight from 'lucide-solid/icons/arrow-right'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import Mail from 'lucide-solid/icons/mail'
 import Terminal from 'lucide-solid/icons/terminal'
-import { createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { getCapabilities } from '~/api/platformBridge'
 import { Dialog } from '~/components/common/Dialog'
@@ -26,7 +25,8 @@ import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './RegisterWorkerDialog.css'
-import { workerRegistrationCommands } from './workerRegistrationCommands'
+import { RegistrationApproval } from './RegistrationApproval'
+import { START_COMMAND, workerRegistrationCommands } from './workerRegistrationCommands'
 import { LocalWorkerOffer } from './WorkerSetupPanel'
 import { onlineBanner } from './WorkerSetupPanel.css'
 
@@ -49,20 +49,53 @@ interface RegisterWorkerDialogProps {
   returnToSsh?: boolean
   /** Invoked when the user clicks "Continue to SSH" after a gateway comes online. */
   onContinueToSsh?: () => void
+  /**
+   * The code of the link that the registration command printed. The user already ran the
+   * command then, so the dialog leaves it out.
+   */
+  approvalCode?: string | undefined
 }
 
-// Cadence (frontend, ms): how often this dialog checks whether the key is
-// close enough to expiry to be worth extending. The backend rejects
-// extensions while remaining > 2 minutes, so a 30-second tick gives plenty of
-// in-window attempts before the 5-minute TTL elapses.
-const EXTEND_TICK_MS = 30_000
-const EXTEND_THRESHOLD_MS = 2 * 60 * 1000
+/** One command of the instructions, with its copy button. */
+const CommandStep: Component<{ title: string, command: string, copyLabel: string, testId: string }> = (props) => {
+  // A command with characters that could change its meaning refuses every clipboard
+  // write; the user sees the refusal.
+  const { copied, copy } = useCopyButton(() => props.command)
+  return (
+    <div class={styles.step}>
+      <div class={styles.stepHeader}>
+        <p class={styles.stepTitle}>{props.title}</p>
+        <Tooltip text={props.copyLabel} ariaLabel>
+          <button
+            type="button"
+            class={`outline ${styles.copyButton}${copied()
+              ? ` ${styles.copyButtonCopied}`
+              : ''}`}
+            data-testid={`copy-${props.testId}`}
+            onClick={() => void copy()}
+          >
+            <Icon
+              icon={copied()
+                ? Check
+                : Copy}
+              size="xs"
+            />
+            <span>
+              {copied()
+                ? 'Copied'
+                : 'Copy'}
+            </span>
+          </button>
+        </Tooltip>
+      </div>
+      <pre class={styles.command} data-testid={props.testId}>{props.command}</pre>
+    </div>
+  )
+}
 
 export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props) => {
   let disposed = false
   const auth = useAuth()
-  const [registrationKey, setRegistrationKey] = createSignal<string | null>(null)
-  const [expiresAt, setExpiresAt] = createSignal<Date | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [emailing, setEmailing] = createSignal(false)
   const [emailSent, setEmailSent] = createSignal(false)
@@ -92,9 +125,6 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   const trustScope = () => auth.workerTrustScope?.() ?? currentWorkerTrustScope()
 
   const commands = createMemo(() => {
-    const k = registrationKey()
-    if (!k)
-      return null
     // Prefer the URL the hub advertises (unix:/npipe: in desktop's
     // local-only mode); fall back to the hub origin, which reflects the
     // connected Hub in remote mode and the page origin otherwise.
@@ -102,7 +132,6 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
     const cleanedName = cleanName(workerName())
     return workerRegistrationCommands({
       hubUrl,
-      registrationKey: k,
       shell: shell(),
       ...(cleanedName
         ? { workerName: cleanedName }
@@ -110,102 +139,20 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
     })
   })
 
-  // A key or endpoint with characters that cannot form a safe displayed
-  // command refuses every clipboard write; the user sees the refusal.
-  const { copied: copiedRegister, copy: copyRegister } = useCopyButton(() => commands()?.register ?? '')
-  const { copied: copiedStart, copy: copyStart } = useCopyButton(() => commands()?.start ?? '')
-
   const canEmail = createMemo(() => Boolean(auth.user()?.emailVerified))
 
-  function revokeKey(key: string) {
-    // A disconnected Hub can refuse revocation; expiry still releases the key.
-    void workerClient.revokeRegistrationKey({ registrationKey: key }).catch(() => {})
-  }
-
-  // Cleanup owns a published key. A creation response arriving afterward
-  // retains ownership in its continuation and revokes that exact key there.
   onCleanup(() => {
     disposed = true
-    const k = registrationKey()
-    if (k)
-      revokeKey(k)
-  })
-
-  // Single onMount with a synchronous timer setup followed by a
-  // fire-and-forget IIFE for the key-mint RPC. The shape matters:
-  //   - onCleanup(clearInterval) MUST register before any await so it
-  //     binds to the component's reactive owner. An `onMount(async …)`
-  //     that awaited before onCleanup would lose the binding on
-  //     unmount-during-pending and leak the interval.
-  //   - The IIFE is fire-and-forget because no other lifecycle work
-  //     depends on the create finishing; the timer body checks
-  //     registrationKey()/expiresAt() each tick and no-ops until the
-  //     signals are populated.
-  // Two separate onMount blocks would also work, but combining keeps
-  // the timer + the work it depends on (the create that populates the
-  // signals it reads) in a single visual unit.
-  //
-  // Auto-extension loop: only fires inside the last EXTEND_THRESHOLD_MS
-  // before expiry. The backend's anti-spam guard refuses earlier calls,
-  // so the threshold check on the client only avoids wasted RPCs. The
-  // threshold is purposely smaller than the backend's anti-spam buffer
-  // — staying inside a single tick avoids alignment edge cases.
-  onMount(() => {
-    const timer = setInterval(async () => {
-      const exp = expiresAt()
-      const k = registrationKey()
-      if (!exp || !k)
-        return
-      const remaining = exp.getTime() - Date.now()
-      if (remaining > 0 && remaining < EXTEND_THRESHOLD_MS) {
-        try {
-          const resp = await workerClient.extendRegistrationKey({ registrationKey: k })
-          if (!disposed && resp.expiresAt)
-            setExpiresAt(timestampDate(resp.expiresAt))
-        }
-        catch {
-          // The next tick will retry. If extension is permanently broken
-          // (key was already consumed elsewhere), the user can reopen.
-        }
-      }
-    }, EXTEND_TICK_MS)
-    onCleanup(() => clearInterval(timer))
-
-    void (async () => {
-      try {
-        const resp = await workerClient.createRegistrationKey({})
-        if (disposed) {
-          if (resp.registrationKey)
-            revokeKey(resp.registrationKey)
-          return
-        }
-        if (!resp.registrationKey) {
-          setError('The Hub did not return a registration key. Close this dialog and try again.')
-          return
-        }
-        setRegistrationKey(resp.registrationKey)
-        if (resp.expiresAt)
-          setExpiresAt(timestampDate(resp.expiresAt))
-      }
-      catch (e) {
-        if (!disposed)
-          setError(`Failed to create registration key: ${e}`)
-      }
-    })()
   })
 
   async function handleSendEmail() {
-    const k = registrationKey()
     const command = commands()?.register
-    if (!k || !command || !canEmail() || emailing() || emailSent())
+    if (!command || !canEmail() || emailing() || emailSent())
       return
     setEmailing(true)
     setError(null)
     try {
-      await workerClient.emailRegistrationInstructions({
-        registrationKey: k,
-        command,
-      })
+      await workerClient.emailRegistrationInstructions({ command })
       if (!disposed && commands()?.register === command)
         setEmailSent(true)
     }
@@ -235,33 +182,34 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
           <LocalWorkerOffer scope={trustScope} />
         </Show>
 
-        <div class={styles.intro}>
-          <p class={styles.lead}>
-            Run the command below on the machine where the Worker should run.
-          </p>
-          <p class={styles.hint}>
-            Closing this dialog asks the Hub to revoke the key.
-            If the Hub cannot be reached, the key expires automatically.
-          </p>
-        </div>
+        <Show
+          when={!props.approvalCode}
+          fallback={(
+            <div class={styles.steps}>
+              <div class={styles.step}>
+                <p class={styles.stepTitle}>Approve the code that your machine shows.</p>
+                <RegistrationApproval initialCode={props.approvalCode} />
+              </div>
+              <CommandStep title="Then start the Worker." command={START_COMMAND} copyLabel="Copy the Start Command" testId="start-command" />
+            </div>
+          )}
+        >
+          <LabeledField label="Worker name">
+            <input
+              type="text"
+              aria-label="Worker name"
+              placeholder="Optional (defaults to hostname)"
+              maxLength={128}
+              value={workerName()}
+              data-testid="register-worker-name-input"
+              onInput={(e) => {
+                setWorkerName(e.currentTarget.value)
+                if (emailSent())
+                  setEmailSent(false)
+              }}
+            />
+          </LabeledField>
 
-        <LabeledField label="Worker name">
-          <input
-            type="text"
-            aria-label="Worker name"
-            placeholder="Optional (defaults to hostname)"
-            maxLength={128}
-            value={workerName()}
-            data-testid="register-worker-name-input"
-            onInput={(e) => {
-              setWorkerName(e.currentTarget.value)
-              if (emailSent())
-                setEmailSent(false)
-            }}
-          />
-        </LabeledField>
-
-        <Show when={registrationKey()} fallback={<Show when={!error()}><p class={styles.hint}>Generating registration key…</p></Show>}>
           <div class={styles.shellRow} role="radiogroup" aria-label="Shell">
             <PillGroup
               label="Shell"
@@ -278,71 +226,18 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
             when={commands()}
             fallback={(
               <p class={errorText}>
-                The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.
+                The Hub address cannot form a safe command. Check the Hub configuration.
               </p>
             )}
           >
             {cmd => (
               <div class={styles.steps}>
+                <CommandStep title="1. Run this command on the machine where the Worker should run." command={cmd().register} copyLabel="Copy the Registration Command" testId="registration-command" />
                 <div class={styles.step}>
-                  <div class={styles.stepHeader}>
-                    <p class={styles.stepTitle}>1. Register the worker.</p>
-                    <Tooltip text="Copy the Registration Command" ariaLabel>
-                      <button
-                        type="button"
-                        class={`outline ${styles.copyButton}${copiedRegister()
-                          ? ` ${styles.copyButtonCopied}`
-                          : ''}`}
-                        data-testid="copy-registration-command"
-                        onClick={() => void copyRegister()}
-                      >
-                        <Icon
-                          icon={copiedRegister()
-                            ? Check
-                            : Copy}
-                          size="xs"
-                        />
-                        <span>
-                          {copiedRegister()
-                            ? 'Copied'
-                            : 'Copy'}
-                        </span>
-                      </button>
-                    </Tooltip>
-                  </div>
-                  <pre class={styles.command} data-testid="registration-command">{cmd().register}</pre>
+                  <p class={styles.stepTitle}>2. Enter the code that the command prints.</p>
+                  <RegistrationApproval />
                 </div>
-
-                <div class={styles.step}>
-                  <div class={styles.stepHeader}>
-                    <p class={styles.stepTitle}>2. After registration succeeds, start the worker.</p>
-                    <Tooltip text="Copy the Start Command" ariaLabel>
-                      <button
-                        type="button"
-                        class={`outline ${styles.copyButton}${copiedStart()
-                          ? ` ${styles.copyButtonCopied}`
-                          : ''}`}
-                        data-testid="copy-start-command"
-                        onClick={() => void copyStart()}
-                      >
-                        <Icon
-                          icon={copiedStart()
-                            ? Check
-                            : Copy}
-                          size="xs"
-                        />
-                        <span>
-                          {copiedStart()
-                            ? 'Copied'
-                            : 'Copy'}
-                        </span>
-                      </button>
-                    </Tooltip>
-                  </div>
-                  <pre class={styles.command} data-testid="start-command">{cmd().start}</pre>
-                </div>
-
-                <p class={styles.hint}>Keep this dialog open until registration completes.</p>
+                <CommandStep title="3. Start the Worker." command={cmd().start} copyLabel="Copy the Start Command" testId="start-command" />
               </div>
             )}
           </Show>
@@ -355,7 +250,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
         </Show>
 
         <Show when={emailSent()}>
-          <p class={styles.emailSentNotice} data-testid="email-registration-sent" role="status">
+          <p class={styles.notice} data-testid="email-registration-sent" role="status">
             <Icon icon={Check} size="xs" />
             <span>{`Sent to ${auth.user()?.email ?? ''}`}</span>
           </p>
@@ -380,43 +275,41 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
           )}
         </Show>
 
-        <Show when={registrationKey()}>
-          {/* Hide the action when there's no way to send mail: solo mode
-              ships without SMTP and the bootstrap user has no email; on
-              hub mode, an unconfigured smtp_host means the corresponding
-              RPC would return FailedPrecondition. Either way, a
-              permanently-disabled button would mislead users — drop it
-              entirely. */}
-          <Show when={!isSoloMode() && isEmailEnabled()}>
-            <Tooltip text={!commands()
-              ? 'A safe registration command is required before sending email'
-              : canEmail()
-                ? 'Email this command to your verified address'
-                : 'Verify your email to enable this'}
+        {/* Hide the action when there's no way to send mail: solo mode
+            ships without SMTP and the bootstrap user has no email; on
+            hub mode, an unconfigured smtp_host means the corresponding
+            RPC would return FailedPrecondition. Either way, a
+            permanently-disabled button would mislead users — drop it
+            entirely. */}
+        <Show when={!props.approvalCode && !isSoloMode() && isEmailEnabled()}>
+          <Tooltip text={!commands()
+            ? 'A safe registration command is required before sending email'
+            : canEmail()
+              ? 'Email this command to your verified address'
+              : 'Verify your email to enable this'}
+          >
+            <button
+              type="button"
+              class={`outline ${styles.emailButton}`}
+              data-testid="email-registration-instructions"
+              disabled={!commands() || !canEmail() || emailing() || emailSent()}
+              onClick={() => void handleSendEmail()}
             >
-              <button
-                type="button"
-                class={`outline ${styles.emailButton}`}
-                data-testid="email-registration-instructions"
-                disabled={!commands() || !canEmail() || emailing() || emailSent()}
-                onClick={() => void handleSendEmail()}
-              >
-                <Icon
-                  icon={emailSent()
-                    ? Check
-                    : Mail}
-                  size="xs"
-                />
-                <span>
-                  {emailSent()
-                    ? 'Sent'
-                    : emailing()
-                      ? 'Sending…'
-                      : 'Send Email'}
-                </span>
-              </button>
-            </Tooltip>
-          </Show>
+              <Icon
+                icon={emailSent()
+                  ? Check
+                  : Mail}
+                size="xs"
+              />
+              <span>
+                {emailSent()
+                  ? 'Sent'
+                  : emailing()
+                    ? 'Sending…'
+                    : 'Send Email'}
+              </span>
+            </button>
+          </Tooltip>
         </Show>
 
         <button type="button" class="outline" onClick={() => props.onClose()}>

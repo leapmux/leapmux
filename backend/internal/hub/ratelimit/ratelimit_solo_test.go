@@ -37,6 +37,10 @@ func TestHiddenInSoloIsADeliberatePerOperationAnswer(t *testing.T) {
 		// throttle on an unauthenticated Argon2 hash: captcha is off in solo
 		// by construction.
 		OpSoloPasswordSetup: false,
+		OpWorkerApproval:    true, // one user, whose machines are their own
+		// A solo hub registers Workers of other machines too, and anybody who
+		// reaches it can ask.
+		OpWorkerRegistration: false,
 	}
 	for _, op := range KnownOperations() {
 		want, recorded := expected[op]

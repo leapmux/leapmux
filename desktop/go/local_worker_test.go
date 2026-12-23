@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -2883,4 +2885,52 @@ func TestReviewedDisableResetOrdering(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The webview opens the step-up prompt only for its own requests. So a refusal of the
+// request that this app sends must reach it as data, and the second request must work.
+func TestDesktopLocalWorker_ReportsThatTheHubNeedsAProvenFactor(t *testing.T) {
+	t.Parallel()
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	m := app.localWorker
+	dir := t.TempDir()
+	m.workersDir = func() (string, error) { return dir, nil }
+	proxy, fakeHub := newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr", "token")
+	m.startManaged = func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+		if _, err := cfg.MintRegistrationKey(ctx); err != nil {
+			return nil, fmt.Errorf("mint registration key: %w", err)
+		}
+		return newFakeManagedWorker("wrk", busywork.Snapshot{}), nil
+	}
+	ctx := t.Context()
+	listed, err := m.GetStatus(proxy, "usr")
+	require.NoError(t, err)
+	enable := func() (*desktoppb.LocalWorkerStatus, error) {
+		return m.SetLocalWorkerEnabled(ctx, ctx, ctx, proxy, "usr", listed.GetResetEpoch(), true)
+	}
+
+	refusal := connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
+	fakeHub.onCreateKey = func(ctx context.Context, _ string) error {
+		info, ok := connect.CallInfoForServerContext(ctx)
+		require.True(t, ok)
+		info.ResponseHeader().Set(contracts.ElevationRequiredHeader, "1")
+		return refusal
+	}
+	status, err := enable()
+	require.NoError(t, err)
+	assert.True(t, status.GetElevationRequired())
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, status.GetState())
+
+	// Another refusal stays an error: a prompt cannot help.
+	fakeHub.onCreateKey = func(context.Context, string) error { return refusal }
+	_, err = enable()
+	require.ErrorContains(t, err, "needs a recent sign-in")
+	require.NotErrorIs(t, err, errElevationRequired)
+
+	fakeHub.onCreateKey = nil
+	status, err = enable()
+	require.NoError(t, err)
+	assert.False(t, status.GetElevationRequired())
+	assert.NotEmpty(t, status.GetInstanceId())
 }

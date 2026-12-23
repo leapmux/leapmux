@@ -190,10 +190,10 @@ Each daemon mode takes a lifecycle subcommand:
 - `enable` / `disable` — Configure automatic startup without starting, or remove it from a stopped instance.
 - `run` — Run in the foreground (used by container images and `task dev`).
 
-Register a standalone Worker before starting it:
+Register a standalone Worker before starting it. The first command prints a code to approve in the browser:
 
 ```sh
-leapmux daemon worker register --hub https://hub.example.com --registration-key YOUR_KEY
+leapmux daemon worker register --hub https://hub.example.com
 leapmux daemon worker start
 ```
 

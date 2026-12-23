@@ -332,14 +332,24 @@ func (n *CredentialNotices) Wait(timeout time.Duration, warnMsg string) bool {
 
 // Notify sends a best-effort issuance notice independently of request cancellation.
 func (n *CredentialNotices) Notify(ctx context.Context, user *store.User, notice credentialNotice) {
-	sender, renderer := n.sender, n.renderer
+	n.send(ctx, user, func(to string) mail.Message {
+		return n.renderer.AppCredentialIssuedEmail(to, notice.AppName, notice.InstallationName, notice.Scopes, notice.IssuedByAdmin)
+	})
+}
 
+// NotifyWorkerRegistered tells the owner that a machine registered as their Worker.
+func (n *CredentialNotices) NotifyWorkerRegistered(ctx context.Context, owner *store.User, workerID, ipAddress string) {
+	n.send(ctx, owner, func(to string) mail.Message { return n.renderer.WorkerRegisteredEmail(to, workerID, ipAddress) })
+}
+
+// send delivers one notice in the background, under the rules that CredentialNotices
+// states.
+func (n *CredentialNotices) send(ctx context.Context, user *store.User, render func(to string) mail.Message) {
+	sender := n.sender
 	if sender == nil || user == nil || user.Email == "" || !user.EmailVerified {
 		return
 	}
-	msg := renderer.AppCredentialIssuedEmail(
-		user.Email, notice.AppName, notice.InstallationName, notice.Scopes, notice.IssuedByAdmin)
-	userID := user.ID
+	msg, userID := render(user.Email), user.ID
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CredentialNoticeTimeout)
 	n.inFlight.Add()
 	go func() {
@@ -349,7 +359,7 @@ func (n *CredentialNotices) Notify(ctx context.Context, user *store.User, notice
 			if errors.Is(err, mail.ErrEmailDisabled) {
 				return
 			}
-			slog.WarnContext(sendCtx, "could not send the app credential notice", "user_id", userID, "err", err)
+			slog.WarnContext(sendCtx, "could not send an account notice", "user_id", userID, "err", err)
 		}
 	}()
 }

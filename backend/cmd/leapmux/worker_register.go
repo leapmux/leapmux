@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/huburl"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // registerWorker registers the worker and exits. It never starts the
@@ -29,12 +30,14 @@ import (
 //  1. The data directory exists and is owned by this instance.
 //  2. The operation lock serializes this command against every other
 //     lifecycle command of the same directory.
-//  3. A pending attempt record -- the identity, the endpoint, the key,
+//  3. Without a key on standard input, the machine shows a code and waits until
+//     a user approves it. The approval makes the key of this run valid.
+//  4. A pending attempt record -- the identity, the endpoint, the key,
 //     and the complete keypair -- is durably published BEFORE any
 //     network request.
-//  4. The registration protocol runs, recovering a committed attempt
+//  5. The registration protocol runs, recovering a committed attempt
 //     whose response was lost.
-//  5. The registered state is durably published, and only then is the
+//  6. The registered state is durably published, and only then is the
 //     pending record removed. A failure in between leaves the pending
 //     record as the recovery material of the NEXT run.
 //
@@ -48,6 +51,9 @@ type workerRegisterResult struct {
 	Name      string `json:"name,omitempty"`
 	HubURL    string `json:"hub_url"`
 	StatePath string `json:"state_path"`
+	// ApprovedBy is the username that approved this machine. A registration with a key
+	// omits it.
+	ApprovedBy string `json:"approved_by,omitempty"`
 }
 
 func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerRegisterOptions, files workerRegistrationFiles, printBanner func(string)) (*workerRegisterResult, error) {
@@ -100,8 +106,10 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 		// supersededKey reports that the run recovered an attempt that used
 		// another registration key.
 		supersededKey bool
+		approvedBy    string
 	)
-	expectedKey := strings.TrimSpace(commandOptions.registrationKey)
+	suppliedKey := strings.TrimSpace(commandOptions.registrationKey)
+	needsApproval := suppliedKey == ""
 	res, err := hub.EnsureDurableRegistration(ctx, hub.DurableRegistrationOptions{
 		Config:                cfg,
 		Store:                 files,
@@ -120,16 +128,32 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			return nil
 		},
 		SupersedesPending: func(pending *config.PendingRegistration) bool {
-			return pending.RegKey != expectedKey
+			return !needsApproval && pending.RegKey != suppliedKey
 		},
 		RemovePendingOnRefusal: func(refusal error) bool {
 			return errors.Is(refusal, hub.ErrNothingToRecover)
 		},
 		// The run with the key of the refused attempt has no other key to
-		// register with.
-		ReplacePendingOnRefusal: func(error) bool { return false },
-		AcquireKey: func(context.Context) (string, error) {
-			return commandOptions.registrationKey, nil
+		// register with. A run without a key asks for a new approval, except when the
+		// account is full: the Hub would refuse the new key for the same reason.
+		ReplacePendingOnRefusal: func(refusal error) bool {
+			return needsApproval && errors.Is(refusal, hub.ErrNothingToRecover) && connect.CodeOf(refusal) != connect.CodeResourceExhausted
+		},
+		AcquireKey: func(acquireCtx context.Context) (string, error) {
+			if !needsApproval {
+				return suppliedKey, nil
+			}
+			registerFailed = false // The refusal of an earlier attempt led here.
+			approved, err := hub.AwaitRegistrationApproval(acquireCtx, endpoint, hub.RegistrationApprovalOptions{
+				RequestDeadline: commandOptions.timeout,
+				Prompt:          func(prompt hub.RegistrationApprovalPrompt) { printApprovalPrompt(approvalOut(printer), prompt) },
+			})
+			if err != nil {
+				return "", approvalFailure(err)
+			}
+			approvedBy = termsanitize.SingleLine(approved.ApprovedBy)
+			_, _ = fmt.Fprintf(out, "Approved by %s.\n", approvedBy)
+			return approved.Key, nil
 		},
 		RegistrationDeadline: commandOptions.timeout,
 		Register: func(regCtx context.Context, ep *hubtransport.Endpoint, opts hub.RegistrationOptions) (*hub.RegistrationResult, error) {
@@ -153,7 +177,7 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	})
 	if err != nil {
 		if registerFailed {
-			return nil, registrationFailure(cfg, commandOptions.hubURL, err)
+			return nil, registrationFailure(cfg, commandOptions.hubURL, needsApproval, err)
 		}
 		if registerSucceeded && errors.Is(err, hub.ErrPendingCleanupFailed) {
 			return nil, fmt.Errorf(
@@ -179,7 +203,7 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			WorkerID:  res.State.WorkerID,
 			Name:      commandOptions.name,
 			HubURL:    res.State.HubURL,
-			StatePath: cfg.StatePath(),
+			StatePath: cfg.StatePath(), ApprovedBy: approvedBy,
 		}, nil
 	default:
 		return nil, fmt.Errorf("unexpected registration outcome %d", res.Outcome)
@@ -192,30 +216,75 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 func pendingAtAnotherHubError(cfg *config.Config, pending *config.PendingRegistration) error {
 	return cli.Newf(cli.CodeConflict,
 		"a pending registration for Hub %s exists in %s; its attempt can have succeeded", pending.HubURL, cfg.PendingPath()).
-		WithHint("to finish it, run the command with --hub %s and a registration key of that Hub", pending.HubURL).
+		WithHint("to finish it, run the command with --hub %s", pending.HubURL).
 		WithHint("to abandon it, delete %s, and run this command again", cfg.PendingPath())
 }
 
 // registrationFailure adds the next step to a failed registration. Each step
 // works with the pending record that the failure left.
-func registrationFailure(cfg *config.Config, hubURL string, err error) error {
+func registrationFailure(cfg *config.Config, hubURL string, needsApproval bool, err error) error {
 	failure := cli.FromError(fmt.Errorf("registration: %w", err))
 	switch {
 	case errors.Is(err, hub.ErrNothingToRecover):
 		// A refused key, and a Worker that was removed after its registration,
 		// both need a new key. A full account keeps the key valid, and the
 		// message of the Hub states what to do.
-		if connect.CodeOf(err) != connect.CodeResourceExhausted {
-			failure = failure.WithHint("generate a new registration key in the Register Worker dialog of the Hub, and run the command with it")
+		switch {
+		case connect.CodeOf(err) == connect.CodeResourceExhausted:
+		case needsApproval:
+			failure = failure.WithHint("run the same command again, and approve the new code")
+		default:
+			failure = failure.WithHint("create a new key with `leapmux worker key create`, and run the command with it")
 		}
 	case errors.Is(err, hub.ErrRegistrationRefused):
 		failure = failure.
 			WithHint("this answer does not show whether the Hub registered the machine; check that %s leads to the Hub, and run the same command again", hubURL).
-			WithHint("to abandon the attempt, delete %s, and run the command with a new registration key", cfg.PendingPath())
+			WithHint("to abandon the attempt, delete %s, and run the command again", cfg.PendingPath())
 	default:
-		failure = failure.WithHint("run the same command again, or run it with a new registration key; LeapMux first finishes a registration that the Hub already accepted")
+		failure = failure.WithHint("run the same command again; LeapMux first finishes a registration that the Hub already accepted")
 	}
 	return failure
+}
+
+// approvalOut returns where the prompt goes. Machine-readable output takes standard
+// output, and the user still needs the code.
+func approvalOut(printer *cli.Printer) io.Writer {
+	if printer != nil && printer.Format != cli.FormatText {
+		return lifecycleErrOut(printer)
+	}
+	return lifecycleProseOut(printer)
+}
+
+// printApprovalPrompt tells the user how to approve this machine. The Hub sends the
+// address and the code, so they lose every character that controls the terminal.
+func printApprovalPrompt(w io.Writer, prompt hub.RegistrationApprovalPrompt) {
+	validity := "1 minute"
+	if minutes := int(prompt.ExpiresIn.Round(time.Minute) / time.Minute); minutes > 1 {
+		validity = fmt.Sprintf("%d minutes", minutes)
+	}
+	code, address := termsanitize.SingleLine(prompt.UserCode), termsanitize.SingleLine(prompt.URL)
+	if address == "" {
+		_, _ = fmt.Fprintf(w, "To approve this machine, open Register Worker in LeapMux, and enter the code:\n\n    Code: %s\n\n", code)
+	} else {
+		_, _ = fmt.Fprintf(w, `Open this address in a browser on any device, and approve this machine:
+
+    %s
+
+    Code: %s
+
+You can also open Register Worker in LeapMux, and enter the code.
+`, address, code)
+	}
+	_, _ = fmt.Fprintf(w, "Waiting for the approval. The code expires in %s…\n", validity)
+}
+
+// approvalFailure adds the next step to an approval that did not happen. Nothing was
+// saved, and the Hub holds nothing.
+func approvalFailure(err error) error {
+	if errors.Is(err, hub.ErrApprovalDenied) || errors.Is(err, hub.ErrApprovalExpired) {
+		return cli.FromError(err).WithHint("run the same command again to get a new code")
+	}
+	return err
 }
 
 func printWorkerRegistration(w io.Writer, cfg *config.Config, name string) {

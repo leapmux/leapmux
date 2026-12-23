@@ -12,14 +12,14 @@ A Worker is the LeapMux program on a machine. It runs the agents and terminals t
 Three facts help you to plan:
 
 - **The Worker connects to the Hub.** Nothing connects to the Worker, so the machine needs no open port. It works behind a firewall and in a private network.
-- **A Worker belongs to one account.** This is the account that created its registration key. No other user can use the Worker, not even an administrator. In a team, each person registers their own Workers.
+- **A Worker belongs to one account.** This is the account that approved its code, or that created its registration key. No other user can use the Worker, not even an administrator. In a team, each person registers their own Workers.
 - **Agents run as the OS account of the Worker.** They can read and change everything that this account can. Use a separate account that is not `root` and that cannot use `sudo` without a password. [Trust Model](/docs/security/trust-model/#what-an-agent-can-reach) shows how to check this.
 
 LeapMux Desktop and `leapmux up` bring their own Worker, which needs no registration.
 
 ## Register from a script
 
-The `leapmux` command must be [installed](/docs/getting-started/installation/) on the machine, here `build-box`. Run these commands on your own computer. Sign in there first, with the account that will use the Worker:
+A person approves a new machine in the browser. A script uses a registration key instead. The `leapmux` command must be [installed](/docs/getting-started/installation/) on the machine, here `build-box`. Run these commands on your own computer. Sign in there first, with the account that will use the Worker:
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -28,8 +28,9 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **The key** works once, and it is valid for five minutes. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell.
-- **The second command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
+- **The first command** asks you to prove your identity in the browser if you did not do it recently. Before a script runs without you, run `leapmux worker key create` once, and answer the question. See [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+- **The key** works once, and it is valid for five minutes. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell. No flag takes the key itself.
+- **The last command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
 - **If `ssh` does not find `leapmux`** on the machine, write the full path of the program.
 
 Then check the connection with `leapmux worker ping name:build-box`. If the first command prints an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).
@@ -64,12 +65,12 @@ If you use another data directory, the state directory is `~/.local/state/leapmu
 
 Use the same steps to change the address of the Hub, or to give a Worker new keys. The Worker becomes a new Worker, and its old tabs do not move to it. Its agents and shells end.
 
-First [create a registration key](/docs/machines/outbound-worker/#get-the-commands) on the new Hub. Then run these commands on the machine:
+Run these commands on the machine. The third one prints an address. [Approve the code](/docs/machines/outbound-worker/#approve-the-code) there before you start the Worker:
 
 ```bash
 leapmux daemon worker stop
 leapmux daemon worker deregister
-leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 

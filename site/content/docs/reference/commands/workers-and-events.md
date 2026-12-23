@@ -201,13 +201,33 @@ _Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flag
 leapmux worker deregister name:old-box
 ```
 
+### `leapmux worker email-instructions`
+
+Email the command that registers a new Worker to your verified email address.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux worker email-instructions [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--command string` | custom registration command line to embed in the email |
+
+```sh
+leapmux worker email-instructions
+```
+
 ### `leapmux worker key`
 
-Create, extend, revoke, and email registration keys for new Workers.
+Create, extend, and revoke registration keys for new Workers.
 
 #### `leapmux worker key create`
 
-Create a registration key for a new Worker, and print it. The key works once, and it expires after five minutes. On the new machine, pass it to `leapmux daemon worker register`.
+Create a registration key for a new Worker, and print it. The key works once, and it expires after five minutes. On the new machine, pass it on the standard input of `leapmux daemon worker register --registration-key-stdin`.
+
+A key is for a script. When a person registers the machine, run `leapmux daemon worker register` without a key, and approve its code in the app.
 
 _Mutates state._
 
@@ -248,24 +268,6 @@ leapmux worker key revoke <key> [flags]
 
 ```sh
 leapmux worker key revoke lmx_reg_...
-```
-
-#### `leapmux worker key email`
-
-Email Worker registration instructions to your verified email address.
-
-_Mutates state · Does not support `-q` / `--quiet`._
-
-```text
-leapmux worker key email <key> [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--command string` | custom registration command line to embed in the email |
-
-```sh
-leapmux worker key email lmx_reg_...
 ```
 
 ### `leapmux worker pins`

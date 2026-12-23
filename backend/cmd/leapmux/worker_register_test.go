@@ -27,8 +27,10 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
+	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -52,6 +54,7 @@ type registerEnv struct {
 	key                   string
 	store                 store.Store
 	connector             *service.WorkerConnectorService
+	management            *service.WorkerManagementService
 	server                *httptest.Server
 	dropRegisterResponse  atomic.Bool
 	registrationCommitted chan struct{}
@@ -100,6 +103,7 @@ func serveRegisterEnv(t *testing.T, st store.Store, address string) *registerEnv
 	cMgr := channelmgr.New(0)
 	pendingReqs := workermgr.NewPendingRequests(func() time.Duration { return 30 * time.Second })
 	notif := notifier.New(wMgr, pendingReqs, func() time.Duration { return 30 * time.Second })
+	approvals := servicetest.RegistrationApprovals()
 	connector := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 		Store:             st,
 		WorkerManager:     wMgr,
@@ -109,13 +113,15 @@ func serveRegisterEnv(t *testing.T, st store.Store, address string) *registerEnv
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, notif, nil),
+		Approvals:         approvals,
 	})
+	management := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, nil, mail.NewStubSender(), mail.Renderer{}, servicetest.NewSettingsManager(t, st), approvals)
 
 	server := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(server, connector)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
-	env := &registerEnv{store: st, connector: connector, registrationCommitted: make(chan struct{}, 1), releaseResponse: make(chan struct{}), deregisterReceived: make(chan struct{}, 1)}
+	env := &registerEnv{store: st, connector: connector, management: management, registrationCommitted: make(chan struct{}, 1), releaseResponse: make(chan struct{}), deregisterReceived: make(chan struct{}, 1)}
 	connectorHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if front := env.front.Load(); front != nil {
 			(*front)(w, r, mux)
@@ -300,7 +306,7 @@ func TestWorkerRegisterFinishesInterruptedCleanup(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte("private interrupted copy"), 0o600))
 			}
 			calls := env.registerCalls.Load()
-			require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", cfg.DataDir}))
+			require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", cfg.DataDir}))
 			assert.Equal(t, calls, env.registerCalls.Load(), "cleanup must make no registration request")
 			assert.NoFileExists(t, cfg.PendingPath())
 			for _, path := range copies {
@@ -319,7 +325,7 @@ func TestWorkerRegisterReportsMalformedPendingData(t *testing.T) {
 	data := []byte("{invalid pending JSON")
 	require.NoError(t, atomicfile.WriteFileDurable(cfg.PendingPath(), data, 0o600))
 	calls := env.registerCalls.Load()
-	err := runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", cfg.DataDir})
+	err := runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", cfg.DataDir})
 	require.ErrorContains(t, err, "parse the pending registration")
 	assert.Equal(t, calls, env.registerCalls.Load())
 	preserved, err := os.ReadFile(cfg.PendingPath())
@@ -333,7 +339,7 @@ func TestWorkerRegistrationVersionQueriesHaveNoSideEffects(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{
 		{"register", "--version"},
-		{"register", "--hub", "http://127.0.0.1:1", "--registration-key", "probe", "--version"},
+		{"register", "--hub", "http://127.0.0.1:1", "--version"},
 		{"deregister", "--version"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -355,7 +361,7 @@ func TestWorkerRegisterTimeoutValidation(t *testing.T) {
 		t.Run(value, func(t *testing.T) {
 			env := startRegisterEnv(t)
 			dataDir := filepath.Join(t.TempDir(), "must-not-exist")
-			err := runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir, "--timeout", value})
+			err := runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", dataDir, "--timeout", value})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "timeout")
 			assert.NotContains(t, err.Error(), "flag provided but not defined")
@@ -370,7 +376,7 @@ func TestWorkerRegisterTimeoutValidation(t *testing.T) {
 		env.dropRegisterResponse.Store(true)
 		dataDir := t.TempDir()
 		ctx := testutil.DeadlineContext(t)
-		err := runWorkerRegisterWithFiles(ctx, []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir, "--timeout=1ns"}, configuredWorkerRegistrationFiles)
+		err := runWorkerRegisterWithFiles(ctx, env.key, []string{"--hub", env.url, "--data-dir", dataDir, "--timeout=1ns"}, configuredWorkerRegistrationFiles)
 		require.NoError(t, ctx.Err(), "the registration timeout must expire before the test guard")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		cfg := workerConfigOf(t, dataDir)
@@ -382,7 +388,7 @@ func TestWorkerRegisterTimeoutValidation(t *testing.T) {
 	t.Run("a large representable timeout accepts a successful registration", func(t *testing.T) {
 		env := startRegisterEnv(t)
 		dataDir := t.TempDir()
-		require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir, "--timeout=2500000h"}))
+		require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", dataDir, "--timeout=2500000h"}))
 		state, err := workerConfigOf(t, dataDir).LoadState()
 		require.NoError(t, err)
 		require.True(t, state.Registered())
@@ -417,8 +423,8 @@ func TestWorkerRegisterSavesCredentials(t *testing.T) {
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 
-	args := []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}
-	require.NoError(t, runWorkerRegister(args))
+	args := []string{"--hub", env.url, "--data-dir", dataDir}
+	require.NoError(t, runWorkerRegister(env.key, args))
 
 	cfg := workerConfigOf(t, dataDir)
 	state, err := cfg.LoadState()
@@ -429,7 +435,7 @@ func TestWorkerRegisterSavesCredentials(t *testing.T) {
 	assert.True(t, state.HasKeypair(), "the pinned keypair travels into the credentials")
 
 	// The machine is registered; a second register is refused.
-	require.Error(t, runWorkerRegister(args))
+	require.Error(t, runWorkerRegister(env.key, args))
 }
 
 func TestWorkerRegisterRejectsUnsupportedEncryptionModeBeforeWriting(t *testing.T) {
@@ -438,8 +444,8 @@ func TestWorkerRegisterRejectsUnsupportedEncryptionModeBeforeWriting(t *testing.
 			env := startRegisterEnv(t)
 			t.Setenv("LEAPMUX_WORKER_ENCRYPTION_MODE", mode)
 			dataDir := filepath.Join(t.TempDir(), "must-not-exist")
-			err := runWorkerRegister([]string{
-				"--hub", env.url, "--registration-key", env.key,
+			err := runWorkerRegister(env.key, []string{
+				"--hub", env.url,
 				"--data-dir", dataDir,
 			})
 			assert.ErrorContains(t, err, "encryption mode")
@@ -456,7 +462,7 @@ func TestWorkerRegisterRefusesAnUnusableHubURLBeforeWriting(t *testing.T) {
 	for _, hubURL := range []string{"hub.example.com", "ftp://hub.example.com", "http://", "unix:"} {
 		t.Run(hubURL, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "must-not-exist")
-			err := runWorkerRegister([]string{"--hub", hubURL, "--registration-key", "key", "--data-dir", dataDir})
+			err := runWorkerRegister("key", []string{"--hub", hubURL, "--data-dir", dataDir})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), hubURL)
 			assert.NoDirExists(t, dataDir, "a refused URL must leave no data directory and no pending record")
@@ -465,10 +471,10 @@ func TestWorkerRegisterRefusesAnUnusableHubURLBeforeWriting(t *testing.T) {
 	t.Run("the corrected command then registers", func(t *testing.T) {
 		env := startRegisterEnv(t)
 		dataDir := t.TempDir()
-		require.Error(t, runWorkerRegister([]string{"--hub", "hub.example.com", "--registration-key", env.key, "--data-dir", dataDir}))
+		require.Error(t, runWorkerRegister(env.key, []string{"--hub", "hub.example.com", "--data-dir", dataDir}))
 		cfg := workerConfigOf(t, dataDir)
 		assert.NoFileExists(t, cfg.PendingPath())
-		require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}))
+		require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", dataDir}))
 		state, err := cfg.LoadState()
 		require.NoError(t, err)
 		require.True(t, state.Registered())
@@ -476,26 +482,24 @@ func TestWorkerRegisterRefusesAnUnusableHubURLBeforeWriting(t *testing.T) {
 	})
 }
 
-// A missing key or a missing endpoint is a refusal before anything is
+// A missing or empty endpoint, or an empty key, is a refusal before anything is
 // written.
 func TestWorkerRegisterRequiresItsInputs(t *testing.T) {
 	t.Parallel()
 	env := startRegisterEnv(t)
-	hubURL, key := env.url, env.key
 	for _, tc := range []struct {
 		name string
+		key  string
 		args []string
 		want string
 	}{
-		{"no key", []string{"--hub", hubURL}, "missing required flag --registration-key"},
-		{"no hub", []string{"--registration-key", key}, "missing required flag --hub"},
-		{"neither", nil, "missing required flag --hub"},
-		{"an empty key", []string{"--hub", hubURL, "--registration-key="}, "--registration-key is empty"},
-		{"an empty hub", []string{"--hub=", "--registration-key", key}, "--hub is empty"},
+		{"no hub", env.key, nil, "missing required flag --hub"},
+		{"an empty hub", env.key, []string{"--hub="}, "--hub is empty"},
+		{"an empty key", "", []string{"--hub", env.url}, "supply one registration key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "must-not-exist")
-			err := runWorkerRegister(append(tc.args, "--data-dir", dataDir))
+			err := runWorkerRegister(tc.key, append(tc.args, "--data-dir", dataDir))
 			require.Error(t, err)
 			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 			assert.Contains(t, err.Error(), tc.want)
@@ -527,7 +531,7 @@ func TestWorkerRegisterRecoversAfterAnInterruptedRun(t *testing.T) {
 	require.NoError(t, cfg.Validate())
 	require.NoError(t, cfg.SavePendingRegistration(pending))
 
-	require.NoError(t, runWorkerRegister([]string{"--hub", hubURL, "--registration-key", key, "--data-dir", dataDir}))
+	require.NoError(t, runWorkerRegister(key, []string{"--hub", hubURL, "--data-dir", dataDir}))
 
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
@@ -561,7 +565,7 @@ func TestWorkerRegisterRefusesAConflictingPendingRecord(t *testing.T) {
 	require.NoError(t, cfg.Validate())
 	require.NoError(t, cfg.SavePendingRegistration(pending))
 
-	err = runWorkerRegister([]string{"--hub", hubURL, "--registration-key", key, "--data-dir", dataDir})
+	err = runWorkerRegister(key, []string{"--hub", hubURL, "--data-dir", dataDir})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pending registration")
 	assert.FileExists(t, cfg.PendingPath(), "the conflicting record stays")
@@ -576,7 +580,7 @@ func TestWorkerRegisterPrintsTheNextCommands(t *testing.T) {
 	configuration := filepath.Join(t.TempDir(), "worker.yaml")
 	require.NoError(t, os.WriteFile(configuration, []byte("{}\n"), 0o600))
 	output, err := captureStdout(t, func() error {
-		return runWorkerRegister([]string{"--config", configuration, "--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir})
+		return runWorkerRegister(env.key, []string{"--config", configuration, "--hub", env.url, "--data-dir", dataDir})
 	})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(output, "Worker registered.\n"), output)
@@ -589,12 +593,12 @@ func TestWorkerRegisterPrintsTheNextCommands(t *testing.T) {
 func TestWorkerRegisterRefusedKeyHintsANewKey(t *testing.T) {
 	t.Parallel()
 	env := startRegisterEnv(t)
-	err := runWorkerRegister([]string{"--hub", env.url, "--registration-key", "not-a-key", "--data-dir", t.TempDir()})
+	err := runWorkerRegister("not-a-key", []string{"--hub", env.url, "--data-dir", t.TempDir()})
 	require.Error(t, err)
 	failure := cli.FromError(err)
 	assert.Equal(t, cli.CodeNotLoggedIn, failure.Code, failure.Message)
 	assert.Contains(t, failure.Message, "permanently refused")
-	assert.Equal(t, []string{"generate a new registration key in the Register Worker dialog of the Hub, and run the command with it"}, failure.Hints)
+	assert.Equal(t, []string{"create a new key with `leapmux worker key create`, and run the command with it"}, failure.Hints)
 }
 
 func TestWorkerRegisterPersistsExplicitName(t *testing.T) {
@@ -607,11 +611,11 @@ func TestWorkerRegisterPersistsExplicitName(t *testing.T) {
 	printer := &cli.Printer{Format: cli.FormatJSON, Out: &buf, Err: &bytes.Buffer{}}
 	cmdCfg, options, err := loadWorkerRegisterCommand([]string{
 		"--hub", env.url,
-		"--registration-key", env.key,
 		"--name", "  GPU   Box  ",
 		"--data-dir", dataDir,
 	})
 	require.NoError(t, err)
+	options.registrationKey = env.key
 	assert.Equal(t, "GPU Box", options.name)
 
 	res, err := registerWorker(t.Context(), printer, cmdCfg, options, configuredWorkerRegistrationFiles(cmdCfg), func(string) {})
@@ -633,7 +637,6 @@ func TestWorkerRegisterRejectsEmptyNameFlag(t *testing.T) {
 	for _, value := range []string{"", "   ", "\x00\u200B"} {
 		_, _, err := loadWorkerRegisterCommand([]string{
 			"--hub", "https://hub.example",
-			"--registration-key", "key",
 			"--name", value,
 			"--data-dir", t.TempDir(),
 		})
@@ -654,10 +657,10 @@ func TestWorkerRegisterWithoutNameClearsStalePersistedName(t *testing.T) {
 	printer := &cli.Printer{Format: cli.FormatJSON, Out: &buf, Err: &bytes.Buffer{}}
 	cmdCfg, options, err := loadWorkerRegisterCommand([]string{
 		"--hub", env.url,
-		"--registration-key", env.key,
 		"--data-dir", dataDir,
 	})
 	require.NoError(t, err)
+	options.registrationKey = env.key
 	assert.Empty(t, options.name)
 
 	res, err := registerWorker(t.Context(), printer, cmdCfg, options, configuredWorkerRegistrationFiles(cmdCfg), func(string) {})
@@ -681,20 +684,13 @@ func TestWorkerRegisterStdin(t *testing.T) {
 		{"empty", "", "one registration key"},
 		{"multiple", "private-value\nextra", "one registration key"},
 		{"oversize", strings.Repeat("x", 4097), "one registration key"},
-		{"conflict", env.key, "cannot combine"},
 		{"register", env.key + "\r\n", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			args := []string{"daemon", "worker", "register", "--hub", env.url, "--data-dir", t.TempDir(), "--registration-key-stdin", "--json"}
-			if tt.name == "conflict" {
-				args = append(args, "--registration-key", "other")
-			}
 			var stdout, stderr bytes.Buffer
 			root := newRootCommand(defaultCLIRunners())
 			code := cli.Execute(t.Context(), root, args, strings.NewReader(tt.input), &stdout, &stderr)
-			cmd, _, err := root.Find(args[:3])
-			require.NoError(t, err)
-			require.False(t, cmd.Flags().Lookup("registration-key").Value.String() == env.key, "stdin persisted in flag state")
 			output := stdout.String() + stderr.String()
 			require.False(t, strings.Contains(output, env.key) || strings.Contains(output, "private-value"), "the command disclosed its input")
 			if tt.failure != "" {

@@ -84,6 +84,8 @@ export interface UseWorkerSectionOpts {
   keyPinConfirmDialog: DialogState<KeyPinConfirmState>
   /** When true, skip the duplicate mount `listWorkers` RPC while `/ws/userevents` bootstraps. */
   deferInitialLoadToSync?: () => boolean
+  /** The user closed the dialog that `openRegisterWorker` opened with an approval code. */
+  onApprovalClosed?: () => void
   // No `clearRepoGitForWorker`. See `onDeregistered` below for why the
   // repo-keyed git store outlives a deregistration.
 }
@@ -139,6 +141,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [addTunnelTarget, setAddTunnelTarget] = createSignal<AddTunnelTarget | null>(null)
   const [showRegisterWorker, setShowRegisterWorker] = createSignal(false)
   const [registerReturnToSsh, setRegisterReturnToSsh] = createSignal(false)
+  const [registerApprovalCode, setRegisterApprovalCode] = createSignal<string>()
   const [sshDialogMode, setSshDialogMode] = createSignal<SshDialogMode | null>(null)
   const [removeSshTarget, setRemoveSshTarget] = createSignal<ManagedSshHost | null>(null)
   const [removeDeregisterWorker, setRemoveDeregisterWorker] = createSignal(true)
@@ -583,6 +586,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   function openRegisterWorker(openOpts?: OpenRegisterWorkerOptions): void {
     setSshDialogMode(null)
     setRegisterReturnToSsh(openOpts?.returnToSsh === true)
+    setRegisterApprovalCode(openOpts?.approvalCode)
     setShowRegisterWorker(true)
   }
 
@@ -739,7 +743,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
           onClose={() => {
             setShowRegisterWorker(false)
             setRegisterReturnToSsh(false)
+            if (registerApprovalCode())
+              opts.onApprovalClosed?.()
           }}
+          approvalCode={registerApprovalCode()}
           {...(!registerReturnToSsh() && (sshGatewayWorkers().length > 0 || getCapabilities().localWorker)
             ? {
                 onConnectSsh: openConnectSsh,

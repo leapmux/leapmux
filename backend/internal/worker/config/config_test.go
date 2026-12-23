@@ -140,8 +140,8 @@ log_level: "warn"
 		assert.Equal(t, "from-flag", cfg.Name)
 	})
 
-	// The Hub URL and the registration key belong to `leapmux worker register`,
-	// which takes both as its own flags. The shared loader defines neither.
+	// The Hub URL belongs to `leapmux worker register`, which takes it as its own
+	// flag, and no command takes the registration key as a flag.
 	for _, name := range []string{"hub", "registration-key"} {
 		t.Run("rejects the registration flag "+name, func(t *testing.T) {
 			_, err := Load([]string{"--" + name, "value"})
@@ -514,7 +514,7 @@ func TestWorkerHelpGroupsOptions(t *testing.T) {
 		assert.Equal(t, section, helpSectionOf(t, output, flagLine), "flag %q is in the wrong help section", flagLine)
 	}
 	assert.NotContains(t, output, "--hub ", "the Hub URL belongs to `leapmux worker register`")
-	assert.NotContains(t, output, "--registration-key ", "the key belongs to `leapmux worker register`")
+	assert.NotContains(t, output, "--registration-key", "the key belongs to `leapmux worker register`")
 }
 
 // A command that selects only the data directory shows and accepts only that

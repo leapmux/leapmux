@@ -24,8 +24,8 @@ func (e *registerEnv) answerFrom(front func(w http.ResponseWriter, r *http.Reque
 	return func() { e.front.Store(nil) }
 }
 
-func registerArgs(env *registerEnv, key, dataDir string) []string {
-	return []string{"--hub", env.url, "--registration-key", key, "--data-dir", dataDir, "--timeout", "2s"}
+func registerArgs(env *registerEnv, dataDir string) []string {
+	return []string{"--hub", env.url, "--data-dir", dataDir, "--timeout", "2s"}
 }
 
 func requirePending(t *testing.T, cfg *config.Config) *config.PendingRegistration {
@@ -62,7 +62,7 @@ func TestWorkerRegisterSucceedsWithANewKeyAfterARefusedOne(t *testing.T) {
 		"an unknown key": func(*testing.T, *registerEnv) string { return "not-a-key" },
 		"a used key": func(t *testing.T, env *registerEnv) string {
 			key := mintRegistrationFixtureKey(t, env.store)
-			require.NoError(t, runWorkerRegister(registerArgs(env, key, t.TempDir())))
+			require.NoError(t, runWorkerRegister(key, registerArgs(env, t.TempDir())))
 			return key
 		},
 		"a revoked key": func(t *testing.T, env *registerEnv) string {
@@ -80,7 +80,7 @@ func TestWorkerRegisterSucceedsWithANewKeyAfterARefusedOne(t *testing.T) {
 			dataDir := t.TempDir()
 			cfg := workerConfigOf(t, dataDir)
 
-			err := runWorkerRegister(registerArgs(env, spoil(t, env), dataDir))
+			err := runWorkerRegister(spoil(t, env), registerArgs(env, dataDir))
 			require.ErrorIs(t, err, hub.ErrNothingToRecover)
 			failure := cli.FromError(err)
 			assert.Equal(t, cli.CodeNotLoggedIn, failure.Code)
@@ -88,7 +88,7 @@ func TestWorkerRegisterSucceedsWithANewKeyAfterARefusedOne(t *testing.T) {
 			assert.Contains(t, failure.Hints[0], "run the command with it")
 			assert.NoFileExists(t, cfg.PendingPath(), "the refused attempt registered nothing, so its record is worthless")
 
-			require.NoError(t, runWorkerRegister(registerArgs(env, env.key, dataDir)))
+			require.NoError(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
 			state := requireRegistered(t, cfg)
 			hubtestutil.RequireWorkerToken(t, env.store, state.WorkerID, state.AuthToken)
 		})
@@ -110,17 +110,17 @@ func TestWorkerRegisterRecoversALostAnswerWithANewKey(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusBadGateway)
 	})
-	err := runWorkerRegister(registerArgs(env, env.key, dataDir))
+	err := runWorkerRegister(env.key, registerArgs(env, dataDir))
 	require.Error(t, err)
 	require.NotErrorIs(t, err, hub.ErrRegistrationRefused)
-	assert.Contains(t, cli.FromError(err).Hints, "run the same command again, or run it with a new registration key; LeapMux first finishes a registration that the Hub already accepted")
+	assert.Contains(t, cli.FromError(err).Hints, "run the same command again; LeapMux first finishes a registration that the Hub already accepted")
 	pending := requirePending(t, cfg)
 	committed, err := env.store.Workers().GetByRegistrationAttemptID(t.Context(), pending.AttemptID)
 	require.NoError(t, err)
 
 	restore()
 	newKey := mintRegistrationFixtureKey(t, env.store)
-	output, err := captureStdout(t, func() error { return runWorkerRegister(registerArgs(env, newKey, dataDir)) })
+	output, err := captureStdout(t, func() error { return runWorkerRegister(newKey, registerArgs(env, dataDir)) })
 	require.NoError(t, err)
 	assert.Contains(t, output, "The Hub already held a registration from an earlier attempt")
 	state := requireRegistered(t, cfg)
@@ -142,12 +142,12 @@ func TestWorkerRegisterUsesTheNewKeyWhenTheHubKnowsNoEarlierAttempt(t *testing.T
 	restore := env.answerFrom(func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
-	require.Error(t, runWorkerRegister(registerArgs(env, env.key, dataDir)))
+	require.Error(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
 	abandoned := requirePending(t, cfg)
 
 	restore()
 	newKey := mintRegistrationFixtureKey(t, env.store)
-	require.NoError(t, runWorkerRegister(registerArgs(env, newKey, dataDir)))
+	require.NoError(t, runWorkerRegister(newKey, registerArgs(env, dataDir)))
 	state := requireRegistered(t, cfg)
 	assert.NotEqual(t, abandoned.KeyMaterial, state.KeyMaterial, "a new attempt gets new keys")
 	_, err := env.store.Workers().GetByRegistrationAttemptID(t.Context(), abandoned.AttemptID)
@@ -181,7 +181,7 @@ func TestWorkerRegisterKeepsTheAttemptWhenTheHubDidNotRefuse(t *testing.T) {
 				_, _ = w.Write([]byte(body))
 			})
 			for _, key := range []string{env.key, "a-new-key"} {
-				err := runWorkerRegister(registerArgs(env, key, dataDir))
+				err := runWorkerRegister(key, registerArgs(env, dataDir))
 				require.ErrorIs(t, err, hub.ErrRegistrationRefused)
 				require.NotErrorIs(t, err, hub.ErrNothingToRecover)
 				hints := cli.FromError(err).Hints
@@ -192,7 +192,7 @@ func TestWorkerRegisterKeepsTheAttemptWhenTheHubDidNotRefuse(t *testing.T) {
 			pending := requirePending(t, cfg)
 
 			restore()
-			require.NoError(t, runWorkerRegister(registerArgs(env, env.key, dataDir)))
+			require.NoError(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
 			state := requireRegistered(t, cfg)
 			assert.Equal(t, pending.KeyMaterial, state.KeyMaterial)
 		})
@@ -216,7 +216,7 @@ func TestWorkerRegisterSucceedsAfterTheWorkerOfTheAttemptWasRemoved(t *testing.T
 				}
 				w.WriteHeader(http.StatusBadGateway)
 			})
-			require.Error(t, runWorkerRegister(registerArgs(env, env.key, dataDir)))
+			require.Error(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
 			restore()
 			attempt := requirePending(t, cfg).AttemptID
 			worker, err := env.store.Workers().GetByRegistrationAttemptID(t.Context(), attempt)
@@ -224,13 +224,13 @@ func TestWorkerRegisterSucceedsAfterTheWorkerOfTheAttemptWasRemoved(t *testing.T
 			require.NoError(t, env.store.Workers().MarkDeleted(t.Context(), worker.ID))
 
 			if retryWithTheOldKey {
-				err := runWorkerRegister(registerArgs(env, env.key, dataDir))
+				err := runWorkerRegister(env.key, registerArgs(env, dataDir))
 				require.ErrorIs(t, err, hub.ErrNothingToRecover)
 				require.Len(t, cli.FromError(err).Hints, 1)
-				assert.Contains(t, cli.FromError(err).Hints[0], "generate a new registration key")
+				assert.Contains(t, cli.FromError(err).Hints[0], "create a new key")
 				assert.NoFileExists(t, cfg.PendingPath())
 			}
-			require.NoError(t, runWorkerRegister(registerArgs(env, mintRegistrationFixtureKey(t, env.store), dataDir)))
+			require.NoError(t, runWorkerRegister(mintRegistrationFixtureKey(t, env.store), registerArgs(env, dataDir)))
 			assert.NotEqual(t, worker.ID, requireRegistered(t, cfg).WorkerID)
 		})
 	}
@@ -246,10 +246,10 @@ func TestWorkerRegisterStatesTheStepsForAnAttemptAtAnotherHub(t *testing.T) {
 	restore := other.answerFrom(func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
-	require.Error(t, runWorkerRegister(registerArgs(other, other.key, dataDir)))
+	require.Error(t, runWorkerRegister(other.key, registerArgs(other, dataDir)))
 	restore()
 
-	err := runWorkerRegister(registerArgs(env, env.key, dataDir))
+	err := runWorkerRegister(env.key, registerArgs(env, dataDir))
 	failure := cli.FromError(err)
 	assert.Equal(t, cli.CodeConflict, failure.Code, failure.Message)
 	assert.Contains(t, failure.Message, "a pending registration for Hub "+other.url)
@@ -261,7 +261,7 @@ func TestWorkerRegisterStatesTheStepsForAnAttemptAtAnotherHub(t *testing.T) {
 
 	// The second hint works.
 	require.NoError(t, os.Remove(cfg.PendingPath()))
-	require.NoError(t, runWorkerRegister(registerArgs(env, env.key, dataDir)))
+	require.NoError(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
 	assert.Equal(t, env.url, requireRegistered(t, cfg).HubURL)
 }
 
@@ -273,14 +273,14 @@ func TestWorkerRegisterSucceedsAfterAFullAccount(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := workerConfigOf(t, dataDir)
 	env.connector.SetMaxWorkersPerUser(1)
-	require.NoError(t, runWorkerRegister(registerArgs(env, mintRegistrationFixtureKey(t, env.store), t.TempDir())))
+	require.NoError(t, runWorkerRegister(mintRegistrationFixtureKey(t, env.store), registerArgs(env, t.TempDir())))
 
-	err := runWorkerRegister(registerArgs(env, env.key, dataDir))
+	err := runWorkerRegister(env.key, registerArgs(env, dataDir))
 	require.ErrorIs(t, err, hub.ErrNothingToRecover)
 	assert.Contains(t, err.Error(), "deregister one first")
 	assert.NoFileExists(t, cfg.PendingPath())
 
 	env.connector.SetMaxWorkersPerUser(2)
-	require.NoError(t, runWorkerRegister(registerArgs(env, env.key, dataDir)))
+	require.NoError(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
 	requireRegistered(t, cfg)
 }

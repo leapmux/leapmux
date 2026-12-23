@@ -463,6 +463,9 @@ func assertElevatedActor(userInfo *auth.UserInfo, now time.Time) error {
 // administrator cookie that could add one gains more than any single account
 // mutation the elevation window already guards.
 //
+// The registration of a Worker takes it too, although it changes one account only.
+// See WorkerManagementService.admitRegistrationKey.
+//
 // requireElevatedActor, not auth.RequireElevation: `leapmux control admin
 // settings ...` and `leapmux control admin idp ...` are documented CLI paths,
 // so an API token with an active step-up elevation window must be admitted

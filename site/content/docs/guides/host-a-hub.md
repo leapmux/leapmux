@@ -156,11 +156,10 @@ Do not run `leapmux up` here either.
 In LeapMux, click **+** in the **Workers** section of the left sidebar. Type a **Worker name**, such as `build-1`. Copy the first command from the dialog, and run it on the machine. It looks like this:
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-The command prints `Worker registered.` For an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).
+The command prints a code. Type it into the dialog, and click **Approve**. The command then prints `Worker registered.` For an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).
 
 ### Start the Worker
 
@@ -170,7 +169,7 @@ Run the second command of the dialog on the machine:
 leapmux daemon worker start
 ```
 
-The command asks when LeapMux starts. Type `2`, so that the Worker also runs while nobody is logged in. Then type `y`, and your password if `sudo` asks for it. The dialog now says that the machine is online. Close it, and open it again for the next machine, because each key works once.
+The command asks when LeapMux starts. Type `2`, so that the Worker also runs while nobody is logged in. Then type `y`, and your password if `sudo` asks for it. The dialog now says that the machine is online. For the next machine, do the same steps again.
 
 {{% /steps %}}
 

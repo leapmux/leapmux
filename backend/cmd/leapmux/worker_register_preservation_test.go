@@ -62,7 +62,7 @@ func TestWorkerRegisterPreservesIncompleteSavedCredentials(t *testing.T) {
 					require.NoError(t, atomicfile.WriteFileDurable(path, content, 0o600))
 				}
 
-				registerErr := runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", cfg.DataDir})
+				registerErr := runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", cfg.DataDir})
 				require.ErrorContains(t, registerErr, "saved registration is incomplete")
 				assert.Zero(t, env.registerCalls.Load(), "partial credentials must be refused before networking")
 				for path, expected := range files {

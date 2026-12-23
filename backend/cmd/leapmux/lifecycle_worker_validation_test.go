@@ -73,17 +73,16 @@ func TestWorkerRuntimeRejectsUnsupportedEncryptionMode(t *testing.T) {
 	}
 }
 
-// The registration key is a flag of `leapmux worker register` and nothing
-// else. A runtime command refuses the flag before it publishes anything. In
-// the environment or the config file the key is no configuration key at all:
+// The registration key goes to the standard input of `leapmux worker register` and
+// nowhere else. No command takes it as a flag. In the environment or the config file the key is no configuration key at all:
 // the runtime neither refuses nor uses it, and a saved service specification
 // never copies it.
-func TestWorkerRegistrationKeyIsAFlagOfRegisterOnly(t *testing.T) {
+func TestWorkerRegistrationKeyIsNoSettingOfTheWorker(t *testing.T) {
 	const credential = "registration-only-credential"
 	t.Run("flags", func(t *testing.T) {
 		args, root := workerValidationArguments(t, "flags", "registration-key", credential)
 		err := runForeground("worker", runInvocation{Context: testutil.DeadlineContext(t)}, args...)
-		assert.ErrorContains(t, err, "leapmux daemon worker register")
+		assert.ErrorContains(t, err, "unknown flag: --registration-key")
 		assert.NoFileExists(t, lifecycle.PathsOf(root).RuntimeRecord)
 		assert.NoFileExists(t, lifecycle.PathsOf(root).ControlToken)
 	})

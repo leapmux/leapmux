@@ -4,6 +4,7 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { setElevationPrompter } from '~/lib/elevationPrompt'
 import { deferred, flush } from '~/test-support/async'
 import { createLocalWorkerController, formatLocalWorkerStatus } from './createLocalWorkerController'
 
@@ -210,6 +211,67 @@ describe('createLocalWorkerController', () => {
       expect(await ctrl.enable()).toBe(true)
       expect(mockSetEnabled).toHaveBeenLastCalledWith(scope, true)
       dispose()
+    })
+  })
+
+  // The app outside the webview registers the Worker, so the transport never sees the
+  // refusal of the Hub.
+  describe('when the Hub needs a proven factor', () => {
+    const started = {
+      enabled: true,
+      state: 'starting',
+      workerId: '',
+      errorMessage: '',
+      instanceId: 'run-1',
+      resetEpoch: 1,
+    }
+    const refused = {
+      ...started,
+      state: 'error',
+      instanceId: '',
+      elevationRequired: true,
+    }
+
+    async function enableWith(proven: boolean, answers: object[]) {
+      const prompter = vi.fn(() => Promise.resolve(proven))
+      setElevationPrompter(prompter)
+      mockSetEnabled.mockReset()
+      for (const answer of answers)
+        mockSetEnabled.mockResolvedValueOnce(answer)
+      const { scope } = makeScope()
+      const result = await createRoot(async (dispose) => {
+        const controller = createLocalWorkerController({
+          scope: () => scope,
+        })
+        const enabled = await controller.enable()
+        const error = controller.error()
+        dispose()
+        return { enabled, error }
+      })
+      setElevationPrompter(null)
+      return { ...result, prompts: prompter.mock.calls.length, requests: mockSetEnabled.mock.calls.length }
+    }
+
+    it('asks for the factor and repeats the request', async () => {
+      expect(await enableWith(true, [refused, started])).toEqual({
+        enabled: true,
+        error: null,
+        prompts: 1,
+        requests: 2,
+      })
+    })
+
+    it('explains the refusal after the user dismissed the prompt', async () => {
+      expect(await enableWith(false, [refused])).toEqual({
+        enabled: false,
+        error: 'Verify your identity to use this computer as a Worker.',
+        prompts: 1,
+        requests: 1,
+      })
+    })
+
+    it('asks only once', async () => {
+      expect(await enableWith(true, [refused, refused])).toMatchObject({ enabled: false, prompts: 1, requests: 2 })
     })
   })
 

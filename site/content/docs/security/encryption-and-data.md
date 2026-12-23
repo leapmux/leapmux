@@ -36,7 +36,7 @@ The Hub hashes a password with Argon2id before it encrypts the hash.
 - IDs, times, counters, and public keys of Workers
 - The current layout: the type, the Worker, and the place of each tab, the view of file and artifact tabs, and the size of tiles and windows
 
-Device codes and unfinished sign-ins exist only in memory, and a restart of the Hub ends them.
+Device codes, codes of new Workers, and unfinished sign-ins exist only in memory, and a restart of the Hub ends them.
 
 Two secrets that work only once have a digest without the pepper (SHA-256): the link for account recovery, and a registration key that a Worker already used. Both are long random values.
 
@@ -156,7 +156,7 @@ leapmux daemon hub restart
 Then bring everything back:
 
 1. Sign in again, in the browser and with `leapmux auth login`, and tell your users to do the same. Passwords and passkeys still work.
-2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it with a new registration key](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
+2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it again](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
 3. Issue new tokens for your scripts with [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Register each confidential app again, because its secret is invalid.
 

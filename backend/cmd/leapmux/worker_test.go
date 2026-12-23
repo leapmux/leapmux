@@ -253,8 +253,7 @@ func TestReregistrationStepsDeleteNoFileByHand(t *testing.T) {
 }
 
 // An already-registered worker is told how to start it, and how to register it
-// again. The register command requires the key, so the refusal never tells the
-// operator to drop it.
+// again.
 func TestAlreadyRegisteredError(t *testing.T) {
 	t.Parallel()
 
@@ -263,8 +262,6 @@ func TestAlreadyRegisteredError(t *testing.T) {
 	assert.Contains(t, err.Error(), "https://hub.example", "the refusal must identify the saved Hub")
 	assert.Contains(t, err.Error(), "leapmux daemon worker start")
 	assert.Contains(t, err.Error(), "leapmux daemon worker run")
-	assert.NotContains(t, err.Error(), "--registration-key",
-		"the register command requires the key, so dropping it is no remedy")
 	assert.Equal(t, 1, strings.Count(err.Error(), reregistrationSteps),
 		"the steps must appear exactly once")
 }

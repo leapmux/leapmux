@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
+	"github.com/leapmux/leapmux/internal/hub/peer"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
@@ -29,6 +30,7 @@ import (
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/util/verifycode"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
@@ -83,6 +85,8 @@ type WorkerConnectorService struct {
 	// self-deregistration, exactly as every other removal surface runs
 	// it. Store-only tests pass an explicit empty effects object.
 	deregisterEffects *WorkerDeregisterEffects
+	notices           *CredentialNotices
+	approvals         *RegistrationApprovals
 	// maxWorkersPerUser bounds how many ACTIVE worker rows one account may hold,
 	// so a machine is turned away at registration -- where the operator can be
 	// told which key to raise -- rather than at its first connection. Zero is
@@ -114,6 +118,11 @@ type WorkerConnectorServiceDeps struct {
 	QueuePool         *sendq.Pool
 	Clock             quartz.Clock
 	DeregisterEffects *WorkerDeregisterEffects
+	// Notices emails the owner of a new Worker. Nil for a test that checks no email.
+	Notices *CredentialNotices
+	// Approvals holds the machines that wait for a person to approve them. Nil refuses
+	// RequestRegistrationApproval, for a test that asks for no approval.
+	Approvals *RegistrationApprovals
 }
 
 // NewWorkerConnectorService constructs the connector with its required effects.
@@ -137,6 +146,7 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 		pending: d.PendingRequests, notifier: d.Notifier, layoutEngine: d.LayoutEngine, broadcaster: d.Broadcaster,
 		queuePool: d.QueuePool, clock: d.Clock, challenges: newRegistrationChallengeStore(d.Clock),
 		deregisterEffects: d.DeregisterEffects,
+		notices:           d.Notices, approvals: d.Approvals,
 	}
 }
 
@@ -250,6 +260,61 @@ func markNothingToRecover(ctx context.Context, err error) {
 	if info, ok := connect.CallInfoForServerContext(ctx); ok {
 		info.ResponseHeader().Set(channelwire.NothingToRecoverHeader, "1")
 	}
+}
+
+// minRegistrationKeyLength refuses a key that somebody could guess. The Worker sends
+// 48 random characters.
+const minRegistrationKeyLength = 40
+
+// RequestRegistrationApproval gives the caller a code for the registration key that it
+// generated. The key admits nothing until a user approves the code.
+func (s *WorkerConnectorService) RequestRegistrationApproval(ctx context.Context, _ *leapmuxv1.RequestRegistrationApprovalRequest) (*leapmuxv1.RequestRegistrationApprovalResponse, error) {
+	regKey, ok := auth.BearerToken(serverCallInfo(ctx).RequestHeader().Get("Authorization"))
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	}
+	if len(regKey) < minRegistrationKeyLength {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "the registration key must have at least %d characters", minRegistrationKeyLength)
+	}
+	if s.approvals == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, "this hub approves no registrations")
+	}
+	entry, err := s.approvals.request(s.hasher.Hash(regKey), peer.ClientIP(ctx))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeResourceExhausted, err.Error()+"; try again in a few minutes")
+	}
+	code := verifycode.Format(entry.userCode)
+	return &leapmuxv1.RequestRegistrationApprovalResponse{
+		UserCode:            code,
+		ApprovalUrl:         s.approvals.url(ctx, code),
+		ExpiresInSeconds:    int32(max(entry.expiresAt.Sub(s.clock.Now()), 0) / time.Second),
+		PollIntervalSeconds: int32(RegistrationApprovalPollInterval / time.Second),
+	}, nil
+}
+
+// PollRegistrationApproval tells the holder of a registration key what a user decided.
+func (s *WorkerConnectorService) PollRegistrationApproval(ctx context.Context, _ *leapmuxv1.PollRegistrationApprovalRequest) (*leapmuxv1.PollRegistrationApprovalResponse, error) {
+	regKey, ok := auth.BearerToken(serverCallInfo(ctx).RequestHeader().Get("Authorization"))
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	}
+	if s.approvals == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, "this hub approves no registrations")
+	}
+	entry, ok := s.approvals.poll(s.hasher.Hash(regKey))
+	if !ok {
+		return nil, connect.NewError(connect.CodeNotFound, "this registration waits for no approval; its code expired, or the hub restarted")
+	}
+	var state leapmuxv1.RegistrationApprovalState
+	switch entry.state {
+	case registrationPending, registrationApproving:
+		state = leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_PENDING
+	case registrationApproved:
+		state = leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_APPROVED
+	case registrationDenied:
+		state = leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_DENIED
+	}
+	return &leapmuxv1.PollRegistrationApprovalResponse{State: state, ApprovedBy: entry.approvedBy}, nil
 }
 
 // Register handles the worker → hub registration RPC.
@@ -385,6 +450,7 @@ func (s *WorkerConnectorService) Register(
 	// After the commit, never inside the transaction: a subscriber that
 	// reads the worker list at once must see the new worker.
 	s.announceWorkersChanged(registeredBy, rev)
+	s.noticeWorkerRegistered(ctx, registeredBy, workerID)
 
 	// registered_by is deliberately NOT returned here. The worker learns its owner
 	// from WorkerIdentity on every connection instead: handing it over once at
@@ -394,6 +460,20 @@ func (s *WorkerConnectorService) Register(
 	return &leapmuxv1.RegisterResponse{
 		WorkerId: workerID, AuthToken: authToken, HubAuthorityId: s.hubAuthorityID,
 	}, nil
+}
+
+// noticeWorkerRegistered emails the owner of a new Worker. A Worker outlives the session
+// that added it, so the owner must learn about one that they did not add.
+func (s *WorkerConnectorService) noticeWorkerRegistered(ctx context.Context, ownerID, workerID string) {
+	if s.notices == nil {
+		return
+	}
+	owner, err := s.store.Users().GetByID(ctx, ownerID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the owner of a new worker for its notice", "worker_id", workerID, "error", err)
+		return
+	}
+	s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))
 }
 
 func registeredAttemptRefusal(ctx context.Context, workers store.WorkerStore, req *leapmuxv1.RegisterRequest, keyDigest []byte) error {

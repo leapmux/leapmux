@@ -96,9 +96,9 @@ func TestRunCLIExplicitRouting(t *testing.T) {
 		},
 		{
 			name:       "worker register checks its required flags before it runs",
-			args:       []string{"daemon", "worker", "register", "--hub", "https://hub.example.com"},
+			args:       []string{"daemon", "worker", "register", "--timeout", "1m"},
 			wantCode:   cli.ExitUsage,
-			wantStderr: "missing required flag --registration-key",
+			wantStderr: "missing required flag --hub",
 		},
 		{
 			name:       "recover help prints the recover usage",

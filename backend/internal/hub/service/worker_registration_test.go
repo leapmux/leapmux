@@ -39,6 +39,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
+	"github.com/leapmux/leapmux/internal/hub/ratelimit"
+	"github.com/leapmux/leapmux/internal/hub/requestsource"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -72,6 +74,7 @@ type regKeyEnv struct {
 	// test that drives one of its Hub-internal entry points.
 	connector *service.WorkerConnectorService
 	probes    chan time.Time
+	notices   *service.CredentialNotices
 }
 
 // regKeySeed configures the settings a registration-key env runs under;
@@ -111,7 +114,11 @@ func setupRegKeyEnvWithCfg(t *testing.T, cfg *config.Config, seed regKeySeed) *r
 type regKeyEnvOptions struct {
 	workerProbeTimeout time.Duration
 	connectorStore     func(store.Store) store.Store
-	deregisterEffects  func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects
+	// rateLimits adds the rate limits of the Hub.
+	rateLimits bool
+	// withoutApprovals leaves the connector without its list of waiting machines.
+	withoutApprovals  bool
+	deregisterEffects func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects
 }
 
 func newRegKeyEnv(t *testing.T, cfg *config.Config, seed regKeySeed, options regKeyEnvOptions) *regKeyEnv {
@@ -146,7 +153,11 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	mux := http.NewServeMux()
 	interceptor, sc := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: st})
 	t.Cleanup(sc.Stop)
-	connectServer := connect.NewServer(interceptor)
+	interceptors := []connect.ServerInterceptor{interceptor, service.NewElevationResponseInterceptor()}
+	if options.rateLimits {
+		interceptors = append(interceptors, ratelimit.NewInterceptor(ratelimit.NewManager(set)))
+	}
+	connectServer := connect.NewServer(interceptors...)
 
 	mailer := &mailSenderDouble{}
 	authSvc := service.NewAuthService(servicetest.AuthServiceDeps(st, cfg, set, auth.NewCredentialLifecycleEffects(sc, nil, nil)))
@@ -169,6 +180,17 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	if options.deregisterEffects != nil {
 		effects = options.deregisterEffects(notif, broadcaster)
 	}
+	// A test that wraps the connector's store observes the reads of the Worker stream.
+	// The notice of a registration reads the owner too, so it stays off there.
+	var notices *service.CredentialNotices
+	if options.connectorStore == nil {
+		notices = service.NewCredentialNotices(mailer, mail.Renderer{})
+	}
+	approvals := service.NewRegistrationApprovals(clock, service.NewRegistrationApprovalURL(set, func() string { return "http://listen.test" }))
+	connectorApprovals := approvals
+	if options.withoutApprovals {
+		connectorApprovals = nil
+	}
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 		Store:             connectorSt,
 		WorkerManager:     wMgr,
@@ -180,6 +202,8 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             clock,
 		DeregisterEffects: effects,
+		Notices:           notices,
+		Approvals:         connectorApprovals,
 	})
 	// Both halves of max_workers_per_user, wired from one value exactly as
 	// hub/server.go does: the service caps registered ROWS, the registry caps
@@ -193,11 +217,11 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	probes := make(chan time.Time)
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connectorSvc).WithForcedKeepaliveProbesForTest(probes, probeTimeout))
 
-	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, broadcaster), mailer, mail.Renderer{}, set)
+	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, broadcaster), mailer, mail.Renderer{}, set, approvals)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 
-	server := httptest.NewServer(mux)
+	server := httptest.NewServer(requestsource.Middleware(requestsource.TrustFromSettings(set), mux))
 	t.Cleanup(server.Close)
 
 	return &regKeyEnv{
@@ -215,6 +239,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		layoutEngine:    layoutEngine,
 		connector:       connectorSvc,
 		probes:          probes,
+		notices:         notices,
 	}
 }
 
@@ -696,14 +721,10 @@ func TestEmailRegistrationInstructions_RequiresVerifiedEmail(t *testing.T) {
 	env := setupRegKeyEnv(t)
 	token := env.login(t, "admin", "admin123")
 
-	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
-	require.NoError(t, err)
-
 	// admin user is created without a verified email by CreateTestAdmin,
 	// so the precondition check should reject.
-	_, err = env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: createResp.GetRegistrationKey(),
-		Command:         "leapmux worker --hub http://x --registration-key abc",
+	_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
+		Command: "leapmux daemon worker register --hub http://x",
 	}, token))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -729,12 +750,8 @@ func TestEmailRegistrationInstructions_RejectsWhenSMTPUnconfigured(t *testing.T)
 		ID:            env.adminID(t),
 	}))
 
-	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
-	require.NoError(t, err)
-
-	_, err = env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: createResp.GetRegistrationKey(),
-		Command:         "leapmux worker --hub http://x --registration-key abc",
+	_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
+		Command: "leapmux daemon worker register --hub http://x",
 	}, token))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -755,13 +772,9 @@ func TestEmailRegistrationInstructions_SendsToVerifiedAddress(t *testing.T) {
 		ID:            env.adminID(t),
 	}))
 
-	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
-	require.NoError(t, err)
-
-	cmd := "leapmux worker --hub http://x --registration-key abc"
-	_, err = env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: createResp.GetRegistrationKey(),
-		Command:         cmd,
+	cmd := "leapmux daemon worker register --hub http://x"
+	_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
+		Command: cmd,
 	}, token))
 	require.NoError(t, err)
 

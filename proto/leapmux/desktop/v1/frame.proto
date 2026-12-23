@@ -612,6 +612,10 @@ message LocalWorkerStatus {
   string error_message = 4;
   uint64 reset_epoch = 5;
   string instance_id = 6;
+  // elevation_required means that the Hub refused to register this computer as a Worker
+  // until the user proves a factor. The webview then opens its step-up prompt, and sends
+  // the request again. Set only in the response of the request that the Hub refused.
+  bool elevation_required = 7;
 }
 
 message GetLocalWorkerStatusRequest {

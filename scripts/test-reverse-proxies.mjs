@@ -558,11 +558,10 @@ export class ProxyEnvironment {
       'register',
       '--hub',
       HUB_URL,
-      '--registration-key',
-      body.registrationKey,
+      '--registration-key-stdin',
       '--timeout',
       '60s',
-    ], { volume: this.workerVolume })
+    ], { volume: this.workerVolume, input: body.registrationKey })
     assert.equal(result.status, 0, `worker register failed:\n${result.stdout}${result.stderr}`)
     this.log('PASS: the Worker registers through the proxy')
   }

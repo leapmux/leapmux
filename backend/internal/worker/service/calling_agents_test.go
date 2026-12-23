@@ -133,6 +133,36 @@ func TestSelfDecisionsAreRefusedForEveryTabOfTheAgent(t *testing.T) {
 	assert.NotEmpty(t, *delivered, "the user's answer reached the agent")
 }
 
+// The guard works in one direction. An agent that opened another agent supervises it, so
+// it can answer the prompts of that agent and choose its permission mode, as the
+// leapmux-delegate skill does. The other direction stays refused: the opened agent
+// decides nothing for its opener.
+func TestAnAgentDecidesForTheAgentThatItOpened(t *testing.T) {
+	t.Parallel()
+	const opened = "agent-1" // The agent that waits for the answer to req-1.
+	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "req-1", claudeEditRequest)
+	pauseQueue(t, svc)
+	opener := agentTabCaller("opener")
+
+	for name, call := range selfDecisions(opened) {
+		for _, refusal := range callAs(t, d, opener, call.procedure, call.request) {
+			assert.NotEqual(t, codePermissionDenied, refusal.code, "%s: %s", name, refusal.message)
+		}
+	}
+	assert.NotEmpty(t, *delivered, "the opener's answer reached the opened agent")
+
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: "opener", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, WorkingDir: t.TempDir(),
+	}))
+	child := tabCaller(opened, claudeAgent(opened), claudeAgent("opener"))
+	for name, call := range selfDecisions("opener") {
+		errs := callAs(t, d, child, call.procedure, call.request)
+		if assert.Len(t, errs, 1, name) {
+			assert.Equal(t, codePermissionDenied, errs[0].code, "%s: %s", name, errs[0].message)
+		}
+	}
+}
+
 // An agent keeps the changes that give it no permission.
 func TestAnAgentCanStillChangeItsModelAndSendItselfWords(t *testing.T) {
 	t.Parallel()

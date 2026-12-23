@@ -8,7 +8,7 @@ import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_typ
 import { formatErrorMessage } from '~/lib/errors'
 import { getOrCreate } from '~/lib/getOrCreate'
 
-// Matches RegisterWorkerDialog's 30s cadence. Threshold uses a 10s clock-skew
+// The threshold leaves a 10s clock-skew
 // margin below the Hub's 2-minute RegistrationKeyExtendBuffer.
 export const SSH_KEY_EXTEND_POLL_MS = 30_000
 export const SSH_KEY_EXTEND_THRESHOLD_MS = 110_000

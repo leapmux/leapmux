@@ -107,7 +107,7 @@ func TestRegisterPendingPublicationFailurePreventsNetwork(t *testing.T) {
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 	failure := errors.New("pending publication failed")
-	err := runWorkerRegisterWithFiles(t.Context(), []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}, func(cfg *config.Config) workerRegistrationFiles {
+	err := runWorkerRegisterWithFiles(t.Context(), env.key, []string{"--hub", env.url, "--data-dir", dataDir}, func(cfg *config.Config) workerRegistrationFiles {
 		return pendingPublicationFailure{cfg, failure}
 	})
 	require.ErrorIs(t, err, failure)
@@ -122,7 +122,7 @@ func TestRegistrationFlagValueDoesNotOverridePendingHub(t *testing.T) {
 	env := startRegisterEnv(t)
 	root := t.TempDir()
 	failure := errors.New("credential publication interrupted")
-	err := runWorkerRegisterWithFiles(t.Context(), []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", root}, func(cfg *config.Config) workerRegistrationFiles { return credentialPublicationFailure{cfg, failure} })
+	err := runWorkerRegisterWithFiles(t.Context(), env.key, []string{"--hub", env.url, "--data-dir", root}, func(cfg *config.Config) workerRegistrationFiles { return credentialPublicationFailure{cfg, failure} })
 	require.ErrorIs(t, err, failure)
 	cfg := workerConfigOf(t, root)
 	before, err := os.ReadFile(cfg.PendingPath())
@@ -132,13 +132,13 @@ func TestRegistrationFlagValueDoesNotOverridePendingHub(t *testing.T) {
 	t.Setenv("LEAPMUX_WORKER_HUB", "http://127.0.0.1:1")
 	configPath := filepath.Join(t.TempDir(), "worker.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte("hub: http://127.0.0.1:1\n"), 0o600))
-	err = runWorkerRegister([]string{"--config", configPath, "--registration-key", "--hub", "--data-dir", root})
+	err = runWorkerRegister(env.key, []string{"--config", configPath, "--name", "--hub", "--data-dir", root})
 	require.ErrorContains(t, err, "missing required flag --hub")
 	after, err := os.ReadFile(cfg.PendingPath())
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 	assert.EqualValues(t, 1, env.registerCalls.Load(), "a refused command must send no request")
-	require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", root}))
+	require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", root}))
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
 	require.True(t, state.Registered())
@@ -151,9 +151,9 @@ func TestRegisterReconfirmsStateBeforeRemovingPending(t *testing.T) {
 	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
-	args := []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}
+	args := []string{"--hub", env.url, "--data-dir", dataDir}
 	failure := errors.New("credential publication flush failed")
-	err := runWorkerRegisterWithFiles(t.Context(), args, func(cfg *config.Config) workerRegistrationFiles {
+	err := runWorkerRegisterWithFiles(t.Context(), env.key, args, func(cfg *config.Config) workerRegistrationFiles {
 		return uncertainCredentialPublication{cfg, failure}
 	})
 	require.ErrorIs(t, err, failure)
@@ -166,7 +166,7 @@ func TestRegisterReconfirmsStateBeforeRemovingPending(t *testing.T) {
 	require.NotNil(t, pending)
 	before, err := os.ReadFile(cfg.PendingPath())
 	require.NoError(t, err)
-	err = runWorkerRegisterWithFiles(t.Context(), args, func(cfg *config.Config) workerRegistrationFiles {
+	err = runWorkerRegisterWithFiles(t.Context(), env.key, args, func(cfg *config.Config) workerRegistrationFiles {
 		return credentialPublicationFailure{cfg, failure}
 	})
 	require.ErrorIs(t, err, failure, "cleanup must establish the credential durability barrier again")
@@ -174,7 +174,7 @@ func TestRegisterReconfirmsStateBeforeRemovingPending(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
 	assert.EqualValues(t, 1, env.registerCalls.Load())
-	require.NoError(t, runWorkerRegister(args))
+	require.NoError(t, runWorkerRegister(env.key, args))
 	assert.NoFileExists(t, cfg.PendingPath())
 	assert.EqualValues(t, 1, env.registerCalls.Load(), "a cleanup retry must not register again")
 	recovered, err := cfg.LoadState()
@@ -307,7 +307,7 @@ func TestHubDeletionClearsAllRegistrationMaterial(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, database, after)
 			key := mintRegistrationFixtureKey(t, env.store)
-			require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", key, "--data-dir", cfg.DataDir}))
+			require.NoError(t, runWorkerRegister(key, []string{"--hub", env.url, "--data-dir", cfg.DataDir}))
 			replacement, err := cfg.LoadState()
 			require.NoError(t, err)
 			require.True(t, replacement.Registered())
@@ -329,10 +329,10 @@ func TestRegisterPendingRemovalFailureInstructsCleanupRerun(t *testing.T) {
 	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
-	args := []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}
+	args := []string{"--hub", env.url, "--data-dir", dataDir}
 	failure := errors.New("pending unlink denied")
 
-	err := runWorkerRegisterWithFiles(t.Context(), args, func(cfg *config.Config) workerRegistrationFiles {
+	err := runWorkerRegisterWithFiles(t.Context(), env.key, args, func(cfg *config.Config) workerRegistrationFiles {
 		return pendingRemovalRefusal{cfg, failure}
 	})
 	require.ErrorIs(t, err, failure)
@@ -347,7 +347,7 @@ func TestRegisterPendingRemovalFailureInstructsCleanupRerun(t *testing.T) {
 	assert.EqualValues(t, 1, env.registerCalls.Load())
 
 	// Rerunning finishes pending cleanup without calling the Hub again.
-	require.NoError(t, runWorkerRegister(args))
+	require.NoError(t, runWorkerRegister(env.key, args))
 	assert.NoFileExists(t, cfg.PendingPath())
 	assert.EqualValues(t, 1, env.registerCalls.Load())
 }
@@ -368,7 +368,7 @@ func TestRegisterRecoversPendingWithCanonicalHubURL(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, cfg.SavePendingRegistration(pending))
 
-	require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}))
+	require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", dataDir}))
 
 	state, err := cfg.LoadState()
 	require.NoError(t, err)

@@ -28,7 +28,7 @@
 {{- else if eq $kind "install-script" -}}
   {{- $command = printf "curl -fsSL %sinstall.sh | sh" site.Params.publicURL -}}
 {{- else if eq $kind "worker-register" -}}
-  {{- $command = "leapmux daemon worker register \\\n  --hub https://hub.example.com \\\n  --registration-key <key>" -}}
+  {{- $command = "leapmux daemon worker register \\\n  --hub https://hub.example.com" -}}
 {{- else -}}
   {{- errorf "install-command.html: unknown kind %q" $kind -}}
 {{- end -}}

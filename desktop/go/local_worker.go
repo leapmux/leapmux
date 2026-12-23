@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
+	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -37,6 +38,10 @@ const (
 	localWorkerHubTimeout   = 15 * time.Second
 	localWorkerRevokeBudget = 10 * time.Second
 )
+
+// errElevationRequired means that the Hub wants a proven factor before it registers this
+// computer. Only the webview can ask for one.
+var errElevationRequired = errors.New("the Hub needs a recently proven factor")
 
 type localWorkerPreference struct {
 	HubURL  string `json:"hub_url"`
@@ -999,8 +1004,13 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 			m.statusUserID = op.userID
 			m.enqueueStatusLocked(m.statusSnapshotLocked())
 		}
+		refused := m.statusSnapshotLocked()
 		m.stateMu.Unlock()
 		m.flushStatuses()
+		if errors.Is(startErr, errElevationRequired) {
+			refused.ElevationRequired = true
+			return refused, nil
+		}
 		return nil, startErr
 	}
 
@@ -1061,7 +1071,11 @@ func (m *DesktopLocalWorkerManager) buildManagedWorkerConfig(
 		MintRegistrationKey: func(mintCtx context.Context) (string, error) {
 			callCtx, cancel := context.WithTimeout(mintCtx, localWorkerHubTimeout)
 			defer cancel()
+			callCtx, info := connect.NewClientContext(callCtx)
 			resp, err := workerMgmtClient.CreateRegistrationKey(callCtx, &leapmuxv1.CreateRegistrationKeyRequest{})
+			if err != nil && info.ResponseHeader().Get(contracts.ElevationRequiredHeader) != "" {
+				return "", fmt.Errorf("%w: %w", errElevationRequired, err)
+			}
 			if err != nil {
 				return "", err
 			}

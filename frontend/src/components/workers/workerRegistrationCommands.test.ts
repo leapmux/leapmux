@@ -14,15 +14,15 @@ describe('workerRegistrationCommands', () => {
     '\u201B',
   ])('escapes the PowerShell single-quote delimiter %s in both arguments', (quote) => {
     const value = `literal${quote} ; Write-Output marker; #`
-    const command = workerRegistrationCommands({ hubUrl: value, registrationKey: value, shell: 'powershell' })
+    const command = workerRegistrationCommands({ hubUrl: value, workerName: value, shell: 'powershell' })
     const expected = `literal${quote}${quote} ; Write-Output marker; #`
-    expect(command?.register).toContain(`--hub "${expected}" --registration-key "${expected}"`)
+    expect(command?.register).toContain(`--hub "${expected}" --name "${expected}"`)
   })
 
   const literals = `space ' apostrophe " quote $dollar $(substitution) \u0060tick\u0060 & | ; < > * ? [x] \\ slash Ω 😀`
 
   it.skipIf(process.platform === 'win32')('preserves literal arguments through a POSIX shell', () => {
-    const command = workerRegistrationCommands({ hubUrl: literals, registrationKey: literals, shell: 'posix' })!
+    const command = workerRegistrationCommands({ hubUrl: literals, workerName: literals, shell: 'posix' })!
     const output = execFileSync('/bin/sh', ['-c', `leapmux() { printf '%s\\0' "$@"; }; ${command.register}`], { encoding: 'utf8' })
     expect(output.split('\0')).toEqual([
       'daemon',
@@ -30,7 +30,7 @@ describe('workerRegistrationCommands', () => {
       'register',
       '--hub',
       literals,
-      '--registration-key',
+      '--name',
       literals,
       '',
     ])
@@ -105,10 +105,10 @@ describe('workerRegistrationCommands', () => {
           const expected: string[][] = []
           const commands: string[] = []
           for (const value of values) {
-            for (const field of ['hubUrl', 'registrationKey'] as const) {
+            for (const field of ['hubUrl', 'workerName'] as const) {
               const inputs = {
                 hubUrl: 'https://hub.example',
-                registrationKey: 'key',
+                workerName: 'name',
                 shell: 'powershell' as const,
                 [field]: value,
               }
@@ -119,8 +119,8 @@ describe('workerRegistrationCommands', () => {
                 'register',
                 '--hub',
                 inputs.hubUrl,
-                '--registration-key',
-                inputs.registrationKey,
+                '--name',
+                inputs.workerName,
               ])
             }
           }
@@ -135,7 +135,7 @@ describe('workerRegistrationCommands', () => {
           expect(result.stdout).not.toContain('injected_marker')
           expect(readFileSync(output, 'utf8').trim().split('\n').map(line => JSON.parse(line))).toEqual(expected)
 
-          const command = workerRegistrationCommands({ hubUrl: literals, registrationKey: literals, shell: 'powershell' })!.register
+          const command = workerRegistrationCommands({ hubUrl: literals, workerName: literals, shell: 'powershell' })!.register
           const failed = spawnSync(executable!, [
             '-NoProfile',
             '-NonInteractive',
@@ -178,35 +178,35 @@ describe('workerRegistrationCommands', () => {
         127,
       ]) {
         const unsafe = `before${String.fromCharCode(code)}after`
-        expect(workerRegistrationCommands({ hubUrl: unsafe, registrationKey: 'key', shell }), `${shell} Hub ${code}`).toBeNull()
-        expect(workerRegistrationCommands({ hubUrl: 'https://hub.example', registrationKey: unsafe, shell }), `${shell} key ${code}`).toBeNull()
+        expect(workerRegistrationCommands({ hubUrl: unsafe, workerName: 'name', shell }), `${shell} Hub ${code}`).toBeNull()
+        expect(workerRegistrationCommands({ hubUrl: 'https://hub.example', workerName: unsafe, shell }), `${shell} name ${code}`).toBeNull()
       }
     }
   })
   it('quotes each argument for the selected shell', () => {
     const posix = workerRegistrationCommands({
       hubUrl: 'https://hub.example/path',
-      registrationKey: 'key with spaces',
+      workerName: 'name with spaces',
       shell: 'posix',
     })
-    expect(posix?.register).toBe(`leapmux daemon worker register --hub 'https://hub.example/path' --registration-key 'key with spaces'`)
+    expect(posix?.register).toBe(`leapmux daemon worker register --hub 'https://hub.example/path' --name 'name with spaces'`)
 
     const powershell = workerRegistrationCommands({
       hubUrl: 'https://hub.example/path',
-      registrationKey: 'it\'s a key',
+      workerName: 'it\'s a name',
       shell: 'powershell',
     })
-    expect(powershell?.register).toContain(`$info.Arguments = 'daemon worker register --hub "https://hub.example/path" --registration-key "it''s a key"'`)
+    expect(powershell?.register).toContain(`$info.Arguments = 'daemon worker register --hub "https://hub.example/path" --name "it''s a name"'`)
     expect(powershell?.register).toContain('System.Diagnostics.ProcessStartInfo')
   })
 
   it('keeps literal apostrophes inside POSIX words', () => {
     const { register } = workerRegistrationCommands({
       hubUrl: 'unix:/tmp/leapmux hub.sock',
-      registrationKey: 'a\'b',
+      workerName: 'a\'b',
       shell: 'posix',
     }) ?? {}
-    expect(register).toBe(`leapmux daemon worker register --hub 'unix:/tmp/leapmux hub.sock' --registration-key 'a'\\''b'`)
+    expect(register).toBe(`leapmux daemon worker register --hub 'unix:/tmp/leapmux hub.sock' --name 'a'\\''b'`)
   })
 
   it('rejects prohibited control characters in every argument', () => {
@@ -219,18 +219,17 @@ describe('workerRegistrationCommands', () => {
       '\u007F',
     ]) {
       for (const shell of ['posix', 'powershell'] as const) {
-        expect(workerRegistrationCommands({ hubUrl: `http://h${control}b`, registrationKey: 'k', shell })).toBeNull()
-        expect(workerRegistrationCommands({ hubUrl: 'http://hb', registrationKey: `k${control}`, shell })).toBeNull()
+        expect(workerRegistrationCommands({ hubUrl: `http://h${control}b`, workerName: 'k', shell })).toBeNull()
+        expect(workerRegistrationCommands({ hubUrl: 'http://hb', workerName: `k${control}k`, shell })).toBeNull()
       }
     }
-    expect(workerRegistrationCommands({ hubUrl: 'http://hb', registrationKey: 'k', shell: 'powershell' })).not.toBeNull()
+    expect(workerRegistrationCommands({ hubUrl: 'http://hb', workerName: 'k', shell: 'powershell' })).not.toBeNull()
   })
 
   it('never joins registration and startup into one command', () => {
     for (const shell of ['posix', 'powershell'] as const) {
       const { register, start } = workerRegistrationCommands({
         hubUrl: 'https://hub.example',
-        registrationKey: 'KEY',
         shell,
       }) ?? {}
       expect(register).not.toContain('worker start')
@@ -239,25 +238,22 @@ describe('workerRegistrationCommands', () => {
     }
   })
 
-  it('refuses empty arguments', () => {
-    expect(workerRegistrationCommands({ hubUrl: '', registrationKey: 'k', shell: 'posix' })).toBeNull()
-    expect(workerRegistrationCommands({ hubUrl: 'https://hub.example', registrationKey: '', shell: 'posix' })).toBeNull()
+  it('refuses an empty Hub address', () => {
+    expect(workerRegistrationCommands({ hubUrl: '', shell: 'posix' })).toBeNull()
   })
 
   it('appends a quoted --name flag for both POSIX and PowerShell when workerName is set', () => {
     const posix = workerRegistrationCommands({
       hubUrl: 'https://hub.example',
-      registrationKey: 'KEY',
       shell: 'posix',
       workerName: `  Alice's GPU Box  `,
     })
     expect(posix?.register).toBe(
-      `leapmux daemon worker register --hub 'https://hub.example' --registration-key 'KEY' --name 'Alice'\\''s GPU Box'`,
+      `leapmux daemon worker register --hub 'https://hub.example' --name 'Alice'\\''s GPU Box'`,
     )
 
     const ps = workerRegistrationCommands({
       hubUrl: 'https://hub.example',
-      registrationKey: 'KEY',
       shell: 'powershell',
       workerName: `Alice's "GPU" Box`,
     })
@@ -265,7 +261,6 @@ describe('workerRegistrationCommands', () => {
 
     const blank = workerRegistrationCommands({
       hubUrl: 'https://hub.example',
-      registrationKey: 'KEY',
       shell: 'posix',
       workerName: '   ',
     })
@@ -276,7 +271,6 @@ describe('workerRegistrationCommands', () => {
     for (const shell of ['posix', 'powershell'] as const) {
       expect(workerRegistrationCommands({
         hubUrl: 'https://hub.example',
-        registrationKey: 'KEY',
         shell,
         workerName: 'bad\nname',
       })).toBeNull()

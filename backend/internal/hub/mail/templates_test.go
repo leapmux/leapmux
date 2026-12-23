@@ -34,12 +34,11 @@ func expectedVerificationBody(formattedCode, link, hubURL string) string {
 func expectedRegistrationBody(command, hubURL string) string {
 	var b strings.Builder
 	b.WriteString("Here's the worker registration command you asked LeapMux to send.\n\n")
-	b.WriteString("Register on the machine where the worker should run:\n\n    ")
+	b.WriteString("1. Run it on the machine where the worker should run:\n\n    ")
 	b.WriteString(command)
 	b.WriteString("\n\n")
-	b.WriteString("After registration succeeds, start the worker:\n\n    leapmux daemon worker start\n\n")
-	b.WriteString("The registration key only works while the dialog stays open in your browser, ")
-	b.WriteString("so keep that tab open until registration completes.\n\n")
+	b.WriteString("2. The command prints a code. Approve the code in LeapMux.\n\n")
+	b.WriteString("3. Start the worker:\n\n    leapmux daemon worker start\n\n")
 	b.WriteString(verificationFooterTrailingSpace + "\n")
 	b.WriteString("This is an automated message from your LeapMux hub at " + hubURL + ".\n")
 	b.WriteString("Please do not reply.\n")
@@ -113,7 +112,7 @@ func TestRenderer_AccountRecoveryEmail_Bytes(t *testing.T) {
 // TestRenderer_RegistrationInstructions_Bytes pins the worker
 // registration email's body byte-for-byte.
 func TestRenderer_RegistrationInstructions_Bytes(t *testing.T) {
-	const command = "leapmux worker register --hub https://hub.example.com --registration-key abc123"
+	const command = "leapmux daemon worker register --hub 'https://hub.example.com'"
 	const hubURL = "https://hub.example.com"
 
 	r := mail.Renderer{BaseURL: func() string { return hubURL }}
@@ -171,7 +170,7 @@ func ExampleRenderer_RegistrationInstructions() {
 	r := mail.Renderer{BaseURL: func() string { return "https://hub.example.com" }}
 	msg := r.RegistrationInstructions(
 		"bob@example.test",
-		"leapmux daemon worker register --hub 'https://hub.example.com' --registration-key 'abc123'",
+		"leapmux daemon worker register --hub 'https://hub.example.com'",
 	)
 	fmt.Print(printForExample(msg))
 	// Output:
@@ -179,19 +178,54 @@ func ExampleRenderer_RegistrationInstructions() {
 	//
 	// Here's the worker registration command you asked LeapMux to send.
 	//
-	// Register on the machine where the worker should run:
+	// 1. Run it on the machine where the worker should run:
 	//
-	//     leapmux daemon worker register --hub 'https://hub.example.com' --registration-key 'abc123'
+	//     leapmux daemon worker register --hub 'https://hub.example.com'
 	//
-	// After registration succeeds, start the worker:
+	// 2. The command prints a code. Approve the code in LeapMux.
+	//
+	// 3. Start the worker:
 	//
 	//     leapmux daemon worker start
-	//
-	// The registration key only works while the dialog stays open in your browser, so keep that tab open until registration completes.
 	//
 	// -- ␠
 	// This is an automated message from your LeapMux hub at https://hub.example.com.
 	// Please do not reply.
+}
+
+func ExampleRenderer_WorkerRegisteredEmail() {
+	r := mail.Renderer{BaseURL: func() string { return "https://hub.example.com" }}
+	fmt.Print(printForExample(r.WorkerRegisteredEmail("bob@example.test", "worker-1", "203.0.113.7")))
+	// Output:
+	// [LeapMux] A new Worker was registered on your account
+	//
+	// A machine registered as a Worker of your LeapMux account.
+	//
+	//     Worker ID: worker-1
+	//     IP address: 203.0.113.7
+	//
+	// If this was you, nothing more is needed.
+	//
+	// If it was not, somebody else can use your account. A Worker can reach your
+	// workspaces and your other Workers, and it keeps this access when you change
+	// your password. So do both:
+	//
+	// 1. Open the Workers section, and choose Deregister… in the menu of the Worker.
+	// 2. Change your password.
+	//
+	//     https://hub.example.com
+	//
+	// -- ␠
+	// This is an automated message from your LeapMux hub at https://hub.example.com.
+	// Please do not reply.
+}
+
+// A Worker on the Hub's own machine has no address to show.
+func TestRenderer_WorkerRegisteredEmailOmitsAnUnknownAddress(t *testing.T) {
+	body := mail.Renderer{}.WorkerRegisteredEmail("bob@example.test", "worker-1", "").Body
+	if strings.Contains(body, "IP address") || !strings.Contains(body, "    Worker ID: worker-1\n\nIf this was you") {
+		t.Errorf("unexpected body: %q", body)
+	}
 }
 
 // A renderer must reflect the TTL argument it was given: the sentence and

@@ -10,6 +10,7 @@ import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridgeModule from '~/api/platformBridge'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { formatLocalDateTime } from '~/lib/dateFormat'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
 
@@ -17,21 +18,18 @@ import { RegisterWorkerDialog } from './RegisterWorkerDialog'
 
 // Mocks ----------------------------------------------------------------
 
-const mockCreate = vi.fn<() => Promise<{ registrationKey: string, expiresAt: Timestamp }>>()
-const mockExtend = vi.fn<(args: { registrationKey: string }) => Promise<{ expiresAt: Timestamp }>>()
-const mockRevoke = vi.fn<(args: { registrationKey: string }) => Promise<unknown>>()
-const mockEmail = vi.fn<(args: { registrationKey: string, command: string }) => Promise<unknown>>()
+const requestedAt = new Date('2026-12-23T05:05:09Z')
+const mockEmail = vi.fn<(args: { command: string }) => Promise<unknown>>()
+const mockGetApproval = vi.fn<(args: { userCode: string }) => Promise<{ ipAddress: string, requestedAt?: Timestamp }>>()
+const mockApprove = vi.fn<(args: { userCode: string }) => Promise<unknown>>()
+const mockDeny = vi.fn<(args: { userCode: string }) => Promise<unknown>>()
 
 vi.mock('~/api/clients', () => ({
   workerClient: {
-    createRegistrationKey: (...a: Parameters<typeof mockCreate>) => mockCreate(...a),
-    extendRegistrationKey: (...a: Parameters<typeof mockExtend>) => mockExtend(...a),
-    // A vitest spy attaches its own handlers to each promise it returns (to
-    // record `settledResults`), so a rejection straight from `mockRevoke`
-    // never counts as unhandled. `.then` gives the dialog a derived promise
-    // that only the dialog can handle.
-    revokeRegistrationKey: (...a: Parameters<typeof mockRevoke>) => mockRevoke(...a).then(r => r),
     emailRegistrationInstructions: (...a: Parameters<typeof mockEmail>) => mockEmail(...a),
+    getRegistrationApproval: (...a: Parameters<typeof mockGetApproval>) => mockGetApproval(...a),
+    approveRegistration: (...a: Parameters<typeof mockApprove>) => mockApprove(...a),
+    denyRegistration: (...a: Parameters<typeof mockDeny>) => mockDeny(...a),
   },
 }))
 
@@ -98,14 +96,12 @@ beforeEach(() => {
   mockWorkerHubUrl.mockReturnValue('')
   mockEmailEnabled.mockReturnValue(true)
   mockHubOrigin.mockReturnValue('http://hub.test')
-  mockCreate.mockResolvedValue({
-    registrationKey: 'KEY-ABC',
-    expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+  mockGetApproval.mockResolvedValue({
+    ipAddress: '203.0.113.7',
+    requestedAt: timestampFromDate(requestedAt),
   })
-  mockExtend.mockResolvedValue({
-    expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
-  })
-  mockRevoke.mockResolvedValue({})
+  mockApprove.mockResolvedValue({})
+  mockDeny.mockResolvedValue({})
   mockEmail.mockResolvedValue({})
 })
 
@@ -121,67 +117,10 @@ function renderDialog(onClose = vi.fn()) {
 // Tests ----------------------------------------------------------------
 
 describe('RegisterWorkerDialog', () => {
-  it('revokes a key that arrives after the dialog unmounts', async () => {
-    const creation = deferred<Awaited<ReturnType<typeof mockCreate>>>()
-    mockCreate.mockReturnValueOnce(creation.promise)
-    const { unmount } = renderDialog()
-    await waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
-    unmount()
-    creation.resolve({
-      registrationKey: 'LATE-KEY',
-      expiresAt: timestampFromDate(new Date(Date.now() + 300_000)),
-    })
-    await waitFor(() => expect(mockRevoke).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'LATE-KEY' }))
-  })
-
-  it('handles a rejected late revocation without an unhandled promise', async () => {
-    const creation = deferred<Awaited<ReturnType<typeof mockCreate>>>()
-    mockCreate.mockReturnValueOnce(creation.promise)
-    mockRevoke.mockRejectedValueOnce(new ConnectError('revocation unavailable', Code.Unavailable))
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => unhandled.push(reason)
-    process.on('unhandledRejection', onUnhandled)
-    try {
-      const { unmount } = renderDialog()
-      await waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
-      unmount()
-      creation.resolve({
-        registrationKey: 'LATE-REFUSAL',
-        expiresAt: timestampFromDate(new Date(Date.now() + 300_000)),
-      })
-      await waitFor(() => expect(mockRevoke).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'LATE-REFUSAL' }))
-      await new Promise(resolve => setImmediate(resolve))
-      expect(unhandled).toEqual([])
-    }
-    finally {
-      process.off('unhandledRejection', onUnhandled)
-    }
-  })
-
-  it('keeps a reopened dialog independent of an earlier pending key', async () => {
-    const creation = deferred<Awaited<ReturnType<typeof mockCreate>>>()
-    mockCreate.mockReturnValueOnce(creation.promise)
-    const previous = renderDialog()
-    await waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
-    previous.unmount()
-    mockCreate.mockResolvedValueOnce({
-      registrationKey: 'NEW-DIALOG-KEY',
-      expiresAt: timestampFromDate(new Date(Date.now() + 300_000)),
-    })
-    renderDialog()
-    await screen.findByTestId('registration-command')
-    creation.resolve({
-      registrationKey: 'OLD-DIALOG-KEY',
-      expiresAt: timestampFromDate(new Date(Date.now() + 300_000)),
-    })
-    await waitFor(() => expect(mockRevoke).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'OLD-DIALOG-KEY' }))
-    expect(screen.getByTestId('registration-command')).toHaveTextContent('NEW-DIALOG-KEY')
-  })
-
   it('refuses email and omits copy actions when command validation fails', async () => {
     mockWorkerHubUrl.mockReturnValue('https://hub.test/unsafe\nendpoint')
     renderDialog()
-    await screen.findByText('The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.')
+    await screen.findByText('The Hub address cannot form a safe command. Check the Hub configuration.')
     const email = screen.getByTestId('email-registration-instructions')
     expect(email).toBeDisabled()
     fireEvent.click(email)
@@ -191,23 +130,15 @@ describe('RegisterWorkerDialog', () => {
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
   })
 
-  it('mints a key on mount and renders the full command', async () => {
+  it('renders a command that holds no secret', async () => {
     renderDialog()
-
-    await waitFor(() => {
-      expect(mockCreate).toHaveBeenCalledOnce()
-    })
-    const block = await screen.findByTestId('registration-command')
-    expect(block.textContent).toContain('leapmux daemon worker register --hub \'http://hub.test\' --registration-key \'KEY-ABC\'')
+    expect((await screen.findByTestId('registration-command')).textContent).toBe('leapmux daemon worker register --hub \'http://hub.test\'')
   })
 
   it('shows the hub origin in the registration command in remote mode', async () => {
     mockHubOrigin.mockReturnValue('https://hub.example.com')
     renderDialog()
 
-    await waitFor(() => {
-      expect(mockCreate).toHaveBeenCalledOnce()
-    })
     const block = await screen.findByTestId('registration-command')
     expect(block.textContent).toContain('https://hub.example.com')
   })
@@ -221,15 +152,15 @@ describe('RegisterWorkerDialog', () => {
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
-        'leapmux daemon worker register --hub \'http://hub.test\' --registration-key \'KEY-ABC\'',
+        'leapmux daemon worker register --hub \'http://hub.test\'',
       )
     })
   })
 
-  it('copies startup separately after displaying successful-registration guidance', async () => {
+  it('copies the start command separately', async () => {
     renderDialog()
     await screen.findByTestId('start-command')
-    expect(screen.getByText('2. After registration succeeds, start the worker.')).toBeInTheDocument()
+    expect(screen.getByText('3. Start the Worker.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy the Start Command' }))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith('leapmux daemon worker start'))
     expect(navigator.clipboard.writeText).toHaveBeenCalledOnce()
@@ -237,114 +168,16 @@ describe('RegisterWorkerDialog', () => {
 
   it('copies and emails the selected PowerShell command with literal apostrophes', async () => {
     mockWorkerHubUrl.mockReturnValue('unix:/tmp/a\'s hub.sock')
-    mockCreate.mockResolvedValue({
-      registrationKey: 'it\'s a key',
-      expiresAt: timestampFromDate(new Date(Date.now() + 300_000)),
-    })
     renderDialog()
     await screen.findByTestId('registration-command')
     fireEvent.click(screen.getByRole('radio', { name: 'PowerShell' }))
     const command = screen.getByTestId('registration-command').textContent!
     expect(command).toContain('System.Diagnostics.ProcessStartInfo')
-    expect(command).toContain(`$info.Arguments = 'daemon worker register --hub "unix:/tmp/a''s hub.sock" --registration-key "it''s a key"'`)
+    expect(command).toContain(`$info.Arguments = 'daemon worker register --hub "unix:/tmp/a''s hub.sock"'`)
     fireEvent.click(screen.getByTestId('copy-registration-command'))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(command))
     fireEvent.click(screen.getByTestId('email-registration-instructions'))
-    await waitFor(() => expect(mockEmail).toHaveBeenCalledWith({ registrationKey: 'it\'s a key', command }))
-  })
-
-  it('reports an empty key response without leaving generation pending', async () => {
-    mockCreate.mockResolvedValue({
-      registrationKey: '',
-      expiresAt: timestampFromDate(new Date()),
-    })
-    renderDialog()
-    expect(await screen.findByText('The Hub did not return a registration key. Close this dialog and try again.')).toBeInTheDocument()
-    expect(screen.queryByText('Generating registration key…')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('copy-registration-command')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('email-registration-instructions')).not.toBeInTheDocument()
-  })
-
-  it('reports key creation failure without displaying an executable command', async () => {
-    mockCreate.mockRejectedValue(new ConnectError('registration disabled', Code.PermissionDenied))
-    renderDialog()
-    expect(await screen.findByText(/Failed to create registration key:.*registration disabled/)).toBeInTheDocument()
-    expect(screen.queryByText('Generating registration key…')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('registration-command')).not.toBeInTheDocument()
-    expect(mockEmail).not.toHaveBeenCalled()
-    expect(navigator.clipboard.writeText).not.toHaveBeenCalled()
-  })
-
-  it('soft-deletes the key when the dialog unmounts', async () => {
-    const { unmount } = renderDialog()
-    await screen.findByTestId('registration-command')
-
-    unmount()
-
-    await waitFor(() => {
-      expect(mockRevoke).toHaveBeenCalledWith({ registrationKey: 'KEY-ABC' })
-    })
-  })
-
-  it('swallows the not-found answer for a key that a registration already consumed', async () => {
-    // The hub answers NotFound once a worker registered with the key, so this
-    // is the normal answer on close, and it must not surface as an unhandled
-    // rejection.
-    const unhandled: unknown[] = []
-    const onUnhandled = (reason: unknown) => unhandled.push(reason)
-    process.on('unhandledRejection', onUnhandled)
-    try {
-      mockRevoke.mockRejectedValue(new ConnectError('registration key not found', Code.NotFound))
-      const { unmount } = renderDialog()
-      await screen.findByTestId('registration-command')
-
-      unmount()
-
-      expect(mockRevoke).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'KEY-ABC' })
-      // One macrotask lets the rejection reach a listener if nothing caught it.
-      await new Promise(resolve => setImmediate(resolve))
-      expect(unhandled).toEqual([])
-    }
-    finally {
-      process.off('unhandledRejection', onUnhandled)
-    }
-  })
-
-  it('does NOT extend while plenty of time remains', async () => {
-    // Fake timers must be installed *before* the mount so the interval
-    // attaches to the controllable clock instead of the real one.
-    vi.useFakeTimers()
-
-    // 5 minutes remaining — far above the 2-min threshold the dialog
-    // uses to decide whether to extend.
-    mockCreate.mockResolvedValueOnce({
-      registrationKey: 'KEY-FRESH',
-      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
-    })
-
-    renderDialog()
-    await vi.waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
-
-    // Advance 60s — two ticks of the 30s extension loop.
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mockExtend).not.toHaveBeenCalled()
-  })
-
-  it('extends once the key drops inside the 2-minute window', async () => {
-    vi.useFakeTimers()
-
-    // 90 seconds remaining — already inside the threshold, so the very
-    // first 30s tick should call extend.
-    mockCreate.mockResolvedValueOnce({
-      registrationKey: 'KEY-TIGHT',
-      expiresAt: timestampFromDate(new Date(Date.now() + 90_000)),
-    })
-
-    renderDialog()
-    await vi.waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
-
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(mockExtend).toHaveBeenCalledWith({ registrationKey: 'KEY-TIGHT' })
+    await waitFor(() => expect(mockEmail).toHaveBeenCalledWith({ command }))
   })
 
   it('disables the email button when the user has no verified email', async () => {
@@ -400,8 +233,7 @@ describe('RegisterWorkerDialog', () => {
 
     await waitFor(() => {
       expect(mockEmail).toHaveBeenCalledWith({
-        registrationKey: 'KEY-ABC',
-        command: 'leapmux daemon worker register --hub \'http://hub.test\' --registration-key \'KEY-ABC\'',
+        command: 'leapmux daemon worker register --hub \'http://hub.test\'',
       })
     })
     expect(btn).toHaveTextContent('Sent')
@@ -496,7 +328,6 @@ describe('RegisterWorkerDialog', () => {
 
     expect(await screen.findByTestId('register-worker-online-banner')).toHaveTextContent('build-box is online and ready for SSH.')
     expect(onClose).not.toHaveBeenCalled()
-    expect(mockRevoke).not.toHaveBeenCalled()
 
     const continueBtn = screen.getByTestId('register-worker-continue-ssh')
     expect(continueBtn).toHaveTextContent('Continue to SSH')
@@ -591,5 +422,84 @@ describe('RegisterWorkerDialog', () => {
     resolveInflight()
     await waitFor(() => expect(screen.getByTestId('email-registration-instructions')).not.toBeDisabled())
     expect(screen.queryByTestId('email-registration-sent')).not.toBeInTheDocument()
+  })
+
+  describe('the approval of a code', () => {
+    const type = (value: string) => fireEvent.input(screen.getByTestId('registration-code-input'), {
+      target: { value },
+    })
+
+    it('shows the machine of a complete code, and approves it', async () => {
+      renderDialog()
+      type('abc-23')
+      expect(mockGetApproval).not.toHaveBeenCalled()
+      type('abc-234')
+      expect(await screen.findByTestId('registration-approval')).toHaveTextContent(`A machine at 203.0.113.7 asked at ${formatLocalDateTime(requestedAt)}.`)
+      expect(screen.getByTestId('registration-approval')).toHaveTextContent('Approve only a command that you ran yourself.')
+      expect(mockGetApproval).toHaveBeenCalledExactlyOnceWith({ userCode: 'ABC234' })
+      expect(mockApprove).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByTestId('approve-registration'))
+      expect(await screen.findByTestId('registration-decision')).toHaveTextContent('Approved.')
+      expect(mockApprove).toHaveBeenCalledExactlyOnceWith({ userCode: 'ABC234' })
+      expect(screen.queryByTestId('approve-registration')).not.toBeInTheDocument()
+    })
+
+    it('denies a machine', async () => {
+      renderDialog()
+      type('ABC234')
+      fireEvent.click(await screen.findByTestId('deny-registration'))
+      expect(await screen.findByTestId('registration-decision')).toHaveTextContent('Denied.')
+      expect(mockDeny).toHaveBeenCalledExactlyOnceWith({ userCode: 'ABC234' })
+      expect(mockApprove).not.toHaveBeenCalled()
+    })
+
+    // The Hub counts wrong codes, and it stops the user after a few.
+    it('sends a wrong code once, however its form changes', async () => {
+      mockGetApproval.mockRejectedValue(new ConnectError('no machine waits with this code', Code.NotFound))
+      renderDialog()
+      type('ABC234')
+      expect(await screen.findByTestId('registration-code-error')).toHaveTextContent('no machine waits with this code')
+      type('ABC-234')
+      type('abc-234 ')
+      expect(mockGetApproval).toHaveBeenCalledOnce()
+      expect(screen.getByTestId('registration-code-error')).toBeInTheDocument()
+      type('ABC-23')
+      expect(screen.queryByTestId('registration-code-error')).not.toBeInTheDocument()
+    })
+
+    it('keeps the request after a refused approval, so that the user can try again', async () => {
+      mockApprove.mockRejectedValueOnce(new ConnectError('verify your identity', Code.FailedPrecondition))
+      renderDialog()
+      type('ABC234')
+      fireEvent.click(await screen.findByTestId('approve-registration'))
+      expect(await screen.findByTestId('registration-code-error')).toHaveTextContent('verify your identity')
+      fireEvent.click(screen.getByTestId('approve-registration'))
+      expect(await screen.findByTestId('registration-decision')).toHaveTextContent('Approved.')
+      expect(screen.queryByTestId('registration-code-error')).not.toBeInTheDocument()
+    })
+
+    it('ignores a slow answer for an earlier code', async () => {
+      const slow = deferred<Awaited<ReturnType<typeof mockGetApproval>>>()
+      mockGetApproval.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ ipAddress: '' })
+      renderDialog()
+      type('AAA222')
+      type('BBB333')
+      expect(await screen.findByTestId('registration-approval')).toHaveTextContent('A machine at the computer of the Hub asked.')
+      slow.resolve({ ipAddress: '198.51.100.1' })
+      await new Promise(resolve => setImmediate(resolve))
+      expect(screen.getByTestId('registration-approval')).not.toHaveTextContent('198.51.100.1')
+    })
+
+    it('leaves out the command that the user of a link already ran', async () => {
+      render(() => <RegisterWorkerDialog approvalCode="ABC-234" onClose={vi.fn()} />)
+      expect(await screen.findByTestId('registration-approval')).toBeInTheDocument()
+      expect(mockGetApproval).toHaveBeenCalledExactlyOnceWith({ userCode: 'ABC234' })
+      expect(mockApprove).not.toHaveBeenCalled()
+      expect(screen.getByTestId('registration-code-input')).toHaveValue('ABC-234')
+      expect(screen.queryByTestId('registration-command')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('email-registration-instructions')).not.toBeInTheDocument()
+      expect(screen.getByTestId('start-command')).toHaveTextContent('leapmux daemon worker start')
+    })
   })
 })
