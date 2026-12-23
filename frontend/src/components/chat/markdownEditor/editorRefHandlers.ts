@@ -1,9 +1,9 @@
 import type { Editor } from '@milkdown/core'
 import type { Ctx } from '@milkdown/ctx'
-import { editorViewCtx, serializerCtx } from '@milkdown/core'
+import { editorViewCtx } from '@milkdown/core'
 import { TextSelection } from '@milkdown/prose/state'
 import { replaceAll } from '@milkdown/utils'
-import { serializeEditorDocument } from './documentMarkdown'
+import { exportMarkdown } from '~/lib/editor/documentMarkdown'
 
 /** Options for setting up the ref callbacks exposed to the parent component. */
 export interface EditorRefHandlersOptions {
@@ -29,11 +29,7 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
     () => {
       let text = ''
       try {
-        editor.action((ctx: Ctx) => {
-          const serializer = ctx.get(serializerCtx)
-          const view = ctx.get(editorViewCtx)
-          text = serializeEditorDocument(view.state.doc, serializer).trim()
-        })
+        text = editor.action(exportMarkdown).trim()
       }
       catch { /* editor may not be ready */ }
       return text
@@ -67,18 +63,13 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
           }
         })
         // Report what the DOCUMENT now holds, not the argument that seeded it.
-        // The two differ: the round trip through ProseMirror escapes `*`, `_`
-        // and `&`, turns an indented code block into a fenced one, and
-        // renumbers an ordered list. Reporting the input made the host's mirror
-        // briefly disagree with the text a send would submit -- the goal dialog
-        // opened a near-cap objective showing one byte count and then changed
-        // it, with no keystroke, when the debounced listener reported the real
-        // one.
-        let applied = text
-        editor.action((ctx: Ctx) => {
-          applied = serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx))
-        })
-        opts.onDocument(applied)
+        // The two can differ: the round trip through ProseMirror turns an
+        // indented code block into a fenced one and renumbers an ordered list.
+        // Reporting the input made the host's mirror briefly disagree with the
+        // text a send would submit -- the goal dialog opened a near-cap
+        // objective showing one byte count and then changed it, with no
+        // keystroke, when the debounced listener reported the real one.
+        opts.onDocument(editor.action(exportMarkdown))
         return true
       }
       catch {

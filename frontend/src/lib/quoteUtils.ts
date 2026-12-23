@@ -5,6 +5,7 @@ import {
   LOCAL_IMAGE_ATTRIBUTE,
   LOCAL_LINK_ATTRIBUTE,
 } from './localLinks'
+import { dropNeedlessEscapes } from './markdownEscapes'
 import { diffSelectionRuns } from './selectionDiff'
 import {
   isShadowRoot,
@@ -266,7 +267,9 @@ export function extractSelectionExcerpt(
           : selection.toString()).trim()
     if (markdown) {
       flushCode()
-      parts.push({ markdown })
+      parts.push({
+        markdown: dropNeedlessEscapes(markdown),
+      })
     }
   }
   for (const range of ranges)

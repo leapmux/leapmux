@@ -7,7 +7,7 @@ import { TextSelection } from '@milkdown/prose/state'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyCaretStep, ARROW_KEYS, describeCaretSteps, touchedCharacter, turnAtEachStop, typeAtEachStop, typeOnTheWay, visibleLine } from '~/test-support/codeSpanCaret'
 import { touchedCharacterAtCodeSpan } from './codeSpanCaretPlugin'
-import { createCodeSpanEscapePlugin, makeInlineCodeInclusive } from './keyboardPlugins'
+import { createCodeSpanEscapePlugin, createFormatResetPlugin, makeInlineCodeInclusive } from './keyboardPlugins'
 
 /**
  * The caret at the boundaries of a code span, against a real Milkdown editor. The
@@ -30,6 +30,7 @@ beforeAll(async () => {
     })
     .use(commonmark)
     .use(createCodeSpanEscapePlugin())
+    .use(createFormatResetPlugin())
     .create()
   view = editor.action(ctx => ctx.get(editorViewCtx))
 })

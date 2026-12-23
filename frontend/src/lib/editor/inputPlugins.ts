@@ -1,12 +1,14 @@
-import type { EditorState, Transaction } from '@milkdown/prose/state'
+import type { Node, Slice } from '@milkdown/prose/model'
+import type { EditorState } from '@milkdown/prose/state'
 import type { PluginRefs } from './keyboardPlugins'
 
 import { parserCtx, schemaCtx, serializerCtx } from '@milkdown/core'
 import { DOMParser, DOMSerializer } from '@milkdown/prose/model'
-import { liftListItem } from '@milkdown/prose/schema-list'
-import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
+import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
 import { afterLineIndent } from '~/lib/regexp'
+import { exportEditorDocument } from './documentMarkdown'
+import { liftListItemAtCaret } from './listCommands'
 
 /** The bracket pairs that wrap a selection. Either bracket of a pair wraps it. */
 const BRACKET_PAIRS = [
@@ -159,6 +161,31 @@ function stripCodeDelimiters(text: string): string {
 }
 
 /**
+ * The text that a copy of the selection puts on the clipboard, as Markdown.
+ *
+ * A part of one block goes without the markup of the block: a word of a heading has no
+ * `#`, and a line of a code block has no fence. A part of one code span is the code.
+ */
+function copiedText(slice: Slice, state: EditorState, serialize: (document: Node) => string): string {
+  const { selection, schema } = state
+  const { $from, $to } = selection
+  const isWholeDocument = selection.from <= Selection.atStart(state.doc).from && selection.to >= Selection.atEnd(state.doc).to
+  if (selection instanceof TextSelection && $from.sameParent($to) && !isWholeDocument) {
+    const text = state.doc.textBetween(selection.from, selection.to, '\n', '\n')
+    const content = $from.parent.slice($from.parentOffset, $to.parentOffset).content
+    const isCode = $from.parent.type.spec.code
+      || (content.childCount === 1 && content.firstChild?.marks.some(mark => mark.type.spec.code))
+    return isCode
+      ? text
+      : exportEditorDocument(schema.topNodeType.create(null, schema.nodes.paragraph!.create(null, content)), serialize).trimEnd()
+  }
+  const document = schema.topNodeType.createAndFill(undefined, slice.content)
+  return document
+    ? exportEditorDocument(document, serialize).trimEnd()
+    : ''
+}
+
+/**
  * Override paste to always parse plain text as markdown.
  * Milkdown's clipboard plugin only uses its markdown parser when
  * `text/html` is empty, but many apps put HTML in the clipboard
@@ -176,13 +203,8 @@ export function createMarkdownPastePlugin() {
         // (bold, italic, etc.) are preserved as markdown in text/plain.
         // Milkdown's built-in serializer treats single text nodes as "pure
         // text" even when they have marks, stripping formatting.
-        clipboardTextSerializer: (slice) => {
-          const serializer = ctx.get(serializerCtx)
-          const doc = schema.topNodeType.createAndFill(undefined, slice.content)
-          if (!doc)
-            return ''
-          return serializer(doc)
-        },
+        clipboardTextSerializer: (slice, view) =>
+          copiedText(slice, view.state, ctx.get(serializerCtx)),
         handlePaste: (view, event) => {
           const { clipboardData } = event
           if (!clipboardData)
@@ -240,30 +262,6 @@ export function createMarkdownPastePlugin() {
 }
 
 /**
- * Take the empty list item that holds the caret out of its list by one level. In a
- * nested list, it becomes an item of the outer list. In an outermost list, it becomes a
- * paragraph, and the items after it start a second list.
- */
-function liftEmptyListItem(state: EditorState, dispatch: (tr: Transaction) => void): boolean {
-  const { $from } = state.selection
-  const item = $from.node(-1)
-  return liftListItem(item.type)(state, (tr) => {
-    const { $from: $caret } = tr.selection
-    if ($caret.node(-1).type !== item.type) {
-      // The blocks that followed the caret in the item stand before the second list now.
-      // A nested list among them and the second list look like one, so join them.
-      let end = $caret.after()
-      for (let index = 1; index < item.childCount; index++)
-        end += item.child(index).nodeSize
-      const { nodeBefore, nodeAfter } = tr.doc.resolve(end)
-      if (item.childCount > 1 && nodeBefore?.type === nodeAfter?.type && nodeBefore?.firstChild?.type === item.type)
-        tr.join(end)
-    }
-    dispatch(tr.scrollIntoView())
-  })
-}
-
-/**
  * Handle Enter in the empty paragraphs of a list item, unless Enter sends the message.
  *
  * - The item is empty at the caret: take it out of the list by one level. ProseMirror
@@ -305,7 +303,7 @@ export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>
           const childIndex = $from.index(listItemDepth)
 
           if (childIndex === 0 && listItemDepth === $from.depth - 1)
-            return liftEmptyListItem(state, view.dispatch)
+            return liftListItemAtCaret(state, view.dispatch)
 
           // Only act on the last child paragraph that isn't the first child
           if (childIndex === 0 || childIndex !== listItem.childCount - 1)

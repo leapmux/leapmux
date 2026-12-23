@@ -3,8 +3,8 @@ import type { Ctx } from '@milkdown/ctx'
 import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import { editorViewCtx, serializerCtx } from '@milkdown/core'
 import { TextSelection } from '@milkdown/prose/state'
+import { serializeEditorDocument } from '~/lib/editor/documentMarkdown'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
-import { serializeEditorDocument } from './documentMarkdown'
 
 /**
  * Restore a saved cursor position in a ProseMirror editor view.  If the saved

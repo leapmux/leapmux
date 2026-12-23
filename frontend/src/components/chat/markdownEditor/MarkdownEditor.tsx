@@ -7,20 +7,20 @@ import type { TrailingDebounced } from '~/lib/debounce'
 import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { LinkRange } from '~/lib/editor/linkPlugin'
-import { editorViewCtx, serializerCtx } from '@milkdown/core'
+import { editorViewCtx } from '@milkdown/core'
 import { replaceAll } from '@milkdown/utils'
 import { children, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
 import { usePreferences } from '~/context/PreferencesContext'
 import { hasStorageAccount, onBeforeStorageFlush } from '~/lib/browserStorage'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
+import { exportMarkdown } from '~/lib/editor/documentMarkdown'
 import { loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createLogger } from '~/lib/logger'
 import { dismissSoftKeyboard, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { errorText } from '~/styles/shared.css'
 import { CodeLanguagePopover } from './CodeLanguagePopover'
-import { serializeEditorDocument } from './documentMarkdown'
 import { clearDraft, createDraftSwapper, readDraftFromEditor, restoreCursor, saveDraftFromEditor } from './draftManagement'
 import { applyCodeBlockLanguage, applyLinkHref, removeLinkRange } from './editorCommands'
 import { createEditorLayout } from './editorLayout'
@@ -497,10 +497,8 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     let initialDocument: ProseMirrorNode | undefined
     try {
       editorInstance.action((ctx: Ctx) => {
-        const serializer = ctx.get(serializerCtx)
-        const view = ctx.get(editorViewCtx)
-        initialDocument = view.state.doc
-        text = serializeEditorDocument(view.state.doc, serializer).trim()
+        initialDocument = ctx.get(editorViewCtx).state.doc
+        text = exportMarkdown(ctx).trim()
       })
     }
     catch {
@@ -687,9 +685,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     }
     else if (onMarkdownChangeRef) {
       try {
-        editorInstance.action((ctx: Ctx) => {
-          onMarkdownChangeRef?.(serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx)))
-        })
+        onMarkdownChangeRef?.(editorInstance.action(exportMarkdown))
       }
       catch { /* editor may not be ready */ }
     }
@@ -813,7 +809,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         readyDraft = draft
         editor.action(replaceAll(draft.content))
         prevDraftKey = initialReadyDraftKey ?? null
-        emitDocument(draft.content)
+        emitDocument(editor.action(exportMarkdown))
       })
       // Checked AGAIN, for the same reason it is checked after `buildEditor`:
       // nothing below this line would ever be torn down.
@@ -888,9 +884,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       // string that differs from the one a send would submit. `editorRefHandlers`
       // re-serializes for the same reason; this is the same path for a draft.
       try {
-        editor.action((ctx: Ctx) => {
-          emitDocument(serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx)))
-        })
+        emitDocument(editor.action(exportMarkdown))
       }
       catch {
         // The editor is not ready to serialize, so the stored text is the best
@@ -1045,9 +1039,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       // so hosts without IndexedDB draft persistence (such as the launcher) do
       // not lose edits typed right before an unmount or mode switch.
       try {
-        editorInstance.action((ctx: Ctx) => {
-          onMarkdownChangeRef?.(serializeEditorDocument(ctx.get(editorViewCtx).state.doc, ctx.get(serializerCtx)))
-        })
+        onMarkdownChangeRef?.(editorInstance.action(exportMarkdown))
       }
       catch { /* editor may not be ready */ }
     }
@@ -1131,7 +1123,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           dirtyForUnload = false
           restoreCursor(swapTarget, draft.cursor)
           prevDraftKey = newDraftKey
-          emitDocument(draft.content)
+          emitDocument(swapTarget.action(exportMarkdown))
         }
         catch {
           setBuildFailed(true)

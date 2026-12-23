@@ -21,7 +21,7 @@ afterEach(async () => {
   host = undefined
 })
 
-async function makeEditor(initialMarkdown: string, onShiftTabInParagraph: () => void = () => {}) {
+async function makeEditor(initialMarkdown: string, togglePlanMode?: () => void) {
   host = document.createElement('div')
   document.body.appendChild(host)
 
@@ -32,7 +32,9 @@ async function makeEditor(initialMarkdown: string, onShiftTabInParagraph: () => 
     })
     .use(commonmark)
     .use(gfm)
-    .use(createTabKeyPlugin({ onShiftTabInParagraph }))
+    .use(createTabKeyPlugin({
+      getOnTogglePlanMode: () => togglePlanMode,
+    }))
     .create()
   return editor
 }
@@ -45,8 +47,9 @@ function setSelectionAt(pos: number) {
   })
 }
 
-function dispatchTab(shift = false) {
-  editor?.action((ctx) => {
+/** Send Tab to the plugins and the keymaps. False means that the browser gets it. */
+function dispatchTab(shift = false): boolean | undefined {
+  return editor?.action((ctx) => {
     const view = ctx.get(editorViewCtx)
     const event = new KeyboardEvent('keydown', {
       key: 'Tab',
@@ -54,7 +57,7 @@ function dispatchTab(shift = false) {
       bubbles: true,
       cancelable: true,
     })
-    view.someProp('handleKeyDown', f => f(view, event))
+    return view.someProp('handleKeyDown', f => f(view, event)) ?? false
   })
 }
 
@@ -88,23 +91,40 @@ function getDoc(): { topNodeName: string, level?: number, html: string } {
   }
 }
 
-describe('tab key plugin — paragraph', () => {
-  it('tab on a plain paragraph promotes it to a level-1 heading', async () => {
-    await makeEditor('hello')
-    setSelectionAt(1)
-    dispatchTab()
-
-    const doc = getDoc()
-    expect(doc.topNodeName).toBe('heading')
-    expect(doc.level).toBe(1)
+describe('tab key plugin — Shift+Tab', () => {
+  it.each([
+    ['a paragraph', 'hello'],
+    ['a heading', '## title'],
+    ['a list item', '- a\n  - b'],
+    ['a quote', '> quoted'],
+    ['a code block', '```\n    code\n```'],
+    ['a table', '| a |\n| - |'],
+  ])('toggles the plan mode and changes nothing in %s', async (_name, markdown) => {
+    const togglePlanMode = vi.fn()
+    await makeEditor(markdown, togglePlanMode)
+    const before = getMarkdown()
+    editor?.action((ctx) => {
+      const view = ctx.get(editorViewCtx)
+      view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)))
+    })
+    dispatchTab(true)
+    expect(togglePlanMode).toHaveBeenCalledOnce()
+    expect(getMarkdown()).toBe(before)
   })
 
-  it('shift+Tab on a plain paragraph fires onShiftTabInParagraph', async () => {
-    const onShift = vi.fn()
-    await makeEditor('hello', onShift)
+  it('leaves the key to Milkdown and the browser without a plan mode', async () => {
+    await makeEditor('hello')
     setSelectionAt(1)
-    dispatchTab(true)
-    expect(onShift).toHaveBeenCalledOnce()
+    expect(dispatchTab(true)).toBe(false)
+  })
+})
+
+describe('tab key plugin — paragraph', () => {
+  it('leaves Tab to the browser, which moves the focus', async () => {
+    await makeEditor('hello')
+    setSelectionAt(1)
+    expect(dispatchTab()).toBe(false)
+    expect(getDoc().topNodeName).toBe('paragraph')
   })
 })
 
@@ -121,20 +141,6 @@ describe('tab key plugin — heading', () => {
     setSelectionAt(1)
     dispatchTab()
     expect(getDoc().level).toBe(6)
-  })
-
-  it('shift+Tab on H2 demotes to H1', async () => {
-    await makeEditor('## title')
-    setSelectionAt(1)
-    dispatchTab(true)
-    expect(getDoc().level).toBe(1)
-  })
-
-  it('shift+Tab on H1 collapses to a plain paragraph', async () => {
-    await makeEditor('# title')
-    setSelectionAt(1)
-    dispatchTab(true)
-    expect(getDoc().topNodeName).toBe('paragraph')
   })
 })
 
@@ -208,21 +214,6 @@ describe('tab key plugin — blockquote', () => {
     // Two nested blockquotes.
     expect((html.match(/<blockquote>/g) ?? []).length).toBeGreaterThanOrEqual(2)
   })
-
-  it('shift+Tab inside a nested blockquote lifts one level out', async () => {
-    await makeEditor('> > deeply quoted')
-    // Cursor inside the inner blockquote.
-    editor?.action((ctx) => {
-      const view = ctx.get(editorViewCtx)
-      const $pos = view.state.doc.resolve(5)
-      view.dispatch(view.state.tr.setSelection(TextSelection.near($pos)))
-    })
-
-    dispatchTab(true)
-
-    const html = getDoc().html
-    expect((html.match(/<blockquote>/g) ?? []).length).toBe(1)
-  })
 })
 
 describe('tab key plugin — code block', () => {
@@ -241,30 +232,6 @@ describe('tab key plugin — code block', () => {
     const md = getMarkdown()
     // Two spaces inserted on the empty line inside the fence.
     expect(md).toContain('```\n  \n```')
-  })
-
-  it('shift+Tab on a 4-space indented line snaps back one tab stop (to 2 spaces)', async () => {
-    await makeEditor('```\n    indented\n```')
-    // Cursor anywhere on the indented line — Shift+Tab uses the line offset,
-    // not the cursor column.
-    editor?.action((ctx) => {
-      const view = ctx.get(editorViewCtx)
-      let codeBlockStart = -1
-      view.state.doc.descendants((node, pos) => {
-        if (node.type.name === 'code_block' && codeBlockStart === -1) {
-          codeBlockStart = pos + 1
-          return false
-        }
-        return true
-      })
-      const $pos = view.state.doc.resolve(codeBlockStart + 4)
-      view.dispatch(view.state.tr.setSelection(TextSelection.near($pos)))
-    })
-
-    dispatchTab(true)
-
-    const md = getMarkdown()
-    expect(md).toContain('```\n  indented\n```')
   })
 })
 

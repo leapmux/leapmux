@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { __setGraphemeSegmenterForTest, graphemes, lastGrapheme } from './graphemes'
+import { __setGraphemeSegmenterForTest, firstGrapheme, graphemes, lastGrapheme } from './graphemes'
 
 const FAMILY = '👨‍👩‍👧'
 const FLAG = '🇰🇷'
@@ -53,5 +53,17 @@ describe('lastGrapheme', () => {
   ])('returns the last code point or CRLF pair of %j without Intl.Segmenter', (text, expected) => {
     __setGraphemeSegmenterForTest(null)
     expect(lastGrapheme(text)).toBe(expected)
+  })
+})
+
+describe('firstGrapheme', () => {
+  it.each([
+    ['', ''],
+    ['ab', 'a'],
+    ['🙂a', '🙂'],
+    [`${FAMILY}a`, FAMILY],
+    [`${DECOMPOSED_SYLLABLE}가`, DECOMPOSED_SYLLABLE],
+  ])('returns the start of %j', (text, expected) => {
+    expect(firstGrapheme(text)).toBe(expected)
   })
 })

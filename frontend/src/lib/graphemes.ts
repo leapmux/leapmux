@@ -84,3 +84,9 @@ export function lastGrapheme(text: string): string {
     return '\r\n'
   return text.slice(snapUtf16CutBackward(text, text.length - 1))
 }
+
+/** The first grapheme of `text`, or an empty string when `text` is empty. */
+export function firstGrapheme(text: string): string {
+  const { value } = graphemes(text)[Symbol.iterator]().next()
+  return value ?? ''
+}
