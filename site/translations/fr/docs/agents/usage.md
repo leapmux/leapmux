@@ -3,7 +3,7 @@ title: "Utilisation et limites"
 description: "Consultez ce qu’il reste de vos abonnements d’agents, les tokens utilisés et leur coût au tarif des API, pour toutes vos machines dans une seule vue."
 type: docs
 weight: 7
-source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
+source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
 ---
 
 La vue **Usage** répond à deux questions : quelle part des limites de votre abonnement reste disponible, et combien de tokens vos agents ont utilisés. Elle couvre tous les agents de toutes les machines connectées à LeapMux.
@@ -56,6 +56,8 @@ Sous le graphique se trouvent **Cache hit rate** et quatre autres totaux. Le tab
 ## Examiner une conversation {#look-into-one-conversation}
 
 Choisissez **Sessions**, puis cliquez sur une session pour voir ses tours. Chaque tour indique son modèle, ses tokens et son coût. Un sous-agent a ses propres lignes sous le tour qui l’a démarré, et LeapMux ne compte pas ses tokens deux fois.
+
+Hermes n’enregistre que les totaux de chaque modèle d’une session. Une session Hermes affiche donc ces totaux au lieu de ses tours, et LeapMux les comptabilise à la date de la première requête.
 
 Cliquez sur **Jump** pour accéder à un tour dans la discussion, ou sur **Open Child** pour ouvrir l’onglet d’un sous-agent.
 

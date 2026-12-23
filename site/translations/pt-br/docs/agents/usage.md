@@ -3,7 +3,7 @@ title: "Uso e limites"
 description: "Veja quanto resta das assinaturas dos seus agentes, quantos tokens eles usaram e o custo a preços de API em todas as suas máquinas, tudo em uma só visualização."
 type: docs
 weight: 7
-source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
+source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
 ---
 
 A visualização **Usage** responde a duas perguntas: quanto resta dos limites das suas assinaturas e quantos tokens os seus agentes usaram. Ela abrange todos os agentes em todas as máquinas conectadas ao LeapMux.
@@ -56,6 +56,8 @@ Abaixo do gráfico vêm **Cache hit rate** e mais quatro totais. A tabela **Brea
 ## Examinar uma conversa {#look-into-one-conversation}
 
 Escolha **Sessions** e clique em uma sessão para ver os turnos dela. Cada turno informa o modelo, os tokens e o custo. Um subagente tem linhas próprias abaixo do turno que o iniciou, e o LeapMux não conta os tokens dele duas vezes.
+
+O Hermes armazena somente os totais de cada modelo de uma sessão. Por isso, uma sessão do Hermes mostra esses totais em vez dos turnos, e o LeapMux os contabiliza no dia da primeira solicitação.
 
 Clique em **Jump** para ir até um turno no chat ou em **Open Child** para abrir a aba de um subagente.
 

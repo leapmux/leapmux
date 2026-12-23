@@ -97,7 +97,7 @@ The status bar below the composer shows the branch, the model, the effort, and t
 
 Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
 
-**Agent Info** in the **+** menu shows the session, how full the context is, and the usage limits that the agent reports.
+**Agent Info** in the **+** menu shows the session and how full the context is. With Claude Code, 100% is the size at which it compacts the context, and not the whole context window. When the agent reports them, **Agent Info** also shows the usage limits and the cost of the session.
 
 [Permissions and Approvals](/docs/agents/permissions/) explains the mode, **Smart permissions**, and **Bypass permissions**.
 

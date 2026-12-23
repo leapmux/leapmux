@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: f5a65c0c1f6fee57d26b5392a41a28002f58dad5
+source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -90,7 +90,7 @@ composer 下方的状态栏显示智能体的分支、模型、推理强度和�
 
 大多数更改会立即生效。对于少数设置，LeapMux 会重启智能体的程序，对话会继续。
 
-**+** 菜单中的 **Agent Info** 显示会话信息、上下文的占用程度，以及智能体报告的用量限额。
+**+** 菜单中的 **Agent Info** 显示会话信息和上下文的占用程度。对于 Claude Code，100% 表示开始压缩上下文时的大小，而不是整个上下文窗口。如果智能体报告用量限额和会话费用，**Agent Info** 也会显示它们。
 
 [权限与审批](/docs/agents/permissions/)介绍了模式、**Smart permissions** 和 **Bypass permissions**。
 

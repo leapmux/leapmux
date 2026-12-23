@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: f5a65c0c1f6fee57d26b5392a41a28002f58dad5
+source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -90,7 +90,7 @@ La barre d’état située sous le composer affiche la branche, le modèle, le n
 
 La plupart des modifications s’appliquent immédiatement. Pour quelques paramètres, LeapMux redémarre le programme de l’agent, et la conversation continue.
 
-Dans le menu **+**, **Agent Info** affiche la session, le taux de remplissage du contexte et les limites d’utilisation que l’agent indique.
+Dans le menu **+**, **Agent Info** affiche la session et le taux de remplissage du contexte. Avec Claude Code, 100 % correspond à la taille à laquelle il compacte le contexte, et non à toute la fenêtre de contexte. Lorsque l’agent les indique, **Agent Info** affiche aussi les limites d’utilisation et le coût de la session.
 
 La page [Autorisations et approbations](/docs/agents/permissions/) décrit le mode, **Smart permissions** et **Bypass permissions**.
 

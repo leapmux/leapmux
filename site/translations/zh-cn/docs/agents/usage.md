@@ -3,7 +3,7 @@ title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
 weight: 7
-source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
+source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。
@@ -56,6 +56,8 @@ source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
 ## 查看单段对话 {#look-into-one-conversation}
 
 选择 **Sessions**，然后点击某个会话以查看其轮次。每个轮次都会列出模型、token 和费用。子智能体在启动它的轮次下方有单独的行，LeapMux 不会重复计算其 token。
+
+Hermes 只保存会话中每个模型的总量。因此，Hermes 会话显示的是这些总量而不是轮次，LeapMux 会将其计入第一次请求的当天。
 
 点击 **Jump** 可前往聊天中的某个轮次，点击 **Open Child** 可打开子智能体的标签页。
 

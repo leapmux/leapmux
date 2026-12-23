@@ -3,7 +3,7 @@ title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
 weight: 7
-source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
+source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.
@@ -56,6 +56,8 @@ Unter der Grafik folgen **Cache hit rate** und vier weitere Gesamtwerte. Die Tab
 ## Eine einzelne Unterhaltung untersuchen {#look-into-one-conversation}
 
 Wählen Sie **Sessions** aus und klicken Sie auf eine Sitzung, um ihre Durchgänge zu sehen. Zu jedem Durchgang sehen Sie das Modell, die Tokens und die Kosten. Ein Subagent hat eigene Zeilen unter dem Durchgang, der ihn gestartet hat, und LeapMux zählt seine Tokens nicht doppelt.
+
+Hermes speichert nur die Summen je Modell einer Sitzung. Eine Hermes-Sitzung zeigt deshalb diese Summen statt ihrer Durchgänge, und LeapMux rechnet sie dem Tag der ersten Anfrage zu.
 
 Klicken Sie auf **Jump**, um zu einem Durchgang im Chat zu gehen, oder auf **Open Child**, um den Tab eines Subagents zu öffnen.
 

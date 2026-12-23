@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: f5a65c0c1f6fee57d26b5392a41a28002f58dad5
+source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -90,7 +90,7 @@ La barra de estado situada debajo del composer muestra la rama, el modelo, el ni
 
 La mayoría de los cambios se aplican de inmediato. En el caso de unos pocos ajustes, LeapMux reinicia el programa del agente, y la conversación continúa.
 
-**Agent Info**, en el menú **+**, muestra la sesión, qué parte del contexto está ocupada y los límites de uso que indica el agente.
+**Agent Info**, en el menú **+**, muestra la sesión y qué parte del contexto está ocupada. En Claude Code, el 100 % es el tamaño a partir del cual el agente compacta el contexto, y no toda la ventana de contexto. Cuando el agente los indica, **Agent Info** también muestra los límites de uso y el costo de la sesión.
 
 La página [Permisos y aprobaciones](/docs/agents/permissions/) explica el modo, **Smart permissions** y **Bypass permissions**.
 
