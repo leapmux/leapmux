@@ -7,12 +7,13 @@ import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { cssAttributeValue } from '../helpers/cssAttribute'
+import { withExtraClients } from '../helpers/multiClient'
 import { nativeAgentById, selectedAgentTabId } from '../helpers/nativeScenario'
 import { spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { backgroundTasksSection, expectNoRegistryRows, expectRowBecomesFinal, expectSectionPersists, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
 import { tabIdSelector } from '../helpers/tabSelectors'
-import { ASSISTANT_BUBBLE_SELECTOR, expectAgentTabCount, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
+import { ASSISTANT_BUBBLE_SELECTOR, expectAgentTabCount, loginViaToken, openWorkspace, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
 
 /**
  * Spawn one subagent through the script, wait until its row is final, and open
@@ -178,6 +179,41 @@ claudeTest.describe('subagent background tasks for Claude', () => {
     await expect(tabById(page, survivor.id)).toBeVisible()
     await expect(page.getByTestId('floating-window')).toHaveCount(0)
     await expect.poll(() => floatingWindowIds(cli, workspaceId)).toEqual([])
+  })
+
+  claudeTest('a transcript tab keeps its title in another browser when it closes and returns', async ({ authenticatedWorkspace, browser, page, leapmuxServer, modelScript }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { workspaceId } = authenticatedWorkspace
+    const { parentTabId, childTabId } = await openScriptedTranscript({ page, modelScript, leapmuxServer }, 'title')
+    await expect(tabById(page, childTabId)).toContainText('Write about the title')
+
+    await withExtraClients(browser, leapmuxServer, 1, async ([second]) => {
+      await loginViaToken(second, leapmuxServer.adminToken)
+      await openWorkspace(second, workspaceId)
+      await tabById(second, parentTabId).click()
+      await expect(tabById(second, childTabId)).toContainText('Write about the title')
+
+      // Neither browser may show the transcript when it returns. A browser that
+      // shows it advances its read position, and the Worker answers with the
+      // state that this test must not depend on. So the CLI places the tab, and
+      // this browser selects the root first: a tile selects its remembered tab
+      // again when that tab returns.
+      await tabById(page, parentTabId).click()
+      await tabById(page, childTabId).getByTestId('tab-close').click()
+      await expect(tabById(page, childTabId)).toHaveCount(0)
+      await expect(tabById(second, childTabId)).toHaveCount(0)
+      await runCLI(cli, [
+        'agent',
+        'open-tab',
+        childTabId,
+        '--workspace',
+        workspaceId,
+      ])
+      for (const client of [page, second]) {
+        await expect(tabById(client, childTabId)).toContainText('Write about the title')
+        await expect(tabById(client, childTabId)).toHaveAttribute('aria-selected', 'false')
+      }
+    })
   })
 
   claudeTest('closing a native transcript alone in a floating window removes the window', async ({ authenticatedWorkspace, page, leapmuxServer, modelScript }) => {

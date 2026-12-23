@@ -392,7 +392,7 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 						if w.Call(ctx, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, &leapmuxv1.GetTabPayloadRequest{TabId: id}, &resp) != nil {
 							return nil
 						}
-						if title, known := viewerTabTitle(viewer.GetTabType(), resp.GetPayload()); known {
+						if title, known := viewerTabTitle(viewer.GetTabType(), resp.GetPayload(), resp.GetArtifactDetails()); known {
 							mu.Lock()
 							res.details[id] = tabDetail{Title: title, Payload: resp.GetPayload()}
 							mu.Unlock()
@@ -443,8 +443,9 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 }
 
 // viewerTabTitle derives labels from the same private payloads the browser
-// uses. A missing or unexpected payload leaves the title unknown.
-func viewerTabTitle(kind leapmuxv1.TabType, payload *leapmuxv1.TabPayload) (string, bool) {
+// uses. details describes the revision of an ARTIFACT payload. A missing or
+// unexpected payload leaves the title unknown, and so do missing details.
+func viewerTabTitle(kind leapmuxv1.TabType, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails) (string, bool) {
 	if file := payload.GetFile(); kind == leapmuxv1.TabType_TAB_TYPE_FILE && file != nil {
 		if title := fileTabBasename(file.GetFilePath()); title != "" {
 			return title, true
@@ -457,8 +458,8 @@ func viewerTabTitle(kind leapmuxv1.TabType, payload *leapmuxv1.TabPayload) (stri
 		}
 		return "Image", true
 	}
-	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && payload.GetArtifact() != nil {
-		return "Artifact", true
+	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && payload.GetArtifact() != nil && details != nil {
+		return details.GetTitle(), true
 	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS && payload.GetArtifactLibrary() != nil {
 		return "Artifacts", true

@@ -9,7 +9,7 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalProgressSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
-import { AgentStateLevelSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { AgentStateLevelSchema, ArtifactTabDetailsSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { inRoot } from '~/test-support/async'
@@ -652,6 +652,71 @@ describe('tabMetadata', () => {
       m.patch('a1', { title: 'A' })
       m.dropTabs(new Set(['ghost', 'a1']))
       expect(m.get('a1')).toBeUndefined()
+    })
+
+    describe('for a subagent', () => {
+      const child = (title: string) => create(AgentStateLevelSchema, { agentId: 'child', parentAgentId: 'root', title })
+
+      it('keeps the Worker state and clears what belongs to the closed view', () => {
+        const m = createTabMetadataStore()
+        m.applyAgentStateLevel('w1', child('Review'))
+        m.patch('child', {
+          attentionEvent: { kind: 'completed', at: 1 },
+          inspectedRoot: '/elsewhere',
+        })
+        m.touchMru('child')
+        expect(localStorageGet(KEY_TAB_MRU)).toEqual({ child: 1 })
+
+        m.dropTabs(new Set(['child']))
+
+        const row = m.get('child')
+        expect(row).toMatchObject({ title: 'Review', parentAgentId: 'root', hydrated: true })
+        expect(row).not.toHaveProperty('mru')
+        expect(row).not.toHaveProperty('attentionEvent')
+        expect(row).not.toHaveProperty('inspectedRoot')
+        expect(localStorageGet(KEY_TAB_MRU) ?? {}).toEqual({})
+        expect(m.getCachedTitle('child')).toBe('Review')
+      })
+
+      it('still lets the Worker update and remove the row', () => {
+        const m = createTabMetadataStore()
+        m.applyAgentStateLevel('w1', child('Review'))
+        m.dropTabs(new Set(['child']))
+
+        m.applyAgentStateLevel('w1', child('Review again'))
+        expect(m.get('child')?.title).toBe('Review again')
+        m.removeAgentState('w1', 'child')
+        expect(m.get('child')).toBeUndefined()
+        expect(m.getCachedTitle('child')).toBeUndefined()
+      })
+
+      // Nothing would ever reclaim such a row, because the Worker sends a
+      // removal only for an agent that it reported.
+      it('drops a row that this client seeded and no Worker reported', () => {
+        const m = createTabMetadataStore()
+        m.patch('child', { title: 'Review', parentAgentId: 'root' })
+        m.dropTabs(new Set(['child']))
+        expect(m.get('child')).toBeUndefined()
+      })
+
+      it('drops a row that the Worker already removed and this client wrote again', () => {
+        const m = createTabMetadataStore()
+        m.applyAgentStateLevel('w1', child('Review'))
+        m.removeAgentState('w1', 'child')
+        m.patch('child', { title: 'Late', parentAgentId: 'root' })
+        m.dropTabs(new Set(['child']))
+        expect(m.get('child')).toBeUndefined()
+      })
+
+      it('drops an ordinary agent in the same call', () => {
+        const m = createTabMetadataStore()
+        m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'root', title: 'Root' }))
+        m.applyAgentStateLevel('w1', child('Review'))
+        m.dropTabs(new Set(['root', 'child']))
+        expect(m.get('root')).toBeUndefined()
+        expect(m.getCachedTitle('root')).toBeUndefined()
+        expect(m.get('child')?.title).toBe('Review')
+      })
     })
   })
 
@@ -1713,6 +1778,37 @@ describe('tabPayloadMetadata', () => {
     m.patch('f1', tabPayloadMetadata({ kind: 'file', workingDir: '/repo', filePath: '/repo/a.ts' }))
     m.patch('f1', tabPayloadMetadata({ kind: 'file', workingDir: '', filePath: '' }))
     expect(m.get('f1')).toMatchObject({ filePath: '/repo/a.ts', workingDir: '/repo' })
+  })
+
+  describe('for an artifact payload', () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'a1', revisionId: 'r1' },
+      source: {
+        reference: { case: 'tabId', value: 'viewer' },
+      },
+    })
+
+    it('maps the details that the Worker sent, and an empty origin as the answer', () => {
+      expect(tabPayloadMetadata({
+        kind: 'artifact',
+        workingDir: '',
+        address,
+        details: create(ArtifactTabDetailsSchema, { title: 'Rollout plan', ordinal: 2n }),
+      })).toEqual({
+        hydrated: true,
+        artifactAddress: address,
+        title: 'Rollout plan',
+        artifactRevisionOrdinal: 2n,
+        artifactOriginAgentId: '',
+      })
+    })
+
+    it('says nothing about the title when the details are absent', () => {
+      const m = createTabMetadataStore()
+      m.patch('viewer', { title: 'Rollout plan' })
+      m.patchPayload('viewer', tabPayloadMetadata({ kind: 'artifact', workingDir: '', address }))
+      expect(m.get('viewer')).toEqual({ hydrated: true, artifactAddress: address, title: 'Rollout plan' })
+    })
   })
 
   it('maps an image payload to its reference and its title', () => {

@@ -607,9 +607,26 @@ message BrowserTabPayload {
   BrowserArtifactDocument initial_document = 8;
 }
 
+// ArtifactTabDetails describes the revision that an ARTIFACT tab displays, so
+// a client can label the tab before it loads the revision. An ARTIFACT payload
+// is an address that the client supplies, so it cannot carry them. The Worker
+// reads them from its artifact tables for each event and reply, and never
+// stores them with the payload.
+message ArtifactTabDetails {
+  // The title of the revision. Never empty.
+  string title = 1;
+  // The version number of the revision within its artifact, from 1.
+  uint64 ordinal = 2;
+  // The agent whose transcript shows the revision. Empty when no saved message
+  // shows it.
+  string origin_agent_id = 3;
+}
+
 message TabPayloadRegistered {
   string tab_id = 1;
   TabPayload payload = 2;
+  // Set for an ARTIFACT payload only.
+  ArtifactTabDetails artifact_details = 3;
 }
 
 message ArtifactRevisionsChanged {
@@ -644,6 +661,8 @@ message GetTabPayloadResponse {
   // rather than OK with an unset payload, so a reader that sees this field
   // absent is reading a payload branch its build does not know.
   TabPayload payload = 1;
+  // Set for an ARTIFACT payload only.
+  ArtifactTabDetails artifact_details = 2;
 }
 
 message SetQuakePanelRequest {

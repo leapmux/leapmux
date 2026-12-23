@@ -332,10 +332,14 @@ export type { FileDiffBase, FileViewMode }
 /**
  * The metadata patch a decoded `TabPayload` implies.
  *
- * Two callers write it -- the private-event stream (bootstrap replay and live
- * updates) and the one-shot hydrator a late joiner runs -- and they must agree
- * field for field, because both mark the tab `hydrated` and whichever runs
- * second is what the tab keeps.
+ * Three callers write it -- the private-event stream (bootstrap replay and live
+ * updates), the optimistic creation of a tab, and the read of the tab that an
+ * artifact link refers to -- and they must agree field for field, because each
+ * marks the tab `hydrated` and whichever runs last is what the tab keeps.
+ *
+ * An ARTIFACT payload is only an address. Its title, version number, and source
+ * agent come from the details that the Worker sends beside it. Without details,
+ * the patch says nothing about them.
  *
  * Empty proto strings of a FILE or an IMAGE payload map to ABSENCE (via
  * assignDefined) rather than `''` because they arrive as proto3 fields: an
@@ -345,9 +349,15 @@ export type { FileDiffBase, FileViewMode }
  */
 export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
   const shared: TabMetadata = { hydrated: true }
-  if (payload.kind === 'artifact')
-    return { ...shared, artifactAddress: payload.address }
   switch (payload.kind) {
+    case 'artifact':
+      shared.artifactAddress = payload.address
+      if (payload.details) {
+        shared.title = payload.details.title
+        shared.artifactRevisionOrdinal = payload.details.ordinal
+        shared.artifactOriginAgentId = payload.details.originAgentId
+      }
+      return shared
     case 'artifactLibrary':
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)
       return shared
@@ -1023,6 +1033,19 @@ export function createTabMetadataStore() {
     persistMru.persist(state.byTabId)
   }
 
+  /**
+   * Whether `tabId` is a subagent that its Worker still reports as open.
+   *
+   * The Worker ends that report with `AgentStateRemoved`, or by leaving the
+   * agent out of its next bootstrap. See `dropTabs`.
+   */
+  const isOpenSubagent = (tabId: string): boolean => {
+    const workerId = ownerWorkerByTabId.get(tabId)
+    return workerId !== undefined
+      && Boolean(state.byTabId[tabId]?.parentAgentId)
+      && workerAgents.get(workerId)?.has(tabId) === true
+  }
+
   const clearWorkerTrackingForFlatRemoval = (tabIds: Iterable<string>) => {
     for (const tabId of tabIds) {
       const workerId = ownerWorkerByTabId.get(tabId)
@@ -1294,7 +1317,8 @@ export function createTabMetadataStore() {
     },
 
     /**
-     * Drop metadata for every tab id in `retired`.
+     * Drop metadata for every tab id in `retired`, except the Worker-sourced
+     * state of a subagent that is still open.
      *
      * States what to DELETE, not what to keep, and that direction is the point:
      * a row the caller has formed no opinion about is never collateral. The one
@@ -1310,19 +1334,37 @@ export function createTabMetadataStore() {
      * so it could still say "already answered" for a row that is gone -- and
      * the FILE hydrator, reading that, would never ask again, stranding the tab
      * with no path for the life of the page.
+     *
+     * A subagent that its Worker still reports as open keeps its row and loses
+     * only the fields of the closed view. Its tab id is its agent id, so the
+     * same id can return to the layout, and closing its tab leaves the agent
+     * open. The Worker sends an agent's state when the state changes, never
+     * because a tab returned, so a dropped row would leave the returned tab
+     * with the generic `Agent` label. The Worker's own removal ends the row.
+     * Every other tab id leaves the layout for good.
      */
     dropTabs(retired: Set<string>) {
       if (retired.size === 0)
         return
-      clearWorkerTrackingForFlatRemoval(retired)
+      const openSubagents = [...retired].filter(isOpenSubagent)
+      const ended = new Set(retired)
+      for (const tabId of openSubagents)
+        ended.delete(tabId)
+      clearWorkerTrackingForFlatRemoval(ended)
       batch(() => {
         setState(produce((s) => {
-          for (const tabId of retired)
+          for (const tabId of ended)
             delete s.byTabId[tabId]
+          for (const tabId of openSubagents) {
+            const row = s.byTabId[tabId]!
+            delete row.mru
+            delete row.attentionEvent
+            delete row.inspectedRoot
+          }
         }))
-        deleteCachedTitles(retired)
+        deleteCachedTitles(ended)
       })
-      for (const tabId of retired)
+      for (const tabId of ended)
         forgetLiveEpochs(tabId)
       persistMru.persist(state.byTabId)
     },

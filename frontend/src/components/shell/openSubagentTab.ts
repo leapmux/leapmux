@@ -19,7 +19,7 @@ export interface OpenSubagentTabDeps {
   /** Whether a tile belongs to a projected floating window (in addition to `layoutStore.hasProjectedTile`). */
   hasFloatingTile?: (tileId: string) => boolean
   selection: Pick<TabSelectionStore, 'activeKeyForTile'>
-  metadata: Pick<TabMetadataStore, 'patch'>
+  metadata: Pick<TabMetadataStore, 'get' | 'patch'>
   /** Layout snapshot for consistency with shell callers. */
   speculativeTabs?: () => Readonly<Record<string, LayoutTab | undefined>>
   revealTab: (tab: AgentTab) => void
@@ -92,9 +92,13 @@ export async function openSubagentTab(
     })
     if (published.tab?.tabId !== childAgentId || published.tab.tabType !== TabType.AGENT)
       throw new Error('The Worker did not confirm the tab of this subagent.')
-    metadata.patch(childAgentId, buildMetadata(item, parent?.workerId === workerId
-      ? parent
-      : owner))
+    // The Worker's own state is authoritative. The title of `item` is the
+    // description of the spawn, so it would undo a rename of the subagent.
+    if (!metadata.get(childAgentId)?.hydrated) {
+      metadata.patch(childAgentId, buildMetadata(item, parent?.workerId === workerId
+        ? parent
+        : owner))
+    }
     createRoot((dispose) => {
       const deadline = setTimeout(dispose, 30_000)
       createEffect(() => {

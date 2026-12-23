@@ -124,10 +124,60 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 }
 
 // publishRegistered uses the store's configured bus after persistence commits.
+//
+// A failure to read the details of an ARTIFACT payload does not hold back the
+// event, because a client opens the tab from the payload alone. The next
+// bootstrap reads the details again.
 func (s *TabPayloadStore) publishRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload) {
-	if s.events != nil {
-		s.events.PublishTabPayloadRegistered(owner, tabID, payload)
+	if s.events == nil {
+		return
 	}
+	details, err := s.artifactDetails(bgCtx(), owner, payload)
+	if err != nil {
+		slog.Warn("tab payload: read the artifact details of an event", "tab_id", tabID, "error", err)
+	}
+	s.events.PublishTabPayloadRegistered(owner, tabID, payload, details[artifactRevisionID(payload)])
+}
+
+// artifactRevisionID is the revision that an ARTIFACT payload shows, and "" for
+// every other payload.
+func artifactRevisionID(payload *leapmuxv1.TabPayload) string {
+	return payload.GetArtifact().GetRef().GetRevisionId()
+}
+
+// artifactDetails reads what labels the ARTIFACT tabs among payloads, keyed by
+// revision id. It sends no query when none of them is an ARTIFACT payload.
+func (s *TabPayloadStore) artifactDetails(ctx context.Context, owner userid.UserID, payloads ...*leapmuxv1.TabPayload) (map[string]*leapmuxv1.ArtifactTabDetails, error) {
+	var revisionIDs []string
+	for _, payload := range payloads {
+		if revisionID := artifactRevisionID(payload); revisionID != "" {
+			revisionIDs = append(revisionIDs, revisionID)
+		}
+	}
+	if len(revisionIDs) == 0 {
+		return nil, nil
+	}
+	ownerID, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return nil, errArtifactAccess
+	}
+	rows, err := s.q.ListArtifactRevisionLabels(ctx, db.ListArtifactRevisionLabelsParams{
+		OwnerUserID: ownerID, RevisionIds: revisionIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the labels of artifact revisions: %w", err)
+	}
+	origins, err := batchArtifactOrigins(ctx, s.q, owner, revisionIDs, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list the origins of artifact revisions: %w", err)
+	}
+	details := make(map[string]*leapmuxv1.ArtifactTabDetails, len(rows))
+	for _, row := range rows {
+		details[row.ID] = &leapmuxv1.ArtifactTabDetails{
+			Title: row.Title, Ordinal: uint64(row.Ordinal), OriginAgentId: origins[row.ID].GetAgentId(),
+		}
+	}
+	return details, nil
 }
 
 // tabPayloadType maps a payload's oneof case to the TabType it belongs to, and
@@ -455,7 +505,8 @@ func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.Use
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*leapmuxv1.WorkerStateUpdate, 0, len(rows))
+	tabIDs := make([]string, 0, len(rows))
+	payloads := make([]*leapmuxv1.TabPayload, 0, len(rows))
 	for _, r := range rows {
 		payload, err := decodeTabPayload(r.Payload)
 		if err != nil {
@@ -464,14 +515,16 @@ func (s *TabPayloadStore) SnapshotForOwner(ctx context.Context, owner userid.Use
 			slog.Warn("tab payload snapshot: decode failed", "tab_id", r.TabID, "error", err)
 			continue
 		}
-		out = append(out, &leapmuxv1.WorkerStateUpdate{
-			Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
-				TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
-					TabId:   r.TabID,
-					Payload: payload,
-				},
-			},
-		})
+		tabIDs = append(tabIDs, r.TabID)
+		payloads = append(payloads, payload)
+	}
+	details, err := s.artifactDetails(ctx, owner, payloads...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*leapmuxv1.WorkerStateUpdate, len(payloads))
+	for i, payload := range payloads {
+		out[i] = tabPayloadRegisteredUpdate(tabIDs[i], payload, details[artifactRevisionID(payload)])
 	}
 	return out, nil
 }

@@ -609,6 +609,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 
 	releaseWorktree()
+	svc.publishAgentTreeState(bgCtx(), agentID)
 	runtime.releaseSource = releaseSource
 	releaseSource = nil
 	svc.finishAgentCreation(op, sender, dbAgent, runtime, startupCtx, startupHandle)

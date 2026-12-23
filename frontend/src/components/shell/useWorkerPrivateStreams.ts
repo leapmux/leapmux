@@ -285,8 +285,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
     prevOwnerTenant = ownerTenant
     if (!previous)
       return
-    for (const id of Object.keys(previous)) {
-      if (!(id in state.tabs))
+    for (const [id, record] of Object.entries(previous)) {
+      // A subagent outlives its tab, and the same id can return to the layout.
+      // Its Worker state must stay current while no tab shows it.
+      if (!(id in state.tabs) && !record.nativeRootAgentId)
         markTabRetired(id)
     }
     for (const id of [...retiredTabIds]) {
@@ -505,8 +507,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       // Option 1b Worker-owned state (agents, terminals, tab_attention, and
       // tab payloads) may arrive before Hub layout placement and must never be
       // discarded for absent layout records unless the tab was already seen
-      // live and retired. If the layout has a record for `tabId`, require
-      // matching type and Worker.
+      // live and retired. A closed subagent view does not retire its agent. If
+      // the layout has a record for `tabId`, require matching type and Worker.
       const acceptsWorkerTabState = (tabId: string, type: TabType) => {
         if (!isCurrent())
           return false

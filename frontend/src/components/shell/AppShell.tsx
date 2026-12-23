@@ -2358,8 +2358,8 @@ export const AppShell: Component = () => {
         ? sourceTabFor(link)
         : undefined)
       if (source) {
-        const { payload } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
-        const pin = tabPayloadView(payload)
+        const { payload, artifactDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
+        const pin = tabPayloadView(payload, artifactDetails)
         if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId)
           return false
         tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))
