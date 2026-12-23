@@ -48,7 +48,7 @@ type capturedShot struct {
 	CaptureBeyondViewport bool `json:"captureBeyondViewport"`
 }
 
-// appliesLayout reports whether the capture is the one of setScrollbarsHidden,
+// appliesLayout reports whether the capture is the one of hideScrollbarsNow,
 // which only makes Chromium lay the page out again.
 func (s capturedShot) appliesLayout() bool {
 	return s.CaptureBeyondViewport && s.Clip.Width == 1 && s.Clip.Height == 1
@@ -741,7 +741,8 @@ func TestScreenshotPausesScreencastAroundCapture(t *testing.T) {
 
 // scrollbarPage is a fake page whose vertical scrollbar takes 15 of 1000 CSS
 // px. Like Chromium, it applies Emulation.setScrollbarsHidden only with the
-// next capture beyond the viewport.
+// next capture beyond the viewport, and that capture leaves the scrollbars
+// hidden until Emulation.clearDeviceMetricsOverride.
 type scrollbarPage struct {
 	mu            sync.Mutex
 	hidden        bool
@@ -771,6 +772,14 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		sp.hidden = p.Hidden
 		return nil, nil
 	})
+	f.server.hook("Emulation.clearDeviceMetricsOverride", func(json.RawMessage) (any, error) {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		if !sp.hidden {
+			sp.appliedHidden = false
+		}
+		return nil, nil
+	})
 	f.server.hook("Page.captureScreenshot", func(params json.RawMessage) (any, error) {
 		var shot capturedShot
 		if err := json.Unmarshal(params, &shot); err != nil {
@@ -778,7 +787,9 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		}
 		sp.mu.Lock()
 		if shot.CaptureBeyondViewport {
-			sp.appliedHidden = sp.hidden
+			// Chromium hides the scrollbars for the capture and leaves them
+			// hidden afterwards, even when setScrollbarsHidden is false.
+			sp.appliedHidden = true
 		}
 		if shot.appliesLayout() {
 			sp.mu.Unlock()

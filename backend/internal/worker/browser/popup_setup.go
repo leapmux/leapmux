@@ -89,12 +89,14 @@ func (s *Session) preparePopup(opening *pageOpening) (*Page, error) {
 		// Apply the latest viewport before publishing the popup.
 		viewport = proto.CloneOf(s.viewport)
 		s.mu.Unlock()
-		if err := p.proc.conn.Call(setupCtx, p.sessionID, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(viewport), nil); err != nil {
+		params := deviceMetrics(viewport)
+		if err := p.proc.conn.Call(setupCtx, p.sessionID, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
 			if cause := context.Cause(setupCtx); cause != nil {
 				return p, cause
 			}
 			return p, err
 		}
+		p.rememberMetricsOverride(params)
 	}
 }
 
