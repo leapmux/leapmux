@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func relayTestFrame(id uint64) *leapmuxv1.ChannelMessage {
@@ -282,6 +285,42 @@ func TestRelayWriter_ShedsTheOverflowingChannelAndKeepsTheConnection(t *testing.
 // A frame with no channel id belongs to no channel, so its backlog has no
 // channel to blame: the connection lane is never shed, and the writer gives up
 // on the whole connection as it always did.
+// The configuration reference tells an operator to search the log for these reasons, and to
+// raise relay_bytes for the first one only.
+//
+// Not parallel, because the test captures the default logger.
+func TestRelayWriter_LogsWhyItShedAChannel(t *testing.T) {
+	budget := config.ResolveRelayQueueMemoryBudget(4<<20, memlimit.Basis{Bytes: 1 << 30})
+	for _, tt := range []struct {
+		name    string
+		clients int
+		reason  sendq.GiveUpReason
+	}{
+		{"too many connections for the memory", 16, sendq.GiveUpPoolPressure},
+		{"one slow client", 1, sendq.GiveUpOverBudget},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := testutil.CaptureDefaultLogger(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			pool := sendq.NewPool(budget.PoolConfig())
+			sheds := &shedRecorder{}
+			writers := make([]*relayWriter, tt.clients)
+			for i := range writers {
+				writers[i] = newRelayWriter(ctx, pool, parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", fmt.Sprintf("conn-%d", i))
+				parkTheDrain(t, writers[i])
+			}
+			// Every client falls behind at the same rate, until one channel is shed.
+			for i := 0; !strings.Contains(logs.String(), "channel relay shed a channel"); i++ {
+				_ = writers[i%len(writers)].enqueue(relayFrameOfSize(uint64(i), 64<<10))
+				require.Less(t, i, 1<<12, "no channel was shed")
+			}
+			sheds.waitFor(t, 1)
+			assert.Contains(t, logs.String(), "reason="+tt.reason.Label())
+		})
+	}
+}
+
 func TestRelayWriter_DisconnectsAClientWhoseBacklogHasNoChannel(t *testing.T) {
 	t.Parallel()
 
@@ -740,7 +779,7 @@ func TestRelayWriter_AWedgedTabDoesNotDropAHealthyOne(t *testing.T) {
 		}
 	})
 	for pool.Used() < int64(8<<20) {
-		m := pool.AttachShared(func(error) bool { return true })
+		m := pool.AttachShared(func(error) {})
 		ballast = append(ballast, m)
 		if m.Admit(1<<20, 1<<20) != sendq.Admitted {
 			break

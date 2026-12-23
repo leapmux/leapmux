@@ -12,11 +12,10 @@ import (
 // noEvict is the member hook for pool tests that never exercise reclaiming.
 // Failing loudly rather than silently ignoring the call keeps a test that
 // accidentally triggers an eviction from passing for the wrong reason.
-func noEvict(tb testing.TB) func(error) bool {
+func noEvict(tb testing.TB) func(error) {
 	tb.Helper()
-	return func(error) bool {
+	return func(error) {
 		tb.Error("evict called by a test that should not reclaim")
-		return false
 	}
 }
 
@@ -47,9 +46,8 @@ func TestPoolRefuseAskerNeverNominatesAPeer(t *testing.T) {
 
 	// A hog holding far more than the asker: under evict-largest this is exactly
 	// the member relieve would tear down.
-	hog := p.Attach(func(error) bool {
+	hog := p.Attach(func(error) {
 		t.Error("a refuse-asker pool must never evict a peer")
-		return false
 	})
 	require.Equal(t, Admitted, hog.charge(4<<20, 0))
 
@@ -59,7 +57,6 @@ func TestPoolRefuseAskerNeverNominatesAPeer(t *testing.T) {
 	assert.Equal(t, relieveNoHog, asker.relieve(capacity, 0, new(reclaimHistory)),
 		"the asker must be told to shed itself, not handed somebody else's memory -- "+
 			"and it is well inside its floor, so its own backlog is not the finding")
-	assert.Equal(t, int64(0), p.Evictions(), "and nothing may be counted as evicted")
 	assert.Equal(t, int64(4<<20), hog.Charged(), "the hog keeps every byte it held")
 }
 
@@ -100,9 +97,8 @@ func TestPoolDefaultsToEvictLargest(t *testing.T) {
 	p := NewPool(PoolConfig{Capacity: capacity, MinFloor: 1 << 10, MaxFloor: 1 << 10})
 
 	evicted := make(chan struct{}, 1)
-	hog := p.Attach(func(error) bool {
+	hog := p.Attach(func(error) {
 		evicted <- struct{}{}
-		return true
 	})
 	require.Equal(t, Admitted, hog.charge(4<<20, 0))
 
@@ -113,7 +109,6 @@ func TestPoolDefaultsToEvictLargest(t *testing.T) {
 	default:
 		t.Fatal("the default policy must nominate the largest holder")
 	}
-	assert.Equal(t, int64(1), p.Evictions())
 }
 
 func TestPoolLoneWriterGetsAboutHalfTheCapacity(t *testing.T) {
@@ -186,7 +181,7 @@ func TestPoolDynamicBranchNeverExceedsCapacity(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			m := p.Attach(func(error) bool { return true })
+			m := p.Attach(func(error) {})
 			defer m.Detach()
 			for range 500 {
 				if m.charge(4096, 0) == Admitted {
@@ -206,7 +201,6 @@ func TestPoolDynamicBranchNeverExceedsCapacity(t *testing.T) {
 
 	assert.Zero(t, p.Used(), "every charge must be refunded exactly once")
 	assert.Zero(t, p.Members(), "every member must detach exactly once")
-	assert.Zero(t, p.Overcommits(), "the dynamic branch alone must not overcommit")
 }
 
 func TestPoolGuaranteesTheFloorUnderFullPressure(t *testing.T) {
@@ -223,7 +217,7 @@ func TestPoolGuaranteesTheFloorUnderFullPressure(t *testing.T) {
 	// floor at all.
 	hogs := make([]*PoolMember, 12)
 	for i := range hogs {
-		hogs[i] = p.Attach(func(error) bool { return true })
+		hogs[i] = p.Attach(func(error) {})
 	}
 	for progressed := true; progressed; {
 		progressed = false
@@ -274,8 +268,7 @@ func TestPoolFloorShrinksWithTheWriterCount(t *testing.T) {
 	assert.Equal(t, int64(2<<20), p.floor())
 
 	// Sixty-four writers: capacity/64 == 256 KiB is below MinFloor, so the
-	// floor stops shrinking. Past this point floors DO overcommit, which is
-	// what Overcommits() reports.
+	// floor stops shrinking. Past this point the floors take more than Capacity.
 	for range 56 {
 		p.Attach(noEvict(t))
 	}
@@ -344,13 +337,12 @@ func TestPoolRelieveReclaimsFromTheLargestHolder(t *testing.T) {
 
 	var evicted []string
 	var mu sync.Mutex
-	record := func(name string) func(error) bool {
-		return func(err error) bool {
+	record := func(name string) func(error) {
+		return func(err error) {
 			mu.Lock()
 			defer mu.Unlock()
 			assert.ErrorIs(t, err, ErrPoolPressure)
 			evicted = append(evicted, name)
-			return true
 		}
 	}
 
@@ -367,7 +359,6 @@ func TestPoolRelieveReclaimsFromTheLargestHolder(t *testing.T) {
 	// rather than a stale reading.
 	assert.Equal(t, relieveEvicted, small.relieve(capacity, 0, new(reclaimHistory)))
 	assert.Equal(t, []string{"large"}, evicted)
-	assert.Equal(t, int64(1), p.Evictions())
 }
 
 func TestPoolRelieveBlamesTheAskerWhenItIsTheLargest(t *testing.T) {
@@ -383,7 +374,6 @@ func TestPoolRelieveBlamesTheAskerWhenItIsTheLargest(t *testing.T) {
 	// asker's own backlog is the finding. A bystander must not be taken down
 	// for it.
 	assert.Equal(t, relieveAskerAtFault, hog.relieve(8<<20, 0, new(reclaimHistory)))
-	assert.Zero(t, p.Evictions())
 }
 
 func TestPoolRelieveWillNotEvictAWriterInsideItsFloor(t *testing.T) {
@@ -399,10 +389,9 @@ func TestPoolRelieveWillNotEvictAWriterInsideItsFloor(t *testing.T) {
 	// Reclaiming from it would make the floor a lie, so the honest answer is
 	// that the pool is undersized -- not that this connection misbehaved.
 	assert.Equal(t, relieveNoHog, asker.relieve(4<<20, 0, new(reclaimHistory)))
-	assert.Zero(t, p.Evictions())
 }
 
-func TestPoolCountsOvercommitsWhenFloorsExceedCapacity(t *testing.T) {
+func TestPoolGrantsEachFloorPastTheCapacity(t *testing.T) {
 	t.Parallel()
 
 	// Four writers each guaranteed a quarter... plus a fifth. The floor clamps
@@ -413,14 +402,12 @@ func TestPoolCountsOvercommitsWhenFloorsExceedCapacity(t *testing.T) {
 
 	members := make([]*PoolMember, 5)
 	for i := range members {
-		members[i] = p.Attach(func(error) bool { return true })
+		members[i] = p.Attach(func(error) {})
 	}
 	for _, m := range members {
 		require.Equal(t, Admitted, m.charge(1<<20, 0))
 	}
 
-	assert.Positive(t, p.Overcommits(),
-		"granting a floor the pool had no room for must be visible to an operator")
 	assert.Greater(t, p.Used(), int64(capacity))
 	// The overshoot is members x floor, NOT a second capacity: floor() clamps up
 	// to MinFloor, so every member past capacity/MinFloor is still promised a
@@ -432,8 +419,7 @@ func TestPoolCountsOvercommitsWhenFloorsExceedCapacity(t *testing.T) {
 
 // The floors are bounded by Capacity only while the pool can honour them all.
 // Past that the guarantee is per-member and the total grows with the connection
-// count -- which is the honest limit of what this type bounds, and the thing
-// Overcommits() exists to report.
+// count -- which is the honest limit of what this type bounds.
 func TestPoolFloorsOvershootWithTheMemberCount(t *testing.T) {
 	t.Parallel()
 
@@ -447,7 +433,7 @@ func TestPoolFloorsOvershootWithTheMemberCount(t *testing.T) {
 
 	held := make([]*PoolMember, members)
 	for i := range held {
-		held[i] = p.Attach(func(error) bool { return true })
+		held[i] = p.Attach(func(error) {})
 		require.Equal(t, Admitted, held[i].charge(floor, 0),
 			"member %d must still be granted the floor it was promised", i)
 	}
@@ -455,8 +441,6 @@ func TestPoolFloorsOvershootWithTheMemberCount(t *testing.T) {
 	assert.Equal(t, int64(members)*floor, p.Used())
 	assert.Equal(t, int64(8)*int64(capacity), p.Used(),
 		"eight times the budget, from members holding nothing but their guarantee")
-	assert.Positive(t, p.Overcommits(),
-		"the operator's only signal that the budget is past the count it can honour")
 
 	for _, m := range held {
 		m.Release(floor)
@@ -510,7 +494,7 @@ func TestPoolMemberCountAgreesWithTheMapItCounts(t *testing.T) {
 					return
 				default:
 				}
-				p.Attach(func(error) bool { return true }).Detach()
+				p.Attach(func(error) {}).Detach()
 			}
 		}()
 	}
@@ -593,7 +577,6 @@ func TestPoolRelieveDoesNotEvictOnStalePressure(t *testing.T) {
 	// between. Reclaiming on that stale reading would disconnect somebody for
 	// memory that is already there.
 	assert.Equal(t, relieveRaced, asker.relieve(1<<20, 0, new(reclaimHistory)))
-	assert.Zero(t, p.Evictions())
 }
 
 // --- Shared buffers: holding is not residency ----------------------------
@@ -660,7 +643,7 @@ func TestPoolAdmitRecordsResidencyEvenWhenItRefuses(t *testing.T) {
 	// settles at about half the capacity and leaves the pool with room.
 	hogs := make([]*PoolMember, 12)
 	for i := range hogs {
-		hogs[i] = p.Attach(func(error) bool { return true })
+		hogs[i] = p.Attach(func(error) {})
 	}
 	for progressed := true; progressed; {
 		progressed = false
@@ -839,8 +822,6 @@ func TestPoolAdmitSeparatesAnUnfittableFrameFromPressure(t *testing.T) {
 	assert.Equal(t, int64(capacity)+1, p.Used(),
 		"the refused buffer is resident until its holder drops it")
 	assert.Zero(t, m.Charged(), "but an unfittable frame is not held")
-	assert.Zero(t, p.Overcommits(),
-		"and it granted no floor, so it must not read as the budget being outgrown")
 
 	m.Release(0, capacity+1)
 	require.Zero(t, p.Used())
@@ -941,7 +922,7 @@ func TestPoolSharedChargesBalanceUnderRace(t *testing.T) {
 	p := NewPool(PoolConfig{Capacity: 1 << 20, MinFloor: 64 << 10, MaxFloor: 64 << 10})
 	handles := make([]*SharedMember, members)
 	for i := range handles {
-		handles[i] = p.AttachShared(func(error) bool { return true })
+		handles[i] = p.AttachShared(func(error) {})
 	}
 
 	var wg sync.WaitGroup
@@ -1146,7 +1127,7 @@ func TestPoolMaxFloorAdmitsOneLargestFrameOfItsClass(t *testing.T) {
 
 	fill := func(t *testing.T, p *Pool) *PoolMember {
 		t.Helper()
-		hog := p.Attach(func(error) bool { return true })
+		hog := p.Attach(func(error) {})
 		require.Equal(t, Admitted, hog.charge(hogHolds, 0))
 		require.Less(t, capacity-p.Used(), int64(frame),
 			"precondition: the dynamic branch alone must not be able to grant the frame")
@@ -1188,82 +1169,6 @@ func TestPoolMaxFloorAdmitsOneLargestFrameOfItsClass(t *testing.T) {
 	})
 }
 
-// Overcommits means "the pool granted a floor it did not have room for", and a
-// refusal grants nothing.
-//
-// Counting it before the admission test made every refused frame look like the
-// deployment outgrowing its budget -- which is the one thing the operator docs
-// tell the reader to answer by RAISING the budget, so a Hub shedding exactly as
-// designed advised the opposite of what it needed. Worse on the shared path: one
-// fanned-out frame refused by N subscribers counted N times, because each
-// refusal releases and the next member's Retain is again a 0->1 transition.
-func TestPoolAdmitCountsOvercommitsOnlyWhenItGrants(t *testing.T) {
-	t.Parallel()
-
-	const (
-		capacity = 1 << 20
-		floor    = 64 << 10
-	)
-
-	t.Run("a refusal that would cross capacity counts nothing", func(t *testing.T) {
-		t.Parallel()
-		p := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
-
-		hog := p.AttachShared(noEvict(t))
-		require.Equal(t, Admitted, hog.Admit(900<<10, 900<<10))
-		require.Zero(t, p.Overcommits(), "filling the pool inside its capacity is not an overcommit")
-
-		// used(900K) + resident(300K) crosses capacity, but the threshold --
-		// max(capacity-used, floor) = 124K -- refuses it. Nothing was granted.
-		newcomer := p.AttachShared(noEvict(t))
-		require.Equal(t, Pressure, newcomer.Admit(300<<10, 300<<10), "precondition: this must be refused")
-		assert.Zero(t, p.Overcommits(),
-			"a refused frame granted no floor, so it must not read as the budget being outgrown")
-	})
-
-	t.Run("an admission that crosses capacity still counts", func(t *testing.T) {
-		t.Parallel()
-		p := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
-
-		hog := p.AttachShared(noEvict(t))
-		require.Equal(t, Admitted, hog.Admit(990<<10, 990<<10))
-
-		// Inside the newcomer's guaranteed floor, so it is admitted -- and the
-		// pool had no room for that guarantee. THAT is the overcommit.
-		newcomer := p.AttachShared(noEvict(t))
-		require.Equal(t, Admitted, newcomer.Admit(40<<10, 40<<10))
-		assert.Equal(t, int64(1), p.Overcommits(),
-			"granting a floor past capacity is exactly what this counter is for")
-	})
-}
-
-// Evictions is what an operator reads as "connections disconnected to reclaim
-// memory", so it must count teardowns that actually reclaimed.
-//
-// The victim is chosen under the pool mutex and torn down after it is released,
-// and in that window it may have closed, given up, or simply drained to zero on
-// its own -- in which case its evict frees nothing.
-func TestPoolCountsOnlyEvictionsThatReclaimed(t *testing.T) {
-	t.Parallel()
-
-	const capacity = 8 << 20
-	p := NewPool(PoolConfig{Capacity: capacity, MinFloor: 1 << 10, MaxFloor: 1 << 10})
-
-	// A victim that reports it reclaimed nothing -- the shape of a member that
-	// had already given up by the time the scan reached it.
-	calls := 0
-	victim := p.Attach(func(error) bool {
-		calls++
-		return false
-	})
-	require.Equal(t, Admitted, victim.charge(4<<20, 0))
-
-	asker := p.Attach(noEvict(t))
-	assert.Equal(t, relieveEvicted, asker.relieve(capacity, 0, new(reclaimHistory)))
-	assert.Equal(t, 1, calls, "the victim must still be nominated")
-	assert.Zero(t, p.Evictions(), "but a teardown that freed nothing is not a reclaim")
-}
-
 // The reclaim loop terminates because a nominated victim cannot be nominated
 // again -- a property of the POOL, not of every member's callback discipline.
 //
@@ -1281,9 +1186,8 @@ func TestPoolDoesNotRenominateAVictimStillUnwinding(t *testing.T) {
 	// Signals teardown and returns, exactly like the subscriber queue: it keeps
 	// holding its bytes, because nothing has refunded them yet.
 	nominations := 0
-	slow := p.Attach(func(error) bool {
+	slow := p.Attach(func(error) {
 		nominations++
-		return true
 	})
 	require.Equal(t, Admitted, slow.charge(4<<20, 0))
 
@@ -1315,13 +1219,12 @@ func TestPoolStillReclaimsWhileAnEarlierTeardownUnwinds(t *testing.T) {
 	p := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
 
 	// Signals teardown and never refunds, so it stays marked for the whole test.
-	stuck := p.Attach(func(error) bool { return true })
+	stuck := p.Attach(func(error) {})
 	require.Equal(t, Admitted, stuck.charge(4<<20, 0))
 
 	runnerUpEvicts := 0
-	runnerUp := p.Attach(func(error) bool {
+	runnerUp := p.Attach(func(error) {
 		runnerUpEvicts++
-		return true
 	})
 	require.Equal(t, Admitted, runnerUp.charge(2<<20, 0))
 
@@ -1336,8 +1239,7 @@ func TestPoolStillReclaimsWhileAnEarlierTeardownUnwinds(t *testing.T) {
 
 // A victim that survives its eviction -- a Writer that shed lanes down to its
 // floor -- is not on its way out. Leaving it marked would exempt it from every
-// later scan, so its backlog could grow back without limit; counting it would
-// report a disconnect that never happened.
+// later scan, so its backlog could grow back without limit.
 func TestPoolClearsTheMarkOfAVictimThatSurvived(t *testing.T) {
 	t.Parallel()
 
@@ -1348,11 +1250,11 @@ func TestPoolClearsTheMarkOfAVictimThatSurvived(t *testing.T) {
 	p := NewPool(PoolConfig{Capacity: capacity, MinFloor: floor, MaxFloor: floor})
 	var victim *PoolMember
 	nominations := 0
-	victim = p.attachOwned(func(error) EvictOutcome {
+	victim = p.attachOwned(func(error) bool {
 		nominations++
 		// Shed down to the floor, as a Writer with lanes does.
 		victim.Release(victim.Charged() - floor)
-		return EvictOutcome{Reclaimed: true, Survived: true}
+		return true
 	})
 	require.Equal(t, Admitted, victim.charge(4<<20, 0))
 	asker := p.Attach(noEvict(t))
@@ -1364,7 +1266,6 @@ func TestPoolClearsTheMarkOfAVictimThatSurvived(t *testing.T) {
 	marked := victim.evicting
 	p.mu.Unlock()
 	assert.False(t, marked, "a victim that survived must be nominable again")
-	assert.Zero(t, p.Evictions(), "a victim that survived was not evicted")
 
 	assert.Equal(t, relieveNoHog, asker.relieve(capacity, 0, new(reclaimHistory)),
 		"a victim back at its floor is no hog, so the next scan finds nobody to reclaim from")
@@ -1372,20 +1273,19 @@ func TestPoolClearsTheMarkOfAVictimThatSurvived(t *testing.T) {
 	victim.Release(victim.Charged())
 }
 
-// Attach and AttachShared keep a bool evict. A member attached through either
-// has no lanes to shed, so its eviction never survives: the pool keeps its mark
-// and counts it.
+// A member attached through Attach or AttachShared has no lanes to shed, so it
+// never survives an eviction: the pool keeps its mark.
 func TestPoolNeverLetsAMemberWithoutLanesSurvive(t *testing.T) {
 	t.Parallel()
 
 	const capacity = 8 << 20
 	tests := []struct {
 		name   string
-		attach func(p *Pool, evict func(error) bool) (*member, func())
+		attach func(p *Pool, evict func(error)) (*member, func())
 	}{
 		{
 			name: "Attach",
-			attach: func(p *Pool, evict func(error) bool) (*member, func()) {
+			attach: func(p *Pool, evict func(error)) (*member, func()) {
 				m := p.Attach(evict)
 				require.Equal(t, Admitted, m.charge(4<<20, 0))
 				return m.member, func() { m.Release(m.Charged()) }
@@ -1393,7 +1293,7 @@ func TestPoolNeverLetsAMemberWithoutLanesSurvive(t *testing.T) {
 		},
 		{
 			name: "AttachShared",
-			attach: func(p *Pool, evict func(error) bool) (*member, func()) {
+			attach: func(p *Pool, evict func(error)) (*member, func()) {
 				m := p.AttachShared(evict)
 				require.Equal(t, Admitted, m.Admit(4<<20, 4<<20))
 				return m.member, func() { m.Release(m.Charged(), m.Charged()) }
@@ -1405,7 +1305,7 @@ func TestPoolNeverLetsAMemberWithoutLanesSurvive(t *testing.T) {
 			t.Parallel()
 			p := NewPool(PoolConfig{Capacity: capacity, MinFloor: 1 << 10, MaxFloor: 1 << 10})
 			// Signals teardown and returns, so its bytes are still held.
-			victim, release := tt.attach(p, func(error) bool { return true })
+			victim, release := tt.attach(p, func(error) {})
 			t.Cleanup(release)
 			asker := p.Attach(noEvict(t))
 
@@ -1414,7 +1314,6 @@ func TestPoolNeverLetsAMemberWithoutLanesSurvive(t *testing.T) {
 			marked := victim.evicting
 			p.mu.Unlock()
 			assert.True(t, marked, "a member without lanes is on its way out once nominated")
-			assert.Equal(t, int64(1), p.Evictions())
 		})
 	}
 }

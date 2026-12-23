@@ -180,7 +180,7 @@ type subscriberQueue struct {
 	member    *sendq.SharedMember
 }
 
-func newSubscriberQueue(pool *sendq.Pool, evict func(error) bool) *subscriberQueue {
+func newSubscriberQueue(pool *sendq.Pool, evict func(error)) *subscriberQueue {
 	return &subscriberQueue{
 		notify: make(chan struct{}, 1),
 		member: pool.AttachShared(evict),

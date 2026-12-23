@@ -160,10 +160,10 @@ func newRelayWriter(
 		// alone. A frame with no channel id is on the connection lane, which
 		// is never shed.
 		Lane: func(msg *leapmuxv1.ChannelMessage) string { return msg.GetChannelId() },
-		OnLaneShed: func(channelID string, frames int, bytes int64) {
+		OnLaneShed: func(channelID string, reason sendq.GiveUpReason, frames int, bytes int64) {
 			slog.Warn("channel relay shed a channel that held the most queued bytes",
 				"user_id", userID, "conn_id", connID, "channel_id", channelID,
-				"frames", frames, "bytes", bytes)
+				"reason", reason.Label(), "frames", frames, "bytes", bytes)
 			go func() {
 				closeShedChannel(channelID)
 				w.inner.ForgetLane(channelID)

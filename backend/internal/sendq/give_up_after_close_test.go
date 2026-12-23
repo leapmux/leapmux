@@ -17,7 +17,7 @@ import (
 // sender never abandoned the connection, so OnGiveUp must not fire, and GaveUp
 // must stay false.
 //
-// Each case is one caller of giveUp that reaches it with the writer already
+// Each case is one caller of GiveUp that reaches it with the writer already
 // closed:
 //   - Enqueue reads the writer open, then releases its lock to reclaim pool
 //     bytes or to shed a lane. A Close in that window leaves the byte-budget
@@ -42,33 +42,33 @@ func TestWriterGivesUpNothingThatCloseClosed(t *testing.T) {
 			lanes: true,
 			giveUp: func(w *Writer[*leapmuxv1.ChannelMessage]) bool {
 				require.Equal(t, laneVerdictGiveUp,
-					w.applyPressureVerdict(laneFrameOfSize("ch-1", 0, 1), "ch-1", 1, false))
-				return w.giveUp(GiveUpOverBudget, ErrOverBudget)
+					w.applyPressureVerdict(laneFrameOfSize("ch-1", 0, 1), "ch-1", 1, GiveUpOverBudget, false))
+				return w.GiveUp(GiveUpOverBudget, ErrOverBudget)
 			},
 		},
 		{
 			name: "a pool eviction of a writer without lanes",
 			giveUp: func(w *Writer[*leapmuxv1.ChannelMessage]) bool {
-				return w.evict(ErrPoolPressure).Reclaimed
+				return w.evict(ErrPoolPressure)
 			},
 		},
 		{
 			name:  "a pool eviction of a writer with lanes",
 			lanes: true,
 			giveUp: func(w *Writer[*leapmuxv1.ChannelMessage]) bool {
-				return w.evict(ErrPoolPressure).Reclaimed
+				return w.evict(ErrPoolPressure)
 			},
 		},
 		{
 			name: "a write that failed",
 			giveUp: func(w *Writer[*leapmuxv1.ChannelMessage]) bool {
-				return w.giveUp(GiveUpWriteError, errors.New("write: use of closed network connection"))
+				return w.GiveUp(GiveUpWriteError, errors.New("write: use of closed network connection"))
 			},
 		},
 		{
 			name: "the write watchdog",
 			giveUp: func(w *Writer[*leapmuxv1.ChannelMessage]) bool {
-				return w.giveUp(GiveUpWriteTimeout, errors.New("write timed out"))
+				return w.GiveUp(GiveUpWriteTimeout, errors.New("write timed out"))
 			},
 		},
 	} {
@@ -83,7 +83,7 @@ func TestWriterGivesUpNothingThatCloseClosed(t *testing.T) {
 			require.NoError(t, w.Enqueue(laneFrame("ch-1", 1)))
 			w.Close()
 
-			assert.False(t, tc.giveUp(w), "a closed writer reclaims no bytes")
+			assert.False(t, tc.giveUp(w), "a closed writer neither gives up nor survives an eviction")
 			assert.Empty(t, rec.giveUpList(), "OnGiveUp must not fire for a writer that Close closed")
 			assert.False(t, w.GaveUp(), "the writer closed in the ordinary way")
 			assert.ErrorIs(t, w.Enqueue(laneFrame("ch-1", 2)), ErrClosed)
@@ -118,7 +118,7 @@ func TestWriterGivesUpALatchedWriterOnlyToReportItsPanic(t *testing.T) {
 	t.Run("a byte-budget verdict", func(t *testing.T) {
 		t.Parallel()
 		w, rec := newLatched(t)
-		assert.False(t, w.giveUp(GiveUpOverBudget, ErrOverBudget))
+		assert.False(t, w.GiveUp(GiveUpOverBudget, ErrOverBudget))
 		assert.Empty(t, rec.giveUpList())
 		assert.False(t, w.GaveUp())
 	})
@@ -171,7 +171,7 @@ func TestWriterLeavesTheGiveUpOfAWatchdogToTheWatchdog(t *testing.T) {
 			assert.Empty(t, rec.giveUpList(), "the drain reports no give-up of its own")
 
 			// The watchdog's give-up then reports the timeout.
-			assert.False(t, w.giveUp(GiveUpWriteTimeout, errors.New("write timed out after 1h0m0s")), "the popped frame already left the budget")
+			assert.True(t, w.GiveUp(GiveUpWriteTimeout, errors.New("write timed out after 1h0m0s")))
 			assert.Equal(t, []GiveUpReason{GiveUpWriteTimeout}, rec.giveUpList())
 		})
 	}
@@ -265,7 +265,7 @@ func TestWriterWatchdogCancelsTheConnectionWhenTheWriteReturns(t *testing.T) {
 }
 
 // A give-up of an open writer still tears it down and reports once, also when
-// a second caller reaches giveUp after the first.
+// a second caller reaches GiveUp after the first.
 func TestWriterGivesUpAnOpenWriterOnce(t *testing.T) {
 	t.Parallel()
 	rec := &laneRecorder{}
@@ -273,8 +273,8 @@ func TestWriterGivesUpAnOpenWriterOnce(t *testing.T) {
 	t.Cleanup(w.Close)
 	require.NoError(t, w.Enqueue(laneFrame("ch-1", 1)))
 
-	assert.True(t, w.giveUp(GiveUpOverBudget, ErrOverBudget), "the give-up reclaims the queued bytes")
-	assert.False(t, w.giveUp(GiveUpWriteError, errors.New("late")), "a second give-up reclaims nothing")
+	assert.True(t, w.GiveUp(GiveUpOverBudget, ErrOverBudget))
+	assert.False(t, w.GiveUp(GiveUpWriteError, errors.New("late")), "only the first call gives the writer up")
 	assert.Equal(t, []GiveUpReason{GiveUpOverBudget}, rec.giveUpList())
 	assert.True(t, w.GaveUp())
 	assert.True(t, w.IsClosed())

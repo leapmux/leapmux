@@ -227,9 +227,10 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 		Lane: func(m *leapmuxv1.ConnectResponse) string {
 			return m.GetChannelMessage().GetChannelId()
 		},
-		OnLaneShed: func(channelID string, frames int, bytes int64) {
+		OnLaneShed: func(channelID string, reason sendq.GiveUpReason, frames int, bytes int64) {
 			slog.Warn("worker connect stream shed a channel that held the most queued bytes",
-				"worker_id", workerID, "channel_id", channelID, "frames", frames, "bytes", bytes)
+				"worker_id", workerID, "channel_id", channelID,
+				"reason", reason.Label(), "frames", frames, "bytes", bytes)
 			go func() {
 				onChannelShed(channelID)
 				c.q.ForgetLane(channelID)

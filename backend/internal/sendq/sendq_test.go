@@ -677,7 +677,7 @@ func TestWriterGiveUpReportsOnDiscard(t *testing.T) {
 
 	<-gaveUp
 	assert.Equal(t, int32(2), discardedFrames.Load(),
-		"giveUp must report the frames it discards via OnDiscard")
+		"GiveUp must report the frames it discards via OnDiscard")
 }
 
 func TestWriterControlReserveLetsControlThroughSaturatedData(t *testing.T) {
@@ -979,7 +979,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 		Size:     func(s string) int { return len(s) },
 		MaxBytes: 1024,
 		OnGiveUp: func(GiveUpReason, error) {
-			// Pin the race: giveUp must observe writing still set. If
+			// Pin the race: GiveUp must observe writing still set. If
 			// finishWrite ran first, Flush can return nil on a refused frame.
 			w.mu.Lock()
 			saw := w.writing
@@ -1009,7 +1009,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 	go func() { flushed <- w.Flush(fctx) }()
 
 	// Write is in flight (writing=true). Releasing it fails the transport;
-	// giveUp must latch closed before finishWrite or Flush can return nil.
+	// GiveUp must latch closed before finishWrite or Flush can return nil.
 	close(release)
 
 	select {
@@ -1021,7 +1021,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 	}
 	assert.True(t, w.GaveUp(), "a write error must give up the writer")
 	assert.True(t, gaveUpSawWriting.Load(),
-		"giveUp must run before finishWrite clears writing (the Flush race)")
+		"GiveUp must run before finishWrite clears writing (the Flush race)")
 }
 
 // A panicking Write must still make Flush report ErrClosed, without setting
@@ -1324,9 +1324,9 @@ func TestWriterFlushStaysParkedAcrossMultiFrameDrain(t *testing.T) {
 // log line that states it accounts for every disconnect rather than leaving an
 // unexplained remainder. A timer that survives the unwind breaks that promise.
 // On the goroutine-drained path it was harmless only by defer ordering -- run's
-// recover reaches giveUp first, so the late fire no-ops on the gaveUp guard --
+// recover reaches GiveUp first, so the late fire no-ops on the gaveUp guard --
 // but the handler-drained path recovers by calling workermgr's Fence, which
-// Closes the queue WITHOUT setting gaveUp and never calls giveUp. Nothing then
+// Closes the queue WITHOUT setting gaveUp and never calls GiveUp. Nothing then
 // stood between the armed timer and a give-up labelled write_timeout, up to
 // WriteTimeout after a connection had already died of a panic.
 //
@@ -1475,7 +1475,7 @@ func TestWriterGaveUpIsReadableBeforeTheClosureIsObservable(t *testing.T) {
 	})
 
 	assert.False(t, w.GaveUp(), "a healthy writer has not given up")
-	w.giveUp(GiveUpWriteError, errors.New("connection reset"))
+	w.GiveUp(GiveUpWriteError, errors.New("connection reset"))
 
 	assert.True(t, gaveUpAtCallback.Load(),
 		"the cause must be readable by the time the closure is observable")

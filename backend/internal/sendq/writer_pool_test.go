@@ -3,6 +3,7 @@ package sendq
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -105,13 +106,14 @@ func TestWriterPoolPressureReclaimsFromTheHogNotTheNewcomer(t *testing.T) {
 			"a near-empty connection must not be dropped for another's backlog")
 	}
 	require.Nil(t, healthyReason.Load(), "the newcomer must not be torn down")
-	assert.Zero(t, pool.Evictions(), "serving a trickle from the floor reclaims nothing")
+	for i, h := range hogs {
+		require.False(t, h.IsClosed(), "serving a trickle from the floor reclaims nothing from hog %d", i)
+	}
 
 	// Now `healthy` legitimately needs more than its guaranteed floor. Somebody
 	// has to go -- and it must be a connection actually holding memory.
 	require.NoError(t, healthy.Enqueue(testFrameOfSize(99, floor)))
 	assert.Nil(t, healthyReason.Load(), "the asker must survive once room was reclaimed")
-	assert.Positive(t, pool.Evictions())
 
 	closed := 0
 	for _, h := range hogs {
@@ -151,7 +153,6 @@ func TestWriterPoolPressureEvictsTheLargestHolder(t *testing.T) {
 	assert.Equal(t, GiveUpPoolPressure, *largeReason.Load(),
 		"a reclaimed bystander must not be reported as having blown its own budget")
 	assert.Nil(t, askerReason.Load(), "the asker must survive")
-	assert.Equal(t, int64(1), pool.Evictions())
 	for i, w := range crowd {
 		assert.False(t, w.IsClosed(), "crowd member %d held far less and must be left alone", i)
 	}
@@ -228,7 +229,6 @@ func TestWriterPoolPressureShedsALaneAwareVictimDownToItsFloor(t *testing.T) {
 		assert.False(t, victim.IsClosed(), "a victim that shed down to its floor keeps its connection")
 		assert.Empty(t, rec.giveUpList())
 		assert.False(t, isEvicting(victim), "a victim that survived is no longer on its way out")
-		assert.Zero(t, pool.Evictions(), "a member that survived is not counted as evicted")
 	}
 
 	t.Run("the asker fits once the victim sheds", func(t *testing.T) {
@@ -251,8 +251,55 @@ func TestWriterPoolPressureShedsALaneAwareVictimDownToItsFloor(t *testing.T) {
 		// the victim at its floor and nobody else to reclaim from.
 		require.ErrorIs(t, enqueueWithDeadline(t, asker, laneFrameOfSize("asker", 0, capacity-floor/2)), ErrLaneShed,
 			"the asker's own channel closes rather than the victim being nominated again")
-		assert.Equal(t, []laneShed{{lane: "asker"}}, askerRec.shedList())
+		assert.Equal(t, []laneShed{{lane: "asker", reason: GiveUpPoolPressure}}, askerRec.shedList())
 		assertShedToItsFloor(t, pool, victim, rec)
+	})
+}
+
+// An operator reads the reason of a shed to decide whether more memory helps.
+func TestWriterPoolShedStatesItsReason(t *testing.T) {
+	t.Parallel()
+	const floor = 128 << 10
+	pool := func(members int) *Pool {
+		return NewPool(PoolConfig{Capacity: int64(members) * floor, MinFloor: floor, MaxFloor: floor})
+	}
+
+	t.Run("no member holds more than its floor", func(t *testing.T) {
+		t.Parallel()
+		shared := pool(4)
+		recs := make([]*laneRecorder, 6)
+		writers := make([]*Writer[*leapmuxv1.ChannelMessage], len(recs))
+		for i := range recs {
+			recs[i] = &laneRecorder{}
+			writers[i] = lanePooledWriter(t, shared, recs[i])
+			require.True(t, writers[i].TryEnqueue(laneFrameOfSize("lane", 0, floor)))
+		}
+		require.Greater(t, shared.Used(), shared.Capacity(), "precondition: the floors alone exceed the pool")
+
+		require.ErrorIs(t, writers[0].Enqueue(laneFrameOfSize("lane", 1, 1)), ErrLaneShed)
+		assert.Equal(t, []laneShed{{lane: "lane", reason: GiveUpPoolPressure, frames: 1, bytes: floor}}, recs[0].shedList())
+	})
+
+	t.Run("one member holds the whole pool", func(t *testing.T) {
+		t.Parallel()
+		shared := pool(4)
+		rec := &laneRecorder{}
+		slow := lanePooledWriter(t, shared, rec)
+		require.True(t, slow.TryEnqueue(laneFrameOfSize("lane", 0, 4*floor)))
+
+		require.ErrorIs(t, slow.Enqueue(laneFrameOfSize("lane", 1, 1)), ErrLaneShed)
+		assert.Equal(t, []laneShed{{lane: "lane", reason: GiveUpOverBudget, frames: 1, bytes: 4 * floor}}, rec.shedList())
+	})
+
+	t.Run("another member reclaims from the slow one", func(t *testing.T) {
+		t.Parallel()
+		shared := pool(4)
+		rec := &laneRecorder{}
+		slow := lanePooledWriter(t, shared, rec)
+		require.True(t, slow.TryEnqueue(laneFrameOfSize("lane", 0, 4*floor)))
+
+		require.NoError(t, lanePooledWriter(t, shared, &laneRecorder{}).Enqueue(laneFrameOfSize("asker", 1, 2*floor)))
+		assert.Equal(t, []laneShed{{lane: "lane", reason: GiveUpOverBudget, frames: 1, bytes: 4 * floor}}, rec.shedList())
 	})
 }
 
@@ -268,8 +315,8 @@ func TestWriterPoolPressureDoesNotNominateARefilledSurvivorAgain(t *testing.T) {
 		victim := lanePooledWriter(t, pool, rec)
 		shedInitial := make(chan struct{})
 		refillDone := make(chan struct{})
-		victim.cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-			rec.onLaneShed(lane, frames, bytes)
+		victim.cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+			rec.onLaneShed(lane, reason, frames, bytes)
 			if lane == "initial" {
 				close(shedInitial)
 				<-refillDone
@@ -294,7 +341,6 @@ func TestWriterPoolPressureDoesNotNominateARefilledSurvivorAgain(t *testing.T) {
 			{lane: "refilled", frames: 1, bytes: 600},
 		}, rec.shedList(), "an independent admission can nominate the writer again")
 		assert.False(t, victim.IsClosed())
-		assert.Zero(t, pool.Evictions())
 		assert.Equal(t, []string{"second-request/4"}, drainLanes(asker))
 	})
 }
@@ -422,7 +468,6 @@ func TestWriterPoolPressureEvictsALaneAwareVictimItsLanesCannotRelieve(t *testin
 	assert.Len(t, rec.shedList(), 4, "every lane is shed before the eviction")
 	assert.Equal(t, []GiveUpReason{GiveUpPoolPressure}, rec.giveUpList())
 	assert.True(t, victim.IsClosed())
-	assert.Equal(t, int64(1), pool.Evictions())
 	assert.Nil(t, askerReason.Load())
 }
 
@@ -446,12 +491,11 @@ func TestWriterPoolPressureEvictsALaneAwareVictimThatHoldsOnlyTheConnectionLane(
 	assert.Empty(t, rec.shedList())
 	assert.Equal(t, []GiveUpReason{GiveUpPoolPressure}, rec.giveUpList())
 	assert.True(t, victim.IsClosed())
-	assert.Equal(t, int64(1), pool.Evictions())
 	assert.Nil(t, askerReason.Load())
 }
 
-// A /ws/userevents subscriber has no lanes. An eviction still ends it, and the
-// pool still counts it, whatever kind of writer asked.
+// A /ws/userevents subscriber has no lanes. An eviction still ends it, whatever
+// kind of writer asked.
 func TestWriterPoolPressureStillEndsASharedMember(t *testing.T) {
 	t.Parallel()
 
@@ -465,12 +509,11 @@ func TestWriterPoolPressureStillEndsASharedMember(t *testing.T) {
 		subscriber *SharedMember
 		evictions  atomic.Int64
 	)
-	subscriber = pool.AttachShared(func(error) bool {
+	subscriber = pool.AttachShared(func(error) {
 		evictions.Add(1)
 		// A subscriber's teardown refunds every buffer it holds, then leaves.
 		subscriber.Release(held, held)
 		subscriber.Detach()
-		return true
 	})
 	require.Equal(t, Admitted, subscriber.Admit(held, held))
 	asker := lanePooledWriter(t, pool, &laneRecorder{})
@@ -478,7 +521,6 @@ func TestWriterPoolPressureStillEndsASharedMember(t *testing.T) {
 	require.NoError(t, enqueueWithDeadline(t, asker, laneFrameOfSize("asker", 0, 6<<20)))
 
 	assert.Equal(t, int64(1), evictions.Load(), "the subscriber is ended by the eviction")
-	assert.Equal(t, int64(1), pool.Evictions())
 	assert.Zero(t, pool.Members()-1, "only the asker is left")
 }
 
@@ -507,7 +549,7 @@ func TestWriterPoolReportsPressureWhenNobodyIsAHog(t *testing.T) {
 	require.NotNil(t, reasons[len(reasons)-1].Load())
 	assert.Equal(t, GiveUpPoolPressure, *reasons[len(reasons)-1].Load(),
 		"an undersized pool must not be reported as a misbehaving client")
-	assert.Positive(t, pool.Overcommits())
+	assert.Greater(t, pool.Used(), pool.Capacity(), "the floors alone take more than the pool holds")
 }
 
 // TestWriterControlFrameSurvivesAFullPool is the guard against a fleet-wide
@@ -842,13 +884,13 @@ func TestWriterPoolIsCleanAfterEveryTeardownPath(t *testing.T) {
 		{
 			name: "give up",
 			teardown: func(w *Writer[*leapmuxv1.ChannelMessage]) {
-				w.giveUp(GiveUpStall, ErrOverBudget)
+				w.GiveUp(GiveUpStall, ErrOverBudget)
 			},
 		},
 		{
 			name: "give up then close",
 			teardown: func(w *Writer[*leapmuxv1.ChannelMessage]) {
-				w.giveUp(GiveUpWriteError, ErrOverBudget)
+				w.GiveUp(GiveUpWriteError, ErrOverBudget)
 				w.Close()
 			},
 		},
@@ -970,17 +1012,17 @@ func TestWriterSeparatePoolsBoundBlastRadius(t *testing.T) {
 	require.True(t, worker.TryEnqueue(testFrameOfSize(1, 4<<20)))
 
 	// Now saturate the relay side and push it into reclaiming.
-	saturate(t, relayPool, 24, 32<<10)
+	relays := saturate(t, relayPool, 24, 32<<10)
 	asker, askerReason := pooledWriter(t, relayPool, 0)
 	require.NoError(t, asker.Enqueue(testFrameOfSize(2, capacity/4)))
 
-	assert.Positive(t, relayPool.Evictions(), "relay pressure must be resolved inside the relay pool")
+	assert.True(t, slices.ContainsFunc(relays, (*Writer[*leapmuxv1.ChannelMessage]).IsClosed),
+		"relay pressure must be resolved inside the relay pool")
 	assert.Nil(t, askerReason.Load())
 
 	assert.False(t, worker.IsClosed(),
 		"a browser tab's backlog must never be able to take a worker connection down")
 	assert.Nil(t, workerReason.Load())
-	assert.Zero(t, workerPool.Evictions())
 	assert.Equal(t, int64(4<<20), workerPool.Used(),
 		"the worker's charge must be untouched by relay-side reclaiming")
 }
@@ -1075,23 +1117,18 @@ func TestWriterControlReserveIsChargedToThePool(t *testing.T) {
 	assert.Equal(t, int64(8192), w.member.charged.Load())
 }
 
-// TestPoolChargeReservedCountsAnOvercommit pins that control frames placed past
-// a full pool are reported. They are the one admission the pool cannot refuse,
-// so they are also the one that can push occupancy past capacity without any
-// other signal that it happened.
-func TestPoolChargeReservedCountsAnOvercommit(t *testing.T) {
+// TestPoolChargeReservedPassesTheCapacity pins that a full pool still takes a
+// control frame, because it is the one admission that the pool cannot refuse.
+func TestPoolChargeReservedPassesTheCapacity(t *testing.T) {
 	t.Parallel()
 
 	const capacity = 1 << 20
 	pool := NewPool(PoolConfig{Capacity: capacity, MinFloor: 4096, MaxFloor: 4096})
-	m := pool.Attach(func(error) bool { return true })
+	m := pool.Attach(func(error) {})
 	require.Equal(t, Admitted, m.charge(capacity, 0))
-	require.Zero(t, pool.Overcommits())
 
 	m.chargeReserved(4096)
 	assert.Equal(t, int64(capacity)+4096, pool.Used())
-	assert.Equal(t, int64(1), pool.Overcommits(),
-		"a control frame placed past capacity is exactly what this counter exists to surface")
 }
 
 // A reserve is a FLOOR under control traffic, not a ceiling on it.
@@ -1168,7 +1205,7 @@ func TestWriterControlReserveSurvivesAFullPoolAfterTheSpillPath(t *testing.T) {
 	hogs := make([]*PoolMember, 8)
 	held := make([]int64, len(hogs))
 	for i := range hogs {
-		hogs[i] = pool.Attach(func(error) bool { return true })
+		hogs[i] = pool.Attach(func(error) {})
 	}
 	for progressed := true; progressed; {
 		progressed = false
@@ -1281,7 +1318,7 @@ func TestWriterControlSpillIsNotChargedTheReserveTwice(t *testing.T) {
 		}
 	})
 	for pool.Used() < capacity {
-		m := pool.AttachShared(func(error) bool { return true })
+		m := pool.AttachShared(func(error) {})
 		ballast = append(ballast, m)
 		if m.Admit(1<<20, 1<<20) != Admitted {
 			break

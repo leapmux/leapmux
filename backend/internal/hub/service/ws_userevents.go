@@ -234,9 +234,8 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// The pool of the user events never evicts a member: it refuses the frame that
 	// does not fit (see config.userEventsQueueClass). sendq requires a callback.
-	queue := newSubscriberQueue(h.queuePool, func(error) bool {
+	queue := newSubscriberQueue(h.queuePool, func(error) {
 		conn.cancel()
-		return true
 	})
 	conn.addCloseHook(queue.Close)
 

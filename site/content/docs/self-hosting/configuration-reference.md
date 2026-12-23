@@ -130,8 +130,9 @@ Each share is at most 8 GiB. As its memory, the Hub takes the variable `GOMEMLIM
 
 Change a value only when the [log of the Hub](/docs/self-hosting/services/#check-status-and-logs) gives you a reason:
 
-- **Many lines with `reason=pool_pressure`:** There are too many connections for the memory. Raise the value of that kind.
-- **Many lines with `shed a channel that held the most queued bytes`:** A program produces output faster than a client can read it, for example a terminal that prints a large file. More memory does not help for long.
+- **Many lines with `"reason":"pool_pressure"`:** There are too many connections for the memory. Raise `relay_bytes` when the message starts with `channel relay`, and `worker_bytes` when it starts with `worker connect stream`.
+- **Many lines with `userevents: shared queue memory is full` or `"limit":"bytes"`:** The memory for live updates is too small. Raise `userevents_bytes`.
+- **Many lines with `"reason":"over_budget"` or `"limit":"frames"`:** A client reads more slowly than its data arrives, for example while a terminal prints a large file. More memory does not help for long.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'

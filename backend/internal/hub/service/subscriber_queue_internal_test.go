@@ -58,9 +58,8 @@ func roomyPool(t *testing.T) *sendq.Pool {
 
 func newTestQueue(t *testing.T, pool *sendq.Pool) *subscriberQueue {
 	t.Helper()
-	q := newSubscriberQueue(pool, func(error) bool {
+	q := newSubscriberQueue(pool, func(error) {
 		t.Error("unexpected eviction")
-		return false
 	})
 	t.Cleanup(q.Close)
 	return q
@@ -152,7 +151,7 @@ func TestSubscriberQueue(t *testing.T) {
 	t.Run("reports errQueueClosed after Close and drains charges", func(t *testing.T) {
 		t.Parallel()
 		pool := roomyPool(t)
-		q := newSubscriberQueue(pool, func(error) bool { return false })
+		q := newSubscriberQueue(pool, func(error) {})
 		require.NoError(t, q.Send(ctx, frameOfSize(t, 2048)))
 		assert.Positive(t, pool.Used())
 

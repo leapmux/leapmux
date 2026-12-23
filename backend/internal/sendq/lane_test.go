@@ -37,9 +37,11 @@ func laneFrameOfSize(lane string, id uint64, ciphertext int) *leapmuxv1.ChannelM
 	return channelwiretest.MarkedFrame(lane, id, ciphertext)
 }
 
-// laneShed is one OnLaneShed call.
+// laneShed is one OnLaneShed call. The zero reason is GiveUpOverBudget, which is the
+// reason of every shed without a shared pool.
 type laneShed struct {
 	lane   string
+	reason GiveUpReason
 	frames int
 	bytes  int64
 }
@@ -52,10 +54,10 @@ type laneRecorder struct {
 	giveUps []GiveUpReason
 }
 
-func (r *laneRecorder) onLaneShed(lane string, frames int, bytes int64) {
+func (r *laneRecorder) onLaneShed(lane string, reason GiveUpReason, frames int, bytes int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sheds = append(r.sheds, laneShed{lane: lane, frames: frames, bytes: bytes})
+	r.sheds = append(r.sheds, laneShed{lane: lane, reason: reason, frames: frames, bytes: bytes})
 }
 
 func (r *laneRecorder) onGiveUp(reason GiveUpReason, _ error) {
@@ -431,8 +433,8 @@ func TestWriterLaneShedCallbackRunsWithNoLockHeld(t *testing.T) {
 	)
 	rec := &laneRecorder{}
 	cfg := laneConfig(rec)
-	cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-		rec.onLaneShed(lane, frames, bytes)
+	cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+		rec.onLaneShed(lane, reason, frames, bytes)
 		if !w.mu.TryLock() {
 			reentry <- errors.New("OnLaneShed ran with the writer's mutex held")
 			return
@@ -479,8 +481,8 @@ func TestWriterLaneShedUnderConcurrency(t *testing.T) {
 	firstShed := make(chan struct{})
 	signalFirstShed := sync.OnceFunc(func() { close(firstShed) })
 	cfg := laneConfig(rec)
-	cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-		rec.onLaneShed(lane, frames, bytes)
+	cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+		rec.onLaneShed(lane, reason, frames, bytes)
 		signalFirstShed()
 	}
 	w := newWriter(t.Context(), cfg)
@@ -845,7 +847,7 @@ func TestWriterLaneVerdictLeavesAnAskerThatAnotherCallShed(t *testing.T) {
 			w.lanes.markShed("a")
 			w.mu.Unlock()
 
-			assert.Equal(t, laneVerdictShedAsker, w.applyPressureVerdict(laneFrame("a", 0), "a", laneFrameCharge, unfittable))
+			assert.Equal(t, laneVerdictShedAsker, w.applyPressureVerdict(laneFrame("a", 0), "a", laneFrameCharge, GiveUpOverBudget, unfittable))
 			assert.Empty(t, rec.shedList(), "the call that shed the lane reported it")
 			assert.Empty(t, rec.giveUpList())
 			assert.Equal(t, 4, w.QueuedLen(), "the verdict removes nothing")
@@ -926,9 +928,7 @@ func TestWriterLaneEvictionShedsTheLargestChannelsDownToTheFloor(t *testing.T) {
 	enqueueN(t, w, "c", 1)
 
 	// 15 frames against a floor of 8: shedding a leaves 11, shedding b leaves 8.
-	outcome := w.evict(ErrPoolPressure)
-
-	assert.Equal(t, EvictOutcome{Reclaimed: true, Survived: true}, outcome)
+	assert.True(t, w.evict(ErrPoolPressure), "the writer survives")
 	assert.Equal(t, []laneShed{
 		{lane: "a", frames: 4, bytes: 4 * laneFrameCharge},
 		{lane: "b", frames: 3, bytes: 3 * laneFrameCharge},
@@ -940,8 +940,7 @@ func TestWriterLaneEvictionShedsTheLargestChannelsDownToTheFloor(t *testing.T) {
 }
 
 // A writer can drain to its floor between the pool's nomination and its
-// eviction. It then keeps its connection and closes nothing, and it reclaimed
-// nothing, so the pool counts no eviction for it.
+// eviction. It then keeps its connection and closes nothing.
 func TestWriterLaneEvictionOfAWriterAtItsFloorClosesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -949,7 +948,7 @@ func TestWriterLaneEvictionOfAWriterAtItsFloorClosesNothing(t *testing.T) {
 	w := newLaneWriter(t, rec)
 	enqueueN(t, w, "a", 3)
 
-	assert.Equal(t, EvictOutcome{Survived: true}, w.evict(ErrPoolPressure))
+	assert.True(t, w.evict(ErrPoolPressure))
 	assert.Empty(t, rec.shedList())
 	assert.Empty(t, rec.giveUpList())
 	assert.False(t, w.IsClosed())
@@ -985,8 +984,8 @@ func TestWriterLanePoolReclaimUnderConcurrency(t *testing.T) {
 		cfg.MaxBytes = 0
 		cfg.Pool = pool
 		var w *Writer[*leapmuxv1.ChannelMessage]
-		cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-			rec.onLaneShed(lane, frames, bytes)
+		cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+			rec.onLaneShed(lane, reason, frames, bytes)
 			// The owner closes the channel on a goroutine of its own and then
 			// forgets the lane, as the Hub's owners do.
 			forgets.Go(func() { w.ForgetLane(lane) })
@@ -1069,7 +1068,6 @@ func TestWriterLanePoolReclaimUnderConcurrency(t *testing.T) {
 		assert.Empty(t, rec.giveUpList(), "writer %d gave up", i)
 	}
 	assert.Zero(t, mismatches.Load(), "the lanes' bytes must equal each member's charge under its writer's lock")
-	assert.Zero(t, pool.Evictions(), "a writer that survived by shedding channels is not counted as evicted")
 	var queued int64
 	for i, w := range all {
 		assert.False(t, w.IsClosed(), "writer %d closed", i)
@@ -1100,8 +1098,8 @@ func TestWriterLaneControlOnlyLaneDoesNotLivelockOrShed(t *testing.T) {
 		var w *Writer[*leapmuxv1.ChannelMessage]
 		cfg := laneConfig(rec)
 		var shedCalls atomic.Int32
-		cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-			rec.onLaneShed(lane, frames, bytes)
+		cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+			rec.onLaneShed(lane, reason, frames, bytes)
 			w.ForgetLane(lane)
 			// Stop an unfixed livelock promptly instead of timing out the test.
 			if shedCalls.Add(1) >= 10 {
@@ -1139,8 +1137,8 @@ func TestWriterLaneControlOnlyLaneDoesNotLivelockOrShed(t *testing.T) {
 		var w *Writer[*leapmuxv1.ChannelMessage]
 		cfg := laneConfig(rec)
 		var shedCalls atomic.Int32
-		cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-			rec.onLaneShed(lane, frames, bytes)
+		cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+			rec.onLaneShed(lane, reason, frames, bytes)
 			w.ForgetLane(lane)
 			if shedCalls.Add(1) >= 10 {
 				w.Close()
@@ -1164,8 +1162,7 @@ func TestWriterLaneControlOnlyLaneDoesNotLivelockOrShed(t *testing.T) {
 
 // When shedding every channel lane still leaves a writer above its pool floor,
 // the shed and the give-up transition must commit atomically under w.mu before
-// OnLaneShed runs. Otherwise Close() can slip in between, suppressing OnGiveUp
-// while the pool still counts an eviction.
+// OnLaneShed runs. Otherwise Close() can slip in between and suppress OnGiveUp.
 func TestWriterLaneEvictionDoesNotRaceCloseBeforeGiveUp(t *testing.T) {
 	t.Parallel()
 
@@ -1184,8 +1181,8 @@ func TestWriterLaneEvictionDoesNotRaceCloseBeforeGiveUp(t *testing.T) {
 		closedInShed atomic.Bool
 		gaveUpInShed atomic.Bool
 	)
-	cfg.OnLaneShed = func(lane string, frames int, bytes int64) {
-		rec.onLaneShed(lane, frames, bytes)
+	cfg.OnLaneShed = func(lane string, reason GiveUpReason, frames int, bytes int64) {
+		rec.onLaneShed(lane, reason, frames, bytes)
 		closedInShed.Store(victim.IsClosed())
 		gaveUpInShed.Store(victim.GaveUp())
 		// Simulate a concurrent Close() landing during OnLaneShed.
@@ -1214,5 +1211,4 @@ func TestWriterLaneEvictionDoesNotRaceCloseBeforeGiveUp(t *testing.T) {
 	assert.True(t, gaveUpInShed.Load(), "an un-survivable eviction must record GaveUp before OnLaneShed runs")
 	assert.True(t, victim.GaveUp(), "the eviction must not be suppressed by a Close inside OnLaneShed")
 	assert.Equal(t, []GiveUpReason{GiveUpPoolPressure}, rec.giveUpList(), "OnGiveUp must fire for the eviction")
-	assert.Equal(t, int64(1), pool.Evictions(), "pool eviction count must match the real give-up")
 }
