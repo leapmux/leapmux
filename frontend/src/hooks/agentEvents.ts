@@ -476,8 +476,11 @@ export function applyNotificationMetadata(agentId: string, msg: AgentChatMessage
   if (msg.source === MessageSource.AGENT) {
     const resolved = resolveMessageForRendering(parsed, msg.agentProvider)
     const usage = extractContextUsage(resolved, p => plugin?.session?.contextUsageFromMessage?.(p) ?? null)
-    if (usage)
+    if (usage) {
+      if (plugin?.session?.resultCostIsConstant)
+        delete usage.totalCostUsd
       agentSessionStore.updateInfo(agentId, usage, { delivery })
+    }
   }
 
   // Use a completed compaction boundary's post-compaction count to replace stale context usage.
@@ -571,7 +574,7 @@ export function handleResultDivider(
       }, { delivery })
     }
   }
-  if (meta.totalCostUsd !== undefined) {
+  if (meta.totalCostUsd !== undefined && !providerFor(msg.agentProvider)?.session?.resultCostIsConstant) {
     agentSessionStore.updateInfo(agentId, { totalCostUsd: meta.totalCostUsd }, { delivery })
   }
 }

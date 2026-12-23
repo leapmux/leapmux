@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { AgentChatMessageSchema, AgentProvider, ContentCompression, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { applyNotificationMetadata } from '~/hooks/agentEvents'
+import { applyNotificationMetadata, handleResultDivider } from '~/hooks/agentEvents'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
@@ -46,6 +46,54 @@ describe('stored supplemental usage', () => {
       expect(stores.agentSessionStore.getInfo(id).contextUsage).toMatchObject({ inputTokens: 12, contextWindow: 1000 })
       expect(new TextDecoder().decode(message.content)).toBe(original)
       expect(parsed.parentObject?.total_cost_usd).toBe('provider value')
+      dispose()
+    })
+  })
+})
+
+describe('the cost of a result', () => {
+  it.each([
+    // Qoder bills in credits and writes this constant into every result.
+    [
+      'a cost that is only a constant',
+      AgentProvider.QODER,
+      0,
+      undefined,
+    ],
+    [
+      'a cost',
+      AgentProvider.CLAUDE_CODE,
+      0.0244,
+      0.0244,
+    ],
+    [
+      'a real cost of zero',
+      AgentProvider.CLAUDE_CODE,
+      0,
+      0,
+    ],
+  ])('reads %s', (_, provider, stated, shown) => {
+    createRoot((dispose) => {
+      installTestLayoutBridge({ workspaceId: 'result-cost' })
+      const stores = {
+        ...createTestTabStores('result-cost'),
+        agentSessionStore: createAgentSessionStore(),
+        chatStore: createChatStore(),
+        getActiveWorkspaceId: () => 'result-cost',
+      }
+      const message = create(AgentChatMessageSchema, {
+        id: 'result',
+        agentProvider: provider,
+        source: MessageSource.AGENT,
+        content: new TextEncoder().encode(JSON.stringify({ type: 'result', subtype: 'success', total_cost_usd: stated })),
+        contentCompression: ContentCompression.NONE,
+      })
+      const parsed = parseMessageContent(message)
+      const cost = () => stores.agentSessionStore.getInfo('agent').totalCostUsd
+      applyNotificationMetadata('agent', message, parsed, stores, 'catchingUp')
+      expect(cost()).toBe(shown)
+      handleResultDivider('agent', message, parsed, stores, 'live')
+      expect(cost()).toBe(shown)
       dispose()
     })
   })

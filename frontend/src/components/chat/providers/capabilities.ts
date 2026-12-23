@@ -211,6 +211,12 @@ export interface ProviderSessionCapability {
   contextUsageFromMessage?: (parsed: ParsedMessageContent) => ContextUsageInfo | null
 
   /**
+   * True when the `total_cost_usd` of this provider's results is a constant and not a cost. Qoder bills in credits and
+   * always writes 0, which would read as a session that costs nothing.
+   */
+  resultCostIsConstant?: true
+
+  /**
    * Read a native compaction boundary, or null for another frame.
    * This runs with contextUsageFromMessage before row extraction and rendering.
    * The same provider parser supplies the notification and context meter.
