@@ -23,11 +23,11 @@ In solo mode, **Preferences → Account** shows only **Password** and **Sessions
 
 ## Sign in
 
-{{< screenshot src="login-page" alt="The sign-in page with the Username field, the choice between Password and Passkey, the Password field, and the sign-in button" caption="The sign-in page of a Hub." >}}
+{{< screenshot src="login-page" alt="The sign-in page with the choice between Password and Passkey, the Username field, the Password field, and the sign-in button" caption="The sign-in page of a Hub." >}}
 
 1. Open the address of your Hub.
-2. Enter your username, and choose **Password** or **Passkey**. When your Hub offers a provider, such as GitHub or Google, you can use its button at the top instead.
-3. Click **Sign In**, or **Sign In with Passkey**.
+2. Choose **Password** or **Passkey**. When your Hub offers a provider, such as GitHub or Google, you can use its button at the top instead.
+3. With a password, enter your username and your password, and click **Sign In**. With a passkey, click **Sign In with Passkey**, and choose the passkey in your browser. You need no username for this, because a passkey belongs to one account.
 
 In LeapMux Desktop, click **Sign In with Your Browser**. Your web browser opens for the sign-in, and then you return to the app.
 
@@ -54,6 +54,8 @@ A passkey lets you sign in with your fingerprint, your face, or a security key i
 2. Under **Passkeys**, click **Add Passkey**.
 3. Give the passkey a name, such as `Work laptop`, and click **Continue**.
 4. Follow the steps of your browser. The new passkey then appears in the list.
+
+When you sign in, your browser shows the username beside each passkey. If it does not offer your passkey, see [My browser does not offer my passkey](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey).
 
 Passkeys work only in a web browser, and only when the address of the Hub has a name and uses HTTPS. An address such as `https://192.168.1.20` cannot use passkeys. `http://localhost` can. In LeapMux Desktop, click **Open in Browser** to continue in your browser.
 

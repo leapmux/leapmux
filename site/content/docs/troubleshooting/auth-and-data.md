@@ -1,6 +1,6 @@
 ---
 title: "Fix Sign-in and Data Problems"
-description: "Fix a refused password, a missing passkey option, a failed sign-in with a provider, an app that lost its access, lost workspaces, and a Hub that does not start."
+description: "Fix a refused password, a passkey that fails, a failed sign-in with a provider, an app that lost its access, lost workspaces, and a Hub that does not start."
 type: docs
 weight: 4
 ---
@@ -57,7 +57,28 @@ The administrator can also confirm the address: `leapmux admin user update <user
 | **Passkey** is missing in LeapMux Desktop | The desktop app cannot use passkeys. | Click **Sign In with Your Browser**. |
 | **Passkey** is missing in solo mode | Solo mode has only a password. | Use the password. |
 
+## My browser does not offer my passkey
+
+You click **Sign In with Passkey**, but your browser shows no passkey for the Hub, or not the one of your account.
+
+- **The passkey is on another device.** In the window of your browser, choose another device, such as your phone or your security key.
+- **The passkey was made on this device or security key.** It can be a passkey that the browser finds only after you enter a username, and LeapMux does not ask for one. [Create it again](#create-a-passkey-again).
+
+If you have no other way to sign in, use **Can't sign in?** on the sign-in page, or ask the administrator to reset your password. Both delete your passkeys.
+
+### Create a passkey again
+
+1. Sign in another way, for example with your password.
+2. Open **Preferences → Account**. Under **Passkeys**, click **Remove** beside the old passkey. If it is your only passkey and you have no password, LeapMux asks for a new password here.
+3. Click **Add Passkey**, and follow the steps of your browser.
+
+If you skip step 2, LeapMux says "This device or security key already has a passkey for your account".
+
+When LeapMux says "This device or security key cannot create the passkey", the device cannot store a passkey, or it does not ask for a PIN, a fingerprint, or your face. Set a PIN for the security key, or use another device.
+
 ## My passkey does not work any more
+
+If the message is `the Hub did not accept this passkey`, try again first. The Hub gives you five minutes to choose the passkey. When the message returns, your account does not have this passkey any more. Delete it in the passkey manager of your browser or your device, so that the browser does not offer it again.
 
 A recovery of the account and a password reset by an administrator delete every passkey. Sign in with the new password, and [add the passkey again](/docs/preferences/account/#add-a-passkey).
 
