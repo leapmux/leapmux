@@ -385,7 +385,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
       {/* Not keyed: a real cost of 0 is falsy, and Show would hide the row.
           The guard stays a null test and the body is total instead. */}
       <Show when={sessionInfo()?.totalCostUsd != null}>
-        <div class={styles.infoRow}>
+        <div class={styles.infoRow} data-testid="info-row-cost">
           <span class={styles.infoLabel}>Cost</span>
           <span class={styles.infoValueText}>
             $

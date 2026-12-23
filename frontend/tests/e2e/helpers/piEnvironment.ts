@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { agentSearchPathEnv, findBinary } from './binaryOnPath'
+import { MOCK_MODEL_PRICE } from './mockModelScript'
 import { writePrivateJSON } from './privateConfigFile'
 import { quotePosixShellArgument } from './shellArguments'
 import { writeExecutable } from './writeExecutable'
@@ -137,6 +138,7 @@ function piModels(options: PiEnvironmentOptions): Record<string, unknown> {
           {
             ...model(options.plainModelID, 'GLM-5.3 Plain'),
             reasoning: false,
+            cost: { ...MOCK_MODEL_PRICE, cacheRead: 0, cacheWrite: 0 },
           },
         ],
       },

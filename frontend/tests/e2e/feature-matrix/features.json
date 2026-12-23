@@ -120,6 +120,13 @@
       "group": "context"
     },
     {
+      "id": "reported-cost",
+      "label": "Reported cost",
+      "description": "Agent Info shows the cost of the session in US dollars that the agent reports. A cost that LeapMux estimates from token counts and an amount in credits do not count.",
+      "showInMatrix": true,
+      "group": "context"
+    },
+    {
       "id": "compaction-notice",
       "label": "Compaction notice",
       "description": "The chat transcript shows a completed native compaction boundary or status. A start notice or a smaller context without a completed notice does not count.",

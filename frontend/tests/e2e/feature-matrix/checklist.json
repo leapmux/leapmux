@@ -1246,6 +1246,143 @@
         "testStatus": "passed"
       }
     },
+    "reported-cost": {
+      "claude-code": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Tested with Claude Code 2.1.355. Each result states total_cost_usd, which the CLI calculates from its own price list.",
+        "spec": "frontend/tests/e2e/claude-code/reported-cost.spec.ts",
+        "audit": "source-verified",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "codex": {
+        "support": "leapmux-limit",
+        "userNote": "Codex can report the cost of a session for some accounts, but LeapMux does not ask for it yet. The Usage view shows an estimate.",
+        "detailNote": "Codex CLI 0.179.0 sends no cost in thread/tokenUsage/updated. The request account/usage/read takes a threadId and can return estimatedUsageUsdMicros and nativeUsageUsdMicros when the billing route of the account is available (JSON Schema of the app server, read on 2026-12-23). LeapMux does not send this request.",
+        "spec": "frontend/tests/e2e/codex/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "antigravity-cli": {
+        "support": "agent-limit",
+        "userNote": "Antigravity CLI sends no cost to LeapMux. The Usage view shows an estimate.",
+        "detailNote": "Tested with agy 1.6.3 against the isolated mock service of the suite. The program contains a CostAggregator and a cost_summary field of the agent state, but none of the 13 state updates of a priced turn had it. LeapMux reads costSummary for the Usage view when an update has it.",
+        "spec": "frontend/tests/e2e/antigravity-cli/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "grok-build": {
+        "support": "agent-limit",
+        "userNote": "Grok Build reports no cost when you sign in with an account. When Grok reports one, such as for an API key, Agent Info shows it.",
+        "detailNote": "The service of xAI decides whether an answer has a cost. Grok Build 2.0.15 with an account and grok-4.7 stated all token counts and no cost (real request on 2026-12-23). A session of the same account with grok-4.6 stated costUsdTicks on 2026-11-04. The guide of Grok says that the service states the cost for API key traffic, and that a login often lacks it. Grok ignores cost_in_usd_ticks of a custom model. LeapMux reads costUsdTicks of the prompt response (TestGrokPromptEndedRecordsUsageAndTotalCost).",
+        "spec": "frontend/tests/e2e/grok-build/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "muse-code": {
+        "support": "agent-limit",
+        "userNote": "Muse Code has no prices for its models, so it reports no cost. The Usage view shows an estimate.",
+        "detailNote": "Muse Code 1.5.1 has a cost field in its model catalog and in its usage events. The catalog of Meta states null for every model (read on 2026-12-23), and the usage events then have no cost. LeapMux shows the cost when an event has one.",
+        "spec": "frontend/tests/e2e/muse-code/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "github-copilot": {
+        "support": "agent-limit",
+        "userNote": "GitHub Copilot reports AI credits and no cost in US dollars. The Usage view shows the credits.",
+        "detailNote": "GitHub Copilot CLI 1.0.129 has no field with a cost in US dollars. It states nano AI units, which LeapMux records as credits.",
+        "spec": "frontend/tests/e2e/github-copilot/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "devin": {
+        "support": "agent-limit",
+        "userNote": "Devin reports agent compute units (ACUs) and no cost in US dollars. The Usage view shows the ACUs.",
+        "detailNote": "Tested with Devin CLI 3000.18.2. The ACP messages state no cost, and the session data states ACUs, which LeapMux records as credits.",
+        "spec": "frontend/tests/e2e/devin/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "opencode": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Tested with OpenCode 2.6.6. OpenCode calculates the cost from the prices of the model in its configuration or in models.dev.",
+        "spec": "frontend/tests/e2e/opencode/reported-cost.spec.ts",
+        "audit": "source-verified",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "command-code": {
+        "support": "leapmux-limit",
+        "userNote": "Command Code calculates the cost of a session, but LeapMux does not read it yet. The Usage view shows an estimate.",
+        "detailNote": "Command Code 1.100.1 states the cost in the usage_update of its ACP server and in the statistics of a session. The RPC mode that LeapMux uses sends no event with it (program text read on 2026-12-23).",
+        "spec": "frontend/tests/e2e/command-code/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "pi": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Tested with Pi 1.10.0. Pi calculates the cost from the prices of the model in its configuration.",
+        "spec": "frontend/tests/e2e/pi/reported-cost.spec.ts",
+        "audit": "source-verified",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "oh-my-pi": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Tested with Oh My Pi 19.8.6. Oh My Pi calculates the cost from the prices of the model in its configuration.",
+        "spec": "frontend/tests/e2e/oh-my-pi/reported-cost.spec.ts",
+        "audit": "source-verified",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "hermes": {
+        "support": "leapmux-limit",
+        "userNote": "Hermes calculates the cost of a session, but LeapMux does not read it yet. The Usage view shows an estimate.",
+        "detailNote": "The gateway of Hermes 1.0.8 leaves the cost out of session.usage (tui_usage in gateway/session_usage.py). The rows of its session list state estimated_cost_usd and actual_cost_usd (_project_tree_row in tui_gateway/methods_projects.py). LeapMux reads cost_usd of the usage when a gateway sends it, and does not request the session list for the cost.",
+        "spec": "frontend/tests/e2e/hermes/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "zcode": {
+        "support": "agent-limit",
+        "userNote": "ZCode sends no cost to LeapMux. The Usage view shows an estimate.",
+        "detailNote": "ZCode 4.2.1 has a cost field in its context usage and always writes null into it (zcode.cjs read on 2026-12-23). LeapMux shows the cost when ZCode states one in US dollars.",
+        "spec": "frontend/tests/e2e/zcode/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "qoder-cli": {
+        "support": "agent-limit",
+        "userNote": "Qoder reports credits and no cost in US dollars. The Usage view shows the credits.",
+        "detailNote": "Qoder CLI 1.2.1 writes the constant total_cost_usd: 0 into every result and states total_credits. LeapMux ignores the constant.",
+        "spec": "frontend/tests/e2e/qoder-cli/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      },
+      "deepseek-harness": {
+        "support": "agent-limit",
+        "userNote": "DeepSeek Harness sends no cost to LeapMux. The Usage view shows an estimate.",
+        "detailNote": "The packages of DeepSeek Harness 0.3.0-rc.4 have no field with a cost (searched on 2026-12-23).",
+        "spec": "frontend/tests/e2e/deepseek-harness/reported-cost.spec.ts",
+        "audit": "covered-negative",
+        "testStatus": "passed",
+        "verified": true
+      }
+    },
     "compaction-notice": {
       "claude-code": {
         "support": "supported",

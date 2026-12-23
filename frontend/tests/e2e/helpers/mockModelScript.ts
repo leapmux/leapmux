@@ -144,6 +144,9 @@ export interface MockModelUsage {
   contextWindow?: number
 }
 
+/** The price of the second model of an agent with a configurable price, in USD for 1 million tokens. */
+export const MOCK_MODEL_PRICE = { input: 3, output: 15 } as const
+
 /** Resolve valid inclusive input and output counts for every model API writer. */
 export function resolveMockModelUsage(usage?: MockModelUsage): Required<Omit<MockModelUsage, 'contextWindow'>> {
   return resolveUsageCounts(usage, 'Model usage')
