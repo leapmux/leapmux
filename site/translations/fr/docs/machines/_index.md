@@ -1,6 +1,6 @@
 ---
 title: "Machines et appareils"
-description: "Découvrez où s’exécutent vos agents et ce qui les maintient actifs, ajoutez des machines et ouvrez LeapMux depuis un téléphone ou un second ordinateur."
+description: "Découvrez où s’exécutent vos agents et ce qui les garde actifs, ajoutez des machines et ouvrez LeapMux depuis un téléphone ou un second ordinateur."
 type: docs
 weight: 5
 sidebar:
@@ -16,6 +16,6 @@ Vos agents et vos terminaux s’exécutent sur une machine, et non dans la fenê
   {{< card link="/docs/machines/ssh-hosts/" title="Ajouter une machine via SSH" icon="terminal" subtitle="Utilisez une machine accessible avec ssh. Vous n’y installez rien au préalable." >}}
   {{< card link="/docs/machines/ssh-options/" title="Options SSH et clés d’hôte" icon="adjustments" subtitle="Choisissez un autre port, une autre clé ou un autre dossier, et voyez quelles clés d’hôte LeapMux accepte." >}}
   {{< card link="/docs/machines/outbound-worker/" title="Ajouter une machine sans accès SSH" icon="server" subtitle="Utilisez une machine située derrière un pare-feu, une machine Windows ou un serveur toujours en service." >}}
-  {{< card link="/docs/machines/phone-and-other-devices/" title="Utiliser un téléphone ou un autre ordinateur" icon="device-mobile" subtitle="Ouvrez le LeapMux de votre ordinateur depuis un second appareil." >}}
+  {{< card link="/docs/machines/phone-and-other-devices/" title="Utiliser un téléphone ou un autre ordinateur" icon="device-mobile" subtitle="Ouvrez l’instance LeapMux de votre ordinateur depuis un second appareil." >}}
   {{< card link="/docs/machines/tunnels/" title="Accéder à un service d’une autre machine" icon="switch-horizontal" subtitle="Ouvrez une base de données ou un serveur de développement distants sur un port de votre ordinateur." >}}
 {{< /cards >}}

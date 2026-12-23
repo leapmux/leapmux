@@ -1,12 +1,12 @@
 ---
 title: "Browser-Tabs"
-description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie nach einem Element und melden Sie sich bei Bedarf an."
+description: "Echte Webseiten neben Ihren Agents: Bedienen Sie sie selbst oder sehen Sie einem Agent zu, fragen Sie etwas zu einem Element und melden Sie sich bei Bedarf an."
 type: docs
 weight: 9
 source_blob: 98df807f401d5841c66f708d970679b044b53505
 ---
 
-Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Der Entwicklungsserver eines Agents öffnet sich ohne Tunnel, auch auf einem Remote-Rechner.
+Ein **Browser-Tab** zeigt eine echte Webseite neben Ihren Agents. Sie und Ihre Agents verwenden die Seite gemeinsam: Entweder steuern Sie die Seite, und die Agents sehen zu, oder umgekehrt. Der Browser läuft auf dem Rechner Ihres Agents. `localhost` ist daher dieser Rechner. Den Entwicklungsserver eines Agents können Sie ohne Tunnel öffnen, auch auf einem Remote-Rechner.
 
 Diese Seite beschreibt, was Sie selbst am Bildschirm tun. Agents verwenden Befehle, die die Seite [Den Browser einem Agent überlassen](/docs/cli/agent-browser/) erklärt. Wie Sie den Browser eines Rechners auswählen oder einschränken, beschreibt die Seite [Browser auf einem Worker](/docs/self-hosting/worker-browser/).
 
@@ -60,22 +60,22 @@ Zeigen Sie auf einen Teil der Seite, statt ihn zu beschreiben. Ein vollständige
 
 1. Klicken Sie in der Symbolleiste auf **Select Element** (ein Fadenkreuz) oder drücken Sie `⇧⌘E` / `Ctrl+Shift+E`. Wenn ein Agent den Tab steuert, übernimmt LeapMux für Sie die Kontrolle und gibt sie nach Ihrem Klick zurück.
 2. Klicken Sie auf das Element auf der Seite. Tippen Sie auf einem Touchscreen auf das Element und dann auf **Use This Element**. Drücken Sie `Esc`, um abzubrechen.
-3. Schreiben Sie Ihre Frage oder Ihren Auftrag in das Feld **Element** und wählen Sie den Agent unter **To:** aus.
+3. Schreiben Sie Ihre Frage oder Ihren Auftrag in das Popover **Element** und wählen Sie den Agent unter **To:** aus.
 4. Klicken Sie auf **Send**. Der Tab des Agents öffnet sich. Während der Agent arbeitet, ersetzen zwei andere Schaltflächen **Send**: **Queue** sendet das Element nach dem laufenden Durchgang, und **Steer** fügt es dem laufenden Durchgang hinzu.
 5. Wenn Sie den Tab steuern, klicken Sie auf **Hand Back**, sobald der Agent die Seite benötigt.
 
-{{< screenshot src="browser-pick-popover" alt="Das Feld Element über einer ausgewählten Schaltfläche Save. Es zeigt die Rolle und den Namen der Schaltfläche, ihre Quelldatei und Zeile, ein Bild der Schaltfläche, eine Notiz, das Menü To und die Schaltfläche Send." caption="Das Feld zeigt das Element, seine Quellzeile und ein Bild. Der Agent erhält sie zusammen mit Ihrer Notiz." >}}
+{{< screenshot src="browser-pick-popover" alt="Das Popover Element über einer ausgewählten Schaltfläche Save. Es zeigt die Rolle und den Namen der Schaltfläche, ihre Quelldatei und Zeile, ein Bild der Schaltfläche, eine Notiz, das Menü To und die Schaltfläche Send." caption="Das Popover zeigt das Element, seine Quellzeile und ein Bild. Der Agent erhält all das zusammen mit Ihrer Notiz." >}}
 
 Der Agent erhält außerdem die Adresse der Seite, die Stile und das HTML des Elements sowie die letzten Fehler. Das Bild erhält er nur, wenn er Bilder akzeptiert.
 
 Für die Quellzeile ist ein Entwicklungs-Build der Seite erforderlich, und einige Frameworks benötigen ein Plugin. Siehe [Wann die Quellzeile erscheint](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 
-## Sich für einen Agent anmelden {#sign-in-for-an-agent}
+## Die Anmeldung für einen Agent übernehmen {#sign-in-for-an-agent}
 
 Ein Agent kann Sie um einen Schritt bitten, den er nicht ausführen kann, zum Beispiel eine Anmeldung oder ein Captcha.
 
 {{< callout type="warning" >}}
-**Ein Agent kann das Passwort lesen, das Sie senden.** LeapMux verbirgt Passwörter nur an einigen Stellen, zum Beispiel beim Text in einem Passwortfeld. Die Daten, die eine Anfrage sendet, verbirgt es nicht, und Ihre Anmeldeanfrage enthält oft Ihr Passwort. Ein Agent kann sie lesen, auch während Sie den Tab steuern. Nachdem Sie den Tab zurückgegeben haben, nutzt der Agent die Website in Ihrem Namen und kann Ihre Sitzung lesen. Melden Sie sich nur mit einem Konto an, das Sie dem Agent anvertrauen, zum Beispiel mit einem Testkonto.
+**Ein Agent kann das Passwort lesen, das Sie senden.** LeapMux verbirgt Passwörter nur an einigen Stellen, zum Beispiel beim Text in einem Passwortfeld. Die Daten, die eine Anfrage sendet, verbirgt es nicht, und Ihre Anmeldeanfrage enthält oft Ihr Passwort. Ein Agent kann es lesen, auch während Sie den Tab steuern. Nachdem Sie den Tab zurückgegeben haben, nutzt der Agent die Website in Ihrem Namen und kann Ihre Sitzung lesen. Melden Sie sich nur mit einem Konto an, das Sie dem Agent anvertrauen, zum Beispiel mit einem Testkonto.
 {{< /callout >}}
 
 1. LeapMux benachrichtigt Sie, dass der Agent Sie bittet, einen Browser-Tab zu übernehmen. Öffnen Sie den Tab. Die Zeile über der Seite zeigt die Bitte des Agents.
@@ -114,7 +114,7 @@ Führen Sie den Browser zum Beispiel auf Ihrem Laptop aus und verwenden Sie das 
 
 Eine Seite läuft weiter, während Sie einen anderen Tab, einen anderen Workspace oder ein anderes Gerät verwenden. In diesen Fällen stoppt sie:
 
-- **Auf diesem Rechner war 15 Minuten lang kein Browser-Tab in Gebrauch.** Ein Tab ist in Gebrauch, solange er auf einem Bildschirm zu sehen ist, solange er aufzeichnet, solange sein separates Fenster offen ist und solange ein Agent einen Befehl darin ausführt.
+- **Auf diesem Rechner war 15 Minuten lang kein Browser-Tab in Gebrauch.** Ein Tab ist in Gebrauch, solange er auf einem Bildschirm zu sehen ist, solange er aufgezeichnet wird, solange sein separates Fenster offen ist und solange ein Agent einen Befehl darin ausführt.
 - **Sie haben den Workspace archiviert.**
 - **LeapMux wurde auf diesem Rechner neu gestartet.**
 
@@ -122,7 +122,7 @@ Wenn Sie den Tab wieder öffnen oder darin auf **Start Again** klicken, lädt Le
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
-- **„This Worker cannot run a browser“ (Dieser Worker kann keinen Browser ausführen):** Der Tab zeigt den Grund. Wenn ein Befehl das Problem löst, zeigt der Tab auch diesen Befehl. Führen Sie ihn auf dem Rechner des Browsers aus und klicken Sie dann auf **Check Again**. Siehe [Browser auf einem Worker](/docs/self-hosting/worker-browser/).
+- **„This Worker cannot run a browser“ (Dieser Worker kann keinen Browser ausführen):** Der Tab zeigt den Grund. Wenn ein Befehl das Problem löst, zeigt der Tab auch diesen Befehl. Führen Sie ihn auf dem Rechner aus, auf dem der Browser läuft, und klicken Sie dann auf **Check Again**. Siehe [Browser auf einem Worker](/docs/self-hosting/worker-browser/).
 - **Das Bild der Seite ändert sich nicht mehr:** Wählen Sie **More** (`⋯`) → **Reload Session**, um den Tab wieder mit dem Browser zu verbinden.
 - **Die Seite ist abgestürzt:** LeapMux öffnet die Seite wieder. Wenn sie erneut abstürzt, bevor sie geladen ist, öffnen Sie eine neue Seite mit **Pages** → **New Page**.
 - **„at most 16 browser tabs run at once on this Worker“ (auf diesem Worker laufen höchstens 16 Browser-Tabs gleichzeitig):** Schließen Sie Browser-Tabs, die Sie nicht benötigen. Auch ein Tab, dessen Browser gestoppt ist, zählt mit, bis Sie ihn schließen.

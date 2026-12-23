@@ -20,7 +20,7 @@ La salida aparece mientras el programa se ejecuta. Cuando el programa finaliza, 
 
 - Escriba todas las opciones de `leapmux` antes de `--`. Todo lo que sigue es el programa con sus argumentos.
 - `--dir` acepta la ruta completa de una carpeta del Worker. Sin esta opción, el programa se inicia en la carpeta personal que usted tiene allí.
-- `--timeout 20m` detiene el programa después de 20 minutos, y el comando termina con 6. Sin esta opción, no se aplica ningún límite. El valor máximo es de 24 horas.
+- `--timeout 20m` detiene el programa después de 20 minutos, y el comando termina con el código 6. Sin esta opción, no se aplica ningún límite. El valor máximo es de 24 horas.
 - `--env NAME=value` define una variable, y `--stdin` envía su entrada estándar al programa.
 
 LeapMux inicia el programa directamente, sin un shell. Para usar `&&`, una tubería o `*`, inicie usted mismo un shell. Haga lo mismo cuando el Worker no encuentre un programa como `npm`, porque `bash -l` lee el perfil de su cuenta:
@@ -37,7 +37,7 @@ leapmux worker exec name:build-box --stdin -- gzip -c < data > data.gz
 
 El programa no tiene una terminal, por lo que no puede hacerle preguntas. Para un programa que necesita una terminal, abra un shell con `leapmux worker shell name:build-box` o una [pestaña de terminal](/docs/workspace/terminals/).
 
-### Distinguir un programa fallido de una conexión fallida {#tell-a-failed-program-from-a-failed-connection}
+### Distinguir si falló el programa o la conexión {#tell-a-failed-program-from-a-failed-connection}
 
 Un programa puede terminar con el mismo número que `leapmux` usa para sus propios errores. Por ejemplo, 7 también significa que el Worker no está disponible. Cuando un script deba conocer la diferencia, guarde un informe:
 
@@ -47,7 +47,7 @@ leapmux worker exec name:build-box --status-file ./build-status.json -- make bui
 
 El archivo no debe existir de antemano. Después de la ejecución, contiene `data` con el código de salida del programa, o `error` con el motivo por el que LeapMux no pudo ejecutarlo.
 
-Con `--json`, el comando muestra registros. La salida del programa está en base64, y `.data.exit_code` del último registro contiene el código de salida. En ese caso, el propio comando termina con 1 para todo programa que haya fallado.
+Con `--json`, el comando muestra registros. La salida del programa está en base64, y `.data.exit_code` del último registro contiene el código de salida. En ese caso, el propio comando termina con el código 1 para todo programa que haya fallado.
 
 ## Copiar archivos {#copy-files}
 
@@ -61,8 +61,8 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 | Opción | Qué hace |
 | --- | --- |
 | `-r` | Copia una carpeta. El destino no debe existir. |
-| `--mkdir` | Crea las carpetas superiores que faltan en el destino |
-| `--overwrite` | Sustituye un archivo existente. Sin esta opción, el comando termina con 5. |
+| `--mkdir` | Crea las carpetas superiores que faltan en la ruta de destino |
+| `--overwrite` | Sustituye un archivo existente. Sin esta opción, el comando termina con el código 5. |
 | `--dry-run` | Comprueba ambas rutas y no copia nada. Lee el origen completo para determinar su tamaño. |
 
 - Una copia puede contener como máximo 2 GiB y 100 000 archivos y carpetas. Ambas máquinas necesitan espacio libre para una copia temporal.
@@ -88,12 +88,12 @@ La primera vez, LeapMux copia su propio programa en la máquina. La página [Añ
 
 ### Dónde se inicia la conexión SSH {#where-the-ssh-connection-starts}
 
-| Su situación | Qué ejecuta `ssh` |
+| Su situación | Quién ejecuta `ssh` |
 | --- | --- |
 | Uno de sus Workers puede ejecutar `ssh`, por ejemplo, su propio equipo en modo Solo | Ese Worker. Si tiene varios, seleccione uno con `--via-worker`. |
-| Usa un Hub, pero ningún Worker de ese tipo está en línea | El equipo donde escribe el comando, hasta que el comando termina |
-| No usa ningún Hub | El equipo donde escribe el comando, hasta que el comando termina |
-| Está en una pestaña de LeapMux | El comando no inicia ninguna conexión. Solo puede usar las máquinas que ya están conectadas. |
+| Usa un Hub, pero ningún Worker de ese tipo está en línea | El equipo donde escribe el comando, hasta que el comando termine |
+| No usa ningún Hub | El equipo donde escribe el comando, hasta que el comando termine |
+| Está en una pestaña de LeapMux | El comando no inicia ninguna conexión. Puede usar solo las máquinas que ya están conectadas. |
 
 Cuando el equipo donde escribe el comando ejecuta `ssh`, cada comando vuelve a conectarse. Para mantener la máquina conectada, ejecute `leapmux ssh bridge gpu-box` en otra ventana de terminal. Si la propia máquina puede acceder al Hub, `leapmux ssh connect gpu-box` la conecta sin necesidad de una ventana abierta.
 
@@ -113,8 +113,8 @@ Otros comandos, como `tree`, `workspace`, `tab` o `agent open` sin `--wait`, nec
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **La conexión se interrumpe durante `worker exec`:** No puede saber si el programa terminó. Examine la máquina antes de volver a ejecutar un comando que cambia algo. Si LeapMux pierde la conexión justo al principio, el Worker detiene el programa después de 60 segundos.
-- **Un programa sigue en ejecución después de terminar el comando o después de `Ctrl+C`:** LeapMux detiene el programa y los programas que este inició. En macOS y Linux, un programa que se desvincula por sí mismo, como un servicio en segundo plano, puede permanecer. No inicie servicios de esta manera.
+- **La conexión se interrumpe durante `worker exec`:** No puede saber si el programa terminó. Examine la máquina antes de volver a ejecutar un comando que cambie algo. Si LeapMux pierde la conexión justo al principio, el Worker detiene el programa después de 60 segundos.
+- **Un programa sigue en ejecución después de terminar el comando o después de `Ctrl+C`:** LeapMux detiene el programa y los programas que este inició. En macOS y Linux, un programa que se desvincula por sí mismo, como un servicio en segundo plano, puede seguir en ejecución. No inicie servicios de esta manera.
 - **Una copia termina sin un resultado:** Examine el destino antes de repetir el comando.
 - **`--ssh` falla porque su Hub no responde:** Una vez que usted inicia sesión, el comando siempre usa ese Hub. Para trabajar [sin un Hub](#without-a-hub) en un solo comando, asigne a `LEAPMUX_CONTROL_CONFIG_DIR` una carpeta nueva y vacía.
 - **SSH no conoce la clave de la máquina o la clave cambió:** Consulte [Añadir una máquina por SSH](/docs/machines/ssh-hosts/).

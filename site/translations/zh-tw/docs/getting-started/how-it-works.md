@@ -1,6 +1,6 @@
 ---
 title: "LeapMux 的運作方式"
-description: "介紹 LeapMux 的三個元件、文件使用的術語（Hub、Worker、Frontend、workspace、tile、分頁與 checkout），以及資料的儲存位置。"
+description: "介紹 LeapMux 的 3 個元件、文件使用的術語（Hub、Worker、Frontend、workspace、tile、分頁與 checkout），以及資料的儲存位置。"
 type: docs
 weight: 4
 source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
@@ -8,9 +8,9 @@ source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
 
 本頁介紹 LeapMux 的元件，以及其他文件頁面使用的術語。不需要先閱讀本頁也能開始使用：在單一電腦上，LeapMux 會自動執行所有元件。
 
-## 三個元件 {#the-three-parts}
+## 3 個元件 {#the-three-parts}
 
-無論採用哪種部署方式，LeapMux 都由相同的三個元件組成：
+無論採用哪種部署方式，LeapMux 都由相同的 3 個元件組成：
 
 - **Frontend：**\ 您看到的應用程式，也就是 LeapMux Desktop，或網頁瀏覽器中的頁面。
 - **Worker：**\ 執行代理程式與終端機的程式，在存放程式碼的電腦上運作。一套部署可以有多個 Worker，每台電腦各一個。
@@ -37,13 +37,13 @@ Solo 模式也可以加入更多電腦。若要決定採用哪一種部署方式
 
 ## 視窗的組成 {#what-you-see-in-the-window}
 
-視窗分為三欄：
+視窗分為 3 欄：
 
 - **左側邊欄：**\ **Workspaces**、**Archived**、**Workers** 與 **Usage** 區段。
 - **中央：**\ 單一 workspace 的分頁，排列在各個 tile 中。
 - **右側邊欄：**\ 目前分頁的 **Files**、**Artifacts**、**Goals & To-dos** 與 **Background tasks** 區段。
 
-下列四個術語說明工作的組織方式：
+下列 4 個術語說明工作的組織方式：
 
 | 術語 | 說明 | 結束時機 |
 | --- | --- | --- |
@@ -64,11 +64,11 @@ Solo 模式也可以加入更多電腦。若要決定採用哪一種部署方式
 - **Hub：**\ 帳號、workspace 標題、版面配置與偏好設定。
 - **瀏覽器或桌面應用程式：**\ 您檢視過的訊息副本，讓訊息能快速開啟。
 
-在單一電腦上使用 LeapMux 時，以上所有資料都會留在該電腦上。如需所有檔案的清單，以及 LeapMux 如何保護各個檔案，請參閱[加密與資料](/docs/security/encryption-and-data/)。
+在單一電腦上使用 LeapMux 時，以上所有資料都會留在該電腦上。若要查看所有檔案的清單，並了解 LeapMux 如何保護各個檔案，請參閱[加密與資料](/docs/security/encryption-and-data/)。
 
 ## 加密的保護範圍 {#what-encryption-protects}
 
-Frontend 與 Worker 會加密彼此傳送的所有內容。Hub 轉送的是加密後的訊息，因此只從旁觀察的 Hub 無法讀取您的聊天、終端機或檔案內容。不過，Hub 仍看得到名稱與時間，例如 workspace 的標題。Hub 也負責確認您的身分，因此如果攻擊者控制了 Hub，加密就無法保護您。如需確切的限制，請參閱[信任模型](/docs/security/trust-model/)。
+Frontend 與 Worker 會加密彼此傳送的所有內容。Hub 轉送的是加密後的訊息，因此只從旁觀察的 Hub 無法讀取您的聊天、終端機或檔案內容。不過，Hub 仍看得到名稱與時間，例如 workspace 的標題。Hub 也負責確認您的身分，因此如果攻擊者控制了 Hub，加密就無法保護您。若要了解確切的限制，請參閱[信任模型](/docs/security/trust-model/)。
 
 ## 重新啟動後保留的內容 {#what-survives-a-restart}
 

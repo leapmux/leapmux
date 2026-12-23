@@ -1,14 +1,14 @@
 ---
 title: "Utiliser un téléphone ou un autre ordinateur"
-description: "Ouvrez le LeapMux de votre ordinateur depuis un téléphone, une tablette ou un second ordinateur, sur votre réseau domestique ou via un VPN privé."
+description: "Ouvrez l’instance LeapMux de votre ordinateur depuis un téléphone, une tablette ou un second ordinateur, sur votre réseau domestique ou via un VPN privé."
 type: docs
 weight: 6
-source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
+source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
-Ouvrez le LeapMux qui s’exécute sur votre ordinateur depuis un téléphone, une tablette ou un second ordinateur. Vous y voyez les mêmes workspaces et vous pouvez répondre à un agent.
+Ouvrez l’instance LeapMux qui s’exécute sur votre ordinateur depuis un téléphone, une tablette ou un second ordinateur. Vous y voyez les mêmes workspaces et vous pouvez répondre à un agent.
 
-Ces étapes concernent un LeapMux installé sur votre propre ordinateur : LeapMux Desktop en mode Solo, ou `leapmux up`. Si vous utilisez déjà un Hub sur un serveur, ouvrez l’adresse de ce Hub dans le navigateur de l’autre appareil et connectez-vous.
+Ces étapes concernent LeapMux sur votre propre ordinateur : LeapMux Desktop en mode Solo, ou `leapmux up`. Si vous utilisez déjà un Hub sur un serveur, ouvrez l’adresse de ce Hub dans le navigateur de l’autre appareil et connectez-vous.
 
 Si `leapmux up` s’exécute sur un serveur, vous pouvez l’ouvrir depuis votre propre ordinateur sans adresse supplémentaire. Exécutez `ssh -L 4327:127.0.0.1:4327 <user>@<server>` sur votre propre ordinateur, puis ouvrez-y `http://127.0.0.1:4327`.
 
@@ -79,4 +79,4 @@ Ouvrez de nouveau **Preferences → Administration → Network Access**. Cliquez
 
 - [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) : gardez les agents actifs pendant votre absence.
 - [Autorisations et approbations](/docs/agents/permissions/) : répondez aux questions d’un agent.
-- [Modèle de confiance](/docs/security/trust-model/) : qui peut contrôler un LeapMux sans mot de passe.
+- [Modèle de confiance](/docs/security/trust-model/) : qui peut contrôler LeapMux sans saisir de mot de passe.

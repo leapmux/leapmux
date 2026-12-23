@@ -18,19 +18,19 @@ source_blob: b38231b9c49830d7675716970d54c93ff7bad08c
 | --- | --- |
 | 使用預設資料目錄與預設資料庫 SQLite 的 `leapmux daemon hub` | 無須加入 |
 | `leapmux daemon hub`，且設定檔設定了 `data_dir`、`storage` 或 `encryption_key_path` | `--config <file>` |
-| `leapmux daemon hub`，且有自己的 `--data-dir` | 相同的 `--data-dir` |
+| `leapmux daemon hub`，且另外指定了 `--data-dir` | 相同的 `--data-dir` |
 | `leapmux up`，或 Solo 模式的 LeapMux Desktop | `--data-dir ~/.local/share/leapmux/solo/hub` |
 | `leapmux daemon dev` | `--data-dir ~/.local/share/leapmux/dev/hub` |
 
-- **未使用 `--config` 時，**\ 命令會開啟資料目錄中的 `hub.db` 與 `encryption.key`。如果預設的設定檔（例如 `~/.config/leapmux/hub/hub.yaml`）或 `LEAPMUX_HUB_` 變數選取了其他資料庫、金鑰檔案或資料目錄，命令就會停止。訊息中會包含應改為執行的確切命令。只設定其他選項（例如 `listen`）的設定檔，不會使任何命令停止。
+- **未使用 `--config` 時，**\ 命令會開啟資料目錄中的 `hub.db` 與 `encryption.key`。如果預設的設定檔（例如 `~/.config/leapmux/hub/hub.yaml`）或 `LEAPMUX_HUB_` 變數指定了其他資料庫、金鑰檔案或資料目錄，命令就會停止。訊息中會包含應改為執行的確切命令。只設定其他選項（例如 `listen`）的設定檔，不會使任何命令停止。
 - **使用 `--config` 時，**\ 命令會讀取該檔案與 `LEAPMUX_HUB_` 變數，與 Hub 的行為相同。若要存取使用 PostgreSQL、MySQL 或其他資料庫伺服器的 Hub，這是唯一的方式。對於 Solo 與 dev 模式，還需要加入 `--data-dir`，因為 Hub 的檔案位於 `hub/` 中。
 
-命令無法得知位於其他位置的設定檔，也無法得知您傳給 `leapmux daemon hub start` 的 storage 旗標。請使用 `--config` 指定該檔案，或先將這些旗標寫入設定檔。
+命令無法得知位於其他位置的設定檔，也無法得知您傳給 `leapmux daemon hub start` 的儲存相關旗標。請使用 `--config` 指定該檔案，或先將這些旗標寫入設定檔。
 
 {{< callout type="warning" >}}
 在 Solo 與 dev 模式下，Hub 會將檔案存放在資料目錄中的 `hub/` 目錄。
 
-不含 `/hub` 的上層目錄是錯誤的位置。命令會在該處停止，其訊息會包含應改為執行的確切命令。
+不含 `/hub` 的上層目錄是錯誤的位置。如果指定該目錄，命令會停止執行，並在訊息中顯示應改為執行的確切命令。
 {{< /callout >}}
 
 ## 建立第一位管理員 {#create-the-first-administrator}
@@ -88,7 +88,7 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 
 - **`... selects the ..., but this command would use the ...`：**\ Hub 使用的資料庫與此命令使用的資料庫不同。請執行提示中顯示的命令。
 - **`encryption key file ... is missing, but the database already contains encrypted data`：**\ `create-admin` 絕不會為現有的資料庫建立新的金鑰。請[還原金鑰檔案](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore)。
-- **`no encryption key file at ...`：**\ 命令在錯誤的目錄中尋找，或 Hub 從未啟動過。請在[選擇 Hub](#select-the-hub) 中確認目錄。
+- **`no encryption key file at ...`：**\ 命令尋找金鑰檔案的目錄不正確，或 Hub 從未啟動過。請在[選擇 Hub](#select-the-hub) 中確認目錄。
 - **`verify keyring`：**\ 金鑰檔案不屬於此資料庫。請參閱[還原後 Hub 無法啟動](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore)。
 - **`an administrator already exists`：**\ 請對該管理員使用 `reset-password`。
 

@@ -6,7 +6,7 @@ weight: 4
 source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ---
 
-자신이 만든 변경 사항을 검토하는 에이전트는 같은 실수를 두 번 놓치는 경우가 많습니다. 이 가이드에서는 다른 회사의 모델을 사용하는 두 번째 에이전트가 변경 사항을 읽고 잘못된 점을 보고하게 하는 방법을 설명합니다.
+에이전트가 자신이 만든 변경 사항을 직접 검토하면 같은 실수를 또 놓치는 경우가 많습니다. 이 가이드에서는 다른 회사의 모델을 사용하는 두 번째 에이전트가 변경 사항을 읽고 잘못된 점을 보고하게 하는 방법을 설명합니다.
 
 예시에서는 Claude Code가 변경 사항을 작성하고 Codex가 검토합니다.
 
@@ -17,7 +17,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 
 ## 앱에서 {#in-the-app}
 
-1. 변경 사항을 작성한 에이전트의 탭을 선택하세요. 그러면 새 에이전트가 같은 폴더에서 시작됩니다.
+1. 변경 사항을 작성한 에이전트의 탭을 선택하세요. 그래야 새 에이전트가 같은 폴더에서 시작됩니다.
 2. 탭 표시줄에서 **New Agent**를 클릭하세요. 검토 에이전트가 같은 파일을 볼 수 있도록 **Use Current State**를 그대로 두세요.
 3. 메시지 입력란 아래에서 Codex를 선택하세요.
 4. **More Agent Options**(**…**)를 클릭하세요. **Settings** 목록에서 **Permissions**를 열고 **Read Only**를 선택하세요. 그러면 Codex는 파일을 변경하기 전에 묻습니다. 다른 에이전트를 사용한다면 변경하기 전에 묻는 모드를 유지하세요.
@@ -31,7 +31,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 7. 채팅에서 올바른 보고 내용을 선택하고 **Copy**를 클릭하세요. 첫 번째 에이전트의 composer에 붙여 넣고 수정해 달라고 요청하세요.
 8. 검토 에이전트의 탭을 닫으세요. 폴더와 변경 사항은 그대로 남습니다.
 
-## 스킬로 {#with-the-skill}
+## 스킬로 검토하기 {#with-the-skill}
 
 변경 사항을 작성한 에이전트가 검토 에이전트를 직접 시작할 수도 있습니다. [Agent Skills를 설치](/docs/cli/agent-skills/)하고, 그 에이전트의 탭에서 다음 메시지를 보내세요.
 
@@ -81,14 +81,14 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-이 명령은 JSON 응답을 출력하고 종료 코드 `0`으로 종료됩니다. 시간이 다 되었거나, 검토 에이전트가 승인을 기다리거나, 스키마에 맞는 응답이 없으면 `6`으로 종료됩니다. 이런 경우에는 검토 에이전트에 무엇이 필요한지 확인하세요.
+이 명령은 JSON 응답을 출력하고 종료 코드 `0`으로 종료됩니다. 시간이 다 되었거나, 검토 에이전트가 승인을 기다리거나, 스키마에 맞는 응답이 없으면 종료 코드 `6`으로 종료됩니다. 이런 경우에는 검토 에이전트에 무엇이 필요한지 확인하세요.
 
 ```sh
 leapmux agent requests title:change-review
 leapmux agent messages title:change-review --limit 5
 ```
 
-검토 에이전트의 요청에 답하거나 시간을 더 주세요. LeapMux는 명령이 응답을 기다리는 동안에만 응답을 검사하므로, 그런 다음 응답을 다시 요청하세요.
+검토 에이전트의 요청에 답하거나 시간을 더 주세요. 그런 다음 응답을 다시 요청하세요. LeapMux는 명령이 응답을 기다리는 동안에만 응답을 검사하기 때문입니다.
 
 ```sh
 leapmux agent send title:change-review "Report the result now." \

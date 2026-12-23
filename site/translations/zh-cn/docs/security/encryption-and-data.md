@@ -3,7 +3,7 @@ title: "加密与数据"
 description: "LeapMux 在 Hub、Worker 和浏览器中存储哪些数据、加密其中的哪些内容，以及如何保护密钥文件和轮换密钥。"
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 本页列出 LeapMux 存储在磁盘上的数据，说明各部分的保护方式，并介绍如何更改 Hub 的密钥。有关经由 Hub 传输的数据，请参阅[信任模型](/docs/security/trust-model/)。
@@ -33,7 +33,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 
 **不加密，**\ 因为 Hub 需要搜索、排序或检查这些值：
 
-- 用户名、显示名称、电子邮件地址，以及在已关联提供方处的身份标识
+- 用户名、显示名称、电子邮件地址，以及在已关联登录提供方处的身份标识
 - ID、时间、计数器，以及 Worker 的公钥
 - 当前布局：每个标签页的类型、Worker 和位置，文件标签页和 artifact 标签页的视图，以及 tile 和窗口的大小
 
@@ -47,7 +47,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 | --- | --- | --- |
 | 对话、终端输出、artifact、worktree 记录、用量，以及 SSH 机器列表 | 数据目录中的 `worker.db` | 未加密。只有 Worker 的账户可以读取该文件（权限 `0600`）。 |
 | Worker 的密钥及其 Hub 凭据 | 数据目录中的 `credentials.json` | 未加密，权限 `0600`。请将其视同密码。 |
-| 注册尚未完成时的上述机密信息 | 状态目录中的 `pending-registration.json` | 未加密，权限 `0600`。注册完成后，或 Hub 拒绝该密钥时，LeapMux 会删除该文件。 |
+| 注册尚未完成时的上述机密信息 | 状态目录中的 `pending-registration.json` | 未加密，权限 `0600`。注册完成后，或 Hub 拒绝注册时，LeapMux 会删除该文件。 |
 
 对话和终端输出可能包含源代码和密码。请在每个 Worker 上启用操作系统的磁盘加密功能。
 
@@ -61,7 +61,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 | 您选择在 LeapMux Desktop 中保存的 SSH 密码和密码短语 | 操作系统的密码存储区：macOS 钥匙串（Keychain）、Windows 凭据管理器（Credential Manager），或 Linux 上的 Secret Service | 由操作系统保护。如果没有此类密码存储区，LeapMux 不会保存任何内容。 |
 | `leapmux` 命令不通过 Hub 使用的 SSH 机器 | [该命令的配置目录](/docs/reference/cli-reference/)中的 `ssh-hosts.json` | 未加密，权限 `0600`。其中不包含密钥和密码。 |
 | LeapMux Desktop 的设置，以及已保存的 SSH 密码的索引 | 两个权限为 `0600` 的 JSON 文件 | 未加密。其中不包含密码，也不包含 SSH 认证提示的文本。 |
-| [LeapMux Desktop 的日志文件](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | [状态文件夹](/docs/reference/cli-reference/#files-and-directories)中的 `desktop/logs` 文件夹 | 未加密，权限 `0600`。LeapMux 不会在其中写入密码、令牌或聊天文本。 |
+| [LeapMux Desktop 的日志文件](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | [状态目录](/docs/reference/cli-reference/#files-and-directories)中的 `desktop/logs` 文件夹 | 未加密，权限 `0600`。LeapMux 不会在其中写入密码、令牌或聊天文本。 |
 
 ### 在浏览器中 {#in-the-browser}
 
@@ -74,7 +74,7 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 | 标签页标题、已关闭的标签页、Worker 名称、您打开过的文件夹，以及用量数据 | 30 天 |
 | 您的 Worker 的密钥，以及此浏览器的设置 | 1 年 |
 
-LeapMux 会在您打开它时删除旧条目。因此，如果您不再使用某个浏览器打开 LeapMux，其中的旧条目就无法按时删除。将共用的电脑交给他人之前，请在浏览器中清除 Hub 的网站数据。对于 LeapMux Desktop，请删除其窗口用于保存数据的文件夹。这些文件夹的列表请参阅[移除](/docs/getting-started/installation/#remove)。
+LeapMux 会在您打开它时删除旧条目。因此，如果您不再使用某个浏览器打开 LeapMux，其中的旧条目就无法按时删除。将共用的电脑交给他人之前，请在浏览器中清除 Hub 的网站数据。对于 LeapMux Desktop，请删除其窗口用于保存数据的文件夹。这些文件夹的列表请参阅[卸载](/docs/getting-started/installation/#remove)。
 
 ## Hub 的密钥文件 {#the-key-file-of-the-hub}
 
@@ -90,7 +90,7 @@ LeapMux 会在您打开它时删除旧条目。因此，如果您不再使用某
 pepper:<pepper, in Base64>
 ```
 
-Hub 在首次启动时会在其数据目录中创建该文件，权限为 `0600`。在 Solo 模式和 dev 模式下，该目录是数据目录中的 `hub/` 目录。如需将该文件存储在其他位置，请在配置文件中设置 `encryption_key_path`。环境变量 `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` 以及 `leapmux daemon hub` 的 `--encryption-key-path` 标志具有相同的作用。建议使用配置文件：[恢复命令](/docs/self-hosting/recover/)会读取配置文件，而这些命令没有该标志。
+Hub 在首次启动时会在其数据目录中创建该文件，权限为 `0600`。在 Solo 模式和 dev 模式下，该位置是数据目录中的 `hub/` 目录。如需将该文件存储在其他位置，请在配置文件中设置 `encryption_key_path`。环境变量 `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` 以及 `leapmux daemon hub` 的 `--encryption-key-path` 标志具有相同的作用。建议使用配置文件：[恢复命令](/docs/self-hosting/recover/)会读取配置文件，而这些命令没有该标志。
 
 {{< callout type="warning" >}}
 任何同时持有 `encryption.key` 和数据库的人，都能读取 Hub 加密的所有内容。一旦丢失 `encryption.key`，这些数据就会永久丢失。请将两者的副本一起存放在安全的位置。相关命令请参阅[升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)。
@@ -156,7 +156,7 @@ leapmux daemon hub restart
 
 然后恢复所有访问：
 
-1. 分别在浏览器中和通过 `leapmux auth login` 重新登录，并通知用户执行相同的操作。密码和通行密钥仍然有效。
+1. 在浏览器中重新登录，再运行 `leapmux auth login` 重新登录，并通知用户执行相同的操作。密码和通行密钥仍然有效。
 2. 重新注册每个 Worker。使用 `leapmux admin worker deregister <worker>` 移除其旧条目，并停止该 Worker。删除其所在机器上的 `credentials.json`，然后[使用新的注册密钥进行注册](/docs/machines/outbound-worker/)。该 Worker 会获得新的 ID。Solo 模式和 LeapMux Desktop 的 Worker 会自动完成此操作。
 3. 使用 [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) 为您的脚本颁发新令牌。
 4. 重新注册每个 Confidential 应用，因为其客户端密钥已失效。

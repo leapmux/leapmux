@@ -22,7 +22,7 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 
 **解決方法：**
 
-1. 在發生失敗的分頁中，輸出將命令連接至 LeapMux 的變數：
+1. 在命令失敗的分頁中，輸出用來將命令連接至 LeapMux 的變數：
 
    ```sh
    echo "$LEAPMUX_CONTROL_SOCK"
@@ -77,9 +77,9 @@ LeapMux 顯示 **Cannot open the artifact link**。
 
 沒有 **Run Preview** 按鈕，或預覽停止並顯示訊息。
 
-**原因：**\ 頁面沒有指令碼，或使用了隔離的預覽所不支援的內容，例如 canvas、外部檔案，或頁面內容非常龐大。
+**原因：**\ 頁面沒有指令碼，或使用了隔離的預覽所不支援的內容，例如 canvas、外部檔案，或非常龐大的文件。
 
-**解決方法：**\ 閱讀預覽上方的訊息。接著按一下 **Open in Offline Browser Tab**，即可在真正的瀏覽器中查看頁面，但沒有網路連線。若要修正頁面，請開啟其 **Source**。
+**解決方法：**\ 查看預覽上方的訊息。接著按一下 **Open in Offline Browser Tab**，即可在真正的瀏覽器中查看頁面，但沒有網路連線。若要修正頁面，請開啟其 **Source**。
 
 ## PDF 無法顯示 {#a-pdf-does-not-show}
 

@@ -17,7 +17,7 @@ Cada guía explica una tarea de principio a fin. Si todavía no ha iniciado un a
   {{< card link="/docs/guides/review-a-change/" title="Revisar un cambio y enviar comentarios" icon="document-text" subtitle="Lea el diff, devuelva líneas concretas con un comentario y confirme los cambios." >}}
   {{< card link="/docs/guides/fix-a-page-element/" title="Señalar un elemento de la página para corregirlo" icon="globe-alt" subtitle="Haga clic en lo que está mal en su servidor de desarrollo y envíelo al agente." >}}
   {{< card link="/docs/guides/second-opinion-review/" title="Obtener una segunda opinión" icon="users" subtitle="Pida a un agente de otra empresa que revise el cambio." >}}
-  {{< card link="/docs/guides/verify-parallel-work/" title="Verificar el trabajo en paralelo antes de fusionarlo" icon="check-circle" subtitle="Pruebe los cambios combinados de varias ramas sin modificar sus ramas." >}}
+  {{< card link="/docs/guides/verify-parallel-work/" title="Verificar el trabajo en paralelo antes de fusionarlo" icon="check-circle" subtitle="Pruebe los cambios combinados de varias ramas sin modificarlas." >}}
 {{< /cards >}}
 
 ## Automatizar y alojar {#automate-and-host}

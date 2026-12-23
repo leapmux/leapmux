@@ -10,7 +10,7 @@ source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
 
 ## Checkoutの最後のタブを閉じる {#close-the-last-tab-of-a-checkout}
 
-worktreeの最後のタブを閉じると、LeapMuxが**Close Last Tab**ダイアログを開き、作業をどうするかを確認します。
+worktreeの最後のタブを閉じようとすると、LeapMuxが**Close Last Tab**ダイアログを開き、作業をどうするかを確認します。
 
 {{< screenshot src="close-last-tab-dialog" alt="未コミットの変更があるworktreeのClose Last Tabダイアログ。強制削除のチェックボックス、「Pin checkout in this workspace」のチェックボックス、Cancel、Commit and Push、Force Delete Worktree、Close Anywayの各ボタンがある画面" caption="タブを閉じる前に、失われる可能性があるものがダイアログに表示されます。" >}}
 
@@ -28,15 +28,15 @@ worktreeの最後のタブを閉じると、LeapMuxが**Close Last Tab**ダイ�
 | **Close Anyway** | タブを閉じます。ファイルとブランチはディスクに残ります。 |
 | **Delete Worktree**または**Force Delete Worktree** | タブを閉じ、フォルダーとそのブランチを削除します。失われるものについては、[次のセクション](#delete-a-worktree)で説明します。 |
 
-**Close Anyway**と削除のボタンは、もう一度クリックすると実行されます。タブを閉じた後もサイドバーに行を残すには、**Pin checkout in this workspace**を選択してください。
+**Close Anyway**と削除ボタンは、クリックした後、確認のためにもう一度クリックする必要があります。タブを閉じた後もサイドバーにcheckoutの行を残すには、**Pin checkout in this workspace**を選択してください。
 
-子タブがあるタブを閉じると、最後のタブを失う各worktreeが**Close Tabs**ダイアログに一覧表示されます。**Delete Worktree**または**Force Delete**を選択したworktreeを除き、すべてのworktreeが残ります。
+子タブがあるタブを閉じようとすると、開いているタブがなくなるworktreeが**Close Tabs**ダイアログに一覧表示されます。**Delete Worktree**または**Force Delete**を選択したworktreeを除き、すべてのworktreeが残ります。
 
 次の場合は、**Close Last Tab**ダイアログを表示せずにタブが閉じます。ファイルとブランチはディスクに残ります。
 
 - マシンがオフラインです。
 - タブが、checkoutの最上位フォルダーではなく、サブフォルダーで開かれています。
-- メインのcheckoutに未コミットの変更がなく、リポジトリに`origin`から取得したブランチがないため、LeapMuxがプッシュしていないコミットを数えられません。
+- メインのcheckoutに未コミットの変更がありません。また、リポジトリに`origin`から取得したブランチがないため、LeapMuxがプッシュしていないコミットを数えられません。
 
 ## Worktreeを削除する {#delete-a-worktree}
 
@@ -55,7 +55,7 @@ LeapMuxはworktreeのタブを閉じてから、フォルダーとそのブラ�
 削除によって作業が失われる可能性がある場合は、ダイアログに理由が一覧表示されます。この場合、チェックボックスを選択しないとworktreeを削除できません。次の場合が該当します。
 
 - worktreeに未コミットの変更があります。
-- ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、ブランチのコミットは保存されません。
+- ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、元のブランチのコミットは保持されません。
 - worktreeに、サブモジュールまたは別のGitリポジトリが含まれています。
 - LeapMuxが、すべてのファイルを確認できなかったか、コミットを確認できませんでした。
 
@@ -63,7 +63,7 @@ LeapMuxはworktreeのタブを閉じてから、フォルダーとそのブラ�
 
 次のいずれかを選択してください。
 
-- **Commit and Push**または**Push**は、作業を`origin`に保存します。その後は、強制せずにworktreeを削除できます。
+- **Commit and Push**または**Push**は、作業を`origin`に保存します。その後は、強制削除を使わずにworktreeを削除できます。
 - **Close Tabs, Keep Worktree**は、タブを閉じ、フォルダーを残します。
 - **Force Delete Worktree**は、フォルダーとその中のすべての内容、およびブランチを削除します。クリックする前に、失われるものが記載されたチェックボックスを選択してください。コミットしていない変更は復元できません。
 
@@ -100,11 +100,11 @@ leapmux worktree inspect ~/code/shop-worktrees/fix-login
 leapmux worktree remove ~/code/shop-worktrees/fix-login
 ```
 
-`inspect`は、未コミットの変更、プッシュしていないコミット、削除によって失われるコミットを表示します。`remove`は、フォルダーとそのブランチを削除します。次の場合は削除を拒否し、何も変更しません。
+`inspect`は、未コミットの変更、プッシュしていないコミット、削除によって失われるコミットを表示します。`remove`は、フォルダーとそのブランチを削除します。次の場合は削除せず、何も変更しません。
 
 - タブがworktreeを使っています。アーカイブしたworkspaceのタブも含まれます。
 - worktreeに未コミットの変更があります。
-- ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、ブランチのコミットは保存されません。
+- ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、元のブランチのコミットは保持されません。
 
 フォルダーだけを削除するには、`--keep-branch`を追加してください。`--force`を追加すると、worktreeとそのブランチが、その中のすべての作業と一緒に削除されます。`remove`は、ブランチが指していたコミットのIDと、ブランチを復元するコマンドを出力します。復元できるのは、Gitがコミットを削除するまでの間です。Gitは、ブランチの削除からしばらくすると、コミットを削除します。[`leapmux worktree remove`](/docs/reference/commands/git-and-files/#leapmux-worktree-remove)を参照してください。
 
@@ -116,11 +116,11 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 | 理由 | 対処 |
 | --- | --- |
-| worktreeがロックされています。 | `git worktree unlock <path>`を実行します。 |
+| Worktreeがロックされています。 | `git worktree unlock <path>`を実行します。 |
 | 別のworktreeが中に含まれています。 | 先に内側のworktreeを削除します。 |
-| エージェントが追加のフォルダーとして使っています。 | そのエージェントを閉じます。 |
+| エージェントが追加のフォルダーとして使っています。 | そのエージェントのタブを閉じます。 |
 | ブランチがありません（detached HEAD）。 | 先に**Switch to Branch…**\ を選択します。 |
-| LeapMuxがworktreeを追跡していません。 | worktreeの最上位フォルダーでターミナルを開き、もう一度試します。 |
+| LeapMuxがworktreeを追跡していません。 | Worktreeの最上位フォルダーでターミナルを開き、もう一度試します。 |
 
 ### 削除した後もworktreeが残っている {#the-worktree-is-still-there-after-the-deletion}
 

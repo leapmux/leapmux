@@ -17,7 +17,7 @@ source_blob: 1d629f3825ee8346885a28710323d4b1c998f4a1
   {{< card link="/docs/reference/oauth-api/" title="OAuth API" icon="shield-check" subtitle="供连接到 Hub 的应用使用的端点和规则。" >}}
   {{< card link="/docs/reference/faq/" title="常见问题" icon="question-mark-circle" subtitle="常见问题的简短解答。" >}}
   {{< card link="/docs/reference/glossary/" title="术语表" icon="book-open" subtitle="LeapMux 中各个术语的含义。" >}}
-  {{< card link="/docs/reference/legal/" title="法律信息" icon="scale" subtitle="许可证、商标和其他项目的声明。" >}}
+  {{< card link="/docs/reference/legal/" title="法律信息" icon="scale" subtitle="许可证、商标，以及第三方项目的声明。" >}}
 {{< /cards >}}
 
 如果某项功能无法正常工作，请参阅[故障排查](/docs/troubleshooting/)。如需了解服务器的选项，请参阅[配置参考](/docs/self-hosting/configuration-reference/)。

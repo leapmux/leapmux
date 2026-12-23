@@ -10,7 +10,7 @@ source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
 
 範例中的 Hub 以[服務](/docs/self-hosting/services/)方式執行，並使用預設目錄與 SQLite。請以執行 Hub 的帳號登入，而不要使用 `root`。若使用 Docker，請參閱[容器區段](#containers)。
 
-如果此帳號無法使用 `sudo`（例如依照[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 完成部署之後），請使用其他帳號執行本頁的每個 `sudo` 命令。也請使用該帳號執行 `sudo reboot`，以取代 `leapmux daemon hub start` 與 `leapmux daemon hub restart`。之後，Hub 會[隨伺服器啟動](/docs/self-hosting/services/#everyday-commands)。
+如果此帳號無法使用 `sudo`（例如依照[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 完成部署之後），請使用其他帳號執行本頁的每個 `sudo` 命令。需要執行 `leapmux daemon hub start` 或 `leapmux daemon hub restart` 時，也請改用該帳號執行 `sudo reboot`。之後，Hub 會[隨伺服器啟動](/docs/self-hosting/services/#everyday-commands)。
 
 ## 備份 Hub {#back-up-a-hub}
 
@@ -19,7 +19,7 @@ Hub 的備份包含兩個部分，缺少其中一個，另一個就沒有用處�
 - **資料庫**存放帳號、workspace 與設定。
 - **`encryption.key`** 是解密資料庫的金鑰。沒有此檔案，Hub 就無法啟動。
 
-您可以在 Hub 執行期間建立備份。SQLite 的命令列程式可以為使用中的資料庫寫出完整的副本。請先安裝該程式，例如使用 `sudo apt install sqlite3`。
+您可以在 Hub 執行期間建立備份。SQLite 的命令列程式可以為使用中的資料庫建立完整的副本。請先安裝該程式，例如使用 `sudo apt install sqlite3`。
 
 ```bash
 umask 077
@@ -55,7 +55,7 @@ sqlite3 ~/.local/share/leapmux/worker/worker.db ".backup $HOME/leapmux-backup/wo
 cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
-請保護這兩個檔案。持有 `credentials.json` 的人可以冒用此 Worker 的身分，而 `worker.db` 並未加密。您的儲存庫與代理程式的登入狀態不在此備份中。
+請保護這兩個檔案。持有 `credentials.json` 的人可以冒用此 Worker 的身分，而 `worker.db` 並未加密。您的儲存庫與代理程式的登入資訊不在此備份中。
 
 有些 Worker 會將這些檔案存放在其他目錄：
 
@@ -115,7 +115,7 @@ LeapMux 不保證不同版本可以搭配運作。請先升級 Hub，再接著�
    cp "$(command -v leapmux)" ~/leapmux-old
    ```
 
-3. 以先前相同的方式安裝新版本。使用安裝指令碼與目錄 `/usr/local/bin` 時：
+3. 以與先前相同的方式安裝新版本。使用安裝指令碼與目錄 `/usr/local/bin` 時：
 
    ```bash
    curl -fsSL https://leapmux.dev/install.sh \
@@ -144,8 +144,8 @@ LeapMux 不保證不同版本可以搭配運作。請先升級 Hub，再接著�
 
 `start`、`restart` 與 `leapmux up` 會將已儲存的程式與您執行的程式進行比較：
 
-- **已儲存的程式已不存在：**\ LeapMux 會告知此情況，顯示變更後的服務，並詢問您。輸入 `y`。之後，服務會執行您用於此命令的程式。登入時或開機時的啟動無法進行此變更，因此請在升級後立即執行 `restart`。
-- **已儲存的程式仍然存在：**\ 服務會繼續使用該程式，因此測試版本絕不會取代您的服務。LeapMux 會顯示兩個路徑，以及用來切換的命令。
+- **已儲存的程式已不存在：**\ LeapMux 會告知此情況，顯示變更後的服務，並詢問您是否套用。輸入 `y`。之後，服務會執行您用於此命令的程式。登入時或開機時的啟動無法進行此變更，因此請在升級後立即執行 `restart`。
+- **已儲存的程式仍然存在：**\ 服務會繼續使用該程式，因此測試版本絕不會接管您的服務。LeapMux 會顯示兩個路徑，以及用來切換的命令。
 
 若要切換，請停止服務，並使用新的程式執行 `enable` 與 `start`。例如，新版本位於 `/opt/leapmux-new` 時：
 
@@ -171,11 +171,11 @@ leapmux daemon hub stop
    sudo install -m 0755 ~/leapmux-old /usr/local/bin/leapmux
    ```
 
-   如果使用的帳號不是 Hub 的帳號，請寫出副本的完整路徑，例如 `/home/leapmux/leapmux-old`。
+   如果使用的帳號不是 Hub 的帳號，請指定副本的完整路徑，例如 `/home/leapmux/leapmux-old`。
 
-3. [還原備份](#restore-a-hub)，因為舊的程式在使用已由較新版本變更的資料庫時可能會失敗。您會失去備份之後的所有變更。
+3. [還原備份](#restore-a-hub)，因為資料庫經較新版本變更後，舊的程式可能無法正常使用該資料庫。您會失去備份之後的所有變更。
 
-請勿預期能再次下載舊版本，因為只有最新的三個預先發行版會繼續提供下載。
+舊版本之後不一定能再次下載，因為只有最新的 3 個預先發行版會繼續提供下載。
 
 ## 容器 {#containers}
 
@@ -198,9 +198,9 @@ docker stop leapmux-hub
 docker rm leapmux-hub
 ```
 
-第一個命令會以 `leapmux-old` 的名稱保留舊的映像檔，讓您可以回到該映像檔。
+第一個命令會以 `leapmux-old` 的名稱保留舊的映像檔，讓您日後可以改回使用該映像檔。
 
-接著使用相同的選項，再次執行 Hub 的 `docker run` 命令。使用 Compose 時，請改為執行 `docker compose pull` 與 `docker compose up -d`。對於[您自己的映像檔](/docs/self-hosting/containers/#add-a-coding-agent)，請執行 `docker build --pull -t my-leapmux .`，以取代 `docker pull`。
+接著使用相同的選項，再次執行 Hub 的 `docker run` 命令。使用 Compose 時，請改為執行 `docker compose pull` 與 `docker compose up -d`。對於[您自己的映像檔](/docs/self-hosting/containers/#add-a-coding-agent)，請改為執行 `docker build --pull -t my-leapmux .`，而不是 `docker pull`。
 
 若要還原，請將兩個檔案複製到新的磁碟區，此處為 `leapmux-restored`。然後使用此磁碟區啟動 Hub：
 
@@ -239,7 +239,7 @@ docker run --rm --user root \
    leapmux daemon hub disable
    ```
 
-   隨電腦啟動的服務在此步驟需要 `sudo`。如果該帳號沒有此權限，請先使用其他帳號執行 `sudo usermod -aG sudo leapmux`。然後以 Hub 的帳號重新登入，因為既有的登入會維持原本的權限。
+   隨電腦啟動的服務在此步驟需要 `sudo`。如果該帳號沒有此權限，請先使用其他帳號執行 `sudo usermod -aG sudo leapmux`。然後以 Hub 的帳號重新登入，因為既有的登入工作階段會維持原本的權限。
 
 4. 刪除資料目錄與狀態目錄。預設為 `~/.local/share/leapmux/<mode>` 與 `~/.local/state/leapmux/<mode>`。如果您選擇了其他資料目錄，狀態目錄則是步驟 1 的路徑中 `logs/` 的上層目錄。
 5. 如果沒有其他執行個體使用下列項目，請刪除 `~/.config/leapmux` 中的設定檔、`~/.cache/leapmux` 中的下載檔案，以及程式：`sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`。

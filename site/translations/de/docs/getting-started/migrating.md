@@ -22,7 +22,7 @@ Diese Begriffe ändern sich:
 | Pane | Tile, die einen oder mehrere Tabs enthält |
 | Server | Die LeapMux-App oder der LeapMux-Dienst: Beide lassen Ihre Agents und Shells weiterlaufen |
 
-Am meisten ändert sich, wie Sie einen Agent sehen. In `tmux` sehen Sie das Terminal des Agents. In LeapMux sehen Sie einen Chat mit dem Diff jeder Bearbeitung. LeapMux bietet diesen Chat für {{< agent-provider-count >}} [unterstützte Agents](/agents/), und jeder andere Agent läuft wie bisher in einem Terminal-Tab.
+Am meisten ändert sich, wie Sie einen Agent sehen. In `tmux` sehen Sie das Terminal des Agents. In LeapMux sehen Sie einen Chat mit dem Diff jeder Änderung. LeapMux bietet diesen Chat für {{< agent-provider-count >}} [unterstützte Agents](/agents/), und jeder andere Agent läuft wie bisher in einem Terminal-Tab.
 
 ## Ihre Arbeit übertragen {#move-your-work}
 
@@ -34,7 +34,7 @@ Drücken Sie `⌥⌘N` / `Ctrl+Alt+N`, oder öffnen Sie in der linken Seitenleis
 
 ### Den Agent in tmux beenden {#end-the-agent-in-tmux}
 
-Lassen Sie den Agent seinen Durchgang abschließen und beenden Sie ihn dann in `tmux`. Der Agent bewahrt die Unterhaltung auf der Festplatte auf. Führen Sie eine Unterhaltung nicht gleichzeitig in zwei Programmen aus, denn das kann sie beschädigen.
+Lassen Sie den Agent seinen Durchgang abschließen und beenden Sie ihn dann in `tmux`. Der Agent bewahrt die Unterhaltung auf der Festplatte auf. Führen Sie dieselbe Unterhaltung nicht gleichzeitig in zwei Programmen, denn das kann die Unterhaltung beschädigen.
 
 ### Die Unterhaltung in LeapMux fortsetzen {#continue-the-conversation-in-leapmux}
 
@@ -88,7 +88,7 @@ Ein `tmux`-Server lässt Ihre Programme weiterlaufen, auch wenn Sie die Sitzung 
 
 Ein Webbrowser behält einige dieser Tastenkürzel für sich, zum Beispiel das für einen neuen Tab. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle auf und zeigt, wie Sie eines ändern.
 
-In einem Terminal-Tab unter Windows und Linux wechselt `Ctrl+]` zum nächsten Tab und verlässt deshalb `leapmux terminal attach` nicht. Wenn Sie diesen Befehl in einem Terminal-Tab ausführen, fügen Sie `--detach ctrl-b` hinzu. Dann verlassen Sie ihn mit `Ctrl+B`.
+In einem Terminal-Tab unter Windows und Linux wechselt `Ctrl+]` zum nächsten Tab und verlässt deshalb `leapmux terminal attach` nicht. Wenn Sie diesen Befehl in einem Terminal-Tab ausführen, fügen Sie `--detach ctrl-b` hinzu. Dann trennen Sie die Verbindung mit `Ctrl+B`.
 
 Einige Teile von `tmux` haben in LeapMux keine Entsprechung:
 
@@ -133,7 +133,7 @@ Löschen oder archivieren Sie die Aufgabe im alten Tool nicht, bevor Sie fertig 
 1. Führen Sie `git worktree list` in Ihrem Repository aus. Der Befehl gibt den Ordner jedes Worktrees aus.
 2. Beenden Sie den Agent im alten Tool.
 3. Klicken Sie in LeapMux in der Tab-Leiste auf **New Agent** und wählen Sie den Ordner des Worktrees aus.
-4. Klicken Sie auf **Options** und suchen Sie die Unterhaltung unter **Resume an existing session**. Sie erscheint dort, wenn der Agent die Unterhaltung an seinem üblichen Ort gespeichert hat. Beginnen Sie andernfalls eine neue Unterhaltung.
+4. Klicken Sie auf **Options** und suchen Sie die Unterhaltung unter **Resume an existing session**. Die Unterhaltung erscheint dort, wenn der Agent sie an seinem üblichen Ort gespeichert hat. Beginnen Sie andernfalls eine neue Unterhaltung.
 
 Diese Punkte unterscheiden sich je nach Tool:
 
@@ -150,7 +150,7 @@ Die Seiten unter [Vergleich](/compare/) beschreiben jedes Tool ausführlich und 
 Fügen Sie diesen Prompt in den Coding-Agent ein, den Sie zurzeit verwenden:
 
 {{< copy-prompt label="Ihren Coding-Agent bitten, den Umstieg zu planen" >}}
-Lesen Sie https://leapmux.dev/agent-guide.md. Sehen Sie sich dann meine Git-Repositorys, meine installierten CLIs für Coding-Agents und meine Skripte für tmux oder Worktrees an. Empfehlen Sie mir ein LeapMux-Setup, helfen Sie mir bei der Installation und sagen Sie mir, wie jedes meiner Skripte mit dem Befehl leapmux aussieht. Ändern Sie nichts, bevor ich zustimme.
+Lies https://leapmux.dev/agent-guide.md. Sieh dir dann meine Git-Repositorys, meine installierten CLIs für Coding-Agents und meine Skripte für tmux oder Worktrees an. Empfiehl mir ein LeapMux-Setup, hilf mir bei der Installation und sag mir, wie jedes meiner Skripte mit dem Befehl leapmux aussieht. Ändere nichts, bevor ich zustimme.
 {{< /copy-prompt >}}
 
 ## Nächste Schritte {#next-steps}

@@ -8,7 +8,7 @@ source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
 
 `ssh`로 접속할 수 있는 컴퓨터를 연결하고, 그곳에서 에이전트와 터미널을 실행하는 방법입니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로, 미리 LeapMux를 설치할 필요가 없습니다.
 
-LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사용합니다. 연결한 컴퓨터의 에이전트, 터미널, 파일, Git worktree는 내 컴퓨터에서와 똑같이 작동합니다. 내 컴퓨터가 절전 모드인 동안에도 에이전트는 그 컴퓨터에서 계속 실행됩니다.
+LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사용합니다. 연결한 컴퓨터의 에이전트, 터미널, 파일, Git worktree는 내 컴퓨터에서와 똑같이 작동합니다. 내 컴퓨터가 절전 모드인 동안에도 에이전트는 연결한 컴퓨터에서 계속 실행됩니다.
 
 {{< video-clip src="remote-workers-ssh" alt="Hub에 직접 연결하는 Worker가 이미 사이드바에 있는 상태에서 Connect SSH Host를 여는 과정을 보여 주는 애니메이션. SSH 설정에서 Linux 컴퓨터를 고르고, SHA-256 지문을 확인하고, LeapMux가 그 컴퓨터에 Worker를 업로드하고 시작하는 과정을 지켜본 다음, 터미널을 열어 uname과 git status를 실행합니다." caption="SSH 설정에서 컴퓨터를 고르고, 키를 확인하고, 그 컴퓨터에서 터미널을 엽니다." >}}
 
@@ -16,7 +16,7 @@ LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사
 
 - 내 컴퓨터에서 LeapMux가 Solo 모드의 LeapMux Desktop이나 `leapmux up`으로 실행되고 있어야 합니다. 다른 구성이라면 [ssh를 실행할 컴퓨터 선택하기](#choose-the-machine-that-runs-ssh)를 참고하세요.
 - 내 컴퓨터의 터미널에서 `ssh <machine>`이 작동해야 합니다. `~/.ssh/config`에 있는 점프 호스트도 쓸 수 있습니다.
-- 연결할 컴퓨터가 Linux(`amd64` 또는 `arm64`)나 Apple Silicon의 macOS를 실행해야 합니다. Windows 컴퓨터나 `ssh`로 접속할 수 없는 컴퓨터라면 [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/)를 참고하세요.
+- 연결할 컴퓨터는 Linux(`amd64` 또는 `arm64`)이거나 Apple Silicon 기반 macOS여야 합니다. Windows 컴퓨터나 `ssh`로 접속할 수 없는 컴퓨터라면 [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/)를 참고하세요.
 - `claude`나 `codex` 같은 코딩 에이전트가 그 컴퓨터에 설치되어 있고, 그곳에서 로그인되어 있어야 합니다.
 
 ## 컴퓨터 연결하기 {#connect-the-machine}
@@ -39,11 +39,11 @@ LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사
 
 ### 컴퓨터의 키 확인하기 {#check-the-key-of-the-machine}
 
-내 컴퓨터가 이 컴퓨터에 연결한 적이 없으면 **Verify SSH Host Key**가 열립니다. 지문(fingerprint)을 서버 관리자나 클라우드 콘솔에서 받은 지문과 비교하세요. 둘이 같으면 **Trust & Test**를 클릭하세요. 다르면 다른 서버가 대신 응답하는 것일 수 있으므로 **Cancel**을 클릭하세요. LeapMux는 신뢰한 키를 내 컴퓨터의 `known_hosts` 파일에 추가합니다.
+내 컴퓨터가 그 컴퓨터에 연결한 적이 없으면 **Verify SSH Host Key**가 열립니다. 지문(fingerprint)을 서버 관리자나 클라우드 콘솔에서 받은 지문과 비교하세요. 둘이 같으면 **Trust & Test**를 클릭하세요. 다르면 다른 서버가 대신 응답하는 것일 수 있으므로 **Cancel**을 클릭하세요. LeapMux는 신뢰한 키를 내 컴퓨터의 `known_hosts` 파일에 추가합니다.
 
 ### 연결하기 {#connect}
 
-**Save & Connect**를 클릭하세요. LeapMux가 자신의 프로그램을 그 컴퓨터에 복사하고 시작합니다. **Workers**에 그 컴퓨터가 초록색 점과 **SSH** 배지와 함께 나타납니다.
+**Save & Connect**를 클릭하세요. LeapMux가 자신의 프로그램을 그 컴퓨터에 복사하고 시작합니다. **Workers**에 그 컴퓨터가 초록색 점, **SSH** 배지와 함께 나타납니다.
 
 ### 새 컴퓨터에서 에이전트 열기 {#open-an-agent-there}
 
@@ -63,7 +63,7 @@ SSH에 비밀번호, 암호 문구(passphrase), 일회용 코드, 보안 키 터
 
 LeapMux는 일회용 코드나 PIN을 저장하는 선택지를 전혀 제공하지 않습니다. 12시간과 4시간이라는 보관 시간을 바꾸거나 LeapMux가 아예 묻지 않게 하려면 [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)을 여세요.
 
-`leapmux up`과 `leapmux` 명령에서는 LeapMux가 전혀 묻지 않습니다. 따라서 `ssh-agent` 등을 통해 질문 없이 작동하는 키가 필요합니다. `ssh`를 실행하는 컴퓨터에서 다음 명령이 성공해야 합니다.
+`leapmux up`과 `leapmux` 명령에서는 LeapMux가 전혀 묻지 않습니다. 따라서 `ssh-agent` 등을 통해 아무것도 입력하지 않고 쓸 수 있는 키가 필요합니다. `ssh`를 실행하는 컴퓨터에서 다음 명령이 성공해야 합니다.
 
 ```bash
 ssh -o BatchMode=yes <machine> true
@@ -76,22 +76,22 @@ LeapMux는 시스템이나 비밀번호 관리자의 SSH 에이전트도 사용�
 절전 모드에서 깨어나거나 네트워크 장애가 끝나면 LeapMux가 자동으로 다시 연결합니다. 실패할 때마다 더 오래 기다리지만, 1분을 크게 넘기지는 않습니다. 바로 시도하려면 컴퓨터 이름 아래의 **Retry Now**나 **Reconnect**를 클릭하세요.
 
 - **Sign-in required:** 자동 연결은 비밀번호를 묻지 않습니다. **Sign In**을 클릭하세요.
-- **컴퓨터가 다시 시작된 경우:** LeapMux가 다시 연결하고 그곳에서 자신의 프로그램을 시작합니다. 에이전트는 다시 시작되어 대화를 유지하지만, [다시 시작하면서 끊긴 턴은 이어지지 않습니다](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop). 컴퓨터에 여전히 초록색 점이 있는데 응답하지 않으면 메뉴에서 **Reconnect SSH**를 선택하세요.
+- **컴퓨터가 다시 시작된 경우:** LeapMux가 다시 연결하고 그곳에서 자신의 프로그램을 시작합니다. 에이전트는 다시 시작되어 대화를 유지하지만, [재시작으로 끊긴 턴은 이어지지 않습니다](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop). 컴퓨터에 여전히 초록색 점이 있는데 응답하지 않으면 메뉴에서 **Reconnect SSH**를 선택하세요.
 - **내 컴퓨터에서 LeapMux가 다시 시작된 경우:** **Reconnect**를 클릭하세요. LeapMux가 시작될 때마다 컴퓨터를 연결하려면 [고급 옵션](/docs/machines/ssh-options/#advanced-options)에서 **Auto-connect when LeapMux starts**를 켜세요.
 
-## 연결 끊기, 중단, 제거 {#disconnect-stop-or-remove}
+## 연결 끊기, 중지, 제거 {#disconnect-stop-or-remove}
 
 컴퓨터의 메뉴에서 동작을 선택하세요.
 
 | 동작 | 그 컴퓨터의 에이전트와 터미널 | LeapMux에 표시되는 컴퓨터 |
 | --- | --- | --- |
 | **Disconnect SSH** | 계속 실행됩니다. | 남아 있지만 오프라인이 됩니다. [**Direct** 전송 방식](/docs/machines/ssh-options/#transport)이면 온라인으로 유지됩니다. |
-| **Restart Worker…** | 중단되고, 에이전트는 다시 시작됩니다. | 남아 있습니다. |
-| **Stop Worker…** | 중단됩니다. | 남아 있습니다. 사용자가 선택할 때만 LeapMux가 다시 연결합니다. |
-| **Remove SSH Host…** | 중단됩니다. | 사라집니다. |
+| **Restart Worker…** | 중지되고, 에이전트는 다시 시작됩니다. | 남아 있습니다. |
+| **Stop Worker…** | 중지됩니다. | 남아 있습니다. 사용자가 직접 연결을 선택할 때만 LeapMux가 다시 연결합니다. |
+| **Remove SSH Host…** | 중지됩니다. | 사라집니다. |
 
 {{< callout type="warning" >}}
-**Remove SSH Host…**\ 는 연결된 컴퓨터의 에이전트와 터미널을 종료합니다. 계속 실행하려면 대화 상자에서 **Deregister linked LeapMux Worker**의 선택을 해제하세요. 컴퓨터가 연결되어 있지 않으면 에이전트가 보이지 않는 곳에서 계속 실행됩니다. 이 에이전트를 종료하려면 **Stop remote Worker daemon**을 선택하세요.
+**Remove SSH Host…**\ 는 연결된 컴퓨터의 에이전트와 터미널을 종료합니다. 에이전트와 터미널이 계속 실행되게 두려면 대화 상자에서 **Deregister linked LeapMux Worker**의 선택을 해제하세요. 컴퓨터가 연결되어 있지 않으면 에이전트가 보이지 않는 곳에서 계속 실행됩니다. 이 에이전트를 종료하려면 **Stop remote Worker daemon**을 선택하세요.
 {{< /callout >}}
 
 ## 컴퓨터의 LeapMux 업데이트하기 {#update-leapmux-on-the-machine}
@@ -149,17 +149,17 @@ leapmux ssh disconnect gpu-box
 
 ### 키를 신뢰하는 버튼이 비활성화되어 있음 {#the-button-to-trust-the-key-is-disabled}
 
-이 버튼에는 **Trust & Test** 또는 **Trust & Connect**라고 표시됩니다. 점프 호스트의 키를 모르면 버튼이 비활성화됩니다. LeapMux는 마지막 컴퓨터의 키만 추가할 수 있기 때문입니다. `ssh`를 실행하는 컴퓨터의 터미널에서 `ssh <jump-host>`를 한 번 실행하고, 그곳에서 키를 수락하세요.
+이 버튼에는 **Trust & Test** 또는 **Trust & Connect**라고 표시됩니다. LeapMux가 점프 호스트의 키를 모르면 버튼이 비활성화됩니다. LeapMux는 마지막 컴퓨터의 키만 추가할 수 있기 때문입니다. `ssh`를 실행하는 컴퓨터의 터미널에서 `ssh <jump-host>`를 한 번 실행하고, 그곳에서 키를 수락하세요.
 
 ### 컴퓨터가 프로그램을 실행할 수 없음 {#the-machine-cannot-run-the-program}
 
 일부 컴퓨터는 마운트 옵션 `noexec`으로 홈 디렉터리의 프로그램 실행을 차단합니다. [고급 옵션](/docs/machines/ssh-options/#advanced-options)의 **Remote dir**에서 다른 폴더를 선택하세요. 그 컴퓨터에 `leapmux`를 직접 설치하고, 처음 연결하기 전에 [프로그램을 가져오는 방법](/docs/machines/ssh-options/#binary-source)으로 **Existing**을 선택해도 됩니다.
 
-### SSH Worker 등록 초기화(Reset SSH Worker registration?) {#reset-ssh-worker-registration}
+### Reset SSH Worker registration?(SSH Worker 등록 초기화) {#reset-ssh-worker-registration}
 
-LeapMux가 컴퓨터에 접속했지만, Hub가 더 이상 그 컴퓨터를 알지 못합니다. 예를 들어 오래된 백업에서 Hub를 복원한 뒤에 이런 일이 생깁니다.
+LeapMux가 컴퓨터에 접속했지만, Hub가 더 이상 그 컴퓨터를 인식하지 못합니다. 예를 들어 오래된 백업에서 Hub를 복원한 뒤에 이런 일이 생깁니다.
 
-초기화하면 그 컴퓨터의 에이전트와 셸이 종료되고, 이전 등록이 삭제되고, 컴퓨터가 다시 등록됩니다. 먼저 대화 상자에 올바른 컴퓨터가 표시되는지, 올바른 Hub를 쓰고 있는지 확인하세요. 그런 다음 **Reset Registration**을 클릭하고 확인하세요. 확실하지 않으면 **Cancel**을 클릭하세요.
+초기화하면 그 컴퓨터의 에이전트와 셸이 종료되고, 이전 등록이 삭제되고, 컴퓨터가 다시 등록됩니다. 먼저 대화 상자에 올바른 컴퓨터가 표시되는지, 올바른 Hub를 쓰고 있는지 확인하세요. 그런 다음 **Reset Registration**을 클릭하고, 한 번 더 클릭해 확정하세요. 확실하지 않으면 **Cancel**을 클릭하세요.
 
 다른 오류는 [컴퓨터와 네트워크 문제 해결하기](/docs/troubleshooting/workers-and-network/)를 참고하세요.
 

@@ -17,7 +17,7 @@ source_blob: 3ed0e788b9a1e3a7cdcc1988ed019591c998b275
 在以 Solo 模式运行 LeapMux 的电脑上，请跳过本节。在这样的电脑上运行这些命令无需登录。
 
 {{< callout type="warning" >}}
-新的登录会替换为同一 Hub 保存的登录信息及其权限。如果登录时只请求 `admin:` 权限，其他 `leapmux` 命令将无法继续使用。因此，请按照此处的说明，将管理员的登录信息保存在单独的文件夹中。
+新的登录会覆盖之前为同一 Hub 保存的登录信息及其权限。如果登录时只请求 `admin:` 权限，其他 `leapmux` 命令将无法继续使用。因此，请按照此处的说明，将管理员的登录信息保存在单独的文件夹中。
 {{< /callout >}}
 
 1. 在 LeapMux 之外的 shell 中创建第二个命令，使其拥有独立的设置和登录信息。如需长期保留，将这一行添加到 shell 的启动文件中：
@@ -26,7 +26,7 @@ source_blob: 3ed0e788b9a1e3a7cdcc1988ed019591c998b275
    alias leapmux-admin='LEAPMUX_CONTROL_CONFIG_DIR=~/.leapmux-admin leapmux'
    ```
 
-2. 使用所需的权限登录。网页浏览器会打开，在其中进行确认：
+2. 使用所需的权限登录。网页浏览器会打开，请在其中确认：
 
    ```bash
    leapmux-admin auth login --hub https://hub.example.com \
@@ -77,7 +77,7 @@ leapmux admin user create alice --email alice@example.com
 
 该命令会要求输入密码。将此密码告知该用户，并要求其在 **Preferences → Account** 中更改密码。
 
-- 如果 Hub 可以发送电子邮件，并且您确定该地址正确，请添加 `--email-verified`。否则，该用户必须在首次登录时确认地址。
+- 如果 Hub 可以发送电子邮件，请在确定该地址正确时添加 `--email-verified`。否则，该用户必须在首次登录时确认地址。
 - 如需再创建一个管理员，请添加 `--admin`。
 
 用户也可以不使用此密码，而是通过 GitHub 等[登录提供方](/docs/self-hosting/sign-in-providers/)登录。
@@ -96,7 +96,7 @@ Hub 始终至少保留一个管理员，并拒绝移除最后一个管理员。�
 ## 重置密码 {#reset-a-password}
 
 {{< callout type="warning" >}}
-此操作会终止该用户的所有会话和所有应用凭据，并删除其所有通行密钥。如果重置的是您自己的密码，您自己也会退出登录。
+此操作会使该用户的所有会话和所有应用凭据失效，并删除其所有通行密钥。如果重置的是您自己的密码，您自己也会退出登录。
 {{< /callout >}}
 
 ```bash
@@ -110,9 +110,9 @@ leapmux admin user reset-password alice
 | 任务 | 命令 |
 | --- | --- |
 | 终止一个会话 | `leapmux admin session revoke <session>` |
-| 终止某个用户的所有会话和应用凭据 | `leapmux admin session revoke-user alice` |
-| 终止一个应用凭据或服务令牌 | `leapmux admin api-token revoke <token>` |
-| 终止一个委派令牌，即某个 Worker 上的标签页所使用的凭据 | `leapmux admin delegation-token revoke <token>` |
+| 撤销某个用户的所有会话和应用凭据 | `leapmux admin session revoke-user alice` |
+| 撤销一个应用凭据或服务令牌 | `leapmux admin api-token revoke <token>` |
+| 撤销一个委派令牌，即某个 Worker 上的标签页所使用的凭据 | `leapmux admin delegation-token revoke <token>` |
 | 移除一个 Worker | `leapmux admin worker deregister <worker>` |
 | 作废一个未使用的注册密钥 | `leapmux admin worker reg-key revoke <key>` |
 | 删除一个账户 | `leapmux admin user delete alice` |
@@ -127,16 +127,16 @@ leapmux admin user reset-password alice
 
 脚本（例如 CI 作业）无法通过浏览器登录。管理员可以使用 `leapmux admin api-token issue` 为其颁发令牌。
 
-“通过 CI 运行智能体”中的[创建令牌](/docs/guides/run-in-ci/#1-create-a-token)一节列出了所需命令。更改账户、名称和权限后，这些命令适用于任何脚本。这些命令使用单独的登录信息，因为 `leapmux-admin` 只有 `admin:` 权限，而任何登录都无法颁发权限超出其自身的令牌。
+“通过 CI 运行智能体”中的[创建令牌](/docs/guides/run-in-ci/#1-create-a-token)一节列出了所需命令。更改账户、名称和权限后，这些命令适用于任何脚本。这些命令使用单独的登录信息，因为 `leapmux-admin` 只有 `admin:` 权限，而使用某个登录信息颁发的令牌，其权限不能超出该登录信息本身的权限。
 
 请遵守以下规则：
 
 - **账户：**\ 令牌只能访问其所属账户的 Worker 和 workspace。`ci-bot` 这样的新账户没有 Worker，因此其令牌无法访问任何内容。请先使用该账户注册一个 Worker。
-- **有效期：**\ 务必设置 `--ttl`，即以秒为单位的有效期。令牌不会自行续期。更改该账户的密码会使令牌失效。如果不设置 `--ttl`，令牌的有效期等于您自己的登录还能持续的最长时间，且最长不超过 {{< duration absolute-cap >}}。只有在 Solo 模式下，未设置 `--ttl` 的令牌有效期为 {{< duration access-token >}}，并附带一个用于 [OAuth API](/docs/reference/oauth-api/#refresh-a-token) 的刷新令牌。
+- **有效期：**\ 务必设置 `--ttl`，即以秒为单位的有效期。令牌不会自行续期。更改该账户的密码会使令牌失效。如果不设置 `--ttl`，令牌的有效期等于您自己的登录还能持续的最长时间，且最长不超过 {{< duration absolute-cap >}}。只有在 Solo 模式下，未设置 `--ttl` 的令牌有效期才是 {{< duration access-token >}}，并附带一个用于 [OAuth API](/docs/reference/oauth-api/#refresh-a-token) 的刷新令牌。
 - **权限：**\ 只授予脚本所需的权限。[应用授权](/docs/self-hosting/app-authorization/)说明了每项权限。如果不设置 `--scope`，令牌将获得除 `admin:` 权限和 `worker:setup` 之外的所有权限。
 - **使用：**\ 脚本通过 `leapmux auth login --hub <url> --with-token` 登录。该命令从标准输入读取令牌。
-- **终止：**\ 脚本不得运行 `leapmux auth logout`，因为该命令会在 Hub 上终止此令牌。
-- **管理：**\ 不要在脚本中安排 `leapmux admin` 命令。这些命令需要权限提升，而权限提升必须由人在浏览器中确认。对于其中[六个命令](/docs/security/authentication/#elevation-on-the-command-line)，Hub 拒绝所有服务令牌。
+- **终止：**\ 脚本不得运行 `leapmux auth logout`，因为该命令会在 Hub 上撤销此令牌。
+- **管理：**\ 不要在脚本中使用 `leapmux admin` 命令。这些命令需要权限提升，而权限提升必须由人在浏览器中确认。Hub 拒绝所有服务令牌执行其中[六个命令](/docs/security/authentication/#elevation-on-the-command-line)。
 
 如果 Hub 可以发送电子邮件，每次颁发新令牌时，账户所有者都会收到一封邮件。
 

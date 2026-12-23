@@ -6,9 +6,9 @@ weight: 4
 source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ---
 
-智能体审查自己的更改时，往往会再次漏掉同一个错误。本指南介绍如何让第二个智能体使用另一家公司的模型阅读更改，并报告其中的问题。
+智能体审查自己的更改时，往往会再次漏掉同一个错误。本指南介绍如何让第二个智能体使用另一家公司的模型查看更改，并报告其中的问题。
 
-在示例中，Claude Code 编写了更改，由 Codex 进行审查。
+在示例中，Claude Code 做出了更改，由 Codex 进行审查。
 
 ## 开始之前 {#before-you-begin}
 
@@ -17,7 +17,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 
 ## 在应用中 {#in-the-app}
 
-1. 选择编写该更改的智能体的标签页。这样，新的智能体会在同一个文件夹中启动。
+1. 选择做出该更改的智能体的标签页。这样，新的智能体会在同一个文件夹中启动。
 2. 点击标签栏中的 **New Agent**。保留 **Use Current State**，让审查智能体看到相同的文件。
 3. 在消息输入框下方选择 Codex。
 4. 点击 **More Agent Options**（**…**）。在 **Settings** 列表中，打开 **Permissions**，然后选择 **Read Only**。这样，Codex 在更改文件之前会询问您。对于其他智能体，保留会询问您的模式。
@@ -33,7 +33,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 
 ## 使用技能 {#with-the-skill}
 
-编写更改的智能体可以自行启动审查智能体。[安装 Agent Skills](/docs/cli/agent-skills/)，然后在该智能体的标签页中发送以下消息：
+做出更改的智能体可以自行启动审查智能体。[安装 Agent Skills](/docs/cli/agent-skills/)，然后在该智能体的标签页中发送以下消息：
 
 ```text
 /leapmux-review --provider codex Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
@@ -45,7 +45,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 
 脚本需要的是自己能够读取的回复。使用 `--output-schema` 时，LeapMux 会根据 JSON Schema 检查回复。如果回复不匹配，LeapMux 会再次询问智能体，最多两次。
 
-在更改所在的文件夹中打开 LeapMux 的终端标签页，然后运行以下命令。LeapMux 会在那里设置 `LEAPMUX_DIR`，并让 Git 忽略其下的 `tmp` 文件夹。首先，编写 schema：
+在更改所在的文件夹中打开 LeapMux 的终端标签页，然后运行以下命令。LeapMux 会在该标签页中设置 `LEAPMUX_DIR`，并让 Git 忽略其下的 `tmp` 文件夹。首先，编写 schema：
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -81,14 +81,14 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-该命令会输出 JSON 格式的回复，退出码为 `0`。如果时间用尽、审查智能体正在等待您的审批，或者没有符合 schema 的回复，则退出码为 `6`。在这种情况下，请查看审查智能体需要什么：
+该命令会输出 JSON 格式的回复，退出码为 `0`。如果等待超时、审查智能体正在等待您的审批，或者没有符合 schema 的回复，则退出码为 `6`。在这种情况下，请查看审查智能体需要什么：
 
 ```sh
 leapmux agent requests title:change-review
 leapmux agent messages title:change-review --limit 5
 ```
 
-回答审查智能体，或者给它更多时间。然后再次请求回复，因为只有在有命令等待回复时，LeapMux 才会检查回复：
+回应审查智能体，或者给它更多时间。然后再次请求回复，因为只有在有命令等待回复时，LeapMux 才会检查回复：
 
 ```sh
 leapmux agent send title:change-review "Report the result now." \
@@ -105,6 +105,6 @@ leapmux agent close title:change-review --worktree keep
 
 ## 后续步骤 {#next-steps}
 
-- [审查更改并发送评论](/docs/guides/review-a-change/)：针对个别行发送您自己的评论。
+- [审查更改并发送评论](/docs/guides/review-a-change/)：针对单行发送您自己的评论。
 - [通过 CI 运行智能体](/docs/guides/run-in-ci/)：通过 CI 作业运行智能体。
 - [Agent Skills](/docs/cli/agent-skills/)：使用 `/leapmux-council` 就一项困难的决策征询多个智能体的意见。

@@ -6,7 +6,7 @@ weight: 6
 source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
 ---
 
-Ce guide crée un job GitHub Actions qui utilise l’une de vos propres machines. Le job y compile et teste un commit, puis un agent relit la modification. Le job échoue lorsque les tests échouent ou lorsque l’agent trouve un bug grave.
+Ce guide montre comment créer un job GitHub Actions qui utilise l’une de vos propres machines. Le job y compile et teste un commit, puis un agent relit la modification. Le job échoue lorsque les tests échouent ou lorsque l’agent trouve un bug grave.
 
 Vous pouvez utiliser les mêmes commandes dans tout autre système de CI.
 
@@ -44,7 +44,7 @@ leapmux auth logout --hub https://hub.example.com
 La troisième commande peut ouvrir de nouveau le navigateur pour confirmer votre identité. Elle affiche ensuite le jeton une seule fois, ou la raison de son échec. La dernière commande déconnecte l’administrateur, et le jeton reste valide.
 
 - La première ligne crée un nouveau dossier vide pour cette authentification. Sans cette ligne, la nouvelle authentification remplace votre authentification habituelle.
-- L’authentification nécessite chaque autorisation du jeton, car personne ne peut accorder plus d’autorisations qu’il n’en possède.
+- L’authentification doit inclure toutes les autorisations du jeton, car personne ne peut accorder plus d’autorisations qu’il n’en possède.
 - `--ttl 7776000` rend le jeton valide pendant 90 jours, et la durée maximale est de {{< duration absolute-cap >}}. Le jeton ne se renouvelle pas de lui-même : créez-en donc un nouveau avant son expiration.
 
 Enregistrez le jeton en tant que secret `LEAPMUX_TOKEN` du dépôt sur GitHub.
@@ -131,7 +131,7 @@ Poussez une branche. Le job affiche la sortie des tests, puis la relecture au fo
 - **Personne ne répond aux questions.** Si l’agent demande une approbation, `agent send` s’arrête avec le code de sortie 6. Avec `--permissions smart`, l’agent pose moins de questions. Consultez la page [Autorisations et approbations](/docs/agents/permissions/).
 - **Le jeton reste valide.** Le job n’exécute pas `leapmux auth logout`, car cette commande invalide le jeton pour tous les jobs suivants.
 
-Toute personne qui possède le jeton peut exécuter des programmes sur tous les Workers de son compte. Attribuez à chaque dépôt son propre jeton, afin de pouvoir en révoquer un seul. Pour révoquer un jeton, connectez-vous à LeapMux dans un navigateur avec le compte du jeton (`alice`), ouvrez **Preferences → Apps**, puis cliquez sur **Revoke** à côté du nom du jeton, `CI of app`. Si vous changez le mot de passe de ce compte, tous ses jetons sont aussi invalidés.
+Toute personne qui possède le jeton peut exécuter des programmes sur tous les Workers du compte de ce jeton. Attribuez à chaque dépôt son propre jeton, afin de pouvoir en révoquer un seul. Pour révoquer un jeton, connectez-vous à LeapMux dans un navigateur avec le compte du jeton (`alice`), ouvrez **Preferences → Apps**, puis cliquez sur **Revoke** à côté du nom du jeton, `CI of app`. Si vous changez le mot de passe de ce compte, tous ses jetons sont aussi invalidés.
 
 ## En cas de problème {#if-something-goes-wrong}
 
@@ -142,8 +142,8 @@ Toute personne qui possède le jeton peut exécuter des programmes sur tous les 
 | 6 | L’agent a posé une question, le délai est écoulé ou aucune réponse n’est conforme au schéma. | Ouvrez l’onglet dans le workspace `CI` pendant l’exécution du job, ou confiez une tâche plus claire à l’agent. |
 | 7 | Le Worker est hors ligne. | Démarrez-le et exécutez de nouveau le job. |
 
-- **L’erreur est `version_mismatch` :** le job installe la version la plus récente de LeapMux, et votre Hub ou `build-box` utilise une version plus ancienne. [Mettez les deux à niveau](/docs/self-hosting/upgrade-backup-remove/). Pour que le job conserve la version de votre Hub, définissez [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) pour le script d’installation. Une préversion disparaît après la publication de trois préversions plus récentes : cette solution n’est donc durable qu’avec une version stable.
-- **Le Worker ne trouve pas `npm` :** `bash -lc` lit le profil du compte. Ajoutez-y le programme au `PATH`.
+- **L’erreur est `version_mismatch` :** le job installe la version la plus récente de LeapMux, et votre Hub ou `build-box` utilise une version plus ancienne. [Mettez les deux à niveau](/docs/self-hosting/upgrade-backup-remove/). Pour que le job utilise la même version que votre Hub, définissez [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) pour le script d’installation. Une préversion disparaît après la publication de trois préversions plus récentes : cette solution n’est donc durable qu’avec une version stable.
+- **Le Worker ne trouve pas `npm` :** `bash -lc` lit le profil du compte. Dans ce profil, ajoutez le répertoire du programme au `PATH`.
 - **`git fetch` échoue :** le compte sur le Worker a besoin de son propre accès au dépôt, par exemple d’une clé de déploiement.
 
 ## Étapes suivantes {#next-steps}

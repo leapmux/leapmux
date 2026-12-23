@@ -3,7 +3,7 @@ title: "CLI-Referenz"
 description: "Was für jeden leapmux-Befehl gilt: Kurznamen, globale Optionen, Exit-Codes, die Auswahl des Hubs, Umgebungsvariablen und die Dateien, die er verwendet."
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die Argumente und Optionen eines einzelnen Befehls finden Sie in der [Befehlsreferenz](/docs/reference/commands/). Um den Befehl kennenzulernen, beginnen Sie mit der Seite [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
@@ -83,19 +83,19 @@ Jeder Befehl verwendet diese Exit-Codes. Mit `--json` gibt ein fehlgeschlagener 
 | 5 | `agent_waiting` | Der Agent wartet auf eine Antwort, deshalb wurde Ihre Nachricht nicht gesendet. | Führen Sie `leapmux agent requests` aus. |
 | 5 | `browser_refused` | Der Worker hat einen `browser`-Befehl abgelehnt. | Lesen Sie den Grund in der Meldung. |
 | 5 | `conflict` | `git branch delete` oder `worktree remove`: Das Löschen würde Commits oder nicht committete Änderungen vernichten. | Behalten Sie die Arbeit, oder prüfen Sie sie und übergeben Sie `--force`. |
-| 5 | `conflict` | `file put` oder `file get`: Das Ziel existiert. `worker exec`: Die Statusdatei existiert. `worktree preview` oder `verify`: Ein Checkout hat sich geändert, oder `--allow-transfer` fehlt. `worktree overlap --fail-on conflict`: Der Befehl konnte nicht jeden Merge testen. `worktree forget`: Der Lauf kann noch aktiv sein. | Wählen Sie eine andere Datei oder treffen Sie die Entscheidung, nach der die Meldung fragt. |
+| 5 | `conflict` | `file put` oder `file get`: Das Ziel existiert. `worker exec`: Die Statusdatei existiert. `worktree preview` oder `verify`: Ein Checkout hat sich geändert, oder `--allow-transfer` fehlt. `worktree overlap --fail-on conflict`: Der Befehl konnte nicht jeden Merge testen. `worktree forget`: Der Lauf kann noch aktiv sein. | Wählen Sie eine andere Datei oder treffen Sie die in der Meldung verlangte Entscheidung. |
 | 6 | `timeout`, `not_found`, `conflict` oder kein Fehler | Das Warten endete, bevor die Bedingung erfüllt war. Bei `not_found` wurde der Tab geschlossen, oder jemand hat die Nachricht entfernt. Bei `conflict` hat keine Antwort zum Schema gepasst. | Sehen Sie sich den Agent oder das Terminal an. |
 | 7 | `worker_offline`, `unavailable` | Der Hub oder der Worker ist gerade nicht verfügbar. `retryable` ist `true`. | Versuchen Sie es später erneut. |
 | 7 | | `worktree overlap`, `verify` oder `cancel`: Das Ergebnis umfasst nicht jeden Checkout oder Rechner. | Sehen Sie sich im Ergebnis an, was abgedeckt ist. |
 | 8 | | Nur `daemon <mode> status`: Der Dienst ist gestoppt. | |
-| 130 | | Sie haben `Ctrl+C` gedrückt. `leapmux events` endet in diesem Fall mit 0. | |
+| 130 | | Sie haben `Ctrl+C` gedrückt. `leapmux events` endet in diesem Fall mit Exit-Code 0. | |
 
 Zwei Befehle geben andere Codes zurück:
 
-- `worker exec` endet mit dem Code des Programms, das es ausgeführt hat. Mit `--json` endet es mit 1, wenn das Programm fehlgeschlagen ist.
-- `daemon <mode> status` endet mit 0, wenn der Dienst läuft, auch wenn ein Worker gerade keine Verbindung zu seinem Hub hat. Der Befehl endet mit 1, wenn der Dienst fehlgeschlagen ist oder nicht antwortet.
+- `worker exec` endet mit dem Code des ausgeführten Programms. Mit `--json` endet der Befehl mit Exit-Code 1, wenn das Programm mit einem Fehler endet.
+- `daemon <mode> status` endet mit Exit-Code 0, wenn der Dienst läuft, auch wenn ein Worker gerade keine Verbindung zu seinem Hub hat. Der Befehl endet mit Exit-Code 1, wenn der Dienst fehlgeschlagen ist oder nicht antwortet.
 
-Ein `browser`-Befehl endet auch mit 7, solange der Worker seinen Browser herunterlädt und wenn der Worker keinen funktionierenden Browser hat.
+Ein `browser`-Befehl endet auch mit Exit-Code 7, solange der Worker seinen Browser herunterlädt oder wenn der Worker keinen funktionierenden Browser hat.
 
 ## Reihenfolge bei der Auswahl des Hubs {#hub-resolution-order}
 
@@ -128,7 +128,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 
 ## Lokale Dienste {#local-services}
 
-`leapmux daemon <mode>` steuert LeapMux auf diesem Computer. Der Modus ist `solo`, `hub`, `worker` oder `dev`. Die Seite [Ausführungsmodi](/docs/self-hosting/run-modes/) vergleicht sie, und die Seite [Als Dienst ausführen](/docs/self-hosting/services/) erklärt die Schritte. Die [daemon-Befehle](/docs/reference/commands/daemon/) und die [recover-Befehle](/docs/reference/commands/recover/) haben eigene Seiten mit jeder Option.
+`leapmux daemon <mode>` steuert LeapMux auf diesem Computer. Der Modus ist `solo`, `hub`, `worker` oder `dev`. Die Seite [Ausführungsmodi](/docs/self-hosting/run-modes/) vergleicht die Modi, und die Seite [Als Dienst ausführen](/docs/self-hosting/services/) erklärt die Schritte. Die [daemon-Befehle](/docs/reference/commands/daemon/) und die [recover-Befehle](/docs/reference/commands/recover/) haben eigene Seiten mit jeder Option.
 
 | Befehl | Wirkung |
 |---|---|
@@ -139,7 +139,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 | `daemon <mode> logs` | Gibt das Log des letzten Starts aus. `-f` zeigt neue Zeilen fortlaufend an. |
 | `daemon <mode> enable` | Installiert den Dienst für den Start bei der Anmeldung oder beim Hochfahren und startet ihn nicht |
 | `daemon <mode> disable` | Entfernt den Dienst. Stoppen Sie ihn vorher. |
-| `daemon <mode> run` | Läuft im Vordergrund ohne Dienst, für einen Container |
+| `daemon <mode> run` | Führt LeapMux ohne Dienst im Vordergrund aus, für einen Container |
 | `daemon worker register` | Registriert diesen Computer als Worker und startet den Worker nicht |
 | `daemon worker deregister` | Entfernt die Registrierung des gestoppten Workers auf diesem Computer |
 | `daemon worker cross-worker-pins` | Listet Schlüssel anderer Worker auf, die dieser Worker gespeichert hat, oder entfernt sie |
@@ -157,7 +157,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 | `configured` | `true`, wenn der Dienst seinen gespeicherten Einstellungen entspricht |
 | `process` | `state`, `pid` und `started_at`. Der Zustand ist `starting`, `running`, `stopping`, `stopped`, `failed` oder `unresponsive`. |
 | `readiness` | `starting`, `ready`, `ready_for_setup` oder `failed` |
-| `url` | Die Adresse, die Sie in einem Browser öffnen. `null` bei einem Worker, bei einem gestoppten Dienst und ohne eine TCP-Adresse |
+| `url` | Die Adresse, die Sie in einem Browser öffnen können. `null` bei einem Worker, bei einem gestoppten Dienst und ohne eine TCP-Adresse |
 | `registration` | `state`, `worker_id` und `hub_url`. Der Zustand ist `not_applicable`, `unregistered`, `pending`, `registered` oder `invalid`. |
 | `worker_key_sha256` | Der [Digest des Schlüssels](/docs/machines/workers/#when-the-key-of-a-machine-changed) des Workers, auch für den Worker der Modi `solo` und `dev` |
 | `connection` | `state` und `last_error`. Der Zustand ist `not_applicable`, `pending_setup`, `connecting`, `connected` oder `disconnected`. |
@@ -193,7 +193,7 @@ Ein Befehl, der auf einem Worker läuft, verwendet den ersten dieser Werte:
 
 ### Variablen in einem Tab {#variables-in-a-tab}
 
-LeapMux setzt diese Variablen in jedem Agent und in jedem Terminal. Lesen Sie sie, aber setzen Sie sie nicht.
+LeapMux setzt diese Variablen in jedem Agent und in jedem Terminal. Diese Variablen sind nur zum Lesen gedacht. Setzen Sie sie nicht.
 
 | Variable | Gesetzt in | Wert |
 |---|---|---|
@@ -219,7 +219,7 @@ Ein Worker liest diese Variablen beim Start. Die Seite [Als Dienst ausführen](/
 | `LEAPMUX_DEFAULT_SHELL`, `LEAPMUX_SHELLS` | Wählen die [Shells von Terminal-Tabs](/docs/workspace/terminals/) aus |
 | `LEAPMUX_<AGENT>_DEFAULT_MODEL` | Das Modell eines neuen Agents, wenn Sie keines wählen. `<AGENT>` ist `CLAUDE`, `CODEX`, `COPILOT`, `ANTIGRAVITY`, `GROK`, `MUSE`, `DEVIN`, `OPENCODE`, `COMMANDCODE`, `PI`, `OHMYPI`, `HERMES`, `ZCODE`, `QODER` oder `DEEPSEEK_HARNESS`. |
 | `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | Der Denkaufwand eines neuen Agents, wenn Sie keinen wählen, für dieselben Agents. Bei Claude Code funktioniert dies nur, wenn Sie auch ein Modell festlegen oder wählen. |
-| `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | Der Pfad von `zcode.cjs` und das Node.js, das es ausführt, wenn LeapMux ZCode nicht findet |
+| `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | Der Pfad von `zcode.cjs` und das Node.js-Programm, das die Datei ausführt, wenn LeapMux ZCode nicht findet |
 | `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | Der vollständige Pfad eines Ordners mit einer Anmeldung der GitHub CLI. `leapmux worktree inspect --verbose` liest damit Pull Requests und deren Checks. Der Worker verwendet dafür keine andere GitHub-Anmeldung. |
 
 Das Programm, das `ssh` ausführt, also ein Worker oder der Befehl `leapmux`, liest auch diese Variablen:
@@ -229,7 +229,7 @@ Das Programm, das `ssh` ausführt, also ein Worker oder der Befehl `leapmux`, li
 | `LEAPMUX_SSH_CONFIG` | Eine andere Datei anstelle von `~/.ssh/config` |
 | `LEAPMUX_SSH_KNOWN_HOSTS` | Eine andere Datei für die bekannten Host-Schlüssel |
 | `LEAPMUX_SSH_WORKER_BINARY` | Ein `leapmux`-Programm auf diesem Computer, das auf den SSH-Rechner kopiert wird |
-| `LEAPMUX_RELEASES_URL` | Die HTTPS-Adresse der veröffentlichten Dateien. Der Standardwert ist `https://leapmux.dev/releases`. |
+| `LEAPMUX_RELEASES_URL` | Die HTTPS-Adresse der Release-Dateien. Der Standardwert ist `https://leapmux.dev/releases`. |
 | `LEAPMUX_CHANNEL` | `default`, `stable` oder `prerelease`. Ein Entwicklungs-Build verwendet `prerelease`, und eine veröffentlichte Version verwendet `default`. |
 
 Zu den meisten Optionen eines Hubs oder eines Workers gibt es außerdem eine Variable, die mit `LEAPMUX_HUB_` oder `LEAPMUX_WORKER_` beginnt. Zu einer Option mit einem Punkt im Namen, zum Beispiel `storage.type`, gibt es keine. Die [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/) führt alle Optionen auf. Ein Container liest auch [`LEAPMUX_MODE`](/docs/self-hosting/containers/).
@@ -257,11 +257,11 @@ LeapMux speichert seine Dateien für Ihr Betriebssystemkonto unterhalb von fünf
 | `<data>/hub.db` | Die Datenbank eines Hubs mit SQLite |
 | `<data>/encryption.key` | Die Schlüsseldatei eines Hubs. Halten Sie sie geheim. |
 | `<data>/worker.db` | Die Unterhaltungen, die Warteschlangen und die Terminals eines Workers |
-| `<data>/credentials.json` | Die Registrierung eines Workers mit seinen privaten Schlüsseln. Halten Sie sie geheim. |
+| `<data>/credentials.json` | Die Registrierung eines Workers mit seinen privaten Schlüsseln. Halten Sie die Datei geheim. |
 | `<data>/lifecycle/` | Sperren und der Zustand des laufenden Dienstes. Bearbeiten Sie dieses Verzeichnis nicht. |
 | `<state>/<mode>/service.yaml` | Die gespeicherten Einstellungen des Dienstes |
 | `<state>/<mode>/logs/` | Die Logs des aktuellen Starts und der zehn Starts davor |
-| `<state>/<mode>/pending-registration.json` | Eine nicht abgeschlossene Registrierung mit privaten Schlüsseln. LeapMux löscht die Datei, wenn die Registrierung gelingt oder wenn der Hub den Schlüssel ablehnt. |
+| `<state>/<mode>/pending-registration.json` | Eine nicht abgeschlossene Registrierung mit privaten Schlüsseln. LeapMux löscht die Datei, wenn die Registrierung gelingt oder wenn der Hub die Registrierung ablehnt. |
 | `<state>/<mode>/cross-worker-pins.json` | Die Schlüssel anderer Worker, denen dieser Worker vertraut |
 | `<runtime>/…/hub.sock`, `endpoints.json` | Der lokale Socket eines laufenden Dienstes und dessen Adressen |
 
@@ -275,7 +275,7 @@ Im Solo-Modus verwendet LeapMux Desktop die Dateien des Modus `solo`, schreibt a
 |---|---|
 | `<config>/control/context.json` | Die Werte, die `leapmux context use` speichert |
 | `<config>/control/ssh-hosts.json` | Die SSH-Rechner, mit denen sich der Befehl selbst verbindet |
-| `<state>/control/credentials/<hub>.json` | Ihre Anmeldung bei einem Hub. Halten Sie sie geheim. |
+| `<state>/control/credentials/<hub>.json` | Ihre Anmeldung bei einem Hub. Halten Sie die Datei geheim. |
 | `<state>/control/<hub>/pins.json` | Die Schlüssel der Worker, denen der Befehl vertraut |
 
 `LEAPMUX_CONTROL_CONFIG_DIR` ersetzt beide Verzeichnisse, `<config>/control` und `<state>/control`. `LEAPMUX_CONTROL_STATE_DIR` ersetzt nur `<state>/control`, auch wenn Sie beide Variablen setzen.
@@ -284,7 +284,7 @@ Im Solo-Modus verwendet LeapMux Desktop die Dateien des Modus `solo`, schreibt a
 
 `<cache>/browser/chrome/` enthält den Browser für Browser-Tabs, und `<cache>/ssh-binaries/` enthält Programme für SSH-Rechner. Sie können beide löschen. LeapMux lädt sie dann erneut herunter.
 
-Lesen Sie für eine Sicherung die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/).
+Wie Sie eine Sicherung erstellen, erfahren Sie auf der Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/).
 
 ## Verwandte Seiten {#related}
 

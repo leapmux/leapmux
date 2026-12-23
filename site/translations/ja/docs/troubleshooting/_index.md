@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 表の中から該当する症状を探し、その横に書かれた確認を行ってください。次に、症状のリンクをクリックして対処方法を開いてください。どの確認を行っても、構成が変わることはありません。
@@ -50,7 +50,7 @@ flowchart TD
 
 LeapMuxには3つの要素があり、それぞれが別のコンピューターで動作していることもあります。確認は、該当する要素が動作しているコンピューターで行わなければ、役に立ちません。
 
-| 要素 | 機能 | 動作する場所 |
+| 要素 | 役割 | 動作する場所 |
 | --- | --- | --- |
 | アプリ | タブを表示する | 目の前のコンピューターまたはスマートフォン |
 | Worker | エージェントとターミナルを実行する | コードがあるマシン |
@@ -103,7 +103,7 @@ LeapMux DesktopをSoloモードで使う場合、または`leapmux up`を使う�
 3. 該当するマシンで`leapmux daemon worker logs -n 100`を実行すると、接続できない理由を確認できます。
 4. 該当するマシンで`curl -sI https://hub.example.com/`を実行すると、Hubがそもそも応答するかどうかを確認できます。
 
-SSHで追加したマシンの場合は、2番目と3番目の確認の代わりに、サインイン済みのコンピューターで`leapmux ssh list`を実行してください。その後、「[マシンがSSHで接続できない](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh)」を参照してください。
+SSHで追加したマシンの場合は、2番目と3番目の確認の代わりに、サインイン済みのコンピューターで`leapmux ssh list`を実行してください。その後、「[マシンにSSHで接続できない](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh)」を参照してください。
 
 | 症状 | 最初に確認すること | 確認する場所 |
 | --- | --- | --- |
@@ -125,10 +125,10 @@ SSHで追加したマシンの場合は、2番目と3番目の確認の代わり
 | [Hubがパスワードを拒否する](/docs/troubleshooting/auth-and-data/#the-hub-refuses-my-password) | `leapmux admin user get <user>` | 管理者のコンピューター |
 | [最初の管理者を作成するよう求められる](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | 新しいHubですか。新しくない場合、Hubは空のデータディレクトリで起動しています。 | サーバー |
 | [サインインページに**Sign Up**のリンクがない](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | 管理者のコンピューター |
-| [パスキーを使えない](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | HubのアドレスがHTTPSを使い、IPアドレスではなく名前になっていますか。 | アプリ |
+| [パスキーを使えない](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Hubのアドレスは、HTTPSで、IPアドレスではなくホスト名を使っていますか。 | アプリ |
 | [サインインプロバイダーでのサインインに失敗する、またはボタンがない](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理者のコンピューター |
-| [コマンドまたはアプリが`permission_denied`を報告する](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | コマンドを実行するコンピューター |
-| [アプリが`invalid_grant`を報告する](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | サインイン済みの任意のコンピューター |
+| [コマンドまたはアプリで`permission_denied`が表示される](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | コマンドを実行するコンピューター |
+| [アプリで`invalid_grant`が表示される](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | サインイン済みの任意のコンピューター |
 | [再起動後にworkspaceがなくなった](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`、またはボリュームを確認する場合は`docker inspect <container>` | サーバー |
 | [バックアップを復元した後、Hubが起動しない](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | サーバー |
 
@@ -156,11 +156,11 @@ SSHで追加したマシンの場合は、2番目と3番目の確認の代わり
 | [エージェントがartifactを公開できない](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | 同じマシンのターミナルタブ |
 | [CSVまたはTSVの表にエラーが表示される](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | メッセージに含まれるレコード番号を読んでください。 | アプリ |
 | [「Cannot open the artifact link」](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | リンクを作成したアカウントでサインインしていますか。 | アプリ |
-| [HTMLプレビューが静止したままになる](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | プレビューの上のメッセージを読んでください。 | アプリ |
+| [HTMLプレビューが静的な表示のままになる](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | プレビューの上のメッセージを読んでください。 | アプリ |
 
 ## エージェントに原因の調査を依頼する {#ask-an-agent-to-find-the-cause}
 
-これらの確認は、LeapMuxのエージェントに任せることもできます。問題が起きているマシンでエージェントを開き、次のプロンプトを送信してください。最後の行に、問題の内容を書いてください。
+これらの確認は、LeapMuxのエージェントに任せることもできます。問題が起きているマシンでエージェントを起動し、次のプロンプトを送信してください。最後の行に、問題の内容を書いてください。
 
 {{< copy-prompt label="コーディングエージェントにLeapMuxの診断を依頼する" >}}
 https://leapmux.dev/docs/troubleshooting/index.md を読み、LeapMuxが期待どおりに動作しない理由を調べてください。読み取り専用のコマンドだけを実行し、何も変更しないでください。原因、その根拠、対処方法を教えてください。問題の内容は次のとおりです:
@@ -168,7 +168,7 @@ https://leapmux.dev/docs/troubleshooting/index.md を読み、LeapMuxが期待�
 
 ## ログを確認する {#find-the-logs}
 
-| 動作するもの | ログの読み方 |
+| 動作するもの | ログの確認方法 |
 | --- | --- |
 | LeapMux Desktop | **Menu**ボタン（☰）をクリックし、**About LeapMux Desktop…**\ を選択して、**Open Log Folder**をクリックしてください。[アプリが開かない場合](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is)は、フォルダーを自分で開いてください。 |
 | `leapmux up` | `leapmux daemon solo logs` |

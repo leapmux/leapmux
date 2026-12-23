@@ -6,7 +6,7 @@ weight: 1
 source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 ---
 
-Ce guide répartit une même tâche entre deux agents qui travaillent en même temps. Chaque agent reçoit son propre worktree Git, c’est-à-dire un dossier séparé avec sa propre branche : aucun des agents n’écrase donc les fichiers de l’autre.
+Ce guide montre comment répartir une même tâche entre deux agents qui travaillent en même temps. Chaque agent reçoit son propre worktree Git, c’est-à-dire un dossier séparé avec sa propre branche : aucun des agents n’écrase donc les fichiers de l’autre.
 
 L’exemple ajoute une limitation de débit à l’authentification d’un service web. Claude Code écrit le code, et Codex rédige la documentation.
 

@@ -1,18 +1,18 @@
 ---
 title: "Reiniciar, reanudar y bifurcar"
-description: "Reinicie un agente tras una actualización o un nuevo inicio de sesión, reanude una sesión, bifurque una conversación y corrija un agente que no se inicia."
+description: "Reinicie un agente tras una actualización o un nuevo inicio de sesión, reanude una sesión, bifurque una conversación y repare un agente que no se inicia."
 type: docs
 weight: 5
 source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
 ---
 
-Esta página explica cómo cargar una versión nueva de un agente, cómo continuar una conversación anterior y cómo probar una segunda dirección a partir de la misma conversación.
+Esta página explica cómo cargar una versión nueva de un agente, cómo continuar una conversación anterior y cómo probar un segundo enfoque a partir de la misma conversación.
 
 | Qué quiere hacer | Haga esto | Resultado |
 | --- | --- | --- |
 | Cargar una versión nueva, un nuevo inicio de sesión o una configuración de MCP modificada | [Reiniciar](#restart-an-agent) | La misma pestaña y la misma conversación |
 | Continuar una conversación que ahora no tiene pestaña | [Reanudar](#resume-an-old-session) | Una pestaña nueva con la conversación anterior |
-| Probar otra dirección y conservar la primera | [Bifurcar](#fork-a-conversation) | Una pestaña nueva con una copia de la conversación |
+| Probar otro enfoque y conservar el primero | [Bifurcar](#fork-a-conversation) | Una pestaña nueva con una copia de la conversación |
 | Olvidar la conversación y empezar de nuevo | Enviar `/clear` | La misma pestaña con un contexto vacío |
 
 LeapMux también reanuda los agentes automáticamente. Cuando vuelve a iniciarse después de una parada, cada pestaña de agente muestra su chat, y el agente continúa su conversación con el siguiente mensaje que usted envíe. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) explica qué hace que se detenga un agente.
@@ -36,7 +36,7 @@ En el cuadro de diálogo, seleccione **This Worker** para todas las pestañas de
 
 1. Abra **View Affected Tabs** y desactive la casilla de cada pestaña que quiera dejar como está.
 2. Haga clic en el botón con el número de pestañas, como **Restart 3 Tabs**, o en **Stop Work and Restart**.
-3. Cuando un mensaje ofrezca **View Results**, haga clic en él para ver el resultado de cada pestaña.
+3. Cuando un mensaje ofrezca la opción **View Results**, haga clic en ella para ver el resultado de cada pestaña.
 
 El cuadro de diálogo enumera solo agentes del mismo tipo. Excluye los workspaces archivados y las máquinas sin conexión. También excluye los subagentes, porque un subagente se ejecuta dentro del programa de su agente principal.
 
@@ -53,7 +53,7 @@ El comando rechaza un agente ocupado, a menos que usted añada `--allow-busy`. R
 Una sesión es una conversación guardada en los archivos del agente. Puede continuar una sesión que cerró en LeapMux, y también una que inició en una terminal.
 
 1. [Abra el launcher](/docs/agents/start-an-agent/) y seleccione la máquina, la carpeta y el agente de la sesión anterior.
-2. Haga clic en **Options**, encima del cuadro de mensaje.
+2. Haga clic en **Options**, encima del campo de mensaje.
 3. En **Resume an existing session**, seleccione la sesión. La lista muestra el título y la antigüedad de las últimas sesiones de esta carpeta.
 4. Escriba un mensaje y haga clic en **Send**, o haga clic en **Open Without Sending**.
 
@@ -110,11 +110,11 @@ Un inicio fallido pausa la cola. Revise los mensajes en espera y haga clic en **
 
 | Resultado | Qué hacer |
 | --- | --- |
-| **Skipped** | La pestaña cambió después de la comprobación. Repita el reinicio. |
+| **Skipped** | La pestaña cambió después de la comprobación. Vuelva a intentar el reinicio. |
 | **Refused** | LeapMux no reinició esta pestaña, por ejemplo porque no pudo conectarse a la máquina. El texto situado debajo del resultado indica el motivo. |
 | **Failed** | Abra la pestaña y lea el error. |
 | **Unconfirmed** | LeapMux no conoce el resultado, por ejemplo porque se cortó la conexión. Compruebe primero esa pestaña, porque el reinicio todavía puede producirse. |
-| **Not attempted** | LeapMux se detuvo después de un resultado sin confirmar. Repita el reinicio para estas pestañas. |
+| **Not attempted** | LeapMux se detuvo después de un resultado sin confirmar. Vuelva a intentar el reinicio para estas pestañas. |
 
 En el cuadro de diálogo, **Retry Checks** vuelve a buscar las pestañas que LeapMux no pudo comprobar. También puede reiniciar las demás sin ellas.
 

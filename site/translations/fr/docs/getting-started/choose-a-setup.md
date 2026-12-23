@@ -36,11 +36,11 @@ Toutes deux conservent leurs données dans le même dossier. Elles contiennent d
 
 `leapmux up` installe un service qui redémarre à chaque ouverture de session, ou avec l’ordinateur. Si vous souhaitez utiliser de nouveau LeapMux Desktop seul, [supprimez d’abord ce service](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up).
 
-Pour installer l’une ou l’autre, consultez la page [Installer LeapMux](/docs/getting-started/installation/).
+Pour installer l’une ou l’autre de ces solutions, consultez la page [Installer LeapMux](/docs/getting-started/installation/).
 
 ## Plusieurs machines {#more-machines}
 
-Un agent s’exécute sur la machine qui contient le code sur lequel il travaille. Installez vos agents de programmation sur cette machine, puis connectez-vous à votre compte dans chacun d’eux. LeapMux ne les copie pas depuis votre ordinateur.
+Un agent s’exécute sur la machine qui contient le code sur lequel il travaille. Installez vos agents de programmation sur cette machine, puis, sur cette même machine, connectez-vous à votre compte dans chacun d’eux. LeapMux ne les copie pas depuis votre ordinateur.
 
 Vous pouvez ajouter une machine de deux façons :
 

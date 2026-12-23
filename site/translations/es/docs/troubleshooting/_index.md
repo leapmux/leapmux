@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 Busque en una de las tablas lo que ve y haga la comprobación que aparece al lado. Después, haga clic en el síntoma para abrir su solución. Ninguna comprobación modifica su instalación.
@@ -18,7 +18,7 @@ Para estas comprobaciones no necesita ningún comando `leapmux`.
 | --- | --- |
 | [El launcher muestra “No agents available” o falta su agente](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | Abra una pestaña de terminal en LeapMux e inicie allí su agente, por ejemplo con `claude`. |
 | [Sus agentes se detuvieron al cerrar la ventana](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | ¿Está activado **Menu bar icon** (macOS) o **Tray icon** en **Preferences → Desktop**? |
-| [Un agente no hace nada después de que usted envía un mensaje](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | Mire encima del composer, el cuadro de mensaje del chat. ¿El agente le pregunta algo o la cola está en pausa? |
+| [Un agente no hace nada después de que usted envía un mensaje](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | Mire encima del composer, el campo de mensaje del chat. ¿El agente le pregunta algo o la cola está en pausa? |
 | [Una máquina tiene un punto rojo en la sección **Workers**](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | ¿La máquina está encendida y conectada a la red, y no está en suspensión? |
 | [LeapMux Desktop no se conecta](/docs/troubleshooting/desktop-app/) | Lea el mensaje que aparece debajo del botón **Connect**. |
 
@@ -48,9 +48,9 @@ Un punto verde en la sección **Workers** de la barra lateral izquierda signific
 
 ## Saber qué máquina comprobar {#know-which-machine-to-check}
 
-LeapMux tiene tres componentes, que pueden ejecutarse en tres equipos distintos. Una comprobación solo sirve en el equipo correcto.
+LeapMux tiene tres componentes, que pueden ejecutarse en tres equipos distintos. Una comprobación sirve solo en el equipo correcto.
 
-| Componente | Qué hace | Dónde se ejecuta |
+| Componente | Función | Dónde se ejecuta |
 | --- | --- | --- |
 | La aplicación | Muestra sus pestañas | El equipo o el teléfono que tiene delante |
 | El Worker | Ejecuta sus agentes y terminales | La máquina donde está su código |
@@ -103,7 +103,7 @@ Si una máquina está sin conexión, haga estas comprobaciones en este orden. Su
 3. En la máquina, `leapmux daemon worker logs -n 100` muestra por qué no puede conectarse.
 4. En la máquina, `curl -sI https://hub.example.com/` muestra si el Hub responde.
 
-Si añadió la máquina por SSH, ejecute `leapmux ssh list` en un equipo con la sesión iniciada en lugar de la segunda y la tercera comprobación. Después, consulte [Una máquina no se conecta por SSH](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh).
+Si añadió la máquina por SSH, en lugar de la segunda y la tercera comprobación, ejecute `leapmux ssh list` en un equipo con la sesión iniciada. Después, consulte [Una máquina no se conecta por SSH](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh).
 
 | Síntoma | Qué comprobar primero | Dónde |
 | --- | --- | --- |
@@ -144,7 +144,7 @@ Haga estas comprobaciones en el equipo donde se ejecuta el servicio o el contene
 | [El servicio no se inicia después de cambiar su contraseña de Windows](/docs/troubleshooting/services-and-containers/#windows-refuses-the-password) | `leapmux daemon <mode> status` |
 | [“the data directory … belongs to …”](/docs/troubleshooting/services-and-containers/#the-data-directory--belongs-to-) | `leapmux daemon <mode> status --data-dir <path>` |
 | [El puerto 4327 está en uso](/docs/troubleshooting/services-and-containers/#address-already-in-use) | `sudo lsof -nP -iTCP:4327` en macOS y Linux, o `netstat -ano` en Windows |
-| [Otro equipo o un teléfono no puede abrir LeapMux](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status` muestra la dirección. Una dirección con `127.0.0.1` solo funciona en el mismo equipo. |
+| [Otro equipo o un teléfono no puede abrir LeapMux](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status` muestra la dirección. Una dirección con `127.0.0.1` funciona solo en el mismo equipo. |
 | [Un contenedor se detiene de inmediato o no puede escribir sus datos](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 
 ## Artifacts {#artifacts}

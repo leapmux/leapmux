@@ -16,10 +16,10 @@ LeapMux markiert die wichtigen Stellen eines Chats. Eine markierte Stelle ist ei
 
 Die Kopfzeile über dem Chat zeigt den Prompt, zu dem die Nachrichten auf dem Bildschirm gehören. Wenn auf einen Prompt mehrere Durchgänge folgten, zeigt sie auch den Durchgang, zum Beispiel `turn 2 of 3`. An ihrem rechten Ende befinden sich drei Schaltflächen:
 
-- **Previous Prompt** (Pfeil nach oben) und **Next Prompt** (Pfeil nach unten) gehen jeweils einen Prompt zurück oder weiter. Die Tasten sind `⌥⌘↑` / `Ctrl+Alt+↑` und `⌥⌘↓` / `Ctrl+Alt+↓`. Nach dem letzten Prompt führt der Pfeil nach unten zum Ende des Chats.
+- **Previous Prompt** (Pfeil nach oben) und **Next Prompt** (Pfeil nach unten) gehen jeweils einen Prompt zurück oder weiter. Die Tastenkürzel sind `⌥⌘↑` / `Ctrl+Alt+↑` und `⌥⌘↓` / `Ctrl+Alt+↓`. Nach dem letzten Prompt führt der Pfeil nach unten zum Ende des Chats.
 - **Go Back in Chat** (gebogener Pfeil, `⌥⌘B` / `Ctrl+Alt+B`) kehrt zu der Stelle vor Ihrem letzten Sprung zurück. Der Pfeil ist blaugrün, wenn es eine Stelle gibt, zu der Sie zurückkehren können.
 
-Mit `⌥⌘E` / `Ctrl+Alt+E` springen Sie zum nächsten Fehler. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tasten für einen Chat auf und erklärt, wie Sie sie ändern.
+Mit `⌥⌘E` / `Ctrl+Alt+E` springen Sie zum nächsten Fehler. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkürzel für einen Chat auf und erklärt, wie Sie sie ändern.
 
 ## Mit der Gliederung suchen und filtern {#search-and-filter-with-the-outline}
 
@@ -62,14 +62,14 @@ Auf einem Touchscreen oder mit gedrückter Maustaste:
 
 1. Scrollen Sie auf einem Touchscreen ein wenig im Chat. Die Scroll-Leiste erscheint dann für etwa eine Sekunde.
 2. Drücken Sie auf die Leiste und bewegen Sie den Finger oder den Mauszeiger nach oben oder unten. Der Chat bewegt sich dabei noch nicht.
-3. Wenn viele Orientierungspunkte dicht beieinander liegen, bewegen Sie den Finger oder den Mauszeiger seitlich von der Leiste weg. Die Liste zeigt dann **Fine steps**, und jede Bewegung legt einen kürzeren Weg zurück.
+3. Wenn viele Orientierungspunkte dicht beieinanderliegen, bewegen Sie den Finger oder den Mauszeiger seitlich von der Leiste weg. Die Liste zeigt dann **Fine steps**, und jede Bewegung verschiebt die Auswahl um eine kürzere Strecke.
 4. Lassen Sie los, um zur ausgewählten Zeile zu springen. Um an der aktuellen Stelle zu bleiben, lassen Sie auf **Stay here** los.
 
 Ziehen Sie den grauen Block, um wie mit einer normalen Bildlaufleiste zu scrollen.
 
 ## Dort weiterlesen, wo Sie aufgehört haben {#continue-where-you-stopped-reading}
 
-LeapMux merkt sich in jedem Agent-Tab, wie weit Sie gelesen haben. Wenn Sie nach 10 Minuten oder mehr zurückkehren und neue Nachrichten eingetroffen sind, zeigt die Kopfzeile **New since** mit der Uhrzeit. Klicken Sie darauf, um zur ersten neuen Nachricht zu springen. Das **×** daneben entfernt die Markierung.
+LeapMux merkt sich in jedem Agent-Tab, wie weit Sie gelesen haben. Wenn Sie nach mindestens 10 Minuten zurückkehren und neue Nachrichten eingetroffen sind, zeigt die Kopfzeile **New since** mit der Uhrzeit. Klicken Sie darauf, um zur ersten neuen Nachricht zu springen. Das **×** daneben entfernt die Markierung.
 
 {{< screenshot src="transcript-read-position" alt="Ein Chat mit der Schaltfläche New since 17:55 in der Kopfzeile, einer blaugrünen Linie auf der Scroll-Leiste und einer Trennlinie mit dem Text New since 17:55 über dem ersten neuen Prompt" caption="Dieselbe Markierung steht in der Kopfzeile, im Chat und auf der Scroll-Leiste." >}}
 
@@ -83,4 +83,4 @@ Eine Linie mit demselben Text trennt im Chat und in der Gliederung die alten Nac
 
 - [Mit einem Agent chatten](/docs/agents/chat/): Tool-Aufrufe, Bilder und Subagents im Chat.
 - [Artifacts](/docs/workspace/artifacts/): Gehen Sie von einem gespeicherten Artifact zurück zu seiner Nachricht.
-- [Workspaces](/docs/workspace/workspaces/): Finden Sie den Tab, der Sie braucht.
+- [Workspaces](/docs/workspace/workspaces/): Finden Sie den Tab, der auf Sie wartet.

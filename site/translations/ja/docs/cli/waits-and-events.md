@@ -90,7 +90,7 @@ AGENT     STATE             REACHED  REASON   REQUESTS
 `true`と表示された各行の**REASON**を確認してください。
 
 - **`idle`:** エージェントは作業を終了しました。`leapmux agent messages <agent>`で返信を読み、次に待つときはこのエージェントを除外します。
-- **`request`または`waiting_for_user`:** エージェントがユーザーの回答を求めています。`leapmux agent requests <agent>`で内容を表示します。`leapmux agent approve`、`leapmux agent deny`、`leapmux agent answer`のいずれかで回答し、もう一度待ちます。回答するまで、次の待機は同じリクエストのためにすぐに終了します。
+- **`request`または`waiting_for_user`:** エージェントがユーザーの回答を求めています。`leapmux agent requests <agent>`で内容を表示します。`leapmux agent approve`、`leapmux agent deny`、`leapmux agent answer`のいずれかで回答し、もう一度待ちます。回答しない限り、もう一度待っても、同じリクエストが原因ですぐに終了します。
 
 `--any`を指定しない場合、コマンドは、すべてのエージェントがこれらの状態のいずれかになるまで待ちます。1つの状態だけを待つには、`--until idle`のように`--until`を追加します。状態の一覧は、[`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait)にあります。
 
@@ -157,7 +157,7 @@ leapmux events --kind agent.turn_end,agent.request
 - `--json`は、イベントごとに1行のJSONを出力します。フィールドは、`.data.kind`、`.data.tab_id`、`.data.summary`のように`.data`の中にあります。
 - `stream.ready`や`stream.gap`のような名前のイベントは、接続自体の状態を報告します。`--kind`を指定すると、これらは標準エラーに出力されるため、スクリプトは選択したイベントだけを読み取れます。
 
-`leapmux events`が表示するのは変化だけです。現在の状態を読み取るには、`leapmux tree`または`leapmux agent list`を使ってください。
+`leapmux events`が表示するのは変化だけです。現在の状態を確認するには、`leapmux tree`または`leapmux agent list`を使ってください。
 
 ### 中断した後に続ける {#continue-after-an-interruption}
 
@@ -169,10 +169,10 @@ leapmux events --kind agent.request --json \
 ```
 
 - `--snapshot`を追加すると、見逃したイベントを出力してから終了します。決まった時刻に実行するスクリプトに便利です。
-- LeapMuxは、エージェントとターミナルのイベントを7日間、タブごとに最大4,096個保持します。スクリプトがそれより長く停止すると、イベントが失われることがあります。その場合、コマンドは`stream.gap`を報告します。
+- LeapMuxは、エージェントとターミナルのイベントを7日間、タブごとに最大4,096件保持します。スクリプトがそれより長く停止すると、イベントが失われることがあります。その場合、コマンドは`stream.gap`を報告します。
 - コマンドが位置を保存している間にスクリプトが停止すると、同じイベントが2回届くことがあります。その場合、フィールド`journal_id`、`tab_stream_id`、`sequence`の値は両方で同じです。
 
-## コマンドを安全に繰り返す {#repeat-a-command-safely}
+## コマンドを安全に再実行する {#repeat-a-command-safely}
 
 コマンドの実行中に接続が切れると、メッセージがエージェントに届いたかどうかはわかりません。`--request-id`を指定しておくと、同じコマンドをもう一度実行できます。LeapMuxは最初の実行の結果を返し、二重に送ることはありません。
 
@@ -204,10 +204,10 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
 ### 待機がすぐに終了する {#the-wait-ends-at-once}
 
 - **`leapmux agent wait`:** エージェントがすでに条件に一致しています。たとえば、まだ質問への回答を待っている場合です。
-- **`leapmux terminal wait`の`--text`:** テキストがすでに画面に表示されています。新しいコマンドの出力だけを待つには、[`leapmux terminal run --wait`](#wait-for-a-line-of-text)でコマンドを開始してください。
+- **`leapmux terminal wait`の`--text`:** テキストがすでに画面に表示されています。新しいコマンドの出力だけを待つには、[`leapmux terminal run --wait`](#wait-for-a-line-of-text)でコマンドを実行してください。
 
 ## 関連ページ {#related}
 
-- [タブの中で使うコマンド](/docs/cli/inside-a-tab/): ユーザーに通知し、タブに進捗を表示します。
+- [タブの中で使うコマンド](/docs/cli/inside-a-tab/): ユーザーに通知したり、タブに進捗を表示したりします。
 - [CLIリファレンス](/docs/reference/cli-reference/#exit-codes): すべての終了コードと対処方法を確認します。
 - [CIからエージェントを実行する](/docs/guides/run-in-ci/): ジョブ全体の例を示します。

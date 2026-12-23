@@ -15,7 +15,7 @@ LeapMux speichert das Layout jedes Workspaces. Es zeigt dasselbe Layout auf [all
 ## Zwei Tabs nebeneinander anordnen {#put-two-tabs-side-by-side}
 
 1. Klicken Sie am rechten Ende der Tab-Leiste auf **Split Vertically**. Rechts öffnet sich eine neue Tile mit dem Text „No tabs in this tile.“ (Keine Tabs in dieser Tile.)
-2. Ziehen Sie einen Tab auf die Tab-Leiste der neuen Tile. Um dort stattdessen einen neuen Tab zu öffnen, klicken Sie auf die Tile. Sie zeigt dann den Launcher, also das Formular, das einen Tab öffnet.
+2. Ziehen Sie einen Tab auf die Tab-Leiste der neuen Tile. Um dort stattdessen einen neuen Tab zu öffnen, klicken Sie auf die Tile. Die Tile zeigt dann den Launcher, also das Formular, das einen Tab öffnet.
 
 Der Name einer Teilung beschreibt die Trennlinie:
 
@@ -26,13 +26,13 @@ Der Name einer Teilung beschreibt die Trennlinie:
 
 Die Tabs der alten Tile bleiben in der linken oder der oberen Tile. Sie können eine Tile weiter teilen, bis zu drei Ebenen tief. Danach hat die Tile keine Schaltflächen zum Teilen mehr. Für ein schwebendes Fenster gilt diese Grenze nicht.
 
-{{< video-clip src="tiling-floating-layout" alt="Animierte Vorführung: Eine Tile wird erst nebeneinander und dann übereinander geteilt, Datei-Tabs werden in die neuen Tiles gezogen, der Agent-Tab wird in ein schwebendes Fenster gelöst, das Fenster wird nach unten rechts verschoben und durchscheinend gemacht, der Tab wird durch Ziehen wieder angedockt, und die Tests laufen im Quake-Terminal" caption="Teilen Sie die Tiles, verschieben Sie Tabs hinein und lassen Sie den Agent darüber schweben." >}}
+{{< video-clip src="tiling-floating-layout" alt="Animierte Vorführung: Eine Tile wird erst vertikal und dann horizontal geteilt, Datei-Tabs werden in die neuen Tiles gezogen, der Agent-Tab wird in ein schwebendes Fenster ausgelagert, das Fenster wird nach unten rechts verschoben und durchscheinend gemacht, der Tab wird durch Ziehen wieder angedockt, und die Tests laufen im Quake-Terminal" caption="Teilen Sie die Tiles, verschieben Sie Tabs hinein und lassen Sie den Agent darüber schweben." >}}
 
-Eine Tile, die weniger als 172 Pixel breit ist, hat anstelle der anderen Schaltflächen nur die Schaltfläche **`…`**. Ihr Menü öffnet einen neuen Tab, teilt oder schließt die Tile und enthält **Make a 2×2 Grid**. Einen Befehl, um einen Tab in ein schwebendes Fenster zu lösen, enthält es nicht. Drücken Sie dafür `⇧⌘O` / `Ctrl+Shift+O`.
+Eine Tile, die weniger als 172 Pixel breit ist, hat anstelle der anderen Schaltflächen nur die Schaltfläche **`…`**. Ihr Menü öffnet einen neuen Tab, teilt oder schließt die Tile und enthält **Make a 2×2 Grid**. Einen Befehl, um einen Tab in ein schwebendes Fenster auszulagern, enthält es nicht. Drücken Sie dafür `⇧⌘O` / `Ctrl+Shift+O`.
 
 ## Die Größe einer Tile ändern {#change-the-size-of-a-tile}
 
-Ziehen Sie die Linie zwischen zwei Tiles. Eine Tile behält mindestens 5 % des Platzes, den sie sich mit ihren Nachbarn teilt.
+Ziehen Sie an der Trennlinie zwischen zwei Tiles. Eine Tile behält mindestens 5 % des Platzes, den sie sich mit ihren Nachbarn teilt.
 
 ## Ein Raster erstellen {#make-a-grid}
 
@@ -47,9 +47,9 @@ Die Tabs der alten Tile werden in die Zelle oben links verschoben. Die anderen Z
 
 ## Eine Tile schließen {#close-a-tile}
 
-1. Klicken Sie am rechten Ende der Tab-Leiste auf **Close Tile**. Ein Raster hat eine einzige Schaltfläche **Close Grid** in seiner Zelle oben rechts. Sie schließt das gesamte Raster.
+1. Klicken Sie am rechten Ende der Tab-Leiste auf **Close Tile**. Ein Raster hat eine einzige Schaltfläche **Close Grid** in seiner Zelle oben rechts. Die Schaltfläche schließt das gesamte Raster.
 2. Wenn die Tile Tabs enthält, öffnet sich der Dialog **Close Tabs**. Wählen Sie, was mit den Tabs geschieht:
-   - **Move Tabs** behält die Tabs. Sie werden in die benachbarte Tile verschoben oder in die eine Tile, die das Raster ersetzt.
+   - **Move Tabs** behält die Tabs. Die Tabs werden in die benachbarte Tile verschoben oder in die eine Tile, die das Raster ersetzt.
    - **Close N Tabs** schließt die Tabs. Dadurch stoppen ihre Agents und Shells.
 
 Die letzte Tile eines Workspaces können Sie nicht schließen.
@@ -67,17 +67,17 @@ Um den Tab zurückzuholen, klicken Sie auf **Pop In to Main Window** oder drück
 
 | Ihr Ziel | Vorgehen |
 | --- | --- |
-| Das Fenster verschieben | Ziehen Sie seine Titelleiste. Das Fenster rastet an einem nahen Rand ein. |
-| Seine Größe ändern | Ziehen Sie einen Rand oder eine Ecke |
-| Es transparent machen | Drehen Sie das Mausrad über seiner Titelleiste, bis zu einer Deckkraft von 20 % |
+| Das Fenster verschieben | Ziehen Sie es an der Titelleiste. Das Fenster rastet an einem nahen Rand ein. |
+| Seine Größe ändern | Ziehen Sie an einem Rand oder einer Ecke |
+| Das Fenster transparent machen | Drehen Sie das Mausrad über seiner Titelleiste. Die Deckkraft lässt sich auf bis zu 20 % verringern. |
 | Mehrere Tabs darin zeigen | Ziehen Sie Tabs auf seine Tab-Leiste oder teilen Sie es |
-| Es schließen | Klicken Sie in seiner Titelleiste auf **×**. Wenn es Tabs enthält, wählen Sie zwischen **Move Tabs** und **Close N Tabs**. |
+| Das Fenster schließen | Klicken Sie in seiner Titelleiste auf **×**. Wenn es Tabs enthält, wählen Sie zwischen **Move Tabs** und **Close N Tabs**. |
 
 Wenn Sie den letzten Tab aus einem schwebenden Fenster verschieben, schließt sich das Fenster.
 
 ## Den Launcher in einer kleinen Tile verwenden {#use-the-launcher-in-a-small-tile}
 
-Eine leere Tile zeigt den Launcher, wenn Sie auf die Tile klicken. Eine kleine Tile hat keinen Platz für das Formular und zeigt daher nur die Schaltflächen **Agent**, **Terminal** und **Browser**. Eine sehr kleine Tile oder eine Tile, deren Formular Sie bereits auszufüllen begonnen haben, zeigt eine Schaltfläche: **New Tab** oder **Resume Draft**. Klicken Sie auf eine Schaltfläche, und LeapMux öffnet das Formular über allen Tiles. Drücken Sie `Esc` oder klicken Sie auf **Exit Full View**, um zur Tile zurückzukehren.
+Eine leere Tile zeigt den Launcher, wenn Sie auf die Tile klicken. Eine kleine Tile hat keinen Platz für das Formular und zeigt daher nur die Schaltflächen **Agent**, **Terminal** und **Browser**. Eine sehr kleine Tile oder eine Tile, deren Formular Sie bereits teilweise ausgefüllt haben, zeigt nur eine Schaltfläche: **New Tab** oder **Resume Draft**. Klicken Sie auf eine Schaltfläche, und LeapMux öffnet das Formular über allen Tiles. Drücken Sie `Esc` oder klicken Sie auf **Exit Full View**, um zur Tile zurückzukehren.
 
 Um das große Formular in einer beliebigen Tile zu verwenden, drücken Sie `⇧⌘F` / `Ctrl+Shift+F`.
 
@@ -86,9 +86,9 @@ Um das große Formular in einer beliebigen Tile zu verwenden, drücken Sie `⇧�
 Die linke Seitenleiste enthält Ihre Workspaces und Ihre Worker. Die rechte Seitenleiste enthält die Dateien, die Artifacts und die Hintergrundaufgaben des aktuellen Tabs.
 
 - **Ein- oder ausblenden:** Drücken Sie `⇧⌘[` / `Ctrl+Shift+[` für die linke Seitenleiste und `⇧⌘]` / `Ctrl+Shift+]` für die rechte. Die beiden Schaltflächen für die Seitenleisten in der Titelleiste haben dieselbe Wirkung.
-- **Die Breite ändern:** Ziehen Sie den Rand der Seitenleiste.
+- **Die Breite ändern:** Ziehen Sie am Rand der Seitenleiste.
 
-LeapMux blendet die Seitenleisten auch aus, wenn sie mehr als die Hälfte des Fensters benötigen. Sie erscheinen wieder, sobald das Fenster breit genug ist.
+LeapMux blendet die Seitenleisten auch aus, wenn sie mehr als die Hälfte des Fensters benötigen. Die Seitenleisten erscheinen wieder, sobald das Fenster breit genug ist.
 
 ## Das Layout auf einem Smartphone {#layout-on-a-phone}
 
@@ -100,6 +100,6 @@ Wischen Sie nach rechts, um die linke Seitenleiste zu öffnen, und nach links, u
 
 ## Verwandte Seiten {#related}
 
-- [Tabs](/docs/workspace/tabs/): Verschieben und schließen Sie einen Tab und öffnen Sie ihn wieder.
-- [Terminals](/docs/workspace/terminals/#quake-terminal): Zeigen Sie mit einer Taste eine Shell über Ihren Tiles an.
+- [Tabs](/docs/workspace/tabs/): Verschieben und schließen Sie Tabs und öffnen Sie geschlossene Tabs wieder.
+- [Terminals](/docs/workspace/terminals/#quake-terminal): Zeigen Sie mit einem Tastenkürzel eine Shell über Ihren Tiles an.
 - [Layout-Befehle](/docs/reference/commands/layout-and-windows/): Teilen Sie Tiles und verschieben Sie Fenster mit einem Skript.

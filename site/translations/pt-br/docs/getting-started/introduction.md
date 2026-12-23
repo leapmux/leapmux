@@ -20,7 +20,7 @@ Um agente de programação em um terminal funciona bem. Com três ou quatro, ele
 - **Uma pasta e um branch para cada agente:** O LeapMux pode iniciar cada agente em uma worktree do Git, que é uma segunda pasta do mesmo repositório.
 - **Suas ferramentas ao lado do chat:** Terminais, diffs, abas de navegador e relatórios salvos são abertos em tiles que você organiza.
 - **Seu trabalho de volta:** Depois de uma reinicialização, suas abas, seu layout e suas conversas continuam lá.
-- **Todas as suas máquinas em uma única janela:** Um agente também pode trabalhar em um servidor ou em outro computador, e você pode responder a ele pelo celular. O tráfego entre você e os seus agentes tem criptografia de ponta a ponta.
+- **Todas as suas máquinas em uma única janela:** Um agente também pode rodar em um servidor ou em outro computador, e você pode responder a ele pelo celular. O tráfego entre você e os seus agentes tem criptografia de ponta a ponta.
 - **Automação:** Com o comando `leapmux`, um script ou um agente pode iniciar outros agentes, aguardá-los e ler as respostas deles.
 
 ## O que o LeapMux não é {#what-leapmux-is-not}
@@ -33,7 +33,7 @@ Um agente de programação em um terminal funciona bem. Com três ou quatro, ele
 ## O que esperar {#what-to-expect}
 
 - O computador que roda um agente não pode entrar em suspensão enquanto o agente trabalha.
-- Você precisa do Git para dar a cada agente uma worktree própria. Sem o Git, um agente ainda funciona em qualquer pasta.
+- Você precisa do Git para dar a cada agente uma worktree própria. Mesmo sem o Git, um agente funciona em qualquer pasta.
 - O LeapMux é um software em pré-lançamento. Comandos e configurações podem mudar de uma versão para a seguinte.
 
 ## Deixar seu agente de programação fazer a instalação {#let-your-coding-agent-set-it-up}

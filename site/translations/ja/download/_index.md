@@ -1,19 +1,19 @@
 ---
-title: "LeapMuxのダウンロード"
-description: "macOS、Windows、Linux用のLeapMux Desktopをダウンロードします。leapmuxコマンドは、インストールスクリプト、Homebrew、アーカイブ、またはコンテナーでインストールできます。"
+title: "LeapMuxをダウンロード"
+description: "macOS、Windows、Linux用のLeapMux Desktopをダウンロードします。leapmuxコマンドは、インストールスクリプト、Homebrew、アーカイブファイル、またはコンテナーでインストールできます。"
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: e181d8f005d990022b333212d628369e022fc1d8
+source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
 ---
 
-## アーカイブからインストールする {#install-from-an-archive}
+## アーカイブファイルからインストールする {#install-from-an-archive}
 
-アーカイブには、特定のシステム用の`leapmux`コマンドが入っています。Windowsの場合、またはインストールスクリプトを使えない場合に使用してください。上の一覧から、使用しているシステム用のファイルをダウンロードしてください。以下のコマンドの`<version>`、`<os>`、`<arch>`は、ファイル名の対応する部分に置き換えてください。
+アーカイブファイルには、特定のシステム用の`leapmux`コマンドが入っています。Windowsの場合、またはインストールスクリプトを使えない場合に使用してください。上の一覧から、使用しているシステム用のファイルをダウンロードしてください。以下のコマンドの`<version>`、`<os>`、`<arch>`は、ファイル名の対応する部分に置き換えてください。
 
 {{< tabs >}}
 {{< tab name="macOSとLinux" selected=true >}}
-1. ダウンロード先のフォルダーでアーカイブを展開し、展開されたフォルダーに移動します。
+1. ダウンロード先のフォルダーでアーカイブファイルを展開し、展開されたフォルダーに移動します。
 
    ```sh
    tar -xzf leapmux_<version>_<os>_<arch>.tar.gz
@@ -32,7 +32,7 @@ source_blob: e181d8f005d990022b333212d628369e022fc1d8
 LeapMuxは毎回このフォルダーから起動するため、フォルダーはそのまま残してください。LeapMuxを停止するには、`./leapmux down`を実行してください。
 {{< /tab >}}
 {{< tab name="Windows" >}}
-1. ダウンロード先のフォルダーでアーカイブを展開し、展開されたフォルダーに移動します。
+1. ダウンロード先のフォルダーでアーカイブファイルを展開し、展開されたフォルダーに移動します。
 
    ```powershell
    Expand-Archive .\leapmux_<version>_windows_amd64.zip -DestinationPath .\leapmux
@@ -51,13 +51,13 @@ LeapMuxは毎回このフォルダーから起動するため、フォルダー�
 LeapMuxは毎回このフォルダーから起動するため、フォルダーはそのまま残してください。LeapMuxを停止するには、`.\leapmux.exe down`を実行してください。
 {{< /tab >}}
 {{< tab name="GitHub CLI" >}}
-ブラウザーのないコンピューターでは、GitHub CLIでアーカイブをダウンロードできます。まず、リリースの一覧を表示してください。
+ブラウザーのないコンピューターでは、GitHub CLIでアーカイブファイルをダウンロードできます。まず、リリースの一覧を表示してください。
 
 ```sh
 gh release list --repo leapmux/leapmux
 ```
 
-次に、目的のリリースのアーカイブをダウンロードしてください。`<tag>`は、一覧にあるタグに置き換えてください。
+次に、目的のリリースのアーカイブファイルをダウンロードしてください。`<tag>`は、一覧にあるタグに置き換えてください。
 
 ```sh
 gh release download <tag> --repo leapmux/leapmux --pattern 'leapmux_*_linux_amd64.tar.gz'
@@ -81,7 +81,7 @@ docker run -d --name leapmux \
 
 `http://127.0.0.1:4327`を開き、管理者アカウントを作成してください。このアカウントは、新しくインストールしたLeapMuxを最初に開いた人のものになります。そのため、ほかのコンピューターからの接続を許可する前に作成してください。
 
-イメージにはコーディングエージェントが含まれていないため、エージェントを追加するまで、LeapMuxには「No agents available」と表示されます。追加の方法、更新、ユーザー、チーム用のサーバーについては、「[コンテナーで実行する](/docs/self-hosting/containers/)」を参照してください。
+イメージにはコーディングエージェントが含まれていないため、エージェントを追加するまで、LeapMuxには「No agents available」と表示されます。追加の方法、更新、コンテナーの実行ユーザー、チーム用のサーバーについては、「[コンテナーで実行する](/docs/self-hosting/containers/)」を参照してください。
 
 ## 次のステップ {#next-steps}
 

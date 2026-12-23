@@ -162,7 +162,7 @@ A script cannot answer the questions of `start`, so give the answers as flags:
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` accepts the service. It does not give `sudo` or Windows a password. A person must type it, for example over `ssh -t`.
+- `--yes` confirms the installation of the service. It does not give `sudo` or Windows a password. A person must type it, for example over `ssh -t`.
 - `--timeout` changes how long a command waits. By default, it is 1 minute for `start`, 3 minutes for `stop`, 4 minutes for `restart`, and 3 seconds for `status`. After the time, LeapMux can still continue to start or stop. Run `status` before you try again.
 - The operating system ends LeapMux by force when a shutdown takes more than 3 minutes.
 

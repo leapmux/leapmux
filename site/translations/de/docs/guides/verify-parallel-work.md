@@ -15,12 +15,12 @@ Die Beispiele verwenden die Branches `rate-limit` und `rate-limit-docs` aus der 
 ## Bevor Sie beginnen {#before-you-begin}
 
 - Zwei oder mehr Worktrees desselben Repositorys. Auf jedem Branch ist die Arbeit committet.
-- Ein Befehl, der Ihr Projekt aus einer frischen Kopie testet. Die Beispiele verwenden `npm ci && npm test`.
+- Ein Befehl, der Ihr Projekt in einer frischen Kopie testet. Die Beispiele verwenden `npm ci && npm test`.
 - Ein Repository ohne Submodule. Diese Prüfung unterstützt keine Submodule.
 
-## Einen Agent bitten {#ask-an-agent}
+## Einen Agent beauftragen {#ask-an-agent}
 
-Die App hat keine Schaltfläche für diese Prüfung. Am schnellsten geht es, wenn Sie einen Agent bitten, der im Repository arbeitet. Ändern Sie die Namen und den Befehl:
+Die App hat keine Schaltfläche für diese Prüfung. Am schnellsten geht es, wenn Sie einen Agent beauftragen, der im Repository arbeitet. Ändern Sie die Namen und den Befehl:
 
 ```text
 Check whether the branches rate-limit and rate-limit-docs work together on top of main. Use leapmux worktree overlap, preview, and verify, and run "npm ci && npm test" on the combined result. Do not merge anything. Tell me what fails and which branch causes it.
@@ -54,7 +54,7 @@ Wenn Sie [`/leapmux-delegate`](/docs/cli/agent-skills/) verwenden, führt Ihr Ag
    leapmux worktree verify --snapshot "$SNAP" --require-current -- sh -c 'npm ci && npm test'
    ```
 
-   LeapMux schreibt die Dateien in einen temporären Ordner, führt dort den Befehl aus und löscht den Ordner. Der Befehl gibt `passed` aus und endet mit 0, oder er gibt `failed` mit dem Ende der Testausgabe aus und endet mit 1. Mit `--require-current` endet er mit 5, wenn sich ein Branch seit Schritt 2 geändert hat.
+   LeapMux schreibt die Dateien in einen temporären Ordner, führt dort den Befehl aus und löscht den Ordner. Der Befehl gibt `passed` aus und endet mit Exit-Code 0, oder er gibt `failed` mit dem Ende der Testausgabe aus und endet mit Exit-Code 1. Mit `--require-current` endet er mit Exit-Code 5, wenn sich ein Branch seit Schritt 2 geändert hat.
 
 Der temporäre Ordner enthält nur die Dateien, die Git verfolgt. Er hat kein `node_modules` und keine `.env`, daher muss Ihr Befehl alles erzeugen, was er benötigt. Der Ordner ist keine Sandbox: Der Befehl läuft mit Ihren Rechten.
 
@@ -62,7 +62,7 @@ Wenn die Tests erfolgreich sind, mergen Sie die Branches wie gewohnt und führen
 
 ## Auf einem anderen Rechner prüfen {#check-it-on-another-machine}
 
-Verwenden Sie diesen Weg, um unter Linux zu testen, wenn Sie auf einem Mac arbeiten, oder wenn Ihr Computer zu langsam ist. Der andere Rechner muss einer Ihrer [Worker](/docs/machines/workers/) sein. Er benötigt keine Kopie des Repositorys.
+Das ist nützlich, wenn Sie auf einem Mac arbeiten und unter Linux testen möchten oder wenn Ihr Computer zu langsam ist. Der andere Rechner muss einer Ihrer [Worker](/docs/machines/workers/) sein. Er benötigt keine Kopie des Repositorys.
 
 1. Sehen Sie nach, was LeapMux senden würde, und prüfen Sie, ob der Rechner bereit ist. Dabei wird noch nichts gesendet:
 

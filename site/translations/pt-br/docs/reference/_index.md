@@ -1,6 +1,6 @@
 ---
 title: "Referência"
-description: "Consulte um dado exato: comando, opção, código de saída, recurso de um agente, endpoint para o seu aplicativo, resposta curta ou significado de um termo."
+description: "Consulte uma informação exata: comando, opção, código de saída, recurso de um agente, endpoint para o seu aplicativo, resposta curta ou significado de um termo."
 type: docs
 weight: 11
 sidebar:

@@ -3,7 +3,7 @@ title: "Enfileirar, agendar e enviar mensagens durante o turno"
 description: "Envie mensagens enquanto um agente trabalha: para o turno em andamento, para a fila ou em um horário agendado. Pause a fila e corrija uma mensagem com falha."
 type: docs
 weight: 3
-source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
+source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 ---
 
 Você pode enviar mensagens a um agente enquanto ele trabalha. Esta página explica quando o agente as lê e como mudar isso.
@@ -15,25 +15,25 @@ Você pode enviar mensagens a um agente enquanto ele trabalha. Esta página expl
 | Em um determinado horário | Clique no botão de calendário ao lado de **Send** |
 | Somente depois que você permitir | Clique em **Pause Queue** |
 
-Essas são as teclas padrão. A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) mostra as teclas para as outras configurações.
+Essas são as teclas padrão. A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) mostra as teclas que valem quando você muda as configurações do composer.
 
 ## Enviar uma mensagem enquanto o agente trabalha {#send-a-message-while-the-agent-works}
 
-{{< video-clip src="input-queue-steering" alt="Uma mensagem complementar entra na fila enquanto o agente trabalha, sobe de posição, é editada e depois vai para o turno em andamento com Steer" caption="Coloque uma mensagem na fila, mova-a para cima, edite-a e envie-a para o turno em andamento." >}}
+{{< video-clip src="input-queue-steering" alt="Mensagem complementar entra na fila enquanto o agente trabalha, sobe de posição, é editada e depois vai para o turno em andamento com Steer" caption="Coloque uma mensagem na fila, mova-a para cima, edite-a e envie-a para o turno em andamento." >}}
 
 *Orientar* o agente (em inglês, *steer*) é enviar uma mensagem para o turno em andamento. O agente a lê na próxima etapa e não perde o trabalho que já fez. Oriente o agente para corrigi-lo ou para acrescentar um detalhe.
 
-A *fila de entrada* é a lista de mensagens em espera. A primeira mensagem inicia um novo turno quando o turno anterior terminou e nenhuma tarefa em segundo plano do agente está em execução. Use a fila para a próxima tarefa.
+A *fila de entrada* é a lista de mensagens em espera. A primeira mensagem inicia um novo turno quando o turno anterior já terminou e nenhuma tarefa em segundo plano do agente está em execução. Use a fila para a próxima tarefa.
 
 1. Digite a sua mensagem enquanto o agente trabalha.
 2. Para orientar o agente, pressione `⌘Enter` / `Ctrl+Enter`. A mensagem aparece no chat.
-3. Para colocar a mensagem na fila, pressione `⌥⌘Enter` / `Ctrl+Alt+Enter`. A mensagem aparece na lista acima do composer, com a indicação **Queued**.
+3. Se preferir colocar a mensagem na fila, pressione `⌥⌘Enter` / `Ctrl+Alt+Enter`. A mensagem aparece na lista acima do composer, com a indicação **Queued**.
 
 **Send and Steer**, no menu **+** do composer, inverte as duas combinações de teclas. Quando você desativa essa opção, `⌘Enter` / `Ctrl+Enter` coloca a mensagem na fila, e a combinação com `⌥` / `Alt` orienta o agente.
 
 O LeapMux mantém a fila na máquina do agente. As mensagens permanecem quando você recarrega a página, abre o LeapMux em outro dispositivo ou reinicia o LeapMux.
 
-Na linha de comando, `leapmux agent send` coloca uma mensagem na fila. Adicione `--steer` para enviá-la para o turno em andamento ou `--at +10m` para agendá-la. `--preempt` interrompe o turno em andamento e envia a mensagem em seguida. Essa opção funciona com todos os agentes, e o trabalho que o turno não terminou é perdido.
+Na linha de comando, `leapmux agent send` coloca uma mensagem na fila. Adicione `--steer` para enviá-la para o turno em andamento ou `--at +10m` para agendá-la. `--preempt` interrompe o turno em andamento e envia a mensagem em seguida. Essa opção funciona com todos os agentes, e o trabalho não concluído nesse turno é perdido.
 
 ## Alterar as mensagens em espera {#change-the-messages-that-wait}
 
@@ -49,7 +49,7 @@ Cada mensagem na fila tem estes controles:
 | **Take Over** | Substitui **Edit** enquanto uma mensagem da fila já está em um composer, por exemplo, em outro dispositivo. |
 | **Delete** | Remove a mensagem. Clique uma vez e clique novamente para confirmar. |
 
-Com o composer vazio, `⌘Enter` / `Ctrl+Enter` envia para o turno em andamento a primeira mensagem que o agente pode receber. Quando a fila está pausada, a combinação primeiro a retoma. Quando a mensagem mostra **Preempt** em vez de **Steer**, a combinação faz o mesmo que **Preempt**. Consulte [A mensagem mostra Preempt em vez de Steer](#the-message-shows-preempt-and-not-steer).
+Com o composer vazio, `⌘Enter` / `Ctrl+Enter` envia para o turno em andamento a primeira mensagem que o agente pode receber. Quando a fila está pausada, esse atalho retoma a fila primeiro. Quando a mensagem mostra **Preempt** em vez de **Steer**, esse atalho faz o mesmo que **Preempt**. Consulte [A mensagem mostra Preempt em vez de Steer](#the-message-shows-preempt-and-not-steer).
 
 Se um agente descartar uma mensagem enviada para o turno em andamento antes de lê-la, por exemplo, depois de uma interrupção, o LeapMux coloca a mensagem de volta na fila e informa isso no chat.
 
@@ -82,7 +82,7 @@ Leia o motivo, confira as mensagens em espera e clique em **Resume** no aviso.
 O LeapMux pode pedir a um agente que continue depois de um erro. Isso aparece como uma mensagem agendada na fila:
 
 - **Auto-retry (usage limit):** O agente atingiu o limite do seu plano e informou quando o limite é redefinido. A mensagem é enviada pouco depois desse horário.
-- **Auto-retry (server error):** Um erro temporário do serviço de modelo encerrou o turno. A mensagem é enviada após cerca de 10 segundos. Depois de mais erros, o LeapMux espera mais tempo, até cerca de 3 minutos.
+- **Auto-retry (server error):** Um erro temporário do serviço do modelo encerrou o turno. A mensagem é enviada após cerca de 10 segundos. Depois de mais erros, o LeapMux espera mais tempo, até cerca de 3 minutos.
 
 Você pode editar ou excluir uma mensagem desse tipo como se fosse sua. Um turno bem-sucedido a remove. O LeapMux não limita o número de tentativas. Exclua a mensagem quando não quiser que o agente continue.
 
@@ -111,7 +111,7 @@ Para o ZCode e o Hermes, o LeapMux salva uma imagem enviada para o turno em anda
 
 O agente não pode receber uma mensagem durante o turno neste momento, por exemplo, enquanto o GitHub Copilot compacta o contexto. A sua mensagem espera na fila. **Preempt** (preempção) faz dela a próxima mensagem que o agente lê:
 
-- **Durante um turno:** O LeapMux interrompe o turno. O trabalho que o turno não terminou é perdido.
+- **Durante um turno:** O LeapMux interrompe o turno. O trabalho não concluído nesse turno é perdido.
 - **Enquanto o agente compacta o contexto:** O LeapMux não interrompe a compactação. A mensagem mostra **Next, waiting for the compaction to end**. Quando a compactação termina e o turno continua, o LeapMux interrompe o turno.
 
 Para cancelar uma preempção em espera, edite ou exclua a mensagem ou pause a fila. Quando você faz a preempção com outra mensagem, essa mensagem toma o lugar da primeira. Se o agente ainda não leu uma mensagem enviada para o turno em andamento, ele pode ler essa mensagem antes.
@@ -119,7 +119,7 @@ Para cancelar uma preempção em espera, edite ou exclua a mensagem ou pause a f
 Duas combinações de teclas fazem o mesmo que **Preempt**:
 
 - **Com o composer vazio:** `⌘Enter` / `Ctrl+Enter`. A combinação atua sobre a primeira mensagem que mostra **Preempt**.
-- **Com texto no composer:** `⌥⌘Enter` / `Ctrl+Alt+Enter`, mas somente enquanto **Send and Steer** está desativada. A combinação envia o seu texto e faz a preempção com ele.
+- **Com texto no composer:** `⌥⌘Enter` / `Ctrl+Alt+Enter`, mas somente enquanto a opção **Send and Steer** está desativada. A combinação envia o seu texto e faz a preempção com ele.
 
 ### Recuperar um login {#recover-a-login}
 

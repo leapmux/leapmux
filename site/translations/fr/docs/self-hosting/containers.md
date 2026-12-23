@@ -1,6 +1,6 @@
 ---
 title: "Exécuter dans un conteneur"
-description: "Exécutez un Hub ou un Worker LeapMux avec Docker ou Compose : administrateur créé d’abord, agent ajouté à l’image, données conservées et utilisateur choisi."
+description: "Hub ou Worker LeapMux avec Docker ou Compose : créez d’abord l’administrateur, ajoutez un agent à l’image, conservez les données et définissez l’utilisateur."
 type: docs
 weight: 4
 source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
@@ -10,9 +10,9 @@ Cette page indique comment exécuter [un Hub, un Worker ou les deux](/docs/self-
 
 Prenez d’abord connaissance des points suivants :
 
-- **Les images ne contiennent aucun agent de programmation.** Un conteneur qui comporte un Worker nécessite [votre propre image](#add-a-coding-agent), qui en ajoute un.
+- **Les images ne contiennent aucun agent de programmation.** Un conteneur avec un Worker nécessite [une image personnalisée](#add-a-coding-agent) qui en ajoute un.
 - **La première personne qui ouvre un nouveau Hub en devient l’administrateur.** Les étapes ci-dessous créent donc l’administrateur avant de démarrer le Hub.
-- **Le volume contient tout ce qui doit être conservé :** la base de données, les clés et les authentifications de vos agents. Sans lui, un nouveau conteneur démarre vide.
+- **Le volume contient tout ce qui doit être conservé :** la base de données, les clés et les identifiants de connexion de vos agents. Sans lui, un nouveau conteneur démarre vide.
 
 ## Exécuter un Hub {#run-a-hub}
 
@@ -71,7 +71,7 @@ Prenez d’abord connaissance des points suivants :
 {{< /tab >}}
 {{< /tabs >}}
 
-Ouvrez ensuite `http://localhost:4327` sur la même machine, puis connectez-vous à votre compte. Dans les options ci-dessus, l’adresse `127.0.0.1` garde le port fermé aux autres machines. Pour atteindre le Hub depuis celles-ci, placez devant lui [un proxy inverse](/docs/self-hosting/reverse-proxy/) avec HTTPS, et conservez `127.0.0.1`. Le Hub voit alors le proxy à [une adresse du réseau Docker](/docs/self-hosting/reverse-proxy/#other-setups), et vous devez déclarer cette adresse comme proxy de confiance.
+Ouvrez ensuite `http://localhost:4327` sur la même machine, puis connectez-vous à votre compte. Dans les options ci-dessus, l’adresse `127.0.0.1` garde le port fermé aux autres machines. Pour accéder au Hub depuis celles-ci, placez devant lui [un proxy inverse](/docs/self-hosting/reverse-proxy/) avec HTTPS, et conservez `127.0.0.1`. Le Hub voit alors le proxy à [une adresse du réseau Docker](/docs/self-hosting/reverse-proxy/#other-setups), et vous devez déclarer cette adresse comme proxy de confiance.
 
 L’option `--stop-timeout 180` laisse trois minutes à LeapMux pour enregistrer ses données. Par défaut, Docker force l’arrêt d’un conteneur au bout de 10 secondes.
 
@@ -156,7 +156,7 @@ Le Worker apparaît dans la section **Workers** avec un point vert.
 | `{{< container-image browser >}}` | Alpine Linux avec un navigateur, environ 1 Go de plus |
 | `{{< container-image ubuntu-browser >}}` | Ubuntu avec un navigateur, environ 1 Go de plus |
 
-- **Pour les onglets de navigateur,** utilisez une image avec un navigateur sur le Worker. Le navigateur s’y exécute sans sa sandbox, car un conteneur ordinaire ne peut pas utiliser cette sandbox. Une page malveillante peut alors agir en tant que compte `leapmux` dans le conteneur. Consultez la page [Navigateur sur un Worker](/docs/self-hosting/worker-browser/).
+- **Pour les onglets de navigateur,** utilisez une image avec un navigateur sur le Worker. Le navigateur s’y exécute sans sa sandbox, car un conteneur ordinaire ne peut pas utiliser cette sandbox. Une page malveillante peut alors agir avec le compte `leapmux` dans le conteneur. Consultez la page [Navigateur sur un Worker](/docs/self-hosting/worker-browser/).
 - **`dev`** est le build le plus récent de la branche de développement. Il change souvent.
 - **Les versions stables** reçoivent aussi les tags `latest`, `<version>` et `<major>`. Pour une autre image du tableau, ajoutez son suffixe, comme dans `latest-ubuntu`. En production, utilisez le tag `<version>`, afin qu’une mise à niveau n’ait lieu que lorsque vous le décidez. Avant la première version stable, seul `dev` existe.
 
@@ -174,7 +174,7 @@ Pour utiliser un fichier de configuration de l’hôte, ajoutez cette option à 
 ```
 
 {{< callout type="warning" >}}
-Avec une base de données externe, ajoutez `--config /home/leapmux/.config/leapmux/hub/hub.yaml` à `create-admin`, et fournissez à ce conteneur le même fichier de configuration. Sans ce fichier, la commande crée le compte dans un fichier SQLite. Le Hub n’a alors aucun administrateur, et la première personne qui l’ouvre le devient.
+Avec une base de données externe, ajoutez `--config /home/leapmux/.config/leapmux/hub/hub.yaml` à `create-admin`, et fournissez à ce conteneur le même fichier de configuration. Sans ce fichier, la commande crée le compte dans un fichier SQLite. Le Hub n’a alors aucun administrateur, et la première personne qui l’ouvre devient administrateur.
 {{< /callout >}}
 
 Conservez le volume même avec une base de données externe, car il contient le fichier `encryption.key`. Si vous préférez plusieurs volumes, montez-en un sur chacun de ces chemins :
@@ -186,7 +186,7 @@ Conservez le volume même avec une base de données externe, car il contient le 
 | `/home/leapmux/.config/leapmux` | Fichiers de configuration |
 | `/home/leapmux/.cache/leapmux` | Téléchargements que LeapMux peut refaire |
 
-L’authentification d’un agent se trouve en dehors de ces chemins, par exemple dans `/home/leapmux/.codex`. Pour un Worker, un seul volume monté sur `/home/leapmux` est plus simple.
+Les identifiants de connexion d’un agent se trouvent en dehors de ces chemins, par exemple dans `/home/leapmux/.codex`. Pour un Worker, un seul volume monté sur `/home/leapmux` est plus simple.
 
 ## Utiliser un conteneur en cours d’exécution {#work-with-a-running-container}
 
@@ -201,7 +201,7 @@ Arrêtez, démarrez et redémarrez LeapMux avec Docker. Les commandes `leapmux d
 
 Vous pouvez redémarrer un Worker dans l’application avec **Restart Worker…**. Cette action n’installe pas de nouvelle image. La page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/) décrit la mise à niveau et la sauvegarde d’un conteneur.
 
-Un programme comme Kubernetes peut interroger `/livez` et `/readyz` sur le port 4327. Consultez la section [Points de terminaison de contrôle d’état](/docs/self-hosting/configuration-reference/#health-endpoints). Définissez `terminationGracePeriodSeconds: 180` pour obtenir les mêmes trois minutes.
+Un programme comme Kubernetes peut interroger `/livez` et `/readyz` sur le port 4327. Consultez la section [Points de terminaison de contrôle d’état](/docs/self-hosting/configuration-reference/#health-endpoints). Définissez `terminationGracePeriodSeconds: 180` pour accorder le même délai de trois minutes.
 
 ## Choisir l’utilisateur du conteneur {#choose-the-user-of-the-container}
 
@@ -209,7 +209,7 @@ LeapMux s’exécute sous le compte `leapmux`, avec l’UID 1000 et le GID 1000.
 
 Ce point est important lorsque vous montez un répertoire de l’hôte, comme votre code source. Les agents doivent alors modifier des fichiers qui vous appartiennent. Vous avez deux possibilités :
 
-- **Votre répertoire appartient à l’UID 1000 :** montez-le. Il s’agit du premier compte sur la plupart des machines Linux. `id -u` affiche votre UID.
+- **Votre répertoire appartient à l’UID 1000 :** montez-le. C’est l’UID du premier compte sur la plupart des machines Linux. `id -u` affiche votre UID.
 - **Votre répertoire appartient à un autre UID :** démarrez le conteneur en tant que `root`, et indiquez vos ID à LeapMux. LeapMux adopte ces ID avant de démarrer :
 
   ```bash
@@ -224,19 +224,19 @@ Ce point est important lorsque vous montez un répertoire de l’hôte, comme vo
 
 Avec la deuxième possibilité, respectez ces règles :
 
-- **Utilisez les mêmes options pour chaque conteneur du volume,** y compris pour `create-admin` et `register`.
+- **Utilisez les mêmes options pour chaque conteneur qui accède au volume,** y compris pour `create-admin` et `register`.
 - **Commencez avec un nouveau volume.** LeapMux lie ses données à l’UID qui les a créées, et les refuse sous un autre UID.
 - **Ajoutez `--user leapmux` à `docker exec`,** car `docker exec` s’exécute en tant que `root` dans ce conteneur.
 - **N’utilisez pas de système de fichiers racine en lecture seule.** LeapMux écrit les nouveaux ID dans `/etc/passwd` et `/etc/group`.
 - **Choisissez un UID que l’image n’utilise pas.** Par exemple, 65534 appartient à `nobody`.
 
-N’indiquez pas uniquement `--user 1001:1001` ou un autre UID. L’image ne contient aucun compte correspondant : LeapMux ne trouve donc pas de dossier personnel, et le conteneur s’arrête.
+N’utilisez pas `--user 1001:1001` (ou un autre UID) seul. L’image ne contient aucun compte correspondant : LeapMux ne trouve donc pas de dossier personnel, et le conteneur s’arrête.
 
 {{< callout type="warning" >}}
 Avec `--user root` et sans `LEAPMUX_UID` ni `LEAPMUX_GID`, LeapMux et tous les agents s’exécutent en tant que `root` dans le conteneur. Ils peuvent modifier tous les fichiers d’un répertoire monté. Si un agent a réellement besoin de ces droits, montez le volume sur `/root`, car LeapMux y conserve alors ses fichiers.
 {{< /callout >}}
 
-## Restreindre le conteneur {#restrict-the-container}
+## Restreindre les droits du conteneur {#restrict-the-container}
 
 Certaines plateformes retirent des droits à un conteneur. LeapMux nécessite alors d’autres options. Si plusieurs lignes s’appliquent, combinez-les :
 

@@ -1,12 +1,12 @@
 ---
 title: "在另一台机器上运行命令"
-description: "在另一台机器上运行程序并获取其输出和退出码，与该机器相互复制文件，以及使用只能通过 SSH 访问的机器。"
+description: "在另一台机器上运行程序并获取其输出和退出码，在本机与该机器之间复制文件，以及使用只能通过 SSH 访问的机器。"
 type: docs
 weight: 4
 source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
 ---
 
-可以从一个 shell 在您的每台机器上运行程序。本页的命令使用与应用相同的加密连接，因此另一台机器既不需要开放端口，也不需要登录。为您运行智能体的机器称为 Worker。
+只需一个 shell，就可以在您的每台机器上运行程序。本页的命令使用与应用相同的加密连接，因此无需在另一台机器上开放端口，也无需登录该机器。为您运行智能体的机器称为 Worker。
 
 示例中使用名为 `build-box` 的 Worker。`leapmux worker list` 输出您的各个 Worker 的名称。
 
@@ -20,7 +20,7 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 
 - 将 `leapmux` 的所有标志放在 `--` 之前。其后的所有内容都是程序及其参数。
 - `--dir` 接受 Worker 上某个文件夹的完整路径。如果未指定，程序会在该机器上您的主目录中启动。
-- `--timeout 20m` 会在 20 分钟后停止程序，命令以 6 退出。如果未指定，则没有时间限制。最大值为 24 小时。
+- `--timeout 20m` 会在 20 分钟后停止程序，命令以退出码 6 退出。如果未指定，则没有时间限制。最大值为 24 小时。
 - `--env NAME=value` 设置变量，`--stdin` 将您的标准输入发送给程序。
 
 LeapMux 直接启动程序，不经过 shell。如需使用 `&&`、管道或 `*`，请自行启动 shell。如果 Worker 找不到某个程序（例如 `npm`），也可以采用同样的方法，因为 `bash -l` 会读取您账户的 shell 配置文件：
@@ -45,9 +45,9 @@ leapmux worker exec name:build-box --stdin -- gzip -c < data > data.gz
 leapmux worker exec name:build-box --status-file ./build-status.json -- make build
 ```
 
-运行之前，该文件不能存在。运行之后，文件中会包含 `data` 和程序的退出码，或者包含 `error` 和 LeapMux 无法运行该程序的原因。
+运行之前，该文件不能存在。运行之后，文件中会包含 `data`（内含程序的退出码），或包含 `error`（说明 LeapMux 无法运行该程序的原因）。
 
-使用 `--json` 时，命令会输出多条记录。程序的输出采用 base64 编码，最后一条记录的 `.data.exit_code` 包含退出码。此时，只要程序失败，命令本身就以 1 退出。
+使用 `--json` 时，命令会输出多条记录。程序的输出采用 base64 编码，最后一条记录的 `.data.exit_code` 包含退出码。此时，只要程序失败，命令本身就以退出码 1 退出。
 
 ## 复制文件 {#copy-files}
 
@@ -62,8 +62,8 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 | --- | --- |
 | `-r` | 复制文件夹。目标路径不能已经存在。 |
 | `--mkdir` | 创建目标路径上缺少的上级文件夹 |
-| `--overwrite` | 替换一个已存在的文件。如果未指定，命令以 5 退出。 |
-| `--dry-run` | 检查两个路径，但不复制任何内容。它会读取整个源以确定其大小。 |
+| `--overwrite` | 替换一个已存在的文件。如果未指定，命令以退出码 5 退出。 |
+| `--dry-run` | 检查两个路径，但不复制任何内容。它会完整读取源内容以确定其大小。 |
 
 - 一次复制最多可以包含 2 GiB 数据以及 100,000 个文件和文件夹。两台机器都需要有可用空间来存放临时副本。
 - LeapMux 不复制符号链接。如果文件夹中包含符号链接，命令会失败。
@@ -84,7 +84,7 @@ leapmux file list /srv/app --ssh gpu-box
 
 - 接受 `--worker` 的命令也接受 `--worker ssh:gpu-box`。
 - 如需在每条命令中都使用该机器，请设置 `LEAPMUX_SSH=gpu-box`，或运行 `leapmux context use --ssh gpu-box`。命令中的 `--worker` 优先。
-- 在脚本中，SSH 无法就未知的主机密钥向您询问。请检查密钥，然后保存一次：`leapmux ssh trust gpu-box`。使用 `--yes` 时，命令不会询问。
+- 在脚本中遇到未知的主机密钥时，SSH 无法询问您是否信任它。请检查密钥，然后保存一次：`leapmux ssh trust gpu-box`。使用 `--yes` 时，命令不会询问。
 
 ### SSH 连接的发起位置 {#where-the-ssh-connection-starts}
 
@@ -113,7 +113,7 @@ leapmux file list /srv/app --ssh gpu-box
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **`worker exec` 运行期间连接中断：**\ 您无法得知程序是否已执行完毕。再次运行会进行更改的命令之前，请先查看该机器的状态。如果 LeapMux 在刚开始时就失去连接，Worker 会在 60 秒后停止程序。
+- **`worker exec` 运行期间连接中断：**\ 您无法得知程序是否已执行完毕。如果命令会更改内容，请先查看该机器的状态，然后再重新运行。如果 LeapMux 在刚开始时就失去连接，Worker 会在 60 秒后停止程序。
 - **命令结束后或按下 `Ctrl+C` 后，程序仍在运行：**\ LeapMux 会停止该程序以及由它启动的程序。在 macOS 和 Linux 上，自行脱离的程序（例如后台服务）可能会继续运行。请勿以这种方式启动服务。
 - **复制结束但没有结果：**\ 再次运行命令之前，请先查看目标路径。
 - **`--ssh` 因 Hub 没有响应而失败：**\ 登录后，命令始终使用该 Hub。如需让某条命令[不通过 Hub 运行](#without-a-hub)，请将 `LEAPMUX_CONTROL_CONFIG_DIR` 设置为一个新的空文件夹。

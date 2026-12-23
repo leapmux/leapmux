@@ -10,12 +10,12 @@ Esta página mostra o que fazer quando um dispositivo é roubado e como encerrar
 
 ## Um dispositivo foi roubado {#a-device-was-stolen}
 
-Execute estas etapas em outro dispositivo, nesta ordem. Se o dispositivo usava o LeapMux somente no modo Solo, o Hub também estava nele, e apenas a etapa 5 ajuda.
+Execute estas etapas em outro dispositivo, nesta ordem. Se o dispositivo roubado usava o LeapMux somente no modo Solo, o Hub também estava nele, e apenas a etapa 5 ajuda.
 
 1. **Remova a chave de acesso do dispositivo.** Abra **Preferences → Account**. Em **Passkeys**, clique em **Remove** ao lado da chave de acesso. Faça isso primeiro, porque uma chave de acesso continua funcionando depois de uma alteração da senha. Se for a sua única chave de acesso e você não tiver uma senha, o LeapMux pedirá uma nova senha aqui.
 2. **Cancele o registro do Worker do dispositivo,** se ele rodava um. Na seção **Workers** da barra lateral, abra o menu da máquina e escolha **Deregister…**. Sem esta etapa, alguém com os arquivos do dispositivo ainda pode obter credenciais que agem em seu nome.
-3. **Altere a sua senha.** Em **Password**, digite uma nova senha e clique em **Change Password**. Isso encerra todas as outras sessões, todas as credenciais de aplicativos e todos os tokens de serviço, inclusive os que o ladrão criou nesse intervalo.
-4. **Verifique a sua conta.** Confirme que o endereço de e-mail, as chaves de acesso e as contas vinculadas são seus, que **Sessions** mostra somente a sessão com a marca **This session** e que você conhece todas as máquinas em **Workers**.
+3. **Altere a sua senha.** Em **Password**, digite uma nova senha e clique em **Change Password**. Isso encerra todas as outras sessões, todas as credenciais de aplicativos e todos os tokens de serviço, inclusive os que o ladrão criou nesse meio-tempo.
+4. **Verifique a sua conta.** Confirme que o endereço de e-mail, as chaves de acesso e as contas vinculadas são seus, que **Sessions** mostra somente a sessão com o rótulo **This session** e que você conhece todas as máquinas em **Workers**.
 5. **Encerre o acesso que o LeapMux não controla.** O dispositivo também continha o login dos seus agentes de programação, chaves SSH e tokens do Git. Revogue cada um deles no respectivo provedor e remova a chave SSH do dispositivo das suas outras máquinas.
 
 **Se você não conseguir fazer login,** ou se o LeapMux não aceitar nenhuma comprovação da sua identidade, [recupere a sua conta](/docs/preferences/account/) com o link **Can't sign in?** na página de login. O link existe somente quando o Hub pode enviar e-mails. Uma recuperação realiza as etapas 1 e 3 juntas. Execute a etapa 2 depois dela.

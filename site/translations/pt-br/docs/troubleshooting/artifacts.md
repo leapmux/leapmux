@@ -30,7 +30,7 @@ O comando `leapmux artifact publish` ou `leapmux artifact revise` falha.
 
    Uma linha vazia significa que o comando não está rodando em uma aba do LeapMux. Rode-o em uma aba de agente ou em uma aba de terminal.
 
-2. Se o turno do agente já terminou, envie uma mensagem que peça ao agente para publicar o arquivo.
+2. Se o turno do agente já terminou, envie uma mensagem pedindo ao agente que publique o arquivo.
 3. Se o agente não tiver permissão para usar o socket, permita o comando na solicitação de aprovação dele. Você também pode alterar as configurações do sandbox do agente.
 4. Se a mensagem pedir `--kind`, adicione o tipo, como `--kind markdown`. O comando `leapmux artifact publish --help` lista todos os tipos.
 
@@ -42,7 +42,7 @@ Um artifact CSV ou TSV mostra um erro com um número de registro e um número de
 
 - A primeira linha é um cabeçalho.
 - Cada linha tem o mesmo número de campos que o cabeçalho.
-- Um campo que contém um separador, uma aspa ou uma quebra de linha fica entre aspas.
+- Um campo que contém um separador, aspas ou uma quebra de linha fica entre aspas.
 - A tabela tem no máximo 2.000 linhas, 128 colunas e 20.000 células.
 
 **Solução:** Corrija a linha indicada na mensagem e publique o arquivo novamente. Para ver o arquivo exato, clique em **Download Original**.
@@ -63,7 +63,7 @@ O LeapMux mostra **Cannot open the artifact link**.
 2. Observe a seção **Workers** da barra lateral esquerda, que lista suas máquinas. Se a máquina estiver offline, inicie o LeapMux nela.
 3. Clique em **Retry**.
 
-Se o link continuar falhando, procure o título na seção **Artifacts**. O LeapMux pode excluir um artifact que nada utiliza; consulte [Ocultar e excluir](/docs/workspace/artifacts/#hide-and-delete).
+Se o link continuar falhando, procure o título na seção **Artifacts**. O LeapMux pode excluir um artifact que não está em uso; consulte [Ocultar e excluir](/docs/workspace/artifacts/#hide-and-delete).
 
 ## O botão Message não encontra a mensagem {#the-message-button-does-not-find-the-message}
 
@@ -75,9 +75,9 @@ Você clica em **Message** em uma aba de artifact, e a aba informa **The source 
 
 ## Uma pré-visualização de HTML permanece estática ou não roda {#an-html-preview-stays-static-or-does-not-run}
 
-O botão **Run Preview** não aparece ou a pré-visualização é interrompida com uma mensagem.
+O botão **Run Preview** não aparece ou a pré-visualização é encerrada com uma mensagem.
 
-**Causa:** A página não tem nenhum script ou usa algo que a pré-visualização isolada não aceita. Exemplos são um canvas, um arquivo externo e um documento muito grande.
+**Causa:** A página não tem nenhum script ou usa algo que a pré-visualização isolada não aceita. Entre os exemplos estão um canvas, um arquivo externo e um documento muito grande.
 
 **Solução:** Leia a mensagem acima da pré-visualização. Em seguida, clique em **Open in Offline Browser Tab** para ver a página em um navegador real, sem conexão de rede. Para corrigir a página, abra o código dela em **Source**.
 

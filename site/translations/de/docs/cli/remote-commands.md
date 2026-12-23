@@ -6,7 +6,7 @@ weight: 4
 source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
 ---
 
-Aus einer einzigen Shell können Sie auf jedem Ihrer Rechner ein Programm ausführen. Die Befehle auf dieser Seite benötigen keinen offenen Port und kein Login auf dem anderen Rechner, denn sie nutzen dieselbe verschlüsselte Verbindung wie die App. Ein Rechner, der Agents für Sie ausführt, heißt Worker.
+Aus einer einzigen Shell können Sie auf jedem Ihrer Rechner ein Programm ausführen. Die Befehle auf dieser Seite benötigen keinen offenen Port und kein Login auf dem anderen Rechner, denn sie nutzen dieselbe verschlüsselte Verbindung wie die App. Ein Rechner, auf dem Agents für Sie laufen, heißt Worker.
 
 Die Beispiele verwenden einen Worker mit dem Namen `build-box`. `leapmux worker list` gibt die Namen Ihrer Worker aus.
 
@@ -16,11 +16,11 @@ Die Beispiele verwenden einen Worker mit dem Namen `build-box`. `leapmux worker 
 leapmux worker exec name:build-box --dir /srv/app -- npm test
 ```
 
-Sie sehen die Ausgabe, während das Programm läuft. Wenn das Programm endet, endet `leapmux worker exec` mit demselben Exit-Code. Ein Skript schlägt daher fehl, wenn die Tests fehlschlagen.
+Sie sehen die Ausgabe, während das Programm läuft. Sobald das Programm beendet ist, endet `leapmux worker exec` mit demselben Exit-Code. Ein Skript schlägt daher fehl, wenn die Tests fehlschlagen.
 
 - Setzen Sie alle Optionen von `leapmux` vor `--`. Alles danach ist das Programm mit seinen Argumenten.
 - `--dir` erwartet den vollständigen Pfad eines Ordners auf dem Worker. Ohne diese Option startet das Programm dort in Ihrem Home-Verzeichnis.
-- `--timeout 20m` stoppt das Programm nach 20 Minuten, und der Befehl endet mit 6. Ohne diese Option gibt es kein Zeitlimit. Der größte Wert ist 24 Stunden.
+- `--timeout 20m` stoppt das Programm nach 20 Minuten, und der Befehl endet mit Exit-Code 6. Ohne diese Option gibt es kein Zeitlimit. Der Höchstwert beträgt 24 Stunden.
 - `--env NAME=value` setzt eine Variable, und `--stdin` sendet Ihre Standardeingabe an das Programm.
 
 LeapMux startet das Programm direkt, ohne Shell. Um `&&`, eine Pipe oder `*` zu verwenden, starten Sie selbst eine Shell. Gehen Sie genauso vor, wenn der Worker ein Programm wie `npm` nicht findet, denn `bash -l` liest das Shell-Profil Ihres Kontos:
@@ -39,7 +39,7 @@ Das Programm hat kein Terminal und kann Ihnen daher keine Frage stellen. Für ei
 
 ### Ein fehlgeschlagenes Programm von einer fehlgeschlagenen Verbindung unterscheiden {#tell-a-failed-program-from-a-failed-connection}
 
-Ein Programm kann mit derselben Zahl enden, die `leapmux` für eigene Fehler verwendet. Zum Beispiel bedeutet 7 auch, dass der Worker nicht verfügbar ist. Wenn ein Skript den Unterschied kennen muss, speichern Sie einen Bericht:
+Ein Programm kann mit demselben Exit-Code enden, den `leapmux` für eigene Fehler verwendet. Zum Beispiel bedeutet 7 auch, dass der Worker nicht verfügbar ist. Wenn ein Skript beide Fälle unterscheiden muss, speichern Sie einen Bericht:
 
 ```sh
 leapmux worker exec name:build-box --status-file ./build-status.json -- make build
@@ -47,7 +47,7 @@ leapmux worker exec name:build-box --status-file ./build-status.json -- make bui
 
 Die Datei darf vorher nicht vorhanden sein. Nach der Ausführung enthält sie `data` mit dem Exit-Code des Programms oder `error` mit dem Grund, warum LeapMux das Programm nicht ausführen konnte.
 
-Mit `--json` gibt der Befehl Datensätze aus. Die Ausgabe des Programms ist darin mit Base64 codiert, und `.data.exit_code` des letzten Datensatzes enthält den Exit-Code. Der Befehl selbst endet dann bei jedem fehlgeschlagenen Programm mit 1.
+Mit `--json` gibt der Befehl Datensätze aus. Die Ausgabe des Programms ist darin mit Base64 codiert, und `.data.exit_code` des letzten Datensatzes enthält den Exit-Code. Der Befehl selbst endet dann bei jedem fehlgeschlagenen Programm mit Exit-Code 1.
 
 ## Dateien kopieren {#copy-files}
 
@@ -61,8 +61,8 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 | Option | Wirkung |
 | --- | --- |
 | `-r` | Kopiert einen Ordner. Das Ziel darf nicht vorhanden sein. |
-| `--mkdir` | Erstellt die fehlenden Ordner über dem Ziel |
-| `--overwrite` | Ersetzt eine einzelne vorhandene Datei. Ohne diese Option endet der Befehl mit 5. |
+| `--mkdir` | Erstellt die fehlenden übergeordneten Ordner des Ziels. |
+| `--overwrite` | Ersetzt eine einzelne vorhandene Datei. Ohne diese Option endet der Befehl mit Exit-Code 5. |
 | `--dry-run` | Prüft beide Pfade und kopiert nichts. Um die Größe zu ermitteln, liest der Befehl die gesamte Quelle. |
 
 - Ein Kopiervorgang kann höchstens 2 GiB und 100.000 Dateien und Ordner umfassen. Beide Rechner benötigen freien Speicherplatz für eine temporäre Kopie.
@@ -73,14 +73,14 @@ Zum Kopieren von Quellcode sind `git push` und `git fetch` oft einfacher.
 
 ## Einen Rechner über SSH verwenden {#use-a-machine-over-ssh}
 
-Wenn Sie einen Rechner mit `ssh` erreichen können, können Sie ihn in denselben Befehlen verwenden, auch wenn LeapMux dort noch nie gelaufen ist. Ersetzen Sie `gpu-box` durch einen Host aus Ihrer SSH-Konfiguration oder durch `user@host`:
+Wenn Sie einen Rechner mit `ssh` erreichen, können Sie ihn in denselben Befehlen verwenden, auch wenn LeapMux dort noch nie gelaufen ist. Ersetzen Sie `gpu-box` durch einen Host aus Ihrer SSH-Konfiguration oder durch `user@host`:
 
 ```sh
 leapmux worker exec --ssh gpu-box -- nvidia-smi
 leapmux file list /srv/app --ssh gpu-box
 ```
 
-Bei der ersten Verwendung kopiert LeapMux sein Programm auf den Rechner. Die Seite [Einen Rechner über SSH hinzufügen](/docs/machines/ssh-hosts/) erklärt, welche Systeme funktionieren.
+Bei der ersten Verwendung kopiert LeapMux sein Programm auf den Rechner. Die Seite [Einen Rechner über SSH hinzufügen](/docs/machines/ssh-hosts/) erklärt, welche Systeme unterstützt werden.
 
 - Ein Befehl mit der Option `--worker` akzeptiert auch `--worker ssh:gpu-box`.
 - Um den Rechner in jedem Befehl zu verwenden, setzen Sie `LEAPMUX_SSH=gpu-box` oder führen Sie `leapmux context use --ssh gpu-box` aus. Ein `--worker` im Befehl hat Vorrang.
@@ -93,13 +93,13 @@ Bei der ersten Verwendung kopiert LeapMux sein Programm auf den Rechner. Die Sei
 | Einer Ihrer Worker kann `ssh` ausführen, zum Beispiel Ihr eigener Computer im Solo-Modus | Dieser Worker. Wenn Sie mehrere haben, wählen Sie einen mit `--via-worker` aus. |
 | Sie verwenden einen Hub, aber kein solcher Worker ist online | Der Computer, auf dem Sie den Befehl eingeben, bis der Befehl endet |
 | Sie verwenden überhaupt keinen Hub | Der Computer, auf dem Sie den Befehl eingeben, bis der Befehl endet |
-| Sie befinden sich in einem Tab in LeapMux | Der Befehl startet keine Verbindung. Er kann nur die Rechner verwenden, die bereits verbunden sind. |
+| Sie befinden sich in einem Tab in LeapMux | Der Befehl baut keine Verbindung auf. Er kann nur die Rechner verwenden, die bereits verbunden sind. |
 
 Wenn der Computer, auf dem Sie den Befehl eingeben, `ssh` ausführt, baut jeder Befehl die Verbindung neu auf. Damit der Rechner verbunden bleibt, führen Sie `leapmux ssh bridge gpu-box` in einem anderen Terminalfenster aus. Wenn der Rechner den Hub selbst erreichen kann, verbindet ihn `leapmux ssh connect gpu-box` ohne ein geöffnetes Fenster.
 
 ### Ohne Hub {#without-a-hub}
 
-Wenn Sie sich nie bei einem Hub angemeldet haben und LeapMux nicht auf Ihrem Computer läuft, funktioniert `--ssh` trotzdem. Der Befehl startet für diese eine Ausführung ein temporäres, privates LeapMux. Am Ende löscht er alles, was er auf dem anderen Rechner abgelegt hat, außer dem Programm von LeapMux.
+Wenn Sie sich nie bei einem Hub angemeldet haben und LeapMux nicht auf Ihrem Computer läuft, funktioniert `--ssh` trotzdem. Der Befehl startet für diese eine Ausführung eine temporäre, private LeapMux-Instanz. Am Ende löscht er alles, was er auf dem anderen Rechner abgelegt hat, außer dem Programm von LeapMux.
 
 Diese Befehle funktionieren in diesem Fall:
 
@@ -109,12 +109,12 @@ Diese Befehle funktionieren in diesem Fall:
 - `tunnel`, `usage`, `terminal shells` und `skill list`
 - `agent open --wait`, `terminal open --wait`, `agent providers` und `agent sessions`
 
-Andere Befehle wie `tree`, `workspace`, `tab` oder `agent open` ohne `--wait` benötigen ein LeapMux, das dauerhaft läuft. Starten Sie es zuerst mit `leapmux up`.
+Andere Befehle wie `tree`, `workspace`, `tab` oder `agent open` ohne `--wait` benötigen eine LeapMux-Instanz, die dauerhaft läuft. Starten Sie diese Instanz zuerst mit `leapmux up`.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 - **Die Verbindung bricht während `worker exec` ab:** Sie wissen dann nicht, ob das Programm vollständig ausgeführt wurde. Sehen Sie auf dem Rechner nach, bevor Sie einen Befehl erneut ausführen, der etwas ändert. Wenn LeapMux die Verbindung gleich zu Beginn verliert, stoppt der Worker das Programm nach 60 Sekunden.
-- **Ein Programm läuft nach dem Ende des Befehls oder nach `Ctrl+C` weiter:** LeapMux stoppt das Programm und die Programme, die von diesem Programm gestartet wurden. Unter macOS und Linux kann ein Programm weiterlaufen, das sich selbst ablöst, zum Beispiel ein Hintergrunddienst. Starten Sie Dienste nicht auf diese Weise.
+- **Ein Programm läuft nach dem Ende des Befehls oder nach `Ctrl+C` weiter:** LeapMux stoppt das Programm und die Programme, die von diesem Programm gestartet wurden. Unter macOS und Linux kann ein Programm weiterlaufen, das sich abkoppelt, zum Beispiel ein Hintergrunddienst. Starten Sie Dienste nicht auf diese Weise.
 - **Ein Kopiervorgang endet ohne Ergebnis:** Sehen Sie sich das Ziel an, bevor Sie den Befehl wiederholen.
 - **`--ssh` schlägt fehl, weil Ihr Hub nicht antwortet:** Nach einer Anmeldung verwendet der Befehl immer diesen Hub. Um einen einzelnen Befehl [ohne Hub](#without-a-hub) auszuführen, setzen Sie `LEAPMUX_CONTROL_CONFIG_DIR` auf einen neuen, leeren Ordner.
 - **SSH kennt den Schlüssel des Rechners nicht, oder der Schlüssel hat sich geändert:** Siehe [Einen Rechner über SSH hinzufügen](/docs/machines/ssh-hosts/).
@@ -122,5 +122,5 @@ Andere Befehle wie `tree`, `workspace`, `tab` oder `agent open` ohne `--wait` be
 ## Verwandte Seiten {#related}
 
 - [Parallele Arbeit vor dem Merge prüfen](/docs/guides/verify-parallel-work/): Führen Sie Ihre Tests für eine zusammengeführte Änderung auf einem anderen Rechner aus.
-- [Einen Dienst auf einem anderen Rechner erreichen](/docs/machines/tunnels/): Verwenden Sie einen Port eines entfernten Rechners.
+- [Einen Dienst auf einem anderen Rechner erreichen](/docs/machines/tunnels/): Verwenden Sie einen Port eines Remote-Rechners.
 - [`leapmux worker exec`](/docs/reference/commands/workers-and-events/#leapmux-worker-exec) und [`leapmux file put`](/docs/reference/commands/git-and-files/#leapmux-file-put): alle Optionen.

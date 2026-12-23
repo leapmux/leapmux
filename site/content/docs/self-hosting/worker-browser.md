@@ -18,7 +18,7 @@ The Worker never runs a Chrome, Chromium, or Edge that it finds on the machine. 
 
 ## Prepare the machine
 
-| Platform | What to do |
+| Platform | Preparation |
 | --- | --- |
 | macOS, and Windows on x64 | Nothing |
 | Debian and Ubuntu (x64 or arm64) | Follow the steps below |

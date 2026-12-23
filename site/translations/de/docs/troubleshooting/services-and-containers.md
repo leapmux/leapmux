@@ -1,6 +1,6 @@
 ---
 title: "Probleme mit Diensten und Containern beheben"
-description: "Ein Dienst oder Container startet nicht, kommt nach einem Neustart nicht zurück oder ist nicht erreichbar? Suchen Sie die Meldung und folgen Sie den Schritten."
+description: "Ein Dienst oder Container startet nicht, läuft nach einem Neustart nicht mehr oder ist nicht erreichbar? Suchen Sie die Meldung und folgen Sie den Schritten."
 type: docs
 weight: 5
 source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
@@ -18,7 +18,7 @@ leapmux daemon hub status
 
 Nach einem Fehler lautet die erste Zeile `Hub: Failed`, und `Reason:` zeigt die Meldung. Suchen Sie diese Meldung weiter unten. Wenn Sie LeapMux mit `--config` oder `--data-dir` gestartet haben, geben Sie dieselbe Option auch hier an. Ohne diese Option prüft der Befehl eine andere Instanz.
 
-Für einen Container lesen Sie dessen Log:
+Bei einem Container lesen Sie dessen Log:
 
 ```bash
 docker logs <container>
@@ -41,7 +41,7 @@ Sie haben den Start bei der Anmeldung auf einem Linux-Rechner gewählt, und Ihr 
 leapmux daemon hub start --startup=boot
 ```
 
-Wenn das Konto eine Desktop-Sitzung hat, sehen Sie „Failed to connect to bus“ in einer Shell von `sudo` oder `su`. Melden Sie sich direkt mit dem Konto an, zum Beispiel mit `ssh`, und führen Sie den Befehl erneut aus.
+Wenn das Konto eine Desktop-Sitzung hat, sehen Sie „Failed to connect to bus“ in einer Shell, die Sie mit `sudo` oder `su` gestartet haben. Melden Sie sich direkt mit dem Konto an, zum Beispiel mit `ssh`, und führen Sie den Befehl erneut aus.
 
 ### „noninteractive setup requires“ oder „interactive prompts are disabled“ {#noninteractive-setup-requires-or-interactive-prompts-are-disabled}
 
@@ -55,7 +55,7 @@ Unter macOS und Linux benötigt der Start beim Hochfahren außerdem `sudo`. Ein 
 
 ### „address already in use“ {#address-already-in-use}
 
-Ein anderes Programm verwendet Port 4327. Oft ist es ein LeapMux, das bereits läuft.
+Ein anderes Programm verwendet Port 4327. Oft ist es eine bereits laufende LeapMux-Instanz.
 
 1. Finden Sie das Programm:
    - macOS und Linux: `sudo lsof -nP -iTCP:4327 -sTCP:LISTEN`
@@ -113,7 +113,7 @@ Führen Sie nicht `sudo leapmux` aus, weil der Dienst dann als `root` laufen wü
 
 ### Windows lehnt das Passwort ab {#windows-refuses-the-password}
 
-Windows speichert das Passwort, das Sie dem Dienst gegeben haben. Nachdem Sie das Passwort Ihres Kontos geändert haben, kann Windows LeapMux nicht mehr starten. Geben Sie das neue Passwort an:
+Windows speichert das Passwort, das Sie für den Dienst angegeben haben. Nachdem Sie das Passwort Ihres Kontos geändert haben, kann Windows LeapMux nicht mehr starten. Geben Sie das neue Passwort an:
 
 ```powershell
 leapmux daemon worker stop
@@ -176,16 +176,16 @@ Das Volume enthält keine Registrierung dieses Workers. Entweder haben Sie ihn n
 
 ### „UID … cannot write …“ {#uid--cannot-write-}
 
-Der Container läuft unter einem anderen Konto als dem des Eigentümers des Verzeichnisses in der Meldung.
+Der Container läuft nicht unter dem Konto, dem das Verzeichnis in der Meldung gehört.
 
-- **Ein Verzeichnis Ihres Hosts:** Starten Sie den Container mit `--user root`, `LEAPMUX_UID` und `LEAPMUX_GID` und geben Sie ihm die IDs des Eigentümers. Siehe [Den Benutzer des Containers wählen](/docs/self-hosting/containers/#choose-the-user-of-the-container).
-- **Ein Volume, das zuvor eine andere UID verwendet hat:** Verwenden Sie wieder diese UID, oder beginnen Sie mit einem neuen Volume. Den Eigentümer mit `chown` zu ändern, hilft nicht, weil LeapMux seine Daten an die UID bindet, die sie erstellt hat.
+- **Ein Verzeichnis Ihres Hosts:** Starten Sie den Container mit `--user root`, `LEAPMUX_UID` und `LEAPMUX_GID` und übergeben Sie ihm die IDs des Eigentümers. Siehe [Den Benutzer des Containers wählen](/docs/self-hosting/containers/#choose-the-user-of-the-container).
+- **Ein Volume, das zuvor von einer anderen UID verwendet wurde:** Verwenden Sie wieder diese UID, oder beginnen Sie mit einem neuen Volume. Den Eigentümer mit `chown` zu ändern, hilft nicht, weil LeapMux seine Daten an die UID bindet, die sie erstellt hat.
 
 Für ein leeres Verzeichnis Ihres Hosts gibt es eine dritte Möglichkeit: `sudo chown -R 1000:1000 <directory>`.
 
 ### „unable to setgid to root“, „Operation not permitted“ oder „Read-only file system“ {#unable-to-setgid-to-root-operation-not-permitted-or-read-only-file-system}
 
-Ihre Plattform hat Rechte entfernt, die der Start des Containers benötigt. Der Abschnitt [Die Rechte des Containers einschränken](/docs/self-hosting/containers/#restrict-the-container) führt die Optionen für jeden Fall auf.
+Ihre Plattform hat dem Container Rechte entzogen, die er zum Starten benötigt. Der Abschnitt [Die Rechte des Containers einschränken](/docs/self-hosting/containers/#restrict-the-container) führt die Optionen für jeden Fall auf.
 
 ## Ein Container läuft, funktioniert aber nicht {#a-container-runs-but-it-does-not-work}
 
@@ -195,7 +195,7 @@ Der Modus `solo` nimmt Verbindungen nur innerhalb des Containers an. Verwenden S
 
 ### Der Launcher zeigt „No agents available“ {#the-launcher-shows-no-agents-available}
 
-Die offiziellen Images enthalten keinen Coding-Agent. [Erstellen Sie ein Image, das einen hinzufügt](/docs/self-hosting/containers/#add-a-coding-agent).
+Die offiziellen Images enthalten keinen Coding-Agent. [Erstellen Sie ein Image, das einen enthält](/docs/self-hosting/containers/#add-a-coding-agent).
 
 ### Der Hub verwendet SQLite statt meiner Datenbank {#the-hub-uses-sqlite-instead-of-my-database}
 

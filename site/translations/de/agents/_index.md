@@ -1,6 +1,6 @@
 ---
 title: "Unterstützte Agents"
-description: "Alle Coding-Agents, die LeapMux ausführt, mit Einrichtung, Berechtigungsmodi, Grenzen und getesteten Funktionen: Claude Code, Codex, GitHub Copilot und mehr."
+description: "Alle Coding-Agents in LeapMux mit Einrichtung, Berechtigungsmodi, Grenzen und getesteten Funktionen: Claude Code, Codex, GitHub Copilot, OpenCode und mehr."
 # The cards below are the navigation, so the sidebar would only repeat them.
 sidebar:
   hide: true
@@ -19,7 +19,7 @@ Die [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) zeigt je
 
 ## Nächste Schritte {#next-steps}
 
-- [Schnellstart](/docs/getting-started/quick-start/): Führen Sie in etwa fünf Minuten zwei Agents nebeneinander aus.
+- [Schnellstart](/docs/getting-started/quick-start/): Bringen Sie in etwa fünf Minuten zwei Agents nebeneinander zum Laufen.
 - [Einen Agent starten](/docs/agents/start-an-agent/): Wählen Sie den Agent, das Modell, den Ordner und die Berechtigungen.
 - [Berechtigungen und Genehmigungen](/docs/agents/permissions/): Entscheiden Sie, was ein Agent ohne Rückfrage tun darf.
 - [Download](/download/): Laden Sie LeapMux für macOS, Linux oder Windows herunter.

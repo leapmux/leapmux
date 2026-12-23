@@ -33,17 +33,17 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 ## ユーザーとマシンを管理する {#manage-people-and-machines}
 
 {{< cards >}}
-  {{< card link="/docs/self-hosting/managing-workers/" title="Workerを管理する" icon="chip" subtitle="スクリプトからマシンを登録し、移動または削除します。" >}}
+  {{< card link="/docs/self-hosting/managing-workers/" title="Workerを管理する" icon="chip" subtitle="スクリプトからのマシンの登録と、マシンの移動・削除を行います。" >}}
   {{< card link="/docs/self-hosting/worker-browser/" title="Workerのブラウザー対応" icon="desktop-computer" subtitle="ブラウザータブを使えるようにマシンを準備します。" >}}
   {{< card link="/docs/self-hosting/sign-in-providers/" title="サインインプロバイダー" icon="key" subtitle="GitHub、Google、Apple、または会社のアカウントでサインインできるようにします。" >}}
   {{< card link="/docs/self-hosting/app-authorization/" title="アプリの認可" icon="shield-check" subtitle="ユーザーにアクセスを要求できるアプリを決めます。" >}}
-  {{< card link="/docs/self-hosting/admin-cli/" title="稼働中のHubを管理する" icon="terminal" subtitle="アカウントを作成し、セッションを終了し、トークンを発行します。" >}}
+  {{< card link="/docs/self-hosting/admin-cli/" title="稼働中のHubを管理する" icon="terminal" subtitle="アカウントの作成、セッションの終了、トークンの発行を行います。" >}}
   {{< card link="/docs/self-hosting/recover/" title="アクセスを回復する" icon="support" subtitle="最初の管理者を作成するときや、誰もサインインできないときに使います。" >}}
 {{< /cards >}}
 
 Hubをほかの人に公開する前に、「[信頼モデル](/docs/security/trust-model/)」も読んでください。Hubから見える情報を説明しています。
 
-## 変更できる場所の一覧 {#where-to-change-what}
+## 項目ごとの変更場所 {#where-to-change-what}
 
 LeapMuxを管理する手段は3つあります。アプリと`leapmux admin`を使うには、稼働中のHubと、サインインできる管理者が必要です。`leapmux recover`には、どちらも必要ありません。サーバー上で、Hubのファイルを直接操作します。
 

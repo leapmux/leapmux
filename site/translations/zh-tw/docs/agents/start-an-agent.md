@@ -1,12 +1,12 @@
 ---
 title: "啟動代理程式"
-description: "在 LeapMux 中啟動編碼代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
+description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
 source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 ---
 
-在您選擇的資料夾中啟動編碼代理程式，可以附上第一則訊息，也可以不附。
+在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
 
 ## 開始之前 {#before-you-begin}
 
@@ -28,13 +28,13 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 5. 在訊息輸入框下方，按一下顯示代理程式與模型的控制項，例如 `Claude Code · Sonnet`。選取代理程式及其模型。
 6. 輸入工作內容，然後按一下 **Send**。若要新增檔案，請按一下迴紋針按鈕，或將檔案貼到輸入框中。若要啟動代理程式而不指派工作，請將輸入框留空，然後按一下 **Open Without Sending**。
 
-launcher 會變成聊天。您會看到自己的訊息，代理程式也隨即開始工作。
+launcher 會變成聊天畫面。您會看到自己的訊息，代理程式也隨即開始工作。
 
-如果步驟 5 的清單中沒有您的代理程式，請在該機器上安裝其程式，然後按一下清單搜尋欄位旁的重新整理按鈕。如需其他可能使代理程式未列出的原因，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
+如果步驟 5 的清單中沒有您的代理程式，請在該機器上安裝其程式，然後按一下清單搜尋欄位旁的重新整理按鈕。若要了解其他可能使代理程式未列出的原因，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
 
 {{< screenshot src="launcher-model-picker" alt="launcher 訊息輸入框下方已開啟的清單。其中有 Search agent or model 欄位，旁邊是重新整理按鈕，每個代理程式各占一列。Claude Code 的列已展開並顯示 5 個模型，勾號表示已選取 Sonnet。" caption="搜尋欄位旁的按鈕會重新尋找機器上的代理程式。" >}}
 
-在步驟 3 中，樹狀目錄上方的眼睛圖示會顯示隱藏檔案，房子圖示則會開啟您的主目錄。在 Windows 上，可以使用路徑旁的選單選取磁碟機。
+在步驟 3 中，樹狀目錄上方的眼睛圖示會顯示隱藏檔案，房子圖示則會開啟您的家目錄。在 Windows 上，可以使用路徑旁的選單選取磁碟機。
 
 若要以預設設定立即啟動代理程式，請開啟 **New Agent** 旁的箭頭選單（**More Options**），然後按一下代理程式的圖示。代理程式同樣會在目前分頁的資料夾中啟動。
 
@@ -43,7 +43,7 @@ launcher 會變成聊天。您會看到自己的訊息，代理程式也隨即�
 訊息輸入框下方的控制項決定代理程式的執行方式。可用的控制項取決於代理程式與模型：
 
 - **代理程式與模型：**\ 在清單中搜尋，或在清單頂端選取最近使用的模型。
-- **推理強度：**\ 模型在回答之前思考多少。新的代理程式會使用其自身設定中的推理強度。請參閱[推理強度](/docs/agents/chat/#effort)。
+- **推理強度：**\ 模型在回答之前思考的深入程度。新的代理程式會使用其自身設定中的推理強度。請參閱[推理強度](/docs/agents/chat/#effort)。
 - **模式：**\ 代理程式的工作方式，例如 Plan 模式。對於大多數代理程式，模式也決定代理程式不經詢問就會做哪些事。請參閱[新代理程式的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
 - **More Agent Options**（**…** 按鈕）：**Smart permissions**、**Bypass permissions** 與代理程式的其他設定。在較窄的 tile 中，以及對於部分代理程式，模式也位於此處。
 
@@ -76,7 +76,7 @@ Hermes、Pi 與 Grok Build 只能在一個資料夾中工作。如果您在新�
 
 ## 在沒有專案的情況下工作 {#work-without-a-project}
 
-Scratch 資料夾是 LeapMux 為單一代理程式建立的全新空白資料夾。開啟 launcher 的資料夾清單，然後選取 **Use Scratch Folder**。這會取消選取您先前選取的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。
+Scratch 資料夾是 LeapMux 為單一代理程式建立的全新空白資料夾。開啟 launcher 的資料夾清單，然後選取 **Use Scratch Folder**。這會清除您先前選取的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。
 
 關閉代理程式後，檔案仍會留在該機器上，即使刪除其 workspace 也一樣。若要再次找到這些檔案，請在關閉代理程式時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。LeapMux 絕不會刪除這些檔案。當您不再需要該資料夾時，請自行刪除。
 

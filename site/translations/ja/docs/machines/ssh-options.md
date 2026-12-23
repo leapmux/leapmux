@@ -22,7 +22,7 @@ source_blob: 85f4100e75dce53a9e6543657f7b7f45bc963970
 | **Binary source** | [LeapMuxのプログラムをマシンに配置する方法](#binary-source)です。 | **Auto** |
 | **Transport** | [マシンがHubに接続する方法](#transport)です。 | **Auto** |
 | **Auto-connect when LeapMux starts** | LeapMuxが起動するたびに、マシンを接続します。 | オフ |
-| **Forward local SSH agent** | マシンのプログラムが自分のSSH鍵を使えるようにします。信頼できるマシンでだけ使ってください。 | オフ |
+| **Forward local SSH agent** | マシンのプログラムがユーザーのSSH鍵を使えるようにします。信頼できるマシンでだけ使ってください。 | オフ |
 | **Require non-interactive SSH only** | パスワードやパスフレーズの入力を一切求めません。 | オフ |
 
 ## トランスポート {#transport}
@@ -40,9 +40,9 @@ source_blob: 85f4100e75dce53a9e6543657f7b7f45bc963970
 
 ### SoloモードでのDirect {#direct-in-solo-mode}
 
-Soloモードでは、**Auto**のままにしてください。このモードではHubが自分のコンピューターで動作するため、このコンピューターの電源が切れている間は、マシンに接続できません。**Direct**を選択しても、この点は変わりません。
+Soloモードでは、**Auto**のままにしてください。このモードではHubがユーザーのコンピューターで動作するため、このコンピューターの電源が切れている間は、マシンに接続できません。**Direct**を選択しても、この点は変わりません。
 
-それでも**Direct**を使う場合は、先に、マシンから開けるアドレスを自分のコンピューターに設定してください。
+それでも**Direct**を使う場合は、先に、マシンから接続できるアドレスを自分のコンピューターに設定してください。
 
 1. マシンから接続できる[ネットワークアドレスを追加](/docs/machines/phone-and-other-devices/)します。**All interfaces**ではなく、1つのアドレスを選択します。
 2. `leapmux up`を使っている場合、または複数のアドレスを追加した場合は、**Preferences → Administration → General**を開きます。**Public base URL**に、`http://192.168.1.20:4327`のような、マシンが使うアドレスを設定します。

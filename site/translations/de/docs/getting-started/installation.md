@@ -17,14 +17,14 @@ Beide zeigen dieselbe Oberfläche. Die Seite [Ein Setup wählen](/docs/getting-s
 
 | System | LeapMux Desktop | Der Befehl `leapmux` |
 | --- | --- | --- |
-| macOS auf Apple-Chips | Ja | Ja |
+| macOS auf Apple Silicon | Ja | Ja |
 | macOS auf Intel | Nein | Nur als [Build aus dem Quellcode](#other-ways-to-install) |
 | Windows auf x64 | Ja | Ja |
 | Linux auf x64 oder ARM64 | Ja | Ja |
 
 Außerdem benötigen Sie:
 
-- Mindestens einen [unterstützten Coding-Agent](/agents/). Er muss auf dem Computer, auf dem er laufen soll, installiert und angemeldet sein. LeapMux installiert keinen Agent. Installieren Sie den Agent unter Windows in Windows selbst, denn LeapMux findet keinen Agent, der nur in WSL vorhanden ist.
+- Mindestens einen [unterstützten Coding-Agent](/agents/). Er muss auf dem Computer installiert sein, auf dem er laufen soll, und Sie müssen dort bei ihm angemeldet sein. LeapMux installiert keinen Agent. Installieren Sie den Agent unter Windows in Windows selbst, denn LeapMux findet keinen Agent, der nur in WSL vorhanden ist.
 - Git, wenn Sie jedem Agent einen eigenen Worktree geben möchten.
 
 ## LeapMux Desktop installieren {#install-leapmux-desktop}
@@ -48,7 +48,7 @@ Mit [Homebrew](https://brew.sh/) führen Sie stattdessen diesen Befehl aus:
    ```
 
    Der Wert unter `Hash` muss mit der Prüfsumme auf der [Download-Seite](/download/#windows) übereinstimmen. Groß- und Kleinschreibung spielen keine Rolle.
-3. Führen Sie die Datei aus. Sie installiert LeapMux für Ihr Konto, ohne Administratorrechte. Wenn Windows vor einem unbekannten Herausgeber warnt, klicken Sie auf „Weitere Informationen“ (More info) und dann auf „Trotzdem ausführen“ (Run anyway).
+3. Führen Sie die Datei aus. Die Datei installiert LeapMux für Ihr Konto, ohne Administratorrechte. Wenn Windows vor einem unbekannten Herausgeber warnt, klicken Sie auf „Weitere Informationen“ (More info) und dann auf „Trotzdem ausführen“ (Run anyway).
 
 Das Installationsprogramm fügt auch den Befehl `leapmux` zu Ihrem `PATH` hinzu.
 {{< /tab >}}
@@ -117,7 +117,7 @@ Starten Sie dann LeapMux und beantworten Sie die beiden Fragen:
 leapmux up
 ```
 
-Die Seite [Schnellstart](/docs/getting-started/quick-start/#install-and-open-leapmux) erklärt die Fragen und den ersten Besuch im Browser. Für einen Server, den mehrere Personen verwenden, fahren Sie mit der Seite [Ein Setup wählen](/docs/getting-started/choose-a-setup/#a-team) fort.
+Die Seite [Schnellstart](/docs/getting-started/quick-start/#install-and-open-leapmux) erklärt die Fragen und den ersten Aufruf im Browser. Für einen Server, den mehrere Personen verwenden, fahren Sie mit der Seite [Ein Setup wählen](/docs/getting-started/choose-a-setup/#a-team) fort.
 
 ## Aktualisieren {#update}
 
@@ -135,14 +135,14 @@ LeapMux ist eine Vorabversion, und eine neue Version kann möglicherweise die Da
   leapmux up
   ```
 
-Lesen Sie für einen Server zuerst die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/). Sie erklärt die Sicherung, die Reihenfolge der Rechner und die Rückkehr zur alten Version.
+Lesen Sie für einen Server zuerst die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/). Diese Seite erklärt die Sicherung, die Reihenfolge der Rechner und die Rückkehr zur alten Version.
 
 Ein Homebrew-Paket gehört zu genau einem Release-Kanal. Ein Paket mit dem Suffix `@prerelease` erhält nur Vorabversionen. Wenn Sie zum stabilen Kanal wechseln möchten, deinstallieren Sie dieses Paket, bevor Sie das andere installieren.
 
 ## Entfernen {#remove}
 
 1. Entfernen Sie, was LeapMux außerhalb seiner eigenen Ordner gespeichert hat:
-   - **Entwicklertools (Developer Tools):** Deaktivieren Sie unter **Preferences → Developer Tools** die Schalter **Terminal** und **Coding agents**.
+   - **Developer Tools (Entwicklertools):** Deaktivieren Sie unter **Preferences → Developer Tools** die Schalter **Terminal** und **Coding agents**.
    - **Start at login:** Öffnen Sie in LeapMux Desktop **Preferences → Desktop** und deaktivieren Sie **Start at login**. Wenn Sie dasselbe Konto auf anderen Computern verwenden, wählen Sie neben der Einstellung zuerst **Override on This Device** aus. Die anderen Computer behalten dann diese Einstellung.
    - **Gespeicherte SSH-Passwörter und Passphrasen:** Löschen Sie im Passwortspeicher Ihres Betriebssystems, zum Beispiel im macOS-Schlüsselbund (Keychain), die Einträge von `LeapMux SSH Credentials`.
 2. Wenn Sie `leapmux up` verwenden, stoppen Sie LeapMux und entfernen Sie den Hintergrunddienst:

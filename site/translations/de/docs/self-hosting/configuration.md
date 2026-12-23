@@ -16,7 +16,7 @@ Wenn Sie LeapMux nur auf einem einzelnen Computer verwenden, benötigen Sie kein
 | --- | --- | --- |
 | Beispiele | Listen-Adressen, Datenverzeichnis, Datenbank, alle Optionen eines Workers | Öffentliche Adresse, Registrierung, E-Mail, vertrauenswürdige Proxys, Limits |
 | Wo sie liegen | Konfigurationsdatei, Umgebungsvariablen und Befehlszeilenoptionen | Die Datenbank des Hubs |
-| Wie Sie sie ändern | Bearbeiten Sie die Datei und starten Sie neu | **Preferences → Administration** oder `leapmux admin settings` |
+| Wie Sie sie ändern | Datei bearbeiten und neu starten | **Preferences → Administration** oder `leapmux admin settings` |
 | Wann eine Änderung wirksam wird | Nach dem Neustart | Sofort, mit [zwei Ausnahmen](/docs/self-hosting/configuration-reference/#hub-settings) |
 
 ## Eine Startoption festlegen {#set-a-startup-option}
@@ -47,7 +47,7 @@ Wenn Sie LeapMux nur auf einem einzelnen Computer verwenden, benötigen Sie kein
 
 LeapMux gibt keine Meldung aus, wenn es einen Schlüssel nicht kennt. Prüfen Sie zuerst die Schreibweise, wenn eine Option keine Wirkung hat.
 
-Unter Windows ist die Datei `%APPDATA%\leapmux\<mode>\<mode>.yaml`. Die [CLI-Referenz](/docs/reference/cli-reference/) führt den Speicherort jeder Datei auf.
+Unter Windows liegt die Datei unter `%APPDATA%\leapmux\<mode>\<mode>.yaml`. Die [CLI-Referenz](/docs/reference/cli-reference/) führt den Speicherort jeder Datei auf.
 
 ### Eine andere Datei oder ein anderes Datenverzeichnis verwenden {#use-another-file-or-another-data-directory}
 
@@ -139,7 +139,7 @@ listen:
 - **Der Hub hat immer einen lokalen Socket.** Wenn Ihre Liste keinen enthält, fügt LeapMux seinen Standard-Socket hinzu. Eine Liste, die nur einen Socket enthält, deaktiviert TCP.
 - **Der lokale Socket von `solo` erfordert keine Anmeldung,** aber nur das Betriebssystemkonto, unter dem LeapMux läuft, kann ihn verwenden. Bei `hub` und `dev` muss sich ein Programm auch dort anmelden.
 - **Wenn Sie einen anderen Socket wählen,** findet der Befehl `leapmux` ihn nicht von selbst. Geben Sie `--hub unix:/home/leapmux/hub.sock` an. Das Verzeichnis des Sockets muss vorhanden sein. Unter Windows ist ein Socket eine Named Pipe: `npipe:<name>`.
-- **Wenn LeapMux „the default local socket of the Hub … is … bytes“ meldet,** ist der Pfad des Sockets zu lang für das System. Setzen Sie die Variable `LEAPMUX_RUNTIME_DIR` auf ein kürzeres Verzeichnis.
+- **Wenn LeapMux „the default local socket of the Hub … is … bytes“ meldet,** ist der Pfad des Sockets zu lang für das System. Setzen Sie die Variable `LEAPMUX_RUNTIME_DIR` auf ein Verzeichnis mit einem kürzeren Pfad.
 
 Um die verwendeten Adressen zu sehen, führen Sie `leapmux admin network status` aus.
 
@@ -155,7 +155,7 @@ Fügen Sie die Adresse des Proxys unter **Preferences → Administration → Net
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-Der Hub verwendet dann die tatsächliche Adresse für seine Ratenlimits und in der Liste der Sitzungen. Außerdem weiß er, dass der Benutzer über HTTPS gekommen ist, und setzt sichere Cookies. Wenn **Secure cookies** deaktiviert ist, müssen sich deshalb alle Personen, die LeapMux über diesen Proxy verwenden, erneut anmelden. Aktivieren Sie die Einstellung also zuerst, in [der Reihenfolge der Proxy-Seite](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+Der Hub verwendet dann die tatsächliche Adresse für seine Ratenlimits und in der Liste der Sitzungen. Außerdem weiß er, dass der Benutzer über HTTPS verbunden ist, und setzt sichere Cookies. Wenn **Secure cookies** deaktiviert ist, müssen sich deshalb alle Personen, die LeapMux über diesen Proxy verwenden, erneut anmelden. Aktivieren Sie die Einstellung also zuerst, in [der Reihenfolge der Proxy-Seite](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 Sie können einen Eintrag in diesen Formen schreiben:
 

@@ -1,6 +1,6 @@
 ---
 title: "Referencia de configuración"
-description: "Cada clave, opción de la CLI y variable de entorno del Hub y del Worker, cada ajuste del Hub con sus límites, los endpoints de estado y todas las métricas."
+description: "Cada clave, opción y variable de entorno del Hub y del Worker, cada ajuste del Hub con sus límites, los endpoints de comprobación de estado y las métricas."
 type: docs
 weight: 14
 llms_full: false
@@ -34,7 +34,7 @@ Los modos `hub`, `solo` y `dev` leen estas opciones.
 | Clave de configuración | Opción de la CLI | Valor predeterminado | Significado |
 | --- | --- | --- | --- |
 | `listen` | `--listen` (repetible) | `:4327`, o `127.0.0.1:4327` en `solo` | Las direcciones en las que escucha el Hub. Consulte [Direcciones de escucha](/docs/self-hosting/configuration/#listen-addresses). |
-| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | El directorio de la base de datos, las claves y los bloqueos. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | El directorio de la base de datos, las claves y los archivos de bloqueo. |
 | `encryption_key_path` | `--encryption-key-path` (solo en `hub`) | `{data_dir}/encryption.key` | El archivo con las claves de cifrado y el pepper de los tokens. Use una ruta absoluta. |
 | `log_level` | `--log-level` | `info` | `debug`, `info`, `warn` o `error`. |
 | `dev_frontend` | `--dev-frontend` | *(vacío)* | La URL de un servidor de desarrollo del frontend. Solo para el desarrollo del propio LeapMux. |
@@ -65,9 +65,9 @@ Todos los cambios se aplican de inmediato, excepto los de `max_message_size_byte
 | Clave del ajuste | Valor | Valor predeterminado | Reglas |
 | --- | --- | --- | --- |
 | `public_url` | Cadena | *(vacío)* | La dirección que abren los usuarios, como `https://hub.example.com`. Solo el esquema, el host y el puerto, sin ruta ni barra final. |
-| `secure_cookies` | Booleano | `false` | Usa cookies `__Host-`, que un navegador solo acepta por HTTPS. |
+| `secure_cookies` | Booleano | `false` | Usa cookies `__Host-`, que un navegador acepta solo por HTTPS. |
 | `trusted_proxy_ranges` | Lista de cadenas | `[]` | 32 entradas como máximo. Consulte [Proxies inversos de confianza](/docs/self-hosting/configuration/#trusted-reverse-proxies). |
-| `extra_listen_addresses` | `{"addresses": [...]}` | *(vacío)* | Solo en `solo`. Como máximo, 8 direcciones con un puerto, como `192.168.1.20:4327`, o `*:4327` para todas las interfaces. No se admiten nombres de host. |
+| `extra_listen_addresses` | `{"addresses": [...]}` | *(vacío)* | Únicamente en `solo`. Como máximo, 8 direcciones con un puerto, como `192.168.1.20:4327`, o `*:4327` para todas las interfaces. No se admiten nombres de host. |
 | `signup_enabled` | Booleano | `false`, pero `true` en `dev` | Permite que cualquier persona que pueda acceder al Hub cree una cuenta. |
 | `session_duration_seconds` | Entero | `604800` (7 días) | Una sesión termina después de este tiempo sin uso. De `300` a `315360000` (10 años). |
 | `open_app_registration` | Booleano | `false` | Permite que cualquier cliente registre una aplicación de OAuth. Consulte [Autorización de aplicaciones](/docs/self-hosting/app-authorization/). |
@@ -93,7 +93,7 @@ Todos los cambios se aplican de inmediato, excepto los de `max_message_size_byte
 
 - **El correo electrónico está activado cuando tanto `host` como `from_address` tienen un valor.** A partir de entonces, todo usuario que no sea administrador debe verificar una dirección de correo electrónico. Esto incluye a los usuarios que crearon su cuenta antes.
 - **Defina la contraseña con `set-secret`:** `leapmux admin settings set-secret smtp '{"password": "<password>"}'`. El Hub cifra los secretos, y ningún comando vuelve a mostrarlos.
-- **`tls_mode: none` con un nombre de usuario** solo funciona con un servidor de correo en `localhost`. Con cualquier otro servidor, el Hub lo rechaza, porque la contraseña atravesaría la red sin cifrado.
+- **`tls_mode: none` con un nombre de usuario** funciona solo con un servidor de correo en `localhost`. Con cualquier otro servidor, el Hub lo rechaza, porque la contraseña atravesaría la red sin cifrado.
 - **`recipient_max`** cuenta `alice+a@example.com` y `alice+b@example.com` como una sola dirección.
 
 ### Límites y tiempos de espera {#limits-and-timeouts}
@@ -109,13 +109,13 @@ Todos los cambios se aplican de inmediato, excepto los de `max_message_size_byte
 | `queue_budget` | `worker_bytes` | `0` | `0` para el valor automático, o de 4 MiB a 8 GiB. Se aplica después de un reinicio. |
 | `queue_budget` | `userevents_bytes` | `0` | `0` para el valor automático, o de unos 32 MiB a 8 GiB. Se aplica después de un reinicio. |
 
-`agent_startup_seconds` solo se aplica al Worker de `solo` y `dev`, a partir del siguiente inicio de ese Worker. Un Worker independiente usa su propia opción `agent_startup_timeout`.
+`agent_startup_seconds` se aplica únicamente al Worker de `solo` y `dev`, a partir del siguiente inicio de ese Worker. Un Worker independiente usa su propia opción `agent_startup_timeout`.
 
 La sección [Límites por usuario](/docs/self-hosting/configuration/#limits-for-each-user) explica qué es una conexión.
 
 ### Memoria para conexiones lentas {#memory-for-slow-connections}
 
-El Hub mantiene datos en la memoria mientras un cliente los lee con lentitud. El ajuste `queue_budget` asigna a cada tipo de conexión su propia cantidad, para que un tipo no pueda bloquear a otro. Con el valor `0`, la cantidad es una parte de la memoria que puede usar el Hub:
+El Hub mantiene datos en la memoria mientras un cliente los lee con lentitud. El ajuste `queue_budget` asigna a cada tipo de conexión su propia cantidad de memoria, para que un tipo no pueda bloquear a otro. Con el valor `0`, la cantidad es una parte de la memoria que puede usar el Hub:
 
 | Campo | Conexiones | Parte con `0` | Cuando la memoria está llena |
 | --- | --- | --- | --- |
@@ -128,26 +128,26 @@ Cada parte es de 8 GiB como máximo. Como memoria total, el Hub toma el valor de
 Cambie un valor solo cuando una [métrica](#outbound-queue-pool-metrics) le dé un motivo:
 
 - **`leapmux_sendq_pool_overcommits_total` aumenta de forma constante:** Hay demasiadas conexiones para la memoria. Aumente el valor de ese pool.
-- **`leapmux_sendq_lane_sheds_total` aumenta de forma constante:** Un programa produce salida más rápido de lo que un cliente puede leerla, por ejemplo, una terminal que imprime un archivo grande. Asignar más memoria solo ayuda durante poco tiempo.
+- **`leapmux_sendq_lane_sheds_total` aumenta de forma constante:** Un programa produce salida más rápido de lo que un cliente puede leerla, por ejemplo, una terminal que imprime un archivo grande. Asignar más memoria ayuda solo durante poco tiempo.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
 leapmux daemon hub restart
 ```
 
-Una cuenta con muchísimos workspaces y pestañas puede tener un estado demasiado grande para enviarlo. El límite es de 16 MiB, y ningún ajuste lo cambia. En ese caso, el Hub rechaza la conexión. Cierre pestañas y elimine workspaces de esa cuenta.
+Una cuenta con una gran cantidad de workspaces y pestañas puede tener un estado demasiado grande para enviarlo. El límite es de 16 MiB, y ningún ajuste lo cambia. Si el estado supera ese límite, el Hub rechaza la conexión. Cierre pestañas y elimine workspaces de esa cuenta.
 
 ### Límites de frecuencia {#rate-limits}
 
 Cambie un límite de frecuencia con `leapmux admin rate-limit set <operation>`, por ejemplo, `leapmux admin rate-limit set elevation --max-attempts 5 --window 900`.
 
-| Clave del ajuste | Qué cuenta | Por cada | Valor predeterminado |
+| Clave del ajuste | Qué contabiliza | Por cada | Valor predeterminado |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | Inicios de sesión con una contraseña incorrecta | Dirección del cliente | 10 en 15 minutos |
 | `rate_limit.elevation` | Intentos fallidos de verificar su identidad antes de un cambio sensible | Usuario | 5 en 15 minutos |
 | `rate_limit.email_change` | Solicitudes que envían un correo electrónico a una dirección nueva | Usuario | 6 en 15 minutos |
 | `rate_limit.oauth_anonymous` | Solicitudes a los endpoints de OAuth sin un inicio de sesión | Dirección del cliente | 600 en 10 minutos |
-| `rate_limit.solo_password_setup` | Intentos de definir la primera contraseña (solo en `solo`) | Dirección del cliente | 10 en 15 minutos |
+| `rate_limit.solo_password_setup` | Intentos de definir la primera contraseña (únicamente en `solo`) | Dirección del cliente | 10 en 15 minutos |
 
 Cada uno de estos ajustes tiene los campos `enabled` (`true` o `false`), `max_attempts` (de `1` a `1000`) y `window_seconds` (de `60` a `86400`). Una contraseña correcta restablece a cero el contador de `rate_limit.login_anonymous`.
 
@@ -173,8 +173,8 @@ Un captcha protege el inicio de sesión, el registro de usuarios y la recuperaci
 | `captcha.turnstile` | `site_key` | *(vacío)* | |
 | `captcha.turnstile` | `secret_key` | *(vacío)* | Un secreto. |
 
-- **ALTCHA** forma parte de LeapMux y no se comunica con ningún otro servidor. Necesita una página con HTTPS. Por eso, el Hub solo lo usa cuando `public_url` es una dirección HTTPS a la que pueden acceder otras máquinas, o cuando `public_url` está vacío y `secure_cookies` es `true`. En todos los demás casos, el Hub acepta el inicio de sesión sin captcha y escribe una advertencia en su log.
-- **reCAPTCHA v3 y Turnstile** necesitan una clave de sitio y un secreto antes de poder seleccionarlos. El Hub consulta a Google o Cloudflare en cada intento, antes de aplicar el límite de frecuencia. Por lo tanto, un script con muchos intentos puede agotar la cuota que usted tiene allí.
+- **ALTCHA** forma parte de LeapMux y no se comunica con ningún otro servidor. Necesita una página con HTTPS. Por eso, el Hub lo usa solo cuando `public_url` es una dirección HTTPS a la que pueden acceder otras máquinas, o cuando `public_url` está vacío y `secure_cookies` es `true`. En todos los demás casos, el Hub acepta el inicio de sesión sin captcha y escribe una advertencia en su log.
+- **reCAPTCHA v3 y Turnstile** no se pueden seleccionar hasta que tengan una clave de sitio y un secreto. El Hub consulta a Google o Cloudflare en cada intento, antes de aplicar el límite de frecuencia. Por lo tanto, un script con muchos intentos puede agotar la cuota que usted tiene allí.
 
 ## Configuración del Worker {#worker-configuration}
 
@@ -187,7 +187,7 @@ La dirección del Hub no es una opción. El comando `leapmux daemon worker regis
 | Clave de configuración | Opción de la CLI | Valor predeterminado | En los modos solo y dev | Significado |
 | --- | --- | --- | --- | --- |
 | `name` | `--name` | El nombre de host | No | El nombre en la lista **Workers**, hasta que el Worker tenga un nombre guardado. |
-| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Opción del servidor | El directorio de las credenciales, la base de datos y los bloqueos. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Opción del servidor | El directorio de las credenciales, la base de datos y los archivos de bloqueo. |
 | `log_level` | `--log-level` | `info` | Opción del servidor | `debug`, `info`, `warn` o `error`. |
 | `use_login_shell` | `--use-login-shell` | `true` | Sí | Inicia cada agente en su shell de inicio de sesión, para que reciba el entorno de ese shell. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Siempre activado | Permite que los usuarios se conecten a otras máquinas [a través de este Worker con SSH](/docs/self-hosting/managing-workers/#control-ssh-connections). |
@@ -205,8 +205,8 @@ Estas opciones controlan el navegador de las pestañas de navegador. La página 
 | `browser_executable` | `--browser-executable` | *(vacío)* | Sí | El navegador que se ejecuta. Sin un valor, el Worker ejecuta su propia copia de Chrome for Testing. |
 | `browser_download` | `--browser-download` | `true` | Sí | Descarga Chrome for Testing cuando el Worker aún no tiene una copia. |
 | `browser_idle_timeout` | `--browser-idle-timeout` | `15m` | Sí, pero no `0` | Detiene el navegador cuando nadie usa una pestaña de navegador durante este tiempo. `0` significa el valor predeterminado. |
-| `browser_max_sessions` | `--browser-max-sessions` | `16` | Sí | El número máximo de pestañas de navegador. Una pestaña cuenta desde su primer uso después de un inicio del Worker hasta que se cierra, también cuando su navegador se detuvo. `0` significa 16. |
-| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Sí | Ejecuta el navegador sin su sandbox. En ese caso, una página dañina puede ejecutar comandos con la cuenta del Worker. |
+| `browser_max_sessions` | `--browser-max-sessions` | `16` | Sí | El número máximo de pestañas de navegador. Una pestaña cuenta desde su primer uso después de un inicio del Worker hasta que se cierra, aunque su navegador se haya detenido. `0` significa 16. |
+| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Sí | Ejecuta el navegador sin su sandbox. En ese caso, una página maliciosa puede ejecutar comandos con la cuenta del Worker. |
 | `browser_window` | `--browser-window` | `auto` | Sí | Ofrece una ventana para cada página en la pantalla de un Mac: `auto`, `on` u `off`. `auto` significa `on` en `solo` y `dev`, y `off` para un Worker independiente. |
 
 ### Opciones de tiempos de espera y límites {#timeout-and-limit-options}
@@ -216,7 +216,7 @@ Estas opciones controlan el navegador de las pestañas de navegador. La página 
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Ajuste del Hub `timeouts` | El tiempo máximo de inicio de un agente. `0` significa el valor predeterminado. |
 | `api_timeout` | `--api-timeout` | `10s` | Ajuste del Hub `timeouts` | El tiempo máximo de espera de la respuesta de un agente a una solicitud. `0` significa el valor predeterminado. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Sí | Cuántos agentes se inician a la vez después de un reinicio del Worker. `0` significa 4, o el número de CPU cuando es menor. |
-| `max_message_size` | `--max-message-size` | `0` | Ajuste del Hub `max_message_size_bytes` | El mensaje más grande en bytes, de `65519` a `67108864`. `0` significa 16 MiB. Se aplica el valor más bajo entre el del Hub y el del Worker. |
+| `max_message_size` | `--max-message-size` | `0` | Ajuste del Hub `max_message_size_bytes` | El tamaño máximo de un mensaje en bytes, de `65519` a `67108864`. `0` significa 16 MiB. Se aplica el valor más bajo entre el del Hub y el del Worker. |
 | `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Sí | Cuántos mensajes grandes puede recibir por partes un canal a la vez. `0` significa 4. El Hub envía solo uno a la vez, por lo que no necesita cambiarlo. |
 
 ### Opciones de SQLite del Worker {#worker-sqlite-options}
@@ -291,11 +291,11 @@ El Hub responde a las solicitudes `GET` y `HEAD` a estas rutas sin necesidad de 
 
 | Ruta | Respuesta | Uso |
 | --- | --- | --- |
-| `/livez` | `200` mientras el proceso está en ejecución, también durante el inicio y el apagado. | Una sonda de actividad (liveness probe) |
+| `/livez` | `200` mientras el proceso está en ejecución, incluso durante el inicio y el apagado. | Una sonda de actividad (liveness probe) |
 | `/readyz` | `200` cuando el Hub puede atender a los usuarios. `503` durante el inicio, durante el apagado y cuando la base de datos no responde en 2 segundos. | Una sonda de preparación (readiness probe), un balanceador de carga o una comprobación de disponibilidad |
 | `/version` | La versión y la compilación del Hub, en formato JSON. | Una comprobación después de una actualización |
 
-Los [ejemplos de proxy](/docs/self-hosting/reverse-proxy/) también exponen estas rutas a internet. Solo muestran el estado y la versión del Hub.
+Los [ejemplos de proxy](/docs/self-hosting/reverse-proxy/) también exponen estas rutas a internet. Estas rutas muestran solo el estado y la versión del Hub.
 
 ## Métricas de Prometheus {#prometheus-metrics}
 

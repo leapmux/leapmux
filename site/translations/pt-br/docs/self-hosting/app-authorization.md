@@ -1,12 +1,12 @@
 ---
 title: "Autorização de aplicativos"
-description: "Registre um programa que solicita às pessoas acesso ao seu Hub do LeapMux, escolha o que ele pode solicitar, ateste-o e descontinue-o ao deixar de confiar nele."
+description: "Registre um programa que solicita às pessoas acesso ao seu Hub do LeapMux, escolha o que ele pode pedir, avalize-o e descontinue-o ao deixar de confiar nele."
 type: docs
 weight: 10
 source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
 ---
 
-Esta página mostra a um administrador como registrar um aplicativo para todas as pessoas do Hub, como limitá-lo e como encerrá-lo. Um aplicativo é um programa que usa a conta de uma pessoa depois que ela permite. O comando `leapmux` e o LeapMux Desktop também funcionam assim.
+Esta página mostra a um administrador como registrar um aplicativo para todas as pessoas do Hub, como limitá-lo e como encerrar o registro dele. Um aplicativo é um programa que usa a conta de uma pessoa depois que ela permite. O comando `leapmux` e o LeapMux Desktop também funcionam assim.
 
 - Para permitir ou desconectar um aplicativo na sua própria conta, consulte [Conta e aplicativos conectados](/docs/preferences/account/#connected-apps).
 - Para escrever um aplicativo, consulte [Criar um aplicativo integrado ao LeapMux](/docs/guides/build-an-app/).
@@ -27,7 +27,7 @@ Para outra pessoa, um aplicativo privado não existe. O Hub não o lista, e um l
 2. Digite o nome que as pessoas veem quando o aplicativo solicita acesso.
 3. Digite os endereços de redirecionamento, um em cada linha. O Hub envia as pessoas de volta somente para esses endereços. A página [API OAuth](/docs/reference/oauth-api/#redirect-addresses) contém as regras.
 4. Escolha o tipo. **Public** se destina a um programa que as pessoas instalam. **Confidential** se destina a um servidor que consegue guardar um segredo.
-5. Escolha as permissões que o aplicativo pode solicitar. Quando uma permissão inclui outra, o formulário também seleciona e bloqueia a permissão incluída. Para remover a permissão incluída, desmarque primeiro a que a inclui.
+5. Escolha as permissões que o aplicativo pode solicitar. Quando uma permissão inclui outra, o formulário também seleciona e bloqueia a permissão incluída. Para remover a permissão incluída, desmarque primeiro a permissão que a inclui.
 6. Clique em **Register**. No caso de um aplicativo Confidential, copie o segredo agora e clique em **Done**. O Hub não pode mostrar o segredo novamente.
 
 O aplicativo aparece na lista com o ID do cliente. Informe esse ID ao desenvolvedor. Para alterar o aplicativo mais tarde, clique em **Edit** ao lado dele.
@@ -41,11 +41,11 @@ leapmux admin app register "Release board" \
   --type confidential
 ```
 
-{{< screenshot src="preferences-apps" alt="Categoria Apps de Preferences: uma lista vazia de aplicativos conectados e três aplicativos integrados em App registrations. Cada aplicativo mostra os selos, o ID do cliente, as permissões e os botões dele." caption="Cada registro mostra as permissões dele e se um administrador o atesta." >}}
+{{< screenshot src="preferences-apps" alt="Categoria Apps de Preferences: uma lista vazia de aplicativos conectados e três aplicativos integrados em App registrations. Cada aplicativo mostra os selos, o ID do cliente, as permissões e os botões dele." caption="Cada registro mostra as permissões dele e se um administrador o avaliza." >}}
 
 ## Permissões {#permissions}
 
-Uma permissão pertence ao registro e ao consentimento de cada pessoa. O registro é o limite máximo. A pessoa vê as permissões que o aplicativo solicita e permite todas ou nenhuma.
+Uma permissão pertence ao registro e ao consentimento de cada pessoa. O registro é o limite máximo. A pessoa vê as permissões que o aplicativo solicita e concede todas ou nenhuma.
 
 - **Uma permissão nunca acrescenta um direito.** Um aplicativo só pode fazer o que a pessoa que o permite pode fazer.
 - **Um limite menor entra em vigor imediatamente.** Quando você remove uma permissão de um registro, todas as credenciais existentes a perdem na próxima solicitação. Quando você a adiciona novamente, as credenciais que a tinham a recuperam.
@@ -59,9 +59,9 @@ Esta tabela mostra o texto que uma pessoa lê quando o aplicativo solicita acess
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (Ler o seu perfil: o seu nome de usuário, o seu endereço de e-mail e se você é administrador.) | |
 | `account:write` | Change your profile and your account settings, including your password. (Alterar o seu perfil e as configurações da sua conta, inclusive a sua senha.) | `account:read` |
 | `workspace:read` | Read your workspaces, your tabs and your layout. (Ler os seus workspaces, as suas abas e o seu layout.) | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Criar, renomear, mover e fechar os seus workspaces e abas. Fechar uma aba interrompe o agente ou o terminal dela.) | `workspace:read` |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Criar, renomear, mover e fechar os seus workspaces e abas. Fechar uma aba encerra o agente ou o terminal dela.) | `workspace:read` |
 | `worker:read` | List your workers and connect to one. (Listar os seus Workers e conectar-se a um deles.) | |
-| `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Renomear os seus Workers, cancelar o registro deles e gerenciar as chaves que permitem o ingresso de uma máquina.) | `worker:read` |
+| `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Renomear os seus Workers, cancelar o registro deles e gerenciar as chaves que permitem que uma máquina ingresse no Hub.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Inspecionar e atualizar ferramentas de linha de comando, arquivos de inicialização do shell e skills dos agentes nos seus Workers.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (Rodar comandos arbitrários nas suas máquinas sem abrir um terminal.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (Ler as sessões dos seus agentes de programação, inclusive todas as mensagens delas.) | `worker:read` |
@@ -81,15 +81,15 @@ Esta tabela mostra o texto que uma pessoa lê quando o aplicativo solicita acess
 | `admin:users` | Administer every account on this hub, including resetting passwords. (Administrar todas as contas deste Hub, inclusive redefinir senhas.) | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. (Alterar as configurações deste Hub, inclusive a política de segurança e os provedores de login dele.) | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. (Administrar todos os Workers deste Hub.) | `admin:read` |
-| `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Registrar, editar, atestar, descontinuar e excluir os registros de aplicativos do Hub.) | `admin:read` |
+| `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Registrar, editar, avalizar, descontinuar e excluir os registros de aplicativos do Hub.) | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write` e `worker:setup` permitem que um aplicativo atue em uma máquina com os direitos da conta do Worker. `file:write` é uma delas porque um aplicativo pode gravar um arquivo que o seu shell roda. Para um aplicativo que só roda comandos, escolha `worker:exec`, porque essa permissão não dá acesso aos terminais.
+`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write` e `worker:setup` permitem que um aplicativo atue em uma máquina com os direitos da conta do Worker. `file:write` é uma dessas permissões porque um aplicativo pode gravar um arquivo que o seu shell roda. Para um aplicativo que só roda comandos, escolha `worker:exec`, porque essa permissão não dá acesso aos terminais.
 
 Duas ações em uma [aba de navegador](/docs/cli/agent-browser/) exigem uma segunda permissão: `file:read` para enviar um arquivo do Worker e `tunnel:open` para usar a rede de outro Worker.
 
-## Atestar um aplicativo {#vouch-for-an-app}
+## Avalizar um aplicativo {#vouch-for-an-app}
 
-{{< screenshot src="oauth-consent" alt="Página Authorize an unverified app? para um aplicativo com o nome Deploy Bot. Ela mostra um aviso vermelho, a conta, o endereço para o qual o aplicativo retorna e uma lista de permissões com marcas de seleção. Os botões são Deny e Allow." caption="Uma pessoa vê esta página quando ninguém atestou o aplicativo." >}}
+{{< screenshot src="oauth-consent" alt="Página Authorize an unverified app? para um aplicativo com o nome Deploy Bot. Ela mostra um aviso vermelho, a conta, o endereço para o qual o aplicativo retorna e uma lista de permissões com marcas de seleção. Os botões são Deny e Allow." caption="Uma pessoa vê esta página quando ninguém avalizou o aplicativo." >}}
 
 Todo registro novo começa como não verificado. Por isso, a página de consentimento mostra um aviso e não mostra o ícone do aplicativo. Quando você souber quem opera o aplicativo e o que ele faz, clique em **Vouch** ao lado dele ou rode:
 
@@ -97,7 +97,7 @@ Todo registro novo começa como não verificado. Por isso, a página de consenti
 leapmux admin app verify <client-id>
 ```
 
-O aviso desaparece, e a lista de aplicativos mostra quem o atestou. Para desfazer isso, clique em **Withdraw Vouch** ou rode `leapmux admin app unverify <client-id>`.
+O aviso desaparece, e a lista de aplicativos mostra quem o avalizou. Para desfazer isso, clique em **Withdraw Vouch** ou rode `leapmux admin app unverify <client-id>`.
 
 ## Permitir que um aplicativo solicite elevação {#let-an-app-ask-for-elevation}
 
@@ -113,7 +113,7 @@ Depois que uma pessoa confirma, o aplicativo pode usar em ações sensíveis, po
 
 **Refuse Step-Up** ou `leapmux admin app deny-elevation <client-id>` revoga essa autorização. Isso também encerra uma elevação em andamento na próxima solicitação do aplicativo.
 
-## Encerrar um aplicativo {#end-an-app}
+## Encerrar o registro de um aplicativo {#end-an-app}
 
 - **Retire** (descontinuar) encerra o registro e todas as credenciais que ele tem, para todas as pessoas do Hub. Use essa ação quando não confiar mais em um aplicativo. Ela não exige elevação, portanto você pode realizá-la imediatamente.
 
@@ -141,10 +141,10 @@ Um aplicativo que se registra por conta própria é visível para todas as pesso
 
 ## Modo Solo {#solo-mode}
 
-No modo Solo, um aplicativo também recebe somente as permissões que você permite. No entanto, um programa que roda com a sua conta do sistema operacional no mesmo computador não precisa de permissão. Ele tem [acesso total](/docs/security/trust-model/#solo-mode).
+No modo Solo, um aplicativo também recebe somente as permissões que você concede. No entanto, um programa que roda com a sua conta do sistema operacional no mesmo computador não precisa de permissão. Ele tem [acesso total](/docs/security/trust-model/#solo-mode).
 
 ## Páginas relacionadas {#related}
 
-- [API OAuth](/docs/reference/oauth-api/) especifica as solicitações e as respostas.
-- [Login e elevação](/docs/security/authentication/) explica os prazos de validade, e [Encerrar o acesso](/docs/security/end-access/) mostra como encerrar o acesso.
-- [`leapmux admin app`](/docs/reference/commands/admin/#leapmux-admin-app-register) lista todas as opções.
+- A página [API OAuth](/docs/reference/oauth-api/) especifica as solicitações e as respostas.
+- A página [Login e elevação](/docs/security/authentication/) explica os prazos de validade, e a página [Encerrar o acesso](/docs/security/end-access/) mostra como encerrar o acesso.
+- A seção [`leapmux admin app`](/docs/reference/commands/admin/#leapmux-admin-app-register) lista todas as opções.

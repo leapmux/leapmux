@@ -21,9 +21,9 @@ Ein Skript kann dieselben Tabellen als JSON aus [`/config-reference.json`](/conf
 
 ### Zeitspannen {#durations}
 
-Ein Schlüssel wie `agent_startup_timeout` nimmt eine Zahl mit einer Einheit an: `30s`, `1h30m` oder `2d12h`. Die Einheiten sind `ns`, `us`, `ms`, `s`, `m`, `h`, `d` und `w`. Eine Zahl ohne Einheit ist eine Anzahl von Sekunden.
+Ein Schlüssel wie `agent_startup_timeout` nimmt eine Zahl mit einer Einheit an: `30s`, `1h30m` oder `2d12h`. Die Einheiten sind `ns`, `us`, `ms`, `s`, `m`, `h`, `d` und `w`. Eine Zahl ohne Einheit gilt als Angabe in Sekunden.
 
-Die Einstellungen in der Datenbank des Hubs, zum Beispiel `timeouts`, nehmen eine einfache Anzahl von Sekunden an.
+Die Einstellungen in der Datenbank des Hubs, zum Beispiel `timeouts`, erwarten eine Zahl ohne Einheit, in Sekunden.
 
 ## Hub-Konfiguration {#hub-configuration}
 
@@ -34,12 +34,12 @@ Die Modi `hub`, `solo` und `dev` lesen diese Optionen.
 | Konfigurationsschlüssel | Befehlszeilenoption | Standardwert | Bedeutung |
 | --- | --- | --- | --- |
 | `listen` | `--listen` (wiederholbar) | `:4327`, oder `127.0.0.1:4327` in `solo` | Die Adressen, auf denen der Hub Verbindungen annimmt. Siehe [Listen-Adressen](/docs/self-hosting/configuration/#listen-addresses). |
-| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | Das Verzeichnis für die Datenbank, die Schlüssel und die Sperren. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | Das Verzeichnis für die Datenbank, die Schlüssel und die Sperrdateien. |
 | `encryption_key_path` | `--encryption-key-path` (nur `hub`) | `{data_dir}/encryption.key` | Die Datei mit den Verschlüsselungsschlüsseln und dem Token-Pepper. Verwenden Sie einen absoluten Pfad. |
 | `log_level` | `--log-level` | `info` | `debug`, `info`, `warn` oder `error`. |
 | `dev_frontend` | `--dev-frontend` | *(leer)* | Die URL eines Entwicklungsservers für das Frontend. Nur für die Entwicklung von LeapMux selbst. |
 
-- **Relative Pfade:** Ein relatives `data_dir` beginnt im Verzeichnis der Konfigurationsdatei. LeapMux verwendet `encryption_key_path` und `storage.sqlite.path` genau so, wie Sie sie schreiben. LeapMux ersetzt `~` dort nicht. Schreiben Sie deshalb immer einen absoluten Pfad.
+- **Relative Pfade:** Ein relativer Pfad in `data_dir` bezieht sich auf das Verzeichnis der Konfigurationsdatei. LeapMux verwendet `encryption_key_path` und `storage.sqlite.path` genau so, wie Sie sie schreiben. LeapMux ersetzt `~` dort nicht. Schreiben Sie deshalb immer einen absoluten Pfad.
 - **`solo` und `dev`:** Der Hub verwendet `<data_dir>/hub/`, und sein Worker verwendet `<data_dir>/worker/`. Die Datenbank ist daher `<data_dir>/hub/hub.db`, und die Schlüsseldatei ist `<data_dir>/hub/encryption.key`.
 - **`encryption_key_path` in `solo` und `dev`:** Legen Sie den Wert in der Konfigurationsdatei oder mit `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` fest.
 
@@ -91,7 +91,7 @@ Jede Änderung wird sofort wirksam, außer einer Änderung von `max_message_size
 | `mail_limits` | `recipient_max` | `10` | Von `0` bis `1000` E-Mails an eine Adresse im Zeitraum. `0` bedeutet kein Limit. |
 | `mail_limits` | `recipient_window_seconds` | `3600` | Von `60` bis `86400`. |
 
-- **E-Mail ist aktiviert, wenn sowohl `host` als auch `from_address` einen Wert haben.** Ab diesem Zeitpunkt muss jeder Benutzer, der kein Administrator ist, eine E-Mail-Adresse bestätigen. Das gilt auch für Benutzer, die sich vorher registriert haben.
+- **Der E-Mail-Versand ist aktiviert, wenn sowohl `host` als auch `from_address` einen Wert haben.** Ab diesem Zeitpunkt muss jeder Benutzer, der kein Administrator ist, eine E-Mail-Adresse bestätigen. Das gilt auch für Benutzer, die sich vorher registriert haben.
 - **Legen Sie das Passwort mit `set-secret` fest:** `leapmux admin settings set-secret smtp '{"password": "<password>"}'`. Der Hub verschlüsselt ein Secret, und kein Befehl zeigt es wieder an.
 - **`tls_mode: none` mit einem Benutzernamen** funktioniert nur für einen Mailserver auf `localhost`. Für jeden anderen Server lehnt der Hub diese Kombination ab, weil das Passwort sonst unverschlüsselt über das Netzwerk übertragen würde.
 - **`recipient_max`** zählt `alice+a@example.com` und `alice+b@example.com` als eine Adresse.
@@ -187,7 +187,7 @@ Die Adresse des Hubs ist keine Option. `leapmux daemon worker register` speicher
 | Konfigurationsschlüssel | Befehlszeilenoption | Standardwert | In solo und dev | Bedeutung |
 | --- | --- | --- | --- | --- |
 | `name` | `--name` | Der Hostname | Nein | Der Name in der Liste **Workers**, bis der Worker einen gespeicherten Namen hat. |
-| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Serveroption | Das Verzeichnis für die Zugangsdaten, die Datenbank und die Sperren. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Serveroption | Das Verzeichnis für die Zugangsdaten, die Datenbank und die Sperrdateien. |
 | `log_level` | `--log-level` | `info` | Serveroption | `debug`, `info`, `warn` oder `error`. |
 | `use_login_shell` | `--use-login-shell` | `true` | Ja | Startet jeden Agent in Ihrer Login-Shell, damit er die Umgebung dieser Shell erhält. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Immer aktiviert | Erlaubt Benutzern, sich [über diesen Worker per SSH](/docs/self-hosting/managing-workers/#control-ssh-connections) mit anderen Rechnern zu verbinden. |
@@ -231,7 +231,7 @@ Ein Worker speichert die Unterhaltungen und die Ausgabe der Terminals in `<data_
 
 ## Datenbank-Backends {#storage-backends}
 
-Mit diesen Optionen wählen Sie die Datenbank des Hubs aus und nehmen ihre Feinabstimmung vor. Der Abschnitt [Eine Datenbank wählen](/docs/self-hosting/configuration/#choose-a-database) vergleicht die Backends.
+Mit diesen Optionen wählen Sie die Datenbank des Hubs aus und optimieren sie. Der Abschnitt [Eine Datenbank wählen](/docs/self-hosting/configuration/#choose-a-database) vergleicht die Backends.
 
 - **In `hub`:** Zu jedem Schlüssel gibt es eine Befehlszeilenoption. Ersetzen Sie jeden Punkt und jeden Unterstrich durch einen Bindestrich: `storage.postgres.max_conns` wird zu `--storage-postgres-max-conns`.
 - **In `solo` und `dev`:** Es gibt nur `--storage-sqlite-max-conns`, `--storage-sqlite-cache-size` und `--storage-sqlite-mmap-size`. Legen Sie jeden anderen Schlüssel in der Konfigurationsdatei fest.
@@ -252,7 +252,7 @@ Mit diesen Optionen wählen Sie die Datenbank des Hubs aus und nehmen ihre Feina
 | `storage.sqlite.cache_size` | `--storage-sqlite-cache-size` | `0` | Der Seiten-Cache. Ein positiver Wert ist eine Anzahl von Seiten, und ein negativer Wert ist in KiB angegeben. `0` steht für den Standardwert von SQLite, etwa 2 MiB. |
 | `storage.sqlite.mmap_size` | `--storage-sqlite-mmap-size` | `0` | Die Größe von Memory-Mapped I/O, in Bytes. `0` deaktiviert diese Funktion. |
 
-Während der Hub läuft, gehören die Dateien `hub.db-wal` und `hub.db-shm` neben der Datenbank zu ihr. Lesen Sie die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/), bevor Sie eine Datenbank kopieren.
+Während der Hub läuft, gehören auch die Dateien `hub.db-wal` und `hub.db-shm` im selben Verzeichnis zur Datenbank. Lesen Sie die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/), bevor Sie eine Datenbank kopieren.
 
 ### PostgreSQL, CockroachDB und YugabyteDB {#postgresql-cockroachdb-and-yugabytedb}
 
@@ -295,7 +295,7 @@ Der Hub beantwortet `GET`- und `HEAD`-Anfragen an diese Pfade ohne Anmeldung.
 | `/readyz` | `200`, wenn der Hub Benutzer bedienen kann. `503` während eines Starts, während des Herunterfahrens und wenn die Datenbank nicht innerhalb von 2 Sekunden antwortet. | Eine Readiness-Probe, ein Load-Balancer oder eine Prüfung der Verfügbarkeit |
 | `/version` | Die Version und der Build des Hubs als JSON. | Eine Prüfung nach einer Aktualisierung |
 
-Mit den [Proxy-Beispielen](/docs/self-hosting/reverse-proxy/) sind auch diese Pfade aus dem Internet erreichbar. Sie zeigen nur den Zustand und die Version des Hubs.
+Mit den [Proxy-Beispielen](/docs/self-hosting/reverse-proxy/) sind auch diese Pfade aus dem Internet erreichbar. Die Pfade zeigen nur den Zustand und die Version des Hubs.
 
 ## Prometheus-Metriken {#prometheus-metrics}
 
@@ -330,7 +330,7 @@ Jedes offene Fenster der Web-App hat eine Verbindung für Benutzerereignisse. De
 | Metrik | Typ | Labels | Bedeutung |
 | --- | --- | --- | --- |
 | `leapmux_userevents_subscribe_total` | Counter | `mode`, `reason` | Versuche, eine solche Verbindung zu öffnen. |
-| `leapmux_userevents_subscribe_duration_seconds` | Histogram | `mode` | Die Zeit, um den Snapshot zu erstellen. |
+| `leapmux_userevents_subscribe_duration_seconds` | Histogram | `mode` | Die Dauer der Erstellung des Snapshots. |
 | `leapmux_userevents_frames_dropped_total` | Counter | `phase`, `bound` | Nachrichten, die der Hub verworfen hat, weil eine Verbindung sie nicht aufnehmen konnte. Der Hub schließt diese Verbindung, und der Client verbindet sich erneut. |
 
 Die Labels haben diese Werte:
@@ -341,7 +341,7 @@ Die Labels haben diese Werte:
   - `lightweight` und `no_state`: Der Client hat keinen Snapshot angefordert.
   - `invalid` und `invalid`: Der Hub hat den Versuch abgelehnt, bevor er einen Snapshot erstellt hat.
 - **`phase`:** `bootstrap` für den Snapshot und `live` für eine spätere Änderung.
-- **`bound`:** Das Limit, das die Nachricht aufgehalten hat:
+- **`bound`:** Das Limit, das die Nachricht blockiert hat:
   - `frames`: Der Client ist zu langsam.
   - `bytes`: Der gemeinsame Arbeitsspeicher war in diesem Moment voll.
   - `capacity`: Die Nachricht ist größer als der gesamte Arbeitsspeicher. Ein gültiger Wert von `userevents_bytes` verhindert das.
@@ -369,8 +369,8 @@ Der Hub hält die Daten für langsame Verbindungen in drei Pools. Das Label `poo
 
 | Metrik | Typ | Labels | Bedeutung |
 | --- | --- | --- | --- |
-| `leapmux_connections_refused_total` | Counter | `reason` | Abgelehnte Verbindungen: `too_many_connections` beim Limit des Benutzers oder `credential` bei einer Anmeldung, die abgelaufen ist oder widerrufen wurde. |
-| `leapmux_worker_admissions_refused_total` | Counter | `stage` | Worker über `max_workers_per_user`: `register` bei der Registrierung oder `connect` beim Verbinden. |
+| `leapmux_connections_refused_total` | Counter | `reason` | Abgelehnte Verbindungen: `too_many_connections`, wenn der Benutzer sein Limit erreicht hat, oder `credential` bei einer Anmeldung, die abgelaufen ist oder widerrufen wurde. |
+| `leapmux_worker_admissions_refused_total` | Counter | `stage` | Worker, die `max_workers_per_user` überschreiten: `register` bei der Registrierung oder `connect` beim Verbinden. |
 
 ## Verwandte Seiten {#related}
 

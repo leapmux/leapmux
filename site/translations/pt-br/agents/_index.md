@@ -1,6 +1,6 @@
 ---
 title: "Agentes compatíveis"
-description: "Todos os agentes de programação que o LeapMux roda, com preparação, permissões, limites e recursos testados: Claude Code, Codex, GitHub Copilot e outros."
+description: "Todos os agentes de programação que o LeapMux roda, com configuração, permissões, limites e recursos testados: Claude Code, Codex, GitHub Copilot e outros."
 # The cards below are the navigation, so the sidebar would only repeat them.
 sidebar:
   hide: true
@@ -9,7 +9,7 @@ source_blob: 5487b6836cd3df0dc83056fe5cd414932be49b42
 
 O LeapMux roda {{< agent-provider-count >}} agentes de programação. Cada um deles é o próprio programa de linha de comando do respectivo provedor, com o login da sua própria conta. O LeapMux mostra a conversa e as chamadas de ferramentas de cada agente em um navegador ou no LeapMux Desktop.
 
-Selecione um agente para ver como prepará-lo, o que ele faz sem perguntar e quais recursos funcionam.
+Selecione um agente para ver como configurá-lo, o que ele faz sem perguntar e quais recursos funcionam.
 
 {{< agent-cards >}}
 

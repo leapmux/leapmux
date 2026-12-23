@@ -6,7 +6,7 @@ weight: 10
 source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
 ---
 
-Esta página muestra a los administradores cómo registrar una aplicación para todos los usuarios del Hub, cómo limitarla y cómo retirarla. Una aplicación es un programa que usa la cuenta de una persona después de que esa persona lo permita. El comando `leapmux` y LeapMux Desktop también funcionan así.
+Esta página muestra a los administradores cómo registrar una aplicación para todos los usuarios del Hub, cómo limitarla y cómo retirarla. Una aplicación es un programa que usa la cuenta de un usuario después de que ese usuario lo permita. El comando `leapmux` y LeapMux Desktop también funcionan así.
 
 - Para permitir o desconectar una aplicación en su propia cuenta, consulte [Cuenta y aplicaciones conectadas](/docs/preferences/account/#connected-apps).
 - Para desarrollar una aplicación, consulte [Crear una aplicación basada en LeapMux](/docs/guides/build-an-app/).
@@ -16,10 +16,10 @@ Esta página muestra a los administradores cómo registrar una aplicación para 
 
 | Registro | Quién puede crearlo | Quién puede ver y permitir la aplicación |
 | --- | --- | --- |
-| Privado | Cualquier persona, en **Preferences → Apps** | Solo la persona que la registró |
+| Privado | Cualquier usuario, en **Preferences → Apps** | Solo el usuario que la registró |
 | Para todo el Hub | Los administradores, en **Preferences → Administration → Hub-Wide Apps** | Todos los usuarios del Hub |
 
-Para las demás personas, una aplicación privada no existe. El Hub no la incluye en ninguna lista, y un enlace a ella muestra el mismo mensaje que una aplicación desconocida.
+Para los demás usuarios, una aplicación privada no existe. El Hub no la incluye en ninguna lista, y un enlace a ella muestra el mismo mensaje que una aplicación desconocida.
 
 ## Registrar una aplicación para todos los usuarios {#register-an-app-for-everybody}
 
@@ -41,18 +41,18 @@ leapmux admin app register "Release board" \
   --type confidential
 ```
 
-{{< screenshot src="preferences-apps" alt="La categoría Apps de Preferences: una lista vacía de aplicaciones conectadas y tres aplicaciones integradas en App registrations. Cada aplicación muestra sus distintivos, su ID de cliente, sus permisos y sus botones." caption="Cada registro muestra sus permisos y si un administrador avala la aplicación." >}}
+{{< screenshot src="preferences-apps" alt="La categoría Apps de Preferences: una lista vacía de aplicaciones conectadas y, bajo App registrations, tres aplicaciones integradas. Cada aplicación muestra sus distintivos, su ID de cliente, sus permisos y sus botones." caption="Cada registro muestra sus permisos y si un administrador avala la aplicación." >}}
 
 ## Permisos {#permissions}
 
-Un permiso forma parte del registro de la aplicación y del consentimiento de cada persona. El registro es el límite superior. La persona ve los permisos que solicita la aplicación y los permite todos o ninguno.
+Un permiso forma parte del registro de la aplicación y del consentimiento de cada usuario. El registro es el límite superior. El usuario ve los permisos que solicita la aplicación y permite todos o ninguno.
 
-- **Un permiso nunca añade un derecho.** Una aplicación puede hacer solo lo que puede hacer la persona que la permite.
+- **Un permiso nunca añade un derecho.** Una aplicación puede hacer solo lo que puede hacer el usuario que la permite.
 - **Un límite más estricto se aplica de inmediato.** Cuando quita un permiso de un registro, todas las credenciales existentes lo pierden en la siguiente solicitud. Cuando vuelve a añadirlo, las credenciales que lo tenían lo recuperan.
 - **Los permisos que empiezan por `admin:` requieren un administrador** en ambos lados: uno que registre la aplicación y uno que la permita.
 - **Hay acciones que una aplicación no puede realizar con ningún permiso.** La sección [Qué no puede hacer nunca una aplicación](/docs/security/authentication/#what-an-app-can-never-do) las enumera.
 
-Esta tabla muestra el texto que lee una persona cuando la aplicación solicita acceso, con la traducción entre paréntesis. La mayoría de estos permisos actúan sobre un Worker, a través del canal cifrado. [Crear una aplicación basada en LeapMux](/docs/guides/build-an-app/#what-works-over-https) indica cuáles puede usar una aplicación con una solicitud HTTPS normal.
+Esta tabla muestra el texto que lee un usuario cuando la aplicación solicita acceso, con la traducción entre paréntesis. La mayoría de estos permisos actúan sobre un Worker, a través del canal cifrado. La página [Crear una aplicación basada en LeapMux](/docs/guides/build-an-app/#what-works-over-https) indica cuáles puede usar una aplicación con una solicitud HTTPS normal.
 
 | Permiso | Texto de la página de consentimiento | Incluye |
 | --- | --- | --- |
@@ -83,32 +83,32 @@ Esta tabla muestra el texto que lee una persona cuando la aplicación solicita a
 | `admin:workers` | Administer every worker on this hub. (Administrar todos los Workers de este Hub.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Registrar, editar, avalar, retirar y eliminar los registros de aplicaciones del Hub.) | `admin:read` |
 
-`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write` y `worker:setup` permiten que una aplicación actúe en una máquina con los derechos de la cuenta del Worker. `file:write` es uno de estos permisos, porque una aplicación puede escribir un archivo que su shell ejecuta. Para una aplicación que solo ejecuta comandos, elija `worker:exec`, porque no da acceso a las terminales.
+`worker:exec`, `terminal:write`, `agent:write`, `file:write`, `browser:write` y `worker:setup` permiten que una aplicación actúe en una máquina con los derechos de la cuenta del Worker. `file:write` es uno de estos permisos, porque una aplicación puede escribir un archivo que ejecuta el shell de usted. Para una aplicación que solo ejecuta comandos, elija `worker:exec`, porque no da acceso a las terminales.
 
 Dos acciones en una [pestaña de navegador](/docs/cli/agent-browser/) requieren un segundo permiso: `file:read` para subir un archivo del Worker, y `tunnel:open` para usar la red de otro Worker.
 
 ## Avalar una aplicación {#vouch-for-an-app}
 
-{{< screenshot src="oauth-consent" alt="La página Authorize an unverified app? de una aplicación con el nombre Deploy Bot. Muestra una advertencia roja, la cuenta, la dirección a la que vuelve la aplicación y una lista de permisos con marcas de verificación. Los botones son Deny y Allow." caption="Lo que ve una persona cuando nadie ha avalado la aplicación." >}}
+{{< screenshot src="oauth-consent" alt="La página Authorize an unverified app? de una aplicación con el nombre Deploy Bot. Muestra una advertencia roja, la cuenta, la dirección a la que vuelve la aplicación y una lista de permisos con marcas de verificación. Los botones son Deny y Allow." caption="Lo que ve un usuario cuando nadie ha avalado la aplicación." >}}
 
-Todo registro nuevo está sin verificar. En ese caso, la página de consentimiento muestra una advertencia y no muestra el icono de la aplicación. Cuando sepa quién gestiona la aplicación y qué hace, haga clic en **Vouch** junto a ella, o ejecute:
+Todo registro nuevo está sin verificar. Mientras no se verifique, la página de consentimiento muestra una advertencia y no muestra el icono de la aplicación. Cuando sepa quién gestiona la aplicación y qué hace, haga clic en **Vouch** junto a ella, o ejecute:
 
 ```bash
 leapmux admin app verify <client-id>
 ```
 
-La advertencia desaparece, y la lista de aplicaciones muestra quién la avaló. Para retirar el aval, haga clic en **Withdraw Vouch** o ejecute `leapmux admin app unverify <client-id>`.
+La advertencia desaparece, y la lista de aplicaciones muestra quién avaló la aplicación. Para retirar el aval, haga clic en **Withdraw Vouch** o ejecute `leapmux admin app unverify <client-id>`.
 
-## Permitir que una aplicación solicite elevación {#let-an-app-ask-for-elevation}
+## Permitir que una aplicación solicite elevación de privilegios {#let-an-app-ask-for-elevation}
 
-Una acción sensible requiere [elevación de privilegios](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): la persona vuelve a demostrar su identidad en un navegador. De forma predeterminada, una aplicación nueva no puede solicitarla. Si una aplicación de confianza la necesita, haga clic en **Allow Step-Up** o ejecute:
+Una acción sensible requiere [elevación de privilegios](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): el usuario vuelve a demostrar su identidad en un navegador. De forma predeterminada, una aplicación nueva no puede solicitarla. Si una aplicación de confianza la necesita, haga clic en **Allow Step-Up** o ejecute:
 
 ```bash
 leapmux admin app allow-elevation <client-id>
 ```
 
 {{< callout type="warning" >}}
-Después de que una persona confirme, la aplicación puede usar todos sus permisos para acciones sensibles durante {{< duration elevation-window >}}. Cada uso prolonga el tiempo, hasta un total de {{< duration elevation-cap >}}. Junto con `account:write`, esto incluye el cambio de la contraseña.
+Después de que un usuario confirme, la aplicación puede usar todos sus permisos para acciones sensibles durante {{< duration elevation-window >}}. Cada uso prolonga el tiempo, hasta un total de {{< duration elevation-cap >}}. Junto con `account:write`, esto incluye el cambio de la contraseña.
 {{< /callout >}}
 
 **Refuse Step-Up**, o `leapmux admin app deny-elevation <client-id>`, revierte esta autorización. También pone fin a una elevación en curso con la siguiente solicitud de la aplicación.
@@ -146,5 +146,5 @@ En modo Solo, una aplicación también recibe solo los permisos que usted permit
 ## Páginas relacionadas {#related}
 
 - [API de OAuth](/docs/reference/oauth-api/) especifica las solicitudes y las respuestas.
-- [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica las duraciones, y [Revocar el acceso](/docs/security/end-access/) muestra cómo poner fin al acceso.
+- La página [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica las duraciones, y la página [Revocar el acceso](/docs/security/end-access/) muestra cómo poner fin al acceso.
 - [`leapmux admin app`](/docs/reference/commands/admin/#leapmux-admin-app-register) enumera todas las opciones.

@@ -1,6 +1,6 @@
 ---
 title: "关闭与删除 worktree"
-description: "决定在关闭 Git worktree 的最后一个标签页时如何处理其中的工作，删除 worktree 而不丢失提交，并清理旧的 worktree。"
+description: "决定在关闭 Git worktree 的最后一个标签页时如何处理其中的工作成果，删除 worktree 而不丢失提交，并清理旧的 worktree。"
 type: docs
 weight: 6
 source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
@@ -10,7 +10,7 @@ source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
 
 ## 关闭 checkout 的最后一个标签页 {#close-the-last-tab-of-a-checkout}
 
-关闭 worktree 的最后一个标签页时，LeapMux 会询问如何处理其中的工作，并打开 **Close Last Tab** 对话框。
+关闭 worktree 的最后一个标签页时，LeapMux 会询问如何处理其中的工作成果，并打开 **Close Last Tab** 对话框。
 
 {{< screenshot src="close-last-tab-dialog" alt="包含未提交更改的 worktree 的 Close Last Tab 对话框，其中有用于强制删除的复选框、Pin checkout in this workspace 复选框，以及 Cancel、Commit and Push、Force Delete Worktree 和 Close Anyway 按钮" caption="在关闭标签页之前，对话框会显示可能丢失的内容。" >}}
 
@@ -19,12 +19,12 @@ source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
 - checkout 中有未提交的更改。
 - 分支上有未推送的提交。
 - 上游分支已不存在。
-- LeapMux 无法检查所有文件，例如在稀疏检出（sparse checkout）中。
+- LeapMux 未能检查全部文件，例如在稀疏检出（sparse checkout）中。
 
 | 按钮 | 作用 |
 | --- | --- |
 | **Cancel** | 保持标签页打开。 |
-| **Commit and Push** 或 **Push** | 将工作保存到 `origin`。对话框保持打开。 |
+| **Commit and Push** 或 **Push** | 将工作成果保存到 `origin`。对话框保持打开。 |
 | **Close Anyway** | 关闭标签页。文件和分支仍保留在磁盘上。 |
 | **Delete Worktree** 或 **Force Delete Worktree** | 关闭标签页，并删除文件夹及其分支。[下一节](#delete-a-worktree)说明会丢失哪些内容。 |
 
@@ -45,7 +45,7 @@ source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
 {{< /callout >}}
 
 1. 在左侧边栏中打开该 worktree 的 **`⋯`** 菜单，然后选择 **Delete Worktree…**。
-2. 阅读对话框中显示的内容：未提交的更改、可能丢失的提交，以及将会关闭的标签页。
+2. 查看对话框中显示的内容：未提交的更改、可能丢失的提交，以及将会关闭的标签页。
 3. 点击 **Delete Worktree**，然后再次点击以确认。
 
 LeapMux 会关闭该 worktree 的标签页，然后删除文件夹及其分支。
@@ -55,15 +55,15 @@ LeapMux 会关闭该 worktree 的标签页，然后删除文件夹及其分支�
 如果删除操作可能导致工作成果丢失，对话框会列出原因，并且您必须选中一个复选框，才能删除 worktree。以下情况会出现该提示：
 
 - worktree 中有未提交的更改。
-- 分支上有其他本地分支、标签和远程跟踪分支都不包含的提交。压缩合并（squash merge）会创建一个新提交，因此不会保存该分支的提交。
+- 分支上有一些提交，不包含在任何其他本地分支、标签或远程跟踪分支中。压缩合并（squash merge）会创建一个新提交，因此不会保存该分支的提交。
 - worktree 中包含子模块或另一个 Git 仓库。
-- LeapMux 无法检查所有文件，或者无法检查提交。
+- LeapMux 未能检查全部文件，或者未能检查提交。
 
-{{< screenshot src="delete-branch-dialog" alt="包含未提交更改的 Delete Worktree 对话框，其中有需要强制删除的警告、用于确认的复选框，以及 Cancel、“Commit and Push”、“Close Tabs, Keep Worktree”和“Force Delete Worktree”按钮" caption="只有在您选中复选框后，LeapMux 才会删除其中的工作。" >}}
+{{< screenshot src="delete-branch-dialog" alt="包含未提交更改的 Delete Worktree 对话框，其中有需要强制删除的警告、用于确认的复选框，以及 Cancel、“Commit and Push”、“Close Tabs, Keep Worktree”和“Force Delete Worktree”按钮" caption="只有在您选中复选框后，LeapMux 才会删除其中的工作成果。" >}}
 
 选择以下操作之一：
 
-- **Commit and Push** 或 **Push** 会将工作保存到 `origin`。之后无需强制删除，即可删除该 worktree。
+- **Commit and Push** 或 **Push** 会将工作成果保存到 `origin`。之后无需强制删除，即可删除该 worktree。
 - **Close Tabs, Keep Worktree** 会关闭标签页并保留文件夹。
 - **Force Delete Worktree** 会删除文件夹及其中的所有内容，并删除分支。点击之前，请选中说明将丢失哪些内容的复选框。未提交的更改无法找回。
 
@@ -85,7 +85,7 @@ LeapMux 不会自行删除旧的 worktree。使用 **Close Anyway** 关闭标签
 1. 点击 **New Terminal**，然后选择仓库的文件夹。
 2. 点击显示分支和 Git 模式的按钮，然后选择 **Use Existing Worktree**。
 3. 在列表中选择该 worktree，然后点击 **Open Terminal**。
-4. 关闭标签页，然后在对话框中点击两次 **Delete Worktree**。如果按钮显示为 **Force Delete Worktree**，则[可能会丢失工作成果](#when-you-can-lose-work)。
+4. 关闭标签页，然后在对话框中点击 **Delete Worktree**，并再次点击以确认。如果按钮显示为 **Force Delete Worktree**，则[可能会丢失工作成果](#when-you-can-lose-work)。
 
 如需检查并删除多个 worktree，请使用命令。在仓库中打开终端标签页，并列出其 worktree：
 
@@ -104,9 +104,9 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 - 有标签页正在使用该 worktree。已归档 workspace 中的标签页也计算在内。
 - worktree 中有未提交的更改。
-- 分支上有其他本地分支、标签和远程跟踪分支都不包含的提交。压缩合并（squash merge）会创建一个新提交，因此不会保存该分支的提交。
+- 分支上有一些提交，不包含在任何其他本地分支、标签或远程跟踪分支中。压缩合并（squash merge）会创建一个新提交，因此不会保存该分支的提交。
 
-添加 `--keep-branch` 可以只删除文件夹。添加 `--force` 会删除 worktree 及其分支，以及其中的所有工作。`remove` 会输出该分支原来的提交 ID，以及用于恢复分支的命令。在 Git 移除这些提交之前，此方法一直有效；Git 会在删除分支一段时间后移除它们。请参阅 [`leapmux worktree remove`](/docs/reference/commands/git-and-files/#leapmux-worktree-remove)。
+添加 `--keep-branch` 可以只删除文件夹。添加 `--force` 会删除 worktree 及其分支，以及其中的所有工作成果。`remove` 会输出该分支原来的提交 ID，以及用于恢复分支的命令。在 Git 移除这些提交之前，此方法一直有效；Git 会在删除分支一段时间后移除它们。请参阅 [`leapmux worktree remove`](/docs/reference/commands/git-and-files/#leapmux-worktree-remove)。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
@@ -124,7 +124,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 ### 删除后 worktree 仍然存在 {#the-worktree-is-still-there-after-the-deletion}
 
-标签页关闭后，LeapMux 会再次检查 worktree。如果智能体在此期间创建了提交或更改了文件，LeapMux 会保留该 worktree 并显示原因。请按照[清理旧的 worktree](#clean-up-old-worktrees)中的步骤操作。
+标签页关闭后，LeapMux 会再次检查 worktree。如果智能体在此期间创建了提交或更改了文件，LeapMux 会保留该 worktree 并显示原因。请按照[清理旧的 worktree](#clean-up-old-worktrees) 中的步骤操作。
 
 ### 推送或删除期间连接中断 {#the-connection-failed-during-a-push-or-a-deletion}
 

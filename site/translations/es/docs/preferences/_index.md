@@ -1,6 +1,6 @@
 ---
 title: "Preferencias y cuenta"
-description: "Cambie el aspecto y el comportamiento de LeapMux, conozca y cambie sus atajos, y administre su cuenta, sus llaves de acceso y sus aplicaciones conectadas."
+description: "Cambie el aspecto y el comportamiento de LeapMux, conozca y cambie los atajos de teclado y administre su cuenta, llaves de acceso y aplicaciones conectadas."
 type: docs
 weight: 6
 sidebar:

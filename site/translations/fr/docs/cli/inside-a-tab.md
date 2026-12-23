@@ -1,6 +1,6 @@
 ---
 title: "Commandes dans un onglet"
-description: "Ce qu’un onglet LeapMux fournit à un agent ou à un script (la commande leapmux, une authentification, un dossier temporaire) et ce qu’il ne peut pas faire."
+description: "Ce qu’un onglet LeapMux fournit à un agent ou un script (commande leapmux, authentification, dossier de fichiers temporaires) et ce qu’il ne peut pas faire."
 type: docs
 weight: 5
 source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
@@ -11,8 +11,8 @@ Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser l
 ## Ce qu’un onglet fournit à une commande {#what-a-tab-gives-to-a-command}
 
 - **La commande :** `leapmux` et `lmx` figurent dans le `PATH`, dans la version qui correspond à la machine. Seule la version `.AppImage` de LeapMux Desktop ne les contient pas.
-- **Une authentification :** le Worker détient les mêmes identifiants de votre compte pour tous ses onglets. Ils donnent accès à tous vos workspaces et à toutes vos machines, et pas seulement à cet onglet. Ils cessent d’être valables à la fermeture du dernier agent ou terminal du Worker.
-- **Des valeurs par défaut :** `self` désigne l’onglet lui-même. Un nouvel agent ou un nouveau terminal s’ouvre à côté de lui, sur la même machine et dans le même dossier.
+- **Une authentification :** le Worker détient un seul jeu d’identifiants, rattaché à votre compte, pour tous ses onglets. Ces identifiants donnent accès à tous vos workspaces et à toutes vos machines, et pas seulement à cet onglet. Ils cessent d’être valables à la fermeture du dernier agent ou terminal du Worker.
+- **Des valeurs par défaut :** `self` désigne l’onglet lui-même. Un nouvel agent ou un nouveau terminal s’ouvre à côté, sur la même machine et dans le même dossier.
 - **Un dossier pour les fichiers temporaires :** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contient son chemin.
 
 Pour savoir au nom de quel onglet une commande agit, exécutez :
@@ -31,11 +31,11 @@ Les identifiants des onglets autorisent moins d’actions que votre propre authe
 
 - **Administration :** `leapmux admin` ne s’exécute pas dans un onglet.
 - **Workspaces :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un workspace.
-- **Votre compte :** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` et `leapmux worker key` n’utilisent pas les identifiants des onglets. Ces commandes fonctionnent là où LeapMux s’exécute en mode Solo. Sur une autre machine, elles exigent d’y exécuter `leapmux auth login`. Les agents de cette machine peuvent ensuite utiliser eux aussi cette authentification.
+- **Votre compte :** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` et `leapmux worker key` n’utilisent pas les identifiants des onglets. Ces commandes fonctionnent là où LeapMux s’exécute en mode Solo. Sur une autre machine, il faut d’abord exécuter `leapmux auth login`. Les agents de cette machine peuvent ensuite utiliser eux aussi cette authentification.
 - **Un autre Hub :** `leapmux browser`, `leapmux artifact publish` et `leapmux artifact revise` refusent `--hub`, car ces commandes agissent pour cet onglet. Avec `--hub`, les autres commandes utilisent votre propre authentification.
 - **Machines SSH :** seules les commandes `leapmux ssh list` et `leapmux ssh get` fonctionnent. Une commande avec `--ssh` peut utiliser les machines qui sont déjà connectées.
 - **Ses propres demandes :** un agent ne peut pas répondre à ses propres questions ni à ses propres demandes d’approbation.
-- **Lui-même :** un onglet ne se ferme ou ne se redémarre lui-même qu’avec `--allow-self`.
+- **Lui-même :** un onglet ne peut se fermer ou redémarrer lui-même qu’avec `--allow-self`.
 
 La page [Modèle de confiance](/docs/security/trust-model/) explique à quoi ces identifiants donnent accès.
 
@@ -43,7 +43,7 @@ La page [Modèle de confiance](/docs/security/trust-model/) explique à quoi ces
 
 Dans chaque agent et chaque terminal, la variable `LEAPMUX_DIR` contient le chemin du dossier `.leapmux` situé à la racine du dépôt. En dehors d’un dépôt, ce dossier se trouve dans le dossier de travail. Chaque worktree possède le sien.
 
-Écrivez un fichier dans son dossier `tmp`, puis transmettez le chemin à une commande :
+Écrivez un fichier dans le sous-dossier `tmp` de ce dossier, puis transmettez le chemin à une commande :
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -67,7 +67,7 @@ LeapMux utilise lui-même ces dossiers :
 | --- | --- | --- |
 | `plans` | Une copie de chaque plan d’un agent | Oui |
 | `uploads` | Les pièces jointes que LeapMux enregistre pour un agent | Oui |
-| `ledgers` | Les notes que les agents tiennent pendant une longue tâche | Oui |
+| `ledgers` | Les notes que les agents tiennent à jour pendant une longue tâche | Oui |
 | `tmp` | Les fichiers temporaires | Oui |
 | `conf` | Rien pour l’instant. LeapMux le réserve aux paramètres qu’une équipe valide dans le dépôt. | Non |
 
@@ -118,6 +118,6 @@ Pour remettre un rapport ou un fichier à l’utilisateur, publiez un [artifact]
 
 ## Pages associées {#related}
 
-- [Attendre des agents, des terminaux et des événements](/docs/cli/waits-and-events/) : laissez un script ou un agent attendre d’autres agents.
+- [Attendre des agents, des terminaux et des événements](/docs/cli/waits-and-events/) : permettez à un script ou à un agent d’attendre d’autres agents.
 - [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/) : ouvrez et vérifiez une page depuis un onglet.
 - [Ouvrir un onglet](/docs/workspace/open-a-tab/#open-a-child-tab) : onglets parents et onglets enfants dans l’application.

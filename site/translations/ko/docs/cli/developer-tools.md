@@ -16,14 +16,14 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 ## 앱에서 설치하기 {#install-them-in-the-app}
 
 1. **Preferences → Developer Tools**를 여세요. 목록에는 에이전트를 실행하는 컴퓨터, 즉 Worker가 표시됩니다. LeapMux Desktop에서는 지금 사용하는 컴퓨터도 표시됩니다.
-2. 컴퓨터마다 **Terminal**이나 **Coding agents**, 또는 둘 다 켜세요. 컴퓨터가 여러 대이면 **Turn On Terminal for All**과 **Turn On Coding Agents for All**로 모든 컴퓨터에서 한꺼번에 켤 수 있습니다.
+2. 원하는 컴퓨터에서 **Terminal**과 **Coding agents** 중 하나를 켜거나 둘 다 켜세요. 컴퓨터가 여러 대이면 **Turn On Terminal for All**과 **Turn On Coding Agents for All**로 모든 컴퓨터에서 한꺼번에 켤 수 있습니다.
 3. 그 컴퓨터에서 터미널 창을 새로 열고 `leapmux --version`을 실행하세요.
 
 {{< screenshot src="preferences-devtools" alt="Developer Tools 페이지. Linux 컴퓨터와 Windows 컴퓨터가 한 행씩 있습니다. 각 행에는 Terminal 스위치와 Coding agents 스위치가 있고, Windows 행에는 1 issue라는 표시와 Fix (1) 버튼이 있습니다." caption="컴퓨터마다 한 행이 있습니다. 스위치가 켜져 있고 복구할 항목이 있으면 Fix 버튼이 나타납니다." >}}
 
 - **복구:** **Fix**는 스위치 하나를 복구하고, **Fix All**은 모두 복구합니다. 버튼의 숫자는 LeapMux가 교체할 파일의 수입니다. LeapMux는 교체하기 전에 각 파일의 사본을 저장하며, **Changes**에서 사본의 목록을 볼 수 있습니다.
 - **업데이트:** LeapMux는 시작할 때마다 자신이 설치한 파일을 업데이트합니다. 나중에 다른 에이전트를 설치하면 **Fix**를 클릭해 그 에이전트의 폴더에 스킬을 추가하세요.
-- **제거:** 스위치를 끄세요. LeapMux가 설치한 파일을 제거하고, 사용자가 수정한 파일은 남겨 둡니다.
+- **제거:** 스위치를 끄세요. LeapMux는 자신이 설치한 파일을 제거하고, 사용자가 수정한 파일은 남겨 둡니다.
 - **셸 시작 파일:** LeapMux는 셸의 시작 파일에 한 줄을 추가합니다. 이 줄을 보려면 컴퓨터의 행을 펼치고 **Show Startup Line**을 선택하세요. 이 줄을 삭제하면 **Add It Back**을 선택할 때만 LeapMux가 다시 추가합니다. Fish에서는 줄 대신 파일을 추가합니다.
 
 ## 셸에서 설치하기 {#install-them-from-a-shell}

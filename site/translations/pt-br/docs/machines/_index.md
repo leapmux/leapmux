@@ -1,6 +1,6 @@
 ---
 title: "Máquinas e dispositivos"
-description: "Descubra onde seus agentes trabalham e o que os mantém em execução, adicione mais máquinas e abra o LeapMux em um celular ou em um segundo computador."
+description: "Descubra onde seus agentes rodam e o que os mantém em execução, adicione mais máquinas e abra o LeapMux em um celular ou em um segundo computador."
 type: docs
 weight: 5
 sidebar:
@@ -11,7 +11,7 @@ source_blob: 2e1b507ec13a882552d44172e26104005d3838bf
 Seus agentes e terminais rodam em uma máquina, e não na janela que os mostra. Esta seção explica o que os mantém em execução, como adicionar mais máquinas e como acessar o LeapMux em outros dispositivos.
 
 {{< cards >}}
-  {{< card link="/docs/machines/keep-agents-running/" title="O que é interrompido e o que continua em execução" icon="play" subtitle="O que acontece com seus agentes quando você fecha a janela, encerra o aplicativo, suspende o computador ou faz logout." >}}
+  {{< card link="/docs/machines/keep-agents-running/" title="O que para e o que continua em execução" icon="play" subtitle="O que acontece com seus agentes quando você fecha a janela, encerra o aplicativo, suspende o computador ou faz logout." >}}
   {{< card link="/docs/machines/workers/" title="Suas máquinas (Workers)" icon="desktop-computer" subtitle="Veja o estado de cada máquina, reconecte-a, reinicie-a e verifique uma chave que mudou." >}}
   {{< card link="/docs/machines/ssh-hosts/" title="Adicionar uma máquina por SSH" icon="terminal" subtitle="Use uma máquina que você acessa com ssh. Você não precisa instalar nada nela antes." >}}
   {{< card link="/docs/machines/ssh-options/" title="Opções de SSH e chaves de host" icon="adjustments" subtitle="Escolha outra porta, chave ou pasta e veja quais chaves de host o LeapMux aceita." >}}

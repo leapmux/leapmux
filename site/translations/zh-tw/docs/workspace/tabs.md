@@ -14,10 +14,10 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 | 類型 | 顯示內容 |
 | --- | --- |
-| 代理程式 | [與編碼代理程式的對話](/docs/agents/chat/) |
+| 代理程式 | [與程式開發代理程式的對話](/docs/agents/chat/) |
 | 終端機 | [Shell](/docs/workspace/terminals/) |
 | 瀏覽器 | [您與代理程式使用的即時網頁](/docs/workspace/browser/) |
-| 檔案 | [檔案或其 Git 差異，唯讀](/docs/workspace/files-and-diffs/) |
+| 檔案 | [檔案或其 Git 差異（唯讀）](/docs/workspace/files-and-diffs/) |
 | 圖片 | 代理程式回答中的圖片 |
 | Artifact | [報告、示意圖或檔案的單一版本](/docs/workspace/artifacts/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
@@ -65,19 +65,19 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 - 開啟分頁列的箭頭選單，然後選擇 **Reopen Closed Tab**。
 - 在分頁上按一下滑鼠右鍵，然後選擇 **Reopen Closed Tab**。
-- 按 `⇧⌘T` / `Ctrl+Shift+T`。網頁瀏覽器會將此按鍵保留給自己使用，因此在瀏覽器中請使用選單。
+- 按 `⇧⌘T` / `Ctrl+Shift+T`。網頁瀏覽器會保留此按鍵，因此在瀏覽器中請使用選單。
 - 按一下訊息中的 **Undo**。該訊息會在您關閉分頁後顯示 5 秒。只有在 LeapMux 未顯示對話方塊就關閉分頁時，才會顯示此訊息。
 
 重複此操作，即可重新開啟在此之前關閉的分頁。每個瀏覽器都有自己的清單：每個 workspace 最後關閉的 20 個分頁，最多保留 30 天。
 
 | 已關閉的分頁 | 恢復的內容 |
 | --- | --- |
-| 代理程式 | 對話，位於相同的資料夾中 |
+| 代理程式 | 原本的對話，並使用相同的資料夾 |
 | 沒有對話的代理程式 | 具有相同設定的草稿 |
 | 終端機 | 相同資料夾中的新 shell，不包含先前的輸出 |
-| 瀏覽器 | 相同的位址 |
+| 瀏覽器 | 相同的網址 |
 | 檔案、圖片或 artifact | 相同的檢視 |
-| 父分頁及其子分頁 | 所有這些分頁，位於相同的群組中 |
+| 父分頁及其子分頁 | 全部分頁，並維持原本的群組 |
 
 當分頁的機器離線時，LeapMux 無法重新開啟該分頁。如果您在關閉分頁時一併刪除了其 worktree，清單就不會包含該分頁。
 
@@ -98,9 +98,9 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 請依照下列順序檢查可能的原因：
 
 1. **分頁位於其他 workspace 中。**\ 在左側邊欄中，查看其他 workspace 之下是否有該分頁。
-2. **分頁位於其他 tile 或浮動視窗中。**\ 按一下側邊欄中該分頁的列，即可前往該分頁。
+2. **分頁位於其他 tile 或浮動視窗中。**\ 按一下側邊欄中該分頁的項目，即可前往該分頁。
 3. **您關閉了分頁。**\ 在您關閉分頁的裝置上，選擇 **Reopen Closed Tab**。如果是代理程式或指令碼關閉了分頁，該分頁就不在清單中。在相同的資料夾中啟動新的代理程式，並[繼續原本分頁的工作階段](/docs/agents/restart-and-fork/)。
-4. **Workspace 已封存。**\ 在 **Archived** 區段中尋找該 workspace，並取消封存。
+4. **workspace 已封存。**\ 在 **Archived** 區段中尋找該 workspace，並取消封存。
 
 ### 分頁的機器已離線 {#the-machine-of-a-tab-is-offline}
 
@@ -110,4 +110,4 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 - [Tile 與浮動視窗](/docs/workspace/layout/)：同時查看多個分頁。
 - [開啟分頁](/docs/workspace/open-a-tab/)：launcher、新分頁的資料夾、子分頁與草稿。
-- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：從指令碼移動與關閉分頁。
+- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：透過指令碼移動與關閉分頁。

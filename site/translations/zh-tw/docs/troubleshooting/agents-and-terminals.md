@@ -10,7 +10,7 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 ## 代理程式未出現在 launcher 中 {#my-agent-does-not-appear-in-the-launcher}
 
-代理程式與模型的選單顯示 **No agents available**，或未列出您已安裝的代理程式。如果選單顯示 **Agents unavailable**，表示 LeapMux 無法查詢該機器：請確認機器在線上。
+代理程式與模型的選單顯示 **No agents available**，或未列出您已安裝的代理程式。如果選單顯示 **Agents unavailable**，表示 LeapMux 無法查詢該機器。請確認機器在線上。
 
 只有在機器的登入 shell 找得到某個代理程式的命令時，LeapMux 才會列出該代理程式。在 Windows 上，此 shell 預設為 PowerShell，因此 LeapMux 找不到只安裝在 WSL 中的代理程式。請將這類代理程式也安裝在 Windows 中。如需每個代理程式的命令，請參閱[代理程式功能矩陣](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)。
 
@@ -25,7 +25,7 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 - **別名或包裝程式（wrapper）：**\ 別名、函式或指令碼可以代替該命令，但必須在前景執行代理程式、傳遞所有引數、將標準輸入與標準輸出留給代理程式，並傳回代理程式的結束代碼。
 - **Windows 上的命令提示字元（Command Prompt）：**\ LeapMux 無法透過命令提示字元啟動代理程式。如果您已將 `LEAPMUX_DEFAULT_SHELL` 設為命令提示字元，請針對執行 LeapMux 的處理程序移除該變數，或將其設為 PowerShell。
-- **不常見的 shell：**\ LeapMux 會讀取 Bash、Zsh、Fish、POSIX sh、Dash、BusyBox ash、posh、Ksh 93、mksh、Csh、Tcsh、Elvish、Nushell、Xonsh、Yash、Windows PowerShell 5.1 與 PowerShell 7 的設定檔。如果使用 Nushell，請採用目前的發行版本。
+- **不常見的 shell：**\ LeapMux 會讀取 Bash、Zsh、Fish、POSIX sh、Dash、BusyBox ash、posh、Ksh 93、mksh、Csh、Tcsh、Elvish、Nushell、Xonsh、Yash、Windows PowerShell 5.1 與 PowerShell 7 的設定檔。如果使用 Nushell，請使用近期的發行版本。
 - **未使用登入 shell：**\ `use_login_shell` 選項預設為啟用。停用時，LeapMux 不會讀取登入 shell 的設定檔。如需此選項的說明，請參閱[設定選項參考資料](/docs/self-hosting/configuration-reference/)。
 - **ZCode：**\ LeapMux 也會尋找 ZCode 桌面應用程式。如需設定其他位置的說明，請參閱[在 LeapMux 中使用 ZCode](/agents/zcode/)。
 
@@ -33,12 +33,12 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 分頁會顯示 **Claude Code failed to start** 之類的訊息，並在下方顯示錯誤。
 
-1. 閱讀錯誤。在大多數情況下，錯誤來自代理程式本身。
+1. 查看錯誤訊息。在大多數情況下，錯誤來自代理程式本身。
 2. 在同一台機器上的同一個資料夾中開啟終端機分頁，並在其中啟動代理程式，例如執行 `claude`。
-3. 修正代理程式回報的問題。常見的原因是登入已過期，或資料夾已不存在。
+3. 修正代理程式回報的問題。常見的原因是登入資訊已過期，或資料夾已不存在。
 4. 返回代理程式的分頁，然後選擇錯誤下方的 **Restart Agent…**。
 
-分頁會保留聊天與設定。如需代理程式無法繼續對話時的處理方式，請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
+分頁會保留聊天內容與設定。如需代理程式無法繼續對話時的處理方式，請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
 
 ### 啟動時間超過 5 分鐘 {#the-start-takes-longer-than-five-minutes}
 
@@ -54,7 +54,7 @@ leapmux daemon worker restart --agent-startup-timeout 10m
 
 ## 傳送給 ZCode 的第一則訊息失敗 {#the-first-message-to-zcode-fails}
 
-ZCode 回報未設定模型提供者，或回報 LeapMux 沒有認證資訊。這表示在此機器上，ZCode 沒有可供 LeapMux 使用的登入。
+ZCode 回報未設定模型提供者，或回報 LeapMux 沒有認證資訊。這表示在此機器上，ZCode 沒有可供 LeapMux 使用的登入資訊。
 
 1. 在執行代理程式的機器上，開啟 ZCode 桌面應用程式。
 2. 登入，並在其中傳送一則訊息。
@@ -75,10 +75,10 @@ LeapMux 會透過您的登入 shell 啟動每個代理程式，因此代理程�
 - **有尚待回應的核准要求或提問。**\ 代理程式正在等待您的回答。回合結束後，才會送出下一則訊息。
 - **Queue paused because the agent was interrupted.**（代理程式遭到中斷，因此佇列已暫停。）您或其他代理程式中斷了該代理程式，而每次中斷後，LeapMux 都會暫停佇列。按一下 **Resume**，即可傳送等待中的訊息。
 - **Queue paused because LeapMux restarted while the agent worked.**（LeapMux 在代理程式工作時重新啟動，因此佇列已暫停。）代理程式不會重複執行因重新啟動而結束的回合。按一下 **Resume**，然後傳送訊息，例如「Continue where you stopped」（從停止的地方繼續）。
-- **Queue paused because the agent stopped.**（代理程式已停止，因此佇列已暫停。）閱讀聊天中的錯誤，重新啟動代理程式，然後按一下 **Resume**。
+- **Queue paused because the agent stopped.**（代理程式已停止，因此佇列已暫停。）查看聊天中的錯誤，重新啟動代理程式，然後按一下 **Resume**。
 - **Queue paused because an input may not have reached the agent.**（某則輸入可能沒有送達代理程式，因此佇列已暫停。）重試可能會將訊息傳送第二次，因此請先閱讀聊天中的最後幾則訊息，再按一下 **Retry**。
 
-如需佇列各種狀態的說明，請參閱[訊息的排隊、排程與引導](/docs/agents/input-queue/)。
+如需佇列各種狀態的說明，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。
 
 ## 變更設定後，代理程式重新啟動 {#the-agent-restarts-after-i-change-a-setting}
 

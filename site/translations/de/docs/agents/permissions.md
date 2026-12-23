@@ -1,6 +1,6 @@
 ---
 title: "Berechtigungen und Genehmigungen"
-description: "Was ein neuer Agent ohne Rückfrage tut, wie er öfter oder seltener nachfragt und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
+description: "Was ein neuer Agent ohne Rückfrage tut, wie Sie ihn öfter oder seltener nachfragen lassen und wie Sie auf Genehmigungsanfragen, Fragen und Pläne antworten."
 type: docs
 weight: 4
 source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
@@ -24,14 +24,14 @@ Wenn Ihre Installation von Claude Code oder GitHub Copilot den Modus in dieser T
 
 Jeder Agent hat eigene Namen für seine Modi. LeapMux ergänzt zwei Voreinstellungen, die bei jedem Agent mit einem solchen Modus gleich heißen: **Smart permissions** und **Bypass permissions**.
 
-| Auswahl | Was ohne Rückfrage ausgeführt wird | Wann Sie es verwenden |
+| Auswahl | Was ohne Rückfrage ausgeführt wird | Wann Sie diese Auswahl verwenden |
 | --- | --- | --- |
 | Ein Modus, der nachfragt, zum Beispiel **Default** oder **Manual** | Was die Regeln des Agents erlauben | Wenn Sie jede riskante Aktion sehen möchten. |
 | **Smart permissions** | Was eine Sicherheitsprüfung des Agents als sicher einstuft | Wenn Sie weniger Rückfragen möchten. |
 | **Bypass permissions** | Alles | Wenn der Agent in einem Container oder auf einem Rechner arbeitet, dessen Verlust Sie hinnehmen können. |
 | Plan-Modus | Dateien lesen und einen Plan schreiben | Wenn Sie den Plan sehen möchten, bevor der Agent Dateien ändert. |
 
-- Nicht jeder Agent hat **Smart permissions**. Die [Funktionsmatrix](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut) zeigt, welche Agents es haben. Die Prüfung ist ein Teil des Agents. Sie verwendet oft ein Modell, das Fehler machen und Tokens verbrauchen kann.
+- Nicht jeder Agent hat **Smart permissions**. Die [Funktionsmatrix](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut) zeigt, welche Agents diese Voreinstellung bieten. Die Prüfung ist ein Teil des Agents. Sie verwendet oft ein Modell, das Fehler machen und Tokens verbrauchen kann.
 - **Bypass permissions** ist bei jedem Agent außer Pi verfügbar. Einige Agents wenden ihre eigenen Verbotsregeln trotzdem an.
 - Der Plan-Modus ist bei Muse Code und Oh My Pi nicht verfügbar. In Antigravity CLI verhindert er keine Dateiänderungen.
 
@@ -43,7 +43,7 @@ Jeder Agent hat eigene Namen für seine Modi. LeapMux ergänzt zwei Voreinstellu
 
 - **Vor dem Start:** Wählen Sie den Modus unter dem Nachrichtenfeld des Launchers aus. Wenn Sie dort keinen Modus sehen, öffnen Sie **More Agent Options** (**…**). Dieses Menü enthält auch **Smart permissions** und **Bypass permissions**.
 - **Während einer Sitzung:** Wählen Sie den Modus in der Statusleiste unter dem Composer aus oder öffnen Sie das Menü **+**.
-- **Plan-Modus:** Wählen Sie ihn wie die anderen Modi aus oder drücken Sie `Shift+Tab` im Composer. Bei Qoder CLI, Hermes und Pi funktioniert die Taste nicht. Bei Hermes geben Sie `/plan` und die Aufgabe ein. Pi benötigt für seinen Befehl `/plan` eine [Erweiterung](/agents/pi/).
+- **Plan-Modus:** Wählen Sie ihn wie die anderen Modi aus oder drücken Sie `Shift+Tab` im Composer. Bei Qoder CLI, Hermes und Pi funktioniert das Tastenkürzel nicht. Bei Hermes geben Sie `/plan` und die Aufgabe ein. Pi benötigt für seinen Befehl `/plan` eine [Erweiterung](/agents/pi/).
 
 Bei einigen Agents gibt der Modus nur an, wie der Agent arbeitet, und eine zweite Einstellung entscheidet, wann er nachfragt. Die [Tabelle der Startmodi](#what-a-new-agent-can-do) zeigt diese Einstellung hinter dem Modus, zum Beispiel **Approvals** bei Grok Build. Sie finden diese Einstellung im Launcher unter **…** und während einer Sitzung im Menü **+**. Die Statusleiste zeigt nur den Modus. Sie sehen dort also nicht, ob **Bypass permissions** bei einem solchen Agent eingeschaltet ist.
 
@@ -82,10 +82,10 @@ Im Plan-Modus schreibt der Agent einen Plan und bittet Sie mit **Plan ready for 
    - **Smart** ist bereits ausgewählt, wenn der Agent es anbietet. Die Sitzung geht dann mit **Smart permissions** weiter.
    - **Bypass** führt alles ohne Rückfrage aus.
    - Das Minuszeichen (**Unchanged**) wählt den Modus aus, den der Agent nach einem Plan verwendet:
-     - Claude Code kehrt zu dem Modus zurück, der vor dem Plan aktiv war, auch wenn das **Bypass permissions** ist. Wenn Claude Code im Plan-Modus gestartet wurde, kehrt es zu **Default** zurück, das bei Ihnen nachfragt.
+     - Claude Code kehrt zu dem Modus zurück, der vor dem Plan aktiv war, auch wenn das **Bypass permissions** ist. Wenn Claude Code im Plan-Modus gestartet wurde, kehrt es zum Modus **Default** zurück, der bei Ihnen nachfragt.
      - Codex und GitHub Copilot behalten die Berechtigungen, die sie jetzt haben, auch wenn das **Bypass permissions** ist.
-     - Qoder CLI verwendet **Accept Edits**, das Dateien ohne Rückfrage ändert.
-   - Grok Build, DeepSeek Harness und Pi zeigen keine solche Auswahl. Sie arbeiten mit den Berechtigungen weiter, die sie jetzt haben.
+     - Qoder CLI verwendet den Modus **Accept Edits**, der Dateien ohne Rückfrage ändert.
+   - Grok Build, DeepSeek Harness und Pi zeigen keine solche Auswahl. Diese Agents arbeiten mit den Berechtigungen weiter, die sie jetzt haben.
 3. Um die Arbeit mit einem leeren Kontext zu beginnen, der nur den Plan enthält, schalten Sie **Clear Context** ein. Die Zahl daneben zeigt, wie voll der Kontext jetzt ist.
 4. Klicken Sie auf **Approve**. Um den Plan zu ändern, geben Sie in den Composer ein, was falsch ist, und klicken Sie auf **Send Feedback**. **Reject** lehnt den Plan ohne Begründung ab. In beiden Fällen bleibt der Agent im Plan-Modus.
 
@@ -99,7 +99,7 @@ Einige Agents können nach einem Secret fragen, zum Beispiel nach dem `sudo`-Pas
 - LeapMux sendet den Wert einmal an den Agent und speichert ihn nicht. Der Chat zeigt **Secret sent**.
 - LeapMux hat keine Kontrolle darüber, was der Agent mit dem Wert tut.
 
-Senden Sie ein Passwort nie als normale Nachricht. Der Chat bewahrt jede Nachricht auf.
+Senden Sie ein Passwort nie als normale Nachricht. Jede Nachricht bleibt im Chat gespeichert.
 
 OpenCode speichert die Secrets, die Sie ihm geben. Um sie zu sehen und zu entfernen, öffnen Sie das Menü **+** und wählen Sie **Stored Secrets…** aus.
 
@@ -114,7 +114,7 @@ leapmux agent set <agent> --permissions bypass
 
 `--permissions` schlägt fehl, wenn der Agent die Voreinstellung nicht hat. Mit `--prefer-permissions smart` startet `leapmux agent open` den Agent in diesem Fall in seinem normalen Modus. `leapmux agent providers` führt die Voreinstellungen jedes Agents auf.
 
-Antworten Sie einem Agent aus einem Terminal oder aus einem Skript:
+Antworten Sie einem Agent über ein Terminal oder ein Skript:
 
 ```sh
 leapmux agent requests
@@ -127,9 +127,9 @@ Ein Agent kann seine eigenen Anfragen nicht genehmigen. Verwenden Sie für Frage
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 - **LeapMux sendet Ihre Genehmigung mit „Clear Context“ nicht:** LeapMux konnte den Plan des Agents nicht lesen, und ein neuer Kontext würde den Plan nicht enthalten. Schalten Sie **Clear Context** aus und genehmigen Sie den Plan erneut.
-- **„Smart permissions“ fehlt:** Ihr Agent bietet es nicht an, oder Ihr Konto oder dessen Administrator erlaubt es nicht.
-- **Der Agent arbeitet nicht weiter, und Sie sehen keine Anfrage:** Möglicherweise wartet ein anderer Agent oder ein Subagent auf Sie. Die Seitenleiste zeigt, welcher Tab Sie braucht. Siehe [Workspaces](/docs/workspace/workspaces/).
-- **macOS fragt nach dem Zugriff auf einen Ordner:** Diese Frage kommt von macOS und nicht vom Agent. Die Seite [LeapMux installieren](/docs/getting-started/installation/) erklärt, wie Sie diese Frage nur einmal beantworten müssen.
+- **„Smart permissions“ fehlt:** Ihr Agent bietet diese Voreinstellung nicht an, oder Ihr Konto oder dessen Administrator erlaubt sie nicht.
+- **Der Agent arbeitet nicht weiter, und Sie sehen keine Anfrage:** Möglicherweise wartet ein anderer Agent oder ein Subagent auf Sie. Die Seitenleiste zeigt, welcher Tab auf Sie wartet. Siehe [Workspaces](/docs/workspace/workspaces/).
+- **macOS fragt nach dem Zugriff auf einen Ordner:** Diese Frage kommt von macOS und nicht vom Agent. Die Seite [LeapMux installieren](/docs/getting-started/installation/) erklärt, wie Sie diese Frage ein für alle Mal beantworten.
 
 ## Verwandte Seiten {#related}
 

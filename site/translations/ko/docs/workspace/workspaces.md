@@ -8,7 +8,7 @@ source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 
 **workspace**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 이 페이지에서는 workspace를 만드는 방법, 그 안에서 탭을 찾는 방법, 지난 작업을 정리하는 방법을 설명합니다.
 
-workspace는 한 번에 하나씩 봅니다. 다른 workspace의 에이전트와 터미널은 계속 실행됩니다. workspace는 본인 계정에 속하며, 다른 사람과 공유할 수 없습니다.
+한 번에 workspace 하나만 볼 수 있습니다. 다른 workspace의 에이전트와 터미널은 계속 실행됩니다. workspace는 본인 계정에 속하며, 다른 사람과 공유할 수 없습니다.
 
 ## Workspace 만들기 {#create-a-workspace}
 
@@ -21,7 +21,7 @@ workspace는 한 번에 하나씩 봅니다. 다른 workspace의 에이전트와
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Workspace In 아래의 저장소 네 개, Filter Workspaces, Sort By, Collapse All, Expand All, Locate Active Tab이 있습니다." caption="Workspaces 옆의 메뉴." >}}
 
-더 짧은 방법이 두 가지 있습니다.
+더 간단한 방법이 두 가지 있습니다.
 
 - **launcher에서:** 열린 workspace가 없으면 **Start a Workspace**라는 제목 아래에 launcher가 표시됩니다. 여기에서 탭을 여세요. LeapMux가 workspace를 만들고, 무작위로 고른 단어 세 개로 제목을 붙입니다.
 - **저장소에서:** 같은 메뉴의 **New Workspace In** 아래에서 저장소를 선택하고 **Create**를 클릭하세요. 그러면 launcher가 그 폴더와, 그 폴더에서 마지막으로 사용한 [Git 모드](/docs/workspace/worktrees-and-branches/#the-five-git-modes)를 선택한 상태로 시작합니다. 메뉴에는 열려 있는 탭에서 사용하는 저장소가 최대 8개까지 표시됩니다.
@@ -40,11 +40,11 @@ workspace는 한 번에 하나씩 봅니다. 다른 workspace의 에이전트와
 
 | 작업 | 방법 |
 | --- | --- |
-| workspace로 이동하기 | 제목을 클릭하세요 |
-| 아무 workspace에 있는 탭으로 이동하기 | 탭을 클릭하세요 |
-| 현재 탭을 사이드바에 표시하기 | **Workspaces** 옆의 십자선을 클릭하세요 |
+| Workspace로 이동하기 | 제목을 클릭하세요 |
+| 어느 workspace의 탭으로든 이동하기 | 탭을 클릭하세요 |
+| 현재 탭을 사이드바에 표시하기 | **Workspaces** 옆의 십자선 아이콘을 클릭하세요 |
 | 탭 표시줄의 다른 탭을 사이드바에 표시하기 | 탭을 마우스 오른쪽 버튼으로 클릭하고 **Locate in Sidebar**를 선택하세요 |
-| workspace 이름 바꾸기 | 제목을 두 번 클릭하세요 |
+| Workspace 이름 바꾸기 | 제목을 두 번 클릭하세요 |
 | 행의 메뉴 열기 | **`⋯`**\ 를 클릭하거나 행을 마우스 오른쪽 버튼으로 클릭하세요 |
 | 지금 필요 없는 workspace 숨기기 | **Workspaces** 메뉴에서 **Filter Workspaces**를 선택하고 제목의 일부를 입력하세요 |
 | 순서 바꾸기 | **Workspaces** 메뉴에서 **Sort By**를 선택하세요 |
@@ -65,7 +65,7 @@ LeapMux는 **Workspaces** 제목 아래에 업데이트 목록을 표시합니�
 
 화면에 보이는 탭의 오류나 업데이트는 목록에 나오지 않습니다. [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)의 완료된 턴도 나오지 않습니다.
 
-**Workspaces** 옆의 종 모양 아이콘을 클릭하면 목록을 숨기거나 표시합니다. 목록이 비어 있으면 종이 사라집니다. 종에 줄이 그어져 있으면 턴 종료 알림음이 꺼져 있다는 뜻입니다.
+**Workspaces** 옆의 종 모양 아이콘을 클릭하면 목록을 숨기거나 표시합니다. 목록이 비어 있으면 아이콘이 사라집니다. 아이콘에 줄이 그어져 있으면 턴 종료 알림음이 꺼져 있다는 뜻입니다.
 
 ## 저장소나 폴더 고정하기 {#pin-a-repository-or-a-folder}
 
@@ -82,7 +82,7 @@ LeapMux는 **Workspaces** 제목 아래에 업데이트 목록을 표시합니�
 - **Inspect Changes**는 checkout에서 변경된 파일을 **Files** 섹션에 표시합니다. 열린 탭이 없어도 사용할 수 있습니다.
 - **Unpin**은 고정을 해제합니다. 파일을 변경하거나 탭을 닫지는 않습니다.
 
-고정된 checkout은 브랜치를 전환해도 고정된 상태로 남습니다. 고정해도 에이전트에 그 폴더에 접근할 권한이 생기지는 않습니다.
+고정된 checkout은 브랜치를 전환해도 고정된 상태로 남습니다. 고정한다고 해서 에이전트가 그 폴더에 접근할 수 있게 되지는 않습니다.
 
 저장소에서 쓸 workspace를 만들 때도 그 저장소를 고정할 수 있습니다. 대화 상자에서 **Pin this checkout**을 선택하세요.
 
@@ -117,7 +117,7 @@ workspace를 **Archived** 섹션으로 드래그해도 됩니다. 그러면 같�
 
 **Archived** 옆의 **`⋯`** 메뉴에는 명령이 두 개 더 있습니다. **Unarchive All**은 보관된 모든 workspace를 복원합니다. **Empty Archive…**\ 는 보관된 모든 workspace를 삭제합니다.
 
-workspace를 삭제해도 worktree는 디스크에 남습니다. worktree를 제거하려면 [오래된 worktree 정리하기](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)를 참고하세요. 에이전트가 중지되는 다른 경우는 [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
+workspace를 삭제해도 worktree는 디스크에 남습니다. worktree를 제거하려면 [오래된 worktree 정리하기](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)를 참고하세요. 에이전트가 중지되는 다른 경우는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
 
 ## 여러 기기에서 workspace 사용하기 {#use-a-workspace-on-several-devices}
 
@@ -125,9 +125,9 @@ workspace를 삭제해도 worktree는 디스크에 남습니다. worktree를 제
 
 | 모든 기기에서 같은 항목 | 기기마다 다른 항목 |
 | --- | --- |
-| workspace, 그리고 그 제목, 순서, 고정 항목 | 지금 보고 있는 workspace, tile, 탭 |
+| Workspace와 그 제목, 순서, 고정 항목 | 지금 보고 있는 workspace, tile, 탭 |
 | 탭과 탭의 제목 | 입력했지만 보내지 않은 텍스트 |
-| tile과 그 크기, 플로팅 창 | [초안](/docs/workspace/open-a-tab/#drafts), 닫은 탭의 목록 |
+| Tile과 그 크기, 플로팅 창 | [초안](/docs/workspace/open-a-tab/#drafts), 닫은 탭의 목록 |
 | 에이전트, 터미널, 그리고 그 출력 | 사이드바의 정렬 순서, 필터, 접은 그룹 |
 
 사용자의 컴퓨터에 있는 workspace를 휴대폰이나 다른 컴퓨터에서 열려면 [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)를 참고하세요.
@@ -156,7 +156,7 @@ workspace가 레이아웃 없이 열리면 **Retry Load**를 클릭하세요.
 | **Inaccessible** | LeapMux가 폴더를 읽을 수 없습니다. | 권한을 바로잡고 **Retry**를 선택하세요. |
 | **Replaced** | 경로에 다른 폴더나 저장소가 있습니다. | 그 경로에서 탭을 열고, 새 행을 고정한 다음, 이전 행의 고정을 해제하세요. |
 
-컴퓨터가 오프라인인 동안에도 행의 고정을 해제할 수 있습니다. workspace에 **Retry Pin Change** 버튼이 표시되면, Hub가 마지막 고정 또는 고정 해제를 확인하지 않은 것입니다. 버튼을 클릭해 다시 보내세요.
+컴퓨터가 오프라인인 동안에도 행의 고정을 해제할 수 있습니다. workspace에 **Retry Pin Change** 버튼이 표시되면, 마지막 고정 또는 고정 해제가 Hub에 반영되었는지 확인되지 않은 것입니다. 버튼을 클릭해 다시 보내세요.
 
 ### 다른 기기에 변경 사항이 나타나지 않는 경우 {#a-second-device-does-not-show-a-change}
 

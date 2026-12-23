@@ -14,9 +14,9 @@ Si solo quiere saber cómo ejecutar LeapMux para uso propio, consulte en su luga
 
 | Modo | Qué se ejecuta | Uso |
 | --- | --- | --- |
-| `hub` | El servidor en el que inician sesión los usuarios, sin agentes | Varias personas, o sus propias máquinas detrás de firewalls |
+| `hub` | El servidor en el que inician sesión los usuarios, sin agentes | Sus propias máquinas detrás de firewalls, o varias personas |
 | `worker` | El programa que ejecuta agentes y terminales, conectado a un Hub | Cada máquina donde esté su código |
-| `solo` | Un Hub y un Worker en un solo programa, para una persona | Su propio equipo |
+| `solo` | Un Hub y un Worker en un solo programa, para una sola persona | Su propio equipo |
 | `dev` | Un Hub y un Worker en un solo programa, con cuentas | Una prueba, o un único contenedor para todo |
 
 Inicie un modo con `leapmux daemon <mode> start`, por ejemplo:

@@ -1,6 +1,6 @@
 ---
 title: "Guias"
-description: "Tarefas do início ao fim: agentes em paralelo, revisão, correção de uma página, verificação do trabalho combinado, agentes na CI, Hub próprio e um aplicativo."
+description: "Do início ao fim: rode agentes em paralelo ou na CI, revise alterações, corrija páginas, verifique trabalhos combinados, hospede um Hub ou crie um aplicativo."
 type: docs
 weight: 2
 sidebar:
@@ -14,7 +14,7 @@ Cada guia mostra como concluir uma tarefa do início ao fim. Se você ainda não
 
 {{< cards >}}
   {{< card link="/docs/guides/parallel-agents/" title="Rodar agentes em paralelo" icon="view-grid" subtitle="Divida uma tarefa entre dois agentes, cada um na própria worktree, e mescle os resultados." >}}
-  {{< card link="/docs/guides/review-a-change/" title="Revisar uma alteração e enviar comentários" icon="document-text" subtitle="Leia o diff, devolva linhas específicas com um comentário e faça commit." >}}
+  {{< card link="/docs/guides/review-a-change/" title="Revisar uma alteração e enviar comentários" icon="document-text" subtitle="Leia o diff, envie linhas específicas de volta com um comentário e faça commit." >}}
   {{< card link="/docs/guides/fix-a-page-element/" title="Apontar um elemento da página para corrigi-lo" icon="globe-alt" subtitle="Clique no que está errado no seu servidor de desenvolvimento e envie-o ao agente." >}}
   {{< card link="/docs/guides/second-opinion-review/" title="Obter uma segunda opinião" icon="users" subtitle="Peça a um agente de outra empresa que revise a alteração." >}}
   {{< card link="/docs/guides/verify-parallel-work/" title="Verificar o trabalho paralelo antes do merge" icon="check-circle" subtitle="Teste as alterações combinadas de vários branches e deixe seus branches como estão." >}}

@@ -110,7 +110,7 @@ Hub 仍会将其密钥文件 `encryption.key` 保存在这台机器的数据目�
 
 [生产环境检查清单](/docs/self-hosting/production-checklist/)列出了供团队使用时的其他步骤。如果使用 Docker，请参阅[在容器中运行](/docs/self-hosting/containers/)。
 
-## 示例：小型机器上的 Worker {#example-a-worker-on-a-small-machine}
+## 示例：低配机器上的 Worker {#example-a-worker-on-a-small-machine}
 
 ```yaml
 # ~/.config/leapmux/worker/worker.yaml
@@ -139,7 +139,7 @@ listen:
 - **Hub 始终有一个本地套接字。**\ 如果您的列表中没有本地套接字，LeapMux 会添加其默认套接字。只包含套接字的列表会关闭 TCP。
 - **`solo` 的本地套接字无需登录，**\ 但只有运行 LeapMux 的操作系统账户可以使用它。在 `hub` 和 `dev` 中，程序通过本地套接字连接时也必须登录。
 - **如果选择其他套接字，**\ `leapmux` 命令无法自行找到它。请传入 `--hub unix:/home/leapmux/hub.sock`。套接字所在的目录必须存在。在 Windows 上，套接字是命名管道：`npipe:<name>`。
-- **如果 LeapMux 报告“the default local socket of the Hub … is … bytes”，**\ 说明套接字的路径超出了系统允许的长度。请将变量 `LEAPMUX_RUNTIME_DIR` 设置为更短的目录。
+- **如果 LeapMux 报告“the default local socket of the Hub … is … bytes”，**\ 说明套接字的路径超出了系统允许的长度。请将变量 `LEAPMUX_RUNTIME_DIR` 设置为路径更短的目录。
 
 如需查看正在使用的地址，请运行 `leapmux admin network status`。
 
@@ -155,7 +155,7 @@ listen:
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-此后，Hub 会在速率限制和会话列表中使用真实地址。它还能得知用户是通过 HTTPS 访问的，并设置安全 Cookie。因此，如果 **Secure cookies** 处于关闭状态，所有通过此代理使用 LeapMux 的人都必须重新登录。所以，请先开启该设置，并遵循[反向代理页面中的顺序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)。
+此后，Hub 会在速率限制和会话列表中使用真实地址。它还能得知用户是通过 HTTPS 访问的，并设置安全 Cookie。因此，如果 **Secure cookies** 处于关闭状态，所有通过此代理使用 LeapMux 的人都必须重新登录。所以，请按照[反向代理页面中的顺序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)先开启该设置。
 
 列表项可以采用以下形式：
 
@@ -186,7 +186,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 | `storage.type` | 适用情况 |
 | --- | --- |
-| `sqlite`（默认） | 在单台服务器上运行 Hub。它不需要其他程序。 |
+| `sqlite`（默认） | 在单台服务器上运行 Hub。SQLite 不需要其他程序。 |
 | `postgres` | 需要外部数据库，例如带有托管备份的数据库。这是团队的最佳选择。 |
 | `mysql` | 团队已经在运行 MySQL。 |
 | `cockroachdb`、`yugabytedb`、`tidb` | 团队已经在运行该数据库。TiDB 需要[更多准备工作](/docs/self-hosting/configuration-reference/#mysql-and-tidb)。 |

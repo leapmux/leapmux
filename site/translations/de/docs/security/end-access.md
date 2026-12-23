@@ -1,6 +1,6 @@
 ---
 title: "Zugriff beenden"
-description: "Was beim Diebstahl eines Geräts mit LeapMux zu tun ist und wie Sie den Zugriff von Apps, Browsern, Workern, Benutzern oder allen Zugangsdaten des Hubs beenden."
+description: "Was beim Diebstahl eines Geräts zu tun ist und wie Sie den Zugriff von Apps, Browsern, Workern und Benutzern beenden oder alle Zugangsdaten des Hubs widerrufen."
 type: docs
 weight: 3
 source_blob: 145110a2e433e7a5460885f6c0b73df3c7d46299
@@ -13,7 +13,7 @@ Diese Seite zeigt, was zu tun ist, wenn ein Gerät gestohlen wurde, und wie Sie 
 Führen Sie diese Schritte auf einem anderen Gerät und in dieser Reihenfolge aus. Wenn LeapMux auf dem Gerät nur im Solo-Modus lief, befand sich auch der Hub auf dem Gerät. Dann hilft nur Schritt 5.
 
 1. **Entfernen Sie den Passkey des Geräts.** Öffnen Sie **Preferences → Account**. Klicken Sie unter **Passkeys** neben dem Passkey auf **Remove**. Tun Sie dies zuerst, weil ein Passkey auch nach einer Änderung des Passworts funktioniert. Wenn es Ihr einziger Passkey ist und Sie kein Passwort haben, fragt LeapMux hier nach einem neuen Passwort.
-2. **Melden Sie den Worker des Geräts ab,** falls dort einer lief. Öffnen Sie im Abschnitt **Workers** der Seitenleiste das Menü des Rechners und wählen Sie **Deregister…**. Ohne diesen Schritt kann jemand mit den Dateien des Geräts weiterhin Zugangsdaten erhalten, die in Ihrem Namen handeln.
+2. **Melden Sie den Worker des Geräts ab,** falls dort einer lief. Öffnen Sie im Abschnitt **Workers** der Seitenleiste das Menü des Rechners und wählen Sie **Deregister…**. Ohne diesen Schritt kann jemand mit den Dateien des Geräts weiterhin Zugangsdaten erhalten und damit in Ihrem Namen handeln.
 3. **Ändern Sie Ihr Passwort.** Geben Sie unter **Password** ein neues Passwort ein und klicken Sie auf **Change Password**. Das beendet jede andere Sitzung und macht alle Zugangsdaten von Apps und jedes Diensttoken ungültig, auch jene, die der Dieb in der Zwischenzeit erstellt hat.
 4. **Überprüfen Sie Ihr Konto.** Stellen Sie sicher, dass die E-Mail-Adresse, die Passkeys und die verknüpften Konten Ihnen gehören, dass **Sessions** nur die Sitzung mit der Markierung **This session** zeigt und dass Sie jeden Rechner unter **Workers** kennen.
 5. **Beenden Sie den Zugriff, den LeapMux nicht kontrolliert.** Auf dem Gerät befanden sich auch SSH-Schlüssel, Git-Token und die Anmeldungen Ihrer Coding-Agents. Widerrufen Sie alle diese Zugangsdaten beim jeweiligen Anbieter und entfernen Sie den SSH-Schlüssel des Geräts von Ihren anderen Rechnern.
@@ -40,7 +40,7 @@ Die Festplatte eines gestohlenen Workers enthält Unterhaltungen und Terminalaus
 | Eine App überall | **Preferences → Apps → Disconnect** | |
 | Einen Ihrer Browser oder LeapMux Desktop auf einem Computer | **Preferences → Account → Sessions → Sign Out** | `leapmux auth revoke-session <session>` |
 | Alle Ihre anderen Browser und Desktop-Apps | **Preferences → Account → Sessions → Sign Out All Others** | |
-| Alle Ihre Browser und Apps, mit Ausnahme der Anmeldung, die Sie gerade verwenden | **Preferences → Account → Change Password** | `leapmux auth change-password` |
+| Alle Ihre Browser und Apps, mit Ausnahme des Browsers oder der App, die Sie gerade verwenden | **Preferences → Account → Change Password** | `leapmux auth change-password` |
 | Einen Worker | **Deregister…** im Menü des Rechners | `leapmux worker deregister <worker>` |
 | Einen Browser eines anderen Benutzers | | `leapmux admin session revoke <session>` |
 | Alle Browser und Apps eines Benutzers | | `leapmux admin session revoke-user <user>` |
@@ -49,9 +49,9 @@ Die Festplatte eines gestohlenen Workers enthält Unterhaltungen und Terminalaus
 
 Der Zugriff endet sofort. Der Hub schließt auch jede offene Verbindung, die die betroffenen Zugangsdaten verwendet. Eine App kann daher nicht über einen Kanal weiterlesen, den sie vorher geöffnet hat. Eine Änderung durch `leapmux recover` erreicht einen laufenden Hub innerhalb weniger Sekunden.
 
-- **Ein neues Passwort** entfernt Ihre Passkeys nicht. Es beendet auch keinen Worker, denn ein Worker hat eigene Zugangsdaten.
+- **Ein neues Passwort** entfernt Ihre Passkeys nicht. Es beendet auch nicht den Zugriff eines Workers, denn ein Worker hat eigene Zugangsdaten.
 - **Das Entfernen eines Passkeys** beendet keine Anmeldung, die mit diesem Passkey bereits erfolgt ist. Beenden Sie diese Anmeldung unter **Sessions**.
-- **Das Ende einer Sitzung** entfernt weder das Passwort noch den Passkey, mit dem sie begonnen hat. Wer eines davon hat, kann sich erneut anmelden. Nach einem Diebstahl reicht dieser Schritt daher nicht aus.
+- **Das Beenden einer Sitzung** entfernt weder das Passwort noch den Passkey, mit dem sie gestartet wurde. Wer eines davon hat, kann sich erneut anmelden. Nach einem Diebstahl reicht dieser Schritt daher nicht aus.
 
 ## Verwandte Seiten {#related}
 

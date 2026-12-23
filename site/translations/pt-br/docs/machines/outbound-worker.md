@@ -25,13 +25,13 @@ Os dois lados se conectam ao Hub, e o Hub retransmite o tráfego criptografado e
 ## Antes de começar {#before-you-start}
 
 - **Um Hub que a máquina consiga acessar.** É uma destas duas opções:
-  - **Um Hub em um servidor,** no qual você tem uma conta. Você pode usar a nova máquina também enquanto o seu próprio computador está desligado. A página [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/) mostra como configurar um.
+  - **Um Hub em um servidor,** no qual você tem uma conta. Você pode usar a nova máquina também enquanto o seu próprio computador está desligado. A página [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/) mostra como configurar um Hub.
   - **O LeapMux no seu próprio computador,** no modo Solo. Primeiro, [adicione um endereço de rede](/docs/machines/phone-and-other-devices/) que a nova máquina consiga abrir. Você pode usar a nova máquina somente enquanto o LeapMux está em execução no seu computador.
 - **O comando `leapmux`** na nova máquina. Consulte [Instalar o LeapMux](/docs/getting-started/installation/). O script de instalação sugere que você rode `leapmux up`. Não rode esse comando nela, porque ele inicia um segundo LeapMux.
-- **O seu agente de programação** na nova máquina, por exemplo, `claude` ou `codex`, com o login já feito nela.
+- **O seu agente de programação** na nova máquina, por exemplo, `claude` ou `codex`. Você já fez login nele nessa máquina.
 - **Uma conta do sistema operacional que não seja `root`** e que não possa usar `sudo` sem uma senha. Um agente pode fazer tudo o que essa conta pode fazer. A seção [O que um agente pode acessar](/docs/security/trust-model/#what-an-agent-can-reach) mostra como verificar a conta.
 
-Na nova máquina, verifique se o Hub responde. Escreva o endereço do seu próprio Hub. No Windows, escreva `curl.exe` em vez de `curl`:
+Na nova máquina, verifique se o Hub responde. Use o endereço do seu próprio Hub. No Windows, use `curl.exe` em vez de `curl`:
 
 ```bash
 curl -sI https://hub.example.com/

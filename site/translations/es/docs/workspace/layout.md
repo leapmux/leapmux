@@ -15,7 +15,7 @@ LeapMux conserva la disposición de cada workspace. Muestra la misma disposició
 ## Colocar dos pestañas una junto a otra {#put-two-tabs-side-by-side}
 
 1. Haga clic en **Split Vertically**, en el extremo derecho de la barra de pestañas. A la derecha se abre un tile nuevo con el texto “No tabs in this tile.” (no hay pestañas en este tile).
-2. Arrastre una pestaña a la barra de pestañas del tile nuevo. Para abrir allí una pestaña nueva, haga clic en el tile. En él aparece el launcher, que es el formulario para abrir una pestaña.
+2. Arrastre una pestaña a la barra de pestañas del tile nuevo. Si prefiere abrir allí una pestaña nueva, haga clic en el tile. En él aparece el launcher, que es el formulario para abrir una pestaña.
 
 El nombre de una división describe la línea divisoria:
 
@@ -26,9 +26,9 @@ El nombre de una división describe la línea divisoria:
 
 Las pestañas del tile original permanecen en el tile izquierdo o en el superior. Puede volver a dividir un tile, hasta un máximo de tres niveles. A partir de ahí, el tile ya no tiene botones de división. Una ventana flotante no tiene ese límite.
 
-{{< video-clip src="tiling-floating-layout" alt="Demostración animada: se divide un tile en dos, uno junto a otro y luego uno encima del otro, se arrastran pestañas de archivos a los tiles nuevos, se extrae la pestaña del agente a una ventana flotante, se mueve la ventana a la parte inferior derecha y se hace translúcida, se devuelve la pestaña arrastrándola y se ejecutan las pruebas en la terminal Quake" caption="Divida los tiles, mueva pestañas a ellos y muestre el agente en una ventana flotante sobre ellos." >}}
+{{< video-clip src="tiling-floating-layout" alt="Demostración animada: se divide un tile en dos, uno junto a otro y luego uno encima del otro, se arrastran pestañas de archivos a los tiles nuevos, se extrae la pestaña del agente a una ventana flotante, se mueve la ventana a la parte inferior derecha y se hace translúcida, se devuelve la pestaña arrastrándola y se ejecutan las pruebas en la terminal Quake" caption="Divida los tiles, mueva pestañas a los tiles nuevos y muestre el agente en una ventana flotante por encima." >}}
 
-Un tile de menos de 172 píxeles de ancho tiene un solo botón **`…`** en lugar de los demás. Su menú abre una pestaña nueva, divide o cierra el tile y contiene **Make a 2×2 Grid**. No tiene ningún comando para extraer una pestaña. Para ello, presione `⇧⌘O` / `Ctrl+Shift+O`.
+Un tile de menos de 172 píxeles de ancho tiene un solo botón **`…`** en lugar de los demás. Su menú abre una pestaña nueva, divide o cierra el tile y contiene **Make a 2×2 Grid**. No tiene ningún comando para sacar una pestaña a una ventana flotante. Para ello, presione `⇧⌘O` / `Ctrl+Shift+O`.
 
 ## Cambiar el tamaño de un tile {#change-the-size-of-a-tile}
 
@@ -41,14 +41,14 @@ Una cuadrícula divide un tile en filas y columnas en un solo paso.
 1. Haga clic en **Make Grid**, en el extremo derecho de la barra de pestañas.
 2. Haga clic en la celda que indica el tamaño, por ejemplo, 2 × 2. Para una cuadrícula mayor, escriba el número de filas y de columnas, hasta 20 de cada una, y haga clic en **Create**.
 
-{{< screenshot src="tile-grid-popover" alt="Selector de cuadrícula de 6 por 9 celdas con 3 por 4 celdas seleccionadas, y dos cuadros para las filas y las columnas con un botón Create" caption="Seleccione el tamaño con el puntero, o escriba las filas y las columnas." >}}
+{{< screenshot src="tile-grid-popover" alt="Selector de cuadrícula de 6 por 9 celdas con 3 por 4 celdas seleccionadas, y dos campos para las filas y las columnas con un botón Create" caption="Seleccione el tamaño con el puntero, o escriba las filas y las columnas." >}}
 
 Las pestañas del tile original pasan a la celda superior izquierda. Las demás celdas quedan vacías.
 
 ## Cerrar un tile {#close-a-tile}
 
 1. Haga clic en **Close Tile**, en el extremo derecho de la barra de pestañas. Una cuadrícula tiene un único botón **Close Grid** en su celda superior derecha. Este botón cierra toda la cuadrícula.
-2. Si el tile tiene pestañas, se abre el cuadro de diálogo **Close Tabs**. Elija qué ocurre con ellas:
+2. Si el tile tiene pestañas, se abre el cuadro de diálogo **Close Tabs**. Elija qué hacer con ellas:
    - **Move Tabs** conserva las pestañas. Pasan al tile contiguo o al único tile que reemplaza a la cuadrícula.
    - **Close N Tabs** cierra las pestañas. Esto detiene sus agentes y shells.
 
@@ -63,21 +63,21 @@ Una ventana flotante muestra una pestaña sobre los tiles, dentro de la ventana 
 1. Seleccione la pestaña.
 2. Haga clic en **Pop Out to Floating Window**, en el extremo derecho de la barra de pestañas, o presione `⇧⌘O` / `Ctrl+Shift+O`.
 
-Para devolver la pestaña, haga clic en **Pop In to Main Window** o vuelva a presionar las mismas teclas mientras la ventana flotante tiene el foco.
+Para devolver la pestaña a la ventana principal, haga clic en **Pop In to Main Window** o vuelva a presionar las mismas teclas mientras la ventana flotante tenga el foco.
 
 | Para | Haga esto |
 | --- | --- |
-| Mover la ventana | Arrastre su barra de título. La ventana se ajusta a un borde cercano. |
+| Mover la ventana | Arrastre su barra de título. Si la acerca a un borde, la ventana se adhiere a él. |
 | Cambiar su tamaño | Arrastre un borde o una esquina |
 | Hacerla transparente | Gire la rueda de desplazamiento sobre su barra de título, hasta un mínimo del 20 % de opacidad |
 | Mostrar varias pestañas en ella | Arrastre pestañas a su barra de pestañas o divídala |
 | Cerrarla | Haga clic en **×** en su barra de título. Si tiene pestañas, elija entre **Move Tabs** y **Close N Tabs**. |
 
-Cuando mueve la última pestaña fuera de una ventana flotante, la ventana se cierra.
+Cuando saca la última pestaña de una ventana flotante, la ventana se cierra.
 
 ## Usar el launcher en un tile pequeño {#use-the-launcher-in-a-small-tile}
 
-Un tile vacío muestra el launcher cuando hace clic en el tile. Un tile pequeño no tiene espacio para el formulario, así que muestra solo los botones **Agent**, **Terminal** y **Browser**. Un tile muy pequeño, o un tile cuyo formulario ya empezó a rellenar, muestra un solo botón: **New Tab** o **Resume Draft**. Haga clic en un botón, y LeapMux abre el formulario sobre todos los tiles. Presione `Esc` o haga clic en **Exit Full View** para volver al tile.
+Al hacer clic en un tile vacío, aparece el launcher. Un tile pequeño no tiene espacio para el formulario, así que muestra solo los botones **Agent**, **Terminal** y **Browser**. Un tile muy pequeño, o un tile cuyo formulario usted ya empezó a rellenar, muestra un solo botón: **New Tab** o **Resume Draft**. Haga clic en un botón, y LeapMux abre el formulario sobre todos los tiles. Presione `Esc` o haga clic en **Exit Full View** para volver al tile.
 
 Para usar el formulario grande en cualquier tile, presione `⇧⌘F` / `Ctrl+Shift+F`.
 

@@ -3,7 +3,7 @@ title: "CLI 참조"
 description: "모든 leapmux 명령에 공통으로 적용되는 내용을 찾아봅니다. 짧은 이름, 전역 플래그, 종료 코드, Hub를 찾는 방법, 환경 변수, 사용하는 파일을 정리했습니다."
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 이 페이지에는 모든 `leapmux` 명령에 공통으로 적용되는 내용이 나와 있습니다. 명령 하나의 인수와 플래그는 [명령 참조](/docs/reference/commands/)에서 확인하세요. 명령을 처음 배운다면 [명령줄 사용하기](/docs/cli/cli-guide/)부터 읽으세요.
@@ -14,7 +14,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 
 | 그룹 | 명령 | 참조 |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [workspace와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [artifact](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspace와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [artifact](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/) |
 | Files & Git | `file`, `git`, `worktree` | [Git과 파일](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [레이아웃과 창](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [인증과 세션](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [개발자 도구](/docs/reference/commands/devtools/) |
@@ -31,13 +31,13 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | 플래그 | 기본값 | 하는 일 |
 |---|---|---|
 | `--hub <url>` | [Hub 결정 순서](#hub-resolution-order) 참고 | 이 Hub를 사용합니다. |
-| `--ssh <target>` | 없음 | 이 컴퓨터를 [SSH로](/docs/cli/remote-commands/) 사용합니다. 저장된 호스트, `~/.ssh/config`의 호스트, `user@host[:port]`, `ssh://…` 중 하나를 지정합니다. |
+| `--ssh <target>` | 없음 | 지정한 컴퓨터를 [SSH로](/docs/cli/remote-commands/) 사용합니다. 저장된 호스트, `~/.ssh/config`의 호스트, `user@host[:port]`, `ssh://…` 중 하나를 지정합니다. |
 | `--via-worker <worker>` | 명령이 선택 | `ssh`를 실행할 Worker를 선택합니다. |
 | `--json` | 꺼짐 | 결과마다 JSON을 한 줄씩 출력합니다. |
 | `--format <format>` | `text` | `text`, `json`, `ndjson`, `tsv` 중 하나입니다. |
 | `-q`, `--quiet` | 꺼짐 | ID만 한 줄에 하나씩 출력합니다. |
 | `--fields <names>` | 전체 | 쉼표로 구분해 지정한 열이나 필드만 출력합니다. |
-| `--no-header` | 꺼짐 | 표의 머리글 줄을 생략합니다. |
+| `--no-header` | 꺼짐 | 표의 헤더 줄을 생략합니다. |
 | `-w`, `--wide` | 꺼짐 | 전체 ID와 긴 값을 줄이지 않고 출력합니다. |
 | `--color <when>` | `auto` | `auto`, `always`, `never` 중 하나입니다. |
 | `-v`, `--version` | | 프로그램의 버전을 출력합니다. 이 플래그는 `leapmux` 자체에만 쓸 수 있습니다. |
@@ -75,7 +75,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | 종료 코드 | 오류의 `code` | 의미 | 조치 |
 |---|---|---|---|
 | 0 | | 성공 | 계속 진행하세요. |
-| 1 | `invalid_argument`, `conflict`, `internal`, `version_mismatch` | Hub, Worker, 또는 검사가 요청을 거부했거나, 그곳에서 오류가 발생했습니다. | 메시지를 읽으세요. `conflict`이면 현재 상태를 확인하세요. 같은 `--request-id`를 다른 메시지에 써도 `conflict`가 발생합니다. |
+| 1 | `invalid_argument`, `conflict`, `internal`, `version_mismatch` | Hub, Worker 또는 검사에서 요청을 거부했거나, Hub나 Worker에서 오류가 발생했습니다. | 메시지를 읽으세요. `conflict`이면 현재 상태를 확인하세요. 같은 `--request-id`를 다른 메시지에 써도 `conflict`가 발생합니다. |
 | 2 | `usage` | 명령줄이 잘못되었거나 필수 항목을 선택하지 않았습니다. LeapMux는 아무것도 보내지 않았습니다. | 명령을 고치세요. |
 | 3 | `not_logged_in`, `permission_denied` | 유효한 로그인이 없거나 권한이 부족합니다. | 다시 로그인하거나, 권한이 더 많은 토큰을 사용하세요. |
 | 4 | `not_found`, `ambiguous_target` | 일치하는 대상이 없거나 둘 이상입니다. | ID를 사용하세요. |
@@ -88,14 +88,14 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | 7 | `worker_offline`, `unavailable` | 지금은 Hub나 Worker를 사용할 수 없습니다. `retryable`은 `true`입니다. | 나중에 다시 시도하세요. |
 | 7 | | `worktree overlap`, `verify`, `cancel`: 결과에 일부 checkout이나 컴퓨터가 빠져 있습니다. | 결과에서 포함된 범위를 확인하세요. |
 | 8 | | `daemon <mode> status`에서만 사용합니다. 서비스가 중지되어 있습니다. | |
-| 130 | | `Ctrl+C`를 눌렀습니다. `leapmux events`는 이 경우에 0으로 종료됩니다. | |
+| 130 | | `Ctrl+C`를 눌렀습니다. `leapmux events`는 이 경우에 종료 코드 0으로 종료됩니다. | |
 
 다음 두 명령은 다른 코드도 반환합니다.
 
-- `worker exec`는 실행한 프로그램의 종료 코드로 종료됩니다. `--json`을 지정하면 프로그램이 실패했을 때 1로 종료됩니다.
-- `daemon <mode> status`는 서비스가 실행 중이면 0으로 종료됩니다. Worker가 지금 Hub에 연결되어 있지 않아도 마찬가지입니다. 서비스가 실패했거나 응답하지 않으면 1로 종료됩니다.
+- `worker exec`는 실행한 프로그램의 종료 코드로 종료됩니다. `--json`을 지정하면 프로그램이 실패했을 때 종료 코드 1로 종료됩니다.
+- `daemon <mode> status`는 서비스가 실행 중이면 종료 코드 0으로 종료됩니다. Worker가 지금 Hub에 연결되어 있지 않아도 마찬가지입니다. 서비스가 실패했거나 응답하지 않으면 종료 코드 1로 종료됩니다.
 
-`browser` 명령은 Worker가 브라우저를 다운로드하는 동안에도, Worker에 작동하는 브라우저가 없을 때도 7로 종료됩니다.
+`browser` 명령은 Worker가 브라우저를 다운로드하는 동안에도, Worker에 작동하는 브라우저가 없을 때도 종료 코드 7로 종료됩니다.
 
 ## Hub 결정 순서 {#hub-resolution-order}
 
@@ -124,18 +124,18 @@ Worker 하나에서 실행되는 명령은 다음 중 가장 먼저 찾은 것�
 4. `leapmux context use --ssh <host>`나 `leapmux context use --worker <worker>`로 저장한 컴퓨터
 5. 온라인 상태인 유일한 Worker
 
-`file put`과 `file get`에는 항상 `--worker`나 `--ssh`가 필요합니다. `agent search`와 `usage`는 Worker를 지정하지 않으면 온라인 상태인 자신의 모든 Worker를 읽습니다.
+`file put`과 `file get`에는 항상 `--worker`나 `--ssh`가 필요합니다. `agent search`와 `usage`는 Worker를 지정하지 않으면 온라인 상태인 자신의 모든 Worker를 조회합니다.
 
 ## 로컬 서비스 {#local-services}
 
-`leapmux daemon <mode>`는 이 컴퓨터의 LeapMux를 제어합니다. 모드는 `solo`, `hub`, `worker`, `dev` 중 하나입니다. [실행 모드](/docs/self-hosting/run-modes/)에서는 모드를 비교하고, [서비스로 실행하기](/docs/self-hosting/services/)에서는 단계를 설명합니다. 모든 플래그는 [daemon 명령](/docs/reference/commands/daemon/)과 [recover 명령](/docs/reference/commands/recover/) 페이지에 나와 있습니다.
+`leapmux daemon <mode>`는 이 컴퓨터의 LeapMux를 제어합니다. 모드는 `solo`, `hub`, `worker`, `dev` 중 하나입니다. [실행 모드](/docs/self-hosting/run-modes/)에서는 모드를 비교하고, [서비스로 실행하기](/docs/self-hosting/services/)에서는 방법을 설명합니다. 모든 플래그는 [daemon 명령](/docs/reference/commands/daemon/)과 [recover 명령](/docs/reference/commands/recover/) 페이지에 나와 있습니다.
 
 | 명령 | 하는 일 |
 |---|---|
 | `daemon <mode> start` | 서비스가 없으면 설치하고, 시작한 다음, 준비될 때까지 기다립니다. |
 | `daemon <mode> stop` | 서비스를 중지하고, 중지될 때까지 기다립니다. |
 | `daemon <mode> restart` | 중지한 다음 서비스로 다시 시작합니다. |
-| `daemon <mode> status` | 상태, 주소, 마지막 실패를 출력합니다. |
+| `daemon <mode> status` | 상태, 주소, 마지막 실패 내용을 출력합니다. |
 | `daemon <mode> logs` | 마지막으로 시작한 때의 로그를 출력합니다. `-f`를 지정하면 새 로그를 계속 출력합니다. |
 | `daemon <mode> enable` | 로그인 또는 부팅 시 시작하도록 서비스를 설치하고, 지금 시작하지는 않습니다. |
 | `daemon <mode> disable` | 서비스를 제거합니다. 먼저 중지하세요. |
@@ -169,8 +169,8 @@ Worker 하나에서 실행되는 명령은 다음 중 가장 먼저 찾은 것�
 | 명령 | 대상 Worker | 실행하는 곳 |
 |---|---|---|
 | `leapmux daemon worker deregister` | 이 컴퓨터의 Worker | Worker를 중지한 뒤 그 컴퓨터에서 실행합니다. 저장된 자격 증명도 삭제하지만, 대화는 그대로 둡니다. |
-| `leapmux worker deregister <worker>` | 자신의 Worker 중 하나 | 자신의 로그인으로 어디서나 실행합니다. |
-| `leapmux admin worker deregister <worker>` | 모든 사용자의 Worker | 관리자 계정으로 탭 밖에서 실행합니다. |
+| `leapmux worker deregister <worker>` | 자신의 Worker 중 하나 | 자신의 계정으로 로그인한 상태에서 어디서나 실행합니다. |
+| `leapmux admin worker deregister <worker>` | 어떤 사용자의 Worker든 | 관리자 계정으로 탭 밖에서 실행합니다. |
 
 ## 환경 변수 {#environment-variables}
 
@@ -180,14 +180,14 @@ Worker 하나에서 실행되는 명령은 다음 중 가장 먼저 찾은 것�
 |---|---|
 | `LEAPMUX_HUB` | `--hub`를 지정하지 않았고 명령이 탭에서 실행되지 않을 때 사용할 Hub입니다. |
 | `LEAPMUX_SSH` | `--ssh`와 `--worker`를 모두 지정하지 않았을 때 사용할 SSH 컴퓨터입니다. |
-| `LEAPMUX_CONTROL_CONFIG_DIR` | 저장된 기본값, 로그인, 키를 포함한 [명령의 모든 파일](#files-of-the-leapmux-command)을 두는 폴더입니다. |
-| `LEAPMUX_CONTROL_STATE_DIR` | 로그인과 키만 두는 폴더입니다. |
+| `LEAPMUX_CONTROL_CONFIG_DIR` | 저장된 기본값, 로그인 정보, 키를 포함한 [명령의 모든 파일](#files-of-the-leapmux-command)을 두는 폴더입니다. |
+| `LEAPMUX_CONTROL_STATE_DIR` | 로그인 정보와 키만 두는 폴더입니다. |
 | `LEAPMUX_CONTROL_NO_PROMPT` | 값이 무엇이든 설정하면 명령이 전혀 질문하지 않고, 진행 애니메이션도 표시하지 않습니다. 답이 필요하면 명령이 실패합니다. 에이전트 탭과 `CI=true`도 같은 효과가 있습니다. |
 | `LEAPMUX_FOCUS_NEW` | `1`이면 새 탭을 모두 바로 표시하고, `0`이면 백그라운드에서 엽니다. `--focus`와 `--no-focus`가 우선 적용됩니다. |
-| `LEAPMUX_NO_CONTROL_HANDOFF` | 값이 무엇이든 설정하면 탭 안의 `leapmux`가 모든 명령을 직접 실행합니다. 설정하지 않으면 다른 버전의 프로그램이 탭의 버전에 명령을 넘깁니다. |
+| `LEAPMUX_NO_CONTROL_HANDOFF` | 값이 무엇이든 설정하면 탭 안의 `leapmux`가 모든 명령을 직접 실행합니다. 설정하지 않으면 탭과 버전이 다른 프로그램은 탭의 버전과 같은 프로그램에 명령을 넘깁니다. |
 | `NO_COLOR`, `CLICOLOR_FORCE` | `--color`가 `auto`일 때 색을 끄거나 켭니다. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | [LeapMux의 폴더](#files-and-directories)를 옮깁니다. 각 값은 전체 경로여야 합니다. |
-| `LEAPMUX_RUNTIME_DIR` | 소켓을 두는 폴더입니다. LeapMux가 소켓의 경로가 너무 길다고 알리면 짧은 경로를 설정하세요. |
+| `LEAPMUX_RUNTIME_DIR` | 소켓을 두는 폴더입니다. 소켓 경로가 너무 길다는 LeapMux의 메시지가 나오면 짧은 경로를 설정하세요. |
 
 **스크립트를 자신의 로그인과 분리하려면 `LEAPMUX_CONTROL_CONFIG_DIR`만 새 폴더로 설정하세요.** `LEAPMUX_CONTROL_STATE_DIR`만으로는 충분하지 않습니다. 명령이 여전히 사용자의 `context.json`을 읽기 때문입니다. 그 파일에 Hub를 저장해 두었다면, 명령은 새로 로그인한 Hub가 아니라 저장된 Hub를 사용합니다.
 
@@ -220,14 +220,14 @@ Worker는 시작할 때 다음 변수를 읽습니다. 서비스에 변수를 �
 | `LEAPMUX_<AGENT>_DEFAULT_MODEL` | 모델을 선택하지 않았을 때 새 에이전트가 사용하는 모델입니다. `<AGENT>`는 `CLAUDE`, `CODEX`, `COPILOT`, `ANTIGRAVITY`, `GROK`, `MUSE`, `DEVIN`, `OPENCODE`, `COMMANDCODE`, `PI`, `OHMYPI`, `HERMES`, `ZCODE`, `QODER`, `DEEPSEEK_HARNESS` 중 하나입니다. |
 | `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | 추론 강도를 선택하지 않았을 때 새 에이전트가 사용하는 추론 강도입니다. 위와 같은 에이전트에 쓸 수 있습니다. Claude Code에서는 모델도 설정하거나 선택해야만 작동합니다. |
 | `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | LeapMux가 ZCode를 찾지 못할 때 쓰는 `zcode.cjs`의 경로와, 이 파일을 실행할 Node.js입니다. |
-| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | GitHub CLI 로그인이 있는 폴더의 전체 경로입니다. `leapmux worktree inspect --verbose`가 이 로그인으로 풀 리퀘스트와 그 검사 결과를 읽습니다. Worker는 이 용도로 다른 GitHub 로그인을 사용하지 않습니다. |
+| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | GitHub CLI 로그인 정보가 있는 폴더의 전체 경로입니다. `leapmux worktree inspect --verbose`가 이 로그인 정보로 풀 리퀘스트와 그 검사 결과를 읽습니다. Worker는 이 용도로 다른 GitHub 로그인 정보를 사용하지 않습니다. |
 
 `ssh`를 실행하는 프로그램, 즉 Worker나 `leapmux` 명령은 다음 변수도 읽습니다.
 
 | 변수 | 하는 일 |
 |---|---|
 | `LEAPMUX_SSH_CONFIG` | `~/.ssh/config` 대신 사용할 파일입니다. |
-| `LEAPMUX_SSH_KNOWN_HOSTS` | 알려진 호스트 키를 읽을 다른 파일입니다. |
+| `LEAPMUX_SSH_KNOWN_HOSTS` | 알려진 호스트 키에 사용할 다른 파일입니다. |
 | `LEAPMUX_SSH_WORKER_BINARY` | SSH 컴퓨터로 복사할, 이 컴퓨터에 있는 `leapmux` 프로그램입니다. |
 | `LEAPMUX_RELEASES_URL` | 릴리스 파일의 HTTPS 주소입니다. 기본값은 `https://leapmux.dev/releases`입니다. |
 | `LEAPMUX_CHANNEL` | `default`, `stable`, `prerelease` 중 하나입니다. 개발 빌드는 `prerelease`를, 릴리스는 `default`를 사용합니다. |
@@ -236,7 +236,7 @@ Hub나 Worker의 옵션 대부분에는 `LEAPMUX_HUB_`나 `LEAPMUX_WORKER_`로 �
 
 ## 파일과 디렉터리 {#files-and-directories}
 
-LeapMux는 운영체제 계정별로 LeapMux의 파일을 다음 다섯 폴더 아래에 보관합니다.
+LeapMux는 자체 파일을 운영체제 계정별로 다음 다섯 폴더 아래에 보관합니다.
 
 | 폴더 | macOS와 Linux | Windows | `XDG_*` 변수 |
 |---|---|---|---|
@@ -248,7 +248,7 @@ LeapMux는 운영체제 계정별로 LeapMux의 파일을 다음 다섯 폴더 �
 
 ### Hub와 Worker의 파일 {#files-of-a-hub-and-a-worker}
 
-`<mode>`는 `solo`, `hub`, `worker`, `dev` 중 하나입니다. `<data>`는 해당 모드의 데이터 폴더입니다. `solo`와 `dev`에서는 데이터 폴더와 상태 폴더 안에 각각 `hub` 폴더와 `worker` 폴더가 있고, 여기에 두 부분의 파일이 들어 있습니다.
+`<mode>`는 `solo`, `hub`, `worker`, `dev` 중 하나입니다. `<data>`는 해당 모드의 데이터 폴더입니다. `solo`와 `dev`에서는 데이터 폴더와 상태 폴더 안에 각각 `hub` 폴더와 `worker` 폴더가 있고, 여기에 Hub와 Worker의 파일이 각각 들어 있습니다.
 
 | 파일 | 내용 |
 |---|---|
@@ -261,7 +261,7 @@ LeapMux는 운영체제 계정별로 LeapMux의 파일을 다음 다섯 폴더 �
 | `<data>/lifecycle/` | 잠금 파일과 실행 중인 서비스의 상태입니다. 편집하지 마세요. |
 | `<state>/<mode>/service.yaml` | 저장된 서비스 설정 |
 | `<state>/<mode>/logs/` | 이번 실행과 그 이전 10회 실행의 로그 |
-| `<state>/<mode>/pending-registration.json` | 완료되지 않은 등록이며, 개인 키가 들어 있습니다. 등록이 완료되거나 Hub가 키를 거부하면 LeapMux가 이 파일을 삭제합니다. |
+| `<state>/<mode>/pending-registration.json` | 완료되지 않은 등록 정보이며, 개인 키가 들어 있습니다. 등록이 완료되거나 Hub가 등록을 거부하면 LeapMux가 이 파일을 삭제합니다. |
 | `<state>/<mode>/cross-worker-pins.json` | 이 Worker가 신뢰하는 다른 Worker의 키 |
 | `<runtime>/…/hub.sock`, `endpoints.json` | 실행 중인 서비스의 로컬 소켓과 주소 |
 

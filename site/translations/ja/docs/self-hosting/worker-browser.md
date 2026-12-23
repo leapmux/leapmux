@@ -3,7 +3,7 @@ title: "Workerのブラウザー対応"
 description: "ブラウザータブを使えるようにマシンを準備する方法です。Workerが実行するブラウザー、各プラットフォームとコンテナーで必要なもの、ページの接続先、設定できる制限を説明します。"
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
 [ブラウザータブ](/docs/workspace/browser/)を使うには、Workerにブラウザーが必要です。最初のブラウザータブを開いたときにWorkerがブラウザーをダウンロードするため、macOSとWindows（x64）では、準備は必要ありません。Linuxでは、ブラウザーにシステムライブラリも必要です。コンテナーには、ブラウザーを含むイメージが必要です。このページでは、そのようなマシンを準備する方法、ページから接続できる範囲、制限の設定方法を説明します。
@@ -15,11 +15,11 @@ Workerは、次のいずれかのブラウザーを実行します。
 1. `--browser-executable <path>`で設定したブラウザー。
 2. 設定していない場合は、特定の1つのバージョンのChrome for Testing。Workerはこれをダウンロードし（約200 MB）、既知のSHA-256チェックサムと照合して、`~/.cache/leapmux/browser/chrome/`に保存します。Windowsでは、ディレクトリは`%LOCALAPPDATA%\leapmux\cache\browser\chrome`です。
 
-Workerが、マシンで見つけたChrome、Chromium、Edgeを実行することはありません。Chrome for Testingは独立したアプリケーションなので、組織がChromeに設定したポリシーは適用されません。
+Workerが、マシン上にあるChrome、Chromium、Edgeを実行することはありません。Chrome for Testingは独立したアプリケーションなので、組織がChromeに設定したポリシーは適用されません。
 
 ## マシンを準備する {#prepare-the-machine}
 
-| プラットフォーム | 対処 |
+| プラットフォーム | 必要な作業 |
 | --- | --- |
 | macOSと、x64のWindows | なし |
 | DebianとUbuntu（x64またはarm64） | 以下の手順に従ってください。 |
@@ -50,7 +50,7 @@ DebianとUbuntuでは、Workerのマシンで、Workerを実行するユーザ�
 
 4. 確認でサンドボックスの問題が報告された場合は、次のセクションに進みます。
 
-`install --dir <path>`を使って別のディレクトリにブラウザーをインストールする場合は、コマンドが出力するパスを`--browser-executable`にも指定してください。Workerは、そのディレクトリにあるブラウザーを自動的には見つけられません。
+`install --dir <path>`を使って別のディレクトリにブラウザーをインストールする場合は、あわせて、コマンドが出力するパスを`--browser-executable`に指定してください。Workerは、そのディレクトリにあるブラウザーを自動的には見つけられません。
 
 ### Ubuntu 23.10以降のサンドボックス {#the-sandbox-on-ubuntu-2310-and-later}
 
@@ -59,12 +59,12 @@ DebianとUbuntuでは、Workerのマシンで、Workerを実行するユーザ�
 ブラウザー用のAppArmorプロファイルで、サンドボックスを許可してください。プロファイルについては、Chromiumのガイド「[AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)」で説明されています。ブラウザーのパスにはバージョンが含まれるため、`~/.cache/leapmux/browser/chrome/`以下のすべてのバージョンを対象にしたプロファイルを作成してください。
 
 {{< callout type="warning" >}}
-**手間を省く目的でサンドボックスを無効にしないでください。** サンドボックスがないと、有害なページがブラウザーのバグを利用し、Workerのユーザーとしてコマンドを実行できます。その結果、そのユーザーのコードと認証情報を読み取られるおそれがあります。`--browser-no-sandbox`は、コンテナー内、またはサンドボックスを使えない環境に限り使ってください。
+**手間を省く目的でサンドボックスを無効にしないでください。** サンドボックスがないと、有害なページがブラウザーのバグを利用し、Workerのユーザーとしてコマンドを実行できてしまいます。その結果、そのユーザーのコードと認証情報を読み取られるおそれがあります。`--browser-no-sandbox`は、コンテナー内、またはサンドボックスを使えない環境に限り使ってください。
 {{< /callout >}}
 
 ### コンテナー {#containers}
 
-タグの末尾が`-browser`のLeapMuxイメージを使ってください。このイメージには、ブラウザー、必要なライブラリ、中国語、日本語、韓国語、絵文字のフォントが含まれています。デフォルトのコンテナーではブラウザーのサンドボックスを使えないため、このイメージではサンドボックスを無効にしています。その場合、有害なページが、コンテナー内のすべてのものにアクセスできます。「[コンテナーで実行する](/docs/self-hosting/containers/)」を参照してください。
+タグの末尾が`-browser`のLeapMuxイメージを使ってください。このイメージには、ブラウザーと必要なライブラリに加えて、中国語、日本語、韓国語、絵文字のフォントが含まれています。デフォルトのコンテナーではブラウザーのサンドボックスを使えないため、このイメージではサンドボックスを無効にしています。その場合、有害なページが、コンテナー内のすべてのものにアクセスできてしまいます。「[コンテナーで実行する](/docs/self-hosting/containers/)」を参照してください。
 
 独自のイメージでは、ブラウザーをインストールし、`--browser-no-sandbox`を指定してWorkerを実行してください。
 
@@ -79,9 +79,9 @@ DebianとUbuntuでは、Workerのマシンで、Workerを実行するユーザ�
 | 別のブラウザーを実行する | `--browser-executable <path>` |
 | 使われていないブラウザーを、15分より長く動作させておく | `--browser-idle-timeout 4h` |
 | ブラウザータブの上限（16個）を増やす、または減らす | `--browser-max-sessions 32` |
-| このMacで、ブラウザーのウィンドウを常に使えないようにする | `--browser-window off` |
+| このMacで、ブラウザーのウィンドウを一切使えないようにする | `--browser-window off` |
 
-Distributedモードでは、LeapMux Desktopが自分のコンピューターで実行するWorkerは、デフォルト値を使います。このWorkerには、ブラウザーのオプションはありません。
+Distributedモードでは、LeapMux Desktopがユーザーのコンピューターで実行するWorkerは、デフォルト値を使います。このWorkerには、ブラウザーのオプションはありません。
 
 ## ページから接続できる範囲 {#what-a-page-can-reach}
 
@@ -94,7 +94,7 @@ Distributedモードでは、LeapMux Desktopが自分のコンピューターで
 
 各ブラウザータブには、さらに3つの規則が適用されます。
 
-- **名前が指すアドレスの種類は固定されます。** 公開アドレスを指していた名前が、後で`localhost`またはプライベートネットワークを指すようになった場合、Workerは接続を拒否します。これにより、DNSリバインディングと呼ばれる攻撃を防ぎます。
+- **ホスト名が指すアドレスの種類は固定されます。** 公開アドレスを指していたホスト名が、後で`localhost`またはプライベートネットワークを指すようになった場合、Workerは接続を拒否します。これにより、DNSリバインディングと呼ばれる攻撃を防ぎます。
 - **UDPは使いません。** ブラウザーは、QUICも、WebRTCのUDP接続も使いません。
 - **ブラウザーが独自に通信することはありません。** Chrome for TestingがGoogleに対して自動的に行うリクエストを、Workerが無効にします。
 
@@ -102,7 +102,7 @@ Distributedモードでは、LeapMux Desktopが自分のコンピューターで
 
 ブラウザーは、Workerの環境変数`HTTPS_PROXY`または`HTTP_PROXY`に設定されたプロキシを使います。`localhost`とWorker自身のアドレスを除く、すべてのホストへの接続でプロキシを使います。プライベートネットワークのホストに直接接続するには、`NO_PROXY`にそのホストを列挙してください。
 
-各名前のアドレスを調べるのは、Workerではなくプロキシです。Workerはこれらのアドレスを確認できないため、ページから接続させてはならないホストを拒否するように、プロキシを設定してください。
+各ホスト名のアドレスを調べるのは、Workerではなくプロキシです。Workerはこれらのアドレスを確認できないため、ページから接続させてはならないホストを拒否するように、プロキシを設定してください。
 
 ### 別のWorkerのネットワーク {#the-network-of-another-worker}
 
@@ -124,9 +124,9 @@ macOSでは、マシンのディスプレイ上のウィンドウにページを
 
 - `auto`（デフォルト）は、LeapMux Desktopと、SoloモードおよびDevモードで、ウィンドウを使えるようにします。スタンドアロンのWorkerでは使えません。
 - `on`は、どのWorkerでもウィンドウを使えるようにします。
-- `off`は、常にウィンドウを使えないようにします。
+- `off`は、ウィンドウを一切使えないようにします。
 
-LinuxとWindowsでは、どの値を設定しても、ブラウザーのウィンドウはありません。SSHでだけ接続するMacなど、ディスプレイにログインしていないMacでは、ブラウザーはウィンドウなしで動作します。
+LinuxとWindowsでは、どの値を設定しても、ブラウザーのウィンドウはありません。SSHでだけ接続するMacなど、デスクトップにログインしていないMacでは、ブラウザーはウィンドウなしで動作します。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 
@@ -138,7 +138,7 @@ LinuxとWindowsでは、どの値を設定しても、ブラウザーのウィ�
 - **「No browser is installed, and --browser-download=false forbids the download」:** `leapmux daemon worker browser install`を実行するか、`--browser-executable`を設定してください。
 - **New Browserボタンが無効になっている:** ボタンにポインターを合わせると、理由が表示されます。LeapMuxがこのボタンを無効にするのは、ブラウザーを実行できるオンラインのWorkerが1つもない場合だけです。
 
-原因を解決したら、タブの**Check Again**をクリックしてください。
+原因を取り除いたら、タブの**Check Again**をクリックしてください。
 
 ## 関連ページ {#related}
 

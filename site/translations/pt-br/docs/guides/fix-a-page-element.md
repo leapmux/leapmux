@@ -1,6 +1,6 @@
 ---
 title: "Apontar um elemento da página para corrigi-lo"
-description: "Abra seu servidor de desenvolvimento ao lado de um agente, clique no botão ou texto errado e envie-o a ele com uma observação, a linha do código e uma imagem."
+description: "Abra seu servidor de desenvolvimento ao lado de um agente, clique no botão ou texto com erro e envie-o ao agente com uma nota, a linha do código e uma imagem."
 type: docs
 weight: 3
 source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
@@ -57,11 +57,11 @@ Selecione um elemento nessa aba, como nas etapas 3 e 4. Se a linha acima da pág
 leapmux browser picks --all --save-crops
 ```
 
-A página [Permitir que um agente use o navegador](/docs/cli/agent-browser/) lista os comandos que clicam, digitam e verificam uma página.
+A página [Permitir que um agente use o navegador](/docs/cli/agent-browser/) lista os comandos que clicam e digitam em uma página e a verificam.
 
 ## Quando a linha do código-fonte aparece {#when-the-source-line-appears}
 
-O LeapMux lê o arquivo do código-fonte e a linha na versão de desenvolvimento da página:
+O LeapMux obtém o arquivo do código-fonte e a linha a partir da versão de desenvolvimento da página:
 
 - **React e Svelte:** Nenhuma preparação é necessária.
 - **Vue:** O LeapMux mostra o arquivo. Para obter também a linha, adicione `vite-plugin-vue-inspector`.

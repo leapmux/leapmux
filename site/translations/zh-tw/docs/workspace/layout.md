@@ -1,6 +1,6 @@
 ---
 title: "Tile 與浮動視窗"
-description: "並排顯示代理程式、其差異與終端機：分割 tile、建立網格、讓分頁浮動在其他分頁上方，以及隱藏側邊欄。"
+description: "並排顯示代理程式、其變更的差異與終端機：分割 tile、建立網格、讓分頁浮動在其他分頁上方，以及隱藏側邊欄。"
 type: docs
 weight: 4
 source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
@@ -10,7 +10,7 @@ tile 是視窗中的一個區域，有自己的分頁列，一次顯示一個分
 
 LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)上顯示相同的版面配置，但手機除外：手機一次只顯示一個 tile。
 
-{{< screenshot src="tabs-tiling-layout" alt="包含三個 tile 的 workspace：左側是編碼代理程式，右上方是檔案差異，右下方是終端機" caption="分別位於三個 tile 中的代理程式、其變更的差異與終端機" >}}
+{{< screenshot src="tabs-tiling-layout" alt="包含 3 個 tile 的 workspace：左側是程式開發代理程式，右上方是檔案差異，右下方是終端機" caption="分別位於 3 個 tile 中的代理程式、其變更的差異與終端機" >}}
 
 ## 並排顯示兩個分頁 {#put-two-tabs-side-by-side}
 
@@ -24,11 +24,11 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
 | **Split Vertically** | 兩個 tile 左右並排 | `⇧⌘\` / `Ctrl+Shift+\` |
 | **Split Horizontally** | 兩個 tile 上下排列 | `⌘\` / `Ctrl+\` |
 
-原本 tile 的分頁會留在左側或上方的 tile 中。您可以再次分割 tile，最多三層。達到上限後，tile 就不會有分割按鈕。浮動視窗則沒有這項限制。
+原本 tile 的分頁會留在左側或上方的 tile 中。您可以再次分割 tile，最多 3 層。達到上限後，tile 就不會有分割按鈕。浮動視窗則沒有這項限制。
 
 {{< video-clip src="tiling-floating-layout" alt="動畫示範：先將 tile 左右分割，再上下分割，將檔案分頁拖曳到新的 tile 中，將代理程式分頁移出至浮動視窗，把該視窗移到右下方並設為半透明，以拖曳方式將分頁放回，最後在 Quake 終端機中執行測試" caption="分割 tile，將分頁移入其中，並讓代理程式浮動在上方。" >}}
 
-寬度小於 172 像素的 tile 只有一個 **`…`** 按鈕，取代其他按鈕。其選單可以開啟新分頁、分割或關閉 tile，並包含 **Make a 2×2 Grid**。選單中沒有移出分頁的命令。若要移出分頁，請按 `⇧⌘O` / `Ctrl+Shift+O`。
+寬度小於 172 像素的 tile 只有一個 **`…`** 按鈕，取代其他按鈕。其選單可以開啟新分頁、分割或關閉 tile，並包含 **Make a 2×2 Grid**。選單中沒有將分頁移出至浮動視窗的命令。若要移出至浮動視窗，請按 `⇧⌘O` / `Ctrl+Shift+O`。
 
 ## 變更 tile 的大小 {#change-the-size-of-a-tile}
 
@@ -41,7 +41,7 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
 1. 按一下分頁列右端的 **Make Grid**。
 2. 按一下代表所需大小的儲存格，例如 2 × 2。若要建立更大的網格，請輸入列數與欄數（各最多 20），然後按一下 **Create**。
 
-{{< screenshot src="tile-grid-popover" alt="6 × 9 個儲存格的網格選擇器，其中選取了 3 × 4 個儲存格，並有列數與欄數兩個方塊，以及 Create 按鈕" caption="使用滑鼠選取大小，或輸入列數與欄數。" >}}
+{{< screenshot src="tile-grid-popover" alt="6 × 9 個儲存格的網格選擇器，其中選取了 3 × 4 個儲存格，並有列數與欄數兩個輸入框，以及 Create 按鈕" caption="使用滑鼠選取大小，或輸入列數與欄數。" >}}
 
 原本 tile 的分頁會移至左上方的儲存格。其他儲存格則是空的。
 
@@ -58,7 +58,7 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
 
 浮動視窗會在 LeapMux 的視窗內，將分頁顯示在 tile 上方。
 
-{{< screenshot src="floating-window" alt="包含三個 tile 的 workspace，右下角上方有一個透明的浮動終端機視窗" caption="浮動在 tile 上方的終端機。您可以閱讀其後方的文字。" >}}
+{{< screenshot src="floating-window" alt="包含 3 個 tile 的 workspace，右下角上方有一個透明的浮動終端機視窗" caption="浮動在 tile 上方的終端機。您可以閱讀其後方的文字。" >}}
 
 1. 選取分頁。
 2. 按一下分頁列右端的 **Pop Out to Floating Window**，或按 `⇧⌘O` / `Ctrl+Shift+O`。
@@ -96,10 +96,10 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
 
 向右滑動可開啟左側邊欄，向左滑動可開啟右側邊欄。請參閱[使用手機或其他電腦](/docs/machines/phone-and-other-devices/)。
 
-{{< video-clip src="phone-agent" alt="手機瀏覽器中的 LeapMux 動畫示範：代理程式詢問要使用哪一種 jitter 策略，使用者以兩次點按回答，代理程式隨即編輯程式碼、建置模組，並在回答的最後附上 backoff 的示意圖" caption="在手機上以兩次點按回答代理程式。" >}}
+{{< video-clip src="phone-agent" alt="手機瀏覽器中的 LeapMux 動畫示範：代理程式詢問要使用哪一種 jitter 策略，使用者點按兩次回答，代理程式隨即編輯程式碼、建置模組，並在回答的最後附上 backoff 的示意圖" caption="在手機上點按兩次，即可回答代理程式。" >}}
 
 ## 相關頁面 {#related}
 
 - [分頁](/docs/workspace/tabs/)：移動、關閉與重新開啟分頁。
 - [終端機](/docs/workspace/terminals/#quake-terminal)：使用單一快速鍵，在 tile 上方顯示 shell。
-- [版面配置命令](/docs/reference/commands/layout-and-windows/)：從指令碼分割 tile 與移動視窗。
+- [版面配置命令](/docs/reference/commands/layout-and-windows/)：透過指令碼分割 tile 與移動視窗。

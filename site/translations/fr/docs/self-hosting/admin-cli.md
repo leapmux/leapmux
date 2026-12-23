@@ -8,19 +8,19 @@ source_blob: 3ed0e788b9a1e3a7cdcc1988ed019591c998b275
 
 Cette page présente les tâches courantes d’un administrateur. Elles utilisent toutes `leapmux admin`, qui agit sur un Hub en cours d’exécution depuis n’importe quel ordinateur.
 
-L’application propose une partie de ces tâches : **Preferences → Administration** permet de modifier les paramètres du Hub et ses [applications valables pour tout le Hub](/docs/self-hosting/app-authorization/). Les comptes, les sessions, les Workers d’autres personnes, les jetons et les fournisseurs d’identité nécessitent les commandes de cette page.
+L’application propose une partie de ces tâches : **Preferences → Administration** permet de modifier les paramètres du Hub et ses [applications disponibles sur tout le Hub](/docs/self-hosting/app-authorization/). Les comptes, les sessions, les Workers d’autres personnes, les jetons et les fournisseurs d’identité nécessitent les commandes de cette page.
 
-Si le Hub ne démarre pas ou si aucun administrateur ne peut se connecter à son compte, consultez plutôt la page [Récupérer l’accès](/docs/self-hosting/recover/). Pour obtenir le premier administrateur d’un nouveau Hub, consultez la section [Créer le premier administrateur](/docs/self-hosting/recover/#create-the-first-administrator).
+Si le Hub ne démarre pas ou si aucun administrateur ne peut se connecter à son compte, consultez plutôt la page [Récupérer l’accès](/docs/self-hosting/recover/). Pour créer le premier administrateur d’un nouveau Hub, consultez la section [Créer le premier administrateur](/docs/self-hosting/recover/#create-the-first-administrator).
 
 ## Se connecter {#sign-in}
 
 Ignorez cette section sur l’ordinateur qui exécute LeapMux en mode Solo. Les commandes n’y nécessitent aucune authentification.
 
 {{< callout type="warning" >}}
-Une nouvelle authentification remplace celle qui est enregistrée pour le même Hub, ainsi que ses autorisations. Si vous vous connectez avec les seules autorisations `admin:`, vos autres commandes `leapmux` cessent de fonctionner. Conservez donc l’authentification d’administrateur dans un dossier distinct, comme indiqué ici.
+Lorsque vous vous authentifiez de nouveau, les nouveaux identifiants remplacent ceux qui sont enregistrés pour le même Hub, ainsi que leurs autorisations. Si vous vous connectez avec les seules autorisations `admin:`, vos autres commandes `leapmux` cessent de fonctionner. Conservez donc les identifiants d’administrateur dans un dossier distinct, comme indiqué ici.
 {{< /callout >}}
 
-1. Dans un shell situé hors de LeapMux, créez une deuxième commande, avec ses propres paramètres et sa propre authentification. Pour la conserver, ajoutez la ligne au fichier de démarrage de votre shell :
+1. Dans un shell situé hors de LeapMux, créez une deuxième commande, avec ses propres paramètres et sa propre authentification. Pour conserver cette commande, ajoutez la ligne au fichier de démarrage de votre shell :
 
    ```bash
    alias leapmux-admin='LEAPMUX_CONTROL_CONFIG_DIR=~/.leapmux-admin leapmux'
@@ -45,7 +45,7 @@ Sur un ordinateur sans navigateur web, ajoutez `--device-code` à l’étape 2. 
 
 La suite de cette page utilise `leapmux admin`. Si vous avez créé la deuxième commande, utilisez `leapmux-admin admin`.
 
-`leapmux admin` refuse de s’exécuter dans un onglet de LeapMux, afin qu’un agent n’administre pas le Hub par accident. N’enregistrez pas d’authentification d’administrateur sous un compte qui exécute des agents, car un agent peut lire les fichiers de ce compte.
+`leapmux admin` refuse de s’exécuter dans un onglet de LeapMux, afin qu’un agent n’administre pas le Hub par accident. N’enregistrez pas d’identifiants d’administrateur sous un compte qui exécute des agents, car un agent peut lire les fichiers de ce compte.
 
 ## Modifier un paramètre {#change-a-setting}
 
@@ -91,7 +91,7 @@ leapmux admin user grant-admin alice
 leapmux admin user revoke-admin alice
 ```
 
-Un Hub conserve toujours au moins un administrateur. Il refuse de retirer le dernier. Pour retirer vos propres droits d’administrateur, ajoutez `--force`.
+Un Hub conserve toujours au moins un administrateur. Il refuse de retirer ses droits au dernier. Pour retirer vos propres droits d’administrateur, ajoutez `--force`.
 
 ## Réinitialiser un mot de passe {#reset-a-password}
 
@@ -127,12 +127,12 @@ En cas de vol, suivez les étapes de la section [Un appareil a été volé](/doc
 
 Un script, comme un job de CI, ne peut pas se connecter à un compte au moyen d’un navigateur. Un administrateur émet un jeton pour ce script avec `leapmux admin api-token issue`.
 
-La section [Créer un jeton](/docs/guides/run-in-ci/#1-create-a-token) de la page « Exécuter des agents depuis la CI » contient les commandes. Elles conviennent à tout script si vous modifiez le compte, le nom et les autorisations. Elles utilisent une authentification distincte, car `leapmux-admin` ne dispose que d’autorisations `admin:`, et une authentification ne peut pas émettre un jeton qui autorise davantage qu’elle-même.
+La section [Créer un jeton](/docs/guides/run-in-ci/#1-create-a-token) de la page « Exécuter des agents depuis la CI » contient les commandes. Elles conviennent à tout script si vous modifiez le compte, le nom et les autorisations. Elles utilisent des identifiants distincts, car `leapmux-admin` ne dispose que d’autorisations `admin:`, et des identifiants ne permettent pas d’émettre un jeton doté de plus d’autorisations qu’eux-mêmes.
 
 Les règles suivantes s’appliquent :
 
-- **Compte :** un jeton n’atteint que les Workers et les workspaces de son propre compte. Un nouveau compte, comme `ci-bot`, n’a aucun Worker : son jeton n’atteint donc rien. Enregistrez d’abord un Worker avec ce compte.
-- **Durée de vie :** définissez toujours `--ttl`, la durée de vie en secondes. Le jeton ne se renouvelle pas de lui-même. Si le mot de passe du compte change, le jeton n’est plus valide. Sans `--ttl`, il reste valide aussi longtemps que votre propre authentification peut encore durer, soit {{< duration absolute-cap >}} au maximum. En mode Solo uniquement, un jeton sans `--ttl` est valide pendant {{< duration access-token >}} et dispose d’un jeton d’actualisation pour l’[API OAuth](/docs/reference/oauth-api/#refresh-a-token).
+- **Compte :** un jeton ne donne accès qu’aux Workers et aux workspaces de son propre compte. Un nouveau compte, comme `ci-bot`, n’a aucun Worker : son jeton ne donne donc accès à rien. Enregistrez d’abord un Worker avec ce compte.
+- **Durée de vie :** définissez toujours `--ttl`, la durée de vie en secondes. Le jeton ne se renouvelle pas de lui-même. Si le mot de passe du compte change, le jeton n’est plus valide. Sans `--ttl`, il reste valide aussi longtemps que votre propre session peut encore durer, soit {{< duration absolute-cap >}} au maximum. En mode Solo uniquement, un jeton sans `--ttl` est valide pendant {{< duration access-token >}} et dispose d’un jeton d’actualisation pour l’[API OAuth](/docs/reference/oauth-api/#refresh-a-token).
 - **Autorisations :** n’accordez que ce dont le script a besoin. La page [Autorisation des applications](/docs/self-hosting/app-authorization/) décrit chaque autorisation. Sans `--scope`, le jeton reçoit toutes les autorisations, sauf les autorisations `admin:` et `worker:setup`.
 - **Utilisation :** le script se connecte avec `leapmux auth login --hub <url> --with-token`. Cette commande lit le jeton sur l’entrée standard.
 - **Fin :** le script ne doit pas exécuter `leapmux auth logout`, car cette commande invalide le jeton sur le Hub.
@@ -169,7 +169,7 @@ leapmux admin rate-limit set login_anonymous --max-attempts 5 --window 900
 
 ## Comment écrire un ID {#how-to-write-an-id}
 
-- **Un utilisateur :** le nom d’utilisateur, l’ID, ou au moins les 4 premiers caractères de l’ID. `username:<name>` et `id:<id>` n’acceptent que l’un ou l’autre.
+- **Un utilisateur :** le nom d’utilisateur, l’ID, ou au moins les 4 premiers caractères de l’ID. `username:<name>` et `id:<id>` n’acceptent chacun qu’une seule de ces formes.
 - **Une application, un fournisseur d’identité ou un jeton d’API :** l’ID, au moins ses 4 premiers caractères, ou le nom.
 - **Un Worker, une session, une clé d’enregistrement ou un jeton de délégation :** l’ID, ou au moins ses 4 premiers caractères. Un nom n’est pas accepté ici.
 

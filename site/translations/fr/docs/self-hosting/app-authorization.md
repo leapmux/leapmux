@@ -6,7 +6,7 @@ weight: 10
 source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
 ---
 
-Cette page indique à un administrateur comment enregistrer une application pour tous les utilisateurs du Hub, comment la limiter et comment y mettre fin. Une application est un programme qui utilise le compte d’une personne une fois que cette personne l’a autorisé. La commande `leapmux` et LeapMux Desktop fonctionnent aussi de cette manière.
+Cette page indique à un administrateur comment enregistrer une application pour tous les utilisateurs du Hub, comment la limiter et comment mettre fin à son accès. Une application est un programme qui utilise le compte d’une personne une fois que cette personne l’a autorisé. La commande `leapmux` et LeapMux Desktop fonctionnent aussi de cette manière.
 
 - Pour autoriser ou déconnecter une application pour votre propre compte, consultez la page [Compte et applications connectées](/docs/preferences/account/#connected-apps).
 - Pour écrire une application, consultez la page [Créer une application qui utilise LeapMux](/docs/guides/build-an-app/).
@@ -28,9 +28,9 @@ Pour une autre personne, une application privée n’existe pas. Le Hub ne la r�
 3. Saisissez les adresses de redirection, une par ligne. Le Hub ne renvoie les utilisateurs que vers ces adresses. La page [API OAuth](/docs/reference/oauth-api/#redirect-addresses) en donne les règles.
 4. Choisissez le type. **Public** convient à un programme que les utilisateurs installent. **Confidential** convient à un serveur capable de garder un secret.
 5. Choisissez les autorisations que l’application peut demander. Lorsqu’une autorisation en inclut une autre, le formulaire sélectionne aussi cette autre autorisation et la verrouille. Pour retirer cette dernière, décochez d’abord l’autorisation qui l’inclut.
-6. Cliquez sur **Register**. Pour une application Confidential, copiez le secret à ce moment-là, puis cliquez sur **Done**. Le Hub ne peut plus afficher ce secret ensuite.
+6. Cliquez sur **Register**. Pour une application Confidential, copiez immédiatement le secret, puis cliquez sur **Done**. Le Hub ne peut plus afficher ce secret ensuite.
 
-L’application apparaît dans la liste avec son ID client. Communiquez cet ID au développeur. Pour modifier l’application par la suite, cliquez sur **Edit** à côté d’elle.
+L’application apparaît dans la liste avec son ID client. Communiquez cet ID au développeur. Pour modifier l’application par la suite, cliquez sur **Edit** à côté de l’application.
 
 La même opération avec une commande :
 
@@ -69,7 +69,7 @@ Ce tableau contient le texte qu’une personne lit lorsque l’application deman
 | `artifact:read` | Read your saved artifacts and their revision history. (Lire vos artifacts enregistrés et l’historique de leurs révisions.) | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publier, réviser, lier, masquer ou restaurer vos artifacts enregistrés, et ouvrir ou fermer les onglets qui les affichent.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Lire la sortie de vos sessions de terminal.) | `worker:read` |
-| `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (Ouvrir et contrôler vos sessions de terminal, y compris exécuter des commandes arbitraires.) | `terminal:read`, `worker:exec` |
+| `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (Ouvrir et contrôler vos sessions de terminal, y compris l’exécution de commandes arbitraires.) | `terminal:read`, `worker:exec` |
 | `file:read` | Browse and read files on your machines. (Parcourir et lire les fichiers de vos machines.) | `worker:read` |
 | `file:write` | Create and replace files on your machines. (Créer et remplacer des fichiers sur vos machines.) | `file:read` |
 | `git:read` | Read the git state of your repositories: status, branches, diffs and history. (Lire l’état Git de vos dépôts : statut, branches, diffs et historique.) | `worker:read` |
@@ -78,7 +78,7 @@ Ce tableau contient le texte qu’une personne lit lorsque l’application deman
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests. (Voir les pages de vos onglets de navigateur, y compris leur texte, leurs captures d’écran, les messages de la console et les requêtes réseau.) | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them. (Prendre le contrôle de vos onglets de navigateur, y ouvrir des pages, cliquer, saisir du texte, téléverser des fichiers et exécuter des scripts.) | `browser:read` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential. (Lire les données d’administration de ce Hub : tous les comptes, paramètres, Workers et identifiants.) | |
-| `admin:users` | Administer every account on this hub, including resetting passwords. (Administrer tous les comptes de ce Hub, y compris réinitialiser les mots de passe.) | `admin:read` |
+| `admin:users` | Administer every account on this hub, including resetting passwords. (Administrer tous les comptes de ce Hub, y compris la réinitialisation des mots de passe.) | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. (Modifier les paramètres de ce Hub, y compris sa politique de sécurité et ses fournisseurs d’identité.) | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. (Administrer tous les Workers de ce Hub.) | `admin:read` |
 | `admin:apps` | Register, edit, vouch, retire and delete the hub's app registrations. (Enregistrer et modifier les applications du Hub, s’en porter garant, les mettre hors service et supprimer leur enregistrement.) | `admin:read` |
@@ -89,9 +89,9 @@ Deux actions dans un [onglet de navigateur](/docs/cli/agent-browser/) nécessite
 
 ## Se porter garant d’une application {#vouch-for-an-app}
 
-{{< screenshot src="oauth-consent" alt="La page Authorize an unverified app? pour une application nommée Deploy Bot. Elle affiche un avertissement rouge, le compte, l’adresse à laquelle l’application revient, et une liste d’autorisations cochées. Les boutons sont Deny et Allow." caption="Ce que voit un utilisateur lorsque personne ne s’est porté garant de l’application." >}}
+{{< screenshot src="oauth-consent" alt="La page Authorize an unverified app? pour une application nommée Deploy Bot. Elle affiche un avertissement rouge, le compte, l’adresse de retour de l’application, et une liste d’autorisations cochées. Les boutons sont Deny et Allow." caption="Ce que voit un utilisateur lorsque personne ne s’est porté garant de l’application." >}}
 
-Tout nouvel enregistrement est non vérifié. La page de consentement affiche alors un avertissement, et n’affiche pas l’icône de l’application. Lorsque vous savez qui gère l’application et ce qu’elle fait, cliquez sur **Vouch** à côté d’elle, ou exécutez :
+Tout nouvel enregistrement est non vérifié. La page de consentement affiche alors un avertissement, et n’affiche pas l’icône de l’application. Lorsque vous savez qui gère l’application et ce qu’elle fait, cliquez sur **Vouch** à côté de l’application, ou exécutez :
 
 ```bash
 leapmux admin app verify <client-id>
@@ -99,7 +99,7 @@ leapmux admin app verify <client-id>
 
 L’avertissement disparaît, et la liste des applications indique qui s’est porté garant. Pour revenir sur cette décision, cliquez sur **Withdraw Vouch**, ou exécutez `leapmux admin app unverify <client-id>`.
 
-## Permettre à une application de demander une élévation {#let-an-app-ask-for-elevation}
+## Permettre à une application de demander une élévation de privilèges {#let-an-app-ask-for-elevation}
 
 Une action sensible nécessite une [élévation de privilèges](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) : une personne prouve de nouveau son identité dans un navigateur. Par défaut, une nouvelle application ne peut pas la demander. Si une application de confiance en a besoin, cliquez sur **Allow Step-Up**, ou exécutez :
 
@@ -108,12 +108,12 @@ leapmux admin app allow-elevation <client-id>
 ```
 
 {{< callout type="warning" >}}
-Après la confirmation d’une personne, l’application peut utiliser toutes ses autorisations pour des actions sensibles pendant {{< duration elevation-window >}}. Chaque utilisation prolonge cette durée, jusqu’à {{< duration elevation-cap >}} au total. Associée à `account:write`, l’élévation permet aussi de modifier le mot de passe.
+Une fois que l’utilisateur a confirmé son identité, l’application peut utiliser toutes ses autorisations pour des actions sensibles pendant {{< duration elevation-window >}}. Chaque utilisation prolonge cette durée, jusqu’à {{< duration elevation-cap >}} au total. Associée à `account:write`, l’élévation permet aussi de modifier le mot de passe.
 {{< /callout >}}
 
-**Refuse Step-Up**, ou `leapmux admin app deny-elevation <client-id>`, annule cette possibilité. Une élévation en cours prend également fin à la requête suivante de l’application.
+**Refuse Step-Up**, ou `leapmux admin app deny-elevation <client-id>`, retire cette possibilité à l’application. Une élévation en cours prend également fin à la requête suivante de l’application.
 
-## Mettre fin à une application {#end-an-app}
+## Mettre fin à l’accès d’une application {#end-an-app}
 
 - **Retire** met fin à l’enregistrement et invalide tous ses identifiants, pour toutes les personnes du Hub. Utilisez cette action lorsque vous ne faites plus confiance à une application. Elle ne nécessite pas d’élévation, et vous pouvez donc l’effectuer immédiatement.
 
@@ -131,7 +131,7 @@ Vous ne pouvez ni mettre hors service, ni supprimer, ni modifier les trois appli
 
 ## Permettre aux applications de s’enregistrer elles-mêmes {#let-apps-register-themselves}
 
-Certains programmes s’enregistrent eux-mêmes auprès du Hub (RFC 7591). Cette possibilité est désactivée, car toute personne qui peut atteindre le Hub pourrait alors créer une application dont le nom semble digne de confiance. Si vous en avez besoin, activez-la :
+Certains programmes s’enregistrent eux-mêmes auprès du Hub (RFC 7591). Cette possibilité est désactivée, car toute personne qui peut accéder au Hub pourrait alors créer une application dont le nom semble digne de confiance. Si vous en avez besoin, activez-la :
 
 ```bash
 leapmux admin settings set open_app_registration true

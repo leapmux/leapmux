@@ -1,6 +1,6 @@
 ---
 title: "访问另一台机器上的服务"
-description: "使用 LeapMux Desktop 或 leapmux tunnel 命令，在您自己电脑的端口上打开另一台机器的数据库、开发服务器或 SSH。"
+description: "使用 LeapMux Desktop 或 leapmux tunnel 命令，通过您自己电脑上的端口访问另一台机器上的数据库、开发服务器或 SSH。"
 type: docs
 weight: 7
 source_blob: 124823e34a27269d61b9b7dddd6af498589a83ed
@@ -30,7 +30,7 @@ source_blob: 124823e34a27269d61b9b7dddd6af498589a83ed
 5. 点击 **Create**。隧道会显示在机器下方，例如 `127.0.0.1:5432 → 127.0.0.1:5432`。
 6. 将您的程序连接到您自己电脑上的 `127.0.0.1:5432`。
 
-如果您的电脑已在使用该端口，请在 **Bind port** 中输入空闲的端口。**Bind address** 只接受您自己的电脑，因为隧道没有密码。如需向您的网络开放端口，请使用[命令](#from-a-shell)。
+如果您的电脑已在使用该端口，请在 **Bind port** 中输入空闲的端口。**Bind address** 只接受您自己电脑的地址，因为隧道没有密码。如需向您的网络开放端口，请使用[命令](#from-a-shell)。
 
 如需结束隧道，请右键点击它，然后选择 **Delete…**。机器菜单中的 **Delete All Desktop Tunnels…** 会结束所有隧道。退出登录或退出 LeapMux Desktop 时，隧道也会结束。
 
@@ -70,7 +70,7 @@ ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" alice
 
 ## 从 LeapMux 的标签页操作 {#from-a-tab-in-leapmux}
 
-标签页中的智能体或脚本可以运行相同的命令。此时，端口会在运行该标签页的机器上打开，而不是在您的电脑上打开。如需在您自己的电脑上获得端口，请在 LeapMux 之外的 shell 中运行命令。
+标签页中的智能体或脚本可以运行相同的命令。此时，端口会在运行该标签页的机器上打开，而不是在您的电脑上打开。如需在您自己的电脑上打开端口，请在 LeapMux 之外的 shell 中运行命令。
 
 - 只有该机器上的程序才能使用该端口。LeapMux 会拒绝 `0.0.0.0` 这样的地址。
 - 如果未指定 `--worker`，隧道会通向该标签页所在的机器。

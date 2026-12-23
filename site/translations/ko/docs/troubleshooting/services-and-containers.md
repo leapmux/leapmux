@@ -10,7 +10,7 @@ source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
 
 ## 먼저 이유 확인하기 {#read-the-reason-first}
 
-서비스가 있는 컴퓨터에서, LeapMux를 실행하는 계정으로 다음 명령을 실행하세요. 다른 [모드](/docs/self-hosting/run-modes/)라면 `hub`를 `solo`, `worker`, `dev`로 바꾸세요.
+서비스가 있는 컴퓨터에서, LeapMux를 실행하는 계정으로 다음 명령을 실행하세요. 다른 [모드](/docs/self-hosting/run-modes/)라면 `hub`를 `solo`, `worker`, `dev` 중 하나로 바꾸세요.
 
 ```bash
 leapmux daemon hub status
@@ -107,7 +107,7 @@ Docker에서는 `-p 127.0.0.1:4400:4327`처럼 호스트의 포트만 바꾸세�
 부팅 시 시작을 사용하면 서비스를 설치하고 시작할 때 `sudo`가 필요한데, 이 계정에는 이를 사용할 권한이 없습니다. `sudo` 자체가 "Sorry, user … may not run sudo"를 출력할 수도 있습니다.
 
 - **권한이 없는 계정:** 관리자에게 권한을 추가해 달라고 요청하세요. Debian과 Ubuntu에서는 `sudo usermod -aG sudo alice`가 `alice` 계정에 권한을 추가합니다. 그다음 `alice`로 다시 로그인하세요.
-- **일부러 이 권한을 없앤 Hub 계정:** [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/)를 따른 경우입니다. 권한을 되돌려주지 마세요. 대신 다른 계정으로 [컴퓨터를 다시 시작](/docs/self-hosting/services/#everyday-commands)하세요.
+- **일부러 이 권한을 없앤 Hub용 계정:** [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/)를 따른 경우입니다. 권한을 되돌려주지 마세요. 대신 다른 계정으로 [컴퓨터를 다시 시작](/docs/self-hosting/services/#everyday-commands)하세요.
 
 `sudo leapmux`는 실행하지 마세요. 실행하면 서비스가 `root`로 실행됩니다.
 
@@ -159,7 +159,7 @@ LeapMux가 3분 안에 중지되지 않았습니다. 종료가 아직 진행 중
 다른 컴퓨터의 브라우저에 "connection refused"가 표시되거나, 응답 없이 기다리기만 합니다.
 
 1. `leapmux daemon <mode> status`에 `Running`이 표시되는지 확인하세요.
-2. 주소를 확인하세요. `solo`와 `listen: 127.0.0.1:4327`로 설정된 모든 Hub는 같은 컴퓨터에서만 응답합니다.
+2. 주소를 확인하세요. `solo`, 그리고 `listen: 127.0.0.1:4327`로 설정된 모든 Hub는 같은 컴퓨터에서만 응답합니다.
    - `solo`라면 [네트워크 주소를 추가](/docs/machines/phone-and-other-devices/)하세요.
    - 프록시 뒤에 있는 Hub라면 프록시의 HTTPS 주소를 여세요.
 3. 컴퓨터의 방화벽이 그 포트를 허용하는지 확인하세요.
@@ -193,11 +193,11 @@ LeapMux가 3분 안에 중지되지 않았습니다. 종료가 아직 진행 중
 
 `solo` 모드는 컨테이너 안에서만 연결을 받습니다. 컨테이너 하나에서 Hub와 Worker를 함께 실행하려면 `LEAPMUX_MODE=dev`를 사용하세요. 모드가 `hub`나 `dev`라면 `docker ps`로 포트가 게시되어 있는지 확인하세요. 예를 들어 `127.0.0.1:4327->4327/tcp`가 표시됩니다. 이 예의 포트는 같은 컴퓨터에서만 응답합니다.
 
-### launcher에 "No agents available"이 표시될 때 {#the-launcher-shows-no-agents-available}
+### Launcher에 "No agents available"이 표시될 때 {#the-launcher-shows-no-agents-available}
 
 공식 이미지에는 코딩 에이전트가 들어 있지 않습니다. [에이전트를 추가한 이미지를 빌드하세요](/docs/self-hosting/containers/#add-a-coding-agent).
 
-### Hub가 지정한 데이터베이스 대신 SQLite를 사용할 때 {#the-hub-uses-sqlite-instead-of-my-database}
+### 지정한 데이터베이스 대신 Hub가 SQLite를 사용할 때 {#the-hub-uses-sqlite-instead-of-my-database}
 
 `LEAPMUX_HUB_STORAGE_TYPE` 같은 변수는 아무 효과가 없습니다. `storage`의 옵션은 설정 파일 `/home/leapmux/.config/leapmux/hub/hub.yaml`에서 설정하세요.
 

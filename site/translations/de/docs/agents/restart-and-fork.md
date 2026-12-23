@@ -13,13 +13,13 @@ Diese Seite zeigt, wie Sie eine neue Version eines Agents laden, wie Sie eine al
 | Eine neue Version, eine neue Anmeldung oder eine geänderte MCP-Konfiguration laden | [Neu starten](#restart-an-agent) | Derselbe Tab und dieselbe Unterhaltung |
 | Eine Unterhaltung fortsetzen, die derzeit keinen Tab hat | [Fortsetzen](#resume-an-old-session) | Ein neuer Tab mit der alten Unterhaltung |
 | Eine andere Richtung ausprobieren und die erste behalten | [Forken](#fork-a-conversation) | Ein neuer Tab mit einer Kopie der Unterhaltung |
-| Die bisherige Unterhaltung beiseitelassen und neu beginnen | Senden Sie `/clear` | Derselbe Tab mit einem leeren Kontext |
+| Die bisherige Unterhaltung verwerfen und neu beginnen | Senden Sie `/clear` | Derselbe Tab mit einem leeren Kontext |
 
-LeapMux setzt Agents auch von selbst fort. Wenn es nach einem Stopp wieder startet, zeigt jeder Agent-Tab seinen Chat, und der Agent setzt seine Unterhaltung mit Ihrer nächsten Nachricht fort. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) erklärt, was einen Agent stoppt.
+LeapMux setzt die Sitzungen von Agents auch von selbst fort. Wenn es nach einem Stopp wieder startet, zeigt jeder Agent-Tab seinen Chat, und der Agent setzt seine Unterhaltung mit Ihrer nächsten Nachricht fort. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) erklärt, was einen Agent stoppt.
 
 ## Einen Agent neu starten {#restart-an-agent}
 
-Ein Neustart beendet das Programm des Agents und startet es im selben Tab wieder. Das stoppt den Durchgang und die Hintergrundarbeit des Agents. Der Tab behält seinen Platz, seine Ordner, seine Einstellungen, seinen Chat, seinen Entwurf und seine Warteschlange.
+Ein Neustart beendet das Programm des Agents und startet es im selben Tab wieder. Das stoppt den Durchgang und die Hintergrundaufgaben des Agents. Der Tab behält seinen Platz, seine Ordner, seine Einstellungen, seinen Chat, seinen Entwurf und seine Warteschlange.
 
 1. Klicken Sie mit der rechten Maustaste auf den Tab oder öffnen Sie das Menü **+** des Composers und wählen Sie **Restart Agent…** aus. Ein Dialog öffnet sich, in dem **This tab** ausgewählt ist.
 2. Klicken Sie auf **Restart Tab**. Wenn der Agent beschäftigt ist, weist der Dialog darauf hin, und die Schaltfläche heißt **Stop Work and Restart**. Klicken Sie auf **Cancel**, um den Agent zuerst fertig arbeiten zu lassen.
@@ -28,7 +28,7 @@ LeapMux fordert den Agent auf, seine Unterhaltung fortzusetzen. Einige Agents pr
 
 Ein Hermes-Tab zeigt stattdessen **Restart Hermes Gateway…**, weil alle Hermes-Tabs denselben Hintergrunddienst verwenden. Siehe [Das Hermes-Gateway neu starten](/docs/agents/hermes-gateway/).
 
-Aktualisieren Sie einen Agent, wenn er gerade nicht arbeitet, denn eine Aktualisierung kann ein Programm ersetzen, das eine Unterhaltung verwendet. LeapMux schaltet die automatischen Aktualisierungen einiger Agents aus, während diese Agents laufen. Die [Seite des Agents](/agents/) weist darauf hin. Die anderen Agents können sich jederzeit selbst aktualisieren.
+Aktualisieren Sie einen Agent, wenn er gerade nicht arbeitet, denn eine Aktualisierung kann ein Programm ersetzen, das von einer Unterhaltung verwendet wird. LeapMux schaltet die automatischen Aktualisierungen einiger Agents aus, während diese Agents laufen. Die [Seite des Agents](/agents/) weist darauf hin. Die anderen Agents können sich jederzeit selbst aktualisieren.
 
 ### Mehrere Agents neu starten {#restart-several-agents}
 
@@ -46,7 +46,7 @@ Geben Sie auf der Befehlszeile die Agents an, die Sie neu starten möchten:
 leapmux agent restart <agent> <agent>
 ```
 
-Der Befehl lehnt einen beschäftigten Agent ab, es sei denn, Sie fügen `--allow-busy` hinzu. Er startet einen Agent nach dem anderen neu und hört beim ersten Fehlschlag auf. Die Fehlermeldung gibt dann an, welche Agents neu gestartet wurden und welche nicht.
+Der Befehl lehnt einen beschäftigten Agent ab, es sei denn, Sie fügen `--allow-busy` hinzu. Er startet einen Agent nach dem anderen neu und bricht beim ersten Fehler ab. Die Fehlermeldung gibt dann an, welche Agents neu gestartet wurden und welche nicht.
 
 ## Eine alte Sitzung fortsetzen {#resume-an-old-session}
 
@@ -61,7 +61,7 @@ Wenn die Sitzung aus einem Terminal stammt, beenden Sie den Agent dort, bevor Si
 
 Die Liste enthält höchstens die 50 neuesten Sitzungen und lässt jede Sitzung aus, die ein offener Tab verwendet. Für eine andere Sitzung wählen Sie **Enter a session ID…** aus. Wenn LeapMux keine Sitzung findet, zeigt es ein Feld für die ID und keine Liste. Bei einem Agent, der eine Sitzung in einer Datei speichert, zum Beispiel Pi, können Sie auch den Pfad der Datei eingeben.
 
-Eine fortgesetzte Sitzung startet nicht immer im Modus eines neuen Agents. Claude Code startet in **Default**, das öfter nachfragt als **Auto Mode**. Prüfen Sie den Modus unter dem Composer.
+Eine fortgesetzte Sitzung startet nicht immer im Modus eines neuen Agents. Claude Code startet im Modus **Default**, der öfter nachfragt als **Auto Mode**. Prüfen Sie den Modus unter dem Composer.
 
 ## Eine Unterhaltung forken {#fork-a-conversation}
 
@@ -71,7 +71,7 @@ Ein Fork öffnet einen zweiten Agent, der dieselbe Unterhaltung kennt. Danach si
 2. Klicken Sie mit der rechten Maustaste auf seinen Tab und wählen Sie **Fork Agent…** aus. Der Launcher öffnet sich mit den Einstellungen des Agents.
 3. Wählen Sie aus, was kopiert wird:
    - **Conversation history** kopiert die Unterhaltung und die Einstellungen. Der Fork läuft auf demselben Rechner.
-   - **Settings only** kopiert den Agent, das Modell, die Optionen und den Ordner und beginnt eine leere Unterhaltung. Diese Auswahl ist auch möglich, während der Agent beschäftigt ist, und für einen anderen Rechner.
+   - **Settings only** kopiert den Agent, das Modell, die Optionen und den Ordner und beginnt eine leere Unterhaltung. Diese Auswahl ist auch für einen anderen Rechner möglich und auch dann, wenn der Agent beschäftigt ist.
 4. Um dem Fork eigene Dateien zu geben, klicken Sie auf die Schaltfläche mit dem Git-Modus und wählen Sie **Create New Worktree** aus.
 5. Geben Sie die erste Nachricht ein und senden Sie sie.
 
@@ -94,9 +94,9 @@ Der erste Befehl kopiert die Unterhaltung in einen neuen Worktree. `--fresh` kop
 
 Der Tab zeigt den Namen des Agents und „failed to start“ (Start fehlgeschlagen) zusammen mit dem Fehler.
 
-1. Lesen Sie den Fehler. Oft steht darin, dass das Programm fehlt oder dass der Agent eine Anmeldung benötigt.
+1. Lesen Sie die Fehlermeldung. Oft steht darin, dass das Programm fehlt oder dass der Agent eine Anmeldung benötigt.
 2. Beheben Sie das Problem auf dem Rechner, auf dem der Agent läuft.
-3. Klicken Sie unter dem Fehler auf **Restart Agent…**.
+3. Klicken Sie unter der Fehlermeldung auf **Restart Agent…**.
 
 Wenn der Agent seine Unterhaltung nicht fortsetzen kann, behält LeapMux den Chat und ersetzt ihn nicht durch eine leere Sitzung. Senden Sie `/clear`, wenn Sie im selben Tab eine neue Sitzung beginnen möchten. Die Seite [Probleme mit Agents und Terminals beheben](/docs/troubleshooting/agents-and-terminals/) hilft, wenn Sie die Ursache nicht finden.
 
@@ -110,11 +110,11 @@ Ein fehlgeschlagener Start hält die Warteschlange an. Prüfen Sie die wartenden
 
 | Ergebnis | Was zu tun ist |
 | --- | --- |
-| **Skipped** | Der Tab hat sich nach der Prüfung geändert. Beginnen Sie den Neustart noch einmal. |
+| **Skipped** | Der Tab hat sich nach der Prüfung geändert. Starten Sie den Vorgang noch einmal von vorn. |
 | **Refused** | LeapMux hat diesen Tab nicht neu gestartet, zum Beispiel weil es den Rechner nicht erreichen konnte. Der Text unter dem Ergebnis nennt den Grund. |
-| **Failed** | Öffnen Sie den Tab und lesen Sie den Fehler. |
+| **Failed** | Öffnen Sie den Tab und lesen Sie die Fehlermeldung. |
 | **Unconfirmed** | LeapMux kennt das Ergebnis nicht, zum Beispiel weil die Verbindung abgebrochen ist. Prüfen Sie zuerst diesen Tab, denn der Neustart kann noch stattfinden. |
-| **Not attempted** | LeapMux hat nach einem unbestätigten Ergebnis aufgehört. Beginnen Sie den Neustart für diese Tabs noch einmal. |
+| **Not attempted** | LeapMux hat nach einem unbestätigten Ergebnis abgebrochen. Starten Sie den Vorgang für diese Tabs noch einmal von vorn. |
 
 Im Dialog sucht **Retry Checks** noch einmal nach Tabs, die LeapMux nicht prüfen konnte. Sie können die anderen auch ohne diese Tabs neu starten.
 

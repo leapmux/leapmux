@@ -19,7 +19,7 @@ O LeapMux roda vários agentes de programação lado a lado nos seus próprios c
   {{< card link="/docs/getting-started/choose-a-setup/#more-machines" title="Adicionar outra máquina" icon="server" subtitle="Rode agentes em um servidor ou em um segundo computador, por SSH ou atrás de um firewall." >}}
   {{< card link="/docs/machines/phone-and-other-devices/" title="Usar um celular ou tablet" icon="device-mobile" subtitle="Abra os mesmos agentes no navegador de outro dispositivo." >}}
   {{< card link="/docs/getting-started/migrating/" title="Migrar do tmux ou de outra ferramenta" icon="switch-horizontal" subtitle="Veja como fazer no LeapMux o que você faz hoje." >}}
-  {{< card link="/docs/cli/cli-guide/" title="Usar a linha de comando" icon="terminal" subtitle="Inicie agentes, aguarde que eles terminem e leia as respostas deles em um script." >}}
+  {{< card link="/docs/cli/cli-guide/" title="Usar a linha de comando" icon="terminal" subtitle="Inicie agentes, aguarde que eles terminem e leia as respostas deles a partir de um script." >}}
   {{< card link="/docs/guides/host-a-hub/" title="Hospedar o LeapMux para uma equipe" icon="users" subtitle="Configure um servidor com HTTPS e uma conta para cada pessoa." >}}
   {{< card link="/docs/troubleshooting/" title="Resolver um problema" icon="question-mark-circle" subtitle="Encontre o que você vê na tela e o que verificar primeiro." >}}
 {{< /cards >}}

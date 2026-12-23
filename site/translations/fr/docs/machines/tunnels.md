@@ -1,6 +1,6 @@
 ---
 title: "Accéder à un service d’une autre machine"
-description: "Ouvrez une base de données, un serveur de développement ou SSH d’une autre machine sur un port de votre ordinateur, avec LeapMux Desktop ou leapmux tunnel."
+description: "Accédez à la base de données, au serveur de développement ou au service SSH d’une autre machine par un port local, avec LeapMux Desktop ou leapmux tunnel."
 type: docs
 weight: 7
 source_blob: 124823e34a27269d61b9b7dddd6af498589a83ed
@@ -8,7 +8,7 @@ source_blob: 124823e34a27269d61b9b7dddd6af498589a83ed
 
 Un tunnel rend un port d’une autre machine disponible sur votre propre ordinateur. Utilisez-le pour connecter un client de base de données, un script ou `ssh` à un service auquel seule l’autre machine peut accéder. Le trafic passe par LeapMux avec un chiffrement de bout en bout : vous n’ouvrez donc aucun port sur l’autre machine.
 
-Pour consulter une page web sur une autre machine, vous n’avez pas besoin de tunnel. Ouvrez un [onglet de navigateur](/docs/workspace/browser/) sur cette machine, puis saisissez le port dans le champ d’adresse, par exemple `5173`.
+Pour consulter une page web servie par une autre machine, vous n’avez pas besoin de tunnel. Ouvrez un [onglet de navigateur](/docs/workspace/browser/) sur cette machine, puis saisissez le port dans le champ d’adresse, par exemple `5173`.
 
 ## Choisir une méthode {#choose-a-way}
 
@@ -17,7 +17,7 @@ Pour consulter une page web sur une autre machine, vous n’avez pas besoin de t
 | Cliquer au lieu de saisir une commande | [**Add Tunnel…** dans LeapMux Desktop](#in-leapmux-desktop) |
 | Ouvrir un port depuis un shell ou un script de votre ordinateur | [`leapmux tunnel forward`](#from-a-shell) |
 | Utiliser `ssh` avec une machine derrière un pare-feu | [`leapmux tunnel connect`](#use-ssh-through-leapmux) |
-| Donner à un agent un port d’une autre machine | [Les mêmes commandes dans un onglet](#from-a-tab-in-leapmux) |
+| Donner à un agent accès à un port d’une autre machine | [Les mêmes commandes dans un onglet](#from-a-tab-in-leapmux) |
 
 Dans un navigateur web, le menu ne contient pas **Add Tunnel…**, car une page web ne peut pas ouvrir de port sur votre ordinateur. Utilisez alors la commande.
 
@@ -58,9 +58,9 @@ Pour une machine de votre configuration SSH, utilisez `--ssh <host>` à la place
 
 Le port n’est ouvert qu’aux programmes de votre ordinateur. Pour l’ouvrir à tout votre réseau, placez une adresse au début, par exemple `0.0.0.0:8080:127.0.0.1:3000`. Le tunnel n’a pas de mot de passe : toute personne présente sur le réseau peut alors utiliser le service.
 
-### Utiliser SSH à travers LeapMux {#use-ssh-through-leapmux}
+### Utiliser SSH via LeapMux {#use-ssh-through-leapmux}
 
-`leapmux tunnel connect` connecte directement un programme à un port, sans port sur votre ordinateur. Cette commande vous connecte au serveur SSH de `build-box`, bien que vous ne puissiez pas accéder vous-même à cette machine :
+`leapmux tunnel connect` connecte directement un programme à un port, sans en ouvrir sur votre ordinateur. Cette commande vous connecte au serveur SSH de `build-box`, bien que vous ne puissiez pas accéder vous-même à cette machine :
 
 ```bash
 ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" alice@127.0.0.1
@@ -70,7 +70,7 @@ Ici, `127.0.0.1` désigne la machine elle-même, car c’est `build-box` qui ouv
 
 ## Depuis un onglet de LeapMux {#from-a-tab-in-leapmux}
 
-Un agent ou un script dans un onglet peut exécuter les mêmes commandes. Le port s’ouvre alors sur la machine qui exécute l’onglet, et non sur votre ordinateur. Pour obtenir un port sur votre propre ordinateur, exécutez la commande dans un shell en dehors de LeapMux.
+Un agent ou un script dans un onglet peut exécuter les mêmes commandes. Le port s’ouvre alors sur la machine qui exécute l’onglet, et non sur votre ordinateur. Pour ouvrir un port sur votre propre ordinateur, exécutez la commande dans un shell en dehors de LeapMux.
 
 - Seuls les programmes de cette machine peuvent utiliser le port. LeapMux refuse une adresse comme `0.0.0.0`.
 - Sans `--worker`, le tunnel mène à la machine de l’onglet.
@@ -80,7 +80,7 @@ La section **Workers** affiche le tunnel sous la machine à laquelle il donne ac
 
 ## En cas de problème {#if-something-goes-wrong}
 
-- **LeapMux ne parvient pas à ouvrir le port :** un autre programme de votre ordinateur l’utilise. Choisissez une autre valeur pour **Bind port**, ou un autre premier nombre dans la commande.
+- **LeapMux ne parvient pas à ouvrir le port :** un autre programme de votre ordinateur l’utilise. Choisissez une autre valeur pour **Bind port**, ou changez le premier nombre dans la commande.
 - **Le tunnel s’ouvre, mais votre programme n’obtient aucune réponse :** le service ne s’exécute pas, ou il utilise une autre adresse. Vérifiez-le dans un terminal sur cette machine.
 - **« Stopped. Worker key changed. » :** cliquez sur **Verify Worker Key**, puis [vérifiez la clé de la machine](/docs/machines/workers/#when-the-key-of-a-machine-changed) avant de l’accepter.
 

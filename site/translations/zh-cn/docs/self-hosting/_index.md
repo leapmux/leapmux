@@ -10,7 +10,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 本部分面向负责运行 Hub 的人员。Hub 是供团队或您自己的多台机器连接的服务器。如果您通过 LeapMux Desktop 或 `leapmux up` 在单台电脑上使用 LeapMux，则无需阅读本部分。
 
-请从[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)开始。该指南从一台空服务器开始，最终得到一个启用 HTTPS 的 Hub 和两个 Worker。然后，在其他人登录之前，对照[生产环境检查清单](/docs/self-hosting/production-checklist/)进行检查。
+请从[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)开始。该指南从一台空服务器起步，最终部署好一个启用 HTTPS 的 Hub 和两个 Worker。然后，在其他人登录之前，对照[生产环境检查清单](/docs/self-hosting/production-checklist/)进行检查。
 
 ## 部署并运行 Hub {#set-up-and-run-the-hub}
 
@@ -34,7 +34,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/managing-workers/" title="管理 Worker" icon="chip" subtitle="通过脚本注册机器，以及迁移或移除机器。" >}}
-  {{< card link="/docs/self-hosting/worker-browser/" title="Worker 上的浏览器支持" icon="desktop-computer" subtitle="为使用浏览器标签页准备机器。" >}}
+  {{< card link="/docs/self-hosting/worker-browser/" title="Worker 上的浏览器支持" icon="desktop-computer" subtitle="配置机器，使其支持浏览器标签页。" >}}
   {{< card link="/docs/self-hosting/sign-in-providers/" title="登录提供方" icon="key" subtitle="使用 GitHub、Google、Apple 或公司账户登录。" >}}
   {{< card link="/docs/self-hosting/app-authorization/" title="应用授权" icon="shield-check" subtitle="决定哪些应用可以向您的用户请求访问权限。" >}}
   {{< card link="/docs/self-hosting/admin-cli/" title="管理运行中的 Hub" icon="terminal" subtitle="创建账户、终止会话和颁发令牌。" >}}
@@ -52,10 +52,10 @@ LeapMux 提供三种管理途径。应用和 `leapmux admin` 要求 Hub 正在�
 | 更改 Hub 的设置，例如账户注册、电子邮件和限制 | **Preferences → Administration** | `settings`、`captcha`、`rate-limit` | 不支持 |
 | 查看监听地址 | 仅限 `solo` 模式：**Network Access** | `network status` | 不支持 |
 | 设置登录提供方 | 不支持 | `idp` | 不支持 |
-| 为所有用户管理应用 | **Hub-Wide Apps** | `app` | 不支持 |
+| 管理面向所有用户的应用 | **Hub-Wide Apps** | `app` | 不支持 |
 | 创建、更改和删除账户 | 不支持 | `user` | `create-admin`（用于创建首个管理员）和 `reset-password` |
-| 终止其他人的会话和令牌 | 不支持 | `session`、`api-token`、`delegation-token` | 不支持 |
-| 管理 Worker 和注册密钥 | 仅限您自己的，在 **Workers** 分区中 | `worker`，适用于所有用户 | 不支持 |
+| 撤销其他人的会话和令牌 | 不支持 | `session`、`api-token`、`delegation-token` | 不支持 |
+| 管理 Worker 和注册密钥 | 仅限您自己的，在 **Workers** 分区中 | `worker`（可管理所有用户的 Worker 和注册密钥） | 不支持 |
 | 更改加密密钥 | 不支持 | 不支持 | `encryption-key` |
 | 检查或更新数据库架构 | 不支持 | 不支持 | `db` |
 

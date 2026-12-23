@@ -19,7 +19,7 @@ Wenn Sie nur einen Agent sehen möchten, öffnen Sie seine Seite, zum Beispiel [
 - Klicken Sie auf den Namen einer Funktion, um ihre Definition unter den Tabellen zu lesen.
 - Klicken Sie auf ein `†`, um einen Hinweis zu diesem Agent oder zu dieser Funktion des Agents zu lesen.
 
-Die Maintainer von LeapMux geben die Unterstützung in jeder Zelle an, und ein automatisierter End-to-End-Test belegt sie. Ein Hinweis nennt die Version des Agents, wenn eine Einschränkung zu dieser Version gehört.
+Die Maintainer von LeapMux geben die Unterstützung in jeder Zelle an, und ein automatisierter End-to-End-Test belegt sie. Ein Hinweis nennt die Version des Agents, wenn eine Einschränkung für diese Version gilt.
 
 ## Funktionsmatrix {#feature-matrix}
 
@@ -27,7 +27,7 @@ Die Maintainer von LeapMux geben die Unterstützung in jeder Zelle an, und ein a
 
 ## Befehle, nach denen LeapMux sucht {#commands-that-leapmux-looks-for}
 
-LeapMux führt einen Agent im Launcher auf, wenn der Rechner, auf dem Ihre Agents laufen, einen dieser Befehle bereitstellt. Jeder Agent ist mit seiner Seite verlinkt.
+LeapMux führt einen Agent im Launcher auf, wenn auf dem Rechner, auf dem Ihre Agents laufen, einer dieser Befehle vorhanden ist. Jeder Agent ist mit seiner Seite verlinkt.
 
 {{< agent-commands >}}
 

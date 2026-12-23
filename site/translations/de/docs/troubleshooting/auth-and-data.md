@@ -1,6 +1,6 @@
 ---
 title: "Probleme mit Anmeldung und Daten beheben"
-description: "Hilfe bei abgelehntem Passwort, fehlendem Passkey, gescheiterter Anmeldung über einen Anbieter, Apps ohne Zugriff, verlorenen Workspaces und Hub-Startfehlern."
+description: "Hilfe bei abgelehntem Passwort, fehlender Passkey-Option, gescheiterter Anmeldung über Anbieter, Apps ohne Zugriff, verlorenen Workspaces und Hub-Startfehlern."
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -52,7 +52,7 @@ Der Administrator kann die Adresse auch selbst bestätigen: `leapmux admin user 
 
 | Was Sie sehen | Grund | Lösung |
 | --- | --- | --- |
-| **Passkey** ist deaktiviert und verweist auf eine sichere Seite | Die Adresse beginnt mit `http://`. | Öffnen Sie den Hub mit `https://` oder unter `http://localhost`. |
+| **Passkey** ist deaktiviert, und der Hinweis dazu erwähnt eine sichere Seite | Die Adresse beginnt mit `http://`. | Öffnen Sie den Hub mit `https://` oder unter `http://localhost`. |
 | **Passkey** fehlt, oder die Meldung lautet `origin is not allowed for passkey ceremonies` | Sie haben den Hub unter einer anderen Adresse geöffnet als der in `public_url`. | Öffnen Sie den Hub unter der eingestellten Adresse. Wenn die Einstellung falsch ist, korrigiert der Administrator sie: `leapmux admin settings set public_url https://hub.example.com`. |
 | **Passkey** fehlt, und die Adresse ist eine IP-Adresse | Passkeys erfordern einen Hostnamen, und auch `127.0.0.1` ist eine IP-Adresse. | Geben Sie dem Hub einen Hostnamen. Auf Ihrem eigenen Computer verwenden Sie `http://localhost:<port>`. |
 | **Passkey** fehlt in LeapMux Desktop | Die Desktop-App kann keine Passkeys verwenden. | Klicken Sie auf **Sign In with Your Browser**. |
@@ -109,9 +109,9 @@ Die Meldung lautet `this app was not granted the ... permission` oder `permissio
 leapmux auth login --hub <url> --scope "<permissions>"
 ```
 
-**Für eine andere App** sehen Sie sich deren Berechtigungen unter **Preferences → Apps → Connected apps** an. Starten Sie dann die Anmeldung der App erneut und erlauben Sie die fehlende Berechtigung.
+**Für eine andere App** sehen Sie sich deren Berechtigungen unter **Preferences → Apps → Connected apps** an. Starten Sie dann die Anmeldung der App erneut und erteilen Sie die fehlende Berechtigung.
 
-- Eine Berechtigung, die mit `admin:` beginnt, bewirkt nichts für ein Konto, das kein Administrator ist.
+- Eine Berechtigung, die mit `admin:` beginnt, bewirkt bei einem Konto ohne Administratorrechte nichts.
 - `the application owner disabled identity verification for this credential` bedeutet, dass diese App keine sicherheitsrelevanten Aktionen ausführen darf. Der Eigentümer der App kann [dies erlauben](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). Bei einer Hub-weiten App ist das ein Administrator.
 - `this credential cannot verify your identity` bedeutet, dass eine App, ein Token für ein Skript oder ein Tab diese Aktion nicht ausführen darf. Führen Sie die Aktion in Ihrem Browser aus oder nach `leapmux auth login` in einem Terminal außerhalb von LeapMux.
 - Ein Befehl in einem Tab in LeapMux [hat weniger Berechtigungen](/docs/cli/inside-a-tab/) als derselbe Befehl in Ihrem eigenen Terminal.
@@ -136,7 +136,7 @@ Erlauben Sie der App den Zugriff erneut. Der Text nach `invalid_grant` nennt Ihn
 Der Hub wurde mit einem anderen Datenverzeichnis gestartet, oder ein Container hat seine Daten verloren. Oft sind die alten Daten noch vorhanden.
 
 1. Stoppen Sie den Hub und legen Sie im leeren Hub keine Konten an.
-2. Finden Sie das Datenverzeichnis, das der Hub jetzt verwendet. `leapmux daemon hub status` gibt Befehle aus, die das Verzeichnis nach `--data-dir` enthalten. Bei einem Container zeigt `docker inspect <container>` die Volumes.
+2. Ermitteln Sie das Datenverzeichnis, das der Hub jetzt verwendet. `leapmux daemon hub status` gibt Befehle aus, die das Verzeichnis nach `--data-dir` enthalten. Bei einem Container zeigt `docker inspect <container>` die Volumes.
 3. Starten Sie den Hub wieder mit dem alten Verzeichnis: mit demselben `--data-dir`, derselben Konfigurationsdatei oder demselben Volume.
 
 Ein Container behält seine Daten nur auf einem Volume. Die Seite [In einem Container ausführen](/docs/self-hosting/containers/) zeigt, welche Pfade ein Volume benötigen. Unterhaltungen und Terminals liegen auf dem Worker. Daher benötigt auch ein Worker in einem Container ein Volume.

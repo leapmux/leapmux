@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 在下面的表格中找到您看到的现象，并执行旁边列出的检查。然后点击该现象，打开对应的解决方法。这些检查都不会更改您的部署。
@@ -16,7 +16,7 @@ source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
 
 | 现象 | 首先检查 |
 | --- | --- |
-| [launcher 显示“No agents available”，或者缺少您的智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。 |
+| [Launcher 显示“No agents available”，或者缺少您的智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。 |
 | [关闭窗口后，智能体停止运行](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | **Preferences → Desktop** 中的 **Menu bar icon**（macOS）或 **Tray icon** 是否已开启？ |
 | [发送消息后，智能体没有任何动作](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | 查看 composer（聊天的消息输入框）上方。智能体是否在向您提问，或者队列是否已暂停？ |
 | [**Workers** 分区中的机器显示红点](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | 这台机器是否已开机、未处于睡眠状态，并已连接到网络？ |
@@ -32,7 +32,7 @@ flowchart TD
   Open -- "无法登录" --> Auth["登录与数据"]
   Open -- "能" --> Machine{"机器是否已连接？"}
   Machine -- "否" --> Network["机器与网络"]
-  Machine -- "是" --> What{"什么无法正常工作？"}
+  Machine -- "是" --> What{"哪个部分无法正常工作？"}
   What -- "智能体或终端" --> Agents["智能体与终端"]
   What -- "artifact 或其预览" --> Artifacts["Artifact"]
 
@@ -60,7 +60,7 @@ LeapMux 由三个部分组成，它们可以分别在三台不同的电脑上运
 
 如果您已有 [`leapmux` 命令](/docs/cli/cli-guide/)，请先在您面前的电脑上运行 `leapmux doctor`。它会检查 Hub、您的登录状态、各台机器的密钥，以及每台已连接的机器。LeapMux 的终端标签页中已经提供该命令，但 LeapMux Desktop 的 `.AppImage` 版本除外。
 
-`leapmux doctor` 可能会输出“no local daemon running”。如果您使用 LeapMux Desktop，或者 Hub 在另一台电脑上运行，则这属于正常情况。
+`leapmux doctor` 可能会输出“no local daemon running”。如果您使用 LeapMux Desktop，或者 Hub 在另一台电脑上运行，这属于正常情况。
 
 ## LeapMux Desktop {#leapmux-desktop}
 
@@ -82,13 +82,13 @@ LeapMux 由三个部分组成，它们可以分别在三台不同的电脑上运
 
 | 现象 | 首先检查 | 检查位置 |
 | --- | --- | --- |
-| [launcher 中缺少某个智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任意一台已登录的电脑 |
+| [Launcher 中缺少某个智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任意一台已登录的电脑 |
 | [智能体无法启动](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 在终端标签页中启动同一智能体，并阅读其错误信息。 | 运行该智能体的机器 |
 | [发送给 ZCode 的第一条消息失败](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | 打开 ZCode 桌面应用。您是否已在其中登录？ | 运行该智能体的机器 |
 | [命令或 API 密钥在您的终端中可用，但在智能体中不可用](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | 在 LeapMux 的新终端标签页中运行该命令。 | 运行该智能体的机器 |
 | [标签页消失了](/docs/workspace/tabs/#a-tab-is-gone) | 打开标签栏的箭头菜单。能否点击 **Reopen Closed Tab**？ | 应用 |
-| [终端不接受输入，并显示“Press Enter to restart”](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | shell 已结束。阅读该消息上方的各行。 | 应用 |
-| [launcher 中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任意一台已登录的电脑 |
+| [终端不接受输入，并显示“Press Enter to restart”](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | shell 已结束。查看该消息上方的输出内容。 | 应用 |
+| [Launcher 中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任意一台已登录的电脑 |
 | [`leapmux` 提示“no Hub selected”](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | 出现该错误的标签页或终端 |
 | [“This Worker cannot run a browser”](/docs/self-hosting/worker-browser/) | 阅读标签页中该消息下方的原因。 | 应用 |
 
@@ -178,7 +178,7 @@ LeapMux 中的智能体可以为您执行这些检查。在出现问题的机器
 
 在运行相应部分的电脑上执行命令。添加 `-n 500` 可以显示更多行，添加 `-f` 可以实时查看新增的行。`leapmux up`、Worker 和 Hub 的日志文件位于 `~/.local/state/leapmux/<mode>/logs/`，在 Windows 上则位于 `%LOCALAPPDATA%\leapmux\state\<mode>\logs`。
 
-如果后台服务的日志无法说明问题，请让 LeapMux 写入更详细的信息。此时，Worker 的日志还会包含您的聊天文本和文件内容，因此请勿公开该日志。在以下步骤中，`<mode>` 为 `solo`、`hub` 或 `worker`：
+如果从后台服务的日志中看不出问题的原因，请让 LeapMux 写入更详细的信息。此时，Worker 的日志还会包含您的聊天文本和文件内容，因此请勿公开该日志。在以下步骤中，`<mode>` 为 `solo`、`hub` 或 `worker`：
 
 1. 等待该电脑上的智能体和终端完成工作，因为第 3 步中的重启会使它们停止。重启 Hub 不会停止任何智能体。
 2. 将 `log_level: debug` 这一行添加到[配置文件](/docs/self-hosting/configuration/#set-a-startup-option) `~/.config/leapmux/<mode>/<mode>.yaml`。如果该文件不存在，请创建它。

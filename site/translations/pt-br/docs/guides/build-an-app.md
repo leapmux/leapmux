@@ -46,7 +46,7 @@ echo "$HUB/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=
 
 1. Abra no navegador o endereço exibido. O LeapMux pode primeiro pedir que você faça login ou confirme a sua identidade. Depois, ele mostra o nome do seu aplicativo e marca as duas permissões.
 2. Clique em **Allow**.
-3. O navegador agora mostra um erro, porque nada escuta na porta 8976. Isso é o esperado. Um aplicativo real escuta nessa porta. Observe o campo de endereço:
+3. O navegador agora mostra um erro, porque não há nada escutando na porta 8976. Isso é o esperado. Um aplicativo real escuta nessa porta. Observe a barra de endereço:
 
    ```text
    http://127.0.0.1:8976/callback?code=2gNL67mf...&state=9f1c...
@@ -69,7 +69,7 @@ curl -sS "$HUB/oauth/token" \
   -d redirect_uri="$REDIRECT"
 ```
 
-A resposta está em JSON. Copie o valor de `access_token`. Ele começa com `lmx_a` e funciona por {{< duration access-token >}}. Com o `refresh_token`, você obtém um novo token, como descreve a seção [Renovar um token](/docs/reference/oauth-api/#refresh-a-token).
+A resposta está em JSON. Copie o valor de `access_token`. Ele começa com `lmx_a` e é válido por {{< duration access-token >}}. Com o `refresh_token`, você obtém um novo token, como descreve a seção [Renovar um token](/docs/reference/oauth-api/#refresh-a-token).
 
 ## 4. Fazer uma chamada {#4-make-a-call}
 
@@ -111,7 +111,7 @@ O Hub responde apenas às chamadas que ele mesmo pode processar. Agentes, termin
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nada | Tudo |
 | `admin:*` | Tudo, exceto [seis ações](/docs/security/authentication/#elevation-on-the-command-line), como criar uma conta. O usuário deve ser um administrador, e a maioria das chamadas precisa de [step-up](/docs/reference/oauth-api/#step-up) (confirmação adicional de identidade). | |
 
-O LeapMux não tem uma biblioteca de cliente para o canal criptografado. Para essas chamadas, faça com que seu aplicativo inicie o [comando `leapmux`](/docs/cli/cli-guide/) com o token da pessoa. Rode este exemplo em um shell fora do LeapMux. A primeira linha dá ao aplicativo uma pasta para as configurações e o login próprios dele:
+O LeapMux não tem uma biblioteca de cliente para o canal criptografado. Para essas chamadas, faça com que seu aplicativo inicie o [comando `leapmux`](/docs/cli/cli-guide/) com o token da pessoa. Rode este exemplo em um shell fora do LeapMux. A primeira linha dá ao aplicativo uma pasta própria para as configurações e o login dele:
 
 ```bash
 export LEAPMUX_CONTROL_CONFIG_DIR="$PWD/leapmux-app"

@@ -1,5 +1,5 @@
 ---
-title: "앱 인증과 권한"
+title: "앱 권한 부여"
 description: "LeapMux Hub에 접근 권한을 요청하는 앱을 등록하고, 요청할 수 있는 권한을 정하고, 앱을 보증하고, 더는 신뢰하지 않는 앱을 폐기하는 방법을 설명합니다."
 type: docs
 weight: 10
@@ -41,7 +41,7 @@ leapmux admin app register "Release board" \
   --type confidential
 ```
 
-{{< screenshot src="preferences-apps" alt="Preferences의 Apps 범주. 연결된 앱의 목록은 비어 있고, App registrations 아래에 기본 제공 앱 세 개가 있습니다. 앱마다 배지, 클라이언트 ID, 권한, 버튼이 표시됩니다." caption="등록된 앱마다 권한과 관리자의 보증 여부가 표시됩니다." >}}
+{{< screenshot src="preferences-apps" alt="Preferences의 Apps 카테고리. 연결된 앱의 목록은 비어 있고, App registrations 아래에 기본 제공 앱 세 개가 있습니다. 앱마다 배지, 클라이언트 ID, 권한, 버튼이 표시됩니다." caption="등록된 앱마다 권한과 관리자의 보증 여부가 표시됩니다." >}}
 
 ## 권한 {#permissions}
 
@@ -59,13 +59,13 @@ leapmux admin app register "Release board" \
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (프로필을 읽습니다: 사용자 이름, 이메일 주소, 관리자 여부.) | |
 | `account:write` | Change your profile and your account settings, including your password. (프로필과 계정 설정을 변경합니다. 비밀번호도 포함됩니다.) | `account:read` |
 | `workspace:read` | Read your workspaces, your tabs and your layout. (workspace, 탭, 레이아웃을 읽습니다.) | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (workspace와 탭을 만들고, 이름을 바꾸고, 옮기고, 닫습니다. 탭을 닫으면 그 탭의 에이전트나 터미널이 중단됩니다.) | `workspace:read` |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (workspace와 탭을 만들고, 이름을 바꾸고, 옮기고, 닫습니다. 탭을 닫으면 그 탭의 에이전트나 터미널이 중지됩니다.) | `workspace:read` |
 | `worker:read` | List your workers and connect to one. (Worker 목록을 보고 Worker에 연결합니다.) | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Worker의 이름을 바꾸고 등록을 해제하며, 컴퓨터를 추가할 수 있게 하는 키를 관리합니다.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Worker의 명령줄 도구, 셸 시작 파일, 에이전트 스킬을 검사하고 업데이트합니다.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (터미널을 열지 않고 컴퓨터에서 임의의 명령을 실행합니다.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (코딩 에이전트 세션을 읽습니다. 세션의 모든 메시지가 포함됩니다.) | `worker:read` |
-| `agent:write` | Send prompts to your coding agents and answer their permission requests. (코딩 에이전트에 프롬프트를 보내고, 에이전트의 권한 요청에 응답합니다.) | `agent:read` |
+| `agent:write` | Send prompts to your coding agents and answer their permission requests. (코딩 에이전트에 프롬프트를 보내고, 에이전트의 승인 요청에 응답합니다.) | `agent:read` |
 | `artifact:read` | Read your saved artifacts and their revision history. (저장된 artifact와 그 버전 기록을 읽습니다.) | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (저장된 artifact를 게시, 수정, 연결하거나, 숨기거나 복원하고, artifact를 보는 탭을 열거나 닫습니다.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (터미널 세션의 출력을 읽습니다.) | `worker:read` |

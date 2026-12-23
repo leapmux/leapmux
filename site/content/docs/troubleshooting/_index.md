@@ -49,7 +49,7 @@ A green dot in the **Workers** section of the left sidebar means that the machin
 
 LeapMux has three parts, and they can run on three different computers. A check helps only on the right one.
 
-| Part | What it does | Where it runs |
+| Part | Role | Where it runs |
 | --- | --- | --- |
 | The app | Shows your tabs | The computer or the phone in front of you |
 | The Worker | Runs your agents and terminals | The machine that holds your code |

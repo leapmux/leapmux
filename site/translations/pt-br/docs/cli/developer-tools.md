@@ -24,7 +24,7 @@ As ferramentas de desenvolvedor são o comando `leapmux`, para o seu próprio te
 - **Reparar:** **Fix** repara uma opção, e **Fix All** repara tudo. Um número no botão informa quantos arquivos o LeapMux substitui. Antes disso, ele salva uma cópia de cada um, e **Changes** lista as cópias.
 - **Atualizar:** O LeapMux atualiza os próprios arquivos a cada inicialização. Se você instalar outro agente mais tarde, clique em **Fix** para adicionar as skills à pasta desse agente.
 - **Remover:** Desative uma opção. O LeapMux remove os próprios arquivos e mantém os que você alterou.
-- **Inicialização do shell:** O LeapMux adiciona uma linha ao arquivo de inicialização do seu shell. Para vê-la, abra a linha de uma máquina e escolha **Show Startup Line**. Se você excluir essa linha, o LeapMux a adicionará novamente somente quando você escolher **Add It Back**. No caso do Fish, o LeapMux adiciona arquivos em vez de uma linha.
+- **Inicialização do shell:** O LeapMux adiciona uma linha ao arquivo de inicialização do seu shell. Para vê-la, abra a linha de uma máquina e escolha **Show Startup Line**. Se você excluir a linha de inicialização, o LeapMux a adicionará novamente somente quando você escolher **Add It Back**. No caso do Fish, o LeapMux adiciona arquivos em vez de uma linha.
 
 ## Instalar a partir de um shell {#install-them-from-a-shell}
 

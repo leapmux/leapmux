@@ -1,12 +1,12 @@
 ---
 title: "取得第二意見"
-description: "在合併變更之前，讓其他公司的代理程式進行審查：可以在應用程式中操作、使用 /leapmux-review 技能，或使用會檢查回覆的指令碼。"
+description: "在合併變更之前，讓另一家公司的代理程式進行審查：可以在應用程式中操作、使用 /leapmux-review 技能，或使用會檢查回覆的指令碼。"
 type: docs
 weight: 4
 source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 ---
 
-讓代理程式審查自己的變更，經常會再次漏掉同一個錯誤。本指南說明如何讓第二個代理程式使用其他公司的模型閱讀變更，並回報問題所在。
+讓代理程式審查自己的變更，經常會再次漏掉同一個錯誤。本指南說明如何讓第二個代理程式使用其他公司的模型查看變更，並回報問題所在。
 
 在範例中，由 Claude Code 撰寫變更，再由 Codex 審查。
 
@@ -20,7 +20,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 1. 選取撰寫變更的代理程式的分頁。這樣新的代理程式就會在同一個資料夾中啟動。
 2. 按一下分頁列上的 **New Agent**。保留 **Use Current State**，讓負責審查的代理程式看到相同的檔案。
 3. 在訊息輸入框下方選取 Codex。
-4. 按一下 **More Agent Options**（**…**）。在 **Settings** 清單中，開啟 **Permissions**，然後選取 **Read Only**。Codex 之後會在變更檔案之前徵求您的同意。如果使用其他代理程式，請保留會徵求您同意的模式。
+4. 按一下 **More Agent Options**（**…**）。在 **Settings** 清單中，開啟 **Permissions**，然後選取 **Read Only**。這樣 Codex 在變更檔案之前，就會先徵求您的同意。如果使用其他代理程式，請保留會徵求您同意的模式。
 5. 輸入工作內容，然後按一下 **Send**：
 
    ```text
@@ -41,7 +41,7 @@ source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd
 
 負責審查的代理程式會以子分頁的形式開啟。您的代理程式會等待審查完成，將每個回報的問題與程式碼比對，並告訴您哪些問題確實存在。
 
-## 從指令碼 {#from-a-script}
+## 透過指令碼執行 {#from-a-script}
 
 指令碼需要可以讀取的回覆。使用 `--output-schema` 時，LeapMux 會依據 JSON Schema 檢查回覆。如果回覆不符合，LeapMux 會再次要求代理程式回覆，最多兩次。
 
@@ -81,7 +81,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-命令會顯示 JSON 格式的回覆，結束代碼為 `0`。如果時間已到、負責審查的代理程式正在等待您的核准，或沒有任何回覆符合結構描述，結束代碼則為 `6`。在這種情況下，請查看該代理程式需要什麼：
+命令會顯示 JSON 格式的回覆，結束代碼為 `0`。如果執行逾時、負責審查的代理程式正在等待您的核准，或沒有任何回覆符合結構描述，結束代碼則為 `6`。在這種情況下，請查看該代理程式需要什麼：
 
 ```sh
 leapmux agent requests title:change-review

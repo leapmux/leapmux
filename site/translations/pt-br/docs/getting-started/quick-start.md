@@ -14,7 +14,7 @@ Você precisa de:
 
 - **Um computador compatível:** um Mac com Apple silicon, um PC com Windows (x64) ou um computador com Linux (x64 ou ARM64).
 - **Um agente de programação que funcione no seu terminal:** Abra uma nova janela de terminal e rode o comando do seu agente, como `claude --version` ou `codex --version`. Faça login no agente ali, porque o LeapMux usa esse login e a sua assinatura. No Windows, use o PowerShell para essa verificação. O LeapMux não encontra um agente que você instalou apenas no WSL. Consulte os [agentes compatíveis](/agents/).
-- **Um repositório Git:** Ele está neste computador e tem pelo menos um commit.
+- **Um repositório Git:** Ele precisa estar neste computador e ter pelo menos um commit.
 
 ## Rodar dois agentes {#run-two-agents}
 
@@ -24,7 +24,7 @@ Você precisa de:
 
 Escolha a aba do seu sistema operacional. Para usar um navegador web em vez do aplicativo para desktop, escolha a última aba.
 
-O LeapMux Desktop é aberto com uma tela inicial. Mantenha **Solo** selecionado nela. Essa opção roda tudo neste computador e não precisa de conta.
+Ao ser aberto, o LeapMux Desktop mostra uma tela inicial. Mantenha **Solo** selecionado nela. Essa opção roda tudo neste computador e não precisa de conta.
 
 {{< screenshot src="launcher-view" alt="Primeira tela do LeapMux com os cartões Solo e Distributed e o botão Connect. O cartão Solo está selecionado." caption="A tela inicial do LeapMux Desktop." >}}
 
@@ -157,10 +157,10 @@ O LeapMux não tem um botão para criar um pull request. Peça ao agente que abr
 
 Os agentes trabalham apenas enquanto o LeapMux está em execução e o computador não está suspenso.
 
-- **No LeapMux Desktop:** O LeapMux é encerrado quando você fecha a janela dele, e seus agentes são interrompidos. Para mantê-los em execução, clique no botão **Menu**, no canto superior esquerdo, e abra **Preferences → Desktop**. Ative **Menu bar icon** no macOS, ou **Tray icon** no Windows e no Linux.
-- **Em um navegador web:** Você pode fechar o navegador, e seus agentes continuam em execução. Se você escolheu iniciar o LeapMux ao fazer login, ele é interrompido quando você faz logout do computador.
+- **No LeapMux Desktop:** O LeapMux é encerrado quando você fecha a janela dele, e seus agentes param. Para mantê-los em execução, clique no botão **Menu**, no canto superior esquerdo, e abra **Preferences → Desktop**. Ative **Menu bar icon** no macOS, ou **Tray icon** no Windows e no Linux.
+- **Em um navegador web:** Você pode fechar o navegador, e seus agentes continuam em execução. Se você escolheu iniciar o LeapMux ao fazer login, ele para quando você faz logout do computador.
 
-Quando você inicia o LeapMux novamente, suas abas e conversas reaparecem. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) lista todos os casos.
+Quando você inicia o LeapMux novamente, suas abas e conversas reaparecem. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) lista todos os casos.
 
 {{% /steps %}}
 

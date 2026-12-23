@@ -8,7 +8,7 @@ sidebar:
 source_blob: 8b4e7b72f43e818aecac7e8a58b60506da048696
 ---
 
-Diese Seiten führen Sie ohne Vorkenntnisse zu Ihren ersten beiden Agents und danach zu dem Setup, das Sie dauerhaft verwenden. Der schnellste Einstieg ist der [Schnellstart](/docs/getting-started/quick-start/).
+Diese Seiten führen Sie von null zu Ihren ersten beiden Agents und danach zu dem Setup, das Sie dauerhaft verwenden. Der schnellste Einstieg ist der [Schnellstart](/docs/getting-started/quick-start/).
 
 {{< cards >}}
   {{< card link="/docs/getting-started/introduction/" title="Was ist LeapMux?" icon="book-open" subtitle="Was LeapMux bietet, was es nicht ist und was Sie benötigen." >}}

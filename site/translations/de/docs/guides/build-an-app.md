@@ -1,6 +1,6 @@
 ---
 title: "Eine App für LeapMux entwickeln"
-description: "Registrieren Sie eine App, holen Sie mit Erlaubnis einer Person ein Token und rufen Sie einen LeapMux-Hub mit curl auf. Sehen Sie, was über HTTPS möglich ist."
+description: "App registrieren, mit Erlaubnis einer Person ein Token abrufen, einen LeapMux-Hub mit curl aufrufen und erfahren, was über HTTPS möglich ist und was nicht."
 type: docs
 weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
@@ -8,7 +8,7 @@ source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 
 Diese Anleitung führt Sie vom ersten Schritt bis zu einem funktionierenden Aufruf: Am Ende listet Ihre App die Workspaces einer Person auf. Sie verwenden dabei nur `curl` und `openssl` und sehen daher jede Anfrage.
 
-Für ein eigenes Skript benötigen Sie keine App. Verwenden Sie dort den [Befehl `leapmux`](/docs/cli/cli-guide/). Eine App benötigen Sie, wenn andere Personen Ihrem Programm erlauben, ihr LeapMux-Konto zu verwenden.
+Für ein eigenes Skript benötigen Sie keine App. Verwenden Sie dafür den [Befehl `leapmux`](/docs/cli/cli-guide/). Eine App benötigen Sie, wenn andere Personen Ihrem Programm erlauben, ihr LeapMux-Konto zu verwenden.
 
 LeapMux hat noch keine stabile Version. Eine neue Version kann die Aufrufe auf dieser Seite ändern.
 
@@ -46,7 +46,7 @@ echo "$HUB/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=
 
 1. Öffnen Sie die ausgegebene Adresse in Ihrem Browser. LeapMux kann Sie zuerst auffordern, sich anzumelden oder Ihre Identität zu bestätigen. Danach zeigt es den Namen Ihrer App und markiert die beiden Berechtigungen.
 2. Klicken Sie auf **Allow**.
-3. Der Browser zeigt jetzt einen Fehler, weil auf Port 8976 nichts lauscht. Das ist richtig so. Eine echte App lauscht dort. Sehen Sie sich das Adressfeld an:
+3. Der Browser zeigt jetzt einen Fehler, weil auf Port 8976 nichts lauscht. Das ist richtig so. Eine echte App würde dort lauschen. Sehen Sie sich das Adressfeld an:
 
    ```text
    http://127.0.0.1:8976/callback?code=2gNL67mf...&state=9f1c...
@@ -56,7 +56,7 @@ echo "$HUB/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=
 
 Eine echte App prüft außerdem, ob `state` mit dem Wert übereinstimmt, den sie gesendet hat.
 
-## 3. Ein Token holen {#3-get-a-token}
+## 3. Ein Token abrufen {#3-get-a-token}
 
 ```bash
 CODE=<the-code-that-you-copied>
@@ -93,13 +93,13 @@ Jeder Aufruf hat diese Form ([Connect-Protokoll](https://connectrpc.com/docs/pro
 - **Methode:** immer `POST`.
 - **Pfad:** `/leapmux.v1.<Service>/<Method>`. Die Dateien in [`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1) führen alle Dienste, Methoden und Felder auf.
 - **Body:** ein JSON-Objekt mit den Feldern der Anfrage. Senden Sie `{}`, wenn Sie keine benötigen. Ein leerer Body ist ein Fehler.
-- **Antwort:** ein JSON-Objekt mit Namen wie `createdAt`. Ein leeres Feld fehlt, daher ergibt ein Konto ohne Workspaces `{}`. Eine 64-Bit-Zahl ist eine Zeichenkette.
+- **Antwort:** ein JSON-Objekt mit Namen wie `createdAt`. Leere Felder werden weggelassen, daher ergibt ein Konto ohne Workspaces `{}`. 64-Bit-Zahlen werden als Zeichenkette übertragen.
 
 Mit einer Connect-Bibliothek für Ihre Sprache können Sie aus diesen Dateien auch einen typisierten Client generieren.
 
 ## Was über HTTPS möglich ist {#what-works-over-https}
 
-Der Hub beantwortet nur die Aufrufe, die er selbst verarbeiten kann. Agents, Terminals und Dateien liegen auf einem Worker, und ein Programm erreicht sie nur über den Ende-zu-Ende-verschlüsselten Kanal.
+Der Hub beantwortet nur die Aufrufe, die er selbst verarbeiten kann. Agents, Terminals und Dateien befinden sich auf einem Worker, und ein Programm erreicht sie nur über den Ende-zu-Ende-verschlüsselten Kanal.
 
 | Berechtigung | Über HTTPS | Über den verschlüsselten Kanal |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ printf '%s' "$TOKEN" | leapmux auth login --hub "$HUB" --with-token
 leapmux worker list
 ```
 
-Sie sehen die Worker der Person. Deren Namen kommen über den verschlüsselten Kanal, und `worker:read` erlaubt das. Ein Befehl wie `leapmux agent list` benötigt zusätzlich `agent:read`. Die Anmeldung endet mit dem Zugriffstoken. Wiederholen Sie sie daher nach jeder Erneuerung.
+Sie sehen die Worker der Person. Deren Namen kommen über den verschlüsselten Kanal, und `worker:read` erlaubt das. Ein Befehl wie `leapmux agent list` benötigt zusätzlich `agent:read`. Die Anmeldung läuft zusammen mit dem Zugriffstoken ab. Wiederholen Sie die Anmeldung daher nach jeder Erneuerung.
 
 [`leapmux rpc`](/docs/reference/commands/auth-and-session/) ruft eine einzelne Methode eines Workers direkt auf.
 

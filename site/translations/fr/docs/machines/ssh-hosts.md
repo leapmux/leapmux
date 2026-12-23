@@ -29,7 +29,7 @@ Dans la section **Workers** de la barre latérale gauche, cliquez sur `>_` (**Co
 
 ### Choisir la machine {#choose-the-machine}
 
-Cliquez sur un nom sous **From ~/.ssh/config**. Si la machine ne figure pas dans la liste, saisissez-la dans **SSH host**, par exemple `gpu-box`, `alice@10.0.0.42` ou `alice@10.0.0.42:2222`.
+Cliquez sur un nom sous **From ~/.ssh/config**. Si la machine ne figure pas dans la liste, saisissez son nom ou son adresse dans **SSH host**, par exemple `gpu-box`, `alice@10.0.0.42` ou `alice@10.0.0.42:2222`.
 
 ### Tester la connexion {#test-the-connection}
 
@@ -39,7 +39,7 @@ Cliquez sur **Test Connection**. LeapMux affiche le système d’exploitation de
 
 ### Vérifier la clé de la machine {#check-the-key-of-the-machine}
 
-Si votre ordinateur ne s’est jamais connecté à cette machine, **Verify SSH Host Key** s’ouvre. Comparez l’empreinte avec celle que fournit l’administrateur de votre serveur ou votre console cloud. Si elles sont identiques, cliquez sur **Trust & Test**. Si elles diffèrent, cliquez sur **Cancel**, car un autre serveur peut répondre à la place du vôtre. LeapMux ajoute une clé approuvée au fichier `known_hosts` de votre ordinateur.
+Si votre ordinateur ne s’est jamais connecté à cette machine, **Verify SSH Host Key** s’ouvre. Comparez l’empreinte avec celle que fournit l’administrateur de votre serveur ou votre console cloud. Si elles sont identiques, cliquez sur **Trust & Test**. Si elles diffèrent, cliquez sur **Cancel**, car un autre serveur peut répondre à la place du vôtre. LeapMux ajoute les clés approuvées au fichier `known_hosts` de votre ordinateur.
 
 ### Établir la connexion {#connect}
 
@@ -55,11 +55,11 @@ Démarrez un nouvel agent ou un nouveau terminal. Dans le launcher, cliquez sur 
 
 ## Mots de passe, phrases secrètes et clés de sécurité {#passwords-passphrases-and-security-keys}
 
-Lorsque SSH a besoin d’un mot de passe, d’une phrase secrète, d’un code à usage unique ou d’un contact avec une clé de sécurité, LeapMux Desktop vous le demande. OpenSSH 8.5 ou une version ultérieure doit être installé sur votre ordinateur. Vous choisissez combien de temps LeapMux conserve un mot de passe ou une phrase secrète :
+Lorsque SSH a besoin d’un mot de passe, d’une phrase secrète, d’un code à usage unique ou d’un appui sur une clé de sécurité, LeapMux Desktop vous le demande. OpenSSH 8.5 ou une version ultérieure doit être installé sur votre ordinateur. Vous choisissez combien de temps LeapMux conserve un mot de passe ou une phrase secrète :
 
 - **Use once :** LeapMux l’oublie immédiatement.
 - **Until LeapMux quits** pour une phrase secrète, ou **This session** pour un mot de passe : LeapMux conserve ce secret en mémoire. Par défaut, il l’oublie au bout de 12 heures, ou après 4 heures sans utilisation.
-- **Le trousseau de mots de passe de votre système d’exploitation**, par exemple le trousseau de macOS (Keychain) : LeapMux y conserve ce secret jusqu’à ce que vous le supprimiez. Pour supprimer un mot de passe, choisissez **Forget Saved Password** dans le menu de la machine. Cette action ne supprime pas une phrase secrète enregistrée. Pour en supprimer une, ouvrez le trousseau de mots de passe et retirez l’entrée de `LeapMux SSH Credentials` dont le compte commence par `key-v1`.
+- **Le trousseau de mots de passe de votre système d’exploitation**, par exemple le trousseau de macOS (Keychain) : LeapMux y conserve ce secret jusqu’à ce que vous le supprimiez. Pour supprimer un mot de passe, choisissez **Forget Saved Password** dans le menu de la machine. Cette action ne supprime pas les phrases secrètes enregistrées. Pour en supprimer une, ouvrez le trousseau de mots de passe et retirez l’entrée de `LeapMux SSH Credentials` dont le compte commence par `key-v1`.
 
 LeapMux ne propose jamais d’enregistrer un code à usage unique ou un code PIN. Pour modifier ces deux durées, ou pour désactiver les demandes, ouvrez [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked).
 
@@ -71,7 +71,7 @@ ssh -o BatchMode=yes <machine> true
 
 LeapMux utilise aussi l’agent SSH de votre système ou de votre gestionnaire de mots de passe. La page [Modèle de confiance](/docs/security/trust-model/) explique comment LeapMux protège ces secrets.
 
-## Se reconnecter {#reconnect}
+## Reconnecter la machine {#reconnect}
 
 Après une mise en veille ou une panne de réseau, LeapMux se reconnecte de lui-même. Il attend plus longtemps après chaque échec, mais jamais beaucoup plus d’une minute. Pour réessayer immédiatement, cliquez sur **Retry Now** ou **Reconnect** sous le nom de la machine.
 
@@ -157,7 +157,7 @@ Certaines machines bloquent les programmes du dossier personnel avec l’option 
 
 ### Reset SSH Worker registration? (réinitialiser l’enregistrement du Worker SSH) {#reset-ssh-worker-registration}
 
-LeapMux a atteint la machine, mais le Hub ne la connaît plus. Cela se produit, par exemple, après la restauration du Hub à partir d’une ancienne sauvegarde.
+LeapMux a pu joindre la machine, mais le Hub ne la connaît plus. Cela se produit, par exemple, après la restauration du Hub à partir d’une ancienne sauvegarde.
 
 Une réinitialisation met fin aux agents et aux shells de la machine, supprime son ancien enregistrement, puis enregistre de nouveau la machine. Vérifiez d’abord que la boîte de dialogue affiche la bonne machine et que vous utilisez le bon Hub. Cliquez ensuite sur **Reset Registration**, puis confirmez. En cas de doute, cliquez sur **Cancel**.
 

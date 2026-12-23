@@ -19,7 +19,7 @@ En el ejemplo, Claude Code escribió el cambio y Codex lo revisa.
 
 1. Seleccione la pestaña del agente que escribió el cambio. Así, un agente nuevo se inicia en la misma carpeta.
 2. Haga clic en **New Agent** en la barra de pestañas. Conserve **Use Current State**, para que el revisor vea los mismos archivos.
-3. Seleccione Codex debajo del cuadro de mensaje.
+3. Seleccione Codex debajo del campo de mensaje.
 4. Haga clic en **More Agent Options** (**…**). En la lista **Settings**, abra **Permissions** y seleccione **Read Only**. De este modo, Codex le pregunta antes de modificar un archivo. Con otro agente, conserve un modo que le pregunte.
 5. Escriba la tarea y haga clic en **Send**:
 
@@ -81,14 +81,14 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-El comando muestra la respuesta JSON y termina con `0`. Termina con `6` cuando se agota el tiempo, cuando el revisor espera su aprobación o cuando ninguna respuesta se ajustó al esquema. En ese caso, consulte qué necesita el revisor:
+El comando muestra la respuesta JSON y termina con el código `0`. Termina con el código `6` cuando se agota el tiempo, cuando el revisor espera su aprobación o cuando ninguna respuesta se ajustó al esquema. En ese caso, consulte qué necesita el revisor:
 
 ```sh
 leapmux agent requests title:change-review
 leapmux agent messages title:change-review --limit 5
 ```
 
-Responda al revisor o dele más tiempo. Después, pida de nuevo la respuesta, porque LeapMux solo valida una respuesta mientras un comando la espera:
+Responda al revisor o dele más tiempo. Después, pida de nuevo la respuesta, porque LeapMux valida una respuesta solo mientras un comando la espera:
 
 ```sh
 leapmux agent send title:change-review "Report the result now." \

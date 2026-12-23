@@ -1,6 +1,6 @@
 ---
 title: "安装 LeapMux"
-description: "在 macOS、Windows 和 Linux 上安装 LeapMux Desktop 或 leapmux 命令。了解系统要求，以及首次打开、更新和移除的方法。"
+description: "在 macOS、Windows 和 Linux 上安装 LeapMux Desktop 或 leapmux 命令。了解系统要求，以及首次打开、更新和卸载的方法。"
 type: docs
 weight: 3
 source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
@@ -96,7 +96,7 @@ LeapMux 会记住您的选择。如需之后更改，请点击左上角的 **Men
 运行脚本之前，可以先[阅读其内容](/install.sh)。以下三个变量可以改变脚本的行为。请为 `sh` 设置这些变量，例如 `curl … | LEAPMUX_CHANNEL=prerelease sh`：
 
 - `LEAPMUX_INSTALL_DIR` 为程序指定其他文件夹。
-- `LEAPMUX_CHANNEL` 选择 `stable` 或 `prerelease`。如果不设置，脚本会安装最新的稳定版；在没有稳定版期间，则安装最新的预发布版。
+- `LEAPMUX_CHANNEL` 选择 `stable` 或 `prerelease`。如果不设置，脚本会安装最新的稳定版；在尚未发布稳定版时，则安装最新的预发布版。
 - `LEAPMUX_VERSION` 安装某个特定版本：可以是 `1.2.3` 这样的版本号，也可以是 `prerelease-20261222-083440` 这样的预发布版标签。请在[版本列表](https://github.com/leapmux/leapmux/releases)中查找。预发布版只保留最新的三个。请勿将此变量与 `LEAPMUX_CHANNEL` 同时使用。
 
 如果使用 [Homebrew](https://brew.sh/)，请改为运行以下命令：
@@ -139,7 +139,7 @@ LeapMux 是预发布软件，新版本可能无法读取旧版本的数据库。
 
 每个 Homebrew 软件包属于一个发布渠道。带有 `@prerelease` 后缀的软件包只提供预发布版。如需切换到稳定版渠道，请先卸载该软件包，再安装另一个软件包。
 
-## 移除 {#remove}
+## 卸载 {#remove}
 
 1. 移除 LeapMux 存储在自身文件夹之外的内容：
    - **Developer Tools：**\ 在 **Preferences → Developer Tools** 中，关闭 **Terminal** 和 **Coding agents**。
@@ -152,7 +152,7 @@ LeapMux 是预发布软件，新版本可能无法读取旧版本的数据库。
    leapmux daemon solo disable
    ```
 
-3. 退出 LeapMux Desktop，然后移除程序：
+3. 退出 LeapMux Desktop，然后卸载程序：
    - **macOS：**\ 将 **LeapMux Desktop** 移到“废纸篓”（Trash）。
    - **Windows：**\ 在 Windows 设置中卸载 **LeapMux Desktop**。
    - **Debian 和 Ubuntu：**\ 运行 `sudo apt remove leapmux-desktop`。

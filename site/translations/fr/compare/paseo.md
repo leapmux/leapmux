@@ -5,15 +5,15 @@ weight: 6
 source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
 ---
 
-Paseo est un environnement de développement open source pour les agents de programmation. Un daemon s’exécute sur la machine qui contient votre code. Une application de bureau, une application web, des applications pour téléphone et une ligne de commande s’y connectent. Parmi les outils présentés dans ces pages, Paseo est le plus proche de LeapMux : tous deux exécutent les agents sur des machines que vous choisissez, et tous deux disposent d’un relais qui achemine un trafic chiffré de bout en bout.
+Paseo est un environnement de développement open source pour les agents de programmation. Un daemon s’exécute sur la machine qui contient votre code. Une application de bureau, une application web, des applications pour téléphone et un outil en ligne de commande s’y connectent. Parmi les outils présentés dans ces pages, Paseo est le plus proche de LeapMux : tous deux exécutent les agents sur des machines que vous choisissez, et tous deux disposent d’un relais qui achemine un trafic chiffré de bout en bout.
 
 Les informations sur Paseo figurant sur cette page proviennent de son site, de sa documentation et de ses dépôts, consultés le {{< compare-checked >}}.
 
 ## La différence principale {#the-main-difference}
 
-Paseo relie vos appareils à un ou plusieurs daemons. Un daemon peut comporter plusieurs comptes, et vous pouvez inviter des membres de votre équipe avec des autorisations limitées. Tous les comptes d’un daemon partagent ses workspaces. Un programme distinct, Paseo Hub, démarre des agents depuis GitHub, Linear, Slack, Discord, des planifications et des webhooks. Paseo propose aussi un éditeur, des commentaires sur les diffs, les pull requests, des fonctions vocales et des plugins.
+Paseo relie vos appareils à un ou plusieurs daemons. Un daemon peut comporter plusieurs comptes, et vous pouvez inviter des membres de votre équipe avec des autorisations limitées. Tous les comptes d’un daemon partagent ses workspaces. Un programme distinct, Paseo Hub, démarre des agents depuis GitHub, Linear, Slack, Discord et des webhooks, ou selon des planifications. Paseo propose aussi un éditeur, des commentaires sur les diffs, les pull requests, des fonctions vocales et des plugins.
 
-LeapMux n’a pas besoin d’un serveur distinct sur un seul ordinateur, ni pour les machines auxquelles vous accédez via SSH. Pour les machines situées derrière un NAT, et pour plusieurs personnes, vous hébergez un seul serveur. Vos appareils et les machines qui exécutent des agents s’y connectent ; chaque personne s’authentifie et dispose de workspaces privés. LeapMux propose une visionneuse de fichiers, mais ni éditeur ni plugins. Il propose des onglets de navigateur qui fonctionnent aussi dans un navigateur web, des rapports enregistrés et des fenêtres flottantes.
+Sur un seul ordinateur, ou avec des machines auxquelles vous accédez via SSH, LeapMux n’a pas besoin de serveur distinct. Pour les machines situées derrière un NAT, et pour plusieurs personnes, vous hébergez un seul serveur. Vos appareils et les machines qui exécutent des agents s’y connectent ; chaque personne s’authentifie et dispose de workspaces privés. LeapMux propose une visionneuse de fichiers, mais ni éditeur ni plugins. Il propose des onglets de navigateur qui fonctionnent aussi dans un navigateur web, des rapports enregistrés et des fenêtres flottantes.
 
 Aucun des deux outils n’envoie de rapports d’utilisation.
 

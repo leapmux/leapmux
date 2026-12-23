@@ -23,8 +23,8 @@ Agora o menu lista o agente. O comando `leapmux agent providers` mostra a mesma 
 
 Se o menu ainda não listar o agente, verifique estas causas:
 
-- **Um alias ou um wrapper:** Um alias, uma função ou um script pode representar o comando. Ele deve rodar o agente em primeiro plano, repassar todos os argumentos, deixar a entrada e a saída padrão para o agente e retornar o código de saída dele.
-- **Prompt de Comando (Command Prompt) no Windows:** O LeapMux não consegue iniciar um agente pelo Prompt de Comando. Se você definiu `LEAPMUX_DEFAULT_SHELL` com esse shell, remova a variável ou defina-a com o PowerShell para o processo que roda o LeapMux.
+- **Um alias ou um wrapper:** Um alias, uma função ou um script pode estar no lugar do comando. Ele deve rodar o agente em primeiro plano, repassar todos os argumentos, deixar a entrada e a saída padrão para o agente e retornar o código de saída dele.
+- **Prompt de Comando (Command Prompt) no Windows:** O LeapMux não consegue iniciar um agente pelo Prompt de Comando. Se você definiu `LEAPMUX_DEFAULT_SHELL` como esse shell, remova a variável ou defina-a como PowerShell para o processo que roda o LeapMux.
 - **Um shell incomum:** O LeapMux lê os perfis do Bash, Zsh, Fish, POSIX sh, Dash, BusyBox ash, posh, Ksh 93, mksh, Csh, Tcsh, Elvish, Nushell, Xonsh, Yash, Windows PowerShell 5.1 e PowerShell 7. Use uma versão atual do Nushell.
 - **Sem shell de login:** A opção `use_login_shell` fica ativada por padrão. Quando ela está desativada, o LeapMux não lê nenhum perfil de login. A página [Referência de configuração](/docs/self-hosting/configuration-reference/) descreve essa opção.
 - **ZCode:** O LeapMux também procura o aplicativo para desktop do ZCode. A página [ZCode no LeapMux](/agents/zcode/) explica como definir outro local.
@@ -133,5 +133,5 @@ Substitua o endereço pelo que você abre no navegador. Adicione `--device-code`
 
 - [Agentes compatíveis](/agents/): as etapas de instalação e os limites de cada agente.
 - [Permissões e aprovações](/docs/agents/permissions/): por que um agente pede uma aprovação ou por que não pede.
-- [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/): o que é encerrado quando o computador é reiniciado ou suspenso, ou quando você faz logout dele.
+- [O que para e o que continua em execução](/docs/machines/keep-agents-running/): o que é encerrado quando o computador é reiniciado ou suspenso, ou quando você faz logout dele.
 - [Solução de problemas](/docs/troubleshooting/): os outros sintomas e o que anexar a um relato.

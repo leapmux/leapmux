@@ -6,11 +6,11 @@ weight: 7
 source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
 ---
 
-**Usage** 화면은 두 가지 질문에 답합니다. 구독 한도가 얼마나 남았는지, 그리고 에이전트가 토큰을 얼마나 사용했는지입니다. LeapMux에 연결된 모든 컴퓨터의 모든 에이전트가 포함됩니다.
+**Usage** 화면에서는 두 가지를 확인할 수 있습니다. 구독 한도가 얼마나 남았는지, 그리고 에이전트가 토큰을 얼마나 사용했는지 보여 줍니다. LeapMux에 연결된 모든 컴퓨터의 모든 에이전트가 포함됩니다.
 
 `⌘U` / `Ctrl+U`를 누르면 이 화면이 탭으로 열립니다. 탭에는 **Overview**, **Limits**, **Sessions**의 세 가지 모드가 있습니다.
 
-{{< video-clip src="usage-dashboard" alt="Usage 탭. 사용자가 일별 차트에서 Cache read를 숨기고, Limits로 전환해 할당량과 크레딧 잔액을 확인하고, Sessions에서 세션을 펼쳐 턴을 확인한 다음, 사이드바에서 Usage Limits 요약을 엽니다." caption="Overview는 사용한 양을, Limits는 남은 양을, Sessions는 각 대화를 보여 줍니다." >}}
+{{< video-clip src="usage-dashboard" alt="Usage 탭. 사용자가 일별 차트에서 Cache read를 숨기고, Limits로 전환해 할당량 기간과 크레딧 잔액을 확인하고, Sessions에서 세션을 펼쳐 턴을 확인한 다음, 사이드바에서 Usage Limits 요약을 엽니다." caption="Overview는 사용한 양을, Limits는 남은 양을, Sessions는 각 대화를 보여 줍니다." >}}
 
 ## 남은 한도 확인하기 {#see-how-much-is-left}
 
@@ -25,9 +25,9 @@ source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
 - **Pay-as-you-go agents:** 요금제 한도가 없는 에이전트에 지출한 금액입니다.
 - **Burning now & waiting for reset:** 지금 토큰을 사용하는 에이전트와, 한도가 초기화될 때까지 기다리는 에이전트입니다. **Focus Tab**은 탭을 열고, **Interrupt**는 턴을 중단하고, **Cancel Retry**는 예정된 재시도를 취소합니다.
 
-{{< screenshot src="usage-limits" alt="Limits 모드의 Usage 탭. 5시간 한도와 7일 한도가 있는 Claude Code, Codex, OpenCode 계정의 카드와 Codex 크레딧 잔액이 표시됩니다." caption="각 막대의 가는 표시는 일정한 속도를 나타냅니다. 막대가 표시를 넘으면 한도를 너무 빨리 쓰고 있다는 뜻입니다." >}}
+{{< screenshot src="usage-limits" alt="Limits 모드의 Usage 탭. 5시간 한도와 7일 한도가 있는 Claude Code, Codex, OpenCode 계정의 카드와 Codex 크레딧 잔액이 표시됩니다." caption="각 막대의 가는 눈금은 일정한 속도를 나타냅니다. 막대가 눈금을 넘으면 한도를 너무 빨리 쓰고 있다는 뜻입니다." >}}
 
-막대의 가는 표시는 일정한 속도로 사용했다면 지금까지 얼마나 썼을지 보여 줍니다. 막대 아래의 줄에는 그 결과로 **Lasts to reset** 또는 한도에 도달할 때까지 남은 시간이 표시됩니다. **Pace** 버튼은 LeapMux가 일주일을 근무일 5일로 계산할지, 7일 전체로 계산할지 정합니다.
+막대의 가는 눈금은 일정한 속도로 사용했다면 지금까지 얼마나 썼을지 보여 줍니다. 막대 아래의 줄에는 그 결과로 **Lasts to reset** 또는 한도에 도달할 때까지 남은 시간이 표시됩니다. **Pace** 버튼은 LeapMux가 일주일을 근무일 5일로 계산할지, 7일 전체로 계산할지 정합니다.
 
 LeapMux는 에이전트나 그 제공자가 한도를 보고할 때만 한도를 표시합니다. API 키로 사용하는 에이전트에는 요금제 한도가 없습니다.
 
@@ -37,7 +37,7 @@ launcher의 에이전트 목록에도 이 비율이 표시되므로, 한도에 �
 
 **Overview**를 선택하세요. 처음에는 최근 30일이 표시됩니다. **Today**, **7d**, **30d**, **Custom…**\ 으로 기간을 바꾸고, **Tokens**와 **Est. cost** 사이를 전환할 수 있습니다.
 
-{{< screenshot src="usage-overview" alt="Overview 모드의 Usage 탭. 가장 가까운 한도, 에이전트 목록이 있는 토큰 합계, 하루에 누적 막대 하나씩을 보여 주는 차트가 있습니다." caption="목록에서 에이전트를 클릭하면 화면이 그 에이전트로 필터링됩니다. 차트 아래의 이름을 클릭하면 막대에서 그 부분이 숨겨집니다." >}}
+{{< screenshot src="usage-overview" alt="Overview 모드의 Usage 탭. 가장 먼저 도달할 한도, 에이전트 목록이 있는 토큰 합계, 하루에 누적 막대 하나씩을 보여 주는 차트가 있습니다." caption="목록에서 에이전트를 클릭하면 화면이 그 에이전트로 필터링됩니다. 차트 아래의 이름을 클릭하면 막대에서 그 부분이 숨겨집니다." >}}
 
 차트는 토큰을 다섯 부분으로 나눕니다.
 
@@ -47,7 +47,7 @@ launcher의 에이전트 목록에도 이 비율이 표시되므로, 한도에 �
 | **Cache read** | 제공자가 이전 요청에서 저장해 둔 입력. 가격이 더 낮습니다. |
 | **Cache write** | 제공자가 이후 요청을 위해 저장한 입력 |
 | **Output** | 답변의 텍스트 |
-| **Reasoning** | 모델이 생각하는 데 쓴 토큰 |
+| **Reasoning** | 모델의 추론 과정 |
 
 **Cache read**가 보통 가장 큰 부분입니다. 차트 아래에서 이 이름을 클릭하면 숨길 수 있어 나머지 부분이 더 잘 보입니다.
 
@@ -75,7 +75,7 @@ LeapMux는 이 파일을 읽기만 합니다. 답을 바꾸려면 **Preferences 
 
 ## 비용 이해하기 {#understand-the-cost}
 
-비용은 API 가격을 기준으로 한 추정치입니다. **구독 요금으로 청구되는 금액이 아닙니다.** 턴마다 LeapMux는 다음 가격 중 존재하는 첫 번째 가격을 사용합니다.
+비용은 API 가격을 기준으로 한 추정치입니다. **구독 요금으로 청구되는 금액이 아닙니다.** LeapMux는 턴마다 다음 순서로 가격을 찾아, 가장 먼저 찾은 가격을 사용합니다.
 
 1. 에이전트가 보고하는 비용입니다.
 2. 모델에 대해 직접 정한 가격입니다.
@@ -102,6 +102,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 
-- **카드에 "Stale"이 표시되는 경우:** 숫자를 가져온 지 15분이 넘었습니다. **Refresh**를 클릭하세요. LeapMux는 제공자에 최대 5분에 한 번 요청하며, 제공자가 요청을 거부하면 더 드물게 요청합니다.
+- **카드에 "Stale"이 표시되는 경우:** 숫자를 가져온 지 15분이 넘었습니다. **Refresh**를 클릭하세요. LeapMux는 제공자에 5분에 최대 한 번 요청하며, 제공자가 요청을 거부하면 더 드물게 요청합니다.
 - **컴퓨터가 오프라인인 경우:** LeapMux는 마지막으로 확인한 숫자를 표시합니다. 이 숫자를 제외하려면 필터의 오른쪽에 있는 컴퓨터 이름을 클릭하세요.
 - **탭이 열리지 않는 경우:** 새 **Usage** 탭을 열려면 온라인 상태인 컴퓨터가 하나 이상 있어야 합니다.

@@ -8,7 +8,7 @@ source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 
 本指南带您从零开始完成一次成功的调用：构建一个列出用户 workspace 的应用。整个过程只使用 `curl` 和 `openssl`，因此您可以看到每一个请求。
 
-您自己的脚本不需要应用。请在脚本中使用 [`leapmux` 命令](/docs/cli/cli-guide/)。当其他人要允许您的程序使用其 LeapMux 账户时，则需要应用。
+您自己的脚本不需要应用。请在脚本中使用 [`leapmux` 命令](/docs/cli/cli-guide/)。如果您的程序要在他人允许后使用他们的 LeapMux 账户，则需要应用。
 
 LeapMux 尚未发布稳定版。新版本可能会更改本页中的调用。
 
@@ -24,7 +24,7 @@ LeapMux 尚未发布稳定版。新版本可能会更改本页中的调用。
 2. 输入名称，例如 `My first app`。
 3. 在重定向地址的输入框中，输入 `http://127.0.0.1/callback`。不要填写端口：对于 `127.0.0.1` 和 `localhost`，LeapMux 接受所有端口，因此您的应用每次启动时都可以使用一个空闲端口。对于其他任何主机，地址必须完全匹配，包括端口。
 4. 保持类型为 **Public**，然后选择权限 `workspace:read` 和 `worker:read`。
-5. 点击 **Register**。如果 LeapMux 要求确认身份，进行确认。
+5. 点击 **Register**，并在 LeapMux 要求时验证您的身份。
 
 应用会显示在列表中。在应用名称下方，您会看到客户端 ID，即一个由字母和数字组成的长字符串。复制该 ID。
 
@@ -44,9 +44,9 @@ STATE=$(openssl rand -hex 16)
 echo "$HUB/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=$REDIRECT&state=$STATE&code_challenge=$CHALLENGE&code_challenge_method=S256"
 ```
 
-1. 在浏览器中打开输出的地址。LeapMux 可能会先要求您登录或确认身份。然后，它会显示应用的名称，并标出这两项权限。
+1. 在浏览器中打开输出的地址。LeapMux 可能会先要求您登录或验证身份。然后，它会显示应用的名称，并标出这两项权限。
 2. 点击 **Allow**。
-3. 浏览器现在会显示错误，因为没有程序监听端口 8976。这是正确的结果。真正的应用会监听该端口。查看地址栏：
+3. 浏览器现在会显示错误，因为没有程序监听端口 8976。这是正常现象。真正的应用会监听该端口。查看地址栏：
 
    ```text
    http://127.0.0.1:8976/callback?code=2gNL67mf...&state=9f1c...
@@ -93,7 +93,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 - **方法：**\ 始终为 `POST`。
 - **路径：**\ `/leapmux.v1.<Service>/<Method>`。[`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1) 中的文件列出了所有服务、方法和字段。
 - **正文：**\ 包含请求字段的 JSON 对象。不需要任何字段时，发送 `{}`。正文为空会导致错误。
-- **响应：**\ 使用 `createdAt` 这类名称的 JSON 对象。空字段会被省略，因此没有 workspace 的账户返回 `{}`。64 位数字以字符串形式表示。
+- **响应：**\ JSON 对象，字段名采用 `createdAt` 这样的形式。空字段会被省略，因此没有 workspace 的账户返回 `{}`。64 位数字以字符串形式表示。
 
 您还可以使用适用于您的编程语言的 Connect 库，根据这些文件生成带类型的客户端。
 

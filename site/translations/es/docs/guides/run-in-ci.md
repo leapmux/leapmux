@@ -26,7 +26,7 @@ El trabajo ejecuta comandos en su máquina con los mismos permisos que usted. Ú
 
 ## 1. Crear un token {#1-create-a-token}
 
-Un token pertenece a una sola cuenta y solo da acceso a los Workers y workspaces de esa cuenta. Un administrador del Hub lo crea para la cuenta propietaria de `build-box`. En este ejemplo, esa cuenta es `alice`.
+Un token pertenece a una sola cuenta y da acceso solo a los Workers y workspaces de esa cuenta. Un administrador del Hub lo crea para la cuenta propietaria de `build-box`. En este ejemplo, esa cuenta es `alice`.
 
 En un equipo con un navegador web, el comando `leapmux` y `jq`, el administrador ejecuta estos comandos en una ventana de terminal nueva fuera de LeapMux:
 
@@ -45,7 +45,7 @@ Es posible que el tercer comando vuelva a abrir el navegador para comprobar la i
 
 - La primera línea crea una carpeta nueva y vacía para este inicio de sesión. Sin ella, este inicio de sesión sustituye al habitual.
 - El inicio de sesión necesita todos los permisos del token, porque nadie puede conceder más de los que tiene.
-- `--ttl 7776000` hace que el token sea válido durante 90 días, y el máximo es de {{< duration absolute-cap >}}. El token no se renueva por sí mismo, así que cree uno nuevo antes de que caduque.
+- `--ttl 7776000` hace que el token sea válido durante 90 días, y el máximo es de {{< duration absolute-cap >}}. El token no se renueva automáticamente, así que cree uno nuevo antes de que caduque.
 
 Guarde el token como el secreto `LEAPMUX_TOKEN` del repositorio en GitHub.
 
@@ -128,7 +128,7 @@ Envíe una rama al repositorio remoto. El trabajo muestra la salida de las prueb
 - **`worker exec` devuelve el código de salida del programa.** Por eso, si falla una prueba, falla el paso.
 - **El commit recibe su propia carpeta en el Worker.** Dos trabajos pueden ejecutarse al mismo tiempo, y su clon en `/srv/app` permanece intacto.
 - **La respuesta se comprueba.** Con `--output-schema`, la respuesta es JSON con la forma del esquema; de lo contrario, el comando falla. `jq -e` hace que falle el paso cuando `blocking` es `true`.
-- **Nadie responde a una pregunta.** Si el agente solicita una aprobación, `agent send` se detiene con el código de salida 6. Con `--permissions smart`, el agente pregunta con menos frecuencia. Consulte [Permisos y aprobaciones](/docs/agents/permissions/).
+- **Nadie responde a las preguntas.** Si el agente solicita una aprobación, `agent send` se detiene con el código de salida 6. Con `--permissions smart`, el agente pregunta con menos frecuencia. Consulte [Permisos y aprobaciones](/docs/agents/permissions/).
 - **El token sigue siendo válido.** El trabajo no ejecuta `leapmux auth logout`, porque ese comando invalida el token para todos los trabajos posteriores.
 
 Cualquier persona que tenga el token puede ejecutar programas en todos los Workers de la cuenta a la que pertenece el token. Asigne a cada repositorio su propio token, para poder revocar uno solo. Para revocar un token, inicie sesión en LeapMux en un navegador con la cuenta del token (`alice`), abra **Preferences → Apps** y haga clic en **Revoke** junto al nombre del token, `CI of app`. Una contraseña nueva para esta cuenta también invalida todos sus tokens.
@@ -142,7 +142,7 @@ Cualquier persona que tenga el token puede ejecutar programas en todos los Worke
 | 6 | El agente hizo una pregunta, se agotó el tiempo o ninguna respuesta se ajustó al esquema. | Abra la pestaña en el workspace `CI` mientras se ejecuta el trabajo, o asigne al agente una tarea más clara. |
 | 7 | El Worker está sin conexión. | Inícielo y ejecute de nuevo el trabajo. |
 
-- **El error es `version_mismatch`:** El trabajo instala la versión más reciente de LeapMux, y su Hub o `build-box` tiene una anterior. [Actualice ambos](/docs/self-hosting/upgrade-backup-remove/). Para mantener el trabajo en la versión de su Hub, defina [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) para el script de instalación. Una versión preliminar desaparece después de tres más recientes, por lo que esta solución solo es duradera con una versión estable.
+- **El error es `version_mismatch`:** El trabajo instala la versión más reciente de LeapMux, y su Hub o `build-box` tiene una anterior. [Actualice ambos](/docs/self-hosting/upgrade-backup-remove/). Para mantener el trabajo en la versión de su Hub, defina [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) para el script de instalación. Una versión preliminar desaparece cuando se publican tres más recientes, por lo que esta solución es duradera solo con una versión estable.
 - **El Worker no encuentra `npm`:** `bash -lc` lee el perfil de la cuenta. Añada allí el programa al `PATH`.
 - **`git fetch` falla:** La cuenta del Worker necesita su propio acceso al repositorio, por ejemplo, una clave de despliegue (deploy key).
 

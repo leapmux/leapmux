@@ -19,7 +19,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 | --- | --- |
 | 세션(session) | Workspace |
 | 윈도우(window) | 탭 |
-| pane | Tile. 탭을 하나 이상 담습니다. |
+| Pane | Tile. 탭을 하나 이상 담습니다. |
 | 서버(server) | LeapMux 앱 또는 서비스. 에이전트와 셸을 계속 실행합니다. |
 
 가장 크게 달라지는 것은 에이전트를 보는 방식입니다. `tmux`에서는 에이전트의 터미널이 보입니다. LeapMux에서는 채팅이 보이고, 편집할 때마다 diff가 함께 표시됩니다. LeapMux는 [지원하는 에이전트](/agents/) {{< agent-provider-count >}}종에 이 채팅을 제공하며, 그 밖의 에이전트는 이전처럼 터미널 탭에서 실행됩니다.
@@ -56,7 +56,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### 이전 세션 닫기 {#close-the-old-session}
 
-모든 것이 LeapMux에서 실행되면 `tmux` 세션을 닫으세요. 다음 명령은 세션에서 아직 실행 중인 모든 프로그램을 중단합니다.
+모든 것이 LeapMux에서 실행되면 `tmux` 세션을 닫으세요. 다음 명령은 세션에서 아직 실행 중인 모든 프로그램을 종료합니다.
 
 ```bash
 tmux kill-session -t <session>
@@ -64,7 +64,7 @@ tmux kill-session -t <session>
 
 {{% /steps %}}
 
-`tmux` 서버는 분리(detach)한 뒤에도 프로그램을 계속 실행합니다. LeapMux에서도 똑같이 하려면 창을 처음 닫기 전에 [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 읽으세요.
+`tmux` 서버는 분리(detach)한 뒤에도 프로그램을 계속 실행합니다. LeapMux에서도 똑같이 하려면 창을 처음 닫기 전에 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 읽으세요.
 
 ## 매일 하는 tmux 작업 {#your-daily-tmux-tasks}
 
@@ -82,7 +82,7 @@ tmux kill-session -t <session>
 | 위아래로 나누기 | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | 윈도우 이름 바꾸기 | `prefix ,` | 탭 더블 클릭 | `leapmux tab rename <tab> <title>` |
 | 이전 출력으로 스크롤하기 | `prefix [` | 스크롤, 또는 `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
-| pane 닫기 | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
+| Pane 닫기 | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | 잠깐 쓸 셸 열기 | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
 | 응답이 필요한 pane 찾기 | 윈도우의 벨 표시 | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
 
@@ -143,7 +143,7 @@ Orca, Herdr, cmux, T3 Code, Paseo의 worktree는 일반적인 Git worktree입니
 - **T3 Code:** T3 Code의 스레드는 에이전트 탭이 됩니다. LeapMux는 `t3.json`의 설정 스크립트를 실행하지 않습니다.
 - **Paseo:** Paseo의 세션은 에이전트 탭이 됩니다. LeapMux는 `paseo.json`의 설정 훅을 실행하지 않으며, `.worktreeinclude`에 지정된 파일도 복사하지 않습니다.
 
-[비교](/compare/) 페이지에서는 각 도구를 자세히 설명하고, 그 도구가 더 나은 선택인 경우를 밝힙니다.
+[비교](/compare/) 페이지에서는 각 도구를 자세히 설명하고, 언제 그 도구가 더 나은 선택인지 알려 줍니다.
 
 ## 에이전트에 맡기기 {#let-your-agent-do-it}
 
@@ -157,4 +157,4 @@ https://leapmux.dev/agent-guide.md 문서를 읽으세요. 그런 다음 내 Git
 
 - [에이전트를 병렬로 실행하기](/docs/guides/parallel-agents/): 작업 하나를 여러 에이전트와 worktree로 나누어 진행합니다.
 - [SSH로 컴퓨터 추가하기](/docs/machines/ssh-hosts/): `ssh`와 원격 `tmux` 세션을 대체합니다.
-- [키보드 단축키](/docs/preferences/keyboard-shortcuts/): 기본 단축키를 익히고, 나머지는 원하는 대로 바꿉니다.
+- [키보드 단축키](/docs/preferences/keyboard-shortcuts/): 먼저 익힐 단축키를 배우고, 나머지는 원하는 대로 바꿉니다.

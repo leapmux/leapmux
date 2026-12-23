@@ -43,7 +43,7 @@ Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une
 
 | Type | Actions possibles dans l’onglet |
 | --- | --- |
-| Markdown, diagramme, tableau, carrousel, graphique | Lisez-le ou affichez sa **Source** |
+| Markdown, diagramme, tableau, carrousel, graphique | Lisez-le ou affichez sa vue **Source** |
 | CSV et TSV | Lisez-le sous forme de tableau. Les valeurs comme `0042` conservent leurs zéros |
 | Image et SVG | Zoomez, déplacez l’image et comparez deux versions avec **Compare** |
 | PDF | Tournez les pages et zoomez |
@@ -101,11 +101,11 @@ LeapMux supprime les anciens artifacts pour libérer de l’espace. Il ne suppri
 
 Un artifact HTML s’ouvre comme une page sans scripts. Cliquez sur **Run Preview** pour exécuter son script, et sur **Stop Preview** pour l’arrêter. Le script s’exécute de manière isolée : il ne peut accéder ni au réseau, ni à vos fichiers, ni à LeapMux.
 
-L’aperçu prend en charge une partie de HTML, de CSS et de JavaScript. Lorsque la page nécessite davantage, par exemple un canvas, WebGL ou un fichier externe, un message indique pourquoi l’aperçu a une apparence différente ou ne peut pas exécuter le script.
+L’aperçu prend en charge une partie du HTML, du CSS et de JavaScript. Lorsque la page en nécessite davantage, par exemple un canvas, WebGL ou un fichier externe, un message indique pourquoi l’aperçu a une apparence différente ou ne peut pas exécuter le script.
 
 Dans les deux cas, cliquez sur **Open in Offline Browser Tab** dans le message. La page s’exécute alors dans un véritable navigateur, et un badge **Offline preview** indique que l’onglet n’a pas de connexion réseau. Vous pouvez aussi y [désigner un élément](/docs/workspace/browser/#ask-about-an-element) et l’envoyer à un agent.
 
-La référence du skill [Publier un artifact](/skills/leapmux-artifacts/references/artifact-authoring.md) répertorie toutes les fonctionnalités HTML, CSS et de script prises en charge.
+La référence du skill [Publier un artifact](/skills/leapmux-artifacts/references/artifact-authoring.md) répertorie toutes les fonctionnalités de HTML, de CSS et de script prises en charge.
 
 ## Publier depuis une commande {#publish-from-a-command}
 
@@ -145,7 +145,7 @@ Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `-
 | --- | --- |
 | Taille d’un artifact | 10 Mio |
 | Tableau CSV ou TSV | 2 000 lignes, 128 colonnes et 20 000 cellules |
-| Image PNG, JPEG, GIF ou WebP | 8 192 pixels de chaque côté et 16 777 216 pixels au total |
+| Image PNG, JPEG, GIF ou WebP | 8 192 pixels par côté et 16 777 216 pixels au total |
 
 ## Pages associées {#related}
 

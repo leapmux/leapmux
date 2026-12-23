@@ -3,7 +3,7 @@ title: "Cifrado y datos"
 description: "Qué datos almacena LeapMux en el Hub, en un Worker y en el navegador, cuáles cifra, cómo proteger el archivo de claves y cómo rotar las claves."
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 Esta página enumera los datos que LeapMux almacena en disco, indica cómo se protege cada parte y muestra cómo cambiar las claves de un Hub. Para los datos en tránsito por el Hub, consulte [Modelo de confianza](/docs/security/trust-model/).
@@ -25,7 +25,7 @@ El Hub almacena sus datos en una sola base de datos. De forma predeterminada, es
 
 El Hub calcula el hash de una contraseña con Argon2id antes de cifrar ese hash.
 
-**Almacenados solo como resumen criptográfico,** de modo que nadie puede volver a leer el secreto. El resumen es HMAC-SHA256 con el pepper de `encryption.key`:
+**Almacenados solo como resumen criptográfico,** de modo que nadie puede recuperar el secreto. El resumen es HMAC-SHA256 con el pepper de `encryption.key`:
 
 - Secretos de sesión, credenciales de aplicación, tokens de delegación y códigos de autorización
 - Credenciales de Worker y claves de registro
@@ -33,7 +33,7 @@ El Hub calcula el hash de una contraseña con Argon2id antes de cifrar ese hash.
 
 **Sin cifrar,** porque el Hub busca, ordena o comprueba estos valores:
 
-- Nombres de usuario, nombres visibles, direcciones de correo electrónico e identidades en los proveedores vinculados
+- Nombres de usuario, nombres para mostrar, direcciones de correo electrónico e identidades en los proveedores vinculados
 - ID, fechas y horas, contadores y claves públicas de los Workers
 - La disposición actual: el tipo, el Worker y el lugar de cada pestaña, la vista de las pestañas de archivo y de artifact, y el tamaño de los tiles y las ventanas
 
@@ -47,7 +47,7 @@ Dos secretos de un solo uso tienen un resumen criptográfico sin el pepper (SHA-
 | --- | --- | --- |
 | Conversaciones, salida de las terminales, artifacts, datos de los worktrees, uso y la lista de máquinas SSH | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
 | La clave del Worker y su credencial del Hub | `credentials.json` en el directorio de datos | Sin cifrar, modo `0600`. Trátelo como una contraseña. |
-| Los mismos secretos, mientras un registro no se ha completado | `pending-registration.json` en el directorio de estado | Sin cifrar, modo `0600`. LeapMux elimina el archivo cuando se completa el registro o cuando el Hub rechaza la clave. |
+| Los mismos secretos, mientras un registro no se ha completado | `pending-registration.json` en el directorio de estado | Sin cifrar, modo `0600`. LeapMux elimina el archivo cuando se completa el registro o cuando el Hub rechaza el registro. |
 
 Las conversaciones y la salida de las terminales pueden contener código fuente y contraseñas. Active el cifrado de disco del sistema operativo en cada Worker.
 
@@ -100,7 +100,7 @@ LeapMux cifra con XChaCha20-Poly1305. Cada valor cifrado está vinculado a su ta
 
 ## Rotar la clave de cifrado {#rotate-the-encryption-key}
 
-Rote la clave cuando sus normas de seguridad lo exijan o cuando se marche una persona que podía leer el archivo. Los usuarios solo notan los dos breves reinicios: las sesiones, los Workers y las credenciales siguen funcionando. La clave antigua todavía permite leer cualquier copia de la base de datos anterior a la rotación.
+Rote la clave cuando sus normas de seguridad lo exijan o cuando se marche una persona que podía leer el archivo. Los usuarios notan solo los dos breves reinicios: las sesiones, los Workers y las credenciales siguen funcionando. La clave antigua todavía permite leer cualquier copia de la base de datos anterior a la rotación.
 
 Ejecute los comandos en el host del Hub con la cuenta que ejecuta el Hub. La sección [Seleccionar el Hub](/docs/self-hosting/recover/#select-the-hub) indica si debe añadir `--config` o `--data-dir` a cada comando `leapmux recover`. En el modo Solo, añada siempre `--data-dir` y reinicie con `leapmux daemon solo restart`, o salga de LeapMux Desktop y vuelva a abrirlo.
 
@@ -154,10 +154,10 @@ leapmux recover encryption-key rotate-pepper --yes
 leapmux daemon hub restart
 ```
 
-A continuación, restablezca todo:
+A continuación, vuelva a ponerlo todo en funcionamiento:
 
 1. Inicie sesión de nuevo, en el navegador y con `leapmux auth login`, e indique a sus usuarios que hagan lo mismo. Las contraseñas y las llaves de acceso siguen funcionando.
-2. Registre de nuevo cada Worker. Elimine su entrada antigua con `leapmux admin worker deregister <worker>` y detenga el Worker. Elimine `credentials.json` en su máquina y [regístrelo con una clave nueva](/docs/machines/outbound-worker/). El Worker recibe un nuevo ID. El Worker del modo Solo y el de LeapMux Desktop hacen todo esto por sí mismos.
+2. Registre de nuevo cada Worker. Elimine su entrada antigua con `leapmux admin worker deregister <worker>` y detenga el Worker. Elimine `credentials.json` en la máquina del Worker y [regístrelo con una nueva clave de registro](/docs/machines/outbound-worker/). El Worker recibe un nuevo ID. El Worker del modo Solo y el de LeapMux Desktop hacen todo esto automáticamente.
 3. Emita tokens nuevos para sus scripts con [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Registre de nuevo cada aplicación Confidential, porque su secreto ya no es válido.
 

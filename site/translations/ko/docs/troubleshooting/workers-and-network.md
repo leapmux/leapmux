@@ -1,6 +1,6 @@
 ---
 title: "컴퓨터와 네트워크 문제 해결하기"
-description: "오프라인으로 표시되는 컴퓨터, 등록할 수 없는 Worker, 실패하는 SSH 연결, 리버스 프록시 뒤에서 작동하지 않는 Hub의 문제를 해결하는 방법을 설명합니다."
+description: "컴퓨터가 오프라인으로 표시되거나, Worker를 등록할 수 없거나, SSH 연결이 실패하거나, Hub가 리버스 프록시 뒤에서 작동하지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 3
 source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
@@ -22,13 +22,13 @@ Worker는 적어도 4분에 한 번씩 스스로 다시 연결을 시도합니�
    - `Registration: Unregistered`: [Worker가 등록되어 있지 않을 때](#the-worker-is-unregistered)를 참고하세요.
    - `Worker: Stopped` 또는 `Worker: Failed`: `leapmux daemon worker start`를 실행하세요.
    - `Hub:`에 잘못된 주소가 표시됨: 올바른 주소로 [Worker를 다시 등록](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)하세요.
-   - `Connection: Disconnected`: `Last error`를 읽고 다음 확인으로 넘어가세요.
+   - `Connection: Disconnected`: `Last error`를 읽고 다음 단계로 넘어가세요.
 4. **문제가 있는 컴퓨터에서:** Hub의 주소에 접속해 보세요. 예를 들어 `curl -sI https://hub.example.com/`을 실행합니다. 응답이 없으면 방화벽, 프록시, 컴퓨터의 DNS가 연결을 막고 있거나 Hub가 실행 중이 아닌 것입니다. 이 컴퓨터에는 Hub의 포트로 나가는 연결만 필요하며, 들어오는 연결은 필요하지 않습니다.
 5. **문제가 있는 컴퓨터에서:** `leapmux daemon worker logs -n 100`을 실행하고, 마지막 메시지를 다음 표에서 찾으세요.
 
 | 로그의 메시지 | 원인 | 조치 |
 | --- | --- | --- |
-| `connection refused`, `no such host` 또는 시간 초과 | 컴퓨터가 Hub에 접속하지 못합니다. | 4번 확인을 하세요. Hub가 `127.0.0.1`에서만 연결을 받는다면 다른 컴퓨터는 Hub의 [프록시 주소](/docs/self-hosting/reverse-proxy/)를 사용해야 합니다. |
+| `connection refused`, `no such host` 또는 시간 초과 | 컴퓨터가 Hub에 접속하지 못합니다. | 위의 4단계를 실행하세요. Hub가 `127.0.0.1`에서만 연결을 받는다면 다른 컴퓨터는 Hub의 [프록시 주소](/docs/self-hosting/reverse-proxy/)를 사용해야 합니다. |
 | `x509: certificate …` | 컴퓨터가 Hub의 인증서를 신뢰하지 않습니다. | 공인 인증서를 사용하거나, 자체 인증 기관을 컴퓨터의 시스템에 추가하세요. |
 | `HTTP 401` 또는 `HTTP 403` | Hub가 이 Worker를 알지 못하거나 프록시가 Worker를 거부합니다. | [HTTP 401 또는 HTTP 403](#http-401-or-http-403)을 참고하세요. |
 | `HTTP 426 Upgrade Required` | 프록시가 WebSocket 연결을 전달하지 않습니다. | `/ws/` 아래의 WebSocket 연결을 전달하게 하세요. [리버스 프록시](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)를 참고하세요. |
@@ -47,7 +47,7 @@ Worker는 적어도 4분에 한 번씩 스스로 다시 연결을 시도합니�
 
 Worker는 등록 정보를 유지하며 다시 시도합니다. 먼저 무엇이 Worker를 거부하는지 알아내세요.
 
-- **프록시가 거부하는 경우:** 403의 원인은 대개 이것입니다. 프록시가 `/ws/worker`에서 로그인을 요구합니다. Worker는 Hub에 자체 토큰을 보내므로, `/ws/`에서는 프록시의 로그인을 끄세요.
+- **프록시가 거부하는 경우:** 403의 원인은 대개 이것입니다. 프록시가 `/ws/worker`에서 로그인을 요구합니다. Worker는 Hub에 자체 토큰을 보내므로, `/ws/`에서는 프록시의 로그인 요구를 끄세요.
 - **Hub가 토큰을 알지 못하는 경우:** 401로 다섯 번 거부되면 로그에 이 내용이 기록됩니다. 원인은 다음 중 하나입니다.
   - Worker가 다른 Hub에 속합니다.
   - 누군가 Worker를 제거한 지 7일이 넘었습니다.
@@ -78,7 +78,7 @@ Hub는 등록할 때 Worker의 키를 저장합니다. 나중에 Worker의 `cred
 
 ## 컴퓨터가 온라인인데 "Connection interrupted"가 표시될 때 {#a-machine-is-online-but-says-connection-interrupted}
 
-Hub에는 컴퓨터가 보이지만, 지금 사용하는 창과 컴퓨터 사이의 연결이 끊어졌습니다. 절전 모드에서 돌아왔거나 네트워크가 바뀐 뒤에 나타납니다. 컴퓨터의 이름 아래에 있는 **Retry Connection**을 클릭하세요. 그래도 해결되지 않으면 페이지를 새로 고치세요. 그동안에도 에이전트는 계속 작업합니다.
+Hub에는 컴퓨터가 보이지만, 지금 사용하는 창과 컴퓨터 사이의 연결이 끊어졌습니다. 절전 모드에서 깨어났거나 네트워크가 바뀐 뒤에 나타납니다. 컴퓨터의 이름 아래에 있는 **Retry Connection**을 클릭하세요. 그래도 해결되지 않으면 페이지를 새로 고치세요. 그동안에도 에이전트는 계속 작업합니다.
 
 ## LeapMux에 "Worker public key changed"가 표시될 때 {#leapmux-says-worker-public-key-changed}
 
@@ -112,19 +112,19 @@ ssh -o BatchMode=yes <machine> true
 **Preferences → Desktop → Interactive SSH authentication**을 여세요. **Diagnostics** 부분에 LeapMux가 찾은 내용이 표시됩니다.
 
 - **비밀번호를 묻는 기능이 꺼져 있음:** **Enable interactive SSH prompts**를 켜세요. 컴퓨터의 옵션에서 **Require non-interactive SSH only**가 꺼져 있는지도 확인하세요.
-- **OpenSSH가 8.5보다 오래됨:** OpenSSH를 업데이트하고 **Refresh**를 클릭하세요.
+- **OpenSSH 버전이 8.5보다 낮음:** OpenSSH를 업데이트하고 **Refresh**를 클릭하세요.
 - **"SSH agent: Not detected":** 데스크톱에서 시작한 앱에는 `SSH_AUTH_SOCK`이 보이지 않을 수 있습니다. `~/.ssh/config`에서 `IdentityAgent`를 설정하거나, 로그인 셸의 프로필에서 `SSH_AUTH_SOCK`을 export하세요. 그다음 **Refresh**를 클릭하세요. 1Password, Secretive, Bitwarden의 SSH 에이전트도 마찬가지입니다.
-- **Linux에서 비밀번호를 저장하는 선택 항목이 없음:** LeapMux에는 `secret-tool` 프로그램과, GNOME Keyring처럼 실행 중인 비밀번호 저장소가 필요합니다.
+- **Linux에서 비밀번호를 저장하는 선택 항목이 없음:** LeapMux에는 `secret-tool` 프로그램과, 실행 중인 비밀번호 저장소(예: GNOME Keyring)가 필요합니다.
 
 ### 저장한 비밀번호를 LeapMux가 다시 물을 때 {#leapmux-asks-again-for-a-saved-password}
 
 LeapMux는 서버 키와 질문이 모두 같을 때만 저장된 비밀번호를 사용합니다. 서버가 비밀번호를 한 번 거부하면 LeapMux는 그 비밀번호를 다시 보내지 않습니다. **Sign In**을 클릭하고 비밀번호를 다시 입력하세요. 이전 비밀번호를 삭제하려면 컴퓨터의 메뉴에서 **Forget Saved Password**를 선택하세요.
 
-### 웹 앱이 SSH를 실행할 수 없다고 표시할 때 {#the-web-app-says-that-it-cannot-run-ssh}
+### 웹 앱에 SSH를 실행할 수 없다는 메시지가 표시될 때 {#the-web-app-says-that-it-cannot-run-ssh}
 
 브라우저는 `ssh`를 실행할 수 없습니다. [ssh를 실행할 컴퓨터 선택하기](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh)에 그런 컴퓨터를 추가하는 세 가지 방법이 나와 있습니다.
 
-### 컴퓨터를 제거한 뒤 원격 에이전트가 중단되었을 때 {#my-remote-agents-stopped-after-i-removed-a-machine}
+### 컴퓨터를 제거한 뒤 원격 에이전트가 종료되었을 때 {#my-remote-agents-stopped-after-i-removed-a-machine}
 
 **Deregister linked LeapMux Worker**를 선택 해제하지 않으면 **Remove SSH Host…**\ 는 에이전트도 종료합니다. 연결만 닫으려면 **Disconnect SSH**를 선택하세요.
 

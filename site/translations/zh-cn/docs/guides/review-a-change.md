@@ -1,19 +1,19 @@
 ---
 title: "审查更改并发送评论"
-description: "阅读智能体更改的差异，将个别行连同评论发回，看着智能体完成修改，然后提交、推送并创建拉取请求。"
+description: "查看智能体更改的差异，将单行连同评论发回，看着智能体完成修改，然后提交、推送并创建拉取请求。"
 type: docs
 weight: 2
 source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
 ---
 
-本指南介绍如何像审查同事的工作一样审查智能体的工作：阅读差异，对代码行发表评论，检查修改，并推送结果。
+本指南介绍如何像审查同事的工作一样审查智能体的工作：查看差异，对代码行发表评论，检查修改，并推送结果。
 
 {{< video-clip src="review-and-fix" alt="更改的差异显示在聊天旁边。审查者沿三行代码的行号向下拖动，将这些行连同说明引用到智能体的 composer 中，智能体随后更正比较逻辑，差异也随文件更新。" caption="沿行号向下拖动，将这些行连同说明一起引用，然后看着差异随修改更新。" >}}
 
 ## 开始之前 {#before-you-begin}
 
 - 智能体更改了 Git 仓库中的文件，并且已完成其轮次。
-- 该更改尚未提交。LeapMux 将文件与最后一个提交进行比较，因此已提交的更改不会显示差异。对于这种情况，请参阅[智能体已经提交](#the-agent-already-committed)。
+- 该更改尚未提交。LeapMux 将文件与上一次提交进行比较，因此已提交的更改不会显示差异。对于这种情况，请参阅[智能体已经提交](#the-agent-already-committed)。
 
 ## 在应用中审查更改 {#review-the-change-in-the-app}
 
@@ -61,7 +61,7 @@ leapmux git diff --base main
 
 ## 从命令行操作 {#from-the-command-line}
 
-在智能体的文件夹中打开 LeapMux 的终端标签页。阅读差异，并列出您的智能体：
+在智能体的文件夹中打开 LeapMux 的终端标签页。查看差异，并列出您的智能体：
 
 ```sh
 leapmux git diff --base main

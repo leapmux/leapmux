@@ -3,7 +3,7 @@ title: "Ejecutar como servicio"
 description: "Ejecute LeapMux en segundo plano en macOS, Linux o Windows: elija cuándo se inicia, consulte su estado y sus logs, cambie sus ajustes y traslade sus datos."
 type: docs
 weight: 3
-source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
+source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 ---
 
 `leapmux daemon <mode> start` instala LeapMux como servicio en segundo plano de su sistema operativo y lo inicia. Después puede cerrar la terminal, y LeapMux sigue en ejecución. Esta página muestra cómo iniciar, comprobar, modificar y trasladar un servicio de este tipo.
@@ -51,7 +51,7 @@ Un Worker está listo antes de conectarse a su Hub. `leapmux daemon worker statu
 
 | | Arranque al iniciar sesión | Arranque con el sistema |
 | --- | --- | --- |
-| Elíjalo para | Su propio equipo | Un servidor, o un equipo que trabaja mientras nadie ha iniciado sesión |
+| Elíjalo para | Su propio equipo | Un servidor, o un equipo que trabaja sin que nadie haya iniciado sesión |
 | Se inicia | Cuando usted inicia sesión en el equipo | Cuando arranca el equipo |
 | Se detiene | Cuando termina su última sesión en el equipo | Cuando se apaga el equipo |
 | `sudo` en macOS y Linux | Nunca | Para `start`, `restart`, `enable` y `disable` |
@@ -75,7 +75,7 @@ En Windows, LeapMux solicita la contraseña de su cuenta de Windows, porque Wind
 | `leapmux daemon hub logs -f` | Muestra el log y sigue mostrando las líneas nuevas |
 | `leapmux daemon hub restart` | Detiene LeapMux y vuelve a iniciarlo |
 | `leapmux daemon hub stop` | Detiene LeapMux hasta el siguiente inicio de sesión o arranque del equipo |
-| `leapmux daemon hub start` | Vuelve a iniciarlo en ese momento, con los mismos ajustes |
+| `leapmux daemon hub start` | Vuelve a iniciarlo ahora, con los mismos ajustes |
 | `leapmux daemon hub enable` | Instala o repara el servicio sin iniciarlo |
 | `leapmux daemon hub disable` | Elimina el servicio y borra sus opciones guardadas. Detenga LeapMux antes. |
 
@@ -83,7 +83,7 @@ En `solo`, `worker` y `dev`, al detener o reiniciar LeapMux finalizan todos los 
 
 Use estos comandos en lugar de `systemctl`, `launchctl` o las herramientas de servicios de Windows. Esperan hasta que LeapMux esté listo o haya guardado sus datos. La [referencia de `leapmux daemon`](/docs/reference/commands/daemon/) enumera todas las opciones.
 
-Cuando LeapMux arranca con el sistema, una cuenta que no puede usar `sudo` todavía puede ejecutar `status`, `logs` y `stop`. En lugar de `start` y `restart`, reinicie el equipo con otra cuenta, por ejemplo con `sudo reboot`.
+Cuando LeapMux arranca con el sistema, una cuenta que no puede usar `sudo` sí puede ejecutar `status`, `logs` y `stop`. En lugar de `start` y `restart`, reinicie el equipo con otra cuenta, por ejemplo con `sudo reboot`.
 
 ## Consultar el estado y los logs {#check-status-and-logs}
 
@@ -125,7 +125,7 @@ Un servicio también tiene ajustes propios. LeapMux los guarda en el primer inic
 | La ruta del programa `leapmux` | Ejecute `stop`, `enable` y `start` con el otro programa. Después de una actualización, [normalmente basta](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path) con un reinicio. |
 | El `PATH` de su shell | Ejecute `stop`, `disable` y `start`. Así se borran también las opciones guardadas. |
 
-- Una opción guardada prevalece sobre el archivo de configuración, también en el siguiente arranque. Es preferible el archivo de configuración, para que encuentre todas las opciones en un solo lugar.
+- Una opción guardada prevalece sobre el archivo de configuración, también en el siguiente arranque. Se recomienda usar el archivo de configuración: así encontrará todas las opciones en un solo lugar.
 - Cada valor nuevo de `--listen` reemplaza toda la lista guardada.
 - LeapMux muestra cada cambio del servicio y pregunta antes de aplicarlo.
 
@@ -153,7 +153,7 @@ LeapMux lee el archivo en cada inicio, por lo que un cambio posterior requiere s
 
 - `--environment-file=` sin ninguna ruta quita el archivo del servicio.
 - Si añade `PATH` al archivo más adelante, vuelva a indicar la opción. De lo contrario, se sigue aplicando el `PATH` guardado.
-- El archivo no puede cambiar la cuenta. No debe contener `HOME`, `USER`, `LOGNAME`, `UID`, `EUID` ni `SUDO_USER`, ni sus formas de Windows `USERNAME`, `USERPROFILE`, `HOMEDRIVE` y `HOMEPATH`.
+- El archivo no puede cambiar la cuenta. No debe contener `HOME`, `USER`, `LOGNAME`, `UID`, `EUID` ni `SUDO_USER`, ni sus equivalentes en Windows, `USERNAME`, `USERPROFILE`, `HOMEDRIVE` y `HOMEPATH`.
 
 ## Usar los comandos en un script {#use-the-commands-in-a-script}
 
@@ -163,13 +163,13 @@ Un script no puede responder a las preguntas de `start`, así que indique las re
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` acepta el servicio. No proporciona una contraseña a `sudo` ni a Windows. Una persona debe escribirla, por ejemplo a través de `ssh -t`.
-- `--timeout` cambia cuánto espera un comando. De forma predeterminada, espera 1 minuto para `start`, 3 minutos para `stop`, 4 minutos para `restart` y 3 segundos para `status`. Pasado ese tiempo, LeapMux todavía puede continuar iniciándose o deteniéndose. Ejecute `status` antes de volver a intentarlo.
+- `--yes` confirma la instalación del servicio. No proporciona una contraseña a `sudo` ni a Windows. Una persona debe escribirla, por ejemplo a través de `ssh -t`.
+- `--timeout` cambia cuánto espera un comando. De forma predeterminada, espera 1 minuto para `start`, 3 minutos para `stop`, 4 minutos para `restart` y 3 segundos para `status`. Pasado ese tiempo, es posible que LeapMux siga iniciándose o deteniéndose. Ejecute `status` antes de volver a intentarlo.
 - El sistema operativo fuerza la finalización de LeapMux cuando su cierre tarda más de 3 minutos.
 
 ## Trasladar el directorio de datos {#move-the-data-directory}
 
-Puede trasladar una instancia a otra ruta de la misma máquina, por ejemplo a un disco más grande. Para otra máquina, [restaure una copia de seguridad](/docs/self-hosting/upgrade-backup-remove/#restore-a-hub) en su lugar.
+Puede trasladar una instancia a otra ruta de la misma máquina, por ejemplo a un disco más grande. Para trasladarla a otra máquina, en cambio, [restaure una copia de seguridad](/docs/self-hosting/upgrade-backup-remove/#restore-a-hub).
 
 1. Detenga y elimine el servicio:
 
@@ -185,7 +185,7 @@ Puede trasladar una instancia a otra ruta de la misma máquina, por ejemplo a un
    mv ~/.local/share/leapmux/hub /srv/leapmux/hub
    ```
 
-3. Escriba la ruta nueva en el archivo de configuración, aquí `~/.config/leapmux/hub/hub.yaml`:
+3. Escriba la ruta nueva en el archivo de configuración (en este ejemplo, `~/.config/leapmux/hub/hub.yaml`):
 
    ```yaml
    data_dir: /srv/leapmux/hub

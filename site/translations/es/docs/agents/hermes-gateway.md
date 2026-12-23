@@ -6,7 +6,7 @@ weight: 8
 source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
 ---
 
-Esta página explica cómo reiniciar el gateway de Hermes desde LeapMux, por ejemplo para cargar una configuración modificada o una versión nueva de Hermes. LeapMux nunca reinicia el gateway por sí mismo.
+Esta página explica cómo reiniciar el gateway de Hermes desde LeapMux, por ejemplo para cargar una configuración modificada o una versión nueva de Hermes. LeapMux nunca reinicia el gateway automáticamente.
 
 Hermes ejecuta sus sesiones en un único servicio en segundo plano, el gateway de Hermes. El gateway atiende sus pestañas de Hermes, y también sus chats, bots y trabajos de Hermes fuera de LeapMux. Por eso se reinicia todo el gateway, y no una sola pestaña. Cuando cierra una pestaña de Hermes, LeapMux detiene el trabajo de esa sesión, y el gateway continúa.
 
@@ -22,7 +22,7 @@ LeapMux puede reiniciar el gateway cuando se cumplen todas estas condiciones:
 - No hay ningún trabajo en ejecución en el gateway.
 - El gateway se ejecuta como servicio de su cuenta de usuario: `hermes-gateway.service` en systemd en Linux, o `ai.hermes.gateway` en launchd en macOS.
 
-LeapMux no reinicia un gateway en Windows.
+En Windows, LeapMux no reinicia el gateway.
 
 ## Reiniciar el gateway {#restart-the-gateway}
 
@@ -48,10 +48,10 @@ Después del reinicio, cada gateway muestra uno de estos resultados:
 | --- | --- |
 | **Ready** | El reinicio se completó correctamente. |
 | **Busy** | Empezó un trabajo en el gateway después de la comprobación, por lo que LeapMux no lo reinició. Inténtelo de nuevo más tarde. |
-| **Skipped** | El gateway cambió después de la comprobación, o la comprobación era demasiado antigua. Repita el reinicio. |
+| **Skipped** | El gateway cambió después de la comprobación, o la comprobación era demasiado antigua. Vuelva a intentar el reinicio. |
 | **Refused** | LeapMux no reinició este gateway. El texto situado debajo del resultado indica el motivo. |
 | **Unconfirmed** | LeapMux no conoce el resultado, porque se cortó la conexión o ningún gateway nuevo respondió a tiempo. Compruebe primero la máquina, porque el reinicio todavía puede producirse. |
-| **Not attempted** | LeapMux se detuvo después de un resultado sin confirmar, o la comprobación era demasiado antigua. Repita el reinicio para este gateway. |
+| **Not attempted** | LeapMux se detuvo después de un resultado sin confirmar, o la comprobación era demasiado antigua. Vuelva a intentar el reinicio para este gateway. |
 
 ## Páginas relacionadas {#related}
 

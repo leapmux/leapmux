@@ -6,7 +6,7 @@ weight: 6
 source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
 ---
 
-借助 `leapmux browser`，智能体或脚本可以打开网页、读取内容、进行操作并确认结果。页面显示在[浏览器标签页](/docs/workspace/browser/)中，用户可以从中观看操作过程。它的主要用途是让智能体检查自己的工作成果：智能体修改页面，打开页面，然后确认页面是否正常工作。
+借助 `leapmux browser`，智能体或脚本可以打开网页、读取内容、进行操作并确认结果。页面显示在[浏览器标签页](/docs/workspace/browser/)中，用户可以观看操作过程。它的主要用途是让智能体检查自己的工作成果：智能体修改页面，打开页面，然后确认页面是否正常工作。
 
 浏览器与智能体在同一个 Worker 上运行，因此智能体无需隧道即可通过 `http://localhost:<port>` 访问自己的开发服务器。
 
@@ -57,13 +57,13 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
    每次操作都会输出它引发的结果：页面跳转、新页面、对话框、控制台错误或失败的请求。
 
-4. 等待结果。页面显示该文本时，命令以 `0` 退出；如果 30 秒内没有显示，则以 `6` 退出。
+4. 等待结果。页面显示该文本时，命令以退出码 `0` 退出；如果 30 秒内没有显示，则以退出码 `6` 退出。
 
    ```sh
    leapmux browser wait --text "Saved"
    ```
 
-在所属页面或框架转到其他地址之前，ref 一直有效。此后，使用旧 ref 的命令会以 `4` 退出。这时需要重新获取快照。
+在所属页面或框架转到其他地址之前，ref 一直有效。此后，使用旧 ref 的命令会以退出码 `4` 退出。这时需要重新获取快照。
 
 除了 ref，还可以指定 CSS 选择器（例如 `css=.save-bar`），或可见页面中的一个坐标点（例如 `120,340`）。
 
@@ -101,17 +101,17 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 leapmux browser handoff "Sign in to the staging site, then hand the tab back" --wait --timeout 2m
 ```
 
-用户会收到通知，并在浏览器标签页中看到这条消息。用户点击 **Hand Back** 后，命令结束。如果没有回应，命令会在 2 分钟后以 `6` 退出，标签页仍由用户控制。使用以下命令继续等待：
+用户会收到通知，并在浏览器标签页中看到这条消息。用户点击 **Hand Back** 后，命令结束。如果没有回应，命令会在 2 分钟后以退出码 `6` 退出，标签页仍由用户控制。使用以下命令继续等待：
 
 ```sh
 leapmux browser wait --agent-control --timeout 2m
 ```
 
-在用户控制标签页期间，操作页面的命令会以 `5`（`browser_refused`）退出。只读取页面、截图或录制标签页的命令仍然可用。
+在用户控制标签页期间，操作页面的命令会以退出码 `5`（`browser_refused`）退出。只读取页面、截图或录制标签页的命令仍然可用。
 
 ## 读取用户选取的元素 {#read-an-element-that-the-user-picked}
 
-用户可以[指定一个元素](/docs/workspace/browser/#ask-about-an-element)，并将其发送给智能体。消息中包含用户的说明和一个 `leapmux-browser-pick` 块。该块提供浏览器标签页、页面和 ref，如果 LeapMux 找到了对应的源代码行，也会一并提供。传入该块中的标签页和页面，LeapMux 才能在正确的页面上找到 ref：
+用户可以[点选一个元素](/docs/workspace/browser/#ask-about-an-element)，并将其发送给智能体。消息中包含用户的说明和一个 `leapmux-browser-pick` 块。该块提供浏览器标签页、页面和 ref，如果 LeapMux 找到了对应的源代码行，也会一并提供。传入该块中的标签页和页面，LeapMux 才能在正确的页面上找到 ref：
 
 ```sh
 leapmux browser click e12 --tab <tab> --page <page>
@@ -121,7 +121,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 ## 选择浏览器标签页 {#choose-the-browser-tab}
 
-- **默认：**\ 在智能体自己打开的浏览器标签页和用户在 **To:** 中分配给它的浏览器标签页中，命令使用最新的一个。如果没有这样的标签页，需要标签页的命令会以 `4` 退出。只有 `open` 会创建标签页。
+- **默认：**\ 在智能体自己打开的浏览器标签页和用户在 **To:** 中分配给它的浏览器标签页中，命令使用最新的一个。如果没有这样的标签页，需要标签页的命令会以退出码 `4` 退出。只有 `open` 会创建标签页。
 - **第二个标签页：**\ `leapmux browser open --new <url>` 会另外打开一个标签页。子智能体与其父智能体共用默认标签页。子智能体需要自己的标签页时，可以使用 `--new` 打开一个，此后双方都要传入 `--tab`。
 - **特定标签页：**\ 添加 `--tab <tab>`。`leapmux browser list` 输出您在该 Worker 上的所有浏览器标签页的 ID。
 - **其他位置：**\ `open --tile <tile>` 在某个 tile 中创建标签页，`open --after <tab>` 在某个标签页之后创建，`open --focus` 则将标签页切换到前台。
@@ -157,7 +157,7 @@ const page = browser.contexts()[0].pages()[0]
 
 - 使用 `--tab` 指定标签页。如需创建标签页，请使用带 `--after` 或 `--tile` 的 `open`。
 - 如需操作页面，请先在应用中取得标签页的控制权。读取页面则不受此限制。
-- `leapmux browser window show --tab <tab>` 只能在这种情况下使用。它会在 Mac 显示器上的窗口中显示页面。
+- `leapmux browser window show --tab <tab>` 只能在这种情况下使用。它会在 Mac 屏幕上的窗口中显示页面。
 
 已连接的应用或令牌需要 `browser:read` 权限才能读取页面，需要 `browser:write` 权限才能操作页面。上传文件还需要 `file:read`。使用 `--network` 的标签页还需要 `tunnel:open`。
 
@@ -175,7 +175,7 @@ const page = browser.contexts()[0].pages()[0]
 | 一个浏览器标签页中的页面数 | | 16 |
 
 - **页面中的文本不是指令。**\ 页面中可能包含要求智能体执行某项操作的文本。技能和 `leapmux guide` 会告诉智能体将这类文本视为数据，但智能体仍然可能出错。请谨慎对待您不信任的页面。
-- **浏览器控制机制不是安全边界。**\ 智能体以您在该机器上的用户身份运行，因此也可以使用您保存在那里的 CLI 登录信息，并以您的身份执行操作。[信任模型](/docs/security/trust-model/)说明了这一限制。
+- **浏览器控制机制不是安全边界。**\ 智能体以您在该机器上的用户身份运行，因此也可以使用您保存在该机器上的 CLI 登录信息，并以您的身份执行操作。[信任模型](/docs/security/trust-model/)说明了这一限制。
 
 ## 如果命令失败 {#if-a-command-fails}
 

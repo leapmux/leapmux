@@ -13,15 +13,15 @@ El shell lee sus archivos de perfil, por lo que tiene el indicador (prompt), los
 ## Abrir una terminal {#open-a-terminal}
 
 1. Haga clic en **New Terminal** en la [barra de pestañas](/docs/workspace/open-a-tab/), o presione `⌘T` / `Ctrl+T`. Se abre el launcher.
-2. Compruebe la carpeta y cámbiela si es necesario. El launcher comienza con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
-3. Escriba un primer comando o deje el cuadro vacío.
+2. Compruebe la carpeta y cámbiela si es necesario. El launcher se abre con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+3. Escriba un primer comando o deje el campo vacío.
 4. Presione `Enter`, o haga clic en **Open Terminal** o **Run in Terminal**.
 
 La terminal se abre en el lugar del launcher. Si escribió un comando, el shell lo ejecuta después de leer sus archivos de perfil. El shell permanece abierto cuando el comando termina.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher de una terminal con botones para el Worker, el shell, la carpeta, el modo de Git y Options, el comando git status -sb, la casilla Keep Draft y el botón Run in Terminal" caption="Compruebe el shell y la carpeta encima del cuadro del primer comando." >}}
+{{< screenshot src="new-terminal-dialog" alt="Launcher de una terminal con botones para el Worker, el shell, la carpeta, el modo de Git y Options, el comando git status -sb, la casilla Keep Draft y el botón Run in Terminal" caption="Compruebe el shell y la carpeta encima del campo del primer comando." >}}
 
-Los botones situados encima del cuadro tienen estos usos:
+Los botones situados encima del campo tienen estos usos:
 
 | Botón | Uso |
 | --- | --- |
@@ -37,7 +37,7 @@ Para abrir un shell sin el formulario, abra el menú de la flecha de la barra de
 
 ## Terminal Quake {#quake-terminal}
 
-La terminal Quake es un shell en un panel que se desliza sobre sus pestañas. Úsela para un comando corto, como `git status`, sin una pestaña nueva. El nombre procede de la consola del juego Quake.
+La terminal Quake es un shell en un panel que se desliza sobre sus pestañas. Úsela para ejecutar un comando corto, como `git status`, sin abrir una pestaña nueva. El nombre procede de la consola del juego Quake.
 
 1. Seleccione una pestaña. El shell se inicia en la carpeta de esta pestaña.
 2. Presione ``⌃` `` / ``Ctrl+` ``. Use la tecla situada debajo de `Esc` y, en un Mac, la tecla Control, no la tecla Comando. Se abre el panel.
@@ -47,7 +47,7 @@ La terminal Quake es un shell en un panel que se desliza sobre sus pestañas. Ú
 
 Cada carpeta tiene su propia terminal Quake. Todas las pestañas que trabajan en una carpeta muestran el mismo shell, en todos sus dispositivos. Las teclas muestran u ocultan el panel solo en el dispositivo que usa. Los comandos `leapmux terminal quake open`, `close` y `toggle` actúan en todas las ventanas abiertas de LeapMux que tienen una pestaña en la carpeta.
 
-El shell sigue en ejecución mientras el panel está oculto. Termina cuando escribe `exit`, o cuando cierra o archiva la última pestaña que usa la carpeta. La siguiente vez que presione las teclas, se inicia un shell nuevo.
+El shell sigue en ejecución mientras el panel está oculto. Termina cuando usted escribe `exit`, o cuando cierra o archiva la última pestaña que usa la carpeta. La siguiente vez que presione las teclas, se iniciará un shell nuevo.
 
 Puede definir la posición, el tamaño y la velocidad del panel en **Preferences → Terminal**.
 
@@ -56,7 +56,7 @@ Puede definir la posición, el tamaño y la velocidad del panel en **Preferences
 - **Copiar:** Seleccione el texto. LeapMux lo copia de inmediato.
 - **Pegar:** Presione `⌘V` / `Ctrl+Shift+V`.
 - **Desplazarse:** Use la rueda de desplazamiento, o presione `⌥PageUp` y `⌥PageDown` / `Alt+PageUp` y `Alt+PageDown`. Una terminal conserva las últimas 1000 líneas.
-- **Cambiar el nombre de la pestaña:** Haga doble clic en su nombre. Cuando un programa define un título de ventana, lo muestra solo el texto de ayuda emergente de la pestaña.
+- **Cambiar el nombre de la pestaña:** Haga doble clic en su nombre. Cuando un programa define un título de ventana, lo muestra solo la descripción emergente de la pestaña.
 - **Fuente y colores:** Defina el tamaño del texto y el fondo en **Preferences → Terminal**, y el tema de color en **Preferences → Appearance**.
 
 {{< screenshot src="terminal-pane" alt="Pestaña de terminal con la salida en color de git status y de go test" caption="Una pestaña de terminal junto al diff de un archivo." >}}
@@ -69,7 +69,7 @@ Un punto en una pestaña de terminal le indica que ocurrió algo mientras miraba
 
 ## Qué ocurre cuando termina el shell {#when-the-shell-ends}
 
-Un shell sigue en ejecución cuando cierra el navegador, cambia a otro workspace o pierde la conexión. LeapMux muestra la pantalla actual cuando usted vuelve. Para conocer los eventos que ponen fin a un shell, como un reinicio del Worker, consulte [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/).
+Un shell sigue en ejecución aunque usted cierre el navegador, cambie a otro workspace o pierda la conexión. LeapMux muestra la pantalla actual cuando usted vuelve. Para conocer los eventos que ponen fin a un shell, como un reinicio del Worker, consulte [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/).
 
 Después de que el shell termina, la pestaña permanece abierta y muestra la última salida con el código de salida. El nombre de la pestaña aparece tachado.
 
@@ -92,9 +92,9 @@ Para abrir terminales, ejecutar comandos en ellas y leer su salida desde un scri
 
 ## Elegir los shells que ofrece LeapMux {#choose-the-shells-that-leapmux-offers}
 
-El [Worker](/docs/machines/workers/), que es el programa que ejecuta sus terminales, busca shells cuando se inicia. Ofrece primero su shell predeterminado y, después, cada uno de estos que encuentra en su `PATH`: `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh` y `powershell`.
+El [Worker](/docs/machines/workers/), que es el programa que ejecuta sus terminales, busca shells cuando se inicia. Ofrece primero su shell predeterminado y, después, cada uno de los siguientes que encuentra en el `PATH` del Worker: `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh` y `powershell`.
 
-El shell predeterminado es el primero de estos que existe:
+El shell predeterminado es el primero de los siguientes que exista:
 
 1. El valor de `LEAPMUX_DEFAULT_SHELL`
 2. El valor de `SHELL`
@@ -108,7 +108,7 @@ El Worker lee estas variables solo cuando se inicia. Un Worker que se ejecuta co
 
 ### Falta un shell en la lista {#a-shell-is-missing-from-the-list}
 
-El Worker busca shells solo cuando se inicia, y solo en su propio `PATH`. Hasta su próximo inicio, abra una terminal y escriba el nombre del shell nuevo. Para que el Worker vuelva a buscar ahora, [reinícielo](/docs/machines/workers/). El reinicio pone fin a todos los shells y a todos los turnos en curso en esa máquina, así que espere hasta que terminen su trabajo.
+El Worker busca shells solo cuando se inicia, y solo en su propio `PATH`. Hasta que el Worker se reinicie, puede abrir una terminal y escribir el nombre del shell nuevo. Para que el Worker vuelva a buscar ahora, [reinícielo](/docs/machines/workers/). El reinicio pone fin a todos los shells y a todos los turnos en curso en esa máquina, así que espere hasta que terminen su trabajo.
 
 ### La tecla de la terminal Quake no hace nada {#the-key-for-the-quake-terminal-does-nothing}
 

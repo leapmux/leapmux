@@ -1,12 +1,12 @@
 ---
 title: "在自己的伺服器上架設 Hub"
-description: "將全新的 Linux 伺服器設定為支援 HTTPS 的 LeapMux Hub，安全地建立管理員帳號，並連接兩台執行編碼代理程式的機器。"
+description: "將全新的 Linux 伺服器設定為支援 HTTPS 的 LeapMux Hub，安全地建立管理員帳號，並連接兩台執行程式開發代理程式的機器。"
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
-本指南會將一台全新的 Linux 伺服器設定為支援 HTTPS 的 Hub，然後將兩台機器連接到該 Hub。Hub 是負責處理登入並傳遞訊息的伺服器。Worker 是在其中一台機器上執行代理程式的程式。
+本指南會將一台全新的 Linux 伺服器設定為支援 HTTPS 的 Hub，然後將兩台機器連接到該 Hub。Hub 是負責處理登入並傳遞訊息的伺服器。Worker 則是在每台機器上負責執行代理程式的程式。
 
 多人使用 LeapMux，或您希望從任何裝置連線至自己的機器時，就需要 Hub。如果只使用一台電腦，或機器可以透過 SSH 連線，則[不需要 Hub](/docs/getting-started/choose-a-setup/)。
 
@@ -14,8 +14,8 @@ source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
 
 - **一台伺服器：**\ 執行 Debian 12、Ubuntu 24.04 或更新版本。較舊的版本沒有本指南所用網頁伺服器的套件。伺服器必須有公用 IP 位址，以及可以使用 `sudo` 的帳號。
 - **Hub 的名稱：**\ 例如 `hub.example.com`，其 DNS 記錄指向該伺服器。請在每個步驟中使用您自己的名稱。
-- **開放連接埠 80 與 443：**\ 在防火牆中開放。連接埠 4327 則保持關閉。
-- **一台或兩台供代理程式使用的機器：**\ 執行 Linux 或 macOS，並已安裝且登入您的編碼代理程式。
+- **開放連接埠 80 與 443：**\ 請在防火牆中開放這兩個連接埠。連接埠 4327 則保持關閉。
+- **一台或兩台供代理程式使用的機器：**\ 執行 Linux 或 macOS，並已安裝且登入您的程式開發代理程式。
 
 ## 設定伺服器 {#set-up-the-server}
 
@@ -46,11 +46,11 @@ leapmux --version
 
 `LEAPMUX_INSTALL_DIR` 會將程式安裝到 `/usr/local/bin`，讓所有帳號都能立即找到程式。如果未設定，指令碼會使用 `~/.local/bin`，而新帳號要到下次登入之後，才能找到該處的程式。
 
-請勿執行 `leapmux up`，即使指令碼提示您執行。該命令只會為單一電腦啟動 LeapMux，並占用 Hub 的連接埠。
+即使指令碼提示您執行 `leapmux up`，也請勿執行。該命令只會為單一電腦啟動 LeapMux，並占用 Hub 的連接埠。
 
 ### 暫時不公開 Hub {#keep-the-hub-private-for-now}
 
-使用此檔案時，只有伺服器上的程式可以連線至 Hub。沒有此檔案時，Hub 會接聽所有網路。
+使用此檔案時，只有伺服器上的程式可以連線至 Hub。沒有此檔案時，Hub 會在所有網路上接聽連線。
 
 ```bash
 mkdir -p ~/.config/leapmux/hub
@@ -82,7 +82,7 @@ LeapMux 會顯示即將安裝的服務。輸入 `y`。如果 `sudo` 接著要求
 
 ### 加入 HTTPS {#add-https}
 
-請在檔案的第一行填入您自己的名稱。
+在檔案的第一行填入您的 Hub 名稱。
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
@@ -113,7 +113,7 @@ Hub 帳號無法再重新啟動服務。如果其他頁面指示您執行 `leapm
 
 ### 設定 Hub 的位址 {#tell-the-hub-its-address}
 
-以管理員身分登入。按一下左上角的 **Menu** 按鈕，然後選擇 **Preferences…**。接著依序變更 **Administration** 下方的三項設定：
+以管理員身分登入。按一下左上角的 **Menu** 按鈕，然後選擇 **Preferences…**。接著依序變更 **Administration** 下方的 3 項設定：
 
 1. 在 **General** 中，將 **Public base URL** 設為 `https://hub.example.com`。
 2. 在 **General** 中，啟用 **Secure cookies**。LeapMux 會將您登出。請重新登入，並再次開啟 **Preferences…**。
@@ -140,7 +140,7 @@ sudo -n true
 
 第一個命令會讓 `sudo` 清除您先前輸入過的密碼。第二個命令會嘗試在不輸入密碼的情況下使用 `sudo`。出現錯誤訊息才是正確的結果。
 
-如果沒有出現任何訊息，表示 `sudo` 不需要密碼，機器上的每個代理程式都能取得 `root` 身分。雲端伺服器的第一個帳號（例如 `ubuntu`）通常就是如此。請勿使用此帳號。在 Debian 與 Ubuntu 上，使用 `sudo adduser <name>` 與 `sudo usermod -aG sudo <name>` 建立另一個帳號，並使用 `sudo -iu <name>` 切換到該帳號。如果該帳號沒有您的代理程式，請安裝並登入代理程式，然後複製（clone）您的儲存庫。
+如果沒有出現任何訊息，表示 `sudo` 不需要密碼，機器上的每個代理程式都能取得 `root` 身分。雲端伺服器的第一個帳號（例如 `ubuntu`）通常就是如此。請勿使用此帳號。在 Debian 與 Ubuntu 上，使用 `sudo adduser <name>` 與 `sudo usermod -aG sudo <name>` 建立另一個帳號，並使用 `sudo -iu <name>` 切換到該帳號。如果該帳號沒有您的代理程式，請先安裝。接著登入代理程式，並複製（clone）您的儲存庫。
 
 ### 在機器上安裝 LeapMux {#install-leapmux-on-the-machine}
 

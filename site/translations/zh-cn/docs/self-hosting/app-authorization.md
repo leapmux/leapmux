@@ -41,16 +41,16 @@ leapmux admin app register "Release board" \
   --type confidential
 ```
 
-{{< screenshot src="preferences-apps" alt="Preferences 的 Apps 类别：已连接应用的列表为空，App registrations 下有三个内置应用。每个应用都显示其徽章、客户端 ID、权限和按钮。" caption="每项注册都会显示其权限，以及是否有管理员为其担保。" >}}
+{{< screenshot src="preferences-apps" alt="Preferences 的 Apps 类别：已连接应用的列表为空，App registrations 下有三个内置应用。每个应用都显示其徽标、客户端 ID、权限和按钮。" caption="每项注册都会显示其权限，以及是否有管理员为其担保。" >}}
 
 ## 权限 {#permissions}
 
-权限同时适用于应用注册和每个用户的授权同意。应用注册决定权限的上限。用户会看到应用请求的权限，并且只能全部允许或全部拒绝。
+权限既记录在应用注册中，也记录在每个用户的授权同意中。应用注册决定权限的上限。用户会看到应用请求的权限，并且只能全部允许或全部拒绝。
 
-- **权限绝不会带来额外的权利。**\ 应用只能执行允许它的用户本身能够执行的操作。
+- **应用的权限绝不会超出用户本身的权限。**\ 应用只能执行允许它的用户本身能够执行的操作。
 - **收紧上限会立即生效。**\ 从应用注册中移除某项权限后，所有现有凭据从下一个请求起都会失去该权限。重新添加该权限后，原先拥有它的凭据会重新获得该权限。
 - **以 `admin:` 开头的权限要求双方都是管理员：**\ 注册应用的人和允许应用的人都必须是管理员。
-- **某些操作，应用拥有任何权限都无法执行。**\ [应用永远无法执行的操作](/docs/security/authentication/#what-an-app-can-never-do)列出了这些操作。
+- **有些操作，应用无论拥有什么权限都无法执行。**\ [应用永远无法执行的操作](/docs/security/authentication/#what-an-app-can-never-do)列出了这些操作。
 
 下表列出应用请求访问权限时用户看到的说明文字，括号中为中文译文。这些权限大多通过加密通道作用于 Worker。[基于 LeapMux 构建应用](/docs/guides/build-an-app/#what-works-over-https)说明了应用可以通过普通 HTTPS 请求使用哪些权限。
 
@@ -65,7 +65,7 @@ leapmux admin app register "Release board" \
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（检查和更新您的 Worker 上的命令行工具、shell 启动文件和智能体技能。） | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal.（无需打开终端即可在您的机器上运行任意命令。） | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them.（读取您的编程智能体会话，包括其中的每条消息。） | `worker:read` |
-| `agent:write` | Send prompts to your coding agents and answer their permission requests.（向您的编程智能体发送提示词，并答复其权限请求。） | `agent:read` |
+| `agent:write` | Send prompts to your coding agents and answer their permission requests.（向您的编程智能体发送提示词，并回应其权限请求。） | `agent:read` |
 | `artifact:read` | Read your saved artifacts and their revision history.（读取您保存的 artifact 及其修订历史。） | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（发布、修订、链接、隐藏或恢复您保存的 artifact，以及打开或关闭 artifact 查看器标签页。） | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions.（读取您的终端会话的输出。） | `worker:read` |
@@ -91,7 +91,7 @@ leapmux admin app register "Release board" \
 
 {{< screenshot src="oauth-consent" alt="名为 Deploy Bot 的应用的 Authorize an unverified app? 页面。页面显示红色警告、账户、应用要返回的目标地址，以及带有对勾的权限列表。按钮为 Deny 和 Allow。" caption="无人为应用担保时用户看到的页面。" >}}
 
-每项新注册都处于未验证状态。此时，授权同意页面会显示警告，并且不显示应用的图标。如果您了解该应用由谁运行以及它的用途，请点击其旁边的 **Vouch**，或运行：
+每项新注册都处于未验证状态。此时，授权同意页面会显示警告，并且不显示应用的图标。如果您了解该应用由谁运营以及它的用途，请点击其旁边的 **Vouch**，或运行：
 
 ```bash
 leapmux admin app verify <client-id>
@@ -115,7 +115,7 @@ leapmux admin app allow-elevation <client-id>
 
 ## 终止应用的访问 {#end-an-app}
 
-- **Retire** 会为 Hub 上的所有用户终止该注册及其拥有的所有凭据。当您不再信任某个应用时，请使用此操作。它不需要权限提升，因此可以立即执行。
+- **Retire** 会使该注册及其拥有的所有凭据对 Hub 上的所有用户失效。当您不再信任某个应用时，请使用此操作。它不需要权限提升，因此可以立即执行。
 
   ```bash
   leapmux admin app revoke <client-id>

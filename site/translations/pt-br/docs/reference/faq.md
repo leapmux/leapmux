@@ -14,7 +14,7 @@ Esta página dá respostas curtas a perguntas comuns. Cada resposta contém um l
 
 Sim. O LeapMux roda o programa do agente que você instalou e no qual fez login; portanto, uma assinatura ou uma chave de API funciona como antes. O LeapMux em si não tem assinatura e não vende tokens. A página [Iniciar um agente](/docs/agents/start-an-agent/) mostra do que você precisa.
 
-### O LeapMux é gratuito e qual é a licença dele? {#is-leapmux-free-and-what-is-its-license}
+### O LeapMux é gratuito? Qual é a licença dele? {#is-leapmux-free-and-what-is-its-license}
 
 O LeapMux é gratuito, inclusive para uso dentro da sua empresa. A licença dele, FSL-1.1-ALv2, é de código-fonte disponível (source-available), e não de código aberto. Você não pode oferecer o LeapMux a terceiros em um produto comercial que concorra com ele. Cada versão passa para a licença Apache 2.0 após dois anos. A página [Informações legais](/docs/reference/legal/) explica a licença.
 
@@ -100,7 +100,7 @@ O LeapMux não tem um recurso de pull request. Peça ao agente que o abra ou rod
 
 A barra lateral esquerda lista cada aba que espera por você, e `⇧⌘A` / `Ctrl+Shift+A` leva você à próxima. O LeapMux também reproduz um som quando um agente termina ou pergunta algo a você. Ele não envia nenhuma notificação push para um celular. Consulte [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
 
-### Como removo as worktrees antigas que ocupam o meu disco? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
+### Como removo as worktrees antigas que enchem o meu disco? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
 Em um terminal do LeapMux, `leapmux worktree list` exibe as worktrees de um repositório, e `leapmux worktree remove <path>` exclui uma delas junto com o branch dela. O comando se recusa a excluir alterações sem commit e commits que não existem em nenhum outro lugar. A seção [Limpar worktrees antigas](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees) mostra como fazer isso no aplicativo.
 
@@ -108,11 +108,11 @@ Em um terminal do LeapMux, `leapmux worktree list` exibe as worktrees de um repo
 
 ### Meus agentes continuam em execução quando fecho o LeapMux ou quando o meu notebook entra em suspensão? {#do-my-agents-keep-running-when-i-close-leapmux-or-when-my-laptop-sleeps}
 
-Quando você fecha a janela do LeapMux Desktop, os agentes dele são interrompidos, a menos que você ative **Tray icon** (**Menu bar icon** em um Mac). Quando o computador que roda um agente entra em suspensão, o agente espera até que o computador seja reativado. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) trata de todos os casos.
+Quando você fecha a janela do LeapMux Desktop, os agentes dele são encerrados, a menos que você ative **Tray icon** (**Menu bar icon** em um Mac). Quando o computador que roda um agente entra em suspensão, o agente espera até que o computador seja reativado. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) trata de todos os casos.
 
 ### O que reaparece depois que reinicio o computador? {#what-comes-back-after-i-restart-the-computer}
 
-Seus workspaces, abas e chats reaparecem, e cada agente continua a própria conversa. Um shell e os programas em execução nele são encerrados com a reinicialização, mas a aba mantém a última tela. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) contém os detalhes.
+Seus workspaces, abas e chats reaparecem, e cada agente continua a própria conversa. Um shell e os programas em execução nele são encerrados com a reinicialização, mas a aba mantém a última tela. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) contém os detalhes.
 
 ### Posso usar o LeapMux no meu celular? {#can-i-use-leapmux-from-my-phone}
 

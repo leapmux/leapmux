@@ -18,9 +18,9 @@ Esta guía muestra cómo revisar el trabajo de un agente igual que el de un comp
 ## Revisar el cambio en la aplicación {#review-the-change-in-the-app}
 
 1. Seleccione la pestaña del agente. La sección **Files**, a la derecha, muestra la carpeta de ese agente. Si la barra lateral derecha está oculta, presione `⇧⌘]` / `Ctrl+Shift+]`.
-2. Elija **Changed**. La lista muestra cada archivo modificado y cada archivo nuevo.
+2. Seleccione **Changed**. La lista muestra cada archivo modificado y cada archivo nuevo.
 3. Haga clic en un archivo. Su diff se abre en una pestaña. Para ver el chat al mismo tiempo, haga clic en **Split Vertically** en la barra de pestañas y arrastre la pestaña del archivo a la barra de pestañas del tile nuevo.
-4. Arrastre el cursor por los números de las líneas que quiere comentar y haga clic en **Quote**. La ruta, los números de línea y el código se insertan en el composer, que es el cuadro de mensaje del agente.
+4. Arrastre el cursor por los números de las líneas que quiere comentar y haga clic en **Quote**. La ruta, los números de línea y el código se insertan en el composer, que es el campo de mensaje del agente.
 5. Escriba su comentario debajo de las líneas citadas, por ejemplo:
 
    ```text

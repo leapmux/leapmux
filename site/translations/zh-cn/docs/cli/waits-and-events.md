@@ -6,7 +6,7 @@ weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 ---
 
-脚本经常需要等待：等待智能体的回复、构建的结束，或某个提问。本页的命令无需使用 `sleep` 循环即可等待，因为有情况发生时，LeapMux 会通知命令。
+脚本经常需要等待：等待智能体回复、等待构建完成，或等待智能体提问。本页的命令无需使用 `sleep` 循环即可等待，因为有事件发生时，LeapMux 会通知命令。
 
 | 等待的对象 | 使用 |
 | --- | --- |
@@ -34,7 +34,7 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 
 命令会输出智能体的最后一条回复。使用 `--all` 时，会输出所有回复。请始终指定 `--timeout`，否则命令会无限期等待。
 
-退出码向脚本说明发生了什么：
+脚本可以根据退出码判断发生了什么：
 
 | 退出码 | 发生的情况 | 处理方法 |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ leapmux agent send "$A" "Run npm test, and report the result." \
   jq -r '.failures[]' "$LEAPMUX_DIR/tmp/tests.json"
 ```
 
-如果回复不匹配，命令会将错误发送给智能体，并等待新的回复，最多两次。`--schema-retries` 可以更改这一次数，最多为 10。如果没有匹配的回复，命令以 6 退出。
+如果回复不匹配，命令会将错误发送给智能体，并等待新的回复，最多两次。`--schema-retries` 可以更改这一次数，最多为 10。如果没有匹配的回复，命令以退出码 6 退出。
 
 `$LEAPMUX_DIR` 是[用于存放此类文件的文件夹](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir)，由 LeapMux 在每个标签页中设置。
 
@@ -98,13 +98,13 @@ AGENT     STATE             REACHED  REASON   REQUESTS
 
 ## 等待终端 {#wait-for-a-terminal}
 
-如果您想观察程序的运行情况，或者程序需要屏幕，请使用终端标签页。先打开一个终端：
+如果您想观察程序的运行情况，或者程序需要终端屏幕，请使用终端标签页。先打开一个终端：
 
 ```sh
 T=$(leapmux terminal open -q)
 ```
 
-对于以下每种等待，如果 `--timeout` 先到期，命令会以 6 退出。
+对于以下每种等待，如果 `--timeout` 先到期，命令会以退出码 6 退出。
 
 ### 等待一行文本 {#wait-for-a-line-of-text}
 
@@ -116,7 +116,7 @@ leapmux terminal run "$T" 'npm run dev' --wait --text 'Local:' --timeout 1m
 
 等待时只检查您的命令之后产生的输出，并跳过终端之前显示的文本以及命令行本身。因此，可以再次运行相同的命令，或者让每条命令都以相同的标记（例如 `echo DONE`）结尾。`--regex` 接受正则表达式，例如 `'^Local:'`。
 
-如果终端中仍有另一个程序在运行，它的输出也会计算在内。
+如果终端中仍有另一个程序在运行，它的输出也会包含在检查范围内。
 
 如果还要检查终端已经显示的文本，请使用 `leapmux terminal wait "$T" --text 'Local:'`。
 
@@ -183,7 +183,7 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
 
 这适用于 `agent send`、`agent open`、`agent fork` 和 `terminal run`。需要遵守以下三条规则：
 
-- 每条新消息都使用新的 ID。如果使用相同的 ID 发送不同的文本，命令会以 `conflict` 失败。
+- 每条新消息都使用新的 ID。如果使用相同的 ID 发送不同的文本，命令会失败，并报告 `conflict` 错误。
 - 命令以退出码 7 失败时，请重复运行。这表示 Hub 或机器当时不可用，再次尝试可能会成功。
 - 对于使用 `--at` 定时发送的消息，请指定绝对时间，例如 `2026-12-24T09:00:00Z`。`+10m` 这样的相对时间在每次运行时都不同。
 
@@ -197,7 +197,7 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
 
 1. 运行消息中的命令 `leapmux agent launch-status …`。
 2. 如果输出 `ready`，表示智能体已存在。如果输出 `pending`，表示智能体仍在启动。如果输出 `refused`，表示智能体没有启动，输出中会给出原因。
-3. 如果输出 `unknown`，表示该机器目前对这个请求一无所知，但请求仍可能到达。运行消息中的重试命令。它使用相同的请求 ID，因此不会启动第二个智能体。
+3. 如果输出 `unknown`，表示该机器目前还没有该请求的记录，但请求仍可能到达。运行消息中的重试命令。它使用相同的请求 ID，因此不会启动第二个智能体。
 
 如果您使用了 `--file`、`--attach`、`--output-schema` 或标准输入，消息中不会显示重试命令。在这种情况下，请稍后再次检查状态。
 

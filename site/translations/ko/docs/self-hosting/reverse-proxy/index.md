@@ -16,7 +16,7 @@ Hub는 HTTPS를 직접 제공하지 않습니다. Hub 앞에 리버스 프록시
 - **Hub에 전용 호스트 이름이 있어야 합니다.** `hub.example.com` 같은 이름이며, 그 DNS 항목이 서버를 가리켜야 합니다. `https://example.com/leapmux` 같은 경로로는 작동하지 않습니다.
 - **서버의 방화벽에서 80 포트와 443 포트가 열려 있어야 합니다.**
 
-Solo 모드의 LeapMux에도 같은 단계를 적용합니다. 먼저 [비밀번호를 설정](/docs/machines/phone-and-other-devices/)하세요. 비밀번호가 없으면 처음 방문하는 사람이 비밀번호를 설정할 수 있습니다.
+Solo 모드의 LeapMux에도 같은 절차가 적용됩니다. 먼저 [비밀번호를 설정](/docs/machines/phone-and-other-devices/)하세요. 비밀번호가 없으면 처음 방문하는 사람이 비밀번호를 설정할 수 있습니다.
 
 ## HTTPS 설정하기 {#set-up-https}
 
@@ -95,7 +95,7 @@ Apache httpd 2.4.47 이상이 필요합니다. 먼저 [Certbot](https://certbot.
 
 {{< config-file file="apache.conf" lang="apache" >}}
 
-Debian과 Ubuntu에서는 다음과 같이 모듈과 사이트를 켜세요.
+Debian과 Ubuntu에서는 다음과 같이 모듈과 사이트를 활성화하세요.
 
 ```bash
 sudo a2enmod ssl http2 proxy proxy_http headers
@@ -115,7 +115,7 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 신뢰하는 프록시부터 설정하지 마세요. **Secure cookies**가 꺼진 상태에서 그 단계를 먼저 하면, 나머지 두 설정을 저장하기도 전에 자신을 포함해 프록시를 통해 LeapMux를 쓰는 모든 사용자가 로그아웃됩니다.
 
-이 페이지들이 보이지 않으면 **Unlock Administration…**\ 을 클릭하고 본인임을 확인하세요.
+이 페이지들이 보이지 않으면 **Unlock Administration…**\ 을 클릭하고 본인 확인을 진행하세요.
 
 {{< screenshot src="preferences-admin" alt="관리 환경설정의 Network Access 페이지. Trusted reverse proxies 섹션, 제공업체 주소 범위에 대한 경고, 주소 예시, 그리고 Add, Cancel, Apply 버튼이 있습니다." caption="Trusted reverse proxies 아래에 프록시의 주소를 추가하세요." >}}
 
@@ -151,7 +151,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 - **`Host` 헤더를 유지하세요.** WebSocket의 `Host`가 브라우저의 주소와 다르면 Hub가 거부합니다.
 - **클라이언트가 보낸 `Forwarded`와 `X-Forwarded-*` 헤더를 제거하고,** 실제 연결을 기준으로 다시 설정하세요. 그렇지 않으면 클라이언트가 거짓 주소를 보낼 수 있습니다.
 - **`/metrics`를 차단하세요.** Hub는 그곳에서 로그인 없이 메트릭을 보여 줍니다. 모니터링 도구는 서버 안에서 `http://127.0.0.1:4327/metrics`를 읽게 하세요.
-- **최대 16MiB의 요청을 허용하세요.** nginx의 기본값은 1MiB이므로, 위의 파일은 그 한도를 끕니다. Hub에는 자체 한도가 있습니다.
+- **최대 16 MiB의 요청을 허용하세요.** nginx의 기본값은 1 MiB이므로, 위의 파일은 그 한도를 해제합니다. Hub에는 자체 한도가 있습니다.
 - **Hub에는 HTTP/1.1로 연결하세요.** 브라우저는 프록시에 HTTP/2로 연결해도 됩니다.
 
 ## 다른 구성 {#other-setups}
@@ -169,6 +169,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 
 ## 관련 문서 {#related}
 
-- [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/): 빈 서버에서 Worker 두 개까지의 전체 과정
+- [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/): 빈 서버에서 시작해 Worker 두 개를 연결하기까지의 전체 과정
 - [운영 환경 점검 목록](/docs/self-hosting/production-checklist/): 팀이 쓰는 Hub에 HTTPS 외에 필요한 것
 - [상태 확인 엔드포인트](/docs/self-hosting/configuration-reference/#health-endpoints): 로드 밸런서나 가동 상태 확인에 쓰는 경로

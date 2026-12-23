@@ -1,14 +1,14 @@
 ---
 title: "Abas de navegador"
-description: "Abra uma página da web ao vivo ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
+description: "Abra uma página da web interativa ao lado dos seus agentes, use-a ou veja um agente usá-la, pergunte sobre um elemento e faça login quando um agente precisar."
 type: docs
 weight: 9
 source_blob: 98df807f401d5841c66f708d970679b044b53505
 ---
 
-Uma **aba de navegador** mostra uma página da web ao vivo ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
+Uma **aba de navegador** mostra uma página da web interativa ao lado dos seus agentes. Você e seus agentes compartilham a página: um lado a controla, e o outro acompanha. O navegador roda na máquina do seu agente, portanto `localhost` é essa máquina. O servidor de desenvolvimento de um agente abre sem um túnel, mesmo em uma máquina remota.
 
-Esta página é para você, que está diante da tela. Os agentes usam comandos, explicados na página [Permitir que um agente use o navegador](/docs/cli/agent-browser/). Para escolher ou restringir o navegador de uma máquina, consulte [Navegador em um Worker](/docs/self-hosting/worker-browser/).
+Esta página mostra como você usa o navegador na tela. Os agentes usam comandos, explicados na página [Permitir que um agente use o navegador](/docs/cli/agent-browser/). Para escolher ou restringir o navegador de uma máquina, consulte [Navegador em um Worker](/docs/self-hosting/worker-browser/).
 
 ## Abrir uma página {#open-a-page}
 
@@ -50,7 +50,7 @@ Uma aba aberta por um agente começa sob o controle dos agentes. Uma aba aberta 
 
 - **Take Control** funciona imediatamente. O botão cancela a ação que o agente executa naquele momento, e o agente recebe um erro.
 - **Hand Back** permite que os agentes continuem.
-- **To:** Seleciona um agente. Os comandos dele usam esta aba por padrão, e ele recebe os elementos que você seleciona.
+- **To:** seleciona um agente. Os comandos dele usam esta aba por padrão, e ele recebe os elementos que você seleciona.
 
 Enquanto você controla a página, um agente ainda pode lê-la, fazer capturas de tela e gravar a aba.
 
@@ -110,9 +110,9 @@ Uma página normalmente usa a rede da máquina que roda o navegador. Você pode 
 
 Por exemplo, rode o navegador no seu notebook e use a rede de um servidor de compilação que não pode rodar um navegador. Para mudar a rede mais tarde, abra uma nova aba.
 
-## Quando o navegador é interrompido {#when-the-browser-stops}
+## Quando o navegador é encerrado {#when-the-browser-stops}
 
-Uma página continua em execução enquanto você usa outra aba, outro workspace ou outro dispositivo. Ela é interrompida nestes casos:
+Uma página continua em execução enquanto você usa outra aba, outro workspace ou outro dispositivo. Ela é encerrada nestes casos:
 
 - **Nenhuma aba de navegador nessa máquina esteve em uso por 15 minutos.** Uma aba está em uso enquanto aparece em uma tela, enquanto grava, enquanto a janela separada dela está aberta e enquanto um agente roda um comando nela.
 - **Você arquivou o workspace.**
@@ -125,7 +125,7 @@ Quando você abre a aba novamente ou clica em **Start Again** nela, o LeapMux ca
 - **“This Worker cannot run a browser” (este Worker não pode rodar um navegador):** A aba mostra o motivo. Quando um único comando resolve o problema, a aba também mostra esse comando. Rode-o na máquina do navegador e clique em **Check Again**. Consulte [Navegador em um Worker](/docs/self-hosting/worker-browser/).
 - **A imagem da página não muda mais:** Escolha **More** (`⋯`) → **Reload Session** para conectar a aba ao navegador novamente.
 - **A página teve uma falha inesperada:** O LeapMux abre a página novamente. Se ela falhar outra vez antes de carregar, abra uma nova página com **Pages** → **New Page**.
-- **“at most 16 browser tabs run at once on this Worker” (no máximo 16 abas de navegador rodam ao mesmo tempo neste Worker):** Feche as abas de navegador de que você não precisa. Uma aba cujo navegador foi interrompido também conta até que você a feche.
+- **“at most 16 browser tabs run at once on this Worker” (no máximo 16 abas de navegador rodam ao mesmo tempo neste Worker):** Feche as abas de navegador de que você não precisa. Uma aba cujo navegador foi encerrado também conta até que você a feche.
 - **O campo de endereço e os botões estão desativados:** Um agente controla a aba. Clique em **Take Control**. Em um workspace arquivado, primeiro desarquive o workspace.
 
 ## Páginas relacionadas {#related}

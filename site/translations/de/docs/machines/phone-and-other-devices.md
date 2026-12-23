@@ -1,12 +1,12 @@
 ---
 title: "Ein Smartphone oder einen anderen Computer verwenden"
-description: "Öffnen Sie das LeapMux auf Ihrem Computer mit einem Smartphone, einem Tablet oder einem zweiten Computer, über Ihr Heimnetzwerk oder ein privates VPN."
+description: "Öffnen Sie die LeapMux-Instanz Ihres Computers auf einem Smartphone, einem Tablet oder einem zweiten Computer, über Ihr Heimnetzwerk oder ein privates VPN."
 type: docs
 weight: 6
-source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
+source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
-Öffnen Sie das LeapMux, das auf Ihrem Computer läuft, mit einem Smartphone, einem Tablet oder einem zweiten Computer. Sie sehen dieselben Workspaces und können einem Agent von dort aus antworten.
+Öffnen Sie die LeapMux-Instanz, die auf Ihrem Computer läuft, mit einem Smartphone, einem Tablet oder einem zweiten Computer. Sie sehen dieselben Workspaces und können einem Agent von dort aus antworten.
 
 Diese Schritte gelten für LeapMux auf Ihrem eigenen Computer: LeapMux Desktop im Solo-Modus oder `leapmux up`. Wenn Sie bereits einen Hub auf einem Server verwenden, öffnen Sie die Adresse dieses Hubs im Browser des anderen Geräts und melden Sie sich an.
 
@@ -20,7 +20,7 @@ Wenn `leapmux up` auf einem Server läuft, können Sie es ohne eine zusätzliche
 - Beide Geräte sind im selben Netzwerk. Das ist Ihr Heimnetzwerk oder ein privates VPN wie Tailscale oder WireGuard. Mit einem VPN kann sich das andere Gerät an einem beliebigen Ort befinden.
 
 {{< callout type="warning" >}}
-Jeder, der sich an dieser Adresse anmeldet, kann Befehle auf Ihrem Computer ausführen. Die Adresse verwendet einfaches HTTP, das Ihr Passwort bei der Anmeldung nicht verschlüsselt. Machen Sie LeapMux auf diese Weise nur in einem Netzwerk erreichbar, dem Sie vertrauen. Verwenden Sie in jedem anderen Netzwerk ein privates VPN oder [HTTPS](#use-https).
+Jeder, der sich über diese Adresse anmeldet, kann Befehle auf Ihrem Computer ausführen. Die Adresse verwendet einfaches HTTP, das Ihr Passwort bei der Anmeldung nicht verschlüsselt. Machen Sie LeapMux auf diese Weise nur in einem Netzwerk erreichbar, dem Sie vertrauen. Verwenden Sie in jedem anderen Netzwerk ein privates VPN oder [HTTPS](#use-https).
 {{< /callout >}}
 
 ## LeapMux erreichbar machen {#make-leapmux-reachable}
@@ -71,7 +71,7 @@ Für eine Adresse mit HTTPS schalten Sie einen Webserver vor LeapMux. Siehe [Rev
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 - **Das Smartphone kann die Seite nicht öffnen:** Prüfen Sie, ob der Computer wach ist, ob beide Geräte im selben Netzwerk sind und ob die Adresse mit `http://` beginnt. Eine Firewall auf dem Computer muss eingehende Verbindungen zum Port `4327` zulassen.
-- **Die Adresse zeigt „bind failed“:** Der Computer hat diese Adresse nicht mehr. Ihr Router kann ihm jederzeit eine neue Adresse geben. Entfernen Sie die Zeile und fügen Sie die aktuelle Adresse hinzu. Eine feste Adresse in den Einstellungen Ihres Routers verhindert das.
+- **Bei der Adresse steht „bind failed“:** Der Computer hat diese Adresse nicht mehr. Ihr Router kann ihm jederzeit eine neue Adresse geben. Entfernen Sie die Zeile und fügen Sie die aktuelle Adresse hinzu. Eine feste Adresse in den Einstellungen Ihres Routers verhindert das.
 - **Die Seite zeigt „Set a Password to Continue“:** Das Konto `solo` hat noch kein Passwort. Legen Sie das Passwort sofort fest, denn die erste Person, die die Seite öffnet, kann es festlegen.
 - **Kopieren funktioniert nicht:** Einige Browser erlauben auf einer Seite ohne HTTPS keinen Zugriff auf die Zwischenablage.
 
@@ -79,4 +79,4 @@ Für eine Adresse mit HTTPS schalten Sie einen Webserver vor LeapMux. Siehe [Rev
 
 - [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/): Lassen Sie die Agents weiterlaufen, während Sie unterwegs sind.
 - [Berechtigungen und Genehmigungen](/docs/agents/permissions/): Beantworten Sie die Fragen eines Agents.
-- [Vertrauensmodell](/docs/security/trust-model/): wer ein LeapMux ohne Passwort steuern kann.
+- [Vertrauensmodell](/docs/security/trust-model/): wer LeapMux ohne Eingabe eines Passworts steuern kann.

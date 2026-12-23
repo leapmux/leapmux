@@ -78,7 +78,7 @@ Cette procédure fonctionne jusqu’à ce que Git supprime les commits, un certa
 
 ## Nettoyer les anciens worktrees {#clean-up-old-worktrees}
 
-LeapMux ne supprime pas les anciens worktrees de lui-même. Un worktree reste sur le disque après la fermeture de ses onglets avec **Close Anyway**, et après la suppression de son workspace. La barre latérale n’affiche que les worktrees qui ont un onglet ou une épingle.
+LeapMux ne supprime pas les anciens worktrees de lui-même. Un worktree reste sur le disque après la fermeture de ses onglets avec **Close Anyway**, et après la suppression de son workspace. La barre latérale n’affiche que les worktrees qui ont un onglet ou qui sont épinglés.
 
 Pour supprimer un ancien worktree dans l’application :
 
@@ -124,7 +124,7 @@ La boîte de dialogue affiche la raison. Une suppression forcée ne résout pas 
 
 ### Le worktree existe toujours après la suppression {#the-worktree-is-still-there-after-the-deletion}
 
-LeapMux vérifie de nouveau le worktree après la fermeture des onglets. Si un agent a créé un commit ou modifié un fichier entre-temps, LeapMux conserve le worktree et affiche la raison. Suivez la section [Nettoyer les anciens worktrees](#clean-up-old-worktrees).
+LeapMux vérifie de nouveau le worktree après la fermeture des onglets. Si un agent a créé un commit ou modifié un fichier entre-temps, LeapMux conserve le worktree et affiche la raison. Suivez la procédure de la section [Nettoyer les anciens worktrees](#clean-up-old-worktrees).
 
 ### La connexion a échoué pendant un push ou une suppression {#the-connection-failed-during-a-push-or-a-deletion}
 

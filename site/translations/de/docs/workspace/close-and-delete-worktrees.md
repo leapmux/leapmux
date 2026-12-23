@@ -1,6 +1,6 @@
 ---
 title: "Worktrees schließen und löschen"
-description: "Entscheiden Sie beim Schließen des letzten Tabs eines Git-Worktrees über die Arbeit, löschen Sie Worktrees ohne Commit-Verlust und räumen Sie alte auf."
+description: "Entscheiden Sie, was mit der Arbeit geschieht, wenn Sie den letzten Tab eines Git-Worktrees schließen, und löschen Sie Worktrees, ohne Commits zu verlieren."
 type: docs
 weight: 6
 source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
@@ -120,7 +120,7 @@ Der Dialog zeigt den Grund. In diesen Fällen hilft auch erzwungenes Löschen ni
 | Er enthält einen anderen Worktree. | Löschen Sie zuerst den inneren Worktree. |
 | Ein Agent verwendet ihn als zusätzlichen Ordner. | Schließen Sie diesen Agent. |
 | Er hat keinen Branch (detached HEAD). | Wählen Sie zuerst **Switch to Branch…**. |
-| LeapMux verfolgt ihn nicht. | Öffnen Sie ein Terminal in seinem obersten Ordner und versuchen Sie es erneut. |
+| LeapMux kennt ihn nicht. | Öffnen Sie ein Terminal in seinem obersten Ordner und versuchen Sie es erneut. |
 
 ### Der Worktree ist nach dem Löschen noch vorhanden {#the-worktree-is-still-there-after-the-deletion}
 
@@ -128,10 +128,10 @@ LeapMux prüft den Worktree noch einmal, nachdem die Tabs geschlossen sind. Wenn
 
 ### Die Verbindung ist beim Pushen oder Löschen abgebrochen {#the-connection-failed-during-a-push-or-a-deletion}
 
-LeapMux kann nicht wissen, ob Git die Arbeit abgeschlossen hat. Sehen Sie sich den Remote-Branch oder den Ordner an, bevor Sie es erneut versuchen.
+LeapMux kann nicht wissen, ob Git den Vorgang abgeschlossen hat. Sehen Sie sich den Remote-Branch oder den Ordner an, bevor Sie es erneut versuchen.
 
 ## Verwandte Seiten {#related}
 
-- [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): Erstellen Sie einen Worktree und committen und pushen Sie die Arbeit.
+- [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): Erstellen Sie einen Worktree und committen und pushen Sie die Änderungen.
 - [Einen Workspace archivieren oder löschen](/docs/workspace/workspaces/#archive-or-delete-a-workspace): was ein Workspace auf dem Datenträger behält.
 - [Git- und Dateibefehle](/docs/reference/commands/git-and-files/): Prüfen und entfernen Sie Worktrees mit einem Skript.

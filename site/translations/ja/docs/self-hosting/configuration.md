@@ -51,9 +51,9 @@ Windowsでは、ファイルは`%APPDATA%\leapmux\<mode>\<mode>.yaml`です。�
 
 ### 別のファイルまたはデータディレクトリを使う {#use-another-file-or-another-data-directory}
 
-別の場所にあるファイルを使うには、`--config <path>`を指定します。データディレクトリは、ファイルに合わせて移動しません。ファイル内の`data_dir`、または`--data-dir`で設定してください。
+別の場所にあるファイルを使うには、`--config <path>`を指定します。設定ファイルの場所を変えても、データディレクトリの場所は変わりません。ファイル内の`data_dir`、または`--data-dir`で設定してください。
 
-データディレクトリによって、インスタンスが識別されます。`status`、`logs`、`restart`など、以後のすべてのコマンドに、同じ`--config`または`--data-dir`を指定してください。これらのコマンドは、同じOSアカウントで実行してください。`sudo`を使うと、デフォルトのディレクトリが`root`のものになるため、コマンドは別のインスタンスを見つけるか、何も見つけられません。
+データディレクトリによって、インスタンスが識別されます。`status`、`logs`、`restart`など、以後のすべてのコマンドに、同じ`--config`または`--data-dir`を指定してください。これらのコマンドは、同じOSアカウントで実行してください。`sudo`を使うと、デフォルトのディレクトリが`root`のものになるため、別のインスタンスが対象になるか、インスタンスが見つかりません。
 
 `leapmux recover`が設定ファイルを使うのは、`--config`で指定した場合だけです。設定ファイルでデータディレクトリ、データベース、または鍵ファイルの場所を変更している場合は、デフォルトの設定ファイルであっても、`--config`を指定してください。理由は、「[Hubを選択する](/docs/self-hosting/recover/#select-the-hub)」で説明しています。
 
@@ -139,7 +139,7 @@ listen:
 - **Hubには、必ずローカルソケットがあります。** 一覧にローカルソケットがない場合は、LeapMuxがデフォルトのソケットを追加します。ソケットだけを指定すると、TCPは無効になります。
 - **`solo`のローカルソケットでは、サインインは不要です。** ただし、使えるのは、LeapMuxを実行しているOSアカウントだけです。`hub`と`dev`では、ローカルソケットを使うプログラムもサインインする必要があります。
 - **別のソケットを選んだ場合:** `leapmux`コマンドはそのソケットを自動的には見つけられません。`--hub unix:/home/leapmux/hub.sock`を指定してください。ソケットのディレクトリは、あらかじめ作成しておく必要があります。Windowsでは、ソケットは名前付きパイプ（`npipe:<name>`）です。
-- **LeapMuxが「the default local socket of the Hub … is … bytes」と報告した場合:** ソケットのパスがシステムの上限より長くなっています。環境変数`LEAPMUX_RUNTIME_DIR`に、パスがより短いディレクトリを設定してください。
+- **LeapMuxが「the default local socket of the Hub … is … bytes」と表示した場合:** ソケットのパスがシステムの上限より長くなっています。環境変数`LEAPMUX_RUNTIME_DIR`に、パスがより短いディレクトリを設定してください。
 
 使用中のアドレスを確認するには、`leapmux admin network status`を実行します。
 
@@ -155,7 +155,7 @@ listen:
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-これにより、Hubは、レート制限とセッションの一覧で実際のアドレスを使います。また、ユーザーがHTTPSで接続したことを認識し、Secure属性付きのCookieを設定します。そのため、**Secure cookies**がオフの場合、このプロキシを経由してLeapMuxを使う全員が、もう一度サインインする必要があります。先にこの設定をオンにし、[プロキシのページにある順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)に従ってください。
+これにより、Hubは、レート制限とセッションの一覧で実際のアドレスを使います。また、ユーザーがHTTPSで接続したことを認識し、Secure属性付きのCookieを設定します。そのため、**Secure cookies**がオフの場合、このプロキシを経由してLeapMuxを使う全員が、もう一度サインインする必要があります。[プロキシのページにある順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)に従って、先にこの設定をオンにしてください。
 
 項目は、次の形式で指定できます。
 
@@ -204,7 +204,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 `limits`は、1人のユーザーが接続などを開きすぎた場合に、Hubを保護するための設定です。ほとんどのチームが、デフォルトの上限に達することはありません。
 
 - **`max_connections_per_user`:** デフォルトは`32`です。Webアプリのウィンドウは、Workerの数にかかわらず、開いている間は2つの接続を使います。したがって、デフォルト値では16個のウィンドウを開けます。実行中の`leapmux`コマンドとトンネルも数に含まれます。ユーザーが上限に達すると、Hubは次の接続を拒否し、開いている接続は維持します。
-- **`max_workers_per_user`:** デフォルトは`64`です。LeapMuxがSSHで接続するマシンも数に含まれます。上限に達したユーザーは、別のマシンを追加できません。
+- **`max_workers_per_user`:** デフォルトは`64`です。LeapMuxがSSHで接続するマシンも数に含まれます。上限に達したユーザーは、これ以上マシンを追加できません。
 
 次のコマンドは、最大64個の接続を許可します。`0`を指定すると、上限がなくなります。
 

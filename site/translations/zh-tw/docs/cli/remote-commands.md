@@ -19,8 +19,8 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 程式執行期間，您會看到其輸出。程式結束時，`leapmux worker exec` 會以相同的結束代碼結束，因此測試失敗時，指令碼也會失敗。
 
 - 將 `leapmux` 的所有旗標放在 `--` 之前。其後的所有內容都是程式及其引數。
-- `--dir` 接受 Worker 上資料夾的完整路徑。如果未指定，程式會從您在該機器上的主目錄啟動。
-- `--timeout 20m` 會在 20 分鐘後停止程式，命令則以 6 結束。如果未指定，就沒有時間限制。最大值為 24 小時。
+- `--dir` 接受 Worker 上資料夾的完整路徑。如果未指定，程式會從您在該機器上的家目錄啟動。
+- `--timeout 20m` 會在 20 分鐘後停止程式，命令則以結束代碼 6 結束。如果未指定，就沒有時間限制。最大值為 24 小時。
 - `--env NAME=value` 會設定變數，`--stdin` 會將您的標準輸入傳送給程式。
 
 LeapMux 會直接啟動程式，而不透過 shell。若要使用 `&&`、管線或 `*`，請自行啟動 shell。如果 Worker 找不到 `npm` 之類的程式，也請採用相同的做法，因為 `bash -l` 會讀取您帳號的 shell 設定檔：
@@ -45,9 +45,9 @@ leapmux worker exec name:build-box --stdin -- gzip -c < data > data.gz
 leapmux worker exec name:build-box --status-file ./build-status.json -- make build
 ```
 
-該檔案不得事先存在。執行之後，檔案會包含 `data` 與程式的結束代碼，或包含 `error` 與 LeapMux 無法執行程式的原因。
+該檔案不得事先存在。執行之後，檔案會包含 `data`（內含程式的結束代碼），或包含 `error`（內含 LeapMux 無法執行程式的原因）。
 
-使用 `--json` 時，命令會輸出多筆記錄。程式的輸出採用 base64 格式，最後一筆記錄的 `.data.exit_code` 則包含結束代碼。在此情況下，只要程式失敗，命令本身都會以 1 結束。
+使用 `--json` 時，命令會輸出多筆記錄。程式的輸出採用 base64 格式，最後一筆記錄的 `.data.exit_code` 則包含結束代碼。在此情況下，只要程式失敗，命令本身都會以結束代碼 1 結束。
 
 ## 複製檔案 {#copy-files}
 
@@ -60,9 +60,9 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 
 | 旗標 | 作用 |
 | --- | --- |
-| `-r` | 複製資料夾。目的地不得已經存在。 |
+| `-r` | 複製資料夾。目的地不得事先存在。 |
 | `--mkdir` | 建立目的地上層缺少的資料夾 |
-| `--overwrite` | 取代一個已存在的檔案。如果未指定，命令會以 5 結束。 |
+| `--overwrite` | 取代一個已存在的檔案。如果未指定，命令會以結束代碼 5 結束。 |
 | `--dry-run` | 檢查兩個路徑，但不複製任何內容。此旗標會讀取完整的來源以確認大小。 |
 
 - 一次複製最多可以包含 2 GiB 以及 100,000 個檔案與資料夾。兩台機器都需要可用空間來存放暫時的副本。
@@ -80,7 +80,7 @@ leapmux worker exec --ssh gpu-box -- nvidia-smi
 leapmux file list /srv/app --ssh gpu-box
 ```
 
-第一次使用時，LeapMux 會將自己的程式複製到該機器。如需支援哪些系統的說明，請參閱[透過 SSH 新增機器](/docs/machines/ssh-hosts/)。
+第一次使用時，LeapMux 會將自己的程式複製到該機器。若要了解支援哪些系統，請參閱[透過 SSH 新增機器](/docs/machines/ssh-hosts/)。
 
 - 接受 `--worker` 的命令也接受 `--worker ssh:gpu-box`。
 - 若要在每個命令中使用該機器，請設定 `LEAPMUX_SSH=gpu-box`，或執行 `leapmux context use --ssh gpu-box`。命令中的 `--worker` 優先。
@@ -91,7 +91,7 @@ leapmux file list /srv/app --ssh gpu-box
 | 您的情況 | 執行 `ssh` 的位置 |
 | --- | --- |
 | 您的其中一個 Worker 可以執行 `ssh`，例如 Solo 模式中您自己的電腦 | 該 Worker。如果有多個，請以 `--via-worker` 選取其中一個。 |
-| 您使用 Hub，但沒有這樣的 Worker 在線上 | 您輸入命令的電腦，直到命令結束為止 |
+| 您使用 Hub，但目前沒有符合條件的 Worker 在線上 | 您輸入命令的電腦，直到命令結束為止 |
 | 您完全不使用 Hub | 您輸入命令的電腦，直到命令結束為止 |
 | 您在 LeapMux 的分頁中 | 命令不會建立連線，只能使用已連線的機器。 |
 

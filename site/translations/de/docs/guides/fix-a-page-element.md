@@ -16,9 +16,9 @@ Sie sehen auf Ihrer Seite eine Schaltfläche, die nicht funktioniert, und wissen
 ## Das Element an den Agent senden {#send-the-element-to-the-agent}
 
 1. Klicken Sie in der Tab-Leiste auf **New Terminal**, öffnen Sie das Terminal im Ordner des Projekts und starten Sie den Entwicklungsserver. Notieren Sie seinen Port, zum Beispiel `5173`.
-2. Klicken Sie in der Tab-Leiste auf **New Browser**, oder drücken Sie `⇧⌘B` / `Ctrl+Shift+B`. Geben Sie den Port in **URL** ein und klicken Sie auf **Open**. Ihre Seite erscheint. Der Browser läuft auf dem Rechner Ihres Agents, daher funktioniert das auch mit einem entfernten Rechner.
+2. Klicken Sie in der Tab-Leiste auf **New Browser**, oder drücken Sie `⇧⌘B` / `Ctrl+Shift+B`. Geben Sie den Port in **URL** ein und klicken Sie auf **Open**. Ihre Seite erscheint. Der Browser läuft auf dem Rechner Ihres Agents, daher funktioniert das auch mit einem Remote-Rechner.
 3. Klicken Sie in der Symbolleiste auf das Symbol **Select Element**, oder drücken Sie `⇧⌘E` / `Ctrl+Shift+E`.
-4. Klicken Sie auf das fehlerhafte Element. Das Feld **Element** öffnet sich und zeigt den Namen, die Quellzeile und ein Bild des Elements.
+4. Klicken Sie auf das fehlerhafte Element. Das Popover **Element** öffnet sich und zeigt den Namen, die Quellzeile und ein Bild des Elements.
 5. Beschreiben Sie den Fehler, zum Beispiel:
 
    ```text
@@ -27,7 +27,7 @@ Sie sehen auf Ihrer Seite eine Schaltfläche, die nicht funktioniert, und wissen
 
 6. Wählen Sie im Menü **To:** Ihren Agent aus und klicken Sie auf **Send**. Der Tab des Agents öffnet sich, und der Agent beginnt zu arbeiten. Wenn er bereits arbeitet, wählen Sie **Queue**, um das Element nach dem Durchgang zu senden, oder **Steer**, um es dem laufenden Durchgang hinzuzufügen.
 
-{{< screenshot src="browser-pick-popover" alt="Das Feld Element über einer Schaltfläche Save. Es zeigt den Namen der Schaltfläche, die Quellzeile src/SaveBar.tsx:8, ein Bild der Schaltfläche, eine Notiz, das Menü To und die Schaltfläche Send." caption="Der Agent erhält das Element, seine Quellzeile, das Bild und Ihre Notiz." >}}
+{{< screenshot src="browser-pick-popover" alt="Das Popover Element über einer Schaltfläche Save. Es zeigt den Namen der Schaltfläche, die Quellzeile src/SaveBar.tsx:8, ein Bild der Schaltfläche, eine Notiz, das Menü To und die Schaltfläche Send." caption="Der Agent erhält das Element, seine Quellzeile, das Bild und Ihre Notiz." >}}
 
 ## Die Korrektur prüfen {#check-the-correction}
 
@@ -72,7 +72,7 @@ Die Datei muss im Ordner des Browser-Tabs liegen und darf nicht in `node_modules
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
-- **Das Feld zeigt keine Quellzeile:** Die Seite ist kein Entwicklungs-Build, oder ihr Framework [benötigt ein Plugin](#when-the-source-line-appears). Der Agent kann das Element trotzdem anhand seines Namens und seines HTML-Codes finden.
+- **Das Popover zeigt keine Quellzeile:** Die Seite ist kein Entwicklungs-Build, oder ihr Framework [benötigt ein Plugin](#when-the-source-line-appears). Der Agent kann das Element trotzdem anhand seines Namens und seines HTML-Codes finden.
 - **Die Seite öffnet sich nicht:** Stellen Sie sicher, dass der Entwicklungsserver auf demselben Rechner läuft wie der Browser. Lassen Sie **URL** leer und klicken Sie auf **Open**, um die Server auf diesem Rechner zu sehen.
 - **Die Seite reagiert nicht auf Ihre Klicks:** Ein Agent steuert sie. Klicken Sie auf **Take Control**.
 

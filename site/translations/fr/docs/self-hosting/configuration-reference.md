@@ -72,9 +72,9 @@ Chaque modification s’applique immédiatement, sauf celle de `max_message_size
 | `session_duration_seconds` | Entier | `604800` (7 jours) | La session d’un utilisateur prend fin après cette durée d’inactivité. De `300` à `315360000` (10 ans). |
 | `open_app_registration` | Booléen | `false` | Permet à tout appelant d’enregistrer une application OAuth. Consultez la page [Autorisation des applications](/docs/self-hosting/app-authorization/). |
 
-- **Lorsque vous activez `secure_cookies` :** tous les utilisateurs déjà connectés à leur compte doivent se connecter à nouveau, sauf ceux dont le proxy de confiance signalait déjà `https`. Lorsque vous désactivez ce paramètre, tout le monde reste connecté.
-- **Lorsque vous ajoutez une entrée à `trusted_proxy_ranges` :** tant que `secure_cookies` a la valeur `false`, tous les utilisateurs qui accèdent à LeapMux par ce proxy doivent se connecter à nouveau, si le proxy signale `https`. Lorsque vous supprimez une entrée, tout le monde reste connecté.
-- **Sans `public_url` :** le Hub crée ses liens à partir de la première adresse TCP de `listen`. Pour `:4327`, `0.0.0.0:4327` et `[::]:4327`, l’hôte est `localhost`. Le schéma est `https` lorsque `secure_cookies` a la valeur `true`, ou lorsqu’un proxy de confiance signale `https` pour la requête.
+- **Lorsque vous activez `secure_cookies` :** tous les utilisateurs déjà connectés à leur compte doivent se connecter à nouveau, sauf ceux dont le proxy de confiance indiquait déjà `https`. Lorsque vous désactivez ce paramètre, tout le monde reste connecté.
+- **Lorsque vous ajoutez une entrée à `trusted_proxy_ranges` :** tant que `secure_cookies` a la valeur `false`, tous les utilisateurs qui accèdent à LeapMux par ce proxy doivent se connecter à nouveau, si le proxy indique `https`. Lorsque vous supprimez une entrée, tout le monde reste connecté.
+- **Sans `public_url` :** le Hub crée ses liens à partir de la première adresse TCP de `listen`. Pour `:4327`, `0.0.0.0:4327` et `[::]:4327`, l’hôte est `localhost`. Le schéma est `https` lorsque `secure_cookies` a la valeur `true`, ou lorsqu’un proxy de confiance indique `https` pour la requête.
 - **En mode `solo` :** les paramètres `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation` et `rate_limit.email_change` n’existent pas, car il n’y a qu’un seul compte et aucun e-mail.
 
 ### Paramètres des e-mails {#email-settings}
@@ -102,8 +102,8 @@ Chaque modification s’applique immédiatement, sauf celle de `max_message_size
 | --- | --- | --- | --- |
 | `timeouts` | `api_seconds` | `10` | De `1` à `86400`. La durée maximale d’une requête à l’API. |
 | `timeouts` | `agent_startup_seconds` | `300` | De `1` à `86400`. La durée maximale du démarrage d’un agent. |
-| `limits` | `max_connections_per_user` | `32` | `0` pour aucune limite, ou au minimum `4`. |
-| `limits` | `max_workers_per_user` | `64` | `0` pour aucune limite. |
+| `limits` | `max_connections_per_user` | `32` | `0` désigne l’absence de limite, sinon au minimum `4`. |
+| `limits` | `max_workers_per_user` | `64` | `0` désigne l’absence de limite. |
 | `max_message_size_bytes` | | `16777216` (16 Mio) | De `65519` à `67108864` (64 Mio). S’applique après un redémarrage. |
 | `queue_budget` | `relay_bytes` | `0` | `0` pour une valeur automatique, ou de 4 Mio à 8 Gio. S’applique après un redémarrage. |
 | `queue_budget` | `worker_bytes` | `0` | `0` pour une valeur automatique, ou de 4 Mio à 8 Gio. S’applique après un redémarrage. |
@@ -144,7 +144,7 @@ Modifiez une limitation de débit avec `leapmux admin rate-limit set <operation>
 | Clé du paramètre | Éléments comptés | Comptage par | Valeur par défaut |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | Authentifications avec un mot de passe erroné | Adresse du client | 10 en 15 minutes |
-| `rate_limit.elevation` | Tentatives échouées de confirmation de votre identité avant une modification sensible | Utilisateur | 5 en 15 minutes |
+| `rate_limit.elevation` | Échecs de confirmation d’identité avant une modification sensible | Utilisateur | 5 en 15 minutes |
 | `rate_limit.email_change` | Requêtes qui envoient un e-mail à une nouvelle adresse | Utilisateur | 6 en 15 minutes |
 | `rate_limit.oauth_anonymous` | Requêtes aux points de terminaison OAuth sans authentification | Adresse du client | 600 en 10 minutes |
 | `rate_limit.solo_password_setup` | Tentatives de définition du premier mot de passe (`solo` uniquement) | Adresse du client | 10 en 15 minutes |
@@ -214,10 +214,10 @@ Ces options contrôlent le navigateur des onglets de navigateur. La page [Naviga
 | Clé de configuration | Option de la CLI | Valeur par défaut | En mode solo et dev | Signification |
 | --- | --- | --- | --- | --- |
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Paramètre `timeouts` du Hub | La durée maximale du démarrage d’un agent. `0` désigne la valeur par défaut. |
-| `api_timeout` | `--api-timeout` | `10s` | Paramètre `timeouts` du Hub | L’attente maximale de la réponse d’un agent à une requête. `0` désigne la valeur par défaut. |
+| `api_timeout` | `--api-timeout` | `10s` | Paramètre `timeouts` du Hub | Le délai d’attente maximal pour la réponse d’un agent à une requête. `0` désigne la valeur par défaut. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Oui | Le nombre d’agents qui démarrent en même temps après un redémarrage du Worker. `0` signifie 4, ou le nombre de processeurs s’il est inférieur. |
 | `max_message_size` | `--max-message-size` | `0` | Paramètre `max_message_size_bytes` du Hub | La taille maximale d’un message en octets, de `65519` à `67108864`. `0` signifie 16 Mio. La plus petite des deux valeurs, celle du Hub ou celle du Worker, s’applique. |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Oui | Le nombre de messages volumineux qu’un canal peut recevoir en plusieurs parties en même temps. `0` signifie 4. Le Hub n’en envoie qu’un à la fois : vous n’avez donc pas besoin de modifier cette option. |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Oui | Le nombre de messages volumineux qu’un canal peut recevoir en même temps, chacun en plusieurs parties. `0` signifie 4. Le Hub n’en envoie qu’un à la fois : vous n’avez donc pas besoin de modifier cette option. |
 
 ### Options SQLite du Worker {#worker-sqlite-options}
 
@@ -295,11 +295,11 @@ Le Hub répond aux requêtes `GET` et `HEAD` vers ces chemins sans authentificat
 | `/readyz` | `200` lorsque le Hub peut servir les utilisateurs. `503` pendant un démarrage, pendant un arrêt, et lorsque la base de données ne répond pas dans un délai de 2 secondes. | Une sonde de disponibilité (« readiness probe »), un répartiteur de charge ou un contrôle de disponibilité |
 | `/version` | La version et le build du Hub, au format JSON. | Une vérification après une mise à niveau |
 
-Les [exemples de proxy](/docs/self-hosting/reverse-proxy/) transmettent aussi ces chemins à Internet. Ils ne montrent que l’état et la version du Hub.
+Les [exemples de proxy](/docs/self-hosting/reverse-proxy/) exposent aussi ces chemins sur Internet. Ceux-ci ne montrent que l’état et la version du Hub.
 
 ## Métriques Prometheus {#prometheus-metrics}
 
-Le Hub publie ses métriques à l’adresse `/metrics`. Ce chemin ne nécessite aucune authentification, et vous ne pouvez pas le désactiver. Lisez-le sur la machine du Hub depuis `http://127.0.0.1:4327/metrics`, et bloquez-le dans votre [proxy inverse](/docs/self-hosting/reverse-proxy/). Un Worker autonome ne publie aucune métrique.
+Le Hub publie ses métriques à l’adresse `/metrics`. Ce chemin ne nécessite aucune authentification, et vous ne pouvez pas le désactiver. Consultez-le sur la machine du Hub depuis `http://127.0.0.1:4327/metrics`, et bloquez-le dans votre [proxy inverse](/docs/self-hosting/reverse-proxy/). Un Worker autonome ne publie aucune métrique.
 
 ### Métriques HTTP et RPC {#http-and-rpc-metrics}
 
@@ -369,7 +369,7 @@ Le Hub conserve les données destinées aux connexions lentes dans trois pools. 
 
 | Métrique | Type | Labels | Signification |
 | --- | --- | --- | --- |
-| `leapmux_connections_refused_total` | Compteur | `reason` | Les connexions refusées : `too_many_connections` lorsque l’utilisateur a atteint sa limite, ou `credential` pour une authentification expirée ou révoquée. |
+| `leapmux_connections_refused_total` | Compteur | `reason` | Les connexions refusées : `too_many_connections` lorsque l’utilisateur a atteint sa limite, ou `credential` pour des identifiants expirés ou révoqués. |
 | `leapmux_worker_admissions_refused_total` | Compteur | `stage` | Les Workers au-delà de `max_workers_per_user` : `register` à l’enregistrement, ou `connect` à la connexion. |
 
 ## Pages associées {#related}

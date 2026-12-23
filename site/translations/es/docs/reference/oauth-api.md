@@ -1,6 +1,6 @@
 ---
 title: "API de OAuth"
-description: "Todas las solicitudes OAuth 2.1 que acepta un Hub: código de autorización con PKCE, dispositivos, renovación, revocación, step-up y códigos de error."
+description: "Cada solicitud OAuth 2.1 que acepta un Hub: código de autorización con PKCE, autorización de dispositivo, renovación, revocación, step-up y códigos de error."
 type: docs
 weight: 4
 llms_full: false
@@ -108,7 +108,7 @@ Durante la autorización, la dirección debe ser igual a una de las registradas.
 
 ### Registro dinámico {#dynamic-registration}
 
-`POST /oauth/register` crea una aplicación sin un administrador. Está desactivado de forma predeterminada, y en ese caso el Hub responde `403` `access_denied`. Una aplicación creada con este endpoint es visible para todos los usuarios y está sin verificar. No puede solicitar un permiso `admin:`, y no puede usar step-up hasta que un administrador lo permita.
+`POST /oauth/register` crea una aplicación sin la intervención de un administrador. Está desactivado de forma predeterminada, y en ese caso el Hub responde `403` `access_denied`. Una aplicación creada con este endpoint es visible para todos los usuarios y está sin verificar. No puede solicitar un permiso `admin:`, y no puede usar step-up hasta que un administrador lo permita.
 
 | Campo de la solicitud | Obligatorio | Valor |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ Durante la autorización, la dirección debe ser igual a una de las registradas.
 | `token_endpoint_auth_method` | No | `none` (predeterminado), `client_secret_basic` o `client_secret_post`. |
 | `client_uri` | No | La página principal de la aplicación, de 512 bytes como máximo. |
 
-La respuesta es `201`. Repite los valores aceptados y añade `client_id`, `client_id_issued_at` (hora Unix en segundos) y, para una aplicación Confidential, `client_secret`. En la respuesta, `scope` también enumera los permisos que otros incluyen.
+La respuesta es `201`. Repite los valores aceptados y añade `client_id`, `client_id_issued_at` (hora Unix en segundos) y, para una aplicación Confidential, `client_secret`. En la respuesta, `scope` también enumera los permisos incluidos en otros permisos.
 
 ## Código de autorización con PKCE {#authorization-code-with-pkce}
 
@@ -172,7 +172,7 @@ Si el `client_id` o el `redirect_uri` no es válido, el Hub muestra una página 
 
 ## Autorización de dispositivo {#device-authorization}
 
-Este flujo solo funciona para una aplicación registrada para todo el Hub. El Hub responde `400` `invalid_client` para una aplicación privada. La aplicación debe tener el tipo de concesión `urn:ietf:params:oauth:grant-type:device_code`.
+Este flujo funciona solo con una aplicación registrada para todo el Hub. El Hub responde `400` `invalid_client` para una aplicación privada. La aplicación debe tener el tipo de concesión `urn:ietf:params:oauth:grant-type:device_code`.
 
 1. Inicie el flujo:
 
@@ -209,7 +209,7 @@ Hasta que la aplicación reciba sus tokens, el Hub responde `400` con uno de est
 | `error` | Qué hacer |
 | --- | --- |
 | `authorization_pending` | Continúe. |
-| `slow_down` | Espere 5 segundos más entre dos solicitudes y continúe. |
+| `slow_down` | Espere 5 segundos más entre solicitudes y continúe. |
 | `access_denied` | Detenga el flujo. El usuario rechazó la solicitud. |
 | `expired_token` | Detenga el flujo. Nadie respondió en un plazo de {{< duration device-code-ttl >}}. |
 | `invalid_grant` | Detenga el flujo y vuelva a empezar. El código ya se usó, o el Hub no lo conoce. Un reinicio del Hub también pone fin a todas las solicitudes abiertas. |
@@ -231,7 +231,7 @@ Hasta que la aplicación reciba sus tokens, el Hub responde `400` con uno de est
 ```
 
 - `expires_in` y `refresh_expires_in` están en segundos.
-- `scope` enumera lo que la credencial puede hacer ahora: los permisos que concedió el usuario, limitados por el registro de la aplicación. Un administrador puede reducir el registro en cualquier momento.
+- `scope` enumera lo que la credencial puede hacer ahora: los permisos que concedió el usuario, limitados por el registro de la aplicación. Un administrador puede reducir los permisos del registro en cualquier momento.
 
 Envíe el token de acceso en el encabezado `Authorization: Bearer <access_token>`. El Hub no lo acepta en la dirección ni en un formulario.
 
@@ -256,7 +256,7 @@ La respuesta tiene los mismos campos que la respuesta con los tokens, pero sin `
 
 ## Describir una credencial {#describe-a-credential}
 
-`GET /oauth/credential` con el token de acceso indica a una aplicación cuál es su credencial. No necesita ningún permiso.
+`GET /oauth/credential` con el token de acceso proporciona a una aplicación los datos de su credencial. No necesita ningún permiso.
 
 | Campo | Valor |
 | --- | --- |
@@ -285,7 +285,7 @@ Rechaza la solicitud en estos casos:
 
 ## Step-up {#step-up}
 
-Una acción sensible requiere [elevación de privilegios](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): el usuario debe volver a demostrar su identidad en un navegador. Sin ella, la API responde `400` con el código `failed_precondition` y el encabezado `Leapmux-Elevation-Required: 1`. Si el [registro permite step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), la aplicación puede solicitar la elevación. La aplicación no recibe ningún token nuevo. Su credencial existente obtiene el derecho durante {{< duration elevation-window >}}, y cada acción sensible prolonga este tiempo, hasta un total de {{< duration elevation-cap >}}.
+Una acción sensible requiere [elevación de privilegios](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): el usuario debe volver a demostrar su identidad en un navegador. Sin ella, la API responde `400` con el código `failed_precondition` y el encabezado `Leapmux-Elevation-Required: 1`. Si el [registro permite step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), la aplicación puede solicitar la elevación. La aplicación no recibe ningún token nuevo. Su credencial existente obtiene la elevación durante {{< duration elevation-window >}}, y cada acción sensible prolonga este tiempo, hasta un total de {{< duration elevation-cap >}}.
 
 Step-up no permite que una aplicación realice [seis acciones de administrador](/docs/security/authentication/#elevation-on-the-command-line), como crear una cuenta. En ese caso, la respuesta no incluye este encabezado.
 
@@ -332,9 +332,9 @@ La mayoría de los errores están en formato JSON, como en RFC 6749:
 
 | Estado | Cuerpo | Cuándo |
 | --- | --- | --- |
-| `400` | JSON con `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type` o un código de las tablas anteriores | La solicitud no es posible tal como está. |
+| `400` | JSON con `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type` o un código de las tablas anteriores | No se puede procesar la solicitud tal como está. |
 | `400` | JSON con `invalid_client_metadata` o `invalid_redirect_uri` | `/oauth/register` rechaza un campo. |
-| `400` | Texto | El formulario está dañado, o el código de `/oauth/device` es desconocido. |
+| `400` | Texto | El formulario está mal formado, o el código de `/oauth/device` es desconocido. |
 | `401` | JSON con `invalid_client` o `invalid_token`, y el encabezado `WWW-Authenticate` | No se acepta la aplicación o el token de acceso. |
 | `401` | Texto, `not authenticated` | Una solicitud `POST` a `/oauth/consent` o `/oauth/device` sin haber iniciado sesión. |
 | `403` | JSON con `access_denied` o `unauthorized_client` | El registro está desactivado, o la aplicación no puede usar step-up. |
@@ -351,4 +351,4 @@ Los errores de `/oauth/authorize` llegan a su dirección de redirección como `e
 
 - La página [Crear una aplicación basada en LeapMux](/docs/guides/build-an-app/) usa estas solicitudes de principio a fin.
 - La página [Autorización de aplicaciones](/docs/self-hosting/app-authorization/) enumera todos los permisos.
-- La página [Revocar el acceso](/docs/security/end-access/) explica cómo un usuario pone fin al acceso de su aplicación.
+- La página [Revocar el acceso](/docs/security/end-access/) explica cómo un usuario pone fin al acceso de la aplicación de usted.

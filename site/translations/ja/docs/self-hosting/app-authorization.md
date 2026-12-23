@@ -1,12 +1,12 @@
 ---
 title: "アプリの認可"
-description: "LeapMux Hubへのアクセスをユーザーに要求するプログラムを登録し、要求できる権限を選び、保証し、信頼できなくなったら廃止する方法を説明します。"
+description: "LeapMux Hubへのアクセスをユーザーに要求するプログラムについて、登録、要求できる権限の選択、保証、信頼できなくなったときの廃止の方法を説明します。"
 type: docs
 weight: 10
 source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
 ---
 
-このページでは、管理者がHubのすべてのユーザー向けにアプリを登録し、制限し、利用を終了する方法を説明します。アプリとは、ユーザーの許可を得たうえで、そのユーザーのアカウントを使うプログラムです。`leapmux`コマンドとLeapMux Desktopも、この仕組みで動作します。
+このページでは、管理者がHubのすべてのユーザー向けにアプリを登録する方法、制限する方法、利用を終了する方法を説明します。アプリとは、ユーザーの許可を得たうえで、そのユーザーのアカウントを使うプログラムです。`leapmux`コマンドとLeapMux Desktopも、この仕組みで動作します。
 
 - 自分のアカウントでアプリを許可する、または接続を解除するには、「[アカウントと接続済みアプリ](/docs/preferences/account/#connected-apps)」を参照してください。
 - アプリを開発するには、「[LeapMuxと連携するアプリを作る](/docs/guides/build-an-app/)」を参照してください。
@@ -59,13 +59,13 @@ leapmux admin app register "Release board" \
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator.（ユーザー名、メールアドレス、管理者かどうかを含むプロフィールを読み取ります） | |
 | `account:write` | Change your profile and your account settings, including your password.（プロフィールとアカウントの設定を変更します。パスワードの変更も含まれます） | `account:read` |
 | `workspace:read` | Read your workspaces, your tabs and your layout.（workspace、タブ、レイアウトを読み取ります） | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（workspaceとタブを作成し、名前を変更し、移動し、閉じます。タブを閉じると、そのエージェントまたはターミナルが停止します） | `workspace:read` |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（workspaceとタブを作成したり、名前を変更したり、移動したり、閉じたりします。タブを閉じると、そのエージェントまたはターミナルが停止します） | `workspace:read` |
 | `worker:read` | List your workers and connect to one.（Workerの一覧を表示し、Workerに接続します） | |
-| `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（Workerの名前を変更し、登録を解除し、マシンの参加に使うキーを管理します） | `worker:read` |
+| `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（Workerの名前の変更と登録の解除、マシンの参加に使うキーの管理を行います） | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（Workerのコマンドラインツール、シェルの起動ファイル、エージェントのスキルを調べ、更新します） | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal.（ターミナルを開かずに、マシンで任意のコマンドを実行します） | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them.（コーディングエージェントのセッションを、すべてのメッセージも含めて読み取ります） | `worker:read` |
-| `agent:write` | Send prompts to your coding agents and answer their permission requests.（コーディングエージェントにプロンプトを送り、権限の要求に回答します） | `agent:read` |
+| `agent:write` | Send prompts to your coding agents and answer their permission requests.（コーディングエージェントにプロンプトを送り、承認リクエストに回答します） | `agent:read` |
 | `artifact:read` | Read your saved artifacts and their revision history.（保存されたartifactと、その改訂履歴を読み取ります） | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（保存されたartifactの公開、改訂、リンク、非表示、復元を行い、artifactを表示するタブを開閉します） | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions.（ターミナルセッションの出力を読み取ります） | `worker:read` |
@@ -74,9 +74,9 @@ leapmux admin app register "Release board" \
 | `file:write` | Create and replace files on your machines.（マシンにファイルを作成し、既存のファイルを置き換えます） | `file:read` |
 | `git:read` | Read the git state of your repositories: status, branches, diffs and history.（リポジトリのGitの状態として、ステータス、ブランチ、差分、履歴を読み取ります） | `worker:read` |
 | `git:write` | Commit, push, and create or delete branches in your repositories.（リポジトリでコミットとプッシュを行い、ブランチを作成または削除します） | `git:read` |
-| `tunnel:open` | Open network connections from inside your private network to any address it can reach.（プライベートネットワークの内側から、そこから到達できるすべてのアドレスへのネットワーク接続を開きます） | `worker:read` |
-| `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests.（ブラウザータブのページを、テキスト、スクリーンショット、コンソールメッセージ、ネットワークリクエストも含めて表示します） | `worker:read` |
-| `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them.（ブラウザータブを操作します。ページを開き、クリックし、入力し、ファイルをアップロードし、スクリプトを実行します） | `browser:read` |
+| `tunnel:open` | Open network connections from inside your private network to any address it can reach.（プライベートネットワークの内側から、そこから接続できる任意のアドレスへのネットワーク接続を開きます） | `worker:read` |
+| `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests.（ブラウザータブのページを、テキスト、スクリーンショット、コンソールメッセージ、ネットワークリクエストも含めて閲覧します） | `worker:read` |
+| `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them.（ブラウザータブを制御し、ページを開いたり、クリックや入力を行ったり、ファイルをアップロードしたり、スクリプトを実行したりします） | `browser:read` |
 | `admin:read` | Read this hub's administration: every account, setting, worker and credential.（このHubの管理情報として、すべてのアカウント、設定、Worker、認証情報を読み取ります） | |
 | `admin:users` | Administer every account on this hub, including resetting passwords.（このHubのすべてのアカウントを管理します。パスワードの再設定も含まれます） | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers.（このHubの設定を変更します。セキュリティポリシーとサインインプロバイダーも含まれます） | `admin:read` |

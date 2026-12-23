@@ -2609,7 +2609,7 @@
       },
       "devin": {
         "support": "supported",
-        "userNote": "Devin asks before a command and before an edit outside the workspace. It edits a file inside the workspace without a question, except in Plan mode. You can allow a command once, for the session, for the project, or always. The switch to Bypass Permissions is a separate choice.",
+        "userNote": "Devin asks before a command and before an edit outside the project folder. It edits a file inside the project folder without a question, except in Plan mode. You can allow a command once, for the session, for the project, or always. The switch to Bypass Permissions is a separate choice.",
         "detailNote": "Tested with Devin CLI 3000.17.20 on macOS against the isolated mock service of the suite. Devin gives the kind allow_always to four options, and one of them switches to the bypass mode. LeapMux addresses each option by its ID, so the switch never appears as a scope of the command. The project rule goes to .devin/config.local.json and the user rule to the user configuration. A refusal carries no text, so a typed reason follows as the next message.",
         "spec": "frontend/tests/e2e/devin/permission-prompts.spec.ts",
         "audit": "covered",
@@ -2901,7 +2901,7 @@
       },
       "command-code": {
         "support": "agent-limit",
-        "userNote": "Command Code's JSON-RPC mode has no route for a plan decision. Plan mode still returns a read-only plan, but no approval banner appears.",
+        "userNote": "Command Code's JSON-RPC mode has no route for a plan decision. Plan mode still returns a plan without changing files, but no approval banner appears.",
         "detailNote": "The native RPC dispatcher has no interaction response method. Headless plan approval cannot return a user decision.\n\nClassified as an agent limit: the RPC method table of Command Code 1.74.1 holds no interaction response, and the headless interaction cannot return a user decision (dist/cli.mjs, checked 2026-10-05).",
         "spec": "frontend/tests/e2e/command-code/plan-approval-banner.spec.ts",
         "audit": "unsupported",
@@ -3276,7 +3276,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse Code starts MCP servers only in a workspace that you trust. Choose **Trust for this agent** under **Workspace trust** when you create the agent, or trust the workspace in Muse Code. In another workspace, the chat shows a notice that Muse Code did not start the servers.",
+        "userNote": "Muse Code starts MCP servers only in a folder that you trust. Choose **Trust for this agent** under **Workspace trust** when you create the agent, or trust the folder in Muse Code. In another folder, the chat shows a notice that Muse Code did not start the servers.",
         "detailNote": "Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. In an untrusted workspace, Muse 1.5.0 starts no MCP server, not even one of the user settings: mcpServer/readInventory reports the server as withheld, and mcpServer/readStartupNotices reports \"MCP startup withheld 1 server: workspace is untrusted.\" The model then sees no mcp__ tool. With --trust-workspace (Trust for this agent) the server connects, and the spec runs the echo through it. The Worker reads mcpServer/readStartupNotices when the agent starts and writes each notice as one status line (an error notice as an error line). An untrusted startup has settled when session/start replies ({\"notices\": [{\"severity\": \"warning\", \"text\": \"MCP startup withheld 2 servers: workspace is untrusted.\"}], \"settled\": true}); a startup that still runs is read again every 250 ms until it settles. The spec checks the withheld notice once before a turn, after it, and after reload, and no notice when the trusted server starts.",
         "spec": "frontend/tests/e2e/muse-code/mcp-tool-execution.spec.ts",
         "audit": "source-verified",
@@ -3532,7 +3532,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the workspace needs a review unless a permission rule allows it.",
+        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the project folder needs a review unless a permission rule allows it.",
         "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. Controlled browser peers verify preferred startup, the live shortcut, Default fallback and strict rejection. The installed CLI mode spec exercises native write approval. The controlled peer marks each idle frame `fullyIdle`, as agy 1.5.32 marks an idle cascade that has no background work (checked on 2026-12-17). LeapMux keeps the turn open after an idle frame without it.",
         "spec": "frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts",
         "audit": "source-verified",
@@ -3631,7 +3631,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs workspace writes and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
+        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs writes in the project folder and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
         "detailNote": "Qoder CLI 1.1.72 runs its native reviewer in headless Auto mode. Qoder CLI 1.1.111 sends a Bash call in Auto mode to the reviewer only when the call states risk: true, its command matches the danger list (such as rm, chmod, or git reset), or a permission rule, a hook, or a safety check asks for it. It runs any other command with no review, so each write of the spec states risk: true. All 4 cases of this spec passed with Qoder CLI 1.1.111 in e2e-uXq8LW. The spec requires a fresh reviewer receipt and the actual file write before and after reload. Separate cases force a reviewer HTTP failure, then prove manual approval and denial with native requests, results, and file effects. The Worker preserves the canonical model ID because SDK init.model carries a display label that the reviewer cannot resolve.",
         "spec": "frontend/tests/e2e/qoder-cli/smart-permissions-shortcut.spec.ts",
         "audit": "covered",
@@ -5298,7 +5298,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "You can send a message to a finished subagent only in a workspace that you trust. Muse Code can refuse the message after the parent agent gave that subagent another task.",
+        "userNote": "You can send a message to a finished subagent only in a folder that you trust. Muse Code can refuse the message after the parent agent gave that subagent another task.",
         "detailNote": "Muse 1.4.13-R6996.1 exports subagent/sendMessage for active children and subagent/followupTask for completed children. Native mocks run-ys21bG and run-lpwkCg prove the exact human note in the next child model request, not only admission. run-5ts9WZ repeats completed followup with real shell work and text (five requests, zero unexpected). The matching untrusted run-2OcL5M refuses followup with subagent_state_ineligible; completed-child input requires workspace trust. LeapMux preserves the selected trust policy and native command UUID on uncertain retries. Browser e2e-LTZCK8 proves active input under native trust, completed input with explicit agent trust, child responses, one human row after reload and no parent user-row contamination. Native acceptance: Native CLI mock probes recorded under .tmp/muse-current-probe/. Final Muse race package: 1002 passed in .tmp/final-focused-repairs-2.log. Complete Muse directory: 84 passed, zero retries/skips/flaky/unexpected, all 54 files match discovery in e2e-LTZCK8 (.tmp/broad-validation-audio-04.log); the combined three-provider report has 255 first-attempt passes. Native actor/session identities, original bytes and worker-owned user rows remain verified. Muse can still reject the public subagent/followupTask command with subagent_state_ineligible after a model-driven parent follow-up. An isolated native check with result.drained:true returns the same refusal before and after an accepted subagent/readResult. LeapMux retains that exact failed input and its native reason in the paused input queue.",
         "spec": "frontend/tests/e2e/muse-code/send-to-a-subagent.spec.ts",
         "audit": "source-verified",

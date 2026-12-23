@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-本指南會帶您從零開始完成一個可以運作的呼叫：一個列出使用者 workspace 的應用程式。過程只使用 `curl` 與 `openssl`，因此您可以看到每個請求。
+本指南會帶您從零開始，做出一個能成功發出呼叫的應用程式：列出使用者的 workspace。過程只使用 `curl` 與 `openssl`，因此您可以看到每個請求。
 
 如果只是您自己使用的指令碼，則不需要應用程式。請在指令碼中使用 [`leapmux` 命令](/docs/cli/cli-guide/)。只有當其他人要允許您的程式使用其 LeapMux 帳號時，才需要應用程式。
 
@@ -106,12 +106,12 @@ Hub 只會回應可以自行處理的呼叫。代理程式、終端機與檔案�
 | `account:read`、`account:write` | 帳號的個人資料與偏好設定 | |
 | `workspace:read`、`workspace:write` | Workspace、版面配置，以及現有的分頁 | 通知，以及分頁的狀態文字 |
 | `worker:read` | Worker 清單，以及哪些 Worker 在線上 | Worker 的名稱與系統，以及加密連線本身 |
-| `worker:admin` | 註冊金鑰，以及移除 Worker | 重新命名、重新啟動，以及透過 SSH 使用的機器 |
+| `worker:admin` | 註冊金鑰，以及移除 Worker | 重新命名、重新啟動，以及透過 SSH 連線的機器 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 關閉該類型的分頁，須同時具備 `workspace:write` 與 `worker:read` | 其他所有功能 |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | 無 | 所有功能 |
-| `admin:*` | 所有功能，但不包括建立帳號等[六項動作](/docs/security/authentication/#elevation-on-the-command-line)。使用者必須是管理員，且大多數呼叫需要 [step-up（額外身分驗證）](/docs/reference/oauth-api/#step-up)。 | |
+| `admin:*` | 所有功能，但不包括建立帳號等 [6 項操作](/docs/security/authentication/#elevation-on-the-command-line)。使用者必須是管理員，且大多數呼叫需要 [step-up（額外身分驗證）](/docs/reference/oauth-api/#step-up)。 | |
 
-LeapMux 沒有提供適用於加密連線的用戶端程式庫。若要使用這些呼叫，請讓您的應用程式使用該使用者的權杖啟動 [`leapmux` 命令](/docs/cli/cli-guide/)。請在 LeapMux 之外的 shell 中執行下列範例。第一行會為應用程式指定一個資料夾，用來存放應用程式自己的設定與登入資訊：
+LeapMux 沒有提供適用於加密連線的用戶端程式庫。若要發出這些呼叫，請讓您的應用程式使用該使用者的權杖啟動 [`leapmux` 命令](/docs/cli/cli-guide/)。請在 LeapMux 之外的 shell 中執行下列範例。第一行會為應用程式指定一個資料夾，用來存放應用程式自己的設定與登入資訊：
 
 ```bash
 export LEAPMUX_CONTROL_CONFIG_DIR="$PWD/leapmux-app"
@@ -135,6 +135,6 @@ leapmux worker list
 
 ## 後續步驟 {#next-steps}
 
-- 如需所有請求，以及適用於無瀏覽器電腦的流程，請參閱 [OAuth API](/docs/reference/oauth-api/)。
-- 如需各項權限的說明，以及管理員如何讓所有人使用您的應用程式，請參閱[應用程式授權](/docs/self-hosting/app-authorization/)。
+- 若要查看所有請求，以及適用於無瀏覽器電腦的流程，請參閱 [OAuth API](/docs/reference/oauth-api/)。
+- 若要了解各項權限，以及管理員如何讓所有人使用您的應用程式，請參閱[應用程式授權](/docs/self-hosting/app-authorization/)。
 - 如需使用 `leapmux` 命令等待代理程式的方法，請參閱[等待代理程式、終端機與事件](/docs/cli/waits-and-events/)。

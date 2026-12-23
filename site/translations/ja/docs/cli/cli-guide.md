@@ -6,7 +6,7 @@ weight: 1
 source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
 ---
 
-`leapmux`コマンドを使うと、アプリで行う操作をシェルで実行できます。エージェントを起動し、メッセージを送り、ターミナルを開き、それぞれが何をしているかを表示します。`lmx`は、このコマンドの短縮名です。
+`leapmux`コマンドを使うと、アプリで行う操作をシェルで実行できます。エージェントを起動したり、メッセージを送ったり、ターミナルを開いたり、それぞれの状況を表示したりできます。`lmx`は、このコマンドの短縮名です。
 
 ## コマンドを使えるようにする {#get-the-command}
 
@@ -36,7 +36,7 @@ leapmux auth login --hub https://hub.example.com
 - **有効期間:** サインインは、使用すると自動的に更新されます。{{< duration refresh-token >}}使わないと無効になり、使い続けた場合でも遅くとも{{< duration absolute-cap >}}で無効になります。
 - **許可される操作:** Hubの管理と開発者ツールのセットアップを除き、自分ができる操作をすべて実行できます。許可する範囲を狭めるには、`--scope "file:read git:read"`のように権限を列挙してください。すべての権限については、「[アプリの認可](/docs/self-hosting/app-authorization/)」を参照してください。
 - **1つのHubに1つのサインイン:** 同じHubに新しくサインインすると、以前のサインインは無効になります。両方を維持するには、2つ目のサインインを使うすべてのコマンドで、変数`LEAPMUX_CONTROL_CONFIG_DIR`に新しいフォルダーを設定してください。
-- **複数のHub:** `leapmux auth list`は自分のサインインを表示し、`leapmux auth use <url>`はデフォルトのHubを選択し、`leapmux auth logout`はサインインを終了します。
+- **複数のHub:** `leapmux auth list`はサインインの一覧を表示し、`leapmux auth use <url>`はデフォルトのHubを選択し、`leapmux auth logout`はサインインを終了します。
 
 無人で実行するジョブには、トークンを使ってください。方法については、「[CIからエージェントを実行する](/docs/guides/run-in-ci/)」を参照してください。
 
@@ -74,7 +74,7 @@ leapmux auth login --hub https://hub.example.com
    leapmux agent send tests "Which test command does this project use?" --wait
    ```
 
-   コマンドは、エージェントの最後の返信を出力します。エージェントが先に承認を必要とする場合、コマンドは終了コード6で停止します。その場合は、アプリまたは[`leapmux agent approve`](/docs/reference/commands/agents/#leapmux-agent-approve)でエージェントに回答します。
+   コマンドは、エージェントの最後の返信を出力します。エージェントが先に承認を必要とする場合、コマンドは終了コード6で終了します。その場合は、アプリまたは[`leapmux agent approve`](/docs/reference/commands/agents/#leapmux-agent-approve)でエージェントに応答します。
 
 4. エージェントを閉じます。`--worktree keep`を指定すると、ファイルとブランチはそのまま残ります。
 
@@ -92,7 +92,7 @@ leapmux auth login --hub https://hub.example.com
 | --- | --- | --- |
 | ID、またはIDの先頭部分 | `87a1` | このIDを持つ対象です。4文字以上を指定してください。 |
 | タイトルまたは名前 | `tests` | このタイトルまたは名前を持つタブ、workspace、Workerです。大文字と小文字は区別されません。 |
-| `id:`、`title:`、`name:` | `name:build-box` | IDだけ、タブまたはworkspaceの正確なタイトルだけ、Workerの正確な名前だけに一致します。スクリプトではこの形式を使ってください。 |
+| `id:`、`title:`、`name:` | `name:build-box` | それぞれ、IDだけ、タブまたはworkspaceの正確なタイトルだけ、Workerの正確な名前だけに一致します。スクリプトではこの形式を使ってください。 |
 | `ssh:<host>` | `ssh:gpu-box` | [SSHで接続する](/docs/cli/remote-commands/#use-a-machine-over-ssh)マシン |
 | `self` | `self` | タブの中では、そのタブ自体、またはそのタブが属するtile、workspace、Worker |
 | `parent`、`children` | `children` | エージェントのタブの中では、そのエージェントを起動したエージェント、またはそのエージェントが起動したエージェント |
@@ -154,13 +154,13 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 `leapmux doctor`を実行してください。このコマンドは、ローカルのサービス、Hub、サインイン、Workerを確認します。
 
 - **「no Hub selected」と表示される:** コマンドは、どのHubを使うかを判断できません。`--hub <url>`を指定するか、サインインしてください。コマンドがHubを探す場所の一覧は、「[Hubの決定順序](/docs/reference/cli-reference/#hub-resolution-order)」にあります。タブの中では、[一部のコマンド](/docs/cli/inside-a-tab/#what-a-tab-cannot-do)に自分のサインインが必要です。
-- **自分のコンピューターのLeapMuxがコマンドに表示されない:** Hubにサインインすると、コマンドはそのHubを使います。自分のコンピューターのLeapMuxを使うには、そのLeapMuxのタブでコマンドを実行するか、`leapmux auth logout`でHubからサインアウトしてください。
+- **コマンドの出力に、自分のコンピューターのLeapMuxが表示されない:** Hubにサインインすると、コマンドはそのHubを使います。自分のコンピューターのLeapMuxを使うには、そのLeapMuxのタブでコマンドを実行するか、`leapmux auth logout`でHubからサインアウトしてください。
 - **コマンドがWorkerの鍵を拒否する:** 受け入れる前に、[鍵を確認](/docs/machines/workers/#when-the-key-of-a-machine-changed)してください。
-- **`-`で始まるメッセージが、不明なフラグとして失敗する:** `leapmux agent send tests -- "-v is the verbose flag"`のように、メッセージの前に`--`を付けてください。
+- **`-`で始まるメッセージが、不明なフラグと見なされて失敗する:** `leapmux agent send tests -- "-v is the verbose flag"`のように、メッセージの前に`--`を付けてください。
 
 ## 関連ページ {#related}
 
-- [開発者ツールをセットアップする](/docs/cli/developer-tools/): コマンド、その補完、スキルを各マシンにインストールします。
+- [開発者ツールをセットアップする](/docs/cli/developer-tools/): コマンド、補完機能、スキルを各マシンにインストールします。
 - [エージェント、ターミナル、イベントを待つ](/docs/cli/waits-and-events/): スクリプトを作るための次のステップです。
 - [別のマシンのサービスに接続する](/docs/machines/tunnels/): `leapmux tunnel`で、別のマシンのポートを開きます。
 - [CLIリファレンス](/docs/reference/cli-reference/): 短縮名、終了コード、変数、ファイルを調べます。

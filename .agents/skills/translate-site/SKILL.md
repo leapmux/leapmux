@@ -70,7 +70,7 @@ Run each command as `bun scripts/site-translations.mjs <command>` from the root 
 
 Many agents translate one language, and a reader must not notice it. Consistency comes from decisions that are made once, before the text is split:
 
-- **Tone:** formal and professional in every language, as `references/languages.md` says. `register` in `glossary.yaml` lists the forms that break it, and the check rejects them.
+- **Tone:** formal and professional in every language, as `references/languages.md` says. `register` in `glossary.yaml` lists the forms that break it, and also wrong spaces. The check rejects them.
 - **Terms, shared headings, and shared column headers:** `terms` and `phrases` in `glossary.yaml`. When you replace a form of a term, add the old form to `avoid` of its entry, so that the check finds it on every page.
 - **Titles:** the title of a page is also the text of each link to it, and often a label of the menu. The check compares all three.
 - **Repeated sentences:** the same English line has the same translation on every page. The check reports the page that differs from the others.
@@ -148,6 +148,13 @@ The reviewer gets the English text, the translation, `site/translations/glossary
 - A tone, a term, or a phrase that differs from the model page or from the other pages
 
 It does not report a matter of taste.
+
+**To review a whole language again**, use several independent reviewers, from different model families when you can. In the review of 2026-12-23, each of three reviewers found less than 60% of the errors that they found together, and two thirds of the errors had only one finder.
+
+1. Give each reviewer every translated line beside its English line, in parts of about 60,000 tokens, and let it write a replacement for the exact text that is wrong.
+2. Let new sessions of all reviewers vote on each proposal, without the name of its author. A change needs two of three votes.
+3. Apply the texts with a script, and run the check. Shorten each description that grew past 160 characters.
+4. Repeat the search on the new text. A line with several changes needs it most.
 
 ## Add a language
 

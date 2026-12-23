@@ -1,22 +1,22 @@
 ---
 title: "快速入門"
-description: "安裝 LeapMux，約 5 分鐘即可讓兩個編碼代理程式在各自的 git worktree 中並排執行，再審查變更並完成工作。"
+description: "安裝 LeapMux，約 5 分鐘即可讓兩個程式開發代理程式在各自的 git worktree 中並排執行，再審查變更並完成工作。"
 type: docs
 weight: 2
 source_blob: ee060b110235651559c14daf158847e0725ef13b
 ---
 
-約 5 分鐘即可安裝 LeapMux，並在同一個儲存庫中並排執行兩個編碼代理程式。接著審查變更並完成工作。每個代理程式都在自己的資料夾與分支中工作，因此不會覆寫彼此的檔案。
+約 5 分鐘即可安裝 LeapMux，並在同一個儲存庫中並排執行兩個程式開發代理程式。接著審查變更並完成工作。每個代理程式都在自己的資料夾與分支中工作，因此不會覆寫彼此的檔案。
 
 ## 開始之前 {#before-you-begin}
 
 您需要：
 
 - **支援的電腦：**\ 搭載 Apple 晶片的 Mac、Windows PC（x64），或 Linux 電腦（x64 或 ARM64）。
-- **可以在終端機中使用的編碼代理程式：**\ 開啟新的終端機視窗，然後執行代理程式的命令，例如 `claude --version` 或 `codex --version`。請在該處登入代理程式，因為 LeapMux 會使用該登入狀態與您的訂閱。在 Windows 上，請使用 PowerShell 進行此項檢查。LeapMux 找不到僅安裝在 WSL 中的代理程式。請參閱[支援的代理程式](/agents/)。
+- **可以在終端機中使用的程式開發代理程式：**\ 開啟新的終端機視窗，然後執行代理程式的命令，例如 `claude --version` 或 `codex --version`。請在該處登入代理程式，因為 LeapMux 會使用該登入資訊與您的訂閱。在 Windows 上，請使用 PowerShell 進行此項檢查。LeapMux 找不到僅安裝在 WSL 中的代理程式。請參閱[支援的代理程式](/agents/)。
 - **Git 儲存庫：**\ 位於這台電腦上，且至少有一個提交。
 
-## 執行兩個代理程式 {#run-two-agents}
+## 執行 2 個代理程式 {#run-two-agents}
 
 {{% steps %}}
 
@@ -34,7 +34,7 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. 開啟 **LeapMux Desktop**。第一次開啟時，啟動畫面還會顯示 **Full Disk Access required**（需要「完全取用磁碟」權限）卡片。LeapMux 需要此權限，才能讀取主目錄中的資料夾。
+2. 開啟 **LeapMux Desktop**。第一次開啟時，啟動畫面還會顯示 **Full Disk Access required**（需要「完全取用磁碟」權限）卡片。LeapMux 需要此權限，才能讀取家目錄中的資料夾。
 3. 按一下 **Open System Settings**，然後在清單中啟用 **LeapMux Desktop**。LeapMux 接著會自動重新啟動。
 4. 按一下 **Connect**。
 {{< /tab >}}
@@ -86,8 +86,8 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
 
 {{< screenshot src="quick-start-launcher" alt="標題為 Start a Workspace 的表單：已選取儲存庫 payments-api，分支按鈕顯示 Create New Worktree，分支名稱為 explore，訊息輸入框中有要傳送給代理程式的訊息" caption="按一下 **Send** 之前的表單。" >}}
 
-1. 按一下訊息輸入框上方的資料夾按鈕。按鈕上會顯示主目錄的名稱。
-2. 按一下主目錄將其開啟，然後繼續前往您的儲存庫。您也可以在清單上方的輸入框中輸入路徑。然後按一下 **Use Folder**。此時會出現分支按鈕，例如 `main · Use Current State`。
+1. 按一下訊息輸入框上方的資料夾按鈕。按鈕上會顯示家目錄的名稱。
+2. 按一下家目錄將其開啟，然後繼續前往您的儲存庫。您也可以在清單上方的輸入框中輸入路徑。然後按一下 **Use Folder**。此時會出現分支按鈕，例如 `main · Use Current State`。
 3. 按一下分支按鈕，然後選取 **Create New Worktree**。
 4. 在 **Branch name** 中，將建議的名稱替換為 `explore`。
 5. 確認訊息輸入框下方的代理程式。若要使用其他代理程式或模型，請按一下該處顯示的名稱。
@@ -126,15 +126,15 @@ worktree 是同一個儲存庫的第二個資料夾，並有自己的分支。Le
 
 {{< screenshot src="quick-start-split" alt="包含兩個 tile 的 LeapMux 視窗：左側的第一個代理程式說明儲存庫，右側的第二個代理程式顯示對 README 檔案的變更" caption="同一個儲存庫上的兩個代理程式，各有自己的 tile、資料夾與分支。" >}}
 
-視窗底部的訊息輸入框屬於您最後按一下的聊天。文件將此訊息輸入框稱為 composer。
+視窗底部的訊息輸入框屬於您最後點選的聊天。文件將此訊息輸入框稱為 composer。
 
 ### 審查變更 {#review-the-change}
 
-1. 等到第二個代理程式的回答下方顯示「Turn ended」（回合結束），然後按一下該代理程式的聊天。
+1. 等到第二個代理程式的回答下方顯示「Turn ended」（回合結束）後，再按一下該代理程式的聊天。
 2. 在右側邊欄的 **Files** 下方，選取 **Changed**。清單會顯示與此 worktree 最後一個提交不同的檔案。
-3. 按一下 README 檔案。檔案會在新分頁中開啟並覆蓋聊天，分頁中會顯示新舊文字。
+3. 按一下 README 檔案。檔案會在新分頁中開啟並遮住聊天，分頁中會顯示新舊文字。
 
-如果需要修正，請按一下該代理程式的分頁以再次顯示聊天，然後傳送訊息。您也可以[傳送差異中的程式碼行並附上說明](/docs/guides/review-a-change/)。
+如果需要修正，請按一下該代理程式的分頁以再次顯示聊天，然後傳送訊息。您也可以[傳送差異中的程式碼行並附上備註](/docs/guides/review-a-change/)。
 
 ### 完成工作 {#finish-the-work}
 
@@ -169,7 +169,7 @@ LeapMux 沒有用於建立 pull request 的按鈕。請在關閉代理程式的�
 - **找不到您的代理程式，或顯示「No agents available」（沒有可用的代理程式）：**\ 確認代理程式的命令可以在新的終端機視窗中執行。然後開啟訊息輸入框下方的代理程式選單，並按一下清單頂端的重新整理按鈕。如需更多檢查項目，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
 - **沒有出現分支按鈕：**\ 您選取的資料夾不是 Git 儲存庫的最上層資料夾。請選取包含 `.git` 的資料夾。
 - **在 Mac 上，Connect 按鈕無法使用：**\ LeapMux 尚未取得「完全取用磁碟」（Full Disk Access）權限。請再次執行 macOS 分頁的步驟 3。
-- **代理程式無法建置或測試您的專案：**\ 新的 worktree 只包含最後一個提交中的檔案，因此沒有 `node_modules` 資料夾，也沒有 `.env` 檔案。如需要求代理程式新增這些項目的訊息範例，請參閱[準備新的 worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)。
+- **代理程式無法建置或測試您的專案：**\ 新的 worktree 只包含最後一個提交中的檔案，因此沒有 `node_modules` 資料夾，也沒有 `.env` 檔案。如需請代理程式新增這些項目的訊息範例，請參閱[準備新的 worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)。
 
 ## 後續步驟 {#next-steps}
 

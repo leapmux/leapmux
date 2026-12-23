@@ -1,6 +1,6 @@
 ---
 title: "Suas máquinas (Workers)"
-description: "Leia a lista Workers: veja qual máquina está online, reconecte, pare, reinicie ou atualize uma máquina e verifique uma máquina cuja chave mudou."
+description: "Entenda a lista Workers: veja qual máquina está online, reconecte, pare, reinicie ou atualize uma máquina e verifique uma máquina cuja chave mudou."
 type: docs
 weight: 2
 source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
@@ -10,9 +10,9 @@ Esta página explica a seção **Workers** da barra lateral esquerda. Ela mostra
 
 Um Worker é a parte do LeapMux que roda em uma máquina e inicia nela os agentes, os terminais e as abas de navegador. No modo Solo, o LeapMux inicia automaticamente um Worker no seu próprio computador. Cada máquina que você adiciona recebe a própria linha.
 
-## Ler a lista {#read-the-list}
+## Entender a lista {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="Seção Workers com quatro máquinas: ml-train, com um selo SSH, gpu-devbox e Local têm um ponto verde, e staging-box tem um ponto âmbar, o texto Unknown host key e o botão Verify Key" caption="Cada linha é uma máquina. O ponto mostra o estado dela." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="Seção Workers com quatro máquinas: ml-train com um selo SSH, gpu-devbox e Local têm um ponto verde, e staging-box tem um ponto âmbar, o texto Unknown host key e o botão Verify Key" caption="Cada linha é uma máquina. O ponto mostra o estado dela." >}}
 
 - **Ponto verde:** A máquina está online.
 - **Ponto vermelho:** A máquina está offline. As abas dela mostram o último conteúdo, e não é possível usá-las.
@@ -21,7 +21,7 @@ Um Worker é a parte do LeapMux que roda em uma máquina e inicia nela os agente
 
 Clique em uma linha para ver os [túneis](/docs/machines/tunnels/) para essa máquina. Abra o menu `⋯` dela, ou clique na linha com o botão direito, para ver a versão, o sistema operacional e todas as ações. Clique duas vezes no nome para alterá-lo.
 
-Quando você inicia um agente, um terminal ou uma aba de navegador, o menu **Worker** do launcher seleciona a máquina.
+Quando você inicia um agente, um terminal ou uma aba de navegador, você seleciona a máquina no menu **Worker** do launcher.
 
 ## Adicionar uma máquina {#add-a-machine}
 
@@ -31,7 +31,7 @@ Quando você inicia um agente, um terminal ou uma aba de navegador, o menu **Wor
 | Você não consegue acessá-la com `ssh`, ela roda Windows ou precisa continuar acessível quando o seu computador está desligado | Clique em **+** no cabeçalho da seção. Consulte [Adicionar uma máquina sem acesso SSH](/docs/machines/outbound-worker/). |
 | É este computador, e o LeapMux Desktop está conectado a um Hub em outra máquina | Ative **Preferences → Desktop → Run local Worker on this device** |
 
-O Worker local da última linha roda enquanto o LeapMux Desktop está aberto e você está com o login ativo. Os agentes dele são interrompidos quando você faz logout, escolhe **Switch Mode…** ou encerra o aplicativo.
+O Worker local da última linha roda enquanto o LeapMux Desktop está aberto e você está com o login ativo. Os agentes dele são encerrados quando você faz logout, escolhe **Switch Mode…** ou encerra o aplicativo.
 
 ## Quando uma máquina está offline {#when-a-machine-is-offline}
 
@@ -42,8 +42,8 @@ A linha abaixo do nome informa qual é o problema:
 | Texto | Significado | Botão |
 | --- | --- | --- |
 | **Worker offline** | A máquina não tem conexão com o Hub | **Refresh Status** lê o estado novamente |
-| **Connection interrupted** | A máquina está online, mas esta janela perdeu a conexão com ela | **Retry Connection** se conecta agora |
-| **Reconnecting…** | O Worker local deste computador aguarda a próxima tentativa | **Reconnect** se conecta agora |
+| **Connection interrupted** | A máquina está online, mas esta janela perdeu a conexão com ela | **Retry Connection** faz a conexão agora |
+| **Reconnecting…** | O Worker local deste computador aguarda a próxima tentativa | **Reconnect** faz a conexão agora |
 | **Local Worker failed** | O Worker local deste computador não foi iniciado | **Retry Local Worker** o inicia novamente |
 | **SSH disconnected** ou **Sign-in required** | O LeapMux perdeu a conexão SSH | Consulte [Reconectar](/docs/machines/ssh-hosts/#reconnect) |
 | **Unknown host key** | O computador que roda o `ssh` não conhece a chave desta máquina SSH | **Verify Key** mostra a chave, para que você possa [compará-la](/docs/machines/ssh-hosts/#check-the-key-of-the-machine) |
@@ -55,7 +55,7 @@ Se uma máquina continuar offline, verifique se ela está ligada, se não está 
 
 ## Parar ou reiniciar uma máquina {#stop-or-restart-a-machine}
 
-Tanto uma parada quanto uma reinicialização encerram todos os agentes, shells, abas de navegador e túneis dessa máquina, em todos os workspaces. A máquina continua registrada, e o LeapMux mantém as conversas e a última tela de cada terminal. Se essa máquina conecta outras máquinas por SSH, essas conexões também são encerradas, mas os agentes nelas continuam em execução.
+Tanto uma parada quanto uma reinicialização encerram todos os agentes, shells, abas de navegador e túneis dessa máquina, em todos os workspaces. A máquina continua registrada, e o LeapMux mantém as conversas e a última tela de cada terminal. Se essa máquina conecta outras máquinas por SSH, essas conexões também são encerradas, mas os agentes dessas outras máquinas continuam em execução.
 
 1. Abra o menu da máquina e escolha **Restart Worker…** ou **Stop Worker…**.
 2. Abra **View Affected Tabs** e verifique se nada importante está em execução.
@@ -77,7 +77,7 @@ O LeapMux desativa uma ação que não funciona para uma máquina:
 - **O seu próprio computador no modo Solo:** O Worker faz parte do próprio LeapMux. Encerre e abra o LeapMux Desktop ou rode `leapmux daemon solo restart`.
 - **Worker local do LeapMux Desktop:** Você pode pará-lo somente nesse computador. Reinicie o aplicativo para reiniciá-lo.
 - **Contêiner:** Você pode reiniciar o Worker, mas somente a sua ferramenta de contêineres pode pará-lo.
-- **Uma máquina que está offline ou um Worker que roda com direitos de administrador:** Use os comandos na própria máquina.
+- **Uma máquina que está offline ou um Worker que roda com privilégios de administrador:** Use os comandos na própria máquina.
 
 Se a caixa de diálogo mostrar **Restart unconfirmed** ou **Stop unconfirmed**, o LeapMux perdeu a conexão antes de ver o resultado. Verifique a máquina antes de tentar novamente.
 
@@ -96,12 +96,12 @@ No caso de um serviço em segundo plano, instale a versão do Hub na máquina e 
 
 Cada Worker tem uma chave que prova a identidade dele. O LeapMux memoriza a chave na primeira conexão. Se a chave for diferente mais tarde, o LeapMux não envia nada à máquina e abre a caixa de diálogo **Worker public key changed**.
 
-Isso é raro. Um Worker mantém a própria chave, e uma máquina que você registra novamente conta como uma nova máquina, sem esse aviso. Uma chave diferente pode significar que outro programa finge ser a sua máquina. Verifique a chave antes de aceitá-la.
+Isso é raro. Um Worker mantém a própria chave, e uma máquina que você registra novamente conta como uma nova máquina, sem esse aviso. Uma chave diferente pode significar que outro programa está se passando pela sua máquina. Verifique a chave antes de aceitá-la.
 
 {{< screenshot src="worker-key-mismatch" alt="Caixa de diálogo Worker public key changed com o valor SHA-256 e a chave pública completa, tanto os esperados quanto os anunciados, e os botões Reject e Accept" caption="Compare o valor Announced com o valor na própria máquina." >}}
 
 1. Copie o valor **SHA-256** em **Announced** e clique em **Reject**.
-2. Abra um shell na máquina sem o LeapMux, por exemplo, com `ssh`.
+2. Abra um shell na máquina sem usar o LeapMux, por exemplo, com `ssh`.
 3. Mostre o estado do Worker:
 
    ```bash
@@ -148,6 +148,6 @@ Para ver o valor SHA-256 de cada chave em que este aplicativo ou navegador confi
 
 ## Páginas relacionadas {#related}
 
-- [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/): o que cada ação faz com seus agentes.
+- [O que para e o que continua em execução](/docs/machines/keep-agents-running/): o que cada ação faz com seus agentes.
 - [Acessar um serviço em outra máquina](/docs/machines/tunnels/): os túneis desta lista.
 - [Modelo de confiança](/docs/security/trust-model/): por que o LeapMux memoriza chaves e o que um Hub pode ver.

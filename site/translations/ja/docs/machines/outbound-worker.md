@@ -6,9 +6,9 @@ weight: 5
 source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
 ---
 
-オフィスのワークステーションやWindowsコンピューターなど、`ssh`で接続できないマシンを追加します。マシンにLeapMuxをインストールすると、マシンが自分からHubに接続します。マシンでポートを開く必要はありません。
+オフィスのワークステーションやWindowsコンピューターなど、`ssh`で接続できないマシンを追加します。マシンにLeapMuxをインストールすると、マシン側からHubに接続します。マシンでポートを開く必要はありません。
 
-自分のコンピューターの電源が切れているときにも接続する必要があるサーバーにも、この方法を使ってください。`ssh`で接続できるマシンの場合は、[SSHで追加する](/docs/machines/ssh-hosts/)ほうが手間がかかりません。
+自分のコンピューターの電源が切れていても接続できる必要があるサーバーにも、この方法を使ってください。`ssh`で接続できるマシンの場合は、[SSHで追加する](/docs/machines/ssh-hosts/)ほうが手間がかかりません。
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ flowchart LR
 
 - **マシンから接続できるHub:** 次のどちらかです。
   - **サーバー上のHub:** 自分のアカウントがあるHubです。自分のコンピューターの電源が切れている間も、新しいマシンを使えます。セットアップの方法については、「[自分のサーバーでHubを運用する](/docs/guides/host-a-hub/)」を参照してください。
-  - **自分のコンピューターで動作するSoloモードのLeapMux:** 先に、新しいマシンから開ける[ネットワークアドレスを追加](/docs/machines/phone-and-other-devices/)してください。新しいマシンを使えるのは、自分のコンピューターでLeapMuxが動作している間だけです。
+  - **自分のコンピューターで動作するSoloモードのLeapMux:** 先に、新しいマシンから接続できる[ネットワークアドレスを追加](/docs/machines/phone-and-other-devices/)してください。新しいマシンを使えるのは、自分のコンピューターでLeapMuxが動作している間だけです。
 - **新しいマシンの`leapmux`コマンド:** 「[LeapMuxをインストールする](/docs/getting-started/installation/)」を参照してください。インストールスクリプトは`leapmux up`を実行するように案内しますが、このマシンでは実行しないでください。実行すると、2つ目のLeapMuxが起動します。
 - **新しいマシンの、`claude`や`codex`などのコーディングエージェント:** そのマシンでエージェントにサインインしておく必要があります。
 - **`root`ではなく、パスワードなしでは`sudo`を使えないOSアカウント:** エージェントは、このアカウントでできることをすべて実行できます。アカウントを確認する方法については、「[エージェントがアクセスできる範囲](/docs/security/trust-model/#what-an-agent-can-reach)」を参照してください。
@@ -51,7 +51,7 @@ LeapMuxで、左サイドバーの**Workers**セクションにある\ **+**\ �
 
 ### マシンを登録する {#register-the-machine}
 
-最初のコマンドをコピーし、新しいマシンで実行します。PowerShell用のコマンドは、これより長くなります。ほかのシェルでは、次のようなコマンドです。
+最初のコマンドをコピーし、新しいマシンで実行します。PowerShell用のコマンドは、次の例より長くなります。ほかのシェルでは、次のようなコマンドです。
 
 ```bash
 leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
@@ -71,10 +71,10 @@ leapmux daemon worker start
 
 コマンドを実行すると、2つの質問が表示されます。
 
-1. **LeapMuxを起動するタイミング:** `Enter`キーを押して、デフォルトの選択肢をそのまま選びます。個人用のコンピューターでは、ログイン時にLeapMuxが起動するようになります。デスクトップのないLinuxサーバーでは、マシンの起動時にLeapMuxが起動し、誰もログインしていない間も動き続けます。ほかのマシンでもこの動作にする場合は、`2`を入力します。
+1. **LeapMuxを起動するタイミング:** `Enter`キーを押して、デフォルトの選択肢をそのまま選びます。個人用のコンピューターでは、ログイン時にLeapMuxが起動するようになります。デスクトップのないLinuxサーバーでは、マシンの起動時にLeapMuxが起動し、誰もログインしていない間も動き続けます。それ以外のマシンでこの動作にする場合は、`2`を入力します。
 2. **サービスをインストールするかどうか:** `y`を入力します。`Enter`キーを押すだけでは、何も変更されません。
 
-Windowsでは、続けて自分のアカウントのパスワードを尋ねられます。macOSとLinuxでは、マシンの起動時にLeapMuxが起動するように選択した場合、`sudo`がパスワードを尋ねることがあります。
+Windowsでは、続けて自分のアカウントのパスワードの入力を求められます。macOSとLinuxでは、マシンの起動時にLeapMuxが起動するように選択した場合、`sudo`がパスワードの入力を求めることがあります。
 
 {{< callout type="warning" >}}
 コマンドの前に`sudo`を付けないでください。付けると、LeapMuxとそのすべてのエージェントが`root`として動作します。
@@ -84,7 +84,7 @@ Windowsでは、続けて自分のアカウントのパスワードを尋ねら�
 
 LeapMuxのダイアログに「gpu-box is online」と表示されます。**Close**をクリックします。**Workers**で、マシンに緑色の点が付いています。
 
-### 新しいマシンでエージェントを開く {#open-an-agent-there}
+### 新しいマシンでエージェントを起動する {#open-an-agent-there}
 
 新しいエージェントを起動します。launcherで、マシンの名前が表示されているボタンをクリックし、**Worker**メニューで新しいマシンを選択します。次に、そのマシンのフォルダーを選択し、メッセージを入力して、**Send**をクリックします。
 
@@ -126,13 +126,13 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 
 ### マシンが起動しない、またはオフラインのままの場合 {#when-the-machine-does-not-start-or-stays-offline}
 
-- **Linuxで、起動コマンドがログイン時の自動起動を拒否する:** ログイン時の自動起動には、アクティブなデスクトップセッションが必要です。コマンドをもう一度実行し、`2`を選択してください。
-- **起動コマンドが「the Worker is unregistered」と表示する:** 別のアカウントまたは`sudo`でマシンを登録しています。「[Workerが登録されていない](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered)」を参照してください。
+- **Linuxで、起動コマンドでログイン時の自動起動を設定できない:** ログイン時の自動起動には、アクティブなデスクトップセッションが必要です。コマンドをもう一度実行し、`2`を選択してください。
+- **起動コマンドで「the Worker is unregistered」と表示される:** 別のアカウントまたは`sudo`でマシンを登録しています。「[Workerが登録されていない](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered)」を参照してください。
 - **マシンがオフラインのままになる:** そのマシンで`leapmux daemon worker status`を実行し、[オフラインのマシンの確認手順](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline)に従ってください。
 
 ## 関連ページ {#related}
 
 - [自分のマシン（Worker）](/docs/machines/workers/): 各マシンの状態と、停止、再起動、削除の方法を確認します。
-- [Workerを管理する](/docs/self-hosting/managing-workers/): マシン上のファイルと、別のHubに移す方法を確認します。
+- [Workerを管理する](/docs/self-hosting/managing-workers/): マシン上のファイルと、マシンを別のHubに移す方法を確認します。
 - [サービスとして実行する](/docs/self-hosting/services/): マシンでの起動、状態、ログについて説明します。
 - [別のマシンのサービスに接続する](/docs/machines/tunnels/): このマシンのデータベースまたは開発サーバーを開きます。

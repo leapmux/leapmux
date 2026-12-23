@@ -11,8 +11,8 @@ source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
 重點如下：
 
 - **只負責傳遞訊息的 Hub 無法讀取您的工作內容。**\ 應用程式與 Worker（執行代理程式的程式）會對聊天、終端機與檔案進行端對端加密。
-- **Hub 遭入侵時，加密無法保護您。**\ 由 Hub 判定您的身分。由攻擊者控制的 Hub 能以您的身分在您的機器上執行操作。
-- **代理程式可以執行其 Worker 的帳號能執行的所有操作。**\ worktree 只會分隔檔案，並不是沙盒。
+- **Hub 遭入侵時，加密無法保護您。**\ 您的身分由 Hub 判定。由攻擊者控制的 Hub 能以您的身分在您的機器上執行操作。
+- **凡是 Worker 的帳號能執行的操作，代理程式都能執行。**\ worktree 只會分隔檔案，並不是沙盒。
 
 因此，請使用您自己執行的 Hub，或由您願意託付機器的人所營運的 Hub。
 
@@ -27,7 +27,7 @@ flowchart LR
     Frontend -.->|"端對端加密連線，由 Hub 轉送"| Worker
 ```
 
-虛線代表加密連線。加密連線會經過 Hub，但 Hub 無法讀取其內容。實線上的其餘流量則可由 Hub 讀取，例如您的登入與 workspace 的版面配置。
+虛線代表加密連線。加密連線會經過 Hub，但 Hub 無法讀取其內容。實線上的其餘流量則可由 Hub 讀取，例如您的登入資訊與 workspace 的版面配置。
 
 ## Hub 看得到與看不到的資料 {#what-the-hub-can-and-cannot-see}
 
@@ -36,11 +36,11 @@ flowchart LR
 | Hub **看得到**的資料 | Hub **看不到**的資料 |
 | --- | --- |
 | 您的使用者名稱、顯示名稱與電子郵件地址，以及密碼的雜湊值 | 您與代理程式的聊天：提示詞、回覆、工具呼叫及其結果 |
-| 您的登入：時間、IP 位址，以及使用的瀏覽器或應用程式 | 您在終端機中輸入的內容及其輸出 |
+| 您的登入記錄：時間、IP 位址，以及使用的瀏覽器或應用程式 | 您在終端機中輸入的內容及其輸出 |
 | 您的密碼金鑰（公開部分）、已連結的登入提供者、已連結的應用程式及其權限 | 檔案與差異的內容 |
 | 您的 workspace 標題 | 分頁的標題，以及儲存庫的名稱、路徑與分支 |
 | 您的版面配置：每個分頁的類型、位置與所屬 Worker，以及 tile 與視窗的大小 | 瀏覽器分頁中的頁面 |
-| 檔案分頁或 artifact 分頁顯示的檢視方式，例如差異 | 您的 artifact 及其標題 |
+| 檔案分頁或 artifact 分頁使用的檢視方式，例如差異 | 您的 artifact 及其標題 |
 | 您的 Worker：ID、公開金鑰、IP 位址、連線狀態與上次連線時間 | Worker 的名稱、主機名稱與作業系統 |
 | 某個 workspace 有釘選的資料夾，以及該資料夾位於哪個 Worker 上 | 該資料夾的路徑 |
 | 您的帳號偏好設定，以及目前使用中的用戶端 | 您的 token 用量與費用 |
@@ -49,11 +49,11 @@ flowchart LR
 其中兩項可能會透露比您預期更多的資訊：
 
 - **workspace 標題：**\ 請勿在標題中加入機密資訊或機密專案的名稱。
-- **您的電腦名稱：**\ `leapmux auth login` 與 LeapMux Desktop 會以 `user@host` 標示登入。使用命令時，可以透過 `--device-name` 選擇其他標示。
+- **您的電腦名稱：**\ `leapmux auth login` 與 LeapMux Desktop 會以 `user@host` 標示每次登入。使用命令時，可以透過 `--device-name` 選擇其他標示。
 
 ## 加密無法防範的風險 {#what-the-encryption-does-not-protect-you-from}
 
-Worker 無法檢查是誰開啟加密連線。負責讓您登入，並將您的身分告知 Worker 的是 Hub。因此，加密無法防範下列風險：
+Worker 無法檢查是誰建立加密連線。您的登入由 Hub 處理，您的身分也由 Hub 告知 Worker。因此，加密無法防範下列風險：
 
 - **遭入侵或惡意的 Hub：**\ Hub 可以用您的名義與您的 Worker 建立自己的加密連線，進而讀取檔案與執行命令，也可以將遭竄改的程式碼傳送至您的網頁瀏覽器。
 - **Hub 的管理員：**\ 管理員可以重設您的密碼並以您的身分登入，或為您的帳號核發權杖（token）。
@@ -97,7 +97,7 @@ sudo -n true
 
 - **可存取的範圍：**\ 擁有者的所有 workspace，以及擁有者**每個** Worker 上的代理程式、終端機、檔案與瀏覽器分頁。
 - **無法執行的操作：**\ 管理 Hub、變更帳號的密碼或個人資料、註冊或取消註冊 Worker、設定開發者工具，以及建立、重新命名、封存或刪除 workspace。
-- **失效時機：**\ 關閉 Worker 上最後一個代理程式或終端機時，或是 Worker 上次為此權杖續期後經過 {{< duration access-token >}}時。在您取消註冊此 Worker 之後，此權杖無法存取任何其他 Worker，也沒有人能為其續期。
+- **失效時機：**\ 關閉 Worker 上最後一個代理程式或終端機時，或是 Worker 上次為此權杖續期 {{< duration access-token >}}後。在您取消註冊此 Worker 之後，此權杖無法存取任何其他 Worker，也沒有人能為其續期。
 
 這些限制可以避免意外，但無法阻止惡意程式，因為惡意程式可以使用您儲存在該機器上的登入資訊。因此，如果某個作業系統帳號也會執行代理程式，請勿在該帳號下以 `admin:` 權限執行 `leapmux auth login`。
 
@@ -107,7 +107,7 @@ sudo -n true
 
 在 Solo 模式中，Hub 與一個 Worker 會在您的電腦上執行，並由名稱為 `solo` 的單一帳號擁有所有內容。
 
-- **以您的作業系統帳號執行的程式不需要登入。**\ 這些程式會透過本機 socket 連線，而 LeapMux 會檢查另一端是否以相同的帳號執行。其中每個程式都是 LeapMux 的完整管理員。
+- **以您的作業系統帳號執行的程式不需要登入。**\ 這些程式會透過本機 socket 連線，而 LeapMux 會檢查另一端是否以相同的帳號執行。其中每個程式都擁有 LeapMux 的完整管理員權限。
 - **沒有人能透過網路連線至 LeapMux Desktop**，除非您先在 **Preferences → Administration → Network Access** 下新增位址。`leapmux up` 會在 `127.0.0.1:4327` 上接聽，只有同一台電腦上的程式才能連線至此位址。
 - **網頁瀏覽器一律需要密碼。**\ 在同一台電腦上也是如此。
 
@@ -125,16 +125,16 @@ sudo -n true
 
 LeapMux 會檢查兩種身分，兩者無法互相取代：
 
-- **SSH 主機金鑰**證明閘道連線的是正確的機器。OpenSSH 會對照 `known_hosts` 檢查此金鑰。LeapMux 會先向您顯示新的金鑰，並拒絕已變更的金鑰。閘道帳號的 SSH 設定可以關閉此檢查。請參閱[主機金鑰](/docs/machines/ssh-options/#host-keys)。
+- **SSH 主機金鑰**證明閘道連線的是正確的機器。OpenSSH 會對照 `known_hosts` 檢查此金鑰。LeapMux 會先向您顯示新的金鑰，並拒絕已變更的金鑰。閘道帳號的 SSH 設定可以停用此檢查。請參閱[主機金鑰](/docs/machines/ssh-options/#host-keys)。
 - **Worker 的金鑰**證明應用程式透過 Hub 連線的是正確的 Worker。
 
-閘道會增加一項風險。遭入侵的 Hub 能以您的身分執行操作，因此也可以要求您的閘道使用其帳號的 SSH 金鑰連線至其他機器。LeapMux 本身不接受任何會執行命令的 SSH 選項，而且除非您開啟轉送功能，否則不會轉送您的 SSH agent。但 OpenSSH 仍會讀取該帳號的 `~/.ssh/config`，而該檔案可以執行命令，例如透過 `ProxyCommand`。
+閘道會增加一項風險。遭入侵的 Hub 能以您的身分執行操作，因此也可以要求您的閘道使用其帳號的 SSH 金鑰連線至其他機器。LeapMux 本身不接受任何會執行命令的 SSH 選項，而且除非您啟用轉送功能，否則不會轉送您的 SSH agent。但 OpenSSH 仍會讀取該帳號的 `~/.ssh/config`，而該檔案可以執行命令，例如透過 `ProxyCommand`。
 
 在不會連線至其他機器的 Worker 上，請使用 `--ssh-enabled=false` 停用閘道功能。請參閱[控制 SSH 連線](/docs/self-hosting/managing-workers/#control-ssh-connections)。
 
 ## 並非由您撰寫的內容 {#content-that-you-did-not-write}
 
-- **Git 儲存庫：**\ Git 可以執行儲存庫的 `.git/config` 檔案所指定的程式。LeapMux 讀取儲存庫時，會關閉檔案系統監視器與外部差異比對程式，但不會關閉 filter。此外，代理程式與終端機執行 Git 時沒有這層保護。因此，如果儲存庫資料夾是以壓縮檔形式從您不信任的人取得，請勿開啟該資料夾。一般的 `git clone` 不會複製此檔案。
+- **Git 儲存庫：**\ Git 可以執行儲存庫的 `.git/config` 檔案所指定的程式。LeapMux 讀取儲存庫時，會停用檔案系統監視器與外部差異比對程式，但不會停用 filter。此外，代理程式與終端機執行 Git 時沒有這層保護。因此，如果儲存庫資料夾是由您不信任的人以壓縮檔形式提供，請勿開啟該資料夾。一般的 `git clone` 不會複製此檔案。
 - **HTML artifact：**\ LeapMux 顯示 HTML artifact 時不會執行其指令碼。當您按一下 **Run Preview** 時，指令碼會在隔離環境中執行，無法存取網路、您的檔案或 LeapMux。如需預覽功能的說明，請參閱 [Artifact](/docs/workspace/artifacts/)。
 - **網頁：**\ 瀏覽器分頁在 Worker 機器上執行，可存取該機器的網路。當您在瀏覽器分頁中登入時，代理程式可以讀取您傳送的內容，包括[密碼](/docs/workspace/browser/#sign-in-for-an-agent)。
 

@@ -1,6 +1,6 @@
 ---
 title: "Onglets de navigateur"
-description: "Ouvrez une page web à côté de vos agents, utilisez-la ou observez un agent, posez une question sur un élément et authentifiez-vous quand un agent en a besoin."
+description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
 weight: 9
 source_blob: 98df807f401d5841c66f708d970679b044b53505
@@ -8,7 +8,7 @@ source_blob: 98df807f401d5841c66f708d970679b044b53505
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.
 
-Cette page s’adresse à vous, devant l’écran. Les agents utilisent des commandes, que décrit la page [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/). Pour choisir ou restreindre le navigateur d’une machine, consultez la page [Navigateur sur un Worker](/docs/self-hosting/worker-browser/).
+Cette page décrit ce que vous pouvez faire vous-même à l’écran. Les agents utilisent des commandes, que décrit la page [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/). Pour choisir ou restreindre le navigateur d’une machine, consultez la page [Navigateur sur un Worker](/docs/self-hosting/worker-browser/).
 
 ## Ouvrir une page {#open-a-page}
 
@@ -48,7 +48,7 @@ La ligne au-dessus de la page indique qui contrôle l’onglet.
 
 Un onglet ouvert par un agent est d’abord sous le contrôle des agents. Un onglet que vous ouvrez est d’abord sous le vôtre.
 
-- **Take Control** prend effet immédiatement. Cette commande annule l’action que l’agent exécute à ce moment, et l’agent reçoit une erreur.
+- **Take Control** prend effet immédiatement. Ce bouton annule l’action que l’agent exécute à ce moment, et l’agent reçoit une erreur.
 - **Hand Back** permet aux agents de continuer.
 - **To:** sélectionne un agent. Ses commandes utilisent cet onglet par défaut, et il reçoit les éléments que vous sélectionnez.
 
@@ -72,7 +72,7 @@ La ligne source nécessite une version de développement de la page, et certains
 
 ## S’authentifier pour un agent {#sign-in-for-an-agent}
 
-Un agent peut vous demander d’effectuer une étape dont il est incapable, comme une authentification ou un captcha.
+Un agent peut vous demander d’effectuer une étape qu’il ne peut pas réaliser lui-même, comme une authentification ou un captcha.
 
 {{< callout type="warning" >}}
 **Un agent peut lire le mot de passe que vous envoyez.** LeapMux ne masque les mots de passe qu’à certains endroits, comme le texte d’un champ de mot de passe. Il ne masque pas les données envoyées par une requête, et votre requête d’authentification contient souvent votre mot de passe. Un agent peut la lire, même lorsque vous contrôlez l’onglet. Une fois que vous avez rendu le contrôle de l’onglet, l’agent utilise le site en votre nom et peut lire votre session. Connectez-vous uniquement avec un compte que vous acceptez de confier à l’agent, comme un compte de test.
@@ -93,13 +93,13 @@ Lorsque vous fermez l’onglet de navigateur, LeapMux supprime les enregistremen
 
 ### Observer dans une fenêtre distincte {#watch-in-a-separate-window}
 
-Lorsque le navigateur s’exécute sur votre propre Mac, cliquez sur **Open in Window** dans la barre d’outils pour voir la page dans sa propre fenêtre. Lorsqu’un agent contrôle l’onglet, la fenêtre ignore vos saisies. Pour masquer la fenêtre, cliquez sur **Hide Window**. Ne fermez pas la fenêtre elle-même, car la page se recharge alors. Linux et Windows ne proposent pas cette fenêtre.
+Lorsque le navigateur s’exécute sur votre propre Mac, cliquez sur **Open in Window** dans la barre d’outils pour voir la page dans sa propre fenêtre. Lorsqu’un agent contrôle l’onglet, la fenêtre ignore vos clics et vos frappes. Pour masquer la fenêtre, cliquez sur **Hide Window**. Ne fermez pas la fenêtre elle-même, car la page se recharge alors. Linux et Windows ne proposent pas cette fenêtre.
 
 ## Ouvrir la page dans votre propre navigateur {#open-the-page-in-your-own-browser}
 
 Dans LeapMux Desktop, choisissez **More** (`⋯`) → **Open in System Browser**. L’application web ne propose pas cette commande.
 
-Pour la page `localhost` d’une machine distante, LeapMux Desktop ouvre d’abord un [tunnel](/docs/machines/tunnels/). Le tunnel reste ouvert jusqu’à ce que vous le supprimiez. Lorsque le port de la page est déjà utilisé sur votre ordinateur, le tunnel utilise un autre port, et LeapMux vous indique lequel. Une authentification qui attend le premier port peut alors échouer.
+Pour la page `localhost` d’une machine distante, LeapMux Desktop ouvre d’abord un [tunnel](/docs/machines/tunnels/). Le tunnel reste ouvert jusqu’à ce que vous le supprimiez. Lorsque le port de la page est déjà utilisé sur votre ordinateur, le tunnel utilise un autre port, et LeapMux vous indique lequel. Une authentification qui attend le port d’origine peut alors échouer.
 
 ## Utiliser le réseau d’une autre machine {#use-the-network-of-another-machine}
 

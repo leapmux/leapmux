@@ -32,13 +32,13 @@ Check whether the branches rate-limit and rate-limit-docs work together on top o
 
 メインのcheckoutで、LeapMuxのターミナルタブを開いてください。以降のコマンドは、このマシンとこのリポジトリを使います。
 
-1. 両方のブランチが変更したファイルと、マージの競合を探します。
+1. 両方のブランチが変更したファイルと、マージの競合がないかを確認します。
 
    ```sh
    leapmux worktree overlap --base main --check-merge branch:rate-limit branch:rate-limit-docs
    ```
 
-   コマンドは、両方のブランチが変更したファイルを一覧表示します。両方のworktreeを示す行は、`clean`または`conflict`で始まります。競合がある場合は、一方のエージェントに、もう一方のブランチを自分のブランチにマージするように依頼し、最初からやり直します。
+   コマンドは、両方のブランチが変更したファイルを一覧表示します。両方のworktreeを示す行は、`clean`または`conflict`で始まります。競合がある場合は、一方のエージェントに、もう一方のブランチをそのエージェントのブランチにマージするように依頼し、最初からやり直します。
 
 2. ブランチを統合し、結果をスナップショットとして保存します。スナップショットにはマージされたファイルが含まれますが、ブランチと履歴は含まれません。ブランチは、指定した順序でマージされます。
 
@@ -98,6 +98,6 @@ leapmux worktree cancel <run>
 
 ## 次のステップ {#next-steps}
 
-- [変更をレビューしてコメントを送る](/docs/guides/review-a-change/): マージする前に、各エージェントの変更を読みます。
+- [変更をレビューしてコメントを送る](/docs/guides/review-a-change/): マージする前に、各エージェントの変更を確認します。
 - [CIからエージェントを実行する](/docs/guides/run-in-ci/): コマンドを入力せずに、プッシュのたびにテストします。
 - [`leapmux worktree verify`](/docs/reference/commands/git-and-files/#leapmux-worktree-verify): すべてのフラグと、スクリプト用の出力を確認します。

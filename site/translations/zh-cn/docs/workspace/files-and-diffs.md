@@ -36,7 +36,7 @@ source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
 
 在标签页中，**HEAD** 显示上一次提交的版本，**Working** 显示磁盘上的文件。
 
-如果文件同时有已暂存和未暂存的更改，会另外出现两个按钮。**vs Working** 将 `HEAD` 与磁盘上的文件进行比较。**vs Staged** 将 `HEAD` 与暂存副本进行比较，暂存副本就是下一次提交将包含的内容。
+如果文件同时有已暂存和未暂存的更改，会另外出现两个按钮。**vs Working** 比较 `HEAD` 与磁盘上的文件。**vs Staged** 比较 `HEAD` 与暂存副本，暂存副本就是下一次提交将包含的内容。
 
 {{< screenshot src="file-browser-split-diff" alt="Split 视图中的差异。上方的工具栏显示 HEAD、Working、Unified、Split、vs Working 和 vs Staged。" caption="文件上方的按钮用于选择版本、布局和比较方式。" >}}
 
@@ -58,17 +58,17 @@ LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同
 
 分区标题栏中的图标提供其他功能：
 
-- **Locate Active File** 在树中显示当前标签页的文件。
+- **Locate Active File** 在目录树中显示当前标签页的文件。
 - **Collapse All** 折叠所有文件夹。
 - **Hide Hidden Files** 和 **Show Hidden Files**（`⇧⌘H` / `Ctrl+Shift+H`）隐藏和显示 `.env` 之类的文件。LeapMux 默认显示这些文件。
-- **Sort By** 按名称、更改日期、大小或类型对文件排序。
+- **Sort By** 按名称、修改日期、大小或类型对文件排序。
 - **Flat List** 和 **Tree View** 在启用筛选器时出现。
 
-一个智能体可以有[多个文件夹](/docs/agents/start-an-agent/)。此时，可以通过树上方的菜单选择 **Files** 显示的文件夹。
+一个智能体可以有[多个文件夹](/docs/agents/start-an-agent/)。此时，可以通过目录树上方的菜单选择 **Files** 显示的文件夹。
 
 图标的颜色表示文件的状态。绿色表示新文件或已暂存的文件，琥珀色表示已更改的文件，红色表示合并冲突。名称旁的数字是更改的统计：`+16 -9 *1` 表示添加 16 行、删除 9 行，并有 1 个新文件。
 
-如果文件夹中的条目超过 256 个，则按名称显示前 256 个。
+如果文件夹中的条目超过 256 个，则显示按名称排序的前 256 个。
 
 ### 对文件或文件夹的操作 {#actions-on-a-file-or-a-folder}
 
@@ -80,13 +80,13 @@ LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同
 - **Copy Path** 和 **Copy Relative Path** 复制路径。
 - **Download** 将文件保存到您的设备。LeapMux Desktop 中则是 **Save As…** 和 **Save to Downloads**。
 
-{{< screenshot src="file-context-menu" alt="Files 分区中某个文件的菜单，显示其大小和更改日期，以及 Mention in Chat、Open as Child Tab、Copy Path、Copy Relative Path 和 Download。" caption="文件的菜单还会显示其大小和上次更改的时间。" >}}
+{{< screenshot src="file-context-menu" alt="Files 分区中某个文件的菜单，显示其大小和修改日期，以及 Mention in Chat、Open as Child Tab、Copy Path、Copy Relative Path 和 Download。" caption="文件的菜单还会显示其大小和上次更改的时间。" >}}
 
-## 阅读文件 {#read-a-file}
+## 查看文件 {#read-a-file}
 
 | 类型 | 显示的内容 | 限制 |
 | --- | --- | --- |
-| 文本和代码 | 带有行号和颜色的文本 | 前 1 MiB，且最多 16,384 行 |
+| 文本和代码 | 带有行号和语法高亮的文本 | 前 1 MiB，且最多 16,384 行 |
 | Markdown | **Rendered View**、**Side-by-Side View** 或 **Source View** | 前 1 MiB |
 | 图片 | 可以缩放和移动的图片 | 5.25 MiB |
 | SVG | 图片、源代码，或两者 | 5.25 MiB |
@@ -95,7 +95,7 @@ LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同
 
 LeapMux 会将超过 1,000 个字符的行截断。点击截断处的按钮可以显示该行的其余内容。
 
-{{< screenshot src="file-viewer-markdown" alt="并排视图中的 README 文件，左侧为渲染后的文本，右侧为 Markdown 源代码。右上角的三个图标用于切换视图。" caption="三个图标用于在渲染视图、双视图和源代码之间切换 Markdown 或 SVG 文件。" >}}
+{{< screenshot src="file-viewer-markdown" alt="并排视图中的 README 文件，左侧为渲染后的文本，右侧为 Markdown 源代码。右上角的三个图标用于切换视图。" caption="三个图标用于将 Markdown 或 SVG 文件在渲染视图、双视图和源代码之间切换。" >}}
 
 如需缩放图片，请按住 `⌘` 或 `Ctrl` 并滚动滚轮，或者双指捏合。拖动即可移动图片。
 
@@ -113,9 +113,9 @@ HTML 文件以不运行脚本的页面形式打开。点击 **Run Preview** 可�
 
 - **没有筛选器：**\ 该文件夹不在 Git 仓库中。如果您在 launcher 中选择了文件夹，但尚未打开标签页，请先点击 **Refresh**。
 - **看不到最近的更改：**\ 点击 **Refresh**。
-- **希望以文件形式阅读暂存副本：**\ 没有按钮可以显示它。请在终端标签页中运行 `leapmux file open <path> --view-mode staged`。
-- **文件在其标签页打开期间消失：**\ 让标签页保持打开。文件恢复后，标签页会再次显示该文件。
-- **需要已关闭的智能体在 Scratch 文件夹中的文件：**\ 点击 **New Agent**，打开文件夹菜单，然后选择 **Previous Scratch Folders**。选择该文件夹并打开智能体。**Files** 随即显示该文件夹。
+- **希望以文件形式查看暂存副本：**\ 没有按钮可以显示它。请在终端标签页中运行 `leapmux file open <path> --view-mode staged`。
+- **文件在其标签页打开期间消失：**\ 让标签页保持打开。文件重新出现后，标签页会再次显示该文件。
+- **需要某个已关闭智能体的 Scratch 文件夹中的文件：**\ 点击 **New Agent**，打开文件夹菜单，然后选择 **Previous Scratch Folders**。选择该文件夹并打开智能体。**Files** 随即显示该文件夹。
 
 ## 相关页面 {#related}
 

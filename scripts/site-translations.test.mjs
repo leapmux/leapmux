@@ -226,6 +226,43 @@ describe('pageErrors', () => {
     expect(pageErrors(page('Send an email.'), page('Envíe un email.'), 'es', email)).toEqual(['write "correo", not "email"'])
   })
 
+  it('lets a prompt to an agent use the casual form, and no other text', () => {
+    const errors = (english, german) => pageErrors(page(english), page(german), 'de', GLOSSARY)
+    const prompt = (label, text) => `{{< copy-prompt label="${label}" >}}\n${text}\n{{< /copy-prompt >}}`
+    const tone = expect.stringContaining('breaks the style of the language: do not write du')
+    // The reader writes this text to an agent: in a `copy-prompt`, or quoted in a sentence.
+    expect(errors(prompt('Ask', 'Read it.'), prompt('Fragen', 'Lies es.'))).toEqual([])
+    expect(errors('Send “Go on.”', 'Senden Sie „Mach weiter, wo du aufgehört hast.“')).toEqual([])
+    // The label of the prompt and the text around it speak to the reader.
+    expect(errors(prompt('Ask', 'Read it.'), prompt('Lies es', 'Lies es.'))).toEqual([tone])
+    expect(errors(`${prompt('Ask', 'Read it.')}\n\nStart it.`, `${prompt('Fragen', 'Lies es.')}\n\nStarte es.`)).toEqual([tone])
+    // The other rules of the tone hold for a prompt too.
+    expect(errors('Start “the agents”.', 'Starten Sie „die Agenten“.')).toEqual([
+      expect.stringContaining('do not write Agenten'),
+    ])
+  })
+
+  it('wants a space between Chinese and a number or a Latin letter', () => {
+    for (const language of ['zh-cn', 'zh-tw']) {
+      const errors = text => pageErrors(page('Text.'), page(text), language, GLOSSARY).filter(error => error.includes('style of the language'))
+      expect(errors('在 3 台 Mac 上，用 `leapmux` 命令。'), language).toEqual([])
+      expect(errors('在3 台 Mac 上。').join(), language).toMatch(/put a space between them/)
+      expect(errors('在 3 台Mac 上。').join(), language).toMatch(/put a space between them/)
+    }
+  })
+
+  it('wants a no-break space before a high mark in French', () => {
+    const errors = text => pageErrors(page('Text.'), page(text), 'fr', GLOSSARY).filter(error => error.includes('style of the language'))
+    expect(errors('Exécutez-le\u00A0: «\u00A0oui\u00A0».')).toEqual([])
+    for (const text of [
+      'Exécutez-le : maintenant.',
+      'Est-ce fini ?',
+      '« oui\u00A0»',
+      '«\u00A0oui »',
+    ])
+      expect(errors(text).join(), text).toMatch(/no-break space/)
+  })
+
   it('compares the front matter, and limits the description', () => {
     const long = '가'.repeat(161)
     const translated = page('Text.').replace('weight: 3', 'weight: 4').replace('"All about tabs."', `"${long}"`).replace('type: docs\n', '')
@@ -269,7 +306,7 @@ describe('the formal tone', () => {
     ['de', 'Erstelle einen Branch.'],
     ['de', 'Die Agenten arbeiten.'],
   ]
-  const toneErrors = (text, language) => errorsOf('Text.', text, language).filter(error => error.includes('formal tone'))
+  const toneErrors = (text, language) => errorsOf('Text.', text, language).filter(error => error.includes('style of the language'))
 
   it('accepts formal text in each language', () => {
     for (const [language, text] of Object.entries(formalTexts))
@@ -298,6 +335,11 @@ describe('stringErrors', () => {
     expect(errors('January 2, 2006', '2 de January de 2006')).toEqual([])
     expect(errors('January 2, 2006', '2 de enero de 2006').join()).toMatch(/date layout/)
     expect(errors('Copy', '{{ .x }}').join()).toMatch(/template/)
+  })
+
+  it('lets a text that is a prompt use the casual form', () => {
+    expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY).join()).toMatch(/do not write du/)
+    expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY, { isPrompt: true })).toEqual([])
   })
 })
 
@@ -385,6 +427,12 @@ describe('the site of this repository', () => {
     for (const text of texts)
       expect(site.strings.has(text), text).toBe(true)
     expect(site.strings.has('/docs/')).toBe(false)
+  })
+
+  it('knows the prompt of the landing page as a prompt', () => {
+    const { prompt } = Bun.YAML.parse(readFileSync(join(site.site, 'data/home.yaml'), 'utf8'))
+    expect(site.prompts.has(prompt.text)).toBe(true)
+    expect(site.strings.has(prompt.text)).toBe(true)
   })
 
   it('gives every language its own label, locale, and pages directory', () => {

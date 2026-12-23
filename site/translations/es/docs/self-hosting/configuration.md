@@ -55,7 +55,7 @@ Use `--config <path>` para indicar un archivo en otra ubicación. El directorio 
 
 El directorio de datos identifica la instancia. Use el mismo `--config` o `--data-dir` en todos los comandos posteriores, como `status`, `logs` y `restart`. Ejecute estos comandos también con la misma cuenta del sistema operativo. Con `sudo`, el directorio predeterminado es el de `root`, por lo que el comando encuentra otra instancia o ninguna.
 
-`leapmux recover` usa un archivo de configuración solo cuando usted lo indica con `--config`. Si su archivo cambia el directorio de datos, la base de datos o la ubicación del archivo de claves, use `--config`, también con el archivo predeterminado. [Seleccionar el Hub](/docs/self-hosting/recover/#select-the-hub) explica el motivo.
+`leapmux recover` usa un archivo de configuración solo cuando usted lo indica con `--config`. Si su archivo cambia el directorio de datos, la base de datos o la ubicación del archivo de claves, use `--config`, incluso con el archivo predeterminado. La sección [Seleccionar el Hub](/docs/self-hosting/recover/#select-the-hub) explica el motivo.
 
 ## Qué valor prevalece {#which-value-wins}
 
@@ -68,7 +68,7 @@ Si define una opción en varios lugares, LeapMux usa el primero de estos valores
 
 Dos reglas sorprenden a muchos administradores:
 
-- **Un servicio en segundo plano recuerda sus opciones de la línea de comandos.** Cuando añade una opción a `leapmux daemon hub start` o `restart`, LeapMux la guarda. Desde entonces, esa opción prevalece sobre el archivo de configuración en cada inicio. Para un servicio, es preferible el archivo de configuración. [Ejecutar como servicio](/docs/self-hosting/services/) muestra cómo cambiar las opciones guardadas.
+- **Un servicio en segundo plano recuerda sus opciones de la línea de comandos.** Cuando añade una opción a `leapmux daemon hub start` o `restart`, LeapMux la guarda. Desde entonces, esa opción prevalece sobre el archivo de configuración en cada inicio. Para un servicio, es preferible el archivo de configuración. La página [Ejecutar como servicio](/docs/self-hosting/services/) muestra cómo cambiar las opciones guardadas.
 - **Un servicio en segundo plano no ve las variables de su shell.** Indíquele un archivo con `--environment-file`. Consulte [Ejecutar como servicio](/docs/self-hosting/services/).
 
 ## Ejemplo: un Hub con PostgreSQL {#example-a-hub-with-postgresql}
@@ -137,7 +137,7 @@ listen:
 
 - **Su lista reemplaza el valor predeterminado.** Con `listen: ["127.0.0.1:8080"]`, el Hub no escucha en el puerto 4327.
 - **El Hub siempre tiene un socket local.** Si su lista no incluye ninguno, LeapMux añade su socket predeterminado. Una lista que contiene solo un socket desactiva TCP.
-- **El socket local de `solo` no requiere iniciar sesión,** pero solo puede usarlo la cuenta del sistema operativo que ejecuta LeapMux. En `hub` y `dev`, los programas también deben iniciar sesión en el socket.
+- **El socket local de `solo` no requiere iniciar sesión,** pero solo la cuenta del sistema operativo que ejecuta LeapMux puede usarlo. En `hub` y `dev`, los programas también deben iniciar sesión cuando lo usan.
 - **Si elige otro socket,** el comando `leapmux` no lo encuentra por sí solo. Añada `--hub unix:/home/leapmux/hub.sock`. El directorio del socket debe existir. En Windows, un socket es una canalización con nombre: `npipe:<name>`.
 - **Si LeapMux muestra “the default local socket of the Hub … is … bytes”,** la ruta del socket es demasiado larga para el sistema. Asigne a la variable `LEAPMUX_RUNTIME_DIR` un directorio con una ruta más corta.
 
@@ -155,7 +155,7 @@ Añada la dirección del proxy en **Preferences → Administration → Network A
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-A partir de entonces, el Hub usa la dirección real en sus límites de frecuencia y en la lista de sesiones. También sabe que el usuario llegó por HTTPS, y establece cookies seguras. Por eso, si **Secure cookies** está desactivado, todos los usuarios que accedan a LeapMux a través de este proxy deben volver a iniciar sesión. Actívelo primero, en [el orden que indica la página del proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+A partir de entonces, el Hub usa la dirección real en sus límites de frecuencia y en la lista de sesiones. También sabe que el usuario se conectó por HTTPS, y establece cookies seguras. Por eso, si **Secure cookies** está desactivado, todos los usuarios que accedan a LeapMux a través de este proxy deben volver a iniciar sesión. Actívelo primero, en [el orden que indica la página del proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 Puede escribir una entrada de estas formas:
 
@@ -182,7 +182,7 @@ Los rangos de direcciones de los dos proveedores forman parte de LeapMux. LeapMu
 
 ## Elegir una base de datos {#choose-a-database}
 
-`storage.type` selecciona la base de datos del Hub. LeapMux crea y actualiza las tablas cuando se inicia el Hub. Ningún comando traslada los datos de un tipo a otro, así que elija antes de invitar a otras personas.
+`storage.type` selecciona la base de datos del Hub. LeapMux crea y actualiza las tablas cuando se inicia el Hub. Ningún comando traslada los datos de un tipo a otro, así que elija antes de invitar a otros usuarios.
 
 | `storage.type` | Cuándo elegirlo |
 | --- | --- |
@@ -197,7 +197,7 @@ La página [Referencia de configuración](/docs/self-hosting/configuration-refer
 **Ejecute un solo Hub por cada base de datos.** Un segundo Hub no se inicia, ni siquiera con PostgreSQL. Una base de datos externa le ofrece mejores copias de seguridad, pero no permite un segundo Hub para repartir la carga.
 {{< /callout >}}
 
-[Después de un cierre inesperado](/docs/self-hosting/services/#after-a-crash), espere 30 segundos antes de volver a iniciar el Hub. Los modos `solo` y `dev` esperan por sí solos.
+[Después de un cierre inesperado](/docs/self-hosting/services/#after-a-crash), espere 30 segundos antes de volver a iniciar el Hub. Los modos `solo` y `dev` esperan automáticamente.
 
 ## Límites por usuario {#limits-for-each-user}
 
@@ -214,7 +214,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 Las métricas `leapmux_connections_refused_total` y `leapmux_worker_admissions_refused_total` cuentan los rechazos.
 
-El Hub también limita la memoria que pueden usar las conexiones lentas. Elige la cantidad por sí mismo, y [Memoria para conexiones lentas](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) explica cuándo cambiarla.
+El Hub también limita la memoria que pueden usar las conexiones lentas. Elige la cantidad automáticamente, y [Memoria para conexiones lentas](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) explica cuándo cambiarla.
 
 ## Páginas relacionadas {#related}
 

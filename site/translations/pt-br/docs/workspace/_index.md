@@ -19,7 +19,7 @@ Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arqui
   {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Fechar e excluir worktrees" icon="trash" subtitle="Mantenha ou exclua o trabalho ao fechar uma aba e limpe worktrees antigas." >}}
   {{< card link="/docs/workspace/files-and-diffs/" title="Arquivos e diffs" icon="folder" subtitle="Navegue pelos arquivos, leia um diff e cite linhas para um agente." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminais" icon="terminal" subtitle="Abra um shell em uma aba ou em um painel acima das suas abas." >}}
-  {{< card link="/docs/workspace/browser/" title="Abas de navegador" icon="globe-alt" subtitle="Use uma página da web ao vivo em conjunto com seus agentes." >}}
+  {{< card link="/docs/workspace/browser/" title="Abas de navegador" icon="globe-alt" subtitle="Use uma página da web interativa em conjunto com seus agentes." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Veja, cite e guarde os relatórios e diagramas dos seus agentes." >}}
 {{< /cards >}}
 

@@ -1,19 +1,19 @@
 ---
 title: "Héberger un Hub sur votre serveur"
-description: "Transformez un serveur Linux vide en Hub LeapMux avec HTTPS, créez votre compte administrateur en toute sécurité et connectez deux machines avec vos agents."
+description: "Transformez un serveur Linux vide en Hub LeapMux avec HTTPS, créez votre compte administrateur en toute sécurité et connectez-y deux machines pour vos agents."
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
-Ce guide transforme un serveur Linux vide en Hub avec HTTPS, puis y connecte deux machines. Le Hub est le serveur qui vous authentifie et transmet les messages. Un Worker est le programme qui exécute vos agents sur l’une des machines.
+Ce guide montre comment transformer un serveur Linux vide en Hub avec HTTPS, puis y connecter deux machines. Le Hub est le serveur qui vous authentifie et transmet les messages. Un Worker est le programme qui exécute vos agents sur l’une des machines.
 
-Un Hub est nécessaire lorsque plusieurs personnes utilisent LeapMux, ou lorsque vous souhaitez accéder à vos machines depuis n’importe quel appareil. Pour un seul ordinateur, ou pour des machines auxquelles vous accédez via SSH, [vous n’avez pas besoin d’un Hub](/docs/getting-started/choose-a-setup/).
+Un Hub est nécessaire lorsque plusieurs personnes utilisent LeapMux, ou lorsque vous souhaitez accéder à vos machines depuis n’importe quel appareil. Pour un seul ordinateur, ou pour des machines auxquelles vous accédez via SSH, [vous n’avez pas besoin de Hub](/docs/getting-started/choose-a-setup/).
 
 ## Avant de commencer {#before-you-begin}
 
 - **Un serveur** avec Debian 12, Ubuntu 24.04 ou une version ultérieure. Les versions antérieures ne proposent aucun paquet pour le serveur web de ce guide. Le serveur dispose d’une adresse IP publique et d’un compte qui peut utiliser `sudo`.
-- **Un nom pour le Hub,** par exemple `hub.example.com`. Son entrée DNS pointe vers le serveur. Utilisez votre propre nom à chaque étape.
+- **Un nom pour le Hub,** par exemple `hub.example.com`. Son entrée DNS pointe vers le serveur. Utilisez le nom de votre propre Hub à chaque étape.
 - **Les ports 80 et 443 ouverts** dans le pare-feu. Le port 4327 reste fermé.
 - **Une ou deux machines pour vos agents,** sous Linux ou macOS. Votre agent de programmation y est installé et connecté à votre compte.
 
@@ -82,7 +82,7 @@ LeapMux affiche le service qu’il va installer. Saisissez `y`. Si `sudo` demand
 
 ### Ajouter HTTPS {#add-https}
 
-Écrivez votre propre nom dans la première ligne du fichier.
+Indiquez le nom d’hôte de votre Hub sur la première ligne du fichier.
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
@@ -172,7 +172,7 @@ Exécutez la deuxième commande de la boîte de dialogue sur la machine :
 leapmux daemon worker start
 ```
 
-La commande demande à quel moment LeapMux démarre. Saisissez `2`, afin que le Worker fonctionne aussi lorsque personne n’a ouvert de session. Saisissez ensuite `y`, puis votre mot de passe si `sudo` le demande. La boîte de dialogue indique maintenant que la machine est en ligne. Fermez-la, puis ouvrez-la de nouveau pour la machine suivante, car chaque clé ne fonctionne qu’une seule fois.
+La commande demande à quel moment LeapMux doit démarrer. Saisissez `2`, afin que le Worker fonctionne aussi lorsque personne n’a ouvert de session. Saisissez ensuite `y`, puis votre mot de passe si `sudo` le demande. La boîte de dialogue indique maintenant que la machine est en ligne. Fermez-la, puis ouvrez-la de nouveau pour la machine suivante, car chaque clé ne fonctionne qu’une seule fois.
 
 {{% /steps %}}
 
@@ -185,7 +185,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:build-1
 ```
 
-La première commande ouvre votre navigateur pour confirmer l’authentification. La seconde envoie un message chiffré à la machine en passant par le Hub, dans les deux sens, et affiche `latency_ms`. Vous pouvez maintenant y [démarrer un agent](/docs/agents/start-an-agent/).
+La première commande ouvre votre navigateur pour confirmer l’authentification. La seconde envoie un message chiffré à la machine via le Hub, reçoit sa réponse et affiche `latency_ms`. Vous pouvez maintenant [démarrer un agent](/docs/agents/start-an-agent/) sur cette machine.
 
 ## En cas de problème {#if-something-goes-wrong}
 

@@ -43,7 +43,7 @@ Quake 終端機是位於面板中的 shell，該面板會滑出並覆蓋在分�
 2. 按 ``⌃` `` / ``Ctrl+` ``。使用 `Esc` 下方的按鍵；在 Mac 上，使用 Control 鍵，而不是 Command 鍵。面板隨即開啟。
 3. 再次按相同的按鍵，即可隱藏面板。
 
-{{< screenshot src="quake-terminal" alt="透明的終端機面板，覆蓋三個 tile 的上半部，並顯示 git diff --stat 的輸出" caption="使用 Quake 終端機時，面板會覆蓋部分 tile。" >}}
+{{< screenshot src="quake-terminal" alt="透明的終端機面板，覆蓋 3 個 tile 的上半部，並顯示 git diff --stat 的輸出" caption="使用 Quake 終端機時，面板會覆蓋部分 tile。" >}}
 
 每個資料夾都有自己的 Quake 終端機。在同一個資料夾中工作的所有分頁，會在您的所有裝置上顯示相同的 shell。使用按鍵時，只有您目前使用的裝置會顯示或隱藏面板。`leapmux terminal quake open`、`close` 與 `toggle` 命令則會作用於每個已開啟、且有分頁位於該資料夾中的 LeapMux 視窗。
 
@@ -57,7 +57,7 @@ Quake 終端機是位於面板中的 shell，該面板會滑出並覆蓋在分�
 - **貼上：**\ 按 `⌘V` / `Ctrl+Shift+V`。
 - **捲動：**\ 使用滑鼠滾輪，或按 `⌥PageUp` 與 `⌥PageDown` / `Alt+PageUp` 與 `Alt+PageDown`。終端機會保留最後 1,000 行。
 - **重新命名分頁：**\ 按兩下分頁的名稱。程式設定視窗標題時，只有分頁的工具提示會顯示該標題。
-- **字型與色彩：**\ 在 **Preferences → Terminal** 中設定文字的大小與背景，並在 **Preferences → Appearance** 中設定色彩佈景主題。
+- **字型與色彩：**\ 在 **Preferences → Terminal** 中設定文字大小與背景，並在 **Preferences → Appearance** 中設定色彩佈景主題。
 
 {{< screenshot src="terminal-pane" alt="以彩色顯示 git status 與 go test 輸出的終端機分頁" caption="檔案差異旁邊的終端機分頁" >}}
 
@@ -69,7 +69,7 @@ Quake 終端機是位於面板中的 shell，該面板會滑出並覆蓋在分�
 
 ## Shell 結束時 {#when-the-shell-ends}
 
-當您關閉瀏覽器或切換到其他 workspace，或連線中斷時，shell 會繼續執行。您返回時，LeapMux 會顯示目前的畫面。如需哪些事件會結束 shell（例如重新啟動 Worker）的說明，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
+當您關閉瀏覽器、切換到其他 workspace，或連線中斷時，shell 會繼續執行。您返回時，LeapMux 會顯示目前的畫面。如需會結束 shell 的事件（例如 Worker 重新啟動）的說明，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
 
 shell 結束後，分頁會保持開啟，並顯示最後的輸出與結束代碼。分頁的名稱會加上刪除線。
 
@@ -86,9 +86,9 @@ shell 結束後，分頁會保持開啟，並顯示最後的輸出與結束代�
 leapmux tab get
 ```
 
-Quake 終端機屬於資料夾，而不屬於分頁。因此，`leapmux tab get` 等命令在該處需要指定目標。請參閱[分頁內的命令](/docs/cli/inside-a-tab/)。
+Quake 終端機屬於資料夾，而不屬於分頁。因此，`leapmux tab get` 等命令在 Quake 終端機中需要指定目標。請參閱[分頁內的命令](/docs/cli/inside-a-tab/)。
 
-若要從指令碼開啟終端機、在其中執行命令並讀取其輸出，請參閱[等待代理程式、終端機與事件](/docs/cli/waits-and-events/)與[終端機命令](/docs/reference/commands/terminals/)。
+若要透過指令碼開啟終端機、在其中執行命令並讀取其輸出，請參閱[等待代理程式、終端機與事件](/docs/cli/waits-and-events/)與[終端機命令](/docs/reference/commands/terminals/)。
 
 ## 選擇 LeapMux 提供的 shell {#choose-the-shells-that-leapmux-offers}
 
@@ -108,11 +108,11 @@ Worker 只會在啟動時讀取這些變數。以服務方式執行的 Worker �
 
 ### 清單中缺少某個 shell {#a-shell-is-missing-from-the-list}
 
-Worker 只會在啟動時尋找 shell，且只會在自己的 `PATH` 中尋找。在 Worker 下次啟動之前，您可以開啟終端機，並輸入新 shell 的名稱。若要讓 Worker 立即再次尋找，請[重新啟動 Worker](/docs/machines/workers/)。重新啟動會結束該機器上的所有 shell 與所有執行中的回合，因此請等到其工作完成後再執行。
+Worker 只會在啟動時尋找 shell，且只會在自己的 `PATH` 中尋找。在 Worker 下次啟動之前，您可以開啟終端機，並輸入新 shell 的名稱。若要讓 Worker 立即再次尋找，請[重新啟動 Worker](/docs/machines/workers/)。重新啟動會結束該機器上的所有 shell 與所有執行中的回合，因此請等到這些工作完成後再重新啟動。
 
 ### Quake 終端機的按鍵沒有反應 {#the-key-for-the-quake-terminal-does-nothing}
 
-在日文鍵盤上，此按鍵可能會變更輸入法。請在 **Preferences → Keyboard Shortcuts** 中，為 **Toggle Quake Terminal** 選擇其他按鍵。
+在日文鍵盤上，此按鍵可能會切換輸入法。請在 **Preferences → Keyboard Shortcuts** 中，為 **Toggle Quake Terminal** 選擇其他按鍵。
 
 ### 分頁的名稱變淡 {#the-name-of-the-tab-is-faded}
 

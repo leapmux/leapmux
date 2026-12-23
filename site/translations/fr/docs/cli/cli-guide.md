@@ -1,6 +1,6 @@
 ---
 title: "Utiliser la ligne de commande"
-description: "Obtenez la commande leapmux, connectez-vous et contrôlez agents, terminaux et fichiers depuis un shell : choix de la cible, lecture de la sortie et refus."
+description: "Obtenez la commande leapmux, connectez-vous et contrôlez agents, terminaux et fichiers depuis un shell : cible, lecture de la sortie et actions refusées."
 type: docs
 weight: 1
 source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
@@ -10,7 +10,7 @@ La commande `leapmux` fait dans un shell ce que vous faites dans l’application
 
 ## Obtenir la commande {#get-the-command}
 
-| Où vous voulez l’utiliser | Ce que vous faites |
+| Où l’utiliser | Que faire |
 | --- | --- |
 | Dans un onglet de LeapMux | Rien. La commande est disponible et déjà authentifiée. |
 | Dans votre propre terminal, avec LeapMux Desktop sous macOS | Ouvrez **Preferences → Developer Tools**, puis activez **Terminal**. Consultez la page [Configurer les outils de développement](/docs/cli/developer-tools/). |
@@ -19,7 +19,7 @@ La commande `leapmux` fait dans un shell ce que vous faites dans l’application
 
 Pour vérifier que votre shell trouve la commande, exécutez `leapmux --version`.
 
-La version `.AppImage` de LeapMux Desktop ne contient pas la commande, et ses onglets n’en disposent donc pas non plus. La page [Installer LeapMux](/docs/getting-started/installation/) indique que faire dans ce cas.
+La version `.AppImage` de LeapMux Desktop ne contient pas la commande, et ses onglets n’en disposent donc pas non plus. La page [Installer LeapMux](/docs/getting-started/installation/) indique ce qu’il faut faire dans ce cas.
 
 ## Se connecter {#sign-in}
 
@@ -33,10 +33,10 @@ leapmux auth login --hub https://hub.example.com
 
 Votre navigateur s’ouvre et vous demande d’approuver la commande. Sur une machine sans navigateur, ajoutez `--device-code`. La commande affiche alors une adresse, que vous pouvez ouvrir sur un autre appareil, et un code.
 
-- **Durée :** l’authentification se renouvelle d’elle-même lorsque vous l’utilisez. Elle prend fin après {{< duration refresh-token >}} sans utilisation, et au plus tard après {{< duration absolute-cap >}}.
+- **Durée :** l’authentification se renouvelle d’elle-même lorsque vous l’utilisez. Elle expire après {{< duration refresh-token >}} sans utilisation, et au plus tard après {{< duration absolute-cap >}}.
 - **Étendue :** elle permet tout ce que vous pouvez faire, sauf l’administration du Hub et la configuration des outils de développement. Pour autoriser moins d’actions, indiquez la liste des autorisations, par exemple `--scope "file:read git:read"`. La page [Autorisation des applications](/docs/self-hosting/app-authorization/) les explique toutes.
-- **Une seule authentification par Hub :** une nouvelle authentification auprès du même Hub met fin à l’ancienne. Pour conserver les deux, donnez à la variable `LEAPMUX_CONTROL_CONFIG_DIR` un nouveau dossier comme valeur dans chaque commande qui utilise la seconde.
-- **Plusieurs Hubs :** `leapmux auth list` affiche vos authentifications, `leapmux auth use <url>` sélectionne le Hub par défaut, et `leapmux auth logout` met fin à une authentification.
+- **Une seule authentification par Hub :** une nouvelle authentification auprès du même Hub invalide l’ancienne. Pour conserver les deux, définissez la variable `LEAPMUX_CONTROL_CONFIG_DIR` sur un nouveau dossier dans chaque commande qui utilise la seconde.
+- **Plusieurs Hubs :** `leapmux auth list` affiche vos authentifications, `leapmux auth use <url>` sélectionne le Hub par défaut, et `leapmux auth logout` invalide une authentification.
 
 Pour une tâche qui s’exécute sans vous, utilisez un jeton. La page [Exécuter des agents depuis la CI](/docs/guides/run-in-ci/) indique comment procéder.
 
@@ -101,14 +101,14 @@ Lorsqu’un titre correspond à plusieurs onglets, la commande ne modifie rien e
 
 ### Emplacement d’un nouvel onglet {#where-a-new-tab-opens}
 
-Dans un onglet, un nouvel agent ou un nouveau terminal s’ouvre à côté de celui-ci, sur la même machine et dans le même dossier. Dans votre propre terminal, indiquez à la commande où l’ouvrir :
+Si vous exécutez la commande dans un onglet, le nouvel agent ou le nouveau terminal s’ouvre à côté de cet onglet, sur la même machine et dans le même dossier. Dans votre propre terminal, indiquez à la commande où l’ouvrir :
 
 ```sh
 leapmux agent open --provider claude --workspace Shop --worker name:build-box --dir '~/src/shop'
 ```
 
 - Vous pouvez omettre `--worker` lorsqu’un seul de vos Workers est en ligne, et `--workspace` lorsque vous n’avez qu’un seul workspace.
-- Vous pouvez omettre `--dir` lorsque vous utilisez le LeapMux de cet ordinateur sans indiquer `--worker`. L’onglet s’ouvre alors dans le dossier actuel de votre shell.
+- Vous pouvez omettre `--dir` lorsque vous utilisez l’instance LeapMux de cet ordinateur sans indiquer `--worker`. L’onglet s’ouvre alors dans le dossier actuel de votre shell.
 - Placez entre guillemets un chemin qui commence par `~`. Sinon, votre shell remplace `~` par votre dossier personnel local, qui n’est pas le bon sur une autre machine.
 - L’application passe au nouvel onglet lorsque vous saisissez vous-même la commande. Une commande lancée par un script ou un agent l’ouvre en arrière-plan. `--focus` et `--no-focus` modifient ce comportement.
 
@@ -118,7 +118,7 @@ Pour éviter de répéter les mêmes options dans chaque commande, enregistrez-l
 
 | Option | Sortie |
 | --- | --- |
-| Aucune | Tableaux et texte destinés à une personne |
+| Aucune | Tableaux et texte lisibles par un humain |
 | `-q` | Uniquement les ID, un par ligne |
 | `--json` | Une ligne `{"data": …}`, ou `{"error": …}` après un échec |
 | `--format ndjson` | Du JSON sans l’objet `data` englobant, un objet par ligne |
@@ -130,7 +130,7 @@ Avec `--json`, le résultat et l’erreur sont tous deux envoyés sur la sortie 
 leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") | .title'
 ```
 
-Un script peut aussi utiliser le code de sortie. La page [Référence de la CLI](/docs/reference/cli-reference/#exit-codes) répertorie chaque code et indique que faire.
+Un script peut aussi utiliser le code de sortie. La page [Référence de la CLI](/docs/reference/cli-reference/#exit-codes) répertorie chaque code et indique ce qu’il faut faire.
 
 ## Ce qu’une commande refuse {#what-a-command-refuses}
 
@@ -139,7 +139,7 @@ Quatre contrôles protègent votre travail contre une commande erronée. Le mess
 | Effet de la commande | Code de sortie | Pour l’exécuter quand même |
 | --- | --- | --- |
 | Fermer l’onglet, la tile, la fenêtre ou le workspace où elle s’exécute | 5 | `--allow-self` |
-| Fermer ou redémarrer un onglet où un travail est en cours | 5 | `--allow-busy` |
+| Fermer ou redémarrer un onglet où une tâche est en cours | 5 | `--allow-busy` |
 | Fermer le dernier onglet d’un worktree, ou d’une branche dont certaines modifications n’existent nulle part ailleurs | 2 | `--worktree keep`, `push` ou `discard` |
 | Supprimer des commits qui n’existent nulle part ailleurs, ou un worktree qui contient des modifications non validées | 5, ou 2 pour `--worktree discard` | `--force` |
 
@@ -154,7 +154,7 @@ Dans un onglet, une commande qui se limite à la lecture utilise l’onglet lui-
 Exécutez `leapmux doctor`. Cette commande vérifie les services locaux, le Hub, votre authentification et vos Workers.
 
 - **« no Hub selected » :** la commande ne sait pas quel Hub utiliser. Indiquez `--hub <url>`, ou connectez-vous. La section [Ordre de résolution du Hub](/docs/reference/cli-reference/#hub-resolution-order) répertorie les emplacements où elle effectue sa recherche. Dans un onglet, [quelques commandes](/docs/cli/inside-a-tab/#what-a-tab-cannot-do) exigent votre propre authentification.
-- **La commande n’affiche pas le LeapMux de votre propre ordinateur :** une fois que vous êtes connecté à un Hub, la commande utilise ce Hub. Pour votre propre ordinateur, exécutez la commande dans un onglet de cet ordinateur, ou déconnectez-vous du Hub avec `leapmux auth logout`.
+- **La commande n’affiche pas l’instance LeapMux de votre propre ordinateur :** une fois que vous êtes connecté à un Hub, la commande utilise ce Hub. Pour votre propre ordinateur, exécutez la commande dans un onglet de cet ordinateur, ou déconnectez-vous du Hub avec `leapmux auth logout`.
 - **La commande refuse la clé d’un Worker :** [vérifiez la clé](/docs/machines/workers/#when-the-key-of-a-machine-changed) avant de l’accepter.
 - **Un message qui commence par `-` échoue, car il est pris pour une option inconnue :** placez `--` devant le message, comme dans `leapmux agent send tests -- "-v is the verbose flag"`.
 

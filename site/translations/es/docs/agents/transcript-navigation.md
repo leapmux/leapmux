@@ -36,7 +36,7 @@ Haga clic en el encabezado, o presione `⌥⌘O` / `Ctrl+Alt+O`, para abrir el e
 
 Una compactación del contexto aparece en **All**, debajo del prompt al que siguió.
 
-En un teléfono y en un tile estrecho, el esquema se abre sobre todo el ancho del chat. Toque fuera de él para cerrarlo.
+En un teléfono y en un tile estrecho, el esquema se abre cubriendo todo el ancho del chat. Toque fuera de él para cerrarlo.
 
 ## Saltar con el riel de desplazamiento {#jump-with-the-scroll-rail}
 

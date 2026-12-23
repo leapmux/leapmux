@@ -34,7 +34,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### tmuxでエージェントを終了する {#end-the-agent-in-tmux}
 
-エージェントのターンが終わるのを待ってから、`tmux`でエージェントを終了します。エージェントは、会話をディスクに保存しています。1つの会話を2つのプログラムで同時に実行しないでください。会話が破損することがあります。
+エージェントのターンが終わるのを待ってから、`tmux`でエージェントを終了します。エージェントは、会話をディスクに保存しています。1つの会話を2つのプログラムで同時に使わないでください。会話が破損することがあります。
 
 ### LeapMuxで会話を続ける {#continue-the-conversation-in-leapmux}
 
@@ -81,7 +81,7 @@ tmux kill-session -t <session>
 | 左右に分割する | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | 上下に分割する | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | ウィンドウの名前を変更する | `prefix ,` | タブをダブルクリックします。 | `leapmux tab rename <tab> <title>` |
-| さかのぼってスクロールする | `prefix [` | スクロールするか、`⌥PageUp` / `Alt+PageUp`を押します。 | `leapmux terminal read <terminal> --scrollback` |
+| スクロールしてさかのぼる | `prefix [` | スクロールするか、`⌥PageUp` / `Alt+PageUp`を押します。 | `leapmux terminal read <terminal> --scrollback` |
 | ペインを閉じる | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | 一時的にシェルを開く | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
 | 対応が必要なペインを見つける | ウィンドウのベルマーク | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
@@ -155,6 +155,6 @@ https://leapmux.dev/agent-guide.md を読んでください。次に、このマ
 
 ## 次のステップ {#next-steps}
 
-- [エージェントを並列で実行する](/docs/guides/parallel-agents/): 1つのタスクを、複数のエージェントとworktreeに分担させます。
-- [SSHでマシンを追加する](/docs/machines/ssh-hosts/): `ssh`とリモートの`tmux`セッションを置き換えます。
-- [キーボードショートカット](/docs/preferences/keyboard-shortcuts/): 最初に使うショートカットを覚え、残りを変更します。
+- [エージェントを並列で実行する](/docs/guides/parallel-agents/): 1つのタスクを、複数のエージェントとworktreeに分けます。
+- [SSHでマシンを追加する](/docs/machines/ssh-hosts/): `ssh`とリモートの`tmux`セッションの代わりに使います。
+- [キーボードショートカット](/docs/preferences/keyboard-shortcuts/): 最初に使うショートカットを覚え、ほかのショートカットも変更できます。

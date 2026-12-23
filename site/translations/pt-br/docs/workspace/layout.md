@@ -15,7 +15,7 @@ O LeapMux mantém o layout de cada workspace. Ele mostra o mesmo layout em [todo
 ## Colocar duas abas lado a lado {#put-two-tabs-side-by-side}
 
 1. Clique em **Split Vertically** na extremidade direita da barra de abas. Um novo tile é aberto à direita, com o texto “No tabs in this tile.” (não há abas neste tile).
-2. Arraste uma aba para a barra de abas do novo tile. Para abrir uma nova aba nele, clique no tile. O tile passa a mostrar o launcher, que é o formulário que abre uma aba.
+2. Arraste uma aba para a barra de abas do novo tile. Se preferir abrir uma nova aba nele, clique no tile. O tile passa a mostrar o launcher, que é o formulário que abre uma aba.
 
 O nome de uma divisão descreve a linha divisória:
 
@@ -50,7 +50,7 @@ As abas do tile antigo são movidas para a célula superior esquerda. As outras 
 1. Clique em **Close Tile** na extremidade direita da barra de abas. Uma grade tem um único botão **Close Grid**, na célula superior direita. Ele fecha a grade inteira.
 2. Se o tile tiver abas, a caixa de diálogo **Close Tabs** é aberta. Escolha o que acontece com elas:
    - **Move Tabs** mantém as abas. Elas são movidas para o tile ao lado ou para o único tile que substitui a grade.
-   - **Close N Tabs** fecha as abas. Isso interrompe os agentes e os shells delas.
+   - **Close N Tabs** fecha as abas. Isso encerra os agentes e os shells delas.
 
 Não é possível fechar o último tile de um workspace.
 
@@ -94,12 +94,12 @@ O LeapMux também oculta as barras laterais quando elas precisam de mais da meta
 
 Uma janela com menos de 768 pixels de largura mostra um tile por vez. Ela não tem divisões, grades nem janelas flutuantes. O layout do workspace não muda, portanto uma janela maior continua mostrando todos os tiles.
 
-Deslize para a direita para abrir a barra lateral esquerda e para a esquerda para abrir a direita. Consulte [Usar um celular ou outro computador](/docs/machines/phone-and-other-devices/).
+Deslize para a direita para abrir a barra lateral esquerda, e deslize para a esquerda para abrir a barra lateral direita. Consulte [Usar um celular ou outro computador](/docs/machines/phone-and-other-devices/).
 
 {{< video-clip src="phone-agent" alt="Demonstração animada do LeapMux no navegador de um celular: um agente pergunta qual estratégia de jitter usar, o usuário responde com dois toques, e o agente edita o código, compila o módulo e termina a resposta com um diagrama do backoff" caption="Responda a um agente com dois toques no celular." >}}
 
 ## Páginas relacionadas {#related}
 
 - [Abas](/docs/workspace/tabs/): mova, feche e reabra uma aba.
-- [Terminais](/docs/workspace/terminals/#quake-terminal): mostre um shell acima dos seus tiles com uma única tecla.
+- [Terminais](/docs/workspace/terminals/#quake-terminal): mostre um shell sobre os seus tiles com uma única tecla.
 - [Comandos de layout](/docs/reference/commands/layout-and-windows/): divida tiles e mova janelas a partir de um script.

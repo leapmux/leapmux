@@ -16,7 +16,7 @@ source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
 leapmux daemon hub status
 ```
 
-失敗した場合は、最初の行が`Hub: Failed`になり、`Reason:`にメッセージが表示されます。このメッセージを、このページの以降の部分で探してください。LeapMuxの起動時に`--config`または`--data-dir`を付けた場合は、ここでも同じオプションを追加してください。追加しないと、コマンドは別のインスタンスを調べます。
+失敗した場合は、最初の行が`Hub: Failed`になり、`Reason:`にメッセージが表示されます。このメッセージを、以下の見出しから探してください。LeapMuxの起動時に`--config`または`--data-dir`を付けた場合は、ここでも同じオプションを追加してください。追加しないと、コマンドは別のインスタンスを調べます。
 
 コンテナーの場合は、コンテナーのログを読んでください。
 
@@ -30,7 +30,7 @@ docker logs <container>
 
 LeapMuxの準備が、1分以内に整いませんでした。大きなデータベースを更新している場合など、起動処理がまだ続いている可能性があります。
 
-1. `ready`または失敗が表示されるまで、`leapmux daemon hub status`を繰り返し実行します。
+1. `ready`または失敗のメッセージが表示されるまで、`leapmux daemon hub status`を繰り返し実行します。
 2. マシンの処理がいつも遅い場合は、次回から待ち時間を長くします: `leapmux daemon hub start --timeout 5m`
 
 ### 「login startup requires an active desktop session」または「Failed to connect to bus」 {#login-startup-requires-an-active-desktop-session-or-failed-to-connect-to-bus}
@@ -68,7 +68,7 @@ macOSとLinuxでは、システム起動時の自動起動に`sudo`も必要で�
      - "127.0.0.1:4400"
    ```
 
-4. LeapMuxをもう一度起動します。リバースプロキシがHubに転送している場合は、リバースプロキシのポートも変更します。
+4. LeapMuxをもう一度起動します。リバースプロキシがHubに転送している場合は、リバースプロキシの転送先ポートも変更します。
 
 Dockerでは、ホストのポートだけを変更してください: `-p 127.0.0.1:4400:4327`
 
@@ -97,14 +97,14 @@ Dockerでは、ホストのポートだけを変更してください: `-p 127.0
 
 サービスは、プログラムの絶対パスを記憶しています。このメッセージは、現在使っているプログラムが、記憶されているものとは別であることを示します。通常は、アップグレードの後に表示されます。
 
-- **保存されたプログラムが存在しなくなった場合:** `y`を入力してください。それ以降、サービスは、このコマンドに使用したプログラムを実行します。
-- **保存されたプログラムがまだ存在する場合:** サービスは、引き続きそのプログラムを使用します。切り替えるには、サービスを停止し、LeapMuxが出力するコマンドを実行してから、サービスをもう一度起動してください。
+- **記憶されているプログラムが存在しなくなった場合:** `y`を入力してください。それ以降、サービスは、このコマンドに使用したプログラムを実行します。
+- **記憶されているプログラムがまだ存在する場合:** サービスは、引き続きそのプログラムを使用します。切り替えるには、サービスを停止し、LeapMuxが出力するコマンドを実行してから、サービスをもう一度起動してください。
 
 「[プログラムのパスが変わった場合](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path)」を参照してください。
 
 ### 「boot startup needs sudo」または「is not in the sudoers file」 {#boot-startup-needs-sudo-or-is-not-in-the-sudoers-file}
 
-システム起動時の自動起動では、サービスのインストールと起動に`sudo`が必要ですが、アカウントがこれを使えません。`sudo`自体が、「Sorry, user … may not run sudo」と出力することもあります。
+システム起動時の自動起動では、サービスのインストールと起動に`sudo`が必要ですが、現在のアカウントでは使えません。`sudo`自体が、「Sorry, user … may not run sudo」と出力することもあります。
 
 - **権限のないアカウント:** 管理者に権限の追加を依頼してください。DebianとUbuntuでは、`sudo usermod -aG sudo alice`を実行すると、アカウント`alice`に権限が追加されます。その後、`alice`としてログインし直してください。
 - **意図的にこの権限を外したHubのアカウント:** 「[自分のサーバーでHubを運用する](/docs/guides/host-a-hub/)」の手順に従った場合などです。権限を戻さないでください。代わりに、別のアカウントで[コンピューターを再起動](/docs/self-hosting/services/#everyday-commands)してください。
@@ -125,7 +125,7 @@ leapmux daemon worker start
 
 ### 「The native definition is missing」または「differs from the saved configuration」 {#the-native-definition-is-missing-or-differs-from-the-saved-configuration}
 
-別のプログラムまたは手動での変更によって、オペレーティングシステムのサービスが削除または変更されました。次のコマンドで、もう一度インストールしてください。
+別のプログラムまたは手動での変更によって、オペレーティングシステムに登録されたサービスが削除または変更されました。次のコマンドで、もう一度インストールしてください。
 
 ```bash
 leapmux daemon hub stop
@@ -139,11 +139,11 @@ leapmux daemon hub start
    - `Startup: Login`は、ユーザーがログインするまでLeapMuxが起動しないことを示します。変更するには、`leapmux daemon hub restart --startup=boot`を実行します。
    - `Configured: false`は、サービスがインストールされていないことを示します。`leapmux daemon hub start`を実行します。
    - `Hub: Failed`は、起動に失敗したか、LeapMuxがクラッシュしたことを示します。理由は、その下に表示されます。
-2. 理由となった問題を修正し、`leapmux daemon hub start`を実行します。
+2. 原因となった問題を修正し、`leapmux daemon hub start`を実行します。
 
 クラッシュした後や起動に失敗した後に、LeapMuxが[自動的に再び起動することはありません](/docs/self-hosting/services/#after-a-crash)。
 
-## LeapMuxが動作しているため、コマンドが拒否される {#a-command-refuses-because-leapmux-runs}
+## LeapMuxが動作しているため、コマンドを実行できない {#a-command-refuses-because-leapmux-runs}
 
 `start`を使えるのは、LeapMuxが停止している場合だけです。動作中のインスタンスを再起動するには、`leapmux daemon hub restart`を使用してください。`disable`と`leapmux daemon worker deregister`も、インスタンスが停止している必要があります。先に`stop`を実行してください。
 
@@ -178,7 +178,7 @@ LeapMuxが、3分以内に停止しませんでした。終了処理がまだ続
 
 コンテナーが、メッセージに示されたディレクトリの所有者とは別のアカウントで動作しています。
 
-- **ホストのディレクトリ:** `--user root`、`LEAPMUX_UID`、`LEAPMUX_GID`を付けてコンテナーを起動し、所有者のIDを渡してください。「[コンテナーのユーザーを選ぶ](/docs/self-hosting/containers/#choose-the-user-of-the-container)」を参照してください。
+- **ホストのディレクトリ:** `--user root`と、所有者のIDを指定した`LEAPMUX_UID`、`LEAPMUX_GID`を付けてコンテナーを起動してください。「[コンテナーのユーザーを選ぶ](/docs/self-hosting/containers/#choose-the-user-of-the-container)」を参照してください。
 - **以前に別のUIDが使用したボリューム:** そのUIDをもう一度使用するか、新しいボリュームで始めてください。`chown`で所有者を変更しても、解決しません。LeapMuxのデータは、作成時のUIDに結び付けられているためです。
 
 ホストのディレクトリが空の場合は、3つ目の方法も使えます: `sudo chown -R 1000:1000 <directory>`
@@ -197,7 +197,7 @@ LeapMuxが、3分以内に停止しませんでした。終了処理がまだ続
 
 公式イメージには、コーディングエージェントが含まれていません。[エージェントを追加したイメージをビルド](/docs/self-hosting/containers/#add-a-coding-agent)してください。
 
-### Hubが自分のデータベースではなくSQLiteを使う {#the-hub-uses-sqlite-instead-of-my-database}
+### 設定したデータベースではなく、HubがSQLiteを使う {#the-hub-uses-sqlite-instead-of-my-database}
 
 `LEAPMUX_HUB_STORAGE_TYPE`のような変数には、効果がありません。設定ファイル`/home/leapmux/.config/leapmux/hub/hub.yaml`で、`storage`のオプションを設定してください。
 
@@ -210,7 +210,7 @@ storage:
 
 ### `docker exec`からLeapMuxに接続できない {#docker-exec-cannot-reach-leapmux}
 
-コンテナーが`LEAPMUX_UID`でユーザーを切り替える場合、`docker exec`は`root`として実行され、LeapMuxはこれを拒否します。アカウントを追加してください。
+コンテナーが`LEAPMUX_UID`でユーザーを切り替える場合、`docker exec`は`root`として実行され、LeapMuxはこれを拒否します。コマンドにアカウントを指定してください。
 
 ```bash
 docker exec --user leapmux <container> leapmux daemon worker status

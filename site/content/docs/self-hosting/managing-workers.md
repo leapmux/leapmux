@@ -29,7 +29,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **The key** works once, and it is valid for five minutes. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell.
-- **The second command** installs the service and starts it. `--yes` accepts the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
+- **The second command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
 - **If `ssh` does not find `leapmux`** on the machine, write the full path of the program.
 
 Then check the connection with `leapmux worker ping name:build-box`. If the first command prints an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).

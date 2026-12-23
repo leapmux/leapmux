@@ -71,7 +71,7 @@ Check whether the branches rate-limit and rate-limit-docs work together on top o
    leapmux worktree verify --snapshot "$SNAP" --on name:build-box --dry-run -- sh -c 'npm ci && npm test'
    ```
 
-   第一条命令会列出每个文件。检查其中是否有误提交的机密信息。
+   第一条命令会列出每个文件。检查其中是否包含被误提交的机密信息。
 
 2. 发送快照，并在该机器上运行测试：
 
@@ -91,13 +91,13 @@ leapmux worktree cancel <run>
 ## 如果出现问题 {#if-something-goes-wrong}
 
 - **结果中显示 `cleanup unconfirmed`：**\ LeapMux 无法确认程序已经结束，也无法确认临时文件夹已经删除。请先检查该机器，再重新运行该命令。
-- **启动测试运行时，连接中断：**\ 使用 `leapmux worktree status <run>`。如果显示 `unknown`，表示 LeapMux 无法判断测试是否已经开始。取消该测试运行，然后启动新的测试运行。
+- **启动测试的过程中连接中断：**\ 使用 `leapmux worktree status <run>`。如果显示 `unknown`，表示 LeapMux 无法判断测试是否已经开始。取消该测试运行，然后启动新的测试运行。
 - **启动时间过长：**\ 每台机器必须在 15 分钟内就绪，其中包括传输时间。通过延迟为 30 ms 的连接传输 1 GiB，所需时间就已超过此限制。大小上限为 2 GiB。
 - **快照已不存在：**\ LeapMux 会在 24 小时后删除快照。请创建新的快照。
-- **缺少 Git LFS 的文件：**\ 临时文件夹只包含小型指针文件。
+- **缺少 Git LFS 的文件：**\ 对于这些文件，临时文件夹中只有很小的指针文件。
 
 ## 后续步骤 {#next-steps}
 
-- [审查更改并发送评论](/docs/guides/review-a-change/)：在合并之前阅读每个智能体的更改。
+- [审查更改并发送评论](/docs/guides/review-a-change/)：在合并之前查看每个智能体的更改。
 - [通过 CI 运行智能体](/docs/guides/run-in-ci/)：无需手动运行命令即可测试每次推送。
 - [`leapmux worktree verify`](/docs/reference/commands/git-and-files/#leapmux-worktree-verify)：查看所有标志，以及供脚本使用的输出。

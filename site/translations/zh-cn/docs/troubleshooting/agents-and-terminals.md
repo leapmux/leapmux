@@ -8,11 +8,11 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 如果智能体或终端无法启动、没有响应，或者其行为与在您自己的 shell 中不同，请参阅本页。请在运行该智能体的机器上执行每项检查。最快的方法是使用该机器上的 LeapMux 终端标签页，但要求使用您自己的终端的步骤除外。
 
-## launcher 中没有我的智能体 {#my-agent-does-not-appear-in-the-launcher}
+## Launcher 中没有我的智能体 {#my-agent-does-not-appear-in-the-launcher}
 
 智能体和模型的菜单显示 **No agents available**，或者没有列出您已安装的智能体。如果显示 **Agents unavailable**，则说明 LeapMux 无法向该机器查询：请检查该机器是否在线。
 
-只有当机器的登录 shell 能找到某个智能体的命令时，LeapMux 才会列出该智能体。在 Windows 上，此 shell 默认为 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。请在 Windows 中也安装这类智能体。[智能体功能矩阵](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)列出了每个智能体的命令。
+只有当机器的登录 shell 能找到某个智能体的命令时，LeapMux 才会列出该智能体。在 Windows 上，此 shell 默认为 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。请在 Windows 中也安装这类智能体。[智能体功能矩阵](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)列出了每种智能体的命令。
 
 1. 在 launcher 中，查看消息输入框上方的第一个按钮。它必须显示您安装该智能体的机器。
 2. 在该机器上打开终端标签页，并运行该智能体的命令，例如 `claude --version`。
@@ -24,7 +24,7 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 如果仍未列出，请检查以下原因：
 
 - **别名或包装脚本：**\ 别名、函数或脚本可以代替该命令。它必须在前台运行智能体，传递所有参数，将标准输入和标准输出留给智能体，并返回智能体的退出状态。
-- **Windows 上的命令提示符：**\ LeapMux 无法通过命令提示符启动智能体。如果您已将 `LEAPMUX_DEFAULT_SHELL` 设置为命令提示符，请针对运行 LeapMux 的进程删除该变量，或将其设置为 PowerShell。
+- **Windows 上的命令提示符（Command Prompt）：**\ LeapMux 无法通过命令提示符启动智能体。如果您已将 `LEAPMUX_DEFAULT_SHELL` 设置为命令提示符，请针对运行 LeapMux 的进程删除该变量，或将其设置为 PowerShell。
 - **不常见的 shell：**\ LeapMux 会读取以下 shell 的配置文件：Bash、Zsh、Fish、POSIX sh、Dash、BusyBox ash、posh、Ksh 93、mksh、Csh、Tcsh、Elvish、Nushell、Xonsh、Yash、Windows PowerShell 5.1 和 PowerShell 7。请使用较新版本的 Nushell。
 - **不使用登录 shell：**\ 选项 `use_login_shell` 默认开启。关闭后，LeapMux 不会读取登录配置文件。该选项的说明请参阅[配置参考](/docs/self-hosting/configuration-reference/)。
 - **ZCode：**\ LeapMux 还会查找 ZCode 桌面应用。[在 LeapMux 中使用 ZCode](/agents/zcode/) 说明了如何设置其他位置。
@@ -72,17 +72,17 @@ LeapMux 通过您的登录 shell 启动每个智能体。因此，智能体会�
 
 查看 composer 上方。此处会显示以下原因之一：
 
-- **有未处理的审批请求或问题。**\ 智能体正在等待您的回答。下一条消息会在该轮次结束后发送。
+- **有未处理的审批请求或问题。**\ 智能体正在等待您的回应。下一条消息会在该轮次结束后发送。
 - **Queue paused because the agent was interrupted.**\ 您或另一个智能体中断了该智能体。每次中断后，LeapMux 都会暂停队列。点击 **Resume** 即可发送等待中的消息。
 - **Queue paused because LeapMux restarted while the agent worked.**\ 智能体不会重复执行因重启而结束的轮次。点击 **Resume**，然后发送一条消息，例如“从中断的地方继续”。
 - **Queue paused because the agent stopped.**\ 阅读聊天中的错误信息，重启该智能体，然后点击 **Resume**。
 - **Queue paused because an input may not have reached the agent.**（队列已暂停，因为某条输入可能没有送达智能体。）点击 **Retry** 之前，请先阅读聊天中最后的几条消息，因为重试可能会导致消息发送两次。
 
-[消息的排队、定时与引导](/docs/agents/input-queue/)说明了队列的每种状态。
+[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了队列的每种状态。
 
 ## 更改设置后，智能体重启 {#the-agent-restarts-after-i-change-a-setting}
 
-这属于正常情况。大多数设置会直接应用于正在运行的智能体，但每个智能体都有少数几项设置需要启动新进程才能生效。此时，LeapMux 会在同一标签页中重启该智能体，对话会继续进行。如果新进程没有启动，请参阅[智能体启动失败](#the-agent-fails-to-start)。
+这属于正常情况。大多数设置会直接应用于正在运行的智能体，但每种智能体都有少数几项设置需要启动新进程才能生效。此时，LeapMux 会在同一标签页中重启该智能体，对话会继续进行。如果新进程没有启动，请参阅[智能体启动失败](#the-agent-fails-to-start)。
 
 ## 终端不接受输入，并显示“Press Enter to restart” {#a-terminal-takes-no-input-and-shows-press-enter-to-restart}
 
@@ -97,7 +97,7 @@ LeapMux 通过您的登录 shell 启动每个智能体。因此，智能体会�
 
 按 **Enter** 键可以在同一目录中启动新的 shell。按 `Ctrl+D` 可以关闭标签页。
 
-## launcher 中没有我的 shell {#my-shell-does-not-appear-in-the-launcher}
+## Launcher 中没有我的 shell {#my-shell-does-not-appear-in-the-launcher}
 
 launcher 没有列出您已安装的 shell，或者显示 **No shells available**。
 
@@ -131,7 +131,7 @@ leapmux auth login --hub https://hub.example.com
 
 ## 相关页面 {#related}
 
-- [支持的智能体](/agents/)：每个智能体的设置步骤和限制。
+- [支持的智能体](/agents/)：每种智能体的设置步骤和限制。
 - [权限与审批](/docs/agents/permissions/)：智能体请求审批或不请求审批的原因。
 - [哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)：电脑重启、睡眠或您注销时，哪些内容会结束。
 - [故障排查](/docs/troubleshooting/)：其他现象，以及报告问题时应附上的内容。

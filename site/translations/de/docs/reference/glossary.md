@@ -6,7 +6,7 @@ weight: 6
 source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
 ---
 
-Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verlinkt die Seite mit den Einzelheiten.
+Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
 
 ## A {#a}
 
@@ -24,7 +24,7 @@ Eine Datei mit Anweisungen, die einem Agent eine Aufgabe beibringt, zum Beispiel
 
 ### App {#app}
 
-Ein Programm, das um Zugriff auf Ihr LeapMux-Konto bittet, zum Beispiel der Befehl `leapmux` oder ein Tool, das Sie geschrieben haben. Sie erlauben oder verweigern seine Berechtigungen auf einer [Zustimmungsseite](#consent-page). Siehe [Konto und verbundene Apps](/docs/preferences/account/).
+Ein Programm, das um Zugriff auf Ihr LeapMux-Konto bittet, zum Beispiel der Befehl `leapmux` oder ein Tool, das Sie geschrieben haben. Sie erteilen oder verweigern ihm die Berechtigungen auf einer [Zustimmungsseite](#consent-page). Siehe [Konto und verbundene Apps](/docs/preferences/account/).
 
 ### App registration (App-Registrierung) {#app-registration}
 
@@ -74,7 +74,7 @@ Die Seite, auf der Ihr Hub zeigt, worum eine [App](#app) bittet, mit den Schaltf
 
 ### Delegation token (Delegierungstoken) {#delegation-token}
 
-Die Zugangsdaten, mit denen der Befehl `leapmux` in den Tabs eines Workers ohne Anmeldung funktioniert. Der Worker hat ein einziges Token für alle seine Agents und Terminals. Das Token handelt auf allen Ihren Workern und in allen Ihren Workspaces in Ihrem Namen, aber es kann weder Ihr Konto ändern noch den Hub oder einen Worker verwalten. Es endet, wenn der letzte Agent oder das letzte Terminal auf dem Worker geschlossen wird. Siehe [Anmeldung und erhöhte Berechtigung](/docs/security/authentication/).
+Die Zugangsdaten, mit denen der Befehl `leapmux` in den Tabs eines Workers ohne Anmeldung funktioniert. Der Worker hat ein einziges Token für alle seine Agents und Terminals. Das Token handelt auf allen Ihren Workern und in allen Ihren Workspaces in Ihrem Namen, aber es kann weder Ihr Konto ändern noch den Hub oder einen Worker verwalten. Es wird ungültig, wenn der letzte Agent oder das letzte Terminal auf dem Worker geschlossen wird. Siehe [Anmeldung und erhöhte Berechtigung](/docs/security/authentication/).
 
 ### Distributed mode (Distributed-Modus) {#distributed-mode}
 
@@ -82,7 +82,7 @@ Die Art, LeapMux mit einem Hub auf einem Computer und Workern auf anderen Comput
 
 ### Draft (Entwurf) {#draft}
 
-Ein neuer Tab, den Sie noch nicht gestartet haben. LeapMux behält seinen Text und seine Auswahl in diesem Browser, höchstens 30 Tage lang. Siehe [Einen Tab öffnen](/docs/workspace/open-a-tab/#drafts).
+Ein neuer Tab, den Sie noch nicht gestartet haben. LeapMux speichert den Text und die gewählten Optionen des Entwurfs in diesem Browser, höchstens 30 Tage lang. Siehe [Einen Tab öffnen](/docs/workspace/open-a-tab/#drafts).
 
 ## E {#e}
 
@@ -146,7 +146,7 @@ Das Formular, das einen Agent, ein Terminal oder einen Browser-Tab öffnet. Dari
 
 ### `leapmux` command (Befehl) {#leapmux-command}
 
-Die Befehlszeile von LeapMux. Damit erledigen Sie in einer Shell, was Sie in der App tun, und `lmx` ist der Kurzname. In einem Tab in LeapMux ist der Befehl bereits vorhanden, außer mit der `.AppImage`-Datei von LeapMux Desktop. Siehe [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
+Die Befehlszeile von LeapMux. Damit erledigen Sie in einer Shell, was Sie in der App tun, und `lmx` ist der Kurzname. In einem Tab in LeapMux ist der Befehl bereits vorhanden, außer bei der `.AppImage`-Datei von LeapMux Desktop. Siehe [Die Befehlszeile verwenden](/docs/cli/cli-guide/).
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -154,7 +154,7 @@ Die App für macOS, Windows und Linux. Sie kann alles auf Ihrem Computer ausfüh
 
 ### Local Worker (lokaler Worker) {#local-worker}
 
-Der Worker, den LeapMux Desktop auf Ihrem Computer ausführen kann, während Sie einen entfernten Hub verwenden. Sie aktivieren ihn mit **Run local Worker on this device**. Siehe [Einstellungen](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub).
+Der Worker, den LeapMux Desktop auf Ihrem Computer ausführen kann, während Sie einen Remote-Hub verwenden. Sie aktivieren ihn mit **Run local Worker on this device**. Siehe [Einstellungen](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub).
 
 ## N {#n}
 
@@ -176,9 +176,9 @@ Die Einstellung eines Agents, die festlegt, wann er Sie fragt, bevor er handelt.
 
 Eine Auswahl, die alle Berechtigungseinstellungen eines Agents in einem Schritt festlegt, unabhängig davon, wie der Agent sie nennt. Beispiele sind **Smart permissions** und **Bypass permissions**. Siehe [Berechtigungen und Genehmigungen](/docs/agents/permissions/).
 
-### Pin (Anheften) {#pin}
+### Pin (Anheften, Pinnen) {#pin}
 
-Eine Markierung, die etwas an seinem Platz hält. Ein angehefteter Checkout bleibt in der Seitenleiste, nachdem sein letzter Tab geschlossen wurde: siehe [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Ein angehefteter Schlüssel ist der Schlüssel eines Workers, dem Ihr Gerät vertraut: siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
+Eine Markierung, die etwas an seinem Platz hält. Ein angehefteter Checkout bleibt auch dann in der Seitenleiste, wenn sein letzter Tab geschlossen wurde: siehe [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Ein gepinnter Schlüssel ist der Schlüssel eines Workers, dem Ihr Gerät vertraut: siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
 
 ### Primary folder (Hauptordner) {#primary-folder}
 

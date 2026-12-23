@@ -31,11 +31,11 @@ LeapMux는 이 정보를 `LEAPMUX_CONTROL_TAB_ID` 같은 환경 변수로 전달
 
 - **관리:** `leapmux admin`은 탭 안에서 실행되지 않습니다.
 - **Workspace:** 탭은 workspace를 만들거나, 이름을 바꾸거나, 보관하거나, 삭제할 수 없습니다.
-- **사용자 계정:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`는 탭의 자격 증명을 사용하지 않습니다. LeapMux가 Solo 모드로 실행되는 컴퓨터에서는 작동합니다. 다른 컴퓨터에서는 그곳에서 `leapmux auth login`을 먼저 실행해야 합니다. 그 뒤에는 그 컴퓨터의 에이전트도 이 로그인을 사용할 수 있습니다.
+- **사용자 계정:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`는 탭의 자격 증명을 사용하지 않습니다. LeapMux가 Solo 모드로 실행되는 컴퓨터에서는 작동합니다. 다른 컴퓨터에서 쓰려면 그 컴퓨터에서 `leapmux auth login`을 먼저 실행해야 합니다. 그 뒤에는 그 컴퓨터의 에이전트도 이 로그인을 사용할 수 있습니다.
 - **다른 Hub:** `leapmux browser`, `leapmux artifact publish`, `leapmux artifact revise`는 이 탭을 대신해 동작하므로 `--hub`를 거부합니다. 다른 명령에 `--hub`를 쓰면 사용자 본인의 로그인을 사용합니다.
 - **SSH 컴퓨터:** `leapmux ssh list`와 `leapmux ssh get`만 작동합니다. `--ssh`를 쓰는 명령은 이미 연결된 컴퓨터만 사용할 수 있습니다.
 - **자신의 질문과 승인 요청:** 에이전트는 자신이 한 질문과 승인 요청에 스스로 답할 수 없습니다.
-- **자기 자신:** 탭은 `--allow-self`를 쓸 때만 자신을 닫거나 다시 시작합니다.
+- **자기 자신:** 탭은 `--allow-self`를 쓸 때만 자신을 닫거나 다시 시작할 수 있습니다.
 
 이 자격 증명으로 접근할 수 있는 범위는 [신뢰 모델](/docs/security/trust-model/)에서 설명합니다.
 
@@ -53,8 +53,8 @@ TEXT
 leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
 ```
 
-- **`:?`를 붙여 `${LEAPMUX_DIR:?}`로 쓰세요:** 그러면 변수가 비어 있을 때 명령이 멈춥니다. 이 확인이 없으면 `"$LEAPMUX_DIR/tmp"`가 `/tmp`가 되는데, 이 폴더는 컴퓨터의 모든 프로그램이 함께 씁니다.
-- **다른 에이전트에는 변수가 아니라 전체 경로를 전달하세요:** 다른 worktree에 있는 에이전트는 `LEAPMUX_DIR` 값이 다릅니다. `--file`의 인수는 내 셸이 파일을 읽으므로 안전합니다.
+- **`:?`를 붙여 `${LEAPMUX_DIR:?}`로 쓰세요:** 그러면 변수가 비어 있을 때 명령이 실행되지 않고 오류로 끝납니다. 이 확인이 없으면 `"$LEAPMUX_DIR/tmp"`가 `/tmp`가 되는데, 이 폴더는 컴퓨터의 모든 프로그램이 함께 씁니다.
+- **다른 에이전트에는 변수가 아니라 전체 경로를 전달하세요:** 다른 worktree에 있는 에이전트는 `LEAPMUX_DIR` 값이 다릅니다. `--file`의 인수에는 변수를 써도 안전합니다. 파일을 읽는 것은 내 셸이기 때문입니다.
 - **LeapMux 밖:** 저장소의 폴더에서 변수를 직접 설정하세요.
 
   ```sh
@@ -89,7 +89,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 ## 진행 상황을 사용자에게 알리기 {#tell-the-user-what-happens}
 
-탭 제목 옆에 상태를 표시할 수 있습니다. 상태는 직접 지우거나, 탭이 닫히거나, 그 컴퓨터에서 LeapMux가 중단될 때까지 남아 있습니다.
+탭 제목 옆에 상태를 표시할 수 있습니다. 상태는 직접 지우거나, 탭이 닫히거나, 그 컴퓨터에서 LeapMux가 중지될 때까지 남아 있습니다.
 
 ```sh
 leapmux tab status set self "Running tests" --progress 40
@@ -97,9 +97,9 @@ leapmux tab status set self "Tests failed" --tone error
 leapmux tab status clear self
 ```
 
-상태의 종류는 `neutral`, `success`, `warning`, `error`입니다.
+상태의 톤은 `neutral`, `success`, `warning`, `error`입니다.
 
-열려 있는 모든 LeapMux 창에 알림을 보낼 수 있습니다. **Desktop notifications**를 켜 두었다면, 창이 가려져 있을 때 데스크톱 알림도 표시됩니다.
+열려 있는 모든 LeapMux 창에 알림을 보낼 수 있습니다. **Desktop notifications**를 켜 두었다면, 창이 보이지 않을 때 데스크톱 알림도 표시됩니다.
 
 ```sh
 npm test; leapmux notify "Tests are done" --body "Exit code $?"

@@ -1,6 +1,6 @@
 ---
 title: "Uso e limites"
-description: "Veja quanto resta das assinaturas dos seus agentes, quantos tokens eles usaram e o custo a preços de API, de todas as suas máquinas, em uma só visualização."
+description: "Veja quanto resta das assinaturas dos seus agentes, quantos tokens eles usaram e o custo a preços de API em todas as suas máquinas, tudo em uma só visualização."
 type: docs
 weight: 7
 source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
@@ -35,7 +35,7 @@ O launcher também mostra a porcentagem na lista de agentes, para que você poss
 
 ## Ver o que você usou {#see-what-you-used}
 
-Escolha **Overview**. No início, ele mostra os últimos 30 dias. Mude o período com **Today**, **7d**, **30d** ou **Custom…** e alterne entre **Tokens** e **Est. cost**.
+Escolha **Overview**. Inicialmente, esse modo mostra os últimos 30 dias. Mude o período com **Today**, **7d**, **30d** ou **Custom…** e alterne entre **Tokens** e **Est. cost**.
 
 {{< screenshot src="usage-overview" alt="Aba Usage no modo Overview: os limites mais próximos, o total de tokens com uma lista de agentes e um gráfico com uma barra empilhada para cada dia" caption="Clique em um agente na lista para filtrar a visualização. Clique em um nome abaixo do gráfico para ocultar a parte dele nas barras." >}}
 
@@ -63,7 +63,7 @@ Clique em **Jump** para ir até um turno no chat ou em **Open Child** para abrir
 
 ## Incluir sessões de fora do LeapMux {#include-sessions-from-outside-leapmux}
 
-O LeapMux conta os agentes que trabalham nele. Ele também pode ler os arquivos de sessão dos mesmos agentes no seu próprio terminal, mas somente quando você permite.
+O LeapMux contabiliza o uso dos agentes que rodam nele. Ele também pode ler os arquivos de sessão dos mesmos agentes no seu próprio terminal, mas somente quando você permite.
 
 Na primeira vez em que você abre a aba, ela pergunta **Include local CLI history?** (Incluir o histórico local da CLI?). Escolha uma resposta:
 
@@ -86,7 +86,7 @@ Um modelo sem preço mostra **Plan quota**. Para adicionar um preço, clique em 
 ## Ocultar nomes e exportar os dados {#hide-names-and-export-the-data}
 
 - **Redact PII** oculta os e-mails das contas, os nomes das organizações e os nomes das pastas. Ative essa opção antes de compartilhar a sua tela.
-- **Export** salva a visualização como CSV ou JSON. O arquivo segue os filtros e **Redact PII**.
+- **Export** salva a visualização como CSV ou JSON. O arquivo respeita os filtros e **Redact PII**.
 
 Cada máquina mantém o próprio histórico de uso por 92 dias, e o Hub não o recebe. Você pode mudar o número de dias de cada máquina em **Preferences → Usage**. A página [Preferências](/docs/preferences/settings/) lista as outras opções.
 

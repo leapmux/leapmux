@@ -22,7 +22,7 @@ En el formulario **Connect SSH Host**, haga clic en **Advanced Options**. Para a
 | **Binary source** | [Cómo llega el programa de LeapMux a la máquina](#binary-source) | **Auto** |
 | **Transport** | [Cómo accede la máquina al Hub](#transport) | **Auto** |
 | **Auto-connect when LeapMux starts** | Conecta la máquina cada vez que se inicia LeapMux | Desactivada |
-| **Forward local SSH agent** | Permite que los programas de la máquina usen las claves SSH de usted. Use esta opción solo con una máquina en la que confía. | Desactivada |
+| **Forward local SSH agent** | Permite que los programas de la máquina usen las claves SSH de usted. Use esta opción solo con una máquina en la que confíe. | Desactivada |
 | **Require non-interactive SSH only** | Nunca pide una contraseña ni una frase de contraseña | Desactivada |
 
 ## Transporte {#transport}
@@ -47,26 +47,26 @@ Si aun así quiere usar **Direct**, primero asigne a su equipo una dirección qu
 1. [Añada una dirección de red](/docs/machines/phone-and-other-devices/) a la que la máquina pueda acceder. Seleccione una sola dirección, no **All interfaces**.
 2. Si usa `leapmux up` o si añadió varias direcciones, abra **Preferences → Administration → General**. Establezca en **Public base URL** la dirección para la máquina, por ejemplo, `http://192.168.1.20:4327`.
 
-Sin estos pasos, la máquina no recibe ninguna dirección o recibe una con `127.0.0.1` o `localhost`. Una dirección así solo funciona en su propio equipo, por lo que la máquina nunca llega a estar en línea.
+Sin estos pasos, la máquina no recibe ninguna dirección o recibe una con `127.0.0.1` o `localhost`. Una dirección así funciona solo en su propio equipo, por lo que la máquina nunca llega a estar en línea.
 
 ## Origen del binario {#binary-source}
 
 LeapMux necesita su propio programa en la máquina. **Auto** usa el primer origen que funciona:
 
-1. Una copia de la misma versión que LeapMux puso antes en la máquina
-2. Un comando `leapmux` de la misma versión que está instalado en la máquina
+1. Una copia que LeapMux puso antes en la máquina y que es de la misma versión
+2. Un comando `leapmux` instalado en la máquina y de la misma versión
 3. El programa del gateway, si ambas máquinas tienen el mismo sistema
 4. Una descarga de la versión publicada, que hace la propia máquina o el gateway
 
-Las demás opciones limitan de dónde procede el programa:
+Las demás opciones limitan el origen del programa:
 
 | Opción | Qué usa LeapMux |
 | --- | --- |
-| **Upload** | La copia anterior. Si no hay ninguna, el gateway envía el programa, por lo que la máquina no necesita acceso a internet. |
-| **Download** | La copia anterior. Si no hay ninguna, la propia máquina descarga la versión publicada. |
+| **Upload** | La copia que LeapMux puso antes en la máquina. Si no hay ninguna, el gateway envía el programa, por lo que la máquina no necesita acceso a internet. |
+| **Download** | La copia que LeapMux puso antes en la máquina. Si no hay ninguna, la propia máquina descarga la versión publicada. |
 | **Existing** | Solo el comando `leapmux` que está instalado en la máquina. Debe tener la misma versión que LeapMux en el gateway. |
 
-Después de [una actualización](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine), LeapMux conserva el programa actualizado para esta máquina, también cuando usted cambia **Binary source**. Para sustituirlo, ejecute `leapmux ssh update <host>` en una terminal fuera de LeapMux.
+Después de [una actualización](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine), LeapMux conserva el programa actualizado para esta máquina, incluso si usted cambia **Binary source**. Para sustituirlo, ejecute `leapmux ssh update <host>` en una terminal fuera de LeapMux.
 
 ## Claves de host {#host-keys}
 

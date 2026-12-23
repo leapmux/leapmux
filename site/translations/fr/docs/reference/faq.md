@@ -34,13 +34,13 @@ Non. LeapMux Desktop exécute tous les composants sur un seul ordinateur. Un ser
 
 ### Quels ordinateurs peuvent exécuter LeapMux ? {#which-computers-can-run-leapmux}
 
-LeapMux fonctionne sur les Mac équipés d’une puce Apple, sur Windows et sur Linux. Il n’existe pas de téléchargement pour un Mac équipé d’un processeur Intel. La page [Installer LeapMux](/docs/getting-started/installation/) répertorie les systèmes et les processeurs.
+LeapMux fonctionne sur les Mac équipés d’une puce Apple, sous Windows et sous Linux. Il n’existe pas de version à télécharger pour un Mac équipé d’un processeur Intel. La page [Installer LeapMux](/docs/getting-started/installation/) répertorie les systèmes et les processeurs.
 
 ### Faut-il utiliser l’application de bureau ou un navigateur ? {#should-i-use-the-desktop-app-or-a-browser}
 
-Les deux affichent la même interface. L’application de bureau ne nécessite aucune authentification sur votre propre ordinateur, et un navigateur fonctionne sur n’importe quel appareil. Si une autre personne exploite votre Hub, l’application de bureau est plus sûre, car [elle n’exécute aucun code provenant de ce Hub](/docs/security/trust-model/#what-the-encryption-does-not-protect-you-from).
+Les deux affichent la même interface. L’application de bureau ne nécessite aucune authentification sur votre propre ordinateur, et un navigateur fonctionne sur n’importe quel appareil. Si une autre personne gère votre Hub, l’application de bureau est plus sûre, car [elle n’exécute aucun code provenant de ce Hub](/docs/security/trust-model/#what-the-encryption-does-not-protect-you-from).
 
-### Comment LeapMux se compare-t-il à tmux et à d’autres outils ? {#how-does-leapmux-compare-with-tmux-and-other-tools}
+### Comment LeapMux se positionne-t-il par rapport à tmux et à d’autres outils ? {#how-does-leapmux-compare-with-tmux-and-other-tools}
 
 `tmux` affiche le terminal de chaque agent. LeapMux affiche une discussion avec le diff de chaque modification, et peut attribuer à chaque agent son propre worktree Git. La page [Comparaison](/compare/) traite de six outils et indique dans quels cas chacun est le meilleur choix.
 
@@ -58,9 +58,9 @@ Installez le programme de l’agent sur la machine qui l’exécute. Démarrez-l
 
 LeapMux n’a pas trouvé le programme de l’agent sur la machine que vous avez sélectionnée. Vérifiez que sa commande, par exemple `claude`, fonctionne dans un nouveau terminal de cette machine (sous Windows, dans PowerShell et non dans WSL), puis cliquez sur le bouton d’actualisation situé à côté du champ de recherche de la liste des agents. La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) explique les autres causes.
 
-### Où indiquer une clé d’API ou une autre variable d’environnement ? {#where-do-i-put-an-api-key-or-another-environment-variable}
+### Où définir une clé d’API ou une autre variable d’environnement ? {#where-do-i-put-an-api-key-or-another-environment-variable}
 
-Ajoutez-la au fichier de démarrage de votre shell, comme `~/.zshrc`, sur la machine qui exécute l’agent. LeapMux démarre chaque agent au moyen de votre shell : un nouvel agent reçoit donc la variable, et un agent en cours d’exécution la reçoit après **Restart Agent…**. Si ce n’est pas le cas, consultez la page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent).
+Ajoutez-la au fichier de démarrage de votre shell, comme `~/.zshrc`, sur la machine qui exécute l’agent. LeapMux démarre chaque agent via votre shell : un nouvel agent reçoit donc la variable, et un agent en cours d’exécution la reçoit après **Restart Agent…**. Si ce n’est pas le cas, consultez la page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent).
 
 ### Puis-je utiliser deux comptes ou un autre point de terminaison d’API pour un même agent ? {#can-i-use-two-accounts-or-another-api-endpoint-for-one-agent}
 
@@ -74,7 +74,7 @@ LeapMux Desktop ne se met pas à jour automatiquement. Installez la nouvelle ver
 
 ### Que peut faire un agent sans me demander mon accord ? {#what-can-an-agent-do-without-asking-me}
 
-Cela dépend de l’agent et de son mode, que le launcher affiche avant le démarrage. LeapMux ne désactive jamais les approbations de lui-même, mais certains agents, comme Pi, n’ont pas d’approbations. La page [Autorisations et approbations](/docs/agents/permissions/) explique les modes.
+Cela dépend de l’agent et de son mode, que le launcher affiche avant le démarrage. LeapMux ne désactive jamais les approbations de lui-même, mais certains agents, comme Pi, n’ont pas de demandes d’approbation. La page [Autorisations et approbations](/docs/agents/permissions/) explique les modes.
 
 ### Mes agents écrasent-ils les fichiers les uns des autres ? {#do-my-agents-overwrite-each-others-files}
 
@@ -98,7 +98,7 @@ LeapMux n’a pas de fonctionnalité de pull request. Demandez à l’agent de l
 
 ### Comment savoir qu’un agent a besoin de moi ? {#how-do-i-know-that-an-agent-needs-me}
 
-La barre latérale gauche répertorie chaque onglet qui vous attend, et `⇧⌘A` / `Ctrl+Shift+A` vous amène au suivant. LeapMux émet aussi un son lorsqu’un agent termine ou vous pose une question. Il n’envoie aucune notification push à un téléphone. Consultez la page [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+La barre latérale gauche répertorie chaque onglet qui vous attend, et `⇧⌘A` / `Ctrl+Shift+A` vous amène au suivant. LeapMux émet aussi un son lorsqu’un agent termine son tour ou vous pose une question. Il n’envoie aucune notification push sur téléphone. Consultez la page [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
 
 ### Comment supprimer les anciens worktrees qui remplissent mon disque ? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -108,11 +108,11 @@ Dans un terminal LeapMux, `leapmux worktree list` affiche les worktrees d’un d
 
 ### Mes agents continuent-ils de fonctionner lorsque je ferme LeapMux ou que mon ordinateur portable se met en veille ? {#do-my-agents-keep-running-when-i-close-leapmux-or-when-my-laptop-sleeps}
 
-Lorsque vous fermez la fenêtre de LeapMux Desktop, ses agents s’arrêtent, sauf si vous activez **Tray icon** (**Menu bar icon** sur un Mac). Lorsque l’ordinateur qui exécute un agent est en veille, l’agent attend qu’il en sorte. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) traite tous les cas.
+Lorsque vous fermez la fenêtre de LeapMux Desktop, ses agents s’arrêtent, sauf si vous activez **Tray icon** (**Menu bar icon** sur un Mac). Lorsque l’ordinateur qui exécute un agent est en veille, l’agent attend que l’ordinateur sorte de veille. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) traite tous les cas.
 
 ### Qu’est-ce qui est rétabli après un redémarrage de l’ordinateur ? {#what-comes-back-after-i-restart-the-computer}
 
-Vous retrouvez vos workspaces, vos onglets et vos discussions, et chaque agent poursuit sa conversation. Un shell et les programmes qui s’y exécutent prennent fin avec le redémarrage, mais l’onglet conserve le dernier écran. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) donne les détails.
+Vous retrouvez vos workspaces, vos onglets et vos discussions, et chaque agent poursuit sa conversation. Un shell et les programmes qui s’y exécutent s’arrêtent lors du redémarrage, mais l’onglet conserve le dernier écran. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) donne les détails.
 
 ### Puis-je utiliser LeapMux depuis mon téléphone ? {#can-i-use-leapmux-from-my-phone}
 

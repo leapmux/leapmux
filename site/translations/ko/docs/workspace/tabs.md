@@ -27,17 +27,17 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 - **같은 tile에서:** 탭을 클릭하세요. `⌘[`와 `⌘]` / `Ctrl+[`와 `Ctrl+]` 키로 이전 탭과 다음 탭으로 이동합니다.
 - **다른 tile이나 workspace로:** 왼쪽 사이드바에서 탭을 클릭하세요.
-- **휴대폰에서:** 위쪽에 있는 현재 탭의 이름을 터치하면 이 tile의 탭이 표시됩니다. 다른 tile의 탭으로 이동하려면 왼쪽 사이드바를 여세요.
+- **휴대폰에서:** 위쪽에 있는 현재 탭의 이름을 누르면 이 tile의 탭이 표시됩니다. 다른 tile의 탭으로 이동하려면 왼쪽 사이드바를 여세요.
 
 탭이 많아 탭 표시줄에 다 들어가지 않으면 마우스 휠로 스크롤하세요.
 
-탭의 점은 아직 보지 않은 내용이 있음을 나타냅니다. 탭을 열면 점이 사라집니다. 스크립트나 에이전트가 짧은 상태와 진행률을 탭에 표시할 수도 있습니다([탭 안에서 쓰는 명령](/docs/cli/inside-a-tab/) 참고).
+탭의 점은 아직 보지 않은 내용이 있음을 나타냅니다. 탭을 열면 점이 사라집니다. 스크립트나 에이전트가 짧은 상태 문구와 진행률을 탭에 표시할 수도 있습니다([탭 안에서 쓰는 명령](/docs/cli/inside-a-tab/) 참고).
 
 ## 탭 이름 바꾸기 {#rename-a-tab}
 
 에이전트나 터미널 탭을 두 번 클릭하고, 이름을 입력한 다음 `Enter`를 누르세요. 다른 탭의 이름은 표시하는 내용에 따라 정해지므로 바꿀 수 없습니다.
 
-새 에이전트 탭에는 `Agent Gabe`처럼 자동으로 만든 이름이 붙습니다. 에이전트가 계획을 저장하면 탭 이름이 그 계획의 제목으로 바뀝니다. 사용자가 직접 입력한 이름은 LeapMux가 전혀 바꾸지 않습니다.
+새 에이전트 탭에는 `Agent Gabe`처럼 자동으로 만든 이름이 붙습니다. 에이전트가 계획을 저장하면 탭 이름이 그 계획의 제목으로 바뀝니다. 사용자가 직접 입력한 이름은 LeapMux가 절대 바꾸지 않습니다.
 
 ## 탭 닫기 {#close-a-tab}
 
@@ -50,8 +50,8 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 | 대화 상자 | 열리는 경우 |
 | --- | --- |
 | **Close Tab** | 에이전트가 아직 작업 중이거나, 터미널에서 아직 프로그램이 실행 중입니다. |
-| **Close Last Tab** | worktree의 마지막 탭이거나, 잃을 수 있는 작업이 있는 브랜치의 마지막 탭입니다. [Checkout의 마지막 탭 닫기](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout)를 참고하세요. |
-| **Close Tabs** | 탭에 [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)이 있거나, 탭이 있는 tile을 닫습니다. |
+| **Close Last Tab** | Worktree의 마지막 탭이거나, 잃을 수 있는 작업이 있는 브랜치의 마지막 탭입니다. [Checkout의 마지막 탭 닫기](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout)를 참고하세요. |
+| **Close Tabs** | 탭에 [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)이 있거나, 탭이 있는 tile을 닫을 때입니다. |
 
 {{< screenshot src="busy-tab-close-dialog" alt="This agent is still working. Closing the tab stops it.라는 문구와 Cancel, Close Anyway 버튼이 있는 Close Tab 대화 상자" caption="LeapMux는 작업 중인 에이전트를 중지하기 전에 확인을 요청합니다." >}}
 
@@ -68,7 +68,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - `⇧⌘T` / `Ctrl+Shift+T`를 누르세요. 웹 브라우저는 이 키를 자체 기능에 사용하므로, 웹 브라우저에서는 메뉴를 사용하세요.
 - 탭을 닫은 뒤 5초 동안 표시되는 메시지에서 **Undo**를 클릭하세요. 이 메시지는 LeapMux가 대화 상자 없이 탭을 닫은 경우에만 표시됩니다.
 
-같은 방법을 다시 사용하면 그 전에 닫은 탭이 열립니다. 목록은 브라우저마다 따로 있으며, workspace마다 마지막으로 닫은 탭 20개를 최대 30일 동안 보관합니다.
+같은 방법을 다시 사용하면 그 전에 닫은 탭이 열립니다. 목록은 브라우저마다 따로 있으며, workspace마다 최근에 닫은 탭 20개를 최대 30일 동안 보관합니다.
 
 | 닫은 탭 | 다시 열리는 내용 |
 | --- | --- |

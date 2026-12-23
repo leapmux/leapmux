@@ -4,7 +4,7 @@ description: "Laden Sie LeapMux Desktop für macOS, Windows oder Linux herunter,
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: e181d8f005d990022b333212d628369e022fc1d8
+source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
 ---
 
 ## Aus einer Archivdatei installieren {#install-from-an-archive}
@@ -13,7 +13,7 @@ Eine Archivdatei enthält den Befehl `leapmux` für ein bestimmtes System. Verwe
 
 {{< tabs >}}
 {{< tab name="macOS und Linux" selected=true >}}
-1. Entpacken Sie die Archivdatei im Download-Ordner und wechseln Sie in ihren Ordner:
+1. Entpacken Sie die Archivdatei im Download-Ordner und wechseln Sie in den entpackten Ordner:
 
    ```sh
    tar -xzf leapmux_<version>_<os>_<arch>.tar.gz
@@ -32,7 +32,7 @@ Eine Archivdatei enthält den Befehl `leapmux` für ein bestimmtes System. Verwe
 LeapMux startet jedes Mal aus diesem Ordner. Löschen Sie den Ordner daher nicht. Um LeapMux zu stoppen, führen Sie `./leapmux down` aus.
 {{< /tab >}}
 {{< tab name="Windows" >}}
-1. Entpacken Sie die Archivdatei im Download-Ordner und wechseln Sie in ihren Ordner:
+1. Entpacken Sie die Archivdatei im Download-Ordner und wechseln Sie in den entpackten Ordner:
 
    ```powershell
    Expand-Archive .\leapmux_<version>_windows_amd64.zip -DestinationPath .\leapmux
@@ -81,7 +81,7 @@ docker run -d --name leapmux \
 
 Öffnen Sie `http://127.0.0.1:4327` und erstellen Sie das Administratorkonto. Die erste Person, die eine neue Installation öffnet, erhält dieses Konto. Erstellen Sie es daher, bevor Sie Verbindungen von anderen Computern zulassen.
 
-Das Image enthält keinen Coding-Agent, daher zeigt LeapMux „No agents available“ (keine Agents verfügbar), bis Sie einen hinzufügen. Die Seite [In einem Container ausführen](/docs/self-hosting/containers/) erklärt, wie das geht, und behandelt Aktualisierungen, Benutzer und einen Server für ein Team.
+Das Image enthält keinen Coding-Agent, daher zeigt LeapMux „No agents available“ (keine Agents verfügbar), bis Sie einen hinzufügen. Die Seite [In einem Container ausführen](/docs/self-hosting/containers/) erklärt, wie das geht, und behandelt Aktualisierungen, den Benutzer des Containers und einen Server für ein Team.
 
 ## Nächste Schritte {#next-steps}
 

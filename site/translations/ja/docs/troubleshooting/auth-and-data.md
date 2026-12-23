@@ -6,13 +6,13 @@ weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 ---
 
-このページでは、サインインできない場合、アプリがアクセス権を失った場合、データが見つからない場合の対処方法を説明します。一部の対処には、Hubの管理者が必要です。管理者は、「[稼働中のHubを管理する](/docs/self-hosting/admin-cli/)」で説明しているとおり、任意のコンピューターで`leapmux admin`コマンドを実行します。
+このページでは、サインインできない場合、アプリがアクセス権を失った場合、データが見つからない場合の対処方法を説明します。一部の対処は、Hubの管理者に依頼する必要があります。管理者は、「[稼働中のHubを管理する](/docs/self-hosting/admin-cli/)」で説明しているとおり、任意のコンピューターで`leapmux admin`コマンドを実行します。
 
 ## Hubがパスワードを拒否する {#the-hub-refuses-my-password}
 
 `invalid credentials`というメッセージが表示されます。ユーザー名とパスワードのどちらが間違っているかを、Hubは示しません。
 
-1. ユーザー名を確認します。使われる文字は、小文字、数字、ハイフンだけです。これまで常にパスキーまたはプロバイダーでサインインしていた場合は、アカウントにパスワードがないことがあります。以前と同じ方法でサインインします。
+1. ユーザー名を確認します。使われる文字は、英小文字、数字、ハイフンだけです。これまで常にパスキーまたはプロバイダーでサインインしていた場合は、アカウントにパスワードがないことがあります。以前と同じ方法でサインインします。
 2. ページに**Can't sign in?**\ が表示されている場合は、それをクリックし、メールで[アカウントを回復](/docs/preferences/account/#recover-your-account)します。
 3. 表示されていない場合は、新しいパスワードを管理者に依頼します。管理者は`leapmux admin user reset-password <user>`を実行します。この操作を行うと、すべてのブラウザーとアプリからサインアウトされ、パスキーが削除されます。
 
@@ -22,13 +22,13 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 
 ## サインインした後、サインインページが再び表示される {#after-i-sign-in-the-sign-in-page-appears-again}
 
-`secure_cookies`の設定がオンになっていますが、Hubを`http://`で開いています。そのため、ブラウザーがCookieを拒否します。Hubを`https://`で開いてください。HubがHTTPSに対応していない場合は、[リバースプロキシ](/docs/self-hosting/reverse-proxy/)をセットアップしてください。
+`secure_cookies`の設定がオンになっていますが、Hubを`http://`で開いています。そのため、ブラウザーがCookieを拒否します。Hubを`https://`で開いてください。HubでHTTPSが設定されていない場合は、[リバースプロキシ](/docs/self-hosting/reverse-proxy/)をセットアップしてください。
 
 ## 最初の管理者を作成するよう求められる {#leapmux-asks-me-to-create-the-first-administrator}
 
 「Welcome to LeapMux」というページは、Hubにアカウントがないことを示します。
 
-- **Hubが新しい場合:** フォームに入力してください。このアカウントが管理者になります。そのため、ほかの人がHubに接続できるようになる前に作成してください。
+- **新規のHubの場合:** フォームに入力してください。このアカウントが管理者になります。そのため、ほかの人がHubに接続できるようになる前に作成してください。
 - **以前はHubにアカウントがあった場合:** Hubが空のデータディレクトリで起動しています。アカウントを作成しないでください。「[再起動後にworkspaceとアカウントがなくなった](#my-workspaces-and-accounts-are-gone-after-a-restart)」を参照してください。
 
 ## アカウントを作成できない {#i-cannot-create-an-account}
@@ -53,10 +53,10 @@ Hubがメールを送信する設定になっているため、LeapMuxを使う�
 | 症状 | 理由 | 対処方法 |
 | --- | --- | --- |
 | **Passkey**が無効で、安全なページについての説明が表示される | アドレスが`http://`で始まっています。 | Hubを`https://`で開くか、`http://localhost`で開いてください。 |
-| **Passkey**がない、または`origin is not allowed for passkey ceremonies`というメッセージが表示される | `public_url`のアドレスとは別のアドレスでHubを開いています。 | そのアドレスでHubを開いてください。設定が間違っている場合は、管理者が修正します: `leapmux admin settings set public_url https://hub.example.com` |
+| **Passkey**がない、または`origin is not allowed for passkey ceremonies`というメッセージが表示される | `public_url`のアドレスとは別のアドレスでHubを開いています。 | 設定されたアドレスでHubを開いてください。設定が間違っている場合は、管理者が修正します: `leapmux admin settings set public_url https://hub.example.com` |
 | **Passkey**がなく、アドレスがIPアドレスである | パスキーにはホスト名が必要です。`127.0.0.1`もIPアドレスです。 | Hubにホスト名を付けてください。自分のコンピューターでは、`http://localhost:<port>`を使用してください。 |
 | LeapMux Desktopに**Passkey**がない | デスクトップアプリでは、パスキーを使えません。 | **Sign In with Your Browser**をクリックしてください。 |
-| Soloモードで**Passkey**がない | Soloモードにあるのは、パスワードだけです。 | パスワードを使用してください。 |
+| Soloモードで**Passkey**がない | Soloモードで使えるのは、パスワードだけです。 | パスワードを使用してください。 |
 
 ## パスキーが使えなくなった {#my-passkey-does-not-work-any-more}
 
@@ -68,13 +68,13 @@ Hubがメールを送信する設定になっているため、LeapMuxを使う�
 
 | 症状 | 対処方法 |
 | --- | --- |
-| プロバイダーのボタンがない | 管理者が`leapmux admin idp list`を確認します。プロバイダーが無効になっているか、誰も追加していない可能性があります。 |
+| プロバイダーのボタンがない | 管理者が`leapmux admin idp list`で確認します。プロバイダーが無効になっているか、まだ追加されていない可能性があります。 |
 | `sign-up is disabled; no existing account linked to this identity` | このプロバイダーのアカウントに対応するLeapMuxのアカウントがありません。管理者が[アカウントを作成または連携](/docs/self-hosting/sign-in-providers/#if-something-goes-wrong)します。 |
 | **Complete Sign Up**で`invalid or expired signup token`と表示される | ユーザー名を選べる時間は5分間です。サインインページからやり直してください。 |
 | `a different browser started this sign-in` | サインインを始めたブラウザーで、サインインを完了してください。 |
 | プロバイダーのページに、リダイレクトアドレスに関するエラーが表示される | 管理者が[コールバックアドレス](/docs/self-hosting/sign-in-providers/#the-provider-shows-an-error-about-the-redirect-address)を修正します。 |
 
-Hubを再起動すると、完了していないサインインはすべて終了します。サインインページからやり直してください。
+Hubを再起動すると、完了していないサインインはすべて無効になります。サインインページからやり直してください。
 
 ## 何度も本人確認を求められる {#leapmux-asks-again-and-again-to-verify-my-identity}
 
@@ -103,7 +103,7 @@ leapmux admin settings set public_url https://hub.example.com
 
 `this app was not granted the ... permission`または`permission_denied`というメッセージが表示されます。
 
-**`leapmux`コマンドの場合:** もう一度サインインし、必要な権限をすべて指定してください。新しいサインインは、以前のサインインを置き換えます。そのため、これまで許可されていた権限も指定してください。その権限は、`leapmux auth status`で確認できます。
+**`leapmux`コマンドの場合:** もう一度サインインし、必要な権限をすべて指定してください。新しくサインインすると、以前のサインインは置き換えられます。そのため、これまで許可されていた権限も指定してください。その権限は、`leapmux auth status`で確認できます。
 
 ```bash
 leapmux auth login --hub <url> --scope "<permissions>"
@@ -113,7 +113,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 - `admin:`で始まる権限は、管理者ではないアカウントでは何の効果もありません。
 - `the application owner disabled identity verification for this credential`は、このアプリに機密性の高い操作が許可されていないことを示します。アプリの所有者は、[これを許可](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)できます。Hub全体のアプリの場合、所有者は管理者です。
-- `this credential cannot verify your identity`は、アプリ、スクリプト用のトークン、またはタブに、この操作が許可されていないことを示します。ブラウザーで操作するか、`leapmux auth login`を実行した後に、LeapMuxの外にあるターミナルで操作してください。
+- `this credential cannot verify your identity`は、アプリ、スクリプト用のトークン、またはタブに、この操作が許可されていないことを示します。ブラウザーで操作するか、LeapMuxの外にあるターミナルで`leapmux auth login`を実行してから操作してください。
 - LeapMuxのタブで実行するコマンドは、自分のターミナルで実行する同じコマンドよりも、[許可される操作が少なくなります](/docs/cli/inside-a-tab/)。
 
 ## アプリがアクセス権を失った（`invalid_grant`） {#an-app-lost-its-access-invalid_grant}
@@ -122,7 +122,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 | テキスト | 理由 |
 | --- | --- |
-| `token revoked` | 誰かがアプリの接続を解除したか、管理者がアプリを廃止したか、アカウントのパスワードが変更されたか、アプリが{{< duration refresh-token >}}にわたってアクセス権を更新しませんでした。 |
+| `token revoked` | 誰かがアプリの接続を解除した、管理者がアプリを廃止した、アカウントのパスワードが変更された、またはアプリが{{< duration refresh-token >}}アクセス権を更新しなかったことが原因です。 |
 | `refresh reuse detected; token revoked` | 2つのプログラムが、同じ認証情報を使用しました。たとえば、認証情報のファイルがコピーされた場合です。自分でコピーしていないのであれば、ほかの誰かがコピーしています。コンピューターごとに、個別にサインインしてください。 |
 | `this credential reached its maximum lifetime` | アクセス権の取得から{{< duration absolute-cap >}}が経過しました。 |
 | `code expired or already consumed` | サインインに{{< duration authorization-code-ttl >}}を超える時間がかかったか、プログラムがコードを2回使用しました。 |
@@ -133,7 +133,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 ## 再起動後にworkspaceとアカウントがなくなった {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
-Hubが別のデータディレクトリで起動したか、コンテナーがデータを失いました。多くの場合、以前のデータはまだ残っています。
+Hubが別のデータディレクトリで起動したか、コンテナーのデータが失われました。多くの場合、以前のデータはまだ残っています。
 
 1. Hubを停止します。空のHubにアカウントを作成しないでください。
 2. Hubが現在使用しているデータディレクトリを調べます。`leapmux daemon hub status`が出力するコマンドには、`--data-dir`の後にそのディレクトリが含まれています。コンテナーの場合は、`docker inspect <container>`でボリュームを確認できます。

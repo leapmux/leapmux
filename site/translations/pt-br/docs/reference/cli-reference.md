@@ -3,7 +3,7 @@ title: "Referência da CLI"
 description: "Consulte o que vale para todos os comandos do leapmux: nomes curtos, opções globais, códigos de saída, seleção do Hub, variáveis de ambiente e arquivos."
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 Esta página reúne as informações que valem para todos os comandos do `leapmux`. Para conhecer os argumentos e as opções de um comando, use a [Referência de comandos](/docs/reference/commands/). Para aprender a usar o comando, comece pela página [Usar a linha de comando](/docs/cli/cli-guide/).
@@ -83,7 +83,7 @@ Todos os comandos usam estes códigos de saída. Com `--json`, um comando que fa
 | 5 | `agent_waiting` | O agente aguarda uma resposta; por isso, sua mensagem não foi enviada. | Rode `leapmux agent requests`. |
 | 5 | `browser_refused` | O Worker recusou um comando `browser`. | Leia o motivo na mensagem. |
 | 5 | `conflict` | `git branch delete` ou `worktree remove`: a exclusão causaria a perda de commits ou de alterações sem commit. | Mantenha o trabalho ou verifique-o e passe `--force`. |
-| 5 | `conflict` | `file put` ou `file get`: o destino já existe. `worker exec`: o arquivo de status já existe. `worktree preview` ou `verify`: um checkout mudou, ou falta `--allow-transfer`. `worktree overlap --fail-on conflict`: não foi possível testar todos os merges. `worktree forget`: a execução ainda pode estar ativa. | Escolha outro arquivo ou decida o que a mensagem pede. |
+| 5 | `conflict` | `file put` ou `file get`: o destino já existe. `worker exec`: o arquivo de status já existe. `worktree preview` ou `verify`: um checkout mudou, ou falta `--allow-transfer`. `worktree overlap --fail-on conflict`: não foi possível testar todos os merges. `worktree forget`: a execução ainda pode estar ativa. | Escolha outro arquivo ou tome a decisão que a mensagem pede. |
 | 6 | `timeout`, `not_found`, `conflict` ou nenhum erro | Uma espera terminou antes que a condição fosse atendida. Com `not_found`, a aba foi fechada, ou alguém removeu a mensagem. Com `conflict`, nenhuma resposta correspondeu ao esquema. | Verifique o agente ou o terminal. |
 | 7 | `worker_offline`, `unavailable` | O Hub ou o Worker não está disponível no momento. `retryable` é `true`. | Tente novamente mais tarde. |
 | 7 | | `worktree overlap`, `verify` ou `cancel`: o resultado não abrange todos os checkouts ou todas as máquinas. | Verifique a cobertura no resultado. |
@@ -133,15 +133,15 @@ Um comando que roda em um único Worker usa a primeira destas origens:
 | Comando | O que faz |
 |---|---|
 | `daemon <mode> start` | Instala o serviço se ele não existir, inicia-o e aguarda até que ele esteja pronto |
-| `daemon <mode> stop` | Interrompe o serviço e aguarda até que ele pare |
-| `daemon <mode> restart` | Interrompe-o e o inicia novamente como um serviço |
+| `daemon <mode> stop` | Encerra o serviço e aguarda até que ele pare |
+| `daemon <mode> restart` | Encerra-o e o inicia novamente como um serviço |
 | `daemon <mode> status` | Exibe o estado, o endereço e a última falha |
 | `daemon <mode> logs` | Exibe o log da última inicialização. `-f` o acompanha. |
 | `daemon <mode> enable` | Instala o serviço para a inicialização no login ou com o sistema e não o inicia |
-| `daemon <mode> disable` | Remove o serviço. Interrompa-o antes. |
+| `daemon <mode> disable` | Remove o serviço. Pare-o antes. |
 | `daemon <mode> run` | Roda o modo em primeiro plano, sem um serviço, para um contêiner |
 | `daemon worker register` | Registra este computador como um Worker e não o inicia |
-| `daemon worker deregister` | Remove o registro do Worker interrompido neste computador |
+| `daemon worker deregister` | Remove o registro do Worker parado neste computador |
 | `daemon worker cross-worker-pins` | Lista e remove as chaves de outros Workers que este Worker salvou |
 | `daemon worker browser` | Instala e verifica o navegador para as abas de navegador |
 
@@ -168,7 +168,7 @@ Um comando que roda em um único Worker usa a primeira destas origens:
 
 | Comando | Qual Worker | Onde rodar |
 |---|---|---|
-| `leapmux daemon worker deregister` | O Worker deste computador | Nesse computador, depois de interromper o Worker. O comando também exclui as credenciais salvas e mantém as conversas. |
+| `leapmux daemon worker deregister` | O Worker deste computador | Nesse computador, depois de parar o Worker. O comando também exclui as credenciais salvas e mantém as conversas. |
 | `leapmux worker deregister <worker>` | Um dos seus Workers | Em qualquer lugar, com o seu próprio login |
 | `leapmux admin worker deregister <worker>` | O Worker de qualquer usuário | Fora de uma aba, como administrador |
 
@@ -184,12 +184,12 @@ Um comando que roda em um único Worker usa a primeira destas origens:
 | `LEAPMUX_CONTROL_STATE_DIR` | A pasta somente dos logins e das chaves |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Com qualquer valor, o comando nunca faz uma pergunta e não mostra nenhuma animação de progresso. Ele falha quando precisa de uma resposta. Uma aba de agente e `CI=true` têm o mesmo efeito. |
 | `LEAPMUX_FOCUS_NEW` | `1` mostra cada nova aba imediatamente, e `0` a abre em segundo plano. `--focus` e `--no-focus` têm precedência. |
-| `LEAPMUX_NO_CONTROL_HANDOFF` | Com qualquer valor, o `leapmux` em uma aba roda ele mesmo cada comando. Sem essa variável, outra versão repassa o comando para a versão da aba. |
+| `LEAPMUX_NO_CONTROL_HANDOFF` | Com qualquer valor, o `leapmux` em uma aba roda cada comando por conta própria. Sem essa variável, outra versão repassa o comando para a versão da aba. |
 | `NO_COLOR`, `CLICOLOR_FORCE` | Desativam ou ativam as cores quando `--color` é `auto` |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | Mudam o local das [pastas do LeapMux](#files-and-directories). Cada valor precisa ser um caminho completo. |
 | `LEAPMUX_RUNTIME_DIR` | A pasta dos sockets. Defina um caminho curto quando o LeapMux informar que o caminho de um socket é longo demais. |
 
-**Para separar um script do seu próprio login, defina somente `LEAPMUX_CONTROL_CONFIG_DIR`, com uma nova pasta.** `LEAPMUX_CONTROL_STATE_DIR` não é suficiente: nesse caso, o comando ainda lê o seu próprio `context.json`. Se você salvou um Hub nesse arquivo, o comando usa esse Hub, e não o do novo login.
+**Para separar um script do seu próprio login, defina somente `LEAPMUX_CONTROL_CONFIG_DIR`, apontando para uma nova pasta.** `LEAPMUX_CONTROL_STATE_DIR` não é suficiente: nesse caso, o comando ainda lê o seu próprio `context.json`. Se você salvou um Hub nesse arquivo, o comando usa esse Hub, e não o do novo login.
 
 ### Variáveis em uma aba {#variables-in-a-tab}
 
@@ -261,7 +261,7 @@ O LeapMux mantém os próprios arquivos para a sua conta do sistema operacional 
 | `<data>/lifecycle/` | Bloqueios e o estado do serviço em execução. Não edite esse conteúdo. |
 | `<state>/<mode>/service.yaml` | As configurações salvas do serviço |
 | `<state>/<mode>/logs/` | Os logs da inicialização atual e das dez anteriores |
-| `<state>/<mode>/pending-registration.json` | Um registro que não foi concluído, com chaves privadas. O LeapMux o exclui quando o registro é bem-sucedido ou quando o Hub recusa a chave. |
+| `<state>/<mode>/pending-registration.json` | Um registro que não foi concluído, com chaves privadas. O LeapMux o exclui quando o registro é bem-sucedido ou quando o Hub recusa o registro. |
 | `<state>/<mode>/cross-worker-pins.json` | As chaves de outros Workers em que este Worker confia |
 | `<runtime>/…/hub.sock`, `endpoints.json` | O socket local de um serviço em execução e os endereços dele |
 

@@ -9,26 +9,26 @@ source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
 如果權限模式不允許某個動作，代理程式在執行之前會先詢問您。本頁說明新的代理程式不經詢問就會做哪些事、如何變更這項行為，以及如何回應代理程式。
 
 {{< callout type="warning" >}}
-Worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業系統帳號執行。如果代理程式不會詢問，本身也沒有沙盒，就能讀取、變更與傳送您能存取的所有內容。
+worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業系統帳號執行。如果代理程式不會詢問，本身也沒有沙盒，就能讀取、變更與傳送您能存取的所有內容。
 {{< /callout >}}
 
 ## 新的代理程式可以做什麼 {#what-a-new-agent-can-do}
 
-除非您選擇其他模式，否則新的代理程式會以下列其中一種模式啟動。LeapMux 絕不會自行選取 **Bypass permissions**。不過，有兩個代理程式仍會不經詢問就執行工作：Pi 一律如此；OpenCode 則是在您將 **Permissions** 設為 **Ask Before Changes**，或撰寫會要求詢問的規則之前如此。
+除非您選擇其他模式，否則新的代理程式會以下列其中一種模式啟動。LeapMux 絕不會自行選取 **Bypass permissions**。不過，有 2 種代理程式仍會不經詢問就執行工作：Pi 一律如此；OpenCode 則要等到您將 **Permissions** 設為 **Ask Before Changes**，或撰寫會要求詢問的規則後，才會詢問。
 
 {{< agent-start-modes >}}
 
 如果您安裝的 Claude Code 或 GitHub Copilot 拒絕此表格中的模式，代理程式會以 **Default** 或 **Manual** 啟動，這兩種模式會更常詢問您。[繼續先前的工作階段](/docs/agents/restart-and-fork/#resume-an-old-session)時，也可能以其他模式啟動。
 
-## 選擇代理程式詢問的程度 {#choose-how-much-the-agent-asks}
+## 選擇代理程式的詢問頻率 {#choose-how-much-the-agent-asks}
 
-每個代理程式對其模式都有自己的名稱。對於具有這類模式的每個代理程式，LeapMux 會加上兩個名稱一致的捷徑：**Smart permissions** 與 **Bypass permissions**。
+各種代理程式的模式名稱並不相同。只要代理程式具有這類模式，LeapMux 就會加上名稱統一的兩個捷徑：**Smart permissions** 與 **Bypass permissions**。
 
 | 選擇 | 不經詢問就會執行的動作 | 適用情況 |
 | --- | --- | --- |
 | 會詢問的模式，例如 **Default** 或 **Manual** | 代理程式的規則允許的動作 | 您想查看每個有風險的動作。 |
 | **Smart permissions** | 代理程式的安全檢查判定為安全的動作 | 您想減少核准要求。 |
-| **Bypass permissions** | 所有動作 | 代理程式在容器中工作，或在您可以承受損失的機器上工作。 |
+| **Bypass permissions** | 所有動作 | 代理程式在容器中工作，或在失去也無妨的機器上工作。 |
 | Plan 模式 | 讀取檔案，以及撰寫計畫 | 您想在代理程式變更檔案之前先看到計畫。 |
 
 - 並非每個代理程式都有 **Smart permissions**。[功能矩陣](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut)列出哪些代理程式有此功能。這項檢查是代理程式的一部分，經常會使用模型，而模型可能會判斷錯誤，也可能會消耗 token。
@@ -58,7 +58,7 @@ Worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
 - 若要拒絕並說明原因，請在 composer 中輸入原因，然後按一下 **Send Feedback**。
 - 若要改為停止回合，請按一下核准要求角落的方形 **Interrupt** 按鈕。
 
-除了這些按鈕，許多核准要求也會顯示減號、**Smart** 與 **Bypass**。**Smart** 與 **Bypass** 會在您核准的同時變更工作階段的模式。減號（**Unchanged**）則會維持原有模式。
+在這些按鈕旁，許多核准要求還會顯示減號、**Smart** 與 **Bypass**。**Smart** 與 **Bypass** 會在您核准的同時變更工作階段的模式。減號（**Unchanged**）則會維持原有模式。
 
 如果代理程式沒有提供拒絕動作的方式，LeapMux 會顯示 **Cancel**。此按鈕會拒絕該動作並結束回合。
 
@@ -126,10 +126,10 @@ leapmux agent deny <agent> --message "Run the unit tests only"
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
-- **啟用 Clear Context 後，LeapMux 不傳送您的核准：**\ LeapMux 無法讀取代理程式的計畫。如果以新的脈絡開始工作，其中不會包含該計畫。請停用 **Clear Context**，然後再次核准計畫。
+- **啟用 Clear Context 後，LeapMux 沒有傳送您的核准：**\ LeapMux 無法讀取代理程式的計畫。如果以新的脈絡開始工作，其中不會包含該計畫。請停用 **Clear Context**，然後再次核准計畫。
 - **沒有 Smart permissions：**\ 您的代理程式未提供此功能，或是您的帳號或其管理員不允許使用。
 - **代理程式沒有繼續，也沒有顯示核准要求：**\ 可能有其他代理程式或子代理程式正在等待您。側邊欄會顯示哪個分頁需要您處理。請參閱[管理 workspace](/docs/workspace/workspaces/)。
-- **macOS 要求存取資料夾：**\ 這項詢問來自 macOS，而不是代理程式。如需如何一次處理完畢的說明，請參閱[安裝 LeapMux](/docs/getting-started/installation/)。
+- **macOS 要求存取資料夾：**\ 這項詢問來自 macOS，而不是代理程式。如需一次處理完畢的方法，請參閱[安裝 LeapMux](/docs/getting-started/installation/)。
 
 ## 相關頁面 {#related}
 

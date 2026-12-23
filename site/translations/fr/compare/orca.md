@@ -29,14 +29,14 @@ Les deux outils exécutent des agents sur votre ordinateur, configurent une mach
 - Vous souhaitez un éditeur, des notes sur les lignes d’un diff, les pull requests ou des plugins dans la même application.
 - Vous souhaitez qu’un nouveau worktree exécute un script de préparation, ou reçoive des fichiers ignorés comme `.env`. LeapMux crée le worktree uniquement à partir de Git.
 - Vous avez besoin d’une licence open source. Orca est sous licence MIT, tandis que LeapMux est un logiciel à [code source disponible (source-available)](/docs/reference/legal/).
-- Vous souhaitez un produit publié en version stable et soutenu par une large communauté. LeapMux est encore une préversion.
+- Vous souhaitez un produit publié en version stable et soutenu par une large communauté. LeapMux est un logiciel en préversion.
 
 ## Quand choisir LeapMux {#choose-leapmux-when}
 
 - Vos agents s’exécutent sur une machine située derrière un NAT, et vous souhaitez y accéder depuis n’importe quel navigateur sans VPN. Orca dispose aussi d’un client web, mais celui-ci a besoin d’un accès réseau au serveur Orca, par exemple via Tailscale.
 - Vous souhaitez héberger vous-même le relais. Orca dispose aussi d’un relais chiffré de bout en bout. Ce relais est exploité par Orca, nécessite un compte Orca et n’est utilisé que par l’application pour téléphone.
 - Vos agents s’exécutent sur des hôtes SSH, et vous souhaitez y retrouver la même discussion que sur votre propre ordinateur. Dans Orca, une discussion sur un hôte SSH est une vue du terminal de l’agent, et non sa discussion structurée.
-- Vous souhaitez que les approbations soient activées pour un nouvel agent. Orca démarre la plupart des agents sans demandes d’approbation, et un paramètre permet de modifier ce comportement. LeapMux ne désactive jamais les approbations de lui-même, mais [quelques agents](/docs/agents/permissions/#what-a-new-agent-can-do), comme Pi, ne demandent jamais d’approbation.
+- Vous souhaitez que les approbations soient activées pour un nouvel agent. Orca démarre la plupart des agents sans demandes d’approbation, et un paramètre permet de modifier ce comportement. LeapMux ne désactive jamais les approbations de lui-même, mais [quelques agents](/docs/agents/permissions/#what-a-new-agent-can-do), comme Pi, ne demandent jamais votre accord.
 - Vous souhaitez que plusieurs personnes utilisent un même serveur, chacune avec ses propres identifiants et ses workspaces privés.
 - Vous ne souhaitez aucun rapport d’utilisation. Orca envoie des événements d’utilisation du produit, sauf si vous désactivez cette fonction, tandis que LeapMux n’en envoie aucun.
 - Vous souhaitez savoir, avant de commencer, ce qui fonctionne avec chaque agent. Chaque cellule de la [Matrice des fonctionnalités des agents](/docs/reference/agent-feature-matrix/) s’appuie sur un test de bout en bout réussi.

@@ -57,13 +57,13 @@ Ejecute estos comandos desde una pestaña de agente o de terminal en LeapMux. Su
 
    Cada acción muestra lo que provocó: una navegación, una página nueva, un cuadro de diálogo, un error de la consola o una solicitud fallida.
 
-4. Espere el resultado. El comando termina con `0` cuando la página muestra el texto y con `6` si no aparece en 30 segundos.
+4. Espere el resultado. El comando termina con el código `0` cuando la página muestra el texto y con el código `6` si no aparece en 30 segundos.
 
    ```sh
    leapmux browser wait --text "Saved"
    ```
 
-Una referencia es válida hasta que su página o su marco pasa a otra dirección. A partir de ese momento, un comando con la referencia antigua termina con `4`. Obtenga una instantánea nueva.
+Una referencia es válida hasta que su página o su marco pase a otra dirección. A partir de ese momento, un comando con la referencia antigua termina con el código `4`. Obtenga una instantánea nueva.
 
 En lugar de una referencia, puede indicar un selector CSS, como `css=.save-bar`, o un punto de la página visible, como `120,340`.
 
@@ -92,7 +92,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 ## Pedir ayuda al usuario {#ask-the-user-for-help}
 
 {{< callout type="warning" >}}
-**El agente puede leer un inicio de sesión que realiza el usuario.** `leapmux browser network show <request-id> --bodies` guarda los datos que envió la página, también los de las solicitudes que la página hizo mientras el usuario tenía el control. Una solicitud de inicio de sesión puede contener una contraseña, y la dirección de una solicitud también puede contenerla. `network show` solo oculta los valores de los encabezados `Cookie`, `Set-Cookie`, `Authorization` y `Proxy-Authorization`. Una instantánea oculta el contenido de un campo de contraseña hasta que la página lo muestra como texto. Esto evita accidentes, pero no detiene a un agente: después de que el usuario devuelve el control, `eval` y el endpoint de CDP pueden leer la página y su sesión.
+**El agente puede leer los datos de un inicio de sesión que realiza el usuario.** `leapmux browser network show <request-id> --bodies` guarda los datos que envió la página, también los de las solicitudes que la página hizo mientras el usuario tenía el control. Una solicitud de inicio de sesión puede contener una contraseña, y la dirección de una solicitud también puede contenerla. `network show` oculta solo los valores de los encabezados `Cookie`, `Set-Cookie`, `Authorization` y `Proxy-Authorization`. Una instantánea oculta el contenido de un campo de contraseña hasta que la página lo muestra como texto. Esto evita accidentes, pero no detiene a un agente: después de que el usuario devuelve el control, `eval` y el endpoint de CDP pueden leer la página y su sesión.
 {{< /callout >}}
 
 Un agente puede ceder al usuario el control de su pestaña de navegador para un inicio de sesión, un CAPTCHA o un pago:
@@ -101,13 +101,13 @@ Un agente puede ceder al usuario el control de su pestaña de navegador para un 
 leapmux browser handoff "Sign in to the staging site, then hand the tab back" --wait --timeout 2m
 ```
 
-El usuario recibe una notificación y ve el mensaje en la pestaña de navegador. El comando termina cuando el usuario hace clic en **Hand Back**. Si no hay respuesta, termina con `6` después de dos minutos, y el usuario conserva el control de la pestaña. Vuelva a esperar con este comando:
+El usuario recibe una notificación y ve el mensaje en la pestaña de navegador. El comando termina cuando el usuario hace clic en **Hand Back**. Si no hay respuesta, termina con el código `6` después de dos minutos, y el usuario conserva el control de la pestaña. Vuelva a esperar con este comando:
 
 ```sh
 leapmux browser wait --agent-control --timeout 2m
 ```
 
-Mientras el usuario controla la pestaña, los comandos que usan la página terminan con `5` (`browser_refused`). Los comandos que solo leen la página, toman una captura de pantalla o graban la pestaña siguen funcionando.
+Mientras el usuario controla la pestaña, los comandos que usan la página terminan con el código `5` (`browser_refused`). Los comandos que solo leen la página, toman una captura de pantalla o graban la pestaña siguen funcionando.
 
 ## Leer un elemento seleccionado por el usuario {#read-an-element-that-the-user-picked}
 
@@ -121,7 +121,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 ## Elegir la pestaña de navegador {#choose-the-browser-tab}
 
-- **Pestaña predeterminada:** Un comando usa la pestaña de navegador más reciente que abrió el agente o que el usuario le asignó en **To:**. Si no existe ninguna, un comando que necesita una pestaña termina con `4`. Solo `open` crea una pestaña.
+- **Pestaña predeterminada:** Un comando usa la pestaña de navegador más reciente que abrió el agente o que el usuario le asignó en **To:**. Si no existe ninguna, un comando que necesita una pestaña termina con el código `4`. Solo `open` crea una pestaña.
 - **Una segunda pestaña:** `leapmux browser open --new <url>` abre otra. Un subagente comparte la pestaña predeterminada del agente que lo inició. Cuando necesita una propia, la abre con `--new` y, a partir de entonces, ambos indican `--tab`.
 - **Una pestaña concreta:** Añada `--tab <tab>`. `leapmux browser list` muestra los ID de todas las pestañas de navegador que usted tiene en el Worker.
 - **Otro lugar:** `open --tile <tile>` crea la pestaña en un tile, `open --after <tab>` la crea después de otra pestaña, y `open --focus` la pone en primer plano.
@@ -132,7 +132,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 `leapmux browser upload <ref> <path>` entrega un archivo a la página. El agente debe ejecutarse en el Worker del navegador, y el archivo debe estar en el directorio de trabajo de la pestaña del agente. Un archivo puede tener hasta 64 MiB. Un comando acepta como máximo 32 archivos y 128 MiB en total.
 
-`leapmux browser downloads` enumera los archivos que descargó la página. `leapmux browser downloads --save <id>` copia uno dentro de `.leapmux/tmp/browser/` y muestra su ruta. El Worker conserva las descargas hasta que se cierra la pestaña de navegador.
+`leapmux browser downloads` enumera los archivos que descargó la página. `leapmux browser downloads --save <id>` copia uno dentro de `.leapmux/tmp/browser/` y muestra su ruta. El Worker conserva las descargas hasta que se cierre la pestaña de navegador.
 
 ## Conectar Playwright {#connect-playwright}
 
@@ -157,7 +157,7 @@ Fuera de una pestaña, `leapmux browser` actúa en nombre de usted, con su [inic
 
 - Indique la pestaña con `--tab`. Para crear una, use `open` con `--after` o `--tile`.
 - Para usar la página, primero tome el control de la pestaña en la aplicación. Siempre puede leer la página.
-- `leapmux browser window show --tab <tab>` solo funciona en este caso. Muestra la página en una ventana en la pantalla de un Mac.
+- `leapmux browser window show --tab <tab>` funciona solo en este caso. Muestra la página en una ventana en la pantalla de un Mac.
 
 Una aplicación conectada o un token necesita el permiso `browser:read` para leer una página y `browser:write` para usarla. Para subir un archivo, también necesita `file:read`. Una pestaña con `--network` también necesita `tunnel:open`.
 

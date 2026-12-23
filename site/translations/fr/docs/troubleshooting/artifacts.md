@@ -63,7 +63,7 @@ LeapMux affiche **Cannot open the artifact link** (impossible d’ouvrir le lien
 2. Regardez la section **Workers** de la barre latérale gauche, qui répertorie vos machines. Si la machine est hors ligne, démarrez-y LeapMux.
 3. Cliquez sur **Retry**.
 
-Si le lien échoue toujours, recherchez le titre dans la section **Artifacts**. LeapMux peut supprimer un artifact que rien n’utilise : consultez la section [Masquer et supprimer](/docs/workspace/artifacts/#hide-and-delete).
+Si le lien ne s’ouvre toujours pas, recherchez le titre dans la section **Artifacts**. LeapMux peut supprimer un artifact que rien n’utilise : consultez la section [Masquer et supprimer](/docs/workspace/artifacts/#hide-and-delete).
 
 ## Le bouton Message ne trouve pas le message {#the-message-button-does-not-find-the-message}
 

@@ -33,7 +33,7 @@ A página “Welcome to LeapMux” significa que o Hub não tem nenhuma conta.
 
 ## Não consigo criar uma conta {#i-cannot-create-an-account}
 
-A página de login não tem o link **Sign Up**, ou a página informa “Sign-up disabled”. O cadastro fica desativado por padrão. O administrador faz uma destas ações:
+A página de login não tem o link **Sign Up**, ou a página informa “Sign-up disabled”. O cadastro fica desativado por padrão. O administrador executa uma destas ações:
 
 - Cria uma conta para você: `leapmux admin user create <username>`.
 - Abre o cadastro para todos: `leapmux admin settings set signup_enabled true`.
@@ -127,9 +127,9 @@ Permita o acesso do aplicativo novamente. O texto depois de `invalid_grant` info
 | `this credential reached its maximum lifetime` | O acesso foi concedido há {{< duration absolute-cap >}}. |
 | `code expired or already consumed` | O login demorou mais de {{< duration authorization-code-ttl >}}, ou um programa usou o código duas vezes. |
 
-## Um aplicativo não consegue registrar a si mesmo (`403`) {#an-app-cannot-register-itself-403}
+## Um aplicativo não consegue se registrar por conta própria (`403`) {#an-app-cannot-register-itself-403}
 
-`/oauth/register` responde `403` porque o Hub não permite que programas registrem a si mesmos. [Registre o aplicativo manualmente](/docs/preferences/account/#register-your-own-app) ou peça ao administrador que [permita isso](/docs/self-hosting/app-authorization/#let-apps-register-themselves).
+`/oauth/register` responde `403` porque o Hub não permite que programas se registrem por conta própria. [Registre o aplicativo manualmente](/docs/preferences/account/#register-your-own-app) ou peça ao administrador que [permita isso](/docs/self-hosting/app-authorization/#let-apps-register-themselves).
 
 ## Meus workspaces e contas desapareceram após uma reinicialização {#my-workspaces-and-accounts-are-gone-after-a-restart}
 

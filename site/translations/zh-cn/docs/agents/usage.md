@@ -10,7 +10,7 @@ source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
 
 按 `⌘U` / `Ctrl+U` 可将其作为标签页打开。该标签页有三种模式：**Overview**、**Limits** 和 **Sessions**。
 
-{{< video-clip src="usage-dashboard" alt="Usage 标签页：用户在每日图表中隐藏 Cache read，切换到 Limits 查看配额窗口和点数余额，在 Sessions 中展开一个会话以查看其轮次，并从侧边栏打开 Usage Limits 摘要" caption="Overview 显示已使用的用量，Limits 显示剩余的限额，Sessions 显示每段对话。" >}}
+{{< video-clip src="usage-dashboard" alt="Usage 标签页：用户在每日图表中隐藏 Cache read，切换到 Limits 查看配额窗口和点数余额，在 Sessions 中展开一个会话以查看其轮次，并从侧边栏打开 Usage Limits 摘要" caption="Overview 显示已用量，Limits 显示剩余限额，Sessions 显示每段对话。" >}}
 
 ## 查看剩余限额 {#see-how-much-is-left}
 
@@ -27,17 +27,17 @@ source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
 
 {{< screenshot src="usage-limits" alt="Limits 模式下的 Usage 标签页：Claude Code、Codex 和 OpenCode 账户的卡片及其 5 小时和 7 天窗口，以及一项 Codex 点数余额" caption="每个进度条上的细标记表示匀速使用时的用量。进度条超过该标记，说明限额消耗得过快。" >}}
 
-进度条上的细标记表示，如果匀速使用，到目前为止应有的用量。进度条下方的一行显示结果：**Lasts to reset**（足以用到重置），或距离达到限额的剩余时间。**Pace** 按钮用于设置 LeapMux 按一周中的五个工作日计算，还是按全部七天计算。
+进度条上的细标记表示，如果匀速使用，到目前为止应有的用量。进度条下方的一行显示结果：**Lasts to reset**（足以用到重置），或距离达到限额的剩余时间。**Pace** 按钮用于设置 LeapMux 按一周中的 5 个工作日计算，还是按全部 7 天计算。
 
 只有当智能体或其提供方报告限额时，LeapMux 才会显示该限额。使用 API 密钥的智能体没有套餐限额。
 
 launcher 的智能体列表中也会显示该百分比，因此您可以在达到限额之前选择其他智能体。如果选中的智能体接近限额，或将在重置之前达到限额，launcher 还会在消息输入框上方显示该限额。例如，`Claude Code 74% 5h · ~1h 9m` 表示 5 小时窗口已使用 74%，按当前速度，您将在大约 1 小时 9 分钟后达到限额。
 
-## 查看已使用的用量 {#see-what-you-used}
+## 查看已用量 {#see-what-you-used}
 
-选择 **Overview**。它最初显示最近 30 天。使用 **Today**、**7d**、**30d** 或 **Custom…** 更改时间段，并在 **Tokens** 和 **Est. cost** 之间切换。
+选择 **Overview**。默认显示最近 30 天的用量。使用 **Today**、**7d**、**30d** 或 **Custom…** 更改时间段，并在 **Tokens** 和 **Est. cost** 之间切换。
 
-{{< screenshot src="usage-overview" alt="Overview 模式下的 Usage 标签页：最接近的限额、token 总量和智能体列表，以及每天一根堆叠柱形的图表" caption="点击列表中的某个智能体可筛选视图。点击图表下方的某个名称可在柱形中隐藏相应部分。" >}}
+{{< screenshot src="usage-overview" alt="Overview 模式下的 Usage 标签页：最接近上限的限额、token 总量和智能体列表，以及每天一根堆叠柱形的图表" caption="点击列表中的某个智能体可筛选视图。点击图表下方的某个名称可在柱形中隐藏相应部分。" >}}
 
 图表将 token 分为五个部分：
 
@@ -51,7 +51,7 @@ launcher 的智能体列表中也会显示该百分比，因此您可以在达�
 
 **Cache read** 通常是最大的部分。点击图表下方的该名称可将其隐藏，以便更清楚地查看其他部分。
 
-图表下方还有 **Cache hit rate** 和另外四项总计。**Breakdown** 表按模型、机器或项目文件夹列出相同的 token，日历则显示最近八周。
+图表下方还有 **Cache hit rate** 和另外四项总计。**Breakdown** 表按模型、机器或项目文件夹细分上述 token，日历则显示最近 8 周。
 
 ## 查看单段对话 {#look-into-one-conversation}
 
@@ -59,7 +59,7 @@ launcher 的智能体列表中也会显示该百分比，因此您可以在达�
 
 点击 **Jump** 可前往聊天中的某个轮次，点击 **Open Child** 可打开子智能体的标签页。
 
-{{< screenshot src="usage-sessions" alt="Sessions 模式下的 Usage 标签页，其中一个已展开的会话列出了四个轮次及其模型、token、费用和 Jump 按钮" caption="Live tab 标记有打开的标签页的会话。External 标记来自 LeapMux 之外或来自已关闭标签页的会话。" >}}
+{{< screenshot src="usage-sessions" alt="Sessions 模式下的 Usage 标签页，其中一个已展开的会话列出了四个轮次及其模型、token、费用和 Jump 按钮" caption="Live tab 表示会话有打开的标签页。External 表示会话来自 LeapMux 之外，或来自已关闭的标签页。" >}}
 
 ## 包括 LeapMux 之外的会话 {#include-sessions-from-outside-leapmux}
 
@@ -92,7 +92,7 @@ LeapMux 对这些文件只读取，不更改。如需更改您的答案，请打
 
 ## 使用命令行 {#use-the-command-line}
 
-[`leapmux usage`](/docs/reference/commands/usage/) 输出相同的数字。默认时间段为最近七天。
+[`leapmux usage`](/docs/reference/commands/usage/) 输出相同的数字。默认时间段为最近 7 天。
 
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
@@ -102,6 +102,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **卡片显示“Stale”：**\ 该数字已超过 15 分钟未更新。点击 **Refresh**。LeapMux 向同一提供方发出请求的频率最高为每五分钟一次；如果提供方拒绝请求，频率会更低。
-- **机器处于离线状态：**\ LeapMux 会显示其最后已知的数字。如需排除这些数字，请点击筛选器右侧该机器的名称。
+- **卡片显示“Stale”：**\ 该数字已超过 15 分钟未更新。点击 **Refresh**。LeapMux 向同一提供方发出请求的频率最高为每 5 分钟一次；如果提供方拒绝请求，频率会更低。
+- **机器处于离线状态：**\ LeapMux 会显示其最后已知的数据。如需排除这些数据，请点击筛选器右侧该机器的名称。
 - **标签页无法打开：**\ 至少有一台机器在线，才能打开新的 **Usage** 标签页。

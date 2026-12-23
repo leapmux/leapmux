@@ -8,7 +8,7 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 Esta página mostra como rodar [um Hub, um Worker ou ambos](/docs/self-hosting/run-modes/) em um contêiner. As imagens são públicas, para x64 e ARM64: `{{< container-image >}}`.
 
-Leia primeiro estes fatos:
+Leia primeiro estas informações:
 
 - **As imagens não contêm nenhum agente de programação.** Um contêiner com um Worker precisa de [uma imagem própria](#add-a-coding-agent) que adicione um agente.
 - **A primeira pessoa que abre um novo Hub se torna o administrador dele.** Por isso, as etapas abaixo criam o administrador antes de iniciar o Hub.
@@ -91,7 +91,7 @@ docker build -t my-leapmux .
 ```
 
 - Adicione da mesma forma os compiladores e as ferramentas dos seus projetos.
-- Instale os programas em diretórios do sistema, como o `npm install -g` faz aqui. O volume cobre o diretório pessoal, portanto uma nova imagem não pode atualizar um programa instalado nele.
+- Instale os programas em diretórios do sistema, como o `npm install -g` faz aqui. O volume é montado sobre o diretório pessoal, portanto uma nova imagem não pode atualizar um programa instalado nele.
 - Mantenha a última linha. Assim, o LeapMux e os seus agentes não rodam como `root`.
 - Um agente que não é compatível com o Alpine Linux precisa de `{{< container-image ubuntu >}}` e `apt-get`.
 
@@ -117,7 +117,7 @@ O modo `dev` roda os dois em um único contêiner, com contas e login. Use a ima
      my-leapmux
    ```
 
-3. Abra `http://localhost:4327` e faça login. Abra uma aba de terminal e faça login no seu agente nela, por exemplo com `codex login --device-auth`. O volume mantém esse login.
+3. Abra `http://localhost:4327` e faça login. Abra uma aba de terminal e, nela, faça login no seu agente, por exemplo com `codex login --device-auth`. O volume mantém esse login.
 
 No modo `dev`, qualquer pessoa que consiga abrir o endereço pode criar uma conta. Para impedir isso, desative **Open sign-up** em **Preferences → Administration → Sign-Up & Access**.
 
@@ -186,7 +186,7 @@ Mantenha o volume mesmo com um banco de dados externo, porque ele contém o arqu
 | `/home/leapmux/.config/leapmux` | Arquivos de configuração |
 | `/home/leapmux/.cache/leapmux` | Downloads que o LeapMux pode repetir |
 
-O login de um agente fica fora desses caminhos, por exemplo em `/home/leapmux/.codex`. Para um Worker, um único volume em `/home/leapmux` é mais simples.
+O login de um agente fica fora desses caminhos, por exemplo, em `/home/leapmux/.codex`. Para um Worker, um único volume em `/home/leapmux` é mais simples.
 
 ## Trabalhar com um contêiner em execução {#work-with-a-running-container}
 
@@ -197,7 +197,7 @@ docker stop leapmux-hub
 docker start leapmux-hub
 ```
 
-Interrompa, inicie e reinicie o LeapMux com o Docker. Os comandos `leapmux daemon <mode> start`, `restart` e `enable` instalam um serviço do sistema operacional, e um contêiner não tem nenhum.
+Pare, inicie e reinicie o LeapMux com o Docker. Os comandos `leapmux daemon <mode> start`, `restart` e `enable` instalam um serviço do sistema operacional, e um contêiner não tem nenhum.
 
 Você pode reiniciar um Worker no aplicativo com **Restart Worker…**. Isso não instala uma nova imagem. A página [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/) mostra a atualização e o backup de um contêiner.
 
@@ -209,7 +209,7 @@ O LeapMux roda com a conta `leapmux`, que tem o UID 1000 e o GID 1000. Com volum
 
 Isso é importante quando você monta um diretório do host, como o do seu código-fonte. Nesse caso, os agentes precisam gravar arquivos que pertencem a você. Você tem duas opções:
 
-- **O seu diretório pertence ao UID 1000:** Monte-o. Essa é a primeira conta na maioria das máquinas Linux. `id -u` exibe o seu UID.
+- **O seu diretório pertence ao UID 1000:** Monte-o. Esse é o UID da primeira conta na maioria das máquinas Linux. `id -u` exibe o seu UID.
 - **O seu diretório pertence a outro UID:** Inicie o contêiner como `root` e informe os seus IDs ao LeapMux. O LeapMux muda para esses IDs antes de iniciar:
 
   ```bash
@@ -228,7 +228,7 @@ Com a segunda opção, siga estas regras:
 - **Comece com um volume novo.** O LeapMux vincula os dados ao UID que os criou e os recusa quando roda com outro UID.
 - **Adicione `--user leapmux` ao `docker exec`,** porque o `docker exec` roda como `root` neste contêiner.
 - **Não use um sistema de arquivos raiz somente leitura.** O LeapMux grava os novos IDs em `/etc/passwd` e `/etc/group`.
-- **Escolha um UID que a imagem não usa.** Por exemplo, 65534 pertence a `nobody`.
+- **Escolha um UID que não seja usado pela imagem.** Por exemplo, 65534 pertence a `nobody`.
 
 Não use `--user 1001:1001` nem outro UID isoladamente. A imagem não tem uma conta para ele; por isso, o LeapMux não encontra um diretório pessoal, e o contêiner é encerrado.
 
@@ -238,13 +238,13 @@ Com `--user root` e sem `LEAPMUX_UID` e `LEAPMUX_GID`, o LeapMux e todos os agen
 
 ## Restringir o contêiner {#restrict-the-container}
 
-Algumas plataformas removem direitos de um contêiner. Nesse caso, o LeapMux precisa de mais opções. Se várias linhas se aplicarem, combine-as:
+Algumas plataformas removem privilégios de um contêiner. Nesse caso, o LeapMux precisa de mais opções. Se várias linhas se aplicarem, combine-as:
 
 | Você usa | Defina também |
 | --- | --- |
 | `--cap-drop ALL` | `--security-opt no-new-privileges`. No Kubernetes, é `allowPrivilegeEscalation: false`. |
 | `--read-only` | `--tmpfs /run:exec,uid=1000,gid=1000` e `--tmpfs /tmp` |
-| `--cap-drop ALL` e `LEAPMUX_UID` ou `LEAPMUX_GID` | `--cap-add` para `CHOWN`, `SETUID` e `SETGID`. As imagens Ubuntu também precisam de `DAC_READ_SEARCH`. |
+| `--cap-drop ALL`, junto com `LEAPMUX_UID` ou `LEAPMUX_GID` | `--cap-add` para `CHOWN`, `SETUID` e `SETGID`. As imagens Ubuntu também precisam de `DAC_READ_SEARCH`. |
 | `--cap-drop ALL`, com o LeapMux rodando como `root` | `--cap-add CHOWN` |
 
 As imagens indicam o usuário como um número, portanto o Kubernetes aceita `runAsNonRoot: true` sem `runAsUser`.

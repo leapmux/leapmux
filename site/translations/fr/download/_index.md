@@ -4,7 +4,7 @@ description: "Téléchargez LeapMux Desktop pour macOS, Windows ou Linux, ou ins
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: e181d8f005d990022b333212d628369e022fc1d8
+source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
 ---
 
 ## Installer depuis une archive {#install-from-an-archive}
@@ -13,7 +13,7 @@ Une archive contient la commande `leapmux` pour un seul système. Utilisez-la so
 
 {{< tabs >}}
 {{< tab name="macOS et Linux" selected=true >}}
-1. Dans le dossier du téléchargement, extrayez l’archive, puis accédez à son dossier :
+1. Dans le dossier où vous avez téléchargé l’archive, extrayez-la, puis accédez au dossier extrait :
 
    ```sh
    tar -xzf leapmux_<version>_<os>_<arch>.tar.gz
@@ -32,7 +32,7 @@ Une archive contient la commande `leapmux` pour un seul système. Utilisez-la so
 LeapMux démarre toujours depuis ce dossier : conservez-le. Pour arrêter LeapMux, exécutez `./leapmux down`.
 {{< /tab >}}
 {{< tab name="Windows" >}}
-1. Dans le dossier du téléchargement, extrayez l’archive, puis accédez à son dossier :
+1. Dans le dossier où vous avez téléchargé l’archive, extrayez-la, puis accédez au dossier extrait :
 
    ```powershell
    Expand-Archive .\leapmux_<version>_windows_amd64.zip -DestinationPath .\leapmux
@@ -81,10 +81,10 @@ docker run -d --name leapmux \
 
 Ouvrez `http://127.0.0.1:4327` et créez le compte administrateur. La première personne qui ouvre une nouvelle installation obtient ce compte : créez-le donc avant d’autoriser d’autres ordinateurs à se connecter.
 
-L’image ne contient aucun agent de programmation : LeapMux affiche donc « No agents available » (aucun agent disponible) jusqu’à ce que vous en ajoutiez un. La page [Exécuter dans un conteneur](/docs/self-hosting/containers/) explique comment procéder, et traite aussi des mises à jour, des utilisateurs et d’un serveur pour une équipe.
+L’image ne contient aucun agent de programmation : LeapMux affiche donc « No agents available » (aucun agent disponible) jusqu’à ce que vous en ajoutiez un. La page [Exécuter dans un conteneur](/docs/self-hosting/containers/) explique comment procéder, et traite aussi des mises à jour, de l’utilisateur du conteneur et d’un serveur pour une équipe.
 
 ## Étapes suivantes {#next-steps}
 
 - [Démarrage rapide](/docs/getting-started/quick-start/) : exécutez deux agents côte à côte en cinq minutes environ.
-- [Installer LeapMux](/docs/getting-started/installation/) : découvrez les prérequis, la première ouverture et la façon de mettre à jour et de désinstaller LeapMux.
+- [Installer LeapMux](/docs/getting-started/installation/) : découvrez les prérequis, le premier lancement et la façon de mettre à jour et de désinstaller LeapMux.
 - [Agents pris en charge](/agents/) : découvrez ce qui fonctionne avec chacun des {{< agent-provider-count >}} agents de programmation.

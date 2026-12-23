@@ -1,12 +1,12 @@
 ---
 title: "Modèle de confiance"
-description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et ce qu’un agent, un onglet et une machine SSH atteignent."
+description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
 source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
 ---
 
-Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce qu’un agent peut atteindre. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
+Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
 
 En bref :
 
@@ -40,8 +40,8 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Vos clés d’accès (partie publique), les fournisseurs d’identité associés, les applications connectées et leurs autorisations | Le contenu des fichiers et des diffs |
 | Les titres de vos workspaces | Les titres des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
 | Votre disposition : le type, l’emplacement et le Worker de chaque onglet, ainsi que la taille des tiles et des fenêtres | Les pages de vos onglets de navigateur |
-| L’affichage que présente un onglet de fichier ou d’artifact, comme un diff | Vos artifacts et leurs titres |
-| Vos Workers : ID, clés publiques, adresse IP, état en ligne et heure de la dernière connexion | Le nom, le nom d’hôte et le système d’exploitation d’un Worker |
+| La vue qu’affiche un onglet de fichier ou d’artifact, par exemple un diff | Vos artifacts et leurs titres |
+| Vos Workers : ID, clés publiques, adresse IP, état de connexion et heure de la dernière connexion | Le nom, le nom d’hôte et le système d’exploitation d’un Worker |
 | Le fait qu’un workspace possède un dossier épinglé, et sur quel Worker | Le chemin de ce dossier |
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | L’heure et la taille de chaque message chiffré | Le contenu des messages chiffrés |
@@ -49,7 +49,7 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 Deux de ces éléments peuvent en révéler plus que vous ne le pensez :
 
 - **Les titres des workspaces.** N’indiquez ni secret ni nom de projet confidentiel dans un titre.
-- **Le nom de votre ordinateur.** `leapmux auth login` et LeapMux Desktop désignent une authentification par `user@host`. Pour la commande, `--device-name` permet de choisir un autre libellé.
+- **Le nom de votre ordinateur.** `leapmux auth login` et LeapMux Desktop attribuent à chaque authentification le libellé `user@host`. Pour la commande, `--device-name` permet de choisir un autre libellé.
 
 ## Ce contre quoi le chiffrement ne vous protège pas {#what-the-encryption-does-not-protect-you-from}
 
@@ -59,7 +59,7 @@ Le Worker ne peut pas vérifier qui ouvre un canal. C’est le Hub qui vous auth
 - **Un administrateur du Hub.** Un administrateur peut réinitialiser votre mot de passe et se connecter sous votre identité, ou émettre un jeton pour votre compte.
 - **Votre fournisseur d’identité.** Toute personne qui contrôle votre compte chez GitHub, Google ou un autre fournisseur associé peut se connecter sous votre identité.
 - **Une session ou des identifiants volés.** Une personne qui copie le cookie de session de votre navigateur, ou le fichier d’identifiants de la commande `leapmux`, peut agir en votre nom jusqu’à ce que vous [mettiez fin à cet accès](/docs/security/end-access/).
-- **Une personne qui a accès à la machine du Worker.** Le Worker conserve vos conversations et la sortie de vos terminaux dans un [fichier sans chiffrement](/docs/security/encryption-and-data/#on-a-worker).
+- **Une personne qui a accès à la machine du Worker.** Le Worker conserve vos conversations et la sortie de vos terminaux dans un [fichier non chiffré](/docs/security/encryption-and-data/#on-a-worker).
 
 LeapMux Desktop et la commande `leapmux` éliminent l’un de ces risques. Ils exécutent le code que vous avez installé : un Hub ne peut donc pas leur envoyer de code modifié. Les autres risques subsistent.
 
@@ -73,12 +73,12 @@ La clé a des limites :
 - **Dans un navigateur web,** le code qui compare les clés provient du Hub.
 - **Un Hub compromis** peut toujours agir en votre nom sur le véritable Worker, sans autre clé.
 
-## Ce qu’un agent peut atteindre {#what-an-agent-can-reach}
+## Ce à quoi un agent peut accéder {#what-an-agent-can-reach}
 
 Un agent est un programme sur la machine du Worker. Il s’exécute avec le compte du système d’exploitation du Worker :
 
 - Il peut lire et modifier tous les fichiers de ce compte, y compris en dehors des dossiers que vous avez sélectionnés. Les [autorisations](/docs/agents/permissions/) déterminent quand il vous demande d’abord votre accord.
-- Il peut lire les identifiants de ce compte : les clés SSH, les jetons Git, le fichier de clés du Worker et l’authentification enregistrée de la commande `leapmux`.
+- Il peut lire les identifiants de ce compte : les clés SSH, les jetons Git, le fichier de clés du Worker et les identifiants de connexion enregistrés de la commande `leapmux`.
 - Il peut devenir `root` lorsque ce compte peut utiliser `sudo` sans mot de passe, ou lorsque ce compte appartient au groupe `docker`.
 - En [mode Solo](#solo-mode), il peut aussi se connecter au socket local de LeapMux sans authentification, et il est alors administrateur.
 
@@ -95,29 +95,29 @@ Avec la première commande, `sudo` oublie un mot de passe que vous avez saisi au
 
 Dans un onglet d’agent ou de terminal, la commande `leapmux` ne nécessite aucune authentification. Le Worker détient les mêmes identifiants pour tous ses onglets, sous la forme d’un jeton de délégation, et les utilise pour ces commandes. Ce jeton agit au nom du propriétaire du Worker :
 
-- **Il atteint** tous les workspaces du propriétaire, ainsi que les agents, les terminaux, les fichiers et les onglets de navigateur de **tous** les Workers du propriétaire.
+- **Il donne accès à** tous les workspaces du propriétaire, ainsi qu’aux agents, aux terminaux, aux fichiers et aux onglets de navigateur de **tous** les Workers du propriétaire.
 - **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un workspace.
-- **Il perd sa validité** lorsque le dernier agent ou terminal du Worker se ferme, ou {{< duration access-token >}} après son dernier renouvellement par le Worker. Une fois l’enregistrement de ce Worker annulé, le jeton n’atteint aucun autre Worker, et personne ne peut le renouveler.
+- **Il perd sa validité** lorsque le dernier agent ou terminal du Worker se ferme, ou {{< duration access-token >}} après son dernier renouvellement par le Worker. Une fois l’enregistrement de ce Worker annulé, le jeton ne donne accès à aucun autre Worker, et personne ne peut le renouveler.
 
-Ces limites évitent les accidents. Elles n’arrêtent pas un programme hostile, car un tel programme peut utiliser une authentification que vous avez enregistrée sur la machine. N’exécutez donc pas `leapmux auth login` avec des autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
+Ces limites évitent les accidents. Elles n’arrêtent pas un programme hostile, car un tel programme peut utiliser des identifiants que vous avez enregistrés sur la machine. N’exécutez donc pas `leapmux auth login` avec des autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
 
-Si deux projets ne doivent pas pouvoir s’atteindre l’un l’autre, attribuez à chacun son propre compte LeapMux et son propre Worker, exécuté avec son propre compte du système d’exploitation.
+Si deux projets ne doivent pas pouvoir accéder l’un à l’autre, attribuez à chacun son propre compte LeapMux et son propre Worker, exécuté avec son propre compte du système d’exploitation.
 
 ## Mode Solo {#solo-mode}
 
 En mode Solo, le Hub et un Worker s’exécutent sur votre ordinateur, et un seul compte, nommé `solo`, possède tout.
 
-- **Les programmes de votre compte du système d’exploitation n’ont pas besoin de s’authentifier.** Ils se connectent par un socket local, et LeapMux vérifie que l’autre côté s’exécute avec le même compte. Chacun de ces programmes est un administrateur de LeapMux à part entière.
+- **Les programmes de votre compte du système d’exploitation n’ont pas besoin de s’authentifier.** Ils se connectent par un socket local, et LeapMux vérifie que le programme à l’autre extrémité s’exécute avec le même compte. Chacun de ces programmes est un administrateur de LeapMux à part entière.
 - **Personne ne peut accéder à LeapMux Desktop par le réseau** tant que vous n’avez pas ajouté d’adresse sous **Preferences → Administration → Network Access**. `leapmux up` écoute sur `127.0.0.1:4327`, une adresse que seuls les programmes du même ordinateur peuvent atteindre.
 - **Un navigateur web a toujours besoin du mot de passe.** C’est également le cas sur le même ordinateur.
 
 {{< callout type="warning" >}}
-Tant que le compte `solo` n’a pas de mot de passe, toute personne qui peut atteindre le port peut choisir ce mot de passe et prendre possession de votre LeapMux. Définissez le mot de passe avant d’ajouter une adresse que d’autres ordinateurs peuvent atteindre.
+Tant que le compte `solo` n’a pas de mot de passe, toute personne qui peut atteindre le port peut choisir ce mot de passe et prendre le contrôle de votre LeapMux. Définissez le mot de passe avant d’ajouter une adresse que d’autres ordinateurs peuvent atteindre.
 {{< /callout >}}
 
 Si une autre personne a défini le mot de passe avant vous, remplacez-le sur l’ordinateur qui exécute LeapMux. Cette opération déconnecte tous les navigateurs. Dans LeapMux Desktop, ouvrez **Preferences → Account** et cliquez sur **Change Password**. Avec `leapmux up`, utilisez [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).
 
-Dans les modes `hub` et `dev`, le socket local ne donne pas un tel accès. Tout le monde doit s’y authentifier.
+Dans les modes `hub` et `dev`, le socket local ne donne pas un tel accès. Dans ces modes, tout le monde doit s’authentifier.
 
 ## Machines via SSH {#machines-over-ssh}
 
@@ -134,9 +134,9 @@ Sur un Worker qui ne se connecte à aucune autre machine, désactivez la passere
 
 ## Contenu dont vous n’êtes pas l’auteur {#content-that-you-did-not-write}
 
-- **Dépôts Git.** Git peut exécuter des programmes que choisit le fichier `.git/config` d’un dépôt. Lorsque LeapMux lit un dépôt, il désactive le moniteur du système de fichiers et les programmes de diff externes. Il ne désactive pas les filtres, et les agents et les terminaux exécutent Git sans cette protection. N’ouvrez donc pas un dossier de dépôt que vous avez reçu sous forme d’archive d’une personne à laquelle vous ne faites pas confiance. Un `git clone` normal ne copie pas ce fichier.
+- **Dépôts Git.** Git peut exécuter des programmes définis dans le fichier `.git/config` d’un dépôt. Lorsque LeapMux lit un dépôt, il désactive le moniteur du système de fichiers et les programmes de diff externes. Il ne désactive pas les filtres, et les agents et les terminaux exécutent Git sans cette protection. N’ouvrez donc pas un dossier de dépôt que vous avez reçu sous forme d’archive d’une personne à laquelle vous ne faites pas confiance. Un `git clone` normal ne copie pas ce fichier.
 - **Artifacts HTML.** LeapMux affiche un artifact HTML sans ses scripts. Lorsque vous cliquez sur **Run Preview**, le script s’exécute de manière isolée, sans accès au réseau, à vos fichiers ni à LeapMux. La page [Artifacts](/docs/workspace/artifacts/) décrit l’aperçu.
-- **Pages web.** Un onglet de navigateur s’exécute sur la machine du Worker et atteint le réseau de cette machine. Lorsque vous vous y connectez à un compte, un agent peut lire ce que vous envoyez, y compris [le mot de passe](/docs/workspace/browser/#sign-in-for-an-agent).
+- **Pages web.** Un onglet de navigateur s’exécute sur la machine du Worker et a accès au réseau de cette machine. Lorsque vous vous y connectez à un compte, un agent peut lire ce que vous envoyez, y compris [le mot de passe](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Pages associées {#related}
 

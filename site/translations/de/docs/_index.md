@@ -1,6 +1,6 @@
 ---
 title: "Dokumentation"
-description: "Führen Sie Ihre ersten Coding-Agents mit LeapMux aus und finden Sie die Seite für Ihre nächste Aufgabe: Rechner, Befehlszeile, Team-Server oder ein Problem."
+description: "Führen Sie Ihre ersten Coding-Agents mit LeapMux aus und finden Sie die Seite für Ihre nächste Aufgabe: mehr Rechner, Befehlszeile, Team-Server, Fehlerbehebung."
 type: docs
 weight: 1
 toc: false
@@ -13,21 +13,21 @@ LeapMux führt mehrere Coding-Agents nebeneinander auf Computern aus, die Ihnen 
   {{< card link="/docs/getting-started/quick-start/" title="Zwei Agents auf diesem Computer ausführen" icon="sparkles" subtitle="Installieren Sie LeapMux, geben Sie zwei Agents eine Aufgabe in einem Repository und prüfen Sie das Ergebnis. Das dauert etwa fünf Minuten." >}}
 {{< /cards >}}
 
-## Mit Ihrer Aufgabe beginnen {#start-from-your-task}
+## Einstieg nach Aufgabe {#start-from-your-task}
 
 {{< cards >}}
   {{< card link="/docs/getting-started/choose-a-setup/#more-machines" title="Einen weiteren Rechner hinzufügen" icon="server" subtitle="Führen Sie Agents auf einem Server oder einem zweiten Computer aus, über SSH oder hinter einer Firewall." >}}
   {{< card link="/docs/machines/phone-and-other-devices/" title="Ein Smartphone oder Tablet verwenden" icon="device-mobile" subtitle="Öffnen Sie dieselben Agents im Browser eines anderen Geräts." >}}
-  {{< card link="/docs/getting-started/migrating/" title="Von tmux oder einem anderen Tool umsteigen" icon="switch-horizontal" subtitle="Erfahren Sie, wie Sie Ihre heutigen Aufgaben mit LeapMux erledigen." >}}
+  {{< card link="/docs/getting-started/migrating/" title="Von tmux oder einem anderen Tool umsteigen" icon="switch-horizontal" subtitle="Erfahren Sie, wie Sie Ihre gewohnten Arbeitsschritte mit LeapMux erledigen." >}}
   {{< card link="/docs/cli/cli-guide/" title="Die Befehlszeile verwenden" icon="terminal" subtitle="Starten Sie Agents aus einem Skript, warten Sie auf sie und lesen Sie ihre Antworten." >}}
   {{< card link="/docs/guides/host-a-hub/" title="LeapMux für ein Team hosten" icon="users" subtitle="Richten Sie einen Server mit HTTPS und einem Konto für jede Person ein." >}}
-  {{< card link="/docs/troubleshooting/" title="Ein Problem lösen" icon="question-mark-circle" subtitle="Suchen Sie, was Sie auf dem Bildschirm sehen, und erfahren Sie, was Sie zuerst prüfen sollten." >}}
+  {{< card link="/docs/troubleshooting/" title="Ein Problem lösen" icon="question-mark-circle" subtitle="Suchen Sie nach dem, was Sie auf dem Bildschirm sehen, und erfahren Sie, was Sie zuerst prüfen sollten." >}}
 {{< /cards >}}
 
 ## Alle Bereiche {#all-sections}
 
 - [Erste Schritte](/docs/getting-started/): Installieren Sie LeapMux, führen Sie Ihre ersten Agents aus und wählen Sie ein Setup.
-- [Anleitungen](/docs/guides/): Erledigen Sie eine Aufgabe von Anfang bis Ende, zum Beispiel eine Prüfung oder einen CI-Job.
+- [Anleitungen](/docs/guides/): Erledigen Sie eine Aufgabe von Anfang bis Ende, zum Beispiel die Prüfung einer Änderung oder einen CI-Job.
 - [Agents](/docs/agents/): Starten Sie einen Agent, chatten Sie, beantworten Sie seine Fragen und behalten Sie Ihre Nutzung im Blick.
 - [Workspace](/docs/workspace/): Ordnen Sie Tabs und Tiles an und verwenden Sie Worktrees, Dateien, Terminals und Browser-Tabs.
 - [Rechner und Geräte](/docs/machines/): Fügen Sie Rechner hinzu und erfahren Sie, was weiterläuft.

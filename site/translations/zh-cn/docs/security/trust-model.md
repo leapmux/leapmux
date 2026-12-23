@@ -12,7 +12,7 @@ source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
 
 - **仅转发消息的 Hub 无法读取您的工作内容。**\ 应用与 Worker（即运行智能体的程序）会对聊天、终端和文件进行端到端加密。
 - **如果 Hub 被攻陷，加密无法保护您。**\ 您的身份由 Hub 认定。受攻击者控制的 Hub 可以在您的机器上以您的身份执行操作。
-- **智能体可以执行其 Worker 的账户能够执行的一切操作。**\ Worktree 只是将文件分开，并不是沙盒。
+- **智能体可以执行其 Worker 的账户能够执行的一切操作。**\ worktree 只是将文件分开，并不是沙盒。
 
 因此，请使用自己运行的 Hub，或者运营者值得您托付机器的 Hub。
 
@@ -48,18 +48,18 @@ flowchart LR
 
 其中有两项可能会透露比您预期更多的信息：
 
-- **Workspace 标题：**\ 不要在标题中写入机密信息，也不要写入保密项目的名称。
-- **您的电脑名称：**\ `leapmux auth login` 和 LeapMux Desktop 会使用 `user@host` 标记登录。对于该命令，可以使用 `--device-name` 指定其他标记。
+- **workspace 标题：**\ 不要在标题中写入机密信息，也不要写入保密项目的名称。
+- **您的电脑名称：**\ `leapmux auth login` 和 LeapMux Desktop 会以 `user@host` 作为登录记录的名称。使用命令登录时，可以使用 `--device-name` 指定其他名称。
 
 ## 加密无法防范的风险 {#what-the-encryption-does-not-protect-you-from}
 
 Worker 无法核实是谁打开了通道。Hub 负责处理您的登录，并将您的身份告知 Worker。因此，加密无法防范以下风险：
 
-- **被攻陷或恶意的 Hub。**\ 它可以冒用您的名义，自行打开通往您的 Worker 的通道，然后读取文件并运行命令。它还可以向您的网页浏览器发送被篡改的代码。
-- **Hub 的管理员。**\ 管理员可以重置您的密码并以您的身份登录，也可以为您的账户颁发令牌。
-- **您的登录提供方。**\ 任何控制您在 GitHub、Google 或其他已关联提供方的账户的人，都能以您的身份登录。
-- **被盗的会话或凭据。**\ 任何复制了您浏览器的会话 cookie 或 `leapmux` 命令的凭据文件的人，都能以您的身份执行操作，直到您[撤销该访问权限](/docs/security/end-access/)。
-- **能够访问 Worker 所在机器的人。**\ Worker 将您的对话和终端输出保存在[未加密的文件](/docs/security/encryption-and-data/#on-a-worker)中。
+- **被攻陷或恶意的 Hub：**\ 它可以冒用您的名义，自行打开通往您的 Worker 的通道，然后读取文件并运行命令。它还可以向您的网页浏览器发送被篡改的代码。
+- **Hub 的管理员：**\ 管理员可以重置您的密码并以您的身份登录，也可以为您的账户颁发令牌。
+- **您的登录提供方：**\ 只要有人控制了您在 GitHub、Google 或其他已关联提供方的账户，就能以您的身份登录。
+- **被盗的会话或凭据：**\ 任何复制了您浏览器的会话 cookie 或 `leapmux` 命令的凭据文件的人，都能以您的身份执行操作，直到您[撤销该访问权限](/docs/security/end-access/)。
+- **能够访问 Worker 所在机器的人：**\ Worker 将您的对话和终端输出保存在[未加密的文件](/docs/security/encryption-and-data/#on-a-worker)中。
 
 LeapMux Desktop 和 `leapmux` 命令可以消除其中一项风险。它们运行的是您安装的代码，因此 Hub 无法向它们发送被篡改的代码。其他风险依然存在。
 
@@ -91,13 +91,13 @@ sudo -k
 sudo -n true
 ```
 
-第一条命令会让 `sudo` 忘记您之前输入的密码。如果第二条命令输出错误，则该账户不能免密码使用 `sudo`。如果第二条命令没有任何输出，则说明该账户可以。在这种情况下，请为 Worker 使用其他账户。
+第一条命令会让 `sudo` 忘记您之前输入的密码。如果第二条命令报错，则该账户不能免密码使用 `sudo`。如果第二条命令没有任何输出，则说明该账户可以免密码使用。在这种情况下，请让 Worker 使用其他账户。
 
 在智能体标签页或终端标签页中，`leapmux` 命令无需登录。Worker 为其所有标签页持有一个凭据，即委派令牌，并将其用于这些命令。该令牌代表 Worker 的所有者执行操作：
 
 - **可以访问：**\ 所有者的所有 workspace，以及所有者的**每一个** Worker 上的智能体、终端、文件和浏览器标签页。
 - **不能执行：**\ 管理 Hub，更改账户的密码或个人资料，注册或取消注册 Worker，设置开发者工具，以及创建、重命名、归档或删除 workspace。
-- **失效时间：**\ Worker 上的最后一个智能体或终端关闭时，或者 Worker 上次为其续期 {{< duration access-token >}}后。取消注册该 Worker 后，该令牌无法访问任何其他 Worker，也没有人能够为其续期。
+- **失效时间：**\ Worker 上的最后一个智能体或终端关闭时，或者距 Worker 上次为其续期满 {{< duration access-token >}}时。取消注册该 Worker 后，该令牌无法访问任何其他 Worker，也没有人能够为其续期。
 
 这些限制可以防止意外操作，但无法阻止恶意程序，因为恶意程序可以使用您保存在该机器上的登录信息。因此，不要在同时用于运行智能体的操作系统账户下，使用 `admin:` 权限运行 `leapmux auth login`。
 
@@ -121,20 +121,20 @@ sudo -n true
 
 ## 通过 SSH 连接的机器 {#machines-over-ssh}
 
-当您[通过 SSH 添加机器](/docs/machines/ssh-hosts/)时，由您拥有的一个 Worker 会运行 `ssh` 程序，并在另一台机器上启动 LeapMux。该 Worker 就是网关。Hub 从不运行 `ssh`，也从不接收您的 SSH 机器列表、密钥或 SSH 配置。
+当您[通过 SSH 添加机器](/docs/machines/ssh-hosts/)时，您自己的一个 Worker 会运行 `ssh` 程序，并在另一台机器上启动 LeapMux。该 Worker 就是网关。Hub 从不运行 `ssh`，也从不接收您的 SSH 机器列表、密钥或 SSH 配置。
 
 LeapMux 会检查两种身份，两者不能相互替代：
 
 - **SSH 主机密钥**证明网关连接的是正确的机器。OpenSSH 会根据 `known_hosts` 检查该密钥。LeapMux 会先向您显示新密钥，并拒绝已更改的密钥。网关账户的 SSH 配置可以关闭这项检查。请参阅[主机密钥](/docs/machines/ssh-options/#host-keys)。
 - **Worker 的密钥**证明您的应用通过 Hub 连接的是正确的 Worker。
 
-网关会增加一项风险。被攻陷的 Hub 能以您的身份执行操作，因此也可以要求您的网关使用其账户的 SSH 密钥连接其他机器。LeapMux 本身不接受任何会运行命令的 SSH 选项，并且除非您启用转发，否则不会转发您的 SSH agent。但是，OpenSSH 仍然会读取该账户的 `~/.ssh/config`，而该文件可以运行命令，例如通过 `ProxyCommand`。
+网关会增加一项风险。被攻陷的 Hub 能以您的身份执行操作，因此也可以要求您的网关使用网关账户的 SSH 密钥连接其他机器。LeapMux 本身不接受任何会运行命令的 SSH 选项，并且除非您启用转发，否则不会转发您的 SSH agent。但是，OpenSSH 仍然会读取该账户的 `~/.ssh/config`，而该文件可以运行命令，例如通过 `ProxyCommand`。
 
 如果某个 Worker 不连接任何其他机器，请使用 `--ssh-enabled=false` 关闭其网关功能。请参阅[控制 SSH 连接](/docs/self-hosting/managing-workers/#control-ssh-connections)。
 
 ## 并非由您编写的内容 {#content-that-you-did-not-write}
 
-- **Git 仓库：**\ Git 可以运行仓库的 `.git/config` 文件所指定的程序。LeapMux 在读取仓库时，会关闭文件系统监视器和外部差异程序，但不会关闭过滤器。此外，智能体和终端运行 Git 时没有这种保护。因此，如果您从不信任的人那里收到以压缩包形式提供的仓库文件夹，请不要打开它。普通的 `git clone` 不会复制该文件。
+- **Git 仓库：**\ Git 可以运行仓库的 `.git/config` 文件所指定的程序。LeapMux 在读取仓库时，会关闭文件系统监视器和外部差异程序，但不会关闭过滤器。此外，智能体和终端运行 Git 时没有这种保护。因此，如果仓库文件夹是您不信任的人以压缩包形式发给您的，请不要打开它。普通的 `git clone` 不会复制该文件。
 - **HTML artifact：**\ LeapMux 显示 HTML artifact 时不会运行其中的脚本。点击 **Run Preview** 后，脚本会在隔离环境中运行，无法访问网络、您的文件或 LeapMux。有关预览的说明，请参阅 [Artifact](/docs/workspace/artifacts/)。
 - **网页：**\ 浏览器标签页在 Worker 所在的机器上运行，可以访问该机器的网络。当您在其中登录时，智能体可以读取您发送的内容，包括[密码](/docs/workspace/browser/#sign-in-for-an-agent)。
 

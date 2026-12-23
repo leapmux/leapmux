@@ -156,7 +156,7 @@ El Worker aparece en la sección **Workers** con un punto verde.
 | `{{< container-image browser >}}` | Alpine Linux con un navegador, aproximadamente 1 GB más grande |
 | `{{< container-image ubuntu-browser >}}` | Ubuntu con un navegador, aproximadamente 1 GB más grande |
 
-- **Para las pestañas de navegador,** use en el Worker una imagen con navegador. Esta imagen ejecuta el navegador sin su sandbox (entorno aislado), porque un contenedor normal no puede usarlo. En ese caso, una página maliciosa puede actuar como la cuenta `leapmux` dentro del contenedor. Consulte [Navegador en un Worker](/docs/self-hosting/worker-browser/).
+- **Para las pestañas de navegador,** use en el Worker una imagen con navegador. Esta imagen ejecuta el navegador sin su sandbox (entorno aislado), porque el sandbox no funciona en un contenedor normal. En ese caso, una página maliciosa puede actuar como la cuenta `leapmux` dentro del contenedor. Consulte [Navegador en un Worker](/docs/self-hosting/worker-browser/).
 - **`dev`** es la compilación más reciente de la rama de desarrollo. Cambia con frecuencia.
 - **Las versiones estables** reciben además las etiquetas `latest`, `<version>` y `<major>`. Para otra imagen de la tabla, añada su sufijo, por ejemplo, `latest-ubuntu`. En producción, use la etiqueta `<version>`, para que una actualización ocurra solo cuando usted lo decida. Antes de la primera versión estable, solo existe `dev`.
 
@@ -177,12 +177,12 @@ Para usar un archivo de configuración del host, añada esta opción a `docker r
 Con una base de datos externa, añada `--config /home/leapmux/.config/leapmux/hub/hub.yaml` a `create-admin`, y proporcione a ese contenedor el mismo archivo de configuración. Sin el archivo, el comando crea la cuenta en un archivo SQLite. Así, el Hub queda sin administrador, y la primera persona que lo abra pasa a serlo.
 {{< /callout >}}
 
-Conserve el volumen también con una base de datos externa, porque contiene el archivo `encryption.key`. Si prefiere varios volúmenes, monte uno en cada una de estas rutas:
+Conserve el volumen incluso con una base de datos externa, porque contiene el archivo `encryption.key`. Si prefiere varios volúmenes, monte uno en cada una de estas rutas:
 
 | Ruta | Contiene |
 | --- | --- |
 | `/home/leapmux/.local/share/leapmux` | Bases de datos, claves de cifrado y la identidad de un Worker |
-| `/home/leapmux/.local/state/leapmux` | Logs, registros de Workers sin terminar y las claves de otros Workers |
+| `/home/leapmux/.local/state/leapmux` | Logs, registros incompletos de Workers y las claves de otros Workers |
 | `/home/leapmux/.config/leapmux` | Archivos de configuración |
 | `/home/leapmux/.cache/leapmux` | Descargas que LeapMux puede repetir |
 
@@ -207,7 +207,7 @@ Un programa como Kubernetes puede consultar `/livez` y `/readyz` en el puerto 43
 
 LeapMux se ejecuta con la cuenta `leapmux`, que tiene el UID 1000 y el GID 1000. Con volúmenes con nombre, no tiene que hacer nada.
 
-Esto es importante cuando monta un directorio del host, como su código fuente. En ese caso, los agentes necesitan escribir archivos que pertenecen a usted. Tiene dos opciones:
+Esto es importante cuando monta un directorio del host, como su código fuente. En ese caso, los agentes necesitan escribir archivos que le pertenecen. Tiene dos opciones:
 
 - **Su directorio pertenece al UID 1000:** Móntelo. Este UID corresponde a la primera cuenta en la mayoría de las máquinas Linux. `id -u` muestra su UID.
 - **Su directorio pertenece a otro UID:** Inicie el contenedor como `root` e indique a LeapMux los ID de su cuenta. LeapMux cambia a estos ID antes de iniciarse:
@@ -240,7 +240,7 @@ Con `--user root` y sin `LEAPMUX_UID` ni `LEAPMUX_GID`, LeapMux y todos los agen
 
 Algunas plataformas restringen los permisos de un contenedor. En ellas, LeapMux necesita más opciones. Si se aplican varias filas, combínelas:
 
-| Usted usa | Defina también |
+| Si usa | Defina también |
 | --- | --- |
 | `--cap-drop ALL` | `--security-opt no-new-privileges`. En Kubernetes, es `allowPrivilegeEscalation: false`. |
 | `--read-only` | `--tmpfs /run:exec,uid=1000,gid=1000` y `--tmpfs /tmp` |

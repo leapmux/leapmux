@@ -7,7 +7,7 @@ llms_full: false
 source_blob: 1d660e99497ecfb46e9727913a21f2fab4630803
 ---
 
-이 페이지에서는 프로그램이 LeapMux Hub의 계정에 대한 접근 권한을 받고, 갱신하고, 반납하는 방법을 규정합니다. 첫 앱을 작성하려면 [LeapMux를 활용한 앱 만들기](/docs/guides/build-an-app/)부터 읽으세요. 관리자를 위한 앱 규칙은 [앱 인증과 권한](/docs/self-hosting/app-authorization/)에 있습니다.
+이 페이지에서는 프로그램이 LeapMux Hub의 계정에 대한 접근 권한을 받고, 갱신하고, 해지하는 방법을 규정합니다. 첫 앱을 만들려면 [LeapMux를 활용한 앱 만들기](/docs/guides/build-an-app/)부터 읽으세요. 관리자를 위한 앱 규칙은 [앱 권한 부여](/docs/self-hosting/app-authorization/)에 있습니다.
 
 Hub는 OAuth 2.1 인가 서버(authorization server)입니다. PKCE(RFC 7636), 네이티브 앱(RFC 8252), 기기 인가(RFC 8628), 토큰 무효화(RFC 7009), 동적 등록(RFC 7591), 그리고 RFC 8414와 RFC 9728의 메타데이터 문서를 구현합니다.
 
@@ -19,7 +19,7 @@ Hub는 OAuth 2.1 인가 서버(authorization server)입니다. PKCE(RFC 7636), �
 | --- | --- |
 | 프로그램이 같은 컴퓨터에서 브라우저를 열 수 있거나 웹 서버에서 실행될 때 접근 권한 받기 | [PKCE를 사용하는 인가 코드(authorization code)](#authorization-code-with-pkce) |
 | 서버나 컨테이너처럼 브라우저가 없는 컴퓨터에서 접근 권한 받기 | [기기 인가(device authorization)](#device-authorization) |
-| 이미 있는 자격 증명으로 민감한 작업 하기 | [Step-up](#step-up) |
+| 이미 있는 자격 증명으로 민감한 작업 수행하기 | [Step-up](#step-up) |
 
 ```mermaid
 sequenceDiagram
@@ -108,7 +108,7 @@ Hub는 등록할 때 다음 규칙을 검사합니다.
 
 ### 동적 등록 {#dynamic-registration}
 
-`POST /oauth/register`는 관리자 없이 앱을 만듭니다. 기본적으로 꺼져 있으며, 이때 Hub는 `403` `access_denied`로 응답합니다. 이 엔드포인트로 만든 앱은 모든 사용자에게 보이고, 미확인(unverified) 상태입니다. 이 앱은 `admin:` 권한을 요청할 수 없으며, 관리자가 허용하기 전에는 step-up을 사용할 수 없습니다.
+`POST /oauth/register`는 관리자 없이 앱을 만듭니다. 기본적으로 꺼져 있으며, 이때 Hub는 `403` `access_denied`로 응답합니다. 이 엔드포인트로 만든 앱은 모든 사용자에게 보이고, 미확인(unverified) 상태입니다. 이 앱은 `admin:` 권한을 요청할 수 없으며, 관리자가 허용하기 전에는 step-up(추가 본인 확인)을 사용할 수 없습니다.
 
 | 요청의 필드 | 필수 여부 | 값 |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ Hub는 등록할 때 다음 규칙을 검사합니다.
      &installation_name=<name of this computer>
    ```
 
-3. 사용자가 로그인하고, Hub가 요청하면 본인임을 확인하고, 앱을 허용하거나 거부합니다. 그러면 브라우저가 앱의 리디렉션 주소를 엽니다.
+3. 사용자가 로그인하고, Hub가 요청하면 본인임을 증명하고, 앱을 허용하거나 거부합니다. 그러면 브라우저가 앱의 리디렉션 주소를 엽니다.
 
    ```text
    <redirect_uri>?code=<code>&state=<state>
@@ -168,7 +168,7 @@ Hub는 등록할 때 다음 규칙을 검사합니다.
 
 `client_id`나 `redirect_uri`가 유효하지 않으면 Hub는 리디렉션하지 않고 오류 페이지를 보여 줍니다.
 
-**코드는 한 번만 작동합니다.** 누군가 이미 사용한 코드를 올바른 verifier와 함께 다시 보내면, Hub는 `invalid_grant`로 응답하고 첫 번째 교환에서 발급한 자격 증명도 무효화합니다. 따라서 이 요청을 반복하지 마세요. 응답을 받지 못했다면 1단계부터 다시 시작하세요.
+**코드는 한 번만 사용할 수 있습니다.** 누군가 이미 사용한 코드를 올바른 verifier와 함께 다시 보내면, Hub는 `invalid_grant`로 응답하고 첫 번째 교환에서 발급한 자격 증명도 무효화합니다. 따라서 이 요청을 반복하지 마세요. 응답을 받지 못했다면 1단계부터 다시 시작하세요.
 
 ## 기기 인가(device authorization) {#device-authorization}
 
@@ -262,7 +262,7 @@ scope=<optional, to give up permissions>
 | --- | --- |
 | `token_id`, `client_id` | 자격 증명과, 그 자격 증명을 보유한 앱입니다. |
 | `user_id` | 계정입니다. |
-| `username` | `account:read` 권한이 있을 때만 있습니다. |
+| `username` | `account:read` 권한이 있을 때만 포함됩니다. |
 | `scope` | 권한입니다. |
 | `expires_in` | 액세스 토큰이 만료될 때까지 남은 시간(초)입니다. |
 
@@ -285,7 +285,7 @@ Hub가 자격 증명을 무효화하므로, 액세스 토큰과 리프레시 토
 
 ## Step-up {#step-up}
 
-민감한 작업에는 [권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)이 필요합니다. 즉, 사용자가 브라우저에서 본인임을 다시 확인해야 합니다. 권한 상승이 없으면 API는 상태 `400`, 코드 `failed_precondition`, 헤더 `Leapmux-Elevation-Required: 1`로 응답합니다. [앱 등록에서 step-up이 허용되어 있으면](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation) 앱이 권한 상승을 요청할 수 있습니다. 앱은 새 토큰을 받지 않습니다. 기존 자격 증명이 {{< duration elevation-window >}} 동안 민감한 작업을 할 수 있게 됩니다. 민감한 작업을 할 때마다 이 시간이 연장되며, 모두 합해 최대 {{< duration elevation-cap >}}입니다.
+민감한 작업에는 [권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)이 필요합니다. 즉, 사용자가 브라우저에서 본인임을 다시 증명해야 합니다. 권한 상승이 없으면 API는 상태 `400`, 코드 `failed_precondition`, 헤더 `Leapmux-Elevation-Required: 1`로 응답합니다. [앱 등록에서 step-up이 허용되어 있으면](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation) 앱이 권한 상승을 요청할 수 있습니다. 앱은 새 토큰을 받지 않습니다. 기존 자격 증명이 {{< duration elevation-window >}} 동안 민감한 작업을 할 수 있게 됩니다. 민감한 작업을 할 때마다 이 시간이 연장되며, 모두 합해 최대 {{< duration elevation-cap >}}입니다.
 
 계정 만들기 같은 [여섯 가지 관리자 작업](/docs/security/authentication/#elevation-on-the-command-line)은 step-up을 해도 앱에서 할 수 없습니다. 이때 응답에는 위의 헤더가 없습니다.
 
@@ -304,7 +304,7 @@ Hub가 자격 증명을 무효화하므로, 액세스 토큰과 리프레시 토
 2. `/oauth/token`에서 코드를 교환하세요. 이때 자격 증명의 액세스 토큰도 `Authorization` 헤더에 넣어 보내세요. Confidential 앱은 여기에서 시크릿을 폼에 넣어 보냅니다.
 3. 응답은 `{"elevated": true}`입니다. 작업을 다시 시도하세요.
 
-`/oauth/token`에서 step-up 코드를 받으면 다음과 같이 응답할 수 있습니다.
+`/oauth/token`에 step-up 코드를 보내면 다음과 같은 응답이 올 수 있습니다.
 
 | 응답 | 의미 |
 | --- | --- |
@@ -334,11 +334,11 @@ LeapMux Desktop은 `step_up=session:<session_id>`를 넣어 자신의 세션에 
 | --- | --- | --- |
 | `400` | JSON. `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type`, 또는 위 표에 있는 코드 | 요청을 이대로는 처리할 수 없습니다. |
 | `400` | JSON. `invalid_client_metadata` 또는 `invalid_redirect_uri` | `/oauth/register`가 필드를 거부했습니다. |
-| `400` | 텍스트 | 폼이 손상되었거나, `/oauth/device`에 입력한 코드를 알 수 없습니다. |
+| `400` | 텍스트 | 폼이 손상되었거나, `/oauth/device`에 입력한 코드를 Hub가 모릅니다. |
 | `401` | JSON. `invalid_client` 또는 `invalid_token`. `WWW-Authenticate` 헤더가 함께 옵니다. | Hub가 앱이나 액세스 토큰을 받아들이지 않습니다. |
 | `401` | 텍스트. `not authenticated` | 로그인하지 않고 `/oauth/consent`나 `/oauth/device`에 `POST`를 보냈습니다. |
 | `403` | JSON. `access_denied` 또는 `unauthorized_client` | 등록이 꺼져 있거나, 앱이 step-up을 사용할 수 없습니다. |
-| `403` | 페이지 또는 텍스트 | 사용자가 먼저 본인임을 확인해야 하거나, `admin:` 권한을 줄 수 없습니다. |
+| `403` | 페이지 또는 텍스트 | 사용자가 먼저 본인 확인을 해야 하거나, `admin:` 권한을 줄 수 없습니다. |
 | `405` | 텍스트. `method not allowed` | HTTP 메서드가 잘못되었습니다. |
 | `413` | JSON. `invalid_client_metadata` | 등록 요청이 16 KiB보다 큽니다. |
 | `429` | JSON. `slow_down` | 한 IP 주소에서 요청이 너무 많이 왔습니다. Hub는 브라우저 로그인이 필요 없는 모든 `/oauth/` 엔드포인트를 합해 10분에 600회까지 허용합니다. |
@@ -350,5 +350,5 @@ LeapMux Desktop은 `step_up=session:<session_id>`를 넣어 자신의 세션에 
 ## 관련 문서 {#related}
 
 - [LeapMux를 활용한 앱 만들기](/docs/guides/build-an-app/): 이 요청들을 처음부터 끝까지 사용해 봅니다.
-- [앱 인증과 권한](/docs/self-hosting/app-authorization/): 모든 권한의 목록이 있습니다.
+- [앱 권한 부여](/docs/self-hosting/app-authorization/): 모든 권한의 목록이 있습니다.
 - [접근 권한 회수하기](/docs/security/end-access/): 사용자가 앱의 접근 권한을 회수하는 방법을 설명합니다.

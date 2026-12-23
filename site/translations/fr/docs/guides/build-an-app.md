@@ -1,6 +1,6 @@
 ---
 title: "Créer une application qui utilise LeapMux"
-description: "Enregistrez une application, obtenez un jeton avec l’accord d’une personne et appelez un Hub LeapMux avec curl. Voyez ensuite ce que HTTPS permet ou non."
+description: "Enregistrez une application, obtenez un jeton avec l’accord d’une personne et appelez un Hub LeapMux avec curl, puis voyez ce qui fonctionne ou non via HTTPS."
 type: docs
 weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
@@ -44,9 +44,9 @@ STATE=$(openssl rand -hex 16)
 echo "$HUB/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=$REDIRECT&state=$STATE&code_challenge=$CHALLENGE&code_challenge_method=S256"
 ```
 
-1. Ouvrez l’adresse affichée dans votre navigateur. LeapMux peut d’abord vous demander de vous connecter à votre compte ou de confirmer votre identité. Il affiche ensuite le nom de votre application et marque d’une coche les deux autorisations.
+1. Ouvrez dans votre navigateur l’adresse que la commande a affichée. LeapMux peut d’abord vous demander de vous connecter à votre compte ou de confirmer votre identité. Il affiche ensuite le nom de votre application et coche les deux autorisations.
 2. Cliquez sur **Allow**.
-3. Le navigateur affiche maintenant une erreur, car aucun programme n’écoute sur le port 8976. C’est normal. Une application réelle écoute sur ce port. Regardez la barre d’adresse :
+3. Le navigateur affiche maintenant une erreur, car aucun programme n’écoute sur le port 8976. C’est normal. Une application réelle écouterait sur ce port. Regardez la barre d’adresse :
 
    ```text
    http://127.0.0.1:8976/callback?code=2gNL67mf...&state=9f1c...
@@ -69,7 +69,7 @@ curl -sS "$HUB/oauth/token" \
   -d redirect_uri="$REDIRECT"
 ```
 
-La réponse est au format JSON. Copiez la valeur de `access_token`. Elle commence par `lmx_a` et fonctionne pendant {{< duration access-token >}}. `refresh_token` vous permet d’en obtenir une nouvelle, comme le décrit la section [Actualiser un jeton](/docs/reference/oauth-api/#refresh-a-token).
+La réponse est au format JSON. Copiez la valeur de `access_token`. Elle commence par `lmx_a` et est valide pendant {{< duration access-token >}}. `refresh_token` vous permet d’en obtenir une nouvelle, comme le décrit la section [Actualiser un jeton](/docs/reference/oauth-api/#refresh-a-token).
 
 ## 4. Effectuer un appel {#4-make-a-call}
 
@@ -105,13 +105,13 @@ Le Hub ne répond qu’aux appels qu’il peut traiter lui-même. Les agents, le
 | --- | --- | --- |
 | `account:read`, `account:write` | Le profil et les préférences du compte | |
 | `workspace:read`, `workspace:write` | Les workspaces, la disposition et la liste des onglets qui existent | Les notifications et le texte d’état d’un onglet |
-| `worker:read` | La liste des Workers et ceux qui sont en ligne | Le nom et le système d’un Worker, ainsi que le canal lui-même |
+| `worker:read` | La liste des Workers et leur état (en ligne ou non) | Le nom et le système d’un Worker, ainsi que le canal lui-même |
 | `worker:admin` | Les clés d’enregistrement et la suppression d’un Worker | Un nouveau nom, un redémarrage et les machines via SSH |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | La fermeture d’un onglet de ce type, avec `workspace:write` et `worker:read` en plus | Tout le reste |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Rien | Tout |
 | `admin:*` | Tout, sauf [six actions](/docs/security/authentication/#elevation-on-the-command-line), comme la création d’un compte. L’utilisateur doit être administrateur, et la plupart des appels nécessitent un [step-up](/docs/reference/oauth-api/#step-up) (confirmation supplémentaire de l’identité). | |
 
-LeapMux ne propose aucune bibliothèque cliente pour le canal chiffré. Pour ces appels, faites démarrer la [commande `leapmux`](/docs/cli/cli-guide/) par votre application, avec le jeton de la personne. Exécutez cet exemple dans un shell en dehors de LeapMux. La première ligne attribue à l’application un dossier pour ses propres paramètres et sa propre authentification :
+LeapMux ne propose aucune bibliothèque cliente pour le canal chiffré. Pour ces appels, faites exécuter la [commande `leapmux`](/docs/cli/cli-guide/) par votre application, avec le jeton de la personne. Exécutez cet exemple dans un shell en dehors de LeapMux. La première ligne attribue à l’application un dossier pour ses propres paramètres et sa propre authentification :
 
 ```bash
 export LEAPMUX_CONTROL_CONFIG_DIR="$PWD/leapmux-app"
@@ -119,7 +119,7 @@ printf '%s' "$TOKEN" | leapmux auth login --hub "$HUB" --with-token
 leapmux worker list
 ```
 
-Vous voyez les Workers de la personne. Leurs noms arrivent par le canal chiffré, ce que `worker:read` autorise. Une commande comme `leapmux agent list` nécessite aussi `agent:read`. L’authentification prend fin en même temps que le jeton d’accès : répétez-la donc après chaque actualisation.
+Vous voyez les Workers de la personne. Leurs noms arrivent par le canal chiffré, ce que `worker:read` autorise. Une commande comme `leapmux agent list` nécessite aussi `agent:read`. L’authentification expire en même temps que le jeton d’accès : répétez-la donc après chaque actualisation.
 
 [`leapmux rpc`](/docs/reference/commands/auth-and-session/) appelle directement une méthode d’un Worker.
 

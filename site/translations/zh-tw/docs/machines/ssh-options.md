@@ -44,7 +44,7 @@ source_blob: 85f4100e75dce53a9e6543657f7b7f45bc963970
 
 如果您仍要使用 **Direct**，請先為您的電腦設定一個機器可以開啟的位址：
 
-1. [新增網路位址](/docs/machines/phone-and-other-devices/)，且機器必須可以連線至該位址。請選取單一位址，而不是 **All interfaces**。
+1. [新增網路位址](/docs/machines/phone-and-other-devices/)，並確認機器可以連線至該位址。請選取單一位址，而不是 **All interfaces**。
 2. 如果您使用 `leapmux up`，或新增了多個位址，請開啟 **Preferences → Administration → General**。將 **Public base URL** 設定為供該機器使用的位址，例如 `http://192.168.1.20:4327`。
 
 如果沒有完成這些步驟，機器就不會收到位址，或只會收到包含 `127.0.0.1` 或 `localhost` 的位址。這樣的位址只能在您自己的電腦上使用，因此機器永遠不會上線。
@@ -76,7 +76,7 @@ LeapMux 需要在該機器上使用自己的程式。**Auto** 會使用第一個
 | --- | --- | --- |
 | `ask` 或 `yes`，未設定時也相同 | LeapMux 會詢問您 | 拒絕 |
 | `accept-new` | 接受 | 拒絕 |
-| `no` 或 `off` | 接受 | 接受，但 SSH 之後會拒絕使用密碼與 agent forwarding |
+| `no` 或 `off` | 接受 | 接受，但此時 SSH 會拒絕使用密碼與 agent forwarding |
 
 當 LeapMux 詢問您是否接受新的金鑰時，請先[比對指紋](/docs/machines/ssh-hosts/#check-the-key-of-the-machine)再接受。當 LeapMux 拒絕已變更的金鑰時，請依照 [SSH host key changed](/docs/machines/ssh-hosts/#ssh-host-key-changed) 中的步驟進行。
 

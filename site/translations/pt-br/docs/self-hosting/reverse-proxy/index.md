@@ -1,12 +1,12 @@
 ---
 title: "Proxy reverso"
-description: "Dê ao seu Hub do LeapMux um endereço HTTPS com Caddy, nginx, Traefik, HAProxy ou Apache: arquivos testados, configurações do Hub e verificações."
+description: "Dê ao seu Hub do LeapMux um endereço HTTPS com Caddy, nginx, Traefik, HAProxy ou Apache: arquivos de configuração testados, configurações do Hub e verificações."
 type: docs
 weight: 6
 source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
 ---
 
-O próprio Hub não oferece HTTPS. Coloque um proxy reverso à frente dele, e as pessoas e os Workers se conectarão a `https://hub.example.com`. Esta página contém um arquivo de configuração testado para cinco proxies.
+O Hub não oferece HTTPS por conta própria. Coloque um proxy reverso à frente dele, e as pessoas e os Workers se conectarão a `https://hub.example.com`. Esta página contém arquivos de configuração testados para cinco proxies.
 
 Se você ainda não tem um proxy, use o Caddy. Ele obtém e renova o certificado automaticamente.
 
@@ -53,7 +53,7 @@ sudo systemctl reload caddy
 {{< tab name="nginx" >}}
 Primeiro, obtenha um certificado, por exemplo com o [Certbot](https://certbot.eff.org/). O arquivo usa os caminhos do Certbot.
 
-O arquivo exige o nginx 1.25.1 ou posterior. O Debian 12 e o Ubuntu 24.04 têm uma versão mais antiga. Para uma versão desse tipo, exclua a linha `http2 on;` e escreva `listen 443 ssl http2;` no lugar de `listen 443 ssl;`.
+O arquivo exige o nginx 1.25.1 ou posterior. O Debian 12 e o Ubuntu 24.04 têm uma versão mais antiga. Nessas versões, exclua a linha `http2 on;` e escreva `listen 443 ssl http2;` no lugar de `listen 443 ssl;`.
 
 {{< config-file file="nginx.conf" lang="nginx" >}}
 
@@ -110,14 +110,14 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 Abra `https://hub.example.com` e faça login como administrador. Clique no botão **Menu**, no canto superior esquerdo, e selecione **Preferences…**. Em seguida, altere três configurações em **Administration**, nesta ordem:
 
 1. Em **General**, defina **Public base URL** como `https://hub.example.com`. O Hub usa essa URL nos e-mails e no comando para registrar um Worker.
-2. Em **General**, ative **Secure cookies**. Isso encerra o login de todas as pessoas, inclusive o seu. Faça login novamente e abra as preferências mais uma vez.
+2. Em **General**, ative **Secure cookies**. Isso encerra a sessão de todas as pessoas, inclusive a sua. Faça login novamente e abra as preferências mais uma vez.
 3. Em **Network Access**, localize **Trusted reverse proxies**. Clique em **Add → IP Address or Range** e digite `127.0.0.1`. Adicione `::1` da mesma forma e clique em **Apply**. O Hub agora conhece o endereço real de cada usuário. Se o Hub roda em um contêiner ou se o proxy está em outra máquina, use o endereço indicado em [Outras instalações](#other-setups).
 
-Não comece pelos proxies confiáveis. Enquanto **Secure cookies** está desativado, essa etapa encerra o login de todas as pessoas que usam o LeapMux por meio do proxy, inclusive o seu, antes que as outras duas configurações sejam salvas.
+Não comece pelos proxies confiáveis. Enquanto **Secure cookies** está desativado, essa etapa encerra a sessão de todas as pessoas que usam o LeapMux por meio do proxy, inclusive a sua, antes que as outras duas configurações sejam salvas.
 
 Se você não vir essas páginas, clique em **Unlock Administration…** e confirme a sua identidade.
 
-{{< screenshot src="preferences-admin" alt="Página Network Access das preferências de administração, com a seção Trusted reverse proxies, um aviso sobre os intervalos dos provedores, exemplos de endereços e os botões Add, Cancel e Apply" caption="O endereço do seu proxy é adicionado em Trusted reverse proxies." >}}
+{{< screenshot src="preferences-admin" alt="Página Network Access das preferências de administração, com a seção Trusted reverse proxies, um aviso sobre os intervalos dos provedores, exemplos de endereços e os botões Add, Cancel e Apply" caption="Adicione o endereço do seu proxy em Trusted reverse proxies." >}}
 
 Você pode fazer o mesmo com o comando `leapmux`. Ele exige [um login com permissões de administrador](/docs/self-hosting/admin-cli/):
 
@@ -138,7 +138,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 
 ### Registrar e iniciar um Worker por meio do proxy {#register-and-start-a-worker-through-the-proxy}
 
-[Registre um Worker](/docs/machines/outbound-worker/) com `--hub https://hub.example.com` e inicie-o. Ele aparece na seção **Workers** com um ponto verde. Abra um terminal nele: quando você vê um prompt, as conexões WebSocket também funcionam.
+[Registre um Worker](/docs/machines/outbound-worker/) com `--hub https://hub.example.com` e inicie-o. Ele aparece na seção **Workers** com um ponto verde. Abra um terminal nele: se um prompt aparecer, as conexões WebSocket também funcionam.
 
 {{% /steps %}}
 
@@ -146,8 +146,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 
 Se você usa outro proxy ou altera um arquivo, siga estas regras:
 
-- **Encaminhe as conexões WebSocket** abaixo de `/ws/`. As atualizações em tempo real, os terminais e os Workers usam essas conexões, que ficam abertas por horas.
-- **Aguarde pelo menos um minuto** antes de fechar uma conexão inativa. O Hub envia um ping a cada 10 segundos, portanto uma conexão em bom estado nunca fica inativa por tanto tempo.
+- **Encaminhe as conexões WebSocket** cujo caminho começa com `/ws/`. As atualizações em tempo real, os terminais e os Workers usam essas conexões, que ficam abertas por horas.
+- **Aguarde pelo menos um minuto** antes de fechar uma conexão inativa. O Hub envia um ping a cada 10 segundos, portanto uma conexão saudável nunca fica inativa por tanto tempo.
 - **Mantenha o cabeçalho `Host`.** O Hub recusa um WebSocket quando o `Host` dele é diferente do endereço no navegador.
 - **Remova os cabeçalhos `Forwarded` e `X-Forwarded-*` do cliente** e defina-os novamente a partir da conexão real. Caso contrário, um cliente poderia enviar um endereço falso.
 - **Bloqueie `/metrics`.** O Hub mostra as próprias métricas nesse caminho sem exigir login. Permita que o seu monitoramento leia `http://127.0.0.1:4327/metrics` no próprio servidor.
@@ -169,6 +169,6 @@ Se você usa outro proxy ou altera um arquivo, siga estas regras:
 
 ## Páginas relacionadas {#related}
 
-- [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/): o caminho completo, de um servidor vazio até dois Workers.
+- [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/): todo o percurso, de um servidor vazio até dois Workers.
 - [Lista de verificação para produção](/docs/self-hosting/production-checklist/): o que um Hub para uma equipe precisa ter além do HTTPS.
 - [Endpoints de verificação de integridade](/docs/self-hosting/configuration-reference/#health-endpoints): os caminhos para um balanceador de carga ou uma verificação de disponibilidade.

@@ -24,11 +24,11 @@ Un archivo de instrucciones que enseña a un agente una tarea, como la forma de 
 
 ### App (aplicación) {#app}
 
-Un programa que solicita acceso a su cuenta de LeapMux, como el comando `leapmux` o una herramienta que escribió usted. Usted permite o rechaza sus permisos en una [página de consentimiento](#consent-page). Consulte [Cuenta y aplicaciones conectadas](/docs/preferences/account/).
+Un programa que solicita acceso a su cuenta de LeapMux, como el comando `leapmux` o una herramienta que escribió usted. Usted concede o deniega sus permisos en una [página de consentimiento](#consent-page). Consulte [Cuenta y aplicaciones conectadas](/docs/preferences/account/).
 
 ### App registration (registro de una aplicación) {#app-registration}
 
-La entrada de un Hub que describe una [aplicación](#app): su nombre, las direcciones a las que puede volver y los permisos que puede solicitar. Una aplicación propia solo es visible para usted, y una aplicación para todo el Hub, registrada por un administrador, es visible para todos los usuarios. Consulte [Autorización de aplicaciones](/docs/self-hosting/app-authorization/).
+La entrada de un Hub que describe una [aplicación](#app): su nombre, las direcciones a las que puede volver y los permisos que puede solicitar. Una aplicación propia es visible solo para usted, y una aplicación para todo el Hub, registrada por un administrador, es visible para todos los usuarios. Consulte [Autorización de aplicaciones](/docs/self-hosting/app-authorization/).
 
 ### Approval prompt (solicitud de aprobación) {#approval-prompt}
 
@@ -60,7 +60,7 @@ Una pestaña que pertenece a otra pestaña, por ejemplo, un segundo agente que a
 
 ### Composer {#composer}
 
-El cuadro de mensaje situado debajo de un chat, con su menú **+**, su botón **Send** y la barra de estado. Consulte [Chatear con un agente](/docs/agents/chat/).
+El campo de mensaje situado debajo de un chat, con su menú **+**, su botón **Send** y la barra de estado. Consulte [Chatear con un agente](/docs/agents/chat/).
 
 ### Connected app (aplicación conectada) {#connected-app}
 
@@ -74,7 +74,7 @@ La página en la que su Hub muestra lo que solicita una [aplicación](#app), con
 
 ### Delegation token (token de delegación) {#delegation-token}
 
-La credencial con la que el comando `leapmux` funciona en las pestañas de un Worker sin iniciar sesión. El Worker tiene una para todos sus agentes y terminales. Actúa en nombre de usted en todos sus Workers y workspaces, pero no puede cambiar su cuenta ni administrar el Hub o un Worker. Deja de ser válida cuando se cierra el último agente o la última terminal del Worker. Consulte [Inicio de sesión y elevación de privilegios](/docs/security/authentication/).
+La credencial con la que el comando `leapmux` funciona en las pestañas de un Worker sin iniciar sesión. El Worker tiene una para todos sus agentes y terminales. Esta credencial actúa en nombre de usted en todos sus Workers y workspaces, pero no puede cambiar su cuenta ni administrar el Hub o un Worker. Deja de ser válida cuando se cierra la última pestaña de agente o de terminal del Worker. Consulte [Inicio de sesión y elevación de privilegios](/docs/security/authentication/).
 
 ### Distributed mode (modo Distributed) {#distributed-mode}
 
@@ -102,7 +102,7 @@ El cifrado desde su aplicación hasta su Worker, para que el Hub situado entre a
 
 ### Floating window (ventana flotante) {#floating-window}
 
-Una ventana dentro de LeapMux, situada sobre los tiles, que puede mover y cambiar de tamaño. Contiene pestañas y puede tener sus propios tiles. Consulte [Tiles y ventanas flotantes](/docs/workspace/layout/#float-a-tab-above-the-tiles).
+Una ventana dentro de LeapMux, situada sobre los tiles, que usted puede mover y redimensionar. Contiene pestañas y puede tener sus propios tiles. Consulte [Tiles y ventanas flotantes](/docs/workspace/layout/#float-a-tab-above-the-tiles).
 
 ### Frontend {#frontend}
 
@@ -112,7 +112,7 @@ La parte de LeapMux que usted ve: la página web en su navegador o la ventana de
 
 ### Gateway Worker (gateway SSH) {#gateway-worker}
 
-El Worker que abre la conexión SSH con otra máquina. Usa las claves SSH y la configuración de SSH de su propio equipo. Consulte [Añadir una máquina por SSH](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh).
+El Worker que abre la conexión SSH con otra máquina. Usa las claves SSH y la configuración de SSH del equipo en el que se ejecuta. Consulte [Añadir una máquina por SSH](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh).
 
 ### Git mode (modo de Git) {#git-mode}
 
@@ -146,7 +146,7 @@ El formulario que abre un agente, una terminal o una pestaña de navegador. En �
 
 ### `leapmux` command (comando) {#leapmux-command}
 
-La línea de comandos de LeapMux. Hace en un shell lo que usted hace en la aplicación, y `lmx` es su nombre corto. Una pestaña de LeapMux ya lo incluye, excepto con el archivo `.AppImage` de LeapMux Desktop. Consulte [Usar la línea de comandos](/docs/cli/cli-guide/).
+La línea de comandos de LeapMux. Hace en un shell lo que usted hace en la aplicación, y `lmx` es su nombre corto. Una pestaña de LeapMux ya incluye este comando, excepto con el archivo `.AppImage` de LeapMux Desktop. Consulte [Usar la línea de comandos](/docs/cli/cli-guide/).
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -160,13 +160,13 @@ El Worker que LeapMux Desktop puede ejecutar en su equipo mientras usted usa un 
 
 ### Network Worker (Worker de red) {#network-worker}
 
-Un segundo Worker cuya red usa una pestaña de navegador, mientras que el propio navegador se ejecuta en otro Worker. Consulte [Pestañas de navegador](/docs/workspace/browser/#use-the-network-of-another-machine).
+Un segundo Worker que proporciona su red a una pestaña de navegador, mientras que el propio navegador se ejecuta en otro Worker. Consulte [Pestañas de navegador](/docs/workspace/browser/#use-the-network-of-another-machine).
 
 ## P {#p}
 
 ### Permission (permiso) {#permission}
 
-Una cosa que una [aplicación](#app) puede hacer con su cuenta, como `file:read` o `terminal:write`. El término técnico es “scope”. Un permiso nunca da a una aplicación más derechos de los que tiene usted. Consulte [Autorización de aplicaciones](/docs/self-hosting/app-authorization/#permissions).
+Una acción que una [aplicación](#app) puede realizar con su cuenta, como `file:read` o `terminal:write`. El término técnico es “scope”. Un permiso nunca da a una aplicación más derechos de los que tiene usted. Consulte [Autorización de aplicaciones](/docs/self-hosting/app-authorization/#permissions).
 
 ### Permission mode (modo de permisos) {#permission-mode}
 
@@ -216,7 +216,7 @@ El borde derecho de un chat largo, con pequeñas marcas para los [puntos de refe
 
 ### Service (servicio) {#service}
 
-Un programa que el sistema operativo inicia por sí mismo, cuando usted inicia sesión en el sistema o cuando arranca el equipo. LeapMux puede ejecutarse como servicio. Consulte [Ejecutar como servicio](/docs/self-hosting/services/).
+Un programa que el sistema operativo inicia automáticamente, cuando usted inicia sesión en el sistema o cuando arranca el equipo. LeapMux puede ejecutarse como servicio. Consulte [Ejecutar como servicio](/docs/self-hosting/services/).
 
 ### Session (sesión) {#session}
 
@@ -238,7 +238,7 @@ La conexión a través de la cual una máquina que añadió por SSH accede al Hu
 
 ### SSH host (host SSH) {#ssh-host}
 
-Una máquina a la que LeapMux accede por SSH. LeapMux instala allí su Worker por sí mismo. Consulte [Añadir una máquina por SSH](/docs/machines/ssh-hosts/).
+Una máquina a la que LeapMux accede por SSH. LeapMux instala allí su Worker automáticamente. Consulte [Añadir una máquina por SSH](/docs/machines/ssh-hosts/).
 
 ### Start screen (pantalla de inicio) {#start-screen}
 
@@ -250,7 +250,7 @@ Enviar un mensaje al turno en curso de un agente, para que el agente lo lea ante
 
 ### Subagent (subagente) {#subagent}
 
-Un ayudante que un agente inicia por sí mismo para una parte de su trabajo. Se ejecuta dentro del agente. Usted puede leer su chat y, con algunos agentes, también puede enviarle un mensaje. Consulte [Chatear con un agente](/docs/agents/chat/#follow-goals-to-dos-and-subagents).
+Un agente auxiliar que otro agente inicia por su cuenta para una parte de su trabajo. Se ejecuta dentro del agente. Usted puede leer su chat y, con algunos agentes, también puede enviarle un mensaje. Consulte [Chatear con un agente](/docs/agents/chat/#follow-goals-to-dos-and-subagents).
 
 ## T {#t}
 

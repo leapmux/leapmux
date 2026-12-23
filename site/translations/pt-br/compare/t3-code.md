@@ -5,7 +5,7 @@ weight: 5
 source_blob: a226f182c308a3330793bc584a0b74459abf23a0
 ---
 
-O T3 Code é uma interface de código aberto para agentes de programação. Um servidor do T3 Code roda na máquina em que está o seu código, e um aplicativo para desktop, um aplicativo web e aplicativos para celular mostram as mesmas threads. O LeapMux tem uma estrutura semelhante. A principal diferença é o caminho até a sua máquina quando você está fora: você mesmo hospeda o servidor de retransmissão do LeapMux, e o tráfego que passa por ele tem criptografia de ponta a ponta.
+O T3 Code é uma interface de código aberto para agentes de programação. Um servidor do T3 Code roda na máquina em que está o seu código, e um aplicativo para desktop, um aplicativo web e aplicativos para celular mostram as mesmas threads. O LeapMux tem uma estrutura semelhante. A principal diferença é o acesso externo à sua máquina: você mesmo hospeda o servidor de retransmissão do LeapMux, e o tráfego que passa por ele tem criptografia de ponta a ponta.
 
 As afirmações sobre o T3 Code nesta página descrevem o que o site, a documentação e o repositório dele informavam em {{< compare-checked >}}.
 
@@ -25,8 +25,8 @@ As duas ferramentas preparam um host SSH para você e transmitem abas de navegad
 
 - Você quer aplicativos nativos para iOS e Android, com um alerta quando um agente termina ou precisa de uma resposta. O LeapMux não tem aplicativo para celular, mas funciona no navegador do celular.
 - Você quer acesso remoto sem hospedar nada. O T3 Connect exige uma conta e é gratuito para até três máquinas.
-- Você quer revisar e mesclar pull requests e gerenciar issues no mesmo aplicativo que os seus agentes.
-- Você quer um agente que não é compatível com o LeapMux. O T3 Code tem 9 agentes integrados e também roda agentes do registro do ACP. O LeapMux é compatível com {{< agent-provider-count >}} agentes.
+- Você quer revisar e mesclar pull requests e gerenciar issues no mesmo aplicativo dos seus agentes.
+- Você quer um agente que não seja compatível com o LeapMux. O T3 Code tem 9 agentes integrados e também roda agentes do registro do ACP. O LeapMux é compatível com {{< agent-provider-count >}} agentes.
 - Você quer trocar de agente no meio de uma conversa, por exemplo, do Claude para o Codex. No LeapMux, cada aba mantém o próprio agente, e você transfere o trabalho para uma nova aba.
 - Você quer mover uma conversa, junto com as alterações sem commit, para outra máquina.
 - Você quer que uma nova worktree rode um script de preparação. O LeapMux cria a worktree somente a partir do Git.
@@ -37,7 +37,7 @@ As duas ferramentas preparam um host SSH para você e transmitem abas de navegad
 
 - Seus agentes rodam em uma máquina atrás de NAT, e você quer hospedar o servidor de retransmissão por conta própria, com criptografia de ponta a ponta entre o seu aplicativo e essa máquina. Com o T3 Code, você usa o serviço T3 Connect do fornecedor ou uma VPN, como o Tailscale.
 - Você quer muitos agentes em uma única tela, lado a lado e em janelas flutuantes.
-- Você quer várias pessoas em um único servidor, cada uma com login próprio e workspaces privados. O T3 Code pode compartilhar uma thread com um convidado, que não precisa de conta. Esse é um recurso experimental, e o link funciona por 24 horas.
+- Você quer várias pessoas em um único servidor, cada uma com login próprio e workspaces privados. O T3 Code pode compartilhar uma thread com um convidado, que não precisa de conta. Esse é um recurso experimental, e o link é válido por 24 horas.
 - Você quer que um novo agente comece com as aprovações ativadas. Uma nova thread no T3 Code começa com acesso total, e você pode mudar isso em uma configuração. O LeapMux nunca desativa as aprovações por conta própria, mas [alguns agentes](/docs/agents/permissions/#what-a-new-agent-can-do), como o Pi, nunca pedem aprovação.
 - Você não quer relatórios de uso. O T3 Code envia eventos de uso, a menos que você desative o envio, e o LeapMux não envia nenhum.
 - Você quer saber o que funciona em cada agente antes de começar. Cada célula da [Matriz de recursos dos agentes](/docs/reference/agent-feature-matrix/) é comprovada por um teste de ponta a ponta bem-sucedido.

@@ -26,7 +26,7 @@ Commencez par la page [Héberger un Hub sur votre serveur](/docs/guides/host-a-h
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="Configuration" icon="cog" subtitle="Où définir une option, quelle valeur l’emporte et quelle base de données choisir." >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="Référence de configuration" icon="document-text" subtitle="Tous les paramètres, options, métriques et points de terminaison de contrôle d’état." >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="Référence de configuration" icon="document-text" subtitle="L’ensemble des options, paramètres, métriques et points de terminaison de contrôle d’état." >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="Proxy inverse" icon="globe-alt" subtitle="HTTPS avec Caddy, nginx, Traefik, HAProxy ou Apache." >}}
 {{< /cards >}}
 

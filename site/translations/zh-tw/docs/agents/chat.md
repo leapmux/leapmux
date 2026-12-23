@@ -1,6 +1,6 @@
 ---
 title: "與代理程式聊天"
-description: "向編碼代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
+description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
 source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
@@ -18,7 +18,7 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 - 若要只按 `Enter` 就傳送訊息，請開啟 composer 的 **+** 選單，然後停用 **Send with ⌘⏎**（在 Windows 與 Linux 上為 **Send with Ctrl+⏎**）。[鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)列出 composer 的所有按鍵。
 - 以 `/` 開頭的訊息會執行代理程式的命令。有兩個命令適用於所有代理程式：`/clear` 會在同一個分頁中開始脈絡為空的新工作階段，`/compact` 則會要求代理程式摘要對話內容，以釋出脈絡空間。聊天會保留先前的訊息。
 
-您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息的排隊、排程與引導](/docs/agents/input-queue/)。
+您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。
 
 ## 附加檔案 {#attach-files}
 
@@ -54,12 +54,12 @@ LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/pdf
 
 將指標移到訊息或工具呼叫上，即可看到其按鈕；您也可以在上面按一下滑鼠右鍵來開啟選單：
 
-- **Expand** 會顯示長篇輸出的完整內容。這類輸出一開始是摺疊的。
+- **Expand** 會顯示過長輸出的完整內容。這類輸出一開始是摺疊的。
 - **Quote** 會將文字放入 composer，方便您針對該內容回覆。
 - **Copy Markdown** 會複製訊息的文字。
 - **Copy Raw JSON** 會複製代理程式的原始資料。
 
-若要跳到某則提示詞或某個錯誤，請參閱[在長篇聊天中尋找特定位置](/docs/agents/transcript-navigation/)。
+若要跳到某則提示詞或某個錯誤，請參閱[在較長的聊天中尋找特定位置](/docs/agents/transcript-navigation/)。
 
 ### 圖片與示意圖 {#images-and-diagrams}
 
@@ -69,7 +69,7 @@ LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/pdf
 
 ## 追蹤目標、待辦事項與子代理程式 {#follow-goals-to-dos-and-subagents}
 
-右側邊欄有兩個區段會顯示目前代理程式的工作。每個區段在有內容可顯示時才會出現。代理程式工作時，聊天的末端也會顯示計數，例如 `2 background tasks`。按一下其中一個計數，即可看到相同的清單。
+右側邊欄有兩個區段會顯示目前代理程式的工作。每個區段在有內容可顯示時才會出現。代理程式工作時，聊天最下方也會顯示計數，例如 `2 background tasks`。按一下其中一個計數，即可看到相同的清單。
 
 {{< screenshot src="agent-goals-subagents" alt="Goals & To-dos 區段，其中有 Set a Goal 按鈕、一個進行中的待辦事項、一個尚未開始的待辦事項，以及一個已完成的待辦事項" caption="Goals & To-dos 會在代理程式工作時顯示其計畫。" >}}
 
@@ -78,9 +78,9 @@ LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/pdf
 - **待辦事項清單：**\ 代理程式為自己寫下的步驟。
 - **工作階段目標：**\ 代理程式會在每個回合後檢查此目標，並持續工作，直到達成為止。按一下 **Set a Goal** 即可設定。目標的選單提供 **Pause**、**Resume**、**Replace Goal…** 與 **Clear Goal**，前提是代理程式支援這些動作。並非每個代理程式都有目標功能。
 
-**Background tasks** 列出代理程式的子代理程式、背景命令與工作流程，也會列出在此分頁的子分頁中執行的其他代理程式。按一下子代理程式，即可在專屬的分頁中閱讀其聊天。您可以關閉該分頁，再從清單中重新開啟。
+**Background tasks** 列出代理程式的子代理程式、背景命令與工作流程，也會列出在此分頁的子分頁中執行的其他代理程式。按一下子代理程式，即可在專屬的分頁中查看其聊天內容。您可以關閉該分頁，再從清單中重新開啟。
 
-部分代理程式的子代理程式分頁可以接收訊息。其他代理程式的這類分頁則為唯讀。如需了解哪些代理程式支援此功能，請參閱[功能矩陣](/docs/reference/agent-feature-matrix/)。
+部分代理程式的子代理程式分頁可以接收訊息。其他代理程式的這類分頁則為唯讀。若要了解哪些代理程式支援此功能，請參閱[功能矩陣](/docs/reference/agent-feature-matrix/)。
 
 ## 在工作階段中變更設定 {#change-the-settings-during-a-session}
 
@@ -112,6 +112,6 @@ leapmux agent set <agent> --model <model> --effort high
 
 ## 相關頁面 {#related}
 
-- [訊息的排隊、排程與引導](/docs/agents/input-queue/)：在代理程式工作時傳送訊息。
+- [訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)：在代理程式工作時傳送訊息。
 - [權限與核准](/docs/agents/permissions/)：回應代理程式的核准要求。
-- [審查變更並傳送評論](/docs/guides/review-a-change/)：閱讀差異，並將您的意見傳送給代理程式。
+- [審查變更並傳送評論](/docs/guides/review-a-change/)：查看差異，並將您的備註傳送給代理程式。

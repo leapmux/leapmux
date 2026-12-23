@@ -23,7 +23,7 @@ Chaque commande doit trouver la bonne base de données. Cela dépend de la mani�
 | `leapmux daemon dev` | `--data-dir ~/.local/share/leapmux/dev/hub` |
 
 - **Sans `--config`,** une commande ouvre `hub.db` et `encryption.key` dans le répertoire de données. Elle s’arrête lorsque le fichier de configuration par défaut, comme `~/.config/leapmux/hub/hub.yaml`, ou une variable `LEAPMUX_HUB_` sélectionne une autre base de données, un autre fichier de clés ou un autre répertoire de données. Le message contient la commande exacte à exécuter à la place. Un fichier de configuration qui ne définit que d’autres options, comme `listen`, n’arrête aucune commande.
-- **Avec `--config`,** une commande lit le fichier et les variables `LEAPMUX_HUB_`, comme le fait le Hub. C’est le seul moyen d’atteindre un Hub qui utilise PostgreSQL, MySQL ou un autre serveur de base de données. Pour le mode Solo et le mode dev, ajoutez aussi `--data-dir`, car le Hub y conserve ses fichiers dans `hub/`.
+- **Avec `--config`,** une commande lit le fichier et les variables `LEAPMUX_HUB_`, comme le fait le Hub. C’est le seul moyen d’accéder à un Hub qui utilise PostgreSQL, MySQL ou un autre serveur de base de données. Pour le mode Solo et le mode dev, ajoutez aussi `--data-dir`, car, dans ces modes, le Hub conserve ses fichiers dans `hub/`.
 
 Une commande ne connaît ni un fichier de configuration situé à un autre endroit, ni les options de stockage que vous avez passées à `leapmux daemon hub start`. Indiquez-lui ce fichier avec `--config`, ou écrivez d’abord les options dans un fichier de configuration.
 
@@ -35,7 +35,7 @@ Le répertoire situé au-dessus, sans `/hub`, n’est pas le bon. Si vous l’in
 
 ## Créer le premier administrateur {#create-the-first-administrator}
 
-Effectuez cette opération sur un nouveau Hub avant que d’autres personnes puissent l’atteindre. Sinon, la première personne qui ouvre le Hub en devient l’administrateur.
+Effectuez cette opération sur un nouveau Hub avant que d’autres personnes puissent y accéder. Sinon, la première personne qui ouvre le Hub en devient l’administrateur.
 
 ```bash
 leapmux recover create-admin alice
@@ -78,7 +78,7 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 | `db version` | Oui | Affiche la version actuelle et la version la plus récente du schéma de la base de données. |
 | `db migrate` | Arrêtez-le d’abord | Met à jour le schéma vers la version la plus récente. Le Hub effectue lui-même cette opération à chaque démarrage : vous avez donc rarement besoin de cette commande. |
 
-Les sections [Renouveler la clé de chiffrement](/docs/security/encryption-and-data/#rotate-the-encryption-key) et [Invalider tous les identifiants à la fois](/docs/security/encryption-and-data/#end-every-credential-at-once) contiennent les procédures complètes pour les commandes de clés. La page [`leapmux recover`](/docs/reference/commands/recover/) répertorie toutes les options.
+Les sections [Renouveler la clé de chiffrement](/docs/security/encryption-and-data/#rotate-the-encryption-key) et [Invalider tous les identifiants à la fois](/docs/security/encryption-and-data/#end-every-credential-at-once) décrivent les procédures complètes des commandes relatives aux clés. La page [`leapmux recover`](/docs/reference/commands/recover/) répertorie toutes les options.
 
 {{< callout type="warning" >}}
 `leapmux recover db migrate --to <version>` avec une version plus ancienne revient à ce schéma et peut supprimer des données. `--to 0` supprime toutes les tables. La commande refuse ces deux opérations tant que vous n’ajoutez pas `--yes`. Effectuez d’abord une [sauvegarde](/docs/self-hosting/upgrade-backup-remove/).
@@ -94,6 +94,6 @@ Les sections [Renouveler la clé de chiffrement](/docs/security/encryption-and-d
 
 ## Pages associées {#related}
 
-- La page [Administrer un Hub en cours d’exécution](/docs/self-hosting/admin-cli/) présente les tâches quotidiennes.
+- La page [Administrer un Hub en cours d’exécution](/docs/self-hosting/admin-cli/) présente les tâches courantes.
 - La page [Chiffrement et données](/docs/security/encryption-and-data/) décrit le fichier de clés.
-- La page [Résoudre les problèmes d’authentification et de données](/docs/troubleshooting/auth-and-data/) aide en cas d’échec d’une authentification.
+- La page [Résoudre les problèmes d’authentification et de données](/docs/troubleshooting/auth-and-data/) vous aide lorsqu’une authentification échoue.

@@ -28,7 +28,7 @@ LeapMux 不會重新啟動 Windows 上的閘道。
 
 1. 在 Hermes 分頁上按一下滑鼠右鍵，或在側邊欄的 **Workers** 區段中開啟該機器的選單。選取 **Restart Hermes Gateway…**。
 2. 選擇機器。Worker 是在機器上執行代理程式的程式。預先選取的 **This Worker** 只會重新啟動這台機器的閘道。**All Workers** 也包含您的其他機器，但僅限具有已連線 Hermes 分頁的機器。
-3. 閱讀 profile 的數量與警告。開啟 **View Affected Gateways**，即可查看每個 profile，也可以排除其他機器的閘道。
+3. 檢視 profile 的數量與警告。開啟 **View Affected Gateways**，即可查看每個 profile，也可以排除其他機器的閘道。
 4. 在 60 秒內按一下 **Restart Gateway**。超過這段時間後，請先按一下 **Check Again**。
 
 **Ready** 表示新的閘道正在為相同的 profile 提供服務。檢查您的其他 Hermes 程式，並在需要時重新連線。LeapMux 不會變更該服務的設定。
@@ -48,10 +48,10 @@ LeapMux 不會重新啟動 Windows 上的閘道。
 | --- | --- |
 | **Ready** | 重新啟動成功。 |
 | **Busy** | 檢查之後，閘道中開始了新的工作，因此 LeapMux 沒有重新啟動該閘道。請稍後再試。 |
-| **Skipped** | 檢查之後，閘道有所變更，或檢查結果已過時。請再執行一次重新啟動。 |
+| **Skipped** | 檢查之後，閘道有所變更，或檢查結果已過期。請再執行一次重新啟動。 |
 | **Refused** | LeapMux 沒有重新啟動此閘道。結果下方的文字會說明原因。 |
-| **Unconfirmed** | 由於連線中斷，或沒有新的閘道及時回應，LeapMux 無法得知結果。請先檢查該機器，因為重新啟動仍可能發生。 |
-| **Not attempted** | LeapMux 在出現無法確認的結果後停止，或檢查結果已過時。請針對此閘道再執行一次重新啟動。 |
+| **Unconfirmed** | 由於連線中斷，或沒有新的閘道及時回應，LeapMux 無法得知結果。請先檢查該機器，因為閘道之後仍可能重新啟動。 |
+| **Not attempted** | LeapMux 在出現無法確認的結果後停止，或檢查結果已過期。請針對此閘道再執行一次重新啟動。 |
 
 ## 相關頁面 {#related}
 

@@ -24,7 +24,7 @@ Las herramientas de desarrollo son el comando `leapmux` para su propia terminal 
 - **Reparar:** **Fix** repara un interruptor, y **Fix All** lo repara todo. Un número en el botón indica cuántos archivos sustituye LeapMux. Antes guarda una copia de cada uno, y **Changes** enumera las copias.
 - **Actualizar:** LeapMux actualiza los archivos que instaló cada vez que se inicia. Si más adelante instala otro agente, haga clic en **Fix** para añadir las skills a la carpeta de ese agente.
 - **Eliminar:** Desactive un interruptor. LeapMux elimina los archivos que instaló y conserva los que usted modificó.
-- **Inicio del shell:** LeapMux añade una línea al archivo de inicio de su shell. Para verla, abra la fila de una máquina y seleccione **Show Startup Line**. Si elimina la línea, LeapMux solo vuelve a añadirla cuando usted selecciona **Add It Back**. En el caso de Fish, LeapMux añade archivos en su lugar.
+- **Inicio del shell:** LeapMux añade una línea al archivo de inicio de su shell. Para verla, abra la fila de una máquina y seleccione **Show Startup Line**. Si elimina la línea, LeapMux vuelve a añadirla solo cuando usted selecciona **Add It Back**. En el caso de Fish, LeapMux añade archivos en su lugar.
 
 ## Instalarlas desde un shell {#install-them-from-a-shell}
 

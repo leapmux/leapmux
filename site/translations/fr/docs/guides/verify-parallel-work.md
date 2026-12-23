@@ -28,7 +28,7 @@ Check whether the branches rate-limit and rate-limit-docs work together on top o
 
 Si vous utilisez [`/leapmux-delegate`](/docs/cli/agent-skills/), votre agent effectue lui-même cette vérification avant que vous ne fusionniez.
 
-## Vérifier vous-même {#check-it-yourself}
+## Effectuer la vérification vous-même {#check-it-yourself}
 
 Ouvrez un onglet de terminal de LeapMux dans le checkout principal. Les commandes utilisent alors cette machine et ce dépôt.
 
@@ -60,11 +60,11 @@ Le dossier temporaire ne contient que les fichiers suivis par Git. Il n’a ni `
 
 Lorsque les tests réussissent, fusionnez les branches comme d’habitude et exécutez de nouveau les tests sur `main`. C’est important lorsque `main` a reçu de nouveaux commits entre-temps, ou lorsqu’un test lit l’historique Git.
 
-## Vérifier sur une autre machine {#check-it-on-another-machine}
+## Effectuer la vérification sur une autre machine {#check-it-on-another-machine}
 
 Procédez ainsi pour tester sous Linux lorsque vous travaillez sur un Mac, ou lorsque votre ordinateur est trop lent. L’autre machine doit être l’un de vos [Workers](/docs/machines/workers/). Elle n’a pas besoin d’une copie du dépôt.
 
-1. Consultez ce que LeapMux enverrait et vérifiez que la machine est prête. Rien n’est encore envoyé à ce stade :
+1. Affichez ce que LeapMux enverrait et vérifiez que la machine est prête. Rien n’est encore envoyé à ce stade :
 
    ```sh
    leapmux worktree status "$SNAP" --files
@@ -93,7 +93,7 @@ leapmux worktree cancel <run>
 - **Le résultat contient `cleanup unconfirmed` :** LeapMux n’a pas pu vérifier que le programme s’est terminé et que le dossier temporaire a disparu. Examinez cette machine avant d’exécuter de nouveau la commande.
 - **La connexion s’interrompt pendant que vous démarrez une exécution :** utilisez `leapmux worktree status <run>`. Si l’état affiché est `unknown`, LeapMux ne peut pas déterminer si les tests ont démarré. Annulez l’exécution et démarrez-en une nouvelle.
 - **Le démarrage prend trop de temps :** chaque machine doit être prête en 15 minutes au maximum, transfert compris. Un transfert de 1 Gio sur une connexion avec une latence de 30 ms dépasse déjà ce délai. La taille maximale possible est de 2 Gio.
-- **L’instantané a disparu :** LeapMux supprime un instantané au bout de 24 heures. Créez-en un nouveau.
+- **L’instantané a disparu :** LeapMux supprime les instantanés au bout de 24 heures. Créez-en un nouveau.
 - **Des fichiers de Git LFS sont absents :** le dossier temporaire ne contient que les petits fichiers pointeurs.
 
 ## Étapes suivantes {#next-steps}

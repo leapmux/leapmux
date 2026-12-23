@@ -1,14 +1,14 @@
 ---
 title: "以服務方式執行"
-description: "在 macOS、Linux 或 Windows 的背景執行 LeapMux：設定登入時或開機時啟動、查看狀態與記錄檔、變更設定，以及移動資料。"
+description: "在 macOS、Linux 或 Windows 上於背景執行 LeapMux：設定登入時或開機時啟動、查看狀態與記錄檔、變更設定，以及移動資料。"
 type: docs
 weight: 3
-source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
+source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 ---
 
 `leapmux daemon <mode> start` 會將 LeapMux 安裝為作業系統的背景服務，並啟動該服務。之後您可以關閉終端機，LeapMux 會繼續執行。本頁說明如何啟動、檢查、變更與移動這種服務。
 
-所有[模式](/docs/self-hosting/run-modes/)的命令都相同：`solo`、`hub`、`worker` 與 `dev`。範例使用 `hub`。對於 `solo`，`leapmux up` 與 `leapmux down` 是 `start` 與 `stop` 的簡短形式。請勿在容器中使用這些命令。請參閱[在容器中執行](/docs/self-hosting/containers/)。
+`solo`、`hub`、`worker` 與 `dev` 這 4 種[模式](/docs/self-hosting/run-modes/)的命令都相同。範例使用 `hub`。對於 `solo`，`leapmux up` 與 `leapmux down` 是 `start` 與 `stop` 的簡寫。請勿在容器中使用這些命令。請參閱[在容器中執行](/docs/self-hosting/containers/)。
 
 ## 啟動 LeapMux {#start-leapmux}
 
@@ -51,9 +51,9 @@ Worker 在連線到 Hub 之前就已就緒。`leapmux daemon worker status` 會�
 
 | | 登入時啟動 | 開機時啟動 |
 | --- | --- | --- |
-| 適用對象 | 您自己的電腦 | 伺服器，或在沒有人登入時仍要工作的電腦 |
+| 適用對象 | 您自己的電腦 | 伺服器，或在沒有人登入時仍要運作的電腦 |
 | 啟動時機 | 您登入時 | 電腦啟動時 |
-| 停止時機 | 您的最後一個登入工作階段結束時 | 電腦停止時 |
+| 停止時機 | 您的最後一個登入工作階段結束時 | 電腦關機時 |
 | 在 macOS 與 Linux 上使用 `sudo` | 一律不需要 | `start`、`restart`、`enable` 與 `disable` 需要 |
 | 在 Linux 上 | 需要圖形桌面環境。透過 SSH 登入不算在內。 | 適用於所有使用 systemd 的機器 |
 
@@ -75,13 +75,13 @@ leapmux daemon hub start --startup=boot
 | `leapmux daemon hub logs -f` | 顯示記錄檔，並持續顯示新內容 |
 | `leapmux daemon hub restart` | 停止 LeapMux，然後重新啟動 |
 | `leapmux daemon hub stop` | 停止 LeapMux，直到下次登入或開機 |
-| `leapmux daemon hub start` | 立即重新啟動，並使用相同的設定 |
+| `leapmux daemon hub start` | 立即再次啟動 LeapMux，並使用相同的設定 |
 | `leapmux daemon hub enable` | 安裝或修復服務，但不啟動 |
 | `leapmux daemon hub disable` | 移除服務，並清除已儲存的旗標。請先停止 LeapMux。 |
 
 對於 `solo`、`worker` 與 `dev`，停止或重新啟動會結束該機器上的所有代理程式、shell 與命令。LeapMux 下次啟動時，代理程式會重新啟動，但中斷的回合不會繼續。停止 `hub` 不會結束任何代理程式，因為代理程式在 Worker 上執行。如需詳細資訊，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
 
-請使用這些命令，而不要使用 `systemctl`、`launchctl` 或 Windows 的服務工具。這些命令會等到 LeapMux 就緒或資料儲存完成。如需所有旗標的清單，請參閱 [`leapmux daemon` 的參考資料](/docs/reference/commands/daemon/)。
+請使用這些命令，而不要使用 `systemctl`、`launchctl` 或 Windows 的服務工具。這些命令會等到 LeapMux 就緒或資料儲存完成後才結束。如需所有旗標的清單，請參閱 [`leapmux daemon` 的參考資料](/docs/reference/commands/daemon/)。
 
 如果採用開機時啟動，無法使用 `sudo` 的帳號仍可以執行 `status`、`logs` 與 `stop`。若要執行相當於 `start` 與 `restart` 的操作，請以其他帳號重新啟動電腦，例如使用 `sudo reboot`。
 
@@ -103,8 +103,8 @@ leapmux daemon hub logs -n 200
 
 當服務當機或啟動失敗時，LeapMux 不會重新啟動該服務。服務會保持停止狀態，直到下次登入或開機，或由您啟動為止。例如，如果機器開機時 PostgreSQL 伺服器尚未就緒，Hub 就會保持停止狀態。
 
-- 對於供其他人使用的 Hub，請使用監控工具檢查 [`/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints)，並在檢查失敗時自行啟動 Hub。
-- 停電或當機後，資料庫仍會將舊的 Hub 視為執行中，最長 30 秒。在這段時間內啟動會失敗，並顯示 `another Hub is already running`。機器在 30 秒內重新開機時，也會發生這種情況。請稍候，然後執行 `leapmux daemon hub start`。
+- 對於供其他人使用的 Hub，請使用監控工具檢查 [`/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints)，並在檢查失敗時手動啟動 Hub。
+- 停電或當機後，資料庫仍可能將舊的 Hub 視為執行中，最長 30 秒。在這段時間內啟動會失敗，並顯示 `another Hub is already running`。機器在 30 秒內重新開機時，也會發生這種情況。請稍候，然後執行 `leapmux daemon hub start`。
 
 如果您需要自動重新啟動，請使用具有重新啟動原則的[容器](/docs/self-hosting/containers/)，或您自己的監督程式（supervisor）。`leapmux daemon hub run` 可用於此目的，會在前景執行 LeapMux，而不使用服務。
 
@@ -122,7 +122,7 @@ leapmux daemon hub restart
 | --- | --- |
 | 您傳給 `start` 或 `restart` 的旗標，例如 `--listen` | 再次傳入該旗標：`leapmux daemon hub restart --listen 127.0.0.1:4400`。其他旗標會保留。 |
 | 登入時或開機時啟動 | `leapmux daemon hub restart --startup=boot` |
-| `leapmux` 程式的路徑 | 使用另一個程式執行 `stop`、`enable` 與 `start`。升級後，[通常只需要重新啟動](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path)。 |
+| `leapmux` 程式的路徑 | 使用位於另一個路徑的程式執行 `stop`、`enable` 與 `start`。升級後，[通常只需要重新啟動](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path)。 |
 | 您 shell 的 `PATH` | 執行 `stop`、`disable` 與 `start`。這也會清除旗標。 |
 
 - 已儲存的旗標優先於設定檔，下次開機時也一樣。建議使用設定檔，這樣所有選項都集中在同一處。
@@ -136,7 +136,7 @@ leapmux daemon hub restart
 - **代理程式的 API 金鑰：**\ Worker 會透過您的登入 shell 啟動代理程式。因此，代理程式看得到 shell 設定檔（例如 `~/.zshrc` 或 `~/.bashrc`）中的變數。
 - **LeapMux 的選項：**\ 請使用設定檔，而不要使用 `LEAPMUX_` 變數。
 
-對於其他變數，例如網路代理伺服器，請撰寫 YAML 檔案，並為每個名稱提供一個字串：
+對於其他變數，例如網路代理伺服器，請建立 YAML 檔案，其中每個變數名稱各對應一個字串值：
 
 ```yaml
 # /home/alice/.config/leapmux/worker/environment.yaml
@@ -163,9 +163,9 @@ LeapMux 會在每次啟動時讀取此檔案，因此之後變更檔案時只需
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` 表示同意安裝服務，但不會提供密碼給 `sudo` 或 Windows。密碼必須由人員輸入，例如透過 `ssh -t`。
+- `--yes` 表示同意安裝服務，但不會提供密碼給 `sudo` 或 Windows。密碼必須手動輸入，例如透過 `ssh -t`。
 - `--timeout` 會變更命令的等待時間，預設值為：`start` 1 分鐘、`stop` 3 分鐘、`restart` 4 分鐘，以及 `status` 3 秒。超過此時間後，LeapMux 仍可能繼續啟動或停止。再次嘗試之前，請先執行 `status`。
-- 如果關閉時間超過 3 分鐘，作業系統會強制結束 LeapMux。
+- 如果 LeapMux 的停止過程超過 3 分鐘，作業系統會強制結束 LeapMux。
 
 ## 移動資料目錄 {#move-the-data-directory}
 

@@ -37,8 +37,8 @@ Alguns agentes, como o Codex, não conseguem receber um PDF. Para esses agentes,
 O LeapMux salva o arquivo em `.leapmux/uploads/pdfs/`, na raiz da worktree do Git. Fora do Git, usa o diretório de trabalho do agente.
 
 - Outros programas da mesma conta do sistema operacional podem ler o arquivo.
-- O LeapMux tenta excluir a pasta do Git. Confira as alterações preparadas (staged) antes de fazer commit.
-- O arquivo permanece depois que você fecha a aba. Exclua-o quando nenhuma sessão precisar dele. Uma mensagem anterior que aponta para um arquivo excluído deixa de funcionar.
+- O LeapMux tenta fazer com que o Git ignore a pasta. Confira as alterações preparadas (staged) antes de fazer commit.
+- O arquivo permanece salvo depois que você fecha a aba. Exclua-o quando nenhuma sessão precisar dele. Uma mensagem anterior que aponta para um arquivo excluído deixa de funcionar.
 
 ## Interromper o agente {#stop-the-agent}
 
@@ -46,11 +46,11 @@ Clique em **Interrupt** no composer. O agente encerra o turno, e o chat e os arq
 
 Uma interrupção também pausa a fila do agente, para que nenhuma mensagem em espera inicie um novo turno. Com isso, o botão **Send** passa a mostrar **Queue**, e uma nova mensagem também espera. Clique em **Resume**, acima do composer, para enviar as mensagens em espera.
 
-Se o agente continuar, clique em **Interrupt** novamente. Se isso não resolver, [reinicie o agente](/docs/agents/restart-and-fork/). A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) compara uma interrupção com as outras formas de parar um agente.
+Se o agente continuar, clique em **Interrupt** novamente. Se isso não resolver, [reinicie o agente](/docs/agents/restart-and-fork/). A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) compara uma interrupção com as outras formas de parar um agente.
 
 ## Ler o que o agente faz {#read-what-the-agent-does}
 
-O chat mostra cada mensagem do agente e cada chamada de ferramenta com o resultado: comandos, arquivos alterados, pesquisas e páginas da web. Um arquivo alterado aparece como um diff, que você pode alternar entre a visualização unificada e a dividida.
+O chat mostra cada mensagem do agente e cada chamada de ferramenta com o resultado: comandos, arquivos alterados, pesquisas e páginas da web. Um arquivo alterado aparece como um diff, no qual você pode alternar entre a visualização unificada e a dividida.
 
 Passe o ponteiro sobre uma mensagem ou uma chamada de ferramenta para ver os botões dela, ou clique nela com o botão direito para abrir um menu:
 
@@ -76,7 +76,7 @@ Duas seções da barra lateral direita mostram o trabalho do agente ativo. Cada 
 **Goals & To-dos** contém duas coisas:
 
 - **A lista de tarefas pendentes:** as etapas que o agente escreveu para si mesmo.
-- **O objetivo da sessão:** uma meta que o agente verifica após cada turno e na qual trabalha até cumpri-la. Clique em **Set a Goal**. O menu do objetivo oferece **Pause**, **Resume**, **Replace Goal…** e **Clear Goal**, quando o agente os aceita. Nem todo agente tem objetivos.
+- **O objetivo da sessão:** uma meta que o agente verifica após cada turno e na qual trabalha até cumpri-la. Clique em **Set a Goal**. O menu do objetivo oferece **Pause**, **Resume**, **Replace Goal…** e **Clear Goal**, quando o agente os aceita. Nem todo agente oferece esse recurso.
 
 **Background tasks** lista os subagentes, os comandos em segundo plano e os fluxos de trabalho do agente. Também lista os outros agentes que são abas filhas desta aba. Clique em um subagente para ler o chat dele em uma aba própria. Você pode fechar essa aba e abri-la novamente pela lista.
 

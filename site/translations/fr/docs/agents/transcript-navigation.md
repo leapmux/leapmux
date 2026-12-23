@@ -16,10 +16,10 @@ LeapMux marque les endroits importants d’une discussion. Un endroit marqué es
 
 L’en-tête au-dessus de la discussion affiche le prompt auquel correspondent les messages à l’écran. Lorsque plusieurs tours ont suivi un même prompt, il affiche aussi le tour, comme `turn 2 of 3`. Trois boutons se trouvent à son extrémité droite :
 
-- **Previous Prompt** (flèche vers le haut) et **Next Prompt** (flèche vers le bas) mènent au prompt précédent ou au prompt suivant. Les touches sont `⌥⌘↑` / `Ctrl+Alt+↑` et `⌥⌘↓` / `Ctrl+Alt+↓`. Après le dernier prompt, la flèche vers le bas mène à la fin de la discussion.
+- **Previous Prompt** (flèche vers le haut) et **Next Prompt** (flèche vers le bas) mènent au prompt précédent ou au prompt suivant. Les raccourcis sont `⌥⌘↑` / `Ctrl+Alt+↑` et `⌥⌘↓` / `Ctrl+Alt+↓`. Après le dernier prompt, la flèche vers le bas mène à la fin de la discussion.
 - **Go Back in Chat** (flèche courbe, `⌥⌘B` / `Ctrl+Alt+B`) revient à l’endroit où vous étiez avant votre dernier déplacement. Ce bouton est bleu-vert lorsqu’il existe un endroit auquel revenir.
 
-Avec `⌥⌘E` / `Ctrl+Alt+E`, vous passez à l’erreur suivante. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie toutes les touches d’une discussion et explique comment les modifier.
+Avec `⌥⌘E` / `Ctrl+Alt+E`, vous passez à l’erreur suivante. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie tous les raccourcis utilisables dans une discussion et explique comment les modifier.
 
 ## Rechercher et filtrer avec le plan {#search-and-filter-with-the-outline}
 

@@ -46,7 +46,7 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 | --- | --- | --- |
 | Conversations, terminal output, artifacts, worktree records, usage, and the list of SSH machines | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
 | The key of the Worker and its Hub credential | `credentials.json` in the data directory | Not encrypted, mode `0600`. Treat it as a password. |
-| The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the key. |
+| The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the registration. |
 
 Conversations and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker.
 
@@ -156,7 +156,7 @@ leapmux daemon hub restart
 Then bring everything back:
 
 1. Sign in again, in the browser and with `leapmux auth login`, and tell your users to do the same. Passwords and passkeys still work.
-2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it with a new key](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
+2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it with a new registration key](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
 3. Issue new tokens for your scripts with [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Register each confidential app again, because its secret is invalid.
 

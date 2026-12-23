@@ -17,7 +17,7 @@ Dieselben Befehle können Sie in jedem anderen CI-System verwenden.
 - Einer Ihrer Rechner, der als [Worker](/docs/machines/workers/) mit diesem Hub verbunden ist. Der Worker ist das Programm, das die Agents dort ausführt. In den Beispielen heißt der Rechner `build-box`. Er hat:
   - Claude Code, installiert und angemeldet
   - Einen Klon des Repositorys in `/srv/app`, in dem `git fetch` ohne Passwort funktioniert
-  - Einen Ordner `/srv/ci`, in den das Konto schreiben kann, das LeapMux ausführt
+  - Einen Ordner `/srv/ci`, in den das Konto schreiben darf, unter dem LeapMux läuft
 - Ein Workspace mit dem Titel `CI`, den Sie in der App mit dem Konto erstellen, dem `build-box` gehört.
 
 {{< callout type="warning" >}}
@@ -26,7 +26,7 @@ Der Job führt Befehle mit Ihren Rechten auf Ihrem Rechner aus. Verwenden Sie ih
 
 ## 1. Ein Token erstellen {#1-create-a-token}
 
-Ein Token gehört zu einem Konto und erreicht nur die Worker und Workspaces dieses Kontos. Ein Administrator des Hubs erstellt es für das Konto, dem `build-box` gehört. In diesem Beispiel ist das `alice`.
+Ein Token gehört zu einem Konto und gewährt nur Zugriff auf die Worker und Workspaces dieses Kontos. Ein Administrator des Hubs erstellt es für das Konto, dem `build-box` gehört. In diesem Beispiel ist das `alice`.
 
 Der Administrator führt diese Befehle auf einem Computer mit einem Webbrowser, dem Befehl `leapmux` und `jq` aus, in einem neuen Terminalfenster außerhalb von LeapMux:
 
@@ -127,8 +127,8 @@ Pushen Sie einen Branch. Der Job gibt die Ausgabe der Tests und das Ergebnis der
 
 - **`worker exec` gibt den Exit-Code des Programms zurück.** Ein fehlgeschlagener Test lässt daher den Schritt fehlschlagen.
 - **Der Commit erhält einen eigenen Ordner auf dem Worker.** Zwei Jobs können gleichzeitig laufen, und Ihr Klon in `/srv/app` bleibt unverändert.
-- **Die Antwort wird geprüft.** Mit `--output-schema` ist die Antwort JSON in der Form des Schemas, oder der Befehl schlägt fehl. `jq -e` lässt den Schritt fehlschlagen, wenn `blocking` den Wert `true` hat.
-- **Niemand beantwortet eine Frage.** Wenn der Agent um eine Genehmigung bittet, stoppt `agent send` mit dem Exit-Code 6. Mit `--permissions smart` fragt der Agent seltener. Siehe [Berechtigungen und Genehmigungen](/docs/agents/permissions/).
+- **Die Antwort wird geprüft.** Mit `--output-schema` ist die Antwort immer JSON, das dem Schema entspricht. Andernfalls schlägt der Befehl fehl. `jq -e` lässt den Schritt fehlschlagen, wenn `blocking` den Wert `true` hat.
+- **Niemand beantwortet Rückfragen.** Wenn der Agent um eine Genehmigung bittet, stoppt `agent send` mit dem Exit-Code 6. Mit `--permissions smart` fragt der Agent seltener. Siehe [Berechtigungen und Genehmigungen](/docs/agents/permissions/).
 - **Das Token bleibt gültig.** Der Job führt `leapmux auth logout` nicht aus, weil dieser Befehl das Token auch für alle späteren Jobs ungültig macht.
 
 Jede Person, die das Token hat, kann auf allen Workern des zugehörigen Kontos Programme ausführen. Geben Sie jedem Repository ein eigenes Token, damit Sie jedes einzeln widerrufen können. Um ein Token zu widerrufen, melden Sie sich in einem Browser mit dem zugehörigen Konto (`alice`) bei LeapMux an, öffnen Sie **Preferences → Apps** und klicken Sie neben dem Namen des Tokens, `CI of app`, auf **Revoke**. Auch ein neues Passwort für dieses Konto macht alle seine Tokens ungültig.
@@ -142,7 +142,7 @@ Jede Person, die das Token hat, kann auf allen Workern des zugehörigen Kontos P
 | 6 | Der Agent hat etwas gefragt, die Zeit ist abgelaufen, oder keine Antwort entsprach dem Schema. | Öffnen Sie den Tab im Workspace `CI`, während der Job läuft, oder geben Sie dem Agent eine klarere Aufgabe. |
 | 7 | Der Worker ist offline. | Starten Sie ihn und führen Sie den Job noch einmal aus. |
 
-- **Der Fehler lautet `version_mismatch`:** Der Job installiert die neueste Version von LeapMux, und auf Ihrem Hub oder auf `build-box` läuft eine ältere. [Aktualisieren Sie beide](/docs/self-hosting/upgrade-backup-remove/). Wenn der Job bei der Version Ihres Hubs bleiben soll, setzen Sie [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) für das Installationsskript. Eine Vorabversion verschwindet nach drei neueren. Diese Lösung hilft daher nur mit einer stabilen Version auf Dauer.
+- **Der Fehler lautet `version_mismatch`:** Der Job installiert die neueste Version von LeapMux, und auf Ihrem Hub oder auf `build-box` läuft eine ältere. [Aktualisieren Sie beide](/docs/self-hosting/upgrade-backup-remove/). Wenn der Job bei der Version Ihres Hubs bleiben soll, setzen Sie [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) für das Installationsskript. Eine Vorabversion wird entfernt, sobald es drei neuere gibt. Diese Lösung hilft daher auf Dauer nur mit einer stabilen Version.
 - **Der Worker findet `npm` nicht:** `bash -lc` liest das Profil des Kontos. Fügen Sie das Programm dort zum `PATH` hinzu.
 - **`git fetch` schlägt fehl:** Das Konto auf dem Worker benötigt einen eigenen Zugriff auf das Repository, zum Beispiel einen Deploy-Key.
 

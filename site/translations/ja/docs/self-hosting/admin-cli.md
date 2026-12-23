@@ -148,7 +148,7 @@ leapmux admin network status
 ```
 
 - `worker list`は、すべてのユーザーのWorkerを表示します。ステータス`active`は、Workerが登録済みであることを示します。`ONLINE`列は、現在接続されているかどうかを示し、`LAST SEEN`は、最後に接続していた時刻を示します。
-- `network status`は、Hubが待ち受けている各アドレス、アドレスの設定元、Hubがアドレスを開けなかった場合のエラーを表示します。
+- `network status`は、Hubが待ち受けている各アドレス、アドレスの設定元、Hubがそのアドレスで待ち受けできなかった場合のエラーを表示します。
 
 ## CAPTCHAとレート制限を変更する {#change-the-captcha-and-the-rate-limits}
 

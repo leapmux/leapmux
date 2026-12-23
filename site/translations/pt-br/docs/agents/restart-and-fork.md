@@ -15,7 +15,7 @@ Esta página mostra como carregar uma nova versão de um agente, como continuar 
 | Experimentar outra direção e manter a primeira | [Bifurcar](#fork-a-conversation) | Uma nova aba com uma cópia da conversa |
 | Esquecer a conversa e começar de novo | Envie `/clear` | A mesma aba com um contexto vazio |
 
-O LeapMux também retoma agentes por conta própria. Quando ele inicia novamente depois de ter sido encerrado, cada aba de agente mostra o chat, e o agente continua a conversa com a sua próxima mensagem. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) explica o que interrompe um agente.
+O LeapMux também retoma agentes por conta própria. Quando ele inicia novamente depois de ter sido encerrado, cada aba de agente mostra o chat, e o agente continua a conversa com a sua próxima mensagem. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) explica o que encerra um agente.
 
 ## Reiniciar um agente {#restart-an-agent}
 
@@ -38,7 +38,7 @@ Na caixa de diálogo, escolha **This Worker** para todas as abas do mesmo agente
 2. Clique no botão com o número de abas, como **Restart 3 Tabs**, ou em **Stop Work and Restart**.
 3. Quando uma mensagem oferecer **View Results**, clique nesse botão para ver o resultado de cada aba.
 
-A caixa de diálogo lista somente agentes do mesmo tipo. Ela deixa de fora os workspaces arquivados e as máquinas que estão offline. Também deixa de fora um subagente, porque um subagente roda dentro do programa do agente principal dele.
+A caixa de diálogo lista somente agentes do mesmo tipo. Ela deixa de fora os workspaces arquivados e as máquinas que estão offline. Também deixa de fora os subagentes, porque um subagente roda dentro do programa do agente principal dele.
 
 Na linha de comando, liste os agentes que você quer reiniciar:
 
@@ -54,12 +54,12 @@ Uma sessão é uma conversa nos arquivos do agente. Você pode continuar uma ses
 
 1. [Abra o launcher](/docs/agents/start-an-agent/) e escolha a máquina, a pasta e o agente da sessão antiga.
 2. Clique em **Options** acima da caixa de mensagem.
-3. Em **Resume an existing session**, selecione a sessão. A lista mostra o título e a idade das últimas sessões nesta pasta.
+3. Em **Resume an existing session**, selecione a sessão. A lista mostra o título das últimas sessões nesta pasta e o tempo decorrido desde cada uma.
 4. Digite uma mensagem e clique em **Send**, ou clique em **Open Without Sending**.
 
 Se a sessão vier de um terminal, encerre o agente ali antes de retomá-la. Dois programas na mesma sessão podem danificá-la. O novo chat pode começar sem as mensagens antigas, mas o agente se lembra delas.
 
-A lista contém no máximo as 50 sessões mais recentes e deixa de fora uma sessão que uma aba aberta usa. Para outra sessão, escolha **Enter a session ID…**. Quando o LeapMux não encontra nenhuma sessão, ele mostra um campo para o ID e nenhuma lista. Para um agente que mantém uma sessão em um arquivo, como o Pi, você também pode informar o caminho do arquivo.
+A lista contém no máximo as 50 sessões mais recentes e deixa de fora as sessões em uso em uma aba aberta. Para outra sessão, escolha **Enter a session ID…**. Quando o LeapMux não encontra nenhuma sessão, ele mostra um campo para o ID em vez da lista. Para um agente que mantém uma sessão em um arquivo, como o Pi, você também pode informar o caminho do arquivo.
 
 Uma sessão retomada nem sempre começa no modo de um novo agente. O Claude Code começa em **Default**, que pergunta a você com mais frequência do que **Auto Mode**. Confira o modo abaixo do composer.
 
@@ -71,11 +71,11 @@ Uma bifurcação abre um segundo agente que conhece a mesma conversa. Depois dis
 2. Clique com o botão direito na aba dele e escolha **Fork Agent…**. O launcher é aberto com as configurações do agente.
 3. Escolha o que copiar:
    - **Conversation history** copia a conversa e as configurações. A bifurcação roda na mesma máquina.
-   - **Settings only** copia o agente, o modelo, as opções e a pasta e inicia uma conversa vazia. Você também pode escolher essa opção enquanto o agente está ocupado e para outra máquina.
-4. Para dar à bifurcação os próprios arquivos, clique no botão com o modo do Git e escolha **Create New Worktree**.
+   - **Settings only** copia o agente, o modelo, as opções e a pasta e inicia uma conversa vazia. Você pode escolher essa opção mesmo enquanto o agente está ocupado e também para outra máquina.
+4. Para que a bifurcação tenha os próprios arquivos, clique no botão com o modo do Git e escolha **Create New Worktree**.
 5. Digite a primeira mensagem e envie-a.
 
-A bifurcação mantém o contexto do agente e pode usar o cache de prompts do serviço de modelo. Ela não herda as pastas que você adicionou ao primeiro agente. Adicione-as novamente no launcher.
+A bifurcação mantém o contexto do agente e pode usar o cache de prompts do serviço do modelo. Ela não herda as pastas que você adicionou ao primeiro agente. Adicione-as novamente no launcher.
 
 Alguns agentes podem copiar uma conversa somente para a mesma pasta. O launcher informa isso quando você escolhe outra pasta ou uma nova worktree. Para começar ali, escolha **Settings only**.
 
@@ -94,7 +94,7 @@ O primeiro comando copia a conversa para uma nova worktree. `--fresh` copia some
 
 A aba mostra o nome do agente e “failed to start” (falha ao iniciar), com o erro.
 
-1. Leia o erro. Muitas vezes, ele diz que o programa está ausente ou que o agente precisa de um login.
+1. Leia o erro. Muitas vezes, ele diz que o programa não foi encontrado ou que o agente precisa de um login.
 2. Corrija o problema na máquina que roda o agente.
 3. Clique em **Restart Agent…** abaixo do erro.
 

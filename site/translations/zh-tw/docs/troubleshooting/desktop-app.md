@@ -12,9 +12,9 @@ source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
 
 ## 啟動畫面要求「完全取用磁碟」（Full Disk Access）權限（macOS） {#the-start-screen-asks-for-full-disk-access-macos}
 
-啟動畫面顯示 **Full Disk Access required** 卡片，且您無法按下 **Connect**。
+啟動畫面顯示 **Full Disk Access required** 卡片，且無法按一下 **Connect**。
 
-在 Solo 模式中，LeapMux Desktop 會在這台 Mac 上執行您的代理程式，並顯示您主目錄中的資料夾。在您將存取權授予 LeapMux Desktop 之前，macOS 會封鎖其中的部分資料夾。
+在 Solo 模式中，LeapMux Desktop 會在這台 Mac 上執行您的代理程式，並顯示您家目錄中的資料夾。在您將存取權授予 LeapMux Desktop 之前，macOS 會封鎖其中的部分資料夾。
 
 1. 在卡片上，按一下 **Open System Settings**。「完全取用磁碟」頁面隨即開啟。
 2. 在清單中啟用 **LeapMux Desktop**。
@@ -42,7 +42,7 @@ leapmux daemon solo status
   leapmux daemon solo disable
   ```
 
-  第二個命令會移除背景服務。如果沒有執行此命令，服務會在您登入或電腦啟動時再次啟動，您也會再次看到此錯誤。
+  第二個命令會移除背景服務。如果沒有執行此命令，服務會在您登入或電腦開機時再次啟動，您也會再次看到此錯誤。
 
 如果 `leapmux daemon solo status` 沒有顯示執行中的執行個體，或您從未安裝 `leapmux` 命令，表示先前 LeapMux Desktop 的某個部分仍在執行。請將電腦重新開機。
 
@@ -80,7 +80,7 @@ LeapMux Desktop 啟動時，會使用您上次的選擇進行連線。若要重�
 
 在圖示出現之前，關閉視窗會結束 LeapMux Desktop。
 
-## launcher 顯示「No agents available」 {#the-launcher-shows-no-agents-available}
+## Launcher 顯示「No agents available」 {#the-launcher-shows-no-agents-available}
 
 launcher 是用來開啟分頁的表單。LeapMux Desktop 不會安裝代理程式，而是尋找能在您這台電腦的 shell 中運作的代理程式。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到只安裝在 WSL 中的代理程式。
 
@@ -112,7 +112,7 @@ leapmux-desktop
 如果使用 `.AppImage` 檔案，請直接執行該檔案。如果輸出內容指出找不到 `fusermount`，請加上 `--appimage-extract-and-run` 選項。
 {{< /tab >}}
 {{< tab name="Windows" >}}
-在 Windows 上，應用程式不會在終端機中輸出任何內容。請改為閱讀應用程式的[記錄檔](#where-the-log-of-leapmux-desktop-is)。接著再次執行[安裝程式](/download/#windows)。應用程式需要 Microsoft Edge WebView2，如果缺少該元件，安裝程式會加以安裝。
+在 Windows 上，應用程式不會在終端機中輸出任何內容。請改為查看應用程式的[記錄檔](#where-the-log-of-leapmux-desktop-is)。接著再次執行[安裝程式](/download/#windows)。應用程式需要 Microsoft Edge WebView2，如果缺少該元件，安裝程式會加以安裝。
 {{< /tab >}}
 {{< /tabs >}}
 
@@ -131,13 +131,13 @@ LeapMux Desktop 每次啟動時都會寫入一個記錄檔。在 Solo 模式中�
 | macOS 與 Linux | `~/.local/state/leapmux/desktop/logs` |
 | Windows | `%LOCALAPPDATA%\leapmux\state\desktop\logs` |
 
-依名稱排序檔案時，最後一個檔案就是最新的檔案。LeapMux Desktop 會保留本次啟動與前 10 次啟動的檔案。每次啟動會保留大約 12 MiB，存放在以 `.log`、`.log.1` 與 `.log.2` 結尾的檔案中。`.log` 檔案是這三個檔案中最新的。
+依名稱排序檔案時，最後一個檔案就是最新的檔案。LeapMux Desktop 會保留本次啟動與前 10 次啟動的檔案。每次啟動會保留大約 12 MiB，存放在以 `.log`、`.log.1` 與 `.log.2` 結尾的檔案中。`.log` 檔案是這 3 個檔案中最新的。
 
-LeapMux 不會將密碼、權杖（token）或您的聊天文字寫入此檔案。但該檔案包含資料夾與分支的名稱，以及您的 Hub 與通道的位址。該檔案也包含代理程式與 Git 的錯誤訊息，而 LeapMux 無法檢查其他程式寫入的內容。將檔案傳送給他人之前，請先閱讀檔案內容。
+LeapMux 不會將密碼、權杖（token）或您的聊天文字寫入此檔案。但該檔案包含資料夾與分支的名稱，以及您的 Hub 與通道的位址。該檔案也包含代理程式與 Git 的錯誤訊息，而 LeapMux 無法檢查其他程式寫入的內容。將檔案傳送給他人之前，請先查看檔案內容。
 
 ### 視窗的訊息 {#messages-of-the-window}
 
-記錄檔不包含視窗本身的訊息，例如繪製聊天時發生的錯誤。這些訊息會顯示在 Web Inspector 中，且只有在應用程式執行時才會顯示。
+記錄檔不包含視窗本身的訊息，例如繪製聊天畫面時發生的錯誤。這些訊息會顯示在 Web Inspector 中，且只有在應用程式執行時才會顯示。
 
 1. 按一下 **Menu** 按鈕（☰），然後選擇 **Open Web Inspector**。您也可以按 `⌥⌘I` / `Ctrl+Alt+I`。
 2. 選取 Web Inspector 的 **Console**（主控台）分頁。

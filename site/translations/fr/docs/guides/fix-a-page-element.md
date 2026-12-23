@@ -6,7 +6,7 @@ weight: 3
 source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
 ---
 
-Un bouton de votre page ne fonctionne pas, et vous ne savez pas quel fichier l’affiche. Ce guide montre comment cliquer sur ce bouton et l’envoyer à un agent. L’agent reçoit l’élément, une image de celui-ci et, dans la plupart des cas, le fichier source et la ligne.
+Un bouton de votre page ne fonctionne pas, et vous ne savez pas dans quel fichier il est défini. Ce guide montre comment cliquer sur ce bouton et l’envoyer à un agent. L’agent reçoit l’élément, une image de celui-ci et, dans la plupart des cas, le fichier source et la ligne.
 
 ## Avant de commencer {#before-you-begin}
 
@@ -32,7 +32,7 @@ Un bouton de votre page ne fonctionne pas, et vous ne savez pas quel fichier l�
 ## Vérifier la correction {#check-the-correction}
 
 1. Revenez à l’onglet de navigateur. La plupart des serveurs de développement rechargent la page après la modification d’un fichier. Si ce n’est pas le cas du vôtre, cliquez sur **Reload**.
-2. Essayez de nouveau l’élément. Si le problème persiste, sélectionnez l’élément une nouvelle fois et indiquez à l’agent ce que vous voyez maintenant.
+2. Testez de nouveau l’élément. Si le problème persiste, sélectionnez l’élément une nouvelle fois et indiquez à l’agent ce que vous voyez maintenant.
 3. Pour laisser l’agent tester lui-même la page, cliquez sur **Hand Back**. La ligne située au-dessus de la page indique alors **Agents control this browser** (les agents contrôlent ce navigateur). Demandez à l’agent de cliquer sur l’élément et de vous indiquer le résultat.
 
 ## Confier toute la correction à l’agent {#let-the-agent-do-all-of-it}

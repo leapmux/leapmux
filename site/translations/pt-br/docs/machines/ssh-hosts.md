@@ -39,7 +39,7 @@ Clique em **Test Connection**. O LeapMux mostra o sistema operacional da máquin
 
 ### Verificar a chave da máquina {#check-the-key-of-the-machine}
 
-Se o seu computador nunca se conectou a essa máquina, a caixa de diálogo **Verify SSH Host Key** é aberta. Compare a impressão digital com a que foi fornecida pelo administrador do seu servidor ou pelo console da sua nuvem. Se elas forem iguais, clique em **Trust & Test**. Se forem diferentes, clique em **Cancel**, porque outro servidor pode estar respondendo no lugar do seu. O LeapMux adiciona uma chave confiável ao arquivo `known_hosts` do seu computador.
+Se o seu computador nunca se conectou a essa máquina, a caixa de diálogo **Verify SSH Host Key** é aberta. Compare a impressão digital com a que foi fornecida pelo administrador do seu servidor ou pelo console da sua nuvem. Se elas forem iguais, clique em **Trust & Test**. Se forem diferentes, clique em **Cancel**, porque outro servidor pode estar respondendo no lugar do seu. Quando você confia em uma chave, o LeapMux a adiciona ao arquivo `known_hosts` do seu computador.
 
 ### Conectar {#connect}
 
@@ -51,7 +51,7 @@ Inicie um novo agente ou terminal. No launcher, clique no botão que mostra o no
 
 {{% /steps %}}
 
-**Save** armazena a máquina sem conectá-la. Nesse caso, ela aparece em **Workers**, onde um clique a conecta.
+**Save** salva a máquina sem conectá-la. Nesse caso, ela aparece em **Workers**, onde um clique a conecta.
 
 ## Senhas, frases secretas e chaves de segurança {#passwords-passphrases-and-security-keys}
 
@@ -63,7 +63,7 @@ Quando o SSH precisa de uma senha, de uma frase secreta, de um código de uso ú
 
 O LeapMux nunca oferece a opção de salvar um código de uso único ou um PIN. Para alterar os dois prazos ou desativar as perguntas, abra [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked).
 
-Com `leapmux up` e com o comando `leapmux`, o LeapMux nunca faz essas perguntas. Nesse caso, você precisa de uma chave que funcione sem uma pergunta, por exemplo, por meio do `ssh-agent`. Este comando deve ser bem-sucedido no computador que roda o `ssh`:
+Com `leapmux up` e com o comando `leapmux`, o LeapMux nunca faz essas perguntas. Nesse caso, você precisa de uma chave que funcione sem interação, por exemplo, por meio do `ssh-agent`. Este comando deve ser bem-sucedido no computador que roda o `ssh`:
 
 ```bash
 ssh -o BatchMode=yes <machine> true
@@ -86,9 +86,9 @@ Escolha a ação no menu da máquina:
 | Ação | Agentes e terminais na máquina | A máquina no LeapMux |
 | --- | --- | --- |
 | **Disconnect SSH** | Continuam em execução | Permanece, mas fica offline. Com o [transporte **Direct**](/docs/machines/ssh-options/#transport), ela continua online. |
-| **Restart Worker…** | São interrompidos, e os agentes são iniciados novamente | Permanece |
-| **Stop Worker…** | São interrompidos | Permanece. O LeapMux se conecta novamente somente quando você solicita a conexão. |
-| **Remove SSH Host…** | São interrompidos | É removida |
+| **Restart Worker…** | São encerrados, e os agentes são iniciados novamente | Permanece |
+| **Stop Worker…** | São encerrados | Permanece. O LeapMux se conecta novamente somente quando você solicita a conexão. |
+| **Remove SSH Host…** | São encerrados | É removida |
 
 {{< callout type="warning" >}}
 **Remove SSH Host…** encerra os agentes e terminais em uma máquina conectada. Para mantê-los, desmarque **Deregister linked LeapMux Worker** na caixa de diálogo. Se a máquina não estiver conectada, os agentes dela continuam em execução onde você não pode vê-los. Selecione **Stop remote Worker daemon** para encerrá-los.

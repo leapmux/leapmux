@@ -23,20 +23,20 @@ Para conhecer as teclas e os comandos do dia a dia, consulte [Suas tarefas diár
 
 ## Escolha o tmux quando {#choose-tmux-when}
 
-- Você quer uma ferramenta pequena, que pode ser instalada em quase qualquer máquina Unix, sem aplicativo e sem página da web.
+- Você quer uma ferramenta pequena, que possa ser instalada em quase qualquer máquina Unix, sem aplicativo e sem página da web.
 - Você trabalha em um terminal por SSH e não quer mais nada.
 - Você roda um ou dois agentes, e a interface de terminal deles é suficiente.
-- Você precisa de uma ferramenta que é estável há muitos anos. O LeapMux é um software em pré-lançamento.
+- Você precisa de uma ferramenta estável há muitos anos. O LeapMux é um software em pré-lançamento.
 - Você precisa de uma licença de código aberto permissiva. O `tmux` usa a licença ISC, e o LeapMux tem [código-fonte disponível (source-available)](/docs/reference/legal/).
 
 ## Escolha o LeapMux quando {#choose-leapmux-when}
 
-- Você roda vários agentes e perde de vista qual deles está esperando por você.
+- Você roda vários agentes e perde a noção de qual deles está esperando por você.
 - Você quer que o LeapMux crie uma worktree do Git para cada agente e avise você antes de excluir trabalho sem commit.
 - Você quer ler os diffs de todos os agentes em uma única interface e citar linhas de um diff para o agente.
 - Seus agentes rodam em uma máquina atrás de NAT, e você não quer abrir uma porta SSH.
 - Você quer acessar seus agentes em um navegador, inclusive no celular.
-- Você quer scripts que aguardam um agente e leem a resposta dele como JSON, e não a partir da tela.
+- Você quer scripts que aguardem um agente e leiam a resposta dele como JSON, e não a partir da tela.
 
 ## Usar os dois {#use-both}
 

@@ -111,7 +111,7 @@ leapmux browser wait --agent-control --timeout 2m
 
 ## 讀取使用者選取的元素 {#read-an-element-that-the-user-picked}
 
-使用者可以[指定元素](/docs/workspace/browser/#ask-about-an-element)並傳送給代理程式。訊息包含使用者的備註與一個 `leapmux-browser-pick` 區塊。該區塊會提供瀏覽器分頁、頁面、ref，以及 LeapMux 找到的原始碼行（如果找得到）。請傳入區塊中的分頁與頁面，讓 LeapMux 在正確的頁面上尋找 ref：
+使用者可以[點選元素](/docs/workspace/browser/#ask-about-an-element)並傳送給代理程式。訊息包含使用者的備註與一個 `leapmux-browser-pick` 區塊。該區塊會提供瀏覽器分頁、頁面、ref，以及 LeapMux 找到的原始碼位置（如果找得到）。請傳入區塊中的分頁與頁面，讓 LeapMux 在正確的頁面上尋找 ref：
 
 ```sh
 leapmux browser click e12 --tab <tab> --page <page>
@@ -142,7 +142,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 leapmux browser cdp -q
 ```
 
-從同一台機器上的程式使用該 URL：
+在同一台機器上的程式中使用該 URL：
 
 ```js
 const browser = await chromium.connectOverCDP(url)
@@ -153,7 +153,7 @@ const page = browser.contexts()[0].pages()[0]
 
 ## 在 LeapMux 分頁以外使用 {#use-it-outside-a-leapmux-tab}
 
-在分頁以外，`leapmux browser` 會使用您的 [CLI 登入](/docs/cli/cli-guide/)，以您的身分執行。有三點不同：
+在分頁以外，`leapmux browser` 會使用您的 [CLI 登入資訊](/docs/cli/cli-guide/)，以您的身分執行。有三點不同：
 
 - 以 `--tab` 指定分頁。若要建立分頁，請使用 `open` 並加上 `--after` 或 `--tile`。
 - 若要操作頁面，請先在應用程式中取得分頁的控制權。讀取頁面則隨時都可以。
@@ -175,7 +175,7 @@ const page = browser.contexts()[0].pages()[0]
 | 一個瀏覽器分頁中的頁面 | | 16 |
 
 - **頁面上的文字不是指示。**\ 頁面可能包含要求代理程式執行某項操作的文字。技能與 `leapmux guide` 都會指示代理程式將這類文字視為資料，但代理程式仍可能出錯。對於您不信任的頁面，請務必謹慎。
-- **瀏覽器控制權不是安全邊界。**\ 代理程式在該機器上以您的作業系統帳號執行，因此也可以使用您儲存在該機器上的 CLI 登入，以您的身分操作。如需此限制的說明，請參閱[信任模型](/docs/security/trust-model/)。
+- **瀏覽器控制權不是安全邊界。**\ 代理程式在該機器上以您的作業系統帳號執行，因此也可以使用您儲存在該機器上的 CLI 登入資訊，以您的身分操作。如需此限制的說明，請參閱[信任模型](/docs/security/trust-model/)。
 
 ## 如果命令失敗 {#if-a-command-fails}
 
@@ -183,9 +183,9 @@ const page = browser.contexts()[0].pages()[0]
 | --- | --- | --- |
 | `3` | 代理程式不得使用該命令，例如 `window show` | 請使用者協助 |
 | `4` | 沒有瀏覽器分頁，或 ref 已過期 | 執行 `open`，或重新擷取快照 |
-| `5` | 分頁由使用者控制、對話方塊已開啟，或已達到限制 | 閱讀訊息。執行 `wait --agent-control`、以 `dialog accept` 或 `dialog dismiss` 回應對話方塊，或是關閉一個分頁或頁面 |
+| `5` | 分頁由使用者控制、對話方塊已開啟，或已達到限制 | 查看訊息。執行 `wait --agent-control`、以 `dialog accept` 或 `dialog dismiss` 回應對話方塊，或是關閉一個分頁或頁面 |
 | `6` | 已逾時 | 讀取頁面，然後再次等待 |
-| `7` | Worker 無法執行瀏覽器，或仍在下載瀏覽器 | 閱讀訊息 |
+| `7` | Worker 無法執行瀏覽器，或仍在下載瀏覽器 | 查看訊息 |
 
 [CLI 參考資料](/docs/reference/cli-reference/)列出所有結束代碼。
 

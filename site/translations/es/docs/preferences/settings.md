@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -24,7 +24,7 @@ LeapMux almacena la mayoría de los ajustes en uno de dos lugares. Las tablas si
 - **Cuenta:** LeapMux guarda el valor en su cuenta. Se aplica en todos los navegadores y en todas las aplicaciones de escritorio donde inicia sesión.
 - **Este dispositivo:** LeapMux guarda el valor en este navegador o en esta instalación de LeapMux Desktop. Ningún otro dispositivo lo ve.
 
-Los dos últimos ajustes de la sección [Uso (Usage)](#usage) son distintos. LeapMux los almacena en sus máquinas, aunque el cuadro de diálogo muestra **This device** junto a ellos.
+Los dos últimos ajustes de la sección [Uso (Usage)](#usage) son una excepción. LeapMux los almacena en sus máquinas, aunque el cuadro de diálogo muestra **This device** junto a ellos.
 
 También puede dar a un ajuste de la cuenta un valor distinto en un solo dispositivo:
 
@@ -67,7 +67,7 @@ Después de sus fuentes monoespaciadas, LeapMux prueba su fuente incorporada **H
 | **Turn-end volume** | Cuenta | 100 % | Define el volumen de ese sonido. |
 | **Desktop notifications** | Este dispositivo | Desactivado | Muestra notificaciones de su sistema operativo. LeapMux pide el permiso cuando activa este ajuste. |
 
-LeapMux no reproduce el sonido siempre:
+LeapMux no siempre reproduce el sonido:
 
 - Lo reproduce solo la ventana que usó por última vez. Sus demás dispositivos permanecen en silencio.
 - LeapMux lo reproduce como máximo una vez por minuto.
@@ -75,18 +75,18 @@ LeapMux no reproduce el sonido siempre:
 
 Con **Desktop notifications** activado, dos elementos muestran una notificación:
 
-- Una alerta de terminal (OSC 9, 777 o 99) muestra una cuando esa terminal no está en pantalla. El timbre de una terminal no muestra ninguna.
+- Una alerta de terminal (OSC 9, 777 o 99) muestra una cuando esa terminal no está en pantalla. La campana de una terminal no muestra ninguna.
 - El comando `leapmux notify` muestra una mientras la ventana de LeapMux está oculta.
 
 Con el ajuste desactivado, LeapMux muestra estos mensajes en su propia ventana. LeapMux no envía notificaciones push, por lo que un teléfono no muestra nada mientras LeapMux está cerrado en él.
 
 ## Chat y composer (Chat & Composer) {#chat--composer}
 
-El composer es el cuadro de mensaje situado debajo de un chat.
+El composer es el campo de mensaje situado debajo de un chat.
 
 | Ajuste | Se aplica a | Valor predeterminado | Qué hace |
 | --- | --- | --- | --- |
-| **Expand agent thoughts** | Cuenta | Activado | Muestra desplegados los pensamientos de un agente, en lugar de contraídos. |
+| **Expand agent thoughts** | Cuenta | Activado | Muestra desplegado el razonamiento de un agente, en lugar de contraído. |
 | **Show hidden messages** | Cuenta | Desactivado | Muestra los mensajes internos que LeapMux normalmente oculta. |
 | **Enter key behavior** | Este dispositivo | `⌘Enter` / `Ctrl+Enter` envía | Elige la tecla que envía un mensaje. |
 | **Send and steer** | Cuenta | Activado | Envía un mensaje al turno en curso, en lugar de a la cola. |
@@ -96,7 +96,7 @@ La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/#send-a-mess
 
 También puede cambiar estos ajustes en el lugar donde los usa:
 
-- **Expand Agent Thoughts** y **Show Hidden Messages** están en la barra de pestañas. Haga clic en la flecha situada junto a los botones para abrir una pestaña nueva (**More Options**) y busque en **Advanced**.
+- **Expand Agent Thoughts** y **Show Hidden Messages** están en la barra de pestañas. Haga clic en la flecha (**More Options**) situada junto a los botones de pestaña nueva y busque en **Advanced**.
 - Los otros tres están en el menú **+** del composer. Allí, **Enter key behavior** es **Send with ⌘⏎** en macOS y **Send with Ctrl+⏎** en Windows y Linux, y **Composer status bar** es **Show Status Bar**.
 
 ## Herramientas de desarrollo (Developer Tools) {#developer-tools}
@@ -119,7 +119,7 @@ Un punto junto a **Developer Tools** significa que algo en una máquina necesita
 | **Quake terminal animation** | Cuenta | 200 ms | Define cuánto tarda en abrirse o cerrarse, de 0 a 2000 ms. |
 | **Terminal renderer** | Este dispositivo | **Auto** | Elige cómo dibuja la aplicación el texto de las terminales: con el procesador gráfico (**WebGL**) o como texto de la página (**DOM**). |
 
-La [terminal Quake](/docs/workspace/terminals/) es el shell que se abre y se cierra sobre cualquier pestaña con ``⌃` `` / ``Ctrl+` ``. Se abre sin animación cuando su sistema pide movimiento reducido.
+La [terminal Quake](/docs/workspace/terminals/) es el shell que se abre y se cierra sobre cualquier pestaña con ``⌃` `` / ``Ctrl+` ``. Se abre sin animación cuando su sistema tiene activada la reducción de movimiento.
 
 **Auto** usa WebGL, excepto en LeapMux Desktop en Linux, donde usa DOM. Un cambio se aplica a una terminal cuando esta se abre, así que recargue la página para cambiar las terminales abiertas.
 
@@ -165,7 +165,7 @@ Estos ajustes pertenecen a **Interactive SSH authentication**. Se aplican cuando
 
 Las mismas reglas se aplican a una contraseña que usted escribió. Una máquina conectada permanece conectada cuando se bloquea su clave, y LeapMux vuelve a preguntar en la siguiente conexión.
 
-**Lock Now** bloquea todas las claves a la vez. No elimina una contraseña que usted guardó en el almacén de contraseñas de su sistema operativo.
+**Lock Now** bloquea todas las claves de inmediato. No elimina una contraseña que usted guardó en el almacén de contraseñas de su sistema operativo.
 
 Los cuadros de diálogo en los que LeapMux pide una frase de contraseña o una contraseña necesitan OpenSSH 8.5 o posterior. **Diagnostics** muestra la versión que encontró LeapMux.
 

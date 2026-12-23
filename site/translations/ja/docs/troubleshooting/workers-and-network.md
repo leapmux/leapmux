@@ -23,24 +23,24 @@ Workerは、少なくとも4分に1回、自動的に再接続を試みます。
    - `Worker: Stopped`または`Worker: Failed`: `leapmux daemon worker start`を実行してください。
    - `Hub:`に間違ったアドレスが表示される: 正しいアドレスで[Workerをもう一度登録](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)してください。
    - `Connection: Disconnected`: `Last error`を読み、次の確認に進んでください。
-4. **マシン上で:** `curl -sI https://hub.example.com/`などで、Hubのアドレスを開きます。応答がない場合は、ファイアウォール、プロキシ、またはマシンのDNSが接続を妨げているか、Hubが動作していません。マシンに必要なのは、Hubのポートへの外向きの接続だけです。内向きの接続は必要ありません。
+4. **マシン上で:** `curl -sI https://hub.example.com/`などで、Hubのアドレスにアクセスします。応答がない場合は、ファイアウォール、プロキシ、またはマシンのDNSが接続を妨げているか、Hubが動作していません。マシンに必要なのは、Hubのポートへの外向きの接続だけです。内向きの接続は必要ありません。
 5. **マシン上で:** `leapmux daemon worker logs -n 100`を実行し、最後のメッセージを次の表で探します。
 
 | ログの内容 | 原因 | 対処 |
 | --- | --- | --- |
 | `connection refused`、`no such host`、またはタイムアウト | マシンがHubに接続できません。 | 手順4の確認を行ってください。Hubが`127.0.0.1`でだけ待ち受けている場合、ほかのマシンにはHubの[プロキシのアドレス](/docs/self-hosting/reverse-proxy/)が必要です。 |
-| `x509: certificate …` | マシンがHubの証明書を信頼していません。 | 公的な証明書を使用するか、独自の認証局をマシンのシステムに追加してください。 |
+| `x509: certificate …` | マシンがHubの証明書を信頼していません。 | 公的な認証局が発行した証明書を使用するか、独自の認証局をマシンのシステムに追加してください。 |
 | `HTTP 401`または`HTTP 403` | HubがWorkerを認識していないか、プロキシがWorkerを拒否しています。 | 「[HTTP 401またはHTTP 403](#http-401-or-http-403)」を参照してください。 |
 | `HTTP 426 Upgrade Required` | プロキシがWebSocket接続を転送していません。 | `/ws/`以下のWebSocket接続を転送してください。「[リバースプロキシ](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)」を参照してください。 |
 | 一定の間隔で、`disconnected from hub, reconnecting...`が繰り返される | プロキシが、通信のない接続を早く閉じすぎています。 | プロキシのタイムアウトを1分以上に設定してください。 |
 | `the hub refused this worker's public keys` | Hubに保存されている、このWorkerの鍵が異なります。 | 「[HubがWorkerの鍵を拒否した](#the-hub-refused-the-keys-of-a-worker)」を参照してください。 |
 | `the hub reports that this worker was deleted` | 誰かがWorkerを削除しました。 | 新しい登録キーで[Workerを登録](/docs/machines/outbound-worker/)してください。 |
 
-新しい接続の試行が4分を超えてログに記録されない場合は、`leapmux daemon worker restart`でWorkerを再起動してください。再起動すると、Workerのエージェントとシェルが終了し、その後、エージェントは自動的に再び起動します。
+4分を超えても新しい接続の試行がログに記録されない場合は、`leapmux daemon worker restart`でWorkerを再起動してください。再起動すると、Workerのエージェントとシェルが終了し、その後、エージェントは自動的に再び起動します。
 
 次の2種類のマシンでは、マシン上での確認方法が異なります。
 
-- **LeapMuxがSSHで接続するマシン:** 「[マシンがSSHで接続できない](#a-machine-does-not-connect-over-ssh)」に進んでください。
+- **LeapMuxがSSHで接続するマシン:** 「[マシンにSSHで接続できない](#a-machine-does-not-connect-over-ssh)」に進んでください。
 - **コンテナー内のWorker:** `leapmux daemon worker logs`の代わりに、`docker logs <container>`を実行してください。
 
 ### HTTP 401またはHTTP 403 {#http-401-or-http-403}
@@ -50,7 +50,7 @@ Workerは登録を保持し、再試行を続けます。最初に、何がWorke
 - **プロキシが拒否している場合:** 403の場合は、通常これが理由です。プロキシが、`/ws/worker`でサインインを求めています。`/ws/`では、サインインの要求をオフにしてください。Workerは、自身のトークンをHubに送信するためです。
 - **Hubがトークンを認識していない場合:** 401で5回拒否されると、そのことがログに記録されます。原因は、次のいずれかです。
   - Workerが別のHubに属しています。
-  - 誰かが、7日より前にWorkerを削除しました。
+  - 誰かが、7日以上前にWorkerを削除しました。
   - Hubのデータベースが、古いバックアップから復元されました。
   - 管理者がトークンのペッパーを変更したか、`encryption.key`を置き換えました。この場合、HubのすべてのWorkerが影響を受けます。
 
@@ -88,9 +88,9 @@ Hubはマシンを認識していますが、使用中のウィンドウとマ�
 
 `leapmux daemon worker register`のメッセージを読んでください。各メッセージの意味については、「[登録に失敗する場合](/docs/machines/outbound-worker/#when-registration-fails)」を参照してください。
 
-## マシンがSSHで接続できない {#a-machine-does-not-connect-over-ssh}
+## マシンにSSHで接続できない {#a-machine-does-not-connect-over-ssh}
 
-LeapMuxは、いずれかのコンピューターで`ssh`コマンドを実行します。このコンピューターは、自分のコンピューター、または一覧で`via`の後に表示されるWorkerです。そのコンピューターで、次の確認を行ってください。
+LeapMuxは、いずれかのコンピューターで`ssh`コマンドを実行します。実行するのは、自分のコンピューター、または一覧で`via`の後に表示されるWorkerです。そのコンピューターで、次の確認を行ってください。
 
 ```bash
 ssh -o BatchMode=yes <machine> true
@@ -104,7 +104,7 @@ ssh -o BatchMode=yes <machine> true
 - **「OpenSSH client ('ssh') was not found on PATH」:** `ssh`を実行するコンピューターにOpenSSHをインストールし、そのコンピューターでLeapMuxを再起動してください。
 - **「unsupported remote platform」または「unsupported remote OS」:** SSH経由では、LeapMuxはLinux（`amd64`、`arm64`）と、Appleシリコン搭載MacのmacOSに対応しています。Windowsの場合は、[マシンにLeapMuxをインストール](/docs/machines/outbound-worker/)してください。
 - **「is mounted noexec」または「is not writable」:** [詳細オプション](/docs/machines/ssh-options/#advanced-options)の**Remote dir**で、別のフォルダーを選択してください。
-- **「direct transport mode requires a valid http(s) Hub URL」:** マシンが開けるアドレスが、LeapMuxにありません。**Transport**を**Auto**に設定するか、[アドレスを追加](/docs/machines/ssh-options/#direct-in-solo-mode)してください。
+- **「direct transport mode requires a valid http(s) Hub URL」:** マシンから接続できるアドレスが、LeapMuxに設定されていません。**Transport**を**Auto**に設定するか、[アドレスを追加](/docs/machines/ssh-options/#direct-in-solo-mode)してください。
 - **「identity_file … must reside inside …」:** 秘密鍵を`~/.ssh`に移動するか、SSHの設定ファイルで`IdentityFile`を設定してください。
 
 ### LeapMux Desktopがパスワードの入力を求めない {#leapmux-desktop-does-not-ask-for-a-password}
@@ -113,7 +113,7 @@ ssh -o BatchMode=yes <machine> true
 
 - **入力を求める機能がオフになっている:** **Enable interactive SSH prompts**をオンにしてください。また、マシンのオプションで、**Require non-interactive SSH only**がオフになっていることを確認してください。
 - **OpenSSHが8.5より古い:** OpenSSHを更新し、**Refresh**をクリックしてください。
-- **「SSH agent: Not detected」:** デスクトップから起動したアプリは、`SSH_AUTH_SOCK`を認識できないことがあります。`~/.ssh/config`で`IdentityAgent`を設定するか、ログインシェルのプロファイルで`SSH_AUTH_SOCK`をエクスポートしてください。その後、**Refresh**をクリックしてください。1Password、Secretive、BitwardenのSSHエージェントの場合も同様です。
+- **「SSH agent: Not detected」:** デスクトップから起動したアプリには、`SSH_AUTH_SOCK`が引き継がれないことがあります。`~/.ssh/config`で`IdentityAgent`を設定するか、ログインシェルのプロファイルで`SSH_AUTH_SOCK`をエクスポートしてください。その後、**Refresh**をクリックしてください。1Password、Secretive、BitwardenのSSHエージェントの場合も同様です。
 - **Linuxで、パスワードを保存する選択肢がない:** LeapMuxには、`secret-tool`プログラムと、GNOME Keyringなどの動作中のパスワードストアが必要です。
 
 ### 保存したパスワードの入力をもう一度求められる {#leapmux-asks-again-for-a-saved-password}
@@ -141,11 +141,11 @@ LeapMuxが保存済みのパスワードを使用するのは、サーバーの�
 
 1. ブラウザーのアドレスを確認します。**Secure cookies**がオンの場合、サインインできるのは、`https://`で始まるアドレスだけです。`http://`では、ブラウザーがCookieを拒否します。
 2. [Hubの3つの設定に関する手順](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)を行います。その手順の順序に従ってください。その後、すべてのユーザーがもう一度サインインする必要があります。
-3. 数日間使用しなかった後にだけサインインが終了する場合は、[セッションの有効期間](/docs/self-hosting/configuration-reference/#hub-settings)を長くします。
+3. 数日間使用しなかったときにだけサインアウトされる場合は、[セッションの有効期間](/docs/self-hosting/configuration-reference/#hub-settings)を長くします。
 
 ## すべてのセッションにプロキシのアドレスが表示される {#all-sessions-show-the-address-of-the-proxy}
 
-セッションの一覧で、すべてのユーザーに同じアドレスが表示されるか、1人のユーザーがパスワードを間違えると、ほかのユーザーもブロックされます。Hubは、まだプロキシを信頼していません。
+セッションの一覧で、すべてのユーザーに同じアドレスが表示されます。または、1人のユーザーがパスワードを間違えると、ほかのユーザーもブロックされます。Hubは、まだプロキシを信頼していません。
 
 1. **Preferences → Administration → Network Access → Trusted reverse proxies**に、プロキシのアドレスを追加します。コンテナー内のHubの場合、このアドレスは[Dockerネットワークのゲートウェイ](/docs/self-hosting/reverse-proxy/#other-setups)です。**Secure cookies**がオフの場合、この変更の後、このプロキシ経由でLeapMuxを使うすべてのユーザーが、もう一度サインインする必要があります。
 2. 何も変わらない場合は、プロキシが不正な形式の`Forwarded`ヘッダーを送信していないことを確認します。`Forwarded`がある場合、Hubは`X-Forwarded-For`を読み取りません。

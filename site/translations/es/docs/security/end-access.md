@@ -14,9 +14,9 @@ Realice estos pasos en otro dispositivo, en este orden. Si el dispositivo robado
 
 1. **Elimine la llave de acceso del dispositivo.** Abra **Preferences → Account**. En **Passkeys**, haga clic en **Remove** junto a la llave de acceso. Empiece por este paso, porque una llave de acceso sigue funcionando después de cambiar la contraseña. Si es su única llave de acceso y no tiene contraseña, LeapMux le pide aquí una contraseña nueva.
 2. **Anule el registro del Worker del dispositivo,** si ejecutaba uno. En la sección **Workers** de la barra lateral, abra el menú de la máquina y seleccione **Deregister…**. Sin este paso, quien tenga los archivos del dispositivo todavía puede obtener credenciales que actúan en nombre de usted.
-3. **Cambie su contraseña.** En **Password**, escriba una nueva y haga clic en **Change Password**. Esto cierra todas las demás sesiones y revoca todas las credenciales de aplicación y todos los tokens de servicio, también los que el ladrón haya creado entretanto.
+3. **Cambie su contraseña.** En **Password**, escriba una nueva y haga clic en **Change Password**. Esto cierra todas las demás sesiones y revoca todas las credenciales de aplicación y todos los tokens de servicio, incluso los que el ladrón haya creado mientras tanto.
 4. **Revise su cuenta.** Asegúrese de que la dirección de correo electrónico, las llaves de acceso y las cuentas vinculadas son suyas, de que **Sessions** muestra solo la sesión con la marca **This session** y de que conoce todas las máquinas que aparecen en **Workers**.
-5. **Revoque el acceso que LeapMux no controla.** El dispositivo también contenía el inicio de sesión de sus agentes de programación, claves SSH y tokens de Git. Revoque cada uno de ellos en su proveedor y elimine la clave SSH del dispositivo de sus demás máquinas.
+5. **Revoque el acceso que LeapMux no controla.** El dispositivo también contenía el inicio de sesión de sus agentes de programación, sus claves SSH y sus tokens de Git. Revoque cada uno de ellos en el proveedor correspondiente y elimine de sus demás máquinas la clave SSH del dispositivo.
 
 **Si no puede iniciar sesión,** o si LeapMux no acepta ninguna verificación de su identidad, [recupere su cuenta](/docs/preferences/account/) con el enlace **Can't sign in?** de la página de inicio de sesión. El enlace existe solo cuando el Hub puede enviar correo electrónico. Una recuperación realiza a la vez los pasos 1 y 3. Realice después el paso 2.
 
@@ -40,7 +40,7 @@ El disco de un Worker robado contiene conversaciones y salida de terminales sin 
 | Una aplicación en todas partes | **Preferences → Apps → Disconnect** | |
 | Uno de sus navegadores, o LeapMux Desktop en un equipo | **Preferences → Account → Sessions → Sign Out** | `leapmux auth revoke-session <session>` |
 | Todos sus demás navegadores y aplicaciones de escritorio | **Preferences → Account → Sessions → Sign Out All Others** | |
-| Todos sus navegadores y aplicaciones, excepto lo que usa ahora | **Preferences → Account → Change Password** | `leapmux auth change-password` |
+| Todos sus navegadores y aplicaciones, excepto el navegador o la aplicación que usa ahora | **Preferences → Account → Change Password** | `leapmux auth change-password` |
 | Un Worker | **Deregister…** en el menú de la máquina | `leapmux worker deregister <worker>` |
 | Un navegador de otro usuario | | `leapmux admin session revoke <session>` |
 | Todos los navegadores y aplicaciones de un usuario | | `leapmux admin session revoke-user <user>` |
@@ -55,6 +55,6 @@ La revocación es inmediata. El Hub también cierra todas las conexiones abierta
 
 ## Páginas relacionadas {#related}
 
-- La página [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica cada credencial y cuánto dura por sí sola.
+- La página [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica cada credencial y cuánto tarda en caducar por sí sola.
 - La página [Cuenta y aplicaciones conectadas](/docs/preferences/account/) muestra dónde se encuentran en LeapMux las llaves de acceso, la contraseña y las aplicaciones.
 - La página [Administrar un Hub en ejecución](/docs/self-hosting/admin-cli/) contiene los comandos para usuarios y tokens.

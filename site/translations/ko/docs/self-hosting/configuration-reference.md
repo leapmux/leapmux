@@ -37,9 +37,9 @@ source_blob: 4e336c32b5f5b659c239b4d653d3dfdcd0e3b7eb
 | `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | 데이터베이스, 키, 잠금 파일이 있는 디렉터리입니다. |
 | `encryption_key_path` | `--encryption-key-path`(`hub`에서만) | `{data_dir}/encryption.key` | 암호화 키와 토큰 페퍼(pepper)가 들어 있는 파일입니다. 절대 경로를 사용하세요. |
 | `log_level` | `--log-level` | `info` | `debug`, `info`, `warn`, `error` 중 하나입니다. |
-| `dev_frontend` | `--dev-frontend` | *(비어 있음)* | frontend 개발 서버의 URL입니다. LeapMux 자체를 개발할 때만 사용합니다. |
+| `dev_frontend` | `--dev-frontend` | *(비어 있음)* | Frontend 개발 서버의 URL입니다. LeapMux 자체를 개발할 때만 사용합니다. |
 
-- **상대 경로:** `data_dir`에 지정한 상대 경로는 설정 파일이 있는 디렉터리를 기준으로 합니다. LeapMux는 `encryption_key_path`와 `storage.sqlite.path`를 입력한 그대로 사용합니다. 이 두 옵션에서는 `~`를 홈 디렉터리로 바꾸지 않으므로, 항상 절대 경로를 쓰세요.
+- **상대 경로:** `data_dir`에 지정한 상대 경로는 설정 파일이 있는 디렉터리를 기준으로 합니다. LeapMux는 `encryption_key_path`와 `storage.sqlite.path`를 입력한 그대로 사용합니다. 이 두 옵션에서는 `~`를 홈 폴더로 바꾸지 않으므로, 항상 절대 경로를 쓰세요.
 - **`solo`와 `dev`:** Hub는 `<data_dir>/hub/`를, 그 Hub의 Worker는 `<data_dir>/worker/`를 사용합니다. 따라서 데이터베이스는 `<data_dir>/hub/hub.db`이고, 키 파일은 `<data_dir>/hub/encryption.key`입니다.
 - **`solo`와 `dev`의 `encryption_key_path`:** 설정 파일이나 `LEAPMUX_HUB_ENCRYPTION_KEY_PATH`로 지정하세요.
 
@@ -69,10 +69,10 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `trusted_proxy_ranges` | 문자열 목록 | `[]` | 항목은 최대 32개입니다. [신뢰하는 리버스 프록시](/docs/self-hosting/configuration/#trusted-reverse-proxies)를 참고하세요. |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *(비어 있음)* | `solo`에서만 사용합니다. `192.168.1.20:4327`처럼 포트가 있는 주소, 또는 모든 인터페이스를 뜻하는 `*:4327`을 최대 8개까지 지정합니다. 호스트 이름은 쓸 수 없습니다. |
 | `signup_enabled` | 불리언 | `false`, `dev`에서는 `true` | Hub에 접속할 수 있는 모든 사람이 계정을 만들도록 허용합니다. |
-| `session_duration_seconds` | 정수 | `604800`(7일) | 이 시간 동안 사용하지 않은 로그인은 만료됩니다. `300`부터 `315360000`(10년)까지입니다. |
-| `open_app_registration` | 불리언 | `false` | 호출하는 모든 프로그램이 OAuth 앱을 등록하도록 허용합니다. [앱 인증과 권한](/docs/self-hosting/app-authorization/)을 참고하세요. |
+| `session_duration_seconds` | 정수 | `604800`(7일) | 이 시간 동안 사용하지 않으면 로그인 상태가 만료됩니다. `300`부터 `315360000`(10년)까지입니다. |
+| `open_app_registration` | 불리언 | `false` | 호출하는 모든 프로그램이 OAuth 앱을 등록하도록 허용합니다. [앱 권한 부여](/docs/self-hosting/app-authorization/)를 참고하세요. |
 
-- **`secure_cookies`를 켤 때:** 그 전에 로그인한 사람은 모두 다시 로그인해야 합니다. 단, 신뢰하는 프록시가 이미 `https`라고 알려 온 사용자는 예외입니다. 끌 때는 모든 사람의 로그인이 유지됩니다.
+- **`secure_cookies`를 켤 때:** 그 전에 로그인한 사람은 모두 다시 로그인해야 합니다. 단, 신뢰하는 프록시가 해당 사용자의 요청을 이미 `https`라고 알려 온 경우는 예외입니다. 끌 때는 모든 사람의 로그인이 유지됩니다.
 - **`trusted_proxy_ranges`에 항목을 추가할 때:** `secure_cookies`가 `false`인 동안 그 프록시가 `https`라고 알려 오면, 그 프록시를 거쳐 LeapMux를 사용하는 사람은 모두 다시 로그인해야 합니다. 항목을 제거할 때는 모든 사람의 로그인이 유지됩니다.
 - **`public_url`이 없을 때:** Hub는 `listen`에 있는 첫 번째 TCP 주소로 링크를 만듭니다. 이 주소가 `:4327`, `0.0.0.0:4327`, `[::]:4327` 중 하나이면 호스트는 `localhost`입니다. `secure_cookies`가 `true`이거나, 신뢰하는 프록시가 해당 요청을 `https`라고 알려 오면 스킴은 `https`입니다.
 - **`solo`에서:** 계정이 하나뿐이고 이메일을 쓰지 않으므로 `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation`, `rate_limit.email_change` 설정이 없습니다.
@@ -87,11 +87,11 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `smtp` | `username` | *(비어 있음)* | |
 | `smtp` | `password` | *(비어 있음)* | 시크릿입니다. |
 | `smtp` | `tls_mode` | `starttls` | `starttls`, `implicit`(포트 465), `none` 중 하나입니다. |
-| `mail_limits` | `failure_cooldown_seconds` | `10` | `0`부터 `60`까지입니다. 이메일 전송에 실패하면 그 계정은 이 시간이 지나야 다음 이메일을 보낼 수 있습니다. |
+| `mail_limits` | `failure_cooldown_seconds` | `10` | `0`부터 `60`까지입니다. 이메일 전송에 실패하면 그 계정은 다음 이메일까지 이 시간만큼 기다려야 합니다. |
 | `mail_limits` | `recipient_max` | `10` | 집계 시간 동안 한 주소로 보낼 수 있는 이메일 수이며, `0`부터 `1000`까지입니다. `0`은 제한이 없다는 뜻입니다. |
 | `mail_limits` | `recipient_window_seconds` | `3600` | 집계 시간이며, `60`부터 `86400`까지입니다. |
 
-- **`host`와 `from_address`에 모두 값이 있으면 이메일 기능이 켜집니다.** 그때부터 관리자가 아닌 사용자는 모두 이메일 주소를 확인해야 합니다. 그 전에 가입한 사용자도 마찬가지입니다.
+- **`host`와 `from_address`에 모두 값이 있으면 이메일 기능이 켜집니다.** 그때부터 관리자가 아닌 사용자는 모두 이메일 주소를 인증해야 합니다. 그 전에 가입한 사용자도 마찬가지입니다.
 - **비밀번호는 `set-secret`으로 설정하세요:** `leapmux admin settings set-secret smtp '{"password": "<password>"}'`. Hub는 시크릿을 암호화하며, 어떤 명령도 그 값을 다시 보여 주지 않습니다.
 - **사용자 이름과 함께 쓰는 `tls_mode: none`**\ 은 `localhost`에 있는 메일 서버에서만 작동합니다. 다른 서버에서는 비밀번호가 암호화되지 않은 채 네트워크로 전송되므로 Hub가 이 설정을 거부합니다.
 - **`recipient_max`**\ 는 `alice+a@example.com`과 `alice+b@example.com`을 같은 주소로 셉니다.
@@ -121,21 +121,21 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | --- | --- | --- | --- |
 | `relay_bytes` | 웹 앱과 데스크톱 앱 | 12.5% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
 | `worker_bytes` | Worker | 6.25% | Hub는 대기 중인 데이터가 가장 많은 채널을 닫습니다. 클라이언트가 그 채널을 다시 엽니다. |
-| `userevents_bytes` | workspace와 탭의 실시간 업데이트 | 6.25% | Hub는 업데이트를 받을 수 없는 연결을 닫습니다. 클라이언트가 다시 연결해 전체 상태를 받습니다. |
+| `userevents_bytes` | Workspace와 탭의 실시간 업데이트 | 6.25% | Hub는 업데이트를 받을 수 없는 연결을 닫습니다. 클라이언트가 다시 연결해 전체 상태를 받습니다. |
 
 각 비율로 할당되는 메모리는 최대 8 GiB입니다. Hub는 `GOMEMLIMIT` 변수의 값을 자신이 사용할 수 있는 메모리로 봅니다. 이 변수가 없으면 컨테이너의 한도를, 컨테이너의 한도도 없으면 컴퓨터의 메모리를 기준으로 합니다. Hub는 시작할 때마다 할당한 양을 로그에 기록합니다.
 
-값은 [메트릭](#outbound-queue-pool-metrics)에서 그럴 이유가 확인될 때만 바꾸세요.
+[메트릭](#outbound-queue-pool-metrics)에서 바꿔야 할 이유가 확인될 때만 값을 변경하세요.
 
 - **`leapmux_sendq_pool_overcommits_total`이 꾸준히 증가할 때:** 메모리에 비해 연결이 너무 많습니다. 해당 풀의 값을 늘리세요.
-- **`leapmux_sendq_lane_sheds_total`이 꾸준히 증가할 때:** 클라이언트가 읽을 수 있는 속도보다 프로그램이 출력을 더 빨리 만들고 있습니다. 터미널에서 큰 파일을 출력하는 경우가 그 예입니다. 메모리를 늘려도 효과가 오래가지 않습니다.
+- **`leapmux_sendq_lane_sheds_total`이 꾸준히 증가할 때:** 클라이언트가 읽을 수 있는 속도보다 프로그램이 출력을 더 빨리 생성하고 있습니다. 터미널에서 큰 파일을 출력하는 경우가 그 예입니다. 메모리를 늘려도 효과가 오래가지 않습니다.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
 leapmux daemon hub restart
 ```
 
-계정에 workspace와 탭이 아주 많으면 그 상태가 너무 커서 전송하지 못할 수 있습니다. 한도는 16 MiB이며, 이 한도를 바꾸는 설정은 없습니다. 한도를 넘으면 Hub가 연결을 거부합니다. 이 계정의 탭을 닫고 workspace를 삭제하세요.
+계정에 workspace와 탭이 아주 많으면 계정의 상태 데이터가 너무 커서 전송하지 못할 수 있습니다. 한도는 16 MiB이며, 이 한도를 바꾸는 설정은 없습니다. 한도를 넘으면 Hub가 연결을 거부합니다. 이 계정의 탭을 닫고 workspace를 삭제하세요.
 
 ### 요청 횟수 제한 {#rate-limits}
 
@@ -144,7 +144,7 @@ leapmux daemon hub restart
 | 설정 키 | 횟수를 세는 대상 | 적용 단위 | 기본값 |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 잘못된 비밀번호로 시도한 로그인 | 클라이언트 주소 | 15분에 10회 |
-| `rate_limit.elevation` | 민감한 변경을 하기 전에 본인임을 증명하지 못한 시도 | 사용자 | 15분에 5회 |
+| `rate_limit.elevation` | 민감한 작업 전의 본인 확인에 실패한 시도 | 사용자 | 15분에 5회 |
 | `rate_limit.email_change` | 새 주소로 이메일을 보내는 요청 | 사용자 | 15분에 6회 |
 | `rate_limit.oauth_anonymous` | 로그인하지 않고 OAuth 엔드포인트로 보낸 요청 | 클라이언트 주소 | 10분에 600회 |
 | `rate_limit.solo_password_setup` | 첫 비밀번호를 설정하려는 시도(`solo`에서만) | 클라이언트 주소 | 15분에 10회 |
@@ -173,10 +173,10 @@ leapmux daemon hub restart
 | `captcha.turnstile` | `site_key` | *(비어 있음)* | |
 | `captcha.turnstile` | `secret_key` | *(비어 있음)* | 시크릿입니다. |
 
-- **ALTCHA**는 LeapMux에 포함되어 있으며, 다른 서버에 접속하지 않습니다. 페이지가 HTTPS여야 작동합니다. 따라서 Hub는 `public_url`이 다른 컴퓨터에서 접속할 수 있는 HTTPS 주소이거나, `public_url`이 비어 있고 `secure_cookies`가 `true`일 때만 ALTCHA를 사용합니다. 그 밖의 경우에는 항상 캡차 없이 로그인을 받고 로그에 경고를 남깁니다.
-- **reCAPTCHA v3와 Turnstile**은 사이트 키와 비밀 키가 있어야 선택할 수 있습니다. Hub는 시도가 있을 때마다 요청 횟수 제한을 적용하기 전에 Google이나 Cloudflare에 확인을 요청합니다. 따라서 스크립트가 시도를 많이 하면 해당 서비스의 할당량이 모두 소진될 수 있습니다.
+- **ALTCHA**는 LeapMux에 포함되어 있으며, 다른 서버에 접속하지 않습니다. 페이지가 HTTPS여야 작동합니다. 따라서 Hub는 `public_url`이 다른 컴퓨터에서 접속할 수 있는 HTTPS 주소이거나, `public_url`이 비어 있고 `secure_cookies`가 `true`일 때만 ALTCHA를 사용합니다. 그 밖의 경우에는 항상 캡차 없이 로그인을 허용하고 로그에 경고를 남깁니다.
+- **reCAPTCHA v3와 Turnstile**은 사이트 키와 시크릿이 있어야 선택할 수 있습니다. Hub는 시도가 있을 때마다 요청 횟수 제한을 적용하기 전에 Google이나 Cloudflare에 확인을 요청합니다. 따라서 스크립트가 시도를 많이 하면 해당 서비스의 할당량이 모두 소진될 수 있습니다.
 
-## Worker 구성 {#worker-configuration}
+## Worker 설정 {#worker-configuration}
 
 처음 세 열은 독립 실행형 Worker(`leapmux daemon worker`)에 적용됩니다. "solo와 dev에서" 열은 [`solo`와 `dev`의 Worker](#the-worker-of-solo-and-dev)가 같은 옵션을 받는지, 받지 않으면 대신 무엇을 써야 하는지 보여 줍니다.
 
@@ -189,7 +189,7 @@ Hub의 주소는 옵션이 아닙니다. `leapmux daemon worker register`가 이
 | `name` | `--name` | 호스트 이름 | 아니요 | **Workers** 목록에 표시되는 이름입니다. Worker에 저장된 이름이 생기기 전까지 사용합니다. |
 | `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | 서버 옵션 | 자격 증명, 데이터베이스, 잠금 파일이 있는 디렉터리입니다. |
 | `log_level` | `--log-level` | `info` | 서버 옵션 | `debug`, `info`, `warn`, `error` 중 하나입니다. |
-| `use_login_shell` | `--use-login-shell` | `true` | 예 | 각 에이전트를 사용자의 로그인 셸에서 시작하여, 에이전트가 그 셸의 환경을 받게 합니다. |
+| `use_login_shell` | `--use-login-shell` | `true` | 예 | 각 에이전트를 사용자의 로그인 셸에서 시작하여, 에이전트가 그 셸의 환경을 물려받게 합니다. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | 항상 켜짐 | 사용자가 [이 Worker를 거쳐 SSH로](/docs/self-hosting/managing-workers/#control-ssh-connections) 다른 컴퓨터에 연결하도록 허용합니다. |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 예 | [종단간 암호화](/docs/security/cryptography/)의 모드입니다. 모드는 하나뿐입니다. |
 
@@ -217,7 +217,7 @@ Hub의 주소는 옵션이 아닙니다. `leapmux daemon worker register`가 이
 | `api_timeout` | `--api-timeout` | `10s` | Hub 설정 `timeouts` | 요청 하나에 대한 에이전트의 응답을 기다리는 최대 시간입니다. `0`은 기본값을 뜻합니다. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | 예 | Worker를 다시 시작한 뒤 동시에 시작하는 에이전트의 수입니다. `0`은 4를 뜻하며, CPU 수가 4보다 적으면 CPU 수를 뜻합니다. |
 | `max_message_size` | `--max-message-size` | `0` | Hub 설정 `max_message_size_bytes` | 메시지의 최대 크기(바이트)이며, `65519`부터 `67108864`까지입니다. `0`은 16 MiB를 뜻합니다. Hub와 Worker의 값 중 더 작은 값이 적용됩니다. |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 예 | 여러 부분으로 나뉘어 오는 큰 메시지를 채널 하나가 동시에 받을 수 있는 개수입니다. `0`은 4를 뜻합니다. Hub는 한 번에 하나만 보내므로 이 값을 바꿀 필요가 없습니다. |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 예 | 채널 하나가 동시에 여러 부분으로 나누어 받을 수 있는 큰 메시지의 수입니다. `0`은 4를 뜻합니다. Hub는 한 번에 하나만 보내므로 이 값을 바꿀 필요가 없습니다. |
 
 ### Worker SQLite 옵션 {#worker-sqlite-options}
 
@@ -299,7 +299,7 @@ Hub는 다음 경로로 온 `GET`과 `HEAD` 요청에 로그인 없이 응답합
 
 ## Prometheus 메트릭 {#prometheus-metrics}
 
-Hub는 `/metrics`에서 메트릭을 제공합니다. 이 경로는 로그인 없이 접근할 수 있으며, 끌 수 없습니다. Hub가 있는 컴퓨터에서 `http://127.0.0.1:4327/metrics`로 읽고, [리버스 프록시](/docs/self-hosting/reverse-proxy/)에서는 이 경로를 차단하세요. 독립 실행형 Worker는 메트릭을 제공하지 않습니다.
+Hub는 `/metrics`에서 메트릭을 제공합니다. 이 경로는 로그인 없이 접근할 수 있으며, 비활성화할 수 없습니다. Hub가 있는 컴퓨터에서 `http://127.0.0.1:4327/metrics`로 읽고, [리버스 프록시](/docs/self-hosting/reverse-proxy/)에서는 이 경로를 차단하세요. 독립 실행형 Worker는 메트릭을 제공하지 않습니다.
 
 ### HTTP와 RPC 메트릭 {#http-and-rpc-metrics}
 
@@ -358,7 +358,7 @@ Hub는 느린 연결에 보낼 데이터를 풀 세 개에 보관합니다. `poo
 | `leapmux_sendq_pool_evictions_total` | 카운터 | `pool` | Hub가 메모리를 확보하려고 닫은 연결의 수입니다. |
 | `leapmux_sendq_pool_overcommits_total` | 카운터 | `pool` | 풀이 가득 찼는데도 연결에 최소량을 할당한 횟수입니다. 꾸준히 증가하면 풀이 너무 작다는 뜻입니다. |
 | `leapmux_sendq_lane_sheds_total` | 카운터 | `pool` | Hub가 메모리를 확보하려고 닫은 채널의 수입니다. 채널이 속한 연결은 열린 상태로 유지됩니다. 클라이언트가 그 채널을 다시 엽니다. |
-| `leapmux_sendq_giveups_total` | 카운터 | `pool`, `reason` | 대기열이 실패해서 Hub가 닫은 연결의 수입니다. |
+| `leapmux_sendq_giveups_total` | 카운터 | `pool`, `reason` | 대기열에 문제가 생겨 Hub가 닫은 연결의 수입니다. |
 
 `leapmux_sendq_giveups_total`에는 다음 두 가지 레이블 값이 더 있습니다.
 

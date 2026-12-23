@@ -7,7 +7,7 @@ cascade:
 source_blob: 324ea5122a03ff9993096acada021f8e87c87197
 ---
 
-LeapMux 是能平行執行編碼代理程式的多種工具之一。本區段比較 LeapMux 與其中六種工具。每個頁面都會說明在哪些情況下，另一種工具是更好的選擇。
+能平行執行程式開發代理程式的工具有好幾種，LeapMux 是其中之一。本區段比較 LeapMux 與其中 6 種工具。每個頁面都會說明在哪些情況下，另一種工具是更好的選擇。
 
 {{< cards >}}
   {{< card link="/compare/tmux/" title="LeapMux 與 tmux" icon="terminal" subtitle="許多人用來執行代理程式的終端機多工器" >}}
@@ -24,10 +24,10 @@ LeapMux 是能平行執行編碼代理程式的多種工具之一。本區段比
 
 在下列情況下，其他工具是更好的選擇：
 
-- **您需要開放原始碼授權。**\ 這六種工具的應用程式都採用開放原始碼授權。LeapMux 則是原始碼可用（source-available）。
+- **您需要開放原始碼授權。**\ 這 6 種工具的應用程式都採用開放原始碼授權。LeapMux 則是原始碼可用（source-available）。
 - **您需要原生的手機應用程式。**\ Orca、Herdr、cmux、T3 Code 與 Paseo 都有手機應用程式，其中 Orca 與 cmux 的應用程式處於 Beta 階段。LeapMux 可以在手機的瀏覽器中使用。
-- **您希望在代理程式旁邊使用 pull request 與編輯器。**\ Orca、T3 Code 與 Paseo 都提供這兩項功能。LeapMux 則都沒有：pull request 由代理程式或 `gh` 建立。
-- **您希望每個新的 worktree 都執行設定指令碼。**\ Orca、T3 Code 與 Paseo 會執行這類指令碼。Orca 與 Paseo 還會複製 Git 忽略的檔案，例如 `.env`。LeapMux 只會根據 Git 的內容建立 worktree。
+- **您希望在代理程式所在的介面中同時具備 pull request 與編輯器功能。**\ Orca、T3 Code 與 Paseo 都提供這兩項功能。LeapMux 則兩者都沒有：pull request 由代理程式或 `gh` 建立。
+- **您希望為每個新的 worktree 執行設定指令碼。**\ Orca、T3 Code 與 Paseo 會執行這類指令碼。Orca 與 Paseo 還會複製 Git 忽略的檔案，例如 `.env`。LeapMux 只會根據 Git 的內容建立 worktree。
 - **您需要擁有龐大社群的成熟產品。**\ LeapMux 目前仍為預先發行版，而且經常變更。
 
 ## 代理程式的數量 {#the-number-of-agents}
@@ -47,6 +47,6 @@ LeapMux 為 {{< agent-provider-count >}} 種代理程式提供聊天檢視，且
 
 ## 後續步驟 {#next-steps}
 
-- [快速入門](/docs/getting-started/quick-start/)：約 5 分鐘即可並排執行兩個代理程式。
+- [快速入門](/docs/getting-started/quick-start/)：約 5 分鐘即可並排執行 2 個代理程式。
 - [從 tmux 或其他工具移轉](/docs/getting-started/migrating/)：將現有的工作一併移轉。
 - [信任模型](/docs/security/trust-model/)：了解中繼伺服器可以看到與無法看到哪些內容。

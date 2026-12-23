@@ -18,7 +18,7 @@ LeapMux verwendet einen hybriden Post-Quanten-Handshake nach `Noise_NK`. `NK` be
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant H as Hub (Weiterleitung)
+    participant H as Hub (Relay)
     participant W as Worker
 
     C->>H: 1. Öffentliche Schlüssel und Modus des Workers abfragen
@@ -104,7 +104,7 @@ Der Hub bindet die öffentlichen Schlüssel dauerhaft an die Worker-ID und lehnt
 Gestohlene Hub-Zugangsdaten eines Workers reichen ohne die privaten Schlüssel nicht aus, um einen Handshake zu beantworten. Schützen Sie die Datei trotzdem, denn diese Zugangsdaten ermöglichen die folgenden Aktionen:
 
 - Delegierungstoken abrufen, die für den Besitzer des Workers handeln, und diese Token ungültig machen.
-- Die aktive Verbindung des Workers ersetzen. Dadurch ist der Worker offline.
+- Die aktive Verbindung des Workers ersetzen. Dadurch geht der Worker offline.
 - Den Worker abmelden.
 - Die IDs der Tabs des Workers lesen und diese Tabs entfernen.
 

@@ -3,7 +3,7 @@ title: "Einen Hub auf Ihrem Server betreiben"
 description: "Machen Sie einen leeren Linux-Server zu einem LeapMux-Hub mit HTTPS, legen Sie Ihr Administratorkonto sicher an und verbinden Sie zwei Rechner für Ihre Agents."
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
 Mit dieser Anleitung machen Sie aus einem leeren Linux-Server einen Hub mit HTTPS und verbinden danach zwei Rechner mit ihm. Der Hub ist der Server, der Sie anmeldet und Nachrichten weiterleitet. Ein Worker ist das Programm, das Ihre Agents auf einem der Rechner ausführt.
@@ -12,8 +12,8 @@ Sie benötigen einen Hub, wenn mehrere Personen LeapMux verwenden oder wenn Sie 
 
 ## Bevor Sie beginnen {#before-you-begin}
 
-- **Ein Server** mit Debian 12, Ubuntu 24.04 oder einer neueren Version. Ältere Versionen haben kein Paket für den Webserver dieser Anleitung. Der Server hat eine öffentliche IP-Adresse und ein Konto, das `sudo` verwenden kann.
-- **Ein Name für den Hub,** zum Beispiel `hub.example.com`. Sein DNS-Eintrag verweist auf den Server. Verwenden Sie in jedem Schritt Ihren eigenen Namen.
+- **Ein Server** mit Debian 12, Ubuntu 24.04 oder einer neueren Version. Für ältere Versionen gibt es kein Paket des Webservers, den diese Anleitung verwendet. Der Server hat eine öffentliche IP-Adresse und ein Konto, das `sudo` verwenden kann.
+- **Ein Name für den Hub,** zum Beispiel `hub.example.com`. Sein DNS-Eintrag verweist auf den Server. Ersetzen Sie dieses Beispiel in jedem Schritt durch den Namen Ihres Hubs.
 - **Offene Ports 80 und 443** in der Firewall. Port 4327 bleibt geschlossen.
 - **Ein oder zwei Rechner für Ihre Agents,** mit Linux oder macOS. Ihr Coding-Agent ist dort installiert, und Sie sind bei ihm angemeldet.
 
@@ -35,7 +35,7 @@ Der erste Befehl fragt nach einem neuen Passwort. Merken Sie es sich, denn `sudo
 
 ### LeapMux und Caddy installieren {#install-leapmux-and-caddy}
 
-Caddy ist ein Webserver. Er fügt in einem späteren Schritt HTTPS hinzu.
+Caddy ist ein Webserver. In einem späteren Schritt richten Sie damit HTTPS ein.
 
 ```bash
 sudo apt update && sudo apt install -y curl caddy
@@ -50,7 +50,7 @@ Führen Sie `leapmux up` nicht aus, auch wenn das Skript Sie dazu auffordert. Di
 
 ### Den Hub vorerst privat halten {#keep-the-hub-private-for-now}
 
-Mit dieser Datei können nur Programme auf dem Server den Hub erreichen. Ohne sie lauscht der Hub in jedem Netzwerk.
+Mit dieser Datei können nur Programme auf dem Server den Hub erreichen. Ohne sie lauscht der Hub auf allen Netzwerkschnittstellen.
 
 ```bash
 mkdir -p ~/.config/leapmux/hub
@@ -60,10 +60,10 @@ listen:
 EOF
 ```
 
-### Den Administrator erstellen {#create-the-administrator}
+### Das Administratorkonto erstellen {#create-the-administrator}
 
 {{< callout type="warning" >}}
-Die erste Person, die einen neuen Hub öffnet, wird sein Administrator. Erstellen Sie Ihr Konto, bevor Sie den Hub erreichbar machen.
+Die erste Person, die einen neuen Hub öffnet, wird dessen Administrator. Erstellen Sie Ihr Konto, bevor Sie den Hub erreichbar machen.
 {{< /callout >}}
 
 ```bash
@@ -78,11 +78,11 @@ Verwenden Sie anstelle von `alice` Ihren eigenen Namen und geben Sie ein Passwor
 leapmux daemon hub start --startup=boot
 ```
 
-LeapMux zeigt den Dienst, den es installieren wird. Geben Sie `y` ein. Wenn `sudo` anschließend nach einem Passwort fragt, geben Sie das des Kontos `leapmux` ein. Der Befehl gibt `Hub started.` aus. Von jetzt an startet der Hub auch zusammen mit dem Server.
+LeapMux zeigt den Dienst, den es installieren wird. Geben Sie `y` ein. Wenn `sudo` anschließend nach einem Passwort fragt, geben Sie das Passwort des Kontos `leapmux` ein. Der Befehl gibt `Hub started.` aus. Von jetzt an startet der Hub auch zusammen mit dem Server.
 
-### HTTPS hinzufügen {#add-https}
+### HTTPS einrichten {#add-https}
 
-Schreiben Sie in die erste Zeile der Datei Ihren eigenen Namen.
+Tragen Sie in die erste Zeile der Datei den Namen Ihres Hubs ein.
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
@@ -131,7 +131,7 @@ Führen Sie diese Schritte auf jedem Rechner aus.
 
 ### Das Konto prüfen {#check-the-account}
 
-Melden Sie sich mit dem Konto an, das Ihren Code und die Anmeldung Ihres Agents enthält. Ein Agent kann alles tun, was dieses Konto tun kann. Verwenden Sie daher niemals `root`. Die Installation und der Start benötigen `sudo`, aber `sudo` muss nach einem Passwort fragen. Prüfen Sie das:
+Melden Sie sich mit dem Konto an, in dem Ihr Code liegt und Ihr Agent angemeldet ist. Ein Agent kann alles tun, was dieses Konto tun kann. Verwenden Sie daher niemals `root`. Die Installation und der Start benötigen `sudo`, aber `sudo` muss nach einem Passwort fragen. Prüfen Sie das:
 
 ```bash
 sudo -k
@@ -172,7 +172,7 @@ Führen Sie den zweiten Befehl des Dialogs auf dem Rechner aus:
 leapmux daemon worker start
 ```
 
-Der Befehl fragt, wann LeapMux startet. Geben Sie `2` ein, damit der Worker auch läuft, während niemand angemeldet ist. Geben Sie dann `y` ein und Ihr Passwort, wenn `sudo` danach fragt. Der Dialog meldet jetzt, dass der Rechner online ist. Schließen Sie ihn und öffnen Sie ihn für den nächsten Rechner erneut, denn jeder Schlüssel funktioniert nur einmal.
+Der Befehl fragt, wann LeapMux starten soll. Geben Sie `2` ein, damit der Worker auch läuft, wenn niemand angemeldet ist. Geben Sie dann `y` ein und Ihr Passwort, wenn `sudo` danach fragt. Der Dialog meldet jetzt, dass der Rechner online ist. Schließen Sie den Dialog und öffnen Sie ihn für den nächsten Rechner erneut, denn jeder Schlüssel funktioniert nur einmal.
 
 {{% /steps %}}
 
@@ -185,13 +185,13 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:build-1
 ```
 
-Der erste Befehl öffnet Ihren Browser, damit Sie die Anmeldung bestätigen. Der zweite Befehl sendet eine verschlüsselte Nachricht durch den Hub zum Rechner und zurück und gibt `latency_ms` aus. Jetzt können Sie auf dem Rechner [einen Agent starten](/docs/agents/start-an-agent/).
+Der erste Befehl öffnet Ihren Browser, damit Sie die Anmeldung bestätigen. Der zweite Befehl sendet eine verschlüsselte Nachricht über den Hub zum Rechner und zurück und gibt `latency_ms` aus. Jetzt können Sie auf dem Rechner [einen Agent starten](/docs/agents/start-an-agent/).
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 - **Der Browser zeigt keine Seite oder einen Zertifikatsfehler:** Prüfen Sie, ob der DNS-Eintrag auf den Server verweist und ob die Ports 80 und 443 offen sind. `sudo journalctl -u caddy -n 50` zeigt, warum Caddy kein Zertifikat erhalten hat.
 - **Die Seite zeigt „Create the first administrator account“ (erstes Administratorkonto erstellen):** Der Hub hat keinen Administrator. Erstellen Sie das Konto sofort, bevor es jemand anderes tut.
-- **Der Hub startet nicht:** Wechseln Sie auf dem Server mit `sudo -iu leapmux` zu seinem Konto. Führen Sie `leapmux daemon hub status` aus und suchen Sie die Meldung auf der Seite [Probleme mit Diensten und Containern beheben](/docs/troubleshooting/services-and-containers/).
+- **Der Hub startet nicht:** Wechseln Sie auf dem Server mit `sudo -iu leapmux` zum Hub-Konto. Führen Sie `leapmux daemon hub status` aus und suchen Sie die Meldung auf der Seite [Probleme mit Diensten und Containern beheben](/docs/troubleshooting/services-and-containers/).
 - **Ein Worker startet nicht, oder ein Rechner bleibt offline:** Führen Sie `leapmux daemon worker status` auf dem Rechner aus. Siehe [Probleme mit Rechnern und Netzwerk beheben](/docs/troubleshooting/workers-and-network/).
 
 ## Nächste Schritte {#next-steps}

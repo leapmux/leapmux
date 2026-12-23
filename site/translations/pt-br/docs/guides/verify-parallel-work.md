@@ -20,7 +20,7 @@ Os exemplos usam os branches `rate-limit` e `rate-limit-docs` do guia [Rodar age
 
 ## Pedir a um agente {#ask-an-agent}
 
-O aplicativo não tem um botão para esta verificação. A forma mais rápida é pedir a um agente que trabalha no repositório. Altere os nomes e o comando:
+O aplicativo não tem um botão para esta verificação. A forma mais rápida é pedir a verificação a um agente que esteja trabalhando no repositório. Altere os nomes e o comando:
 
 ```text
 Check whether the branches rate-limit and rate-limit-docs work together on top of main. Use leapmux worktree overlap, preview, and verify, and run "npm ci && npm test" on the combined result. Do not merge anything. Tell me what fails and which branch causes it.
@@ -32,13 +32,13 @@ Se você usa [`/leapmux-delegate`](/docs/cli/agent-skills/), seu agente faz esta
 
 Abra uma aba de terminal do LeapMux no checkout principal. Assim, os comandos usam esta máquina e este repositório.
 
-1. Procure arquivos que os dois branches alteraram e conflitos de merge:
+1. Procure arquivos alterados pelos dois branches e conflitos de merge:
 
    ```sh
    leapmux worktree overlap --base main --check-merge branch:rate-limit branch:rate-limit-docs
    ```
 
-   O comando lista os arquivos que os dois branches alteraram. A linha com as duas worktrees começa com `clean` ou com `conflict`. Em caso de conflito, peça a um dos agentes que mescle o outro branch no próprio branch e recomece.
+   O comando lista os arquivos que os dois branches alteraram. A linha com as duas worktrees começa com `clean` ou com `conflict`. Em caso de conflito, peça a um dos agentes que mescle o outro branch no próprio branch. Depois, recomece.
 
 2. Combine os branches e salve o resultado como um snapshot. Um snapshot contém os arquivos mesclados, mas nenhum branch e nenhum histórico. A ordem dos branches é a ordem do merge:
 
@@ -46,7 +46,7 @@ Abra uma aba de terminal do LeapMux no checkout principal. Assim, os comandos us
    SNAP=$(leapmux worktree preview --base main branch:rate-limit branch:rate-limit-docs -q)
    ```
 
-   Se uma worktree tiver alterações sem commit, o comando é interrompido. Peça ao agente que faça commit delas. Você também pode adicionar `--committed` para deixá-las de fora ou `--working` para incluí-las. A opção `--working` inclui um arquivo novo apenas se você adicionar `--include-untracked <path>`.
+   Se uma worktree tiver alterações sem commit, o comando para. Peça ao agente que faça commit delas. Você também pode adicionar `--committed` para deixá-las de fora ou `--working` para incluí-las. A opção `--working` inclui um arquivo novo apenas se você adicionar `--include-untracked <path>`.
 
 3. Rode os seus testes no snapshot:
 
@@ -56,7 +56,7 @@ Abra uma aba de terminal do LeapMux no checkout principal. Assim, os comandos us
 
    O LeapMux grava os arquivos em uma pasta temporária, roda o comando nela e exclui a pasta. O comando exibe `passed` e termina com 0, ou exibe `failed` com o final da saída dos testes e termina com 1. Com `--require-current`, ele termina com 5 quando um branch mudou desde a etapa 2.
 
-A pasta temporária contém apenas os arquivos que o Git rastreia. Ela não tem `node_modules` nem `.env`, portanto o seu comando precisa criar o que for necessário. Ela não é um sandbox: o comando roda com os seus direitos.
+A pasta temporária contém apenas os arquivos que o Git rastreia. Ela não tem `node_modules` nem `.env`, portanto o seu comando precisa criar o que for necessário. A pasta não é um sandbox: o comando roda com as suas permissões.
 
 Quando os testes passarem, mescle os branches como de costume e rode os testes novamente no `main`. Isso é importante quando o `main` recebeu novos commits nesse intervalo ou quando um teste lê o histórico do Git.
 

@@ -1,20 +1,20 @@
 ---
 title: "权限与审批"
-description: "了解新的智能体无需询问即可执行哪些操作，让它多问或少问，以及如何回应它的审批请求、问题和计划。"
+description: "了解新的智能体无需询问即可执行哪些操作、如何提高或降低它的询问频率，以及如何回应它的审批请求、问题和计划。"
 type: docs
 weight: 4
 source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
 ---
 
-智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回答智能体。
+智能体在执行其权限模式不允许的操作之前，会先询问您。本页说明新的智能体无需询问即可执行哪些操作、如何更改这一行为，以及如何回应智能体。
 
 {{< callout type="warning" >}}
-Worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账户运行。如果智能体不询问，且自身没有沙盒，它就可以读取、更改和发送您有权访问的所有内容。
+worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账户运行。如果智能体不询问，且自身没有沙盒，它就可以读取、更改和发送您有权访问的所有内容。
 {{< /callout >}}
 
 ## 新的智能体可以做什么 {#what-a-new-agent-can-do}
 
-新的智能体会按下表中的某种模式启动，除非您选择其他模式。LeapMux 绝不会自行选择 **Bypass permissions**。但仍有两个智能体会不经询问就执行操作：Pi 始终如此；在您将 **Permissions** 设置为 **Ask Before Changes** 或编写要求询问的规则之前，OpenCode 也是如此。
+新的智能体会按下表中的某种模式启动，除非您选择其他模式。LeapMux 绝不会自行选择 **Bypass permissions**。但仍有两种智能体会不经询问就执行操作：Pi 始终如此；在您将 **Permissions** 设置为 **Ask Before Changes** 或编写要求询问的规则之前，OpenCode 也是如此。
 
 {{< agent-start-modes >}}
 
@@ -24,11 +24,11 @@ Worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 每个智能体对其模式都有自己的命名。LeapMux 为具有相应模式的每个智能体添加了两个名称统一的快捷选项：**Smart permissions** 和 **Bypass permissions**。
 
-| 选项 | 无需询问即可运行的内容 | 适用情况 |
+| 选项 | 无需询问即可执行的操作 | 适用情况 |
 | --- | --- | --- |
 | 会询问的模式，例如 **Default** 或 **Manual** | 智能体的规则允许的操作 | 您希望查看每个有风险的操作。 |
 | **Smart permissions** | 智能体的安全检查判定为安全的操作 | 您希望减少审批请求。 |
-| **Bypass permissions** | 所有操作 | 智能体在容器中工作，或在您可以承受其损失的机器上工作。 |
+| **Bypass permissions** | 所有操作 | 智能体在容器中工作，或在即使损毁也无妨的机器上工作。 |
 | Plan 模式 | 读取文件和编写计划 | 您希望在智能体更改文件之前查看计划。 |
 
 - 并非每个智能体都有 **Smart permissions**。[功能矩阵](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut)列出了哪些智能体具有该选项。该检查是智能体的一部分，通常会使用模型，而模型可能出错，也可能消耗 token。
@@ -49,9 +49,9 @@ Worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 如需退出 **Bypass permissions**，请更改决定智能体何时询问的设置。对于大多数智能体，该设置就是模式。对于有第二项设置的智能体，仅更改模式是不够的，还需要更改第二项设置。在 Codex 中，请更改 **Approval Policy**，同时更改 **Permissions**。
 
-## 回答审批请求 {#answer-an-approval-prompt}
+## 回应审批请求 {#answer-an-approval-prompt}
 
-审批请求 **Permission required** 会显示在 composer 上方，其中包含智能体想要运行的命令或进行的更改。智能体会等待您的回答。
+审批请求 **Permission required** 会显示在 composer 上方，其中包含智能体想要运行的命令或进行的更改。智能体会等待您回应。
 
 - 如需允许该操作，请点击 **Allow**。如果审批请求提供了 **Once**、**Session** 或更长的时间，请先选择批准的有效期。对于有效期更长的批准，智能体可以将其作为规则保存在自己的配置中。
 - 如需拒绝该操作，请点击 **Deny**。智能体会跳过该操作，继续工作。
@@ -66,7 +66,7 @@ Worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 {{< screenshot src="question-prompt-banner" alt="智能体提出的问题，其中有三个选项、一个显示 Type a custom answer 文本的字段，以及 Stop、YOLO 和 Submit 按钮" caption="选择一个选项，或输入自己的答案。" >}}
 
-选择一个选项或在 composer 中输入答案，然后点击 **Submit**。如果问题只接受一个选项，您输入的文本会取代该选项。如果问题接受多个选项，智能体会同时收到您的文本和这些选项。
+选择一个选项或在 composer 中输入答案，然后点击 **Submit**。如果问题只能选择一个选项，您输入的文本会取代所选选项。如果问题可以选择多个选项，智能体会同时收到您的文本和所选选项。
 
 - **YOLO** 会用“Go with the recommended option.”（采用推荐的选项）回答每个尚未回答的问题。
 - **Stop** 表示拒绝回答。
@@ -80,7 +80,7 @@ Worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 1. 在聊天中阅读计划。
 2. 在按钮旁边选择权限。这些权限适用于您批准之后的工作：
    - 如果智能体提供 **Smart**，则默认已选中该选项。会话随后会使用 **Smart permissions** 继续。
-   - **Bypass** 无需询问即可运行所有内容。
+   - **Bypass** 无需询问即可执行所有操作。
    - 减号（**Unchanged**）选择智能体在计划之后使用的模式：
      - Claude Code 会恢复到计划之前的模式，即使该模式是 **Bypass permissions** 也是如此。如果 Claude Code 启动时就处于 Plan 模式，则会恢复为 **Default**，该模式会询问您。
      - Codex 和 GitHub Copilot 会保留当前的权限，即使当前权限是 **Bypass permissions** 也是如此。
@@ -112,9 +112,9 @@ leapmux agent open --provider claude --permissions smart
 leapmux agent set <agent> --permissions bypass
 ```
 
-如果智能体没有该预设，`--permissions` 会失败。在这种情况下，`leapmux agent open` 的 `--prefer-permissions smart` 会以普通模式启动智能体。`leapmux agent providers` 列出每个智能体的预设。
+如果智能体没有该预设，`--permissions` 会失败。在这种情况下，`leapmux agent open` 的 `--prefer-permissions smart` 会以该智能体的常规模式启动智能体。`leapmux agent providers` 列出每个智能体的预设。
 
-从终端或脚本回答智能体：
+从终端或脚本回应智能体：
 
 ```sh
 leapmux agent requests
@@ -129,7 +129,7 @@ leapmux agent deny <agent> --message "Run the unit tests only"
 - **开启 Clear Context 后，LeapMux 不发送您的批准：**\ LeapMux 无法读取智能体的计划。如果以新的上下文开始工作，其中不会包含该计划。请关闭 **Clear Context**，然后重新批准计划。
 - **没有 Smart permissions：**\ 您的智能体不提供该选项，或者您的账户或其管理员不允许使用。
 - **智能体没有继续，也看不到审批请求：**\ 可能有另一个智能体或子智能体在等待您。侧边栏会显示哪个标签页需要您处理。请参阅[管理 workspace](/docs/workspace/workspaces/)。
-- **macOS 请求访问某个文件夹：**\ 该请求来自 macOS，而不是智能体。[安装 LeapMux](/docs/getting-started/installation/) 介绍了如何做到只需回答一次。
+- **macOS 请求访问某个文件夹：**\ 该请求来自 macOS，而不是智能体。[安装 LeapMux](/docs/getting-started/installation/) 介绍了如何只授权一次。
 
 ## 相关页面 {#related}
 

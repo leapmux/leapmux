@@ -6,13 +6,13 @@ weight: 2
 source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 ---
 
-Cette page vous aide lorsqu’un agent ou un terminal ne démarre pas, ne répond pas ou se comporte autrement que dans votre propre shell. Effectuez chaque vérification sur la machine qui exécute l’agent. Le moyen le plus rapide est d’utiliser un onglet de terminal de LeapMux sur cette machine, sauf lorsqu’une étape demande votre propre terminal.
+Cette page vous aide lorsqu’un agent ou un terminal ne démarre pas, ne répond pas ou se comporte autrement que dans votre propre shell. Effectuez chaque vérification sur la machine qui exécute l’agent. Le moyen le plus rapide est d’utiliser un onglet de terminal de LeapMux sur cette machine, sauf lorsqu’une étape vous demande d’utiliser votre propre terminal.
 
 ## Mon agent n’apparaît pas dans le launcher {#my-agent-does-not-appear-in-the-launcher}
 
 Le menu de l’agent et du modèle affiche **No agents available**, ou il ne répertorie pas un agent que vous avez installé. S’il affiche **Agents unavailable**, LeapMux n’a pas pu interroger la machine : vérifiez que la machine est en ligne.
 
-LeapMux ne répertorie un agent que lorsque le shell de connexion de la machine trouve la commande de cet agent. Sous Windows, ce shell est PowerShell par défaut : LeapMux ne trouve donc pas un agent que vous avez installé uniquement dans WSL. Installez également cet agent dans Windows. La [matrice des fonctionnalités des agents](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) indique la commande de chaque agent.
+LeapMux ne répertorie un agent que lorsque le shell de connexion de la machine trouve la commande de cet agent. Sous Windows, ce shell est PowerShell par défaut : LeapMux ne trouve donc pas un agent que vous avez installé uniquement dans WSL. Installez également cet agent sous Windows. La [matrice des fonctionnalités des agents](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) indique la commande de chaque agent.
 
 1. Dans le launcher, regardez le premier bouton au-dessus de la zone de saisie. Il doit indiquer la machine où vous avez installé l’agent.
 2. Ouvrez un onglet de terminal sur cette machine et exécutez la commande de l’agent, par exemple `claude --version`.
@@ -24,7 +24,7 @@ Le menu répertorie maintenant l’agent. `leapmux agent providers` affiche la m
 Si ce n’est pas le cas, examinez les causes suivantes :
 
 - **Un alias ou un wrapper :** un alias, une fonction ou un script peut remplacer la commande. Il doit exécuter l’agent au premier plan, transmettre tous les arguments, laisser l’entrée et la sortie standard à l’agent et renvoyer le code de sortie de celui-ci.
-- **L’invite de commandes (Command Prompt) sous Windows :** LeapMux ne peut pas démarrer un agent au moyen de l’invite de commandes. Si `LEAPMUX_DEFAULT_SHELL` désigne cette invite, supprimez la variable ou faites-la pointer vers PowerShell, dans l’environnement du processus qui exécute LeapMux.
+- **L’Invite de commandes (Command Prompt) sous Windows :** LeapMux ne peut pas démarrer un agent via l’Invite de commandes. Si `LEAPMUX_DEFAULT_SHELL` la désigne, supprimez la variable ou faites-la pointer vers PowerShell, dans l’environnement du processus qui exécute LeapMux.
 - **Un shell peu courant :** LeapMux lit les profils de Bash, Zsh, Fish, POSIX sh, Dash, BusyBox ash, posh, Ksh 93, mksh, Csh, Tcsh, Elvish, Nushell, Xonsh, Yash, Windows PowerShell 5.1 et PowerShell 7. Utilisez une version actuelle de Nushell.
 - **Aucun shell de connexion :** le paramètre `use_login_shell` est activé par défaut. Lorsqu’il est désactivé, LeapMux ne lit aucun profil de connexion. La page [Référence de configuration](/docs/self-hosting/configuration-reference/) décrit ce paramètre.
 - **ZCode :** LeapMux recherche aussi l’application de bureau ZCode. La page [ZCode dans LeapMux](/agents/zcode/) explique comment définir un autre emplacement.
@@ -38,7 +38,7 @@ L’onglet affiche un message comme **Claude Code failed to start**, avec une er
 3. Corrigez ce que l’agent signale. Les causes habituelles sont une authentification expirée et un dossier qui n’existe plus.
 4. Revenez à l’onglet de l’agent et choisissez **Restart Agent…** sous l’erreur.
 
-L’onglet conserve sa discussion et ses paramètres. La page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/) indique que faire lorsque l’agent ne peut pas poursuivre la conversation.
+L’onglet conserve sa discussion et ses paramètres. La page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/) indique ce qu’il faut faire lorsque l’agent ne peut pas poursuivre la conversation.
 
 ### Le démarrage dure plus de cinq minutes {#the-start-takes-longer-than-five-minutes}
 
@@ -62,7 +62,7 @@ ZCode signale qu’aucun fournisseur de modèles n’est configuré, ou que Leap
 
 ## Une commande ou une clé d’API fonctionne dans mon terminal, mais pas dans un agent {#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent}
 
-LeapMux démarre chaque agent au moyen de votre shell de connexion. L’agent reçoit donc les variables du profil de votre shell. Il ne reçoit pas une variable que vous avez définie dans une seule fenêtre de terminal.
+LeapMux démarre chaque agent via votre shell de connexion. L’agent reçoit donc les variables du profil de votre shell. Il ne reçoit pas une variable que vous avez définie dans une seule fenêtre de terminal.
 
 1. Placez la variable dans le profil de votre shell, par exemple `export MY_API_KEY=...` dans `~/.zshrc`.
 2. Ouvrez un nouvel onglet de terminal dans LeapMux et exécutez `printenv MY_API_KEY`. Le shell affiche la valeur.
@@ -72,7 +72,7 @@ LeapMux démarre chaque agent au moyen de votre shell de connexion. L’agent re
 
 Regardez au-dessus du composer. L’une des raisons suivantes s’y affiche :
 
-- **Une demande d’approbation ou une question est ouverte.** L’agent attend votre réponse. Le message suivant est envoyé après la fin du tour.
+- **Une demande d’approbation ou une question est en attente.** L’agent attend votre réponse. Le message suivant est envoyé après la fin du tour.
 - **Queue paused because the agent was interrupted.** (La file d’attente est en pause, car l’agent a été interrompu.) Vous ou un autre agent l’avez interrompu, et LeapMux met la file d’attente en pause après chaque interruption. Cliquez sur **Resume** pour envoyer les messages en attente.
 - **Queue paused because LeapMux restarted while the agent worked.** (La file d’attente est en pause, car LeapMux a redémarré pendant que l’agent travaillait.) L’agent ne relance pas le tour auquel le redémarrage a mis fin. Cliquez sur **Resume** et envoyez un message comme « Reprenez là où vous vous êtes arrêté ».
 - **Queue paused because the agent stopped.** (La file d’attente est en pause, car l’agent s’est arrêté.) Lisez l’erreur dans la discussion, redémarrez l’agent et cliquez sur **Resume**.
@@ -132,6 +132,6 @@ Remplacez l’adresse par celle que vous ouvrez dans votre navigateur. Ajoutez `
 ## Pages associées {#related}
 
 - [Agents pris en charge](/agents/) : les étapes d’installation et les limites de chaque agent.
-- [Autorisations et approbations](/docs/agents/permissions/) : pourquoi un agent demande une approbation, ou pourquoi il n’en demande pas.
+- [Autorisations et approbations](/docs/agents/permissions/) : pourquoi un agent demande votre accord, ou pourquoi il ne le demande pas.
 - [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) : ce qu’un redémarrage, une mise en veille ou une fermeture de session interrompt.
 - [Dépannage](/docs/troubleshooting/) : les autres symptômes et les informations à joindre à un signalement.

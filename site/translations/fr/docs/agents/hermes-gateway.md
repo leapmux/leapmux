@@ -8,10 +8,10 @@ source_blob: 8e9442eddfccd8b07054671cafc1754e910d9081
 
 Cette page explique comment redémarrer la passerelle Hermes depuis LeapMux, par exemple pour charger une configuration modifiée ou une nouvelle version de Hermes. LeapMux ne redémarre jamais la passerelle de lui-même.
 
-Hermes exécute ses sessions dans un seul service en arrière-plan, la passerelle Hermes. La passerelle dessert vos onglets Hermes, mais aussi vos discussions, vos bots et vos tâches Hermes en dehors de LeapMux. Vous redémarrez donc toute la passerelle, et non un seul onglet. Lorsque vous fermez un onglet Hermes, LeapMux arrête le travail de cette session, et la passerelle continue de fonctionner.
+Hermes exécute ses sessions dans un seul service en arrière-plan, la passerelle Hermes. La passerelle gère vos onglets Hermes, mais aussi vos discussions, vos bots et vos tâches Hermes en dehors de LeapMux. Vous redémarrez donc toute la passerelle, et non un seul onglet. Lorsque vous fermez un onglet Hermes, LeapMux arrête le travail de cette session, et la passerelle continue de fonctionner.
 
 {{< callout type="warning" >}}
-Un redémarrage affecte tous les profils Hermes que la passerelle dessert, y compris en dehors de LeapMux. Il peut arrêter des discussions, des bots et des tâches, et leurs programmes peuvent avoir besoin de se reconnecter. Sous Linux, il peut aussi arrêter des commandes encore en cours d’exécution qui proviennent de passerelles Hermes déjà arrêtées.
+Un redémarrage affecte tous les profils Hermes que la passerelle gère, y compris en dehors de LeapMux. Il peut arrêter des discussions, des bots et des tâches, et leurs programmes peuvent avoir besoin de se reconnecter. Sous Linux, il peut aussi arrêter des commandes encore en cours d’exécution qui proviennent de passerelles Hermes déjà arrêtées.
 {{< /callout >}}
 
 ## Avant de commencer {#before-you-begin}
@@ -31,7 +31,7 @@ LeapMux ne redémarre pas de passerelle sous Windows.
 3. Lisez le nombre de profils et les avertissements. Ouvrez **View Affected Gateways** pour voir chaque profil et pour exclure une passerelle d’une autre machine.
 4. Cliquez sur **Restart Gateway** dans les 60 secondes. Passé ce délai, cliquez d’abord sur **Check Again**.
 
-**Ready** signifie qu’une nouvelle passerelle dessert les mêmes profils. Vérifiez vos autres programmes Hermes, et reconnectez-les si nécessaire. LeapMux ne modifie pas la configuration du service.
+**Ready** signifie qu’une nouvelle passerelle gère les mêmes profils. Vérifiez vos autres programmes Hermes, et reconnectez-les si nécessaire. LeapMux ne modifie pas la configuration du service.
 
 ## En cas de problème {#if-something-goes-wrong}
 

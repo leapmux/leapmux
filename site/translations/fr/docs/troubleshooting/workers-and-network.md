@@ -8,7 +8,7 @@ source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
 
 Utilisez cette page lorsque LeapMux ne parvient pas à joindre l’une de vos machines, ou lorsqu’un Hub ne fonctionne pas derrière un proxy inverse. Chaque section commence par ce que vous voyez.
 
-De nombreuses vérifications ne fonctionnent que sur un seul ordinateur : chacune indique donc où l’effectuer. Un Worker est le programme LeapMux de la machine qui exécute vos agents. Un Hub est le serveur qui vous relie à vos Workers.
+De nombreuses vérifications ne sont possibles que sur un ordinateur précis : chacune indique donc où l’effectuer. Un Worker est le programme LeapMux de la machine qui exécute vos agents. Un Hub est le serveur qui vous relie à vos Workers.
 
 ## Une machine apparaît hors ligne {#a-machine-shows-offline}
 
@@ -23,20 +23,20 @@ Le Worker réessaie de lui-même, au moins toutes les quatre minutes. Ne le red�
    - `Worker: Stopped` ou `Worker: Failed` : exécutez `leapmux daemon worker start`.
    - `Hub:` indique une adresse incorrecte : [enregistrez de nouveau le Worker](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub) avec la bonne adresse.
    - `Connection: Disconnected` : lisez `Last error`, puis passez à la vérification suivante.
-4. **Sur la machine :** ouvrez l’adresse du Hub, par exemple avec `curl -sI https://hub.example.com/`. Si vous n’obtenez aucune réponse, un pare-feu, un proxy ou le DNS de la machine bloque l’accès, ou le Hub n’est pas en cours d’exécution. La machine a besoin de connexions sortantes vers le port du Hub, et d’aucune connexion entrante.
+4. **Sur la machine :** ouvrez l’adresse du Hub, par exemple avec `curl -sI https://hub.example.com/`. Si vous n’obtenez aucune réponse, un pare-feu, un proxy ou le DNS de la machine bloque l’accès, ou le Hub n’est pas en cours d’exécution. La machine a besoin de connexions sortantes vers le port du Hub, mais n’a besoin d’aucune connexion entrante.
 5. **Sur la machine :** exécutez `leapmux daemon worker logs -n 100` et cherchez le dernier message dans ce tableau.
 
 | Contenu du journal | Cause | Que faire |
 | --- | --- | --- |
-| `connection refused`, `no such host` ou un délai d’attente dépassé | La machine n’atteint pas le Hub. | Effectuez la vérification 4. Si le Hub n’écoute que sur `127.0.0.1`, les autres machines ont besoin de son [adresse de proxy](/docs/self-hosting/reverse-proxy/). |
+| `connection refused`, `no such host` ou un délai d’attente dépassé | La machine ne parvient pas à joindre le Hub. | Effectuez la vérification 4. Si le Hub n’écoute que sur `127.0.0.1`, les autres machines ont besoin de son [adresse de proxy](/docs/self-hosting/reverse-proxy/). |
 | `x509: certificate …` | La machine ne fait pas confiance au certificat du Hub. | Utilisez un certificat public, ou ajoutez votre propre autorité de certification au système de la machine. |
 | `HTTP 401` ou `HTTP 403` | Le Hub ne connaît pas le Worker, ou un proxy le refuse. | Consultez la section [HTTP 401 ou HTTP 403](#http-401-or-http-403). |
-| `HTTP 426 Upgrade Required` | Le proxy ne transmet pas les connexions WebSocket. | Transmettez-les sous `/ws/`. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
+| `HTTP 426 Upgrade Required` | Le proxy ne transmet pas les connexions WebSocket. | Configurez-le pour qu’il les transmette sous `/ws/`. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
 | `disconnected from hub, reconnecting...` à plusieurs reprises, toujours après la même durée | Le proxy ferme trop tôt les connexions inactives. | Réglez son délai d’expiration sur une minute ou plus. |
 | `the hub refused this worker's public keys` | Le Hub possède d’autres clés pour ce Worker. | Consultez la section [Le Hub a refusé les clés d’un Worker](#the-hub-refused-the-keys-of-a-worker). |
 | `the hub reports that this worker was deleted` | Quelqu’un a supprimé le Worker. | [Enregistrez-le](/docs/machines/outbound-worker/) avec une nouvelle clé. |
 
-Si le journal n’affiche aucune nouvelle tentative pendant plus de quatre minutes, redémarrez le Worker avec `leapmux daemon worker restart`. Cette commande met fin à ses agents et à ses shells, puis les agents redémarrent d’eux-mêmes.
+Si le journal n’affiche aucune nouvelle tentative depuis plus de quatre minutes, redémarrez le Worker avec `leapmux daemon worker restart`. Cette commande arrête les agents et les shells du Worker, puis les agents redémarrent d’eux-mêmes.
 
 Les vérifications sur la machine diffèrent pour deux types de machines :
 
@@ -111,14 +111,14 @@ Si la commande affiche une erreur, le problème vient de votre configuration SSH
 
 Ouvrez **Preferences → Desktop → Interactive SSH authentication**. La partie **Diagnostics** indique ce que LeapMux a détecté.
 
-- **Les questions sont désactivées :** activez **Enable interactive SSH prompts**. Vérifiez aussi que **Require non-interactive SSH only** est désactivé dans les options de la machine.
+- **Les demandes interactives sont désactivées :** activez **Enable interactive SSH prompts**. Vérifiez aussi que **Require non-interactive SSH only** est désactivé dans les options de la machine.
 - **OpenSSH est antérieur à la version 8.5 :** mettez OpenSSH à jour et cliquez sur **Refresh**.
 - **« SSH agent: Not detected » :** une application que vous lancez depuis le bureau n’a pas toujours accès à `SSH_AUTH_SOCK`. Définissez `IdentityAgent` dans `~/.ssh/config`, ou exportez `SSH_AUTH_SOCK` dans le profil de votre shell de connexion. Cliquez ensuite sur **Refresh**. Cela s’applique aussi aux agents SSH de 1Password, de Secretive et de Bitwarden.
 - **Aucune option pour enregistrer un mot de passe sous Linux :** LeapMux a besoin du programme `secret-tool` et d’un trousseau de mots de passe en cours d’exécution, comme GNOME Keyring.
 
 ### LeapMux demande de nouveau un mot de passe enregistré {#leapmux-asks-again-for-a-saved-password}
 
-LeapMux n’utilise un mot de passe enregistré que pour la même clé de serveur et la même question. Si le serveur refuse ce mot de passe une fois, LeapMux ne l’envoie plus. Cliquez sur **Sign In** et saisissez de nouveau le mot de passe. Pour supprimer l’ancien, choisissez **Forget Saved Password** dans le menu de la machine.
+LeapMux n’utilise un mot de passe enregistré que pour la même clé de serveur et la même demande. Si le serveur refuse ce mot de passe une fois, LeapMux ne l’envoie plus. Cliquez sur **Sign In** et saisissez de nouveau le mot de passe. Pour supprimer l’ancien, choisissez **Forget Saved Password** dans le menu de la machine.
 
 ### L’application web indique qu’elle ne peut pas exécuter SSH {#the-web-app-says-that-it-cannot-run-ssh}
 
@@ -140,7 +140,7 @@ Sur le serveur, consultez le journal du Hub avec `leapmux daemon hub logs` :
 ## Je dois sans cesse me reconnecter à mon compte derrière un proxy {#i-must-sign-in-again-and-again-behind-a-proxy}
 
 1. Regardez l’adresse dans votre navigateur. Si **Secure cookies** est activé, l’authentification ne fonctionne qu’à une adresse en `https://`. Avec `http://`, le navigateur refuse le cookie.
-2. Effectuez [l’étape relative aux trois paramètres du Hub](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Respectez l’ordre de cette étape. Tout le monde doit ensuite se connecter une nouvelle fois à son compte.
+2. Effectuez [l’étape relative aux trois paramètres du Hub](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Respectez l’ordre indiqué dans cette étape. Tout le monde doit ensuite se connecter une nouvelle fois à son compte.
 3. Si l’authentification n’expire qu’après plusieurs jours sans utilisation, augmentez la [durée de session](/docs/self-hosting/configuration-reference/#hub-settings).
 
 ## Toutes les sessions affichent l’adresse du proxy {#all-sessions-show-the-address-of-the-proxy}

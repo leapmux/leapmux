@@ -1,12 +1,12 @@
 ---
 title: "等待代理程式、終端機與事件"
-description: "當代理程式回覆、提問或完成工作時，當終端機命令結束時，或當 workspace 中發生任何事件時，繼續執行指令碼。"
+description: "當代理程式回覆、提問或完成工作，終端機命令結束，或 workspace 中發生任何事件時，繼續執行指令碼。"
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 ---
 
-指令碼經常需要等待：等待代理程式的回覆、建置結束，或是提問。本頁的命令不需要 `sleep` 迴圈就能等待，因為 LeapMux 會在事件發生時通知命令。
+指令碼經常需要等待：等待代理程式的回覆、建置結束，或代理程式的提問。本頁的命令不需要 `sleep` 迴圈就能等待，因為 LeapMux 會在事件發生時通知命令。
 
 | 等待的對象 | 使用的命令 |
 | --- | --- |
@@ -38,7 +38,7 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 
 | 結束代碼 | 發生的情況 | 處理方式 |
 | --- | --- | --- |
-| 0 | 代理程式已完成回合，回覆位於標準輸出。 | 繼續執行。 |
+| 0 | 代理程式已完成回合，回覆已寫入標準輸出。 | 繼續執行。 |
 | 5 | 代理程式已經在等待回應，因此命令沒有傳送您的訊息。 | 回應代理程式，然後再次傳送訊息。 |
 | 6 | 已逾時、代理程式向您提問，或其回合失敗。 | 請勿再次傳送訊息。查看 `leapmux agent requests "$A"` 與 `leapmux agent messages "$A"`。 |
 
@@ -67,7 +67,7 @@ leapmux agent send "$A" "Run npm test, and report the result." \
   jq -r '.failures[]' "$LEAPMUX_DIR/tmp/tests.json"
 ```
 
-如果回覆不符合，命令會將錯誤傳送給代理程式並等待新的回覆，最多 2 次。`--schema-retries` 可以變更此次數，最多為 10 次。如果沒有任何回覆符合，命令會以 6 結束。
+如果回覆不符合，命令會將錯誤傳送給代理程式並等待新的回覆，最多 2 次。`--schema-retries` 可以變更此次數，最多為 10 次。如果沒有任何回覆符合，命令會以結束代碼 6 結束。
 
 `$LEAPMUX_DIR` 是[存放這類檔案的資料夾](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir)，LeapMux 會在每個分頁中設定此變數。
 
@@ -87,24 +87,24 @@ AGENT     STATE             REACHED  REASON   REQUESTS
 5c2e0b91  working           false    -        -
 ```
 
-請查看每個標示為 `true` 的列中的 **REASON**：
+請在標示為 `true` 的每一列中查看 **REASON**：
 
 - **`idle`：**\ 代理程式已完成。使用 `leapmux agent messages <agent>` 讀取回覆，並在下一次等待時排除該代理程式。
 - **`request`** 或 **`waiting_for_user`：**\ 代理程式向您提問。使用 `leapmux agent requests <agent>` 顯示提問。使用 `leapmux agent approve`、`leapmux agent deny` 或 `leapmux agent answer` 回應，然後再次等待。在您回應之前，下一次等待會因同一個要求而立即結束。
 
-如果未使用 `--any`，命令會等到每個代理程式都達到上述其中一種狀態為止。若只要等待某一種狀態，請加上 `--until`，例如 `--until idle`。[`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait) 列出這些狀態。
+如果未使用 `--any`，命令會等到每個代理程式都達到上述其中一種狀態為止。若只要等待某一種狀態，請加上 `--until`，例如 `--until idle`。如需這些狀態的清單，請參閱 [`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait)。
 
 在代理程式分頁中，`leapmux agent wait children` 會等待該代理程式所啟動的所有代理程式。代理程式無法等待自己。
 
 ## 等待終端機 {#wait-for-a-terminal}
 
-如果您想觀看程式的執行情況，或程式需要螢幕，請使用終端機分頁。請先開啟一個：
+如果您想觀看程式的執行情況，或程式需要終端機畫面，請使用終端機分頁。請先開啟一個：
 
 ```sh
 T=$(leapmux terminal open -q)
 ```
 
-如果 `--timeout` 先到期，下列各種等待都會以 6 結束。
+如果 `--timeout` 先到期，下列各種等待都會以結束代碼 6 結束。
 
 ### 等待一行文字 {#wait-for-a-line-of-text}
 
@@ -151,7 +151,7 @@ leapmux terminal wait "$T" --change --after-offset "$OFFSET" --timeout 30s
 leapmux events --kind agent.turn_end,agent.request
 ```
 
-- `--kind` 會依名稱或類別（例如 `agent` 或 `terminal`）選取事件。[`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) 列出所有事件。
+- `--kind` 會依名稱或類別（例如 `agent` 或 `terminal`）選取事件。如需所有事件的清單，請參閱 [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events)。
 - `--workspace` 或 `--tab` 會將事件限制為單一 workspace 或單一分頁。
 - `--limit 1` 會在 `--kind` 選取的第一個事件之後結束命令，`--timeout` 則會在經過一段時間後結束命令。
 - `--json` 會為每個事件輸出一行 JSON。欄位位於 `.data` 中，例如 `.data.kind`、`.data.tab_id` 與 `.data.summary`。
@@ -181,7 +181,7 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
   --request-id "release-notes-1.4"
 ```
 
-這適用於 `agent send`、`agent open`、`agent fork` 與 `terminal run`。請遵守下列三項規則：
+這適用於 `agent send`、`agent open`、`agent fork` 與 `terminal run`。請遵守下列 3 項規則：
 
 - 每則新訊息都要使用新的 ID。以相同的 ID 傳送不同的文字，會因 `conflict` 而失敗。
 - 命令以結束代碼 7 失敗時，請重複執行。這表示 Hub 或機器當時無法使用，再試一次可能會成功。
@@ -197,7 +197,7 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
 
 1. 執行訊息中的 `leapmux agent launch-status …` 命令。
 2. 如果輸出 `ready`，表示代理程式已存在。如果輸出 `pending`，表示代理程式仍在啟動。如果輸出 `refused`，表示代理程式沒有啟動，且輸出會說明原因。
-3. 如果輸出 `unknown`，表示該機器尚未收到任何有關此要求的資訊，但要求仍可能送達。請執行訊息中的重試命令。該命令會使用相同的要求 ID，因此不會啟動第二個代理程式。
+3. 如果輸出 `unknown`，表示該機器尚未收到任何有關此請求的資訊，但請求仍可能送達。請執行訊息中的重試命令。該命令會使用相同的請求 ID，因此不會啟動第二個代理程式。
 
 如果您使用了 `--file`、`--attach`、`--output-schema` 或標準輸入，訊息就不會顯示重試命令。在此情況下，請稍後再次檢查狀態。
 

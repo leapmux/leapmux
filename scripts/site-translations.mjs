@@ -385,8 +385,15 @@ function avoidedForms(text, english, term, forms = []) {
   }).map(form => `write "${term}", not "${form}"`)
 }
 
-/** The rules that hold for each translated text, from one label to a whole page. */
-export function textErrors(english, translated, language, glossary) {
+/** A `copy-prompt` with its text, which the reader sends to an agent. */
+const PROMPT_RE = /(\{\{<\s*copy-prompt\b[^}]*>\}\})([\s\S]*?)\{\{<\s*\/copy-prompt\s*>\}\}/g
+const QUOTATION_RE = /[“„«「]([^“”„«»「」]+)[“”»」]/g
+
+/**
+ * The rules that hold for each translated text, from one label to a whole page. `isPrompt` tells that the whole text
+ * is a prompt that the reader sends to an agent.
+ */
+export function textErrors(english, translated, language, glossary, { isPrompt = false } = {}) {
   const errors = [
     ...compareMultisets('code', all(english, CODE_SPAN_RE), all(translated, CODE_SPAN_RE)),
     ...compareMultisets('link target', linkTargets(english), linkTargets(translated)),
@@ -398,16 +405,17 @@ export function textErrors(english, translated, language, glossary) {
     proseOf(translated),
   ]
   // A label or a quoted text of the app is English text, whatever its words are.
-  const spoken = target
+  const spokenOf = prose => prose
     .replace(BOLD_RE, (whole, phrase) => source.includes(whole)
       ? ' '
       : phrase)
-    .replace(/[“„«「]([^“”„«»「」]+)[“”»」]/g, (whole, quoted) => source.includes(quoted.trim())
+    .replace(QUOTATION_RE, (whole, quoted) => source.includes(quoted.trim())
       ? ' '
       : whole)
     .replace(/"([^"]+)"/g, (whole, quoted) => source.includes(quoted)
       ? ' '
       : whole)
+  const spoken = spokenOf(target)
   for (const { term, avoid } of glossary.keep) {
     if (wordPattern(term).test(source) && !wordPattern(term).test(target))
       errors.push(`the product term "${term}" must stay in English`)
@@ -431,10 +439,17 @@ export function textErrors(english, translated, language, glossary) {
     if (names.includes(en) && !translated.toLowerCase().includes(name.toLowerCase()))
       errors.push(`the operating system shows "${en}" as "${name}"`)
   }
-  for (const { not, pattern } of glossary.register?.[language] ?? []) {
-    const found = spoken.match(new RegExp(`.{0,12}(?:${pattern})`, 'iu'))?.[0]
+  // A language can address an agent in another way than the reader. A sentence quotes a short prompt.
+  const toReader = isPrompt
+    ? ''
+    : spokenOf(proseOf(translated.replace(PROMPT_RE, '$1'))).replace(QUOTATION_RE, ' ')
+  for (const { not, pattern, prompts } of glossary.register?.[language] ?? []) {
+    const text = prompts
+      ? toReader
+      : spoken
+    const found = text.match(new RegExp(`.{0,12}(?:${pattern})`, 'iu'))?.[0]
     if (found)
-      errors.push(`${JSON.stringify(found.trim())} breaks the formal tone: do not write ${not}`)
+      errors.push(`${JSON.stringify(found.trim())} breaks the style of the language: do not write ${not}`)
   }
   return errors
 }
@@ -529,8 +544,8 @@ export function pageErrors(englishText, translatedText, language, glossary) {
 }
 
 /** The errors of one entry of a catalog. */
-export function stringErrors(english, translated, language, glossary) {
-  const errors = textErrors(english, translated, language, glossary)
+export function stringErrors(english, translated, language, glossary, options) {
+  const errors = textErrors(english, translated, language, glossary, options)
   if (!translated.trim())
     errors.push('the translation is empty')
   errors.push(...compareMultisets('placeholder', all(english, PLACEHOLDER_RE), all(translated, PLACEHOLDER_RE)))
@@ -700,6 +715,8 @@ export function loadSite(root = ROOT) {
     pages: pages.filter(page => !isExempt(page)),
     unusedExemptions: exemptPages.filter(({ path }) => !pages.some(page => page === path || (path.endsWith('/') && page.startsWith(path)))).map(({ path }) => path),
     strings: siteStrings(root, config, new Set(exemptStrings)),
+    // The landing page repeats a prompt of the manual.
+    prompts: new Set(pages.flatMap(page => all(read(join(site, 'content', page)), PROMPT_RE, 2)).map(text => text.trim())),
     english: page => read(join(site, 'content', page)),
     pagePath: (language, page) => join(site, 'translations', language, page),
     catalogPath: language => join(site, 'i18n', `${language}.yaml`),
@@ -936,7 +953,9 @@ export function languageErrors(site, language) {
       ? `${english.slice(0, 70)}…`
       : english)
     add(file, catalog.has(english)
-      ? stringErrors(english, catalog.get(english), language, site.glossary).map(error => `${label}: ${error}`)
+      ? stringErrors(english, catalog.get(english), language, site.glossary, {
+          isPrompt: site.prompts.has(english),
+        }).map(error => `${label}: ${error}`)
       : [`${label} has no translation (${source})`])
   }
   add(file, [
@@ -1180,7 +1199,9 @@ export function run(args, site) {
       const added = Object.entries(JSON.parse(read(resolve(rest[0]))))
       const errors = added.flatMap(([english, translated]) => {
         const messages = site.strings.has(english)
-          ? stringErrors(english, translated, language, site.glossary)
+          ? stringErrors(english, translated, language, site.glossary, {
+              isPrompt: site.prompts.has(english),
+            })
           : ['this is no English text of the site']
         return messages.map(message => ({
           file: JSON.stringify(english),

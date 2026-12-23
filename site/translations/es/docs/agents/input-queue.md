@@ -1,9 +1,9 @@
 ---
 title: "Poner en cola y programar mensajes, y reorientar al agente"
-description: "Envíe mensajes mientras un agente trabaja: póngalos en el turno en curso o en la cola, prográmelos, pause la cola y corrija un mensaje que falló."
+description: "Envíe mensajes mientras un agente trabaja: envíelos al turno en curso o póngalos en la cola, prográmelos, pause la cola y corrija un mensaje que falló."
 type: docs
 weight: 3
-source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
+source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 ---
 
 Puede enviar mensajes a un agente mientras trabaja. Esta página explica cuándo los lee el agente y cómo cambiarlo.
@@ -15,15 +15,15 @@ Puede enviar mensajes a un agente mientras trabaja. Esta página explica cuándo
 | A una hora determinada | Haga clic en el botón de calendario situado junto a **Send** |
 | No antes de que usted lo permita | Haga clic en **Pause Queue** |
 
-Estas son las teclas predeterminadas. La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) muestra las teclas que corresponden a los demás ajustes.
+Estas son las teclas predeterminadas. La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) muestra las teclas que se usan cuando usted cambia los ajustes del composer.
 
 ## Enviar un mensaje mientras el agente trabaja {#send-a-message-while-the-agent-works}
 
 {{< video-clip src="input-queue-steering" alt="Un mensaje de seguimiento entra en la cola mientras el agente trabaja, sube de posición, se edita y después pasa al turno en curso con Steer" caption="Ponga un mensaje en cola, súbalo de posición, edítelo y páselo al turno en curso." >}}
 
-*Reorientar* al agente (steer) significa poner un mensaje en el turno en curso. El agente lo lee en su siguiente paso y no pierde su trabajo. Reoriente al agente para corregirlo o para añadir un detalle.
+*Reorientar* al agente (steer) significa enviar un mensaje al turno en curso. El agente lo lee en su siguiente paso y no pierde su trabajo. Reoriente al agente para corregirlo o para añadir un detalle.
 
-La *cola de entrada* es la lista de los mensajes en espera. El primer mensaje inicia un turno nuevo cuando el turno anterior ha terminado y no hay ninguna tarea en segundo plano del agente en ejecución. Use la cola para la siguiente tarea.
+La *cola de entrada* es la lista de los mensajes en espera. El primer mensaje inicia un turno nuevo cuando el turno anterior ha terminado y el agente no tiene ninguna tarea en segundo plano en ejecución. Use la cola para la siguiente tarea.
 
 1. Escriba su mensaje mientras el agente trabaja.
 2. Para reorientar al agente, presione `⌘Enter` / `Ctrl+Enter`. El mensaje aparece en el chat.
@@ -33,7 +33,7 @@ La *cola de entrada* es la lista de los mensajes en espera. El primer mensaje in
 
 LeapMux guarda la cola en la máquina del agente. Los mensajes se conservan cuando recarga la página, abre LeapMux en otro dispositivo o reinicia LeapMux.
 
-En la línea de comandos, `leapmux agent send` pone un mensaje en cola. Añada `--steer` para ponerlo en el turno en curso, o `--at +10m` para programarlo. `--preempt` interrumpe el turno en curso y envía el mensaje a continuación. Funciona con todos los agentes, y el trabajo que el turno no terminó se pierde.
+En la línea de comandos, `leapmux agent send` pone un mensaje en cola. Añada `--steer` para enviarlo al turno en curso, o `--at +10m` para programarlo. `--preempt` interrumpe el turno en curso y envía el mensaje a continuación. Funciona con todos los agentes, y el trabajo que quede sin terminar en ese turno se pierde.
 
 ## Cambiar los mensajes en espera {#change-the-messages-that-wait}
 
@@ -43,13 +43,13 @@ Cada mensaje de la cola tiene estos controles:
 
 | Control | Qué hace |
 | --- | --- |
-| **Steer** | Pone el mensaje en el turno en curso. |
+| **Steer** | Envía el mensaje al turno en curso. |
 | **Move Up**, **Move Down** | Cambia el orden. También puede arrastrar el mensaje. |
 | **Edit** | Devuelve el mensaje al composer, donde puede cambiar su texto o su hora. |
 | **Take Over** | Sustituye a **Edit** mientras un mensaje de la cola ya está en un composer, por ejemplo en otro dispositivo. |
-| **Delete** | Elimina el mensaje. Haga clic dos veces en este control. |
+| **Delete** | Elimina el mensaje. Haga clic en este control y vuelva a hacer clic para confirmar. |
 
-Con el composer vacío, `⌘Enter` / `Ctrl+Enter` pone en el turno en curso el primer mensaje que el agente puede aceptar. Cuando la cola está en pausa, esa combinación primero la reanuda. Cuando el mensaje muestra **Preempt** y no **Steer**, la combinación hace lo mismo que **Preempt**. Consulte [El mensaje muestra Preempt y no Steer](#the-message-shows-preempt-and-not-steer).
+Con el composer vacío, `⌘Enter` / `Ctrl+Enter` envía al turno en curso el primer mensaje que el agente puede aceptar. Cuando la cola está en pausa, esa combinación primero la reanuda. Cuando el mensaje muestra **Preempt** y no **Steer**, la combinación hace lo mismo que **Preempt**. Consulte [El mensaje muestra Preempt y no Steer](#the-message-shows-preempt-and-not-steer).
 
 Si un agente descarta un mensaje enviado al turno en curso antes de leerlo, por ejemplo después de una interrupción, LeapMux devuelve el mensaje a la cola y lo indica en el chat.
 
@@ -67,11 +67,11 @@ El mensaje espera en la cola hasta esa hora. Después se une a los demás mensaj
 
 Haga clic en **Pause Queue** cuando quiera preparar mensajes sin enviarlos. El turno en curso continúa, el botón **Send** muestra **Queue** y todos los mensajes nuevos esperan. **Resume Queue** vuelve a poner en marcha la cola.
 
-LeapMux pausa la cola por sí mismo en estos casos, y un aviso situado encima del composer indica el motivo:
+LeapMux pausa la cola automáticamente en estos casos, y un aviso situado encima del composer indica el motivo:
 
 - Usted u otro agente interrumpió al agente.
 - El agente se detuvo.
-- LeapMux se reinició mientras el agente trabajaba, por ejemplo para una actualización.
+- LeapMux se reinició mientras el agente trabajaba, por ejemplo, para instalar una actualización.
 - Un mensaje no llegó al agente, o es posible que no llegara.
 - El agente necesita un nuevo inicio de sesión. Consulte [Recuperar el inicio de sesión](#recover-a-login).
 
@@ -81,24 +81,24 @@ Lea el motivo, revise los mensajes en espera y haga clic en **Resume** en el avi
 
 LeapMux puede pedir a un agente que continúe después de un error. Verá esta petición como un mensaje programado en la cola:
 
-- **Auto-retry (usage limit):** El agente alcanzó el límite de su plan e indicó cuándo se restablece ese límite. El mensaje se envía poco después de esa hora.
+- **Auto-retry (usage limit):** El agente alcanzó el límite de uso del plan de usted e indicó cuándo se restablece ese límite. El mensaje se envía poco después de esa hora.
 - **Auto-retry (server error):** Un error temporal del servicio del modelo puso fin al turno. El mensaje se envía al cabo de unos 10 segundos. Si se producen más errores, LeapMux espera más tiempo, hasta unos 3 minutos.
 
 Puede editar o eliminar un mensaje de este tipo como si fuera suyo. Un turno que se completa correctamente lo elimina. LeapMux no limita el número de reintentos. Elimine el mensaje cuando no quiera que el agente continúe.
 
 ## Mensajes de otros agentes {#messages-from-other-agents}
 
-Otro agente puede enviar un mensaje con `leapmux agent send`. El chat y la cola muestran el icono y el título de la pestaña que lo envió. Puede mover un mensaje de este tipo, ponerlo en el turno en curso y eliminarlo, pero no puede editarlo. Un mensaje que empieza por `/` se ejecuta como un comando, igual que uno escrito por usted.
+Otro agente puede enviar un mensaje con `leapmux agent send`. El chat y la cola muestran el icono y el título de la pestaña que lo envió. Puede mover un mensaje de este tipo, enviarlo al turno en curso y eliminarlo, pero no puede editarlo. Un mensaje que empieza por `/` se ejecuta como un comando, igual que uno escrito por usted.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
 ### Un mensaje no llegó al agente {#a-message-did-not-reach-the-agent}
 
-El mensaje muestra **Failed** o **Delivery uncertain**, y los mensajes que lo siguen esperan. Lea el error en el mensaje. Después, haga clic en **Retry** (la flecha circular) o elimine el mensaje.
+El mensaje muestra **Failed** o **Delivery uncertain**, y los mensajes posteriores quedan en espera. Lea el error en el mensaje. Después, haga clic en **Retry** (la flecha circular) o elimine el mensaje.
 
 **Delivery uncertain** significa que es posible que el agente haya recibido el mensaje. Revise primero el chat, porque un reintento puede enviar el mensaje por segunda vez. LeapMux le pide que confirme un reintento de este tipo.
 
-### Un mensaje con un archivo espera, aunque lo envió al turno en curso {#a-message-with-a-file-waits-although-you-steered-it}
+### Un mensaje con un archivo queda en espera, aunque usted lo envió al turno en curso {#a-message-with-a-file-waits-although-you-steered-it}
 
 Estos agentes aceptan solo algunos tipos de archivos durante un turno. Un mensaje con otro tipo de archivo espera hasta el turno siguiente.
 
@@ -111,10 +111,10 @@ En el caso de ZCode y Hermes, LeapMux guarda una imagen enviada al turno en curs
 
 En este momento, el agente no puede aceptar un mensaje durante su turno, por ejemplo mientras GitHub Copilot compacta su contexto. Su mensaje espera en la cola. **Preempt** (adelantar) lo convierte en el siguiente mensaje que lee el agente:
 
-- **Durante un turno:** LeapMux interrumpe el turno. El trabajo que el turno no terminó se pierde.
+- **Durante un turno:** LeapMux interrumpe el turno. El trabajo que quede sin terminar en ese turno se pierde.
 - **Mientras el agente compacta su contexto:** LeapMux no interrumpe la compactación. El mensaje muestra **Next, waiting for the compaction to end**. Cuando la compactación termina y el turno continúa, LeapMux interrumpe el turno.
 
-Para cancelar un adelanto que todavía está en espera, edite o elimine el mensaje, o pause la cola. Cuando adelanta otro mensaje, este ocupa el lugar del primero. Si el agente todavía no ha leído un mensaje enviado al turno en curso, puede leer antes ese mensaje.
+Para cancelar el adelanto de un mensaje que todavía está en espera, edítelo o elimínelo, o pause la cola. Cuando adelanta otro mensaje, este ocupa el lugar del primero. Si el agente todavía no ha leído un mensaje enviado al turno en curso, puede leer antes ese mensaje.
 
 Dos combinaciones de teclas hacen lo mismo que **Preempt**:
 

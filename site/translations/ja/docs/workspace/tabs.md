@@ -1,6 +1,6 @@
 ---
 title: "タブ"
-description: "workspaceのタブを切り替える、名前を変更する、閉じる、もう一度開く、移動する方法と、見当たらないタブを見つける方法を説明します。"
+description: "workspaceのタブを切り替える、名前を変更する、閉じる、もう一度開く、移動する方法と、見当たらないタブを探す方法を説明します。"
 type: docs
 weight: 3
 source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
@@ -21,7 +21,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 | 画像 | エージェントの回答に含まれる画像 |
 | Artifact | [レポート、図、ファイルの1つのバージョン](/docs/workspace/artifacts/) |
 | Artifacts Library | [自分のすべてのartifact](/docs/workspace/artifacts/) |
-| 使用量 | [トークン、費用、上限](/docs/agents/usage/)。1つのworkspaceに最大1つです。 |
+| Usage | [トークン、コスト、上限](/docs/agents/usage/)。1つのworkspaceに最大1つです。 |
 
 ## タブを切り替える {#switch-between-tabs}
 
@@ -55,7 +55,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 {{< screenshot src="busy-tab-close-dialog" alt="「This agent is still working. Closing the tab stops it.」というテキストと、CancelとClose Anywayのボタンがある、Close Tabダイアログ" caption="LeapMuxは、作業中のエージェントを停止する前に確認します。" >}}
 
-最初の2つのダイアログでは、誤ってタブを閉じないように、**Close Anyway**をもう一度クリックする必要があります。
+最初の2つのダイアログでは、誤ってタブを閉じないように、**Close Anyway**をクリックした後、確認のためにもう一度クリックする必要があります。
 
 アーカイブしたworkspaceのタブは閉じられません。先にworkspaceのアーカイブを解除してください。
 
@@ -68,7 +68,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - `⇧⌘T` / `Ctrl+Shift+T`を押してください。Webブラウザーはこのキーを自身の操作に使うため、その場合はメニューを使ってください。
 - タブを閉じてから5秒間表示されるメッセージの**Undo**をクリックしてください。このメッセージが表示されるのは、LeapMuxがダイアログを表示せずにタブを閉じた場合だけです。
 
-同じ操作を繰り返すと、その前に閉じたタブをもう一度開けます。ブラウザーごとに専用の一覧があり、各workspaceで最後に閉じた20個のタブが、最大30日間保持されます。
+同じ操作を繰り返すと、その前に閉じたタブをもう一度開けます。ブラウザーごとに専用の一覧があり、各workspaceで直近に閉じた20個のタブが、最大30日間保持されます。
 
 | 閉じたタブ | 元に戻るもの |
 | --- | --- |

@@ -43,7 +43,7 @@ Klicken Sie auf der Zeichnung auf **Turn into Artifact**, um sie aufzubewahren. 
 
 | Art | Was Sie im Tab tun können |
 | --- | --- |
-| Markdown, Diagramm, Tabelle, Karussell, Grafik | Lesen oder die Quelle unter **Source** ansehen |
+| Markdown, Diagramm, Tabelle, Karussell, Grafik | Lesen oder den Quelltext unter **Source** ansehen |
 | CSV und TSV | Als Tabelle lesen. Werte wie `0042` behalten ihre Nullen |
 | Bild und SVG | Zoomen, verschieben und mit **Compare** zwei Versionen vergleichen |
 | PDF | Blättern und zoomen |
@@ -78,7 +78,7 @@ Ein Zitat aus einer Webseite teilt dem Agent außerdem mit, dass es sich bei dem
 - **An jemanden senden:** Klicken Sie auf **Export as HTML**. Sie erhalten eine einzelne Datei, die sich ohne Netzwerkverbindung in jedem Webbrowser öffnen lässt. PDF-Dateien, HTML-Dateien und andere Dateien haben nur eine Schaltfläche zum Herunterladen.
 - **Die Originaldatei erhalten:** Klicken Sie auf **Download Original** oder bei einer HTML-Seite auf **Download HTML Source**.
 - **Eine Tabelle für ein Dokument erhalten:** Klicken Sie bei einer CSV- oder TSV-Tabelle auf **Copy as Markdown**.
-- **Eine bestimmte Version verlinken:** Klicken Sie auf **Copy Version Link**. Der Link öffnet sich nur für Ihr eigenes Konto. Sie können das Artifact damit also nicht für andere freigeben. In LeapMux Desktop im Solo-Modus erscheint diese Schaltfläche erst, nachdem Sie unter **Preferences → Administration → Network Access** eine Adresse hinzugefügt haben.
+- **Eine bestimmte Version verlinken:** Klicken Sie auf **Copy Version Link**. Der Link lässt sich nur mit Ihrem eigenen Konto öffnen. Sie können das Artifact damit also nicht für andere freigeben. In LeapMux Desktop im Solo-Modus erscheint diese Schaltfläche erst, nachdem Sie unter **Preferences → Administration → Network Access** eine Adresse hinzugefügt haben.
 
 Auf einem Smartphone befinden sich diese Aktionen im Menü **More** (`⋯`).
 

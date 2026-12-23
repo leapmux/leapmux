@@ -24,7 +24,7 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 - **修復：**\ **Fix** 會修復單一開關的項目，**Fix All** 會修復所有項目。按鈕上的數字表示 LeapMux 會取代的檔案數量。LeapMux 會先儲存每個檔案的副本，**Changes** 會列出這些副本。
 - **更新：**\ LeapMux 每次啟動時都會更新自己的檔案。如果您之後安裝其他代理程式，請按一下 **Fix**，將技能新增至該代理程式的資料夾。
 - **移除：**\ 停用開關。LeapMux 會移除自己的檔案，並保留您變更過的檔案。
-- **Shell 啟動設定：**\ LeapMux 會在您的 shell 設定檔中新增一行。若要查看該行，請開啟機器的列，然後選取 **Show Startup Line**。如果您刪除該行，只有在您選取 **Add It Back** 時，LeapMux 才會再次加入該行。對於 Fish，LeapMux 則會改為新增檔案。
+- **Shell 啟動設定：**\ LeapMux 會在您的 shell 設定檔中新增一行。若要查看該行，請展開機器的列，然後選取 **Show Startup Line**。如果您刪除該行，只有在您選取 **Add It Back** 時，LeapMux 才會再次加入該行。對於 Fish，LeapMux 則會改為新增檔案。
 
 ## 從 shell 安裝 {#install-them-from-a-shell}
 
@@ -45,10 +45,10 @@ leapmux setup
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
-- **在 Windows 上，Terminal 開關回報有另一個 `leapmux` 程式：**\ LeapMux 不會取代並非由其安裝的程式。請將該程式移至其他位置，然後再次啟用該開關。
+- **在 Windows 上，Terminal 開關回報有另一個 `leapmux` 程式：**\ LeapMux 不會取代不是由 LeapMux 安裝的程式。請將該程式移至其他位置，然後再次啟用該開關。
 - **您的 shell 找不到 `leapmux`：**\ 開啟新的終端機視窗。如果仍然找不到，請在 LeapMux 的終端機分頁中執行 `leapmux setup status`。
 
 ## 相關頁面 {#related}
 
-- [使用命令列](/docs/cli/cli-guide/)：登入，並執行最初的幾個命令。
+- [使用命令列](/docs/cli/cli-guide/)：登入，並執行幾個入門命令。
 - [Agent Skills](/docs/cli/agent-skills/)：代理程式可以運用這些技能完成的工作。

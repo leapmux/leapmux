@@ -1,9 +1,9 @@
 ---
 title: "Hospedar um Hub no seu servidor"
-description: "Transforme um servidor Linux vazio em um Hub do LeapMux com HTTPS, crie sua conta de administrador com segurança e conecte duas máquinas com seus agentes."
+description: "Transforme um servidor Linux vazio em um Hub do LeapMux com HTTPS, crie sua conta de administrador com segurança e conecte duas máquinas que rodam seus agentes."
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
 Neste guia, você transforma um servidor Linux vazio em um Hub com HTTPS e, depois, conecta duas máquinas a ele. O Hub é o servidor que cuida do seu login e retransmite as mensagens. Um Worker é o programa que roda seus agentes em uma das máquinas.
@@ -82,7 +82,7 @@ O LeapMux mostra o serviço que vai instalar. Digite `y`. Se, em seguida, o `sud
 
 ### Adicionar HTTPS {#add-https}
 
-Na primeira linha do arquivo, coloque o nome do seu próprio Hub.
+Na primeira linha do arquivo, coloque o nome do seu Hub.
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
@@ -98,7 +98,7 @@ sudo systemctl reload caddy
 
 O Caddy obtém o certificado sozinho. Aguarde um momento e abra `https://hub.example.com`. Você vê a página de login.
 
-### Remover da conta do Hub o direito de usar `sudo` {#remove-the-sudo-right-of-the-hub-account}
+### Remover a permissão de usar `sudo` da conta do Hub {#remove-the-sudo-right-of-the-hub-account}
 
 O Hub agora está acessível pela internet, e a conta dele não precisa mais do `sudo`. Saia do shell de `leapmux` com `exit`. Depois, rode estes comandos com a conta que você usou no início:
 
@@ -107,7 +107,7 @@ sudo usermod -rG sudo leapmux
 sudo reboot
 ```
 
-A reinicialização encerra todos os programas que ainda têm o direito antigo. Aguarde um minuto e abra `https://hub.example.com` novamente. Se a página abrir, o Hub foi iniciado automaticamente.
+A reinicialização encerra todos os programas que ainda têm a permissão antiga. Aguarde um minuto e abra `https://hub.example.com` novamente. Se a página abrir, o Hub foi iniciado automaticamente.
 
 A conta do Hub não pode mais reiniciar o serviço. Quando outra página pedir que você rode `leapmux daemon hub restart`, use a sua primeira conta e rode `sudo reboot` no lugar desse comando.
 
@@ -151,7 +151,7 @@ curl -fsSL https://leapmux.dev/install.sh \
 
 Este é o mesmo comando usado no servidor. Se a conta já usa `~/.local/bin`, a forma curta `curl -fsSL https://leapmux.dev/install.sh | sh` também funciona.
 
-Aqui também não rode `leapmux up`.
+Também não rode `leapmux up` aqui.
 
 ### Registrar a máquina {#register-the-machine}
 
@@ -185,7 +185,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:build-1
 ```
 
-O primeiro comando abre o navegador para você confirmar o login. O segundo envia uma mensagem criptografada pelo Hub até a máquina e de volta e exibe `latency_ms`. Agora você pode [iniciar um agente](/docs/agents/start-an-agent/) nela.
+O primeiro comando abre o navegador para você confirmar o login. O segundo envia uma mensagem criptografada até a máquina e recebe o retorno, passando pelo Hub, e exibe `latency_ms`. Agora você pode [iniciar um agente](/docs/agents/start-an-agent/) nela.
 
 ## Se algo der errado {#if-something-goes-wrong}
 

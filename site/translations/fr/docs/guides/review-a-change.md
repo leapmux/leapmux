@@ -1,6 +1,6 @@
 ---
 title: "Relire une modification et envoyer des commentaires"
-description: "Lisez le diff de la modification d’un agent, renvoyez des lignes avec un commentaire, suivez leur correction, puis validez, poussez et ouvrez une pull request."
+description: "Lisez le diff des modifications d’un agent, renvoyez des lignes avec un commentaire, suivez la correction, créez un commit, poussez et ouvrez une pull request."
 type: docs
 weight: 2
 source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
@@ -8,7 +8,7 @@ source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
 
 Ce guide montre comment relire le travail d’un agent comme celui d’un collègue : lire le diff, commenter des lignes, vérifier la correction et pousser le résultat.
 
-{{< video-clip src="review-and-fix" alt="Le diff d’une modification s’affiche à côté de la discussion. La personne qui relit fait glisser le pointeur sur les numéros de trois lignes, cite ces lignes dans le composer de l’agent avec une remarque, et l’agent corrige la comparaison pendant que le diff suit le fichier." caption="Faites glisser le pointeur sur les numéros de ligne, citez les lignes avec une remarque et regardez le diff suivre la correction." >}}
+{{< video-clip src="review-and-fix" alt="Le diff d’une modification s’affiche à côté de la discussion. La personne qui relit fait glisser le pointeur sur les numéros de trois lignes, cite ces lignes dans le composer de l’agent avec une remarque, et l’agent corrige la comparaison pendant que le diff se met à jour en même temps que le fichier." caption="Faites glisser le pointeur sur les numéros de ligne, citez les lignes avec une remarque et regardez le diff se mettre à jour avec la correction." >}}
 
 ## Avant de commencer {#before-you-begin}
 
@@ -28,12 +28,12 @@ Ce guide montre comment relire le travail d’un agent comme celui d’un collè
    ```
 
 6. Répétez les étapes 3 à 5 pour d’autres lignes. Cliquez ensuite sur **Send**.
-7. Regardez le diff. Il suit le fichier : vous voyez donc la correction dès que l’agent l’enregistre.
+7. Regardez le diff. Il se met à jour en même temps que le fichier : vous voyez donc la correction dès que l’agent l’enregistre.
 8. Cliquez sur **New Terminal**, ouvrez le terminal dans le même dossier et lancez la vérification de votre projet, par exemple `npm test`.
 
 Répétez ces étapes jusqu’à ce que la modification vous convienne.
 
-## Valider, pousser et ouvrir une pull request {#commit-push-and-open-a-pull-request}
+## Créer un commit, pousser et ouvrir une pull request {#commit-push-and-open-a-pull-request}
 
 Demandez-le à l’agent. Il connaît la modification et peut donc rédiger le message de commit :
 

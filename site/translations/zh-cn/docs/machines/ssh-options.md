@@ -16,7 +16,7 @@ source_blob: 85f4100e75dce53a9e6543657f7b7f45bc963970
 
 | 选项 | 作用 | 默认值 |
 | --- | --- | --- |
-| **User**、**Port**、**ProxyJump** | 取代 SSH 配置中的值 | |
+| **User**、**Port**、**ProxyJump** | 覆盖 SSH 配置中的值 | |
 | **Identity file** | 要使用的私钥。它必须位于 `~/.ssh` 中。 | |
 | **Remote dir** | LeapMux 在该机器上存放其程序和数据的位置 | `~/.local/share/leapmux/ssh-worker` |
 | **Binary source** | [LeapMux 将其程序传到机器的方式](#binary-source) | **Auto** |
@@ -36,13 +36,13 @@ source_blob: 85f4100e75dce53a9e6543657f7b7f45bc963970
 | 网关关闭时 | 无法访问该机器 | 仍然可以访问该机器 |
 | 选择 **Disconnect SSH** 后 | 机器处于离线状态 | 机器保持在线 |
 
-如果您使用服务器上的 Hub，该机器可以打开该 Hub 的地址，并且您希望在网关关闭时仍能访问该机器，请选择 **Direct**。
+如果您使用服务器上的 Hub，该机器可以访问该 Hub 的地址，并且您希望在网关关闭时仍能访问该机器，请选择 **Direct**。
 
 ### 在 Solo 模式下使用 Direct {#direct-in-solo-mode}
 
 在 Solo 模式下，请保留 **Auto**。此时，Hub 在您自己的电脑上运行，因此这台电脑关闭时无法访问该机器。**Direct** 无法改变这一点。
 
-如果仍要使用 **Direct**，请先为您的电脑设置一个该机器可以打开的地址：
+如果仍要使用 **Direct**，请先为您的电脑设置一个该机器可以访问的地址：
 
 1. [添加一个网络地址](/docs/machines/phone-and-other-devices/)，供该机器访问。选择一个地址，而不是 **All interfaces**。
 2. 如果您使用 `leapmux up`，或添加了多个地址，请打开 **Preferences → Administration → General**。将 **Public base URL** 设置为供该机器使用的地址，例如 `http://192.168.1.20:4327`。
@@ -84,5 +84,5 @@ LeapMux 需要在该机器上使用自己的程序。**Auto** 使用以下来源
 
 - [通过 SSH 添加机器](/docs/machines/ssh-hosts/)：连接、断开连接和更新机器。
 - [解决机器与网络问题](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh)：SSH 连接的错误消息。
-- [信任模型](/docs/security/trust-model/#machines-over-ssh)：遭到入侵的 Hub 可以通过网关执行哪些操作。
+- [信任模型](/docs/security/trust-model/#machines-over-ssh)：被攻陷的 Hub 可以通过网关执行哪些操作。
 - [SSH 命令](/docs/reference/commands/workers-and-events/#leapmux-ssh)：与这些选项对应的标志。

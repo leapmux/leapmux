@@ -57,7 +57,7 @@ leapmux browser open http://localhost:5173 --focus
 leapmux browser picks --all --save-crops
 ```
 
-페이지를 클릭하고, 입력하고, 확인하는 명령은 [에이전트가 브라우저를 사용하게 하기](/docs/cli/agent-browser/)에 나와 있습니다.
+페이지에서 클릭하고, 입력하고, 확인하는 명령은 [에이전트가 브라우저를 사용하게 하기](/docs/cli/agent-browser/)에 나와 있습니다.
 
 ## 소스 줄이 표시되는 경우 {#when-the-source-line-appears}
 

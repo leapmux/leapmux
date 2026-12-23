@@ -1,6 +1,6 @@
 ---
 title: "Rodar agentes a partir da CI"
-description: "Compile e teste um commit na sua própria máquina a partir de um job de CI, peça a revisão de um agente e faça o job falhar se a compilação ou a revisão falhar."
+description: "Compile e teste um commit na sua própria máquina a partir de um job de CI, peça uma revisão a um agente e faça o job falhar se a compilação ou a revisão falhar."
 type: docs
 weight: 6
 source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
@@ -21,7 +21,7 @@ Você pode usar os mesmos comandos em qualquer outro sistema de CI.
 - Um workspace com o título `CI`, que você cria no aplicativo com a conta proprietária de `build-box`.
 
 {{< callout type="warning" >}}
-O job roda comandos na sua máquina com os seus direitos. Use-o apenas para commits de pessoas em quem você confia, e nunca para pull requests de forks.
+O job roda comandos na sua máquina com as suas permissões. Use-o apenas para commits de pessoas em quem você confia, e nunca para pull requests de forks.
 {{< /callout >}}
 
 ## 1. Criar um token {#1-create-a-token}
@@ -129,9 +129,9 @@ Faça push de um branch. O job exibe a saída dos testes e a revisão em JSON. E
 - **O commit recebe uma pasta própria no Worker.** Dois jobs podem rodar ao mesmo tempo, e o seu clone em `/srv/app` permanece como está.
 - **A resposta é verificada.** Com `--output-schema`, a resposta é um JSON no formato do esquema, ou o comando falha. O `jq -e` faz a etapa falhar quando `blocking` é `true`.
 - **Ninguém responde às perguntas.** Se o agente pedir uma aprovação, o `agent send` termina com o código de saída 6. Com `--permissions smart`, o agente pergunta com menos frequência. Consulte [Permissões e aprovações](/docs/agents/permissions/).
-- **O token continua válido.** O job não roda `leapmux auth logout`, porque esse comando encerra o token para todos os jobs posteriores.
+- **O token continua válido.** O job não roda `leapmux auth logout`, porque esse comando invalida o token para todos os jobs posteriores.
 
-Qualquer pessoa que tenha o token pode rodar programas em todos os Workers da conta dele. Dê a cada repositório um token próprio, para que você possa encerrar apenas um deles. Para encerrar um token, faça login no LeapMux em um navegador com a conta dele (`alice`), abra **Preferences → Apps** e clique em **Revoke** ao lado do nome do token, `CI of app`. Uma nova senha para essa conta também encerra todos os tokens dela.
+Qualquer pessoa que tenha o token pode rodar programas em todos os Workers da conta à qual ele pertence. Dê a cada repositório um token próprio, para que você possa invalidar apenas um deles. Para invalidar um token, faça login no LeapMux em um navegador com a conta do token (`alice`), abra **Preferences → Apps** e clique em **Revoke** ao lado do nome do token, `CI of app`. Uma nova senha para essa conta também invalida todos os tokens dela.
 
 ## Se algo der errado {#if-something-goes-wrong}
 
@@ -142,7 +142,7 @@ Qualquer pessoa que tenha o token pode rodar programas em todos os Workers da co
 | 6 | O agente perguntou algo, o tempo acabou ou nenhuma resposta correspondeu ao esquema. | Abra a aba no workspace `CI` enquanto o job está em execução ou dê ao agente uma tarefa mais clara. |
 | 7 | O Worker está offline. | Inicie-o e rode o job novamente. |
 
-- **O erro é `version_mismatch`:** O job instala a versão mais recente do LeapMux, e o seu Hub ou o `build-box` tem uma versão mais antiga. [Atualize os dois](/docs/self-hosting/upgrade-backup-remove/). Para manter o job na versão do seu Hub, defina [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) para o script de instalação. Um pré-lançamento desaparece depois de três mais novos, portanto isso funciona por muito tempo apenas com uma versão estável.
+- **O erro é `version_mismatch`:** O job instala a versão mais recente do LeapMux, e o seu Hub ou o `build-box` tem uma versão mais antiga. [Atualize os dois](/docs/self-hosting/upgrade-backup-remove/). Para manter o job na versão do seu Hub, defina [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) para o script de instalação. Um pré-lançamento desaparece depois de três pré-lançamentos mais novos, portanto isso funciona a longo prazo apenas com uma versão estável.
 - **O Worker não encontra o `npm`:** O `bash -lc` lê o perfil da conta. Adicione o programa ao `PATH` nesse perfil.
 - **O `git fetch` falha:** A conta no Worker precisa de acesso próprio ao repositório, por exemplo, uma chave de implantação (deploy key).
 

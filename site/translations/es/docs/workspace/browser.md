@@ -8,7 +8,7 @@ source_blob: 98df807f401d5841c66f708d970679b044b53505
 
 Una **pestaña de navegador** muestra una página web en vivo junto a sus agentes. Usted y sus agentes comparten la página: una parte la controla y la otra observa. El navegador se ejecuta en la máquina de su agente, por lo que `localhost` es esa máquina. El servidor de desarrollo de un agente se abre sin un túnel, también en una máquina remota.
 
-Esta página está dirigida a la persona que está ante la pantalla. Los agentes usan comandos, que explica la página [Dejar que un agente use el navegador](/docs/cli/agent-browser/). Para elegir o restringir el navegador de una máquina, consulte [Navegador en un Worker](/docs/self-hosting/worker-browser/).
+Esta página es para usted, frente a la pantalla. Los agentes usan comandos, que explica la página [Dejar que un agente use el navegador](/docs/cli/agent-browser/). Para elegir o restringir el navegador de una máquina, consulte [Navegador en un Worker](/docs/self-hosting/worker-browser/).
 
 ## Abrir una página {#open-a-page}
 
@@ -32,7 +32,7 @@ Mientras usted controla la pestaña, la página recibe sus clics y sus teclas, y
 - **Varias páginas:** Una pestaña de navegador contiene hasta 16 páginas. Un enlace que abre una ventana nueva añade una página. Cambie de página en el menú **Pages**, que muestra la página actual, como `p1`.
 - **Probar un diseño para teléfonos:** Abra **Viewport Size** y seleccione **390 × 844**. Con **Fit to Pane**, la página vuelve a adaptarse al tamaño del tile.
 - **Dos cuentas a la vez:** Cada pestaña de navegador tiene sus propias cookies. Inicie sesión con una cuenta distinta en cada pestaña.
-- **Archivos:** Cuando la página solicite un archivo, elija uno con **From this device** o con **From Artifacts**. Puede entregar como máximo 8 archivos a la vez, con 15 MiB en total.
+- **Archivos:** Cuando la página solicite un archivo, elija uno con **From this device** o con **From Artifacts**. Puede adjuntar como máximo 8 archivos a la vez, con 15 MiB en total.
 - **En un teléfono:** Toque un campo de texto para escribir. Si el teclado no se abre, toque **Show Keyboard**. La página no permite hacer zoom con los dedos. **Select Element**, **Activity** y **Record** están en el menú **More** (`⋯`).
 
 ## Tomar el control y devolverlo {#take-control-and-hand-it-back}
@@ -44,12 +44,12 @@ La línea situada encima de la página indica quién controla la pestaña.
 | **Agents control this browser** | Observar. La página ignora sus clics y sus teclas. |
 | **You control this browser. Agents wait.** | Usar la página. Un agente no puede hacer clic, escribir ni abrir una dirección. |
 
-{{< screenshot src="browser-tab-agent-control" alt="Pestaña de navegador con la página de ajustes de una aplicación de facturación. La barra de herramientas está desactivada, y la línea situada encima de la página muestra “Agents control this browser” junto al botón para tomar el control." caption="Un agente controla esta pestaña. Usted observa hasta que toma el control." >}}
+{{< screenshot src="browser-tab-agent-control" alt="Pestaña de navegador con la página de ajustes de una aplicación de facturación. La barra de herramientas está desactivada, y la línea situada encima de la página muestra “Agents control this browser” junto al botón para tomar el control." caption="Un agente controla esta pestaña. Usted observa hasta que tome el control." >}}
 
 Una pestaña que abre un agente comienza bajo el control de los agentes. Una pestaña que abre usted comienza bajo su control.
 
 - **Take Control** surte efecto de inmediato. Cancela la acción que el agente ejecuta en ese momento, y el agente recibe un error.
-- **Hand Back** permite que los agentes continúen.
+- **Hand Back** deja que los agentes continúen.
 - **To:** selecciona un agente. Sus comandos usan esta pestaña de forma predeterminada, y el agente recibe los elementos que usted señala.
 
 Mientras usted controla la página, un agente todavía puede leerla, hacer capturas de pantalla y grabar la pestaña.
@@ -72,10 +72,10 @@ La línea de código fuente requiere una compilación de desarrollo de la págin
 
 ## Iniciar sesión para un agente {#sign-in-for-an-agent}
 
-Un agente puede pedirle que realice un paso que él no puede hacer, como un inicio de sesión o un CAPTCHA.
+Un agente puede pedirle que realice un paso que él no puede hacer, como un inicio de sesión o un captcha.
 
 {{< callout type="warning" >}}
-**Un agente puede leer la contraseña que usted envía.** LeapMux oculta las contraseñas solo en algunos lugares, como el texto de un campo de contraseña. No oculta los datos que envía una solicitud, y su solicitud de inicio de sesión suele contener su contraseña. Un agente puede leerla, también mientras usted controla la pestaña. Después de que usted devuelve la pestaña, el agente usa el sitio como si fuera usted y puede leer su sesión. Inicie sesión solo con una cuenta que pueda confiar al agente, como una cuenta de prueba.
+**Un agente puede leer la contraseña que usted envía.** LeapMux oculta las contraseñas solo en algunos lugares, como el texto de un campo de contraseña. No oculta los datos que envía una solicitud, y su solicitud de inicio de sesión suele contener su contraseña. Un agente puede leerla, incluso mientras usted controla la pestaña. Después de que usted devuelve la pestaña, el agente usa el sitio como si fuera usted y puede leer su sesión. Inicie sesión solo con una cuenta que pueda confiar al agente, como una cuenta de prueba.
 {{< /callout >}}
 
 1. LeapMux le notifica que el agente le pide que tome el control de una pestaña de navegador. Abra la pestaña. La línea situada encima de la página muestra la petición del agente.

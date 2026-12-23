@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "通过脚本注册 LeapMux Worker，保护其文件，迁移或移除 Worker，控制其 SSH 连接，并以管理员身份列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
 ---
 
 本页面向负责运行 Hub 或通过脚本准备机器的人员。本页说明如何通过脚本注册机器、Worker 保存哪些文件、如何迁移或移除 Worker，以及管理员能够看到哪些内容。
@@ -13,7 +13,7 @@ Worker 是机器上的 LeapMux 程序，负责在该机器上运行智能体和�
 以下三点有助于您进行规划：
 
 - **由 Worker 主动连接 Hub。**\ 没有任何程序会连接到 Worker，因此机器无需开放端口。Worker 可以在防火墙后和专用网络中工作。
-- **一个 Worker 属于一个账户。**\ 即创建其注册密钥的账户。其他任何用户都无法使用该 Worker，管理员也不例外。在团队中，每个人注册自己的 Worker。
+- **一个 Worker 属于一个账户。**\ 该账户就是创建其注册密钥的账户。其他任何用户都无法使用该 Worker，管理员也不例外。在团队中，每个人注册自己的 Worker。
 - **智能体以 Worker 的操作系统账户运行。**\ 它们可以读取和更改该账户能够读取和更改的所有内容。请使用单独的账户：它既不是 `root`，也不能免密码使用 `sudo`。[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)介绍如何检查这一点。
 
 LeapMux Desktop 和 `leapmux up` 自带 Worker，无需注册。
@@ -30,8 +30,8 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **密钥**只能使用一次，有效期为 5 分钟。`--registration-key-stdin` 从标准输入读取密钥，因此密钥既不会出现在进程列表中，也不会出现在 shell 的历史记录中。
-- **第二条命令**会安装服务并将其启动。`--yes` 表示同意安装服务。在 macOS 和 Linux 上，`sudo` 仍可能要求输入密码，`ssh -t` 使您能够输入密码。
-- **如果 `ssh` 在机器上找不到 `leapmux`，**\ 请写出该程序的完整路径。
+- **第二条命令**会安装服务并将其启动。`--yes` 用于确认安装服务。在 macOS 和 Linux 上，`sudo` 仍可能要求输入密码，`ssh -t` 使您能够输入密码。
+- **如果 `ssh` 在机器上找不到 `leapmux`，**\ 请改用该程序的完整路径。
 
 然后使用 `leapmux worker ping name:build-box` 检查连接。如果第一条命令输出错误，请参阅[注册失败时](/docs/machines/outbound-worker/#when-registration-fails)。
 
@@ -43,7 +43,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 | `unix:<path>` | `unix:/run/leapmux/hub.sock` | 同一台 Mac 或 Linux 机器上的 Hub |
 | `npipe:<name>` | `npipe:leapmux-hub` | 同一台 Windows 机器上的 Hub |
 
-只有 `register` 接受此标志。如需日后使用其他地址，请[重新注册 Worker](#move-a-worker-to-another-hub)。
+只有 `register` 接受此标志。日后如需使用其他地址，请[重新注册 Worker](#move-a-worker-to-another-hub)。
 
 ## Worker 的文件 {#files-of-a-worker}
 
@@ -55,7 +55,7 @@ Worker 将以下文件保存在其数据目录中，默认为 `~/.local/share/le
 | `worker.db` | 对话和终端输出，未加密 | 是。其中可能包含源代码和密码。 | 如需保留历史记录 |
 | `lifecycle/` | 锁 | 请勿更改 | 否 |
 
-状态目录默认为 `~/.local/state/leapmux/worker`，用于保存日志、服务已保存的标志，以及此 Worker 信任的其他 Worker 的密钥。在注册未完成期间，该目录还包含 `pending-registration.json`，其中含有私钥。
+状态目录默认为 `~/.local/state/leapmux/worker`，用于存放日志、已保存的服务标志，以及此 Worker 信任的其他 Worker 的密钥。在注册未完成期间，该目录还包含 `pending-registration.json`，其中含有私钥。
 
 如果使用其他数据目录，状态目录则为 `~/.local/state/leapmux/instances/<hash>`。`leapmux daemon worker status` 会输出日志的路径，您可以据此找到该目录。
 
@@ -78,7 +78,7 @@ leapmux daemon worker start
 
 ## 移除 Worker {#remove-a-worker}
 
-取消注册 Worker 后，Hub 会终止在其上运行的所有内容，并立即终止其访问权限。此操作无法撤销。文件 `worker.db` 会保留在机器上。
+取消注册 Worker 后，Hub 会终止该 Worker 上运行的所有内容，并立即收回该 Worker 的访问权限。此操作无法撤销。文件 `worker.db` 会保留在机器上。
 
 - **在应用中：**\ 在 **Workers** 分区中打开该 Worker 的菜单，然后选择 **Deregister…**。
 - **在机器上：**\ 运行 `leapmux daemon worker stop`，然后运行 `leapmux daemon worker deregister`。
@@ -97,7 +97,7 @@ leapmux daemon worker start
 
 Worker 可以[通过 SSH](/docs/machines/ssh-hosts/) 连接其他机器。此时，它使用其自身操作系统账户的 SSH 密钥和 SSH 配置。Hub 从不运行 `ssh`，也不存储任何 SSH 密钥或这些机器的列表。
 
-如需在某个 Worker 上禁止此功能，请使用 `--ssh-enabled=false` 启动它，或在其配置文件中写入 `ssh_enabled: false`。
+如需在某个 Worker 上禁用此功能，请使用 `--ssh-enabled=false` 启动它，或在其配置文件中写入 `ssh_enabled: false`。
 
 | Worker | 能否连接其他机器 | 能否更改 |
 | --- | --- | --- |
@@ -105,7 +105,7 @@ Worker 可以[通过 SSH](/docs/machines/ssh-hosts/) 连接其他机器。此时
 | `solo` 或 `dev` 的 Worker，以及 LeapMux Desktop 的 Worker | 能 | 不能 |
 | LeapMux 通过 SSH 启动的 Worker | 不能 | 不能 |
 
-如需使用其他 SSH 文件，请设置变量 `LEAPMUX_SSH_CONFIG` 和 `LEAPMUX_SSH_KNOWN_HOSTS`。在没有互联网的网络中，可以使用 `LEAPMUX_SSH_WORKER_BINARY` 指定由 LeapMux 复制到其他机器的程序。[CLI 参考](/docs/reference/cli-reference/)列出了这些变量。对于后台服务，请将它们写入其[环境文件](/docs/self-hosting/services/)。
+如需使用其他 SSH 文件，请设置变量 `LEAPMUX_SSH_CONFIG` 和 `LEAPMUX_SSH_KNOWN_HOSTS`。在无法访问互联网的网络中，可以使用 `LEAPMUX_SSH_WORKER_BINARY` 指定由 LeapMux 复制到其他机器的程序。[CLI 参考](/docs/reference/cli-reference/)列出了这些变量。对于后台服务，请将它们写入其[环境文件](/docs/self-hosting/services/)。
 
 ## Worker 如何保持连接 {#how-a-worker-keeps-its-connection}
 

@@ -3,12 +3,12 @@ title: "Lista de verificação para produção"
 description: "Verifique um Hub do LeapMux antes que a sua equipe o use: conta, banco de dados, administrador, HTTPS, login, Workers, backups e monitoramento."
 type: docs
 weight: 1
-source_blob: 93647db98c2e1f96b97980a87c56030788743774
+source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
 ---
 
 Percorra esta lista antes que outras pessoas usem o seu Hub. Cada item diz o que precisa estar pronto e traz um link para a página que o explica.
 
-Se você ainda não tem um Hub, comece pela página [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/). Esse guia conclui os itens marcados com “No guia”. A ordem das três primeiras seções é importante, porque um novo Hub sem administrador pertence à primeira pessoa que o abrir.
+Se você ainda não tem um Hub, comece pela página [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/). Ao seguir esse guia, você conclui os itens marcados com “No guia”. A ordem das três primeiras seções é importante, porque um novo Hub sem administrador pertence à primeira pessoa que o abrir.
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ Todos se conectam ao proxy, inclusive os Workers. Um Worker não precisa de nenh
 
 ## Preparar o servidor {#prepare-the-server}
 
-- [ ] **Conta:** O Hub roda com uma conta própria, nunca como `root`. Ela precisa de `sudo` somente para instalar, iniciar ou reiniciar o serviço, e você removeu esse direito logo depois. (No guia)
+- [ ] **Conta:** O Hub roda com uma conta própria, nunca como `root`. Ela precisa de `sudo` somente para instalar, iniciar ou reiniciar o serviço, e você removeu essa permissão depois. (No guia)
 - [ ] **Banco de dados:** O SQLite é suficiente para um único servidor. Escolha o PostgreSQL se quiser backups gerenciados. O LeapMux não tem nenhum comando que transfira os dados mais tarde. Consulte [Escolher um banco de dados](/docs/self-hosting/configuration/#choose-a-database).
 - [ ] **Endereço:** No arquivo de configuração, `listen` é `127.0.0.1:4327`, para que somente o proxy acesse o Hub. (No guia)
 - [ ] **Segredos no disco:** Se o arquivo de configuração contém uma senha do banco de dados, as permissões dele são `0600`. O próprio LeapMux protege `encryption.key`.
@@ -48,7 +48,7 @@ Todos se conectam ao proxy, inclusive os Workers. Um Worker não precisa de nenh
 
 - [ ] **Contas:** Você decidiu como as pessoas obtêm uma conta. O cadastro está desativado por padrão. [Crie as contas você mesmo](/docs/self-hosting/admin-cli/), use [um provedor de login](/docs/self-hosting/sign-in-providers/) ou ative **Open sign-up** em **Preferences → Administration → Sign-Up & Access**.
 - [ ] **Segundo administrador:** `leapmux admin user grant-admin <user>` dá acesso a uma segunda pessoa, caso a primeira não esteja disponível.
-- [ ] **E-mail:** O Hub está configurado para enviar e-mails, caso as pessoas devam conseguir recuperar por conta própria uma senha perdida. Defina **SMTP relay** em **Preferences → Administration → Email (SMTP)**.
+- [ ] **E-mail:** Se as pessoas precisarem recuperar uma senha perdida por conta própria, o Hub está configurado para enviar e-mails. Defina **SMTP relay** em **Preferences → Administration → Email (SMTP)**.
 - [ ] **Segurança:** Você leu a [lista de verificação para administradores](/docs/security/authentication/) e [o que o Hub pode ver](/docs/security/trust-model/).
 - [ ] **Workers:** Cada pessoa [registra os próprios Workers](/docs/machines/outbound-worker/), porque um Worker atende somente uma conta. Em um servidor, cada Worker usa `--startup=boot`.
 - [ ] **Direitos dos agentes:** Nenhum Worker roda como `root`. A conta de cada Worker não pode usar `sudo` sem uma senha, porque, caso contrário, qualquer agente nessa máquina [pode se tornar `root`](/docs/security/trust-model/#what-an-agent-can-reach). (No guia)

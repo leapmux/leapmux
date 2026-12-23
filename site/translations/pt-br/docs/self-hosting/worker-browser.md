@@ -3,7 +3,7 @@ title: "Navegador em um Worker"
 description: "Prepare uma máquina para abas de navegador: o navegador que um Worker roda, o que cada plataforma e contêiner exige, o que uma página acessa e os limites."
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
 Uma [aba de navegador](/docs/workspace/browser/) precisa de um navegador no Worker dela. O Worker baixa um quando alguém abre a primeira aba de navegador; portanto, no macOS e no Windows (x64), você não precisa fazer nada. No Linux, o navegador também precisa de bibliotecas do sistema, e um contêiner precisa de uma imagem com um navegador. Esta página mostra como preparar uma máquina desse tipo, o que uma página pode acessar e como definir limites.
@@ -19,9 +19,9 @@ O Worker nunca roda um Chrome, Chromium ou Edge que encontra na máquina. O Chro
 
 ## Preparar a máquina {#prepare-the-machine}
 
-| Plataforma | O que fazer |
+| Plataforma | Preparação |
 | --- | --- |
-| macOS e Windows em x64 | Nada |
+| macOS e Windows (x64) | Nada |
 | Debian e Ubuntu (x64 ou arm64) | Siga as etapas abaixo |
 | Outro Linux com glibc, como o Fedora | Instale as dependências do pacote Chromium da distribuição |
 | Alpine Linux | Rode `apk add chromium` e, em seguida, defina `--browser-executable /usr/bin/chromium` |
@@ -70,7 +70,7 @@ Na sua própria imagem, instale um navegador e rode o Worker com `--browser-no-s
 
 ## Definir uma opção {#set-an-option}
 
-Defina cada opção na linha de comando de `leapmux daemon worker start`, como uma chave do arquivo de configuração ou como uma variável de ambiente. Em seguida, reinicie o Worker. O Worker integrado do modo Solo lê as mesmas chaves de `solo.yaml`. A página [Referência de configuração](/docs/self-hosting/configuration-reference/) lista todas as formas e todos os padrões.
+Defina cada opção na linha de comando de `leapmux daemon worker start`, como uma chave do arquivo de configuração ou como uma variável de ambiente. Em seguida, reinicie o Worker. O Worker integrado do modo Solo lê as mesmas chaves no arquivo `solo.yaml`. A página [Referência de configuração](/docs/self-hosting/configuration-reference/) lista todas as formas e todos os padrões.
 
 | O que você quer fazer | Opção |
 | --- | --- |
@@ -78,7 +78,7 @@ Defina cada opção na linha de comando de `leapmux daemon worker start`, como u
 | Proibir o download do navegador | `--browser-download=false` |
 | Rodar outro navegador | `--browser-executable <path>` |
 | Manter um navegador sem uso em execução por mais de 15 minutos | `--browser-idle-timeout 4h` |
-| Permitir mais ou menos de 16 abas de navegador | `--browser-max-sessions 32` |
+| Permitir mais de 16 abas de navegador, ou menos | `--browser-max-sessions 32` |
 | Nunca oferecer uma janela do navegador neste Mac | `--browser-window off` |
 
 No modo Distributed, o Worker que o LeapMux Desktop roda no seu computador usa os valores padrão. Ele não tem opções para o navegador.

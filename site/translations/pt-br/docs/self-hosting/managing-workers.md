@@ -1,16 +1,16 @@
 ---
 title: "Gerenciar Workers"
-description: "Registre um Worker do LeapMux a partir de um script, proteja os arquivos dele, mova-o ou remova-o, controle as conexões SSH e liste todos como administrador."
+description: "Registre um Worker do LeapMux com um script, proteja os arquivos dele, mova-o ou remova-o, controle as conexões SSH e liste todos os Workers como administrador."
 type: docs
 weight: 7
-source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
 ---
 
 Esta página se destina a quem opera um Hub ou prepara máquinas com um script. Ela explica como registrar uma máquina a partir de um script, quais arquivos um Worker mantém, como mover ou remover um Worker e o que um administrador pode ver.
 
 Um Worker é o programa do LeapMux em uma máquina. Ele roda os agentes e os terminais nela. Outras duas páginas ajudam o usuário de uma máquina: [Adicionar uma máquina sem acesso SSH](/docs/machines/outbound-worker/) mostra como registrá-la no aplicativo, e [Suas máquinas (Workers)](/docs/machines/workers/) explica a lista **Workers**.
 
-Três fatos ajudam você a planejar:
+Três pontos ajudam no planejamento:
 
 - **O Worker se conecta ao Hub.** Nada se conecta ao Worker, portanto a máquina não precisa de nenhuma porta aberta. Ele funciona atrás de um firewall e em uma rede privada.
 - **Um Worker pertence a uma única conta.** É a conta que criou a chave de registro dele. Nenhum outro usuário pode usar o Worker, nem mesmo um administrador. Em uma equipe, cada pessoa registra os próprios Workers.
@@ -20,7 +20,7 @@ O LeapMux Desktop e o `leapmux up` trazem um Worker próprio, que não precisa d
 
 ## Registrar a partir de um script {#register-from-a-script}
 
-O comando `leapmux` precisa estar [instalado](/docs/getting-started/installation/) na máquina, aqui `build-box`. Rode estes comandos no seu próprio computador. Primeiro, faça login nele com a conta que usará o Worker:
+O comando `leapmux` precisa estar [instalado](/docs/getting-started/installation/) na máquina, neste exemplo `build-box`. Rode estes comandos no seu próprio computador. Primeiro, faça login no LeapMux nesse computador, com a conta que usará o Worker:
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -30,14 +30,14 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **A chave** funciona uma única vez e é válida por cinco minutos. `--registration-key-stdin` a lê da entrada padrão; assim, ela não aparece nem na lista de processos nem no histórico do shell.
-- **O segundo comando** instala o serviço e o inicia. `--yes` aceita o serviço. No macOS e no Linux, o `sudo` ainda pode solicitar uma senha, e `ssh -t` permite que você a digite.
+- **O segundo comando** instala o serviço e o inicia. `--yes` confirma a instalação do serviço. No macOS e no Linux, o `sudo` ainda pode solicitar uma senha, e `ssh -t` permite que você a digite.
 - **Se o `ssh` não encontrar o `leapmux`** na máquina, escreva o caminho completo do programa.
 
 Em seguida, verifique a conexão com `leapmux worker ping name:build-box`. Se o primeiro comando exibir um erro, consulte [Quando o registro falha](/docs/machines/outbound-worker/#when-registration-fails).
 
 ## Endereços para `--hub` {#addresses-for---hub}
 
-| Forma | Exemplo | Uso |
+| Formato | Exemplo | Uso |
 | --- | --- | --- |
 | `https://` ou `http://` | `https://hub.example.com` | Um Hub em outra máquina |
 | `unix:<path>` | `unix:/run/leapmux/hub.sock` | Um Hub na mesma máquina Mac ou Linux |
@@ -53,7 +53,7 @@ O Worker mantém estes arquivos no próprio diretório de dados, por padrão `~/
 | --- | --- | --- | --- |
 | `credentials.json` | O endereço do Hub, o token do Worker e as chaves privadas dele | Sim. Uma cópia pode agir como este Worker. | Sim |
 | `worker.db` | As conversas e a saída dos terminais, sem criptografia | Sim. Elas podem conter código-fonte e senhas. | Para manter o histórico |
-| `lifecycle/` | Bloqueios | Não o altere | Não |
+| `lifecycle/` | Arquivos de bloqueio | Não o altere | Não |
 
 O diretório de estado, por padrão `~/.local/state/leapmux/worker`, contém os logs, as opções salvas do serviço e as chaves de outros Workers em que este Worker confia. Durante um registro não concluído, ele também contém `pending-registration.json`, que inclui chaves privadas.
 
@@ -84,11 +84,11 @@ Quando você cancela o registro de um Worker, o Hub encerra tudo o que está em 
 - **Na máquina:** Rode `leapmux daemon worker stop` e, em seguida, `leapmux daemon worker deregister`.
 - **Como administrador,** para o Worker de qualquer usuário: Rode `leapmux admin worker deregister <worker>`.
 
-Um Worker que está online exclui o próprio registro e é encerrado. Um Worker que está offline faz o mesmo na próxima conexão, se ele se conectar em até sete dias. Depois disso, o Hub não o conhece mais, e o Worker [continua tentando se conectar](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) até que você o interrompa.
+Um Worker que está online exclui o próprio registro e é encerrado. Um Worker que está offline faz o mesmo na próxima conexão, se ele se conectar em até sete dias. Depois disso, o Hub não o conhece mais, e o Worker [continua tentando se conectar](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) até que você o pare.
 
 Para remover também o serviço em segundo plano, rode `leapmux daemon worker disable` na máquina.
 
-Dois tipos de Worker são diferentes:
+Dois tipos de Worker são exceções:
 
 - **Uma máquina à qual o LeapMux se conecta por SSH** tem [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) em vez de **Deregister…**.
 - **O Worker do LeapMux Desktop ou do `leapmux up`** não tem **Deregister…** enquanto está online. O próprio LeapMux o registra.
@@ -99,7 +99,7 @@ Um Worker pode se conectar a outras máquinas [por SSH](/docs/machines/ssh-hosts
 
 Para proibir isso em um Worker, inicie-o com `--ssh-enabled=false` ou inclua `ssh_enabled: false` no arquivo de configuração dele.
 
-| Worker | Conecta outras máquinas | Você pode alterar isso? |
+| Worker | Conecta-se a outras máquinas | Você pode alterar isso? |
 | --- | --- | --- |
 | Um Worker que você registrou | Sim | Sim, com `ssh_enabled` |
 | O Worker dos modos `solo` e `dev` e o do LeapMux Desktop | Sim | Não |
@@ -132,7 +132,7 @@ Um administrador não pode criar uma chave para outro usuário. Cada usuário cr
 
 ## Páginas relacionadas {#related}
 
-- [Suas máquinas (Workers)](/docs/machines/workers/): os estados de uma máquina, a interrupção, a reinicialização e uma chave alterada.
+- [Suas máquinas (Workers)](/docs/machines/workers/): os estados de uma máquina, a parada, a reinicialização e uma chave alterada.
 - [Resolver problemas de máquinas e rede](/docs/troubleshooting/workers-and-network/): por que uma máquina está offline.
 - [Navegador em um Worker](/docs/self-hosting/worker-browser/): prepare uma máquina para abas de navegador.
 - [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/): salve os arquivos de um Worker e instale uma nova versão.

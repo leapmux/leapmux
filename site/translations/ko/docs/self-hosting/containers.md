@@ -6,7 +6,7 @@ weight: 4
 source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 ---
 
-이 페이지에서는 [Hub나 Worker, 또는 둘 다](/docs/self-hosting/run-modes/)를 컨테이너에서 실행하는 방법을 설명합니다. 이미지는 공개되어 있으며 x64와 ARM64를 지원합니다: `{{< container-image >}}`.
+이 페이지에서는 [Hub나 Worker, 또는 둘 다](/docs/self-hosting/run-modes/)를 컨테이너에서 실행하는 방법을 설명합니다. 이미지(`{{< container-image >}}`)는 공개되어 있으며 x64와 ARM64를 지원합니다.
 
 먼저 다음 내용을 확인하세요.
 
@@ -91,7 +91,7 @@ docker build -t my-leapmux .
 ```
 
 - 프로젝트에 필요한 컴파일러와 도구도 같은 방법으로 추가하세요.
-- 프로그램은 시스템 디렉터리에 설치하세요. 위의 `npm install -g`가 그렇게 합니다. 홈 디렉터리는 볼륨으로 덮이므로, 그곳에 있는 프로그램은 새 이미지로 업데이트할 수 없습니다.
+- 위의 `npm install -g`처럼 프로그램은 시스템 디렉터리에 설치하세요. 홈 디렉터리는 볼륨으로 덮이므로, 그곳에 있는 프로그램은 새 이미지로 업데이트할 수 없습니다.
 - 마지막 줄은 그대로 두세요. 그래야 LeapMux와 에이전트가 `root`로 실행되지 않습니다.
 - Alpine Linux를 지원하지 않는 에이전트에는 `{{< container-image ubuntu >}}`와 `apt-get`이 필요합니다.
 
@@ -152,9 +152,9 @@ Worker가 **Workers** 섹션에 초록색 점과 함께 나타납니다.
 | 이미지 | 내용 |
 | --- | --- |
 | `{{< container-image >}}` | Alpine Linux와 Git, Bash, Zsh |
-| `{{< container-image ubuntu >}}` | Ubuntu와 같은 도구 |
-| `{{< container-image browser >}}` | Alpine Linux와 브라우저. 약 1GB 더 큽니다. |
-| `{{< container-image ubuntu-browser >}}` | Ubuntu와 브라우저. 약 1GB 더 큽니다. |
+| `{{< container-image ubuntu >}}` | 위와 같은 도구가 들어 있는 Ubuntu |
+| `{{< container-image browser >}}` | Alpine Linux와 브라우저. 약 1 GB 더 큽니다. |
+| `{{< container-image ubuntu-browser >}}` | Ubuntu와 브라우저. 약 1 GB 더 큽니다. |
 
 - **브라우저 탭을 쓰려면,** Worker에 브라우저가 있는 이미지를 사용하세요. 일반 컨테이너에서는 브라우저의 샌드박스를 쓸 수 없으므로, 이 이미지는 샌드박스 없이 브라우저를 실행합니다. 그래서 악성 페이지가 컨테이너 안에서 `leapmux` 계정의 권한으로 동작할 수 있습니다. [Worker의 브라우저 지원](/docs/self-hosting/worker-browser/)을 참고하세요.
 - **`dev`**\ 는 개발 브랜치의 최신 빌드입니다. 자주 바뀝니다.
@@ -184,7 +184,7 @@ Worker가 **Workers** 섹션에 초록색 점과 함께 나타납니다.
 | `/home/leapmux/.local/share/leapmux` | 데이터베이스, 암호화 키, Worker의 신원 정보 |
 | `/home/leapmux/.local/state/leapmux` | 로그, 완료되지 않은 등록, 다른 Worker의 키 |
 | `/home/leapmux/.config/leapmux` | 설정 파일 |
-| `/home/leapmux/.cache/leapmux` | LeapMux가 다시 받을 수 있는 다운로드 |
+| `/home/leapmux/.cache/leapmux` | LeapMux가 다시 다운로드할 수 있는 파일 |
 
 에이전트의 로그인 정보는 `/home/leapmux/.codex`처럼 이 경로 밖에 있습니다. Worker라면 `/home/leapmux`에 볼륨 하나를 마운트하는 편이 더 간단합니다.
 
@@ -207,7 +207,7 @@ Kubernetes 같은 프로그램은 4327 포트의 `/livez`와 `/readyz`를 확인
 
 LeapMux는 UID 1000, GID 1000인 `leapmux` 계정으로 실행됩니다. 이름이 있는 볼륨을 쓴다면 아무것도 하지 않아도 됩니다.
 
-소스 코드처럼 호스트에 있는 디렉터리를 마운트할 때는 사용자가 중요합니다. 에이전트가 호스트에 있는 내 계정 소유의 파일을 써야 하기 때문입니다. 방법은 두 가지입니다.
+소스 코드처럼 호스트에 있는 디렉터리를 마운트할 때는 컨테이너를 어떤 사용자로 실행하는지가 중요합니다. 에이전트가 호스트에 있는 내 계정 소유의 파일을 써야 하기 때문입니다. 방법은 두 가지입니다.
 
 - **디렉터리의 소유자가 UID 1000인 경우:** 그대로 마운트하세요. 대부분의 Linux 컴퓨터에서 첫 번째 계정이 이 UID를 씁니다. `id -u`를 실행하면 자신의 UID가 출력됩니다.
 - **디렉터리의 소유자가 다른 UID인 경우:** 컨테이너를 `root`로 시작하고 LeapMux에 자신의 ID를 전달하세요. LeapMux는 시작하기 전에 이 ID로 전환합니다.

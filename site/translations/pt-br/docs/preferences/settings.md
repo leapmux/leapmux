@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -21,7 +21,7 @@ A caixa de diálogo **Preferences** contém todas as configurações pessoais do
 
 O LeapMux armazena a maioria das configurações em um de dois lugares. As tabelas abaixo mostram o lugar na coluna “Aplica-se a”.
 
-- **Conta:** O LeapMux salva o valor na sua conta. Ele se aplica em todos os navegadores e em todos os aplicativos para desktop em que você faz login.
+- **Conta:** O LeapMux salva o valor na sua conta. Esse valor se aplica a todos os navegadores e a todos os aplicativos para desktop em que você faz login.
 - **Este dispositivo:** O LeapMux salva o valor neste navegador ou nesta instalação do LeapMux Desktop. Nenhum outro dispositivo o vê.
 
 As duas últimas configurações em [Uso (Usage)](#usage) são diferentes. O LeapMux as armazena nas suas máquinas, embora a caixa de diálogo mostre **This device** ao lado delas.
@@ -55,9 +55,9 @@ Quando você exclui os dados do site em um navegador, também exclui os valores 
 | **Custom monospace fonts** | Conta | Desativada | Usa as suas próprias fontes em terminais e código. |
 | **Monospace font stack** | Conta | Vazia | Lista essas fontes. Aparece quando **Custom monospace fonts** está ativada. |
 
-O LeapMux usa a primeira fonte de uma lista que existir no seu dispositivo. Arraste uma fonte para mudar a posição dela na lista e clique duas vezes em uma fonte para editar o nome dela. Uma lista pode conter 32 fontes.
+O LeapMux usa a primeira fonte de uma lista que existir no seu dispositivo. Arraste uma fonte para mudar a posição dela na lista e clique duas vezes em uma fonte para editar o nome dela. Uma lista pode conter até 32 fontes.
 
-Depois das suas fontes monoespaçadas, o LeapMux tenta usar a fonte **Hack NF**, que vem incluída nele. Por isso, os ícones de uma Nerd Font aparecem corretamente sem nenhuma preparação.
+Depois das suas fontes monoespaçadas, o LeapMux tenta usar a fonte **Hack NF**, que vem incluída nele. Por isso, os ícones de uma Nerd Font aparecem corretamente sem que você precise configurar nada.
 
 ## Notificações (Notifications) {#notifications}
 
@@ -73,10 +73,10 @@ O LeapMux não reproduz o som todas as vezes:
 - O LeapMux o reproduz no máximo uma vez por minuto.
 - Um turno em que o agente não usou nenhuma ferramenta não emite som. Um subagente ou uma aba filha não emite som.
 
-Com **Desktop notifications** ativada, duas coisas mostram uma notificação:
+Com **Desktop notifications** ativada, dois eventos geram uma notificação:
 
-- Um alerta de terminal (OSC 9, 777 ou 99) mostra uma quando esse terminal não está na tela. O sinal sonoro de um terminal (bell) não mostra.
-- O comando `leapmux notify` mostra uma enquanto a janela do LeapMux está oculta.
+- Um alerta de terminal (OSC 9, 777 ou 99) mostra uma notificação quando esse terminal não está na tela. O sinal sonoro de um terminal (bell) não mostra.
+- O comando `leapmux notify` mostra uma notificação enquanto a janela do LeapMux está oculta.
 
 Com a configuração desativada, o LeapMux mostra essas mensagens na própria janela. O LeapMux não envia notificações push; portanto, um celular não mostra nada enquanto o LeapMux está fechado nele.
 
@@ -86,7 +86,7 @@ O composer é a caixa de mensagem abaixo de um chat.
 
 | Configuração | Aplica-se a | Padrão | O que faz |
 | --- | --- | --- | --- |
-| **Expand agent thoughts** | Conta | Ativada | Mostra os pensamentos de um agente expandidos em vez de recolhidos. |
+| **Expand agent thoughts** | Conta | Ativada | Mostra o raciocínio de um agente expandido em vez de recolhido. |
 | **Show hidden messages** | Conta | Desativada | Mostra as mensagens internas que o LeapMux normalmente oculta. |
 | **Enter key behavior** | Este dispositivo | `⌘Enter` / `Ctrl+Enter` envia | Escolhe a tecla que envia uma mensagem. |
 | **Send and steer** | Conta | Ativada | Envia uma mensagem para o turno em andamento, e não para a fila. |
@@ -119,7 +119,7 @@ Um ponto ao lado de **Developer Tools** significa que algo em uma máquina preci
 | **Quake terminal animation** | Conta | 200 ms | Define quanto tempo ele leva para abrir ou fechar, de 0 a 2.000 ms. |
 | **Terminal renderer** | Este dispositivo | **Auto** | Escolhe como o aplicativo desenha o texto do terminal: com o processador gráfico (**WebGL**) ou como texto da página (**DOM**). |
 
-O [terminal Quake](/docs/workspace/terminals/) é o shell que você abre e fecha sobre qualquer aba com ``⌃` `` / ``Ctrl+` ``. Ele abre sem animação quando o seu sistema pede movimento reduzido.
+O [terminal Quake](/docs/workspace/terminals/) é o shell que você abre e fecha sobre qualquer aba com ``⌃` `` / ``Ctrl+` ``. Ele abre sem animação quando a redução de movimento está ativada no seu sistema.
 
 **Auto** usa WebGL, exceto no LeapMux Desktop no Linux, onde usa DOM. Uma alteração se aplica a um terminal quando ele é aberto; por isso, recarregue a página para mudar os terminais abertos.
 
@@ -138,7 +138,7 @@ Esta categoria aparece somente no LeapMux Desktop.
 | **Interactive SSH authentication** | Este dispositivo | Ativada | Permite que o LeapMux peça frases secretas, senhas e chaves de segurança. |
 
 {{< callout type="warning" >}}
-Enquanto o ícone está desativado, fechar a janela encerra o LeapMux. Com isso, os agentes e os terminais que o LeapMux Desktop roda neste computador são interrompidos. Consulte [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/).
+Enquanto o ícone está desativado, fechar a janela encerra o LeapMux. Com isso, os agentes e os terminais que o LeapMux Desktop roda neste computador param. Consulte [O que para e o que continua em execução](/docs/machines/keep-agents-running/).
 {{< /callout >}}
 
 ### Rodar agentes neste computador enquanto você usa um Hub remoto {#run-agents-on-this-computer-while-you-use-a-remote-hub}
@@ -151,7 +151,7 @@ Um Worker é o programa que roda os seus agentes e terminais em uma máquina. No
 
 O status ao lado da opção mostra quando o Worker está conectado. A partir daí, este computador aparece na seção **Workers** da barra lateral.
 
-O Worker local é interrompido quando você desativa a opção, faz logout do LeapMux, muda o modo ou encerra o LeapMux Desktop. O LeapMux pergunta antes quando um agente ou um terminal ainda está trabalhando. **Stop Worker…**, no menu do Worker, também desativa a opção.
+O Worker local para quando você desativa a opção, faz logout do LeapMux, muda o modo ou encerra o LeapMux Desktop. O LeapMux pergunta antes quando um agente ou um terminal ainda está em execução. **Stop Worker…**, no menu do Worker, também desativa a opção.
 
 ### Escolher por quanto tempo o LeapMux mantém uma chave SSH desbloqueada {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
@@ -222,7 +222,7 @@ Esta categoria muda as teclas dos comandos no LeapMux. Para ver os valores padr�
 | --- | --- | --- | --- |
 | **Debug logging** | Conta | Desativada | Grava mensagens detalhadas no console do navegador ou do LeapMux Desktop. |
 | **Trusted Worker keys** | Este dispositivo | Vazia | Lista as máquinas em cujas chaves este dispositivo confia, com o valor SHA-256 de cada chave. |
-| **Reset all browser overrides** | Este dispositivo | Nenhum | Remove as suas substituições neste dispositivo e retorna as configurações deste navegador ou aplicativo aos valores padrão. |
+| **Reset all browser overrides** | Este dispositivo | Nenhum | Remove os valores que você definiu só para este dispositivo e redefine as configurações deste navegador ou aplicativo para os valores padrão. |
 
 Remova uma chave de **Trusted Worker keys** somente quando você souber por que ela mudou. Consulte [Suas máquinas (Workers)](/docs/machines/workers/).
 

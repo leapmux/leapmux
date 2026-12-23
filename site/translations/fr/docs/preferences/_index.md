@@ -12,6 +12,6 @@ Ces pages indiquent où se trouve chaque paramètre. Pour ouvrir la boîte de di
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="Préférences" icon="cog" subtitle="Tous les paramètres avec leur valeur par défaut : thèmes, polices, sons, icône de la zone de notification et terminaux." >}}
-  {{< card link="/docs/preferences/keyboard-shortcuts/" title="Raccourcis clavier" icon="lightning-bolt" subtitle="Les touches par défaut, celles que le navigateur web se réserve, et la façon de modifier un raccourci." >}}
+  {{< card link="/docs/preferences/keyboard-shortcuts/" title="Raccourcis clavier" icon="lightning-bolt" subtitle="Les raccourcis par défaut, ceux que le navigateur web se réserve, et la façon de modifier un raccourci." >}}
   {{< card link="/docs/preferences/account/" title="Compte et applications connectées" icon="user-circle" subtitle="Connectez-vous, ajoutez une clé d’accès, récupérez votre compte et contrôlez les applications qui l’utilisent." >}}
 {{< /cards >}}

@@ -34,7 +34,7 @@ sequenceDiagram
     Browser->>Hub: L’utilisateur se connecte et autorise l’application
     Hub-->>Browser: Redirection vers l’application avec un code
     Browser-->>App: code, state
-    App->>Hub: POST /oauth/token avec le code et le vérificateur
+    App->>Hub: POST /oauth/token avec le code et le code verifier
     Hub-->>App: access_token, refresh_token
   end
 
@@ -75,7 +75,7 @@ Un proxy placé devant le Hub doit laisser passer `/oauth/` et `/.well-known/`.
 
 ## Découverte {#discovery}
 
-Lisez d’abord `/.well-known/oauth-authorization-server`, et prenez-y l’adresse de chaque point de terminaison.
+Lisez d’abord `/.well-known/oauth-authorization-server`, et récupérez-y l’adresse de chaque point de terminaison.
 
 - `code_challenge_methods_supported` est toujours `["S256"]`.
 - `response_types_supported` est toujours `["code"]`.
@@ -101,10 +101,10 @@ Le Hub vérifie ces règles à l’enregistrement :
 
 - 16 adresses au maximum, sans doublon.
 - Chaque adresse est absolue, sans `#`, sans `*` et sans saut de ligne.
-- `https://` pour chaque hôte, sauf sur l’ordinateur de l’utilisateur. Sur cet ordinateur, `http://127.0.0.1` et `http://localhost` sont également possibles. Une adresse IPv6, comme `http://[::1]`, n’est pas possible.
+- `https://` pour chaque hôte, sauf sur l’ordinateur de l’utilisateur. Sur cet ordinateur, `http://127.0.0.1` et `http://localhost` sont également acceptées. Une adresse IPv6, comme `http://[::1]`, n’est pas acceptée.
 - Une application peut aussi utiliser son propre schéma, comme `com.example.app:/callback`. Le schéma doit contenir un point, et l’adresse n’a pas d’hôte.
 
-Lors de l’autorisation, l’adresse doit être identique à une adresse enregistrée. Il existe une exception (RFC 8252) : pour `127.0.0.1` et `localhost`, tous les ports correspondent. Enregistrez donc `http://127.0.0.1/callback`, et utilisez un port libre.
+Lors de l’autorisation, l’adresse doit être identique à une adresse enregistrée. Il existe une exception (RFC 8252) : pour `127.0.0.1` et `localhost`, tous les ports sont acceptés. Enregistrez donc `http://127.0.0.1/callback`, et utilisez un port libre.
 
 ### Enregistrement dynamique {#dynamic-registration}
 
@@ -119,7 +119,7 @@ Lors de l’autorisation, l’adresse doit être identique à une adresse enregi
 | `token_endpoint_auth_method` | Non | `none` (par défaut), `client_secret_basic` ou `client_secret_post`. |
 | `client_uri` | Non | La page d’accueil de l’application, 512 octets au maximum. |
 
-La réponse est `201`. Elle répète les valeurs acceptées et ajoute `client_id`, `client_id_issued_at` (heure Unix en secondes) et, pour une application Confidential, `client_secret`. Dans la réponse, `scope` répertorie aussi les autorisations que d’autres autorisations incluent.
+La réponse est `201`. Elle répète les valeurs acceptées et ajoute `client_id`, `client_id_issued_at` (horodatage Unix en secondes) et, pour une application Confidential, `client_secret`. Dans la réponse, `scope` répertorie aussi les autorisations que d’autres autorisations incluent.
 
 ## Code d’autorisation avec PKCE {#authorization-code-with-pkce}
 
@@ -164,15 +164,15 @@ Règles relatives aux paramètres :
 
 - `state`, `code_challenge` et `code_challenge_method=S256` sont obligatoires.
 - `scope` est facultatif. Sans ce paramètre, l’application demande tout ce que contient son enregistrement, sauf les autorisations `admin:` et `worker:setup`. Demandez celles-ci explicitement par leur nom.
-- `installation_name` est facultatif, 128 octets au maximum. L’utilisateur voit cette valeur dans **Preferences → Apps**.
+- `installation_name` est facultatif et limité à 128 octets. L’utilisateur voit cette valeur dans **Preferences → Apps**.
 
 Si le `client_id` ou le `redirect_uri` n’est pas valide, le Hub affiche une page d’erreur et n’effectue aucune redirection.
 
-**Un code ne fonctionne qu’une seule fois.** Si quelqu’un envoie à nouveau un code déjà utilisé avec le vérificateur correct, le Hub répond `invalid_grant` et invalide aussi les identifiants issus du premier échange. Ne répétez donc pas cette requête. Si la réponse est perdue, recommencez à l’étape 1.
+**Un code ne fonctionne qu’une seule fois.** Si quelqu’un envoie à nouveau un code déjà utilisé avec le code verifier correct, le Hub répond `invalid_grant` et invalide aussi les identifiants issus du premier échange. Ne répétez donc pas cette requête. Si la réponse est perdue, recommencez à l’étape 1.
 
 ## Autorisation d’appareil {#device-authorization}
 
-Ce flux ne fonctionne que pour une application valable pour tout le Hub. Le Hub répond `400` `invalid_client` pour une application privée. L’application doit disposer du type d’octroi (grant type) `urn:ietf:params:oauth:grant-type:device_code`.
+Ce flux ne fonctionne que pour une application disponible sur tout le Hub. Le Hub répond `400` `invalid_client` pour une application privée. L’application doit disposer du type d’octroi (grant type) `urn:ietf:params:oauth:grant-type:device_code`.
 
 1. Démarrez le flux :
 
@@ -189,7 +189,7 @@ Ce flux ne fonctionne que pour une application valable pour tout le Hub. Le Hub 
    | `device_code` | Le secret pour les requêtes suivantes. Ne l’affichez pas. |
    | `user_code` | Le code destiné à l’utilisateur, comme `ABC-DEF`. |
    | `verification_uri` | La page sur laquelle l’utilisateur saisit le code. |
-   | `verification_uri_complete` | La même page, avec le code déjà rempli. |
+   | `verification_uri_complete` | La même page, avec le code déjà saisi. |
    | `expires_in` | `600` secondes. |
    | `interval` | `5` secondes. |
 
@@ -231,7 +231,7 @@ Tant que l’application n’a pas reçu ses jetons, le Hub répond `400` avec l
 ```
 
 - `expires_in` et `refresh_expires_in` sont exprimés en secondes.
-- `scope` répertorie ce que les identifiants permettent actuellement : les autorisations que l’utilisateur a accordées, limitées par l’enregistrement de l’application. Un administrateur peut réduire cet enregistrement à tout moment.
+- `scope` répertorie ce que les identifiants permettent actuellement : les autorisations que l’utilisateur a accordées, limitées par l’enregistrement de l’application. Un administrateur peut restreindre à tout moment les autorisations de cet enregistrement.
 
 Envoyez le jeton d’accès dans l’en-tête `Authorization: Bearer <access_token>`. Le Hub ne l’accepte ni dans l’adresse ni dans un formulaire.
 
@@ -251,7 +251,7 @@ La réponse comporte les mêmes champs que la réponse contenant les jetons, mai
 - **Chaque actualisation vous donne un nouveau jeton d’actualisation.** Enregistrez-le avant d’utiliser le nouveau jeton d’accès. L’ancien n’est plus valide.
 - **Vous pouvez répéter une requête perdue.** Pendant 60 secondes, le même ancien jeton d’actualisation donne à nouveau les mêmes nouveaux jetons.
 - **Après 60 secondes, l’envoi d’un ancien jeton d’actualisation ressemble à un vol.** Le Hub invalide alors les identifiants. N’utilisez donc jamais un même jeton d’actualisation sur deux ordinateurs.
-- **`scope` ne peut que retirer des autorisations.** Pour obtenir davantage d’autorisations, démarrez une nouvelle autorisation.
+- **`scope` ne peut que retirer des autorisations.** Pour obtenir davantage d’autorisations, recommencez la procédure d’autorisation.
 - **Les identifiants ont une durée limitée.** Ils expirent après {{< duration refresh-token >}} sans actualisation, et au plus tard {{< duration absolute-cap >}} après l’accord de l’utilisateur. Le Hub répond alors `invalid_grant`.
 
 ## Décrire des identifiants {#describe-a-credential}
@@ -264,7 +264,7 @@ La réponse comporte les mêmes champs que la réponse contenant les jetons, mai
 | `user_id` | Le compte. |
 | `username` | Uniquement avec l’autorisation `account:read`. |
 | `scope` | Les autorisations. |
-| `expires_in` | Le nombre de secondes avant la fin du jeton d’accès. |
+| `expires_in` | Le nombre de secondes avant l’expiration du jeton d’accès. |
 
 ## Révoquer des identifiants {#revoke-a-credential}
 
@@ -345,7 +345,7 @@ La plupart des erreurs sont au format JSON, conformément à la RFC 6749 :
 | `500` | Texte, `internal server error` | Une défaillance interne du Hub. Réessayez. |
 | `503` | JSON avec `server_error` | Le Hub ne connaît pas sa propre adresse. |
 
-Les erreurs de `/oauth/authorize` sont envoyées à votre adresse de redirection sous la forme `error` et `error_description`, sauf en cas de `client_id` ou de `redirect_uri` erroné. Outre les codes ci-dessus, `error` peut être `access_denied` ou `unsupported_response_type`.
+Les erreurs de `/oauth/authorize` sont envoyées à votre adresse de redirection dans les paramètres `error` et `error_description`, sauf en cas de `client_id` ou de `redirect_uri` erroné. Outre les codes ci-dessus, `error` peut être `access_denied` ou `unsupported_response_type`.
 
 ## Pages associées {#related}
 

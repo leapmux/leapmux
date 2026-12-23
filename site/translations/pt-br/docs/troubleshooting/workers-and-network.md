@@ -17,21 +17,21 @@ A máquina tem um ponto vermelho na seção **Workers**, ou o launcher não a of
 O Worker tenta se conectar novamente sozinho, pelo menos a cada quatro minutos. Não o reinicie agora, porque os agentes dele ainda podem estar trabalhando, e uma reinicialização os encerra. Faça estas verificações na ordem indicada:
 
 1. **No seu computador:** Clique em **Refresh Status** abaixo do nome da máquina. Se você tiver a linha de comando, rode `leapmux worker list`. Se o ponto ficar verde ou se a coluna `ONLINE` mostrar `true`, a máquina está funcionando normalmente.
-2. **Junto à máquina:** Verifique se ela está ligada, fora do modo de suspensão e conectada à rede.
+2. **Na máquina:** Verifique se ela está ligada, fora do modo de suspensão e conectada à rede.
 3. **Na máquina:** Rode `leapmux daemon worker status` e leia estas linhas:
    - `Registration: Unregistered`: Consulte [O Worker não está registrado](#the-worker-is-unregistered).
    - `Worker: Stopped` ou `Worker: Failed`: Rode `leapmux daemon worker start`.
    - `Hub:` mostra um endereço errado: [Registre o Worker novamente](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub) com o endereço correto.
    - `Connection: Disconnected`: Leia `Last error` e continue com a próxima verificação.
-4. **Na máquina:** Abra o endereço do Hub, por exemplo, com `curl -sI https://hub.example.com/`. Se não houver resposta, um firewall, um proxy ou o DNS da máquina bloqueia o acesso, ou o Hub não está em execução. A máquina precisa de conexões de saída para a porta do Hub e de nenhuma conexão de entrada.
+4. **Na máquina:** Abra o endereço do Hub, por exemplo, com `curl -sI https://hub.example.com/`. Se não houver resposta, um firewall, um proxy ou o DNS da máquina bloqueia o acesso, ou o Hub não está em execução. A máquina precisa de conexões de saída para a porta do Hub e não precisa de nenhuma conexão de entrada.
 5. **Na máquina:** Rode `leapmux daemon worker logs -n 100` e procure a última mensagem nesta tabela.
 
 | O que o log informa | Causa | O que fazer |
 | --- | --- | --- |
-| `connection refused`, `no such host` ou um tempo limite esgotado | A máquina não consegue acessar o Hub. | Faça a verificação 4. Se o Hub escuta somente em `127.0.0.1`, as outras máquinas precisam do [endereço do proxy](/docs/self-hosting/reverse-proxy/) dele. |
+| `connection refused`, `no such host` ou tempo limite esgotado | A máquina não consegue acessar o Hub. | Faça a verificação 4. Se o Hub escuta somente em `127.0.0.1`, as outras máquinas precisam do [endereço do proxy](/docs/self-hosting/reverse-proxy/) dele. |
 | `x509: certificate …` | A máquina não confia no certificado do Hub. | Use um certificado público ou adicione a sua própria autoridade certificadora ao sistema da máquina. |
 | `HTTP 401` ou `HTTP 403` | O Hub não conhece o Worker, ou um proxy o recusa. | Consulte [HTTP 401 ou HTTP 403](#http-401-or-http-403). |
-| `HTTP 426 Upgrade Required` | O proxy não encaminha conexões WebSocket. | Encaminhe as conexões abaixo de `/ws/`. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
+| `HTTP 426 Upgrade Required` | O proxy não encaminha conexões WebSocket. | Encaminhe as conexões sob `/ws/`. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
 | `disconnected from hub, reconnecting...` repetidamente, sempre após o mesmo intervalo | O proxy fecha cedo demais as conexões sem atividade. | Defina o tempo limite dele como um minuto ou mais. |
 | `the hub refused this worker's public keys` | O Hub tem outras chaves para este Worker. | Consulte [O Hub recusou as chaves](#the-hub-refused-the-keys-of-a-worker). |
 | `the hub reports that this worker was deleted` | Alguém removeu o Worker. | [Registre-o](/docs/machines/outbound-worker/) com uma nova chave. |
@@ -109,7 +109,7 @@ Se o comando mostrar um erro, o problema está na sua configuração de SSH, e n
 
 ### O LeapMux Desktop não pede uma senha {#leapmux-desktop-does-not-ask-for-a-password}
 
-Abra **Preferences → Desktop → Interactive SSH authentication**. A parte **Diagnostics** mostra o que o LeapMux encontrou.
+Abra **Preferences → Desktop → Interactive SSH authentication**. A seção **Diagnostics** mostra o que o LeapMux encontrou.
 
 - **As perguntas estão desativadas:** Ative **Enable interactive SSH prompts**. Verifique também se **Require non-interactive SSH only** está desativado nas opções da máquina.
 - **O OpenSSH é anterior à versão 8.5:** Atualize o OpenSSH e clique em **Refresh**.

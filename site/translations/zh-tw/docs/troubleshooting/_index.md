@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 請在下列其中一個表格中找到您看到的情況，並執行旁邊列出的檢查。接著按一下該情況，即可開啟對應的解決方法。這些檢查都不會變更您的環境。
@@ -16,11 +16,11 @@ source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
 
 | 看到的情況 | 優先檢查 |
 | --- | --- |
-| [launcher 顯示「No agents available」，或未列出您的代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中開啟終端機分頁，並在其中啟動您的代理程式，例如執行 `claude`。 |
+| [Launcher 顯示「No agents available」，或未列出您的代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中開啟終端機分頁，並在其中啟動您的代理程式，例如執行 `claude`。 |
 | [關閉視窗後，代理程式停止執行](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | **Preferences → Desktop** 中的 **Menu bar icon**（macOS）或 **Tray icon** 是否已啟用？ |
 | [傳送訊息後，代理程式沒有任何動作](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | 查看 composer（聊天的訊息輸入框）上方。代理程式是否正在向您提問，或佇列是否已暫停？ |
 | [**Workers** 區段中的機器顯示紅點](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | 機器是否已開機、處於喚醒狀態，並已連線至網路？ |
-| [LeapMux Desktop 無法連線](/docs/troubleshooting/desktop-app/) | 閱讀 **Connect** 按鈕下方的訊息。 |
+| [LeapMux Desktop 無法連線](/docs/troubleshooting/desktop-app/) | 查看 **Connect** 按鈕下方的訊息。 |
 
 ## 尋找對應的頁面 {#find-the-right-page}
 
@@ -32,7 +32,7 @@ flowchart TD
   Open -- "無法登入" --> Auth["登入與資料"]
   Open -- "是" --> Machine{"機器是否已連線？"}
   Machine -- "否" --> Network["機器與網路"]
-  Machine -- "是" --> What{"什麼無法正常運作？"}
+  Machine -- "是" --> What{"哪個部分無法正常運作？"}
   What -- "代理程式或終端機" --> Agents["代理程式與終端機"]
   What -- "artifact 或其預覽" --> Artifacts["Artifact"]
 
@@ -48,7 +48,7 @@ flowchart TD
 
 ## 確認要檢查哪一台機器 {#know-which-machine-to-check}
 
-LeapMux 有三個元件，可以分別在三台不同的電腦上執行。只有在正確的電腦上進行檢查，檢查才有用。
+LeapMux 有 3 個元件，可以分別在 3 台不同的電腦上執行。只有在正確的電腦上檢查才有效。
 
 | 元件 | 作用 | 執行位置 |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ LeapMux 有三個元件，可以分別在三台不同的電腦上執行。只有
 | Worker | 執行您的代理程式與終端機 | 存放程式碼的機器 |
 | Hub | 連接應用程式與 Worker，並保存您的帳號 | 伺服器 |
 
-以 Solo 模式使用 LeapMux Desktop，或使用 `leapmux up` 時，這三個元件都在同一台電腦上執行。
+以 Solo 模式使用 LeapMux Desktop，或使用 `leapmux up` 時，這 3 個元件都在同一台電腦上執行。
 
 如果您已有 [`leapmux` 命令](/docs/cli/cli-guide/)，請先在您面前的電腦上執行 `leapmux doctor`。此命令會檢查 Hub、您的登入狀態、各台機器的金鑰，以及每台已連線的機器。LeapMux 的終端機分頁已經提供此命令，但 LeapMux Desktop 的 `.AppImage` 版本除外。
 
@@ -68,12 +68,12 @@ LeapMux 有三個元件，可以分別在三台不同的電腦上執行。只有
 
 | 看到的情況 | 優先檢查 |
 | --- | --- |
-| [應用程式無法開啟](/docs/troubleshooting/desktop-app/#leapmux-desktop-does-not-open) | 在 macOS 與 Linux 上，從終端機啟動應用程式，並閱讀其輸出。 |
+| [應用程式無法開啟](/docs/troubleshooting/desktop-app/#leapmux-desktop-does-not-open) | 在 macOS 與 Linux 上，從終端機啟動應用程式，並查看其輸出。 |
 | [**Connect** 無法使用，且應用程式要求「完全取用磁碟」（Full Disk Access）權限](/docs/troubleshooting/desktop-app/#the-start-screen-asks-for-full-disk-access-macos) | 開啟「系統設定」→「隱私權與安全性」→「完全取用磁碟」（System Settings → Privacy & Security → Full Disk Access）。LeapMux Desktop 是否已啟用？ |
 | [「the data directory is in use by another instance」](/docs/troubleshooting/desktop-app/#the-start-screen-says-the-data-directory-is-in-use-by-another-instance) | `leapmux daemon solo status` |
 | [「cannot reach Hub」](/docs/troubleshooting/desktop-app/#the-start-screen-says-cannot-reach-hub) | 在網頁瀏覽器中開啟相同的位址。 |
 | [應用程式開啟時連線至錯誤的 Hub](/docs/troubleshooting/desktop-app/#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub) | 在登入頁面上，查看「Hub:」後面的位址。 |
-| [Linux 上沒有系統匣圖示](/docs/troubleshooting/desktop-app/#the-tray-icon-does-not-appear-on-linux) | 閱讀 **Preferences → Desktop** 中 **Tray icon** 下方的訊息。 |
+| [Linux 上沒有系統匣圖示](/docs/troubleshooting/desktop-app/#the-tray-icon-does-not-appear-on-linux) | 查看 **Preferences → Desktop** 中 **Tray icon** 下方的訊息。 |
 | [您自己的終端機找不到 `leapmux`](/docs/troubleshooting/desktop-app/#a-terminal-says-that-leapmux-is-not-found) | 在 macOS 上，查看 **Preferences → Developer Tools** 中的 **Terminal** 欄。這台電腦的開關是否已啟用？ |
 
 ## 代理程式與終端機 {#agents-and-terminals}
@@ -82,15 +82,15 @@ LeapMux 有三個元件，可以分別在三台不同的電腦上執行。只有
 
 | 看到的情況 | 優先檢查 | 檢查位置 |
 | --- | --- | --- |
-| [launcher 中缺少某個代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任何已登入的電腦 |
-| [代理程式無法啟動](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 在終端機分頁中啟動相同的代理程式，並閱讀其錯誤訊息。 | 執行該代理程式的機器 |
+| [Launcher 中缺少某個代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任何已登入的電腦 |
+| [代理程式無法啟動](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 在終端機分頁中啟動相同的代理程式，並查看其錯誤訊息。 | 執行該代理程式的機器 |
 | [傳送給 ZCode 的第一則訊息失敗](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | 開啟 ZCode 桌面應用程式。您是否已在其中登入？ | 執行該代理程式的機器 |
 | [命令或 API 金鑰在您的終端機中可以使用，但在代理程式中無法使用](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | 在 LeapMux 的新終端機分頁中執行該命令。 | 執行該代理程式的機器 |
-| [分頁消失](/docs/workspace/tabs/#a-tab-is-gone) | 開啟分頁列的箭頭選單。**Reopen Closed Tab** 是否可以按下？ | 應用程式 |
-| [終端機不接受輸入，並顯示「Press Enter to restart」](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | shell 已結束。閱讀該訊息上方的內容。 | 應用程式 |
-| [launcher 中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任何已登入的電腦 |
+| [分頁消失](/docs/workspace/tabs/#a-tab-is-gone) | 開啟分頁列的箭頭選單。是否可以按一下 **Reopen Closed Tab**？ | 應用程式 |
+| [終端機不接受輸入，並顯示「Press Enter to restart」](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | shell 已結束。查看該訊息上方的內容。 | 應用程式 |
+| [Launcher 中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任何已登入的電腦 |
 | [`leapmux` 顯示「no Hub selected」](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | 出現錯誤的分頁或終端機 |
-| [「This Worker cannot run a browser」](/docs/self-hosting/worker-browser/) | 閱讀分頁中此訊息下方的原因。 | 應用程式 |
+| [「This Worker cannot run a browser」](/docs/self-hosting/worker-browser/) | 查看分頁中此訊息下方的原因。 | 應用程式 |
 
 ## 機器與網路 {#machines-and-network}
 
@@ -125,7 +125,7 @@ LeapMux 有三個元件，可以分別在三台不同的電腦上執行。只有
 | [Hub 拒絕您的密碼](/docs/troubleshooting/auth-and-data/#the-hub-refuses-my-password) | `leapmux admin user get <user>` | 管理員的電腦 |
 | [LeapMux 要求您建立第一位管理員](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | Hub 是新的嗎？如果不是，表示 Hub 是以空的資料目錄啟動的。 | 伺服器 |
 | [登入頁面沒有 **Sign Up** 連結](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | 管理員的電腦 |
-| [無法使用密碼金鑰](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Hub 的位址是否使用 HTTPS，且使用名稱而非 IP 位址？ | 應用程式 |
+| [無法使用密碼金鑰](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Hub 的位址是否使用 HTTPS，且使用主機名稱而非 IP 位址？ | 應用程式 |
 | [登入提供者無法運作，或缺少其按鈕](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理員的電腦 |
 | [命令或應用程式回報 `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | 執行該命令的電腦 |
 | [應用程式回報 `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 任何已登入的電腦 |
@@ -154,21 +154,21 @@ LeapMux 有三個元件，可以分別在三台不同的電腦上執行。只有
 | 看到的情況 | 優先檢查 | 檢查位置 |
 | --- | --- | --- |
 | [代理程式無法發布 artifact](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | 同一台機器上的終端機分頁 |
-| [CSV 或 TSV 表格顯示錯誤](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | 閱讀訊息中的記錄編號。 | 應用程式 |
+| [CSV 或 TSV 表格顯示錯誤](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | 查看訊息中的記錄編號。 | 應用程式 |
 | [「Cannot open the artifact link」](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | 您是否以建立該連結的帳號登入？ | 應用程式 |
-| [HTML 預覽維持靜態](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | 閱讀預覽上方的訊息。 | 應用程式 |
+| [HTML 預覽維持靜態](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | 查看預覽上方的訊息。 | 應用程式 |
 
 ## 請代理程式找出原因 {#ask-an-agent-to-find-the-cause}
 
 LeapMux 中的代理程式可以為您執行這些檢查。請在發生問題的機器上開啟代理程式，並傳送下列提示詞。請在最後一行描述問題。
 
-{{< copy-prompt label="請您的編碼代理程式診斷 LeapMux" >}}
+{{< copy-prompt label="請您的程式開發代理程式診斷 LeapMux" >}}
 請閱讀 https://leapmux.dev/docs/troubleshooting/index.md 並找出 LeapMux 未如預期運作的原因。只執行讀取資訊的命令，不要變更任何內容。請告訴我原因、證據與解決方法。問題是：
 {{< /copy-prompt >}}
 
 ## 尋找記錄檔 {#find-the-logs}
 
-| 執行的項目 | 讀取記錄檔的方式 |
+| 執行的項目 | 查看記錄檔的方式 |
 | --- | --- |
 | LeapMux Desktop | 按一下 **Menu** 按鈕（☰），選擇 **About LeapMux Desktop…**，然後按一下 **Open Log Folder**。[應用程式無法開啟時](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is)，請自行開啟該資料夾。 |
 | `leapmux up` | `leapmux daemon solo logs` |
@@ -183,7 +183,7 @@ LeapMux 中的代理程式可以為您執行這些檢查。請在發生問題的
 1. 等待該電腦上的代理程式與終端機完成工作，因為步驟 3 的重新啟動會停止這些代理程式與終端機。重新啟動 Hub 不會停止任何代理程式。
 2. 在[設定檔](/docs/self-hosting/configuration/#set-a-startup-option) `~/.config/leapmux/<mode>/<mode>.yaml` 中加入 `log_level: debug` 這一行。如果檔案不存在，請建立該檔案。
 3. 執行 `leapmux daemon <mode> restart`。
-4. 重複您先前的操作，然後再次閱讀記錄檔。
+4. 重複您先前的操作，然後再次查看記錄檔。
 5. 移除該行，並再次重新啟動。否則，LeapMux 會繼續寫入偵錯記錄。
 
 ## 回報問題 {#report-a-problem}
@@ -193,6 +193,6 @@ LeapMux 中的代理程式可以為您執行這些檢查。請在發生問題的
 1. 您執行的操作、您預期的結果，以及實際發生的情況。請複製完整的訊息原文。
 2. 版本。執行 `leapmux version`，或按一下 **Menu** 按鈕（☰），然後選擇 **About LeapMux Desktop…**；在網頁瀏覽器中則選擇 **About…**。
 3. 您的作業系統，以及執行 LeapMux 的方式：LeapMux Desktop、`leapmux up`、容器，或您自己的 Hub。
-4. 記錄檔中發生問題當時的部分。
+4. 記錄檔中問題發生前後的內容。
 
 任何人都可以閱讀 issue，因此請先移除密碼、權杖（token）與私人路徑。

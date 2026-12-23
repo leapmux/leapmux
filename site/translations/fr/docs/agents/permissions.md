@@ -1,6 +1,6 @@
 ---
 title: "Autorisations et approbations"
-description: "Découvrez ce qu’un nouvel agent fait sans demander votre accord, réglez la fréquence de ses demandes, et répondez à celles-ci, à ses questions et à ses plans."
+description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
 weight: 4
 source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
@@ -24,7 +24,7 @@ Si votre installation de Claude Code ou de GitHub Copilot refuse le mode indiqu�
 
 Chaque agent donne ses propres noms à ses modes. LeapMux ajoute deux raccourcis qui portent le même nom pour tous les agents dotés d’un tel mode : **Smart permissions** et **Bypass permissions**.
 
-| Choix | Ce qui s’exécute sans demande | Quand l’utiliser |
+| Choix | Ce qui s’exécute sans demander votre accord | Quand l’utiliser |
 | --- | --- | --- |
 | Un mode qui demande votre accord, comme **Default** ou **Manual** | Ce que les règles de l’agent autorisent | Vous voulez voir chaque action risquée. |
 | **Smart permissions** | Ce qu’une vérification de sécurité intégrée à l’agent juge sans danger | Vous voulez moins de demandes. |
@@ -45,7 +45,7 @@ Chaque agent donne ses propres noms à ses modes. LeapMux ajoute deux raccourcis
 - **Pendant une session :** sélectionnez le mode dans la barre d’état située sous le composer, ou ouvrez le menu **+**.
 - **Mode Plan :** sélectionnez-le comme les autres modes, ou appuyez sur `Shift+Tab` dans le composer. Cette combinaison ne fonctionne pas pour Qoder CLI, Hermes et Pi. Pour Hermes, saisissez `/plan` suivi de la tâche. Pi a besoin d’une [extension](/agents/pi/) pour sa commande `/plan`.
 
-Pour certains agents, le mode indique seulement la façon dont l’agent travaille, et un second paramètre détermine quand il demande votre accord. Le [tableau des modes de démarrage](#what-a-new-agent-can-do) affiche ce paramètre après le mode, comme **Approvals** pour Grok Build. Vous le trouvez sous **…** dans le launcher, et dans le menu **+** pendant une session. La barre d’état affiche uniquement le mode : elle ne vous indique donc pas que **Bypass permissions** est actif pour un tel agent.
+Pour certains agents, le mode indique seulement la façon dont l’agent travaille, et un second paramètre détermine quand il demande votre accord. Le [tableau des modes de démarrage](#what-a-new-agent-can-do) affiche ce paramètre après le mode, comme **Approvals** pour Grok Build. Vous le trouvez sous **…** dans le launcher, et dans le menu **+** pendant une session. La barre d’état affiche uniquement le mode : elle ne vous indique donc pas si **Bypass permissions** est actif pour un tel agent.
 
 Pour quitter **Bypass permissions**, modifiez le paramètre qui détermine quand l’agent demande votre accord. Pour la plupart des agents, il s’agit du mode. Pour un agent doté d’un second paramètre, il ne suffit pas de changer de mode : modifiez le second paramètre. Dans Codex, modifiez **Approval Policy** et aussi **Permissions**.
 
@@ -54,11 +54,11 @@ Pour quitter **Bypass permissions**, modifiez le paramètre qui détermine quand
 La demande **Permission required** apparaît au-dessus du composer, avec la commande ou la modification que l’agent veut effectuer. L’agent attend votre réponse.
 
 - Pour autoriser l’action, cliquez sur **Allow**. Si la demande propose **Once**, **Session** ou une durée plus longue, sélectionnez d’abord la durée de validité de votre approbation. L’agent peut enregistrer une approbation plus longue sous forme de règle dans sa propre configuration.
-- Pour refuser l’action, cliquez sur **Deny**. L’agent continue sans elle.
+- Pour refuser l’action, cliquez sur **Deny**. L’agent continue sans l’effectuer.
 - Pour refuser l’action et en donner la raison, saisissez la raison dans le composer, puis cliquez sur **Send Feedback**.
-- Pour arrêter plutôt le tour, cliquez sur le bouton carré **Interrupt** dans l’angle de la demande.
+- Si vous préférez arrêter le tour, cliquez sur le bouton carré **Interrupt** dans l’angle de la demande.
 
-À côté de ces boutons, de nombreuses demandes affichent un signe moins, **Smart** et **Bypass**. **Smart** et **Bypass** donnent votre approbation et changent en même temps le mode de la session. Le signe moins (**Unchanged**) conserve le mode.
+À côté de ces boutons, de nombreuses demandes affichent un signe moins, **Smart** et **Bypass**. **Smart** et **Bypass** changent le mode de la session en même temps que votre approbation. Le signe moins (**Unchanged**) conserve le mode.
 
 Si un agent n’offre aucun moyen de refuser une action, LeapMux affiche **Cancel**. Ce bouton refuse l’action et met fin au tour.
 
@@ -69,7 +69,7 @@ Si un agent n’offre aucun moyen de refuser une action, LeapMux affiche **Cance
 Sélectionnez une option ou saisissez une réponse dans le composer, puis cliquez sur **Submit**. Si une question n’accepte qu’une seule option, votre texte remplace l’option. Si elle accepte plusieurs options, l’agent reçoit votre texte en plus de celles-ci.
 
 - **YOLO** répond à chaque question en attente par « Go with the recommended option. » (suivre l’option recommandée).
-- **Stop** refuse de répondre.
+- **Stop** vous permet de refuser de répondre.
 
 Certaines questions n’arrêtent pas l’agent. Une ligne au-dessus du composer indique alors que l’agent a posé une question. Cliquez sur **Answer** lorsque vous voulez y répondre. **Skip** ferme la question sans réponse.
 

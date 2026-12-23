@@ -2,7 +2,7 @@
 title: "LeapMux 與 cmux"
 description: "比較 LeapMux 與 cmux（用於終端機、代理程式聊天與瀏覽器分頁的原生 Mac 應用程式）：支援的平台、遠端機器，以及各自更適合的使用情境。"
 weight: 4
-source_blob: 12ec2ee2a4092b00da7d492600730e42ebed4c97
+source_blob: 11ed6bd1b454d5497b9892908938709ee372de9a
 ---
 
 cmux 是原生的 Mac 應用程式，包含終端機、代理程式聊天與 Chromium 瀏覽器分頁。LeapMux 以另一種方式完成類似的工作：LeapMux 是具有網頁介面的伺服器，可在 macOS、Linux 與 Windows 上執行。
@@ -24,7 +24,7 @@ LeapMux 將介面與機器分開。桌面應用程式與任何瀏覽器都使用
 ## 適合選擇 cmux 的情況 {#choose-cmux-when}
 
 - 您使用 Mac，並希望使用原生應用程式。cmux 以 Swift 撰寫，採用 Rust 核心，並會讀取您的 Ghostty 設定。
-- 您希望在 Mac 上使用瀏覽器分頁，並搭配 Chrome 擴充功能，以及您自己的 Chrome 中的 Cookie。LeapMux 在代理程式所在的機器上執行瀏覽器，且不會匯入 Cookie。
+- 您希望在 Mac 上使用瀏覽器分頁，並搭配 Chrome 擴充功能，以及您自己的 Chrome 中的 cookie。LeapMux 在代理程式所在的機器上執行瀏覽器，且不會匯入 cookie。
 - 您希望立即看出哪個窗格需要您處理。cmux 會以外框標示該窗格。LeapMux 則會在分頁上顯示圓點，並在左側邊欄列出等待您處理的分頁。
 - 您希望由廠商代管執行代理程式的機器。cmux 販售雲端機器，LeapMux 則不提供任何代管服務。
 - 您需要 iPhone 應用程式。cmux 的應用程式處於 Beta 階段。LeapMux 沒有手機應用程式，但可以在手機的瀏覽器中使用。

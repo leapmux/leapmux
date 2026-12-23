@@ -27,7 +27,7 @@ Dans le formulaire **Connect SSH Host**, cliquez sur **Advanced Options**. Pour 
 
 ## Transport {#transport}
 
-Le transport est la liaison entre la machine et le Hub, c’est-à-dire le composant de LeapMux qui transmet les messages. **Auto** utilise toujours **SSH bridge**.
+Le transport est la liaison entre la machine et le Hub, le composant de LeapMux qui transmet les messages. **Auto** utilise toujours **SSH bridge**.
 
 | | **SSH bridge** | **Direct** |
 | --- | --- | --- |
@@ -36,13 +36,13 @@ Le transport est la liaison entre la machine et le Hub, c’est-à-dire le compo
 | Lorsque la passerelle est éteinte | Vous ne pouvez pas accéder à la machine | Vous pouvez toujours accéder à la machine |
 | Après **Disconnect SSH** | La machine est hors ligne | La machine reste en ligne |
 
-Choisissez **Direct** lorsque vous utilisez un Hub sur un serveur, que la machine peut ouvrir l’adresse de ce Hub et que vous voulez accéder à la machine lorsque la passerelle est éteinte.
+Choisissez **Direct** lorsque vous utilisez un Hub sur un serveur, que la machine peut accéder à l’adresse de ce Hub et que vous voulez accéder à la machine lorsque la passerelle est éteinte.
 
 ### Transport Direct en mode Solo {#direct-in-solo-mode}
 
 En mode Solo, conservez **Auto**. Le Hub s’exécute alors sur votre propre ordinateur : vous ne pouvez donc pas accéder à la machine lorsque cet ordinateur est éteint. **Direct** n’y change rien.
 
-Si vous voulez tout de même utiliser **Direct**, donnez d’abord à votre ordinateur une adresse que la machine peut ouvrir :
+Si vous voulez tout de même utiliser **Direct**, donnez d’abord à votre ordinateur une adresse à laquelle la machine peut accéder :
 
 1. [Ajoutez une adresse réseau](/docs/machines/phone-and-other-devices/) à laquelle la machine peut accéder. Choisissez une seule adresse, et non **All interfaces**.
 2. Si vous utilisez `leapmux up`, ou si vous avez ajouté plusieurs adresses, ouvrez **Preferences → Administration → General**. Dans **Public base URL**, indiquez l’adresse destinée à la machine, par exemple `http://192.168.1.20:4327`.

@@ -260,7 +260,7 @@ LeapMux keeps its files for your operating system account below five folders:
 | `<data>/lifecycle/` | Locks and the state of the running service. Do not edit it. |
 | `<state>/<mode>/service.yaml` | The saved settings of the service |
 | `<state>/<mode>/logs/` | The logs of the current start and the ten before it |
-| `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it when the registration succeeds, or when the Hub refuses the key. |
+| `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it when the registration succeeds, or when the Hub refuses the registration. |
 | `<state>/<mode>/cross-worker-pins.json` | The keys of other Workers that this Worker trusts |
 | `<runtime>/…/hub.sock`, `endpoints.json` | The local socket of a running service and its addresses |
 

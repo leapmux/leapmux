@@ -17,10 +17,10 @@ source_blob: 3ed0e788b9a1e3a7cdcc1988ed019591c998b275
 在以 Solo 模式執行 LeapMux 的電腦上，請略過本區段。在該電腦上執行這些命令不需要登入。
 
 {{< callout type="warning" >}}
-新的登入會取代先前為同一個 Hub 儲存的登入資料及其權限。如果您登入時只使用 `admin:` 權限，其他 `leapmux` 命令就會無法運作。因此，請如下所示，將管理員的登入資料存放在專用的資料夾中。
+新的登入會取代先前為同一個 Hub 儲存的登入資訊及其權限。如果您登入時只使用 `admin:` 權限，其他 `leapmux` 命令就會無法運作。因此，請如下所示，將管理員的登入資訊存放在專用的資料夾中。
 {{< /callout >}}
 
-1. 在 LeapMux 以外的 shell 中，建立第二個命令，讓該命令有自己的設定與登入資料。若要保留此命令，請將這一行加入 shell 設定檔：
+1. 在 LeapMux 以外的 shell 中，建立第二個命令，讓該命令有自己的設定與登入資訊。若要保留此命令，請將這一行加入 shell 設定檔：
 
    ```bash
    alias leapmux-admin='LEAPMUX_CONTROL_CONFIG_DIR=~/.leapmux-admin leapmux'
@@ -43,9 +43,9 @@ source_blob: 3ed0e788b9a1e3a7cdcc1988ed019591c998b275
 
 在沒有網頁瀏覽器的電腦上，請在步驟 2 中加入 `--device-code`。命令會顯示位址與代碼，供您在其他裝置的瀏覽器中使用。
 
-本頁其餘部分寫作 `leapmux admin`。如果您建立了第二個命令，請使用 `leapmux-admin admin`。
+本頁其餘部分的命令都寫成 `leapmux admin`。如果您建立了第二個命令，請使用 `leapmux-admin admin`。
 
-`leapmux admin` 會拒絕在 LeapMux 的分頁中執行，以避免代理程式意外管理 Hub。請勿將管理員的登入資料儲存在執行代理程式的帳號下，因為代理程式可以讀取該帳號的檔案。
+`leapmux admin` 會拒絕在 LeapMux 的分頁中執行，以避免代理程式意外管理 Hub。請勿將管理員的登入資訊儲存在執行代理程式的帳號下，因為代理程式可以讀取該帳號的檔案。
 
 ## 變更設定 {#change-a-setting}
 
@@ -55,7 +55,7 @@ leapmux admin settings get smtp
 leapmux admin settings set signup_enabled true
 ```
 
-包含多個欄位的設定使用 JSON。`set` 只會變更您寫出的欄位：
+包含多個欄位的設定使用 JSON。`set` 只會變更您指定的欄位：
 
 ```bash
 leapmux admin settings set smtp '{"host": "smtp.example.com", "from_address": "leapmux@example.com"}'
@@ -96,7 +96,7 @@ Hub 一定會保留至少一位管理員，並會拒絕移除最後一位管理�
 ## 重設密碼 {#reset-a-password}
 
 {{< callout type="warning" >}}
-這項操作會結束該使用者的所有工作階段、使所有應用程式認證資訊失效，並刪除所有密碼金鑰。如果您重設自己的密碼，您自己的登入也會結束。
+這項操作會結束該使用者的所有工作階段、使所有應用程式認證資訊失效，並刪除所有密碼金鑰。如果您重設自己的密碼，您自己也會被登出。
 {{< /callout >}}
 
 ```bash
@@ -112,7 +112,7 @@ leapmux admin user reset-password alice
 | 結束單一工作階段 | `leapmux admin session revoke <session>` |
 | 結束某位使用者的所有工作階段，並使其所有應用程式認證資訊失效 | `leapmux admin session revoke-user alice` |
 | 使單一應用程式認證資訊或服務權杖失效 | `leapmux admin api-token revoke <token>` |
-| 使委派權杖失效，也就是單一 Worker 上各分頁的認證資訊 | `leapmux admin delegation-token revoke <token>` |
+| 使委派權杖（單一 Worker 上各分頁的認證資訊）失效 | `leapmux admin delegation-token revoke <token>` |
 | 移除 Worker | `leapmux admin worker deregister <worker>` |
 | 取消未使用的註冊金鑰 | `leapmux admin worker reg-key revoke <key>` |
 | 刪除帳號 | `leapmux admin user delete alice` |
@@ -127,16 +127,16 @@ leapmux admin user reset-password alice
 
 CI 工作等指令碼無法透過瀏覽器登入。管理員可以使用 `leapmux admin api-token issue` 為指令碼核發權杖。
 
-如需這些命令，請參閱「從 CI 執行代理程式」中的[建立權杖](/docs/guides/run-in-ci/#1-create-a-token)。變更帳號、名稱與權限後，這些命令適用於所有指令碼。這些命令使用自己的登入，因為 `leapmux-admin` 只有 `admin:` 權限，而登入無法核發權限範圍超過自身的權杖。
+如需這些命令，請參閱「從 CI 執行代理程式」中的[建立權杖](/docs/guides/run-in-ci/#1-create-a-token)。變更帳號、名稱與權限後，這些命令適用於所有指令碼。這些命令使用自己的登入資訊，因為 `leapmux-admin` 只有 `admin:` 權限，而登入資訊無法核發權限範圍超過自身的權杖。
 
 請注意下列規則：
 
 - **帳號：**\ 權杖只能存取自身帳號的 Worker 與 workspace。`ci-bot` 等新帳號沒有 Worker，因此其權杖無法存取任何項目。請先以該帳號註冊 Worker。
-- **有效時間：**\ 請一律設定 `--ttl`，也就是以秒為單位的有效時間。權杖不會自動續期。帳號設定新密碼時，權杖就會失效。如果沒有 `--ttl`，權杖的有效時間等於您自己的登入剩餘的最長有效時間，最多 {{< duration absolute-cap >}}。只有在 Solo 模式下，沒有 `--ttl` 的權杖有效時間才是 {{< duration access-token >}}，並附有供 [OAuth API](/docs/reference/oauth-api/#refresh-a-token) 使用的重新整理權杖（refresh token）。
+- **有效期間：**\ 請一律設定 `--ttl`，也就是以秒為單位的有效期間。權杖不會自動續期。帳號設定新密碼時，權杖就會失效。如果沒有 `--ttl`，權杖的有效期間等於您自己的登入資訊剩餘的最長有效期間，最多 {{< duration absolute-cap >}}。只有在 Solo 模式下，沒有 `--ttl` 的權杖有效期間才是 {{< duration access-token >}}，並附有供 [OAuth API](/docs/reference/oauth-api/#refresh-a-token) 使用的重新整理權杖（refresh token）。
 - **權限：**\ 請只允許指令碼需要的權限。如需各項權限的說明，請參閱[應用程式授權](/docs/self-hosting/app-authorization/)。如果沒有 `--scope`，權杖會取得除了 `admin:` 權限與 `worker:setup` 以外的所有權限。
 - **使用：**\ 指令碼使用 `leapmux auth login --hub <url> --with-token` 登入。此命令會從標準輸入讀取權杖。
 - **結束：**\ 指令碼不得執行 `leapmux auth logout`，因為這會使 Hub 上的權杖失效。
-- **管理工作：**\ 請勿規劃在指令碼中使用 `leapmux admin` 命令。這些命令需要權限提升，而且必須由人員在瀏覽器中確認。對於所有服務權杖，Hub 都會拒絕[其中六個命令](/docs/security/authentication/#elevation-on-the-command-line)。
+- **管理工作：**\ 請勿在指令碼中使用 `leapmux admin` 命令。這些命令需要權限提升，而且必須有人在瀏覽器中確認。對於所有服務權杖，Hub 都會拒絕[其中 6 個命令](/docs/security/authentication/#elevation-on-the-command-line)。
 
 如果 Hub 可以傳送電子郵件，帳號的擁有者會在每次核發新權杖時收到通知。
 
@@ -148,7 +148,7 @@ leapmux admin network status
 ```
 
 - `worker list` 會顯示所有人的 Worker。狀態 `active` 表示 Worker 已註冊。`ONLINE` 欄會顯示 Worker 目前是否已連線，`LAST SEEN` 則會顯示上次連線的時間。
-- `network status` 會顯示 Hub 接聽的每個位址與該位址的來源。如果 Hub 無法開啟該位址，也會顯示錯誤。
+- `network status` 會顯示 Hub 接聽的每個位址與該位址的來源。如果 Hub 無法接聽該位址，也會顯示錯誤。
 
 ## 變更人機驗證與速率限制 {#change-the-captcha-and-the-rate-limits}
 
@@ -165,7 +165,7 @@ leapmux admin rate-limit list
 leapmux admin rate-limit set login_anonymous --max-attempts 5 --window 900
 ```
 
-`set` 不會啟用您已停用的限制。若要啟用，請使用 `leapmux admin rate-limit enable <operation>`。如需每項限制計算哪些項目的說明，請參閱[設定選項參考資料](/docs/self-hosting/configuration-reference/)。
+`set` 不會啟用您已停用的限制。若要啟用，請使用 `leapmux admin rate-limit enable <operation>`。若要了解每項限制計算哪些項目，請參閱[設定選項參考資料](/docs/self-hosting/configuration-reference/)。
 
 ## ID 的寫法 {#how-to-write-an-id}
 

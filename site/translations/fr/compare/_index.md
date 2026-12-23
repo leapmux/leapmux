@@ -26,9 +26,9 @@ Un autre outil est préférable dans les cas suivants :
 
 - **Vous avez besoin d’une licence open source.** Les six outils en ont une pour leurs applications. LeapMux est un logiciel à code source disponible (source-available).
 - **Vous souhaitez une application native pour téléphone.** Orca, Herdr, cmux, T3 Code et Paseo en ont une ; celles d’Orca et de cmux sont en version bêta. LeapMux fonctionne dans le navigateur d’un téléphone.
-- **Vous souhaitez disposer des pull requests et d’un éditeur à côté de vos agents.** Orca, T3 Code et Paseo offrent les deux. LeapMux n’a ni l’un ni l’autre : c’est un agent ou `gh` qui ouvre la pull request.
+- **Vous souhaitez disposer de la gestion des pull requests et d’un éditeur à côté de vos agents.** Orca, T3 Code et Paseo offrent les deux. LeapMux n’a ni l’un ni l’autre : c’est un agent ou `gh` qui ouvre la pull request.
 - **Vous souhaitez un script de préparation pour chaque nouveau worktree.** Orca, T3 Code et Paseo en exécutent un. Orca et Paseo copient aussi des fichiers ignorés par Git, comme `.env`. LeapMux crée le worktree uniquement à partir de Git.
-- **Vous souhaitez un produit abouti, soutenu par une large communauté.** LeapMux est encore une préversion et change souvent.
+- **Vous souhaitez un produit abouti, soutenu par une large communauté.** LeapMux est un logiciel en préversion, et il change souvent.
 
 ## Le nombre d’agents {#the-number-of-agents}
 

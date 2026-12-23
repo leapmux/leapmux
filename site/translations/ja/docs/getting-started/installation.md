@@ -9,7 +9,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 このページでは、LeapMuxをコンピューターにインストールするすべての方法を説明します。インストールしてすぐに最初のエージェントを起動するには、「[クイックスタート](/docs/getting-started/quick-start/)」の手順に従ってください。
 
 - **LeapMux Desktop:** 専用のウィンドウで動作するアプリです。普段作業するコンピューターに適しています。
-- **`leapmux`コマンド:** LeapMuxがバックグラウンドで動作し、Webブラウザーから操作します。サーバーや、アプリを開いていなくてもエージェントを実行する必要があるコンピューターに適しています。
+- **`leapmux`コマンド:** LeapMuxがバックグラウンドで動作し、Webブラウザーから操作します。サーバーや、アプリを開いていなくてもエージェントを動作させる必要があるコンピューターに適しています。
 
 どちらも表示される画面は同じです。両者の比較については、「[構成を選ぶ](/docs/getting-started/choose-a-setup/)」を参照してください。
 
@@ -32,7 +32,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
 1. [`.dmg`ファイルをダウンロード](/download/#macos)して開きます。
-2. **LeapMux Desktop**を「アプリケーション」フォルダーにドラッグします。
+2. **LeapMux Desktop**を「アプリケーション」（Applications）フォルダーにドラッグします。
 
 [Homebrew](https://brew.sh/)を使う場合は、代わりに次のコマンドを実行します。
 
@@ -80,10 +80,10 @@ AppImageには`leapmux`コマンドが含まれていません。エージェン
 {{< screenshot src="launcher-view" alt="SoloとDistributedのカードとConnectボタンがある、LeapMux Desktopのスタート画面" caption="スタート画面。Soloでは、すべてがこのコンピューターで動作します。" >}}
 
 1. スタート画面で、**Solo**を選択したままにします。代わりにチームのLeapMuxサーバーを使う場合は、**Distributed**を選択し、サーバーのアドレスを入力します。
-2. macOSのSoloでは、ホームフォルダー内のフォルダーを読み取るために、フルディスクアクセスが必要です。**Open System Settings**をクリックし、**LeapMux Desktop**をオンにします。その後、LeapMuxは自動的に再起動します。この操作が終わるまで、**Connect**は無効のままです。
+2. macOSのSoloでは、ホームフォルダー内のフォルダーを読み取るために、フルディスクアクセス（Full Disk Access）が必要です。**Open System Settings**をクリックし、**LeapMux Desktop**をオンにします。その後、LeapMuxは自動的に再起動します。この操作が終わるまで、**Connect**は無効のままです。
 3. **Connect**をクリックします。
 
-LeapMuxは選択した内容を記憶します。後で変更するには、左上の**Menu**ボタンを開き、**Switch Mode…**\ を選択してください。
+LeapMuxは選択した内容を記憶します。後で変更するには、左上の**Menu**ボタンをクリックし、**Switch Mode…**\ を選択してください。
 
 macOSでは、アプリは普段使うターミナル用の`leapmux`コマンドをインストールしません。このコマンドを追加するには、**Preferences → Developer Tools**を開き、**Terminal**スイッチをオンにしてください。これらのツールについては、「[開発者ツールをセットアップする](/docs/cli/developer-tools/)」を参照してください。
 
@@ -103,7 +103,7 @@ macOSとLinuxでは、インストールスクリプトがプログラムをダ�
 
 {{< install-command kind="homebrew-cli" >}}
 
-Windowsの場合、またはスクリプトを使わない場合は、[アーカイブ](/download/#install-from-an-archive)を使ってください。
+Windowsの場合、またはスクリプトを使わない場合は、[アーカイブファイル](/download/#install-from-an-archive)を使ってください。
 
 インストールを確認します。
 
@@ -124,7 +124,7 @@ leapmux up
 LeapMuxが自動的に更新されることはありません。更新すると、その時点で作業中のエージェントは停止します。workspaceと会話は、通常はそのまま残ります。
 
 {{< callout type="warning" >}}
-LeapMuxはプレリリース版のソフトウェアです。新しいバージョンが、古いバージョンのデータベースを読み取れないことがあります。会話が必要な場合は、更新する前に、LeapMuxを終了するか`leapmux down`を実行し、`~/.local/share/leapmux/solo`フォルダーをコピーしてください。Windowsでは、`%LOCALAPPDATA%\leapmux\data\solo`フォルダーです。
+LeapMuxはプレリリース版のソフトウェアです。新しいバージョンが、古いバージョンのデータベースを読み取れないことがあります。会話を残しておきたい場合は、更新する前に、LeapMuxを終了するか`leapmux down`を実行し、`~/.local/share/leapmux/solo`フォルダーをコピーしてください。Windowsでは、`%LOCALAPPDATA%\leapmux\data\solo`フォルダーです。
 {{< /callout >}}
 
 - **LeapMux Desktop:** アプリを終了し、最新のインストーラーをダウンロードして、古いバージョンに上書きインストールします。Homebrewを使う場合は、`brew upgrade`を実行します。
@@ -144,7 +144,7 @@ Homebrewの各パッケージは、1つのリリースチャンネルに属し�
 1. LeapMuxが専用のフォルダー以外に保存したものを削除します。
    - **Developer Tools:** **Preferences → Developer Tools**で、**Terminal**と**Coding agents**をオフにします。
    - **Start at login:** LeapMux Desktopで**Preferences → Desktop**を開き、**Start at login**をオフにします。ほかのコンピューターでも同じアカウントを使っている場合は、先に設定の横にある**Override on This Device**を選択します。こうすると、ほかのコンピューターの設定は変わりません。
-   - **保存されたSSHのパスワードとパスフレーズ:** macOSのキーチェーンなど、オペレーティングシステムのパスワードストアで、`LeapMux SSH Credentials`の項目を削除します。
+   - **保存されたSSHのパスワードとパスフレーズ:** macOSのキーチェーン（Keychain）など、オペレーティングシステムのパスワードストアで、`LeapMux SSH Credentials`の項目を削除します。
 2. `leapmux up`を使っている場合は、LeapMuxを停止し、バックグラウンドサービスを削除します。
 
    ```sh
@@ -153,7 +153,7 @@ Homebrewの各パッケージは、1つのリリースチャンネルに属し�
    ```
 
 3. LeapMux Desktopを終了し、プログラムを削除します。
-   - **macOS:** **LeapMux Desktop**をゴミ箱に移動します。
+   - **macOS:** **LeapMux Desktop**をゴミ箱（Trash）に移動します。
    - **Windows:** Windowsの設定で**LeapMux Desktop**をアンインストールします。
    - **DebianとUbuntu:** `sudo apt remove leapmux-desktop`を実行します。
    - **`.AppImage`:** ファイルを削除します。

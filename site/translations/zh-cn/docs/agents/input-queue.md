@@ -1,9 +1,9 @@
 ---
-title: "消息的排队、定时与引导"
-description: "在智能体工作时发送消息：将消息插入正在运行的轮次、加入队列留给下一轮次、定时发送、暂停队列，以及处理发送失败的消息。"
+title: "消息排队、定时发送与引导智能体"
+description: "在智能体工作时发送消息：将消息插入正在运行的轮次、加入队列等待下一轮次、定时发送、暂停队列，以及处理发送失败的消息。"
 type: docs
 weight: 3
-source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
+source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 ---
 
 智能体工作时，也可以向它发送消息。本页说明智能体何时读取这些消息，以及如何改变读取时机。
@@ -15,7 +15,7 @@ source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
 | 在特定时间 | 点击 **Send** 旁边的日历按钮 |
 | 仅在您允许之后 | 点击 **Pause Queue** |
 
-以上是默认按键。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了其他设置对应的按键。
+以上是默认按键。更改 composer 设置后对应的按键，请参阅[键盘快捷键](/docs/preferences/keyboard-shortcuts/)。
 
 ## 在智能体工作时发送消息 {#send-a-message-while-the-agent-works}
 
@@ -23,11 +23,11 @@ source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
 
 “引导”智能体是指将消息插入正在运行的轮次。智能体会在下一步读取该消息，并且不会丢失已有的工作。需要纠正智能体或补充细节时，可以引导智能体。
 
-“输入队列”是等待中的消息的列表。上一个轮次结束后，如果智能体没有正在运行的后台任务，第一条消息就会启动新的轮次。可以用队列安排下一项任务。
+“输入队列”是等待中的消息列表。上一个轮次结束后，如果智能体没有正在运行的后台任务，第一条消息就会启动新的轮次。可以用队列安排下一项任务。
 
 1. 在智能体工作时输入消息。
 2. 如需引导智能体，请按 `⌘Enter` / `Ctrl+Enter`。消息会显示在聊天中。
-3. 如需改为将消息加入队列，请按 `⌥⌘Enter` / `Ctrl+Alt+Enter`。消息会显示在 composer 上方的列表中，并带有 **Queued** 标记。
+3. 如果不想引导智能体，而是想将消息加入队列，请按 `⌥⌘Enter` / `Ctrl+Alt+Enter`。消息会显示在 composer 上方的列表中，并带有 **Queued** 标记。
 
 composer 的 **+** 菜单中的 **Send and Steer** 可以互换这两组按键。关闭该选项后，`⌘Enter` / `Ctrl+Enter` 会将消息加入队列，而带有 `⌥` / `Alt` 的按键用于引导。
 
@@ -47,7 +47,7 @@ LeapMux 将队列保存在智能体所在的机器上。重新加载页面、在
 | **Move Up**、**Move Down** | 更改顺序。也可以拖动消息。 |
 | **Edit** | 将消息放回 composer，以便更改其文本或时间。 |
 | **Take Over** | 当队列中的某条消息已在某个 composer 中（例如在另一台设备上）时，取代 **Edit**。 |
-| **Delete** | 移除消息。需要点击两次。 |
+| **Delete** | 移除消息。点击后，再次点击以确认。 |
 
 composer 为空时，按 `⌘Enter` / `Ctrl+Enter` 会将智能体可以接收的第一条消息插入正在运行的轮次。如果队列已暂停，该按键会先恢复队列。如果该消息显示 **Preempt** 而不是 **Steer**，该按键的作用与 **Preempt** 相同。请参阅[消息显示 Preempt 而不是 Steer](#the-message-shows-preempt-and-not-steer)。
 
@@ -61,11 +61,11 @@ composer 为空时，按 `⌘Enter` / `Ctrl+Enter` 会将智能体可以接收�
 
 {{< screenshot src="schedule-send-popover" alt="弹出窗口，其中有 Send not earlier than 字段、日期和时间，以及 Clear Schedule、Cancel 和 Schedule 按钮" caption="时间采用浏览器的时区。" >}}
 
-消息会在队列中等待到指定时间。随后，它会加入其他等待中的消息，因此仍在运行的轮次会先结束。智能体所在的机器必须处于开机状态。如果届时机器已关闭，消息会在 LeapMux 重新在该机器上运行时发出。
+消息会在队列中等待到指定时间。随后，它会与其他等待中的消息一起排队，因此会先等仍在运行的轮次结束。智能体所在的机器必须处于开机状态。如果届时机器已关闭，消息会在 LeapMux 重新在该机器上运行时发出。
 
 ## 暂停和恢复队列 {#pause-and-resume-the-queue}
 
-如果想准备消息但暂不发送，请点击 **Pause Queue**。正在运行的轮次会继续，**Send** 按钮显示为 **Queue**，所有新消息都会等待。点击 **Resume Queue** 可重新启动队列。
+如果想准备消息但暂不发送，请点击 **Pause Queue**。正在运行的轮次会继续，**Send** 按钮显示为 **Queue**，所有新消息都会等待。点击 **Resume Queue** 可恢复队列。
 
 在以下情况下，LeapMux 会自动暂停队列，composer 上方的提示会说明原因：
 
@@ -75,37 +75,37 @@ composer 为空时，按 `⌘Enter` / `Ctrl+Enter` 会将智能体可以接收�
 - 某条消息没有送达智能体，或者可能没有送达。
 - 智能体需要重新登录。请参阅[恢复登录](#recover-a-login)。
 
-阅读原因，检查等待中的消息，然后点击提示中的 **Resume**。
+查看原因，检查等待中的消息，然后点击提示中的 **Resume**。
 
 ## 自动重试 {#automatic-retries}
 
 LeapMux 可以在出错后让智能体继续工作。这类请求会以定时消息的形式显示在队列中：
 
-- **Auto-retry (usage limit)：**\ 智能体已达到您的套餐的限额，并报告了限额的重置时间。消息会在该时间之后不久发出。
+- **Auto-retry (usage limit)：**\ 智能体已达到您的套餐限额，并报告了限额的重置时间。消息会在该时间之后不久发出。
 - **Auto-retry (server error)：**\ 模型服务的临时错误导致轮次结束。消息会在大约 10 秒后发出。如果继续出错，LeapMux 会延长等待时间，最长约 3 分钟。
 
 可以像处理自己的消息一样编辑或删除这类消息。轮次成功后，该消息会被移除。LeapMux 不限制重试次数。如果不希望智能体继续，请删除该消息。
 
 ## 来自其他智能体的消息 {#messages-from-other-agents}
 
-其他智能体可以使用 `leapmux agent send` 发送消息。聊天和队列会显示发送消息的标签页的图标和标题。可以移动和删除这类消息，也可以将其插入正在运行的轮次，但不能编辑。与您自己的消息一样，以 `/` 开头的消息会作为命令运行。
+其他智能体可以使用 `leapmux agent send` 发送消息。聊天和队列会显示发送方标签页的图标和标题。可以移动和删除这类消息，也可以将其插入正在运行的轮次，但不能编辑。与您自己的消息一样，以 `/` 开头的消息会作为命令运行。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
 ### 消息没有送达智能体 {#a-message-did-not-reach-the-agent}
 
-该消息显示 **Failed** 或 **Delivery uncertain**，其后的消息会等待。阅读消息中的错误，然后点击 **Retry**（圆形箭头）或删除该消息。
+该消息显示 **Failed** 或 **Delivery uncertain**，其后的消息会等待。查看消息中的错误信息，然后点击 **Retry**（圆形箭头）或删除该消息。
 
 **Delivery uncertain** 表示智能体可能已收到该消息。请先查看聊天，因为重试可能会再次发送该消息。LeapMux 会要求您确认这类重试。
 
-### 引导时发送的带文件消息仍在等待 {#a-message-with-a-file-waits-although-you-steered-it}
+### 用带文件的消息引导智能体，但消息仍在等待 {#a-message-with-a-file-waits-although-you-steered-it}
 
-以下智能体在轮次中只接受某些类型的文件。带有其他文件的消息会等待下一个轮次。
+以下智能体在轮次中只接受某些类型的文件。带有其他类型文件的消息会等到下一个轮次。
 
 - Claude Code、Grok Build、ZCode 和 Hermes 接受文本文件和图片。
 - Command Code 只接受文本文件。
 
-对于 ZCode 和 Hermes，LeapMux 会将引导时发送的图片保存在 Git worktree 根目录下的 `.leapmux/uploads/steer-images/` 中；如果不在 Git 仓库中，则保存在工作目录中。智能体随后读取该文件。
+对于 ZCode 和 Hermes，LeapMux 会将引导时发送的图片保存在 Git worktree 根目录下的 `.leapmux/uploads/steer-images/` 中；如果不在 Git 仓库中，则保存在工作目录下的同一路径中。智能体随后读取该文件。
 
 ### 消息显示 Preempt 而不是 Steer {#the-message-shows-preempt-and-not-steer}
 

@@ -10,11 +10,11 @@ Esta página muestra cómo añadir un proveedor, como GitHub o la cuenta de su e
 
 ## Antes de empezar {#before-you-start}
 
-- El Hub tiene una dirección con HTTPS, y el ajuste `public_url` contiene esa dirección. El proveedor devuelve a los usuarios a ella. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/).
+- El Hub tiene una dirección con HTTPS, y el ajuste `public_url` contiene esa dirección. El proveedor redirige a los usuarios a esa dirección. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/).
 - Usted es administrador, y su comando `leapmux` tiene una [sesión iniciada con permisos de administrador](/docs/self-hosting/admin-cli/#sign-in). Necesita `admin:settings`. Las preferencias no tienen ninguna página para los proveedores.
 - Puede registrar una aplicación en el proveedor.
 
-**Decida quién puede crear una cuenta.** De forma predeterminada, una persona necesita una cuenta que ya exista. Si cualquier persona del proveedor puede recibir una cuenta nueva, abra el registro de usuarios:
+**Decida quién puede crear una cuenta.** De forma predeterminada, un usuario necesita una cuenta que ya exista. Si cualquier usuario del proveedor puede obtener una cuenta nueva, abra el registro de usuarios:
 
 ```bash
 leapmux admin settings set signup_enabled true
@@ -26,7 +26,7 @@ Con el registro de usuarios cerrado, un proveedor funciona solo para los usuario
 
 El proveedor necesita la dirección de callback de LeapMux, y esa dirección contiene un ID que crea LeapMux. Por eso, primero se crea la aplicación con una dirección de callback temporal, que se corrige al final.
 
-1. Registre una aplicación en el proveedor. Elija una aplicación web. Si el formulario exige una dirección de callback, escriba `https://hub.example.com/` por ahora.
+1. Registre una aplicación en el proveedor. Seleccione una aplicación web. Si el formulario exige una dirección de callback, escriba `https://hub.example.com/` por ahora.
 2. Copie el ID de cliente y el secreto de cliente del proveedor.
 3. Añada el proveedor a su Hub con el comando correspondiente a su tipo. Reemplace los valores.
 
@@ -66,7 +66,7 @@ leapmux admin idp add --type oidc --name "Example SSO" \
    https://hub.example.com/auth/idp/<provider-id>/callback
    ```
 
-6. Abra la página de inicio de sesión de su Hub en una ventana privada del navegador. Muestra un botón para el proveedor. Haga clic en él e inicie sesión como una persona que tiene una cuenta en el Hub, o como una persona nueva si el registro de usuarios está abierto.
+6. Abra la página de inicio de sesión de su Hub en una ventana privada del navegador. Muestra un botón para el proveedor. Haga clic en él e inicie sesión como un usuario que tiene una cuenta en el Hub, o como un usuario nuevo si el registro de usuarios está abierto.
 
 El proveedor funciona de inmediato, sin reiniciar el Hub.
 
@@ -83,7 +83,7 @@ Para Google, Apple y OIDC, el Hub lee primero `<issuer-url>/.well-known/openid-c
 
 Puede añadir varios proveedores de un mismo tipo. Cada uno tiene su propio ID, su propio botón y su propia dirección de callback. Si define `--scopes`, conserve el ámbito de la dirección de correo electrónico.
 
-El Hub rechaza un inicio de sesión sin una dirección de correo electrónico verificada. Por tanto, un proveedor de OpenID Connect debe enviar el claim `email_verified` con el valor `true`, también con `--trust-email=false`. No todos los proveedores de empresa envían este claim, así que compruébelo primero.
+El Hub rechaza un inicio de sesión sin una dirección de correo electrónico verificada. Por tanto, un proveedor de OpenID Connect debe enviar el claim `email_verified` con el valor `true`, incluso con `--trust-email=false`. No todos los proveedores de empresa envían este claim, así que compruébelo primero.
 
 [`leapmux admin idp add`](/docs/reference/commands/admin/#leapmux-admin-idp-add) enumera todas las opciones.
 
@@ -99,15 +99,15 @@ El Hub rechaza un inicio de sesión sin una dirección de correo electrónico ve
 
 | | `--trust-email=true` | `--trust-email=false` |
 | --- | --- | --- |
-| La persona tiene una cuenta con la misma dirección verificada | El Hub vincula el proveedor a esa cuenta e inicia la sesión de la persona. | El Hub no vincula la cuenta. |
-| La persona es nueva, y el registro de usuarios está abierto | La persona elige un nombre de usuario. La dirección de la cuenta nueva se considera verificada. | La persona elige un nombre de usuario. Si el Hub puede enviar correo electrónico, la persona debe confirmar la dirección. |
-| La persona es nueva, y el registro de usuarios está cerrado | El Hub rechaza el inicio de sesión. | El Hub rechaza el inicio de sesión. |
+| El usuario tiene una cuenta con la misma dirección verificada | El Hub vincula el proveedor a esa cuenta e inicia la sesión del usuario. | El Hub no vincula la cuenta. |
+| El usuario es nuevo, y el registro de usuarios está abierto | El usuario elige un nombre de usuario. La dirección de la cuenta nueva se considera verificada. | El usuario elige un nombre de usuario. Si el Hub puede enviar correo electrónico, el usuario debe confirmar la dirección. |
+| El usuario es nuevo, y el registro de usuarios está cerrado | El Hub rechaza el inicio de sesión. | El Hub rechaza el inicio de sesión. |
 
 {{< callout type="warning" >}}
-Use `--trust-email=true` solo para un proveedor que realmente compruebe las direcciones de correo electrónico, como el de su propia empresa. Con un proveedor que no las comprueba, o en el que cualquiera puede crear una organización, un desconocido puede indicar la dirección de otra persona y entrar en la cuenta de esa persona.
+Use `--trust-email=true` solo para un proveedor que realmente compruebe las direcciones de correo electrónico, como el de su propia empresa. Con un proveedor que no las comprueba, o en el que cualquiera puede crear una organización, un desconocido puede indicar la dirección de otro usuario y entrar en la cuenta de ese usuario.
 {{< /callout >}}
 
-Una persona que ya inició sesión no puede añadir un proveedor en las preferencias. **Preferences → Account → Linked accounts** muestra los vínculos y solo permite quitarlos.
+Un usuario que ya inició sesión no puede añadir un proveedor en las preferencias. **Preferences → Account → Linked accounts** muestra los vínculos y solo permite quitarlos.
 
 ## Administrar los proveedores {#manage-providers}
 
@@ -141,13 +141,13 @@ Esta acción elimina todos los vínculos entre las cuentas y el proveedor. Un pr
 leapmux admin idp remove <provider-id>
 ```
 
-El Hub rechaza la operación cuando alguna persona no tiene otra forma de iniciar sesión. Dé primero una contraseña a cada una de estas personas, con [`leapmux admin user reset-password`](/docs/self-hosting/admin-cli/#reset-a-password). Con `--force`, el comando elimina el proveedor de todos modos, y estas personas se quedan sin acceso hasta que recuperen su cuenta o usted restablezca su contraseña.
+El Hub rechaza la operación cuando algún usuario no tiene otra forma de iniciar sesión. Dé primero una contraseña a cada uno de estos usuarios, con [`leapmux admin user reset-password`](/docs/self-hosting/admin-cli/#reset-a-password). Con `--force`, el comando elimina el proveedor de todos modos, y estos usuarios se quedan sin acceso hasta que recuperen su cuenta o usted restablezca su contraseña.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
 ### El proveedor muestra un error sobre la dirección de redirección {#the-provider-shows-an-error-about-the-redirect-address}
 
-La dirección de callback del proveedor es distinta de la que envía el Hub. Compare el esquema, el host, el puerto y el ID. `leapmux admin idp list` muestra el ID.
+La dirección de callback configurada en el proveedor es distinta de la que envía el Hub. Compare el esquema, el host, el puerto y el ID. `leapmux admin idp list` muestra el ID.
 
 Si la dirección empieza por `http://localhost`, el Hub no conoce su dirección pública. Defina `public_url` y vuelva a intentarlo:
 
@@ -167,15 +167,15 @@ Para Google y Apple, omita `--issuer-url`.
 
 ### La página muestra “sign-up is disabled; no existing account linked to this identity” {#the-page-says-sign-up-is-disabled-no-existing-account-linked-to-this-identity}
 
-Ninguna cuenta tiene la dirección de correo electrónico verificada de esta persona, y el registro de usuarios está cerrado. Realice una de estas acciones. En los dos últimos casos, el proveedor necesita `--trust-email=true`, y el Hub vincula la cuenta en el siguiente inicio de sesión.
+Ninguna cuenta tiene la dirección de correo electrónico verificada de este usuario, y el registro de usuarios está cerrado. Realice una de estas acciones. En los dos últimos casos, el proveedor necesita `--trust-email=true`, y el Hub vincula la cuenta en el siguiente inicio de sesión.
 
 - **Para todos los usuarios nuevos:** Abra el registro de usuarios con `leapmux admin settings set signup_enabled true`.
-- **Para una sola persona nueva:** Cree una cuenta con `leapmux admin user create <username> --email <address> --email-verified`.
+- **Para un solo usuario nuevo:** Cree una cuenta con `leapmux admin user create <username> --email <address> --email-verified`.
 - **Para una cuenta sin dirección de correo electrónico,** como la del primer administrador creado con `leapmux recover create-admin`: Añada la dirección con `leapmux admin user update <user> --email <address> --email-verified true`.
 
 ### La página indica que el proveedor no devolvió una dirección de correo electrónico {#the-page-says-that-the-provider-did-not-return-an-email-address}
 
-Falta el ámbito de la dirección de correo electrónico, o el proveedor no indica una dirección verificada para esta persona. Conserve `user:email` para GitHub, y `openid email` para los demás tipos. Un proveedor de OpenID Connect debe enviar además el claim `email_verified` con el valor `true`.
+Falta el ámbito de la dirección de correo electrónico, o el proveedor no indica una dirección verificada para este usuario. Conserve `user:email` para GitHub, y `openid email` para los demás tipos. Un proveedor de OpenID Connect debe enviar además el claim `email_verified` con el valor `true`.
 
 ### El inicio de sesión con Apple dejó de funcionar después de unos meses {#sign-in-with-apple-stopped-after-some-months}
 
@@ -183,10 +183,10 @@ El secreto de cliente caducó. Firme un token nuevo y [reemplace el secreto](#re
 
 ### Todos los inicios de sesión con un proveedor fallan después de cambiar la clave de cifrado {#every-sign-in-with-a-provider-fails-after-a-change-of-the-encryption-key}
 
-El Hub en ejecución no conoce la clave nueva. Reinicie el Hub. [Rotar la clave de cifrado](/docs/security/encryption-and-data/#rotate-the-encryption-key) contiene el orden correcto.
+El Hub en ejecución no conoce la clave nueva. Reinicie el Hub. La sección [Rotar la clave de cifrado](/docs/security/encryption-and-data/#rotate-the-encryption-key) indica el orden correcto.
 
 ## Páginas relacionadas {#related}
 
-- [Cuenta y aplicaciones conectadas](/docs/preferences/account/) muestra el inicio de sesión desde el punto de vista del usuario.
-- [Administrar un Hub en ejecución](/docs/self-hosting/admin-cli/) contiene los comandos para las cuentas y los ajustes.
-- [Autorización de aplicaciones](/docs/self-hosting/app-authorization/) trata la dirección contraria: programas que usan una cuenta de su Hub.
+- La página [Cuenta y aplicaciones conectadas](/docs/preferences/account/) muestra el inicio de sesión desde el punto de vista del usuario.
+- La página [Administrar un Hub en ejecución](/docs/self-hosting/admin-cli/) contiene los comandos para las cuentas y los ajustes.
+- La página [Autorización de aplicaciones](/docs/self-hosting/app-authorization/) trata la dirección contraria: programas que usan una cuenta de su Hub.

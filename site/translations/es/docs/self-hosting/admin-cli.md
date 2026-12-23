@@ -8,16 +8,16 @@ source_blob: 3ed0e788b9a1e3a7cdcc1988ed019591c998b275
 
 Esta página muestra las tareas habituales de un administrador. Todas usan `leapmux admin`, que actúa sobre un Hub en ejecución desde cualquier equipo.
 
-La aplicación ofrece una parte de estas tareas: **Preferences → Administration** permite cambiar los ajustes del Hub y sus [aplicaciones para todo el Hub](/docs/self-hosting/app-authorization/). Para las cuentas, las sesiones, los Workers de otras personas, los tokens y los proveedores de inicio de sesión se necesitan los comandos de esta página.
+La aplicación cubre parte de estas tareas: **Preferences → Administration** permite cambiar los ajustes del Hub y sus [aplicaciones para todo el Hub](/docs/self-hosting/app-authorization/). Para las cuentas, las sesiones, los Workers de otros usuarios, los tokens y los proveedores de inicio de sesión se necesitan los comandos de esta página.
 
-Si el Hub no se inicia o si ningún administrador puede iniciar sesión, consulte [Recuperar el acceso](/docs/self-hosting/recover/). Para obtener el primer administrador de un Hub nuevo, consulte [Crear el primer administrador](/docs/self-hosting/recover/#create-the-first-administrator).
+Si el Hub no se inicia o si ningún administrador puede iniciar sesión, consulte [Recuperar el acceso](/docs/self-hosting/recover/). Para crear el primer administrador de un Hub nuevo, consulte [Crear el primer administrador](/docs/self-hosting/recover/#create-the-first-administrator).
 
 ## Iniciar sesión {#sign-in}
 
 En el equipo que ejecuta LeapMux en modo Solo, omita esta sección. Allí los comandos no requieren iniciar sesión.
 
 {{< callout type="warning" >}}
-Un inicio de sesión nuevo reemplaza al que está guardado para el mismo Hub, junto con sus permisos. Si inicia sesión solo con permisos `admin:`, sus demás comandos `leapmux` dejan de funcionar. Por eso, guarde el inicio de sesión de administrador en una carpeta propia, como se muestra aquí.
+Un inicio de sesión nuevo reemplaza al que está guardado para el mismo Hub, junto con sus permisos. Si inicia sesión solo con permisos `admin:`, sus demás comandos `leapmux` dejan de funcionar. Por eso, guarde el inicio de sesión de administrador en una carpeta aparte, como se muestra aquí.
 {{< /callout >}}
 
 1. En un shell fuera de LeapMux, cree un segundo comando con sus propios ajustes y su propio inicio de sesión. Para conservarlo, añada la línea al archivo de inicio de su shell:
@@ -26,7 +26,7 @@ Un inicio de sesión nuevo reemplaza al que está guardado para el mismo Hub, ju
    alias leapmux-admin='LEAPMUX_CONTROL_CONFIG_DIR=~/.leapmux-admin leapmux'
    ```
 
-2. Inicie sesión con los permisos que necesite. Se abre su navegador web, y usted confirma allí:
+2. Inicie sesión con los permisos que necesite. Se abre su navegador web, y allí usted confirma el inicio de sesión:
 
    ```bash
    leapmux-admin auth login --hub https://hub.example.com \
@@ -61,7 +61,7 @@ Un ajuste con varios campos se escribe en JSON. `set` cambia solo los campos que
 leapmux admin settings set smtp '{"host": "smtp.example.com", "from_address": "leapmux@example.com"}'
 ```
 
-Indique los secretos con `set-secret`. El Hub cifra el secreto, y ningún comando vuelve a mostrarlo:
+Indique un secreto con `set-secret`. El Hub lo cifra, y ningún comando vuelve a mostrarlo:
 
 ```bash
 leapmux admin settings set-secret smtp '{"password": "<password>"}'
@@ -75,9 +75,9 @@ leapmux admin settings set-secret smtp '{"password": "<password>"}'
 leapmux admin user create alice --email alice@example.com
 ```
 
-El comando solicita una contraseña. Comunique esta contraseña a la persona y pídale que la cambie en **Preferences → Account**.
+El comando solicita una contraseña. Comunique esta contraseña al usuario y pídale que la cambie en **Preferences → Account**.
 
-- Si el Hub envía correo electrónico, añada `--email-verified` cuando sepa que la dirección es correcta. De lo contrario, la persona debe confirmarla en el primer inicio de sesión.
+- Si el Hub envía correo electrónico, añada `--email-verified` cuando sepa que la dirección es correcta. De lo contrario, el usuario debe confirmarla en el primer inicio de sesión.
 - Para crear otro administrador, añada `--admin`.
 
 En lugar de usar esta contraseña, los usuarios también pueden iniciar sesión con un [proveedor](/docs/self-hosting/sign-in-providers/), como GitHub.
@@ -96,21 +96,21 @@ Un Hub conserva siempre al menos un administrador. No permite quitar el último.
 ## Restablecer una contraseña {#reset-a-password}
 
 {{< callout type="warning" >}}
-Esta acción cierra todas las sesiones de la persona, revoca todas sus credenciales de aplicación y elimina todas sus llaves de acceso. Si restablece su propia contraseña, su propio inicio de sesión también deja de ser válido.
+Esta acción cierra todas las sesiones del usuario, revoca todas sus credenciales de aplicación y elimina todas sus llaves de acceso. Si restablece su propia contraseña, su propio inicio de sesión también deja de ser válido.
 {{< /callout >}}
 
 ```bash
 leapmux admin user reset-password alice
 ```
 
-El comando solicita la contraseña nueva. Los Workers de la persona siguen conectados, porque tienen credenciales propias.
+El comando solicita la contraseña nueva. Los Workers del usuario siguen conectados, porque tienen credenciales propias.
 
 ## Revocar el acceso {#end-access}
 
 | Tarea | Comando |
 | --- | --- |
 | Cerrar una sesión | `leapmux admin session revoke <session>` |
-| Cerrar todas las sesiones y revocar todas las credenciales de aplicación de una persona | `leapmux admin session revoke-user alice` |
+| Cerrar todas las sesiones y revocar todas las credenciales de aplicación de un usuario | `leapmux admin session revoke-user alice` |
 | Revocar una credencial de aplicación o un token de servicio | `leapmux admin api-token revoke <token>` |
 | Revocar un token de delegación, la credencial de las pestañas de un Worker | `leapmux admin delegation-token revoke <token>` |
 | Eliminar un Worker | `leapmux admin worker deregister <worker>` |
@@ -119,7 +119,7 @@ El comando solicita la contraseña nueva. Los Workers de la persona siguen conec
 
 Busque el ID con el comando `list` del mismo grupo, por ejemplo `leapmux admin session list --user alice`.
 
-`user delete` también elimina los workspaces de la persona y quita del Hub todos los Workers de esa persona. Los archivos de esas máquinas se conservan. Para eliminar a un administrador, añada `--force`.
+`user delete` también elimina los workspaces del usuario y quita del Hub todos los Workers de ese usuario. Los archivos de esas máquinas se conservan. Para eliminar a un administrador, añada `--force`.
 
 En caso de robo, siga las instrucciones de [Robo de un dispositivo](/docs/security/end-access/#a-device-was-stolen).
 
@@ -127,12 +127,12 @@ En caso de robo, siga las instrucciones de [Robo de un dispositivo](/docs/securi
 
 Un script, como un trabajo de CI, no puede iniciar sesión con un navegador. Un administrador emite un token para el script con `leapmux admin api-token issue`.
 
-[Crear un token](/docs/guides/run-in-ci/#1-create-a-token), en la página “Ejecutar agentes desde CI”, contiene los comandos. Sirven para cualquier script si cambia la cuenta, el nombre y los permisos. Usan un inicio de sesión propio, porque `leapmux-admin` tiene solo permisos `admin:`, y un inicio de sesión no puede emitir un token que permita más que él mismo.
+La sección [Crear un token](/docs/guides/run-in-ci/#1-create-a-token) de la página “Ejecutar agentes desde CI” contiene los comandos. Sirven para cualquier script si cambia la cuenta, el nombre y los permisos. Usan un inicio de sesión propio, porque `leapmux-admin` tiene solo permisos `admin:`, y un inicio de sesión no puede emitir un token que permita más que él mismo.
 
 Se aplican estas reglas:
 
 - **Cuenta:** Un token da acceso solo a los Workers y workspaces de su propia cuenta. Una cuenta nueva como `ci-bot` no tiene ningún Worker, por lo que su token no da acceso a nada. Primero, registre un Worker con esa cuenta.
-- **Duración:** Indique siempre `--ttl`, la duración en segundos. El token no se renueva por sí mismo. Una contraseña nueva para la cuenta lo invalida. Sin `--ttl`, dura lo que todavía pueda durar su propio inicio de sesión, con un máximo de {{< duration absolute-cap >}}. Únicamente en modo Solo, un token sin `--ttl` funciona durante {{< duration access-token >}} y tiene un token de actualización para la [API de OAuth](/docs/reference/oauth-api/#refresh-a-token).
+- **Duración:** Indique siempre `--ttl`, la duración en segundos. El token no se renueva automáticamente. Una contraseña nueva para la cuenta lo invalida. Sin `--ttl`, dura lo que todavía pueda durar el inicio de sesión de usted, con un máximo de {{< duration absolute-cap >}}. Únicamente en modo Solo, un token sin `--ttl` funciona durante {{< duration access-token >}} y tiene un token de actualización para la [API de OAuth](/docs/reference/oauth-api/#refresh-a-token).
 - **Permisos:** Permita solo lo que el script necesita. [Autorización de aplicaciones](/docs/self-hosting/app-authorization/) explica cada permiso. Sin `--scope`, el token recibe todos los permisos excepto los permisos `admin:` y `worker:setup`.
 - **Uso:** El script inicia sesión con `leapmux auth login --hub <url> --with-token`. Este comando lee el token de la entrada estándar.
 - **Fin:** El script no debe ejecutar `leapmux auth logout`, porque ese comando invalida el token en el Hub.
@@ -165,17 +165,17 @@ leapmux admin rate-limit list
 leapmux admin rate-limit set login_anonymous --max-attempts 5 --window 900
 ```
 
-`set` no activa un límite que usted haya desactivado. Para eso, use `leapmux admin rate-limit enable <operation>`. La página [Referencia de configuración](/docs/self-hosting/configuration-reference/) indica qué cuenta cada límite.
+`set` no activa un límite que usted haya desactivado. Para eso, use `leapmux admin rate-limit enable <operation>`. La página [Referencia de configuración](/docs/self-hosting/configuration-reference/) indica qué contabiliza cada límite.
 
 ## Cómo escribir un ID {#how-to-write-an-id}
 
-- **Un usuario:** el nombre de usuario, el ID o, como mínimo, los 4 primeros caracteres del ID. `username:<name>` e `id:<id>` admiten solo una de estas formas.
-- **Una aplicación, un proveedor de inicio de sesión o un token de API:** el ID, como mínimo sus 4 primeros caracteres, o el nombre.
-- **Un Worker, una sesión, una clave de registro o un token de delegación:** el ID o, como mínimo, sus 4 primeros caracteres. Aquí no se puede usar un nombre.
+- **Un usuario:** el nombre de usuario, el ID o los primeros caracteres del ID (4 como mínimo). `username:<name>` e `id:<id>` admiten solo una de estas formas.
+- **Una aplicación, un proveedor de inicio de sesión o un token de API:** el ID, los primeros caracteres del ID (4 como mínimo) o el nombre.
+- **Un Worker, una sesión, una clave de registro o un token de delegación:** el ID o sus primeros caracteres (4 como mínimo). Aquí no se puede usar un nombre.
 
 ## Páginas relacionadas {#related}
 
 - [`leapmux admin`](/docs/reference/commands/admin/) enumera todos los comandos y opciones.
-- [Recuperar el acceso](/docs/self-hosting/recover/) funciona sin un Hub en ejecución.
+- El procedimiento de [Recuperar el acceso](/docs/self-hosting/recover/) funciona sin un Hub en ejecución.
 - [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica por qué un comando abre el navegador.
-- [Administrar los Workers](/docs/self-hosting/managing-workers/) muestra cómo registrar un Worker desde un script y cómo eliminarlo.
+- La página [Administrar los Workers](/docs/self-hosting/managing-workers/) muestra cómo registrar un Worker desde un script y cómo eliminarlo.

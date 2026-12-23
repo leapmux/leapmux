@@ -27,7 +27,7 @@ No modo Solo, **Preferences → Account** mostra somente **Password** e **Sessio
 {{< screenshot src="login-page" alt="Página de login com o campo Username, a escolha entre Password e Passkey, o campo Password e o botão de login" caption="A página de login de um Hub." >}}
 
 1. Abra o endereço do seu Hub.
-2. Digite o seu nome de usuário e escolha **Password** ou **Passkey**. Quando o seu Hub oferece um provedor, como o GitHub ou o Google, você também pode usar o botão dele na parte superior.
+2. Digite o seu nome de usuário e escolha **Password** ou **Passkey**. Quando o seu Hub oferece um provedor, como o GitHub ou o Google, você pode usar o botão dele na parte superior em vez disso.
 3. Clique em **Sign In** ou em **Sign In with Passkey**.
 
 No LeapMux Desktop, clique em **Sign In with Your Browser**. O seu navegador da web é aberto para o login, e depois você volta ao aplicativo.
@@ -38,10 +38,10 @@ O seu login permanece ativo enquanto você usar o LeapMux pelo menos uma vez a c
 
 O link **Sign Up** aparece na página de login somente quando o administrador permite. Caso contrário, peça uma conta ao administrador.
 
-- **Username:** de 1 a 32 caracteres. Use as letras de `a` a `z`, os números de `0` a `9` e hífens simples entre eles. Os nomes `solo` e `admin` são reservados.
+- **Username:** de 1 a 32 caracteres. Use as letras de `a` a `z`, os números de `0` a `9` e hífens isolados entre eles. Os nomes `solo` e `admin` são reservados.
 - **Password:** de 8 a 128 caracteres. Espaços são permitidos, por isso uma frase funciona bem. Letras fora do ASCII, como `é`, não são permitidas.
 
-Quando o Hub pode enviar e-mails, ele envia a você um código de 6 caracteres. Digite o código ou clique no link do e-mail. Até lá, você não pode usar o LeapMux. O código funciona por 30 minutos e permite 5 tentativas incorretas. Para receber um novo, clique em **Resend Code** depois de um minuto.
+Quando o Hub pode enviar e-mails, ele envia a você um código de 6 caracteres. Digite o código ou clique no link do e-mail. Até lá, você não pode usar o LeapMux. O código é válido por 30 minutos e permite 5 tentativas incorretas. Para receber um novo, clique em **Resend Code** depois de um minuto.
 
 ## Adicionar uma chave de acesso {#add-a-passkey}
 
@@ -67,7 +67,7 @@ Abra **Preferences → Account**.
 - **Password:** Digite a nova senha e clique em **Change Password**. Se a sua conta ainda não tem uma senha, o botão é **Set Password**. Este navegador permanece com o login ativo. As sessões de todos os seus outros navegadores e aplicativos para desktop são encerradas, e todos os aplicativos conectados precisam pedir acesso novamente.
 - **Linked accounts:** Veja os provedores com os quais você faz login e clique em **Unlink** para remover um deles. Você não pode remover a sua única forma de fazer login; por isso, defina uma senha primeiro. Não é possível adicionar um provedor aqui.
 
-O LeapMux pede que você confirme a sua identidade antes de uma alteração sensível. Ele não pede novamente durante {{< duration elevation-window >}}. Para encerrar esse período antes, por exemplo, em um computador compartilhado, clique em **End Now** na parte superior da página. A página [Login e elevação](/docs/security/authentication/) contém as regras exatas.
+O LeapMux pede que você confirme a sua identidade antes de uma alteração sensível. Ele não pede novamente durante {{< duration elevation-window >}}. Para encerrar esse período antes do fim, por exemplo, em um computador compartilhado, clique em **End Now** na parte superior da página. A página [Login e elevação](/docs/security/authentication/) contém as regras exatas.
 
 ### Confirmar o seu endereço de e-mail {#confirm-your-email-address}
 
@@ -79,7 +79,7 @@ Você pode recuperar a sua conta somente por meio de um endereço confirmado. **
 
 ## Encerrar a sessão de outro dispositivo {#sign-out-another-device}
 
-Abra **Preferences → Account**. **Sessions** mostra cada navegador e cada LeapMux Desktop com login ativo na sua conta. Para cada um, você vê quando ele foi usado pela última vez, quando o login foi feito, quando a sessão termina se não for mais usada e o endereço de onde o login foi feito. A marca **This session** mostra a sessão que você usa agora.
+Abra **Preferences → Account**. **Sessions** mostra cada navegador e cada LeapMux Desktop com login ativo na sua conta. Para cada um, você vê quando ele foi usado pela última vez, quando o login foi feito, quando a sessão termina se não for mais usada e o endereço de onde o login foi feito. O rótulo **This session** mostra a sessão que você usa agora.
 
 - **Sign Out** encerra uma sessão.
 - **Sign Out All Others** encerra todas as sessões, exceto a sua. Os seus aplicativos conectados mantêm o acesso.
@@ -92,7 +92,7 @@ No modo Solo, a lista mostra os navegadores e celulares que fizeram login pela r
 
 ## Recuperar a sua conta {#recover-your-account}
 
-Você pode recuperar a sua conta depois de perder a senha, a chave de acesso ou o provedor. O Hub precisa ser capaz de enviar e-mails, e a sua conta precisa de um endereço com a marca `verified` em **Preferences → Account**. Se a marca for `unverified`, [confirme o endereço](#confirm-your-email-address) agora.
+Você pode recuperar a sua conta depois de perder a senha, a chave de acesso ou o provedor. O Hub precisa ser capaz de enviar e-mails, e a sua conta precisa de um endereço com o rótulo `verified` em **Preferences → Account**. Se o rótulo for `unverified`, [confirme o endereço](#confirm-your-email-address) agora.
 
 {{< callout type="warning" >}}
 Uma recuperação remove todas as suas chaves de acesso, encerra as sessões de todos os seus navegadores e encerra o acesso de todos os aplicativos conectados. Se você escolher uma nova chave de acesso em vez de uma nova senha, a recuperação também remove a sua senha antiga. Os provedores vinculados permanecem.
@@ -103,11 +103,11 @@ Uma recuperação remove todas as suas chaves de acesso, encerra as sessões de 
 3. Abra o link do e-mail em até uma hora. O link funciona uma única vez.
 4. Defina uma nova senha ou adicione uma nova chave de acesso.
 
-A página mostra a mesma mensagem quando nenhuma conta corresponde; portanto, confira a ortografia se nenhum e-mail chegar. Quando o link **Can't sign in?** não existir, ou o seu endereço não estiver confirmado, peça ao administrador que redefina a sua senha.
+A página mostra a mesma mensagem quando nenhuma conta corresponde ao que você digitou; portanto, confira a digitação se nenhum e-mail chegar. Quando o link **Can't sign in?** não existir, ou o seu endereço não estiver confirmado, peça ao administrador que redefina a sua senha.
 
 ## Aplicativos conectados {#connected-apps}
 
-Um aplicativo conectado é um programa que pode usar a sua conta sem a sua senha, como o comando `leapmux` depois de `leapmux auth login`. Um aplicativo recebe somente as permissões que você concede, também no modo Solo. O LeapMux Desktop não é um aplicativo conectado, porque faz login como um navegador.
+Um aplicativo conectado é um programa que pode usar a sua conta sem a sua senha, como o comando `leapmux` depois de `leapmux auth login`. Um aplicativo recebe somente as permissões que você concede, inclusive no modo Solo. O LeapMux Desktop não é um aplicativo conectado, porque faz login como um navegador.
 
 ### Decidir se um aplicativo deve ter acesso {#decide-whether-to-allow-an-app}
 
@@ -149,7 +149,7 @@ Se você perdeu um dispositivo, isso não é suficiente, porque o [login do nave
 
 Você registra um aplicativo quando escreve um programa que pede às pessoas acesso à conta delas no LeapMux. Um script seu não precisa de registro: use o comando `leapmux`.
 
-{{< screenshot src="preferences-apps" alt="Categoria Apps de Preferences com uma lista vazia de aplicativos conectados e três aplicativos integrados com as permissões deles em App registrations" caption="Preferences → Apps, como um administrador a vê." >}}
+{{< screenshot src="preferences-apps" alt="Categoria Apps de Preferences com uma lista vazia de aplicativos conectados e três aplicativos integrados com as permissões deles em App registrations" caption="Preferences → Apps, como aparece para um administrador." >}}
 
 1. Abra **Preferences → Apps**.
 2. Em **App registrations**, clique em **Register an App**.

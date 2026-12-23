@@ -25,7 +25,7 @@ Tabs liegen in Tiles. Eine Tile ist ein rechteckiger Bereich des Fensters mit ei
 
 ## Zwischen Tabs wechseln {#switch-between-tabs}
 
-- **In derselben Tile:** Klicken Sie auf den Tab. Die Tasten `⌘[` und `⌘]` / `Ctrl+[` und `Ctrl+]` wechseln zum vorherigen und zum nächsten Tab.
+- **In derselben Tile:** Klicken Sie auf den Tab. Die Tastenkürzel `⌘[` und `⌘]` / `Ctrl+[` und `Ctrl+]` wechseln zum vorherigen und zum nächsten Tab.
 - **In einer anderen Tile oder einem anderen Workspace:** Klicken Sie in der linken Seitenleiste auf den Tab.
 - **Auf einem Smartphone:** Tippen Sie oben auf den Namen des aktuellen Tabs, um die Tabs dieser Tile zu sehen. Für einen Tab einer anderen Tile öffnen Sie die linke Seitenleiste.
 
@@ -41,7 +41,7 @@ Ein neuer Agent-Tab hat einen automatisch erzeugten Namen, zum Beispiel `Agent G
 
 ## Einen Tab schließen {#close-a-tab}
 
-Klicken Sie auf dem Tab auf **×** oder klicken Sie mit der mittleren Maustaste auf den Tab. Sie können auch `⌘W` / `Ctrl+W` drücken. Ein Webbrowser kann mit dieser Taste jedoch seine eigene Seite schließen.
+Klicken Sie auf dem Tab auf **×** oder klicken Sie mit der mittleren Maustaste auf den Tab. Sie können auch `⌘W` / `Ctrl+W` drücken. Ein Webbrowser kann mit diesem Tastenkürzel jedoch seine eigene Seite schließen.
 
 Wenn sich der Tab schließt, stoppt sein Agent oder seine Shell. Ihre Dateien bleiben auf dem Datenträger.
 
@@ -50,10 +50,10 @@ In diesen Fällen fragt LeapMux Sie vorher:
 | Dialog | Wann er sich öffnet |
 | --- | --- |
 | **Close Tab** | Der Agent arbeitet noch, oder im Terminal läuft noch ein Programm. |
-| **Close Last Tab** | Der Tab ist der letzte eines Worktrees oder der letzte eines Branches mit Arbeit, die Sie verlieren können. Siehe [Den letzten Tab eines Checkouts schließen](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
+| **Close Last Tab** | Der Tab ist der letzte eines Worktrees oder der letzte eines Branches mit Arbeit, die verloren gehen kann. Siehe [Den letzten Tab eines Checkouts schließen](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | Der Tab hat [untergeordnete Tabs](/docs/workspace/open-a-tab/#open-a-child-tab), oder Sie schließen eine Tile, die Tabs enthält. |
 
-{{< screenshot src="busy-tab-close-dialog" alt="Dialog Close Tab mit dem Text This agent is still working. Closing the tab stops it. und den Schaltflächen Cancel und Close Anyway" caption="LeapMux fragt nach, bevor es einen arbeitenden Agent stoppt." >}}
+{{< screenshot src="busy-tab-close-dialog" alt="Dialog Close Tab mit dem Text This agent is still working. Closing the tab stops it. und den Schaltflächen Cancel und Close Anyway" caption="LeapMux fragt nach, bevor es einen Agent stoppt, der noch arbeitet." >}}
 
 In den ersten beiden Dialogen erfordert **Close Anyway** einen zweiten Klick, damit Sie einen Tab nicht versehentlich schließen.
 
@@ -65,7 +65,7 @@ Um den zuletzt geschlossenen Tab wieder zu öffnen, verwenden Sie eine dieser M�
 
 - Öffnen Sie das Pfeilmenü der Tab-Leiste und wählen Sie **Reopen Closed Tab**.
 - Klicken Sie mit der rechten Maustaste auf einen Tab und wählen Sie **Reopen Closed Tab**.
-- Drücken Sie `⇧⌘T` / `Ctrl+Shift+T`. Ein Webbrowser verwendet diese Taste selbst. Verwenden Sie dort ein Menü.
+- Drücken Sie `⇧⌘T` / `Ctrl+Shift+T`. Ein Webbrowser verwendet dieses Tastenkürzel selbst. Verwenden Sie dort ein Menü.
 - Klicken Sie auf **Undo** in der Meldung, die 5 Sekunden lang erscheint, nachdem Sie einen Tab geschlossen haben. LeapMux zeigt diese Meldung nur, wenn es den Tab ohne Dialog geschlossen hat.
 
 Wiederholen Sie dies, um den Tab wieder zu öffnen, den Sie davor geschlossen haben. Jeder Browser führt eine eigene Liste: die letzten 20 geschlossenen Tabs jedes Workspaces, bis zu 30 Tage lang.
@@ -89,13 +89,13 @@ Ziehen Sie den Tab an eine dieser Stellen:
 - **Auf die Tab-Leiste einer anderen Tile**, um ihn in diese Tile zu verschieben
 - **Auf einen Workspace in der linken Seitenleiste**, um ihn in diesen Workspace zu verschieben
 
-Die Mitte und die Ränder einer Tile nehmen keinen Tab an. Um einen Tab neben einem anderen anzuordnen, teilen Sie zuerst die Tile.
+In der Mitte und an den Rändern einer Tile können Sie keinen Tab ablegen. Um einen Tab neben einem anderen anzuordnen, teilen Sie zuerst die Tile.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
 ### Ein Tab ist verschwunden {#a-tab-is-gone}
 
-Prüfen Sie diese Ursachen in dieser Reihenfolge:
+Prüfen Sie die folgenden Ursachen der Reihe nach:
 
 1. **Der Tab ist in einem anderen Workspace.** Suchen Sie ihn in der linken Seitenleiste unter den anderen Workspaces.
 2. **Der Tab ist in einer anderen Tile oder in einem schwebenden Fenster.** Klicken Sie in der Seitenleiste auf die Zeile des Tabs, um zu ihm zu wechseln.
@@ -108,6 +108,6 @@ Sie können den Tab schließen. LeapMux fragt dann nicht nach, weil es weder den
 
 ## Verwandte Seiten {#related}
 
-- [Tiles und schwebende Fenster](/docs/workspace/layout/): Sehen Sie mehrere Tabs gleichzeitig.
+- [Tiles und schwebende Fenster](/docs/workspace/layout/): Zeigen Sie mehrere Tabs gleichzeitig an.
 - [Einen Tab öffnen](/docs/workspace/open-a-tab/): der Launcher, der Ordner eines neuen Tabs, untergeordnete Tabs und Entwürfe.
 - [Workspace- und Tab-Befehle](/docs/reference/commands/workspaces-and-tabs/): Verschieben und schließen Sie Tabs mit einem Skript.

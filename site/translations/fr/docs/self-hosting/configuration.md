@@ -53,7 +53,7 @@ Sous Windows, le fichier est `%APPDATA%\leapmux\<mode>\<mode>.yaml`. La page [R�
 
 Indiquez `--config <path>` pour utiliser un fichier situé à un autre endroit. Le répertoire de données ne se déplace pas avec le fichier. Définissez-le avec `data_dir` dans le fichier, ou avec `--data-dir`.
 
-Le répertoire de données identifie l’instance. Indiquez le même `--config` ou le même `--data-dir` à chaque commande ultérieure, comme `status`, `logs` et `restart`. Exécutez aussi ces commandes avec le même compte du système d’exploitation. Avec `sudo`, le répertoire par défaut est celui de `root` : la commande trouve donc une autre instance, ou n’en trouve aucune.
+Le répertoire de données identifie l’instance. Passez la même option `--config` ou `--data-dir` à chaque commande ultérieure, comme `status`, `logs` et `restart`. Exécutez aussi ces commandes avec le même compte du système d’exploitation. Avec `sudo`, le répertoire par défaut est celui de `root` : la commande trouve donc une autre instance, ou n’en trouve aucune.
 
 `leapmux recover` n’utilise un fichier de configuration que si vous l’indiquez avec `--config`. Si votre fichier modifie le répertoire de données, la base de données ou l’emplacement du fichier de clés, indiquez `--config`, même pour le fichier par défaut. La section [Sélectionner le Hub](/docs/self-hosting/recover/#select-the-hub) en explique la raison.
 
@@ -100,7 +100,7 @@ Ce Hub n’accepte que les connexions provenant de sa propre machine, car un [pr
    leapmux recover create-admin alice --config ~/.config/leapmux/hub/hub.yaml
    ```
 
-4. Démarrez le Hub. Il lit le fichier par défaut sans option :
+4. Démarrez le Hub. Il lit le fichier par défaut, sans qu’une option soit nécessaire :
 
    ```bash
    leapmux daemon hub start --startup=boot
@@ -218,7 +218,7 @@ Le Hub limite aussi la mémoire que les connexions lentes peuvent utiliser. Il e
 
 ## Pages associées {#related}
 
-- [Référence de configuration](/docs/self-hosting/configuration-reference/) : toutes les clés, options, paramètres et métriques.
+- [Référence de configuration](/docs/self-hosting/configuration-reference/) : l’ensemble des clés, options, paramètres et métriques.
 - [Proxy inverse](/docs/self-hosting/reverse-proxy/) : HTTPS devant le Hub, avec des fichiers testés.
 - [Exécuter en tant que service](/docs/self-hosting/services/) : démarrer, arrêter et modifier un service en arrière-plan.
 - [Modèle de confiance](/docs/security/trust-model/) : ce que le Hub peut voir.

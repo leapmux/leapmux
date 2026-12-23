@@ -25,13 +25,13 @@ source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
    Save does nothing after I change the billing email. Find the reason and correct it.
    ```
 
-6. 在 **To:** 菜单中选择您的智能体，然后点击 **Send**。智能体的标签页随即打开，智能体开始工作。如果智能体已经在工作，选择 **Queue** 可以在该轮次之后发送元素，选择 **Steer** 可以将元素加入该轮次。
+6. 在 **To:** 菜单中选择您的智能体，然后点击 **Send**。智能体的标签页随即打开，智能体开始工作。如果智能体已经在工作，选择 **Queue** 可以在当前轮次结束后发送该元素，选择 **Steer** 可以将其插入当前轮次。
 
 {{< screenshot src="browser-pick-popover" alt="Save 按钮上方的 Element 框，显示按钮的名称、源代码行 src/SaveBar.tsx:8、按钮的图片、说明、To 菜单和 Send 按钮" caption="智能体会收到该元素、其源代码行、图片和您的说明。" >}}
 
 ## 检查修改结果 {#check-the-correction}
 
-1. 返回浏览器标签页。大多数开发服务器会在文件更改后重新加载页面。如果您的开发服务器不会这样做，点击 **Reload**。
+1. 返回浏览器标签页。大多数开发服务器会在文件更改后重新加载页面。如果您的开发服务器不会自动重新加载，点击 **Reload**。
 2. 再次操作该元素。如果仍有问题，再次选择它，并告诉智能体您现在看到的情况。
 3. 如需让智能体自行测试页面，点击 **Hand Back**。页面上方的提示行随后会显示 **Agents control this browser**。让智能体点击该元素并报告结果。
 
@@ -78,5 +78,5 @@ LeapMux 从页面的开发构建中读取源文件和行号：
 
 ## 后续步骤 {#next-steps}
 
-- [审查更改并发送评论](/docs/guides/review-a-change/)：在提交修改之前先阅读其内容。
+- [审查更改并发送评论](/docs/guides/review-a-change/)：在提交之前先查看修改内容。
 - [浏览器标签页](/docs/workspace/browser/)：登录网站、测试手机布局，以及录制标签页。

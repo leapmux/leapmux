@@ -15,9 +15,9 @@ Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージ
 | 目的 | 送るメッセージ | 起こること |
 | --- | --- | --- |
 | 大きなタスクを早く終える | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 各エージェントは専用のworktreeを使い、子タブとして開きます。依頼したエージェントが、統合した結果をレビューしてテストします。 |
-| セカンドオピニオンを得る | `/leapmux-review Review the change on this branch against main` | 別の会社のエージェントが変更を読みます。依頼したエージェントが、報告された問題を1つずつ確認します。 |
+| セカンドオピニオンを得る | `/leapmux-review Review the change on this branch against main` | 別の会社のエージェントが変更をレビューします。依頼したエージェントが、報告された問題を1つずつ確認します。 |
 | 難しい問題について判断する | `/leapmux-council Why does this test fail only on Linux?` | 複数のエージェントが、同じ問題を同時に検討します。依頼したエージェントが、それぞれの回答をコードと照らし合わせます。 |
-| 別のエージェントで続ける | `/leapmux-handoff --provider codex Finish the tests` | 作業の要約を受け取った新しいエージェントが開き、依頼したエージェントは停止します。 |
+| 別のエージェントで続ける | `/leapmux-handoff --provider codex Finish the tests` | 作業の要約を受け取った新しいエージェントが起動し、依頼したエージェントは停止します。 |
 | 計画、レポート、モックアップを残す | `/leapmux-artifacts Write a migration plan` | 結果が、バージョンを持つ[artifact](/docs/workspace/artifacts/)として開きます。 |
 | LeapMuxについて調べる、または問題を解決する | `/leapmux-help Why is my machine offline?` | 依頼したエージェントがこのドキュメントを読み、何も変更せずに状況を確認します。 |
 
@@ -25,7 +25,7 @@ Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージ
 
 - `/`で始まるメッセージをエージェントが認識しない場合は、「leapmux-delegateスキルを使って、このタスクを分割してください」のように、通常の文で依頼してください。
 - スキルが起動するエージェントでは、プロバイダーが**Smart permissions**を提供している場合、これが有効になります。詳しくは、「[権限と承認](/docs/agents/permissions/)」を参照してください。
-- スキルは`leapmux`コマンドを使います。LeapMux Desktopの`.AppImage`にはこのコマンドが含まれていないため、スキルは動作しません。
+- スキルは`leapmux`コマンドを使います。LeapMux Desktopの`.AppImage`では、このコマンドが含まれていないため、スキルは動作しません。
 
 「[エージェントを並列で実行する](/docs/guides/parallel-agents/)」と「[セカンドオピニオンを得る](/docs/guides/second-opinion-review/)」に、最初から最後までの例があります。
 
@@ -46,7 +46,7 @@ leapmux skill install leapmux-review leapmux
 # すべてのスキルを、現在のフォルダーのリポジトリだけにインストールする
 leapmux skill install --all --scope project
 
-# すべてのスキルを、更新も含めて別のマシンにインストールする
+# すべてのスキルを別のマシンにインストールし、自動更新を有効にする
 leapmux skill install --all --worker name:build-box --auto-sync
 ```
 
@@ -81,7 +81,7 @@ LeapMuxが起動時にホームフォルダーのスキルを更新するのは�
 
 `leapmux skill show leapmux-review`は、スキルをシェルに出力します。`leapmux guide`は、`leapmux`スキルの全体、またはその1つのセクションを出力します。すべてのスキルは、ここでも読めます。
 
-| スキル | スキルのほかのページ |
+| スキル | スキルの追加ページ |
 | --- | --- |
 | [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [形式と上限](/skills/leapmux-artifacts/references/artifact-authoring.md) |

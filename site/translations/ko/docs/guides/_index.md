@@ -24,6 +24,6 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 
 {{< cards >}}
   {{< card link="/docs/guides/run-in-ci/" title="CI에서 에이전트 실행하기" icon="refresh" subtitle="CI 작업에서 내 컴퓨터로 빌드하고 에이전트의 검토를 받습니다." >}}
-  {{< card link="/docs/guides/host-a-hub/" title="내 서버에서 Hub 운영하기" icon="server" subtitle="빈 Linux 서버에서 시작해 HTTPS, 관리자, Worker 두 개를 갖춥니다." >}}
+  {{< card link="/docs/guides/host-a-hub/" title="내 서버에서 Hub 운영하기" icon="server" subtitle="빈 Linux 서버에서 시작해 HTTPS, 관리자 계정, Worker 두 개까지 설정합니다." >}}
   {{< card link="/docs/guides/build-an-app/" title="LeapMux를 활용한 앱 만들기" icon="code" subtitle="앱을 등록하고, 토큰을 받고, 첫 호출을 보냅니다." >}}
 {{< /cards >}}

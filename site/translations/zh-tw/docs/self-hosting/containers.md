@@ -1,6 +1,6 @@
 ---
 title: "在容器中執行"
-description: "使用 Docker 或 Compose 執行 LeapMux Hub 或 Worker：先建立管理員、在映像檔中加入編碼代理程式、保留資料，以及設定使用者。"
+description: "使用 Docker 或 Compose 執行 LeapMux Hub 或 Worker：先建立管理員、在映像檔中加入程式開發代理程式、保留資料，以及設定使用者。"
 type: docs
 weight: 4
 source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
@@ -10,9 +10,9 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 請先了解下列事項：
 
-- **映像檔不包含任何編碼代理程式。**\ 執行 Worker 的容器需要[您自己的映像檔](#add-a-coding-agent)，並在其中加入代理程式。
+- **映像檔不包含任何程式開發代理程式。**\ 執行 Worker 的容器需要[您自己的映像檔](#add-a-coding-agent)，並在其中加入代理程式。
 - **第一個開啟新 Hub 的人會成為該 Hub 的管理員。**\ 因此，下列步驟會先建立管理員，再啟動 Hub。
-- **所有必須保留的內容都存放在磁碟區（volume）中：**\ 資料庫、金鑰，以及代理程式的登入狀態。如果沒有磁碟區，新的容器啟動時不會有任何資料。
+- **所有必須保留的內容都存放在磁碟區（volume）中：**\ 資料庫、金鑰，以及代理程式的登入資訊。如果沒有磁碟區，新的容器啟動時不會有任何資料。
 
 ## 執行 Hub {#run-a-hub}
 
@@ -75,7 +75,7 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 選項 `--stop-timeout 180` 讓 LeapMux 有 3 分鐘的時間儲存資料。Docker 預設會在 10 秒後強制結束容器。
 
-## 加入編碼代理程式 {#add-a-coding-agent}
+## 加入程式開發代理程式 {#add-a-coding-agent}
 
 Worker 會啟動在其所在容器中找到的代理程式。因此，在官方映像檔中，launcher 會顯示「No agents available」（沒有可用的代理程式）。請建置一個加入您的代理程式的映像檔。下列 `Dockerfile` 會加入 Codex：
 
@@ -91,7 +91,7 @@ docker build -t my-leapmux .
 ```
 
 - 以相同的方式加入您的專案所需的編譯器與工具。
-- 將程式安裝到系統目錄，如同此處的 `npm install -g`。磁碟區會涵蓋主目錄，因此新的映像檔無法更新主目錄中的程式。
+- 將程式安裝到系統目錄，如同此處的 `npm install -g`。磁碟區會覆蓋家目錄，因此新的映像檔無法更新家目錄中的程式。
 - 保留最後一行。如此一來，LeapMux 與代理程式就不會以 `root` 執行。
 - 不支援 Alpine Linux 的代理程式需要使用 `{{< container-image ubuntu >}}` 與 `apt-get`。
 
@@ -117,7 +117,7 @@ docker build -t my-leapmux .
      my-leapmux
    ```
 
-3. 開啟 `http://localhost:4327` 並登入。開啟終端機分頁，並在其中登入您的代理程式，例如使用 `codex login --device-auth`。磁碟區會保留此登入狀態。
+3. 開啟 `http://localhost:4327` 並登入。開啟終端機分頁，並在其中登入您的代理程式，例如使用 `codex login --device-auth`。磁碟區會保留此登入資訊。
 
 在 `dev` 模式下，任何能開啟該位址的人都可以建立帳號。若要防止這種情況，請在 **Preferences → Administration → Sign-Up & Access** 中停用 **Open sign-up**。
 
@@ -128,7 +128,7 @@ docker build -t my-leapmux .
 Worker 會主動連線至您的 Hub，因此其容器不會發布任何連接埠。
 
 1. 在 LeapMux 中，按一下 **Workers** 區段中的 **+**。請讓對話方塊保持開啟，因為其中包含註冊金鑰。
-2. 在暫時的容器中註冊 Worker。從對話方塊複製位址與金鑰：
+2. 在臨時容器中註冊 Worker。從對話方塊複製位址與金鑰：
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
@@ -186,7 +186,7 @@ Worker 會出現在 **Workers** 區段中，並顯示綠點。
 | `/home/leapmux/.config/leapmux` | 設定檔 |
 | `/home/leapmux/.cache/leapmux` | LeapMux 可以重新下載的檔案 |
 
-代理程式的登入狀態不在這些路徑中，而是位於例如 `/home/leapmux/.codex` 的目錄。對於 Worker，在 `/home/leapmux` 掛載單一磁碟區較為簡單。
+代理程式的登入資訊不在這些路徑中，而是位於其他目錄，例如 `/home/leapmux/.codex`。對於 Worker，在 `/home/leapmux` 掛載單一磁碟區較為簡單。
 
 ## 操作執行中的容器 {#work-with-a-running-container}
 
@@ -201,15 +201,15 @@ docker start leapmux-hub
 
 您可以在應用程式中使用 **Restart Worker…**\ 重新啟動 Worker。這項操作不會安裝新的映像檔。如需升級與備份容器的方式，請參閱[升級、備份與移除](/docs/self-hosting/upgrade-backup-remove/)。
 
-Kubernetes 等程式可以檢查連接埠 4327 上的 `/livez` 與 `/readyz`。請參閱[健康檢查端點](/docs/self-hosting/configuration-reference/#health-endpoints)。請設定 `terminationGracePeriodSeconds: 180`，以提供同樣的 3 分鐘。
+Kubernetes 等程式可以檢查連接埠 4327 上的 `/livez` 與 `/readyz`。請參閱[健康檢查端點](/docs/self-hosting/configuration-reference/#health-endpoints)。請設定 `terminationGracePeriodSeconds: 180`，以同樣保留 3 分鐘的時間儲存資料。
 
 ## 選擇容器的使用者 {#choose-the-user-of-the-container}
 
 LeapMux 以 `leapmux` 帳號執行，其 UID 為 1000，GID 為 1000。使用具名磁碟區時，您不需要進行任何設定。
 
-當您掛載主機的目錄（例如原始碼）時，使用者就很重要，因為代理程式必須寫入屬於您的檔案。您有兩種選擇：
+當您掛載主機的目錄（例如原始碼）時，以哪個使用者執行容器就很重要，因為代理程式必須寫入屬於您的檔案。您有兩種選擇：
 
-- **您的目錄屬於 UID 1000：**\ 直接掛載該目錄。這是大多數 Linux 機器上的第一個帳號。`id -u` 會顯示您的 UID。
+- **您的目錄屬於 UID 1000：**\ 直接掛載該目錄。這是大多數 Linux 機器上第一個帳號的 UID。`id -u` 會顯示您的 UID。
 - **您的目錄屬於其他 UID：**\ 以 `root` 啟動容器，並將您的 ID 提供給 LeapMux。LeapMux 會先切換為這些 ID，然後才啟動：
 
   ```bash
@@ -230,7 +230,7 @@ LeapMux 以 `leapmux` 帳號執行，其 UID 為 1000，GID 為 1000。使用具
 - **請勿使用唯讀的根檔案系統。**\ LeapMux 會將新的 ID 寫入 `/etc/passwd` 與 `/etc/group`。
 - **選擇映像檔未使用的 UID。**\ 例如，65534 屬於 `nobody`。
 
-請勿單獨使用 `--user 1001:1001` 或其他 UID。映像檔中沒有對應的帳號，因此 LeapMux 找不到主目錄，容器也會停止。
+請勿單獨使用 `--user 1001:1001` 或其他 UID。映像檔中沒有對應的帳號，因此 LeapMux 找不到家目錄，容器也會停止。
 
 {{< callout type="warning" >}}
 如果使用 `--user root` 但未設定 `LEAPMUX_UID` 與 `LEAPMUX_GID`，LeapMux 與所有代理程式在容器中都會以 `root` 執行，並可以變更所掛載目錄中的每個檔案。如果某個代理程式確實需要這樣執行，請將磁碟區掛載在 `/root`，因為此時 LeapMux 會將檔案存放在該處。
@@ -240,7 +240,7 @@ LeapMux 以 `leapmux` 帳號執行，其 UID 為 1000，GID 為 1000。使用具
 
 有些平台會移除容器的權限，此時 LeapMux 需要更多選項。如果符合多列，請合併使用這些選項：
 
-| 您使用 | 還要設定 |
+| 若使用 | 需一併設定 |
 | --- | --- |
 | `--cap-drop ALL` | `--security-opt no-new-privileges`。在 Kubernetes 中則是 `allowPrivilegeEscalation: false`。 |
 | `--read-only` | `--tmpfs /run:exec,uid=1000,gid=1000` 與 `--tmpfs /tmp` |

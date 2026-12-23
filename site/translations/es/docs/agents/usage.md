@@ -20,7 +20,7 @@ La sección **Usage** de la barra lateral izquierda siempre muestra los límites
 
 Para ver más detalles, haga clic en **Open Usage Tab**, o seleccione **Limits** en la pestaña. Allí verá estas partes:
 
-- **Rolling quota windows:** Una tarjeta para cada cuenta, con cada límite del plan, como una ventana de 5 horas y una ventana de 7 días. LeapMux cuenta cada cuenta una sola vez, aunque la usen varias máquinas. Cuando usa dos o más cuentas con un mismo agente, una tarjeta adicional muestra su uso combinado. La marca **Overage** significa que usa más de lo que incluye el plan, lo que puede tener un costo adicional.
+- **Rolling quota windows:** Una tarjeta para cada cuenta, con cada límite del plan, como una ventana de 5 horas y una ventana de 7 días. LeapMux contabiliza cada cuenta una sola vez, aunque la usen varias máquinas. Cuando usa dos o más cuentas con un mismo agente, una tarjeta adicional muestra su uso combinado. La marca **Overage** significa que usa más de lo que incluye el plan, lo que puede tener un costo adicional.
 - **Credit, budget & prepaid balances:** Los créditos y el dinero prepagado, en la unidad del proveedor.
 - **Pay-as-you-go agents:** Lo que gastó con un agente que no tiene un límite de plan.
 - **Burning now & waiting for reset:** Los agentes que usan tokens en este momento, y los agentes que esperan hasta que se restablezca un límite. **Focus Tab** abre la pestaña, **Interrupt** detiene el turno y **Cancel Retry** elimina un reintento programado.
@@ -31,7 +31,7 @@ La marca fina de una barra muestra cuánto habría usado hasta ahora a un ritmo 
 
 LeapMux muestra un límite solo cuando el agente o su proveedor lo indica. Un agente que usted usa con una clave de API no tiene un límite de plan.
 
-El launcher también muestra el porcentaje en su lista de agentes, para que pueda elegir otro agente antes de alcanzar un límite. Cuando el agente seleccionado está cerca de un límite, o lo alcanzará antes del restablecimiento, el launcher muestra ese límite también encima del cuadro de mensaje. Por ejemplo, `Claude Code 74% 5h · ~1h 9m` significa que ya se usó el 74 % de la ventana de 5 horas, y que a este ritmo alcanzará el límite en aproximadamente 1 hora y 9 minutos.
+El launcher también muestra el porcentaje en su lista de agentes, para que pueda elegir otro agente antes de alcanzar un límite. Cuando el agente seleccionado está cerca de un límite, o lo alcanzará antes del restablecimiento, el launcher muestra ese límite también encima del campo de mensaje. Por ejemplo, `Claude Code 74% 5h · ~1h 9m` significa que ya se usó el 74 % de la ventana de 5 horas, y que a este ritmo alcanzará el límite en aproximadamente 1 hora y 9 minutos.
 
 ## Consultar lo que usó {#see-what-you-used}
 
@@ -65,7 +65,7 @@ Haga clic en **Jump** para ir a un turno en el chat, o en **Open Child** para ab
 
 LeapMux cuenta los agentes que se ejecutan en LeapMux. También puede leer los archivos de sesión de los mismos agentes cuando se ejecutan en su propia terminal, pero solo si usted lo permite.
 
-La primera vez que abre la pestaña, esta pregunta **Include local CLI history?** (¿incluir el historial local de la CLI?). Elija una respuesta:
+Cuando abre la pestaña por primera vez, aparece la pregunta **Include local CLI history?** (¿incluir el historial local de la CLI?). Elija una respuesta:
 
 - **Enable All:** Leer los archivos de todos los agentes que encontró LeapMux.
 - **Choose Agents…:** Seleccionar los agentes.
@@ -92,7 +92,7 @@ Cada máquina conserva su propio historial de uso durante 92 días, y el Hub no 
 
 ## Usar la línea de comandos {#use-the-command-line}
 
-[`leapmux usage`](/docs/reference/commands/usage/) muestra los mismos números. El período predeterminado son los últimos siete días.
+[`leapmux usage`](/docs/reference/commands/usage/) muestra las mismas cifras. El período predeterminado son los últimos siete días.
 
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
@@ -102,6 +102,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **Una tarjeta indica “Stale”:** El número tiene más de 15 minutos de antigüedad. Haga clic en **Refresh**. LeapMux consulta a un proveedor como máximo una vez cada cinco minutos, y con menos frecuencia cuando el proveedor rechaza la solicitud.
-- **Una máquina está sin conexión:** LeapMux muestra sus últimos números conocidos. Haga clic en el nombre de la máquina, a la derecha de los filtros, para excluirlos.
+- **Una tarjeta indica “Stale”:** Los datos tienen más de 15 minutos de antigüedad. Haga clic en **Refresh**. LeapMux consulta a un proveedor como máximo una vez cada cinco minutos, y con menos frecuencia cuando el proveedor rechaza la solicitud.
+- **Una máquina está sin conexión:** LeapMux muestra los últimos datos conocidos de esa máquina. Haga clic en el nombre de la máquina, a la derecha de los filtros, para excluirlos.
 - **La pestaña no se abre:** Al menos una máquina debe estar en línea para abrir una pestaña **Usage** nueva.

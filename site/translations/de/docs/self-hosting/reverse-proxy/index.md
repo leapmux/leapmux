@@ -14,7 +14,7 @@ Wenn Sie noch keinen Proxy haben, verwenden Sie Caddy. Caddy bezieht und erneuer
 
 - **Der Hub läuft und hat einen Administrator.** Die erste Person, die einen neuen Hub öffnet, wird sein Administrator. Erstellen Sie Ihr Konto, bevor Sie den Hub erreichbar machen, zum Beispiel mit [`leapmux recover create-admin`](/docs/self-hosting/recover/).
 - **Der Hub hat einen eigenen Hostnamen,** zum Beispiel `hub.example.com`, und der DNS-Eintrag zeigt auf Ihren Server. Ein Pfad wie `https://example.com/leapmux` funktioniert nicht.
-- **Die Ports 80 und 443 sind offen** in der Firewall des Servers.
+- **Die Ports 80 und 443 sind in der Firewall des Servers offen.**
 
 Für LeapMux im Solo-Modus gelten dieselben Schritte. [Legen Sie zuerst ein Passwort fest](/docs/machines/phone-and-other-devices/). Ohne Passwort kann der erste Besucher es festlegen.
 
@@ -69,7 +69,7 @@ Traefik 3 oder neuer. Die erste Datei öffnet die Ports:
 
 {{< config-file file="traefik.yml" lang="yaml" >}}
 
-Die zweite Datei sendet die Anfragen an den Hub. Ändern Sie an ihrem Ende die Pfade des Zertifikats:
+Die zweite Datei sendet die Anfragen an den Hub. Ändern Sie am Ende der Datei die Pfade des Zertifikats:
 
 {{< config-file file="traefik-dynamic.yml" lang="yaml" >}}
 
@@ -95,7 +95,7 @@ Apache httpd 2.4.47 oder neuer. Beziehen Sie zuerst ein Zertifikat, zum Beispiel
 
 {{< config-file file="apache.conf" lang="apache" >}}
 
-Aktivieren Sie unter Debian und Ubuntu die Module und die Website:
+Aktivieren Sie unter Debian und Ubuntu die Module und die Site-Konfiguration:
 
 ```bash
 sudo a2enmod ssl http2 proxy proxy_http headers
@@ -110,14 +110,14 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 Öffnen Sie `https://hub.example.com` und melden Sie sich als Administrator an. Klicken Sie oben links auf die Schaltfläche **Menu** und wählen Sie **Preferences…**. Ändern Sie dann drei Einstellungen unter **Administration**, in dieser Reihenfolge:
 
 1. Setzen Sie in **General** die Einstellung **Public base URL** auf `https://hub.example.com`. Der Hub verwendet sie in E-Mails und im Befehl zum Registrieren eines Workers.
-2. Aktivieren Sie in **General** die Einstellung **Secure cookies**. Dies meldet alle Personen ab, auch Sie. Melden Sie sich wieder an und öffnen Sie die Einstellungen erneut.
+2. Aktivieren Sie in **General** die Einstellung **Secure cookies**. Dadurch werden alle Personen abgemeldet, auch Sie. Melden Sie sich wieder an und öffnen Sie die Einstellungen erneut.
 3. Suchen Sie in **Network Access** nach **Trusted reverse proxies**. Klicken Sie auf **Add → IP Address or Range** und geben Sie `127.0.0.1` ein. Fügen Sie `::1` auf dieselbe Weise hinzu und klicken Sie auf **Apply**. Der Hub kennt nun die tatsächliche Adresse jedes Benutzers. Wenn der Hub in einem Container läuft oder wenn sich der Proxy auf einem anderen Rechner befindet, verwenden Sie die Adresse aus [Andere Setups](#other-setups).
 
-Beginnen Sie nicht mit den vertrauenswürdigen Proxys. Solange **Secure cookies** deaktiviert ist, meldet dieser Schritt alle Personen ab, die LeapMux über den Proxy verwenden, auch Sie, bevor die beiden anderen Einstellungen gespeichert sind.
+Beginnen Sie nicht mit den vertrauenswürdigen Proxys. Solange **Secure cookies** deaktiviert ist, meldet dieser Schritt alle Personen ab, die LeapMux über den Proxy verwenden, auch Sie. Die beiden anderen Einstellungen sind dann noch nicht gespeichert.
 
 Wenn Sie diese Seiten nicht sehen, klicken Sie auf **Unlock Administration…** und bestätigen Sie Ihre Identität.
 
-{{< screenshot src="preferences-admin" alt="Die Seite Network Access der Verwaltungseinstellungen mit dem Abschnitt Trusted reverse proxies, einer Warnung zu Anbieterbereichen, Beispielen für Adressen und den Schaltflächen Add, Cancel und Apply" caption="Fügen Sie die Adresse Ihres Proxys unter Trusted reverse proxies hinzu." >}}
+{{< screenshot src="preferences-admin" alt="Die Seite Network Access der Verwaltungseinstellungen mit dem Abschnitt Trusted reverse proxies, einer Warnung zu Adressbereichen von Anbietern, Beispielen für Adressen und den Schaltflächen Add, Cancel und Apply" caption="Fügen Sie die Adresse Ihres Proxys unter Trusted reverse proxies hinzu." >}}
 
 Dasselbe können Sie mit dem Befehl `leapmux` tun. Er benötigt [eine Anmeldung mit Administratorberechtigungen](/docs/self-hosting/admin-cli/):
 
@@ -138,7 +138,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 
 ### Einen Worker über den Proxy registrieren und starten {#register-and-start-a-worker-through-the-proxy}
 
-[Registrieren Sie einen Worker](/docs/machines/outbound-worker/) mit `--hub https://hub.example.com` und starten Sie ihn. Er erscheint mit einem grünen Punkt im Abschnitt **Workers**. Öffnen Sie darauf ein Terminal: Wenn Sie eine Eingabeaufforderung sehen, funktionieren auch die WebSocket-Verbindungen.
+[Registrieren Sie einen Worker](/docs/machines/outbound-worker/) mit `--hub https://hub.example.com` und starten Sie ihn. Er erscheint mit einem grünen Punkt im Abschnitt **Workers**. Öffnen Sie auf dem Worker ein Terminal: Wenn Sie eine Eingabeaufforderung sehen, funktionieren auch die WebSocket-Verbindungen.
 
 {{% /steps %}}
 
@@ -146,13 +146,13 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 
 Wenn Sie einen anderen Proxy verwenden oder eine Datei ändern, halten Sie diese Regeln ein:
 
-- **Leiten Sie WebSocket-Verbindungen** unter `/ws/` weiter. Die Live-Aktualisierungen, die Terminals und die Worker verwenden sie, und sie bleiben stundenlang offen.
+- **Leiten Sie WebSocket-Verbindungen** unter `/ws/` weiter. Die Live-Aktualisierungen, die Terminals und die Worker nutzen sie; die Verbindungen bleiben stundenlang offen.
 - **Warten Sie mindestens eine Minute,** bevor Sie eine inaktive Verbindung schließen. Der Hub sendet alle 10 Sekunden einen Ping, daher ist eine intakte Verbindung nie so lange inaktiv.
 - **Behalten Sie den Header `Host` bei.** Der Hub lehnt einen WebSocket ab, wenn sich dessen `Host` von der Adresse im Browser unterscheidet.
 - **Entfernen Sie die Header `Forwarded` und `X-Forwarded-*` des Clients** und setzen Sie sie anhand der tatsächlichen Verbindung neu. Andernfalls könnte ein Client eine falsche Adresse senden.
 - **Blockieren Sie `/metrics`.** Der Hub zeigt dort seine Metriken ohne Anmeldung. Lassen Sie Ihre Überwachung `http://127.0.0.1:4327/metrics` auf dem Server selbst lesen.
-- **Erlauben Sie Anfragen bis zu 16 MiB.** Der Standardwert von nginx ist 1 MiB. Die Datei deaktiviert dieses Limit deshalb. Der Hub hat ein eigenes Limit.
-- **Verwenden Sie HTTP/1.1 zum Hub.** Browser können HTTP/2 zum Proxy verwenden.
+- **Erlauben Sie Anfragen von bis zu 16 MiB.** Der Standardwert von nginx ist 1 MiB. Die Datei deaktiviert dieses Limit deshalb. Der Hub hat ein eigenes Limit.
+- **Verwenden Sie HTTP/1.1 für die Verbindung zum Hub.** Browser können für die Verbindung zum Proxy HTTP/2 verwenden.
 
 ## Andere Setups {#other-setups}
 

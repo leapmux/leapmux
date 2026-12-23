@@ -92,7 +92,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 ## ユーザーに操作を頼む {#ask-the-user-for-help}
 
 {{< callout type="warning" >}}
-**エージェントは、ユーザーが行ったサインインの内容を読み取れます。**\ `leapmux browser network show <request-id> --bodies`は、ページが送信したデータを保存します。ユーザーが操作している間にページが送信したリクエストも対象です。サインインのリクエストにはパスワードが含まれることがあり、リクエストのアドレスに含まれることもあります。`network show`が隠すのは、`Cookie`、`Set-Cookie`、`Authorization`、`Proxy-Authorization`の各ヘッダーの値だけです。スナップショットは、パスワード欄の内容を隠します。ただし、ページがその内容をテキストとして表示すると、隠されなくなります。これらは事故を防ぐ仕組みであり、エージェントを止めるものではありません。ユーザーがタブを返した後は、`eval`とCDPのエンドポイントで、ページとそのセッションを読み取れます。
+**エージェントは、ユーザーが行ったサインインの内容を読み取れます。**\ `leapmux browser network show <request-id> --bodies`は、ページが送信したデータを保存します。ユーザーが操作している間にページが送信したリクエストも対象です。サインインのリクエストにはパスワードが含まれることがあり、リクエストのアドレスに含まれることもあります。`network show`が隠すのは、`Cookie`、`Set-Cookie`、`Authorization`、`Proxy-Authorization`の各ヘッダーの値だけです。スナップショットは、パスワード欄の内容を隠します。ただし、ページがその内容をテキストとして表示すると、隠されなくなります。これらは事故を防ぐ仕組みであり、エージェントによるアクセスを防ぐものではありません。ユーザーがタブの操作を返した後は、`eval`とCDPのエンドポイントで、ページとそのセッションを読み取れます。
 {{< /callout >}}
 
 エージェントは、サインイン、CAPTCHA、支払いのために、ブラウザータブの操作をユーザーに渡せます。
@@ -101,7 +101,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 leapmux browser handoff "Sign in to the staging site, then hand the tab back" --wait --timeout 2m
 ```
 
-ユーザーには通知が届き、ブラウザータブにメッセージが表示されます。ユーザーが**Hand Back**をクリックすると、コマンドは終了します。応答がない場合、コマンドは2分後に`6`で終了し、タブは引き続きユーザーが操作します。もう一度待つには、次のコマンドを使ってください。
+ユーザーには通知が届き、ブラウザータブにメッセージが表示されます。ユーザーが**Hand Back**をクリックすると、コマンドは終了します。応答がない場合、コマンドは2分後に`6`で終了し、タブの操作権は引き続きユーザーに残ります。もう一度待つには、次のコマンドを使ってください。
 
 ```sh
 leapmux browser wait --agent-control --timeout 2m
@@ -123,7 +123,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 - **デフォルト:** コマンドは、エージェントが開いたブラウザータブと、ユーザーが**To:**\ でエージェントに割り当てたブラウザータブのうち、最も新しいものを使います。そのようなタブがない場合、タブを必要とするコマンドは`4`で終了します。タブを作成するのは`open`だけです。
 - **2つ目のタブ:** `leapmux browser open --new <url>`は、別のブラウザータブを開きます。サブエージェントは、親エージェントのデフォルトのタブを共有します。専用のタブが必要な場合、サブエージェントは`--new`でタブを開きます。それ以降は、両方のエージェントが`--tab`を指定します。
-- **特定のタブ:** `--tab <tab>`を追加します。`leapmux browser list`は、そのWorkerにある自分のすべてのブラウザータブのIDを出力します。
+- **特定のタブ:** `--tab <tab>`を追加します。`leapmux browser list`は、そのWorkerにあるユーザーのすべてのブラウザータブのIDを出力します。
 - **別の場所:** `open --tile <tile>`は、指定したtileの中にタブを作成します。`open --after <tab>`は、指定したタブの後にタブを作成します。`open --focus`は、タブを前面に表示します。
 - **別のマシン:** `open --worker <worker>`は、別のWorkerでブラウザーを実行します。`open --network <worker>`は、ブラウザーを元のWorkerで実行したまま、別のWorkerのネットワークを使います。この場合、`localhost`はその別のマシンを指します。
 - **閉じる:** `leapmux browser close`は、デフォルトのタブを閉じます。エージェントを閉じても、ブラウザータブは開いたままです。
@@ -136,7 +136,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 ## Playwrightを接続する {#connect-playwright}
 
-テストランナーは、Chrome DevTools Protocol（CDP）を使って、同じブラウザータブを操作できます。エージェントがタブを操作している間に、WebSocketのURLを取得してください。
+テストランナーは、Chrome DevTools Protocol（CDP）を使って、同じブラウザータブを操作できます。タブの操作権がエージェントにある状態で、WebSocketのURLを取得してください。
 
 ```sh
 leapmux browser cdp -q
@@ -168,11 +168,11 @@ const page = browser.contexts()[0].pages()[0]
 | スナップショットの長さ（`--max-chars`） | 20,000文字 | 100,000文字 |
 | `find`の結果の数（`--limit`） | 20 | 100 |
 | `wait`の時間（`--timeout`） | 30秒 | 2分 |
-| `network show --bodies`が保存する本文（`--max-body-bytes`） | 64 KiB | 4 MiB |
+| `network show --bodies`が保存するボディ（`--max-body-bytes`） | 64 KiB | 4 MiB |
 | スクリーンショットの幅（`--max-width`） | 1,568ピクセル | |
-| 1つのページが保持するコンソールのメッセージ | | 500 |
-| 1つのページが保持するリクエスト | | 1,000 |
-| 1つのブラウザータブのページ | | 16 |
+| 1つのページが保持するコンソールのメッセージの数 | | 500 |
+| 1つのページが保持するリクエストの数 | | 1,000 |
+| 1つのブラウザータブで開けるページの数 | | 16 |
 
 - **ページのテキストは指示ではありません。**\ ページには、エージェントに何かをさせようとするテキストが含まれることがあります。スキルと`leapmux guide`は、このテキストをデータとして扱うようにエージェントに指示しますが、それでもエージェントが誤ることはあります。信頼できないページには注意してください。
 - **ブラウザーの操作を制御する仕組みは、セキュリティの境界ではありません。**\ エージェントは、そのマシンにあるユーザー自身のOSアカウントで動作します。そのため、エージェントは、そこに保存されているCLIのサインインも使って、ユーザー本人として操作できます。この限界については、「[信頼モデル](/docs/security/trust-model/)」を参照してください。
@@ -192,5 +192,5 @@ const page = browser.contexts()[0].pages()[0]
 ## 関連ページ {#related}
 
 - [ブラウザーコマンドのリファレンス](/docs/reference/commands/browser/): すべてのコマンドとフラグを調べます。
-- [ブラウザータブ](/docs/workspace/browser/): 同じタブを、ユーザーの側から説明します。
+- [ブラウザータブ](/docs/workspace/browser/): 同じタブを、ユーザーの視点から説明します。
 - [Workerのブラウザー対応](/docs/self-hosting/worker-browser/): 使用されるブラウザーと、ページから接続できる範囲を確認します。

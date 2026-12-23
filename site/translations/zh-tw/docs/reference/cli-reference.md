@@ -3,7 +3,7 @@ title: "CLI 參考資料"
 description: "查詢適用於所有 leapmux 命令的資訊：簡稱、全域旗標、結束代碼、尋找 Hub 的方式、環境變數，以及命令所使用的檔案。"
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 本頁列出適用於所有 `leapmux` 命令的資訊。如需單一命令的引數與旗標，請使用[命令參考資料](/docs/reference/commands/)。若要學習此命令的用法，請從[使用命令列](/docs/cli/cli-guide/)開始。
@@ -24,7 +24,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 
 `up` 是 `daemon solo start` 的簡寫，`down` 則是 `daemon solo stop` 的簡寫。`rpc` 會呼叫 Hub 或 Worker 中沒有專屬命令的程序（procedure）。此命令不會進行其他命令所執行的任何[安全檢查](/docs/cli/cli-guide/#what-a-command-refuses)。
 
-程式可以讀取相同的資訊：`leapmux commands [prefix] --json` 會輸出每個命令及其引數、旗標與範例。`--compact` 會省略說明、範例與選用旗標。`leapmux guide` 會輸出供編碼代理程式使用的指南。
+程式可以讀取相同的資訊：`leapmux commands [prefix] --json` 會輸出每個命令及其引數、旗標與範例。`--compact` 會省略說明、範例與選用旗標。`leapmux guide` 會輸出供程式開發代理程式使用的指南。
 
 ### 全域旗標 {#global-flags}
 
@@ -32,11 +32,11 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 |---|---|---|
 | `--hub <url>` | 請參閱 [Hub 的解析順序](#hub-resolution-order) | 使用此 Hub |
 | `--ssh <target>` | 無 | [透過 SSH](/docs/cli/remote-commands/) 使用此機器：已儲存的主機、`~/.ssh/config` 中的主機、`user@host[:port]` 或 `ssh://…` |
-| `--via-worker <worker>` | 由命令選擇 | 選取執行 `ssh` 的 Worker |
+| `--via-worker <worker>` | 由命令選擇 | 指定執行 `ssh` 的 Worker |
 | `--json` | 關閉 | 每個結果輸出一行 JSON |
 | `--format <format>` | `text` | `text`、`json`、`ndjson` 或 `tsv` |
 | `-q`、`--quiet` | 關閉 | 只輸出 ID，每行一個 |
-| `--fields <names>` | 全部 | 只輸出這些資料行或欄位，以逗號分隔 |
+| `--fields <names>` | 全部 | 只輸出這些欄或欄位，以逗號分隔 |
 | `--no-header` | 關閉 | 省略表格的標題列 |
 | `-w`、`--wide` | 關閉 | 輸出完整的 ID 與較長的值 |
 | `--color <when>` | `auto` | `auto`、`always` 或 `never` |
@@ -75,15 +75,15 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | 結束代碼 | 錯誤中的 `code` | 說明 | 處理方式 |
 |---|---|---|---|
 | 0 | | 成功 | 繼續。 |
-| 1 | `invalid_argument`、`conflict`、`internal`、`version_mismatch` | Hub、Worker 或某項檢查拒絕了請求，或在該處發生失敗。 | 閱讀訊息。如果是 `conflict`，請查看目前的狀態。以相同的 `--request-id` 傳送不同的訊息，也會產生 `conflict`。 |
-| 2 | `usage` | 命令列有誤，或缺少必要的選擇。LeapMux 未傳送任何內容。 | 修正命令。 |
+| 1 | `invalid_argument`、`conflict`、`internal`、`version_mismatch` | Hub、Worker 或某項檢查拒絕了請求，或處理時發生錯誤。 | 查看訊息。如果是 `conflict`，請查看目前的狀態。以相同的 `--request-id` 傳送不同的訊息，也會產生 `conflict`。 |
+| 2 | `usage` | 命令列有誤，或缺少必要的選項。LeapMux 未傳送任何內容。 | 修正命令。 |
 | 3 | `not_logged_in`、`permission_denied` | 沒有有效的登入資訊，或缺少權限 | 重新登入，或使用具有更多權限的權杖（token）。 |
 | 4 | `not_found`、`ambiguous_target` | 沒有符合的物件，或有多個符合的物件。 | 使用 ID。 |
 | 5 | `self_target_refused`、`tab_busy_refused` | 該命令會關閉自己所在的分頁，或停止執行中的工作。 | 等待，或加上訊息中顯示的旗標。 |
 | 5 | `agent_waiting` | 代理程式正在等待回答，因此未傳送您的訊息。 | 執行 `leapmux agent requests`。 |
-| 5 | `browser_refused` | Worker 拒絕了 `browser` 命令。 | 閱讀訊息中的原因。 |
-| 5 | `conflict` | `git branch delete` 或 `worktree remove`：刪除會導致提交或未提交的變更遺失。 | 保留這些工作成果，或在檢查後加上 `--force`。 |
-| 5 | `conflict` | `file put` 或 `file get`：目的地已存在。`worker exec`：狀態檔案已存在。`worktree preview` 或 `verify`：某個 checkout 已變更，或缺少 `--allow-transfer`。`worktree overlap --fail-on conflict`：無法測試每一項合併。`worktree forget`：該次執行可能仍在進行中。 | 選擇其他檔案，或就訊息詢問的事項做出決定。 |
+| 5 | `browser_refused` | Worker 拒絕了 `browser` 命令。 | 查看訊息中的原因。 |
+| 5 | `conflict` | `git branch delete` 或 `worktree remove`：刪除會導致提交記錄或未提交的變更遺失。 | 保留這些工作成果，或在檢查後加上 `--force`。 |
+| 5 | `conflict` | `file put` 或 `file get`：目的地已存在。`worker exec`：狀態檔案已存在。`worktree preview` 或 `verify`：某個 checkout 已變更，或缺少 `--allow-transfer`。`worktree overlap --fail-on conflict`：未能測試所有合併。`worktree forget`：該次執行可能仍在進行中。 | 選擇其他檔案，或就訊息詢問的事項做出決定。 |
 | 6 | `timeout`、`not_found`、`conflict`，或沒有錯誤 | 等待在條件成立之前就已結束。如果是 `not_found`，表示分頁已關閉，或有人移除了訊息。如果是 `conflict`，表示沒有任何回覆符合結構描述（schema）。 | 查看代理程式或終端機。 |
 | 7 | `worker_offline`、`unavailable` | 目前無法使用 Hub 或 Worker。`retryable` 為 `true`。 | 稍後再試一次。 |
 | 7 | | `worktree overlap`、`verify` 或 `cancel`：結果未涵蓋所有 checkout 或機器。 | 查看結果中的涵蓋範圍。 |
@@ -136,12 +136,12 @@ Worker 正在下載瀏覽器時，以及 Worker 沒有可以運作的瀏覽器�
 | `daemon <mode> stop` | 停止服務，並等待服務完全停止 |
 | `daemon <mode> restart` | 停止後，再以服務的形式重新啟動 |
 | `daemon <mode> status` | 輸出狀態、位址與最近一次失敗 |
-| `daemon <mode> logs` | 輸出最近一次啟動的記錄。`-f` 會持續顯示新的記錄。 |
+| `daemon <mode> logs` | 輸出最近一次啟動的記錄檔。`-f` 會持續顯示新內容。 |
 | `daemon <mode> enable` | 安裝服務，以便在登入時或開機時啟動，但不會立即啟動服務 |
 | `daemon <mode> disable` | 移除服務。請先停止服務。 |
 | `daemon <mode> run` | 不使用服務，直接在前景執行，適用於容器 |
 | `daemon worker register` | 將此電腦註冊為 Worker，但不會啟動 |
-| `daemon worker deregister` | 移除此電腦上已停止的 Worker 的註冊 |
+| `daemon worker deregister` | 移除此電腦上已停止 Worker 的註冊資料 |
 | `daemon worker cross-worker-pins` | 列出並移除此 Worker 所儲存的其他 Worker 的金鑰 |
 | `daemon worker browser` | 安裝並檢查瀏覽器分頁所使用的瀏覽器 |
 
@@ -164,7 +164,7 @@ Worker 正在下載瀏覽器時，以及 Worker 沒有可以運作的瀏覽器�
 | `attempt` | 最近一次啟動：`id`、`started_at`、`ended_at`、`exit_code`、`error` 與 `log_path` |
 | `diagnostics` | 記錄檔摘錄的清單，每則摘錄都有 `kind`、`title`、`body` 與 `source` |
 
-### 取消註冊 Worker 的三個命令 {#three-commands-that-deregister-a-worker}
+### 取消註冊 Worker 的 3 個命令 {#three-commands-that-deregister-a-worker}
 
 | 命令 | 適用的 Worker | 執行位置 |
 |---|---|---|
@@ -180,8 +180,8 @@ Worker 正在下載瀏覽器時，以及 Worker 沒有可以運作的瀏覽器�
 |---|---|
 | `LEAPMUX_HUB` | 未指定 `--hub`，且命令不是在分頁中執行時，所使用的 Hub |
 | `LEAPMUX_SSH` | 未指定 `--ssh` 與 `--worker` 時，所使用的 SSH 機器 |
-| `LEAPMUX_CONTROL_CONFIG_DIR` | 存放[此命令所有檔案](#files-of-the-leapmux-command)的資料夾，包括已儲存的預設值、登入與金鑰 |
-| `LEAPMUX_CONTROL_STATE_DIR` | 只存放登入與金鑰的資料夾 |
+| `LEAPMUX_CONTROL_CONFIG_DIR` | 存放[此命令所有檔案](#files-of-the-leapmux-command)的資料夾，包括已儲存的預設值、登入資訊與金鑰 |
+| `LEAPMUX_CONTROL_STATE_DIR` | 只存放登入資訊與金鑰的資料夾 |
 | `LEAPMUX_CONTROL_NO_PROMPT` | 設為任何值時，命令絕不會提出問題，也不會顯示進度動畫。需要回答時，命令會失敗。代理程式分頁與 `CI=true` 具有相同的效果。 |
 | `LEAPMUX_FOCUS_NEW` | `1` 會立即顯示每個新分頁，`0` 則在背景開啟新分頁。`--focus` 與 `--no-focus` 優先。 |
 | `LEAPMUX_NO_CONTROL_HANDOFF` | 設為任何值時，分頁中的 `leapmux` 會自行執行每個命令。未設定時，其他版本會將命令轉交給該分頁的版本。 |
@@ -212,15 +212,15 @@ LeapMux 會在每個代理程式與終端機中設定下列變數。您可以讀
 
 ### Worker 的變數 {#variables-of-a-worker}
 
-Worker 會在啟動時讀取下列變數。如需為服務設定變數的方式，請參閱[以服務方式執行](/docs/self-hosting/services/)。
+Worker 會在啟動時讀取下列變數。如需為服務設定變數的說明，請參閱[以服務方式執行](/docs/self-hosting/services/)。
 
 | 變數 | 作用 |
 |---|---|
-| `LEAPMUX_DEFAULT_SHELL`、`LEAPMUX_SHELLS` | 選取[終端機分頁的 shell](/docs/workspace/terminals/) |
+| `LEAPMUX_DEFAULT_SHELL`、`LEAPMUX_SHELLS` | 指定[終端機分頁的 shell](/docs/workspace/terminals/) |
 | `LEAPMUX_<AGENT>_DEFAULT_MODEL` | 您未選擇模型時，新代理程式所使用的模型。`<AGENT>` 為 `CLAUDE`、`CODEX`、`COPILOT`、`ANTIGRAVITY`、`GROK`、`MUSE`、`DEVIN`、`OPENCODE`、`COMMANDCODE`、`PI`、`OHMYPI`、`HERMES`、`ZCODE`、`QODER` 或 `DEEPSEEK_HARNESS`。 |
 | `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | 您未選擇推理強度時，新代理程式所使用的推理強度，適用於相同的代理程式。對於 Claude Code，只有在您同時設定或選擇模型時才有效。 |
 | `LEAPMUX_ZCODE_SCRIPT`、`LEAPMUX_ZCODE_NODE` | LeapMux 找不到 ZCode 時，`zcode.cjs` 的路徑，以及用來執行該檔案的 Node.js |
-| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | 含有 GitHub CLI 登入資訊的資料夾的完整路徑。`leapmux worktree inspect --verbose` 會用來讀取 pull request 及其檢查。Worker 不會為此使用任何其他 GitHub 登入。 |
+| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | 含有 GitHub CLI 登入資訊的資料夾的完整路徑。`leapmux worktree inspect --verbose` 會使用該登入資訊讀取 pull request 及其檢查結果。Worker 不會為此使用任何其他 GitHub 登入資訊。 |
 
 執行 `ssh` 的程式（Worker 或 `leapmux` 命令）也會讀取下列變數：
 
@@ -236,7 +236,7 @@ Hub 或 Worker 的大多數選項，也都有以 `LEAPMUX_HUB_` 或 `LEAPMUX_WOR
 
 ## 檔案與目錄 {#files-and-directories}
 
-LeapMux 為您的作業系統帳號儲存的檔案，位於下列五個資料夾中：
+LeapMux 為您的作業系統帳號儲存的檔案，位於下列 5 個資料夾中：
 
 | 資料夾 | macOS 與 Linux | Windows | `XDG_*` 變數 |
 |---|---|---|---|
@@ -244,7 +244,7 @@ LeapMux 為您的作業系統帳號儲存的檔案，位於下列五個資料夾
 | 資料（data） | `~/.local/share/leapmux` | `%LOCALAPPDATA%\leapmux\data` | `$XDG_DATA_HOME/leapmux` |
 | 狀態（state） | `~/.local/state/leapmux` | `%LOCALAPPDATA%\leapmux\state` | `$XDG_STATE_HOME/leapmux` |
 | 快取（cache） | `~/.cache/leapmux` | `%LOCALAPPDATA%\leapmux\cache` | `$XDG_CACHE_HOME/leapmux` |
-| 執行階段（runtime） | `/tmp/leapmux-<uid>` | 系統暫存目錄中的資料夾 | `$XDG_RUNTIME_DIR/leapmux` |
+| 執行階段（runtime） | `/tmp/leapmux-<uid>` | 臨時資料夾中的資料夾 | `$XDG_RUNTIME_DIR/leapmux` |
 
 ### Hub 與 Worker 的檔案 {#files-of-a-hub-and-a-worker}
 
@@ -253,15 +253,15 @@ LeapMux 為您的作業系統帳號儲存的檔案，位於下列五個資料夾
 | 檔案 | 內容 |
 |---|---|
 | `<config>/<mode>/<mode>.yaml` | 您的選項。沒有此檔案時，LeapMux 也能運作。 |
-| `<data>/` | 預設為您帳號的資料目錄底下的 `<mode>` 資料夾。`--data-dir` 可以選取其他資料夾。 |
-| `<data>/hub.db` | 使用 SQLite 的 Hub 的資料庫 |
+| `<data>/` | 預設為您帳號的資料目錄底下的 `<mode>` 資料夾。`--data-dir` 可以指定其他資料夾。 |
+| `<data>/hub.db` | 使用 SQLite 的 Hub 資料庫 |
 | `<data>/encryption.key` | Hub 的金鑰檔案。請妥善保密。 |
 | `<data>/worker.db` | Worker 的對話、佇列與終端機 |
 | `<data>/credentials.json` | Worker 的註冊資訊，包含其私密金鑰。請妥善保密。 |
 | `<data>/lifecycle/` | 鎖定檔案與執行中服務的狀態。請勿編輯。 |
 | `<state>/<mode>/service.yaml` | 服務已儲存的設定 |
 | `<state>/<mode>/logs/` | 本次啟動與前 10 次啟動的記錄檔 |
-| `<state>/<mode>/pending-registration.json` | 尚未完成的註冊，包含私密金鑰。註冊成功，或 Hub 拒絕該金鑰時，LeapMux 會刪除此檔案。 |
+| `<state>/<mode>/pending-registration.json` | 尚未完成的註冊，包含私密金鑰。註冊成功，或 Hub 拒絕註冊時，LeapMux 會刪除此檔案。 |
 | `<state>/<mode>/cross-worker-pins.json` | 此 Worker 所信任的其他 Worker 的金鑰 |
 | `<runtime>/…/hub.sock`、`endpoints.json` | 執行中服務的本機 socket 及其位址 |
 

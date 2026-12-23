@@ -3,10 +3,10 @@ title: "Usar um celular ou outro computador"
 description: "Em um celular, um tablet ou um segundo computador, abra o LeapMux do seu computador, pela sua rede doméstica ou por uma VPN privada."
 type: docs
 weight: 6
-source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
+source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
-Em um celular, um tablet ou um segundo computador, abra o LeapMux do seu computador. Você vê os mesmos workspaces e pode responder a um agente nesse dispositivo.
+Em um celular, um tablet ou um segundo computador, abra o LeapMux do seu computador. Você vê os mesmos workspaces e pode responder a um agente a partir desse dispositivo.
 
 Estas etapas valem para o LeapMux no seu próprio computador: o LeapMux Desktop no modo Solo ou `leapmux up`. Se você já usa um Hub em um servidor, abra o endereço desse Hub no navegador do outro dispositivo e faça login.
 
@@ -16,7 +16,7 @@ Se o `leapmux up` estiver em execução em um servidor, você poderá abri-lo no
 
 ## Antes de começar {#before-you-start}
 
-- O LeapMux continua em execução no seu computador, e o computador não está suspenso. Consulte [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/).
+- O LeapMux continua em execução no seu computador, e o computador não está suspenso. Consulte [O que para e o que continua em execução](/docs/machines/keep-agents-running/).
 - Os dois dispositivos estão na mesma rede. É a sua rede doméstica ou uma VPN privada, como o Tailscale ou o WireGuard. Com uma VPN, o outro dispositivo pode estar em qualquer lugar.
 
 {{< callout type="warning" >}}
@@ -77,6 +77,6 @@ Abra **Preferences → Administration → Network Access** novamente. Clique em 
 
 ## Páginas relacionadas {#related}
 
-- [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/): mantenha os agentes em execução enquanto você está ausente.
+- [O que para e o que continua em execução](/docs/machines/keep-agents-running/): mantenha os agentes em execução enquanto você está ausente.
 - [Permissões e aprovações](/docs/agents/permissions/): responda às perguntas de um agente.
-- [Modelo de confiança](/docs/security/trust-model/): quem pode controlar um LeapMux sem senha.
+- [Modelo de confiança](/docs/security/trust-model/): quem pode controlar o LeapMux sem digitar uma senha.

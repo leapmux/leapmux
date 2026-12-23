@@ -6,7 +6,7 @@ weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
 ---
 
-**artifact**는 계획, 다이어그램, 표, 보고서, 스크린샷처럼 저장해 두는 결과물입니다. 자체 탭에서 열리며 모든 버전을 보관합니다. 채팅이 길어지거나 디스크의 파일이 바뀐 뒤에도 다시 찾을 수 있습니다.
+**artifact**는 계획, 다이어그램, 표, 보고서, 스크린샷처럼 저장해 두는 결과물입니다. 별도의 탭에서 열리며 모든 버전이 보관됩니다. 채팅이 길어지거나 디스크의 파일이 바뀐 뒤에도 다시 찾을 수 있습니다.
 
 ## 에이전트에게서 artifact 받기 {#get-an-artifact-from-an-agent}
 
@@ -18,9 +18,9 @@ source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
 
 2. 채팅에 제목이 표시된 카드가 나타납니다. **Open in Tab**을 클릭하세요. HTML 페이지이면 **Preview**를 클릭하세요.
 3. 내용을 읽고, 바꾸고 싶은 부분을 에이전트에 요청하세요.
-4. 에이전트가 새 버전을 게시합니다. 탭의 머리글에 **View Version 2** 같은 버튼이 나타납니다. 이 버튼을 클릭하면 새 버전이 표시됩니다.
+4. 에이전트가 새 버전을 게시합니다. 탭의 헤더에 **View Version 2** 같은 버튼이 나타납니다. 이 버튼을 클릭하면 새 버전이 표시됩니다.
 
-{{< screenshot src="interactive-artifacts" alt="Mermaid 다이어그램이 있는 artifact 탭. 머리글에 제목, 버전 메뉴, Preview와 Source, 메시지로 돌아가는 링크, 그리고 저장, 링크, 내보내기, 다운로드 아이콘이 있습니다." caption="artifact 탭. 제목 옆의 버전 메뉴에 모든 버전이 나옵니다." >}}
+{{< screenshot src="interactive-artifacts" alt="Mermaid 다이어그램이 있는 artifact 탭. 헤더에 제목, 버전 메뉴, Preview와 Source, 메시지로 돌아가는 링크, 그리고 저장, 링크, 내보내기, 다운로드 아이콘이 있습니다." caption="artifact 탭. 제목 옆의 버전 메뉴에 모든 버전이 나옵니다." >}}
 
 에이전트는 [LeapMux의 스킬](/docs/cli/agent-skills/)을 통해 게시하는 방법을 배웁니다.
 
@@ -50,7 +50,7 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 | HTML | 페이지를 보고 스크립트를 실행합니다. [HTML artifact](#html-artifacts)를 참고하세요 |
 | 그 밖의 파일 | 이름과 크기를 보고 다운로드합니다 |
 
-- **버전 바꾸기:** 제목 옆의 메뉴(예: **Version 1**)를 여세요. 다른 버전을 선택할 때까지 탭은 지금 버전을 유지합니다.
+- **버전 바꾸기:** 제목 옆의 메뉴(예: **Version 1**)를 여세요. 다른 버전을 선택할 때까지 탭은 선택한 버전을 유지합니다.
 - **두 이미지 비교하기:** **Compare**를 클릭하고, 비교할 버전을 선택한 다음, **Swipe**, **Overlay**, **Split** 중 하나를 선택하세요. 이 버튼은 이미지나 SVG에 버전이 두 개 있을 때 나타납니다.
 - **이미지 확대하기:** `⌘` 또는 `Ctrl`을 누른 채 마우스 휠을 돌리거나, 두 손가락으로 확대하세요. 이동하려면 드래그하세요.
 - **채팅으로 돌아가기:** **Message**를 클릭하면 artifact를 게시한 메시지가 표시됩니다.
@@ -105,7 +105,7 @@ HTML artifact는 스크립트 없이 페이지로 열립니다. 스크립트를 
 
 두 경우 모두 메시지에서 **Open in Offline Browser Tab**을 클릭하세요. 그러면 페이지가 실제 브라우저에서 실행되며, 탭에 네트워크 연결이 없음을 알리는 **Offline preview** 배지가 표시됩니다. 여기에서 [요소를 선택해](/docs/workspace/browser/#ask-about-an-element) 에이전트에 보낼 수도 있습니다.
 
-지원하는 HTML, CSS, 스크립트 함수의 전체 목록은 스킬 참조 문서 [artifact 게시하기](/skills/leapmux-artifacts/references/artifact-authoring.md)에 있습니다.
+지원하는 HTML, CSS, 스크립트 기능의 전체 목록은 스킬 참조 문서 [Artifact 게시하기](/skills/leapmux-artifacts/references/artifact-authoring.md)에 있습니다.
 
 ## 명령으로 게시하기 {#publish-from-a-command}
 
@@ -143,7 +143,7 @@ HTML artifact는 스크립트 없이 페이지로 열립니다. 스크립트를 
 
 | 항목 | 제한 |
 | --- | --- |
-| artifact 하나의 크기 | 10 MiB |
+| Artifact 하나의 크기 | 10 MiB |
 | CSV 또는 TSV 표 | 2,000행, 128열, 20,000셀 |
 | PNG, JPEG, GIF, WebP 이미지 | 각 변 8,192픽셀, 전체 16,777,216픽셀 |
 

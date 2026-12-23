@@ -53,7 +53,7 @@ entries:
           - "Unified safe and force Git worktree deletion across the UI and CLI (allowing uninitialized submodule stubs without `--force`), and kept remote-tracking branches such as `origin/main` available as branch and worktree creation bases."
       - title: "Terminal, Mobile & Documentation"
         items:
-          - "Terminals now default to 14 px in Default Dark, support configurable background opacity on floating and Quake terminals, resize automatically based on active client presence, fix clipboard shortcuts under Kitty keyboard mode, reset sticky modes on exit, and close exited tabs on `Ctrl+D`."
+          - "Terminals now default to a font size of 14 px and the Default Dark theme, support configurable background opacity on floating and Quake terminals, resize automatically based on active client presence, fix clipboard shortcuts under Kitty keyboard mode, reset sticky modes on exit, and close exited tabs on `Ctrl+D`."
           - "Improved touch and mobile UX with tap-to-toggle terminal soft keyboards, larger touch targets, swipe guards that preserve text selections, and per-capability **Fix** / **Fix All** Developer Tools repairs with automatic backup rollback."
           - "Reworked the `leapmux.dev` landing page with six real-recorded workflow scenes and an updated mobile clip."
 
@@ -73,7 +73,7 @@ entries:
           - "Browse, filter, export, and promote workspace files or browser captures from the **Artifacts Library** and right sidebar, and scope OAuth or CLI tokens to `artifact:read` and `artifact:write`."
       - title: "Workspaces, Sidebar & Tabs"
         items:
-          - "Nest spawned tabs under their parent as **child tabs**, navigate a flat-place sidebar tree without horizontal overflow, and persist recently used workspaces and tile tabs in IndexedDB."
+          - "Nest spawned tabs under their parent as **child tabs**, navigate a sidebar tree that shows all places on one level, without horizontal overflow, and persist recently used workspaces and tile tabs in IndexedDB."
           - "Triage pending requests across workspaces from the **Needs attention** sidebar section or `leapmux tab list --attention` and `leapmux tree --attention`."
           - "Deleting a worktree now also removes its merged branch, and worktree deletion and bulk tab close finish in the background without blocking dialogs."
           - "Mobile adds a dedicated app menu in the tab bar."
@@ -125,7 +125,7 @@ entries:
           - "Tunnels stay open when their credentials renew, and tab tunnels close when their tab closes."
       - title: "Interface & Website"
         items:
-          - "The app, desktop launcher, OAuth pages, and website share a design with higher-contrast text, clearer focus indicators, and consistent controls."
+          - "The app, the start screen of LeapMux Desktop, the OAuth pages, and the website share a design with higher-contrast text, clearer focus indicators, and consistent controls."
           - "The mobile `+` tab menu no longer closes as soon as it opens, the workspace layout stays steady when switching tabs or messaging an idle agent, and a spinner shows when a control response is being applied."
           - "The redesigned site adds platform-specific installers, pages for every supported coding agent, new workflow demos, comparison guides, and the [Transcript Navigation guide](/docs/agents/transcript-navigation/). LeapMux bookmarks added to the Apple Home Screen show the LeapMux icon."
       - title: "Installation & Reliability"

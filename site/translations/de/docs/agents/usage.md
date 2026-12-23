@@ -18,14 +18,14 @@ Der Abschnitt **Usage** der linken Seitenleiste zeigt immer die Limits, die Sie 
 
 {{< screenshot src="usage-quick-popover" alt="Die Übersicht Usage Limits über dem Abschnitt Usage der Seitenleiste: drei Konten mit ihren Prozentsätzen und den Zeitpunkten der Zurücksetzung, ein Guthaben und drei Agents, die gerade Tokens verbrauchen" caption="Die Übersicht zeigt jedes Konto, den Zeitpunkt seiner Zurücksetzung und die Agents, die gerade Tokens verbrauchen." >}}
 
-Für mehr Details klicken Sie auf **Open Usage Tab** oder wählen Sie im Tab den Modus **Limits** aus. Dort sehen Sie diese Teile:
+Für mehr Details klicken Sie auf **Open Usage Tab** oder wählen Sie im Tab den Modus **Limits** aus. Dort sehen Sie diese Bereiche:
 
 - **Rolling quota windows:** eine Karte für jedes Konto mit jedem Limit des Tarifs, zum Beispiel einem Zeitraum von 5 Stunden und einem von 7 Tagen. LeapMux zählt ein Konto nur einmal, auch wenn mehrere Rechner es verwenden. Wenn Sie zwei oder mehr Konten mit einem Agent verwenden, zeigt eine weitere Karte deren gemeinsamen Verbrauch. Die Markierung **Overage** bedeutet, dass Sie mehr verbrauchen, als Ihr Tarif enthält. Das kann zusätzliche Kosten verursachen.
 - **Credit, budget & prepaid balances:** Guthaben und im Voraus bezahlte Beträge, in der Einheit des Anbieters.
 - **Pay-as-you-go agents:** was Sie mit einem Agent ausgegeben haben, für den kein Tariflimit gilt.
 - **Burning now & waiting for reset:** die Agents, die gerade Tokens verbrauchen, und die Agents, die warten, bis ein Limit zurückgesetzt wird. **Focus Tab** öffnet den Tab, **Interrupt** stoppt den Durchgang, und **Cancel Retry** entfernt eine geplante Wiederholung.
 
-{{< screenshot src="usage-limits" alt="Der Tab Usage im Modus Limits: Karten für ein Konto von Claude Code, eines von Codex und eines von OpenCode mit ihren Zeiträumen von 5 Stunden und 7 Tagen und ein Codex-Guthaben" caption="Die dünne Markierung auf jedem Balken zeigt das gleichmäßige Tempo. Ein Balken, der über die Markierung hinausreicht, verbraucht das Limit zu schnell." >}}
+{{< screenshot src="usage-limits" alt="Der Tab Usage im Modus Limits: Karten für ein Konto von Claude Code, eines von Codex und eines von OpenCode mit ihren Zeiträumen von 5 Stunden und 7 Tagen und ein Codex-Guthaben" caption="Die dünne Markierung auf jedem Balken zeigt das gleichmäßige Tempo. Wenn ein Balken über die Markierung hinausreicht, verbrauchen Sie Ihr Kontingent zu schnell." >}}
 
 Die dünne Markierung auf einem Balken zeigt, wie viel Sie bei gleichmäßigem Tempo bis jetzt verbraucht hätten. Die Zeile unter dem Balken nennt das Ergebnis: **Lasts to reset** (reicht bis zur Zurücksetzung) oder die Zeit, bis Sie das Limit erreichen. Mit der Schaltfläche **Pace** legen Sie fest, ob LeapMux fünf Arbeitstage oder alle sieben Tage einer Woche zählt.
 
@@ -44,9 +44,9 @@ Die Grafik teilt die Tokens in fünf Teile auf:
 | Teil | Was er zählt |
 | --- | --- |
 | **Uncached input** | Eingaben, die das Modell zum ersten Mal gelesen hat |
-| **Cache read** | Eingaben, die der Anbieter von einer früheren Anfrage gespeichert hatte, zu einem niedrigeren Preis |
+| **Cache read** | Eingaben, die der Anbieter aus einer früheren Anfrage gespeichert hatte, zu einem niedrigeren Preis |
 | **Cache write** | Eingaben, die der Anbieter für eine spätere Anfrage gespeichert hat |
-| **Output** | Den Text der Antworten |
+| **Output** | Der Text der Antworten |
 | **Reasoning** | Der Denkprozess des Modells |
 
 **Cache read** ist meistens der größte Teil. Klicken Sie unter der Grafik darauf, um ihn auszublenden und die anderen Teile besser zu sehen.
@@ -55,7 +55,7 @@ Unter der Grafik folgen **Cache hit rate** und vier weitere Gesamtwerte. Die Tab
 
 ## Eine einzelne Unterhaltung untersuchen {#look-into-one-conversation}
 
-Wählen Sie **Sessions** aus und klicken Sie auf eine Sitzung, um ihre Durchgänge zu sehen. Jeder Durchgang nennt sein Modell, seine Tokens und seine Kosten. Ein Subagent hat eigene Zeilen unter dem Durchgang, der ihn gestartet hat, und LeapMux zählt seine Tokens nicht doppelt.
+Wählen Sie **Sessions** aus und klicken Sie auf eine Sitzung, um ihre Durchgänge zu sehen. Zu jedem Durchgang sehen Sie das Modell, die Tokens und die Kosten. Ein Subagent hat eigene Zeilen unter dem Durchgang, der ihn gestartet hat, und LeapMux zählt seine Tokens nicht doppelt.
 
 Klicken Sie auf **Jump**, um zu einem Durchgang im Chat zu gehen, oder auf **Open Child**, um den Tab eines Subagents zu öffnen.
 
@@ -75,7 +75,7 @@ LeapMux liest diese Dateien nur und ändert sie nicht. Um Ihre Antwort zu änder
 
 ## Die Kosten verstehen {#understand-the-cost}
 
-Die Kosten sind eine Schätzung zu API-Preisen. **Sie entsprechen nicht der Rechnung Ihres Abonnements.** Für jeden Durchgang verwendet LeapMux den ersten dieser Preise, der vorhanden ist:
+Die Kosten sind eine Schätzung zu API-Preisen. **Diese Schätzung ist nicht die Rechnung für Ihr Abonnement.** Für jeden Durchgang verwendet LeapMux den ersten dieser Preise, der vorhanden ist:
 
 1. Die Kosten, die der Agent meldet.
 2. Ihr eigener Preis für das Modell.
@@ -85,7 +85,7 @@ Ein Modell ohne Preis zeigt **Plan quota**. Um einen Preis hinzuzufügen, klicke
 
 ## Namen ausblenden und die Daten exportieren {#hide-names-and-export-the-data}
 
-- **Redact PII** blendet die E-Mail-Adressen von Konten, die Namen von Organisationen und die Namen von Ordnern aus. Schalten Sie es ein, bevor Sie Ihren Bildschirm teilen.
+- **Redact PII** blendet die E-Mail-Adressen von Konten, die Namen von Organisationen und die Namen von Ordnern aus. Schalten Sie diese Option ein, bevor Sie Ihren Bildschirm teilen.
 - **Export** speichert die Ansicht als CSV oder JSON. Die Datei berücksichtigt die Filter und **Redact PII**.
 
 Jeder Rechner bewahrt seinen eigenen Nutzungsverlauf 92 Tage lang auf, und der Hub erhält ihn nicht. Sie können die Anzahl der Tage für jeden Rechner unter **Preferences → Usage** ändern. Die Seite [Einstellungen](/docs/preferences/settings/) führt die anderen Optionen auf.
@@ -102,6 +102,6 @@ leapmux usage sessions --json     # one entry for each session
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
-- **Eine Karte zeigt „Stale“:** Die Zahl ist älter als 15 Minuten. Klicken Sie auf **Refresh**. LeapMux fragt einen Anbieter höchstens einmal in fünf Minuten ab und seltener, wenn der Anbieter die Anfrage ablehnt.
+- **Eine Karte zeigt „Stale“:** Die Zahl ist älter als 15 Minuten. Klicken Sie auf **Refresh**. LeapMux fragt einen Anbieter höchstens einmal alle fünf Minuten ab und seltener, wenn der Anbieter die Anfrage ablehnt.
 - **Ein Rechner ist offline:** LeapMux zeigt seine letzten bekannten Zahlen. Klicken Sie rechts neben den Filtern auf den Namen des Rechners, um diese Zahlen auszulassen.
-- **Der Tab öffnet sich nicht:** Mindestens ein Rechner muss online sein, um einen neuen Tab **Usage** zu öffnen.
+- **Der Tab öffnet sich nicht:** Damit Sie einen neuen Tab **Usage** öffnen können, muss mindestens ein Rechner online sein.

@@ -32,7 +32,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
 1. [`.dmg` 파일을 다운로드](/download/#macos)하고 여세요.
-2. **LeapMux Desktop**을 응용 프로그램 폴더로 드래그하세요.
+2. **LeapMux Desktop**을 응용 프로그램(Applications) 폴더로 드래그하세요.
 
 [Homebrew](https://brew.sh/)를 사용한다면 대신 다음 명령을 실행하세요.
 
@@ -48,7 +48,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
    ```
 
    `Hash` 아래의 값이 [다운로드 페이지](/download/#windows)의 체크섬과 같아야 합니다. 대소문자는 구분하지 않습니다.
-3. 파일을 실행하세요. 관리자 권한 없이 현재 계정에 LeapMux를 설치합니다. Windows에서 알 수 없는 게시자라는 경고가 나오면 "More info"(추가 정보)를 클릭한 다음 "Run anyway"(실행)를 클릭하세요.
+3. 파일을 실행하세요. 관리자 권한 없이 현재 계정에 LeapMux를 설치합니다. Windows에서 알 수 없는 게시자라는 경고가 나오면 "추가 정보"(More info)를 클릭한 다음 "실행"(Run anyway)을 클릭하세요.
 
 설치 프로그램은 `leapmux` 명령도 `PATH`에 추가합니다.
 {{< /tab >}}
@@ -83,7 +83,7 @@ AppImage에는 `leapmux` 명령이 들어 있지 않습니다. 에이전트는 �
 2. macOS에서 Solo를 사용하려면 홈 폴더 안의 폴더를 읽을 수 있도록 전체 디스크 접근 권한(Full Disk Access)이 필요합니다. **Open System Settings**를 클릭하고 **LeapMux Desktop**을 켜세요. 그러면 LeapMux가 자동으로 다시 시작됩니다. 이 작업을 마칠 때까지 **Connect**는 비활성화되어 있습니다.
 3. **Connect**를 클릭하세요.
 
-LeapMux는 선택한 내용을 기억합니다. 나중에 바꾸려면 왼쪽 위의 **Menu** 버튼을 열고 **Switch Mode…**\ 를 선택하세요.
+LeapMux는 선택한 내용을 기억합니다. 나중에 바꾸려면 왼쪽 위의 **Menu** 버튼을 클릭하고 **Switch Mode…**\ 를 선택하세요.
 
 macOS에서는 앱이 평소 쓰는 터미널에 `leapmux` 명령을 설치하지 않습니다. 명령을 추가하려면 **Preferences → Developer Tools**를 열고 **Terminal** 스위치를 켜세요. 이 도구에 관한 설명은 [개발자 도구 설정하기](/docs/cli/developer-tools/)에 있습니다.
 
@@ -121,13 +121,13 @@ leapmux up
 
 ## 업데이트 {#update}
 
-LeapMux는 자동으로 업데이트되지 않습니다. 업데이트하면 그 순간에 작업 중인 에이전트가 중단됩니다. workspace와 대화는 보통 그대로 남습니다.
+LeapMux는 자동으로 업데이트되지 않습니다. 업데이트하면 그 순간에 작업 중인 에이전트가 중지됩니다. workspace와 대화는 보통 그대로 남습니다.
 
 {{< callout type="warning" >}}
 LeapMux는 정식 출시 전 소프트웨어이므로, 새 버전이 이전 버전의 데이터베이스를 읽지 못할 수 있습니다. 대화를 보존해야 한다면 업데이트하기 전에 LeapMux를 종료하거나 `leapmux down`을 실행하고, `~/.local/share/leapmux/solo` 폴더를 복사해 두세요. Windows에서는 `%LOCALAPPDATA%\leapmux\data\solo` 폴더입니다.
 {{< /callout >}}
 
-- **LeapMux Desktop:** 앱을 종료하고 최신 설치 프로그램을 다운로드한 다음, 이전 버전 위에 설치하세요. Homebrew를 사용한다면 `brew upgrade`를 실행하세요.
+- **LeapMux Desktop:** 앱을 종료하고 최신 설치 프로그램을 다운로드한 다음, 이전 버전에 덮어 설치하세요. Homebrew를 사용한다면 `brew upgrade`를 실행하세요.
 - **`leapmux` 명령:** 설치 스크립트를 다시 실행하거나 `brew upgrade`를 실행하세요. 그래도 이전 버전이 계속 실행 중이므로 LeapMux를 다시 시작하세요.
 
   ```sh
@@ -144,7 +144,7 @@ Homebrew 패키지는 릴리스 채널 하나에 속합니다. 접미사 `@prere
 1. LeapMux가 자체 폴더 밖에 저장한 것을 제거하세요.
    - **Developer Tools:** **Preferences → Developer Tools**에서 **Terminal**과 **Coding agents**를 끄세요.
    - **Start at login:** LeapMux Desktop에서 **Preferences → Desktop**을 열고 **Start at login**을 끄세요. 다른 컴퓨터에서도 같은 계정을 사용한다면, 끄기 전에 설정 옆의 **Override on This Device**를 선택하세요. 그러면 다른 컴퓨터에서는 이 설정이 유지됩니다.
-   - **저장된 SSH 비밀번호와 암호 문구(passphrase):** macOS 키체인 같은 운영체제의 비밀번호 저장소에서 `LeapMux SSH Credentials` 항목을 삭제하세요.
+   - **저장된 SSH 비밀번호와 암호 문구(passphrase):** macOS 키체인(Keychain) 같은 운영체제의 비밀번호 저장소에서 `LeapMux SSH Credentials` 항목을 삭제하세요.
 2. `leapmux up`을 사용한다면 LeapMux를 중지하고 백그라운드 서비스를 제거하세요.
 
    ```sh
@@ -153,7 +153,7 @@ Homebrew 패키지는 릴리스 채널 하나에 속합니다. 접미사 `@prere
    ```
 
 3. LeapMux Desktop을 종료하고 프로그램을 제거하세요.
-   - **macOS:** **LeapMux Desktop**을 휴지통으로 옮기세요.
+   - **macOS:** **LeapMux Desktop**을 휴지통(Trash)으로 옮기세요.
    - **Windows:** Windows 설정에서 **LeapMux Desktop**을 제거하세요.
    - **Debian과 Ubuntu:** `sudo apt remove leapmux-desktop`을 실행하세요.
    - **`.AppImage`:** 파일을 삭제하세요.

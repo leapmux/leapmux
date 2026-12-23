@@ -60,7 +60,7 @@ leapmux daemon worker start --startup=boot --yes
 1. 查找该程序：
    - macOS 和 Linux：`sudo lsof -nP -iTCP:4327 -sTCP:LISTEN`
    - Windows：`netstat -ano | findstr 4327`
-2. 如果是以其他模式运行的 LeapMux，请停止您不需要的那一个，例如使用 `leapmux down`。其服务会在您下次登录电脑时或电脑下次启动时再次启动。如需避免这种情况，请同时运行 `leapmux daemon solo disable`。
+2. 如果是以其他模式运行的 LeapMux，请停止您不需要的那一个，例如使用 `leapmux down`。其服务会在下次登录电脑或开机时再次启动。如需避免这种情况，还需运行 `leapmux daemon solo disable`。
 3. 如果两个程序都需要，请在[配置文件](/docs/self-hosting/configuration/)中为 LeapMux 指定另一个端口。请保留端口前面的地址。如果没有该地址，LeapMux 会在所有网络上监听：
 
    ```yaml
@@ -74,7 +74,7 @@ leapmux daemon worker start --startup=boot --yes
 
 ### “another Hub is already running” {#another-hub-is-already-running}
 
-该数据库同一时间只允许一个 Hub 使用。在崩溃或断电之后的最多 30 秒内，数据库仍会认为旧的 Hub 正在运行。
+该数据库同一时间只允许一个 Hub 使用。崩溃或断电后，数据库仍会认为旧的 Hub 正在运行，最长持续 30 秒。
 
 1. 等待 30 秒，然后重新启动 Hub。
 2. 如果再次出现该消息，则说明有另一个 Hub 正在使用同一数据库。请找到该 Hub 并将其停止。
@@ -107,7 +107,7 @@ LeapMux 已在运行，并且正在使用这些文件。在您自己的电脑上
 开机时启动需要使用 `sudo` 来安装和启动服务，但您的账户无法使用它。`sudo` 自身也可能输出“Sorry, user … may not run sudo”。
 
 - **没有该权限的账户：**\ 请由管理员添加该权限。在 Debian 和 Ubuntu 上，`sudo usermod -aG sudo alice` 会为账户 `alice` 添加该权限。之后请以 `alice` 重新登录。
-- **按[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 中的做法有意移除了该权限的 Hub 账户：**\ 请勿恢复该权限。请改用另一个账户[重启电脑](/docs/self-hosting/services/#everyday-commands)。
+- **用于运行 Hub 且有意移除了该权限的账户，**\ 如[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 中所述：请勿恢复该权限。请改用另一个账户[重启电脑](/docs/self-hosting/services/#everyday-commands)。
 
 请勿运行 `sudo leapmux`，因为这样服务会以 `root` 身份运行。
 
@@ -143,7 +143,7 @@ leapmux daemon hub start
 
 崩溃或启动失败后，LeapMux [不会自动重新启动](/docs/self-hosting/services/#after-a-crash)。
 
-## 由于 LeapMux 正在运行，命令被拒绝 {#a-command-refuses-because-leapmux-runs}
+## 由于 LeapMux 正在运行，命令拒绝执行 {#a-command-refuses-because-leapmux-runs}
 
 只有当 LeapMux 已停止时，`start` 才能使用。如需重启正在运行的实例，请使用 `leapmux daemon hub restart`。`disable` 和 `leapmux daemon worker deregister` 也要求实例已停止，因此请先运行 `stop`。
 
@@ -162,9 +162,9 @@ LeapMux 未能在 3 分钟内停止。关闭过程可能仍在继续。
 2. 检查地址。`solo` 以及所有设置了 `listen: 127.0.0.1:4327` 的 Hub，都只响应来自同一机器的请求：
    - 对于 `solo`，请[添加网络地址](/docs/machines/phone-and-other-devices/)。
    - 对于代理后面的 Hub，请改为打开代理的 HTTPS 地址。
-3. 确认该机器的防火墙允许使用该端口。
+3. 确认该机器的防火墙放行该端口。
 
-## 容器立即停止 {#a-container-stops-immediately}
+## 容器启动后立即停止 {#a-container-stops-immediately}
 
 ### “LEAPMUX_MODE must be one of: hub, worker, dev, solo” {#leapmux_mode-must-be-one-of-hub-worker-dev-solo}
 
@@ -176,7 +176,7 @@ LeapMux 未能在 3 分钟内停止。关闭过程可能仍在继续。
 
 ### “UID … cannot write …” {#uid--cannot-write-}
 
-运行容器的账户与消息中目录的所有者不同。
+容器内使用的账户不是消息中所示目录的所有者。
 
 - **主机上的目录：**\ 使用 `--user root`、`LEAPMUX_UID` 和 `LEAPMUX_GID` 启动容器，并指定所有者的 ID。请参阅[选择容器的用户](/docs/self-hosting/containers/#choose-the-user-of-the-container)。
 - **以前由其他 UID 使用过的卷：**\ 重新使用该 UID，或者使用新的卷启动。使用 `chown` 更改所有者没有作用，因为 LeapMux 会将其数据与创建数据的 UID 绑定。
@@ -193,7 +193,7 @@ LeapMux 未能在 3 分钟内停止。关闭过程可能仍在继续。
 
 `solo` 模式仅在容器内部监听。如需在一个容器中运行 Hub 和 Worker，请使用 `LEAPMUX_MODE=dev`。如果模式为 `hub` 或 `dev`，请使用 `docker ps` 确认该端口已发布，例如 `127.0.0.1:4327->4327/tcp`。此示例中的端口只响应来自同一机器的请求。
 
-### launcher 显示“No agents available” {#the-launcher-shows-no-agents-available}
+### Launcher 显示“No agents available” {#the-launcher-shows-no-agents-available}
 
 官方镜像不包含任何编程智能体。请[构建添加了编程智能体的镜像](/docs/self-hosting/containers/#add-a-coding-agent)。
 
@@ -216,7 +216,7 @@ storage:
 docker exec --user leapmux <container> leapmux daemon worker status
 ```
 
-### 新容器中的账户和 workspace 消失 {#the-accounts-and-workspaces-are-gone-in-the-new-container}
+### 新容器中没有原来的账户和 workspace {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
 新容器使用了另一个卷，或者没有使用卷。`docker inspect <container>` 会在 `Mounts` 下方显示卷。请将旧卷挂载到 `/home/leapmux`，然后重新启动容器。
 

@@ -14,17 +14,17 @@ worktree의 마지막 탭을 닫으면 LeapMux가 작업을 어떻게 할지 묻
 
 {{< screenshot src="close-last-tab-dialog" alt="커밋하지 않은 변경 사항이 있는 worktree의 Close Last Tab 대화 상자. 강제 삭제 확인란, Pin checkout in this workspace 확인란, 그리고 Cancel, Commit and Push, Force Delete Worktree, Close Anyway 버튼이 있습니다." caption="탭을 닫기 전에 잃을 수 있는 내용이 대화 상자에 표시됩니다." >}}
 
-메인 checkout에서는 브랜치의 마지막 탭을 닫고 다음 중 하나에 해당할 때만 대화 상자가 열립니다.
+메인 checkout에서는 다음 중 하나에 해당하는 상태에서 브랜치의 마지막 탭을 닫을 때만 대화 상자가 열립니다.
 
 - checkout에 커밋하지 않은 변경 사항이 있습니다.
 - 브랜치에 푸시하지 않은 커밋이 있습니다.
 - 업스트림 브랜치가 더 이상 존재하지 않습니다.
-- sparse checkout 등에서 LeapMux가 모든 파일을 확인하지 못했습니다.
+- sparse checkout 등에서 LeapMux가 확인하지 못한 파일이 있습니다.
 
 | 버튼 | 하는 일 |
 | --- | --- |
 | **Cancel** | 탭을 열어 둡니다. |
-| **Commit and Push** 또는 **Push** | 작업을 `origin`에 저장합니다. 대화 상자는 열려 있습니다. |
+| **Commit and Push** 또는 **Push** | 작업을 `origin`에 저장합니다. 대화 상자는 그대로 열려 있습니다. |
 | **Close Anyway** | 탭을 닫습니다. 파일과 브랜치는 디스크에 남습니다. |
 | **Delete Worktree** 또는 **Force Delete Worktree** | 탭을 닫고, 폴더와 브랜치를 삭제합니다. 잃게 되는 내용은 [다음 섹션](#delete-a-worktree)에서 설명합니다. |
 
@@ -57,13 +57,13 @@ LeapMux가 worktree의 탭을 닫은 다음, 폴더와 브랜치를 삭제합니
 - worktree에 커밋하지 않은 변경 사항이 있습니다.
 - 다른 로컬 브랜치, 태그, 원격 추적 브랜치 어디에도 없는 커밋이 브랜치에 있습니다. 스쿼시 병합은 새 커밋을 만들기 때문에 브랜치의 커밋을 보존하지 않습니다.
 - worktree에 서브모듈이나 다른 Git 저장소가 있습니다.
-- LeapMux가 모든 파일을 확인하지 못했거나 커밋을 확인하지 못했습니다.
+- LeapMux가 확인하지 못한 파일이 있거나, 커밋을 확인하지 못했습니다.
 
 {{< screenshot src="delete-branch-dialog" alt="커밋하지 않은 변경 사항, 강제 삭제가 필요하다는 경고, 이를 확인하는 확인란, 그리고 Cancel, “Commit and Push”, “Close Tabs, Keep Worktree”, “Force Delete Worktree” 버튼이 있는 Delete Worktree 대화 상자" caption="LeapMux는 확인란을 선택한 뒤에만 작업을 삭제합니다." >}}
 
 다음 중 하나를 선택하세요.
 
-- **Commit and Push** 또는 **Push**는 작업을 `origin`에 저장합니다. 그러면 강제하지 않고도 worktree를 삭제할 수 있습니다.
+- **Commit and Push** 또는 **Push**는 작업을 `origin`에 저장합니다. 그러면 강제 삭제 없이도 worktree를 삭제할 수 있습니다.
 - **Close Tabs, Keep Worktree**는 탭을 닫고 폴더는 유지합니다.
 - **Force Delete Worktree**는 폴더와 그 안의 모든 내용, 그리고 브랜치를 삭제합니다. 클릭하기 전에, 잃게 되는 내용이 적힌 확인란을 선택하세요. 커밋하지 않은 변경 사항은 되찾을 수 없습니다.
 
@@ -116,11 +116,11 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 | 이유 | 조치 |
 | --- | --- |
-| worktree가 잠겨 있습니다. | `git worktree unlock <path>`를 실행하세요. |
+| Worktree가 잠겨 있습니다. | `git worktree unlock <path>`를 실행하세요. |
 | 안에 다른 worktree가 있습니다. | 안쪽 worktree를 먼저 삭제하세요. |
 | 에이전트가 추가 폴더로 사용하고 있습니다. | 그 에이전트를 닫으세요. |
 | 브랜치가 없습니다(detached HEAD). | 먼저 **Switch to Branch…**\ 를 선택하세요. |
-| LeapMux가 추적하지 않습니다. | 최상위 폴더에서 터미널을 열고 다시 시도하세요. |
+| LeapMux가 추적하지 않습니다. | 그 worktree의 최상위 폴더에서 터미널을 열고 다시 시도하세요. |
 
 ### 삭제한 뒤에도 worktree가 남아 있는 경우 {#the-worktree-is-still-there-after-the-deletion}
 

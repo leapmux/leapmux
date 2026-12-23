@@ -192,7 +192,7 @@ These settings belong to **Interactive SSH authentication**. They apply when you
 
 The same rules apply to a password that you typed. A connected machine stays connected when its key locks, and LeapMux asks again at the next connection.
 
-**Lock Now** locks all keys at once. It does not delete a password that you saved in the password store of your operating system.
+**Lock Now** locks all keys immediately. It does not delete a password that you saved in the password store of your operating system.
 
 The dialogs in which LeapMux asks for a passphrase or a password need OpenSSH 8.5 or newer. **Diagnostics** shows the version that LeapMux found.
 

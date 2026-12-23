@@ -1,6 +1,6 @@
 ---
 title: "重启、恢复与分叉"
-description: "在更新或重新登录后，在原标签页中重启智能体；在新标签页中恢复旧会话；分叉对话；以及解决智能体无法启动的问题。"
+description: "更新或重新登录后在原标签页中重启智能体、在新标签页中恢复旧会话、分叉对话，以及解决智能体无法启动的问题。"
 type: docs
 weight: 5
 source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
@@ -28,7 +28,7 @@ LeapMux 会要求智能体恢复其对话。某些智能体只有在您发送下
 
 Hermes 标签页改为显示 **Restart Hermes Gateway…**，因为所有 Hermes 标签页共用一个后台服务。请参阅[重启 Hermes 网关](/docs/agents/hermes-gateway/)。
 
-请在智能体空闲时更新它，因为更新可能会替换对话正在使用的程序。某些智能体运行时，LeapMux 会关闭其自动更新，[该智能体的页面](/agents/)会说明这一点。其他智能体可能随时自行更新。
+请在智能体空闲时更新它，因为更新可能会替换对话正在使用的程序。某些智能体运行时，LeapMux 会关闭其自动更新，[对应智能体的页面](/agents/)会说明这一点。其他智能体可能随时自行更新。
 
 ### 重启多个智能体 {#restart-several-agents}
 
@@ -65,7 +65,7 @@ leapmux agent restart <agent> <agent>
 
 ## 分叉对话 {#fork-a-conversation}
 
-分叉会打开第二个智能体，它了解同一段对话。此后，两个智能体相互独立。
+分叉会打开第二个智能体，它继承同一段对话。此后，两个智能体相互独立。
 
 1. 等待智能体完成当前轮次。
 2. 右键点击其标签页，然后选择 **Fork Agent…**。launcher 会以该智能体的设置打开。
@@ -94,13 +94,13 @@ leapmux agent fork <agent> --fresh --title reviewer
 
 标签页会显示智能体的名称和“failed to start”，以及错误信息。
 
-1. 阅读错误信息。它通常会说明缺少该程序，或者智能体需要登录。
+1. 查看错误信息。它通常会说明缺少该程序，或者智能体需要登录。
 2. 在运行该智能体的机器上解决问题。
 3. 点击错误信息下方的 **Restart Agent…**。
 
 如果智能体无法恢复其对话，LeapMux 会保留聊天，而不会用空会话取代它。如需在同一标签页中启动新会话，请发送 `/clear`。如果找不到原因，请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)。
 
-如果标签页显示 **Review Instructions**，则表示智能体需要您先作出回答才能启动。
+如果标签页显示 **Review Instructions**，则表示智能体需要您先回应才能启动。
 
 ### 智能体正在运行，但不读取您的消息 {#the-agent-runs-but-it-does-not-read-your-messages}
 
@@ -112,8 +112,8 @@ leapmux agent fork <agent> --fresh --title reviewer
 | --- | --- |
 | **Skipped** | 检查之后标签页发生了变化。请重新执行重启。 |
 | **Refused** | LeapMux 没有重启该标签页，例如因为无法连接到机器。结果下方的文本说明了原因。 |
-| **Failed** | 打开该标签页，并阅读错误信息。 |
-| **Unconfirmed** | LeapMux 不知道结果，例如因为连接已断开。请先检查该标签页，因为重启仍可能发生。 |
+| **Failed** | 打开该标签页，并查看错误信息。 |
+| **Unconfirmed** | LeapMux 无法确定结果（例如因为连接已断开）。请先检查该标签页，因为智能体仍可能会重启。 |
 | **Not attempted** | LeapMux 在出现未确认的结果后停止了操作。请针对这些标签页重新执行重启。 |
 
 在对话框中，**Retry Checks** 会重新查找 LeapMux 无法检查的标签页。也可以不包括这些标签页，只重启其他标签页。
@@ -121,5 +121,5 @@ leapmux agent fork <agent> --fresh --title reviewer
 ## 相关页面 {#related}
 
 - [启动智能体](/docs/agents/start-an-agent/)：launcher 及其选项。
-- [消息的排队、定时与引导](/docs/agents/input-queue/)：等待中的消息会如何处理。
+- [消息排队、定时发送与引导智能体](/docs/agents/input-queue/)：等待中的消息会如何处理。
 - [您的机器（Worker）](/docs/machines/workers/)：重启一台机器上的所有内容，而不只是一个智能体。

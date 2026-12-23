@@ -21,7 +21,7 @@ LeapMux를 컴퓨터 한 대에서만 쓴다면 아무것도 설정하지 않아
 
 ## 시작 옵션 설정하기 {#set-a-startup-option}
 
-1. 모드의 설정 파일을 만들거나 여세요. 모드는 `hub`, `worker`, `solo`, `dev` 중 하나입니다.
+1. 사용하는 모드의 설정 파일을 만들거나 여세요. 모드는 `hub`, `worker`, `solo`, `dev` 중 하나입니다.
 
    ```text
    ~/.config/leapmux/<mode>/<mode>.yaml
@@ -108,7 +108,7 @@ Windows에서는 이 파일이 `%APPDATA%\leapmux\<mode>\<mode>.yaml`입니다. 
 
 이 구성에서도 Hub는 키 파일인 `encryption.key`를 이 컴퓨터의 데이터 디렉터리에 보관합니다. 데이터베이스와 함께 [백업](/docs/self-hosting/upgrade-backup-remove/)하세요.
 
-팀을 위해 필요한 다른 단계는 [운영 환경 점검 목록](/docs/self-hosting/production-checklist/)에 있습니다. Docker를 쓴다면 [컨테이너에서 실행하기](/docs/self-hosting/containers/)를 참고하세요.
+팀을 위해 필요한 나머지 작업은 [운영 환경 점검 목록](/docs/self-hosting/production-checklist/)에 나와 있습니다. Docker를 쓴다면 [컨테이너에서 실행하기](/docs/self-hosting/containers/)를 참고하세요.
 
 ## 예: 사양이 낮은 컴퓨터의 Worker {#example-a-worker-on-a-small-machine}
 
@@ -132,14 +132,14 @@ listen:
 
 | 모드 | 기본 주소 | 로그인해야 하는 사람 |
 | --- | --- | --- |
-| `hub`, `dev` | `:4327`. 컴퓨터의 모든 네트워크입니다. | 모든 사용자 |
-| `solo` | `127.0.0.1:4327`. 이 컴퓨터뿐입니다. | 비밀번호를 설정한 뒤에는 웹 브라우저를 쓰는 모든 사용자 |
+| `hub`, `dev` | `:4327`. 컴퓨터의 모든 네트워크에서 연결을 받습니다. | 모든 사용자 |
+| `solo` | `127.0.0.1:4327`. 이 컴퓨터에서 오는 연결만 받습니다. | 비밀번호를 설정한 뒤에는 웹 브라우저를 쓰는 모든 사용자 |
 
 - **직접 쓴 목록은 기본값을 대체합니다.** `listen: ["127.0.0.1:8080"]`으로 설정하면 Hub는 4327 포트에서 연결을 받지 않습니다.
 - **Hub에는 항상 로컬 소켓이 있습니다.** 목록에 소켓이 없으면 LeapMux가 기본 소켓을 추가합니다. 목록에 소켓만 있으면 TCP는 꺼집니다.
 - **`solo`의 로컬 소켓에는 로그인이 필요하지 않지만,** LeapMux를 실행하는 운영체제 계정만 사용할 수 있습니다. `hub`와 `dev`에서는 프로그램이 로컬 소켓에서도 로그인해야 합니다.
-- **다른 소켓을 지정하면,** `leapmux` 명령이 그 소켓을 스스로 찾지 못합니다. `--hub unix:/home/leapmux/hub.sock`을 지정하세요. 소켓의 디렉터리는 이미 있어야 합니다. Windows에서는 소켓이 명명된 파이프입니다: `npipe:<name>`.
-- **LeapMux가 "the default local socket of the Hub … is … bytes"라고 알리면,** 소켓의 경로가 시스템에서 허용하는 길이보다 긴 것입니다. `LEAPMUX_RUNTIME_DIR` 변수를 더 짧은 디렉터리로 설정하세요.
+- **다른 소켓을 지정하면,** `leapmux` 명령이 그 소켓을 스스로 찾지 못합니다. `--hub unix:/home/leapmux/hub.sock`을 지정하세요. 소켓의 디렉터리는 이미 있어야 합니다. Windows에서는 소켓이 `npipe:<name>` 형식의 명명된 파이프입니다.
+- **LeapMux가 "the default local socket of the Hub … is … bytes"라고 알리면,** 소켓의 경로가 시스템에서 허용하는 길이보다 긴 것입니다. `LEAPMUX_RUNTIME_DIR` 변수를 경로가 더 짧은 디렉터리로 설정하세요.
 
 사용 중인 주소를 보려면 `leapmux admin network status`를 실행하세요.
 
@@ -169,7 +169,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 목록에는 항목을 최대 32개까지 넣을 수 있으며, 두 항목이 서로 겹치면 안 됩니다.
 
 {{< callout type="warning" >}}
-`cloudflare`와 `cloudfront`는 자신의 계정뿐 아니라 그 제공업체의 모든 고객을 신뢰합니다. 자신의 배포(distribution)에서 오는 연결만 서버에 허용하거나, 제공업체에서 인증된 오리진 요청(authenticated origin requests)을 켜세요.
+`cloudflare`와 `cloudfront`를 쓰면 내 계정뿐 아니라 그 제공업체의 모든 고객을 신뢰하게 됩니다. 자신의 배포(distribution)에서 오는 연결만 서버에 허용하거나, 제공업체에서 인증된 오리진 요청(authenticated origin requests)을 켜세요.
 {{< /callout >}}
 
 두 제공업체의 주소 범위는 LeapMux에 포함되어 있습니다. LeapMux는 새 범위를 다운로드하지 않으므로, 빠진 주소는 직접 추가하세요.
@@ -194,7 +194,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 각 데이터베이스 주소의 형식은 [설정 참조](/docs/self-hosting/configuration-reference/#storage-backends)에 나와 있습니다.
 
 {{< callout type="warning" >}}
-**데이터베이스 하나에는 Hub를 하나만 실행하세요.** PostgreSQL을 쓰더라도 두 번째 Hub는 시작을 거부합니다. 외부 데이터베이스를 쓰면 백업은 더 좋아지지만, 부하를 나눌 두 번째 Hub를 둘 수는 없습니다.
+**데이터베이스 하나당 Hub는 하나만 실행하세요.** PostgreSQL을 쓰더라도 두 번째 Hub는 시작을 거부합니다. 외부 데이터베이스를 쓰면 더 나은 방법으로 백업할 수 있지만, 부하를 나눌 두 번째 Hub를 둘 수는 없습니다.
 {{< /callout >}}
 
 [비정상 종료 후](/docs/self-hosting/services/#after-a-crash)에는 30초를 기다린 다음 Hub를 다시 시작하세요. `solo`와 `dev` 모드는 알아서 기다립니다.
@@ -206,7 +206,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 - **`max_connections_per_user`**\ 는 `32`입니다. 웹 앱의 열린 창 하나는 Worker 수에 관계없이 연결 두 개를 사용합니다. 따라서 기본값으로 창 16개까지 쓸 수 있습니다. 실행 중인 `leapmux` 명령과 터널도 포함됩니다. 사용자가 한도에 도달하면 Hub는 다음 연결을 거부하고, 열려 있는 연결은 유지합니다.
 - **`max_workers_per_user`**\ 는 `64`입니다. LeapMux가 SSH로 연결하는 컴퓨터도 포함됩니다. 한도에 도달한 사용자는 컴퓨터를 더 추가할 수 없습니다.
 
-다음 명령은 연결을 64개까지 허용합니다. `0`으로 설정하면 한도가 꺼집니다.
+다음 명령은 연결을 64개까지 허용합니다. `0`으로 설정하면 한도가 해제됩니다.
 
 ```bash
 leapmux admin settings set limits '{"max_connections_per_user": 64}'

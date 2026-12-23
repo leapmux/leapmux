@@ -11,7 +11,7 @@ source_blob: 105dbbc500b5620ce576660348150ee8dfc22b0e
 
 {{< agent-logos >}}
 
-에이전트 하나만 보려면 [Claude Code](/agents/claude-code/)나 [Codex](/agents/codex/)처럼 해당 에이전트의 페이지를 여세요. 각 페이지에는 설정 단계, 새 에이전트의 권한 모드, 그 에이전트의 제한 사항이 있습니다. 전체 목록은 [지원하는 에이전트](/agents/)에 있습니다.
+에이전트 하나만 보려면 [Claude Code](/agents/claude-code/)나 [Codex](/agents/codex/)처럼 해당 에이전트의 페이지를 여세요. 각 페이지에는 설정 방법, 새 에이전트의 권한 모드, 그 에이전트의 제한 사항이 있습니다. 전체 목록은 [지원하는 에이전트](/agents/)에 있습니다.
 
 ## 매트릭스를 읽는 방법 {#how-to-read-the-matrix}
 

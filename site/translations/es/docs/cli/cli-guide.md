@@ -109,7 +109,7 @@ leapmux agent open --provider claude --workspace Shop --worker name:build-box --
 
 - Puede omitir `--worker` cuando solo uno de sus Workers está en línea, y `--workspace` cuando tiene un solo workspace.
 - Puede omitir `--dir` cuando usa el LeapMux de este equipo y no indica `--worker`. En ese caso, la pestaña se abre en la carpeta actual de su shell.
-- Escriba entre comillas una ruta que empieza por `~`. Sin ellas, su shell sustituye `~` por su carpeta personal local, que es incorrecta en otra máquina.
+- Escriba entre comillas cualquier ruta que empiece por `~`. Sin ellas, su shell sustituye `~` por su carpeta personal local, que es incorrecta en otra máquina.
 - La aplicación cambia a la pestaña nueva cuando usted mismo escribe el comando. Un comando de un script o de un agente la abre en segundo plano. `--focus` y `--no-focus` cambian este comportamiento.
 
 Para no repetir las mismas opciones en cada comando, guárdelas con `leapmux context use --worker build-box --workspace Shop`. `leapmux context show` muestra los valores guardados, y `leapmux context clear` los elimina. Un comando dentro de una pestaña usa en su lugar el workspace y la máquina de la pestaña.
@@ -143,11 +143,11 @@ Cuatro comprobaciones protegen su trabajo frente a un comando equivocado. El men
 | Cerrar la última pestaña de un worktree, o de una rama con cambios que no existen en ningún otro lugar | 2 | `--worktree keep`, `push` o `discard` |
 | Eliminar commits que no existen en ningún otro lugar, o un worktree con cambios sin confirmar | 5, o 2 con `--worktree discard` | `--force` |
 
-- `keep` deja los archivos y la rama como están. `push` envía antes al repositorio remoto el último commit de la rama. No confirma los cambios de usted, que permanecen en los archivos. `discard` elimina el worktree y su rama. La página [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/) explica la elección.
+- `keep` deja los archivos y la rama como están. `push` envía antes al repositorio remoto el último commit de la rama. No confirma sus cambios, que permanecen en los archivos. `discard` elimina el worktree y su rama. La página [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/) explica la elección.
 - `git branch delete`, `worktree remove` y `--worktree discard` muestran el ID del commit que tenía la rama eliminada y el comando que restaura la rama.
 - Cuando cierra una pestaña, sus pestañas hijas se cierran con ella, también en otras máquinas. Un comando que también cierra pestañas hijas acepta solo `--worktree keep`.
 
-En una pestaña, un comando que solo lee usa la propia pestaña cuando usted no indica un destino. Un comando que modifica un agente, una terminal, una pestaña, un tile o un workspace siempre necesita un destino.
+En una pestaña, un comando que solo lee datos usa la propia pestaña cuando usted no indica un destino. Un comando que modifica un agente, una terminal, una pestaña, un tile o un workspace siempre necesita un destino.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

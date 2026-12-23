@@ -17,7 +17,7 @@ Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos
 | Abrir una terminal nueva | `⌘T` | `Ctrl+T` |
 | Abrir o cerrar un shell rápido sobre cualquier pestaña | ``⌃` `` | ``Ctrl+` `` |
 | Saltar a la siguiente pestaña que requiere su atención | `⇧⌘A` | `Ctrl+Shift+A` |
-| Enviar un mensaje, también mientras el agente trabaja | `⌘Enter` | `Ctrl+Enter` |
+| Enviar un mensaje, incluso mientras el agente trabaja | `⌘Enter` | `Ctrl+Enter` |
 | Dividir el tile en dos columnas | `⇧⌘\` | `Ctrl+Shift+\` |
 
 En macOS, `⌘` es Comando, `⇧` es Mayúsculas, `⌥` es Opción y `⌃` es Control.
@@ -43,7 +43,7 @@ Para disponer de todos los atajos, elija una de estas opciones:
 
 ## Enviar un mensaje {#send-a-message}
 
-El composer es el cuadro de mensaje situado debajo de un chat. Con los ajustes predeterminados, usa estas teclas:
+El composer es el campo de mensaje situado debajo de un chat. Con los ajustes predeterminados, usa estas teclas:
 
 | Tecla | Qué hace |
 | --- | --- |
@@ -66,7 +66,7 @@ A veces, un agente no puede leer un mensaje durante su turno. En ese caso, mient
 
 ### Enviar ahora un mensaje en espera {#send-a-waiting-message-now}
 
-Mientras el composer está vacío, `⌘Enter` / `Ctrl+Enter` actúa sobre la cola. Reanuda una cola en pausa. También pone un mensaje en el turno en curso: el primer mensaje que el agente puede aceptar en ese momento. Si ese mensaje muestra [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) y no **Steer**, la combinación hace lo mismo que ese botón.
+Mientras el composer está vacío, `⌘Enter` / `Ctrl+Enter` actúa sobre la cola. Reanuda una cola en pausa. También envía un mensaje al turno en curso: el primer mensaje que el agente puede aceptar en ese momento. Si ese mensaje muestra [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) y no **Steer**, la combinación hace lo mismo que ese botón.
 
 Cuando la cola espera a que usted vuelva a iniciar sesión en el agente, la misma combinación abre el cuadro de diálogo **Recover Login**. No confirma nada en ese cuadro de diálogo.
 
@@ -195,7 +195,7 @@ No puede cambiar estas teclas.
 | --- | --- | --- |
 | Cualquier texto | `⌘E` / `Ctrl+E` | Activa o desactiva el formato de código en línea. |
 | Un elemento de lista, una cita o un bloque de código | `Tab`, `Shift+Tab` | Añade o quita un nivel de sangría. |
-| Un encabezado | `Tab`, `Shift+Tab` | Hace el encabezado un nivel más pequeño o más grande. |
+| Un encabezado | `Tab`, `Shift+Tab` | Reduce o aumenta el tamaño del encabezado en un nivel. |
 | Un párrafo normal | `Tab` | Convierte el párrafo en un encabezado. |
 | Un párrafo normal | `Shift+Tab` | Activa o desactiva el modo Plan, cuando el agente lo admite. |
 | El principio de una cita | `Backspace` | Quita la cita y conserva el texto. |
@@ -238,7 +238,7 @@ leapmux settings set keybindings '[
 ```
 
 - `command` es un ID de la [tabla que aparece más abajo](#command-ids).
-- `key` contiene la combinación. `$mod` es Comando en macOS y Ctrl en Windows y Linux. Un espacio separa los dos pasos de una secuencia. Realice el segundo paso en el plazo de un segundo.
+- `key` contiene la combinación. `$mod` es Comando en macOS y Ctrl en Windows y Linux. Un espacio separa los dos pasos de una secuencia. Realice el segundo paso antes de que pase un segundo.
 - Las entradas de un comando sustituyen todas sus teclas predeterminadas. Escriba una entrada para cada tecla que deba tener el comando, también para una tecla predeterminada que quiera conservar. Una sola entrada con `key` vacío deja el comando sin tecla.
 
 Escriba las letras en minúsculas, y escriba estas teclas por su nombre: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` para un dígito del teclado numérico y `grave` para la tecla situada debajo de `Esc`. La lista puede contener 200 entradas. LeapMux ignora una entrada para `Escape`.

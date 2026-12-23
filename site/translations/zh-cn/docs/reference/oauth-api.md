@@ -19,7 +19,7 @@ Hub 是一个 OAuth 2.1 授权服务器。它实现了 PKCE（RFC 7636）、原�
 | --- | --- |
 | 程序可以在同一台电脑上打开浏览器，或者在 Web 服务器上运行时，获取访问权限 | [使用 PKCE 的授权码](#authorization-code-with-pkce) |
 | 在没有浏览器的电脑上（例如服务器或容器）获取访问权限 | [设备授权](#device-authorization) |
-| 使用已有的凭据执行敏感操作 | [Step-up](#step-up) |
+| 使用已有的凭据执行敏感操作 | [Step-up](#step-up)（额外身份验证） |
 
 ```mermaid
 sequenceDiagram
@@ -32,7 +32,7 @@ sequenceDiagram
     note over App,Hub: 使用 PKCE 的授权码
     App->>Browser: 打开带有 code challenge 的 /oauth/authorize
     Browser->>Hub: 用户登录并允许应用
-    Hub-->>Browser: 带着授权码重定向到应用
+    Hub-->>Browser: 携带授权码重定向到应用
     Browser-->>App: code, state
     App->>Hub: POST /oauth/token（附授权码和 verifier）
     Hub-->>App: access_token, refresh_token
@@ -69,7 +69,7 @@ sequenceDiagram
 
 “表单”是指 `application/x-www-form-urlencoded`。
 
-**Hub 不发送 CORS 标头。**\ 其他源的页面上的 JavaScript 无法调用这些端点或 API。对于 Web 应用，请使用 Confidential 应用，从您自己的服务器调用 Hub。
+**Hub 不发送 CORS 标头。**\ 跨源页面上的 JavaScript 无法调用这些端点或 API。对于 Web 应用，请使用 Confidential 应用，从您自己的服务器调用 Hub。
 
 Hub 前面的代理必须放行 `/oauth/` 和 `/.well-known/`。
 
@@ -119,7 +119,7 @@ Hub 在注册时检查以下规则：
 | `token_endpoint_auth_method` | 否 | `none`（默认值）、`client_secret_basic` 或 `client_secret_post` |
 | `client_uri` | 否 | 应用的主页，最多 512 字节 |
 
-响应为 `201`。其中会重复已接受的值，并添加 `client_id`、`client_id_issued_at`（Unix 时间，以秒为单位），对于 Confidential 应用还会添加 `client_secret`。响应中的 `scope` 还会列出其他权限所包含的权限。
+响应为 `201`。其中会原样返回已接受的值，并附上 `client_id` 和 `client_id_issued_at`（Unix 时间，以秒为单位）；对于 Confidential 应用，还会附上 `client_secret`。响应中的 `scope` 还会列出所请求权限包含的其他权限。
 
 ## 使用 PKCE 的授权码 {#authorization-code-with-pkce}
 
@@ -252,7 +252,7 @@ scope=<optional, to give up permissions>
 - **如果请求的响应丢失，可以重复该请求。**\ 在 60 秒内，使用同一个旧的刷新令牌会再次获得相同的新令牌。
 - **60 秒后，使用旧的刷新令牌会被视为盗用。**\ 此时 Hub 会终止该凭据。因此，切勿在两台电脑上使用同一个刷新令牌。
 - **`scope` 只能移除权限。**\ 如需更多权限，请发起新的授权。
-- **凭据有终止期限。**\ 如果 {{< duration refresh-token >}}内未刷新，凭据就会终止；无论是否刷新，凭据最迟都会在用户允许后 {{< duration absolute-cap >}}终止。此后，Hub 返回 `invalid_grant`。
+- **凭据有使用期限。**\ 如果 {{< duration refresh-token >}}内未刷新，凭据就会失效；无论是否刷新，凭据最迟都会在用户允许后 {{< duration absolute-cap >}}失效。此后，Hub 返回 `invalid_grant`。
 
 ## 查看凭据信息 {#describe-a-credential}
 
@@ -309,18 +309,18 @@ Hub 会终止该凭据，因此访问令牌和刷新令牌都会失效。它返�
 | 响应 | 含义 |
 | --- | --- |
 | `401` `invalid_token` | 访问令牌缺失或无效。代码仍然有效，因此可以重试。 |
-| `400` `invalid_grant` | 访问令牌属于另一个凭据，或者该凭据已终止。 |
+| `400` `invalid_grant` | 访问令牌属于另一个凭据，或者该凭据已失效。 |
 
 `/oauth/step-up` 的响应：
 
 | 响应 | 含义 |
 | --- | --- |
 | `401` `invalid_token` | 访问令牌缺失、错误或已失效。 |
-| `403` `unauthorized_client` | 该应用不得使用 step-up。 |
+| `403` `unauthorized_client` | 该应用无权使用 step-up。 |
 | `400` `browser_step_up_required` | 该凭据来自授权码。请使用第二种方式。 |
 | `400` `unsupported_credential` | Worker 为其标签页保存的凭据无法获得权限提升。 |
 
-LeapMux Desktop 以相同的方式为其会话请求权限提升，使用的参数为 `step_up=session:<session_id>`。它的登录代码会换得会话 Cookie 和 `{"signed_in": true}`，而不是令牌。
+LeapMux Desktop 以相同的方式为其会话请求权限提升，使用的参数为 `step_up=session:<session_id>`。它的登录码会换得会话 Cookie 和 `{"signed_in": true}`，而不是令牌。
 
 ## 错误 {#errors}
 
@@ -332,16 +332,16 @@ LeapMux Desktop 以相同的方式为其会话请求权限提升，使用的参�
 
 | 状态码 | 响应正文 | 出现条件 |
 | --- | --- | --- |
-| `400` | JSON，包含 `invalid_request`、`invalid_grant`、`invalid_scope`、`unauthorized_client`、`unsupported_grant_type`，或上述表格中的某个代码 | 请求在当前形式下无法执行。 |
+| `400` | JSON，包含 `invalid_request`、`invalid_grant`、`invalid_scope`、`unauthorized_client`、`unsupported_grant_type`，或上述表格中的某个代码 | 请求无法按原样处理。 |
 | `400` | JSON，包含 `invalid_client_metadata` 或 `invalid_redirect_uri` | `/oauth/register` 拒绝某个字段。 |
-| `400` | 文本 | 表单已损坏，或者 `/oauth/device` 上的代码无法识别。 |
+| `400` | 文本 | 表单格式错误，或者 `/oauth/device` 上的代码无法识别。 |
 | `401` | JSON，包含 `invalid_client` 或 `invalid_token`，以及标头 `WWW-Authenticate` | 应用或访问令牌未被接受。 |
 | `401` | 文本，`not authenticated` | 在未登录的情况下，向 `/oauth/consent` 或 `/oauth/device` 发送 `POST`。 |
-| `403` | JSON，包含 `access_denied` 或 `unauthorized_client` | 注册已关闭，或者应用不得使用 step-up。 |
-| `403` | 页面或文本 | 用户必须先确认身份，或者无权授予 `admin:` 权限。 |
+| `403` | JSON，包含 `access_denied` 或 `unauthorized_client` | 注册已关闭，或者应用无权使用 step-up。 |
+| `403` | 页面或文本 | 用户必须先验证身份，或者无权授予 `admin:` 权限。 |
 | `405` | 文本，`method not allowed` | HTTP 方法错误。 |
 | `413` | JSON，包含 `invalid_client_metadata` | 注册请求大于 16 KiB。 |
-| `429` | JSON，包含 `slow_down` | 来自同一 IP 地址的请求过多。对于所有不需要在浏览器中登录的 `/oauth/` 端点，Hub 总共允许 10 分钟内 600 次请求。 |
+| `429` | JSON，包含 `slow_down` | 来自同一 IP 地址的请求过多。对于所有不需要在浏览器中登录的 `/oauth/` 端点，Hub 在 10 分钟内总共允许 600 次请求。 |
 | `500` | 文本，`internal server error` | Hub 内部发生故障。请重试。 |
 | `503` | JSON，包含 `server_error` | Hub 不知道自己的地址。 |
 
@@ -349,6 +349,6 @@ LeapMux Desktop 以相同的方式为其会话请求权限提升，使用的参�
 
 ## 相关页面 {#related}
 
-- [基于 LeapMux 构建应用](/docs/guides/build-an-app/)：从头到尾使用这些请求。
+- [基于 LeapMux 构建应用](/docs/guides/build-an-app/)：完整演示这些请求的使用过程。
 - [应用授权](/docs/self-hosting/app-authorization/)：列出所有权限。
 - [撤销访问权限](/docs/security/end-access/)：说明用户如何终止您的应用的访问权限。

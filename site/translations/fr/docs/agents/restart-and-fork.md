@@ -22,7 +22,7 @@ LeapMux reprend aussi de lui-même les conversations des agents. Lorsqu’il red
 Un redémarrage met fin au programme de l’agent et le relance dans le même onglet. Le tour et le travail en arrière-plan de l’agent s’arrêtent. L’onglet conserve sa place, ses dossiers, ses paramètres, sa discussion, son brouillon et sa file d’attente.
 
 1. Faites un clic droit sur l’onglet, ou ouvrez le menu **+** du composer, puis choisissez **Restart Agent…**. Une boîte de dialogue s’ouvre, avec **This tab** sélectionné.
-2. Cliquez sur **Restart Tab**. Si l’agent est occupé, la boîte de dialogue l’indique, et le bouton devient **Stop Work and Restart**. Cliquez sur **Cancel** pour laisser d’abord l’agent terminer.
+2. Cliquez sur **Restart Tab**. Si l’agent est occupé, la boîte de dialogue l’indique, et le bouton devient **Stop Work and Restart**. Cliquez sur **Cancel** pour laisser l’agent terminer d’abord.
 
 LeapMux demande à l’agent de reprendre sa conversation. Certains agents ne vérifient si c’est possible que lorsque vous envoyez le message suivant.
 
@@ -40,7 +40,7 @@ Dans la boîte de dialogue, choisissez **This Worker** pour tous les onglets du 
 
 La boîte de dialogue répertorie uniquement les agents du même type. Elle exclut les workspaces archivés et les machines hors ligne. Elle exclut aussi les sous-agents, car un sous-agent s’exécute dans le programme de son agent principal.
 
-Sur la ligne de commande, indiquez les agents que vous voulez redémarrer :
+Depuis la ligne de commande, indiquez les agents que vous voulez redémarrer :
 
 ```sh
 leapmux agent restart <agent> <agent>
@@ -61,7 +61,7 @@ Si la session provient d’un terminal, quittez l’agent dans ce terminal avant
 
 La liste contient au maximum les 50 sessions les plus récentes, et elle exclut toute session qu’un onglet ouvert utilise. Pour une autre session, choisissez **Enter a session ID…**. Lorsque LeapMux ne trouve aucune session, il affiche un champ pour l’ID, sans liste. Pour un agent qui conserve chaque session dans un fichier, comme Pi, vous pouvez aussi saisir le chemin du fichier.
 
-Une session reprise ne démarre pas toujours dans le mode d’un nouvel agent. Claude Code démarre dans **Default**, qui demande votre accord plus souvent que **Auto Mode**. Vérifiez le mode sous le composer.
+Une session reprise ne démarre pas toujours dans le mode d’un nouvel agent. Claude Code démarre dans le mode **Default**, qui demande votre accord plus souvent que **Auto Mode**. Vérifiez le mode sous le composer.
 
 ## Créer un fork d’une conversation {#fork-a-conversation}
 
@@ -104,9 +104,9 @@ Si l’onglet affiche **Review Instructions**, l’agent a besoin d’une répon
 
 ### L’agent fonctionne, mais il ne lit pas vos messages {#the-agent-runs-but-it-does-not-read-your-messages}
 
-Un échec du démarrage met la file d’attente en pause. Vérifiez les messages en attente, puis cliquez sur **Resume** au-dessus du composer. Une pause que vous avez vous-même activée est aussi conservée après un redémarrage. Lorsque le résultat d’un redémarrage indique que les messages d’un sous-agent restent en pause, ouvrez cet onglet et cliquez sur **Resume**. Consultez la section [Mettre la file d’attente en pause et la reprendre](/docs/agents/input-queue/#pause-and-resume-the-queue).
+Un échec du démarrage met la file d’attente en pause. Vérifiez les messages en attente, puis cliquez sur **Resume** au-dessus du composer. Une pause que vous avez vous-même activée est aussi conservée après un redémarrage. Lorsque le résultat d’un redémarrage indique que la file d’attente d’un sous-agent reste en pause, ouvrez l’onglet de ce sous-agent pour y cliquer sur **Resume**. Consultez la section [Mettre la file d’attente en pause et la reprendre](/docs/agents/input-queue/#pause-and-resume-the-queue).
 
-### Le redémarrage n’a pas atteint tous les onglets {#the-restart-did-not-reach-every-tab}
+### Tous les onglets n’ont pas été redémarrés {#the-restart-did-not-reach-every-tab}
 
 | Résultat | Que faire |
 | --- | --- |

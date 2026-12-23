@@ -24,9 +24,9 @@ LeapMux Desktop 和 `leapmux up` 都使用 Solo 模式。两者显示相同的�
 
 | | LeapMux Desktop | `leapmux up` |
 | --- | --- | --- |
-| 显示位置 | 独立的窗口中 | 网页浏览器中 |
+| 显示位置 | 独立窗口 | 网页浏览器 |
 | 关闭窗口时 | LeapMux 退出，除非您开启了托盘图标（在 macOS 上为菜单栏图标） | LeapMux 继续运行 |
-| 注销电脑时 | LeapMux 停止 | LeapMux 停止；如果使用了 `--startup=boot`，则继续运行 |
+| 从电脑注销时 | LeapMux 停止 | LeapMux 停止；如果使用了 `--startup=boot`，则继续运行 |
 | 网络 | 不开放任何网络端口 | 监听 `127.0.0.1:4327`，仅供这台电脑访问 |
 | 密码 | 无 | 首次访问时设置 |
 
@@ -34,7 +34,7 @@ LeapMux Desktop 和 `leapmux up` 都使用 Solo 模式。两者显示相同的�
 
 两者将数据保存在同一个文件夹中，因此包含相同的 workspace，并且同一时间只能运行其中一个。运行 `leapmux up` 之前，请先退出 LeapMux Desktop。如需通过桌面窗口使用 `leapmux up`，请在启动界面选择 **Distributed**，然后输入 `http://127.0.0.1:4327`。
 
-`leapmux up` 会安装一个服务，该服务在您每次登录电脑时或在电脑启动时重新启动。如果之后只想使用 LeapMux Desktop，请先[移除此服务](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up)。
+`leapmux up` 会安装一个服务，该服务会在您每次登录电脑或开机时自动启动。如果之后只想使用 LeapMux Desktop，请先[移除此服务](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up)。
 
 有关两者的安装方法，请参阅[安装 LeapMux](/docs/getting-started/installation/)。
 

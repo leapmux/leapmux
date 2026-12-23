@@ -8,11 +8,11 @@ source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
 
 本頁說明左側邊欄的 **Workers** 區段。此區段會顯示執行代理程式的機器，您也可以從此處控制每台機器。
 
-Worker 是 LeapMux 在機器上執行的元件，負責啟動該機器上的代理程式、終端機與瀏覽器分頁。在 Solo 模式中，LeapMux 會自動在您自己的電腦上啟動一個 Worker。您新增的每台機器都會有自己的列。
+Worker 是 LeapMux 在機器上執行的元件，負責啟動該機器上的代理程式、終端機與瀏覽器分頁。在 Solo 模式中，LeapMux 會自動在您自己的電腦上啟動一個 Worker。您新增的每台機器各占一列。
 
 ## 查看清單 {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="Workers 區段，其中有四台機器：帶有 SSH 徽章的 ml-train、gpu-devbox 與 Local 顯示綠色圓點，staging-box 則顯示琥珀色圓點、Unknown host key 文字與 Verify Key 按鈕" caption="每一列是一台機器。圓點表示其狀態。" >}}
+{{< screenshot src="workers-sidebar-ssh" alt="Workers 區段，其中有 4 台機器：ml-train（帶有 SSH 徽章）、gpu-devbox 與 Local 顯示綠色圓點，staging-box 則顯示琥珀色圓點、Unknown host key 文字與 Verify Key 按鈕" caption="每一列是一台機器。圓點表示其狀態。" >}}
 
 - **綠色圓點：**\ 機器在線上。
 - **紅色圓點：**\ 機器處於離線狀態。其分頁會顯示最後的內容，但無法使用。
@@ -28,14 +28,14 @@ Worker 是 LeapMux 在機器上執行的元件，負責啟動該機器上的代�
 | 您的情況 | 處理方式 |
 | --- | --- |
 | 您可以使用 `ssh` 連線至該機器 | 按一下區段標題中的 `>_`。請參閱[透過 SSH 新增機器](/docs/machines/ssh-hosts/)。 |
-| 您無法使用 `ssh` 連線至該機器、該機器執行 Windows，或該機器在您的電腦關機時仍必須可以存取 | 按一下區段標題中的 **+**。請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/)。 |
+| 您無法使用 `ssh` 連線至該機器、該機器執行 Windows，或您的電腦關機時仍必須能夠連線至該機器 | 按一下區段標題中的 **+**。請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/)。 |
 | 該機器就是這台電腦，且 LeapMux Desktop 已連線至另一台機器上的 Hub | 啟用 **Preferences → Desktop → Run local Worker on this device** |
 
 最後一列的本機 Worker，會在 LeapMux Desktop 開啟且您已登入時執行。當您登出、選取 **Switch Mode…** 或結束應用程式時，其代理程式就會停止。
 
 ## 機器離線時 {#when-a-machine-is-offline}
 
-Worker 會自動重新連線。每次失敗後的等待時間會延長，但絕不會超過約 4 分鐘。請勿為了加快速度而重新啟動 Worker，因為重新啟動會結束其代理程式與 shell。
+Worker 會自動重新連線。每次失敗後的等待時間會延長，但最多約 4 分鐘。請勿為了加快速度而重新啟動 Worker，因為重新啟動會結束其代理程式與 shell。
 
 名稱下方的文字會說明問題所在：
 
@@ -44,12 +44,12 @@ Worker 會自動重新連線。每次失敗後的等待時間會延長，但絕�
 | **Worker offline** | 機器沒有連線至 Hub | **Refresh Status** 會重新讀取狀態 |
 | **Connection interrupted** | 機器在線上，但此視窗與機器的連線已中斷 | **Retry Connection** 會立即連線 |
 | **Reconnecting…** | 此電腦的本機 Worker 正在等待下一次嘗試 | **Reconnect** 會立即連線 |
-| **Local Worker failed** | 此電腦的本機 Worker 沒有啟動 | **Retry Local Worker** 會重新啟動本機 Worker |
+| **Local Worker failed** | 此電腦的本機 Worker 未能啟動 | **Retry Local Worker** 會再次啟動本機 Worker |
 | **SSH disconnected** 或 **Sign-in required** | LeapMux 的 SSH 連線已中斷 | 請參閱[重新連線](/docs/machines/ssh-hosts/#reconnect) |
 | **Unknown host key** | 執行 `ssh` 的電腦不認得此 SSH 機器的金鑰 | **Verify Key** 會顯示金鑰，讓您可以[比對](/docs/machines/ssh-hosts/#check-the-key-of-the-machine) |
 | **Host key changed** | SSH 機器顯示的金鑰與先前不同 | **Verify Key** 會顯示新的金鑰與[處理步驟](/docs/machines/ssh-hosts/#ssh-host-key-changed) |
 
-如果文字顯示閘道已離線，請啟動文字中指出的機器。此機器的 [SSH 連線](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh)是由文字中指出的機器建立。
+如果文字顯示閘道已離線，請啟動文字中指出的機器。該機器負責建立至此機器的 [SSH 連線](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh)。
 
 如果機器一直處於離線狀態，請確認機器已開機、處於喚醒狀態，且已連線至網路。接著在該機器上執行 `leapmux daemon worker status`。如需更多原因的說明，請參閱[解決機器與網路問題](/docs/troubleshooting/workers-and-network/)。
 
@@ -61,7 +61,7 @@ Worker 會自動重新連線。每次失敗後的等待時間會延長，但絕�
 2. 開啟 **View Affected Tabs**，並確認沒有重要的工作正在執行。
 3. 按一下 **Restart Worker** 或 **Stop Worker**。如果有工作正在執行，重新啟動按鈕會顯示 **Stop Work and Restart**。如果您等待超過 60 秒，請先按一下 **Check Again**，因為清單可能已過時。
 
-重新啟動之後，代理程式會自動重新啟動並保留對話。因重新啟動而中斷的回合不會繼續。請參閱[停止後會恢復的內容](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop)。
+重新啟動之後，代理程式會自動再次啟動，並保留對話。因重新啟動而中斷的回合不會繼續。請參閱[停止後會恢復的內容](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop)。
 
 停止之後，再次啟動的方式取決於 Worker 的執行方式：
 
@@ -72,10 +72,10 @@ Worker 會自動重新連線。每次失敗後的等待時間會延長，但絕�
 | LeapMux Desktop 的本機 Worker | 再次啟用 **Run local Worker on this device** |
 | 在終端機中使用 `leapmux daemon worker run` | 再次執行該命令 |
 
-對於不適用於某台機器的操作，LeapMux 會將其停用：
+如果某項操作不適用於某台機器，LeapMux 會停用該操作：
 
 - **Solo 模式中您自己的電腦：**\ Worker 是 LeapMux 本身的一部分。請結束並重新開啟 LeapMux Desktop，或執行 `leapmux daemon solo restart`。
-- **LeapMux Desktop 的本機 Worker：**\ 只能在該電腦上停止。若要重新啟動，請重新啟動應用程式。
+- **LeapMux Desktop 的本機 Worker：**\ 只能在該電腦上停止。若要重新啟動該 Worker，請重新啟動 LeapMux Desktop。
 - **容器：**\ 您可以重新啟動 Worker，但只有您的容器工具可以停止 Worker。
 - **離線的機器，或以系統管理員權限執行的 Worker：**\ 請在該機器上使用命令。
 
@@ -124,7 +124,7 @@ Worker 會自動重新連線。每次失敗後的等待時間會延長，但絕�
 
 ### 命令拒絕金鑰時 {#when-a-command-refuses-the-key}
 
-`leapmux` 命令會將金鑰與應用程式分開記住。拒絕金鑰時，命令會在 `presented` 之後輸出新的值。請以相同的方式比對該值。如果正確，請在命令失敗的電腦上移除舊的金鑰：
+`leapmux` 命令與應用程式會各自記住金鑰。拒絕金鑰時，命令會在 `presented` 之後輸出新的值。請以相同的方式比對該值。如果正確，請在命令失敗的電腦上移除舊的金鑰：
 
 ```bash
 leapmux worker pins list
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 如果該命令使用了 `--hub`，請在此處傳入相同的 `--hub`。下一次連線會儲存新的金鑰。
 
-Worker 也會記住其他 Worker 的金鑰，例如用於從分頁啟動的通道。請在啟動連線的機器上移除這類金鑰：
+Worker 也會記住其他 Worker 的金鑰，例如從分頁建立通道時。請在發起連線的機器上移除這類金鑰：
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -144,7 +144,7 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 ## 移除機器 {#remove-a-machine}
 
-選單中的 **Deregister…** 會結束該機器上執行的所有項目，並從 LeapMux 移除該機器。SSH 機器的選單則改為提供 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)。若要再次使用該機器，請重新新增。如需哪些內容會保留在其磁碟上的說明，請參閱[管理 Worker](/docs/self-hosting/managing-workers/)。
+選單中的 **Deregister…** 會結束該機器上執行的所有項目，並從 LeapMux 移除該機器。SSH 機器的選單則改為提供 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)。若要再次使用該機器，請重新新增。若要了解該機器磁碟上會保留哪些內容，請參閱[管理 Worker](/docs/self-hosting/managing-workers/)。
 
 ## 相關頁面 {#related}
 

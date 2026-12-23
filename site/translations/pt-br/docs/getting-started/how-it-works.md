@@ -72,7 +72,7 @@ O Frontend e o Worker criptografam tudo o que enviam um ao outro. O Hub retransm
 
 ## O que é mantido após uma reinicialização {#what-survives-a-restart}
 
-Depois que o LeapMux é reiniciado, seus workspaces, abas e conversas reaparecem, e você continua com uma nova mensagem. O LeapMux não repete o turno que a reinicialização interrompeu. Cada terminal mostra a última tela, mas o programa que estava em execução nele foi encerrado. Pressione Enter nesse terminal para iniciar um novo shell. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) trata de todos os outros casos, como a suspensão do computador e o logout.
+Depois que o LeapMux é reiniciado, seus workspaces, abas e conversas reaparecem, e você continua com uma nova mensagem. O LeapMux não repete o turno que a reinicialização interrompeu. Cada terminal mostra a última tela, mas o programa que estava em execução nele foi encerrado. Pressione Enter nesse terminal para iniciar um novo shell. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) trata de todos os outros casos, como a suspensão do computador e o logout.
 
 ## Próximos passos {#next-steps}
 

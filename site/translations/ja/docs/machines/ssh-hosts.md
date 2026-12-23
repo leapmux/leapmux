@@ -8,7 +8,7 @@ source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
 
 `ssh`で接続できるマシンを追加し、そのマシンでエージェントとターミナルを実行します。LeapMuxのプログラムは自動的にマシンにコピーされるため、事前にLeapMuxをインストールする必要はありません。
 
-LeapMuxは、自分のコンピューターの`ssh`コマンド、`~/.ssh/config`ファイル、SSH鍵を使います。接続したマシンのエージェント、ターミナル、ファイル、Git worktreeは、自分のコンピューターと同じように使えます。自分のコンピューターがスリープしている間も、エージェントはそのマシンで動き続けます。
+LeapMuxは、ユーザーのコンピューターの`ssh`コマンド、`~/.ssh/config`ファイル、SSH鍵を使います。接続したマシンのエージェント、ターミナル、ファイル、Git worktreeは、自分のコンピューターと同じように使えます。自分のコンピューターがスリープしている間も、エージェントはそのマシンで動き続けます。
 
 {{< video-clip src="remote-workers-ssh" alt="外向きに接続するWorkerがすでに表示されているサイドバーからConnect SSH Hostを開き、SSH設定にあるLinuxマシンを選択して、SHA-256フィンガープリントを確認するアニメーション。続いて、LeapMuxがそのマシンにWorkerをアップロードして起動し、開いたターミナルでunameとgit statusを実行する様子" caption="SSH設定からマシンを選択し、鍵を確認して、そのマシンでターミナルを開きます。" >}}
 
@@ -39,13 +39,13 @@ LeapMuxは、自分のコンピューターの`ssh`コマンド、`~/.ssh/config
 
 ### マシンの鍵を確認する {#check-the-key-of-the-machine}
 
-自分のコンピューターがこのマシンに一度も接続したことがない場合は、**Verify SSH Host Key**が開きます。表示されたフィンガープリントを、サーバーの管理者またはクラウドのコンソールから入手したものと比較します。一致する場合は、**Trust & Test**をクリックします。一致しない場合は、別のサーバーが代わりに応答している可能性があるため、**Cancel**をクリックします。LeapMuxは、信頼した鍵を自分のコンピューターの`known_hosts`ファイルに追加します。
+自分のコンピューターがこのマシンに一度も接続したことがない場合は、**Verify SSH Host Key**が開きます。表示されたフィンガープリントを、サーバーの管理者またはクラウドのコンソールから入手したものと比較します。一致する場合は、**Trust & Test**をクリックします。一致しない場合は、別のサーバーが代わりに応答している可能性があるため、**Cancel**をクリックします。LeapMuxは、信頼した鍵をユーザーのコンピューターの`known_hosts`ファイルに追加します。
 
 ### 接続する {#connect}
 
 **Save & Connect**をクリックします。LeapMuxは、自身のプログラムをマシンにコピーして起動します。マシンは、緑色の点と**SSH**バッジが付いて**Workers**に表示されます。
 
-### 新しいマシンでエージェントを開く {#open-an-agent-there}
+### 新しいマシンでエージェントを起動する {#open-an-agent-there}
 
 新しいエージェントまたはターミナルを起動します。launcherで、マシンの名前が表示されているボタンをクリックし、**Worker**メニューで新しいマシンを選択します。次に、そのマシンのフォルダーを選択します。
 
@@ -61,9 +61,9 @@ SSHがパスワード、パスフレーズ、ワンタイムコード、また�
 - **Until LeapMux quits**（パスフレーズの場合）、または**This session**（パスワードの場合）: LeapMuxはメモリに保持します。デフォルトでは、12時間後、または4時間使わなかったときに破棄します。
 - **オペレーティングシステムのパスワードストア**（macOSのキーチェーンなど）: ユーザーが削除するまで、LeapMuxは保持し続けます。パスワードを削除するには、マシンのメニューで**Forget Saved Password**を選択します。この操作では、保存したパスフレーズは削除されません。パスフレーズを削除するには、パスワードストアを開き、`LeapMux SSH Credentials`の項目のうち、アカウントが`key-v1`で始まるものを削除します。
 
-LeapMuxが、ワンタイムコードまたはPINの保存を提案することはありません。2つの時間を変更する場合、または入力を求める機能をオフにする場合は、[**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)を開いてください。
+LeapMuxが、ワンタイムコードまたはPINの保存を提案することはありません。2つの保持期間を変更する場合、または入力を求める機能をオフにする場合は、[**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)を開いてください。
 
-`leapmux up`と`leapmux`コマンドでは、LeapMuxが入力を求めることはありません。そのため、`ssh-agent`を使うなどして、質問なしで使える鍵が必要です。`ssh`を実行するコンピューターで、次のコマンドが成功する必要があります。
+`leapmux up`と`leapmux`コマンドでは、LeapMuxが入力を求めることはありません。そのため、`ssh-agent`を使うなどして、入力を求められずに使える鍵が必要です。`ssh`を実行するコンピューターで、次のコマンドが成功する必要があります。
 
 ```bash
 ssh -o BatchMode=yes <machine> true
@@ -75,7 +75,7 @@ LeapMuxは、システムまたはパスワードマネージャーのSSHエー�
 
 スリープまたはネットワーク障害の後、LeapMuxは自動的に再接続します。失敗するたびに待ち時間は長くなりますが、1分を大きく超えることはありません。すぐに接続を試すには、マシンの名前の下にある**Retry Now**または**Reconnect**をクリックしてください。
 
-- **Sign-in required:** 自動接続がパスワードを尋ねることはありません。**Sign In**をクリックしてください。
+- **Sign-in required:** 自動接続時にパスワードの入力を求められることはありません。**Sign In**をクリックしてください。
 - **マシンが再起動した場合:** LeapMuxは再接続し、そのマシンで自身のプログラムを起動します。エージェントは再び起動し、会話を維持します。ただし、[再起動によって中断したターンは再開されません](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop)。マシンに緑色の点が付いているのに応答しない場合は、メニューで**Reconnect SSH**を選択してください。
 - **自分のコンピューターでLeapMuxが再起動した場合:** **Reconnect**をクリックしてください。LeapMuxが起動するたびにマシンを接続するには、[詳細オプション](/docs/machines/ssh-options/#advanced-options)で**Auto-connect when LeapMux starts**をオンにします。
 
@@ -125,7 +125,7 @@ leapmux ssh bridge <host>
 
 ## コマンドラインでの操作 {#from-the-command-line}
 
-次のコマンドでも、同じ操作ができます。LeapMuxの外のターミナルで実行してください。LeapMuxのタブでは、`leapmux ssh list`と`leapmux ssh get`だけを使えます。
+次のコマンドでも、同じ操作ができます。LeapMuxの外のターミナルで実行してください。LeapMuxのタブで使えるのは、`leapmux ssh list`と`leapmux ssh get`だけです。
 
 ```bash
 leapmux ssh config list

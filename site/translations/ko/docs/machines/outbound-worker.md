@@ -26,7 +26,7 @@ flowchart LR
 
 - **새 컴퓨터에서 접속할 수 있는 Hub.** 다음 둘 중 하나입니다.
   - **서버에 있는 Hub:** 그 Hub에 계정이 있어야 합니다. 내 컴퓨터가 꺼져 있는 동안에도 새 컴퓨터를 쓸 수 있습니다. Hub를 구성하는 방법은 [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/)에 나와 있습니다.
-  - **내 컴퓨터에서 Solo 모드로 실행하는 LeapMux:** 먼저 새 컴퓨터가 열 수 있는 [네트워크 주소를 추가](/docs/machines/phone-and-other-devices/)하세요. 내 컴퓨터에서 LeapMux가 실행되는 동안에만 새 컴퓨터를 쓸 수 있습니다.
+  - **내 컴퓨터에서 Solo 모드로 실행하는 LeapMux:** 먼저 새 컴퓨터에서 접속할 수 있는 [네트워크 주소를 추가](/docs/machines/phone-and-other-devices/)하세요. 내 컴퓨터에서 LeapMux가 실행되는 동안에만 새 컴퓨터를 쓸 수 있습니다.
 - **`leapmux` 명령:** 새 컴퓨터에 있어야 합니다. [LeapMux 설치하기](/docs/getting-started/installation/)를 참고하세요. 설치 스크립트는 `leapmux up`을 실행하라고 안내합니다. 그 컴퓨터에서는 실행하지 마세요. 두 번째 LeapMux가 시작되기 때문입니다.
 - **코딩 에이전트:** `claude`나 `codex` 같은 에이전트가 새 컴퓨터에 있고, 그곳에서 로그인되어 있어야 합니다.
 - **`root`가 아닌 운영체제 계정:** 비밀번호 없이 `sudo`를 쓸 수 없는 계정이어야 합니다. 에이전트는 이 계정이 할 수 있는 모든 일을 할 수 있습니다. 계정을 확인하는 방법은 [에이전트가 접근할 수 있는 범위](/docs/security/trust-model/#what-an-agent-can-reach)에 나와 있습니다.
@@ -51,7 +51,7 @@ LeapMux에서 왼쪽 사이드바의 **Workers** 섹션에 있는 **+**\ 를 클
 
 ### 컴퓨터 등록하기 {#register-the-machine}
 
-첫 번째 명령을 복사해 새 컴퓨터에서 실행하세요. PowerShell용 명령은 더 깁니다. 다른 셸에서는 다음과 같은 모양입니다.
+첫 번째 명령을 복사해 새 컴퓨터에서 실행하세요. PowerShell용 명령은 더 깁니다. 다른 셸에서는 다음과 같은 형식입니다.
 
 ```bash
 leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
@@ -71,7 +71,7 @@ leapmux daemon worker start
 
 명령은 두 가지를 묻습니다.
 
-1. **LeapMux를 언제 시작할지:** `Enter`를 누르면 제안된 답을 받아들입니다. 그러면 개인용 컴퓨터에서는 로그인할 때 LeapMux가 시작됩니다. 데스크톱이 없는 Linux 서버에서는 컴퓨터가 켜질 때 시작되고, 아무도 로그인하지 않은 동안에도 실행됩니다. 다른 컴퓨터에서도 이렇게 하려면 `2`를 입력하세요.
+1. **LeapMux를 언제 시작할지:** 제안된 답을 그대로 쓰려면 `Enter`를 누르세요. 그러면 개인용 컴퓨터에서는 로그인할 때 LeapMux가 시작됩니다. 데스크톱이 없는 Linux 서버에서는 컴퓨터가 켜질 때 시작되고, 아무도 로그인하지 않은 동안에도 실행됩니다. 그 밖의 컴퓨터에서도 컴퓨터가 켜질 때 시작되게 하려면 `2`를 입력하세요.
 2. **서비스를 설치할지:** `y`를 입력하세요. `Enter`만 누르면 아무것도 바뀌지 않습니다.
 
 Windows에서는 이어서 계정의 비밀번호를 묻습니다. macOS와 Linux에서는 컴퓨터가 켜질 때 LeapMux가 시작되도록 선택한 경우 `sudo`가 비밀번호를 물을 수 있습니다.
@@ -126,13 +126,13 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 
 ### 컴퓨터가 시작되지 않거나 계속 오프라인일 때 {#when-the-machine-does-not-start-or-stays-offline}
 
-- **Linux에서 시작 명령이 로그인 시 시작을 거부함:** 로그인할 때 시작하려면 활성 상태의 데스크톱 세션이 필요합니다. 명령을 다시 실행하고 `2`를 선택하세요.
+- **Linux에서 시작 명령이 로그인 시 시작 설정을 거부함:** 로그인할 때 시작하려면 활성 상태의 데스크톱 세션이 필요합니다. 명령을 다시 실행하고 `2`를 선택하세요.
 - **시작 명령이 "the Worker is unregistered"라고 표시함:** 다른 계정으로 등록했거나 `sudo`로 등록한 경우입니다. [Worker가 등록되어 있지 않을 때](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered)를 참고하세요.
 - **컴퓨터가 계속 오프라인임:** 그 컴퓨터에서 `leapmux daemon worker status`를 실행하고 [오프라인 컴퓨터 점검 방법](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline)을 따르세요.
 
 ## 관련 문서 {#related}
 
-- [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/): 각 컴퓨터의 상태를 확인하고, 중단하고, 다시 시작하고, 제거합니다.
+- [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/): 각 컴퓨터의 상태를 확인하고, 컴퓨터를 중지하거나 다시 시작하거나 제거합니다.
 - [Worker 관리하기](/docs/self-hosting/managing-workers/): 컴퓨터에 있는 파일을 알아보고, 컴퓨터를 다른 Hub로 옮깁니다.
 - [서비스로 실행하기](/docs/self-hosting/services/): 컴퓨터에서의 시작 방식, 상태, 로그를 다룹니다.
 - [다른 컴퓨터의 서비스에 연결하기](/docs/machines/tunnels/): 이 컴퓨터의 데이터베이스나 개발 서버를 엽니다.

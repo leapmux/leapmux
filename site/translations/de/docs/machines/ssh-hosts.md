@@ -1,6 +1,6 @@
 ---
 title: "Einen Rechner über SSH hinzufügen"
-description: "Führen Sie Agents und Terminals auf einem Linux- oder Mac-Rechner aus, den Sie mit ssh erreichen. LeapMux kopiert sich dorthin, Sie installieren vorher nichts."
+description: "Führen Sie Agents und Terminals auf einem per ssh erreichbaren Linux- oder Mac-Rechner aus. LeapMux kopiert sich dorthin, Sie müssen vorher nichts installieren."
 type: docs
 weight: 3
 source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
@@ -39,7 +39,7 @@ Klicken Sie auf **Test Connection**. LeapMux zeigt das Betriebssystem des Rechne
 
 ### Den Schlüssel des Rechners prüfen {#check-the-key-of-the-machine}
 
-Wenn sich Ihr Computer noch nie mit diesem Rechner verbunden hat, öffnet sich **Verify SSH Host Key**. Vergleichen Sie den Fingerabdruck mit dem Fingerabdruck, den Ihr Serveradministrator oder Ihre Cloud-Konsole angibt. Wenn beide gleich sind, klicken Sie auf **Trust & Test**. Wenn sie sich unterscheiden, klicken Sie auf **Cancel**, denn ein anderer Server kann anstelle Ihres Servers antworten. LeapMux fügt einen vertrauenswürdigen Schlüssel zur Datei `known_hosts` Ihres Computers hinzu.
+Wenn sich Ihr Computer noch nie mit diesem Rechner verbunden hat, öffnet sich **Verify SSH Host Key**. Vergleichen Sie den Fingerabdruck mit dem Fingerabdruck, den Ihr Serveradministrator oder Ihre Cloud-Konsole angibt. Wenn beide übereinstimmen, klicken Sie auf **Trust & Test**. Wenn sie sich unterscheiden, klicken Sie auf **Cancel**, denn möglicherweise antwortet ein anderer Server anstelle Ihres Servers. LeapMux fügt einen Schlüssel, dem Sie vertrauen, zur Datei `known_hosts` Ihres Computers hinzu.
 
 ### Verbinden {#connect}
 
@@ -91,7 +91,7 @@ Wählen Sie die Aktion im Menü des Rechners aus:
 | **Remove SSH Host…** | Stoppen | Verschwindet |
 
 {{< callout type="warning" >}}
-**Remove SSH Host…** beendet die Agents und Terminals auf einem verbundenen Rechner. Um sie zu behalten, deaktivieren Sie im Dialog **Deregister linked LeapMux Worker**. Wenn der Rechner nicht verbunden ist, laufen seine Agents weiter, und Sie können sie nicht sehen. Um diese Agents zu beenden, wählen Sie **Stop remote Worker daemon** aus.
+**Remove SSH Host…** beendet die Agents und Terminals auf einem verbundenen Rechner. Damit sie weiterlaufen, deaktivieren Sie im Dialog **Deregister linked LeapMux Worker**. Wenn der Rechner nicht verbunden ist, laufen seine Agents weiter, und Sie können sie nicht sehen. Um diese Agents zu beenden, wählen Sie **Stop remote Worker daemon** aus.
 {{< /callout >}}
 
 ## LeapMux auf dem Rechner aktualisieren {#update-leapmux-on-the-machine}
@@ -102,11 +102,11 @@ LeapMux zeigt **Update available** an, wenn es eine neuere Version auf dem Rechn
 2. Lassen Sie **Refresh remote LeapMux binary before restarting** ausgewählt.
 3. Vergleichen Sie die Versionen und klicken Sie auf **Update & Restart**. Wenn noch Arbeit läuft, heißt die Schaltfläche **Stop Work, Update and Restart**.
 
-Wenn die Schaltfläche **Downgrade & Restart** heißt, würden Sie eine ältere Version installieren als die, die jetzt auf dem Rechner ist. Bei einigen Entwicklungs-Builds kann LeapMux nicht feststellen, welche Version älter ist. Der Dialog warnt Sie dann.
+Wenn die Schaltfläche **Downgrade & Restart** heißt, würden Sie eine ältere Version installieren, als derzeit auf dem Rechner vorhanden ist. Bei einigen Entwicklungs-Builds kann LeapMux nicht feststellen, welche Version älter ist. Der Dialog warnt Sie dann.
 
 ## Den Rechner auswählen, der `ssh` ausführt {#choose-the-machine-that-runs-ssh}
 
-Ein Webbrowser kann `ssh` nicht ausführen, und der Hub führt es nie aus. Ein Worker führt es für Sie aus. LeapMux nennt diesen Worker das SSH-Gateway. Das Gateway benötigt die SSH-Schlüssel, und es muss online sein, während Sie den entfernten Rechner verwenden.
+Ein Webbrowser kann `ssh` nicht ausführen, und der Hub führt es nie aus. Ein Worker führt es für Sie aus. LeapMux nennt diesen Worker das SSH-Gateway. Das Gateway benötigt die SSH-Schlüssel, und es muss online sein, während Sie den Remote-Rechner verwenden.
 
 | Wie Sie LeapMux verwenden | Was `ssh` ausführt |
 | --- | --- |
@@ -125,7 +125,7 @@ leapmux ssh bridge <host>
 
 ## Über die Befehlszeile {#from-the-command-line}
 
-Diese Befehle erledigen dieselbe Arbeit. Führen Sie die Befehle in einem Terminal außerhalb von LeapMux aus. In einem Tab in LeapMux funktionieren nur `leapmux ssh list` und `leapmux ssh get`.
+Diese Befehle erledigen dieselbe Aufgabe. Führen Sie die Befehle in einem Terminal außerhalb von LeapMux aus. In einem Tab in LeapMux funktionieren nur `leapmux ssh list` und `leapmux ssh get`.
 
 ```bash
 leapmux ssh config list
@@ -141,10 +141,10 @@ Um einen einzelnen Befehl auf dem Rechner auszuführen, fügen Sie ihm `--ssh <h
 
 ### SSH host key changed (SSH-Host-Schlüssel geändert) {#ssh-host-key-changed}
 
-Der Rechner zeigt einen anderen Schlüssel als zuvor. Jemand hat den Server neu aufgesetzt, oder ein anderer Server antwortet an seiner Stelle. LeapMux verweigert die Verbindung, und keine Schaltfläche überspringt diese Prüfung.
+Der Rechner zeigt einen anderen Schlüssel als zuvor. Jemand hat den Server neu aufgesetzt, oder ein anderer Server antwortet an seiner Stelle. LeapMux verweigert die Verbindung, und diese Prüfung lässt sich mit keiner Schaltfläche überspringen.
 
 1. Vergleichen Sie den Fingerabdruck unter **Presented** mit dem Fingerabdruck, den Ihr Serveradministrator oder Ihre Cloud-Konsole angibt.
-2. Wenn beide gleich sind, führen Sie den Befehl `ssh-keygen -R` aus dem Dialog auf dem Computer aus, der `ssh` ausführt.
+2. Wenn beide übereinstimmen, führen Sie den Befehl `ssh-keygen -R`, den der Dialog zeigt, auf dem Computer aus, der `ssh` ausführt.
 3. Verbinden Sie sich erneut und prüfen Sie den neuen Schlüssel.
 
 ### Die Schaltfläche, mit der Sie dem Schlüssel vertrauen, ist deaktiviert {#the-button-to-trust-the-key-is-disabled}

@@ -1,12 +1,12 @@
 ---
 title: "Ausführungsmodi"
-description: "Vergleichen Sie die vier Modi des Befehls leapmux, hub, worker, solo und dev: was jeder ausführt, wer sich anmelden muss und welche Funktionen er bietet."
+description: "Vergleichen Sie die vier Modi des Befehls leapmux (hub, worker, solo und dev): was jeder ausführt, wer sich anmelden muss und welche Funktionen er bietet."
 type: docs
 weight: 2
 source_blob: 39f1809fd9f09db756f4a5e34b53972d253604bf
 ---
 
-Der Befehl `leapmux` hat vier Modi. Der Modus entscheidet, welche Teile von LeapMux auf einem Rechner laufen und wer sich anmelden muss. Diese Seite vergleicht die Modi für die Person, die einen Server betreibt.
+Der Befehl `leapmux` hat vier Modi. Der Modus entscheidet, welche Teile von LeapMux auf einem Rechner laufen und wer sich anmelden muss. Diese Seite vergleicht die Modi für Personen, die einen Server betreiben.
 
 Wenn Sie nur wissen möchten, wie Sie LeapMux für sich selbst ausführen, lesen Sie stattdessen die Seite [Ein Setup wählen](/docs/getting-started/choose-a-setup/).
 

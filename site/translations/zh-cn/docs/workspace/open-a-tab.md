@@ -24,7 +24,7 @@ source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
 
 启动智能体的快捷键是 `⌘N` / `Ctrl+N`，启动终端的快捷键是 `⌘T` / `Ctrl+T`。在网页浏览器中请使用按钮，因为大多数浏览器会[保留这些按键供自己使用](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself)。
 
-如需打开与现有标签页相同的标签页，请右键点击该标签页，然后选择 **New Tab with Same Settings**：
+如需打开与现有标签页设置相同的标签页，请右键点击该标签页，然后选择 **New Tab with Same Settings**：
 
 - 对于智能体，LeapMux 会使用相同的智能体、文件夹、模型、推理强度和权限开始新的对话。如需同时保留对话，请使用 [**Fork Agent…**](/docs/agents/restart-and-fork/)。
 - 对于终端，LeapMux 会在相同的文件夹中启动相同的 shell，但不会再次运行第一条命令。
@@ -74,7 +74,7 @@ LeapMux 只会记住您在 launcher 中选择的文件夹。在其他标签页�
 - 草稿在此浏览器中最多保留 30 天，重新加载后仍然存在。其他设备不会显示这些草稿。
 - 附加到草稿的文件在重新加载后不会保留。
 - 如果您为智能体输入了内容，随后却打开了终端，LeapMux 会将未使用的文本保留为已关闭的草稿。点击提示消息中的 **Restore**，或使用 [**Reopen Closed Tab**](/docs/workspace/tabs/#reopen-a-closed-tab)。
-- 按 `Esc` 会关闭草稿。使用 **Undo** 和 **Reopen Closed Tab** 可以恢复带有更改的草稿。
+- 按 `Esc` 会关闭草稿。**Undo** 和 **Reopen Closed Tab** 都可以恢复带有更改的草稿。
 
 如果关闭的 tile 中有您编辑过的草稿，LeapMux 会询问如何处理这些草稿。选择 **Move Drafts to Surviving Tile** 可以保留它们。
 

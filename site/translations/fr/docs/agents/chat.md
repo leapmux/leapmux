@@ -8,14 +8,14 @@ source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
 
-{{< screenshot src="coding-agent-chat" alt="Un onglet d’agent avec le diff d’un fichier Go, une commande de test en dessous, une demande d’approbation avec les boutons Deny et Allow au-dessus du composer, et la barre d’état avec la branche, le modèle, le niveau d’effort et le mode" caption="Un agent qui a modifié un fichier et qui demande une approbation avant d’exécuter les tests." >}}
+{{< screenshot src="coding-agent-chat" alt="Un onglet d’agent avec le diff d’un fichier Go, une commande de test en dessous, une demande d’approbation avec les boutons Deny et Allow au-dessus du composer, et la barre d’état avec la branche, le modèle, le niveau d’effort et le mode" caption="Un agent qui a modifié un fichier et qui demande votre accord avant d’exécuter les tests." >}}
 
 ## Envoyer un message {#send-a-message}
 
 Le composer est la zone de saisie des messages, située sous la discussion. Saisissez votre message, puis appuyez sur `⌘Enter` / `Ctrl+Enter` ou cliquez sur **Send**. L’agent commence un tour : le travail compris entre votre message et sa dernière réponse.
 
 - Le composer met en forme le Markdown pendant la saisie, comme `**bold**`, les listes et les blocs de code. `Enter` commence une nouvelle ligne.
-- Pour envoyer un message avec `Enter` seul, ouvrez le menu **+** du composer et désactivez **Send with ⌘⏎** (**Send with Ctrl+⏎** sous Windows et Linux). La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie toutes les touches du composer.
+- Pour envoyer un message avec `Enter` seul, ouvrez le menu **+** du composer et désactivez **Send with ⌘⏎** (**Send with Ctrl+⏎** sous Windows et Linux). La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie tous les raccourcis du composer.
 - Un message qui commence par `/` exécute une commande de l’agent. Deux commandes fonctionnent avec tous les agents : `/clear` démarre une nouvelle session dans le même onglet avec un contexte vide, et `/compact` demande à l’agent de résumer la conversation pour libérer du contexte. La discussion conserve les messages précédents.
 
 Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.
@@ -90,13 +90,13 @@ La barre d’état située sous le composer affiche la branche, le modèle, le n
 
 La plupart des modifications s’appliquent immédiatement. Pour quelques paramètres, LeapMux redémarre le programme de l’agent, et la conversation continue.
 
-Dans le menu **+**, **Agent Info** affiche la session, le taux de remplissage du contexte et les limites d’utilisation que l’agent signale.
+Dans le menu **+**, **Agent Info** affiche la session, le taux de remplissage du contexte et les limites d’utilisation que l’agent indique.
 
 La page [Autorisations et approbations](/docs/agents/permissions/) décrit le mode, **Smart permissions** et **Bypass permissions**.
 
 ### Niveau d’effort {#effort}
 
-Le niveau d’effort détermine à quel point le modèle réfléchit avant de répondre. Un nouvel agent utilise le niveau défini dans sa propre configuration. La barre d’état affiche alors, par exemple, **Low (configured)**, ou **Configured** lorsque l’agent ne signale aucun niveau. Lorsque vous modifiez cette configuration, l’agent la suit.
+Le niveau d’effort détermine à quel point le modèle réfléchit avant de répondre. Un nouvel agent utilise le niveau défini dans sa propre configuration. La barre d’état affiche alors, par exemple, **Low (configured)**, ou **Configured** lorsque l’agent n’indique aucun niveau. Lorsque vous modifiez cette configuration, l’agent l’applique.
 
 Lorsque vous choisissez un niveau, ce niveau est conservé. **Auto** est aussi un choix : il utilise le niveau d’effort par défaut du modèle, et non celui de votre configuration. Pi et Oh My Pi donnent à **Auto** leur propre signification, que leurs [pages d’agent](/agents/) expliquent. Si vous passez à un modèle qui ne propose pas votre niveau, la configuration de l’agent s’applique de nouveau.
 

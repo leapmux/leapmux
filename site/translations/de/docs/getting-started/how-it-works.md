@@ -72,11 +72,11 @@ Das Frontend und der Worker verschlüsseln alles, was sie einander senden. Der H
 
 ## Was nach einem Neustart erhalten bleibt {#what-survives-a-restart}
 
-Nach einem Neustart von LeapMux stehen Ihre Workspaces, Tabs und Unterhaltungen wieder zur Verfügung, und Sie setzen die Arbeit mit einer neuen Nachricht fort. Den Durchgang eines Agents, den der Neustart unterbrochen hat, wiederholt LeapMux nicht. Ein Terminal zeigt seinen letzten Bildschirminhalt, aber das Programm darin läuft nicht mehr. Drücken Sie dort Enter, um eine neue Shell zu starten. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) behandelt alle anderen Fälle, zum Beispiel den Ruhezustand und das Abmelden.
+Nach einem Neustart von LeapMux stehen Ihre Workspaces, Tabs und Unterhaltungen wieder zur Verfügung, und Sie setzen die Arbeit mit einer neuen Nachricht fort. Den Durchgang, den der Neustart unterbrochen hat, wiederholt LeapMux nicht. Ein Terminal zeigt seinen letzten Bildschirminhalt, aber das Programm darin läuft nicht mehr. Drücken Sie dort Enter, um eine neue Shell zu starten. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) behandelt alle anderen Fälle, zum Beispiel den Ruhezustand und das Abmelden.
 
 ## Nächste Schritte {#next-steps}
 
 - [Ein Setup wählen](/docs/getting-started/choose-a-setup/): Entscheiden Sie, wo der Hub und die Worker laufen.
 - [Einen Agent starten](/docs/agents/start-an-agent/): Lernen Sie jede Option des Formulars für einen neuen Agent kennen.
 - [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): Geben Sie jedem Agent einen eigenen Checkout und pushen Sie seine Arbeit.
-- [Glossar](/docs/reference/glossary/): Schlagen Sie jeden anderen Begriff nach.
+- [Glossar](/docs/reference/glossary/): Schlagen Sie weitere Begriffe nach.

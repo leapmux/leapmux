@@ -6,7 +6,7 @@ weight: 6
 source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 ---
 
-本页介绍如何将您在 `tmux` 中的工作逐个会话地迁移到 LeapMux。迁移期间，您可以让 `tmux` 保持打开。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，请前往[从其他工具迁移](#move-from-another-tool)。
+本页介绍如何将您在 `tmux` 中的工作迁移到 LeapMux，每次迁移一个会话。迁移期间，您可以让 `tmux` 保持打开。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，请前往[从其他工具迁移](#move-from-another-tool)。
 
 ## 开始之前 {#before-you-start}
 
@@ -34,7 +34,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### 在 tmux 中结束智能体 {#end-the-agent-in-tmux}
 
-等待智能体完成当前轮次，然后在 `tmux` 中退出它。智能体会将对话保留在磁盘上。请勿同时在两个程序中运行同一个对话，因为这可能会损坏该对话。
+等待智能体完成当前轮次，然后在 `tmux` 中退出该智能体。智能体会将对话保留在磁盘上。请勿同时在两个程序中运行同一个对话，因为这可能会损坏该对话。
 
 ### 在 LeapMux 中继续对话 {#continue-the-conversation-in-leapmux}
 
@@ -74,7 +74,7 @@ tmux kill-session -t <session>
 | --- | --- | --- | --- |
 | 启动会话 | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | 列出正在运行的内容 | `tmux ls` | 左侧边栏 | `leapmux tree` |
-| 离开并让其继续运行 | `prefix d` | 先了解[哪些会继续运行](/docs/machines/keep-agents-running/)，再关闭窗口 | `Ctrl+]` 可以退出 `leapmux terminal attach` |
+| 离开并让其继续运行 | `prefix d` | 先了解[哪些内容会继续运行](/docs/machines/keep-agents-running/)，再关闭窗口 | `Ctrl+]` 可以退出 `leapmux terminal attach` |
 | 返回 | `tmux attach -t api` | 打开 LeapMux，然后点击 workspace | `leapmux terminal attach <terminal>` |
 | 打开一个带有 shell 的窗口 | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | 转到下一个窗口 | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
@@ -155,6 +155,6 @@ Orca、Herdr、cmux、T3 Code 和 Paseo 的 worktree 都是普通的 Git worktre
 
 ## 后续步骤 {#next-steps}
 
-- [并行运行智能体](/docs/guides/parallel-agents/)：将一项任务分配给多个智能体和 worktree。
+- [并行运行智能体](/docs/guides/parallel-agents/)：将一项任务拆分到多个智能体和 worktree 中。
 - [通过 SSH 添加机器](/docs/machines/ssh-hosts/)：替代 `ssh` 和远程 `tmux` 会话。
 - [键盘快捷键](/docs/preferences/keyboard-shortcuts/)：先学习最常用的快捷键，再更改其余快捷键。

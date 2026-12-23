@@ -11,7 +11,7 @@ LeapMuxのタブの中で動作するエージェントやスクリプトは、�
 ## タブがコマンドに提供するもの {#what-a-tab-gives-to-a-command}
 
 - **コマンド:** `leapmux`と`lmx`は`PATH`にあり、マシンに合ったバージョンです。LeapMux Desktopの`.AppImage`にだけは、これらのコマンドが含まれていません。
-- **サインイン:** Workerは、そのすべてのタブ用に、ユーザーのアカウントの認証情報を1つ保持します。この認証情報は、コマンドを実行したタブだけでなく、ユーザーのすべてのworkspaceとマシンで使えます。Workerで最後のエージェントまたはターミナルが閉じると、失効します。
+- **サインイン:** Workerは、そのすべてのタブ用に、ユーザーのアカウントの認証情報を1つ保持します。この認証情報では、コマンドを実行したタブだけでなく、ユーザーのすべてのworkspaceとマシンにアクセスできます。Workerで最後のエージェントまたはターミナルが閉じると、失効します。
 - **デフォルトの対象:** `self`は、そのタブ自体を指します。新しいエージェントやターミナルは、そのタブの横に、同じマシンの同じフォルダーで開きます。
 - **一時ファイル用のフォルダー:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir)に、そのパスが入っています。
 
@@ -32,10 +32,10 @@ LeapMuxは、この情報を`LEAPMUX_CONTROL_TAB_ID`などの環境変数で渡�
 - **管理:** `leapmux admin`は、タブの中では動作しません。
 - **Workspace:** タブは、workspaceの作成、名前の変更、アーカイブ、削除を実行できません。
 - **自分のアカウント:** `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister`、`leapmux worker key`は、タブの認証情報を使いません。これらのコマンドは、LeapMuxがSoloモードで動作しているマシンで使えます。ほかのマシンでは、そのマシンで`leapmux auth login`を実行する必要があります。実行した後は、そのマシンのエージェントもこのサインインを使えます。
-- **別のHub:** `leapmux browser`、`leapmux artifact publish`、`leapmux artifact revise`は、そのタブのために動作するコマンドなので、`--hub`を指定できません。`--hub`を指定したほかのコマンドは、自分のサインインを使います。
+- **別のHub:** `leapmux browser`、`leapmux artifact publish`、`leapmux artifact revise`は、そのタブのために動作するコマンドなので、`--hub`を指定できません。`--hub`を指定したほかのコマンドは、ユーザー自身のサインインを使います。
 - **SSHのマシン:** `leapmux ssh list`と`leapmux ssh get`だけを使えます。`--ssh`を指定したコマンドは、すでに接続されているマシンを使えます。
-- **自分が出したリクエスト:** エージェントは、自分が出した質問や承認リクエストに、自分で回答できません。
-- **自分自身:** タブが自分自身を閉じる、または再起動できるのは、`--allow-self`を指定した場合だけです。
+- **自分が出したリクエスト:** エージェントは、自分が出した質問や承認リクエストに、自分で応答できません。
+- **自分自身:** タブが自分自身を閉じたり再起動したりできるのは、`--allow-self`を指定した場合だけです。
 
 この認証情報でアクセスできる範囲については、「[信頼モデル](/docs/security/trust-model/)」を参照してください。
 
@@ -63,7 +63,7 @@ leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
 
 LeapMux自身は、次のフォルダーを使います。
 
-| フォルダー | 内容 | Gitが無視する |
+| フォルダー | 内容 | Gitが無視するか |
 | --- | --- | --- |
 | `plans` | エージェントの各計画のコピー | はい |
 | `uploads` | LeapMuxがエージェントのために保存する添付ファイル | はい |

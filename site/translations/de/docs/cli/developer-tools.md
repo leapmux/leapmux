@@ -8,7 +8,7 @@ source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 
 Die Entwicklertools sind der Befehl `leapmux` für Ihr eigenes Terminal und die Agent Skills für Ihre Agents. Diese Seite zeigt, wie Sie die Tools installieren, reparieren und entfernen. LeapMux installiert sie für Ihr Konto auf einem Rechner:
 
-| Schalter | Installiert | Ort |
+| Schalter | Was installiert wird | Ort |
 | --- | --- | --- |
 | **Terminal** | `leapmux`, `lmx` und die Vervollständigung für Bash, Zsh, Fish, PowerShell, Nushell und Elvish | `~/.local/bin`. Unter Windows: `%LOCALAPPDATA%\leapmux\data\bin` |
 | **Coding agents** | Die [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills` und die Ordner der Agents, die LeapMux findet, zum Beispiel `~/.claude/skills` |
@@ -41,7 +41,7 @@ leapmux setup
 
 Um andere Worker einzurichten, verwenden Sie die Schalter in der App. `leapmux setup --worker name:build-box` erledigt das aus einer Shell, benötigt aber eine separate Anmeldung mit `--scope "worker:setup"`. Diese Anmeldung ersetzt Ihre normale. Melden Sie sich danach also erneut ohne `--scope` an.
 
-Die [Befehlsreferenz](/docs/reference/commands/devtools/) führt jede Option auf. Um die Vervollständigung selbst zu laden, verwenden Sie das Skript, das `leapmux completion <shell>` ausgibt.
+Die [Befehlsreferenz](/docs/reference/commands/devtools/) führt alle Optionen auf. Um die Vervollständigung selbst zu laden, verwenden Sie das Skript, das `leapmux completion <shell>` ausgibt.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

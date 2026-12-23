@@ -2,12 +2,12 @@
 title: "LeapMux und cmux"
 description: "LeapMux im Vergleich mit cmux, der nativen Mac-App für Terminals, Agent-Chats und Browser-Tabs: Plattformen, Remote-Rechner und wann welches Tool besser ist."
 weight: 4
-source_blob: 12ec2ee2a4092b00da7d492600730e42ebed4c97
+source_blob: 11ed6bd1b454d5497b9892908938709ee372de9a
 ---
 
 cmux ist eine native Mac-App mit Terminals, Agent-Chats und Chromium-Browser-Tabs. LeapMux erfüllt eine ähnliche Aufgabe auf andere Weise: Es ist ein Server mit einer Weboberfläche und läuft unter macOS, Linux und Windows.
 
-Diese Seite beschreibt cmux NEXT, die Version, die cmux.com als wichtigsten Download anbietet. Sie ist eine Vorschauversion und ändert sich täglich. Die ältere Version heißt cmux classic und unterscheidet sich in mehreren Punkten. Die Aussagen über cmux geben den Stand seiner Website, seiner Dokumentation und seines Repositorys vom {{< compare-checked >}} wieder.
+Diese Seite beschreibt cmux NEXT, die Version, die cmux.com als Hauptdownload anbietet. Sie ist eine Vorschauversion und ändert sich täglich. Die ältere Version heißt cmux classic und unterscheidet sich in mehreren Punkten. Die Aussagen über cmux geben den Stand seiner Website, seiner Dokumentation und seines Repositorys vom {{< compare-checked >}} wieder.
 
 ## Der wichtigste Unterschied {#the-main-difference}
 
@@ -37,7 +37,7 @@ Beide Tools erstellen Git-Worktrees, richten einen Remote-Rechner über SSH ein 
 - Sie möchten alle Serverkomponenten ohne kommerzielle Lizenz hosten. Der größte Teil der Serversoftware von cmux steht unter der BUSL 1.1. Sie verlangt für den Produktiveinsatz eine kommerzielle Lizenz, auch wenn Sie die Software selbst hosten. LeapMux erlaubt die interne Nutzung in einem Unternehmen.
 - Sie möchten, dass mehrere Personen einen Server verwenden, jeweils mit eigener Anmeldung und privaten Workspaces.
 - Sie möchten, dass ein neuer Agent standardmäßig um Genehmigung bittet. Ein neuer Chat in cmux startet mit Vollzugriff. Das können Sie mit einer Einstellung ändern. LeapMux deaktiviert Genehmigungen nie von sich aus, aber [einige wenige Agents](/docs/agents/permissions/#what-a-new-agent-can-do), zum Beispiel Pi, fragen nie nach.
-- Sie möchten wissen, was mit jedem der {{< agent-provider-count >}} unterstützten Agents funktioniert, bevor Sie beginnen. Ein bestandener End-to-End-Test sichert jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ab.
+- Sie möchten wissen, was mit jedem der {{< agent-provider-count >}} unterstützten Agents funktioniert, bevor Sie beginnen. Jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ist durch einen bestandenen End-to-End-Test belegt.
 
 ## Beide verwenden {#use-both}
 

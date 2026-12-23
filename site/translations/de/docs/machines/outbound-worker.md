@@ -6,7 +6,7 @@ weight: 5
 source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
 ---
 
-Fügen Sie einen Rechner hinzu, den Sie nicht mit `ssh` erreichen können, zum Beispiel eine Workstation im Büro oder einen Windows-Computer. Sie installieren LeapMux auf dem Rechner, und der Rechner verbindet sich von selbst mit Ihrem Hub. Sie öffnen dort keinen Port.
+Fügen Sie einen Rechner hinzu, den Sie nicht mit `ssh` erreichen können, zum Beispiel eine Workstation im Büro oder einen Windows-Computer. Sie installieren LeapMux auf dem Rechner, und der Rechner verbindet sich von selbst mit Ihrem Hub. Sie müssen dort keinen Port öffnen.
 
 Wählen Sie diesen Weg auch für einen Server, der erreichbar bleiben muss, wenn Ihr eigener Computer ausgeschaltet ist. Wenn Sie den Rechner mit `ssh` erreichen können, ist es weniger Arbeit, [ihn über SSH hinzuzufügen](/docs/machines/ssh-hosts/).
 
@@ -25,9 +25,9 @@ Beide Seiten verbinden sich mit dem Hub, und der Hub leitet den verschlüsselten
 ## Bevor Sie beginnen {#before-you-start}
 
 - **Ein Hub, den der Rechner erreichen kann.** Das ist eine dieser beiden Möglichkeiten:
-  - **Ein Hub auf einem Server,** und Sie haben ein Konto auf diesem Hub. Sie können den neuen Rechner auch verwenden, während Ihr eigener Computer ausgeschaltet ist. Die Seite [Einen Hub auf Ihrem Server betreiben](/docs/guides/host-a-hub/) zeigt, wie Sie einen Hub einrichten.
-  - **LeapMux auf Ihrem eigenen Computer** im Solo-Modus. [Fügen Sie zuerst eine Netzwerkadresse hinzu](/docs/machines/phone-and-other-devices/), die der neue Rechner öffnen kann. Sie können den neuen Rechner nur verwenden, solange LeapMux auf Ihrem Computer läuft.
-- **Der Befehl `leapmux`** auf dem neuen Rechner. Siehe [Installation](/docs/getting-started/installation/). Das Installationsskript fordert Sie auf, `leapmux up` auszuführen. Tun Sie das dort nicht, denn damit starten Sie ein zweites LeapMux.
+  - **Ein Hub auf einem Server.** Sie benötigen ein Konto auf diesem Hub. Sie können den neuen Rechner auch verwenden, während Ihr eigener Computer ausgeschaltet ist. Die Seite [Einen Hub auf Ihrem Server betreiben](/docs/guides/host-a-hub/) zeigt, wie Sie einen Hub einrichten.
+  - **LeapMux auf Ihrem eigenen Computer** im Solo-Modus. [Fügen Sie zuerst eine Netzwerkadresse hinzu](/docs/machines/phone-and-other-devices/), die der neue Rechner erreichen kann. Sie können den neuen Rechner nur verwenden, solange LeapMux auf Ihrem Computer läuft.
+- **Der Befehl `leapmux`** auf dem neuen Rechner. Siehe [Installation](/docs/getting-started/installation/). Das Installationsskript fordert Sie auf, `leapmux up` auszuführen. Tun Sie das dort nicht, denn damit starten Sie eine zweite LeapMux-Instanz.
 - **Ihr Coding-Agent** auf dem neuen Rechner, zum Beispiel `claude` oder `codex`. Sie haben sich dort beim Agent angemeldet.
 - **Ein Betriebssystemkonto, das nicht `root` ist** und das `sudo` nicht ohne Passwort verwenden kann. Ein Agent kann alles tun, was dieses Konto tun kann. Der Abschnitt [Was ein Agent erreichen kann](/docs/security/trust-model/#what-an-agent-can-reach) zeigt, wie Sie das Konto prüfen.
 
@@ -71,7 +71,7 @@ leapmux daemon worker start
 
 Der Befehl stellt zwei Fragen:
 
-1. **Wann LeapMux startet:** Drücken Sie `Enter`, um die vorgeschlagene Antwort zu übernehmen. Auf einem persönlichen Computer startet LeapMux dann, wenn Sie sich am Computer anmelden. Auf einem Linux-Server ohne grafische Oberfläche startet es mit dem Rechner und läuft, auch wenn niemand angemeldet ist. Wenn Sie das auf einem anderen Rechner möchten, geben Sie `2` ein.
+1. **Wann LeapMux startet:** Drücken Sie `Enter`, um die vorgeschlagene Antwort zu übernehmen. Auf einem Desktop-Computer oder Laptop startet LeapMux dann, wenn Sie sich am Computer anmelden. Auf einem Linux-Server ohne grafische Oberfläche startet es mit dem Rechner und läuft, auch wenn niemand angemeldet ist. Wenn Sie das auf einem anderen Rechner möchten, geben Sie `2` ein.
 2. **Ob der Dienst installiert werden soll:** Geben Sie `y` ein. `Enter` allein ändert nichts.
 
 Unter Windows fragt der Befehl danach nach dem Passwort Ihres Kontos. Unter macOS und Linux kann `sudo` nach Ihrem Passwort fragen, wenn LeapMux mit dem Rechner starten soll.
@@ -115,24 +115,24 @@ Wie Sie viele Rechner vorbereiten, zeigt der Abschnitt [Per Skript registrieren]
 
 ### Wenn die Registrierung fehlschlägt {#when-registration-fails}
 
-Wenn der erste Befehl gestoppt wurde, bevor er ein Ergebnis ausgegeben hat, zum Beispiel nach `Ctrl+C` oder einem Netzwerkfehler, führen Sie ihn erneut aus. Derselbe Befehl funktioniert, und ein Befehl mit einem neuen Schlüssel funktioniert ebenfalls. Wenn der Hub den Rechner bereits registriert hat, schließt LeapMux diese Registrierung ab und verwendet den neuen Schlüssel nicht.
+Wenn der erste Befehl gestoppt wurde, bevor er ein Ergebnis ausgegeben hat, zum Beispiel nach `Ctrl+C` oder einem Netzwerkfehler, führen Sie ihn erneut aus. Sie können denselben Befehl oder einen Befehl mit einem neuen Schlüssel verwenden. Wenn der Hub den Rechner bereits registriert hat, schließt LeapMux diese Registrierung ab und verwendet den neuen Schlüssel nicht.
 
 | Die Meldung lautet | Ursache | Was zu tun ist |
 | --- | --- | --- |
 | „registration key invalid or already consumed“ | Jemand hat den Schlüssel verwendet, er ist abgelaufen, oder der Dialog wurde geschlossen. | Öffnen Sie den Dialog erneut und führen Sie den neuen Befehl aus. |
 | „a pending registration for Hub … exists“ | Ein früherer Versuch mit einem anderen Hub wurde nicht abgeschlossen. | Um ihn zu verwerfen, löschen Sie die Datei, die in der Meldung steht, und führen Sie den Befehl erneut aus. Um ihn abzuschließen, führen Sie den Befehl mit der Adresse und einem Schlüssel des anderen Hubs aus. |
-| „this worker is already registered“ | Für den Rechner gibt es bereits eine Registrierung. | Starten Sie LeapMux darauf oder [registrieren Sie ihn erneut](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
+| „this worker is already registered“ | Für den Rechner gibt es bereits eine Registrierung. | Starten Sie LeapMux dort oder [registrieren Sie ihn erneut](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | „this account already has … workers registered“ | Sie haben das Limit Ihres Hubs erreicht. | [Entfernen Sie einen alten Rechner](/docs/machines/workers/#remove-a-machine) oder bitten Sie den Administrator, [das Limit](/docs/self-hosting/configuration/#limits-for-each-user) zu erhöhen. |
 
 ### Wenn der Rechner nicht startet oder offline bleibt {#when-the-machine-does-not-start-or-stays-offline}
 
 - **Der Startbefehl verweigert unter Linux den Start bei der Anmeldung:** Der Start bei der Anmeldung setzt eine aktive Desktop-Sitzung voraus. Führen Sie den Befehl erneut aus und wählen Sie `2`.
 - **Der Startbefehl meldet „the Worker is unregistered“:** Sie haben den Rechner unter einem anderen Konto oder mit `sudo` registriert. Siehe [Der Worker ist nicht registriert](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered).
-- **Der Rechner bleibt offline:** Führen Sie darauf `leapmux daemon worker status` aus und folgen Sie [den Prüfungen für einen Rechner, der offline ist](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline).
+- **Der Rechner bleibt offline:** Führen Sie dort `leapmux daemon worker status` aus und gehen Sie [die Prüfschritte für einen Rechner, der offline ist](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline), durch.
 
 ## Verwandte Seiten {#related}
 
 - [Ihre Rechner (Worker)](/docs/machines/workers/): der Zustand jedes Rechners und wie Sie ihn stoppen, neu starten oder entfernen.
-- [Worker verwalten](/docs/self-hosting/managing-workers/): die Dateien auf dem Rechner und wie Sie ihn zu einem anderen Hub umziehen.
+- [Worker verwalten](/docs/self-hosting/managing-workers/): die Dateien auf dem Rechner und wie Sie ihn mit einem anderen Hub verbinden.
 - [Als Dienst ausführen](/docs/self-hosting/services/): Start, Status und Logs auf dem Rechner.
 - [Einen Dienst auf einem anderen Rechner erreichen](/docs/machines/tunnels/): Öffnen Sie eine Datenbank oder einen Entwicklungsserver dieses Rechners.

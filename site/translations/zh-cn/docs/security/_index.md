@@ -12,7 +12,7 @@ source_blob: ed67fe9459ae6bd96d5fc2e94e1d8c5e4dab44f4
 
 {{< cards >}}
   {{< card link="/docs/security/trust-model/" title="信任模型" icon="shield-check" subtitle="Hub 能看到和不能看到的内容，以及加密无法防范的风险。" >}}
-  {{< card link="/docs/security/authentication/" title="登录与权限提升" icon="key" subtitle="谁可以登录、LeapMux 为什么会再次询问，以及访问权限的有效期。" >}}
+  {{< card link="/docs/security/authentication/" title="登录与权限提升" icon="key" subtitle="谁可以登录、LeapMux 为什么会再次要求验证，以及访问权限的有效期。" >}}
   {{< card link="/docs/security/end-access/" title="撤销访问权限" icon="shield-exclamation" subtitle="设备被盗后应采取的措施，以及如何撤销某一类访问权限。" >}}
   {{< card link="/docs/security/encryption-and-data/" title="加密与数据" icon="database" subtitle="存储数据的每个文件和表、其保护方式，以及如何轮换密钥。" >}}
   {{< card link="/docs/security/cryptography/" title="密码学" icon="lock-closed" subtitle="加密通道的握手、算法、限制和密钥格式。" >}}

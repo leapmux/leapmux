@@ -1,6 +1,6 @@
 ---
 title: "Fournisseurs d’identité"
-description: "Permettez la connexion à votre Hub LeapMux avec GitHub, Google, Apple ou un compte d’entreprise (OpenID Connect), et maintenez le secret client à jour."
+description: "Permettez l’authentification sur votre Hub LeapMux avec GitHub, Google, Apple ou un compte d’entreprise (OpenID Connect), et maintenez le secret client à jour."
 type: docs
 weight: 9
 source_blob: cb67998902dc594c17e8db3ac290a8987c4c4df2
@@ -83,7 +83,7 @@ Pour Google, Apple et OIDC, le Hub lit d’abord `<issuer-url>/.well-known/openi
 
 Vous pouvez ajouter plusieurs fournisseurs d’un même type. Chacun a son propre ID, son propre bouton et sa propre adresse de rappel. Si vous définissez `--scopes`, conservez le scope de l’adresse e-mail.
 
-Le Hub refuse une authentification sans adresse e-mail vérifiée. Un fournisseur OpenID Connect doit donc envoyer la revendication (claim) `email_verified` avec la valeur `true`, même avec `--trust-email=false`. Tous les fournisseurs d’entreprise n’envoient pas cette revendication : vérifiez-le d’abord.
+Le Hub refuse les authentifications sans adresse e-mail vérifiée. Un fournisseur OpenID Connect doit donc envoyer la revendication (claim) `email_verified` avec la valeur `true`, même avec `--trust-email=false`. Les fournisseurs d’entreprise n’envoient pas tous cette revendication : vérifiez-le d’abord.
 
 La page [`leapmux admin idp add`](/docs/reference/commands/admin/#leapmux-admin-idp-add) répertorie toutes les options.
 
@@ -117,7 +117,7 @@ leapmux admin idp disable <provider-id>
 leapmux admin idp enable <provider-id>
 ```
 
-Un fournisseur désactivé n’a pas de bouton, et personne ne peut se connecter avec lui. Les associations sont conservées : `enable` rétablit donc l’ensemble.
+Un fournisseur désactivé n’a pas de bouton, et personne ne peut l’utiliser pour se connecter. Les associations sont conservées : `enable` rétablit donc l’ensemble.
 
 ### Remplacer un secret client {#replace-a-client-secret}
 
@@ -157,7 +157,7 @@ leapmux admin settings set public_url https://hub.example.com
 
 ### `add` affiche « issuer validation failed » {#add-says-issuer-validation-failed}
 
-Le Hub ne peut pas lire la configuration du fournisseur. Vérifiez `--issuer-url`, et vérifiez que le Hub peut atteindre cette adresse :
+Le Hub ne peut pas lire la configuration du fournisseur. Vérifiez `--issuer-url`, et vérifiez que le Hub peut accéder à cette adresse :
 
 ```bash
 curl https://login.example.com/.well-known/openid-configuration
@@ -189,4 +189,4 @@ Le Hub en cours d’exécution ne connaît pas la nouvelle clé. Redémarrez le 
 
 - La page [Compte et applications connectées](/docs/preferences/account/) présente l’authentification du point de vue de l’utilisateur.
 - La page [Administrer un Hub en cours d’exécution](/docs/self-hosting/admin-cli/) contient les commandes relatives aux comptes et aux paramètres.
-- La page [Autorisation des applications](/docs/self-hosting/app-authorization/) traite le sens inverse : les programmes qui utilisent un compte de votre Hub.
+- La page [Autorisation des applications](/docs/self-hosting/app-authorization/) traite du cas inverse : les programmes qui utilisent un compte de votre Hub.

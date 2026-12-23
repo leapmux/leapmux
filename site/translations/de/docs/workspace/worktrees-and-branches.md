@@ -6,7 +6,7 @@ weight: 5
 source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 ---
 
-Zwei Agents, die im selben Ordner arbeiten, überschreiben gegenseitig ihre Dateien. Diese Seite zeigt, wie Sie jedem Agent einen eigenen Git-Worktree geben, wie Sie den Branch wechseln und wie Sie die Arbeit pushen. Was Sie nach Abschluss der Arbeit tun, beschreibt die Seite [Worktrees schließen und löschen](/docs/workspace/close-and-delete-worktrees/).
+Zwei Agents, die im selben Ordner arbeiten, überschreiben sich gegenseitig die Dateien. Diese Seite zeigt, wie Sie jedem Agent einen eigenen Git-Worktree geben, wie Sie den Branch wechseln und wie Sie die Arbeit pushen. Was Sie nach Abschluss der Arbeit tun, beschreibt die Seite [Worktrees schließen und löschen](/docs/workspace/close-and-delete-worktrees/).
 
 Ein **Worktree** ist ein zweiter Ordner mit einer eigenen Kopie der Dateien eines Repositorys und einem eigenen Branch. Alle Worktrees eines Repositorys teilen sich eine Historie. Sie können die Branches daher wie gewohnt mergen. Der Ordner, den Sie geklont haben, ist der **Haupt-Checkout**.
 
@@ -15,7 +15,7 @@ Ein **Worktree** ist ein zweiter Ordner mit einer eigenen Kopie der Dateien eine
 Sie benötigen ein Git-Repository mit mindestens einem Commit.
 
 1. Klicken Sie in der [Tab-Leiste](/docs/workspace/open-a-tab/) auf **New Agent**. Dadurch öffnet sich der Launcher, das Formular für einen neuen Tab.
-2. Wählen Sie den obersten Ordner des Repositorys aus. Der Launcher beginnt mit [dem Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Bei einem Unterordner zeigt er keine Git-Schaltfläche.
+2. Wählen Sie den obersten Ordner des Repositorys aus. Im Launcher ist [der Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab) vorausgewählt. Bei einem Unterordner zeigt er keine Git-Schaltfläche.
 3. Klicken Sie auf die Schaltfläche, die den Branch und **Use Current State** zeigt, und wählen Sie **Create New Worktree**.
 4. Behalten Sie den vorgeschlagenen Namen unter **Branch name** bei oder geben Sie einen eigenen ein. Der neue Branch beginnt beim letzten Commit des Branches unter **Base branch**.
 5. Schreiben Sie Ihre Nachricht und starten Sie den Agent.
@@ -25,7 +25,7 @@ Die linke Seitenleiste zeigt eine neue Zeile mit dem Repository und dem neuen Br
 {{< screenshot src="launcher-git-options" alt="Launcher für einen Agent mit der Git-Schaltfläche main, Use Current State und ihrem geöffneten Menü, das die fünf Git-Modi auflistet" caption="Die Git-Schaltfläche des Launchers zeigt den Branch und den Git-Modus." >}}
 
 {{< callout type="warning" >}}
-Der Launcher beginnt mit **Use Current State**. Dieser Modus erstellt keinen Worktree. Zwei Agents, die Sie auf diese Weise in einem Ordner starten, teilen sich die Dateien, den Branch und die gestagten Änderungen. Das gilt auch für einen zweiten Agent, den Sie aus dem Tab eines Agents in einem Worktree starten.
+Im Launcher ist **Use Current State** voreingestellt. Dieser Modus erstellt keinen Worktree. Zwei Agents, die Sie auf diese Weise in einem Ordner starten, teilen sich die Dateien, den Branch und die gestagten Änderungen. Das gilt auch für einen zweiten Agent, den Sie aus dem Tab eines Agents in einem Worktree starten.
 {{< /callout >}}
 
 LeapMux legt den Worktree neben dem Repository an, in einem Ordner mit der Endung `-worktrees`:
@@ -41,10 +41,10 @@ Ein Worktree trennt Dateien. Er schränkt nicht ein, was ein Agent auf dem Rechn
 
 Ein neuer Worktree enthält nur die Dateien, die im letzten Commit des Basis-Branches enthalten sind. Ihre nicht committeten Änderungen fehlen und ebenso die Dateien, die Git ignoriert, zum Beispiel `.env`, `node_modules` und Build-Ausgaben.
 
-LeapMux kopiert diese Dateien nicht und führt keinen Befehl zur Einrichtung aus. Bevor Sie das Projekt ausführen, kopieren Sie die Dateien und installieren Sie die Abhängigkeiten in einem Terminal, oder senden Sie dem Agent zuerst diese Nachricht:
+LeapMux kopiert diese Dateien nicht und führt keinen Setup-Befehl aus. Bevor Sie das Projekt ausführen, kopieren Sie die Dateien und installieren Sie die Abhängigkeiten in einem Terminal, oder senden Sie dem Agent zuerst diese Nachricht:
 
 {{< copy-prompt label="Erste Nachricht an einen Agent in einem neuen Worktree" >}}
-Dieser Ordner ist ein neuer Git-Worktree. Kopieren Sie die Datei .env aus dem Haupt-Checkout, den Sie mit „git worktree list“ finden. Installieren Sie dann die Abhängigkeiten des Projekts.
+Dieser Ordner ist ein neuer Git-Worktree. Kopiere die Datei .env aus dem Haupt-Checkout, den du mit „git worktree list“ findest. Installiere dann die Abhängigkeiten des Projekts.
 {{< /copy-prompt >}}
 
 ## Die fünf Git-Modi {#the-five-git-modes}
@@ -55,11 +55,11 @@ Der Launcher für einen Agent und der Launcher für ein Terminal haben dieselben
 | --- | --- | --- |
 | **Use Current State** | Im Ordner, auf dessen aktuellem Branch | Der neue Tab sieht sie. |
 | **Switch to Branch** | Im Ordner, auf einem anderen Branch | Git behält sie oder verweigert den Wechsel. |
-| **Create New Branch** | Im Ordner, auf einem neuen Branch | Sie werden in den neuen Branch übernommen. |
-| **Create New Worktree** | In einem neuen Ordner, auf einem neuen Branch | Sie bleiben im alten Ordner. |
-| **Use Existing Worktree** | In einem Worktree, den Sie bereits haben | Sie bleiben im alten Ordner. Der neue Tab sieht die Änderungen des ausgewählten Worktrees. |
+| **Create New Branch** | Im Ordner, auf einem neuen Branch | Die Änderungen werden in den neuen Branch übernommen. |
+| **Create New Worktree** | In einem neuen Ordner, auf einem neuen Branch | Die Änderungen bleiben im alten Ordner. |
+| **Use Existing Worktree** | In einem Worktree, den Sie bereits haben | Die Änderungen bleiben im alten Ordner. Der neue Tab sieht die Änderungen des ausgewählten Worktrees. |
 
-**Switch to Branch** und **Create New Branch** wechseln den Branch für jeden Tab in diesem Ordner. Ein Agent, der dort arbeitet, arbeitet mit den Dateien des neuen Branches weiter.
+**Switch to Branch** und **Create New Branch** wechseln den Branch für jeden Tab in diesem Ordner. Ein Agent, der dort läuft, arbeitet mit den Dateien des neuen Branches weiter.
 
 Wenn Sie einem Agent mehr als einen Ordner geben, gilt der Modus nur für den ersten.
 
@@ -106,12 +106,12 @@ Durch das Löschen können Commits verloren gehen, die kein anderer lokaler Bran
 
 ## Wenn LeapMux den Worktree nicht erstellen kann {#if-leapmux-cannot-create-the-worktree}
 
-- **Der Pfad ist vorhanden:** Es gibt dort bereits einen Ordner mit diesem Namen. Wählen Sie einen anderen Branch-Namen oder wählen Sie **Use Existing Worktree**.
-- **Der Branch ist vorhanden:** Wählen Sie einen anderen Namen. Um einen Branch zu verwenden, der bereits einen Worktree hat, wählen Sie **Use Existing Worktree**.
+- **Der Pfad existiert bereits:** Es gibt dort bereits einen Ordner mit diesem Namen. Wählen Sie einen anderen Branch-Namen oder wählen Sie **Use Existing Worktree**.
+- **Der Branch existiert bereits:** Wählen Sie einen anderen Namen. Um einen Branch zu verwenden, der bereits einen Worktree hat, wählen Sie **Use Existing Worktree**.
 
 ## Verwandte Seiten {#related}
 
 - [Worktrees schließen und löschen](/docs/workspace/close-and-delete-worktrees/): Schließen Sie den letzten Tab, löschen Sie einen Worktree und finden Sie alte Worktrees.
-- [Dateien und Diffs](/docs/workspace/files-and-diffs/): Lesen Sie die Änderungen eines Checkouts, bevor Sie sie committen.
+- [Dateien und Diffs](/docs/workspace/files-and-diffs/): Sehen Sie sich die Änderungen eines Checkouts an, bevor Sie sie committen.
 - [Agents parallel ausführen](/docs/guides/parallel-agents/): ein vollständiges Beispiel mit einem Worktree für jeden Agent.
 - [Git- und Dateibefehle](/docs/reference/commands/git-and-files/): Erstellen und prüfen Sie Worktrees mit einem Skript.

@@ -6,7 +6,7 @@ weight: 7
 source_blob: 124823e34a27269d61b9b7dddd6af498589a83ed
 ---
 
-Un túnel hace que un puerto de otra máquina esté disponible en su propio equipo. Úselo para conectar un cliente de base de datos, un script o `ssh` a un servicio al que solo puede acceder la otra máquina. El tráfico pasa por LeapMux con cifrado de extremo a extremo, por lo que no necesita abrir ningún puerto en la otra máquina.
+Un túnel hace que un puerto de otra máquina esté disponible en su propio equipo. Úselo para conectar un cliente de base de datos, un script o `ssh` a un servicio al que solo la otra máquina puede acceder. El tráfico pasa por LeapMux con cifrado de extremo a extremo, por lo que no necesita abrir ningún puerto en la otra máquina.
 
 Para ver una página web de otra máquina, no necesita un túnel. Abra una [pestaña de navegador](/docs/workspace/browser/) en esa máquina y escriba el puerto en el campo de dirección, por ejemplo, `5173`.
 
@@ -26,15 +26,15 @@ En un navegador web, el menú no incluye **Add Tunnel…**, porque una página w
 1. En la sección **Workers** de la barra lateral izquierda, haga clic con el botón derecho en la máquina y seleccione **Add Tunnel…**.
 2. Deje seleccionada la opción **Port forwarding**.
 3. Escriba el puerto del servicio en **Target port**, por ejemplo, `5432`.
-4. Deje `127.0.0.1` en **Target address** si el servicio se ejecuta en esa máquina. Para un servicio en otro equipo de su red, escriba la dirección de ese equipo.
+4. Deje `127.0.0.1` en **Target address** si el servicio se ejecuta en esa máquina. Para un servicio en otro equipo de la red de esa máquina, escriba la dirección de ese equipo.
 5. Haga clic en **Create**. El túnel aparece debajo de la máquina, por ejemplo, `127.0.0.1:5432 → 127.0.0.1:5432`.
 6. Conecte su programa a `127.0.0.1:5432` en su propio equipo.
 
-Si su equipo ya usa este puerto, escriba uno libre en **Bind port**. **Bind address** solo acepta su propio equipo, porque un túnel no tiene contraseña. Para abrir el puerto a su red, use el [comando](#from-a-shell).
+Si su equipo ya usa este puerto, escriba uno libre en **Bind port**. **Bind address** acepta solo su propio equipo, porque un túnel no tiene contraseña. Para abrir el puerto a su red, use el [comando](#from-a-shell).
 
 Para finalizar el túnel, haga clic en él con el botón derecho y seleccione **Delete…**. En el menú de la máquina, **Delete All Desktop Tunnels…** los finaliza todos. También finalizan cuando usted cierra la sesión o sale de LeapMux Desktop.
 
-La lista puede contener un túnel que usted no añadió. En una [pestaña de navegador](/docs/workspace/browser/), **Open in System Browser** añade uno para mostrar una página `localhost` de otra máquina. Permanece hasta que usted lo elimina.
+La lista puede contener un túnel que usted no añadió. En una [pestaña de navegador](/docs/workspace/browser/), **Open in System Browser** añade uno para mostrar una página `localhost` de otra máquina. Permanece hasta que usted lo elimine.
 
 ### Acceder a toda una red con SOCKS5 {#reach-a-whole-network-with-socks5}
 
@@ -52,11 +52,11 @@ Necesita el comando `leapmux` en su equipo y debe haber iniciado sesión. Consul
 leapmux tunnel forward 5432:127.0.0.1:5432 --worker name:db-box
 ```
 
-Las tres partes son el puerto en su equipo, la dirección a la que se conecta la máquina y el puerto de esa dirección. El túnel permanece abierto hasta que usted presiona `Ctrl+C`. Con `0` como primer puerto, LeapMux elige un puerto libre y lo muestra.
+Las tres partes son el puerto en su equipo, la dirección a la que se conecta la máquina y el puerto de esa dirección. El túnel permanece abierto hasta que usted presione `Ctrl+C`. Con `0` como primer puerto, LeapMux elige un puerto libre y lo muestra.
 
 Para una máquina de su configuración SSH, use `--ssh <host>` en lugar de `--worker`.
 
-El puerto solo está abierto para los programas de su equipo. Para abrirlo a toda su red, escriba una dirección delante, por ejemplo, `0.0.0.0:8080:127.0.0.1:3000`. El túnel no tiene contraseña, por lo que cualquier persona de la red podrá usar el servicio.
+El puerto está abierto solo para los programas de su equipo. Para abrirlo a toda su red, escriba una dirección delante, por ejemplo, `0.0.0.0:8080:127.0.0.1:3000`. El túnel no tiene contraseña, por lo que cualquier usuario de la red podrá usar el servicio.
 
 ### Usar SSH a través de LeapMux {#use-ssh-through-leapmux}
 
@@ -66,7 +66,7 @@ El puerto solo está abierto para los programas de su equipo. Para abrirlo a tod
 ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" alice@127.0.0.1
 ```
 
-`127.0.0.1` es aquí la propia máquina, porque `build-box` abre la conexión.
+En este ejemplo, `127.0.0.1` es la propia máquina, porque `build-box` abre la conexión.
 
 ## Desde una pestaña de LeapMux {#from-a-tab-in-leapmux}
 

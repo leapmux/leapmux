@@ -8,7 +8,7 @@ source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
 
 如果 LeapMux 以背景服務或在容器中執行，且無法啟動、無法停止或無法連線，請參閱本頁。如果是您電腦上的應用程式，請參閱[解決 LeapMux Desktop 問題](/docs/troubleshooting/desktop-app/)。
 
-## 先閱讀原因 {#read-the-reason-first}
+## 先查看原因 {#read-the-reason-first}
 
 請在服務所在的機器上，以執行 LeapMux 的帳號執行下列命令。如果使用其他[模式](/docs/self-hosting/run-modes/)，請將 `hub` 取代為 `solo`、`worker` 或 `dev`：
 
@@ -18,7 +18,7 @@ leapmux daemon hub status
 
 失敗後，第一行是 `Hub: Failed`，而 `Reason:` 會顯示訊息。請在下文中尋找該訊息。如果您以 `--config` 或 `--data-dir` 啟動 LeapMux，請在此加上相同的選項。如果沒有加上，命令會查看另一個執行個體。
 
-如果是容器，請閱讀其記錄檔：
+如果是容器，請查看其記錄檔：
 
 ```bash
 docker logs <container>
@@ -45,13 +45,13 @@ leapmux daemon hub start --startup=boot
 
 ### 「noninteractive setup requires」或「interactive prompts are disabled」 {#noninteractive-setup-requires-or-interactive-prompts-are-disabled}
 
-首次啟動時會詢問兩個問題。指令碼、CI 作業或編碼代理程式無法回答這些問題。請在命令中直接提供答案：
+首次啟動時會詢問兩個問題。指令碼、CI 作業或程式開發代理程式無法回答這些問題。請在命令中直接提供答案：
 
 ```bash
 leapmux daemon worker start --startup=boot --yes
 ```
 
-在 macOS 與 Linux 上，採用開機時啟動還需要 `sudo`。只有在 `sudo` 不要求密碼時，指令碼才能使用此方式。請勿允許 Worker 的帳號在不輸入密碼的情況下使用 `sudo`，否則所有代理程式都可以成為 `root`。請使用 `ssh -t` 執行命令，並輸入密碼。
+在 macOS 與 Linux 上，若採用開機時啟動，還需要 `sudo`。只有在 `sudo` 不要求密碼時，指令碼才能使用此方式。請勿允許 Worker 的帳號在不輸入密碼的情況下使用 `sudo`，否則所有代理程式都可以成為 `root`。請使用 `ssh -t` 執行命令，並輸入密碼。
 
 ### 「address already in use」 {#address-already-in-use}
 
@@ -60,7 +60,7 @@ leapmux daemon worker start --startup=boot --yes
 1. 找出該程式：
    - macOS 與 Linux：`sudo lsof -nP -iTCP:4327 -sTCP:LISTEN`
    - Windows：`netstat -ano | findstr 4327`
-2. 如果是其他模式的 LeapMux，請停止您不需要的那一個，例如使用 `leapmux down`。其服務會在下次登入或電腦啟動時再次啟動。若要避免這種情況，請同時執行 `leapmux daemon solo disable`。
+2. 如果是其他模式的 LeapMux，請停止您不需要的那一個，例如使用 `leapmux down`。其服務會在下次登入或電腦開機時再次啟動。若要避免這種情況，請同時執行 `leapmux daemon solo disable`。
 3. 如果兩個程式都需要，請在 LeapMux 的[設定檔](/docs/self-hosting/configuration/)中指定其他連接埠。請保留連接埠前面的位址。如果沒有該位址，LeapMux 會在所有網路上接聽：
 
    ```yaml
@@ -97,17 +97,17 @@ leapmux daemon worker start --startup=boot --yes
 
 服務會記住其程式的完整路徑，而您現在執行的是另一個程式，通常是在升級之後。
 
-- **已儲存的程式不再存在：**\ 輸入 `y`。服務之後會執行您用於此命令的程式。
+- **已儲存的程式不再存在：**\ 輸入 `y`。服務之後會改用您執行此命令時所用的程式。
 - **已儲存的程式仍然存在：**\ 服務會繼續使用該程式。若要切換，請停止服務，執行 LeapMux 輸出的命令，然後再次啟動服務。
 
 請參閱[程式的路徑變更時](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path)。
 
 ### 「boot startup needs sudo」或「is not in the sudoers file」 {#boot-startup-needs-sudo-or-is-not-in-the-sudoers-file}
 
-採用開機時啟動時，安裝與啟動服務都需要 `sudo`，但您的帳號無法使用此命令。`sudo` 本身也可能會輸出「Sorry, user … may not run sudo」。
+若採用開機時啟動，安裝與啟動服務都需要 `sudo`，但您的帳號無法使用此命令。`sudo` 本身也可能會輸出「Sorry, user … may not run sudo」。
 
 - **沒有此權限的帳號：**\ 請管理員授予此權限。在 Debian 與 Ubuntu 上，`sudo usermod -aG sudo alice` 會將此權限授予帳號 `alice`。之後請以 `alice` 重新登入。
-- **刻意移除此權限的 Hub 帳號，**\ 如[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 所述：請勿重新授予此權限。請改用其他帳號[將電腦重新開機](/docs/self-hosting/services/#everyday-commands)。
+- **執行 Hub、且已刻意移除此權限的帳號，**\ 如[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 所述：請勿重新授予此權限。請改用其他帳號[將電腦重新開機](/docs/self-hosting/services/#everyday-commands)。
 
 請勿執行 `sudo leapmux`，否則服務會以 `root` 執行。
 
@@ -121,11 +121,11 @@ leapmux daemon worker enable
 leapmux daemon worker start
 ```
 
-`enable` 會要求輸入密碼。如果 Windows 詢問是否授予登入權限（logon right），請核准。
+`enable` 會要求輸入密碼。如果 Windows 詢問是否授予您的帳號登入權限（logon right），請核准。
 
 ### 「The native definition is missing」或「differs from the saved configuration」 {#the-native-definition-is-missing-or-differs-from-the-saved-configuration}
 
-其他程式或手動變更移除或修改了作業系統中的服務。請使用下列命令重新安裝服務：
+作業系統中的服務已遭其他程式或手動操作移除或修改。請使用下列命令重新安裝服務：
 
 ```bash
 leapmux daemon hub stop
@@ -135,11 +135,11 @@ leapmux daemon hub start
 
 ## 重新開機或當機後，LeapMux 未執行 {#leapmux-does-not-run-after-a-reboot-or-a-crash}
 
-1. 執行 `leapmux daemon hub status`，並閱讀下列各行：
+1. 執行 `leapmux daemon hub status`，並查看下列各行：
    - `Startup: Login` 表示 LeapMux 會等到您登入後才啟動。請使用 `leapmux daemon hub restart --startup=boot` 變更此設定。
    - `Configured: false` 表示沒有安裝服務。請執行 `leapmux daemon hub start`。
    - `Hub: Failed` 表示啟動失敗，或 LeapMux 當機。原因顯示在其下方。
-2. 修正該原因，然後執行 `leapmux daemon hub start`。
+2. 排除造成問題的原因，然後執行 `leapmux daemon hub start`。
 
 當機或啟動失敗後，LeapMux [不會自行重新啟動](/docs/self-hosting/services/#after-a-crash)。
 
@@ -152,7 +152,7 @@ leapmux daemon hub start
 LeapMux 未在 3 分鐘內停止。停止作業可能仍在繼續。
 
 1. 執行 `leapmux daemon hub status`。當顯示 `Stopped` 時，再次啟動 LeapMux。
-2. 如果 LeapMux 仍在執行，請使用 `leapmux daemon hub logs` 閱讀記錄檔的結尾，然後再執行一次 `stop`。
+2. 如果 LeapMux 仍在執行，請使用 `leapmux daemon hub logs` 查看記錄檔的結尾，然後再執行一次 `stop`。
 
 ## 其他電腦無法開啟 LeapMux {#another-computer-cannot-open-leapmux}
 
@@ -193,9 +193,9 @@ LeapMux 未在 3 分鐘內停止。停止作業可能仍在繼續。
 
 `solo` 模式只在容器內部接聽。若要在一個容器中使用 Hub 與 Worker，請使用 `LEAPMUX_MODE=dev`。如果模式是 `hub` 或 `dev`，請使用 `docker ps` 確認已發布該連接埠，例如 `127.0.0.1:4327->4327/tcp`。此範例只回應來自同一台機器的連線。
 
-### launcher 顯示「No agents available」 {#the-launcher-shows-no-agents-available}
+### Launcher 顯示「No agents available」 {#the-launcher-shows-no-agents-available}
 
-官方映像檔不包含編碼代理程式。請[建置加入代理程式的映像檔](/docs/self-hosting/containers/#add-a-coding-agent)。
+官方映像檔不包含程式開發代理程式。請[建置加入代理程式的映像檔](/docs/self-hosting/containers/#add-a-coding-agent)。
 
 ### Hub 使用 SQLite，而不是您的資料庫 {#the-hub-uses-sqlite-instead-of-my-database}
 
@@ -210,7 +210,7 @@ storage:
 
 ### `docker exec` 無法連線至 LeapMux {#docker-exec-cannot-reach-leapmux}
 
-如果容器以 `LEAPMUX_UID` 切換使用者，`docker exec` 會以 `root` 執行，並遭 LeapMux 拒絕。請加上帳號：
+如果容器以 `LEAPMUX_UID` 切換使用者，`docker exec` 會以 `root` 執行，並遭 LeapMux 拒絕。請指定帳號：
 
 ```bash
 docker exec --user leapmux <container> leapmux daemon worker status

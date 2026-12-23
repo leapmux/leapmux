@@ -69,7 +69,7 @@ sequenceDiagram
 
 „Formular“ bedeutet `application/x-www-form-urlencoded`.
 
-**Der Hub sendet keine CORS-Header.** JavaScript auf einer Seite eines anderen Ursprungs kann diese Endpunkte und die API nicht aufrufen. Rufen Sie den Hub bei einer Web-App von Ihrem eigenen Server aus auf, mit einer Confidential-App.
+**Der Hub sendet keine CORS-Header.** JavaScript auf einer Seite eines anderen Ursprungs kann diese Endpunkte und die API nicht aufrufen. Bei einer Web-App muss Ihr eigener Server den Hub aufrufen, und zwar mit einer Confidential-App.
 
 Ein Proxy vor dem Hub muss `/oauth/` und `/.well-known/` durchlassen.
 
@@ -90,7 +90,7 @@ Jede Anfrage benötigt eine `client_id`. Sie erhalten sie, wenn Sie [die App reg
 
 | Typ | Secret | Verwendung |
 | --- | --- | --- |
-| Public (`none`) | Keines. PKCE schützt die App. | Ein Programm, das Personen installieren, zum Beispiel ein Befehl oder eine Desktop-App |
+| Public (`none`) | Keines. PKCE schützt die App. | Ein Programm, das Benutzer installieren, zum Beispiel ein Befehl oder eine Desktop-App |
 | Confidential (`client_secret_basic` oder `client_secret_post`) | Der Hub zeigt es ein einziges Mal an, bei der Registrierung. | Ein Server, den Sie betreiben |
 
 Eine Confidential-App authentifiziert sich bei jedem Aufruf von `/oauth/token`, `/oauth/device-authorization` und `/oauth/revoke`. Sie sendet das Secret mit HTTP Basic oder als `client_secret` im Formular. Eine Public-App darf kein Secret senden. Der Hub lehnt es ab.
@@ -123,7 +123,7 @@ Die Antwort ist `201`. Sie wiederholt die akzeptierten Werte und ergänzt `clien
 
 ## Autorisierungscode mit PKCE {#authorization-code-with-pkce}
 
-1. Erstellen Sie einen zufälligen `code_verifier` aus 43 bis 128 Zeichen von `A-Z a-z 0-9 - . _ ~` und einen zufälligen `state`.
+1. Erstellen Sie einen zufälligen `code_verifier` mit 43 bis 128 Zeichen aus `A-Z a-z 0-9 - . _ ~` und einen zufälligen `state`.
 2. Öffnen Sie diese Adresse im Browser des Benutzers:
 
    ```text
@@ -163,12 +163,12 @@ Die Antwort ist `201`. Sie wiederholt die akzeptierten Werte und ergänzt `clien
 Regeln für die Parameter:
 
 - `state`, `code_challenge` und `code_challenge_method=S256` sind erforderlich.
-- `scope` ist optional. Ohne diesen Parameter bittet die App um alles in ihrer Registrierung, außer um `admin:`-Berechtigungen und `worker:setup`. Bitten Sie um diese ausdrücklich mit ihrem Namen.
+- `scope` ist optional. Ohne diesen Parameter bittet die App um alle Berechtigungen aus ihrer Registrierung, außer um `admin:`-Berechtigungen und `worker:setup`. Diese müssen Sie ausdrücklich angeben.
 - `installation_name` ist optional und hat höchstens 128 Bytes. Der Benutzer sieht den Namen unter **Preferences → Apps**.
 
 Wenn die `client_id` oder die `redirect_uri` nicht gültig ist, zeigt der Hub eine Fehlerseite an und leitet nicht weiter.
 
-**Ein Code funktioniert ein einziges Mal.** Wenn jemand einen bereits verwendeten Code mit dem richtigen Verifier noch einmal sendet, antwortet der Hub mit `invalid_grant` und macht außerdem die Zugangsdaten aus dem ersten Tausch ungültig. Wiederholen Sie diese Anfrage deshalb nicht. Wenn ihre Antwort verloren geht, beginnen Sie wieder bei Schritt 1.
+**Ein Code funktioniert ein einziges Mal.** Wenn jemand einen bereits verwendeten Code mit dem richtigen Verifier noch einmal sendet, antwortet der Hub mit `invalid_grant` und macht außerdem die Zugangsdaten ungültig, die beim ersten Einlösen des Codes ausgestellt wurden. Wiederholen Sie diese Anfrage deshalb nicht. Wenn die Antwort verloren geht, beginnen Sie wieder bei Schritt 1.
 
 ## Geräteautorisierung {#device-authorization}
 
@@ -230,8 +230,8 @@ Solange die App ihre Token noch nicht erhalten hat, antwortet der Hub mit `400` 
 }
 ```
 
-- `expires_in` und `refresh_expires_in` sind Sekunden.
-- `scope` führt auf, was die Zugangsdaten jetzt erlauben: die Berechtigungen, die der Benutzer erlaubt hat, begrenzt durch die Registrierung der App. Ein Administrator kann die Registrierung jederzeit enger fassen.
+- `expires_in` und `refresh_expires_in` sind in Sekunden angegeben.
+- `scope` führt auf, was die Zugangsdaten jetzt erlauben: die Berechtigungen, die der Benutzer erteilt hat, begrenzt durch die Registrierung der App. Ein Administrator kann die Registrierung jederzeit enger fassen.
 
 Senden Sie das Zugriffstoken im Header `Authorization: Bearer <access_token>`. In der Adresse oder in einem Formular akzeptiert der Hub es nicht.
 
@@ -250,9 +250,9 @@ Die Antwort hat dieselben Felder wie die Token-Antwort, aber ohne `user_id` und 
 
 - **Jede Erneuerung gibt Ihnen ein neues Refresh-Token.** Speichern Sie es, bevor Sie das neue Zugriffstoken verwenden. Das alte Refresh-Token ist ungültig.
 - **Sie können eine verlorene Anfrage wiederholen.** Innerhalb von 60 Sekunden ergibt dasselbe alte Refresh-Token noch einmal dieselben neuen Token.
-- **Nach 60 Sekunden sieht ein altes Refresh-Token wie ein Diebstahl aus.** Der Hub macht die Zugangsdaten dann ungültig. Verwenden Sie deshalb nie ein und dasselbe Refresh-Token auf zwei Computern.
+- **Nach 60 Sekunden gilt ein altes Refresh-Token als gestohlen.** Der Hub macht die Zugangsdaten dann ungültig. Verwenden Sie deshalb nie ein und dasselbe Refresh-Token auf zwei Computern.
 - **`scope` kann Berechtigungen nur entfernen.** Für mehr Berechtigungen starten Sie eine neue Autorisierung.
-- **Zugangsdaten gelten nicht unbegrenzt.** Sie enden, wenn sie {{< duration refresh-token >}} lang nicht erneuert werden, und spätestens {{< duration absolute-cap >}} nach der Zustimmung des Benutzers. Der Hub antwortet dann mit `invalid_grant`.
+- **Zugangsdaten gelten nicht unbegrenzt.** Die Zugangsdaten laufen ab, wenn sie {{< duration refresh-token >}} lang nicht erneuert werden, und spätestens {{< duration absolute-cap >}} nach der Zustimmung des Benutzers. Der Hub antwortet dann mit `invalid_grant`.
 
 ## Zugangsdaten beschreiben {#describe-a-credential}
 
@@ -260,7 +260,7 @@ Die Antwort hat dieselben Felder wie die Token-Antwort, aber ohne `user_id` und 
 
 | Feld | Wert |
 | --- | --- |
-| `token_id`, `client_id` | Die Zugangsdaten und die App, die sie hat. |
+| `token_id`, `client_id` | Die Zugangsdaten und die App, zu der sie gehören. |
 | `user_id` | Das Konto. |
 | `username` | Nur mit der Berechtigung `account:read`. |
 | `scope` | Die Berechtigungen. |
@@ -285,7 +285,7 @@ In diesen Fällen lehnt er die Anfrage ab:
 
 ## Step-up {#step-up}
 
-Eine sicherheitsrelevante Aktion erfordert eine [erhöhte Berechtigung](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): Der Benutzer muss seine Identität in einem Browser erneut nachweisen. Ohne erhöhte Berechtigung antwortet die API mit `400`, dem Code `failed_precondition` und dem Header `Leapmux-Elevation-Required: 1`. Wenn die [Registrierung Step-up erlaubt](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), kann die App darum bitten. Die App erhält kein neues Token. Die bestehenden Zugangsdaten der App erhalten das Recht {{< duration elevation-window >}} lang. Jede sicherheitsrelevante Aktion verlängert diese Zeit, auf insgesamt höchstens {{< duration elevation-cap >}}.
+Eine sicherheitsrelevante Aktion erfordert eine [erhöhte Berechtigung](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): Der Benutzer muss seine Identität in einem Browser erneut nachweisen. Ohne erhöhte Berechtigung antwortet die API mit `400`, dem Code `failed_precondition` und dem Header `Leapmux-Elevation-Required: 1`. Wenn die [Registrierung Step-up erlaubt](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), kann die App darum bitten. Die App erhält kein neues Token. Für die bestehenden Zugangsdaten der App gilt die erhöhte Berechtigung {{< duration elevation-window >}} lang. Jede sicherheitsrelevante Aktion verlängert diese Zeit, auf insgesamt höchstens {{< duration elevation-cap >}}.
 
 Bei [sechs Administratoraktionen](/docs/security/authentication/#elevation-on-the-command-line), zum Beispiel dem Erstellen eines Kontos, hilft Step-up einer App nicht. Die Antwort hat dann keinen solchen Header.
 
@@ -334,8 +334,8 @@ Die meisten Fehler sind JSON, wie in RFC 6749:
 | --- | --- | --- |
 | `400` | JSON mit `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type` oder einem Code aus den Tabellen oben | Die Anfrage ist in dieser Form nicht möglich. |
 | `400` | JSON mit `invalid_client_metadata` oder `invalid_redirect_uri` | `/oauth/register` lehnt ein Feld ab. |
-| `400` | Text | Das Formular ist beschädigt, oder der Code auf `/oauth/device` ist unbekannt. |
-| `401` | JSON mit `invalid_client` oder `invalid_token` und der Header `WWW-Authenticate` | Der Hub akzeptiert die App oder das Zugriffstoken nicht. |
+| `400` | Text | Die Formulardaten sind fehlerhaft, oder der Code auf `/oauth/device` ist unbekannt. |
+| `401` | JSON mit `invalid_client` oder `invalid_token`, dazu der Header `WWW-Authenticate` | Der Hub akzeptiert die App oder das Zugriffstoken nicht. |
 | `401` | Text, `not authenticated` | Ein `POST` an `/oauth/consent` oder `/oauth/device` ohne Anmeldung. |
 | `403` | JSON mit `access_denied` oder `unauthorized_client` | Die Registrierung ist deaktiviert, oder die App darf Step-up nicht verwenden. |
 | `403` | Seite oder Text | Der Benutzer muss zuerst seine Identität bestätigen, oder er darf keine `admin:`-Berechtigung erteilen. |
@@ -349,6 +349,6 @@ Die Fehler bei `/oauth/authorize` gehen als `error` und `error_description` an I
 
 ## Verwandte Seiten {#related}
 
-- Die Seite [Eine App für LeapMux entwickeln](/docs/guides/build-an-app/) verwendet diese Anfragen von Anfang bis Ende.
+- Die Seite [Eine App für LeapMux entwickeln](/docs/guides/build-an-app/) zeigt von Anfang bis Ende, wie eine App diese Anfragen verwendet.
 - Die Seite [App-Autorisierung](/docs/self-hosting/app-authorization/) führt jede Berechtigung auf.
 - Die Seite [Zugriff beenden](/docs/security/end-access/) erklärt, wie ein Benutzer den Zugriff Ihrer App beendet.

@@ -1,12 +1,12 @@
 ---
 title: "App-Autorisierung"
-description: "Registrieren Sie ein Programm, das Personen um Zugriff auf Ihren LeapMux-Hub bittet, begrenzen Sie es, bürgen Sie dafür und nehmen Sie es außer Betrieb."
+description: "Registrieren Sie ein Programm, das um Zugriff auf Ihren LeapMux-Hub bittet, legen Sie seine Rechte fest, bürgen Sie dafür und nehmen Sie es außer Betrieb."
 type: docs
 weight: 10
 source_blob: 2ee93cec4b44e6bfbceefb248504733c155ad2ec
 ---
 
-Diese Seite zeigt Administratoren, wie sie eine App für alle Personen auf dem Hub registrieren, begrenzen und außer Betrieb nehmen. Eine App ist ein Programm, das das Konto einer Person verwendet, nachdem diese Person es erlaubt hat. Auch der Befehl `leapmux` und LeapMux Desktop arbeiten so.
+Diese Seite zeigt Administratoren, wie sie eine App für alle Personen auf dem Hub registrieren, ihre Berechtigungen einschränken und sie außer Betrieb nehmen. Eine App ist ein Programm, das das Konto einer Person verwendet, nachdem diese Person es erlaubt hat. Auch der Befehl `leapmux` und LeapMux Desktop arbeiten so.
 
 - Wie Sie eine App für Ihr eigenes Konto erlauben oder trennen, beschreibt die Seite [Konto und verbundene Apps](/docs/preferences/account/#connected-apps).
 - Wie Sie eine App schreiben, beschreibt die Seite [Eine App für LeapMux entwickeln](/docs/guides/build-an-app/).
@@ -19,12 +19,12 @@ Diese Seite zeigt Administratoren, wie sie eine App für alle Personen auf dem H
 | Privat | Alle Personen, unter **Preferences → Apps** | Nur die Person, die sie registriert hat |
 | Hub-weit | Administratoren, unter **Preferences → Administration → Hub-Wide Apps** | Alle Personen auf dem Hub |
 
-Für andere Personen existiert eine private App nicht. Der Hub führt sie nicht auf, und ein Link zu ihr zeigt dieselbe Meldung wie eine unbekannte App.
+Für andere Personen existiert eine private App nicht. Der Hub führt sie nicht auf, und ein Link zu ihr zeigt dieselbe Meldung wie bei einer unbekannten App.
 
 ## Eine App für alle registrieren {#register-an-app-for-everybody}
 
 1. Öffnen Sie **Preferences → Administration → Hub-Wide Apps** und klicken Sie auf **Register a Hub-Wide App**.
-2. Geben Sie den Namen ein, den Personen sehen, wenn die App um Zugriff bittet.
+2. Geben Sie den Namen ein, der angezeigt wird, wenn die App um Zugriff bittet.
 3. Geben Sie die Weiterleitungsadressen ein, eine pro Zeile. Der Hub leitet Personen nur an diese Adressen zurück. Die Regeln finden Sie auf der Seite [OAuth-API](/docs/reference/oauth-api/#redirect-addresses).
 4. Wählen Sie den Typ. **Public** ist für ein Programm, das Personen installieren. **Confidential** ist für einen Server, der ein Secret sicher aufbewahren kann.
 5. Wählen Sie die Berechtigungen, um die die App bitten darf. Wenn eine Berechtigung eine andere einschließt, wählt das Formular die andere ebenfalls aus und sperrt sie. Um die andere zu entfernen, heben Sie zuerst die Auswahl der Berechtigung auf, die sie einschließt.
@@ -41,14 +41,14 @@ leapmux admin app register "Release board" \
   --type confidential
 ```
 
-{{< screenshot src="preferences-apps" alt="Die Kategorie Apps der Einstellungen: eine leere Liste der verbundenen Apps und drei integrierte Apps unter App registrations. Jede App zeigt ihre Badges, ihre Client-ID, ihre Berechtigungen und Schaltflächen." caption="Jede Registrierung zeigt ihre Berechtigungen und ob ein Administrator für sie bürgt." >}}
+{{< screenshot src="preferences-apps" alt="Die Kategorie Apps in Preferences: eine leere Liste der verbundenen Apps und drei integrierte Apps unter App registrations. Jede App zeigt ihre Badges, ihre Client-ID, ihre Berechtigungen und Schaltflächen." caption="Jede Registrierung zeigt ihre Berechtigungen und ob ein Administrator für sie bürgt." >}}
 
 ## Berechtigungen {#permissions}
 
 Eine Berechtigung gehört zur Registrierung und zur Zustimmung jeder Person. Die Registrierung ist die Obergrenze. Die Person sieht die Berechtigungen, um die die App bittet, und erlaubt alle oder keine.
 
 - **Eine Berechtigung fügt nie ein Recht hinzu.** Eine App kann nur das tun, was die Person tun kann, die sie erlaubt.
-- **Eine engere Obergrenze wirkt sofort.** Wenn Sie eine Berechtigung aus einer Registrierung entfernen, verlieren alle bestehenden Zugangsdaten sie mit der nächsten Anfrage. Wenn Sie die Berechtigung wieder hinzufügen, erhalten die Zugangsdaten sie zurück, die sie vorher hatten.
+- **Eine engere Obergrenze wirkt sofort.** Wenn Sie eine Berechtigung aus einer Registrierung entfernen, verlieren alle bestehenden Zugangsdaten sie mit der nächsten Anfrage. Wenn Sie die Berechtigung wieder hinzufügen, gilt sie wieder für alle Zugangsdaten, die sie vorher hatten.
 - **Berechtigungen, die mit `admin:` beginnen, erfordern einen Administrator** auf beiden Seiten: einen, der die App registriert, und einen, der sie erlaubt.
 - **Einige Aktionen kann eine App mit keiner Berechtigung ausführen.** Der Abschnitt [Was eine App nie tun kann](/docs/security/authentication/#what-an-app-can-never-do) führt sie auf.
 
@@ -77,7 +77,7 @@ Diese Tabelle zeigt den Text, den eine Person liest, wenn die App um Zugriff bit
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. (Netzwerkverbindungen aus Ihrem privaten Netzwerk zu jeder Adresse öffnen, die von dort erreichbar ist.) | `worker:read` |
 | `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages and network requests. (Die Seiten in Ihren Browser-Tabs sehen, einschließlich Text, Screenshots, Konsolenmeldungen und Netzwerkanfragen.) | `worker:read` |
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files and run scripts in them. (Die Steuerung Ihrer Browser-Tabs übernehmen, darin Seiten öffnen, klicken, tippen, Dateien hochladen und Skripte ausführen.) | `browser:read` |
-| `admin:read` | Read this hub's administration: every account, setting, worker and credential. (Die Verwaltung dieses Hubs lesen: alle Konten, Einstellungen, Worker und Zugangsdaten.) | |
+| `admin:read` | Read this hub's administration: every account, setting, worker and credential. (Die Verwaltungsdaten dieses Hubs lesen: alle Konten, Einstellungen, Worker und Zugangsdaten.) | |
 | `admin:users` | Administer every account on this hub, including resetting passwords. (Alle Konten auf diesem Hub verwalten, einschließlich des Zurücksetzens von Passwörtern.) | `admin:read` |
 | `admin:settings` | Change this hub's settings, including its security policy and its sign-in providers. (Die Einstellungen dieses Hubs ändern, einschließlich seiner Sicherheitsrichtlinie und seiner Anmeldeanbieter.) | `admin:read` |
 | `admin:workers` | Administer every worker on this hub. (Alle Worker auf diesem Hub verwalten.) | `admin:read` |
@@ -91,7 +91,7 @@ Zwei Aktionen in einem [Browser-Tab](/docs/cli/agent-browser/) erfordern eine zw
 
 {{< screenshot src="oauth-consent" alt="Die Seite Authorize an unverified app? für eine App mit dem Namen Deploy Bot. Sie zeigt eine rote Warnung, das Konto, die Adresse, zu der die App zurückkehrt, und eine Liste von Berechtigungen mit Häkchen. Die Schaltflächen sind Deny und Allow." caption="Diese Seite sieht eine Person, wenn niemand für die App gebürgt hat." >}}
 
-Jede neue Registrierung gilt als nicht verifiziert. Die Zustimmungsseite zeigt dann eine Warnung, und sie zeigt das Symbol der App nicht. Wenn Sie wissen, wer die App betreibt und was sie tut, klicken Sie daneben auf **Vouch** oder führen Sie diesen Befehl aus:
+Jede neue Registrierung gilt als nicht verifiziert. Die Zustimmungsseite zeigt dann eine Warnung, aber nicht das Symbol der App. Wenn Sie wissen, wer die App betreibt und was sie tut, klicken Sie daneben auf **Vouch** oder führen Sie diesen Befehl aus:
 
 ```bash
 leapmux admin app verify <client-id>
@@ -108,7 +108,7 @@ leapmux admin app allow-elevation <client-id>
 ```
 
 {{< callout type="warning" >}}
-Nachdem eine Person bestätigt hat, kann die App alle ihre Berechtigungen {{< duration elevation-window >}} lang für sicherheitsrelevante Aktionen verwenden. Jede Verwendung verlängert diese Zeit, auf insgesamt höchstens {{< duration elevation-cap >}}. Zusammen mit `account:write` schließt dies eine Änderung des Passworts ein.
+Nachdem eine Person ihre Identität bestätigt hat, kann die App alle ihre Berechtigungen {{< duration elevation-window >}} lang für sicherheitsrelevante Aktionen verwenden. Jede Verwendung verlängert diese Zeit, auf insgesamt höchstens {{< duration elevation-cap >}}. Zusammen mit `account:write` schließt dies eine Änderung des Passworts ein.
 {{< /callout >}}
 
 **Refuse Step-Up** oder `leapmux admin app deny-elevation <client-id>` nimmt dies zurück. Damit endet auch eine laufende erhöhte Berechtigung mit der nächsten Anfrage der App.

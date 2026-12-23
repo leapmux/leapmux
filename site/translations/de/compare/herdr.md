@@ -11,7 +11,7 @@ Die Aussagen über Herdr auf dieser Seite geben den Stand seiner Website, seiner
 
 ## Der wichtigste Unterschied {#the-main-difference}
 
-Herdr führt jeden Agent in einem echten Terminal aus und lässt die Oberfläche des Agents unverändert. Andere Rechner erreicht Herdr über SSH, ohne Konto und ohne Relay. Ein Agent kann das Layout, die Panels und die Menüs der Herdr-App umschreiben.
+Herdr führt jeden Agent in einem echten Terminal aus und lässt die Oberfläche des Agents unverändert. Andere Rechner erreicht Herdr über SSH, ohne Konto und ohne Relay. Ein Agent kann das Layout, die Panels und die Menüs der Herdr-App umgestalten.
 
 LeapMux zeigt für jeden Agent dieselbe Chat-Oberfläche, mit dem Diff jeder Änderung und den Genehmigungsanfragen der Agents, die solche Anfragen stellen. Auch LeapMux verbindet sich ohne Konto über SSH mit anderen Rechnern. Wenn ein Rechner hinter NAT liegt, baut er eine ausgehende Verbindung zu einem Relay-Server auf, den Sie hosten. Der Datenverkehr über das Relay ist Ende-zu-Ende-verschlüsselt. Was das Relay trotzdem sehen kann, beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
 
@@ -31,13 +31,13 @@ Beide Tools richten einen SSH-Host für Sie ein, und bei beiden laufen die Agent
 
 ## Wann LeapMux die richtige Wahl ist {#choose-leapmux-when}
 
-- Sie möchten dieselbe Chat-Oberfläche für {{< agent-provider-count >}} Agents, mit Diffs, aus denen Sie in Ihren Nachrichten an den Agent zitieren können.
+- Sie möchten eine einheitliche Chat-Oberfläche für {{< agent-provider-count >}} Agents, mit Diffs, aus denen Sie in Ihren Nachrichten an den Agent zitieren können.
 - Ihre Agents laufen auf einem Rechner hinter NAT, und Sie möchten darauf keinen SSH-Port öffnen.
 - Sie möchten die vollständige Oberfläche in einem Browser, ohne etwas auf dem Computer zu installieren, vor dem Sie sitzen.
 - Sie möchten, dass mehrere Personen einen Server verwenden, jeweils mit eigener Anmeldung und privaten Workspaces.
 - Sie möchten Browser-Tabs, die Sie und ein Agent gemeinsam steuern, und Berichte, die als [Artifacts](/docs/workspace/artifacts/) erhalten bleiben.
 - Sie möchten ein Skript, das für die Antwort eines Agents ein JSON-Schema vorschreibt. Beide Tools haben Befehle, die auf einen Agent warten und JSON ausgeben.
-- Sie möchten, dass keine Nutzungsberichte gesendet werden. Die Herdr-App sendet einen anonymen Bericht pro Tag, sofern Sie das nicht deaktivieren, und LeapMux sendet keine.
+- Sie möchten, dass keine Nutzungsberichte gesendet werden. Die Herdr-App sendet einen anonymen Bericht pro Tag, sofern Sie das nicht deaktivieren, und LeapMux sendet keinen.
 
 ## Von Herdr umsteigen {#move-from-herdr}
 

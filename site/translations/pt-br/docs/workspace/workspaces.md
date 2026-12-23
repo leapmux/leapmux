@@ -34,9 +34,9 @@ Abaixo de cada workspace, a barra lateral agrupa as abas por local:
 - Uma **pasta** sem Git mostra o próprio caminho.
 - **Viewers** contém as abas que não pertencem a nenhuma pasta, como uma imagem.
 
-{{< screenshot src="sidebar-workspaces" alt="Barra lateral esquerda com três workspaces, um deles aberto com três checkouts e suas abas, a seção Archived, dois Workers e a seção Usage" caption="Cada workspace lista as abas abaixo do repositório e do branch que elas usam." >}}
+{{< screenshot src="sidebar-workspaces" alt="Barra lateral esquerda com três workspaces, um deles aberto com três checkouts e as abas deles, a seção Archived, dois Workers e a seção Usage" caption="Cada workspace lista as abas abaixo do repositório e do branch que elas usam." >}}
 
-Uma marca de seleção mostra a aba que você está vendo. O número no fim da linha de um workspace conta as abas abertas dele.
+Uma marca de seleção indica a aba que você está vendo. O número no fim da linha de um workspace indica quantas abas abertas ele tem.
 
 | Para | Faça isto |
 | --- | --- |
@@ -49,7 +49,7 @@ Uma marca de seleção mostra a aba que você está vendo. O número no fim da l
 | Ocultar os workspaces de que você não precisa agora | Escolha **Filter Workspaces** no menu de **Workspaces** e digite uma parte do título |
 | Mudar a ordem | Escolha **Sort By** no menu de **Workspaces** |
 
-Para colocar os workspaces na sua própria ordem, mantenha **Sort By → Manual** e arraste uma linha. Não é possível arrastar uma linha para outra posição enquanto um filtro ou outra ordenação está ativa.
+Para colocar os workspaces na ordem que você quiser, mantenha **Sort By → Manual** e arraste uma linha. Não é possível arrastar uma linha para outra posição enquanto um filtro ou outra ordenação está ativa.
 
 ## Ver quais abas precisam de você {#see-which-tabs-need-you}
 
@@ -94,7 +94,7 @@ Arquive um workspace quando quiser manter os históricos das conversas dele. Exc
 
 | | **Archive** | **Delete** |
 | --- | --- | --- |
-| Agentes e terminais em execução | São interrompidos | São interrompidos |
+| Agentes e terminais em execução | São encerrados | São encerrados |
 | Abas, históricos das conversas e layout | São mantidos, somente leitura | São perdidos |
 | Arquivos, branches e worktrees | Permanecem no disco | Permanecem no disco |
 | Como reverter | **Unarchive** | Não é possível |
@@ -109,7 +109,7 @@ Não é possível desfazer a exclusão de um workspace.
 
 Você também pode arrastar o workspace para a seção **Archived**. Isso abre a mesma caixa de diálogo.
 
-Se uma máquina estiver offline nesse momento, os agentes e os terminais dela são interrompidos quando ela se conecta novamente.
+Se uma máquina estiver offline nesse momento, os agentes e os terminais dela são encerrados quando ela se conecta novamente.
 
 Um workspace arquivado é movido para a seção **Archived**. Você pode ler os históricos das conversas dele, mas não pode enviar uma mensagem, abrir uma aba nem mudar de branch.
 
@@ -117,7 +117,7 @@ Para continuar o trabalho, escolha **Unarchive** no menu do workspace. O LeapMux
 
 O menu **`⋯`** ao lado de **Archived** tem mais dois comandos. **Unarchive All** desarquiva todos os workspaces arquivados. **Empty Archive…** exclui todos os workspaces arquivados.
 
-Um workspace excluído deixa as worktrees dele no disco. Para removê-las, consulte [Limpar worktrees antigas](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees). Para conhecer os outros eventos que interrompem um agente, consulte [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/).
+Um workspace excluído deixa as worktrees dele no disco. Para removê-las, consulte [Limpar worktrees antigas](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees). Para conhecer os outros eventos que encerram um agente, consulte [O que para e o que continua em execução](/docs/machines/keep-agents-running/).
 
 ## Usar um workspace em vários dispositivos {#use-a-workspace-on-several-devices}
 
@@ -132,7 +132,7 @@ Você vê os mesmos workspaces em todos os navegadores e em todas as instalaçõ
 
 Para abrir os workspaces do seu computador no celular ou em outro computador, consulte [Usar um celular ou outro computador](/docs/machines/phone-and-other-devices/).
 
-O LeapMux reproduz o som de fim de turno somente na última janela que você usou. Cada aba do navegador e cada janela do aplicativo para desktop conta como uma janela, qualquer que seja o workspace que ela mostra. Para manter um dispositivo em silêncio, siga estas etapas nesse dispositivo:
+O LeapMux reproduz o som de fim de turno somente na última janela que você usou. Cada aba do navegador e cada janela do aplicativo para desktop conta como uma janela, qualquer que seja o workspace que ela mostre. Para manter um dispositivo em silêncio, siga estas etapas nesse dispositivo:
 
 1. Abra **Preferences → Notifications**.
 2. Clique em **Account default** ao lado de **Turn-end sound** e escolha **Override on This Device**. Sem essa etapa, a sua próxima escolha se aplica a todos os seus dispositivos.
@@ -156,7 +156,7 @@ Passe o ponteiro sobre a linha para ver o caminho salvo e o motivo. Depois, use 
 | **Inaccessible** | O LeapMux não consegue ler a pasta. | Corrija as permissões e escolha **Retry**. |
 | **Replaced** | O caminho contém outra pasta ou outro repositório. | Abra uma aba nele, fixe a nova linha e desafixe a linha antiga. |
 
-Você também pode desafixar uma linha enquanto a máquina dela está offline. Se um workspace mostrar o botão **Retry Pin Change**, o Hub não confirmou a sua última ação de fixar ou desafixar. Clique no botão para enviá-la novamente.
+Você pode desafixar uma linha mesmo enquanto a máquina dela está offline. Se um workspace mostrar o botão **Retry Pin Change**, o Hub não confirmou a sua última ação de fixar ou desafixar. Clique no botão para enviá-la novamente.
 
 ### Um segundo dispositivo não mostra uma alteração {#a-second-device-does-not-show-a-change}
 

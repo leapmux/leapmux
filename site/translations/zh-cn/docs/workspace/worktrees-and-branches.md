@@ -1,6 +1,6 @@
 ---
 title: "Worktree 与分支"
-description: "为每个智能体提供单独的 Git worktree，为开始工作做好准备，切换或创建分支，并提交和推送成果。"
+description: "为每个智能体提供单独的 Git worktree，做好 worktree 的准备工作，切换或创建分支，并提交和推送成果。"
 type: docs
 weight: 5
 source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
@@ -8,7 +8,7 @@ source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 
 在同一个文件夹中工作的两个智能体会相互覆盖文件。本页介绍如何为每个智能体提供单独的 Git worktree、如何更改分支，以及如何推送工作成果。工作完成后，请参阅[关闭与删除 worktree](/docs/workspace/close-and-delete-worktrees/)。
 
-**worktree** 是第二个文件夹，其中有仓库文件的单独副本，并使用自己的分支。同一仓库的所有 worktree 共享同一份历史记录，因此可以照常合并分支。您克隆的文件夹是**主 checkout**。
+**worktree** 是另外一个文件夹，其中有仓库文件的单独副本，并使用自己的分支。同一仓库的所有 worktree 共享同一份历史记录，因此可以照常合并分支。克隆仓库时创建的文件夹是**主 checkout**。
 
 ## 为智能体提供单独的 worktree {#give-an-agent-its-own-worktree}
 
@@ -44,7 +44,7 @@ worktree 用于隔离文件，不会限制智能体在机器上可以执行的�
 LeapMux 不会复制这些文件，也不会运行任何设置命令。运行项目之前，请在终端中复制文件并安装依赖项，或者先将以下消息发送给智能体：
 
 {{< copy-prompt label="发给新 worktree 中智能体的第一条消息" >}}
-此文件夹是一个新的 Git worktree。请从主 checkout 复制 .env 文件，主 checkout 可以通过 "git worktree list" 找到。然后安装项目的依赖项。
+此文件夹是一个新的 Git worktree。请从主 checkout 复制 .env 文件，主 checkout 可以通过“git worktree list”找到。然后安装项目的依赖项。
 {{< /copy-prompt >}}
 
 ## 五种 Git 模式 {#the-five-git-modes}
@@ -92,7 +92,7 @@ LeapMux 不会复制这些文件，也不会运行任何设置命令。运行项
 - 仓库中没有名为 `origin` 的远程仓库。
 - 该 checkout 中没有打开的标签页。
 
-Git 在 checkout 所在的机器上运行，无法向您询问密码。对于私有远程仓库，请在该机器上设置 SSH agent或 Git 凭据助手。如果推送时间超过 60 秒，LeapMux 会将其停止。对于较大的推送或速度较慢的远程仓库，请在终端标签页中运行 `git push`。
+Git 在 checkout 所在的机器上运行，无法向您询问密码。对于私有远程仓库，请在该机器上设置 SSH agent 或 Git 凭据助手。如果推送耗时超过 60 秒，LeapMux 会停止该推送。对于较大的推送或速度较慢的远程仓库，请在终端标签页中运行 `git push`。
 
 ## 删除主 checkout 的分支 {#delete-a-branch-of-the-main-checkout}
 
@@ -112,6 +112,6 @@ Git 在 checkout 所在的机器上运行，无法向您询问密码。对于私
 ## 相关页面 {#related}
 
 - [关闭与删除 worktree](/docs/workspace/close-and-delete-worktrees/)：关闭最后一个标签页、删除 worktree，并查找旧的 worktree。
-- [文件与差异](/docs/workspace/files-and-diffs/)：在提交之前阅读 checkout 中的更改。
+- [文件与差异](/docs/workspace/files-and-diffs/)：在提交之前查看 checkout 中的更改。
 - [并行运行智能体](/docs/guides/parallel-agents/)：一个完整的示例，每个智能体使用一个 worktree。
 - [Git 与文件命令](/docs/reference/commands/git-and-files/)：通过脚本创建和检查 worktree。

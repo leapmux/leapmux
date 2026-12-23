@@ -1,12 +1,12 @@
 ---
 title: "终端"
-description: "在标签页中打开 shell，用一个按键在标签页上方显示 Quake 终端，重新启动已结束的 shell，并选择 LeapMux 提供的 shell。"
+description: "在标签页中打开 shell，一键在标签页上方显示 Quake 终端，重新启动已结束的 shell，并选择 LeapMux 提供的 shell。"
 type: docs
 weight: 8
 source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 ---
 
-终端标签页在智能体所在的机器上运行 shell。本页介绍如何打开终端、如何用一个按键在标签页上方显示 shell，以及 shell 结束时会发生什么。
+终端标签页在智能体所在的机器上运行 shell。本页介绍如何打开终端、如何一键在标签页上方显示 shell，以及 shell 结束时会发生什么。
 
 shell 会读取您的 shell 配置文件，因此具有您熟悉的提示符、别名和 `PATH`。使用全屏界面的程序也可以正常运行，例如 `vim`、`htop` 和 `tmux`。
 
@@ -33,7 +33,7 @@ shell 会读取您的 shell 配置文件，因此具有您熟悉的提示符、�
 
 按 `Shift+Enter` 可以编写多行命令。选择 **Keep Draft** 后，终端会在后台打开，表单则保持打开，供下一个终端使用。
 
-如需不通过表单打开 shell，请打开标签栏的箭头菜单，然后在 **Terminals** 下选择一个 shell。该 shell 同样会在当前标签页的文件夹中启动。
+如需跳过表单直接打开 shell，请打开标签栏的箭头菜单，然后在 **Terminals** 下选择一个 shell。该 shell 同样会在当前标签页的文件夹中启动。
 
 ## Quake 终端 {#quake-terminal}
 
@@ -45,9 +45,9 @@ Quake 终端是位于面板中的 shell，该面板会滑出并覆盖在标签�
 
 {{< screenshot src="quake-terminal" alt="透明的终端面板，覆盖三个 tile 的上半部分，并显示 git diff --stat 的输出" caption="使用 Quake 终端时，它会覆盖 tile 的一部分。" >}}
 
-每个文件夹都有自己的 Quake 终端。在同一个文件夹中工作的所有标签页，在您的所有设备上都显示同一个 shell。按键只会在您正在使用的设备上显示或隐藏面板。命令 `leapmux terminal quake open`、`close` 和 `toggle` 则对每个已打开且包含该文件夹中标签页的 LeapMux 窗口生效。
+每个文件夹都有自己的 Quake 终端。在同一个文件夹中工作的所有标签页，在您的所有设备上都显示同一个 shell。该快捷键只会在您正在使用的设备上显示或隐藏面板。命令 `leapmux terminal quake open`、`close` 和 `toggle` 则对每个已打开且包含该文件夹中标签页的 LeapMux 窗口生效。
 
-面板隐藏时，shell 会继续运行。当您输入 `exit`，或者关闭或归档使用该文件夹的最后一个标签页时，shell 会结束。下次按键时会启动新的 shell。
+面板隐藏时，shell 会继续运行。当您输入 `exit`，或者关闭或归档使用该文件夹的最后一个标签页时，shell 会结束。下次按该快捷键时会启动新的 shell。
 
 可以在 **Preferences → Terminal** 中设置面板的位置、大小和速度。
 
@@ -71,7 +71,7 @@ Quake 终端是位于面板中的 shell，该面板会滑出并覆盖在标签�
 
 关闭浏览器、切换到其他 workspace 或断开连接时，shell 会继续运行。您返回后，LeapMux 会显示当前的屏幕内容。如需了解哪些事件会结束 shell（例如重启 Worker），请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
 
-shell 结束后，标签页会保持打开，并显示最后的输出和退出代码。标签页的名称会带有删除线。
+shell 结束后，标签页会保持打开，并显示最后的输出和退出码。标签页的名称会带有删除线。
 
 - 按 `Enter` 可以在相同的文件夹中启动新的 shell。LeapMux 会在其上方保留旧输出，并且不会再次运行第一条命令。
 - 按 `Ctrl+D` 可以关闭标签页。
@@ -110,7 +110,7 @@ Worker 只在启动时读取这些变量。作为服务运行的 Worker 看不�
 
 Worker 只在启动时查找 shell，并且只在自己的 `PATH` 中查找。在它下次启动之前，可以打开终端并输入新 shell 的名称。如需让 Worker 立即重新查找，请[重启 Worker](/docs/machines/workers/)。重启会结束该机器上的所有 shell 和所有正在运行的轮次，因此请等待它们的工作完成后再重启。
 
-### 按下 Quake 终端的按键没有反应 {#the-key-for-the-quake-terminal-does-nothing}
+### 按下 Quake 终端的快捷键没有反应 {#the-key-for-the-quake-terminal-does-nothing}
 
 在日文键盘上，此按键可能会切换输入法。请在 **Preferences → Keyboard Shortcuts** 中为 **Toggle Quake Terminal** 选择其他按键。
 

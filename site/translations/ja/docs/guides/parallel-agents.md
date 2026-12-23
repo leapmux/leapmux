@@ -35,7 +35,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-左サイドバーに、ブランチごとの行と、そのエージェントのタブが表示されます。その間、別の作業を進められます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、対応が必要な次のタブに移動します。そのタブの質問または承認リクエストに答えてください。
+左サイドバーに、ブランチごとの行と、そのエージェントのタブが表示されます。その間、別の作業を進められます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、対応が必要な次のタブに移動します。そのタブの質問に答えるか、承認リクエストに応答してください。
 
 両方のエージェントの作業が終わったら、次の手順で作業を完了します。
 
@@ -63,7 +63,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-新しいエージェントは、調整役のエージェントの下に子タブとして開きます。調整役のエージェントは、定型的な質問に答え、変更をレビューし、リスクのある操作の前にはユーザーに確認します。
+新しいエージェントは、調整役のエージェントの下に子タブとして開きます。調整役のエージェントは、新しいエージェントからの定型的な質問に答え、その変更をレビューし、リスクのある操作の前にはユーザーに確認します。
 
 {{< video-clip src="agent-team" alt="1つのエージェントが自分のtileをグリッドに分割し、3つのエージェントを子タブとして、それぞれ専用のGit worktreeで起動するアニメーション。子タブがサイドバーで最初のエージェントの下に並び、それぞれがファイルを編集し、最初のエージェントが結果を報告する様子" caption="1つのエージェントがほかの3つを起動し、完了を待って、結果を報告します。" >}}
 
@@ -89,9 +89,9 @@ leapmux agent wait "$A" "$B" --timeout 30m
 leapmux agent requests "$A" "$B"
 ```
 
-2つ目のコマンドがリクエストを表示した場合は、エージェントのタブ、または`leapmux agent approve "$A"`で答えてください。その後、両方のコマンドをもう一度実行してください。
+2つ目のコマンドがリクエストを表示した場合は、エージェントのタブ、または`leapmux agent approve "$A"`で応答してください。その後、両方のコマンドをもう一度実行してください。
 
-両方の変更を読み、マージして、検証コマンドを実行します。
+両方の変更を確認し、マージして、検証コマンドを実行します。
 
 ```sh
 leapmux git diff --base main --dir "$(leapmux worktree get branch:rate-limit -q)"

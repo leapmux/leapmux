@@ -26,7 +26,7 @@ Dans un terminal, un seul agent de programmation fonctionne bien. Avec trois ou 
 ## Ce que LeapMux n’est pas {#what-leapmux-is-not}
 
 - **Ni un modèle d’IA ni un abonnement :** LeapMux exécute les agents que vous avez installés et dans lesquels vous êtes connecté à votre compte, avec vos propres abonnements et vos propres clés d’API.
-- **Pas un service cloud :** LeapMux conserve votre code et vos discussions sur vos propres ordinateurs, et n’envoie aucune télémétrie. Vos agents communiquent toujours avec leurs fournisseurs de modèles, comme ils le font dans un terminal.
+- **Pas un service cloud :** LeapMux conserve votre code et vos discussions sur vos propres ordinateurs, et n’envoie aucune donnée de télémétrie. Vos agents communiquent toujours avec leurs fournisseurs de modèles, comme ils le font dans un terminal.
 - **Pas un éditeur partagé :** une équipe peut utiliser un même serveur LeapMux, mais chaque personne ne voit que ses propres workspaces.
 - **Pas une sandbox :** un agent a le même accès à votre ordinateur que dans votre terminal. Un worktree sépare les fichiers de deux agents, mais il ne restreint pas l’accès de ces agents.
 

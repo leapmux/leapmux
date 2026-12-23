@@ -33,14 +33,14 @@ leapmux auth login --hub https://hub.example.com
 
 瀏覽器會開啟，並要求您核准此命令。在沒有瀏覽器的機器上，請加上 `--device-code`。命令隨即會輸出一個位址與一組代碼，您可以在另一部裝置上開啟該位址並輸入代碼。
 
-- **有效期間：**\ 登入會在您使用時自動續期。如果 {{< duration refresh-token >}}未使用，登入就會失效；無論如何，最長都不會超過 {{< duration absolute-cap >}}。
+- **有效期間：**\ 登入資訊會在您使用時自動續期。如果連續 {{< duration refresh-token >}}未使用，登入資訊就會失效；無論如何，最長都不會超過 {{< duration absolute-cap >}}。
 - **允許的操作：**\ 您可以執行的所有操作，但管理 Hub 與設定開發者工具除外。若要限制允許的範圍，請列出權限，例如 `--scope "file:read git:read"`。如需所有權限的說明，請參閱[應用程式授權](/docs/self-hosting/app-authorization/)。
 - **每個 Hub 一筆登入資訊：**\ 重新登入同一個 Hub 時，舊的登入資訊就會失效。若要保留兩者，請在使用第二筆登入資訊的每個命令中，將變數 `LEAPMUX_CONTROL_CONFIG_DIR` 設定為新的資料夾。
 - **多個 Hub：**\ `leapmux auth list` 會顯示您的登入資訊，`leapmux auth use <url>` 會指定預設要使用的 Hub，而 `leapmux auth logout` 會登出。
 
 對於不需要您操作即可執行的工作，請使用權杖（token）。如需操作方式，請參閱[從 CI 執行代理程式](/docs/guides/run-in-ci/)。
 
-## 執行最初的幾個命令 {#run-your-first-commands}
+## 執行幾個入門命令 {#run-your-first-commands}
 
 下列命令會啟動代理程式、交付一項任務，然後將其關閉。請在 LeapMux 的分頁中執行，或在執行 LeapMux 的電腦上從您自己的終端機執行。請從專案的資料夾開始：
 
@@ -58,7 +58,7 @@ leapmux auth login --hub https://hub.example.com
          └─ 4cbb3f34  terminal  ready  [main]  "Dev server"
    ```
 
-   分頁前面的八個字元是其 ID 的開頭。
+   分頁前面的 8 個字元是其 ID 的開頭。
 
 2. 啟動代理程式並指定標題：
 
@@ -93,7 +93,7 @@ leapmux auth login --hub https://hub.example.com
 | ID，或 ID 的開頭 | `87a1` | 具有此 ID 的物件。請至少使用 4 個字元。 |
 | 標題或名稱 | `tests` | 具有此標題或名稱的分頁、workspace 或 Worker。不區分大小寫。 |
 | `id:`、`title:` 或 `name:` | `name:build-box` | 僅限 ID、分頁或 workspace 的完整標題，或 Worker 的完整名稱。請在指令碼中使用此形式。 |
-| `ssh:<host>` | `ssh:gpu-box` | [透過 SSH](/docs/cli/remote-commands/#use-a-machine-over-ssh) 使用的機器 |
+| `ssh:<host>` | `ssh:gpu-box` | [透過 SSH](/docs/cli/remote-commands/#use-a-machine-over-ssh) 連線的機器 |
 | `self` | `self` | 在分頁中：分頁本身，或其所屬的 tile、workspace 或 Worker |
 | `parent`、`children` | `children` | 在代理程式的分頁中：啟動該代理程式的代理程式，或該代理程式所啟動的代理程式 |
 
@@ -109,7 +109,7 @@ leapmux agent open --provider claude --workspace Shop --worker name:build-box --
 
 - 只有一個 Worker 在線上時，可以省略 `--worker`；只有一個 workspace 時，可以省略 `--workspace`。
 - 使用此電腦上的 LeapMux 且未指定 `--worker` 時，可以省略 `--dir`。分頁隨即會在您的 shell 目前所在的資料夾中開啟。
-- 以 `~` 開頭的路徑請加上引號。如果沒有引號，您的 shell 會將 `~` 替換為本機的主目錄，而該路徑在另一台機器上並不正確。
+- 以 `~` 開頭的路徑請加上引號。如果沒有引號，您的 shell 會將 `~` 替換為本機的家目錄，而該路徑在另一台機器上並不正確。
 - 當您親自輸入命令時，應用程式會切換至新分頁。由指令碼或代理程式執行的命令會在背景開啟分頁。`--focus` 與 `--no-focus` 可以變更此行為。
 
 若不想在每個命令中重複相同的旗標，請使用 `leapmux context use --worker build-box --workspace Shop` 儲存這些旗標。`leapmux context show` 會輸出已儲存的值，`leapmux context clear` 會移除這些值。分頁中的命令則改為使用該分頁的 workspace 與機器。
@@ -134,7 +134,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 
 ## 命令會拒絕的操作 {#what-a-command-refuses}
 
-有四項檢查可以保護您的工作，避免受到錯誤命令的影響。錯誤訊息會告訴您要加上哪個旗標：
+有 4 項檢查可以保護您的工作，避免受到錯誤命令的影響。錯誤訊息會告訴您要加上哪個旗標：
 
 | 命令將執行的操作 | 結束代碼 | 仍要執行時 |
 | --- | --- | --- |
@@ -156,7 +156,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 - **「no Hub selected」：**\ 命令不知道要使用哪個 Hub。請傳入 `--hub <url>`，或登入。[Hub 的解析順序](/docs/reference/cli-reference/#hub-resolution-order)列出命令尋找的位置。在分頁中，[少數命令](/docs/cli/inside-a-tab/#what-a-tab-cannot-do)需要您自己的登入資訊。
 - **命令未顯示您自己電腦上的 LeapMux：**\ 登入某個 Hub 之後，命令就會使用該 Hub。若要使用您自己的電腦，請在該電腦的分頁中執行命令，或以 `leapmux auth logout` 登出該 Hub。
 - **命令拒絕 Worker 的金鑰：**\ 接受之前，請先[檢查金鑰](/docs/machines/workers/#when-the-key-of-a-machine-changed)。
-- **以 `-` 開頭的訊息因未知旗標而失敗：**\ 在訊息前面加上 `--`，例如 `leapmux agent send tests -- "-v is the verbose flag"`。
+- **以 `-` 開頭的訊息被當成未知旗標而失敗：**\ 在訊息前面加上 `--`，例如 `leapmux agent send tests -- "-v is the verbose flag"`。
 
 ## 相關頁面 {#related}
 

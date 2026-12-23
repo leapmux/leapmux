@@ -1,9 +1,9 @@
 ---
 title: "Liste de contrôle pour la production"
-description: "Vérifiez un Hub LeapMux avant que votre équipe l’utilise : compte, base de données, administrateur, HTTPS, accès, Workers, sauvegardes et supervision."
+description: "Vérifiez un Hub LeapMux avant que votre équipe l’utilise : compte, base de données, administrateur, HTTPS, authentification, Workers, sauvegardes, supervision."
 type: docs
 weight: 1
-source_blob: 93647db98c2e1f96b97980a87c56030788743774
+source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
 ---
 
 Parcourez cette liste avant que d’autres personnes utilisent votre Hub. Chaque élément énonce une condition à remplir et renvoie à la page qui l’explique.
@@ -25,13 +25,13 @@ flowchart LR
     Workers -->|"HTTPS"| Proxy
 ```
 
-Tout le monde se connecte au proxy, y compris les Workers. Un Worker n’a besoin d’aucun port ouvert, et personne n’atteint le Hub sans passer par le proxy.
+Tout le monde se connecte au proxy, y compris les Workers. Un Worker n’a besoin d’aucun port ouvert, et personne n’accède au Hub sans passer par le proxy.
 
 ## Préparer le serveur {#prepare-the-server}
 
-- [ ] **Compte :** le Hub s’exécute sous son propre compte, jamais en tant que `root`. Ce compte n’a besoin de `sudo` que pour installer, démarrer ou redémarrer le service, et vous lui avez retiré ce droit immédiatement après. (Dans le guide)
+- [ ] **Compte :** le Hub s’exécute sous son propre compte, jamais en tant que `root`. Ce compte n’a besoin de `sudo` que pour installer, démarrer ou redémarrer le service, et vous lui avez ensuite retiré ce droit. (Dans le guide)
 - [ ] **Base de données :** SQLite suffit pour un seul serveur. Choisissez PostgreSQL si vous souhaitez des sauvegardes gérées. LeapMux ne dispose d’aucune commande pour transférer les données par la suite. Consultez la section [Choisir une base de données](/docs/self-hosting/configuration/#choose-a-database).
-- [ ] **Adresse :** dans le fichier de configuration, `listen` a la valeur `127.0.0.1:4327`, afin que seul le proxy atteigne le Hub. (Dans le guide)
+- [ ] **Adresse :** dans le fichier de configuration, `listen` a la valeur `127.0.0.1:4327`, afin que seul le proxy accède au Hub. (Dans le guide)
 - [ ] **Secrets sur le disque :** si le fichier de configuration contient un mot de passe de base de données, les droits d’accès du fichier sont `0600`. LeapMux protège lui-même `encryption.key`.
 
 ## Avant que le Hub soit accessible {#before-the-hub-is-reachable}
@@ -48,7 +48,7 @@ Tout le monde se connecte au proxy, y compris les Workers. Un Worker n’a besoi
 
 - [ ] **Comptes :** vous avez décidé comment les utilisateurs obtiennent un compte. L’inscription est désactivée par défaut. [Créez les comptes vous-même](/docs/self-hosting/admin-cli/), utilisez [un fournisseur d’identité](/docs/self-hosting/sign-in-providers/), ou activez **Open sign-up** dans **Preferences → Administration → Sign-Up & Access**.
 - [ ] **Deuxième administrateur :** `leapmux admin user grant-admin <user>` donne un accès d’administrateur à une deuxième personne, au cas où la première ne serait pas disponible.
-- [ ] **E-mails :** le Hub est configuré pour envoyer des e-mails, si les utilisateurs doivent pouvoir remplacer eux-mêmes un mot de passe perdu. Définissez **SMTP relay** dans **Preferences → Administration → Email (SMTP)**.
+- [ ] **E-mails :** si les utilisateurs doivent pouvoir réinitialiser eux-mêmes un mot de passe perdu, le Hub est configuré pour envoyer des e-mails. Définissez **SMTP relay** dans **Preferences → Administration → Email (SMTP)**.
 - [ ] **Sécurité :** vous avez lu la [liste de contrôle pour les administrateurs](/docs/security/authentication/) et [ce que le Hub peut voir](/docs/security/trust-model/).
 - [ ] **Workers :** chaque personne [enregistre ses propres Workers](/docs/machines/outbound-worker/), car un Worker ne sert qu’un seul compte. Sur un serveur, chaque Worker utilise `--startup=boot`.
 - [ ] **Droits des agents :** aucun Worker ne s’exécute en tant que `root`. Le compte de chaque Worker ne peut pas utiliser `sudo` sans mot de passe, car sinon tout agent de cette machine [peut devenir `root`](/docs/security/trust-model/#what-an-agent-can-reach). (Dans le guide)

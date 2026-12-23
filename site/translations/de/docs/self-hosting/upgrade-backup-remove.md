@@ -1,6 +1,6 @@
 ---
 title: "Aktualisieren, sichern und entfernen"
-description: "Sichern Sie einen LeapMux-Hub und seine Worker, stellen Sie sie wieder her, installieren Sie neue Versionen und entfernen Sie eine Instanz vollständig."
+description: "LeapMux-Hub und Worker sichern, wiederherstellen, in der richtigen Reihenfolge aktualisieren, zur alten Version zurückkehren und vollständig entfernen."
 type: docs
 weight: 12
 source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
@@ -31,17 +31,17 @@ cp ~/.local/share/leapmux/hub/encryption.key ~/leapmux-backup/
 Verschlüsseln Sie das Verzeichnis und bewahren Sie es auf einem anderen Rechner auf. Wer beide Dateien hat, kann alles lesen, was der Hub verschlüsselt.
 
 {{< callout type="warning" >}}
-Kopieren Sie `hub.db` nicht mit `cp`, während der Hub läuft. [SQLite kann noch Änderungen in anderen Dateien haben](https://www.sqlite.org/howtocorrupt.html), und die Kopie kann beschädigt sein. Verwenden Sie den Befehl oben oder stoppen Sie den Hub zuerst.
+Kopieren Sie `hub.db` nicht mit `cp`, während der Hub läuft. [Bei SQLite können Änderungen noch in anderen Dateien liegen](https://www.sqlite.org/howtocorrupt.html), und die Kopie kann beschädigt sein. Verwenden Sie den Befehl oben oder stoppen Sie den Hub zuerst.
 {{< /callout >}}
 
-- **PostgreSQL oder MySQL:** Verwenden Sie das Tool der Datenbank, zum Beispiel `pg_dump` oder `mysqldump`, und kopieren Sie `encryption.key` zur selben Zeit.
+- **PostgreSQL oder MySQL:** Verwenden Sie das Tool der Datenbank, zum Beispiel `pg_dump` oder `mysqldump`, und kopieren Sie gleichzeitig `encryption.key`.
 - **Ein anderes Datenverzeichnis oder `encryption_key_path`:** Verwenden Sie die Pfade aus Ihrer Konfigurationsdatei. `leapmux recover db path --config <file>` gibt den Pfad der SQLite-Datenbank aus.
 - **Die Konfigurationsdatei:** Kopieren Sie auch `~/.config/leapmux/hub/hub.yaml`, wenn Sie eine haben.
 - **`leapmux up` und der Modus `dev`:** Die Dateien liegen in `~/.local/share/leapmux/solo/hub/` und `~/.local/share/leapmux/dev/hub/`.
 
 ## Einen Worker sichern {#back-up-a-worker}
 
-Der Hub speichert die Unterhaltungen Ihrer Agents nicht. Sie liegen auf jedem Worker in `~/.local/share/leapmux/worker/`:
+Der Hub speichert die Unterhaltungen Ihrer Agents nicht. Die Unterhaltungen liegen auf jedem Worker in `~/.local/share/leapmux/worker/`:
 
 | Datei | Ohne Sicherung |
 | --- | --- |
@@ -74,7 +74,7 @@ Sie können die Sicherung auf demselben Server oder auf einem neuen wiederherste
    mv ~/.local/share/leapmux/hub/hub.db* ~/.local/share/leapmux/hub/encryption.key ~/hub-before-restore/
    ```
 
-2. Kopieren Sie die beiden Dateien einer Sicherung in das Datenverzeichnis:
+2. Kopieren Sie die beiden Dateien derselben Sicherung in das Datenverzeichnis:
 
    ```bash
    install -d -m 0700 ~/.local/share/leapmux/hub
@@ -144,7 +144,7 @@ Der Dienst merkt sich den vollständigen Pfad des Programms. Mit dem Installatio
 
 `start`, `restart` und `leapmux up` vergleichen das gespeicherte Programm mit dem, das Sie ausführen:
 
-- **Das gespeicherte Programm ist nicht mehr vorhanden:** LeapMux weist darauf hin, zeigt den geänderten Dienst und fragt nach. Geben Sie `y` ein. Der Dienst führt dann das Programm aus, das Sie für diesen Befehl verwendet haben. Bei einem Start bei der Anmeldung oder beim Hochfahren ist diese Änderung nicht möglich. Führen Sie `restart` deshalb direkt nach der Aktualisierung aus.
+- **Das gespeicherte Programm ist nicht mehr vorhanden:** LeapMux weist darauf hin, zeigt den geänderten Dienst und fragt nach. Geben Sie `y` ein. Der Dienst führt dann das Programm aus, das Sie für diesen Befehl verwendet haben. Ein Start bei der Anmeldung oder beim Hochfahren kann diese Änderung nicht vornehmen. Führen Sie `restart` deshalb direkt nach der Aktualisierung aus.
 - **Das gespeicherte Programm ist noch vorhanden:** Der Dienst behält es, damit eine Testversion niemals Ihren Dienst übernimmt. LeapMux gibt beide Pfade und den Befehl zum Umstellen aus.
 
 Stoppen Sie zum Umstellen den Dienst und führen Sie `enable` und `start` mit dem neuen Programm aus. Zum Beispiel mit der neuen Version in `/opt/leapmux-new`:
@@ -162,24 +162,24 @@ leapmux daemon hub stop
 
 ## Zur alten Version zurückkehren {#go-back-to-the-old-version}
 
-Wenn die neue Version nicht funktioniert, setzen Sie das alte Programm und die Sicherung wieder ein:
+Wenn die neue Version nicht funktioniert, stellen Sie das alte Programm und die Sicherung wieder her:
 
 1. Stoppen Sie den Dienst mit `leapmux daemon hub stop`.
-2. Setzen Sie das alte Programm wieder ein:
+2. Stellen Sie das alte Programm wieder her:
 
    ```bash
    sudo install -m 0755 ~/leapmux-old /usr/local/bin/leapmux
    ```
 
-   Wenn Sie ein anderes Konto als das des Hubs verwenden, schreiben Sie den vollständigen Pfad der Kopie, zum Beispiel `/home/leapmux/leapmux-old`.
+   Wenn Sie ein anderes Konto als das des Hubs verwenden, geben Sie den vollständigen Pfad der Kopie an, zum Beispiel `/home/leapmux/leapmux-old`.
 
-3. [Stellen Sie die Sicherung wieder her](#restore-a-hub), weil das alte Programm mit einer Datenbank fehlschlagen kann, die eine neuere Version bereits geändert hat. Sie verlieren alle Änderungen seit der Sicherung.
+3. [Stellen Sie die Sicherung wieder her](#restore-a-hub), weil das alte Programm mit einer Datenbank, die eine neuere Version bereits geändert hat, möglicherweise nicht funktioniert. Sie verlieren alle Änderungen seit der Sicherung.
 
 Verlassen Sie sich nicht darauf, dass Sie die alte Version erneut herunterladen können: Nur die drei neuesten Vorabversionen bleiben verfügbar.
 
 ## Container {#containers}
 
-Für eine neue Version benötigen Sie einen neuen Container. Ein Neustart behält das alte Image, auch ein Neustart über die App. Die Namen sind dieselben wie auf der Seite [In einem Container ausführen](/docs/self-hosting/containers/).
+Für eine neue Version benötigen Sie einen neuen Container. Bei einem Neustart bleibt das alte Image in Verwendung, auch bei einem Neustart über die App. Die Namen sind dieselben wie auf der Seite [In einem Container ausführen](/docs/self-hosting/containers/).
 
 Sichern Sie den Hub. Docker kann Dateien aus einem gestoppten Container kopieren. Schreiben Sie für einen Worker im Pfad und im Namen `worker` anstelle von `hub`:
 

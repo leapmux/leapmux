@@ -20,7 +20,7 @@ Você vê a saída enquanto o programa roda. Quando o programa termina, `leapmux
 
 - Coloque todas as opções do `leapmux` antes de `--`. Tudo o que vem depois é o programa com os argumentos dele.
 - `--dir` recebe o caminho completo de uma pasta no Worker. Sem essa opção, o programa é iniciado na sua pasta pessoal nessa máquina.
-- `--timeout 20m` interrompe o programa após 20 minutos, e o comando termina com 6. Sem essa opção, não há limite. O maior valor é de 24 horas.
+- `--timeout 20m` encerra o programa após 20 minutos, e o comando termina com 6. Sem essa opção, não há limite. O maior valor é de 24 horas.
 - `--env NAME=value` define uma variável, e `--stdin` envia a sua entrada padrão ao programa.
 
 O LeapMux inicia o programa diretamente, sem um shell. Para usar `&&`, um pipe ou `*`, inicie você mesmo um shell. Faça o mesmo quando o Worker não encontrar um programa como o `npm`, porque `bash -l` lê o perfil da sua conta:
@@ -113,8 +113,8 @@ Outros comandos, como `tree`, `workspace`, `tab` ou `agent open` sem `--wait`, p
 
 ## Se algo der errado {#if-something-goes-wrong}
 
-- **A conexão é encerrada durante o `worker exec`:** Não é possível saber se o programa foi concluído. Examine a máquina antes de rodar novamente um comando que altera algo. Se o LeapMux perder a conexão logo no início, o Worker interrompe o programa após 60 segundos.
-- **Um programa continua em execução depois do fim do comando ou de `Ctrl+C`:** O LeapMux interrompe o programa e os programas que ele iniciou. No macOS e no Linux, um programa que se desvincula por conta própria, como um serviço em segundo plano, pode permanecer. Não inicie serviços dessa forma.
+- **A conexão é encerrada durante o `worker exec`:** Não é possível saber se o programa foi concluído. Examine a máquina antes de rodar novamente um comando que altera algo. Se o LeapMux perder a conexão logo no início, o Worker encerra o programa após 60 segundos.
+- **Um programa continua em execução depois do fim do comando ou de `Ctrl+C`:** O LeapMux encerra o programa e os programas que esse programa iniciou. No macOS e no Linux, um programa que se desvincula por conta própria, como um serviço em segundo plano, pode permanecer. Não inicie serviços dessa forma.
 - **Uma cópia termina sem um resultado:** Examine o destino antes de repetir o comando.
 - **`--ssh` falha porque o seu Hub não responde:** Depois de um login, o comando sempre usa esse Hub. Para trabalhar [sem um Hub](#without-a-hub) em um único comando, defina `LEAPMUX_CONTROL_CONFIG_DIR` com uma pasta nova e vazia.
 - **O SSH não conhece a chave da máquina, ou a chave mudou:** Consulte [Adicionar uma máquina por SSH](/docs/machines/ssh-hosts/).
