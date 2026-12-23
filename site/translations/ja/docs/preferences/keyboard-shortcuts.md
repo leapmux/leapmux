@@ -18,7 +18,7 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 | すぐに使えるシェルを、どのタブの上でも開閉する | ``⌃` `` | ``Ctrl+` `` |
 | 対応が必要な次のタブに移動する | `⇧⌘A` | `Ctrl+Shift+A` |
 | メッセージを送る（エージェントの作業中も同じ） | `⌘Enter` | `Ctrl+Enter` |
-| Tileを2列に分割する | `⇧⌘\` | `Ctrl+Shift+\` |
+| タイルを2列に分割する | `⇧⌘\` | `Ctrl+Shift+\` |
 
 macOSでは、`⌘`はCommand、`⇧`はShift、`⌥`はOption、`⌃`はControlです。
 
@@ -43,7 +43,7 @@ LeapMuxをWebブラウザーで使用する場合、一部のキーはブラウ�
 
 ## メッセージを送る {#send-a-message}
 
-composerは、チャットの下にあるメッセージ入力欄です。デフォルトの設定では、次のキーを使用します。
+コンポーザーは、チャットの下にあるメッセージ入力欄です。デフォルトの設定では、次のキーを使用します。
 
 | キー | 機能 |
 | --- | --- |
@@ -51,7 +51,7 @@ composerは、チャットの下にあるメッセージ入力欄です。デフ
 | `⌥⌘Enter` / `Ctrl+Alt+Enter` | メッセージをキューに送ります。エージェントは、実行中のターンの後にメッセージを読みます。 |
 | `Enter` | 改行します。 |
 
-composerの\ **+**\ メニューにある2つのスイッチで、これらのキーを変更できます。1つ目は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ です。2つ目は**Send and Steer**で、メインのキーで実行中のターンに送るかどうかを決めます。
+コンポーザーの\ **+**\ メニューにある2つのスイッチで、これらのキーを変更できます。1つ目は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ です。2つ目は**Send and Steer**で、メインのキーで実行中のターンに送るかどうかを決めます。
 
 | Send with ⌘⏎ | Send and Steer | 実行中のターンに送る | キューに送る | 改行 |
 | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ composerの\ **+**\ メニューにある2つのスイッチで、これらの�
 
 ### 待機中のメッセージをすぐに送る {#send-a-waiting-message-now}
 
-composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作します。一時停止しているキューを再開します。また、エージェントが現在受け取れる最初のメッセージを、実行中のターンに送ります。そのメッセージに**Steer**ではなく[**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)と表示されている場合、このキーはそのボタンと同じ動作をします。
+コンポーザーが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作します。一時停止しているキューを再開します。また、エージェントが現在受け取れる最初のメッセージを、実行中のターンに送ります。そのメッセージに**Steer**ではなく[**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)と表示されている場合、このキーはそのボタンと同じ動作をします。
 
 キューが、エージェントへの再サインインを待っている場合は、同じキーで**Recover Login**ダイアログが開きます。このキーを押しても、ダイアログの内容が確定されることはありません。
 
@@ -76,7 +76,7 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作しま�
 
 {{< table-filter placeholder="操作、キー、またはセクションでショートカットを絞り込む…" class="lm-table-filter--shortcuts" >}}
 
-### アプリとworkspace {#app-and-workspaces}
+### アプリとワークスペース {#app-and-workspaces}
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
@@ -89,30 +89,30 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作しま�
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | [現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が選択された状態でlauncherを開きます。 |
-| New Terminal | `⌘T` | `Ctrl+T` | ターミナル用のlauncherを、同じように開きます。 |
+| New Agent | `⌘N` | `Ctrl+N` | [現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が選択された状態でランチャーを開きます。 |
+| New Terminal | `⌘T` | `Ctrl+T` | ターミナル用のランチャーを、同じように開きます。 |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 新しいブラウザータブのフォームを開きます。 |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T`または`⇧⌘N` | `Ctrl+Shift+T`または`Ctrl+Shift+N` | |
-| Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | 番号は、フォーカスのあるtileでのタブの順番です。テンキーの数字は、ここでは機能しません。 |
+| Switch to Tab 1～9 | `⌘1`～`⌘9` | `Ctrl+1`～`Ctrl+9`、または`Alt+1`～`Alt+9` | 番号は、フォーカスのあるタイルでのタブの順番です。テンキーの数字は、ここでは機能しません。 |
 | Previous Tab | `⌘[`または`⌘PageUp` | `Ctrl+[`または`Ctrl+PageUp` | |
 | Next Tab | `⌘]`または`⌘PageDown` | `Ctrl+]`または`Ctrl+PageDown` | |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 対応が必要な次のタブを、すべてのworkspaceから探します。質問と承認リクエストが優先されます。 |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 対応が必要な次のタブを、すべてのワークスペースから探します。質問と承認リクエストが優先されます。 |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | タブをフローティングウィンドウに移動するか、メインウィンドウに戻します。 |
 | Locate Active Tab | Unbound | Unbound | 現在のタブをサイドバーに表示します。 |
 
-### Launcher {#launcher}
+### ランチャー {#launcher}
 
-これらのキーは、launcher（エージェント、ターミナル、またはブラウザータブを開くためのフォーム）で機能します。
+これらのキーは、ランチャー（エージェント、ターミナル、またはブラウザータブを開くためのフォーム）で機能します。
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
 | タブを開く | `⌘Enter` | `Ctrl+Enter` | |
-| Launcherを開いたままタブを開く | `⌥⌘Enter` | `Ctrl+Alt+Enter` | エージェントとターミナルで使用できます。タブはバックグラウンドで開きます。 |
+| ランチャーを開いたままタブを開く | `⌥⌘Enter` | `Ctrl+Alt+Enter` | エージェントとターミナルで使用できます。タブはバックグラウンドで開きます。 |
 | ターミナルの最初のコマンドで改行する | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab | `⌘R`または`F5` | `Ctrl+R`または`F5` | マシン、エージェント、モデル、ブランチ、ファイルの情報を更新します。 |
-| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 小さいtileのlauncherを大きく表示します。 |
-| Launcherを閉じる | `Esc` | `Esc` | 何かを入力していた場合、LeapMuxは数秒間**Undo**を表示します。 |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 小さいタイルのランチャーを大きく表示します。 |
+| ランチャーを閉じる | `Esc` | `Esc` | 何かを入力していた場合、LeapMuxは数秒間**Undo**を表示します。 |
 
 ### レイアウトと表示 {#layout-and-view}
 
@@ -125,17 +125,17 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作しま�
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | エージェントとターミナルのタブで使用できます。 |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | エージェントとターミナルのタブで使用できます。 |
 
-### タブバーとworkspaceの一覧 {#tab-bar-and-workspace-list}
+### タブバーとワークスペースの一覧 {#tab-bar-and-workspace-list}
 
-これらのキーは、タブバーのタブ、または左サイドバーのworkspaceにフォーカスがあるときに機能します。これらのキーは変更できません。
+これらのキーは、タブバーのタブ、または左サイドバーのワークスペースにフォーカスがあるときに機能します。これらのキーは変更できません。
 
 | フォーカスの位置 | キー | 機能 |
 | --- | --- | --- |
 | タブ | `←`、`→`、`Home`、`End` | フォーカスを別のタブに移動します。`Enter`を押すと、そのタブが開きます。 |
 | タブ | `Delete` | タブを閉じます。 |
-| Workspace | `Space`、`→`、`←` | タブの一覧を開閉します。 |
-| Workspace | `F2` | Workspaceの名前を変更します。 |
-| Workspace | `Shift+F10` | Workspaceのメニューを開きます。 |
+| ワークスペース | `Space`、`→`、`←` | タブの一覧を開閉します。 |
+| ワークスペース | `F2` | ワークスペースの名前を変更します。 |
+| ワークスペース | `Shift+F10` | ワークスペースのメニューを開きます。 |
 
 ### ファイル {#files}
 
@@ -148,7 +148,7 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作しま�
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
-| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Composerが空のときだけ機能します。 |
+| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | コンポーザーが空のときだけ機能します。 |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 対応を待っているターン、停止されたターン、または失敗したターンです。 |
@@ -187,7 +187,7 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作しま�
 | Open Web Inspector | `⌥⌘I`または`F12` | `Ctrl+Alt+I`または`F12` | |
 | Quit Application | `⌘Q` | `Ctrl+Q` | |
 
-### Composerでのテキスト編集 {#text-editing-in-the-composer}
+### コンポーザーでのテキスト編集 {#text-editing-in-the-composer}
 
 これらのキーは変更できません。
 
@@ -254,12 +254,12 @@ leapmux settings set keybindings '[
 | `isDesktop` | LeapMux Desktopで使用している場合にtrue |
 | `dialogOpen` | ダイアログが開いている間はtrue |
 | `sidebarVisible` | 左サイドバーが開いている間はtrue |
-| `draftTabActive` | 現在のタブがlauncherである間はtrue |
-| `launcherExpandable` | Launcherを大きい表示に切り替えられる間はtrue |
+| `draftTabActive` | 現在のタブがランチャーである間はtrue |
+| `launcherExpandable` | ランチャーを大きい表示に切り替えられる間はtrue |
 | `inputFocused` | カーソルがいずれかのテキスト入力欄にある間はtrue |
 | `editorFocused` | カーソルがMarkdownエディターにある間はtrue |
-| `chatInputFocused` | カーソルがcomposerにある間はtrue |
-| `chatInputEmpty` | Composerが空の間はtrue |
+| `chatInputFocused` | カーソルがコンポーザーにある間はtrue |
+| `chatInputEmpty` | コンポーザーが空の間はtrue |
 | `terminalFocused` | ターミナルにフォーカスがある間はtrue |
 | `browserFocused` | ブラウザータブのページにフォーカスがある間はtrue |
 | `browserPaneFocused` | ツールバーなど、ブラウザータブのいずれかの部分にフォーカスがある間はtrue |
@@ -268,9 +268,9 @@ leapmux settings set keybindings '[
 
 | グループ | ID |
 | --- | --- |
-| アプリとworkspace | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
 | タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
-| Launcher | `app.refreshNewTab`、`app.toggleLauncherFullView` |
+| ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | ファイル | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | チャット | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |

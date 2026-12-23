@@ -8,7 +8,7 @@ source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
 
 Cette page explique comment vous connecter, comment protéger et récupérer votre compte, et comment contrôler les applications qui peuvent l’utiliser.
 
-Un compte est privé. Personne d’autre ne peut ouvrir vos workspaces, vos agents ou vos terminaux, et vous ne pouvez pas les partager avec un autre compte.
+Un compte est privé. Personne d’autre ne peut ouvrir vos espaces de travail, vos agents ou vos terminaux, et vous ne pouvez pas les partager avec un autre compte.
 
 ## Le compte que vous utilisez {#which-account-you-use}
 

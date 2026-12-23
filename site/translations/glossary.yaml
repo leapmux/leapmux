@@ -1,8 +1,12 @@
 # The words of LeapMux for a translator of the web site.
 #
-# `keep` lists the product terms. They stay in English in each language, because a
-# reader must find the same word in the app. `avoid` lists the forms that a
-# translator writes by mistake, and `task test-site` rejects them.
+# `product_terms` lists the words of the app for its own parts. An entry gives the
+# form of each language that writes the word in its own way, such as 타일 for a tile.
+# A language without a form keeps the English word, as its developers do. Hub,
+# Worker, and Frontend are names, so they stay in English everywhere. A label of
+# the app stays in English in each case. `avoid` lists the forms that a translator
+# writes by mistake. `task test-site` rejects them, and also the English word when
+# the language has a form.
 #
 # `terms` lists the ordinary words that need one fixed translation in each language.
 # Its `avoid` lists the other forms that a translator chose, and the check rejects them.
@@ -14,7 +18,7 @@
 # break the formal tone.
 #
 # site/content/docs/reference/glossary.md explains more words of LeapMux.
-keep:
+product_terms:
   - term: Hub
     means: "The server between the browsers and the Workers. The name of a component, so it has a capital letter."
     avoid:
@@ -46,30 +50,35 @@ keep:
       zh-tw: ["前端"]
   - term: workspace
     means: "A named set of tabs with its own layout in LeapMux. It is no directory of files, and no working tree of Git."
+    ko: "워크스페이스"
+    ja: "ワークスペース"
+    zh-cn: "工作空间"
+    zh-tw: "工作空間"
+    es: "espacio de trabajo"
+    fr: "espace de travail"
     avoid:
-      ko: ["워크스페이스", "작업 공간", "작업공간"]
-      ja: ["ワークスペース", "作業スペース"]
-      zh-cn: ["工作区", "工作空间"]
-      zh-tw: ["工作區", "工作空間"]
-      es: ["espacio de trabajo", "espacios de trabajo", "área de trabajo", "áreas de trabajo"]
+      ko: ["작업 공간", "작업공간"]
+      ja: ["作業スペース"]
+      zh-cn: ["工作区"]
+      zh-tw: ["工作區"]
+      es: ["área de trabajo", "áreas de trabajo"]
       pt-br: ["espaço de trabalho", "espaços de trabalho"]
-      fr: ["espace de travail", "espaces de travail"]
       de: ["Arbeitsbereich", "Arbeitsbereiche"]
   - term: tile
     means: "A rectangular area of the window with its own tab bar. It shows one tab at a time."
+    ko: "타일"
+    ja: "タイル"
+    fr: "tuile"
+    de: "Kachel"
     avoid:
-      ko: ["타일"]
-      ja: ["タイル"]
       zh-cn: ["磁贴"]
       zh-tw: ["磁磚", "圖磚"]
       es: ["mosaico"]
-      fr: ["tuile"]
-      de: ["Kachel", "Kacheln"]
   - term: composer
     means: "The message box below a chat, with its **Send** button and its status bar."
+    ko: "컴포저"
+    ja: "コンポーザー"
     avoid:
-      ko: ["컴포저"]
-      ja: ["コンポーザー"]
       zh-cn: ["作曲"]
       zh-tw: ["作曲"]
       es: ["compositor"]
@@ -78,33 +87,38 @@ keep:
       de: ["Komponist"]
   - term: launcher
     means: "The form that opens an agent, a terminal, or a browser tab."
+    ko: "런처"
+    ja: "ランチャー"
+    zh-cn: "启动器"
+    zh-tw: "啟動器"
+    es: "lanzador"
+    fr: "lanceur"
     avoid:
-      ko: ["런처", "실행기"]
-      ja: ["ランチャー"]
-      zh-cn: ["启动器"]
-      zh-tw: ["啟動器"]
-      es: ["lanzador"]
+      ko: ["실행기"]
       pt-br: ["lançador"]
-      fr: ["lanceur"]
   - term: worktree
     means: "A linked working copy of a Git repository, which `git worktree add` makes."
+    ko: "워크트리"
     avoid:
-      ko: ["워크트리"]
       ja: ["ワークツリー"]
       zh-cn: ["工作树"]
   - term: checkout
     means: "A directory with a working copy of a repository: the main checkout or a linked worktree. The verb \"to check out a branch\" is an ordinary word of Git."
+    ko: "체크아웃"
+    ja: "チェックアウト"
   - term: artifact
     means: "A document with versions that an agent or a script saves in LeapMux, such as a report or a diagram. It is no build output."
+    ko: "아티팩트"
+    ja: "アーティファクト"
+    es: "artefacto"
+    pt-br: "artefato"
+    fr: "artefact"
+    de: "Artefakt"
     avoid:
-      ko: ["아티팩트", "산출물"]
-      ja: ["アーティファクト", "成果物"]
+      ko: ["산출물"]
+      ja: ["成果物"]
       zh-cn: ["工件", "制品"]
       zh-tw: ["工件", "成品"]
-      es: ["artefacto"]
-      pt-br: ["artefato"]
-      fr: ["artefact"]
-      de: ["Artefakt", "Artefakte"]
 
 terms:
   - en: agent

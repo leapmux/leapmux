@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-该 URL 属于凭据，因此不要让它出现在日志和文件中。它在 1 小时内接受新连接。用户取得控制权、归档 workspace 或关闭标签页后，该 URL 会失效。如需新的 URL，请再次运行该命令。
+该 URL 属于凭据，因此不要让它出现在日志和文件中。它在 1 小时内接受新连接。用户取得控制权、归档工作空间或关闭标签页后，该 URL 会失效。如需新的 URL，请再次运行该命令。
 
 ## 在 LeapMux 标签页之外使用 {#use-it-outside-a-leapmux-tab}
 

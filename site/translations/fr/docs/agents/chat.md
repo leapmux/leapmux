@@ -65,7 +65,7 @@ Pour accéder directement à un prompt ou à une erreur, consultez la page [Se r
 
 Une image présente dans le résultat d’un outil, comme une capture d’écran, s’affiche dans la discussion. Cliquez dessus pour l’ouvrir dans son propre onglet, où vous pouvez zoomer. Une image de plus de 5,25 Mio est remplacée par un espace réservé. LeapMux ne charge pas d’image depuis une adresse web. Il affiche un lien.
 
-Vous pouvez demander à un agent un diagramme ou un tableau dans la discussion. Pour l’ouvrir, le citer ou le conserver, consultez la page [Artifacts](/docs/workspace/artifacts/).
+Vous pouvez demander à un agent un diagramme ou un tableau dans la discussion. Pour l’ouvrir, le citer ou le conserver, consultez la page [Artefacts](/docs/workspace/artifacts/).
 
 ## Suivre les objectifs, les tâches et les sous-agents {#follow-goals-to-dos-and-subagents}
 

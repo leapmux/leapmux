@@ -20,7 +20,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 Un onglet de navigateur s’ouvre en arrière-plan, à côté de l’onglet de l’agent. Cliquez dessus pour observer chaque action. Sa liste **Activity** en conserve la trace.
 
-{{< video-clip src="browser-tab-workflow" alt="Un agent divise sa tile, ouvre une page de facturation à côté de sa discussion et modifie l’adresse e-mail de facturation. L’utilisateur prend le contrôle, sélectionne le bouton Save et l’envoie à l’agent avec une remarque. L’agent lit le code source de la page et explique pourquoi Save n’a aucun effet." caption="Un agent ouvre une page à côté de sa discussion et la modifie. L’utilisateur lui envoie ensuite un élément de la page." >}}
+{{< video-clip src="browser-tab-workflow" alt="Un agent divise sa tuile, ouvre une page de facturation à côté de sa discussion et modifie l’adresse e-mail de facturation. L’utilisateur prend le contrôle, sélectionne le bouton Save et l’envoie à l’agent avec une remarque. L’agent lit le code source de la page et explique pourquoi Save n’a aucun effet." caption="Un agent ouvre une page à côté de sa discussion et la modifie. L’utilisateur lui envoie ensuite un élément de la page." >}}
 
 Les agents apprennent ces commandes grâce aux [skills de LeapMux](/docs/cli/agent-skills/) ou à la commande `leapmux guide browser`.
 
@@ -85,7 +85,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 
 - `leapmux browser screenshot` enregistre une image sous `.leapmux/tmp/browser/` et affiche son chemin. Un agent ouvre cette image avec son propre outil de lecture d’images.
 - `leapmux browser console` et `leapmux browser network --failed` affichent les messages et les requêtes en échec que vous n’avez pas encore lus.
-- `leapmux browser screenshot --publish --title "Settings"` publie l’image en tant qu’[artifact](/docs/workspace/artifacts/), afin que l’utilisateur la voie dans la discussion.
+- `leapmux browser screenshot --publish --title "Settings"` publie l’image en tant qu’[artefact](/docs/workspace/artifacts/), afin que l’utilisateur la voie dans la discussion.
 - `leapmux browser screenshot --viewports 1440x900,390x844 --publish` publie un seul rapport qui contient une image pour chaque taille.
 - `leapmux browser report --publish` publie dans un seul rapport une capture d’écran, les messages de la console, les requêtes et l’activité.
 
@@ -124,7 +124,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Onglet par défaut :** une commande utilise l’onglet de navigateur le plus récent parmi ceux que l’agent a ouverts ou que l’utilisateur lui a attribués dans **To:**. En l’absence d’un tel onglet, une commande qui en a besoin se termine avec le code `4`. Seule la commande `open` crée un onglet.
 - **Deuxième onglet :** `leapmux browser open --new <url>` ouvre un autre onglet. Un sous-agent partage l’onglet par défaut de son parent. Lorsqu’il a besoin de son propre onglet, il en ouvre un avec `--new`, et tous deux précisent ensuite `--tab`.
 - **Onglet précis :** ajoutez `--tab <tab>`. `leapmux browser list` affiche les ID de tous vos onglets de navigateur sur le Worker.
-- **Autre emplacement :** `open --tile <tile>` crée l’onglet dans une tile, `open --after <tab>` le crée après un onglet, et `open --focus` le place au premier plan.
+- **Autre emplacement :** `open --tile <tile>` crée l’onglet dans une tuile, `open --after <tab>` le crée après un onglet, et `open --focus` le place au premier plan.
 - **Autre machine :** `open --worker <worker>` exécute le navigateur sur un autre Worker. `open --network <worker>` laisse le navigateur sur son Worker et utilise le réseau d’un autre Worker : `localhost` désigne alors cette autre machine.
 - **Fermeture :** `leapmux browser close` ferme l’onglet par défaut. Un onglet reste ouvert lorsque son agent est fermé.
 
@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-L’URL fait office d’identifiants : ne la laissez apparaître ni dans des journaux ni dans des fichiers. Elle accepte de nouvelles connexions pendant une heure. Elle cesse de fonctionner lorsque l’utilisateur prend le contrôle, archive le workspace ou ferme l’onglet. Exécutez de nouveau la commande pour obtenir une nouvelle URL.
+L’URL fait office d’identifiants : ne la laissez apparaître ni dans des journaux ni dans des fichiers. Elle accepte de nouvelles connexions pendant une heure. Elle cesse de fonctionner lorsque l’utilisateur prend le contrôle, archive l’espace de travail ou ferme l’onglet. Exécutez de nouveau la commande pour obtenir une nouvelle URL.
 
 ## Utiliser les commandes en dehors d’un onglet LeapMux {#use-it-outside-a-leapmux-tab}
 

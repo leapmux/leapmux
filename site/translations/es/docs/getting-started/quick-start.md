@@ -78,7 +78,7 @@ En un servidor, es posible que `sudo` le pida su contraseña en el paso 4. Antes
 {{< /tab >}}
 {{< /tabs >}}
 
-Ahora aparece el encabezado **Start a Workspace** con un formulario debajo. La documentación llama launcher a este formulario.
+Ahora aparece el encabezado **Start a Workspace** con un formulario debajo. La documentación llama lanzador a este formulario.
 
 ### Iniciar el primer agente {#start-the-first-agent}
 
@@ -97,7 +97,7 @@ En el formulario, deje seleccionada la opción **Agent**. La fila situada encima
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-Se abre un chat, y el agente empieza a leer archivos. La barra lateral izquierda muestra un workspace nuevo, que contiene sus pestañas. LeapMux elige los nombres del workspace y del agente, como `Agent Gabe`.
+Se abre un chat, y el agente empieza a leer archivos. La barra lateral izquierda muestra un espacio de trabajo nuevo, que contiene sus pestañas. LeapMux elige los nombres del espacio de trabajo y del agente, como `Agent Gabe`.
 
 Un worktree es una segunda carpeta del mismo repositorio, con su propia rama. LeapMux lo crea junto a su repositorio, en `<repository>-worktrees/explore`.
 

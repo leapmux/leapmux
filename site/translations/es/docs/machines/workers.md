@@ -21,7 +21,7 @@ Un Worker es el componente de LeapMux que se ejecuta en una máquina e inicia en
 
 Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones. Haga doble clic en el nombre para cambiarlo.
 
-Cuando inicia un agente, una terminal o una pestaña de navegador, la máquina se selecciona en el menú **Worker** del launcher.
+Cuando inicia un agente, una terminal o una pestaña de navegador, la máquina se selecciona en el menú **Worker** del lanzador.
 
 ## Añadir una máquina {#add-a-machine}
 
@@ -55,7 +55,7 @@ Si una máquina sigue sin conexión, compruebe que está encendida, que no está
 
 ## Detener o reiniciar una máquina {#stop-or-restart-a-machine}
 
-Tanto una detención como un reinicio finalizan todos los agentes, shells, pestañas de navegador y túneles de esa máquina, en todos los workspaces. La máquina permanece registrada, y LeapMux conserva las conversaciones y la última pantalla de cada terminal. Si esta máquina conecta otras máquinas por SSH, esas conexiones también finalizan, pero los agentes de esas máquinas siguen en marcha.
+Tanto una detención como un reinicio finalizan todos los agentes, shells, pestañas de navegador y túneles de esa máquina, en todos los espacios de trabajo. La máquina permanece registrada, y LeapMux conserva las conversaciones y la última pantalla de cada terminal. Si esta máquina conecta otras máquinas por SSH, esas conexiones también finalizan, pero los agentes de esas máquinas siguen en marcha.
 
 1. Abra el menú de la máquina y seleccione **Restart Worker…** o **Stop Worker…**.
 2. Abra **View Affected Tabs** y compruebe que no se está ejecutando nada importante.

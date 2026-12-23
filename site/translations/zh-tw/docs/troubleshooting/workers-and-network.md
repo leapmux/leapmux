@@ -12,7 +12,7 @@ source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
 
 ## 機器顯示離線 {#a-machine-shows-offline}
 
-機器在 **Workers** 區段中顯示紅點，或 launcher 未列出該機器。這表示該機器的 Worker 沒有連線至 Hub。
+機器在 **Workers** 區段中顯示紅點，或啟動器未列出該機器。這表示該機器的 Worker 沒有連線至 Hub。
 
 Worker 會自行重試，至少每 4 分鐘一次。Worker 的代理程式可能仍在工作，而重新啟動會結束這些代理程式，因此現在請勿重新啟動 Worker。請依序進行下列檢查：
 

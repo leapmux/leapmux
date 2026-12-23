@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -16,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
+	"github.com/leapmux/leapmux/internal/worker/config"
 )
 
 func probeTestGroups(modelID string) []*leapmuxv1.AvailableOptionGroup {
@@ -248,6 +251,175 @@ func TestProbeProviderOptionCatalog_CancelsWhenSoleWaiterCancelsAndOnStopAll(t *
 
 	_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{})
 	assert.ErrorIs(t, err, agent.ErrManagerClosed)
+}
+
+// probeTestProviders lists enough providers to exceed the probe limit, which is
+// at most config.DefaultMaxStartupConcurrency.
+var probeTestProviders = []leapmuxv1.AgentProvider{
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE,
+}
+
+// probeTestManager builds a manager whose providers all run probe. It returns
+// the probe limit of that manager.
+func probeTestManager(
+	t *testing.T,
+	probe func(context.Context, leapmuxv1.AgentProvider) ([]*leapmuxv1.AvailableOptionGroup, error),
+) (*agent.Manager, int) {
+	t.Helper()
+	limit := config.ResolveStartupConcurrency(0)
+	require.Greater(t, len(probeTestProviders), limit, "the test needs a probe that waits")
+	regs := make([]agent.Registration, 0, len(probeTestProviders))
+	for _, provider := range probeTestProviders {
+		regs = append(regs, agent.Registration{
+			Provider: provider,
+			Plugin:   agent.ProviderDefaults{},
+			Locator:  agenttest.RetryableLocator("test", func(context.Context) bool { return true }),
+			Start:    func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
+			ProbeCatalog: func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+				return probe(ctx, provider)
+			},
+		})
+	}
+	return agent.NewManager(agenttest.MustNewRegistry(regs...), nil), limit
+}
+
+func TestProbeProviderOptionCatalog_LimitsConcurrentProbesOfDifferentProviders(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var running, peak atomic.Int32
+		m, limit := probeTestManager(t, func(_ context.Context, provider leapmuxv1.AgentProvider) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			now := running.Add(1)
+			defer running.Add(-1)
+			for old := peak.Load(); now > old && !peak.CompareAndSwap(old, now); old = peak.Load() {
+			}
+			time.Sleep(time.Second)
+			return probeTestGroups(provider.String()), nil
+		})
+
+		start := time.Now()
+		var wg sync.WaitGroup
+		for _, provider := range probeTestProviders {
+			wg.Go(func() {
+				groups, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: time.Minute})
+				if assert.NoError(t, err) {
+					assert.Equal(t, provider.String(), optionids.GroupByID(groups, agent.OptionIDModel).GetDefaultValue())
+				}
+			})
+		}
+		wg.Wait()
+
+		assert.Equal(t, int32(limit), peak.Load(), "the probes must use every permit and no more")
+		rounds := (len(probeTestProviders) + limit - 1) / limit
+		assert.Equal(t, time.Duration(rounds)*time.Second, time.Since(start), "a finished probe must release its permit at once")
+	})
+}
+
+func TestProbeProviderOptionCatalog_StartupTimeoutExcludesTheWaitForAPermit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 10 * time.Second
+		// Each probe takes most of the timeout, so a timeout that also counted
+		// the wait would end the probes of the second round.
+		m, _ := probeTestManager(t, func(ctx context.Context, provider leapmuxv1.AgentProvider) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			select {
+			case <-time.After(timeout - time.Second):
+				return probeTestGroups(provider.String()), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		var wg sync.WaitGroup
+		for _, provider := range probeTestProviders {
+			wg.Go(func() {
+				_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: timeout})
+				assert.NoError(t, err, "%v", provider)
+			})
+		}
+		wg.Wait()
+	})
+}
+
+func TestProbeProviderOptionCatalog_TimeoutStaysVisibleAndReleasesThePermit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		errPipe := errors.New("the process closed its output")
+		var hang atomic.Bool
+		hang.Store(true)
+		m, _ := probeTestManager(t, func(ctx context.Context, provider leapmuxv1.AgentProvider) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			if hang.Load() {
+				<-ctx.Done()
+				return nil, errPipe
+			}
+			return probeTestGroups(provider.String()), nil
+		})
+		probeAll := func(check func(error)) {
+			var wg sync.WaitGroup
+			for _, provider := range probeTestProviders {
+				wg.Go(func() {
+					_, err := m.ProbeProviderOptionCatalog(t.Context(), provider, agent.Options{StartupTimeout: time.Second})
+					check(err)
+				})
+			}
+			wg.Wait()
+		}
+
+		probeAll(func(err error) {
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.ErrorIs(t, err, errPipe)
+		})
+		hang.Store(false)
+		probeAll(func(err error) { assert.NoError(t, err) })
+	})
+}
+
+func TestProbeProviderOptionCatalog_CancelAndStopAllEndAProbeThatWaitsForAPermit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var started atomic.Int32
+		m, limit := probeTestManager(t, func(ctx context.Context, _ leapmuxv1.AgentProvider) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			started.Add(1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		probe := func(ctx context.Context, provider leapmuxv1.AgentProvider) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := m.ProbeProviderOptionCatalog(ctx, provider, agent.Options{StartupTimeout: time.Hour})
+				done <- err
+			}()
+			return done
+		}
+		var holders []<-chan error
+		for _, provider := range probeTestProviders[:limit] {
+			holders = append(holders, probe(t.Context(), provider))
+		}
+		synctest.Wait()
+		require.Equal(t, int32(limit), started.Load())
+
+		waiting := probeTestProviders[limit]
+		ctx, cancel := context.WithCancel(t.Context())
+		canceled := probe(ctx, waiting)
+		synctest.Wait()
+		require.Equal(t, 1, m.CatalogProbeWaitersForTest(waiting))
+		cancel()
+		assert.ErrorIs(t, <-canceled, context.Canceled)
+		assert.Zero(t, m.CatalogProbeWaitersForTest(waiting))
+
+		stopped := probe(t.Context(), waiting)
+		synctest.Wait()
+		assert.Empty(t, m.StopAll(time.Second))
+		assert.ErrorIs(t, <-stopped, agent.ErrManagerClosed)
+		for _, holder := range holders {
+			assert.ErrorIs(t, <-holder, agent.ErrManagerClosed)
+		}
+		assert.Equal(t, int32(limit), started.Load(), "a probe that never got a permit must not start its CLI")
+	})
 }
 
 func TestNewProbeProviderServices_SupportsOrderedTranscriptAndChildLeases(t *testing.T) {

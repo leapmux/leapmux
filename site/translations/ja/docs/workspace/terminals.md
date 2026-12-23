@@ -12,14 +12,14 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 
 ## ターミナルを開く {#open-a-terminal}
 
-1. [タブバー](/docs/workspace/open-a-tab/)の**New Terminal**をクリックするか、`⌘T` / `Ctrl+T`を押します。launcherが開きます。
-2. フォルダーを確認し、必要に応じて変更します。launcherには、最初に[現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が設定されています。
+1. [タブバー](/docs/workspace/open-a-tab/)の**New Terminal**をクリックするか、`⌘T` / `Ctrl+T`を押します。ランチャーが開きます。
+2. フォルダーを確認し、必要に応じて変更します。ランチャーには、最初に[現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が設定されています。
 3. 最初のコマンドを入力するか、入力欄を空のままにします。
 4. `Enter`を押すか、**Open Terminal**または**Run in Terminal**をクリックします。
 
-launcherがターミナルに置き換わります。コマンドを入力した場合、シェルはプロファイルを読み込んだ後に、そのコマンドを実行します。コマンドが終了しても、シェルは開いたままです。
+ランチャーがターミナルに置き換わります。コマンドを入力した場合、シェルはプロファイルを読み込んだ後に、そのコマンドを実行します。コマンドが終了しても、シェルは開いたままです。
 
-{{< screenshot src="new-terminal-dialog" alt="ターミナル用のlauncher。Worker、シェル、フォルダー、Gitモード、Optionsの各ボタンと、コマンド「git status -sb」、Keep Draftのチェックボックス、Run in Terminalボタンがある画面" caption="最初のコマンドの入力欄の上で、シェルとフォルダーを確認してください。" >}}
+{{< screenshot src="new-terminal-dialog" alt="ターミナル用のランチャー。Worker、シェル、フォルダー、Gitモード、Optionsの各ボタンと、コマンド「git status -sb」、Keep Draftのチェックボックス、Run in Terminalボタンがある画面" caption="最初のコマンドの入力欄の上で、シェルとフォルダーを確認してください。" >}}
 
 入力欄の上のボタンには、次の用途があります。
 
@@ -43,7 +43,7 @@ Quakeターミナルは、タブの上に重なって表示されるパネルの
 2. ``⌃` `` / ``Ctrl+` ``を押します。`Esc`の下にあるキーを使います。Macでは、CommandキーではなくControlキーを使います。パネルが開きます。
 3. パネルを隠すには、同じキーをもう一度押します。
 
-{{< screenshot src="quake-terminal" alt="3つのtileの上部を覆い、git diff --statの出力を表示している、半透明のターミナルのパネル" caption="Quakeターミナルは、使っている間、tileの一部を覆います。" >}}
+{{< screenshot src="quake-terminal" alt="3つのタイルの上部を覆い、git diff --statの出力を表示している、半透明のターミナルのパネル" caption="Quakeターミナルは、使っている間、タイルの一部を覆います。" >}}
 
 フォルダーごとに専用のQuakeターミナルがあります。同じフォルダーで作業するすべてのタブには、すべてのデバイスで同じシェルが表示されます。キーでパネルを表示または非表示にすると、使っているデバイスでのみ切り替わります。`leapmux terminal quake open`、`close`、`toggle`の各コマンドは、開いているLeapMuxウィンドウのうち、そのフォルダーのタブがあるすべてのウィンドウに適用されます。
 
@@ -69,7 +69,7 @@ Quakeターミナルは、タブの上に重なって表示されるパネルの
 
 ## シェルが終了したとき {#when-the-shell-ends}
 
-ブラウザーを閉じたとき、別のworkspaceに切り替えたとき、接続が切れたときも、シェルは動作し続けます。戻ると、LeapMuxが現在の画面を表示します。Workerの再起動など、シェルが終了するケースについては、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
+ブラウザーを閉じたとき、別のワークスペースに切り替えたとき、接続が切れたときも、シェルは動作し続けます。戻ると、LeapMuxが現在の画面を表示します。Workerの再起動など、シェルが終了するケースについては、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
 
 シェルが終了しても、タブは開いたままで、最後の出力と終了コードが表示されます。タブの名前には取り消し線が付きます。
 
@@ -80,7 +80,7 @@ Quakeターミナルは、タブの上に重なって表示されるパネルの
 
 ## ターミナルでleapmuxコマンドを使う {#use-the-leapmux-command-in-a-terminal}
 
-`leapmux`コマンドを使うと、シェルからworkspaceを操作できます。どのターミナルでも、そのターミナル専用にサインインされた状態でこのコマンドを使えます。ただし、LeapMux Desktopの`.AppImage`版は例外で、先に[コマンドをインストール](/docs/getting-started/installation/#install-the-leapmux-command)する必要があります。たとえば、次のコマンドは、タブの状態を表示します。
+`leapmux`コマンドを使うと、シェルからワークスペースを操作できます。どのターミナルでも、そのターミナル専用にサインインされた状態でこのコマンドを使えます。ただし、LeapMux Desktopの`.AppImage`版は例外で、先に[コマンドをインストール](/docs/getting-started/installation/#install-the-leapmux-command)する必要があります。たとえば、次のコマンドは、タブの状態を表示します。
 
 ```sh
 leapmux tab get
@@ -120,6 +120,6 @@ Workerがシェルを探すのは起動時だけで、探す場所はWorker自�
 
 ## 関連ページ {#related}
 
-- [エージェントを起動する](/docs/agents/start-an-agent/): フォルダーの選択方法と、launcherのほかの項目を確認します。
+- [エージェントを起動する](/docs/agents/start-an-agent/): フォルダーの選択方法と、ランチャーのほかの項目を確認します。
 - [キーボードショートカット](/docs/preferences/keyboard-shortcuts/): ターミナルで使えるすべてのキーを確認します。
 - [環境設定](/docs/preferences/settings/): フォント、色、Quakeターミナルを設定します。

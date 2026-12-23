@@ -29,7 +29,7 @@ Con LeapMux, usted ejecuta varios agentes de programación en paralelo en sus pr
 - [Primeros pasos](/docs/getting-started/): instale LeapMux, ejecute sus primeros agentes y elija un tipo de instalación.
 - [Guías](/docs/guides/): complete una tarea de principio a fin, como una revisión o un trabajo de CI.
 - [Agentes](/docs/agents/): inicie un agente, chatee con él, responda a sus preguntas y haga un seguimiento de su uso.
-- [Workspace](/docs/workspace/): organice pestañas y tiles, y use worktrees, archivos, terminales y pestañas de navegador.
+- [Espacio de trabajo](/docs/workspace/): organice pestañas y tiles, y use worktrees, archivos, terminales y pestañas de navegador.
 - [Máquinas y dispositivos](/docs/machines/): añada máquinas y vea qué sigue en marcha.
 - [Preferencias y cuenta](/docs/preferences/): cambie los ajustes, los atajos y el inicio de sesión.
 - [Línea de comandos y skills](/docs/cli/): use el comando `leapmux` y enseñe a sus agentes a usarlo.

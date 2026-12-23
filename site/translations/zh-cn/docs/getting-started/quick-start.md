@@ -78,7 +78,7 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
 {{< /tab >}}
 {{< /tabs >}}
 
-现在您会看到标题 **Start a Workspace**，标题下方有一个表单。文档将此表单称为 launcher。
+现在您会看到标题 **Start a Workspace**，标题下方有一个表单。文档将此表单称为启动器。
 
 ### 启动第一个智能体 {#start-the-first-agent}
 
@@ -97,7 +97,7 @@ LeapMux Desktop 打开时会显示启动界面。在启动界面上，保持选�
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-聊天随即打开，智能体开始读取文件。左侧边栏显示一个新的 workspace，其中包含您的标签页。LeapMux 会为 workspace 和智能体选择名称，例如 `Agent Gabe`。
+聊天随即打开，智能体开始读取文件。左侧边栏显示一个新的工作空间，其中包含您的标签页。LeapMux 会为工作空间和智能体选择名称，例如 `Agent Gabe`。
 
 worktree 是同一仓库的另一个文件夹，使用自己的分支。LeapMux 会在仓库旁边的 `<repository>-worktrees/explore` 中创建它。
 

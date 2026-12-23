@@ -6,7 +6,7 @@ weight: 6
 source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
-Abra el LeapMux que se ejecuta en su equipo desde un teléfono, una tableta o un segundo equipo. Verá los mismos workspaces y podrá responder a un agente desde allí.
+Abra el LeapMux que se ejecuta en su equipo desde un teléfono, una tableta o un segundo equipo. Verá los mismos espacios de trabajo y podrá responder a un agente desde allí.
 
 Estos pasos son para LeapMux en su propio equipo: LeapMux Desktop en modo Solo o `leapmux up`. Si ya usa un Hub en un servidor, abra la dirección de ese Hub en el navegador del otro dispositivo e inicie sesión.
 
@@ -45,7 +45,7 @@ Todos los navegadores web piden esta contraseña, incluso los del propio equipo.
 1. Abra el navegador del teléfono y escriba la dirección completa, por ejemplo, `http://192.168.1.20:4327`. Escriba también `http://`, porque muchos navegadores prueban primero HTTPS.
 2. Inicie sesión con el nombre de usuario `solo` y su contraseña.
 
-Verá sus workspaces. Una pestaña nueva, un mensaje o un cambio en la disposición aparece de inmediato en ambos dispositivos.
+Verá sus espacios de trabajo. Una pestaña nueva, un mensaje o un cambio en la disposición aparece de inmediato en ambos dispositivos.
 
 En un segundo equipo, use la misma dirección en un navegador web. También puede usar LeapMux Desktop: en la pantalla de inicio, seleccione **Distributed**, escriba la dirección en **Hub URL** y haga clic en **Connect**. Después, inicie sesión con su navegador.
 
@@ -54,7 +54,7 @@ En un segundo equipo, use la misma dirección en un navegador web. También pued
 LeapMux usa la disposición para teléfonos cuando la ventana tiene menos de 768 píxeles de ancho. La mayoría de las tabletas muestran la disposición normal.
 
 - **Un solo tile a la vez:** Las divisiones, las cuadrículas y las ventanas flotantes permanecen en el equipo. Toque el nombre de la pestaña actual en la parte superior para elegir otra pestaña del mismo tile.
-- **Barras laterales:** Deslice el dedo hacia la derecha para abrir los workspaces, donde encontrará las pestañas de los demás tiles. Deslícelo hacia la izquierda para abrir los archivos. Los botones de la parte superior hacen lo mismo.
+- **Barras laterales:** Deslice el dedo hacia la derecha para abrir los espacios de trabajo, donde encontrará las pestañas de los demás tiles. Deslícelo hacia la izquierda para abrir los archivos. Los botones de la parte superior hacen lo mismo.
 - **Menús:** Mantenga presionada una pestaña o una fila para abrir su menú.
 - **Notificaciones:** LeapMux no envía notificaciones push. Abra la página para ver qué agentes esperan su respuesta.
 

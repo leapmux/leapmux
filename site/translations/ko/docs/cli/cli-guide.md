@@ -44,7 +44,7 @@ leapmux auth login --hub https://hub.example.com
 
 다음 명령으로 에이전트를 시작하고, 작업을 맡기고, 다시 닫습니다. LeapMux의 탭이나, LeapMux가 실행 중인 컴퓨터의 일반 터미널에서 실행하세요. 프로젝트 폴더에서 시작하세요.
 
-1. workspace와 그 안의 탭을 표시하세요.
+1. 워크스페이스와 그 안의 탭을 표시하세요.
 
    ```sh
    leapmux tree
@@ -66,7 +66,7 @@ leapmux auth login --hub https://hub.example.com
    leapmux agent open --provider claude --title tests
    ```
 
-   에이전트는 앱에 탭으로 열립니다. 일반 터미널에서 실행하고 [workspace가 두 개 이상](#where-a-new-tab-opens)이면 `--workspace <title>`을 추가하세요.
+   에이전트는 앱에 탭으로 열립니다. 일반 터미널에서 실행하고 [워크스페이스가 두 개 이상](#where-a-new-tab-opens)이면 `--workspace <title>`을 추가하세요.
 
 3. 메시지를 보내고 응답을 기다리세요.
 
@@ -91,10 +91,10 @@ leapmux auth login --hub https://hub.example.com
 | 형식 | 예 | 선택되는 대상 |
 | --- | --- | --- |
 | ID 또는 ID의 앞부분 | `87a1` | 이 ID를 가진 대상입니다. 4자 이상 입력하세요. |
-| 제목 또는 이름 | `tests` | 이 제목이나 이름의 탭, workspace, Worker입니다. 대소문자는 구분하지 않습니다. |
-| `id:`, `title:`, `name:` | `name:build-box` | 각각 ID, 탭이나 workspace의 정확한 제목, Worker의 정확한 이름만 찾습니다. 스크립트에서는 이 형식을 쓰세요. |
+| 제목 또는 이름 | `tests` | 이 제목이나 이름의 탭, 워크스페이스, Worker입니다. 대소문자는 구분하지 않습니다. |
+| `id:`, `title:`, `name:` | `name:build-box` | 각각 ID, 탭이나 워크스페이스의 정확한 제목, Worker의 정확한 이름만 찾습니다. 스크립트에서는 이 형식을 쓰세요. |
 | `ssh:<host>` | `ssh:gpu-box` | [SSH로 접속하는](/docs/cli/remote-commands/#use-a-machine-over-ssh) 컴퓨터입니다. |
-| `self` | `self` | 탭 안에서 그 탭 자체, 또는 그 탭의 tile, workspace, Worker입니다. |
+| `self` | `self` | 탭 안에서 그 탭 자체, 또는 그 탭의 타일, 워크스페이스, Worker입니다. |
 | `parent`, `children` | `children` | 에이전트의 탭 안에서 그 에이전트를 시작한 에이전트, 또는 그 에이전트가 시작한 에이전트들입니다. |
 
 제목이 여러 탭과 일치하면 명령은 아무것도 변경하지 않고 그 탭의 목록을 보여 줍니다. 이때는 ID를 쓰거나 `--workspace <workspace>`를 추가하세요.
@@ -107,12 +107,12 @@ leapmux auth login --hub https://hub.example.com
 leapmux agent open --provider claude --workspace Shop --worker name:build-box --dir '~/src/shop'
 ```
 
-- 온라인 상태인 Worker가 하나뿐이면 `--worker`를, workspace가 하나뿐이면 `--workspace`를 생략할 수 있습니다.
+- 온라인 상태인 Worker가 하나뿐이면 `--worker`를, 워크스페이스가 하나뿐이면 `--workspace`를 생략할 수 있습니다.
 - 이 컴퓨터의 LeapMux를 쓰면서 `--worker`를 지정하지 않으면 `--dir`을 생략할 수 있습니다. 이 경우 탭은 셸의 현재 폴더에서 열립니다.
 - `~`로 시작하는 경로는 따옴표로 묶으세요. 따옴표가 없으면 셸이 `~`를 로컬 홈 폴더로 바꾸는데, 다른 컴퓨터에서는 맞지 않는 경로입니다.
 - 명령을 직접 입력하면 앱이 새 탭으로 전환됩니다. 스크립트나 에이전트가 실행한 명령은 탭을 백그라운드로 엽니다. 이 동작은 `--focus`와 `--no-focus`로 바꿀 수 있습니다.
 
-명령마다 같은 플래그를 반복하지 않으려면 `leapmux context use --worker build-box --workspace Shop`으로 저장하세요. `leapmux context show`는 저장된 값을 출력하고, `leapmux context clear`는 삭제합니다. 탭 안에서 실행한 명령은 이 값 대신 그 탭의 workspace와 컴퓨터를 사용합니다.
+명령마다 같은 플래그를 반복하지 않으려면 `leapmux context use --worker build-box --workspace Shop`으로 저장하세요. `leapmux context show`는 저장된 값을 출력하고, `leapmux context clear`는 삭제합니다. 탭 안에서 실행한 명령은 이 값 대신 그 탭의 워크스페이스와 컴퓨터를 사용합니다.
 
 ## 출력 읽기 {#read-the-output}
 
@@ -138,16 +138,16 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 
 | 거부되는 작업 | 종료 코드 | 그래도 실행하려면 |
 | --- | --- | --- |
-| 명령을 실행하고 있는 탭, tile, 창, workspace 닫기 | 5 | `--allow-self` |
+| 명령을 실행하고 있는 탭, 타일, 창, 워크스페이스 닫기 | 5 | `--allow-self` |
 | 작업 중인 탭을 닫거나 다시 시작하기 | 5 | `--allow-busy` |
-| Worktree의 마지막 탭, 또는 다른 곳에 없는 변경 사항이 있는 브랜치의 마지막 탭 닫기 | 2 | `--worktree keep`, `push` 또는 `discard` |
-| 다른 곳에 없는 커밋이나, 커밋하지 않은 변경 사항이 있는 worktree 삭제하기 | 5, `--worktree discard`이면 2 | `--force` |
+| 워크트리의 마지막 탭, 또는 다른 곳에 없는 변경 사항이 있는 브랜치의 마지막 탭 닫기 | 2 | `--worktree keep`, `push` 또는 `discard` |
+| 다른 곳에 없는 커밋이나, 커밋하지 않은 변경 사항이 있는 워크트리 삭제하기 | 5, `--worktree discard`이면 2 | `--force` |
 
-- `keep`은 파일과 브랜치를 그대로 둡니다. `push`는 먼저 브랜치의 마지막 커밋을 푸시합니다. 변경 사항은 커밋되지 않으며, 파일에 그대로 남습니다. `discard`는 worktree와 그 브랜치를 삭제합니다. 어떤 것을 선택할지는 [Worktree 닫기와 삭제](/docs/workspace/close-and-delete-worktrees/)에서 설명합니다.
+- `keep`은 파일과 브랜치를 그대로 둡니다. `push`는 먼저 브랜치의 마지막 커밋을 푸시합니다. 변경 사항은 커밋되지 않으며, 파일에 그대로 남습니다. `discard`는 워크트리와 그 브랜치를 삭제합니다. 어떤 것을 선택할지는 [워크트리 닫기와 삭제](/docs/workspace/close-and-delete-worktrees/)에서 설명합니다.
 - `git branch delete`, `worktree remove`, `--worktree discard`는 삭제된 브랜치가 가리키던 커밋 ID와 브랜치를 복원하는 명령을 출력합니다.
 - 탭을 닫으면 하위 탭도 함께 닫힙니다. 다른 컴퓨터에 있는 하위 탭도 마찬가지입니다. 하위 탭까지 함께 닫는 명령에는 `--worktree keep`만 쓸 수 있습니다.
 
-탭 안에서 대상을 지정하지 않으면, 읽기만 하는 명령은 그 탭 자체를 대상으로 합니다. 에이전트, 터미널, 탭, tile, workspace를 변경하는 명령에는 항상 대상을 지정해야 합니다.
+탭 안에서 대상을 지정하지 않으면, 읽기만 하는 명령은 그 탭 자체를 대상으로 합니다. 에이전트, 터미널, 탭, 타일, 워크스페이스를 변경하는 명령에는 항상 대상을 지정해야 합니다.
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 

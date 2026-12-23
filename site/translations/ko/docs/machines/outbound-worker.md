@@ -86,7 +86,7 @@ Windows에서는 이어서 계정의 비밀번호를 묻습니다. macOS와 Linu
 
 ### 새 컴퓨터에서 에이전트 열기 {#open-an-agent-there}
 
-새 에이전트를 시작하세요. launcher에서 컴퓨터 이름이 표시된 버튼을 클릭하고 **Worker** 메뉴에서 새 컴퓨터를 선택하세요. 그런 다음 그 컴퓨터의 폴더를 선택하고, 메시지를 입력하고, **Send**를 클릭하세요.
+새 에이전트를 시작하세요. 런처에서 컴퓨터 이름이 표시된 버튼을 클릭하고 **Worker** 메뉴에서 새 컴퓨터를 선택하세요. 그런 다음 그 컴퓨터의 폴더를 선택하고, 메시지를 입력하고, **Send**를 클릭하세요.
 
 {{% /steps %}}
 
@@ -101,7 +101,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker key create
 ```
 
-새 컴퓨터에서 이 키로 위 단계의 두 명령을 실행하세요. 그런 다음 연결을 확인하고 에이전트를 시작하세요. 폴더는 새 컴퓨터에 있는 저장소로 바꾸세요. workspace가 두 개 이상이면 `--workspace <title>`을 추가하세요.
+새 컴퓨터에서 이 키로 위 단계의 두 명령을 실행하세요. 그런 다음 연결을 확인하고 에이전트를 시작하세요. 폴더는 새 컴퓨터에 있는 저장소로 바꾸세요. 워크스페이스가 두 개 이상이면 `--workspace <title>`을 추가하세요.
 
 ```bash
 leapmux worker ping name:gpu-box

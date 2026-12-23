@@ -27,7 +27,7 @@ source_blob: 105dbbc500b5620ce576660348150ee8dfc22b0e
 
 ## LeapMux 尋找的命令 {#commands-that-leapmux-looks-for}
 
-只要執行代理程式的機器上有下列其中一個命令，LeapMux 就會在 launcher 中列出對應的代理程式。每個代理程式都連結至其頁面。
+只要執行代理程式的機器上有下列其中一個命令，LeapMux 就會在啟動器中列出對應的代理程式。每個代理程式都連結至其頁面。
 
 {{< agent-commands >}}
 

@@ -200,8 +200,10 @@ and `task test-site` shows what they still need. Two habits keep that work small
 - **Keep a heading when only its wording could be better.** Its anchor changes
   with it, in every language and in the links of the app.
 
-`site/translations/glossary.yaml` lists the product terms that stay in English in
-every language. Add a new product term there, together with its meaning.
+`site/translations/glossary.yaml` lists the product terms, such as workspace and
+tile. Some languages have their own word for a term, and others keep the English
+one. Add a new product term there, together with its meaning, and let the skill
+propose the form of each language.
 
 ## Tips
 

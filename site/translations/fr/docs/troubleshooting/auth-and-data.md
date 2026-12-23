@@ -1,6 +1,6 @@
 ---
 title: "Résoudre les problèmes d’authentification et de données"
-description: "Mot de passe refusé, clé d’accès absente, échec d’un fournisseur d’identité, application sans accès, workspaces perdus ou Hub qui ne démarre pas."
+description: "Mot de passe refusé, clé d’accès absente, échec d’un fournisseur d’identité, application sans accès, espaces de travail perdus ou Hub qui ne démarre pas."
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -29,7 +29,7 @@ Le paramètre `secure_cookies` est activé, mais vous avez ouvert le Hub avec `h
 La page « Welcome to LeapMux » signifie que le Hub ne comporte aucun compte.
 
 - **Le Hub est nouveau :** remplissez le formulaire. Ce compte est celui de l’administrateur : créez-le donc avant que d’autres personnes puissent accéder au Hub.
-- **Le Hub comportait déjà des comptes :** il a démarré avec un répertoire de données vide. Ne créez pas de compte. Consultez la section [Mes workspaces et mes comptes ont disparu après un redémarrage](#my-workspaces-and-accounts-are-gone-after-a-restart).
+- **Le Hub comportait déjà des comptes :** il a démarré avec un répertoire de données vide. Ne créez pas de compte. Consultez la section [Mes espaces de travail et mes comptes ont disparu après un redémarrage](#my-workspaces-and-accounts-are-gone-after-a-restart).
 
 ## Je ne peux pas créer de compte {#i-cannot-create-an-account}
 
@@ -131,7 +131,7 @@ Autorisez de nouveau l’application. Le texte qui suit `invalid_grant` vous ind
 
 `/oauth/register` répond `403`, car le Hub ne permet pas aux programmes de s’enregistrer eux-mêmes. [Enregistrez l’application vous-même](/docs/preferences/account/#register-your-own-app), ou demandez à l’administrateur de [permettre aux applications de s’enregistrer elles-mêmes](/docs/self-hosting/app-authorization/#let-apps-register-themselves).
 
-## Mes workspaces et mes comptes ont disparu après un redémarrage {#my-workspaces-and-accounts-are-gone-after-a-restart}
+## Mes espaces de travail et mes comptes ont disparu après un redémarrage {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
 Le Hub a démarré avec un autre répertoire de données, ou un conteneur a perdu ses données. Souvent, les anciennes données existent toujours.
 
@@ -155,7 +155,7 @@ Pour les deux premiers messages, restaurez le bon fichier de clés. Le Hub n’a
 2. Placez ce fichier dans le répertoire de données du Hub, ou à l’emplacement indiqué par `encryption_key_path`. En mode Solo, il s’agit du répertoire `hub/` à l’intérieur du répertoire de données.
 3. Démarrez le Hub.
 
-**S’il n’existe aucune copie de la clé,** personne ne peut lire les données chiffrées de cette base de données, et le Hub ne démarre pas avec cette base. Déplacez l’ancienne base de données et démarrez le Hub avec une base vide. Créez de nouveau les comptes. Pour chaque Worker, arrêtez-le, supprimez `credentials.json` dans son répertoire de données et [enregistrez-le de nouveau](/docs/machines/outbound-worker/). Les anciens workspaces et les anciens onglets ne réapparaissent pas.
+**S’il n’existe aucune copie de la clé,** personne ne peut lire les données chiffrées de cette base de données, et le Hub ne démarre pas avec cette base. Déplacez l’ancienne base de données et démarrez le Hub avec une base vide. Créez de nouveau les comptes. Pour chaque Worker, arrêtez-le, supprimez `credentials.json` dans son répertoire de données et [enregistrez-le de nouveau](/docs/machines/outbound-worker/). Les anciens espaces de travail et les anciens onglets ne réapparaissent pas.
 
 ## Pages associées {#related}
 

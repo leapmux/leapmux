@@ -27,7 +27,7 @@ flowchart LR
     Frontend -.->|"Canal cifrado de extremo a extremo, retransmitido por el Hub"| Worker
 ```
 
-La línea de puntos es el canal cifrado. Pasa por el Hub, pero el Hub no puede leerlo. El Hub puede leer el resto del tráfico de las líneas continuas, como su inicio de sesión y la disposición de sus workspaces.
+La línea de puntos es el canal cifrado. Pasa por el Hub, pero el Hub no puede leerlo. El Hub puede leer el resto del tráfico de las líneas continuas, como su inicio de sesión y la disposición de sus espacios de trabajo.
 
 ## Qué puede ver y qué no puede ver el Hub {#what-the-hub-can-and-cannot-see}
 
@@ -38,17 +38,17 @@ En esta tabla, “el Hub” se refiere a cualquiera que pueda leer su memoria, s
 | Su nombre de usuario, su nombre para mostrar y su dirección de correo electrónico, y el hash de su contraseña | Sus chats con agentes: los prompts, las respuestas, las llamadas a herramientas y sus resultados |
 | Sus inicios de sesión: la hora, la dirección IP y el navegador o la aplicación | Lo que escribe en una terminal y la salida de esta |
 | Sus llaves de acceso (la parte pública), los proveedores de inicio de sesión vinculados, las aplicaciones conectadas y sus permisos | El contenido de los archivos y los diffs |
-| Los títulos de sus workspaces | Los títulos de las pestañas, y los nombres, las rutas y las ramas de sus repositorios |
-| La disposición de sus workspaces: el tipo, la posición y el Worker de cada pestaña, y el tamaño de los tiles y las ventanas | Las páginas de sus pestañas de navegador |
-| Qué vista muestra una pestaña de archivo o de artifact, como un diff | Sus artifacts y los títulos de estos |
+| Los títulos de sus espacios de trabajo | Los títulos de las pestañas, y los nombres, las rutas y las ramas de sus repositorios |
+| La disposición de sus espacios de trabajo: el tipo, la posición y el Worker de cada pestaña, y el tamaño de los tiles y las ventanas | Las páginas de sus pestañas de navegador |
+| Qué vista muestra una pestaña de archivo o de artefacto, como un diff | Sus artefactos y los títulos de estos |
 | Sus Workers: el ID, las claves públicas, la dirección IP, el estado de conexión y la hora de la última conexión | El nombre, el nombre de host y el sistema operativo de un Worker |
-| Que un workspace tiene una carpeta anclada, y en qué Worker | La ruta de esa carpeta |
+| Que un espacio de trabajo tiene una carpeta anclada, y en qué Worker | La ruta de esa carpeta |
 | Las preferencias de su cuenta y cuál de sus clientes está activo | Su uso de tokens y sus costos |
 | La hora y el tamaño de cada mensaje cifrado | El contenido de cualquier mensaje cifrado |
 
 Dos de estos datos pueden revelar más de lo que espera:
 
-- **Los títulos de los workspaces.** No incluya en un título un secreto ni el nombre de un proyecto confidencial.
+- **Los títulos de los espacios de trabajo.** No incluya en un título un secreto ni el nombre de un proyecto confidencial.
 - **El nombre de su equipo.** `leapmux auth login` y LeapMux Desktop etiquetan un inicio de sesión con `user@host`. En el caso del comando, `--device-name` permite elegir otra etiqueta.
 
 ## Frente a qué no protege el cifrado {#what-the-encryption-does-not-protect-you-from}
@@ -95,8 +95,8 @@ El primer comando hace que `sudo` olvide una contraseña que usted haya escrito 
 
 En una pestaña de agente o de terminal, el comando `leapmux` no necesita iniciar sesión. El Worker tiene una sola credencial para todas sus pestañas, un token de delegación, y la usa para estos comandos. Este token actúa en nombre del propietario del Worker:
 
-- **Da acceso** a todos los workspaces del propietario, y a los agentes, las terminales, los archivos y las pestañas de navegador de **todos** los Workers del propietario.
-- **No puede** administrar el Hub, cambiar la contraseña ni el perfil de la cuenta, registrar un Worker ni anular su registro, configurar las herramientas de desarrollo, ni crear, renombrar, archivar o eliminar un workspace.
+- **Da acceso** a todos los espacios de trabajo del propietario, y a los agentes, las terminales, los archivos y las pestañas de navegador de **todos** los Workers del propietario.
+- **No puede** administrar el Hub, cambiar la contraseña ni el perfil de la cuenta, registrar un Worker ni anular su registro, configurar las herramientas de desarrollo, ni crear, renombrar, archivar o eliminar un espacio de trabajo.
 - **Deja de ser válido** cuando ya no queda ningún agente ni ninguna terminal abiertos en el Worker, o {{< duration access-token >}} después de la última vez que el Worker lo renovó. Después de anular el registro de este Worker, el token no da acceso a ningún otro Worker, y nadie puede renovarlo.
 
 Estos límites evitan accidentes. No detienen un programa hostil, porque un programa así puede usar un inicio de sesión que usted haya guardado en la máquina. Por lo tanto, no ejecute `leapmux auth login` con permisos `admin:` en una cuenta del sistema operativo que también ejecuta agentes.
@@ -135,7 +135,7 @@ En un Worker que no se conecta a ninguna otra máquina, desactive el gateway con
 ## Contenido que usted no escribió {#content-that-you-did-not-write}
 
 - **Repositorios de Git.** Git puede ejecutar programas indicados en el archivo `.git/config` de un repositorio. Cuando LeapMux lee un repositorio, desactiva el monitor del sistema de archivos y los programas de diff externos. No desactiva los filtros, y los agentes y las terminales ejecutan Git sin esta protección. Por eso, no abra una carpeta de repositorio que haya recibido como archivo comprimido de alguien en quien no confía. Un `git clone` normal no copia ese archivo de configuración.
-- **Artifacts HTML.** LeapMux muestra un artifact HTML sin sus scripts. Cuando usted hace clic en **Run Preview**, el script se ejecuta de forma aislada, sin acceso a la red, a sus archivos ni a LeapMux. La página [Artifacts](/docs/workspace/artifacts/) describe la vista previa.
+- **Artefactos HTML.** LeapMux muestra un artefacto HTML sin sus scripts. Cuando usted hace clic en **Run Preview**, el script se ejecuta de forma aislada, sin acceso a la red, a sus archivos ni a LeapMux. La página [Artefactos](/docs/workspace/artifacts/) describe la vista previa.
 - **Páginas web.** Una pestaña de navegador se ejecuta en la máquina del Worker y accede a la red de esa máquina. Cuando usted inicia sesión allí, un agente puede leer lo que envía, incluida [la contraseña](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Páginas relacionadas {#related}

@@ -31,7 +31,7 @@ La marca fina de una barra muestra cuánto habría usado hasta ahora a un ritmo 
 
 LeapMux muestra un límite solo cuando el agente o su proveedor lo indica. Un agente que usted usa con una clave de API no tiene un límite de plan.
 
-El launcher también muestra el porcentaje en su lista de agentes, para que pueda elegir otro agente antes de alcanzar un límite. Cuando el agente seleccionado está cerca de un límite, o lo alcanzará antes del restablecimiento, el launcher muestra ese límite también encima del campo de mensaje. Por ejemplo, `Claude Code 74% 5h · ~1h 9m` significa que ya se usó el 74 % de la ventana de 5 horas, y que a este ritmo alcanzará el límite en aproximadamente 1 hora y 9 minutos.
+El lanzador también muestra el porcentaje en su lista de agentes, para que pueda elegir otro agente antes de alcanzar un límite. Cuando el agente seleccionado está cerca de un límite, o lo alcanzará antes del restablecimiento, el lanzador muestra ese límite también encima del campo de mensaje. Por ejemplo, `Claude Code 74% 5h · ~1h 9m` significa que ya se usó el 74 % de la ventana de 5 horas, y que a este ritmo alcanzará el límite en aproximadamente 1 hora y 9 minutos.
 
 ## Consultar lo que usó {#see-what-you-used}
 

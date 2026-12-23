@@ -12,7 +12,7 @@ Cette page définit les termes employés dans LeapMux et dans sa documentation. 
 
 ### Active client (client actif) {#active-client}
 
-La dernière fenêtre ou le dernier onglet du navigateur que vous avez utilisé, tous appareils confondus. Seul le client actif émet le son lorsqu’un agent termine un tour. Consultez la page [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+La dernière fenêtre ou le dernier onglet du navigateur que vous avez utilisé, tous appareils confondus. Seul le client actif émet le son lorsqu’un agent termine un tour. Consultez la page [Espaces de travail](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
 
 ### Agent {#agent}
 
@@ -34,9 +34,9 @@ L’entrée qui, sur un Hub, décrit une [application](#app) : son nom, les adr
 
 Le message, situé au-dessus du composer, par lequel un agent demande s’il peut effectuer une action, comme exécuter une commande. L’agent attend votre réponse. Consultez la page [Autorisations et approbations](/docs/agents/permissions/#answer-an-approval-prompt).
 
-### Artifact {#artifact}
+### Artifact (artefact) {#artifact}
 
-Un document qu’un agent ou un script enregistre dans LeapMux, comme un rapport, un diagramme, un tableau, une image ou une page web. Chaque modification crée une nouvelle version. Consultez la page [Artifacts](/docs/workspace/artifacts/).
+Un document qu’un agent ou un script enregistre dans LeapMux, comme un rapport, un diagramme, un tableau, une image ou une page web. Chaque modification crée une nouvelle version. Consultez la page [Artefacts](/docs/workspace/artifacts/).
 
 ## B {#b}
 
@@ -74,7 +74,7 @@ La page sur laquelle votre Hub affiche ce qu’une [application](#app) demande, 
 
 ### Delegation token (jeton de délégation) {#delegation-token}
 
-Les identifiants qui permettent à la commande `leapmux` de fonctionner sans authentification dans les onglets d’un Worker. Le Worker détient un seul jeton pour tous ses agents et terminaux. Ce jeton agit en votre nom sur tous vos Workers et workspaces, mais il ne permet ni de modifier votre compte, ni d’administrer le Hub ou un Worker. Il perd sa validité lorsque le dernier agent ou terminal du Worker se ferme. Consultez la page [Authentification et élévation de privilèges](/docs/security/authentication/).
+Les identifiants qui permettent à la commande `leapmux` de fonctionner sans authentification dans les onglets d’un Worker. Le Worker détient un seul jeton pour tous ses agents et terminaux. Ce jeton agit en votre nom sur tous vos Workers et espaces de travail, mais il ne permet ni de modifier votre compte, ni d’administrer le Hub ou un Worker. Il perd sa validité lorsque le dernier agent ou terminal du Worker se ferme. Consultez la page [Authentification et élévation de privilèges](/docs/security/authentication/).
 
 ### Distributed mode (mode Distributed) {#distributed-mode}
 
@@ -102,7 +102,7 @@ Le chiffrement entre votre application et votre Worker, grâce auquel le Hub sit
 
 ### Floating window (fenêtre flottante) {#floating-window}
 
-Une fenêtre à l’intérieur de LeapMux, placée au-dessus des tiles, que vous pouvez déplacer et redimensionner. Elle contient des onglets et peut avoir ses propres tiles. Consultez la page [Tiles et fenêtres flottantes](/docs/workspace/layout/#float-a-tab-above-the-tiles).
+Une fenêtre à l’intérieur de LeapMux, placée au-dessus des tuiles, que vous pouvez déplacer et redimensionner. Elle contient des onglets et peut avoir ses propres tuiles. Consultez la page [Tuiles et fenêtres flottantes](/docs/workspace/layout/#float-a-tab-above-the-tiles).
 
 ### Frontend {#frontend}
 
@@ -116,17 +116,17 @@ Le Worker qui ouvre la connexion SSH vers une autre machine. Il utilise les clé
 
 ### Git mode (mode Git) {#git-mode}
 
-Le choix, dans le launcher, qui détermine où travaille un nouvel onglet : dans le dossier que vous avez sélectionné, sur une autre branche ou dans un [worktree](#worktree). **Use Current State** est la valeur par défaut. Consultez la page [Worktrees et branches](/docs/workspace/worktrees-and-branches/#the-five-git-modes).
+Le choix, dans le lanceur, qui détermine où travaille un nouvel onglet : dans le dossier que vous avez sélectionné, sur une autre branche ou dans un [worktree](#worktree). **Use Current State** est la valeur par défaut. Consultez la page [Worktrees et branches](/docs/workspace/worktrees-and-branches/#the-five-git-modes).
 
 ### Grid (grille) {#grid}
 
-Une tile divisée en lignes et en colonnes, jusqu’à 20 × 20. Consultez la page [Tiles et fenêtres flottantes](/docs/workspace/layout/#make-a-grid).
+Une tuile divisée en lignes et en colonnes, jusqu’à 20 × 20. Consultez la page [Tuiles et fenêtres flottantes](/docs/workspace/layout/#make-a-grid).
 
 ## H {#h}
 
 ### Hub {#hub}
 
-Le serveur qui relie vos navigateurs à vos Workers. Il contient les comptes, les workspaces et la disposition, mais ni vos discussions ni vos fichiers. Consultez la page [Fonctionnement de LeapMux](/docs/getting-started/how-it-works/).
+Le serveur qui relie vos navigateurs à vos Workers. Il contient les comptes, les espaces de travail et la disposition, mais ni vos discussions ni vos fichiers. Consultez la page [Fonctionnement de LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -140,7 +140,7 @@ La liste des messages en attente pour un agent. Vous pouvez en changer l’ordre
 
 Un endroit d’une discussion auquel vous pouvez accéder directement, comme l’un de vos messages, une erreur ou la fin d’un tour. Consultez la page [Se repérer dans une longue discussion](/docs/agents/transcript-navigation/).
 
-### Launcher {#launcher}
+### Launcher (lanceur) {#launcher}
 
 Le formulaire qui ouvre un agent, un terminal ou un onglet de navigateur. Vous y choisissez la machine, le dossier et les options. Consultez la page [Démarrer un agent](/docs/agents/start-an-agent/).
 
@@ -178,7 +178,7 @@ Un choix qui définit en une seule étape tous les paramètres d’autorisation 
 
 ### Pin (épinglage) {#pin}
 
-Une marque qui maintient un élément en place. Un checkout épinglé reste dans la barre latérale après la fermeture de son dernier onglet : consultez la page [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Une clé épinglée est la clé d’un Worker à laquelle votre appareil fait confiance : consultez la page [Vos machines (Workers)](/docs/machines/workers/).
+Une marque qui maintient un élément en place. Un checkout épinglé reste dans la barre latérale après la fermeture de son dernier onglet : consultez la page [Espaces de travail](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Une clé épinglée est la clé d’un Worker à laquelle votre appareil fait confiance : consultez la page [Vos machines (Workers)](/docs/machines/workers/).
 
 ### Primary folder (dossier principal) {#primary-folder}
 
@@ -256,11 +256,11 @@ Un assistant qu’un agent démarre de lui-même pour une partie de son travail.
 
 ### Tab (onglet) {#tab}
 
-Un élément d’une tile, qui appartient à l’un des huit types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library ou Usage. Consultez la page [Onglets](/docs/workspace/tabs/).
+Un élément d’une tuile, qui appartient à l’un des huit types suivants : Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library ou Usage. Consultez la page [Onglets](/docs/workspace/tabs/).
 
-### Tile {#tile}
+### Tile (tuile) {#tile}
 
-Une zone de la fenêtre, avec sa propre barre d’onglets. Elle affiche un seul onglet à la fois. Vous pouvez diviser une tile en deux tiles ou en une [grille](#grid). Consultez la page [Tiles et fenêtres flottantes](/docs/workspace/layout/).
+Une zone de la fenêtre, avec sa propre barre d’onglets. Elle affiche un seul onglet à la fois. Vous pouvez diviser une tuile en deux tuiles ou en une [grille](#grid). Consultez la page [Tuiles et fenêtres flottantes](/docs/workspace/layout/).
 
 ### Trust on first use (confiance à la première utilisation) {#trust-on-first-use}
 
@@ -280,9 +280,9 @@ Le travail d’un agent, depuis votre message jusqu’à sa dernière réponse. 
 
 Le programme qui exécute vos agents et vos terminaux sur une machine. Il conserve les discussions et lit les fichiers de cette machine. Consultez la page [Vos machines (Workers)](/docs/machines/workers/).
 
-### Workspace {#workspace}
+### Workspace (espace de travail) {#workspace}
 
-Un ensemble nommé d’onglets, avec sa propre disposition. Vos workspaces ont le même aspect sur chaque appareil où vous vous connectez à votre compte. Consultez la page [Workspaces](/docs/workspace/workspaces/).
+Un ensemble nommé d’onglets, avec sa propre disposition. Vos espaces de travail ont le même aspect sur chaque appareil où vous vous connectez à votre compte. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

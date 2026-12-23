@@ -119,7 +119,7 @@ leapmux admin user reset-password alice
 
 ID는 같은 그룹의 `list` 명령으로 찾을 수 있습니다. 예를 들면 `leapmux admin session list --user alice`입니다.
 
-`user delete`는 해당 사용자의 workspace도 삭제하고, 그 사용자의 모든 Worker를 Hub에서 제거합니다. 그 컴퓨터들에 있는 파일은 그대로 남습니다. 관리자를 삭제하려면 `--force`를 추가하세요.
+`user delete`는 해당 사용자의 워크스페이스도 삭제하고, 그 사용자의 모든 Worker를 Hub에서 제거합니다. 그 컴퓨터들에 있는 파일은 그대로 남습니다. 관리자를 삭제하려면 `--force`를 추가하세요.
 
 도난을 당했다면 [기기를 도난당한 경우](/docs/security/end-access/#a-device-was-stolen)의 절차를 따르세요.
 
@@ -131,7 +131,7 @@ CI 작업 같은 스크립트는 브라우저로 로그인할 수 없습니다. 
 
 다음 규칙이 적용됩니다.
 
-- **계정:** 토큰은 자기 계정의 Worker와 workspace에만 접근할 수 있습니다. `ci-bot` 같은 새 계정에는 Worker가 없으므로, 그 토큰으로는 아무것에도 접근할 수 없습니다. 먼저 그 계정으로 Worker를 등록하세요.
+- **계정:** 토큰은 자기 계정의 Worker와 워크스페이스에만 접근할 수 있습니다. `ci-bot` 같은 새 계정에는 Worker가 없으므로, 그 토큰으로는 아무것에도 접근할 수 없습니다. 먼저 그 계정으로 Worker를 등록하세요.
 - **수명:** 항상 `--ttl`로 수명을 초 단위로 지정하세요. 토큰은 스스로 갱신되지 않습니다. 계정의 비밀번호를 새로 설정하면 토큰도 무효화됩니다. `--ttl`을 생략하면 토큰은 발급한 사람의 로그인이 앞으로 유지될 수 있는 기간만큼 유효하며, 그 기간은 최대 {{< duration absolute-cap >}}입니다. Solo 모드에서만 예외적으로, `--ttl` 없이 발급한 토큰이 {{< duration access-token >}} 동안 유효하며, [OAuth API](/docs/reference/oauth-api/#refresh-a-token)에 쓰는 리프레시 토큰이 함께 발급됩니다.
 - **권한:** 스크립트에 필요한 권한만 허용하세요. 각 권한은 [앱 권한 부여](/docs/self-hosting/app-authorization/)에서 설명합니다. `--scope`를 생략하면 토큰은 `admin:` 권한과 `worker:setup`을 제외한 모든 권한을 받습니다.
 - **사용:** 스크립트는 `leapmux auth login --hub <url> --with-token`으로 로그인합니다. 이 명령은 표준 입력에서 토큰을 읽습니다.

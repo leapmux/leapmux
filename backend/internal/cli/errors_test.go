@@ -12,6 +12,8 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestExitCode(t *testing.T) {
@@ -196,11 +198,7 @@ func TestFromError(t *testing.T) {
 		assert.Equal(t, CodeInternal, FromError(asNilClassifier).Code)
 	})
 	t.Run("maps a refused dial to unavailable", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		addr := ln.Addr().String()
-		require.NoError(t, ln.Close())
-		_, dialErr := http.Get("http://" + addr + "/")
+		_, dialErr := http.Get("http://" + testutil.RefusedAddr + "/")
 		require.Error(t, dialErr)
 
 		got := FromError(fmt.Errorf("post the form: %w", dialErr))

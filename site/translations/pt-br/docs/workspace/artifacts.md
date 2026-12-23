@@ -1,14 +1,14 @@
 ---
-title: "Artifacts"
-description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artifact ou publique seus arquivos."
+title: "Artefatos"
+description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
 ---
 
-Um **artifact** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
+Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
 
-## Obter um artifact de um agente {#get-an-artifact-from-an-agent}
+## Obter um artefato de um agente {#get-an-artifact-from-an-agent}
 
 1. Peça um resultado que você queira guardar, por exemplo:
 
@@ -20,9 +20,9 @@ Um **artifact** é um resultado que você guarda, como um plano, um diagrama, um
 3. Leia o resultado e peça uma alteração ao agente.
 4. O agente publica uma nova versão. Um botão como **View Version 2** aparece no cabeçalho da aba. Clique nele para ver a nova versão.
 
-{{< screenshot src="interactive-artifacts" alt="Aba de artifact com um diagrama Mermaid. O cabeçalho tem o título, o menu de versões, Preview e Source, um link de volta para a mensagem e ícones para salvar, copiar o link, exportar e baixar." caption="Esta é uma aba de artifact. O menu de versões ao lado do título lista todas as versões." >}}
+{{< screenshot src="interactive-artifacts" alt="Aba de artefato com um diagrama Mermaid. O cabeçalho tem o título, o menu de versões, Preview e Source, um link de volta para a mensagem e ícones para salvar, copiar o link, exportar e baixar." caption="Esta é uma aba de artefato. O menu de versões ao lado do título lista todas as versões." >}}
 
-Os agentes aprendem a publicar artifacts por meio das [skills do LeapMux](/docs/cli/agent-skills/).
+Os agentes aprendem a publicar artefatos por meio das [skills do LeapMux](/docs/cli/agent-skills/).
 
 ### Guardar algo do chat {#keep-something-from-the-chat}
 
@@ -32,11 +32,11 @@ Um agente também pode desenhar diretamente na resposta. O LeapMux mostra diagra
 Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report.
 ```
 
-Para guardar o desenho, clique em **Turn into Artifact** nele. Quando uma resposta posterior tiver uma versão melhor, clique em **Add as Version…** nela e escolha o artifact ao qual ela pertence.
+Para guardar o desenho, clique em **Turn into Artifact** nele. Quando uma resposta posterior tiver uma versão melhor, clique em **Add as Version…** nela e escolha o artefato ao qual ela pertence.
 
 ### Guardar um arquivo ou uma página da web {#keep-a-file-or-a-web-page}
 
-- **Um arquivo:** Abra-o na seção **Files** e clique em **Save as Artifact**. Escolha **Save as New Artifact** ou, para adicioná-lo a um artifact existente, **Add as Version…**. Se você já salvou o mesmo arquivo antes, o menu também oferece diretamente a próxima versão. Em um diff, clique primeiro em **Working** ou **HEAD**.
+- **Um arquivo:** Abra-o na seção **Files** e clique em **Save as Artifact**. Escolha **Save as New Artifact** ou, para adicioná-lo a um artefato existente, **Add as Version…**. Se você já salvou o mesmo arquivo antes, o menu também oferece diretamente a próxima versão. Em um diff, clique primeiro em **Working** ou **HEAD**.
 - **Uma página da web:** Em uma [aba de navegador](/docs/workspace/browser/), escolha uma ação de salvamento no menu **More** (`⋯`). Um download, um quadro de uma gravação e um elemento que você selecionou também têm um botão para salvar.
 
 ## Ler e comparar {#read-and-compare}
@@ -47,13 +47,13 @@ Para guardar o desenho, clique em **Turn into Artifact** nele. Quando uma respos
 | CSV e TSV | Ler como tabela. Valores como `0042` mantêm os zeros |
 | Imagem e SVG | Ampliar, mover e comparar duas versões com **Compare** |
 | PDF | Navegar pelas páginas e ampliar |
-| HTML | Ver a página e rodar o script dela. Consulte [Artifacts HTML](#html-artifacts) |
+| HTML | Ver a página e rodar o script dela. Consulte [Artefatos HTML](#html-artifacts) |
 | Qualquer outro arquivo | Ver o nome e o tamanho e baixar o arquivo |
 
 - **Mudar a versão:** Abra o menu ao lado do título, como **Version 1**. A aba permanece na sua versão até que você escolha outra.
 - **Comparar duas imagens:** Clique em **Compare**, escolha a outra versão e selecione **Swipe**, **Overlay** ou **Split**. Esse botão aparece quando uma imagem ou um SVG tem duas versões.
 - **Ampliar uma imagem:** Mantenha `⌘` ou `Ctrl` pressionado e gire a roda do mouse, ou faça o gesto de pinça. Arraste para mover a imagem.
-- **Voltar ao chat:** Clique em **Message** para ver a mensagem que publicou o artifact.
+- **Voltar ao chat:** Clique em **Message** para ver a mensagem que publicou o artefato.
 
 Uma imagem animada começa como uma imagem estática. Para iniciar a animação, clique em **Play**. Quando o seu sistema pede movimento reduzido, o botão fica desativado.
 
@@ -82,30 +82,30 @@ Uma citação de uma página da web também informa ao agente que o texto é um 
 
 No celular, essas ações ficam no menu **More** (`⋯`).
 
-## Encontrar um artifact novamente {#find-an-artifact-again}
+## Encontrar um artefato novamente {#find-an-artifact-again}
 
-A seção **Artifacts** da barra lateral direita lista o que você guardou neste workspace. Para ver os artifacts de todos os workspaces, escolha **All**. Você pode pesquisar e filtrar por tipo e por máquina.
+A seção **Artifacts** da barra lateral direita lista o que você guardou neste workspace. Para ver os artefatos de todos os workspaces, escolha **All**. Você pode pesquisar e filtrar por tipo e por máquina.
 
-Para abrir a **Artifacts Library** com uma tabela que você pode ordenar, clique em **Expand to Tab**. Selecione linhas nela para ocultar vários artifacts de uma vez.
+Para abrir a **Artifacts Library** com uma tabela que você pode ordenar, clique em **Expand to Tab**. Selecione linhas nela para ocultar vários artefatos de uma vez.
 
 ### Ocultar e excluir {#hide-and-delete}
 
-Quando você fecha a aba de um artifact, ele permanece na lista. **Hide** o remove da lista, e **Undo**, na mensagem, o traz de volta. Mais tarde, ative **Show hidden** na biblioteca e clique em **Restore**. Os links no chat continuam funcionando.
+Quando você fecha a aba de um artefato, ele permanece na lista. **Hide** o remove da lista, e **Undo**, na mensagem, o traz de volta. Mais tarde, ative **Show hidden** na biblioteca e clique em **Restore**. Os links no chat continuam funcionando.
 
-O LeapMux exclui artifacts antigos para liberar espaço. Ele nunca exclui um artifact que uma mensagem ou uma aba aberta ainda usa; por isso, um artifact em um chat é mantido enquanto a mensagem dele existir. Duas regras se aplicam aos demais:
+O LeapMux exclui artefatos antigos para liberar espaço. Ele nunca exclui um artefato que uma mensagem ou uma aba aberta ainda usa; por isso, um artefato em um chat é mantido enquanto a mensagem dele existir. Duas regras se aplicam aos demais:
 
-- **Um artifact publicado por um agente:** O LeapMux pode excluí-lo 7 dias depois da última versão.
-- **Um artifact que você salvou ou que um terminal publicou:** Ele é mantido até que você o oculte. O LeapMux pode excluí-lo 7 dias depois que você o oculta.
+- **Um artefato publicado por um agente:** O LeapMux pode excluí-lo 7 dias depois da última versão.
+- **Um artefato que você salvou ou que um terminal publicou:** Ele é mantido até que você o oculte. O LeapMux pode excluí-lo 7 dias depois que você o oculta.
 
-## Artifacts HTML {#html-artifacts}
+## Artefatos HTML {#html-artifacts}
 
-Um artifact HTML é aberto como uma página sem scripts. Para rodar o script dela, clique em **Run Preview**; para encerrá-lo, clique em **Stop Preview**. O script roda em isolamento: ele não consegue acessar a rede, seus arquivos nem o LeapMux.
+Um artefato HTML é aberto como uma página sem scripts. Para rodar o script dela, clique em **Run Preview**; para encerrá-lo, clique em **Stop Preview**. O script roda em isolamento: ele não consegue acessar a rede, seus arquivos nem o LeapMux.
 
 A pré-visualização é compatível com uma parte do HTML, do CSS e do JavaScript. Quando a página precisa de mais, como um canvas, WebGL ou um arquivo externo, uma mensagem informa por que a pré-visualização tem uma aparência diferente ou não pode rodar o script.
 
 Nos dois casos, clique em **Open in Offline Browser Tab** na mensagem. Assim, a página roda em um navegador real, e um selo **Offline preview** mostra que a aba não tem conexão de rede. Nela, você também pode [apontar um elemento](/docs/workspace/browser/#ask-about-an-element) e enviá-lo a um agente.
 
-A referência da skill [Publicar um artifact](/skills/leapmux-artifacts/references/artifact-authoring.md) lista todos os recursos de HTML, CSS e script compatíveis.
+A referência da skill [Publicar um artefato](/skills/leapmux-artifacts/references/artifact-authoring.md) lista todos os recursos de HTML, CSS e script compatíveis.
 
 ## Publicar com um comando {#publish-from-a-command}
 
@@ -117,7 +117,7 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
    leapmux artifact publish plan.md --json
    ```
 
-   A resposta contém o `artifactId`. O artifact de um agente aparece como um cartão no chat. Um artifact de um terminal aparece na seção **Artifacts**.
+   A resposta contém o `artifactId`. O artefato de um agente aparece como um cartão no chat. Um artefato de um terminal aparece na seção **Artifacts**.
 
 2. Adicione uma versão depois de alterar o arquivo. Substitua `<artifact>` pelo `artifactId`.
 
@@ -125,7 +125,7 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
    leapmux artifact revise <artifact> plan.md --json
    ```
 
-3. Verifique o resultado. A lista mostra a última versão de cada artifact.
+3. Verifique o resultado. A lista mostra a última versão de cada artefato.
 
    ```sh
    leapmux artifact list --json
@@ -134,21 +134,21 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
 Três regras são úteis em um script:
 
 - **Título:** Uma imagem ou um arquivo binário não contém título. Informe um com `--title`, inclusive para cada nova versão.
-- **Autor:** Somente o agente ou o terminal que publicou um artifact pode adicionar uma versão a ele. Quando outro agente ou outro terminal roda `revise`, o LeapMux cria um novo artifact com a versão 1.
+- **Autor:** Somente o agente ou o terminal que publicou um artefato pode adicionar uma versão a ele. Quando outro agente ou outro terminal roda `revise`, o LeapMux cria um novo artefato com a versão 1.
 - **Duas gravações simultâneas:** Passe `--base-revision` com o `revisionId` da última resposta. Nesse caso, o comando falha se alguém tiver publicado uma versão depois da sua.
 
-Para ler da entrada padrão, use `--input -` e informe o tipo com `--kind`. Para obter os bytes de um artifact, rode `leapmux artifact get <artifact> --output <file>`. A [referência dos comandos de artifact](/docs/reference/commands/artifacts/) lista todas as opções.
+Para ler da entrada padrão, use `--input -` e informe o tipo com `--kind`. Para obter os bytes de um artefato, rode `leapmux artifact get <artifact> --output <file>`. A [referência dos comandos de artefato](/docs/reference/commands/artifacts/) lista todas as opções.
 
 ## Limites {#limits}
 
 | Item | Limite |
 | --- | --- |
-| Tamanho de um artifact | 10 MiB |
+| Tamanho de um artefato | 10 MiB |
 | Tabela CSV ou TSV | 2.000 linhas, 128 colunas e 20.000 células |
 | Imagem PNG, JPEG, GIF ou WebP | 8.192 pixels em cada lado e 16.777.216 pixels no total |
 
 ## Páginas relacionadas {#related}
 
-- [Resolver problemas de artifacts](/docs/troubleshooting/artifacts/): falha em uma publicação, tabela, link ou pré-visualização de HTML.
+- [Resolver problemas de artefatos](/docs/troubleshooting/artifacts/): falha em uma publicação, tabela, link ou pré-visualização de HTML.
 - [Arquivos e diffs](/docs/workspace/files-and-diffs/): abra e salve um arquivo.
 - [Modelo de confiança](/docs/security/trust-model/): onde o conteúdo fica e quem pode lê-lo.

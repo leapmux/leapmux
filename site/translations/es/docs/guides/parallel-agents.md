@@ -28,7 +28,7 @@ El ejemplo añade un límite de frecuencia al inicio de sesión de un servicio w
    Add a rate limit to the login endpoint. Change only src/ and test/. Install the dependencies first. Run npm test, and do not commit.
    ```
 
-   El agente se inicia en segundo plano, y el launcher permanece abierto.
+   El agente se inicia en segundo plano, y el lanzador permanece abierto.
 6. Escriba `rate-limit-docs` en **Branch name**, seleccione Codex, escriba la segunda tarea y haga clic en **Send**:
 
    ```text

@@ -138,8 +138,13 @@ test.describe('Branch context menu', () => {
     const refreshedBin = join(root, 'refreshed-bin')
     for (const directory of [initialBin, refreshedBin])
       mkdirSync(directory)
+    const starts = join(root, 'starts')
+    writeFileSync(starts, '')
+    const startedCommands = () => [
+      ...new Set(readFileSync(starts, 'utf8').split('\n').filter(Boolean)),
+    ].sort()
     const createExecutable = (directory: string, name: string) =>
-      writeFileSync(join(directory, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      writeFileSync(join(directory, name), `#!/bin/sh\nprintf '%s\\n' ${name} >> ${quotePosixShellArgument(starts)}\nexit 0\n`, { mode: 0o755 })
     createExecutable(initialBin, 'codex')
     // The missing script override below keeps ZCode unavailable even if the host
     // has the desktop bundle. It also takes precedence over a launcher on PATH.
@@ -193,10 +198,19 @@ test.describe('Branch context menu', () => {
       await expect(options).toHaveCount(1)
 
       setProfilePath(refreshedBin)
-      const refresh = page.getByRole('button', { name: 'Refresh Available Agents' })
+      const refresh = page.getByRole('button', { name: 'Refresh Agents and Models' })
+      expect(startedCommands()).toEqual([])
       await refresh.click()
       await expect(refresh).toBeEnabled()
       await expect(options).toHaveCount(refreshedCommands.length)
+      // One click also asks each agent for its models. Command Code reads them
+      // from its files, so its command does not start.
+      await expect.poll(startedCommands).toEqual(refreshedCommands
+        .filter(command => command !== PROVIDER_EXECUTABLES[AgentProvider.COMMAND_CODE][0])
+        .sort())
+      // Each start scans the shell, so the scan counts below need all of them to end.
+      await expect(page.locator('[data-testid^="launcher-provider-refresh-"]:visible')).toHaveCount(refreshedCommands.length)
+      await expect(page.locator('[data-testid^="launcher-provider-refresh-"][data-refreshing="true"]')).toHaveCount(0)
       await page.keyboard.press('Escape')
       await closeDraftTab(page)
 

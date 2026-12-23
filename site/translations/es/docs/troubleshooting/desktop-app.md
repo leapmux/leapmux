@@ -3,7 +3,7 @@ title: "Resolver problemas de LeapMux Desktop"
 description: "Soluciones cuando Connect sigue desactivado, la pantalla de inicio muestra un error, los agentes se detienen con la ventana o falta el comando leapmux."
 type: docs
 weight: 1
-source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
+source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
 ---
 
 Esta página le ayuda cuando LeapMux Desktop no se inicia, no se conecta o detiene sus agentes. Haga todas las comprobaciones en el equipo que presenta el problema.
@@ -34,7 +34,7 @@ leapmux daemon solo status
 
 Después, elija una de estas opciones:
 
-- **Conservar la instancia en ejecución.** Seleccione **Distributed** en la pantalla de inicio, escriba `http://127.0.0.1:4327`, haga clic en **Connect** e inicie sesión. También puede abrir esta dirección en un navegador web. Verá los mismos workspaces.
+- **Conservar la instancia en ejecución.** Seleccione **Distributed** en la pantalla de inicio, escriba `http://127.0.0.1:4327`, haga clic en **Connect** e inicie sesión. También puede abrir esta dirección en un navegador web. Verá los mismos espacios de trabajo.
 - **Usar LeapMux Desktop.** Esto detiene los agentes y las terminales de la instancia en ejecución. Ejecute estos dos comandos y vuelva a hacer clic en **Connect**:
 
   ```sh
@@ -80,11 +80,11 @@ Sus conversaciones no se han perdido. Abra LeapMux Desktop y seleccione la pesta
 
 Hasta que aparezca el icono, al cerrar la ventana también se cierra LeapMux Desktop.
 
-## El launcher muestra “No agents available” {#the-launcher-shows-no-agents-available}
+## El lanzador muestra “No agents available” {#the-launcher-shows-no-agents-available}
 
-El launcher es el formulario que abre una pestaña. LeapMux Desktop no instala agentes. Encuentra los agentes que funcionan en su propio shell en este equipo. En Windows, este shell es PowerShell, por lo que LeapMux no encuentra un agente que usted instaló solo en WSL.
+El lanzador es el formulario que abre una pestaña. LeapMux Desktop no instala agentes. Encuentra los agentes que funcionan en su propio shell en este equipo. En Windows, este shell es PowerShell, por lo que LeapMux no encuentra un agente que usted instaló solo en WSL.
 
-Abra una pestaña de terminal en LeapMux e inicie allí su agente, por ejemplo con `claude`. Si funciona, haga clic en **Refresh Available Agents** en el menú de agentes del launcher. Si el shell no encuentra el comando, consulte [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/).
+Abra una pestaña de terminal en LeapMux e inicie allí su agente, por ejemplo con `claude`. Si funciona, haga clic en **Refresh Agents and Models** en el menú de agentes del lanzador. Si el shell no encuentra el comando, consulte [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/).
 
 ## Una terminal indica que no se encuentra `leapmux` {#a-terminal-says-that-leapmux-is-not-found}
 

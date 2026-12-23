@@ -193,7 +193,7 @@ LeapMux 未能在 3 分钟内停止。关闭过程可能仍在继续。
 
 `solo` 模式仅在容器内部监听。如需在一个容器中运行 Hub 和 Worker，请使用 `LEAPMUX_MODE=dev`。如果模式为 `hub` 或 `dev`，请使用 `docker ps` 确认该端口已发布，例如 `127.0.0.1:4327->4327/tcp`。此示例中的端口只响应来自同一机器的请求。
 
-### Launcher 显示“No agents available” {#the-launcher-shows-no-agents-available}
+### 启动器显示“No agents available” {#the-launcher-shows-no-agents-available}
 
 官方镜像不包含任何编程智能体。请[构建添加了编程智能体的镜像](/docs/self-hosting/containers/#add-a-coding-agent)。
 
@@ -216,7 +216,7 @@ storage:
 docker exec --user leapmux <container> leapmux daemon worker status
 ```
 
-### 新容器中没有原来的账户和 workspace {#the-accounts-and-workspaces-are-gone-in-the-new-container}
+### 新容器中没有原来的账户和工作空间 {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
 新容器使用了另一个卷，或者没有使用卷。`docker inspect <container>` 会在 `Mounts` 下方显示卷。请将旧卷挂载到 `/home/leapmux`，然后重新启动容器。
 

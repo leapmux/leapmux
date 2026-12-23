@@ -32,7 +32,7 @@ LeapMux Desktop과 `leapmux up`은 모두 Solo 모드를 사용합니다. 인터
 
 평소 작업하는 컴퓨터에는 LeapMux Desktop을 선택하세요. 홈 서버처럼 아무도 로그인하지 않은 상태에서도 에이전트가 실행되어야 하는 컴퓨터에는 `leapmux up`을 선택하세요. 자세한 비교는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
 
-두 방식은 같은 폴더에 데이터를 저장하므로 workspace가 같으며, 한 번에 하나만 실행할 수 있습니다. `leapmux up`을 실행하기 전에 LeapMux Desktop을 종료하세요. `leapmux up`을 데스크톱 창에서 사용하려면 시작 화면에서 **Distributed**를 선택하고 `http://127.0.0.1:4327`을 입력하세요.
+두 방식은 같은 폴더에 데이터를 저장하므로 워크스페이스가 같으며, 한 번에 하나만 실행할 수 있습니다. `leapmux up`을 실행하기 전에 LeapMux Desktop을 종료하세요. `leapmux up`을 데스크톱 창에서 사용하려면 시작 화면에서 **Distributed**를 선택하고 `http://127.0.0.1:4327`을 입력하세요.
 
 `leapmux up`은 서비스를 설치합니다. 이 서비스는 로그인할 때마다, 또는 컴퓨터가 시작될 때마다 다시 시작됩니다. 다시 LeapMux Desktop만 사용하려면 먼저 [이 서비스를 제거하세요](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up).
 
@@ -64,19 +64,19 @@ LeapMux Desktop은 Hub에 연결된 상태에서도 내 컴퓨터에서 에이�
 
 ## 휴대폰이나 두 번째 컴퓨터 {#a-phone-or-a-second-computer}
 
-같은 Hub에 접속하는 모든 기기에는 같은 workspace가 표시됩니다.
+같은 Hub에 접속하는 모든 기기에는 같은 워크스페이스가 표시됩니다.
 
 - **Solo 구성:** 비밀번호를 설정하고, LeapMux가 네트워크 주소에서 연결을 받도록 설정하세요. 설정 방법과 보안 규칙은 [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)에 나와 있습니다.
 - **서버의 Hub:** 기기의 브라우저에서 Hub의 주소를 열고 로그인하세요.
 
 ## 팀 {#a-team}
 
-서버에서 Hub 하나를 실행하세요. 사람마다 계정을 하나씩 받고, 각자 사용할 컴퓨터를 추가합니다. LeapMux는 계정을 서로 분리합니다. 누구도 다른 사람의 workspace, 에이전트, 터미널을 볼 수 없으며, 이를 공유하는 방법도 없습니다.
+서버에서 Hub 하나를 실행하세요. 사람마다 계정을 하나씩 받고, 각자 사용할 컴퓨터를 추가합니다. LeapMux는 계정을 서로 분리합니다. 누구도 다른 사람의 워크스페이스, 에이전트, 터미널을 볼 수 없으며, 이를 공유하는 방법도 없습니다.
 
 1. [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/)부터 시작하세요.
 2. 다른 사람이 사용하기 전에 [운영 환경 점검 목록](/docs/self-hosting/production-checklist/)을 확인하세요.
 
-새 Hub는 비어 있습니다. Solo 구성의 workspace는 새 Hub로 옮겨지지 않습니다.
+새 Hub는 비어 있습니다. Solo 구성의 워크스페이스는 새 Hub로 옮겨지지 않습니다.
 
 테스트를 하거나 모든 것을 컨테이너 하나에 담아야 할 때는 `dev` 모드를 사용할 수 있습니다. 이 모드에서는 Hub와 Worker가 함께 실행되며, 계정과 로그인도 사용합니다. [실행 모드](/docs/self-hosting/run-modes/)를 참고하세요.
 

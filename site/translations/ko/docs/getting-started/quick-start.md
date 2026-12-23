@@ -1,6 +1,6 @@
 ---
 title: "빠른 시작"
-description: "LeapMux를 설치하고, 약 5분 만에 코딩 에이전트 두 개를 각자의 git worktree에서 나란히 실행합니다. 그런 다음 변경 사항을 검토하고 작업을 마무리합니다."
+description: "LeapMux를 설치하고, 약 5분 만에 코딩 에이전트 두 개를 각자의 git 워크트리에서 나란히 실행합니다. 그런 다음 변경 사항을 검토하고 작업을 마무리합니다."
 type: docs
 weight: 2
 source_blob: ee060b110235651559c14daf158847e0725ef13b
@@ -78,7 +78,7 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
 {{< /tab >}}
 {{< /tabs >}}
 
-이제 **Start a Workspace** 제목과 그 아래의 양식이 보입니다. 문서에서는 이 양식을 launcher라고 부릅니다.
+이제 **Start a Workspace** 제목과 그 아래의 양식이 보입니다. 문서에서는 이 양식을 런처라고 부릅니다.
 
 ### 첫 번째 에이전트 시작하기 {#start-the-first-agent}
 
@@ -97,9 +97,9 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-채팅이 열리고 에이전트가 파일을 읽기 시작합니다. 왼쪽 사이드바에는 탭을 담은 새 workspace가 표시됩니다. workspace와 에이전트의 이름은 `Agent Gabe`처럼 LeapMux가 정합니다.
+채팅이 열리고 에이전트가 파일을 읽기 시작합니다. 왼쪽 사이드바에는 탭을 담은 새 워크스페이스가 표시됩니다. 워크스페이스와 에이전트의 이름은 `Agent Gabe`처럼 LeapMux가 정합니다.
 
-worktree는 같은 저장소의 또 다른 폴더이며, 자체 브랜치를 사용합니다. LeapMux는 저장소 옆의 `<repository>-worktrees/explore`에 worktree를 만듭니다.
+워크트리는 같은 저장소의 또 다른 폴더이며, 자체 브랜치를 사용합니다. LeapMux는 저장소 옆의 `<repository>-worktrees/explore`에 워크트리를 만듭니다.
 
 다음 두 가지가 표시되면 답해 주세요.
 
@@ -121,17 +121,17 @@ worktree는 같은 저장소의 또 다른 폴더이며, 자체 브랜치를 사
 
 ### 두 에이전트를 나란히 표시하기 {#show-both-agents-side-by-side}
 
-1. 탭 표시줄의 오른쪽 끝에서 **Split Vertically**(열이 두 개인 아이콘)를 클릭하세요. 오른쪽에 비어 있는 새 tile이 열립니다. tile은 창의 한 구역으로, 자체 탭 표시줄이 있습니다.
-2. 두 번째 에이전트의 탭을 새 tile의 탭 표시줄로 드래그하세요.
+1. 탭 표시줄의 오른쪽 끝에서 **Split Vertically**(열이 두 개인 아이콘)를 클릭하세요. 오른쪽에 비어 있는 새 타일이 열립니다. 타일은 창의 한 구역으로, 자체 탭 표시줄이 있습니다.
+2. 두 번째 에이전트의 탭을 새 타일의 탭 표시줄로 드래그하세요.
 
-{{< screenshot src="quick-start-split" alt="tile이 두 개 있는 LeapMux 창. 왼쪽에서는 첫 번째 에이전트가 저장소를 설명하고, 오른쪽에서는 두 번째 에이전트가 README 파일의 변경 사항을 보여 줍니다." caption="저장소 하나에서 작업하는 두 에이전트입니다. 각각 별도의 tile, 폴더, 브랜치를 사용합니다." >}}
+{{< screenshot src="quick-start-split" alt="타일이 두 개 있는 LeapMux 창. 왼쪽에서는 첫 번째 에이전트가 저장소를 설명하고, 오른쪽에서는 두 번째 에이전트가 README 파일의 변경 사항을 보여 줍니다." caption="저장소 하나에서 작업하는 두 에이전트입니다. 각각 별도의 타일, 폴더, 브랜치를 사용합니다." >}}
 
-창 아래쪽의 메시지 입력란은 마지막으로 클릭한 채팅의 입력란입니다. 문서에서는 이 메시지 입력란을 composer라고 부릅니다.
+창 아래쪽의 메시지 입력란은 마지막으로 클릭한 채팅의 입력란입니다. 문서에서는 이 메시지 입력란을 컴포저라고 부릅니다.
 
 ### 변경 사항 검토하기 {#review-the-change}
 
 1. 두 번째 에이전트의 답변 아래에 "Turn ended" 줄이 표시될 때까지 기다린 다음, 그 채팅을 클릭하세요.
-2. 오른쪽 사이드바의 **Files** 아래에서 **Changed**를 선택하세요. 이 worktree의 마지막 커밋과 다른 파일이 목록에 표시됩니다.
+2. 오른쪽 사이드바의 **Files** 아래에서 **Changed**를 선택하세요. 이 워크트리의 마지막 커밋과 다른 파일이 목록에 표시됩니다.
 3. README 파일을 클릭하세요. 파일이 새 탭에서 열려 채팅을 가리며, 탭에는 이전 텍스트와 새 텍스트가 표시됩니다.
 
 고칠 점이 있으면 에이전트의 탭을 클릭해 채팅으로 돌아간 다음 메시지를 보내세요. [diff의 줄에 메모를 붙여 보낼](/docs/guides/review-a-change/) 수도 있습니다.
@@ -144,7 +144,7 @@ worktree는 같은 저장소의 또 다른 폴더이며, 자체 브랜치를 사
    Commit your change with a clear message.
    ```
 
-2. "Turn ended"가 다시 표시되면 README 파일의 탭을 닫은 다음 에이전트의 탭을 닫으세요. 이 worktree를 사용하는 다른 탭이 없으므로 **Close Last Tab** 대화 상자가 열립니다.
+2. "Turn ended"가 다시 표시되면 README 파일의 탭을 닫은 다음 에이전트의 탭을 닫으세요. 이 워크트리를 사용하는 다른 탭이 없으므로 **Close Last Tab** 대화 상자가 열립니다.
 3. 대화 상자에 **Push**가 있으면 클릭해 브랜치를 `origin`으로 보내세요. 대화 상자는 열린 상태로 유지됩니다.
 4. 다음 버튼 중 하나를 클릭하고, 한 번 더 클릭해 확인하세요.
    - **Close Anyway**는 폴더와 브랜치를 디스크에 남겨 둡니다.
@@ -169,7 +169,7 @@ LeapMux를 다시 시작하면 탭과 대화가 복원됩니다. 모든 경우�
 - **사용하는 에이전트가 목록에 없거나 "No agents available"이 표시되는 경우:** 새 터미널 창에서 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 메시지 입력란 아래의 에이전트 메뉴를 열고, 목록 위쪽의 새로 고침 버튼을 클릭하세요. 더 확인할 사항은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에 있습니다.
 - **브랜치 버튼이 나타나지 않는 경우:** 선택한 폴더가 Git 저장소의 최상위 폴더가 아닙니다. `.git`이 있는 폴더를 선택하세요.
 - **Mac에서 Connect를 클릭할 수 없는 경우:** LeapMux에 아직 전체 디스크 접근 권한(Full Disk Access)이 없습니다. macOS 탭의 3단계를 다시 진행하세요.
-- **에이전트가 프로젝트를 빌드하거나 테스트하지 못하는 경우:** 새 worktree에는 마지막 커밋의 파일만 있으므로 `node_modules` 폴더와 `.env` 파일이 없습니다. [새 worktree 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에서 에이전트에 이를 추가해 달라고 요청하는 메시지를 확인할 수 있습니다.
+- **에이전트가 프로젝트를 빌드하거나 테스트하지 못하는 경우:** 새 워크트리에는 마지막 커밋의 파일만 있으므로 `node_modules` 폴더와 `.env` 파일이 없습니다. [새 워크트리 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에서 에이전트에 이를 추가해 달라고 요청하는 메시지를 확인할 수 있습니다.
 
 ## 다음 단계 {#next-steps}
 

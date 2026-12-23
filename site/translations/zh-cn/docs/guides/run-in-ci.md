@@ -18,7 +18,7 @@ source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
   - Claude Code，已安装并登录
   - 位于 `/srv/app` 的仓库克隆，在其中运行 `git fetch` 不需要密码
   - 文件夹 `/srv/ci`，运行 LeapMux 的账户可以写入其中
-- 一个标题为 `CI` 的 workspace，由您使用拥有 `build-box` 的账户在应用中创建。
+- 一个标题为 `CI` 的工作空间，由您使用拥有 `build-box` 的账户在应用中创建。
 
 {{< callout type="warning" >}}
 该作业会以您的权限在您的机器上运行命令。请仅将其用于您信任的人的提交，切勿用于来自 fork 仓库的拉取请求。
@@ -26,7 +26,7 @@ source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
 
 ## 1. 创建令牌 {#1-create-a-token}
 
-令牌属于一个账户，并且只能访问该账户的 Worker 和 workspace。Hub 的管理员为拥有 `build-box` 的账户创建令牌。在本示例中，该账户是 `alice`。
+令牌属于一个账户，并且只能访问该账户的 Worker 和工作空间。Hub 的管理员为拥有 `build-box` 的账户创建令牌。在本示例中，该账户是 `alice`。
 
 在一台装有网页浏览器、`leapmux` 命令和 `jq` 的电脑上，管理员在 LeapMux 之外的新终端窗口中运行以下命令：
 
@@ -121,7 +121,7 @@ jobs:
           leapmux worker exec "$WORKER" --dir "$REPO" -- git worktree remove --force "$CHECKOUT"
 ```
 
-推送一个分支。该作业会显示测试的输出，以及 JSON 格式的审查结果。智能体工作期间，您还会在 workspace `CI` 中看到它的标签页。
+推送一个分支。该作业会显示测试的输出，以及 JSON 格式的审查结果。智能体工作期间，您还会在工作空间 `CI` 中看到它的标签页。
 
 ## 作业的工作原理 {#how-the-job-works}
 
@@ -138,8 +138,8 @@ jobs:
 | 退出码 | 原因 | 处理方法 |
 | --- | --- | --- |
 | 3 | 令牌已过期、已被撤销，或者缺少某项权限。 | 创建新的令牌。 |
-| 4 | 令牌的账户没有 Worker `build-box`，或者没有 workspace `CI`。 | 检查名称和账户。 |
-| 6 | 智能体提出了问题、等待超时，或者没有符合 schema 的回复。 | 在作业运行期间打开 workspace `CI` 中的标签页，或者为智能体提供更明确的任务。 |
+| 4 | 令牌的账户没有 Worker `build-box`，或者没有工作空间 `CI`。 | 检查名称和账户。 |
+| 6 | 智能体提出了问题、等待超时，或者没有符合 schema 的回复。 | 在作业运行期间打开工作空间 `CI` 中的标签页，或者为智能体提供更明确的任务。 |
 | 7 | Worker 处于离线状态。 | 启动 Worker，然后再次运行作业。 |
 
 - **错误为 `version_mismatch`：**\ 该作业会安装最新版本的 LeapMux，而您的 Hub 或 `build-box` 使用的是较旧的版本。请[升级两者](/docs/self-hosting/upgrade-backup-remove/)。如需让作业使用与 Hub 相同的版本，请为安装脚本设置 [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command)。预发布版在出现三个更新的预发布版后就会消失，因此只有使用稳定版时，这种方法才能长期有效。

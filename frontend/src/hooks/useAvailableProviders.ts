@@ -2,9 +2,10 @@ import type { Accessor } from 'solid-js'
 import type { AgentProvider, AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createEffect, createMemo, on, onCleanup, untrack, useContext } from 'solid-js'
 import { createStore } from 'solid-js/store'
+import { isDisconnectError } from '~/api/workerErrors'
 import { workerAgent } from '~/api/workerRpc'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
+import { showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { createStableContext } from '~/lib/createStableContext'
 
 interface WorkerProviders {
@@ -12,9 +13,15 @@ interface WorkerProviders {
   request: AbortController | undefined
 }
 
+interface CatalogRefreshFailure {
+  provider: AgentProvider
+  error: unknown
+}
+
 interface CatalogRefreshRequest {
   controller: AbortController
-  promise: Promise<void>
+  /** Never rejects. Undefined when the refresh succeeded or was canceled. */
+  outcome: Promise<CatalogRefreshFailure | undefined>
 }
 
 interface CatalogOverlay {
@@ -60,14 +67,15 @@ export function createAvailableProvidersStore() {
     observers.clear()
   })
 
-  const scan = async (workerId: string, refresh: boolean): Promise<void> => {
+  /** Resolves to the new list, or to undefined when this scan failed, was canceled, or did not run. */
+  const scan = async (workerId: string, refresh: boolean): Promise<AvailableAgentProvider[] | undefined> => {
     if (!workerId || disposed)
-      return
+      return undefined
 
     const previous = untrack(() => workers[workerId])
     if (previous?.request) {
       if (!refresh)
-        return
+        return undefined
       previous.request.abort()
     }
     const scanSeq = ++seq
@@ -86,11 +94,11 @@ export function createAvailableProvidersStore() {
         setWorkers(workerId, 'request', undefined)
         showWarnToastUnlessDisconnected('Could not load the available agents', error)
       }
-      return
+      return undefined
     }
 
     if (request.signal.aborted || disposed)
-      return
+      return undefined
 
     // Overlay any per-provider catalog refresh that finished after this scan
     // started, and prune older overlays now superseded by this scan.
@@ -107,18 +115,24 @@ export function createAvailableProvidersStore() {
         catalogOverlays.delete(workerId)
     }
     setWorkers(workerId, { records: merged, request: undefined })
+    return merged
   }
 
-  const refreshProviderCatalog = (workerId: string, provider: AgentProvider): Promise<void> => {
+  /**
+   * Refresh one catalog, or join the refresh of it that is in flight. Only the
+   * call that started the request receives its failure, so that two callers
+   * never report the same failure twice.
+   */
+  const requestCatalog = (workerId: string, provider: AgentProvider): Promise<CatalogRefreshFailure | undefined> => {
     if (!workerId || disposed)
-      return Promise.resolve()
+      return Promise.resolve(undefined)
     const key = catalogRefreshKey(workerId, provider)
     const inFlight = catalogRequests.get(key)
     if (inFlight)
-      return inFlight.promise
+      return inFlight.outcome.then(() => undefined)
 
     const controller = new AbortController()
-    const promise = (async () => {
+    const outcome = (async (): Promise<CatalogRefreshFailure | undefined> => {
       try {
         const response = await workerAgent.refreshProviderOptionCatalog(
           workerId,
@@ -127,7 +141,7 @@ export function createAvailableProvidersStore() {
         )
         const updated = response.provider
         if (controller.signal.aborted || disposed || !updated)
-          return
+          return undefined
         const overlaySeq = ++seq
         let overlays = catalogOverlays.get(workerId)
         if (!overlays) {
@@ -144,14 +158,12 @@ export function createAvailableProvidersStore() {
           // Avoid publishing a 1-element list before the full worker scan loads.
           void scan(workerId, false)
         }
+        return undefined
       }
       catch (error) {
-        if (!controller.signal.aborted && !disposed) {
-          showWarnToastUnlessDisconnected(
-            `Failed to refresh ${agentProviderLabel(provider)} models`,
-            error,
-          )
-        }
+        return controller.signal.aborted || disposed
+          ? undefined
+          : { provider, error }
       }
       finally {
         if (catalogRequests.get(key)?.controller === controller)
@@ -161,9 +173,39 @@ export function createAvailableProvidersStore() {
       }
     })()
 
-    catalogRequests.set(key, { controller, promise })
+    catalogRequests.set(key, { controller, outcome })
     setRefreshingCatalogs(key, true)
-    return promise
+    return outcome
+  }
+
+  const refreshProviderCatalog = async (workerId: string, provider: AgentProvider): Promise<void> => {
+    const failure = await requestCatalog(workerId, provider)
+    if (failure)
+      showWarnToastUnlessDisconnected(`Failed to refresh ${agentProviderLabel(provider)} models`, failure.error)
+  }
+
+  /**
+   * Scan the worker for its providers, then refresh the catalog of each one
+   * that has a live catalog. The scan comes first, so that the refresh covers a
+   * new provider and skips a removed one. All requests start together, because
+   * the Worker limits how many catalogs it probes at once.
+   */
+  const refreshWithCatalogs = async (workerId: string): Promise<void> => {
+    const discovered = await scan(workerId, true)
+    if (!discovered)
+      return
+    const outcomes = await Promise.all(discovered
+      .filter(record => record.supportsCatalogRefresh)
+      .map(record => requestCatalog(workerId, record.provider)))
+    const failures = outcomes.flatMap(failure => failure && !isDisconnectError(failure.error)
+      ? [failure]
+      : [])
+    if (failures.length === 0)
+      return
+    // One toast for all of them: an agent that is not signed in fails on every
+    // refresh, and a toast for each such agent would bury the others.
+    const labels = failures.map(failure => agentProviderLabel(failure.provider))
+    showWarnToastWithLoggedCause(`Could not refresh the models of ${new Intl.ListFormat('en').format(labels)}`, failures)
   }
 
   const observe = (workerId: string): (() => void) => {
@@ -202,6 +244,7 @@ export function createAvailableProvidersStore() {
     observe,
     refresh: (workerId: string) => scan(workerId, true),
     refreshProviderCatalog,
+    refreshWithCatalogs,
   }
 }
 
@@ -228,5 +271,6 @@ export function useAvailableProviders(
     refresh: () => store.refresh(selectedWorkerId()),
     refreshingProvider: (provider: AgentProvider) => store.refreshingProvider(selectedWorkerId(), provider),
     refreshProviderCatalog: (provider: AgentProvider) => store.refreshProviderCatalog(selectedWorkerId(), provider),
+    refreshWithCatalogs: () => store.refreshWithCatalogs(selectedWorkerId()),
   }
 }

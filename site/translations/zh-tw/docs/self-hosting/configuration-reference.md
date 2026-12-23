@@ -121,7 +121,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | --- | --- | --- | --- |
 | `relay_bytes` | 網頁應用程式與桌面應用程式 | 12.5% | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
 | `worker_bytes` | Worker | 6.25% | Hub 會關閉待傳送資料最多的加密連線。用戶端會重新建立該加密連線。 |
-| `userevents_bytes` | Workspace 與分頁的即時更新 | 6.25% | Hub 會關閉無法接收更新的連線。用戶端會重新連線，並取得完整狀態。 |
+| `userevents_bytes` | 工作空間與分頁的即時更新 | 6.25% | Hub 會關閉無法接收更新的連線。用戶端會重新連線，並取得完整狀態。 |
 
 每個比例對應的額度最多為 8 GiB。計算可用記憶體時，Hub 會優先採用變數 `GOMEMLIMIT`，其次是所在容器的限制，最後才是機器的記憶體。每次啟動時，Hub 都會將這些額度寫入記錄檔。
 
@@ -135,7 +135,7 @@ leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
 leapmux daemon hub restart
 ```
 
-如果帳號的 workspace 與分頁數量非常多，其狀態可能過大而無法傳送。上限為 16 MiB，沒有任何設定可以變更。超過上限時，Hub 會拒絕連線。請關閉該帳號的分頁，並刪除其 workspace。
+如果帳號的工作空間與分頁數量非常多，其狀態可能過大而無法傳送。上限為 16 MiB，沒有任何設定可以變更。超過上限時，Hub 會拒絕連線。請關閉該帳號的分頁，並刪除其工作空間。
 
 ### 速率限制 {#rate-limits}
 

@@ -94,7 +94,7 @@ Ein Argument wie `<agent>`, `<terminal>`, `<workspace>` oder `<worker>` hat eine
 | Titel oder Name | `tests` | Der Tab, der Workspace oder der Worker mit diesem Titel oder Namen. Groß- und Kleinschreibung spielen keine Rolle. |
 | `id:`, `title:` oder `name:` | `name:build-box` | Nur eine ID, der genaue Titel eines Tabs oder eines Workspaces oder der genaue Name eines Workers. Verwenden Sie diese Form in einem Skript. |
 | `ssh:<host>` | `ssh:gpu-box` | Ein Rechner [über SSH](/docs/cli/remote-commands/#use-a-machine-over-ssh) |
-| `self` | `self` | In einem Tab: der Tab selbst oder seine Tile, sein Workspace oder sein Worker |
+| `self` | `self` | In einem Tab: der Tab selbst oder seine Kachel, sein Workspace oder sein Worker |
 | `parent`, `children` | `children` | Im Tab eines Agents: der Agent, der ihn gestartet hat, oder die Agents, die er gestartet hat |
 
 Wenn ein Titel zu mehreren Tabs passt, ändert der Befehl nichts und listet die Tabs auf. Verwenden Sie dann die ID oder fügen Sie `--workspace <workspace>` hinzu.
@@ -138,7 +138,7 @@ Vier Prüfungen schützen Ihre Arbeit vor einem falschen Befehl. Die Fehlermeldu
 
 | Der Befehl würde | Exit-Code | Trotzdem ausführen |
 | --- | --- | --- |
-| Den Tab, die Tile, das Fenster oder den Workspace schließen, in dem er läuft | 5 | `--allow-self` |
+| Den Tab, die Kachel, das Fenster oder den Workspace schließen, in dem er läuft | 5 | `--allow-self` |
 | Einen Tab schließen oder neu starten, in dem gerade etwas läuft | 5 | `--allow-busy` |
 | Den letzten Tab eines Worktrees schließen oder den letzten Tab eines Branches mit Änderungen, die es sonst nirgends gibt | 2 | `--worktree keep`, `push` oder `discard` |
 | Commits löschen, die es sonst nirgends gibt, oder einen Worktree mit nicht committeten Änderungen löschen | 5, oder 2 bei `--worktree discard` | `--force` |
@@ -147,7 +147,7 @@ Vier Prüfungen schützen Ihre Arbeit vor einem falschen Befehl. Die Fehlermeldu
 - `git branch delete`, `worktree remove` und `--worktree discard` geben die Commit-ID aus, die der gelöschte Branch hatte, und den Befehl, der den Branch wiederherstellt.
 - Wenn Sie einen Tab schließen, werden auch seine untergeordneten Tabs geschlossen, selbst auf anderen Rechnern. Ein Befehl, der auch untergeordnete Tabs schließt, akzeptiert nur `--worktree keep`.
 
-In einem Tab verwendet ein Befehl, der nur liest, den Tab selbst, wenn Sie kein Ziel angeben. Ein Befehl, der einen Agent, ein Terminal, einen Tab, eine Tile oder einen Workspace ändert, benötigt immer ein Ziel.
+In einem Tab verwendet ein Befehl, der nur liest, den Tab selbst, wenn Sie kein Ziel angeben. Ein Befehl, der einen Agent, ein Terminal, einen Tab, eine Kachel oder einen Workspace ändert, benötigt immer ein Ziel.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

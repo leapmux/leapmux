@@ -41,11 +41,11 @@ worktree 只隔离文件，并不是沙盒。智能体以您的操作系统账�
 
 ### 更改模式 {#change-the-mode}
 
-- **启动之前：**\ 在 launcher 的消息输入框下方选择模式。如果那里没有显示模式，请打开 **More Agent Options**（**…**）。该菜单还包含 **Smart permissions** 和 **Bypass permissions**。
+- **启动之前：**\ 在启动器的消息输入框下方选择模式。如果那里没有显示模式，请打开 **More Agent Options**（**…**）。该菜单还包含 **Smart permissions** 和 **Bypass permissions**。
 - **会话期间：**\ 在 composer 下方的状态栏中选择模式，或打开 **+** 菜单。
 - **Plan 模式：**\ 像其他模式一样选择，或在 composer 中按 `Shift+Tab`。该按键不适用于 Qoder CLI、Hermes 和 Pi。对于 Hermes，请输入 `/plan` 和任务内容。Pi 需要安装[扩展](/agents/pi/)才能使用 `/plan` 命令。
 
-对于某些智能体，模式只说明智能体的工作方式，何时询问则由第二项设置决定。[启动模式表](#what-a-new-agent-can-do)在模式之后列出了该设置，例如 Grok Build 的 **Approvals**。在 launcher 中，该设置位于 **…** 下；在会话期间，它位于 **+** 菜单中。状态栏只显示模式，因此不会告诉您这类智能体是否启用了 **Bypass permissions**。
+对于某些智能体，模式只说明智能体的工作方式，何时询问则由第二项设置决定。[启动模式表](#what-a-new-agent-can-do)在模式之后列出了该设置，例如 Grok Build 的 **Approvals**。在启动器中，该设置位于 **…** 下；在会话期间，它位于 **+** 菜单中。状态栏只显示模式，因此不会告诉您这类智能体是否启用了 **Bypass permissions**。
 
 如需退出 **Bypass permissions**，请更改决定智能体何时询问的设置。对于大多数智能体，该设置就是模式。对于有第二项设置的智能体，仅更改模式是不够的，还需要更改第二项设置。在 Codex 中，请更改 **Approval Policy**，同时更改 **Permissions**。
 
@@ -128,7 +128,7 @@ leapmux agent deny <agent> --message "Run the unit tests only"
 
 - **开启 Clear Context 后，LeapMux 不发送您的批准：**\ LeapMux 无法读取智能体的计划。如果以新的上下文开始工作，其中不会包含该计划。请关闭 **Clear Context**，然后重新批准计划。
 - **没有 Smart permissions：**\ 您的智能体不提供该选项，或者您的账户或其管理员不允许使用。
-- **智能体没有继续，也看不到审批请求：**\ 可能有另一个智能体或子智能体在等待您。侧边栏会显示哪个标签页需要您处理。请参阅[管理 workspace](/docs/workspace/workspaces/)。
+- **智能体没有继续，也看不到审批请求：**\ 可能有另一个智能体或子智能体在等待您。侧边栏会显示哪个标签页需要您处理。请参阅[管理工作空间](/docs/workspace/workspaces/)。
 - **macOS 请求访问某个文件夹：**\ 该请求来自 macOS，而不是智能体。[安装 LeapMux](/docs/getting-started/installation/) 介绍了如何只授权一次。
 
 ## 相关页面 {#related}

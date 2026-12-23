@@ -21,7 +21,7 @@ LeapMux가 스스로 에이전트를 재개하기도 합니다. 중지되었던 
 
 다시 시작하면 에이전트의 프로그램이 종료되고 같은 탭에서 다시 실행됩니다. 이때 에이전트의 턴과 백그라운드 작업이 중단됩니다. 탭의 위치, 폴더, 설정, 채팅, 초안, 대기열은 유지됩니다.
 
-1. 탭을 마우스 오른쪽 버튼으로 클릭하거나 composer의 **+** 메뉴를 열고 **Restart Agent…**\ 를 선택하세요. **This tab**이 선택된 대화 상자가 열립니다.
+1. 탭을 마우스 오른쪽 버튼으로 클릭하거나 컴포저의 **+** 메뉴를 열고 **Restart Agent…**\ 를 선택하세요. **This tab**이 선택된 대화 상자가 열립니다.
 2. **Restart Tab**을 클릭하세요. 에이전트가 작업 중이면 대화 상자에 그 사실이 표시되고, 버튼은 **Stop Work and Restart**로 바뀝니다. 에이전트가 작업을 먼저 끝내게 하려면 **Cancel**을 클릭하세요.
 
 LeapMux는 대화를 재개하도록 에이전트에 요청합니다. 일부 에이전트는 다음 메시지를 보낼 때에야 대화를 재개할 수 있는지 확인합니다.
@@ -38,7 +38,7 @@ Hermes 탭에는 대신 **Restart Hermes Gateway…**\ 가 표시됩니다. 모�
 2. **Restart 3 Tabs**처럼 탭 수가 표시된 버튼이나 **Stop Work and Restart**를 클릭하세요.
 3. 메시지에 **View Results**가 나타나면 클릭해서 탭마다 결과를 확인하세요.
 
-대화 상자에는 같은 종류의 에이전트만 표시됩니다. 보관된 workspace와 오프라인 상태인 컴퓨터는 제외됩니다. 하위 에이전트는 주 에이전트의 프로그램 안에서 실행되므로 역시 제외됩니다.
+대화 상자에는 같은 종류의 에이전트만 표시됩니다. 보관된 워크스페이스와 오프라인 상태인 컴퓨터는 제외됩니다. 하위 에이전트는 주 에이전트의 프로그램 안에서 실행되므로 역시 제외됩니다.
 
 명령줄에서는 다시 시작할 에이전트를 나열하세요.
 
@@ -52,7 +52,7 @@ leapmux agent restart <agent> <agent>
 
 세션은 에이전트의 파일에 저장된 대화 하나입니다. LeapMux에서 닫은 세션뿐 아니라 터미널에서 시작한 세션도 이어 갈 수 있습니다.
 
-1. [launcher를 열고](/docs/agents/start-an-agent/), 이전 세션의 컴퓨터, 폴더, 에이전트를 선택하세요.
+1. [런처를 열고](/docs/agents/start-an-agent/), 이전 세션의 컴퓨터, 폴더, 에이전트를 선택하세요.
 2. 메시지 입력란 위의 **Options**를 클릭하세요.
 3. **Resume an existing session** 아래에서 세션을 선택하세요. 목록에는 이 폴더에서 최근에 사용한 세션의 제목과 경과 시간이 표시됩니다.
 4. 메시지를 입력하고 **Send**를 클릭하거나, **Open Without Sending**을 클릭하세요.
@@ -61,23 +61,23 @@ leapmux agent restart <agent> <agent>
 
 목록에는 가장 최근 세션이 최대 50개까지 표시되며, 열려 있는 탭이 사용하는 세션은 제외됩니다. 다른 세션을 재개하려면 **Enter a session ID…**\ 를 선택하세요. LeapMux가 세션을 찾지 못하면 목록 없이 ID 입력란만 표시됩니다. Pi처럼 세션을 파일에 보관하는 에이전트에서는 그 파일의 경로를 입력할 수도 있습니다.
 
-재개한 세션이 항상 새 에이전트의 모드로 시작하는 것은 아닙니다. Claude Code는 **Auto Mode**보다 더 자주 묻는 **Default**로 시작합니다. composer 아래에서 모드를 확인하세요.
+재개한 세션이 항상 새 에이전트의 모드로 시작하는 것은 아닙니다. Claude Code는 **Auto Mode**보다 더 자주 묻는 **Default**로 시작합니다. 컴포저 아래에서 모드를 확인하세요.
 
 ## 대화 분기하기 {#fork-a-conversation}
 
 분기하면 같은 대화를 이어받은 두 번째 에이전트가 열립니다. 그 뒤로 두 에이전트는 서로 영향을 주지 않습니다.
 
 1. 에이전트가 턴을 끝낼 때까지 기다리세요.
-2. 에이전트의 탭을 마우스 오른쪽 버튼으로 클릭하고 **Fork Agent…**\ 를 선택하세요. 그 에이전트의 설정이 들어 있는 launcher가 열립니다.
+2. 에이전트의 탭을 마우스 오른쪽 버튼으로 클릭하고 **Fork Agent…**\ 를 선택하세요. 그 에이전트의 설정이 들어 있는 런처가 열립니다.
 3. 복사할 내용을 선택하세요.
    - **Conversation history**는 대화와 설정을 복사합니다. 분기한 에이전트는 같은 컴퓨터에서 실행됩니다.
    - **Settings only**는 에이전트, 모델, 옵션, 폴더를 복사하고 빈 대화로 시작합니다. 에이전트가 작업 중일 때도, 다른 컴퓨터에서 열 때도 선택할 수 있습니다.
 4. 분기한 에이전트가 별도의 파일에서 작업하게 하려면 Git 모드가 표시된 버튼을 클릭하고 **Create New Worktree**를 선택하세요.
 5. 첫 메시지를 입력하고 보내세요.
 
-분기한 에이전트는 원래 에이전트의 컨텍스트를 이어받으며, 모델 서비스의 프롬프트 캐시를 사용할 수 있습니다. 원래 에이전트에 추가한 폴더는 이어받지 않습니다. launcher에서 폴더를 다시 추가하세요.
+분기한 에이전트는 원래 에이전트의 컨텍스트를 이어받으며, 모델 서비스의 프롬프트 캐시를 사용할 수 있습니다. 원래 에이전트에 추가한 폴더는 이어받지 않습니다. 런처에서 폴더를 다시 추가하세요.
 
-일부 에이전트는 같은 폴더로만 대화를 복사할 수 있습니다. 다른 폴더나 새 worktree를 선택하면 launcher에 이 사실이 표시됩니다. 그 위치에서 시작하려면 **Settings only**를 선택하세요.
+일부 에이전트는 같은 폴더로만 대화를 복사할 수 있습니다. 다른 폴더나 새 워크트리를 선택하면 런처에 이 사실이 표시됩니다. 그 위치에서 시작하려면 **Settings only**를 선택하세요.
 
 명령줄에서는 다음 명령을 사용하세요.
 
@@ -86,7 +86,7 @@ leapmux agent fork <agent> "Try it with a queue" --worktree try-queue
 leapmux agent fork <agent> --fresh --title reviewer
 ```
 
-첫 번째 명령은 대화를 새 worktree로 복사합니다. `--fresh`는 설정만 복사합니다. [`leapmux agent fork`](/docs/reference/commands/agents/#leapmux-agent-fork)를 참고하세요.
+첫 번째 명령은 대화를 새 워크트리로 복사합니다. `--fresh`는 설정만 복사합니다. [`leapmux agent fork`](/docs/reference/commands/agents/#leapmux-agent-fork)를 참고하세요.
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 
@@ -104,7 +104,7 @@ leapmux agent fork <agent> --fresh --title reviewer
 
 ### 에이전트가 실행 중인데 메시지를 읽지 않는 경우 {#the-agent-runs-but-it-does-not-read-your-messages}
 
-시작에 실패하면 대기열이 일시 정지됩니다. 대기 중인 메시지를 확인하고 composer 위의 **Resume**을 클릭하세요. 직접 일시 정지한 대기열은 다시 시작한 뒤에도 일시 정지된 상태로 남습니다. 다시 시작한 결과에 하위 에이전트의 입력이 일시 정지된 상태로 남아 있다고 나오면, 그 탭을 열고 **Resume**을 클릭하세요. [대기열 일시 정지와 재개](/docs/agents/input-queue/#pause-and-resume-the-queue)를 참고하세요.
+시작에 실패하면 대기열이 일시 정지됩니다. 대기 중인 메시지를 확인하고 컴포저 위의 **Resume**을 클릭하세요. 직접 일시 정지한 대기열은 다시 시작한 뒤에도 일시 정지된 상태로 남습니다. 다시 시작한 결과에 하위 에이전트의 입력이 일시 정지된 상태로 남아 있다고 나오면, 그 탭을 열고 **Resume**을 클릭하세요. [대기열 일시 정지와 재개](/docs/agents/input-queue/#pause-and-resume-the-queue)를 참고하세요.
 
 ### 일부 탭이 다시 시작되지 않은 경우 {#the-restart-did-not-reach-every-tab}
 
@@ -120,6 +120,6 @@ leapmux agent fork <agent> --fresh --title reviewer
 
 ## 관련 문서 {#related}
 
-- [에이전트 시작하기](/docs/agents/start-an-agent/): launcher와 그 옵션을 알아봅니다.
+- [에이전트 시작하기](/docs/agents/start-an-agent/): 런처와 그 옵션을 알아봅니다.
 - [메시지 대기열, 예약, 작업 중 지시](/docs/agents/input-queue/): 대기 중인 메시지가 어떻게 되는지 알아봅니다.
 - [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/): 에이전트 하나가 아니라 컴퓨터의 모든 것을 다시 시작합니다.

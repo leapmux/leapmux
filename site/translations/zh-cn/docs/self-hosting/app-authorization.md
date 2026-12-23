@@ -58,8 +58,8 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator.（读取您的个人资料：用户名、电子邮件地址，以及您是否为管理员。） | |
 | `account:write` | Change your profile and your account settings, including your password.（更改您的个人资料和账户设置，包括密码。） | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout.（读取您的 workspace、标签页和布局。） | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（创建、重命名、移动和关闭您的 workspace 和标签页。关闭标签页会停止其中的智能体或终端。） | `workspace:read` |
+| `workspace:read` | Read your workspaces, your tabs and your layout.（读取您的工作空间、标签页和布局。） | |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（创建、重命名、移动和关闭您的工作空间和标签页。关闭标签页会停止其中的智能体或终端。） | `workspace:read` |
 | `worker:read` | List your workers and connect to one.（列出您的 Worker 并连接到其中一个。） | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（重命名和取消注册您的 Worker，并管理允许机器加入的密钥。） | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（检查和更新您的 Worker 上的命令行工具、shell 启动文件和智能体技能。） | `worker:read` |

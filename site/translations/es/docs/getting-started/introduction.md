@@ -8,7 +8,7 @@ source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
 
 Con LeapMux, usted ejecuta varios agentes de programación en paralelo en sus propios equipos. Todos se controlan desde una sola ventana: la aplicación de escritorio o un navegador web.
 
-{{< screenshot src="hero-workspace" alt="La ventana de LeapMux: una lista de workspaces a la izquierda, el chat de un agente y un diff en el centro, una terminal debajo del diff y los archivos modificados a la derecha" caption="Un workspace con varios agentes, un diff, terminales y los archivos modificados." >}}
+{{< screenshot src="hero-workspace" alt="La ventana de LeapMux: una lista de espacios de trabajo a la izquierda, el chat de un agente y un diff en el centro, una terminal debajo del diff y los archivos modificados a la derecha" caption="Un espacio de trabajo con varios agentes, un diff, terminales y los archivos modificados." >}}
 
 ## El problema que resuelve {#the-problem-that-it-solves}
 
@@ -27,7 +27,7 @@ Un solo agente de programación en una terminal funciona bien. Con tres o cuatro
 
 - **No es un modelo de IA ni una suscripción:** LeapMux ejecuta los agentes que usted ha instalado y en los que ha iniciado sesión, con sus propias suscripciones y claves de API.
 - **No es un servicio en la nube:** LeapMux guarda el código y los chats en los equipos de usted, y no envía telemetría. Sus agentes siguen comunicándose con sus proveedores de modelos, igual que en una terminal.
-- **No es un editor compartido:** Varias personas pueden usar un mismo servidor de LeapMux, pero cada una ve solo sus propios workspaces.
+- **No es un editor compartido:** Varias personas pueden usar un mismo servidor de LeapMux, pero cada una ve solo sus propios espacios de trabajo.
 - **No es un sandbox (entorno aislado):** Un agente tiene el mismo acceso a su equipo que en su terminal. Un worktree separa los archivos de dos agentes, pero no restringe a los agentes.
 
 ## Qué debe tener en cuenta {#what-to-expect}

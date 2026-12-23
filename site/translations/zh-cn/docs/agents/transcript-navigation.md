@@ -73,7 +73,7 @@ LeapMux 会记住您在每个智能体标签页中读到的位置。如果您在
 
 {{< screenshot src="transcript-read-position" alt="聊天的顶栏中有 New since 17:55 按钮，滚动轨道上有一条青绿色线，第一条新提示词上方有一条带有 New since 17:55 文本的分隔线" caption="顶栏、聊天和滚动轨道上显示相同的标记。" >}}
 
-在聊天和大纲中，会有一条带有相同文本的线将旧消息与新消息分隔开。已归档的 workspace 不显示这些标记。
+在聊天和大纲中，会有一条带有相同文本的线将旧消息与新消息分隔开。已归档的工作空间不显示这些标记。
 
 ## 使用命令行 {#use-the-command-line}
 
@@ -83,4 +83,4 @@ LeapMux 会记住您在每个智能体标签页中读到的位置。如果您在
 
 - [与智能体聊天](/docs/agents/chat/)：聊天中的工具调用、图片和子智能体。
 - [Artifact](/docs/workspace/artifacts/)：从已保存的 artifact 回到对应的消息。
-- [管理 workspace](/docs/workspace/workspaces/)：查找需要您处理的标签页。
+- [管理工作空间](/docs/workspace/workspaces/)：查找需要您处理的标签页。

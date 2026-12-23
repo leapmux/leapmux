@@ -11,7 +11,7 @@ Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser l
 ## Ce qu’un onglet fournit à une commande {#what-a-tab-gives-to-a-command}
 
 - **La commande :** `leapmux` et `lmx` figurent dans le `PATH`, dans la version qui correspond à la machine. Seule la version `.AppImage` de LeapMux Desktop ne les contient pas.
-- **Une authentification :** le Worker détient un seul jeu d’identifiants, rattaché à votre compte, pour tous ses onglets. Ces identifiants donnent accès à tous vos workspaces et à toutes vos machines, et pas seulement à cet onglet. Ils cessent d’être valables à la fermeture du dernier agent ou terminal du Worker.
+- **Une authentification :** le Worker détient un seul jeu d’identifiants, rattaché à votre compte, pour tous ses onglets. Ces identifiants donnent accès à tous vos espaces de travail et à toutes vos machines, et pas seulement à cet onglet. Ils cessent d’être valables à la fermeture du dernier agent ou terminal du Worker.
 - **Des valeurs par défaut :** `self` désigne l’onglet lui-même. Un nouvel agent ou un nouveau terminal s’ouvre à côté, sur la même machine et dans le même dossier.
 - **Un dossier pour les fichiers temporaires :** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contient son chemin.
 
@@ -30,7 +30,7 @@ Un [terminal Quake](/docs/workspace/terminals/#quake-terminal) appartient à un 
 Les identifiants des onglets autorisent moins d’actions que votre propre authentification :
 
 - **Administration :** `leapmux admin` ne s’exécute pas dans un onglet.
-- **Workspaces :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un workspace.
+- **Espaces de travail :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un espace de travail.
 - **Votre compte :** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` et `leapmux worker key` n’utilisent pas les identifiants des onglets. Ces commandes fonctionnent là où LeapMux s’exécute en mode Solo. Sur une autre machine, il faut d’abord exécuter `leapmux auth login`. Les agents de cette machine peuvent ensuite utiliser eux aussi cette authentification.
 - **Un autre Hub :** `leapmux browser`, `leapmux artifact publish` et `leapmux artifact revise` refusent `--hub`, car ces commandes agissent pour cet onglet. Avec `--hub`, les autres commandes utilisent votre propre authentification.
 - **Machines SSH :** seules les commandes `leapmux ssh list` et `leapmux ssh get` fonctionnent. Une commande avec `--ssh` peut utiliser les machines qui sont déjà connectées.
@@ -83,7 +83,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Sans `--child`, un nouvel onglet n’a pas de parent. Cela vaut aussi pour un onglet ouvert par un agent.
 - `--parent <tab>` sélectionne un autre parent. Cette option fonctionne aussi dans un shell en dehors de LeapMux. Seul un agent ou un terminal peut être un parent.
-- `leapmux tab set-parent <tab> <parent>` place un onglet ouvert sous un autre, et `leapmux tab set-parent <tab> --top-level` l’en retire. Les deux onglets doivent se trouver dans le même workspace.
+- `leapmux tab set-parent <tab> <parent>` place un onglet ouvert sous un autre, et `leapmux tab set-parent <tab> --top-level` l’en retire. Les deux onglets doivent se trouver dans le même espace de travail.
 
 Un onglet enfant peut utiliser un autre dossier, un autre worktree ou une autre machine.
 
@@ -107,7 +107,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 
 Placez un onglet au premier plan dans chaque fenêtre ouverte avec `leapmux tab reveal <tab>`.
 
-Pour remettre un rapport ou un fichier à l’utilisateur, publiez un [artifact](/docs/workspace/artifacts/).
+Pour remettre un rapport ou un fichier à l’utilisateur, publiez un [artefact](/docs/workspace/artifacts/).
 
 ## En cas de problème {#if-something-goes-wrong}
 

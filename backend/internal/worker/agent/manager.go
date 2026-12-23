@@ -75,6 +75,16 @@ type Manager struct {
 	catalogProbes  map[leapmuxv1.AgentProvider]*catalogProbeCall
 	catalogProbeWG sync.WaitGroup
 
+	// catalogProbeSlots caps how many catalog probes run at once. The model
+	// menu can ask for the catalogs of all installed providers together, and
+	// each probe starts the CLI of its provider. A probe holds its permit until
+	// the ProbeCatalog of its provider returns.
+	//
+	// It is not startupSlots, because a CLI that hangs holds its permit for the
+	// whole startup timeout. In a shared pool, a few such probes would stop the
+	// boot-time resume sweep for that time.
+	catalogProbeSlots chan struct{}
+
 	// closed refuses every later start and turn retry. StopAll sets it once
 	// and nothing clears it: a manager that is shutting down admits no new
 	// process, because nothing would stop a process started after the sweep
@@ -111,6 +121,7 @@ func NewManager(registry *Registry, onExit ExitHandler) *Manager {
 		catalogProbes:      make(map[leapmuxv1.AgentProvider]*catalogProbeCall),
 		onExit:             onExit,
 		startupSlots:       newStartupSlots(config.ResolveStartupConcurrency(0)),
+		catalogProbeSlots:  newStartupSlots(config.ResolveStartupConcurrency(0)),
 	}
 }
 
@@ -191,7 +202,12 @@ func (m *Manager) acquireStartupSlot(ctx context.Context) (release func(), err e
 	m.mu.RLock()
 	slots := m.startupSlots
 	m.mu.RUnlock()
+	return acquireSlot(ctx, slots)
+}
 
+// acquireSlot takes one permit from slots, and blocks while none is free. It
+// gives up when ctx ends. The returned function releases the permit.
+func acquireSlot(ctx context.Context, slots chan struct{}) (release func(), err error) {
 	select {
 	case slots <- struct{}{}:
 		return func() { <-slots }, nil

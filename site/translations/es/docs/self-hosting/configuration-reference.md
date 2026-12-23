@@ -121,7 +121,7 @@ El Hub mantiene datos en la memoria mientras un cliente los lee con lentitud. El
 | --- | --- | --- | --- |
 | `relay_bytes` | Aplicación web y aplicación de escritorio | 12,5 % | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
 | `worker_bytes` | Workers | 6,25 % | El Hub cierra el canal con más datos en espera. El cliente vuelve a abrirlo. |
-| `userevents_bytes` | Actualizaciones en vivo de workspaces y pestañas | 6,25 % | El Hub cierra la conexión que no puede recibir la actualización. El cliente vuelve a conectarse y recibe el estado completo. |
+| `userevents_bytes` | Actualizaciones en vivo de espacios de trabajo y pestañas | 6,25 % | El Hub cierra la conexión que no puede recibir la actualización. El cliente vuelve a conectarse y recibe el estado completo. |
 
 Cada parte es de 8 GiB como máximo. Como memoria total, el Hub toma el valor de la variable `GOMEMLIMIT`. Si no está definida, toma el límite de su contenedor y, si no hay ninguno, la memoria de la máquina. En cada inicio, escribe las cantidades en su log.
 
@@ -135,7 +135,7 @@ leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
 leapmux daemon hub restart
 ```
 
-Una cuenta con una gran cantidad de workspaces y pestañas puede tener un estado demasiado grande para enviarlo. El límite es de 16 MiB, y ningún ajuste lo cambia. Si el estado supera ese límite, el Hub rechaza la conexión. Cierre pestañas y elimine workspaces de esa cuenta.
+Una cuenta con una gran cantidad de espacios de trabajo y pestañas puede tener un estado demasiado grande para enviarlo. El límite es de 16 MiB, y ningún ajuste lo cambia. Si el estado supera ese límite, el Hub rechaza la conexión. Cierre pestañas y elimine espacios de trabajo de esa cuenta.
 
 ### Límites de frecuencia {#rate-limits}
 

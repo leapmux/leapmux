@@ -41,11 +41,11 @@ Chaque agent donne ses propres noms à ses modes. LeapMux ajoute deux raccourcis
 
 ### Changer de mode {#change-the-mode}
 
-- **Avant le démarrage :** sélectionnez le mode sous la zone de saisie du launcher. Si vous n’y voyez aucun mode, ouvrez **More Agent Options** (**…**). Ce menu contient aussi **Smart permissions** et **Bypass permissions**.
+- **Avant le démarrage :** sélectionnez le mode sous la zone de saisie du lanceur. Si vous n’y voyez aucun mode, ouvrez **More Agent Options** (**…**). Ce menu contient aussi **Smart permissions** et **Bypass permissions**.
 - **Pendant une session :** sélectionnez le mode dans la barre d’état située sous le composer, ou ouvrez le menu **+**.
 - **Mode Plan :** sélectionnez-le comme les autres modes, ou appuyez sur `Shift+Tab` dans le composer. Cette combinaison ne fonctionne pas pour Qoder CLI, Hermes et Pi. Pour Hermes, saisissez `/plan` suivi de la tâche. Pi a besoin d’une [extension](/agents/pi/) pour sa commande `/plan`.
 
-Pour certains agents, le mode indique seulement la façon dont l’agent travaille, et un second paramètre détermine quand il demande votre accord. Le [tableau des modes de démarrage](#what-a-new-agent-can-do) affiche ce paramètre après le mode, comme **Approvals** pour Grok Build. Vous le trouvez sous **…** dans le launcher, et dans le menu **+** pendant une session. La barre d’état affiche uniquement le mode : elle ne vous indique donc pas si **Bypass permissions** est actif pour un tel agent.
+Pour certains agents, le mode indique seulement la façon dont l’agent travaille, et un second paramètre détermine quand il demande votre accord. Le [tableau des modes de démarrage](#what-a-new-agent-can-do) affiche ce paramètre après le mode, comme **Approvals** pour Grok Build. Vous le trouvez sous **…** dans le lanceur, et dans le menu **+** pendant une session. La barre d’état affiche uniquement le mode : elle ne vous indique donc pas si **Bypass permissions** est actif pour un tel agent.
 
 Pour quitter **Bypass permissions**, modifiez le paramètre qui détermine quand l’agent demande votre accord. Pour la plupart des agents, il s’agit du mode. Pour un agent doté d’un second paramètre, il ne suffit pas de changer de mode : modifiez le second paramètre. Dans Codex, modifiez **Approval Policy** et aussi **Permissions**.
 
@@ -128,7 +128,7 @@ Un agent ne peut pas approuver ses propres demandes. Pour les questions et pour 
 
 - **LeapMux n’envoie pas votre approbation avec Clear Context :** LeapMux n’a pas pu lire le plan de l’agent, et un nouveau contexte ne contiendrait pas ce plan. Désactivez **Clear Context**, puis approuvez de nouveau le plan.
 - **Smart permissions n’apparaît pas :** votre agent ne propose pas ce mode, ou votre compte ou son administrateur ne l’autorise pas.
-- **L’agent ne continue pas, et vous ne voyez aucune demande :** il est possible qu’un autre agent ou un sous-agent attende votre réponse. La barre latérale indique quel onglet a besoin de vous. Consultez la page [Workspaces](/docs/workspace/workspaces/).
+- **L’agent ne continue pas, et vous ne voyez aucune demande :** il est possible qu’un autre agent ou un sous-agent attende votre réponse. La barre latérale indique quel onglet a besoin de vous. Consultez la page [Espaces de travail](/docs/workspace/workspaces/).
 - **macOS demande l’accès à un dossier :** cette question provient de macOS et non de l’agent. La page [Installer LeapMux](/docs/getting-started/installation/) explique comment y répondre une fois pour toutes.
 
 ## Pages associées {#related}

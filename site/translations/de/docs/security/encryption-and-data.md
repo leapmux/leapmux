@@ -35,7 +35,7 @@ Der Hub hasht ein Passwort mit Argon2id, bevor er den Hash verschlüsselt.
 
 - Benutzernamen, Anzeigenamen, E-Mail-Adressen und Identitäten bei verknüpften Anbietern
 - IDs, Zeitstempel, Zähler und öffentliche Schlüssel von Workern
-- Das aktuelle Layout: der Typ, der Worker und die Position jedes Tabs, die Ansicht von Datei- und Artifact-Tabs und die Größe von Tiles und Fenstern
+- Das aktuelle Layout: der Typ, der Worker und die Position jedes Tabs, die Ansicht von Datei- und Artefakt-Tabs und die Größe von Kacheln und Fenstern
 
 Gerätecodes und nicht abgeschlossene Anmeldungen existieren nur im Arbeitsspeicher. Ein Neustart des Hubs macht sie ungültig.
 
@@ -45,7 +45,7 @@ Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-
 
 | Daten | Datei | Schutz |
 | --- | --- | --- |
-| Unterhaltungen, Terminalausgabe, Artifacts, Worktree-Einträge, Nutzungsdaten und die Liste der SSH-Rechner | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
+| Unterhaltungen, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten und die Liste der SSH-Rechner | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
 | Der Schlüssel des Workers und seine Hub-Zugangsdaten | `credentials.json` im Datenverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
 | Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub die Registrierung ablehnt. |
 

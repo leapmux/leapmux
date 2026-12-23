@@ -14,18 +14,18 @@ source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 
 您需要至少有一個提交的 Git 儲存庫。
 
-1. 按一下[分頁列](/docs/workspace/open-a-tab/)中的 **New Agent**。這會開啟 launcher，也就是新分頁的表單。
-2. 選擇儲存庫的最上層資料夾。launcher 一開始會使用[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。若為子資料夾，則不會顯示 Git 按鈕。
+1. 按一下[分頁列](/docs/workspace/open-a-tab/)中的 **New Agent**。這會開啟啟動器，也就是新分頁的表單。
+2. 選擇儲存庫的最上層資料夾。啟動器一開始會使用[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。若為子資料夾，則不會顯示 Git 按鈕。
 3. 按一下顯示分支與 **Use Current State** 的按鈕，然後選擇 **Create New Worktree**。
 4. 保留建議的 **Branch name**，或輸入自己的名稱。新分支會從 **Base branch** 的最後一個提交開始。
 5. 輸入訊息，然後啟動代理程式。
 
 左側邊欄會顯示新項目，其中包含儲存庫與新分支。代理程式的分頁位於該項目之下。
 
-{{< screenshot src="launcher-git-options" alt="代理程式的 launcher，其 Git 按鈕顯示 main 與 Use Current State，已開啟的選單列出 5 種 Git 模式" caption="launcher 的 Git 按鈕會顯示分支與 Git 模式。" >}}
+{{< screenshot src="launcher-git-options" alt="代理程式的啟動器，其 Git 按鈕顯示 main 與 Use Current State，已開啟的選單列出 5 種 Git 模式" caption="啟動器的 Git 按鈕會顯示分支與 Git 模式。" >}}
 
 {{< callout type="warning" >}}
-launcher 一開始會使用 **Use Current State**，此模式不會建立 worktree。如果您以此方式在同一個資料夾中啟動兩個代理程式，這些代理程式會共用檔案、分支與已暫存的變更。從 worktree 中代理程式的分頁啟動第二個代理程式時，也是如此。
+啟動器一開始會使用 **Use Current State**，此模式不會建立 worktree。如果您以此方式在同一個資料夾中啟動兩個代理程式，這些代理程式會共用檔案、分支與已暫存的變更。從 worktree 中代理程式的分頁啟動第二個代理程式時，也是如此。
 {{< /callout >}}
 
 LeapMux 會將 worktree 放在儲存庫旁邊、名稱結尾為 `-worktrees` 的資料夾中：
@@ -49,7 +49,7 @@ LeapMux 不會複製這些檔案，也不會執行任何設定命令。在執行
 
 ## 5 種 Git 模式 {#the-five-git-modes}
 
-代理程式的 launcher 與終端機的 launcher 具有相同的 Git 模式：
+代理程式的啟動器與終端機的啟動器具有相同的 Git 模式：
 
 | 模式 | 分頁的開啟位置 | 未提交的變更會如何處理 |
 | --- | --- | --- |

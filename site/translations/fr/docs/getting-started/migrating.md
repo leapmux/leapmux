@@ -17,9 +17,9 @@ Voici les termes qui changent :
 
 | tmux | LeapMux |
 | --- | --- |
-| Session | Workspace |
+| Session | Espace de travail |
 | Fenêtre (window) | Onglet |
-| Volet (pane) | Tile, qui contient un ou plusieurs onglets |
+| Volet (pane) | Tuile, qui contient un ou plusieurs onglets |
 | Serveur | L’application ou le service LeapMux, qui garde vos agents et vos shells actifs |
 
 Le changement le plus important concerne l’affichage des agents. Dans `tmux`, vous voyez le terminal de l’agent. Dans LeapMux, vous voyez une discussion avec le diff de chaque modification. LeapMux propose cette discussion pour {{< agent-provider-count >}} [agents pris en charge](/agents/), et tout autre agent s’exécute dans un onglet de terminal, comme auparavant.
@@ -28,9 +28,9 @@ Le changement le plus important concerne l’affichage des agents. Dans `tmux`, 
 
 {{% steps %}}
 
-### Créer un workspace {#create-a-workspace}
+### Créer un espace de travail {#create-a-workspace}
 
-Appuyez sur `⌥⌘N` / `Ctrl+Alt+N`, ou ouvrez le menu **`⋯`** à côté de **Workspaces** dans la barre latérale gauche et sélectionnez **New Workspace…**. Saisissez le nom de votre session `tmux`, puis cliquez sur **Create**. Le workspace s’ouvre avec une seule tile vide. Cette tile affiche le launcher, c’est-à-dire le formulaire qui permet d’ouvrir un onglet.
+Appuyez sur `⌥⌘N` / `Ctrl+Alt+N`, ou ouvrez le menu **`⋯`** à côté de **Workspaces** dans la barre latérale gauche et sélectionnez **New Workspace…**. Saisissez le nom de votre session `tmux`, puis cliquez sur **Create**. L’espace de travail s’ouvre avec une seule tuile vide. Cette tuile affiche le lanceur, c’est-à-dire le formulaire qui permet d’ouvrir un onglet.
 
 ### Arrêter l’agent dans tmux {#end-the-agent-in-tmux}
 
@@ -38,7 +38,7 @@ Laissez l’agent terminer son tour, puis quittez-le dans `tmux`. L’agent cons
 
 ### Poursuivre la conversation dans LeapMux {#continue-the-conversation-in-leapmux}
 
-1. Dans le launcher, laissez **Agent** sélectionné. Sous la zone de saisie, sélectionnez l’agent que vous utilisiez dans `tmux`.
+1. Dans le lanceur, laissez **Agent** sélectionné. Sous la zone de saisie, sélectionnez l’agent que vous utilisiez dans `tmux`.
 2. Cliquez sur le bouton de dossier au-dessus de la zone de saisie, sélectionnez le dossier dans lequel vous exécutiez l’agent, puis cliquez sur **Use Folder**.
 3. Cliquez sur **Options**.
 4. Sélectionnez votre conversation sous **Resume an existing session**.
@@ -50,9 +50,9 @@ L’agent répond à partir de la conversation précédente. La discussion peut 
 
 Dans la barre d’onglets, cliquez sur **New Terminal**, sélectionnez un dossier, puis cliquez sur **Open Terminal**. Un shell s’ouvre dans un nouvel onglet. Démarrez-y votre serveur ou votre visionneuse de journaux.
 
-### Organiser les tiles {#arrange-the-tiles}
+### Organiser les tuiles {#arrange-the-tiles}
 
-À droite de la barre d’onglets, cliquez sur **Split Vertically** pour obtenir deux tiles côte à côte, ou sur **Split Horizontally** pour les placer l’une au-dessus de l’autre. La nouvelle tile est vide. Faites glisser un onglet sur sa barre d’onglets, ou cliquez sur la tile et ouvrez-y un nouvel onglet.
+À droite de la barre d’onglets, cliquez sur **Split Vertically** pour obtenir deux tuiles côte à côte, ou sur **Split Horizontally** pour les placer l’une au-dessus de l’autre. La nouvelle tuile est vide. Faites glisser un onglet sur sa barre d’onglets, ou cliquez sur la tuile et ouvrez-y un nouvel onglet.
 
 ### Fermer l’ancienne session {#close-the-old-session}
 
@@ -68,14 +68,14 @@ Lorsque vous vous détachez d’une session, le serveur `tmux` laisse vos progra
 
 ## Vos tâches tmux quotidiennes {#your-daily-tmux-tasks}
 
-`prefix` désigne la touche de préfixe de `tmux`, qui est `Ctrl+B` par défaut. Chaque raccourci indique d’abord la combinaison pour macOS, puis celle pour Windows et Linux. Les commandes s’exécutent dans un onglet de terminal de LeapMux, et `leapmux tree` affiche l’ID de chaque workspace, de chaque tile et de chaque onglet. Une seule commande est destinée à votre propre programme de terminal, en dehors de LeapMux : `leapmux terminal attach` y affiche un terminal de LeapMux.
+`prefix` désigne la touche de préfixe de `tmux`, qui est `Ctrl+B` par défaut. Chaque raccourci indique d’abord la combinaison pour macOS, puis celle pour Windows et Linux. Les commandes s’exécutent dans un onglet de terminal de LeapMux, et `leapmux tree` affiche l’ID de chaque espace de travail, de chaque tuile et de chaque onglet. Une seule commande est destinée à votre propre programme de terminal, en dehors de LeapMux : `leapmux terminal attach` y affiche un terminal de LeapMux.
 
 | Tâche | tmux | Application LeapMux | Commande |
 | --- | --- | --- | --- |
 | Démarrer une session | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | Afficher ce qui s’exécute | `tmux ls` | La barre latérale gauche | `leapmux tree` |
 | Quitter la session sans rien arrêter | `prefix d` | Fermez la fenêtre, après avoir lu [ce qui continue de fonctionner](/docs/machines/keep-agents-running/) | `Ctrl+]` quitte `leapmux terminal attach` |
-| Revenir à la session | `tmux attach -t api` | Ouvrez LeapMux et cliquez sur le workspace | `leapmux terminal attach <terminal>` |
+| Revenir à la session | `tmux attach -t api` | Ouvrez LeapMux et cliquez sur l’espace de travail | `leapmux terminal attach <terminal>` |
 | Ouvrir une fenêtre avec un shell | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | Passer à la fenêtre suivante | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
 | Diviser en deux volets côte à côte | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
@@ -93,7 +93,7 @@ Dans un onglet de terminal sous Windows et Linux, `Ctrl+]` passe à l’onglet s
 Certains éléments de `tmux` n’ont pas d’équivalent dans LeapMux :
 
 - LeapMux n’a pas de touche de préfixe et ne lit pas `.tmux.conf`.
-- Une tile n’a pas de zoom. Appuyez sur `⇧⌘O` / `Ctrl+Shift+O` pour afficher un onglet dans une fenêtre flottante, au-dessus des tiles.
+- Une tuile n’a pas de zoom. Appuyez sur `⇧⌘O` / `Ctrl+Shift+O` pour afficher un onglet dans une fenêtre flottante, au-dessus des tuiles.
 - Vous ne pouvez pas saisir de texte dans plusieurs terminaux à la fois.
 
 ## Remplacer vos scripts {#replace-your-scripts}
@@ -137,8 +137,8 @@ Ne supprimez pas et n’archivez pas la tâche dans l’ancien outil avant d’a
 
 Voici les points propres à chaque outil :
 
-- **Orca :** un workspace d’Orca correspond à un seul worktree. Un workspace de LeapMux peut contenir des onglets de plusieurs worktrees et de plusieurs dépôts. LeapMux n’exécute aucun script de préparation d’`orca.yaml` : demandez donc à l’agent d’installer les dépendances.
-- **Herdr :** un space ou un workspace devient un workspace, et un volet devient une tile. Un agent devient une discussion. Pour conserver son interface de terminal, démarrez l’agent dans un onglet de terminal.
+- **Orca :** un espace de travail d’Orca correspond à un seul worktree. Un espace de travail de LeapMux peut contenir des onglets de plusieurs worktrees et de plusieurs dépôts. LeapMux n’exécute aucun script de préparation d’`orca.yaml` : demandez donc à l’agent d’installer les dépendances.
+- **Herdr :** un space ou un espace de travail (workspace) de Herdr devient un espace de travail de LeapMux, et un volet devient une tuile. Un agent devient une discussion. Pour conserver son interface de terminal, démarrez l’agent dans un onglet de terminal.
 - **cmux :** désactivez d’abord « Clean Up Agent Worktrees » dans les paramètres de cmux. Cette option supprime les worktrees des agents qui ont terminé, et elle est activée par défaut. Dans les scripts, `leapmux agent send --wait` remplace `cmux chat send`.
 - **T3 Code :** un thread devient un onglet d’agent. LeapMux n’exécute aucun script de préparation de `t3.json`.
 - **Paseo :** une session devient un onglet d’agent. LeapMux n’exécute aucun hook de préparation de `paseo.json` et ne copie aucun fichier indiqué dans `.worktreeinclude`.

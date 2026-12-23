@@ -16,9 +16,9 @@ source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 
 | 症状 | 最初に確認すること |
 | --- | --- |
-| [launcherに「No agents available」と表示される、または使いたいエージェントがない](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。 |
+| [ランチャーに「No agents available」と表示される、または使いたいエージェントがない](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。 |
 | [ウィンドウを閉じたらエージェントが停止した](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | **Preferences → Desktop**で、**Menu bar icon**（macOS）または**Tray icon**がオンになっていますか。 |
-| [メッセージを送信しても、エージェントが何もしない](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | composer（チャットのメッセージ入力欄）の上を見てください。エージェントが質問をしていませんか。または、キューが一時停止していませんか。 |
+| [メッセージを送信しても、エージェントが何もしない](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | コンポーザー（チャットのメッセージ入力欄）の上を見てください。エージェントが質問をしていませんか。または、キューが一時停止していませんか。 |
 | [**Workers**セクションのマシンに赤い点が表示される](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | マシンの電源が入っていて、スリープしておらず、ネットワークに接続されていますか。 |
 | [LeapMux Desktopが接続できない](/docs/troubleshooting/desktop-app/) | **Connect**ボタンの下のメッセージを読んでください。 |
 
@@ -34,7 +34,7 @@ flowchart TD
   Machine -- "いいえ" --> Network["マシンとネットワーク"]
   Machine -- "はい" --> What{"何が動作しませんか？"}
   What -- "エージェントまたはターミナル" --> Agents["エージェントとターミナル"]
-  What -- "artifactまたはそのプレビュー" --> Artifacts["Artifact"]
+  What -- "アーティファクトまたはそのプレビュー" --> Artifacts["アーティファクト"]
 
   click Desktop "/docs/troubleshooting/desktop-app/"
   click Services "/docs/troubleshooting/services-and-containers/"
@@ -82,13 +82,13 @@ LeapMux DesktopをSoloモードで使う場合、または`leapmux up`を使う�
 
 | 症状 | 最初に確認すること | 確認する場所 |
 | --- | --- | --- |
-| [エージェントがlauncherに表示されない](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | サインイン済みの任意のコンピューター |
+| [エージェントがランチャーに表示されない](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | サインイン済みの任意のコンピューター |
 | [エージェントが起動しない](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 同じエージェントをターミナルタブで起動し、エラーを読んでください。 | エージェントのマシン |
 | [ZCodeへの最初のメッセージが失敗する](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | ZCodeのデスクトップアプリを開いてください。そこでサインインしていますか。 | エージェントのマシン |
 | [コマンドまたはAPIキーが、ターミナルでは使えるのにエージェントでは使えない](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | そのコマンドを、LeapMuxの新しいターミナルタブで実行してください。 | エージェントのマシン |
 | [タブが見当たらない](/docs/workspace/tabs/#a-tab-is-gone) | タブバーの矢印メニューを開いてください。**Reopen Closed Tab**をクリックできますか。 | アプリ |
 | [ターミナルに入力できず、「Press Enter to restart」と表示される](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | シェルが終了しています。メッセージの上の行を読んでください。 | アプリ |
-| [使いたいシェルがlauncherに表示されない](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | サインイン済みの任意のコンピューター |
+| [使いたいシェルがランチャーに表示されない](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | サインイン済みの任意のコンピューター |
 | [`leapmux`で「no Hub selected」と表示される](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | エラーが表示されたタブまたはターミナル |
 | [「This Worker cannot run a browser」](/docs/self-hosting/worker-browser/) | タブで、このメッセージの下に表示される理由を読んでください。 | アプリ |
 
@@ -129,7 +129,7 @@ SSHで追加したマシンの場合は、2番目と3番目の確認の代わり
 | [サインインプロバイダーでのサインインに失敗する、またはボタンがない](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理者のコンピューター |
 | [コマンドまたはアプリで`permission_denied`が表示される](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | コマンドを実行するコンピューター |
 | [アプリで`invalid_grant`が表示される](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | サインイン済みの任意のコンピューター |
-| [再起動後にworkspaceがなくなった](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`、またはボリュームを確認する場合は`docker inspect <container>` | サーバー |
+| [再起動後にワークスペースがなくなった](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`、またはボリュームを確認する場合は`docker inspect <container>` | サーバー |
 | [バックアップを復元した後、Hubが起動しない](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | サーバー |
 
 ## サービスとコンテナー {#services-and-containers}
@@ -147,13 +147,13 @@ SSHで追加したマシンの場合は、2番目と3番目の確認の代わり
 | [別のコンピューターまたはスマートフォンからLeapMuxを開けない](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status`でアドレスを確認できます。`127.0.0.1`を含むアドレスは、同じコンピューターでだけ使えます。 |
 | [コンテナーがすぐに停止する、またはデータを書き込めない](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 
-## Artifact {#artifacts}
+## アーティファクト {#artifacts}
 
-すべての対処方法は、「[Artifactの問題を解決する](/docs/troubleshooting/artifacts/)」に記載されています。
+すべての対処方法は、「[アーティファクトの問題を解決する](/docs/troubleshooting/artifacts/)」に記載されています。
 
 | 症状 | 最初に確認すること | 確認する場所 |
 | --- | --- | --- |
-| [エージェントがartifactを公開できない](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | 同じマシンのターミナルタブ |
+| [エージェントがアーティファクトを公開できない](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | 同じマシンのターミナルタブ |
 | [CSVまたはTSVの表にエラーが表示される](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | メッセージに含まれるレコード番号を読んでください。 | アプリ |
 | [「Cannot open the artifact link」](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | リンクを作成したアカウントでサインインしていますか。 | アプリ |
 | [HTMLプレビューが静的な表示のままになる](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | プレビューの上のメッセージを読んでください。 | アプリ |

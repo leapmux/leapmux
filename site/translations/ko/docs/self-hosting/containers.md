@@ -77,7 +77,7 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 ## 코딩 에이전트 추가하기 {#add-a-coding-agent}
 
-Worker는 자신의 컨테이너에서 찾은 에이전트를 시작합니다. 따라서 공식 이미지에서는 launcher에 "No agents available"이 표시됩니다. 사용할 에이전트를 추가한 이미지를 빌드하세요. 다음 `Dockerfile`은 Codex를 추가합니다.
+Worker는 자신의 컨테이너에서 찾은 에이전트를 시작합니다. 따라서 공식 이미지에서는 런처에 "No agents available"이 표시됩니다. 사용할 에이전트를 추가한 이미지를 빌드하세요. 다음 `Dockerfile`은 Codex를 추가합니다.
 
 ```dockerfile
 FROM {{< container-image >}}

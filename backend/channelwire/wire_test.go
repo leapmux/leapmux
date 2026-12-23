@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -1045,11 +1046,7 @@ func TestOpenUserEventsWS_AuthorizationHeader(t *testing.T) {
 }
 
 func TestOpenUserEventsWS_TransportDialFailureIsNotHandshakeError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	closedURL := srv.URL
-	srv.Close()
-
-	_, err := OpenUserEventsWS(t.Context(), nil, closedURL, "token", UserEventsOptions{})
+	_, err := OpenUserEventsWS(t.Context(), nil, "http://"+testutil.RefusedAddr, "token", UserEventsOptions{})
 	require.Error(t, err)
 	var hsErr *HandshakeError
 	assert.False(t, errors.As(err, &hsErr), "transport dial failure with no HTTP response must not return *HandshakeError")

@@ -58,16 +58,16 @@ Esta tabla muestra el texto que lee un usuario cuando la aplicación solicita ac
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (Leer su perfil: su nombre de usuario, su dirección de correo electrónico y si es administrador.) | |
 | `account:write` | Change your profile and your account settings, including your password. (Modificar su perfil y los ajustes de su cuenta, incluida su contraseña.) | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout. (Leer sus workspaces, sus pestañas y su disposición.) | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Crear, renombrar, mover y cerrar sus workspaces y pestañas. Al cerrar una pestaña, se detiene su agente o su terminal.) | `workspace:read` |
+| `workspace:read` | Read your workspaces, your tabs and your layout. (Leer sus espacios de trabajo, sus pestañas y su disposición.) | |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Crear, renombrar, mover y cerrar sus espacios de trabajo y pestañas. Al cerrar una pestaña, se detiene su agente o su terminal.) | `workspace:read` |
 | `worker:read` | List your workers and connect to one. (Enumerar sus Workers y conectarse a uno.) | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Renombrar sus Workers y anular su registro, y administrar las claves que permiten que una máquina se una.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Inspeccionar y actualizar las herramientas de línea de comandos, los archivos de inicio del shell y las skills de los agentes en sus Workers.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (Ejecutar comandos arbitrarios en sus máquinas sin abrir una terminal.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (Leer las sesiones de sus agentes de programación, incluidos todos sus mensajes.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (Enviar prompts a sus agentes de programación y responder a sus solicitudes de permiso.) | `agent:read` |
-| `artifact:read` | Read your saved artifacts and their revision history. (Leer sus artifacts guardados y su historial de revisiones.) | `worker:read` |
-| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publicar, modificar, vincular, ocultar o restaurar sus artifacts guardados, y abrir o cerrar las pestañas que los muestran.) | `artifact:read` |
+| `artifact:read` | Read your saved artifacts and their revision history. (Leer sus artefactos guardados y su historial de revisiones.) | `worker:read` |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publicar, modificar, vincular, ocultar o restaurar sus artefactos guardados, y abrir o cerrar las pestañas que los muestran.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Leer la salida de sus sesiones de terminal.) | `worker:read` |
 | `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (Abrir y controlar sus sesiones de terminal, incluida la ejecución de comandos arbitrarios.) | `terminal:read`, `worker:exec` |
 | `file:read` | Browse and read files on your machines. (Explorar y leer archivos en sus máquinas.) | `worker:read` |

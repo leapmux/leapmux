@@ -77,7 +77,7 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 ## 添加编程智能体 {#add-a-coding-agent}
 
-Worker 启动的是在其所在容器中找到的智能体。因此，使用官方镜像时，launcher 会显示“No agents available”（没有可用的智能体）。请构建包含您所用智能体的镜像。以下 `Dockerfile` 添加了 Codex：
+Worker 启动的是在其所在容器中找到的智能体。因此，使用官方镜像时，启动器会显示“No agents available”（没有可用的智能体）。请构建包含您所用智能体的镜像。以下 `Dockerfile` 添加了 Codex：
 
 ```dockerfile
 FROM {{< container-image >}}

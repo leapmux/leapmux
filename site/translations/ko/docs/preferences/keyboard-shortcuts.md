@@ -18,7 +18,7 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 | 어느 탭에서든 바로 쓸 수 있는 셸 열기 또는 닫기 | ``⌃` `` | ``Ctrl+` `` |
 | 응답이 필요한 다음 탭으로 이동하기 | `⇧⌘A` | `Ctrl+Shift+A` |
 | 메시지 보내기(에이전트가 작업하는 동안에도 가능) | `⌘Enter` | `Ctrl+Enter` |
-| Tile을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
+| 타일을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
 
 macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control입니다.
 
@@ -43,7 +43,7 @@ macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control�
 
 ## 메시지 보내기 {#send-a-message}
 
-composer는 채팅 아래에 있는 메시지 입력란입니다. 기본 설정에서는 다음 키를 사용합니다.
+컴포저는 채팅 아래에 있는 메시지 입력란입니다. 기본 설정에서는 다음 키를 사용합니다.
 
 | 키 | 하는 일 |
 | --- | --- |
@@ -51,7 +51,7 @@ composer는 채팅 아래에 있는 메시지 입력란입니다. 기본 설정�
 | `⌥⌘Enter` / `Ctrl+Alt+Enter` | 메시지를 대기열에 넣습니다. 에이전트는 진행 중인 턴이 끝난 뒤 메시지를 읽습니다. |
 | `Enter` | 줄을 바꿉니다. |
 
-composer의 **+** 메뉴에 있는 스위치 두 개로 이 키를 바꿀 수 있습니다. 첫 번째 스위치는 macOS에서는 **Send with ⌘⏎**, Windows와 Linux에서는 **Send with Ctrl+⏎**\ 입니다. 두 번째 스위치는 **Send and Steer**이며, 주 전송 키가 메시지를 진행 중인 턴에 보낼지 결정합니다.
+컴포저의 **+** 메뉴에 있는 스위치 두 개로 이 키를 바꿀 수 있습니다. 첫 번째 스위치는 macOS에서는 **Send with ⌘⏎**, Windows와 Linux에서는 **Send with Ctrl+⏎**\ 입니다. 두 번째 스위치는 **Send and Steer**이며, 주 전송 키가 메시지를 진행 중인 턴에 보낼지 결정합니다.
 
 | Send with ⌘⏎ | Send and Steer | 진행 중인 턴으로 | 대기열로 | 줄 바꿈 |
 | --- | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ composer의 **+** 메뉴에 있는 스위치 두 개로 이 키를 바꿀 수 �
 
 ### 대기 중인 메시지 바로 보내기 {#send-a-waiting-message-now}
 
-composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적용됩니다. 이 키는 일시 정지된 대기열을 재개합니다. 또한 에이전트가 지금 받을 수 있는 첫 번째 메시지를 진행 중인 턴에 넣습니다. 그 메시지에 **Steer**가 아니라 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)가 표시되면, 이 키는 그 버튼과 같은 역할을 합니다.
+컴포저가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적용됩니다. 이 키는 일시 정지된 대기열을 재개합니다. 또한 에이전트가 지금 받을 수 있는 첫 번째 메시지를 진행 중인 턴에 넣습니다. 그 메시지에 **Steer**가 아니라 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)가 표시되면, 이 키는 그 버튼과 같은 역할을 합니다.
 
 에이전트에 다시 로그인할 때까지 대기열이 기다리고 있으면, 같은 키가 **Recover Login** 대화 상자를 엽니다. 이 키는 대화 상자를 열기만 하며, 그 안의 내용을 승인하지는 않습니다.
 
@@ -76,7 +76,7 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 
 {{< table-filter placeholder="동작, 키 또는 섹션으로 단축키 필터링..." class="lm-table-filter--shortcuts" >}}
 
-### 앱과 workspace {#app-and-workspaces}
+### 앱과 워크스페이스 {#app-and-workspaces}
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
@@ -89,30 +89,30 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)가 선택된 상태로 launcher를 엽니다. |
-| New Terminal | `⌘T` | `Ctrl+T` | 같은 방식으로 터미널용 launcher를 엽니다. |
+| New Agent | `⌘N` | `Ctrl+N` | [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)가 선택된 상태로 런처를 엽니다. |
+| New Terminal | `⌘T` | `Ctrl+T` | 같은 방식으로 터미널용 런처를 엽니다. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 새 브라우저 탭을 여는 양식을 엽니다. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` 또는 `⇧⌘N` | `Ctrl+Shift+T` 또는 `Ctrl+Shift+N` | |
-| Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 tile의 탭을 순서대로 셉니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
+| Switch to Tab 1 to 9 | `⌘1`부터 `⌘9`까지 | `Ctrl+1`부터 `Ctrl+9`까지 또는 `Alt+1`부터 `Alt+9`까지 | 포커스가 있는 타일의 탭을 순서대로 셉니다. 숫자 키패드의 숫자는 작동하지 않습니다. |
 | Previous Tab | `⌘[` 또는 `⌘PageUp` | `Ctrl+[` 또는 `Ctrl+PageUp` | |
 | Next Tab | `⌘]` 또는 `⌘PageDown` | `Ctrl+]` 또는 `Ctrl+PageDown` | |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 workspace를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 워크스페이스를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | 탭을 플로팅 창으로 옮기거나 메인 창으로 되돌립니다. |
 | Locate Active Tab | Unbound | Unbound | 현재 탭을 사이드바에서 보여 줍니다. |
 
-### Launcher {#launcher}
+### 런처 {#launcher}
 
-다음 키는 에이전트, 터미널, 브라우저 탭을 여는 양식인 launcher에서 작동합니다.
+다음 키는 에이전트, 터미널, 브라우저 탭을 여는 양식인 런처에서 작동합니다.
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
 | 탭 열기 | `⌘Enter` | `Ctrl+Enter` | |
-| Launcher를 열어 둔 채 탭 열기 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 에이전트와 터미널에서 사용할 수 있습니다. 탭은 백그라운드에서 열립니다. |
+| 런처를 열어 둔 채 탭 열기 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 에이전트와 터미널에서 사용할 수 있습니다. 탭은 백그라운드에서 열립니다. |
 | 터미널의 첫 명령에서 줄 바꾸기 | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab | `⌘R` 또는 `F5` | `Ctrl+R` 또는 `F5` | 컴퓨터, 에이전트, 모델, 브랜치, 파일을 새로 고칩니다. |
-| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 작은 tile의 launcher를 크게 만듭니다. |
-| Launcher 닫기 | `Esc` | `Esc` | 입력한 내용이 있으면 LeapMux가 몇 초 동안 **Undo**를 표시합니다. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 작은 타일의 런처를 크게 만듭니다. |
+| 런처 닫기 | `Esc` | `Esc` | 입력한 내용이 있으면 LeapMux가 몇 초 동안 **Undo**를 표시합니다. |
 
 ### 레이아웃과 보기 {#layout-and-view}
 
@@ -125,17 +125,17 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 
-### 탭 표시줄과 workspace 목록 {#tab-bar-and-workspace-list}
+### 탭 표시줄과 워크스페이스 목록 {#tab-bar-and-workspace-list}
 
-다음 키는 탭 표시줄의 탭이나 왼쪽 사이드바의 workspace에 포커스가 있을 때 작동합니다. 이 키는 바꿀 수 없습니다.
+다음 키는 탭 표시줄의 탭이나 왼쪽 사이드바의 워크스페이스에 포커스가 있을 때 작동합니다. 이 키는 바꿀 수 없습니다.
 
 | 포커스 위치 | 키 | 하는 일 |
 | --- | --- | --- |
 | 탭 | `←`, `→`, `Home`, `End` | 포커스를 다른 탭으로 옮깁니다. `Enter`를 누르면 그 탭이 열립니다. |
 | 탭 | `Delete` | 탭을 닫습니다. |
-| Workspace | `Space`, `→`, `←` | 탭 목록을 펼치거나 접습니다. |
-| Workspace | `F2` | Workspace의 이름을 바꿉니다. |
-| Workspace | `Shift+F10` | Workspace의 메뉴를 엽니다. |
+| 워크스페이스 | `Space`, `→`, `←` | 탭 목록을 펼치거나 접습니다. |
+| 워크스페이스 | `F2` | 워크스페이스의 이름을 바꿉니다. |
+| 워크스페이스 | `Shift+F10` | 워크스페이스의 메뉴를 엽니다. |
 
 ### 파일 {#files}
 
@@ -148,7 +148,7 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
-| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Composer가 비어 있을 때만 작동합니다. |
+| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | 컴포저가 비어 있을 때만 작동합니다. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 응답을 기다리거나, 중단되었거나, 실패한 턴입니다. |
@@ -187,7 +187,7 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 | Open Web Inspector | `⌥⌘I` 또는 `F12` | `Ctrl+Alt+I` 또는 `F12` | |
 | Quit Application | `⌘Q` | `Ctrl+Q` | |
 
-### Composer에서 텍스트 편집하기 {#text-editing-in-the-composer}
+### 컴포저에서 텍스트 편집하기 {#text-editing-in-the-composer}
 
 이 키는 바꿀 수 없습니다.
 
@@ -254,12 +254,12 @@ leapmux settings set keybindings '[
 | `isDesktop` | LeapMux Desktop이면 참 |
 | `dialogOpen` | 대화 상자가 열려 있는 동안 참 |
 | `sidebarVisible` | 왼쪽 사이드바가 열려 있는 동안 참 |
-| `draftTabActive` | 현재 탭이 launcher인 동안 참 |
-| `launcherExpandable` | Launcher가 더 큰 보기를 열 수 있는 동안 참 |
+| `draftTabActive` | 현재 탭이 런처인 동안 참 |
+| `launcherExpandable` | 런처가 더 큰 보기를 열 수 있는 동안 참 |
 | `inputFocused` | 커서가 텍스트 필드에 있는 동안 참 |
 | `editorFocused` | 커서가 Markdown 편집기에 있는 동안 참 |
-| `chatInputFocused` | 커서가 composer에 있는 동안 참 |
-| `chatInputEmpty` | Composer가 비어 있는 동안 참 |
+| `chatInputFocused` | 커서가 컴포저에 있는 동안 참 |
+| `chatInputEmpty` | 컴포저가 비어 있는 동안 참 |
 | `terminalFocused` | 터미널에 포커스가 있는 동안 참 |
 | `browserFocused` | 브라우저 탭의 페이지에 포커스가 있는 동안 참 |
 | `browserPaneFocused` | 도구 모음 등 브라우저 탭의 어느 부분에든 포커스가 있는 동안 참 |
@@ -268,9 +268,9 @@ leapmux settings set keybindings '[
 
 | 그룹 | ID |
 | --- | --- |
-| 앱과 workspace | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
 | 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
-| Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
+| 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | 파일 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | 채팅 | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |

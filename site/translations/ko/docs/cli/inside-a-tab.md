@@ -11,7 +11,7 @@ LeapMux의 탭에서 실행되는 에이전트나 스크립트는 아무런 설�
 ## 탭이 명령에 제공하는 것 {#what-a-tab-gives-to-a-command}
 
 - **명령:** 그 컴퓨터에 맞는 버전의 `leapmux`와 `lmx`가 `PATH`에 있습니다. LeapMux Desktop의 `.AppImage`에만 이 명령이 없습니다.
-- **로그인:** Worker는 사용자 계정의 자격 증명 하나를 보유하며, 그 Worker의 모든 탭이 이를 함께 씁니다. 이 자격 증명으로 이 탭뿐 아니라 사용자의 모든 workspace와 컴퓨터에 접근할 수 있습니다. Worker의 마지막 에이전트나 터미널이 닫히면 자격 증명도 무효화됩니다.
+- **로그인:** Worker는 사용자 계정의 자격 증명 하나를 보유하며, 그 Worker의 모든 탭이 이를 함께 씁니다. 이 자격 증명으로 이 탭뿐 아니라 사용자의 모든 워크스페이스와 컴퓨터에 접근할 수 있습니다. Worker의 마지막 에이전트나 터미널이 닫히면 자격 증명도 무효화됩니다.
 - **기본값:** `self`는 탭 자체를 뜻합니다. 새 에이전트나 터미널은 그 탭 옆에, 같은 컴퓨터의 같은 폴더에서 열립니다.
 - **임시 파일용 폴더:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir)에 이 폴더의 경로가 들어 있습니다.
 
@@ -30,7 +30,7 @@ LeapMux는 이 정보를 `LEAPMUX_CONTROL_TAB_ID` 같은 환경 변수로 전달
 탭의 자격 증명으로 할 수 있는 일은 사용자 본인이 로그인했을 때보다 적습니다.
 
 - **관리:** `leapmux admin`은 탭 안에서 실행되지 않습니다.
-- **Workspace:** 탭은 workspace를 만들거나, 이름을 바꾸거나, 보관하거나, 삭제할 수 없습니다.
+- **워크스페이스:** 탭은 워크스페이스를 만들거나, 이름을 바꾸거나, 보관하거나, 삭제할 수 없습니다.
 - **사용자 계정:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`는 탭의 자격 증명을 사용하지 않습니다. LeapMux가 Solo 모드로 실행되는 컴퓨터에서는 작동합니다. 다른 컴퓨터에서 쓰려면 그 컴퓨터에서 `leapmux auth login`을 먼저 실행해야 합니다. 그 뒤에는 그 컴퓨터의 에이전트도 이 로그인을 사용할 수 있습니다.
 - **다른 Hub:** `leapmux browser`, `leapmux artifact publish`, `leapmux artifact revise`는 이 탭을 대신해 동작하므로 `--hub`를 거부합니다. 다른 명령에 `--hub`를 쓰면 사용자 본인의 로그인을 사용합니다.
 - **SSH 컴퓨터:** `leapmux ssh list`와 `leapmux ssh get`만 작동합니다. `--ssh`를 쓰는 명령은 이미 연결된 컴퓨터만 사용할 수 있습니다.
@@ -41,7 +41,7 @@ LeapMux는 이 정보를 `LEAPMUX_CONTROL_TAB_ID` 같은 환경 변수로 전달
 
 ## 임시 파일을 LEAPMUX_DIR에 두기 {#keep-scratch-files-in-leapmux_dir}
 
-모든 에이전트와 터미널에는 `LEAPMUX_DIR` 변수가 있습니다. 이 변수에는 저장소 최상위에 있는 `.leapmux` 폴더의 경로가 들어 있습니다. 저장소 밖에서는 이 폴더가 작업 폴더에 있습니다. worktree마다 폴더가 따로 있습니다.
+모든 에이전트와 터미널에는 `LEAPMUX_DIR` 변수가 있습니다. 이 변수에는 저장소 최상위에 있는 `.leapmux` 폴더의 경로가 들어 있습니다. 저장소 밖에서는 이 폴더가 작업 폴더에 있습니다. 워크트리마다 폴더가 따로 있습니다.
 
 이 폴더 안의 `tmp`에 파일을 쓰고, 그 경로를 명령에 전달하세요.
 
@@ -54,7 +54,7 @@ leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
 ```
 
 - **`:?`를 붙여 `${LEAPMUX_DIR:?}`로 쓰세요:** 그러면 변수가 비어 있을 때 명령이 실행되지 않고 오류로 끝납니다. 이 확인이 없으면 `"$LEAPMUX_DIR/tmp"`가 `/tmp`가 되는데, 이 폴더는 컴퓨터의 모든 프로그램이 함께 씁니다.
-- **다른 에이전트에는 변수가 아니라 전체 경로를 전달하세요:** 다른 worktree에 있는 에이전트는 `LEAPMUX_DIR` 값이 다릅니다. `--file`의 인수에는 변수를 써도 안전합니다. 파일을 읽는 것은 내 셸이기 때문입니다.
+- **다른 에이전트에는 변수가 아니라 전체 경로를 전달하세요:** 다른 워크트리에 있는 에이전트는 `LEAPMUX_DIR` 값이 다릅니다. `--file`의 인수에는 변수를 써도 안전합니다. 파일을 읽는 것은 내 셸이기 때문입니다.
 - **LeapMux 밖:** 저장소의 폴더에서 변수를 직접 설정하세요.
 
   ```sh
@@ -83,9 +83,9 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - `--child`가 없으면 새 탭에는 상위 탭이 없습니다. 에이전트가 여는 탭도 마찬가지입니다.
 - `--parent <tab>`은 다른 상위 탭을 선택합니다. LeapMux 밖의 셸에서도 작동합니다. 에이전트나 터미널만 상위 탭이 될 수 있습니다.
-- `leapmux tab set-parent <tab> <parent>`는 열려 있는 탭을 다른 탭 아래로 옮기고, `leapmux tab set-parent <tab> --top-level`은 다시 밖으로 꺼냅니다. 두 탭은 같은 workspace에 있어야 합니다.
+- `leapmux tab set-parent <tab> <parent>`는 열려 있는 탭을 다른 탭 아래로 옮기고, `leapmux tab set-parent <tab> --top-level`은 다시 밖으로 꺼냅니다. 두 탭은 같은 워크스페이스에 있어야 합니다.
 
-하위 탭은 다른 폴더, 다른 worktree, 다른 컴퓨터를 사용할 수 있습니다.
+하위 탭은 다른 폴더, 다른 워크트리, 다른 컴퓨터를 사용할 수 있습니다.
 
 ## 진행 상황을 사용자에게 알리기 {#tell-the-user-what-happens}
 
@@ -107,7 +107,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 
 `leapmux tab reveal <tab>`은 열려 있는 모든 창에서 탭을 맨 앞으로 가져옵니다.
 
-사용자에게 보고서나 파일을 전달하려면 [artifact](/docs/workspace/artifacts/)를 게시하세요.
+사용자에게 보고서나 파일을 전달하려면 [아티팩트](/docs/workspace/artifacts/)를 게시하세요.
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 

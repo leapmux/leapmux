@@ -38,7 +38,7 @@ En el cuadro de diálogo, seleccione **This Worker** para todas las pestañas de
 2. Haga clic en el botón con el número de pestañas, como **Restart 3 Tabs**, o en **Stop Work and Restart**.
 3. Cuando un mensaje ofrezca la opción **View Results**, haga clic en ella para ver el resultado de cada pestaña.
 
-El cuadro de diálogo enumera solo agentes del mismo tipo. Excluye los workspaces archivados y las máquinas sin conexión. También excluye los subagentes, porque un subagente se ejecuta dentro del programa de su agente principal.
+El cuadro de diálogo enumera solo agentes del mismo tipo. Excluye los espacios de trabajo archivados y las máquinas sin conexión. También excluye los subagentes, porque un subagente se ejecuta dentro del programa de su agente principal.
 
 En la línea de comandos, enumere los agentes que quiere reiniciar:
 
@@ -52,7 +52,7 @@ El comando rechaza un agente ocupado, a menos que usted añada `--allow-busy`. R
 
 Una sesión es una conversación guardada en los archivos del agente. Puede continuar una sesión que cerró en LeapMux, y también una que inició en una terminal.
 
-1. [Abra el launcher](/docs/agents/start-an-agent/) y seleccione la máquina, la carpeta y el agente de la sesión anterior.
+1. [Abra el lanzador](/docs/agents/start-an-agent/) y seleccione la máquina, la carpeta y el agente de la sesión anterior.
 2. Haga clic en **Options**, encima del campo de mensaje.
 3. En **Resume an existing session**, seleccione la sesión. La lista muestra el título y la antigüedad de las últimas sesiones de esta carpeta.
 4. Escriba un mensaje y haga clic en **Send**, o haga clic en **Open Without Sending**.
@@ -68,16 +68,16 @@ Una sesión reanudada no siempre se inicia en el modo de un agente nuevo. Claude
 Una bifurcación abre un segundo agente que conoce la misma conversación. A partir de ese momento, los dos agentes son independientes.
 
 1. Espere hasta que el agente termine su turno.
-2. Haga clic con el botón derecho en su pestaña y seleccione **Fork Agent…**. El launcher se abre con los ajustes del agente.
+2. Haga clic con el botón derecho en su pestaña y seleccione **Fork Agent…**. El lanzador se abre con los ajustes del agente.
 3. Elija qué quiere copiar:
    - **Conversation history** copia la conversación y los ajustes. La bifurcación se ejecuta en la misma máquina.
    - **Settings only** copia el agente, el modelo, las opciones y la carpeta, e inicia una conversación vacía. Puede elegir esta opción también mientras el agente está ocupado, y para otra máquina.
 4. Para dar a la bifurcación sus propios archivos, haga clic en el botón que muestra el modo de Git y seleccione **Create New Worktree**.
 5. Escriba el primer mensaje y envíelo.
 
-La bifurcación conserva el contexto del agente y puede usar la caché de prompts del servicio de su modelo. No incluye las carpetas que usted añadió al primer agente. Añádalas de nuevo en el launcher.
+La bifurcación conserva el contexto del agente y puede usar la caché de prompts del servicio de su modelo. No incluye las carpetas que usted añadió al primer agente. Añádalas de nuevo en el lanzador.
 
-Algunos agentes pueden copiar una conversación solo en la misma carpeta. El launcher lo indica cuando usted elige otra carpeta o un worktree nuevo. Para empezar allí, seleccione **Settings only**.
+Algunos agentes pueden copiar una conversación solo en la misma carpeta. El lanzador lo indica cuando usted elige otra carpeta o un worktree nuevo. Para empezar allí, seleccione **Settings only**.
 
 Desde la línea de comandos:
 
@@ -120,6 +120,6 @@ En el cuadro de diálogo, **Retry Checks** vuelve a buscar las pestañas que Lea
 
 ## Páginas relacionadas {#related}
 
-- [Iniciar un agente](/docs/agents/start-an-agent/): el launcher y sus opciones.
+- [Iniciar un agente](/docs/agents/start-an-agent/): el lanzador y sus opciones.
 - [Poner en cola y programar mensajes, y reorientar al agente](/docs/agents/input-queue/): qué ocurre con los mensajes en espera.
 - [Sus máquinas (Workers)](/docs/machines/workers/): reinicie todo en una máquina, y no solo un agente.

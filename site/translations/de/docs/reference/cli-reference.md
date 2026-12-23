@@ -14,7 +14,7 @@ Diese Seite führt die Fakten auf, die für alle `leapmux`-Befehle gelten. Die A
 
 | Gruppe | Befehle | Referenz |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces und Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Artifacts](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Ereignisse](/docs/reference/commands/workers-and-events/), [Nutzung](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces und Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Artefakte](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Ereignisse](/docs/reference/commands/workers-and-events/), [Nutzung](/docs/reference/commands/usage/) |
 | Files & Git | `file`, `git`, `worktree` | [Git und Dateien](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout und Fenster](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Anmeldung und Sitzung](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [Entwicklertools](/docs/reference/commands/devtools/) |

@@ -12,7 +12,7 @@ source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
 
 ### Active client（使用中的用戶端） {#active-client}
 
-您在所有裝置中最後使用的那一個視窗或網頁瀏覽器分頁。代理程式完成回合時，只有使用中的用戶端會播放音效。請參閱[管理 workspace](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
+您在所有裝置中最後使用的那一個視窗或網頁瀏覽器分頁。代理程式完成回合時，只有使用中的用戶端會播放音效。請參閱[管理工作空間](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
 
 ### Agent（代理程式） {#agent}
 
@@ -74,7 +74,7 @@ Hub 用來顯示[應用程式](#app)所要求權限的頁面，其中有 **Deny*
 
 ### Delegation token（委派權杖） {#delegation-token}
 
-讓 `leapmux` 命令不需要登入，即可在 Worker 的分頁中運作的認證資訊。Worker 為其所有代理程式與終端機持有一個委派權杖。此權杖能以您的身分操作您的所有 Worker 與 workspace，但無法變更您的帳號，也無法管理 Hub 或 Worker。該 Worker 上最後一個代理程式或終端機關閉時，此權杖就會失效。請參閱[登入與權限提升](/docs/security/authentication/)。
+讓 `leapmux` 命令不需要登入，即可在 Worker 的分頁中運作的認證資訊。Worker 為其所有代理程式與終端機持有一個委派權杖。此權杖能以您的身分操作您的所有 Worker 與工作空間，但無法變更您的帳號，也無法管理 Hub 或 Worker。該 Worker 上最後一個代理程式或終端機關閉時，此權杖就會失效。請參閱[登入與權限提升](/docs/security/authentication/)。
 
 ### Distributed mode（Distributed 模式） {#distributed-mode}
 
@@ -116,7 +116,7 @@ LeapMux 中您看得到的部分，也就是瀏覽器中的網頁，或 LeapMux 
 
 ### Git mode（Git 模式） {#git-mode}
 
-launcher 中決定新分頁工作位置的選項：在您選取的資料夾中、在另一個分支上，或在 [worktree](#worktree) 中。**Use Current State** 是預設值。請參閱 [Worktree 與分支](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。
+啟動器中決定新分頁工作位置的選項：在您選取的資料夾中、在另一個分支上，或在 [worktree](#worktree) 中。**Use Current State** 是預設值。請參閱 [Worktree 與分支](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。
 
 ### Grid（網格） {#grid}
 
@@ -126,7 +126,7 @@ launcher 中決定新分頁工作位置的選項：在您選取的資料夾中�
 
 ### Hub {#hub}
 
-將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、workspace 與版面配置，但不儲存您的聊天內容或檔案。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
+將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置，但不儲存您的聊天內容或檔案。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -140,7 +140,7 @@ launcher 中決定新分頁工作位置的選項：在您選取的資料夾中�
 
 聊天中可以直接跳至的位置，例如您的某則訊息、錯誤或回合的結尾。請參閱[在較長的聊天中尋找特定位置](/docs/agents/transcript-navigation/)。
 
-### Launcher {#launcher}
+### Launcher（啟動器） {#launcher}
 
 用來開啟代理程式、終端機或瀏覽器分頁的表單。您可以在其中選取機器、資料夾與選項。請參閱[啟動代理程式](/docs/agents/start-an-agent/)。
 
@@ -178,7 +178,7 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ### Pin（釘選） {#pin}
 
-讓項目保持在原處的標記。釘選的 checkout 在其最後一個分頁關閉後，仍會保留在側邊欄中。請參閱[管理 workspace](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。釘選的金鑰是您的裝置所信任的 Worker 金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
+讓項目保持在原處的標記。釘選的 checkout 在其最後一個分頁關閉後，仍會保留在側邊欄中。請參閱[管理工作空間](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。釘選的金鑰是您的裝置所信任的 Worker 金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主要資料夾） {#primary-folder}
 
@@ -280,9 +280,9 @@ LeapMux Desktop 的第一個畫面，您可以在其中選取 **Solo** 或 **Dis
 
 在機器上執行代理程式與終端機的程式。Worker 會保存聊天內容，並讀取該機器上的檔案。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
-### Workspace {#workspace}
+### Workspace（工作空間） {#workspace}
 
-由一組分頁組成，具有自己的名稱與版面配置。在您登入的每部裝置上，您的 workspace 看起來都相同。請參閱[管理 workspace](/docs/workspace/workspaces/)。
+由一組分頁組成，具有自己的名稱與版面配置。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

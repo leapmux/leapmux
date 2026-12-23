@@ -12,7 +12,7 @@ source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
 
 ### Active client（アクティブなクライアント） {#active-client}
 
-自分のすべてのデバイスの中で、最後に使った1つのウィンドウまたはブラウザーのタブです。エージェントがターンを終えたときに音を鳴らすのは、アクティブなクライアントだけです。「[Workspaceを管理する](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)」を参照してください。
+自分のすべてのデバイスの中で、最後に使った1つのウィンドウまたはブラウザーのタブです。エージェントがターンを終えたときに音を鳴らすのは、アクティブなクライアントだけです。「[ワークスペースを管理する](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)」を参照してください。
 
 ### Agent（エージェント） {#agent}
 
@@ -32,11 +32,11 @@ Claude CodeやCodexなど、ユーザーに代わってコードを書き、コ�
 
 ### Approval prompt（承認リクエスト） {#approval-prompt}
 
-コマンドの実行などを行ってよいかどうかをエージェントが尋ねる、composerの上に表示されるメッセージです。エージェントは、回答があるまで待機します。「[権限と承認](/docs/agents/permissions/#answer-an-approval-prompt)」を参照してください。
+コマンドの実行などを行ってよいかどうかをエージェントが尋ねる、コンポーザーの上に表示されるメッセージです。エージェントは、回答があるまで待機します。「[権限と承認](/docs/agents/permissions/#answer-an-approval-prompt)」を参照してください。
 
-### Artifact {#artifact}
+### Artifact（アーティファクト） {#artifact}
 
-レポート、図、表、画像、Webページなど、エージェントやスクリプトがLeapMuxに保存するドキュメントです。変更するたびに新しいバージョンが作成されます。「[Artifact](/docs/workspace/artifacts/)」を参照してください。
+レポート、図、表、画像、Webページなど、エージェントやスクリプトがLeapMuxに保存するドキュメントです。変更するたびに新しいバージョンが作成されます。「[アーティファクト](/docs/workspace/artifacts/)」を参照してください。
 
 ## B {#b}
 
@@ -50,15 +50,15 @@ Webページを表示するタブです。ブラウザーは、ユーザーの�
 
 アプリと1つのWorkerの間の、暗号化された接続です。Hubはデータを受け渡しますが、内容は読み取れません。「[暗号技術](/docs/security/cryptography/)」を参照してください。
 
-### Checkout {#checkout}
+### Checkout（チェックアウト） {#checkout}
 
-Gitリポジトリの作業コピーが入ったディレクトリです。`git clone`で作成したメインのcheckoutか、それにリンクされた[worktree](#worktree)のどちらかです。「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」を参照してください。
+Gitリポジトリの作業コピーが入ったディレクトリです。`git clone`で作成したメインのチェックアウトか、それにリンクされた[worktree](#worktree)のどちらかです。「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」を参照してください。
 
 ### Child tab（子タブ） {#child-tab}
 
 別のタブに属するタブです。たとえば、1つ目のエージェントが開いた2つ目のエージェントがこれに当たります。サイドバーでは親タブの下に表示され、親タブを閉じると子タブも閉じます。「[タブを開く](/docs/workspace/open-a-tab/#open-a-child-tab)」を参照してください。
 
-### Composer {#composer}
+### Composer（コンポーザー） {#composer}
 
 チャットの下にあるメッセージ入力欄です。**+**\ メニュー、**Send**ボタン、ステータスバーがあります。「[エージェントとチャットする](/docs/agents/chat/)」を参照してください。
 
@@ -74,7 +74,7 @@ Gitリポジトリの作業コピーが入ったディレクトリです。`git 
 
 ### Delegation token（委任トークン） {#delegation-token}
 
-Workerのタブの中で、`leapmux`コマンドがサインインなしで動作するために使う認証情報です。Workerは、すべてのエージェントとターミナル用に1つを保持します。この認証情報を使うと、ユーザーのすべてのWorkerとworkspaceをそのユーザーとして操作できますが、アカウントの変更や、HubまたはWorkerの管理はできません。そのWorkerで最後のエージェントまたはターミナルが閉じると、失効します。「[サインインと権限の昇格](/docs/security/authentication/)」を参照してください。
+Workerのタブの中で、`leapmux`コマンドがサインインなしで動作するために使う認証情報です。Workerは、すべてのエージェントとターミナル用に1つを保持します。この認証情報を使うと、ユーザーのすべてのWorkerとワークスペースをそのユーザーとして操作できますが、アカウントの変更や、HubまたはWorkerの管理はできません。そのWorkerで最後のエージェントまたはターミナルが閉じると、失効します。「[サインインと権限の昇格](/docs/security/authentication/)」を参照してください。
 
 ### Distributed mode（Distributedモード） {#distributed-mode}
 
@@ -102,7 +102,7 @@ Hubを1台のコンピューターで、Workerをほかのコンピューター�
 
 ### Floating window（フローティングウィンドウ） {#floating-window}
 
-LeapMuxの中でtileの上に重なって表示され、移動とサイズ変更ができるウィンドウです。タブを入れることができ、独自のtileも持てます。「[Tileとフローティングウィンドウ](/docs/workspace/layout/#float-a-tab-above-the-tiles)」を参照してください。
+LeapMuxの中でタイルの上に重なって表示され、移動とサイズ変更ができるウィンドウです。タブを入れることができ、独自のタイルも持てます。「[タイルとフローティングウィンドウ](/docs/workspace/layout/#float-a-tab-above-the-tiles)」を参照してください。
 
 ### Frontend {#frontend}
 
@@ -116,17 +116,17 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 
 ### Git mode（Gitモード） {#git-mode}
 
-新しいタブの作業場所を決める、launcherの選択項目です。選択したフォルダー、別のブランチ、[worktree](#worktree)のいずれかで作業します。デフォルトは**Use Current State**です。「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/#the-five-git-modes)」を参照してください。
+新しいタブの作業場所を決める、ランチャーの選択項目です。選択したフォルダー、別のブランチ、[worktree](#worktree)のいずれかで作業します。デフォルトは**Use Current State**です。「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/#the-five-git-modes)」を参照してください。
 
 ### Grid（グリッド） {#grid}
 
-行と列に分割されたtileです。最大で20行×20列まで分割できます。「[Tileとフローティングウィンドウ](/docs/workspace/layout/#make-a-grid)」を参照してください。
+行と列に分割されたタイルです。最大で20行×20列まで分割できます。「[タイルとフローティングウィンドウ](/docs/workspace/layout/#make-a-grid)」を参照してください。
 
 ## H {#h}
 
 ### Hub {#hub}
 
-ブラウザーとWorkerをつなぐサーバーです。アカウント、workspace、レイアウトを保持しますが、チャットやファイルは保持しません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
+ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持しますが、チャットやファイルは保持しません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
 
 ## I {#i}
 
@@ -140,7 +140,7 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 
 自分のメッセージ、エラー、ターンの終わりなど、チャットの中で移動先にできる場所です。「[長いチャットで目的の場所を見つける](/docs/agents/transcript-navigation/)」を参照してください。
 
-### Launcher {#launcher}
+### Launcher（ランチャー） {#launcher}
 
 エージェント、ターミナル、ブラウザータブを開くフォームです。このフォームで、マシン、フォルダー、オプションを選択します。「[エージェントを起動する](/docs/agents/start-an-agent/)」を参照してください。
 
@@ -178,7 +178,7 @@ macOS、Windows、Linux用のアプリです。すべてを自分のコンピュ
 
 ### Pin（ピン留め） {#pin}
 
-何かを今の場所にとどめておくための印です。ピン留めしたcheckoutは、最後のタブを閉じた後もサイドバーに残ります。「[Workspaceを管理する](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)」を参照してください。ピン留めされた鍵とは、デバイスが信頼するWorkerの鍵のことです。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
+何かを今の場所にとどめておくための印です。ピン留めしたチェックアウトは、最後のタブを閉じた後もサイドバーに残ります。「[ワークスペースを管理する](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)」を参照してください。ピン留めされた鍵とは、デバイスが信頼するWorkerの鍵のことです。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
 ### Primary folder（プライマリフォルダー） {#primary-folder}
 
@@ -256,11 +256,11 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 ### Tab（タブ） {#tab}
 
-tileの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifacts Library、Usageの8種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
+タイルの中の1つの項目です。Agent、Terminal、Browser、File、Image、Artifact、Artifacts Library、Usageの8種類があります。「[タブ](/docs/workspace/tabs/)」を参照してください。
 
-### Tile {#tile}
+### Tile（タイル） {#tile}
 
-ウィンドウを区切った1つの区画です。独自のタブバーがあり、一度に1つのタブを表示します。1つのtileは、2つのtileまたは[グリッド](#grid)に分割できます。「[Tileとフローティングウィンドウ](/docs/workspace/layout/)」を参照してください。
+ウィンドウを区切った1つの区画です。独自のタブバーがあり、一度に1つのタブを表示します。1つのタイルは、2つのタイルまたは[グリッド](#grid)に分割できます。「[タイルとフローティングウィンドウ](/docs/workspace/layout/)」を参照してください。
 
 ### Trust on first use（初回使用時の信頼） {#trust-on-first-use}
 
@@ -280,9 +280,9 @@ tileの中の1つの項目です。Agent、Terminal、Browser、File、Image、A
 
 マシンでエージェントとターミナルを実行するプログラムです。チャットを保存し、そのマシンのファイルを読み取ります。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
-### Workspace {#workspace}
+### Workspace（ワークスペース） {#workspace}
 
-名前と独自のレイアウトを持つ、タブの集まりです。サインインしているどのデバイスでも、workspaceは同じように表示されます。「[Workspaceを管理する](/docs/workspace/workspaces/)」を参照してください。
+名前と独自のレイアウトを持つ、タブの集まりです。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
 
 ### Worktree {#worktree}
 

@@ -16,7 +16,7 @@ source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 
 | 现象 | 首先检查 |
 | --- | --- |
-| [Launcher 显示“No agents available”，或者缺少您的智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。 |
+| [启动器显示“No agents available”，或者缺少您的智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。 |
 | [关闭窗口后，智能体停止运行](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | **Preferences → Desktop** 中的 **Menu bar icon**（macOS）或 **Tray icon** 是否已开启？ |
 | [发送消息后，智能体没有任何动作](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | 查看 composer（聊天的消息输入框）上方。智能体是否在向您提问，或者队列是否已暂停？ |
 | [**Workers** 分区中的机器显示红点](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | 这台机器是否已开机、未处于睡眠状态，并已连接到网络？ |
@@ -82,13 +82,13 @@ LeapMux 由三个部分组成，它们可以分别在三台不同的电脑上运
 
 | 现象 | 首先检查 | 检查位置 |
 | --- | --- | --- |
-| [Launcher 中缺少某个智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任意一台已登录的电脑 |
+| [启动器中缺少某个智能体](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任意一台已登录的电脑 |
 | [智能体无法启动](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 在终端标签页中启动同一智能体，并阅读其错误信息。 | 运行该智能体的机器 |
 | [发送给 ZCode 的第一条消息失败](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | 打开 ZCode 桌面应用。您是否已在其中登录？ | 运行该智能体的机器 |
 | [命令或 API 密钥在您的终端中可用，但在智能体中不可用](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | 在 LeapMux 的新终端标签页中运行该命令。 | 运行该智能体的机器 |
 | [标签页消失了](/docs/workspace/tabs/#a-tab-is-gone) | 打开标签栏的箭头菜单。能否点击 **Reopen Closed Tab**？ | 应用 |
 | [终端不接受输入，并显示“Press Enter to restart”](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | shell 已结束。查看该消息上方的输出内容。 | 应用 |
-| [Launcher 中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任意一台已登录的电脑 |
+| [启动器中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任意一台已登录的电脑 |
 | [`leapmux` 提示“no Hub selected”](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | 出现该错误的标签页或终端 |
 | [“This Worker cannot run a browser”](/docs/self-hosting/worker-browser/) | 阅读标签页中该消息下方的原因。 | 应用 |
 
@@ -129,7 +129,7 @@ LeapMux 由三个部分组成，它们可以分别在三台不同的电脑上运
 | [通过登录提供方登录失败，或者缺少其按钮](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理员的电脑 |
 | [命令或应用报告 `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | 运行该命令的电脑 |
 | [应用报告 `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 任意一台已登录的电脑 |
-| [重启后，您的 workspace 消失](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`，或者使用 `docker inspect <container>` 查看卷 | 服务器 |
+| [重启后，您的工作空间消失](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`，或者使用 `docker inspect <container>` 查看卷 | 服务器 |
 | [还原备份后，Hub 无法启动](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | 服务器 |
 
 ## 服务与容器 {#services-and-containers}

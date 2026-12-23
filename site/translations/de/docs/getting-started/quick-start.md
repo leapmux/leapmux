@@ -121,10 +121,10 @@ Die Tab-Leiste enthält jetzt zwei Tabs. Beide Agents arbeiten gleichzeitig.
 
 ### Beide Agents nebeneinander anzeigen {#show-both-agents-side-by-side}
 
-1. Klicken Sie am rechten Ende der Tab-Leiste auf **Split Vertically** (das Symbol mit zwei Spalten). Rechts öffnet sich eine neue, leere Tile. Eine Tile ist ein Bereich des Fensters mit eigener Tab-Leiste.
-2. Ziehen Sie den Tab des zweiten Agents auf die Tab-Leiste der neuen Tile.
+1. Klicken Sie am rechten Ende der Tab-Leiste auf **Split Vertically** (das Symbol mit zwei Spalten). Rechts öffnet sich eine neue, leere Kachel. Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste.
+2. Ziehen Sie den Tab des zweiten Agents auf die Tab-Leiste der neuen Kachel.
 
-{{< screenshot src="quick-start-split" alt="Das LeapMux-Fenster mit zwei Tiles: Links beschreibt der erste Agent das Repository, und rechts zeigt der zweite Agent seine Änderung an der README-Datei" caption="Zwei Agents in einem Repository, jeder mit eigener Tile, eigenem Ordner und eigenem Branch." >}}
+{{< screenshot src="quick-start-split" alt="Das LeapMux-Fenster mit zwei Kacheln: Links beschreibt der erste Agent das Repository, und rechts zeigt der zweite Agent seine Änderung an der README-Datei" caption="Zwei Agents in einem Repository, jeder mit eigener Kachel, eigenem Ordner und eigenem Branch." >}}
 
 Das Nachrichtenfeld am unteren Rand des Fensters gehört zu dem Chat, den Sie zuletzt angeklickt haben. Die Dokumentation nennt dieses Nachrichtenfeld den Composer.
 

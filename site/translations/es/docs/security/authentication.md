@@ -83,7 +83,7 @@ En estos comandos, el Hub rechaza los tokens de servicio y las demás aplicacion
 | Sesión | Su navegador o LeapMux Desktop. [**Sessions**](/docs/preferences/account/#sign-out-another-device) muestra cada una. | Todo lo que hay en su cuenta | 7 días sin uso |
 | Credencial de aplicación | El comando `leapmux` después de iniciar sesión, o una [aplicación conectada](/docs/preferences/account/#connected-apps) | Los [permisos](/docs/self-hosting/app-authorization/) que usted concedió | {{< duration refresh-token digits >}} sin uso y, como máximo, {{< duration absolute-cap digits >}} |
 | Token de servicio | Un script. Un administrador [lo emite](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) | Los permisos que eligió el administrador | El tiempo indicado en `--ttl`, como máximo {{< duration absolute-cap digits >}}. Una contraseña nueva de la cuenta lo invalida antes. |
-| Token de delegación | Un Worker, para el comando `leapmux` en sus pestañas de agente y de terminal | [Todos los Workers y workspaces del propietario](/docs/security/trust-model/#what-an-agent-can-reach), sin la administración | {{< duration access-token digits >}}. El Worker lo renueva mientras una de estas pestañas está abierta. |
+| Token de delegación | Un Worker, para el comando `leapmux` en sus pestañas de agente y de terminal | [Todos los Workers y espacios de trabajo del propietario](/docs/security/trust-model/#what-an-agent-can-reach), sin la administración | {{< duration access-token digits >}}. El Worker lo renueva mientras una de estas pestañas está abierta. |
 | Credencial de Worker | Un Worker, en `credentials.json` | La conexión de ese Worker y nuevos tokens de delegación para su propietario | Hasta que usted anule el registro del Worker |
 
 Una credencial de aplicación tiene dos secretos. El token de acceso funciona durante {{< duration access-token >}}. El token de actualización permite obtener uno nuevo. Si alguien usa un token de actualización antiguo más de 60 segundos después de su reemplazo, el Hub lo considera un robo y revoca la credencial.
@@ -122,7 +122,7 @@ La página [Referencia de configuración](/docs/self-hosting/configuration-refer
 5. Trate una clave de registro y el archivo `credentials.json` de un Worker como si fueran contraseñas.
 6. Ejecute cada Worker con una cuenta que no sea `root` y que no pueda usar `sudo` sin contraseña. Consulte [A qué puede acceder un agente](/docs/security/trust-model/#what-an-agent-can-reach).
 7. Muestre a sus usuarios cómo [comprobar una clave de Worker que ha cambiado](/docs/machines/workers/).
-8. Cuando una persona se marche, ejecute `leapmux admin user delete <user>`. Este comando revoca todas las credenciales del usuario, anula el registro de todos sus Workers y elimina los workspaces.
+8. Cuando una persona se marche, ejecute `leapmux admin user delete <user>`. Este comando revoca todas las credenciales del usuario, anula el registro de todos sus Workers y elimina los espacios de trabajo.
 
 ## Páginas relacionadas {#related}
 

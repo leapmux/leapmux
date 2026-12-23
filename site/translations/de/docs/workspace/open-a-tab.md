@@ -12,13 +12,13 @@ Wie Sie einen geöffneten Tab schließen, wieder öffnen oder verschieben, besch
 
 ## Den Launcher verwenden {#use-the-launcher}
 
-1. Klicken Sie in der Tab-Leiste einer Tile auf **New Agent**, **New Terminal** oder **New Browser**. Der **Launcher** öffnet sich in der Tile. Der Launcher ist das Formular, mit dem Sie einen Tab starten.
+1. Klicken Sie in der Tab-Leiste einer Kachel auf **New Agent**, **New Terminal** oder **New Browser**. Der **Launcher** öffnet sich in der Kachel. Der Launcher ist das Formular, mit dem Sie einen Tab starten.
 2. Füllen Sie das Formular aus.
 3. Klicken Sie auf die Schaltfläche des Formulars, zum Beispiel **Open Terminal**. Der neue Tab ersetzt das Formular.
 
-Eine schmale Tile und ein Smartphone haben anstelle der drei Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal** oder **Browser**.
+Eine schmale Kachel und ein Smartphone haben anstelle der drei Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal** oder **Browser**.
 
-{{< screenshot src="tab-bar-more-menu" alt="Schmale Tile mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Tile zeigt die Schaltfläche + und das geöffnete Pfeilmenü." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Schmale Kachel mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Kachel zeigt die Schaltfläche + und das geöffnete Pfeilmenü." >}}
 
 Der Pfeil neben den Schaltflächen öffnet ein Menü. Wenn Sie dort einen Agent oder eine Shell auswählen, startet der Agent oder die Shell sofort im Ordner des aktuellen Tabs.
 
@@ -35,11 +35,11 @@ Die Stelle, an der Sie einen Tab öffnen, bestimmt seinen Rechner und seinen Ord
 
 | Wo Sie den Tab öffnen | Wo er startet |
 | --- | --- |
-| In der Tab-Leiste oder mit einem Tastenkürzel wie `⌘N` / `Ctrl+N` | Im Ordner des aktuellen Tabs dieser Tile |
+| In der Tab-Leiste oder mit einem Tastenkürzel wie `⌘N` / `Ctrl+N` | Im Ordner des aktuellen Tabs dieser Kachel |
 | Im Menü eines Tabs | Im Ordner dieses Tabs |
 | Im Menü eines Checkouts in der linken Seitenleiste | Im obersten Ordner des Checkouts |
 | Im Menü eines Ordners | In diesem Ordner |
-| In einer leeren Tile oder in einem Tab ohne Ordner wie **Usage** | In dem Ordner, den Sie auf diesem Rechner zuletzt im Launcher ausgewählt haben |
+| In einer leeren Kachel oder in einem Tab ohne Ordner wie **Usage** | In dem Ordner, den Sie auf diesem Rechner zuletzt im Launcher ausgewählt haben |
 
 Ein Terminal aus dem Menü eines Ordners startet seine Shell in diesem Ordner. Der Tab selbst behält aber den Ordner des Tabs, aus dem Sie ihn geöffnet haben. Wenn Sie in diesem Terminal-Tab **New Agent** verwenden, startet der Agent daher im Ordner des Tabs und nicht im Ordner der Shell.
 
@@ -76,7 +76,7 @@ Ein Entwurf ist ein Tab, den Sie noch nicht gestartet haben. Wenn Sie im Launche
 - Wenn Sie etwas für einen Agent eingegeben haben und dann ein Terminal öffnen, behält LeapMux den nicht verwendeten Text als geschlossenen Entwurf. Klicken Sie in der Meldung auf **Restore** oder verwenden Sie [**Reopen Closed Tab**](/docs/workspace/tabs/#reopen-a-closed-tab).
 - `Esc` schließt den Entwurf. **Undo** und **Reopen Closed Tab** holen einen Entwurf mit Änderungen zurück.
 
-Wenn Sie eine Tile mit bearbeiteten Entwürfen schließen, fragt LeapMux, was mit ihnen geschehen soll. Wählen Sie **Move Drafts to Surviving Tile**, um sie zu behalten.
+Wenn Sie eine Kachel mit bearbeiteten Entwürfen schließen, fragt LeapMux, was mit ihnen geschehen soll. Wählen Sie **Move Drafts to Surviving Tile**, um sie zu behalten.
 
 ## Wenn LeapMux nicht bestätigt hat, dass ein Tab geöffnet wurde {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

@@ -8,15 +8,15 @@ source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
 
-## Checkoutの最後のタブを閉じる {#close-the-last-tab-of-a-checkout}
+## チェックアウトの最後のタブを閉じる {#close-the-last-tab-of-a-checkout}
 
 worktreeの最後のタブを閉じようとすると、LeapMuxが**Close Last Tab**ダイアログを開き、作業をどうするかを確認します。
 
 {{< screenshot src="close-last-tab-dialog" alt="未コミットの変更があるworktreeのClose Last Tabダイアログ。強制削除のチェックボックス、「Pin checkout in this workspace」のチェックボックス、Cancel、Commit and Push、Force Delete Worktree、Close Anywayの各ボタンがある画面" caption="タブを閉じる前に、失われる可能性があるものがダイアログに表示されます。" >}}
 
-メインのcheckoutでは、ブランチの最後のタブを閉じるときに、次のいずれかに当てはまる場合にのみダイアログが開きます。
+メインのチェックアウトでは、ブランチの最後のタブを閉じるときに、次のいずれかに当てはまる場合にのみダイアログが開きます。
 
-- checkoutに未コミットの変更があります。
+- チェックアウトに未コミットの変更があります。
 - ブランチに、プッシュしていないコミットがあります。
 - 上流（upstream）ブランチがすでに存在しません。
 - sparse checkoutの場合など、LeapMuxがすべてのファイルを確認できませんでした。
@@ -28,15 +28,15 @@ worktreeの最後のタブを閉じようとすると、LeapMuxが**Close Last T
 | **Close Anyway** | タブを閉じます。ファイルとブランチはディスクに残ります。 |
 | **Delete Worktree**または**Force Delete Worktree** | タブを閉じ、フォルダーとそのブランチを削除します。失われるものについては、[次のセクション](#delete-a-worktree)で説明します。 |
 
-**Close Anyway**と削除ボタンは、クリックした後、確認のためにもう一度クリックする必要があります。タブを閉じた後もサイドバーにcheckoutの行を残すには、**Pin checkout in this workspace**を選択してください。
+**Close Anyway**と削除ボタンは、クリックした後、確認のためにもう一度クリックする必要があります。タブを閉じた後もサイドバーにチェックアウトの行を残すには、**Pin checkout in this workspace**を選択してください。
 
 子タブがあるタブを閉じようとすると、開いているタブがなくなるworktreeが**Close Tabs**ダイアログに一覧表示されます。**Delete Worktree**または**Force Delete**を選択したworktreeを除き、すべてのworktreeが残ります。
 
 次の場合は、**Close Last Tab**ダイアログを表示せずにタブが閉じます。ファイルとブランチはディスクに残ります。
 
 - マシンがオフラインです。
-- タブが、checkoutの最上位フォルダーではなく、サブフォルダーで開かれています。
-- メインのcheckoutに未コミットの変更がありません。また、リポジトリに`origin`から取得したブランチがないため、LeapMuxがプッシュしていないコミットを数えられません。
+- タブが、チェックアウトの最上位フォルダーではなく、サブフォルダーで開かれています。
+- メインのチェックアウトに未コミットの変更がありません。また、リポジトリに`origin`から取得したブランチがないため、LeapMuxがプッシュしていないコミットを数えられません。
 
 ## Worktreeを削除する {#delete-a-worktree}
 
@@ -78,7 +78,7 @@ LeapMuxはworktreeのタブを閉じてから、フォルダーとそのブラ�
 
 ## 古いworktreeを整理する {#clean-up-old-worktrees}
 
-LeapMuxが古いworktreeを自動的に削除することはありません。**Close Anyway**でタブを閉じた後も、workspaceを削除した後も、worktreeはディスクに残ります。サイドバーに表示されるのは、タブがあるworktreeと、ピン留めしたworktreeだけです。
+LeapMuxが古いworktreeを自動的に削除することはありません。**Close Anyway**でタブを閉じた後も、ワークスペースを削除した後も、worktreeはディスクに残ります。サイドバーに表示されるのは、タブがあるworktreeと、ピン留めしたworktreeだけです。
 
 アプリで古いworktreeを1つ削除するには、次の手順に従います。
 
@@ -102,7 +102,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 `inspect`は、未コミットの変更、プッシュしていないコミット、削除によって失われるコミットを表示します。`remove`は、フォルダーとそのブランチを削除します。次の場合は削除せず、何も変更しません。
 
-- タブがworktreeを使っています。アーカイブしたworkspaceのタブも含まれます。
+- タブがworktreeを使っています。アーカイブしたワークスペースのタブも含まれます。
 - worktreeに未コミットの変更があります。
 - ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、元のブランチのコミットは保持されません。
 
@@ -133,5 +133,5 @@ LeapMuxは、Gitが処理を完了したかどうかを確認できません。�
 ## 関連ページ {#related}
 
 - [Worktreeとブランチ](/docs/workspace/worktrees-and-branches/): worktreeを作成し、作業結果をコミットしてプッシュします。
-- [Workspaceをアーカイブまたは削除する](/docs/workspace/workspaces/#archive-or-delete-a-workspace): workspaceがディスクに残すものを確認します。
+- [ワークスペースをアーカイブまたは削除する](/docs/workspace/workspaces/#archive-or-delete-a-workspace): ワークスペースがディスクに残すものを確認します。
 - [Gitとファイルのコマンド](/docs/reference/commands/git-and-files/): スクリプトからworktreeを確認し、削除します。

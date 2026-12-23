@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -17,9 +17,9 @@ Vous avez besoin des éléments suivants :
 
 ## Démarrer un seul agent {#start-one-agent}
 
-{{< screenshot src="new-agent-dialog" alt="Le launcher avec les modes Agent, Terminal et Browser, une rangée de boutons pour la machine, le dossier, le mode Git et les options, une zone de saisie contenant une première tâche, et un pied de page avec l’agent, le niveau d’effort, le mode d’autorisation, Keep Draft et Send" caption="Le launcher : au-dessus de la zone de saisie, l’endroit où l’agent s’exécute ; en dessous, la façon dont il s’exécute." >}}
+{{< screenshot src="new-agent-dialog" alt="Le lanceur avec les modes Agent, Terminal et Browser, une rangée de boutons pour la machine, le dossier, le mode Git et les options, une zone de saisie contenant une première tâche, et un pied de page avec l’agent, le niveau d’effort, le mode d’autorisation, Keep Draft et Send" caption="Le lanceur : au-dessus de la zone de saisie, l’endroit où l’agent s’exécute ; en dessous, la façon dont il s’exécute." >}}
 
-1. Cliquez sur **New Agent** dans la barre d’onglets. Dans une tile étroite et sur un téléphone, un seul bouton **+** le remplace. Dans LeapMux Desktop, vous pouvez aussi appuyer sur `⌘N` / `Ctrl+N`. Le launcher s’ouvre. Une tile vide qui a le focus l’affiche déjà.
+1. Cliquez sur **New Agent** dans la barre d’onglets. Dans une tuile étroite et sur un téléphone, un seul bouton **+** le remplace. Dans LeapMux Desktop, vous pouvez aussi appuyer sur `⌘N` / `Ctrl+N`. Le lanceur s’ouvre. Une tuile vide qui a le focus l’affiche déjà.
 2. Regardez la rangée de boutons au-dessus de la zone de saisie. Le premier bouton affiche le nom de la machine qui exécute l’agent. Pour votre propre ordinateur, il s’agit de son nom d’hôte. Cliquez sur le bouton pour choisir une autre machine.
 3. Le deuxième bouton affiche [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Pour le changer, cliquez sur le bouton et sélectionnez un dossier. Cliquez sur un dossier sous **Pinned** ou **Recent**, ou trouvez-le dans l’arborescence et cliquez sur **Use Folder**.
 4. Pour un dépôt Git, le bouton suivant affiche la branche et le mode Git, comme `main · Use Current State`. Cliquez dessus et choisissez l’endroit où l’agent travaille :
@@ -28,11 +28,11 @@ Vous avez besoin des éléments suivants :
 5. Sous la zone de saisie, cliquez sur le bouton qui affiche un agent et un modèle, comme `Claude Code · Sonnet`. Sélectionnez l’agent et son modèle.
 6. Saisissez la tâche, puis cliquez sur **Send**. Pour ajouter des fichiers, cliquez sur le bouton en forme de trombone, ou collez-les dans la zone de saisie. Pour démarrer l’agent sans tâche, laissez la zone de saisie vide et cliquez sur **Open Without Sending**.
 
-Le launcher devient une discussion. Votre message s’affiche, et l’agent commence à travailler.
+Le lanceur devient une discussion. Votre message s’affiche, et l’agent commence à travailler.
 
 Si la liste de l’étape 5 ne contient pas votre agent, installez son programme sur cette machine et cliquez sur le bouton d’actualisation à côté du champ de recherche de la liste. La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/) explique les autres raisons pour lesquelles un agent peut être masqué.
 
-{{< screenshot src="launcher-model-picker" alt="La liste ouverte sous la zone de saisie du launcher. Elle contient le champ Search agent or model, avec un bouton d’actualisation à côté, et une ligne pour chaque agent. La ligne de Claude Code est ouverte et affiche cinq modèles, et une coche indique que Sonnet est sélectionné." caption="Le bouton à côté du champ de recherche relance la détection des agents sur la machine." >}}
+{{< screenshot src="launcher-model-picker" alt="La liste ouverte sous la zone de saisie du lanceur. Elle contient le champ Search agent or model, avec un bouton d’actualisation à côté, et une ligne pour chaque agent. La ligne de Claude Code est ouverte et affiche cinq modèles, et une coche indique que Sonnet est sélectionné." caption="Le bouton à côté du champ de recherche relance la détection des agents sur la machine et demande à chaque agent quels modèles il propose actuellement." >}}
 
 À l’étape 3, l’icône en forme d’œil au-dessus de l’arborescence des dossiers affiche les fichiers cachés, et l’icône en forme de maison ouvre votre dossier personnel. Sous Windows, un menu à côté du chemin permet de sélectionner le lecteur.
 
@@ -45,19 +45,19 @@ Les réglages situés sous la zone de saisie déterminent la façon dont l’age
 - **Agent et modèle :** effectuez une recherche dans la liste, ou sélectionnez un modèle récent en haut de la liste.
 - **Niveau d’effort :** à quel point le modèle réfléchit avant de répondre. Un nouvel agent utilise le niveau d’effort défini dans sa propre configuration. Consultez la section [Niveau d’effort](/docs/agents/chat/#effort).
 - **Mode :** la façon dont l’agent travaille, par exemple un mode Plan. Pour la plupart des agents, le mode détermine aussi ce que l’agent fait sans demander votre accord. Consultez [le mode d’un nouvel agent](/docs/agents/permissions/#what-a-new-agent-can-do).
-- **More Agent Options** (le bouton **…**) : **Smart permissions**, **Bypass permissions** et les autres paramètres de l’agent. Dans une tile étroite, et pour certains agents, le mode s’y trouve aussi.
+- **More Agent Options** (le bouton **…**) : **Smart permissions**, **Bypass permissions** et les autres paramètres de l’agent. Dans une tuile étroite, et pour certains agents, le mode s’y trouve aussi.
 
 Vous pouvez modifier tous ces éléments plus tard dans la discussion, sauf l’agent lui-même.
 
 ## Démarrer plusieurs agents à partir d’un même brouillon {#start-several-agents-from-one-draft}
 
-**Keep Draft** nécessite un workspace. Le premier launcher, qui a pour titre **Start a Workspace**, n’affiche pas cette option. Le launcher d’un [fork](/docs/agents/restart-and-fork/#fork-a-conversation) ne l’affiche pas non plus.
+**Keep Draft** nécessite un espace de travail. Le premier lanceur, qui a pour titre **Start a Workspace**, n’affiche pas cette option. Le lanceur d’un [fork](/docs/agents/restart-and-fork/#fork-a-conversation) ne l’affiche pas non plus.
 
 1. Sélectionnez **Keep Draft** avant l’envoi.
-2. Saisissez la première tâche, puis cliquez sur **Send**. L’agent démarre dans un onglet en arrière-plan. Le launcher reste ouvert avec une zone de saisie vide, et il conserve le dossier, l’agent et les paramètres.
+2. Saisissez la première tâche, puis cliquez sur **Send**. L’agent démarre dans un onglet en arrière-plan. Le lanceur reste ouvert avec une zone de saisie vide, et il conserve le dossier, l’agent et les paramètres.
 3. Saisissez la tâche suivante, puis envoyez-la.
 
-Avec **Create New Worktree**, le launcher propose un nouveau nom de branche pour chaque agent : chacun obtient donc son propre worktree. Pour conserver le brouillon pour un seul lancement, appuyez sur `⌥⌘Enter` / `Ctrl+Alt+Enter`.
+Avec **Create New Worktree**, le lanceur propose un nouveau nom de branche pour chaque agent : chacun obtient donc son propre worktree. Pour conserver le brouillon pour un seul lancement, appuyez sur `⌥⌘Enter` / `Ctrl+Alt+Enter`.
 
 ## Donner d’autres dossiers à l’agent {#give-the-agent-more-folders}
 
@@ -66,7 +66,7 @@ Un agent peut travailler dans plusieurs dossiers, par exemple dans une API et da
 1. Cliquez sur le **+** à côté du dossier (**Add Folder**), sélectionnez un second dossier, puis cliquez sur **Use Folder**.
 2. Vérifiez le chemin complet dans la nouvelle ligne. **Remove** retire le dossier de la liste.
 
-{{< screenshot src="agent-directories" alt="Le launcher avec le dossier payments-api et, sur une ligne en dessous, un second dossier telemetry-store avec les boutons Make Primary et Remove" caption="Le dossier de la première ligne est le dossier principal. Les lignes en dessous affichent les autres dossiers." >}}
+{{< screenshot src="agent-directories" alt="Le lanceur avec le dossier payments-api et, sur une ligne en dessous, un second dossier telemetry-store avec les boutons Make Primary et Remove" caption="Le dossier de la première ligne est le dossier principal. Les lignes en dessous affichent les autres dossiers." >}}
 
 Le dossier de la première ligne est le dossier principal. L’agent y démarre, et le mode Git s’applique à ce dossier. **Make Primary** échange les deux dossiers. Vous pouvez ajouter jusqu’à 32 dossiers.
 
@@ -76,9 +76,9 @@ Hermes, Pi et Grok Build ne travaillent que dans un seul dossier. Lorsque vous s
 
 ## Travailler sans projet {#work-without-a-project}
 
-Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul agent. Ouvrez la liste des dossiers du launcher et choisissez **Use Scratch Folder**. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**.
+Un dossier Scratch est un nouveau dossier vide que LeapMux crée pour un seul agent. Ouvrez la liste des dossiers du lanceur et choisissez **Use Scratch Folder**. Cette action annule votre sélection de dossiers. Si vous aviez ajouté des dossiers ou modifié le mode Git, un message propose **Undo**.
 
-Les fichiers restent sur cette machine après la fermeture de l’agent, et même après la suppression de son workspace. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’agent, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. LeapMux ne supprime jamais ces fichiers. Supprimez vous-même le dossier lorsque vous n’en avez plus besoin.
+Les fichiers restent sur cette machine après la fermeture de l’agent, et même après la suppression de son espace de travail. Pour les retrouver, cliquez sur **View Folders** dans le message qui apparaît lorsque vous fermez l’agent, ou choisissez **Previous Scratch Folders** dans la liste des dossiers. LeapMux ne supprime jamais ces fichiers. Supprimez vous-même le dossier lorsque vous n’en avez plus besoin.
 
 Un dossier Scratch n’a pas de mode Git, et vous ne pouvez pas y reprendre une conversation ni y créer un fork.
 

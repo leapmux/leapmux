@@ -34,9 +34,9 @@ A entrada em um Hub que descreve um [aplicativo](#app): o nome dele, os endereç
 
 A mensagem acima do composer em que um agente pergunta se pode fazer algo, como rodar um comando. O agente espera até que você responda. Consulte [Permissões e aprovações](/docs/agents/permissions/#answer-an-approval-prompt).
 
-### Artifact {#artifact}
+### Artifact (artefato) {#artifact}
 
-Um documento que um agente ou um script salva no LeapMux, como um relatório, um diagrama, uma tabela, uma imagem ou uma página da web. Cada alteração cria uma nova versão. Consulte [Artifacts](/docs/workspace/artifacts/).
+Um documento que um agente ou um script salva no LeapMux, como um relatório, um diagrama, uma tabela, uma imagem ou uma página da web. Cada alteração cria uma nova versão. Consulte [Artefatos](/docs/workspace/artifacts/).
 
 ## B {#b}
 
@@ -256,7 +256,7 @@ Um auxiliar que um agente inicia por conta própria para uma parte do trabalho d
 
 ### Tab (aba) {#tab}
 
-Um item em um tile, de um destes oito tipos: agente, terminal, navegador, arquivo, imagem, artifact, Artifacts Library (biblioteca de artifacts) ou Usage (uso). Consulte [Abas](/docs/workspace/tabs/).
+Um item em um tile, de um destes oito tipos: agente, terminal, navegador, arquivo, imagem, artefato, Artifacts Library (biblioteca de artefatos) ou Usage (uso). Consulte [Abas](/docs/workspace/tabs/).
 
 ### Tile {#tile}
 

@@ -27,7 +27,7 @@ source_blob: 105dbbc500b5620ce576660348150ee8dfc22b0e
 
 ## LeapMux가 찾는 명령 {#commands-that-leapmux-looks-for}
 
-에이전트를 실행하는 컴퓨터에 다음 명령 중 하나가 있으면 LeapMux가 launcher에 해당 에이전트를 표시합니다. 각 에이전트의 이름을 클릭하면 그 에이전트의 페이지로 이동합니다.
+에이전트를 실행하는 컴퓨터에 다음 명령 중 하나가 있으면 LeapMux가 런처에 해당 에이전트를 표시합니다. 각 에이전트의 이름을 클릭하면 그 에이전트의 페이지로 이동합니다.
 
 {{< agent-commands >}}
 

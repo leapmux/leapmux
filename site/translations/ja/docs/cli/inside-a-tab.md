@@ -11,7 +11,7 @@ LeapMuxのタブの中で動作するエージェントやスクリプトは、�
 ## タブがコマンドに提供するもの {#what-a-tab-gives-to-a-command}
 
 - **コマンド:** `leapmux`と`lmx`は`PATH`にあり、マシンに合ったバージョンです。LeapMux Desktopの`.AppImage`にだけは、これらのコマンドが含まれていません。
-- **サインイン:** Workerは、そのすべてのタブ用に、ユーザーのアカウントの認証情報を1つ保持します。この認証情報では、コマンドを実行したタブだけでなく、ユーザーのすべてのworkspaceとマシンにアクセスできます。Workerで最後のエージェントまたはターミナルが閉じると、失効します。
+- **サインイン:** Workerは、そのすべてのタブ用に、ユーザーのアカウントの認証情報を1つ保持します。この認証情報では、コマンドを実行したタブだけでなく、ユーザーのすべてのワークスペースとマシンにアクセスできます。Workerで最後のエージェントまたはターミナルが閉じると、失効します。
 - **デフォルトの対象:** `self`は、そのタブ自体を指します。新しいエージェントやターミナルは、そのタブの横に、同じマシンの同じフォルダーで開きます。
 - **一時ファイル用のフォルダー:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir)に、そのパスが入っています。
 
@@ -30,7 +30,7 @@ LeapMuxは、この情報を`LEAPMUX_CONTROL_TAB_ID`などの環境変数で渡�
 タブの認証情報でできることは、自分でサインインした場合よりも限られます。
 
 - **管理:** `leapmux admin`は、タブの中では動作しません。
-- **Workspace:** タブは、workspaceの作成、名前の変更、アーカイブ、削除を実行できません。
+- **ワークスペース:** タブは、ワークスペースの作成、名前の変更、アーカイブ、削除を実行できません。
 - **自分のアカウント:** `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister`、`leapmux worker key`は、タブの認証情報を使いません。これらのコマンドは、LeapMuxがSoloモードで動作しているマシンで使えます。ほかのマシンでは、そのマシンで`leapmux auth login`を実行する必要があります。実行した後は、そのマシンのエージェントもこのサインインを使えます。
 - **別のHub:** `leapmux browser`、`leapmux artifact publish`、`leapmux artifact revise`は、そのタブのために動作するコマンドなので、`--hub`を指定できません。`--hub`を指定したほかのコマンドは、ユーザー自身のサインインを使います。
 - **SSHのマシン:** `leapmux ssh list`と`leapmux ssh get`だけを使えます。`--ssh`を指定したコマンドは、すでに接続されているマシンを使えます。
@@ -83,7 +83,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - `--child`がない場合、新しいタブに親タブはありません。エージェントが開いたタブでも同じです。
 - `--parent <tab>`は、別の親タブを選択します。このフラグは、LeapMuxの外のシェルでも使えます。親タブにできるのは、エージェントまたはターミナルのタブだけです。
-- `leapmux tab set-parent <tab> <parent>`は、開いているタブを別のタブの下に移動します。`leapmux tab set-parent <tab> --top-level`は、そのタブを親タブの下から出します。両方のタブは、同じworkspaceにある必要があります。
+- `leapmux tab set-parent <tab> <parent>`は、開いているタブを別のタブの下に移動します。`leapmux tab set-parent <tab> --top-level`は、そのタブを親タブの下から出します。両方のタブは、同じワークスペースにある必要があります。
 
 子タブでは、別のフォルダー、別のworktree、別のマシンも使えます。
 
@@ -107,7 +107,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 
 開いているすべてのウィンドウでタブを前面に表示するには、`leapmux tab reveal <tab>`を使います。
 
-ユーザーにレポートやファイルを渡すには、[artifact](/docs/workspace/artifacts/)を公開します。
+ユーザーにレポートやファイルを渡すには、[アーティファクト](/docs/workspace/artifacts/)を公開します。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 

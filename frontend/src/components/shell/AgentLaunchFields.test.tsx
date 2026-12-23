@@ -12,7 +12,7 @@ import { RESUME_SESSION_LABEL } from '~/components/shell/resumeSession'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
-import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, ListAvailableProvidersResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
@@ -183,9 +183,93 @@ describe('AgentLaunchFields worker providers', () => {
 
     vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.GROK_BUILD]))
     fireEvent.click(providerPicker())
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Available Agents' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Agents and Models' }))
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Grok Build'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
+  })
+})
+
+describe('AgentLaunchFields model menu refresh', () => {
+  const live = (provider: AgentProvider, model: string) => create(AvailableAgentProviderSchema, {
+    provider,
+    supportsCatalogRefresh: true,
+    optionGroups: [
+      create(AvailableOptionGroupSchema, {
+        id: 'model',
+        label: 'Model',
+        defaultValue: model,
+        currentValue: model,
+        mutable: true,
+        options: [
+          create(AvailableOptionSchema, { id: model, name: model }),
+        ],
+      }),
+    ],
+  })
+  const refreshedProviders = () => vi.mocked(workerAgent.refreshProviderOptionCatalog).mock.calls.map(([, req]) => req.provider)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        live(AgentProvider.CLAUDE_CODE, 'claude-old'),
+        live(AgentProvider.CODEX, 'codex-old'),
+        create(AvailableAgentProviderSchema, { provider: AgentProvider.PI, supportsCatalogRefresh: false }),
+      ],
+    }))
+    vi.mocked(workerAgent.refreshProviderOptionCatalog).mockImplementation(async (_workerId, req) => create(
+      RefreshProviderOptionCatalogResponseSchema,
+      {
+        provider: live(req.provider!, `${AgentProvider[req.provider!].toLowerCase()}-new`),
+      },
+    ))
+  })
+
+  afterEach(() => {
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async workerId => availableProvidersResponse([
+      workerId === 'w-1'
+        ? AgentProvider.CLAUDE_CODE
+        : AgentProvider.CODEX,
+    ]))
+    vi.mocked(workerAgent.refreshProviderOptionCatalog).mockReset()
+  })
+
+  async function openMenuAndRefresh() {
+    // The trigger is a different element until the catalogs arrive, so find it again on each try.
+    await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('claude-old'))
+    expect(workerAgent.refreshProviderOptionCatalog).not.toHaveBeenCalled()
+    vi.mocked(workerAgent.listAvailableProviders).mockClear()
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Agents and Models' }))
+  }
+
+  it('refreshes the provider list and then the live catalog of every listed provider', async () => {
+    renderDialog()
+    await openMenuAndRefresh()
+
+    await waitFor(() => expect(refreshedProviders()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
+    expect(workerAgent.listAvailableProviders).toHaveBeenCalledOnce()
+    expect(await screen.findByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-claude_code-new`)).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId(`launcher-provider-toggle-${AgentProvider.CODEX}`))
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-codex-new`)).toBeInTheDocument()
+  })
+
+  it('refreshes only the fixed provider in the fork dialog', async () => {
+    const launch = testLaunch('agent', 'w-1', '/tmp', 'source-agent-1')
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        forkHeader={<div>Fork header</div>}
+        defaultAgentProvider={AgentProvider.CLAUDE_CODE}
+        onCreate={submitCreation}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+    await openMenuAndRefresh()
+
+    expect(await screen.findByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-claude_code-new`)).toBeInTheDocument()
+    expect(workerAgent.listAvailableProviders).toHaveBeenCalledOnce()
+    expect(refreshedProviders()).toEqual([AgentProvider.CLAUDE_CODE])
   })
 })
 
@@ -318,7 +402,7 @@ describe('AgentLaunchFields startup options', () => {
       const trigger = screen.getByTestId('launcher-model-picker-trigger')
       if (trigger.getAttribute('aria-expanded') !== 'true')
         fireEvent.click(trigger)
-      fireEvent.click(screen.getByRole('button', { name: 'Refresh Available Agents' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Agents and Models' }))
     }
   }
 

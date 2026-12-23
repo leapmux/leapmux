@@ -1,6 +1,6 @@
 ---
 title: "解決登入與資料問題"
-description: "解決密碼遭拒、缺少密碼金鑰選項、使用提供者登入失敗、應用程式失去存取權、workspace 消失，以及 Hub 無法啟動等問題。"
+description: "解決密碼遭拒、缺少密碼金鑰選項、使用提供者登入失敗、應用程式失去存取權、工作空間消失，以及 Hub 無法啟動等問題。"
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -29,7 +29,7 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 「Welcome to LeapMux」頁面表示 Hub 沒有任何帳號。
 
 - **Hub 是新的：**\ 填寫表單。此帳號就是管理員，因此請在其他人能夠連線至 Hub 之前完成。
-- **Hub 先前已有帳號：**\ Hub 是以空的資料目錄啟動的。請勿建立帳號。請參閱[重新啟動後，workspace 與帳號消失](#my-workspaces-and-accounts-are-gone-after-a-restart)。
+- **Hub 先前已有帳號：**\ Hub 是以空的資料目錄啟動的。請勿建立帳號。請參閱[重新啟動後，工作空間與帳號消失](#my-workspaces-and-accounts-are-gone-after-a-restart)。
 
 ## 無法建立帳號 {#i-cannot-create-an-account}
 
@@ -131,7 +131,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 `/oauth/register` 會回應 `403`，因為 Hub 不允許程式自行註冊。請[自己註冊該應用程式](/docs/preferences/account/#register-your-own-app)，或請管理員[允許程式自行註冊](/docs/self-hosting/app-authorization/#let-apps-register-themselves)。
 
-## 重新啟動後，workspace 與帳號消失 {#my-workspaces-and-accounts-are-gone-after-a-restart}
+## 重新啟動後，工作空間與帳號消失 {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
 Hub 以其他資料目錄啟動，或容器遺失了資料。舊的資料往往仍然存在。
 
@@ -155,7 +155,7 @@ Hub 的記錄檔會顯示原因：
 2. 將檔案放入 Hub 的資料目錄，或放在 `encryption_key_path` 中的路徑。在 Solo 模式中，此目錄是資料目錄內的 `hub/` 目錄。
 3. 啟動 Hub。
 
-**如果金鑰沒有任何副本，**\ 任何人都無法讀取此資料庫中的加密資料，而且 Hub 無法以此資料庫啟動。請將舊的資料庫移至其他位置，並以空的資料庫啟動 Hub。接著重新建立帳號。對於每個 Worker，請停止該 Worker、刪除其資料目錄中的 `credentials.json`，然後[重新註冊](/docs/machines/outbound-worker/)。舊的 workspace 與分頁不會恢復。
+**如果金鑰沒有任何副本，**\ 任何人都無法讀取此資料庫中的加密資料，而且 Hub 無法以此資料庫啟動。請將舊的資料庫移至其他位置，並以空的資料庫啟動 Hub。接著重新建立帳號。對於每個 Worker，請停止該 Worker、刪除其資料目錄中的 `credentials.json`，然後[重新註冊](/docs/machines/outbound-worker/)。舊的工作空間與分頁不會恢復。
 
 ## 相關頁面 {#related}
 

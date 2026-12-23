@@ -34,9 +34,9 @@ Der Eintrag auf einem Hub, der eine [App](#app) beschreibt: ihren Namen, die Adr
 
 Die Nachricht über dem Composer, in der ein Agent fragt, ob er etwas tun darf, zum Beispiel einen Befehl ausführen. Der Agent wartet, bis Sie antworten. Siehe [Berechtigungen und Genehmigungen](/docs/agents/permissions/#answer-an-approval-prompt).
 
-### Artifact {#artifact}
+### Artifact (Artefakt) {#artifact}
 
-Ein Dokument, das ein Agent oder ein Skript in LeapMux speichert, zum Beispiel ein Bericht, ein Diagramm, eine Tabelle, ein Bild oder eine Webseite. Jede Änderung erzeugt eine neue Version. Siehe [Artifacts](/docs/workspace/artifacts/).
+Ein Dokument, das ein Agent oder ein Skript in LeapMux speichert, zum Beispiel ein Bericht, ein Diagramm, eine Tabelle, ein Bild oder eine Webseite. Jede Änderung erzeugt eine neue Version. Siehe [Artefakte](/docs/workspace/artifacts/).
 
 ## B {#b}
 
@@ -102,7 +102,7 @@ Die Verschlüsselung von Ihrer App bis zu Ihrem Worker, sodass der Hub dazwische
 
 ### Floating window (schwebendes Fenster) {#floating-window}
 
-Ein Fenster innerhalb von LeapMux, das über den Tiles liegt und das Sie verschieben und in der Größe ändern können. Es enthält Tabs und kann eigene Tiles haben. Siehe [Tiles und schwebende Fenster](/docs/workspace/layout/#float-a-tab-above-the-tiles).
+Ein Fenster innerhalb von LeapMux, das über den Kacheln liegt und das Sie verschieben und in der Größe ändern können. Es enthält Tabs und kann eigene Kacheln haben. Siehe [Kacheln und schwebende Fenster](/docs/workspace/layout/#float-a-tab-above-the-tiles).
 
 ### Frontend {#frontend}
 
@@ -120,7 +120,7 @@ Die Auswahl im Launcher, die festlegt, wo ein neuer Tab arbeitet: in dem Ordner,
 
 ### Grid (Raster) {#grid}
 
-Eine Tile, die in Zeilen und Spalten geteilt ist, höchstens 20 mal 20. Siehe [Tiles und schwebende Fenster](/docs/workspace/layout/#make-a-grid).
+Eine Kachel, die in Zeilen und Spalten geteilt ist, höchstens 20 mal 20. Siehe [Kacheln und schwebende Fenster](/docs/workspace/layout/#make-a-grid).
 
 ## H {#h}
 
@@ -256,11 +256,11 @@ Ein Helfer, den ein Agent selbst für einen Teil seiner Arbeit startet. Er läuf
 
 ### Tab {#tab}
 
-Ein Element in einer Tile mit einem von acht Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact, Artifacts Library (Artifact-Bibliothek) oder Usage (Nutzung). Siehe [Tabs](/docs/workspace/tabs/).
+Ein Element in einer Kachel mit einem von acht Typen: Agent, Terminal, Browser, File (Datei), Image (Bild), Artifact (Artefakt), Artifacts Library (Artefakt-Bibliothek) oder Usage (Nutzung). Siehe [Tabs](/docs/workspace/tabs/).
 
-### Tile {#tile}
+### Tile (Kachel) {#tile}
 
-Ein Bereich des Fensters mit eigener Tab-Leiste. Er zeigt immer nur einen Tab an. Sie können eine Tile in zwei Tiles oder in ein [Raster](#grid) teilen. Siehe [Tiles und schwebende Fenster](/docs/workspace/layout/).
+Ein Bereich des Fensters mit eigener Tab-Leiste. Er zeigt immer nur einen Tab an. Sie können eine Kachel in zwei Kacheln oder in ein [Raster](#grid) teilen. Siehe [Kacheln und schwebende Fenster](/docs/workspace/layout/).
 
 ### Trust on first use (Vertrauen bei der ersten Verwendung) {#trust-on-first-use}
 

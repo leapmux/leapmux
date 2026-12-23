@@ -37,7 +37,7 @@ Ambas herramientas configuran un host SSH por usted, y ambas transmiten las pest
 
 - Sus agentes se ejecutan en una máquina detrás de NAT y quiere alojar su propio servidor de retransmisión, con cifrado de extremo a extremo entre su aplicación y esa máquina. Con T3 Code, se usa T3 Connect, el servicio del proveedor de T3 Code, o una VPN como Tailscale.
 - Quiere muchos agentes en una sola pantalla, uno junto a otro y en ventanas flotantes.
-- Quiere que varias personas usen un mismo servidor, cada una con su propio inicio de sesión y sus workspaces privados. T3 Code puede compartir un hilo con un invitado, que no necesita cuenta. Es una función experimental, y el enlace funciona durante 24 horas.
+- Quiere que varias personas usen un mismo servidor, cada una con su propio inicio de sesión y sus espacios de trabajo privados. T3 Code puede compartir un hilo con un invitado, que no necesita cuenta. Es una función experimental, y el enlace funciona durante 24 horas.
 - Quiere que las aprobaciones estén activadas para un agente nuevo. En T3 Code, un hilo nuevo comienza con acceso completo, y un ajuste cambia ese comportamiento. LeapMux nunca desactiva las aprobaciones por sí mismo, pero [unos pocos agentes](/docs/agents/permissions/#what-a-new-agent-can-do), como Pi, nunca piden aprobación.
 - No quiere informes de uso. T3 Code envía eventos de uso a menos que los desactive, y LeapMux no envía ninguno.
 - Quiere saber qué funciona con cada agente antes de empezar. Cada celda de la [Matriz de funciones de los agentes](/docs/reference/agent-feature-matrix/) está respaldada por una prueba de extremo a extremo superada.

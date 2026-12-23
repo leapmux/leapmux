@@ -7,8 +7,10 @@ import {
   AvailableAgentProviderSchema,
   AvailableOptionGroupSchema,
   AvailableOptionSchema,
+  ListAvailableProvidersResponseSchema,
   RefreshProviderOptionCatalogResponseSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { channelNotOpenError } from '~/lib/channelError'
 import { deferred, flush } from '~/test-support/async'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 
@@ -27,12 +29,51 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
+const showWarnToastUnlessDisconnected = vi.fn<(message: string, err: unknown) => void>()
+const showWarnToastWithLoggedCause = vi.fn<(message: string, err: unknown) => void>()
+
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToastUnlessDisconnected: (message: string, err: unknown) => showWarnToastUnlessDisconnected(message, err),
+  showWarnToastWithLoggedCause: (message: string, err: unknown) => showWarnToastWithLoggedCause(message, err),
+}))
+
 const { createAvailableProvidersStore, useAvailableProviders } = await import('./useAvailableProviders')
 
 beforeEach(() => {
   listAvailableProviders.mockReset()
   refreshProviderOptionCatalog.mockReset()
+  showWarnToastUnlessDisconnected.mockReset()
+  showWarnToastWithLoggedCause.mockReset()
 })
+
+/** A provider record with one model. `live` says whether the Worker can probe its catalog. */
+function providerRecord(provider: AgentProvider, model: string, live = true) {
+  return create(AvailableAgentProviderSchema, {
+    provider,
+    supportsCatalogRefresh: live,
+    optionGroups: [
+      create(AvailableOptionGroupSchema, {
+        id: 'model',
+        label: 'Model',
+        defaultValue: model,
+        mutable: true,
+        options: [
+          create(AvailableOptionSchema, { id: model, name: model }),
+        ],
+      }),
+    ],
+  })
+}
+
+function listResponse(...providers: ReturnType<typeof providerRecord>[]) {
+  return create(ListAvailableProvidersResponseSchema, { providers })
+}
+
+function catalogResponse(provider: AgentProvider, model: string) {
+  return create(RefreshProviderOptionCatalogResponseSchema, {
+    provider: providerRecord(provider, model),
+  })
+}
 
 describe('useAvailableProviders', () => {
   it('cancels when the last consumer leaves and revalidates when the worker is selected again', async () => {
@@ -502,6 +543,200 @@ describe('useAvailableProviders', () => {
       finally {
         dispose()
       }
+    })
+  })
+
+  describe('refreshWithCatalogs', () => {
+    /** Run `body` with a store whose first scan answered with `records`. */
+    async function withLoadedStore(
+      records: ReturnType<typeof providerRecord>[],
+      body: (hook: ReturnType<typeof useAvailableProviders>, dispose: () => void) => Promise<void>,
+    ) {
+      listAvailableProviders.mockResolvedValueOnce(listResponse(...records))
+      await createRoot(async (dispose) => {
+        try {
+          const hook = useAvailableProviders(() => 'A', () => true, createAvailableProvidersStore())
+          await flush()
+          await body(hook, dispose)
+        }
+        finally {
+          dispose()
+        }
+      })
+    }
+    const requested = () => refreshProviderOptionCatalog.mock.calls.map(([, req]) => req.provider)
+    const modelOf = (hook: ReturnType<typeof useAvailableProviders>, provider: AgentProvider) =>
+      hook.records()?.find(r => r.provider === provider)?.optionGroups[0]?.defaultValue
+
+    it('scans first, then refreshes the live catalog of each provider in the new list', async () => {
+      await withLoadedStore([
+        providerRecord(AgentProvider.CLAUDE_CODE, 'claude-old'),
+        providerRecord(AgentProvider.GROK_BUILD, 'grok-old'),
+      ], async (hook) => {
+        const scan = deferred<ListAvailableProvidersResponse>()
+        const claude = deferred<RefreshProviderOptionCatalogResponse>()
+        const codex = deferred<RefreshProviderOptionCatalogResponse>()
+        listAvailableProviders.mockReturnValueOnce(scan.promise)
+        refreshProviderOptionCatalog.mockImplementation((_workerId, req) => req.provider === AgentProvider.CODEX
+          ? codex.promise
+          : claude.promise)
+
+        const refresh = hook.refreshWithCatalogs()
+        await flush()
+        expect(hook.loading()).toBe(true)
+        expect(requested()).toEqual([])
+
+        // Grok Build is gone, Codex is new, and the catalog of Pi is static.
+        scan.resolve(listResponse(
+          providerRecord(AgentProvider.CLAUDE_CODE, 'claude-old'),
+          providerRecord(AgentProvider.CODEX, 'codex-old'),
+          providerRecord(AgentProvider.PI, 'pi-static', false),
+        ))
+        await flush()
+        expect(requested()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])
+        expect(hook.loading()).toBe(false)
+        expect(hook.refreshingProvider(AgentProvider.CLAUDE_CODE)).toBe(true)
+        expect(hook.refreshingProvider(AgentProvider.CODEX)).toBe(true)
+        expect(hook.refreshingProvider(AgentProvider.PI)).toBe(false)
+
+        // Each catalog appears when its own answer arrives.
+        codex.resolve(catalogResponse(AgentProvider.CODEX, 'codex-new'))
+        await flush()
+        expect(modelOf(hook, AgentProvider.CODEX)).toBe('codex-new')
+        expect(modelOf(hook, AgentProvider.CLAUDE_CODE)).toBe('claude-old')
+        expect(hook.refreshingProvider(AgentProvider.CODEX)).toBe(false)
+        expect(hook.refreshingProvider(AgentProvider.CLAUDE_CODE)).toBe(true)
+
+        claude.resolve(catalogResponse(AgentProvider.CLAUDE_CODE, 'claude-new'))
+        await refresh
+        expect(modelOf(hook, AgentProvider.CLAUDE_CODE)).toBe('claude-new')
+        expect(modelOf(hook, AgentProvider.PI)).toBe('pi-static')
+        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX, AgentProvider.PI])
+        expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
+      })
+    })
+
+    it('refreshes no catalog when the scan fails', async () => {
+      await withLoadedStore([
+        providerRecord(AgentProvider.CODEX, 'codex-old'),
+      ], async (hook) => {
+        listAvailableProviders.mockRejectedValueOnce(new Error('offline'))
+        await hook.refreshWithCatalogs()
+        expect(requested()).toEqual([])
+        expect(modelOf(hook, AgentProvider.CODEX)).toBe('codex-old')
+        expect(showWarnToastUnlessDisconnected).toHaveBeenCalledExactlyOnceWith('Could not load the available agents', expect.any(Error))
+      })
+    })
+
+    it('refreshes no catalog when the store is disposed during the scan', async () => {
+      await withLoadedStore([
+        providerRecord(AgentProvider.CODEX, 'codex-old'),
+      ], async (hook, dispose) => {
+        const scan = deferred<ListAvailableProvidersResponse>()
+        listAvailableProviders.mockReturnValueOnce(scan.promise)
+        const refresh = hook.refreshWithCatalogs()
+        dispose()
+        scan.resolve(listResponse(providerRecord(AgentProvider.CODEX, 'codex-old')))
+        await refresh
+        expect(requested()).toEqual([])
+      })
+    })
+
+    it('refreshes no catalog when the last consumer leaves during the scan', async () => {
+      const first = listResponse(providerRecord(AgentProvider.CODEX, 'codex-old'))
+      const scan = deferred<ListAvailableProvidersResponse>()
+      listAvailableProviders.mockResolvedValueOnce(first).mockReturnValueOnce(scan.promise)
+      await createRoot(async (dispose) => {
+        const [open, setOpen] = createSignal(true)
+        const hook = useAvailableProviders(() => 'A', open, createAvailableProvidersStore())
+        await flush()
+        const refresh = hook.refreshWithCatalogs()
+        setOpen(false)
+        scan.resolve(first)
+        await refresh
+        expect(requested()).toEqual([])
+        expect(hook.loading()).toBe(false)
+        dispose()
+      })
+    })
+
+    it('refreshes nothing when the worker has no providers', async () => {
+      await withLoadedStore([], async (hook) => {
+        listAvailableProviders.mockResolvedValueOnce(listResponse())
+        await hook.refreshWithCatalogs()
+        expect(requested()).toEqual([])
+        expect(hook.providers()).toEqual([])
+      })
+    })
+
+    it('does nothing without a worker', async () => {
+      await createRoot(async (dispose) => {
+        const hook = useAvailableProviders(() => '', () => true)
+        await hook.refreshWithCatalogs()
+        expect(listAvailableProviders).not.toHaveBeenCalled()
+        expect(requested()).toEqual([])
+        dispose()
+      })
+    })
+
+    it('updates the other catalogs when some fail, and reports the failures in one toast', async () => {
+      const records = [
+        providerRecord(AgentProvider.CLAUDE_CODE, 'claude-old'),
+        providerRecord(AgentProvider.CODEX, 'codex-old'),
+        providerRecord(AgentProvider.GROK_BUILD, 'grok-old'),
+        providerRecord(AgentProvider.OPENCODE, 'opencode-old'),
+      ]
+      await withLoadedStore(records, async (hook) => {
+        listAvailableProviders.mockResolvedValueOnce(listResponse(...records))
+        refreshProviderOptionCatalog.mockImplementation(async (_workerId, { provider }) => {
+          if (provider === AgentProvider.CODEX)
+            return catalogResponse(provider, 'codex-new')
+          // The app reports a dropped connection on its own.
+          if (provider === AgentProvider.OPENCODE)
+            throw channelNotOpenError()
+          throw new Error('not signed in')
+        })
+        await hook.refreshWithCatalogs()
+
+        expect(modelOf(hook, AgentProvider.CODEX)).toBe('codex-new')
+        expect(modelOf(hook, AgentProvider.CLAUDE_CODE)).toBe('claude-old')
+        for (const { provider } of records)
+          expect(hook.refreshingProvider(provider)).toBe(false)
+        expect(showWarnToastWithLoggedCause).toHaveBeenCalledExactlyOnceWith(
+          'Could not refresh the models of Claude Code and Grok Build',
+          [
+            {
+              provider: AgentProvider.CLAUDE_CODE,
+              error: expect.any(Error),
+            },
+            {
+              provider: AgentProvider.GROK_BUILD,
+              error: expect.any(Error),
+            },
+          ],
+        )
+        expect(showWarnToastUnlessDisconnected).not.toHaveBeenCalled()
+      })
+    })
+
+    it('joins a catalog refresh that is already in flight, and reports its failure once', async () => {
+      const records = [
+        providerRecord(AgentProvider.CODEX, 'codex-old'),
+      ]
+      await withLoadedStore(records, async (hook) => {
+        const codex = deferred<RefreshProviderOptionCatalogResponse>()
+        refreshProviderOptionCatalog.mockReturnValueOnce(codex.promise)
+        listAvailableProviders.mockResolvedValueOnce(listResponse(...records))
+        const single = hook.refreshProviderCatalog(AgentProvider.CODEX)
+        const all = hook.refreshWithCatalogs()
+        await flush()
+        expect(requested()).toEqual([AgentProvider.CODEX])
+
+        codex.reject(new Error('not signed in'))
+        await Promise.all([single, all])
+        expect(showWarnToastUnlessDisconnected).toHaveBeenCalledExactlyOnceWith('Failed to refresh Codex models', expect.any(Error))
+        expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
+      })
     })
   })
 })

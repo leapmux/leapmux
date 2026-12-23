@@ -18,7 +18,7 @@ source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
   - 已安裝並登入的 Claude Code
   - 位於 `/srv/app` 的儲存庫副本（clone），且在該處執行 `git fetch` 時不需要密碼
   - `/srv/ci` 資料夾，且執行 LeapMux 的帳號可以寫入
-- 標題為 `CI` 的 workspace。請使用擁有 `build-box` 的帳號，在應用程式中建立。
+- 標題為 `CI` 的工作空間。請使用擁有 `build-box` 的帳號，在應用程式中建立。
 
 {{< callout type="warning" >}}
 此作業會以您的權限在您的機器上執行命令。請只用於由您信任的人所建立的提交，且絕不可用於來自分叉（fork）儲存庫的 pull request。
@@ -26,7 +26,7 @@ source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
 
 ## 1. 建立權杖 {#1-create-a-token}
 
-權杖（token）屬於單一帳號，且只能存取該帳號的 Worker 與 workspace。Hub 的管理員會為擁有 `build-box` 的帳號建立權杖。在此範例中，該帳號為 `alice`。
+權杖（token）屬於單一帳號，且只能存取該帳號的 Worker 與工作空間。Hub 的管理員會為擁有 `build-box` 的帳號建立權杖。在此範例中，該帳號為 `alice`。
 
 在具備網頁瀏覽器、`leapmux` 命令與 `jq` 的電腦上，管理員在 LeapMux 之外的新終端機視窗中執行下列命令：
 
@@ -121,7 +121,7 @@ jobs:
           leapmux worker exec "$WORKER" --dir "$REPO" -- git worktree remove --force "$CHECKOUT"
 ```
 
-推送一個分支。作業會顯示測試的輸出，以及 JSON 格式的審查結果。代理程式工作時，您也可以在 workspace `CI` 中看到該代理程式的分頁。
+推送一個分支。作業會顯示測試的輸出，以及 JSON 格式的審查結果。代理程式工作時，您也可以在工作空間 `CI` 中看到該代理程式的分頁。
 
 ## 作業的運作方式 {#how-the-job-works}
 
@@ -138,8 +138,8 @@ jobs:
 | 結束代碼 | 原因 | 處理方式 |
 | --- | --- | --- |
 | 3 | 權杖已到期、已撤銷，或缺少權限。 | 建立新的權杖。 |
-| 4 | 權杖所屬的帳號沒有 Worker `build-box` 或沒有 workspace `CI`。 | 檢查名稱與帳號。 |
-| 6 | 代理程式提出了問題、執行逾時，或沒有任何回覆符合結構描述。 | 在作業執行期間，於 workspace `CI` 中開啟該分頁，或為代理程式指定更明確的工作。 |
+| 4 | 權杖所屬的帳號沒有 Worker `build-box` 或沒有工作空間 `CI`。 | 檢查名稱與帳號。 |
+| 6 | 代理程式提出了問題、執行逾時，或沒有任何回覆符合結構描述。 | 在作業執行期間，於工作空間 `CI` 中開啟該分頁，或為代理程式指定更明確的工作。 |
 | 7 | Worker 處於離線狀態。 | 啟動 Worker，然後再次執行作業。 |
 
 - **錯誤為 `version_mismatch`：**\ 作業會安裝最新版本的 LeapMux，而您的 Hub 或 `build-box` 使用較舊的版本。[請升級兩者](/docs/self-hosting/upgrade-backup-remove/)。若要讓作業維持使用與 Hub 相同的版本，請為安裝指令碼設定 [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command)。預先發行版會在推出 3 個更新的版本後消失，因此只有使用穩定版時，此方法才能長期有效。

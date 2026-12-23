@@ -1,6 +1,6 @@
 ---
 title: "サインインとデータの問題を解決する"
-description: "パスワードが拒否される、パスキーの選択肢がない、プロバイダーでサインインできない、アプリがアクセス権を失った、workspaceが消えた、Hubが起動しないなどの問題の対処方法を説明します。"
+description: "パスワードが拒否される、パスキーの選択肢がない、プロバイダーでサインインできない、アプリがアクセス権を失った、ワークスペースが消えた、Hubが起動しないなどの問題の対処方法を説明します。"
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -29,7 +29,7 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 「Welcome to LeapMux」というページは、Hubにアカウントがないことを示します。
 
 - **新規のHubの場合:** フォームに入力してください。このアカウントが管理者になります。そのため、ほかの人がHubに接続できるようになる前に作成してください。
-- **以前はHubにアカウントがあった場合:** Hubが空のデータディレクトリで起動しています。アカウントを作成しないでください。「[再起動後にworkspaceとアカウントがなくなった](#my-workspaces-and-accounts-are-gone-after-a-restart)」を参照してください。
+- **以前はHubにアカウントがあった場合:** Hubが空のデータディレクトリで起動しています。アカウントを作成しないでください。「[再起動後にワークスペースとアカウントがなくなった](#my-workspaces-and-accounts-are-gone-after-a-restart)」を参照してください。
 
 ## アカウントを作成できない {#i-cannot-create-an-account}
 
@@ -131,7 +131,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 プログラムが自身を登録することをHubが許可していないため、`/oauth/register`が`403`を返します。[自分でアプリを登録する](/docs/preferences/account/#register-your-own-app)か、[この登録を許可する](/docs/self-hosting/app-authorization/#let-apps-register-themselves)よう管理者に依頼してください。
 
-## 再起動後にworkspaceとアカウントがなくなった {#my-workspaces-and-accounts-are-gone-after-a-restart}
+## 再起動後にワークスペースとアカウントがなくなった {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
 Hubが別のデータディレクトリで起動したか、コンテナーのデータが失われました。多くの場合、以前のデータはまだ残っています。
 
@@ -155,7 +155,7 @@ Hubのログに、理由が表示されます。
 2. Hubのデータディレクトリ、または`encryption_key_path`のパスに、そのファイルを置きます。Soloモードの場合、Hubのデータディレクトリは、LeapMuxのデータディレクトリの中にある`hub/`ディレクトリです。
 3. Hubを起動します。
 
-**鍵のコピーが1つもない場合:** このデータベースの暗号化されたデータは誰にも読み取れず、Hubはこのデータベースでは起動しません。古いデータベースを別の場所に移動し、空のデータベースでHubを起動してください。その後、アカウントをもう一度作成してください。各Workerについては、Workerを停止し、そのデータディレクトリの`credentials.json`を削除してから、[もう一度登録](/docs/machines/outbound-worker/)してください。以前のworkspaceとタブは、元に戻りません。
+**鍵のコピーが1つもない場合:** このデータベースの暗号化されたデータは誰にも読み取れず、Hubはこのデータベースでは起動しません。古いデータベースを別の場所に移動し、空のデータベースでHubを起動してください。その後、アカウントをもう一度作成してください。各Workerについては、Workerを停止し、そのデータディレクトリの`credentials.json`を削除してから、[もう一度登録](/docs/machines/outbound-worker/)してください。以前のワークスペースとタブは、元に戻りません。
 
 ## 関連ページ {#related}
 

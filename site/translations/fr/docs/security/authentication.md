@@ -83,7 +83,7 @@ Pour ces commandes, le Hub refuse les jetons de service et les autres applicatio
 | Session | Votre navigateur ou LeapMux Desktop. [**Sessions**](/docs/preferences/account/#sign-out-another-device) affiche chacune d’elles. | Tout ce que contient votre compte | 7 jours sans utilisation |
 | Identifiants d’application | La commande `leapmux` après une authentification, ou une [application connectée](/docs/preferences/account/#connected-apps) | Les [autorisations](/docs/self-hosting/app-authorization/) que vous avez accordées | {{< duration refresh-token digits >}} sans utilisation, et au plus {{< duration absolute-cap digits >}} |
 | Jeton de service | Un script. Un administrateur [émet ce jeton](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) | Les autorisations que l’administrateur a choisies | La durée indiquée dans `--ttl`, au plus {{< duration absolute-cap digits >}}. Si le mot de passe du compte change, le jeton perd sa validité plus tôt. |
-| Jeton de délégation | Un Worker, pour la commande `leapmux` dans ses onglets d’agent et de terminal | [Tous les Workers et tous les workspaces du propriétaire](/docs/security/trust-model/#what-an-agent-can-reach), sans l’administration | {{< duration access-token digits >}}. Le Worker le renouvelle tant que l’un de ces onglets est ouvert. |
+| Jeton de délégation | Un Worker, pour la commande `leapmux` dans ses onglets d’agent et de terminal | [Tous les Workers et tous les espaces de travail du propriétaire](/docs/security/trust-model/#what-an-agent-can-reach), sans l’administration | {{< duration access-token digits >}}. Le Worker le renouvelle tant que l’un de ces onglets est ouvert. |
 | Identifiants de Worker | Un Worker, dans `credentials.json` | La connexion de ce Worker, et de nouveaux jetons de délégation pour son propriétaire | Jusqu’à l’annulation de l’enregistrement du Worker |
 
 Les identifiants d’application comportent deux secrets. Le jeton d’accès fonctionne pendant {{< duration access-token >}}. Le jeton d’actualisation permet d’en obtenir un nouveau. Si quelqu’un utilise un ancien jeton d’actualisation plus de 60 secondes après son remplacement, le Hub y voit un vol et invalide ces identifiants.
@@ -122,7 +122,7 @@ La page [Référence de configuration](/docs/self-hosting/configuration-referenc
 5. Traitez une clé d’enregistrement et le fichier `credentials.json` d’un Worker comme des mots de passe.
 6. Exécutez chaque Worker avec un compte qui n’est pas `root` et qui ne peut pas utiliser `sudo` sans mot de passe. Consultez la section [Ce à quoi un agent peut accéder](/docs/security/trust-model/#what-an-agent-can-reach).
 7. Montrez à vos utilisateurs comment [vérifier une clé de Worker modifiée](/docs/machines/workers/).
-8. Au départ d’une personne, exécutez `leapmux admin user delete <user>`. Cette commande invalide tous les identifiants de l’utilisateur, annule l’enregistrement de tous ses Workers et supprime ses workspaces.
+8. Au départ d’une personne, exécutez `leapmux admin user delete <user>`. Cette commande invalide tous les identifiants de l’utilisateur, annule l’enregistrement de tous ses Workers et supprime ses espaces de travail.
 
 ## Pages associées {#related}
 

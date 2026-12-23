@@ -125,9 +125,9 @@ Sie sehen dieselben Workspaces in jedem Browser und jeder LeapMux-Desktop-Instan
 
 | Auf allen Geräten gleich | Auf jedem Gerät getrennt |
 | --- | --- |
-| Workspaces, ihre Titel, ihre Reihenfolge und die angehefteten Elemente | Der Workspace, die Tile und der Tab, die Sie ansehen |
+| Workspaces, ihre Titel, ihre Reihenfolge und die angehefteten Elemente | Der Workspace, die Kachel und der Tab, die Sie ansehen |
 | Tabs und ihre Titel | Text, den Sie eingegeben, aber nicht gesendet haben |
-| Tiles, ihre Größen und schwebende Fenster | [Entwürfe](/docs/workspace/open-a-tab/#drafts) und die Liste der geschlossenen Tabs |
+| Kacheln, ihre Größen und schwebende Fenster | [Entwürfe](/docs/workspace/open-a-tab/#drafts) und die Liste der geschlossenen Tabs |
 | Agents, Terminals und ihre Ausgabe | Die Sortierung, die Filter und die zugeklappten Gruppen der Seitenleiste |
 
 Wie Sie die Workspaces Ihres Computers auf einem Smartphone oder auf einem anderen Computer öffnen, beschreibt die Seite [Ein Smartphone oder einen anderen Computer verwenden](/docs/machines/phone-and-other-devices/).

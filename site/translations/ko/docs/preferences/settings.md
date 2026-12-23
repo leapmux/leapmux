@@ -80,9 +80,9 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 이 설정이 꺼져 있으면 LeapMux는 이런 메시지를 자체 창에 표시합니다. LeapMux는 푸시 알림을 보내지 않으므로, 휴대폰에서 LeapMux가 닫혀 있는 동안에는 아무것도 표시되지 않습니다.
 
-## 채팅과 composer(Chat & Composer) {#chat--composer}
+## 채팅과 컴포저(Chat & Composer) {#chat--composer}
 
-composer는 채팅 아래에 있는 메시지 입력란입니다.
+컴포저는 채팅 아래에 있는 메시지 입력란입니다.
 
 | 설정 | 적용 범위 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
@@ -90,14 +90,14 @@ composer는 채팅 아래에 있는 메시지 입력란입니다.
 | **Show hidden messages** | 계정 | 꺼짐 | LeapMux가 평소에 숨기는 내부 메시지를 표시합니다. |
 | **Enter key behavior** | 이 기기 | `⌘Enter` / `Ctrl+Enter`로 보내기 | 메시지를 보내는 키를 선택합니다. |
 | **Send and steer** | 계정 | 켜짐 | 메시지를 대기열이 아니라 진행 중인 턴에 보냅니다. |
-| **Composer status bar** | 계정 | 켜짐 | Composer 아래에 브랜치, 모델, 추론 강도, 모드를 표시합니다. |
+| **Composer status bar** | 계정 | 켜짐 | 컴포저 아래에 브랜치, 모델, 추론 강도, 모드를 표시합니다. |
 
 각 선택에 따라 키가 하는 일은 [키보드 단축키](/docs/preferences/keyboard-shortcuts/#send-a-message)에 나와 있습니다.
 
 이 설정은 사용하는 위치에서도 바꿀 수 있습니다.
 
 - **Expand Agent Thoughts**와 **Show Hidden Messages**는 탭 표시줄에 있습니다. 새 탭 버튼 옆의 화살표(**More Options**)를 클릭하고 **Advanced** 아래를 확인하세요.
-- 나머지 세 설정은 composer의 **+** 메뉴에 있습니다. 이 메뉴에서 **Enter key behavior**의 이름은 macOS에서는 **Send with ⌘⏎**, Windows와 Linux에서는 **Send with Ctrl+⏎**\ 이고, **Composer status bar**의 이름은 **Show Status Bar**입니다.
+- 나머지 세 설정은 컴포저의 **+** 메뉴에 있습니다. 이 메뉴에서 **Enter key behavior**의 이름은 macOS에서는 **Send with ⌘⏎**, Windows와 Linux에서는 **Send with Ctrl+⏎**\ 이고, **Composer status bar**의 이름은 **Show Status Bar**입니다.
 
 ## 개발자 도구(Developer Tools) {#developer-tools}
 

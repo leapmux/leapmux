@@ -37,7 +37,7 @@ Ambas herramientas ejecutan agentes en su equipo, configuran una máquina remota
 - Quiere alojar su propio servidor de retransmisión. Orca también tiene un servidor de retransmisión con cifrado de extremo a extremo. Lo opera Orca, requiere una cuenta de Orca y lo usa solo la aplicación para teléfonos.
 - Sus agentes se ejecutan en hosts SSH y quiere allí el mismo chat que en su propio equipo. En Orca, un chat en un host SSH es una vista de la terminal del agente, no su chat estructurado.
 - Quiere que las aprobaciones estén activadas para un agente nuevo. Orca inicia la mayoría de los agentes sin solicitudes de aprobación, y un ajuste cambia ese comportamiento. LeapMux nunca desactiva las aprobaciones por sí mismo, pero [unos pocos agentes](/docs/agents/permissions/#what-a-new-agent-can-do), como Pi, nunca piden aprobación.
-- Quiere que varias personas usen un mismo servidor, cada una con su propio inicio de sesión y sus workspaces privados.
+- Quiere que varias personas usen un mismo servidor, cada una con su propio inicio de sesión y sus espacios de trabajo privados.
 - No quiere informes de uso. Orca envía eventos de uso del producto a menos que los desactive, y LeapMux no envía ninguno.
 - Quiere saber qué funciona con cada agente antes de empezar. Cada celda de la [Matriz de funciones de los agentes](/docs/reference/agent-feature-matrix/) está respaldada por una prueba de extremo a extremo superada.
 

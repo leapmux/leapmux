@@ -44,7 +44,7 @@ Pour une tâche qui s’exécute sans vous, utilisez un jeton. La page [Exécute
 
 Ces commandes démarrent un agent, lui confient une tâche, puis le ferment. Exécutez-les dans un onglet de LeapMux, ou dans votre propre terminal sur l’ordinateur qui exécute LeapMux. Placez-vous d’abord dans le dossier d’un projet :
 
-1. Affichez vos workspaces et leurs onglets :
+1. Affichez vos espaces de travail et leurs onglets :
 
    ```sh
    leapmux tree
@@ -66,7 +66,7 @@ Ces commandes démarrent un agent, lui confient une tâche, puis le ferment. Ex�
    leapmux agent open --provider claude --title tests
    ```
 
-   L’agent s’ouvre dans un onglet de l’application. Dans votre propre terminal, ajoutez `--workspace <title>` si vous avez [plusieurs workspaces](#where-a-new-tab-opens).
+   L’agent s’ouvre dans un onglet de l’application. Dans votre propre terminal, ajoutez `--workspace <title>` si vous avez [plusieurs espaces de travail](#where-a-new-tab-opens).
 
 3. Envoyez-lui un message et attendez la réponse :
 
@@ -91,10 +91,10 @@ Un argument tel que `<agent>`, `<terminal>`, `<workspace>` ou `<worker>` accepte
 | Forme | Exemple | Sélection |
 | --- | --- | --- |
 | ID, ou début d’un ID | `87a1` | L’objet qui porte cet ID. Indiquez au moins 4 caractères. |
-| Titre ou nom | `tests` | L’onglet, le workspace ou le Worker qui porte ce titre ou ce nom. La casse n’a pas d’importance. |
-| `id:`, `title:` ou `name:` | `name:build-box` | Uniquement un ID, le titre exact d’un onglet ou d’un workspace, ou le nom exact d’un Worker. Utilisez cette forme dans un script. |
+| Titre ou nom | `tests` | L’onglet, l’espace de travail ou le Worker qui porte ce titre ou ce nom. La casse n’a pas d’importance. |
+| `id:`, `title:` ou `name:` | `name:build-box` | Uniquement un ID, le titre exact d’un onglet ou d’un espace de travail, ou le nom exact d’un Worker. Utilisez cette forme dans un script. |
 | `ssh:<host>` | `ssh:gpu-box` | Une machine [via SSH](/docs/cli/remote-commands/#use-a-machine-over-ssh) |
-| `self` | `self` | Dans un onglet : l’onglet lui-même, ou sa tile, son workspace ou son Worker |
+| `self` | `self` | Dans un onglet : l’onglet lui-même, ou sa tuile, son espace de travail ou son Worker |
 | `parent`, `children` | `children` | Dans l’onglet d’un agent : l’agent qui l’a démarré, ou les agents qu’il a démarrés |
 
 Lorsqu’un titre correspond à plusieurs onglets, la commande ne modifie rien et en affiche la liste. Utilisez l’ID, ou ajoutez `--workspace <workspace>`.
@@ -107,12 +107,12 @@ Si vous exécutez la commande dans un onglet, le nouvel agent ou le nouveau term
 leapmux agent open --provider claude --workspace Shop --worker name:build-box --dir '~/src/shop'
 ```
 
-- Vous pouvez omettre `--worker` lorsqu’un seul de vos Workers est en ligne, et `--workspace` lorsque vous n’avez qu’un seul workspace.
+- Vous pouvez omettre `--worker` lorsqu’un seul de vos Workers est en ligne, et `--workspace` lorsque vous n’avez qu’un seul espace de travail.
 - Vous pouvez omettre `--dir` lorsque vous utilisez l’instance LeapMux de cet ordinateur sans indiquer `--worker`. L’onglet s’ouvre alors dans le dossier actuel de votre shell.
 - Placez entre guillemets un chemin qui commence par `~`. Sinon, votre shell remplace `~` par votre dossier personnel local, qui n’est pas le bon sur une autre machine.
 - L’application passe au nouvel onglet lorsque vous saisissez vous-même la commande. Une commande lancée par un script ou un agent l’ouvre en arrière-plan. `--focus` et `--no-focus` modifient ce comportement.
 
-Pour éviter de répéter les mêmes options dans chaque commande, enregistrez-les avec `leapmux context use --worker build-box --workspace Shop`. `leapmux context show` affiche les valeurs enregistrées, et `leapmux context clear` les supprime. Une commande exécutée dans un onglet utilise à la place le workspace et la machine de cet onglet.
+Pour éviter de répéter les mêmes options dans chaque commande, enregistrez-les avec `leapmux context use --worker build-box --workspace Shop`. `leapmux context show` affiche les valeurs enregistrées, et `leapmux context clear` les supprime. Une commande exécutée dans un onglet utilise à la place l’espace de travail et la machine de cet onglet.
 
 ## Lire la sortie {#read-the-output}
 
@@ -138,7 +138,7 @@ Quatre contrôles protègent votre travail contre une commande erronée. Le mess
 
 | Effet de la commande | Code de sortie | Pour l’exécuter quand même |
 | --- | --- | --- |
-| Fermer l’onglet, la tile, la fenêtre ou le workspace où elle s’exécute | 5 | `--allow-self` |
+| Fermer l’onglet, la tuile, la fenêtre ou l’espace de travail où elle s’exécute | 5 | `--allow-self` |
 | Fermer ou redémarrer un onglet où une tâche est en cours | 5 | `--allow-busy` |
 | Fermer le dernier onglet d’un worktree, ou d’une branche dont certaines modifications n’existent nulle part ailleurs | 2 | `--worktree keep`, `push` ou `discard` |
 | Supprimer des commits qui n’existent nulle part ailleurs, ou un worktree qui contient des modifications non validées | 5, ou 2 pour `--worktree discard` | `--force` |
@@ -147,7 +147,7 @@ Quatre contrôles protègent votre travail contre une commande erronée. Le mess
 - `git branch delete`, `worktree remove` et `--worktree discard` affichent l’ID du commit sur lequel pointait la branche supprimée, ainsi que la commande qui restaure cette branche.
 - Lorsque vous fermez un onglet, ses onglets enfants se ferment avec lui, y compris sur d’autres machines. Une commande qui ferme aussi des onglets enfants n’accepte que `--worktree keep`.
 
-Dans un onglet, une commande qui se limite à la lecture utilise l’onglet lui-même lorsque vous n’indiquez aucune cible. Une commande qui modifie un agent, un terminal, un onglet, une tile ou un workspace a toujours besoin d’une cible.
+Dans un onglet, une commande qui se limite à la lecture utilise l’onglet lui-même lorsque vous n’indiquez aucune cible. Une commande qui modifie un agent, un terminal, un onglet, une tuile ou un espace de travail a toujours besoin d’une cible.
 
 ## En cas de problème {#if-something-goes-wrong}
 

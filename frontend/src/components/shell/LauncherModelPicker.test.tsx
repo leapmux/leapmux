@@ -280,7 +280,7 @@ describe('LauncherModelPicker', () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLAUDE_CODE, 'haiku')
   })
 
-  it('keeps the trigger openable so Refresh Available Agents stays reachable when zero providers are available', () => {
+  it('keeps the trigger openable so Refresh Agents and Models stays reachable when zero providers are available', () => {
     const onRefresh = vi.fn()
 
     render(() => (
@@ -297,7 +297,7 @@ describe('LauncherModelPicker', () => {
     const trigger = screen.getByTestId('launcher-model-picker-trigger')
     expect(trigger).not.toBeDisabled()
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Available Agents' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Agents and Models' }))
     expect(onRefresh).toHaveBeenCalledOnce()
   })
 

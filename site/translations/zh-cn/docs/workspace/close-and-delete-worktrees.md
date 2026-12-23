@@ -78,7 +78,7 @@ LeapMux 会关闭该 worktree 的标签页，然后删除文件夹及其分支�
 
 ## 清理旧的 worktree {#clean-up-old-worktrees}
 
-LeapMux 不会自行删除旧的 worktree。使用 **Close Anyway** 关闭标签页后，或者删除其所在的 workspace 后，worktree 仍会保留在磁盘上。侧边栏只显示有标签页或已固定的 worktree。
+LeapMux 不会自行删除旧的 worktree。使用 **Close Anyway** 关闭标签页后，或者删除其所在的工作空间后，worktree 仍会保留在磁盘上。侧边栏只显示有标签页或已固定的 worktree。
 
 如需在应用中删除一个旧的 worktree：
 
@@ -102,7 +102,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 `inspect` 会显示未提交的更改、未推送的提交，以及删除后会丢失的提交。`remove` 会删除文件夹及其分支。在以下情况下，它会拒绝执行，并且不做任何更改：
 
-- 有标签页正在使用该 worktree。已归档 workspace 中的标签页也计算在内。
+- 有标签页正在使用该 worktree。已归档工作空间中的标签页也计算在内。
 - worktree 中有未提交的更改。
 - 分支上有一些提交，不包含在任何其他本地分支、标签或远程跟踪分支中。压缩合并（squash merge）会创建一个新提交，因此不会保存该分支的提交。
 
@@ -133,5 +133,5 @@ LeapMux 无法得知 Git 是否完成了操作。重试之前，请先查看远�
 ## 相关页面 {#related}
 
 - [Worktree 与分支](/docs/workspace/worktrees-and-branches/)：创建 worktree，并提交和推送工作成果。
-- [归档或删除 workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace)：workspace 会在磁盘上保留哪些内容。
+- [归档或删除工作空间](/docs/workspace/workspaces/#archive-or-delete-a-workspace)：工作空间会在磁盘上保留哪些内容。
 - [Git 与文件命令](/docs/reference/commands/git-and-files/)：通过脚本检查和移除 worktree。

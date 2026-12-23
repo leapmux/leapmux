@@ -30,7 +30,7 @@ Check whether the branches rate-limit and rate-limit-docs work together on top o
 
 ## 自分で検証する {#check-it-yourself}
 
-メインのcheckoutで、LeapMuxのターミナルタブを開いてください。以降のコマンドは、このマシンとこのリポジトリを使います。
+メインのチェックアウトで、LeapMuxのターミナルタブを開いてください。以降のコマンドは、このマシンとこのリポジトリを使います。
 
 1. 両方のブランチが変更したファイルと、マージの競合がないかを確認します。
 

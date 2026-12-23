@@ -28,7 +28,7 @@ L’exemple ajoute une limitation de débit à l’authentification d’un servi
    Add a rate limit to the login endpoint. Change only src/ and test/. Install the dependencies first. Run npm test, and do not commit.
    ```
 
-   L’agent démarre en arrière-plan, et le launcher reste ouvert.
+   L’agent démarre en arrière-plan, et le lanceur reste ouvert.
 6. Saisissez `rate-limit-docs` dans **Branch name**, sélectionnez Codex, saisissez la deuxième tâche, puis cliquez sur **Send** :
 
    ```text
@@ -65,7 +65,7 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 Les nouveaux agents s’ouvrent dans des onglets enfants sous l’agent coordinateur. Celui-ci répond à leurs questions courantes, relit leurs modifications et vous demande votre accord avant toute action risquée.
 
-{{< video-clip src="agent-team" alt="Un agent divise sa tile en grille et démarre trois agents dans ses onglets enfants, chacun dans son propre worktree Git. Les onglets enfants apparaissent sous le sien dans la barre latérale. Chacun de ces agents modifie un fichier, et le premier agent présente leurs résultats." caption="Un agent en démarre trois autres, les attend et présente les résultats." >}}
+{{< video-clip src="agent-team" alt="Un agent divise sa tuile en grille et démarre trois agents dans ses onglets enfants, chacun dans son propre worktree Git. Les onglets enfants apparaissent sous le sien dans la barre latérale. Chacun de ces agents modifie un fichier, et le premier agent présente leurs résultats." caption="Un agent en démarre trois autres, les attend et présente les résultats." >}}
 
 ## Depuis la ligne de commande {#from-the-command-line}
 

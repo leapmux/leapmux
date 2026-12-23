@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -19,7 +19,7 @@ Sie benötigen:
 
 {{< screenshot src="new-agent-dialog" alt="Der Launcher mit den Modi Agent, Terminal und Browser, einer Reihe von Schaltflächen für den Rechner, den Ordner, den Git-Modus und die Optionen, einem Nachrichtenfeld mit einer ersten Aufgabe und einer Fußzeile mit dem Agent, dem Denkaufwand, dem Berechtigungsmodus, Keep Draft und Send" caption="Der Launcher: Über dem Nachrichtenfeld steht, wo der Agent läuft, und darunter, wie er läuft." >}}
 
-1. Klicken Sie in der Tab-Leiste auf **New Agent**. Eine schmale Tile und ein Smartphone zeigen stattdessen eine einzige Schaltfläche **+**. In LeapMux Desktop können Sie auch `⌘N` / `Ctrl+N` drücken. Der Launcher öffnet sich. Eine leere Tile, die den Fokus hat, zeigt ihn bereits.
+1. Klicken Sie in der Tab-Leiste auf **New Agent**. Eine schmale Kachel und ein Smartphone zeigen stattdessen eine einzige Schaltfläche **+**. In LeapMux Desktop können Sie auch `⌘N` / `Ctrl+N` drücken. Der Launcher öffnet sich. Eine leere Kachel, die den Fokus hat, zeigt ihn bereits.
 2. Sehen Sie sich die Reihe von Schaltflächen über dem Nachrichtenfeld an. Die erste Schaltfläche zeigt den Namen des Rechners, auf dem der Agent läuft. Bei Ihrem eigenen Computer ist das sein Hostname. Klicken Sie auf die Schaltfläche, um einen anderen Rechner auszuwählen.
 3. Die zweite Schaltfläche zeigt [den Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Um ihn zu ändern, klicken Sie auf die Schaltfläche und wählen Sie einen Ordner aus. Klicken Sie auf einen Ordner unter **Pinned** oder **Recent** oder suchen Sie ihn im Verzeichnisbaum und klicken Sie auf **Use Folder**.
 4. Bei einem Git-Repository zeigt die nächste Schaltfläche den Branch und den Git-Modus, zum Beispiel `main · Use Current State`. Klicken Sie darauf und wählen Sie aus, wo der Agent arbeitet:
@@ -32,7 +32,7 @@ Aus dem Launcher wird ein Chat. Sie sehen Ihre Nachricht, und der Agent beginnt 
 
 Wenn die Liste in Schritt 5 Ihren Agent nicht enthält, installieren Sie sein Programm auf diesem Rechner und klicken Sie neben dem Suchfeld der Liste auf die Schaltfläche zum Aktualisieren. Die Seite [Probleme mit Agents und Terminals beheben](/docs/troubleshooting/agents-and-terminals/) erklärt, warum ein Agent sonst noch fehlen kann.
 
-{{< screenshot src="launcher-model-picker" alt="Die geöffnete Liste unter dem Nachrichtenfeld des Launchers. Sie hat das Feld Search agent or model mit einer Schaltfläche zum Aktualisieren daneben und eine Zeile für jeden Agent. Die Zeile von Claude Code ist aufgeklappt und zeigt fünf Modelle, und ein Häkchen zeigt, dass Sonnet ausgewählt ist." caption="Die Schaltfläche neben dem Suchfeld sucht noch einmal nach den Agents auf dem Rechner." >}}
+{{< screenshot src="launcher-model-picker" alt="Die geöffnete Liste unter dem Nachrichtenfeld des Launchers. Sie hat das Feld Search agent or model mit einer Schaltfläche zum Aktualisieren daneben und eine Zeile für jeden Agent. Die Zeile von Claude Code ist aufgeklappt und zeigt fünf Modelle, und ein Häkchen zeigt, dass Sonnet ausgewählt ist." caption="Die Schaltfläche neben dem Suchfeld sucht noch einmal nach den Agents auf dem Rechner und fragt jeden Agent, welche Modelle er derzeit anbietet." >}}
 
 In Schritt 3 blendet das Auge über dem Verzeichnisbaum versteckte Dateien ein, und das Haus öffnet Ihr Home-Verzeichnis. Unter Windows wählen Sie das Laufwerk in einem Menü neben dem Pfad aus.
 
@@ -45,7 +45,7 @@ Die Bedienelemente unter dem Nachrichtenfeld legen fest, wie der Agent arbeitet.
 - **Agent und Modell:** Suchen Sie in der Liste oder wählen Sie ganz oben ein zuletzt verwendetes Modell aus.
 - **Denkaufwand:** wie viel das Modell nachdenkt, bevor es antwortet. Ein neuer Agent verwendet den Denkaufwand aus seiner eigenen Konfiguration. Siehe [Denkaufwand](/docs/agents/chat/#effort).
 - **Modus:** wie der Agent arbeitet, zum Beispiel im Plan-Modus. Bei den meisten Agents entscheidet der Modus auch, was der Agent ohne Rückfrage tut. Siehe [Was ein neuer Agent tun kann](/docs/agents/permissions/#what-a-new-agent-can-do).
-- **More Agent Options** (die Schaltfläche **…**): **Smart permissions**, **Bypass permissions** und die anderen Einstellungen des Agents. In einer schmalen Tile und bei einigen Agents finden Sie hier auch den Modus.
+- **More Agent Options** (die Schaltfläche **…**): **Smart permissions**, **Bypass permissions** und die anderen Einstellungen des Agents. In einer schmalen Kachel und bei einigen Agents finden Sie hier auch den Modus.
 
 Alle diese Einstellungen können Sie später im Chat ändern, nur den Agent selbst nicht.
 

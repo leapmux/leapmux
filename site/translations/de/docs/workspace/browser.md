@@ -30,7 +30,7 @@ Die Adresse kann ein Port, ein Host oder eine vollständige URL sein. Ohne `http
 Während Sie den Tab steuern, nimmt die Seite Ihre Klicks und Tastatureingaben entgegen, und Kopieren und Einfügen verwenden Ihre eigene Zwischenablage.
 
 - **Mehrere Seiten:** Ein Browser-Tab enthält bis zu 16 Seiten. Ein Link, der ein neues Fenster öffnet, fügt eine Seite hinzu. Wechseln Sie zwischen den Seiten im Menü **Pages**, das die aktuelle Seite zeigt, zum Beispiel `p1`.
-- **Ein Smartphone-Layout testen:** Öffnen Sie **Viewport Size** und wählen Sie **390 × 844**. Mit **Fit to Pane** folgt die Seite wieder der Größe der Tile.
+- **Ein Smartphone-Layout testen:** Öffnen Sie **Viewport Size** und wählen Sie **390 × 844**. Mit **Fit to Pane** folgt die Seite wieder der Größe der Kachel.
 - **Zwei Konten gleichzeitig:** Jeder Browser-Tab hat eigene Cookies. Melden Sie sich in jedem Tab mit einem anderen Konto an.
 - **Dateien:** Wenn die Seite eine Datei anfordert, wählen Sie eine mit **From this device** oder **From Artifacts** aus. Sie können höchstens 8 Dateien auf einmal übergeben, mit insgesamt höchstens 15 MiB.
 - **Auf einem Smartphone:** Tippen Sie auf ein Textfeld, um etwas einzugeben. Wenn sich die Tastatur nicht öffnet, tippen Sie auf **Show Keyboard**. Die Seite lässt sich nicht mit zwei Fingern zoomen. **Select Element**, **Activity** und **Record** befinden sich im Menü **More** (`⋯`).
@@ -87,9 +87,9 @@ Ein Agent kann Sie um einen Schritt bitten, den er nicht ausführen kann, zum Be
 - **Activity** listet auf, was Agents in diesem Tab getan haben. Ihre eigenen Aktionen führt es nicht auf.
 - **Record** zeichnet den Tab auf, bis Sie erneut auf die Schaltfläche klicken. Öffnen Sie **Activity**, um eine Aufzeichnung abzuspielen. Die Aufzeichnungen eines Rechners teilen sich 500 MB. Wenn der Speicherplatz voll ist, löscht LeapMux alte Aufzeichnungen, zuerst die von Agents.
 - **Downloads** erscheint, nachdem eine Seite eine Datei heruntergeladen hat. Wählen Sie eine Datei aus, um sie auf Ihrem Gerät zu speichern.
-- **More** (`⋯`) speichert die Seite als [Artifact](/docs/workspace/artifacts/): einen Screenshot, einen Bericht mit Screenshots in drei Größen oder einen Diagnosebericht. Der Diagnosebericht enthält einen Screenshot, die Konsolenfehler, die Anfragen und die Aktivität.
+- **More** (`⋯`) speichert die Seite als [Artefakt](/docs/workspace/artifacts/): einen Screenshot, einen Bericht mit Screenshots in drei Größen oder einen Diagnosebericht. Der Diagnosebericht enthält einen Screenshot, die Konsolenfehler, die Anfragen und die Aktivität.
 
-Wenn Sie den Browser-Tab schließen, löscht LeapMux dessen Aufzeichnungen und Downloads. Artifacts bleiben erhalten.
+Wenn Sie den Browser-Tab schließen, löscht LeapMux dessen Aufzeichnungen und Downloads. Artefakte bleiben erhalten.
 
 ### In einem separaten Fenster zusehen {#watch-in-a-separate-window}
 
@@ -132,4 +132,4 @@ Wenn Sie den Tab wieder öffnen oder darin auf **Start Again** klicken, lädt Le
 
 - [Den Browser einem Agent überlassen](/docs/cli/agent-browser/): die Befehle und was ein Agent lesen kann.
 - [Auf ein Seitenelement zeigen und es korrigieren lassen](/docs/guides/fix-a-page-element/): ein Beispiel von Anfang bis Ende.
-- [Artifacts](/docs/workspace/artifacts/): Bewahren Sie einen Screenshot auf, vergleichen und zitieren Sie ihn.
+- [Artefakte](/docs/workspace/artifacts/): Bewahren Sie einen Screenshot auf, vergleichen und zitieren Sie ihn.

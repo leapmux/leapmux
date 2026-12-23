@@ -25,7 +25,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 다음도 필요합니다.
 
 - [지원하는 코딩 에이전트](/agents/) 하나 이상. 에이전트를 실행할 컴퓨터에 설치되어 있고 로그인된 상태여야 합니다. LeapMux는 에이전트를 설치하지 않습니다. LeapMux는 WSL에만 있는 에이전트를 찾지 못하므로, Windows에서는 에이전트를 Windows 자체에 설치하세요.
-- Git. 에이전트마다 worktree를 따로 쓰려는 경우에 필요합니다.
+- Git. 에이전트마다 워크트리를 따로 쓰려는 경우에 필요합니다.
 
 ## LeapMux Desktop 설치하기 {#install-leapmux-desktop}
 
@@ -121,7 +121,7 @@ leapmux up
 
 ## 업데이트 {#update}
 
-LeapMux는 자동으로 업데이트되지 않습니다. 업데이트하면 그 순간에 작업 중인 에이전트가 중지됩니다. workspace와 대화는 보통 그대로 남습니다.
+LeapMux는 자동으로 업데이트되지 않습니다. 업데이트하면 그 순간에 작업 중인 에이전트가 중지됩니다. 워크스페이스와 대화는 보통 그대로 남습니다.
 
 {{< callout type="warning" >}}
 LeapMux는 정식 출시 전 소프트웨어이므로, 새 버전이 이전 버전의 데이터베이스를 읽지 못할 수 있습니다. 대화를 보존해야 한다면 업데이트하기 전에 LeapMux를 종료하거나 `leapmux down`을 실행하고, `~/.local/share/leapmux/solo` 폴더를 복사해 두세요. Windows에서는 `%LOCALAPPDATA%\leapmux\data\solo` 폴더입니다.
@@ -159,7 +159,7 @@ Homebrew 패키지는 릴리스 채널 하나에 속합니다. 접미사 `@prere
    - **`.AppImage`:** 파일을 삭제하세요.
    - **설치 스크립트:** `~/.local/bin`에서 `leapmux`와 `lmx`를 삭제하세요.
    - **Homebrew:** 패키지 이름을 지정해 `brew uninstall`을 실행하세요.
-4. workspace, 대화, 로그까지 삭제하려면 데이터 폴더를 삭제하세요. 이 단계는 되돌릴 수 없습니다.
+4. 워크스페이스, 대화, 로그까지 삭제하려면 데이터 폴더를 삭제하세요. 이 단계는 되돌릴 수 없습니다.
    - **macOS와 Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux`, `~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux`, `%LOCALAPPDATA%\leapmux`
 
@@ -171,7 +171,7 @@ Homebrew 패키지는 릴리스 채널 하나에 속합니다. 접미사 `@prere
 
 웹 브라우저에서 LeapMux를 사용했다면 그 브라우저에서 LeapMux 주소의 사이트 데이터를 지우세요.
 
-LeapMux가 만든 worktree는 일반적인 git worktree입니다. 직접 삭제할 때까지 디스크에 남아 있습니다.
+LeapMux가 만든 워크트리는 일반적인 git 워크트리입니다. 직접 삭제할 때까지 디스크에 남아 있습니다.
 
 ## 다른 설치 방법 {#other-ways-to-install}
 

@@ -119,7 +119,7 @@ leapmux admin user reset-password alice
 
 您可以使用同一組的 `list` 命令查詢 ID，例如 `leapmux admin session list --user alice`。
 
-`user delete` 也會刪除該使用者的 workspace，並從 Hub 移除該使用者的所有 Worker。這些機器上的檔案會保留。若要刪除管理員，請加入 `--force`。
+`user delete` 也會刪除該使用者的工作空間，並從 Hub 移除該使用者的所有 Worker。這些機器上的檔案會保留。若要刪除管理員，請加入 `--force`。
 
 如果裝置遭竊，請依照[裝置遭竊](/docs/security/end-access/#a-device-was-stolen)的步驟處理。
 
@@ -131,7 +131,7 @@ CI 工作等指令碼無法透過瀏覽器登入。管理員可以使用 `leapmu
 
 請注意下列規則：
 
-- **帳號：**\ 權杖只能存取自身帳號的 Worker 與 workspace。`ci-bot` 等新帳號沒有 Worker，因此其權杖無法存取任何項目。請先以該帳號註冊 Worker。
+- **帳號：**\ 權杖只能存取自身帳號的 Worker 與工作空間。`ci-bot` 等新帳號沒有 Worker，因此其權杖無法存取任何項目。請先以該帳號註冊 Worker。
 - **有效期間：**\ 請一律設定 `--ttl`，也就是以秒為單位的有效期間。權杖不會自動續期。帳號設定新密碼時，權杖就會失效。如果沒有 `--ttl`，權杖的有效期間等於您自己的登入資訊剩餘的最長有效期間，最多 {{< duration absolute-cap >}}。只有在 Solo 模式下，沒有 `--ttl` 的權杖有效期間才是 {{< duration access-token >}}，並附有供 [OAuth API](/docs/reference/oauth-api/#refresh-a-token) 使用的重新整理權杖（refresh token）。
 - **權限：**\ 請只允許指令碼需要的權限。如需各項權限的說明，請參閱[應用程式授權](/docs/self-hosting/app-authorization/)。如果沒有 `--scope`，權杖會取得除了 `admin:` 權限與 `worker:setup` 以外的所有權限。
 - **使用：**\ 指令碼使用 `leapmux auth login --hub <url> --with-token` 登入。此命令會從標準輸入讀取權杖。

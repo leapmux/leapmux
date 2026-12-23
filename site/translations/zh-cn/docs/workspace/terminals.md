@@ -12,14 +12,14 @@ shell 会读取您的 shell 配置文件，因此具有您熟悉的提示符、�
 
 ## 打开终端 {#open-a-terminal}
 
-1. 点击[标签栏](/docs/workspace/open-a-tab/)中的 **New Terminal**，或按 `⌘T` / `Ctrl+T`。launcher 随即打开。
-2. 检查文件夹，并在必要时更改。launcher 最初显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
+1. 点击[标签栏](/docs/workspace/open-a-tab/)中的 **New Terminal**，或按 `⌘T` / `Ctrl+T`。启动器随即打开。
+2. 检查文件夹，并在必要时更改。启动器最初显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
 3. 输入第一条命令，或将输入框留空。
 4. 按 `Enter`，或点击 **Open Terminal** 或 **Run in Terminal**。
 
-终端会在 launcher 的位置打开。如果您输入了命令，shell 会在读取 shell 配置文件后运行该命令。命令结束后，shell 仍保持打开。
+终端会在启动器的位置打开。如果您输入了命令，shell 会在读取 shell 配置文件后运行该命令。命令结束后，shell 仍保持打开。
 
-{{< screenshot src="new-terminal-dialog" alt="用于终端的 launcher，其中有 Worker、shell、文件夹、Git 模式和 Options 按钮、命令 git status -sb、Keep Draft 复选框，以及 Run in Terminal 按钮" caption="在第一条命令的输入框上方检查 shell 和文件夹。" >}}
+{{< screenshot src="new-terminal-dialog" alt="用于终端的启动器，其中有 Worker、shell、文件夹、Git 模式和 Options 按钮、命令 git status -sb、Keep Draft 复选框，以及 Run in Terminal 按钮" caption="在第一条命令的输入框上方检查 shell 和文件夹。" >}}
 
 输入框上方的按钮有以下用途：
 
@@ -69,7 +69,7 @@ Quake 终端是位于面板中的 shell，该面板会滑出并覆盖在标签�
 
 ## shell 结束时 {#when-the-shell-ends}
 
-关闭浏览器、切换到其他 workspace 或断开连接时，shell 会继续运行。您返回后，LeapMux 会显示当前的屏幕内容。如需了解哪些事件会结束 shell（例如重启 Worker），请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
+关闭浏览器、切换到其他工作空间或断开连接时，shell 会继续运行。您返回后，LeapMux 会显示当前的屏幕内容。如需了解哪些事件会结束 shell（例如重启 Worker），请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
 
 shell 结束后，标签页会保持打开，并显示最后的输出和退出码。标签页的名称会带有删除线。
 
@@ -80,7 +80,7 @@ shell 结束后，标签页会保持打开，并显示最后的输出和退出�
 
 ## 在终端中使用 leapmux 命令 {#use-the-leapmux-command-in-a-terminal}
 
-使用 `leapmux` 命令，可以通过 shell 控制您的 workspace。每个终端都提供该命令，并带有自己的登录身份，但 `.AppImage` 版本的 LeapMux Desktop 除外。在该版本中，请先[安装该命令](/docs/getting-started/installation/#install-the-leapmux-command)。例如，以下命令会显示标签页的状态：
+使用 `leapmux` 命令，可以通过 shell 控制您的工作空间。每个终端都提供该命令，并带有自己的登录身份，但 `.AppImage` 版本的 LeapMux Desktop 除外。在该版本中，请先[安装该命令](/docs/getting-started/installation/#install-the-leapmux-command)。例如，以下命令会显示标签页的状态：
 
 ```sh
 leapmux tab get
@@ -120,6 +120,6 @@ Worker 只在启动时查找 shell，并且只在自己的 `PATH` 中查找。�
 
 ## 相关页面 {#related}
 
-- [启动智能体](/docs/agents/start-an-agent/)：如何选择文件夹，以及 launcher 的其他字段。
+- [启动智能体](/docs/agents/start-an-agent/)：如何选择文件夹，以及启动器的其他字段。
 - [键盘快捷键](/docs/preferences/keyboard-shortcuts/)：在终端中可用的所有按键。
 - [偏好设置](/docs/preferences/settings/)：字体、颜色和 Quake 终端。

@@ -121,7 +121,7 @@ La página [Inicio rápido](/docs/getting-started/quick-start/#install-and-open-
 
 ## Actualizar {#update}
 
-LeapMux no se actualiza por sí solo. Una actualización detiene los agentes que estén trabajando en ese momento. Normalmente, sus workspaces y conversaciones se conservan.
+LeapMux no se actualiza por sí solo. Una actualización detiene los agentes que estén trabajando en ese momento. Normalmente, sus espacios de trabajo y conversaciones se conservan.
 
 {{< callout type="warning" >}}
 LeapMux es software en versión preliminar, y es posible que una versión nueva no pueda leer la base de datos de la anterior. Si necesita sus conversaciones, salga de LeapMux o ejecute `leapmux down`, y copie la carpeta `~/.local/share/leapmux/solo` antes de la actualización. En Windows, la carpeta es `%LOCALAPPDATA%\leapmux\data\solo`.
@@ -159,7 +159,7 @@ Un paquete de Homebrew pertenece a un solo canal de versiones. Un paquete con el
    - **`.AppImage`:** Elimine el archivo.
    - **Script de instalación:** Elimine `leapmux` y `lmx` de `~/.local/bin`.
    - **Homebrew:** Ejecute `brew uninstall` con el nombre del paquete.
-4. Para eliminar también sus workspaces, conversaciones y logs, elimine las carpetas de datos. Este paso no se puede deshacer.
+4. Para eliminar también sus espacios de trabajo, conversaciones y logs, elimine las carpetas de datos. Este paso no se puede deshacer.
    - **macOS y Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux` y `~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux` y `%LOCALAPPDATA%\leapmux`
 

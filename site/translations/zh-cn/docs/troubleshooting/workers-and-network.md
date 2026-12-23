@@ -12,7 +12,7 @@ source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
 
 ## 机器显示为离线 {#a-machine-shows-offline}
 
-该机器在 **Workers** 分区中显示红点，或者 launcher 中无法选择该机器。这说明它的 Worker 没有连接到 Hub。
+该机器在 **Workers** 分区中显示红点，或者启动器中无法选择该机器。这说明它的 Worker 没有连接到 Hub。
 
 Worker 会自动重试，间隔最长为 4 分钟。请勿立即重启 Worker，因为它的智能体可能仍在工作，而重启会结束它们。请按顺序执行以下检查：
 

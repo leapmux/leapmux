@@ -76,7 +76,7 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 
 {{< table-filter placeholder="Filtrar atajos por acción, tecla o sección..." class="lm-table-filter--shortcuts" >}}
 
-### Aplicación y workspaces {#app-and-workspaces}
+### Aplicación y espacios de trabajo {#app-and-workspaces}
 
 | Acción | macOS | Windows / Linux | Notas |
 | --- | --- | --- | --- |
@@ -89,7 +89,7 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 
 | Acción | macOS | Windows / Linux | Notas |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | Abre el launcher con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
+| New Agent | `⌘N` | `Ctrl+N` | Abre el lanzador con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
 | New Terminal | `⌘T` | `Ctrl+T` | Hace lo mismo para una terminal. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Abre el formulario para una pestaña de navegador nueva. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
@@ -97,22 +97,22 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 | Switch to Tab 1 a 9 | De `⌘1` a `⌘9` | De `Ctrl+1` a `Ctrl+9`, o de `Alt+1` a `Alt+9` | Cuenta las pestañas del tile que tiene el foco. Los dígitos del teclado numérico no funcionan aquí. |
 | Previous Tab | `⌘[` o `⌘PageUp` | `Ctrl+[` o `Ctrl+PageUp` | |
 | Next Tab | `⌘]` o `⌘PageDown` | `Ctrl+]` o `Ctrl+PageDown` | |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Busca en todos los workspaces. Las preguntas y las solicitudes de aprobación tienen prioridad. |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Busca en todos los espacios de trabajo. Las preguntas y las solicitudes de aprobación tienen prioridad. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Mueve la pestaña a una ventana flotante, o de vuelta a la ventana principal. |
 | Locate Active Tab | Unbound | Unbound | Muestra la pestaña actual en la barra lateral. |
 
-### Launcher {#launcher}
+### Lanzador {#launcher}
 
-Estas teclas funcionan en el launcher, el formulario que abre un agente, una terminal o una pestaña de navegador.
+Estas teclas funcionan en el lanzador, el formulario que abre un agente, una terminal o una pestaña de navegador.
 
 | Acción | macOS | Windows / Linux | Notas |
 | --- | --- | --- | --- |
 | Abrir la pestaña | `⌘Enter` | `Ctrl+Enter` | |
-| Abrir la pestaña y mantener abierto el launcher | `⌥⌘Enter` | `Ctrl+Alt+Enter` | Para agentes y terminales. La pestaña se abre en segundo plano. |
+| Abrir la pestaña y mantener abierto el lanzador | `⌥⌘Enter` | `Ctrl+Alt+Enter` | Para agentes y terminales. La pestaña se abre en segundo plano. |
 | Iniciar una línea nueva en el primer comando de una terminal | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab | `⌘R` o `F5` | `Ctrl+R` o `F5` | Actualiza las máquinas, los agentes, los modelos, las ramas y los archivos. |
-| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Amplía el launcher de un tile pequeño. |
-| Cerrar el launcher | `Esc` | `Esc` | Si escribió algo, LeapMux muestra **Undo** durante unos segundos. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Amplía el lanzador de un tile pequeño. |
+| Cerrar el lanzador | `Esc` | `Esc` | Si escribió algo, LeapMux muestra **Undo** durante unos segundos. |
 
 ### Disposición y vista {#layout-and-view}
 
@@ -125,17 +125,17 @@ Estas teclas funcionan en el launcher, el formulario que abre un agente, una ter
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Para pestañas de agente y de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Para pestañas de agente y de terminal. |
 
-### Barra de pestañas y lista de workspaces {#tab-bar-and-workspace-list}
+### Barra de pestañas y lista de espacios de trabajo {#tab-bar-and-workspace-list}
 
-Estas teclas funcionan mientras tiene el foco una pestaña de la barra de pestañas o un workspace de la barra lateral izquierda. No puede cambiarlas.
+Estas teclas funcionan mientras tiene el foco una pestaña de la barra de pestañas o un espacio de trabajo de la barra lateral izquierda. No puede cambiarlas.
 
 | Dónde está el foco | Tecla | Qué hace |
 | --- | --- | --- |
 | Una pestaña | `←`, `→`, `Home`, `End` | Mueve el foco a otra pestaña. `Enter` abre esa pestaña. |
 | Una pestaña | `Delete` | Cierra la pestaña. |
-| Un workspace | `Space`, `→`, `←` | Despliega o contrae la lista de sus pestañas. |
-| Un workspace | `F2` | Cambia el nombre del workspace. |
-| Un workspace | `Shift+F10` | Abre el menú del workspace. |
+| Un espacio de trabajo | `Space`, `→`, `←` | Despliega o contrae la lista de sus pestañas. |
+| Un espacio de trabajo | `F2` | Cambia el nombre del espacio de trabajo. |
+| Un espacio de trabajo | `Shift+F10` | Abre el menú del espacio de trabajo. |
 
 ### Archivos {#files}
 
@@ -254,8 +254,8 @@ Una entrada puede tener una condición en `when`, como `"when": "activeTabType =
 | `isDesktop` | Verdadero en LeapMux Desktop |
 | `dialogOpen` | Verdadero mientras hay un cuadro de diálogo abierto |
 | `sidebarVisible` | Verdadero mientras la barra lateral izquierda está abierta |
-| `draftTabActive` | Verdadero mientras la pestaña actual es un launcher |
-| `launcherExpandable` | Verdadero mientras el launcher puede abrir su vista ampliada |
+| `draftTabActive` | Verdadero mientras la pestaña actual es un lanzador |
+| `launcherExpandable` | Verdadero mientras el lanzador puede abrir su vista ampliada |
 | `inputFocused` | Verdadero mientras el cursor está en cualquier campo de texto |
 | `editorFocused` | Verdadero mientras el cursor está en un editor de Markdown |
 | `chatInputFocused` | Verdadero mientras el cursor está en el composer |
@@ -268,9 +268,9 @@ Una entrada puede tener una condición en `when`, como `"when": "activeTabType =
 
 | Grupo | ID |
 | --- | --- |
-| Aplicación y workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| Aplicación y espacios de trabajo | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
 | Pestañas | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, de `app.switchToTab1` a `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
-| Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
+| Lanzador | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposición y vista | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Archivos | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Chat | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |

@@ -83,7 +83,7 @@ Until the icon appears, closing the window quits LeapMux Desktop.
 
 The launcher is the form that opens a tab. LeapMux Desktop does not install agents. It finds the agents that work in your own shell on this computer. On Windows, this shell is PowerShell, so LeapMux does not find an agent that you installed only in WSL.
 
-Open a terminal tab in LeapMux, and start your agent there, for example with `claude`. If this works, click **Refresh Available Agents** in the agent menu of the launcher. If the shell does not find the command, see [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/).
+Open a terminal tab in LeapMux, and start your agent there, for example with `claude`. If this works, click **Refresh Agents and Models** in the agent menu of the launcher. If the shell does not find the command, see [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/).
 
 ## A terminal says that `leapmux` is not found
 

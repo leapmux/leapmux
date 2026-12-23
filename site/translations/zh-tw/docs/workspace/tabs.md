@@ -1,12 +1,12 @@
 ---
 title: "分頁"
-description: "切換、重新命名、關閉、重新開啟與移動 workspace 的分頁，以及找回消失的分頁。"
+description: "切換、重新命名、關閉、重新開啟與移動工作空間的分頁，以及找回消失的分頁。"
 type: docs
 weight: 3
 source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 ---
 
-一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在 workspace 的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
+一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在工作空間的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
 
 分頁位於 tile 中。tile 是視窗中的矩形區域，有自己的分頁列，一次顯示一個分頁。若要同時查看多個分頁，請[分割 tile](/docs/workspace/layout/)。
 
@@ -21,12 +21,12 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 | 圖片 | 代理程式回答中的圖片 |
 | Artifact | [報告、示意圖或檔案的單一版本](/docs/workspace/artifacts/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
-| 用量 | [Token、費用與限額](/docs/agents/usage/)。一個 workspace 最多有一個此類型的分頁。 |
+| 用量 | [Token、費用與限額](/docs/agents/usage/)。一個工作空間最多有一個此類型的分頁。 |
 
 ## 在分頁之間切換 {#switch-between-tabs}
 
 - **在同一個 tile 中：**\ 按一下分頁。使用 `⌘[` 與 `⌘]` / `Ctrl+[` 與 `Ctrl+]`，可前往上一個與下一個分頁。
-- **在其他 tile 或 workspace 中：**\ 按一下左側邊欄中的分頁。
+- **在其他 tile 或工作空間中：**\ 按一下左側邊欄中的分頁。
 - **在手機上：**\ 點按頂端目前分頁的名稱，即可查看此 tile 的分頁。若為其他 tile 的分頁，請開啟左側邊欄。
 
 如果分頁列無法容納所有分頁，請使用滑鼠滾輪捲動分頁列。
@@ -57,7 +57,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 在前兩個對話方塊中，**Close Anyway** 需要再按一下才會執行，以免您意外關閉分頁。
 
-您無法關閉已封存 workspace 的分頁。請先取消封存該 workspace。
+您無法關閉已封存工作空間的分頁。請先取消封存該工作空間。
 
 ## 重新開啟已關閉的分頁 {#reopen-a-closed-tab}
 
@@ -68,7 +68,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - 按 `⇧⌘T` / `Ctrl+Shift+T`。網頁瀏覽器會保留此按鍵，因此在瀏覽器中請使用選單。
 - 按一下訊息中的 **Undo**。該訊息會在您關閉分頁後顯示 5 秒。只有在 LeapMux 未顯示對話方塊就關閉分頁時，才會顯示此訊息。
 
-重複此操作，即可重新開啟在此之前關閉的分頁。每個瀏覽器都有自己的清單：每個 workspace 最後關閉的 20 個分頁，最多保留 30 天。
+重複此操作，即可重新開啟在此之前關閉的分頁。每個瀏覽器都有自己的清單：每個工作空間最後關閉的 20 個分頁，最多保留 30 天。
 
 | 已關閉的分頁 | 恢復的內容 |
 | --- | --- |
@@ -87,7 +87,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 - **同一個 tile 的其他分頁**，可變更順序
 - **其他 tile 的分頁列**，可將分頁移至該 tile
-- **左側邊欄中的 workspace**，可將分頁移至該 workspace
+- **左側邊欄中的工作空間**，可將分頁移至該工作空間
 
 您無法將分頁放在 tile 的中央或邊緣。若要將分頁放在另一個分頁旁邊，請先分割 tile。
 
@@ -97,10 +97,10 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 請依照下列順序檢查可能的原因：
 
-1. **分頁位於其他 workspace 中。**\ 在左側邊欄中，查看其他 workspace 之下是否有該分頁。
+1. **分頁位於其他工作空間中。**\ 在左側邊欄中，查看其他工作空間之下是否有該分頁。
 2. **分頁位於其他 tile 或浮動視窗中。**\ 按一下側邊欄中該分頁的項目，即可前往該分頁。
 3. **您關閉了分頁。**\ 在您關閉分頁的裝置上，選擇 **Reopen Closed Tab**。如果是代理程式或指令碼關閉了分頁，該分頁就不在清單中。在相同的資料夾中啟動新的代理程式，並[繼續原本分頁的工作階段](/docs/agents/restart-and-fork/)。
-4. **workspace 已封存。**\ 在 **Archived** 區段中尋找該 workspace，並取消封存。
+4. **工作空間已封存。**\ 在 **Archived** 區段中尋找該工作空間，並取消封存。
 
 ### 分頁的機器已離線 {#the-machine-of-a-tab-is-offline}
 
@@ -109,5 +109,5 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 ## 相關頁面 {#related}
 
 - [Tile 與浮動視窗](/docs/workspace/layout/)：同時查看多個分頁。
-- [開啟分頁](/docs/workspace/open-a-tab/)：launcher、新分頁的資料夾、子分頁與草稿。
-- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：透過指令碼移動與關閉分頁。
+- [開啟分頁](/docs/workspace/open-a-tab/)：啟動器、新分頁的資料夾、子分頁與草稿。
+- [工作空間與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：透過指令碼移動與關閉分頁。

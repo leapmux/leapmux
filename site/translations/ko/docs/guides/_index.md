@@ -13,7 +13,7 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 ## 에이전트와 작업하기 {#work-with-your-agents}
 
 {{< cards >}}
-  {{< card link="/docs/guides/parallel-agents/" title="에이전트를 병렬로 실행하기" icon="view-grid" subtitle="작업 하나를 두 에이전트에 나누어 맡기고, 각자의 worktree에서 나온 결과를 병합합니다." >}}
+  {{< card link="/docs/guides/parallel-agents/" title="에이전트를 병렬로 실행하기" icon="view-grid" subtitle="작업 하나를 두 에이전트에 나누어 맡기고, 각자의 워크트리에서 나온 결과를 병합합니다." >}}
   {{< card link="/docs/guides/review-a-change/" title="변경 사항을 검토하고 의견 보내기" icon="document-text" subtitle="diff를 읽고, 특정 줄에 의견을 달아 에이전트에 보낸 다음, 커밋합니다." >}}
   {{< card link="/docs/guides/fix-a-page-element/" title="페이지 요소를 선택해 고치기" icon="globe-alt" subtitle="개발 서버에서 잘못된 부분을 클릭하고 에이전트에 보냅니다." >}}
   {{< card link="/docs/guides/second-opinion-review/" title="다른 에이전트의 의견 듣기" icon="users" subtitle="다른 회사의 에이전트가 변경 사항을 검토하게 합니다." >}}

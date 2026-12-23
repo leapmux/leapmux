@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-Esta guía le lleva desde cero hasta una llamada que funciona: una aplicación que muestra los workspaces de un usuario. Usa solo `curl` y `openssl`, de modo que puede ver cada solicitud.
+Esta guía le lleva desde cero hasta una llamada que funciona: una aplicación que muestra los espacios de trabajo de un usuario. Usa solo `curl` y `openssl`, de modo que puede ver cada solicitud.
 
 No necesita una aplicación para un script propio. En ese caso, use el [comando `leapmux`](/docs/cli/cli-guide/). Necesita una aplicación cuando otros usuarios permiten que su programa use sus cuentas de LeapMux.
 
@@ -82,7 +82,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-La respuesta muestra sus workspaces:
+La respuesta muestra sus espacios de trabajo:
 
 ```json
 {"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
@@ -93,7 +93,7 @@ Todas las llamadas tienen esta forma ([protocolo Connect](https://connectrpc.com
 - **Método:** siempre `POST`.
 - **Ruta:** `/leapmux.v1.<Service>/<Method>`. Los archivos de [`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1) enumeran todos los servicios, métodos y campos.
 - **Cuerpo:** un objeto JSON con los campos de la solicitud. Envíe `{}` cuando no necesite ninguno. Un cuerpo vacío es un error.
-- **Respuesta:** un objeto JSON con nombres como `createdAt`. Los campos vacíos no aparecen, por lo que una cuenta sin workspaces devuelve `{}`. Un número de 64 bits es una cadena.
+- **Respuesta:** un objeto JSON con nombres como `createdAt`. Los campos vacíos no aparecen, por lo que una cuenta sin espacios de trabajo devuelve `{}`. Un número de 64 bits es una cadena.
 
 También puede generar un cliente tipado a partir de estos archivos con una biblioteca de Connect para su lenguaje.
 
@@ -104,7 +104,7 @@ El Hub responde solo a las llamadas que puede gestionar por sí mismo. Los agent
 | Permiso | Por HTTPS | A través del canal cifrado |
 | --- | --- | --- |
 | `account:read`, `account:write` | El perfil y las preferencias de la cuenta | |
-| `workspace:read`, `workspace:write` | Los workspaces, la disposición y qué pestañas existen | Las notificaciones y el texto de estado de una pestaña |
+| `workspace:read`, `workspace:write` | Los espacios de trabajo, la disposición y qué pestañas existen | Las notificaciones y el texto de estado de una pestaña |
 | `worker:read` | La lista de Workers y cuáles están en línea | El nombre y el sistema de un Worker, y el propio canal |
 | `worker:admin` | Las claves de registro y la eliminación de un Worker | Un nombre nuevo, un reinicio y las máquinas por SSH |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Cerrar una pestaña de ese tipo, junto con `workspace:write` y `worker:read` | Todo lo demás |

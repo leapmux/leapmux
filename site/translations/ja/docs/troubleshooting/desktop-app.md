@@ -3,7 +3,7 @@ title: "LeapMux Desktopの問題を解決する"
 description: "Connectが無効のままになる、スタート画面にエラーが表示される、ウィンドウを閉じるとエージェントが停止する、leapmuxコマンドがない場合の対処方法を説明します。"
 type: docs
 weight: 1
-source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
+source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
 ---
 
 このページでは、LeapMux Desktopが起動しない場合、接続できない場合、エージェントが停止してしまう場合の対処方法を説明します。すべての確認は、問題が起きているコンピューターで行います。
@@ -34,7 +34,7 @@ leapmux daemon solo status
 
 次に、どちらかを選んでください。
 
-- **動作中のインスタンスを使い続ける:** スタート画面で**Distributed**を選択し、`http://127.0.0.1:4327`を入力して、**Connect**をクリックし、サインインしてください。このアドレスは、Webブラウザーでも開けます。どちらでも、同じworkspaceが表示されます。
+- **動作中のインスタンスを使い続ける:** スタート画面で**Distributed**を選択し、`http://127.0.0.1:4327`を入力して、**Connect**をクリックし、サインインしてください。このアドレスは、Webブラウザーでも開けます。どちらでも、同じワークスペースが表示されます。
 - **LeapMux Desktopを使う:** この方法では、動作中のインスタンスのエージェントとターミナルが停止します。次の2つのコマンドを実行してから、もう一度**Connect**をクリックしてください。
 
   ```sh
@@ -69,7 +69,7 @@ LeapMux Desktopは、起動すると前回の選択先に接続します。選�
 
 これ以降は、ウィンドウを閉じても非表示になるだけです。もう一度表示するには、アイコンのメニューから**Show LeapMux**を選択してください。
 
-会話は失われていません。LeapMux Desktopを開き、エージェントのタブを選択してください。中断したターンを、LeapMuxが再実行することはありません。composer（チャットのメッセージ入力欄）の上に**Resume**が表示されている場合は、クリックしてください。その後、「中断したところから続けてください」のようなメッセージを送信してください。スリープやログアウトなど、ほかのすべてのケースについては、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
+会話は失われていません。LeapMux Desktopを開き、エージェントのタブを選択してください。中断したターンを、LeapMuxが再実行することはありません。コンポーザー（チャットのメッセージ入力欄）の上に**Resume**が表示されている場合は、クリックしてください。その後、「中断したところから続けてください」のようなメッセージを送信してください。スリープやログアウトなど、ほかのすべてのケースについては、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
 
 ## Linuxでトレイアイコンが表示されない {#the-tray-icon-does-not-appear-on-linux}
 
@@ -80,11 +80,11 @@ LeapMux Desktopは、起動すると前回の選択先に接続します。選�
 
 アイコンが表示されるまでは、ウィンドウを閉じるとLeapMux Desktopが終了します。
 
-## launcherに「No agents available」と表示される {#the-launcher-shows-no-agents-available}
+## ランチャーに「No agents available」と表示される {#the-launcher-shows-no-agents-available}
 
-launcherは、タブを開くためのフォームです。LeapMux Desktopは、エージェントをインストールしません。このコンピューターで、ユーザーのシェルから実行できるエージェントを見つけます。Windowsでは、このシェルはPowerShellです。そのため、WSLにだけインストールしたエージェントは見つかりません。
+ランチャーは、タブを開くためのフォームです。LeapMux Desktopは、エージェントをインストールしません。このコンピューターで、ユーザーのシェルから実行できるエージェントを見つけます。Windowsでは、このシェルはPowerShellです。そのため、WSLにだけインストールしたエージェントは見つかりません。
 
-LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。起動できた場合は、launcherのエージェントメニューで**Refresh Available Agents**をクリックしてください。シェルがコマンドを見つけられない場合は、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/)」を参照してください。
+LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。起動できた場合は、ランチャーのエージェントメニューで**Refresh Agents and Models**をクリックしてください。シェルがコマンドを見つけられない場合は、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/)」を参照してください。
 
 ## ターミナルに`leapmux`が見つからないと表示される {#a-terminal-says-that-leapmux-is-not-found}
 

@@ -83,7 +83,7 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 | 会话 | 您的浏览器，或 LeapMux Desktop。[**Sessions**](/docs/preferences/account/#sign-out-another-device) 会列出每个会话。 | 您账户中的所有内容 | 连续 7 天未使用即失效 |
 | 应用凭据 | 登录后的 `leapmux` 命令，或[已连接的应用](/docs/preferences/account/#connected-apps) | 您允许的[权限](/docs/self-hosting/app-authorization/) | 连续 {{< duration refresh-token digits >}}未使用即失效，且最长为 {{< duration absolute-cap digits >}} |
 | 服务令牌 | 脚本。由管理员[颁发](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) | 管理员选择的权限 | `--ttl` 中指定的时间，最长为 {{< duration absolute-cap digits >}}。为该账户设置新密码会使其提前失效。 |
-| 委派令牌 | Worker，供其智能体标签页和终端标签页中的 `leapmux` 命令使用 | [所有者的所有 Worker 和 workspace](/docs/security/trust-model/#what-an-agent-can-reach)，但不包括管理功能 | {{< duration access-token digits >}}。只要这些标签页中有一个处于打开状态，Worker 就会为令牌续期。 |
+| 委派令牌 | Worker，供其智能体标签页和终端标签页中的 `leapmux` 命令使用 | [所有者的所有 Worker 和工作空间](/docs/security/trust-model/#what-an-agent-can-reach)，但不包括管理功能 | {{< duration access-token digits >}}。只要这些标签页中有一个处于打开状态，Worker 就会为令牌续期。 |
 | Worker 凭据 | Worker，保存在 `credentials.json` 中 | 该 Worker 的连接，以及为其所有者获取新的委派令牌 | 直到您取消注册该 Worker |
 
 应用凭据包含两项机密信息。访问令牌的有效期为 {{< duration access-token >}}。刷新令牌用于获取新的访问令牌。如果有人在刷新令牌被替换超过 60 秒后仍使用旧的刷新令牌，Hub 会将其视为盗用，并使该凭据失效。
@@ -122,7 +122,7 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 5. 将注册密钥和 Worker 的 `credentials.json` 文件视同密码。
 6. 使用非 `root` 且不能免密码使用 `sudo` 的账户运行每个 Worker。请参阅[智能体可以访问的内容](/docs/security/trust-model/#what-an-agent-can-reach)。
 7. 向用户说明如何[检查发生更改的 Worker 密钥](/docs/machines/workers/)。
-8. 人员离开时，运行 `leapmux admin user delete <user>`。该命令会使该用户的所有凭据失效，取消注册其所有 Worker，并删除其 workspace。
+8. 人员离开时，运行 `leapmux admin user delete <user>`。该命令会使该用户的所有凭据失效，取消注册其所有 Worker，并删除其工作空间。
 
 ## 相关页面 {#related}
 

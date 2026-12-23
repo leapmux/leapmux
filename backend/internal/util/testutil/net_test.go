@@ -4,6 +4,7 @@ import (
 	"net"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,4 +125,16 @@ func TestParseAddr(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, conn.Close())
 	})
+}
+
+func TestRefusedAddr(t *testing.T) {
+	t.Parallel()
+	conn, err := net.DialTimeout("tcp", testutil.RefusedAddr, 10*time.Second)
+	if err == nil {
+		_ = conn.Close()
+	}
+	require.Error(t, err, "nothing may listen on %s", testutil.RefusedAddr)
+	var netErr net.Error
+	require.ErrorAs(t, err, &netErr)
+	assert.False(t, netErr.Timeout(), "the address must refuse, and not stay silent: %v", err)
 }

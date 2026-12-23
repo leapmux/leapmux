@@ -58,8 +58,8 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator.（讀取您的個人資料：使用者名稱、電子郵件地址，以及您是否為管理員。） | |
 | `account:write` | Change your profile and your account settings, including your password.（變更您的個人資料與帳號設定，包括密碼。） | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout.（讀取您的 workspace、分頁與版面配置。） | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（建立、重新命名、移動與關閉您的 workspace 與分頁。關閉分頁會停止其代理程式或終端機。） | `workspace:read` |
+| `workspace:read` | Read your workspaces, your tabs and your layout.（讀取您的工作空間、分頁與版面配置。） | |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（建立、重新命名、移動與關閉您的工作空間與分頁。關閉分頁會停止其代理程式或終端機。） | `workspace:read` |
 | `worker:read` | List your workers and connect to one.（列出您的 Worker 並連線至其中一個。） | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（重新命名與取消註冊您的 Worker，並管理讓機器加入的金鑰。） | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（檢查並更新您 Worker 上的命令列工具、shell 設定檔與代理程式技能。） | `worker:read` |

@@ -16,7 +16,7 @@ source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 
 | 看到的情況 | 優先檢查 |
 | --- | --- |
-| [Launcher 顯示「No agents available」，或未列出您的代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中開啟終端機分頁，並在其中啟動您的代理程式，例如執行 `claude`。 |
+| [啟動器顯示「No agents available」，或未列出您的代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | 在 LeapMux 中開啟終端機分頁，並在其中啟動您的代理程式，例如執行 `claude`。 |
 | [關閉視窗後，代理程式停止執行](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | **Preferences → Desktop** 中的 **Menu bar icon**（macOS）或 **Tray icon** 是否已啟用？ |
 | [傳送訊息後，代理程式沒有任何動作](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | 查看 composer（聊天的訊息輸入框）上方。代理程式是否正在向您提問，或佇列是否已暫停？ |
 | [**Workers** 區段中的機器顯示紅點](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | 機器是否已開機、處於喚醒狀態，並已連線至網路？ |
@@ -82,13 +82,13 @@ LeapMux 有 3 個元件，可以分別在 3 台不同的電腦上執行。只有
 
 | 看到的情況 | 優先檢查 | 檢查位置 |
 | --- | --- | --- |
-| [Launcher 中缺少某個代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任何已登入的電腦 |
+| [啟動器中缺少某個代理程式](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 任何已登入的電腦 |
 | [代理程式無法啟動](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 在終端機分頁中啟動相同的代理程式，並查看其錯誤訊息。 | 執行該代理程式的機器 |
 | [傳送給 ZCode 的第一則訊息失敗](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | 開啟 ZCode 桌面應用程式。您是否已在其中登入？ | 執行該代理程式的機器 |
 | [命令或 API 金鑰在您的終端機中可以使用，但在代理程式中無法使用](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | 在 LeapMux 的新終端機分頁中執行該命令。 | 執行該代理程式的機器 |
 | [分頁消失](/docs/workspace/tabs/#a-tab-is-gone) | 開啟分頁列的箭頭選單。是否可以按一下 **Reopen Closed Tab**？ | 應用程式 |
 | [終端機不接受輸入，並顯示「Press Enter to restart」](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | shell 已結束。查看該訊息上方的內容。 | 應用程式 |
-| [Launcher 中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任何已登入的電腦 |
+| [啟動器中缺少您的 shell](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 任何已登入的電腦 |
 | [`leapmux` 顯示「no Hub selected」](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | 出現錯誤的分頁或終端機 |
 | [「This Worker cannot run a browser」](/docs/self-hosting/worker-browser/) | 查看分頁中此訊息下方的原因。 | 應用程式 |
 
@@ -129,7 +129,7 @@ LeapMux 有 3 個元件，可以分別在 3 台不同的電腦上執行。只有
 | [登入提供者無法運作，或缺少其按鈕](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理員的電腦 |
 | [命令或應用程式回報 `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | 執行該命令的電腦 |
 | [應用程式回報 `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 任何已登入的電腦 |
-| [重新啟動後，workspace 消失](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`，或使用 `docker inspect <container>` 查看磁碟區（volume） | 伺服器 |
+| [重新啟動後，工作空間消失](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`，或使用 `docker inspect <container>` 查看磁碟區（volume） | 伺服器 |
 | [還原備份後，Hub 無法啟動](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | 伺服器 |
 
 ## 服務與容器 {#services-and-containers}

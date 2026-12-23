@@ -12,14 +12,14 @@ Le shell lit vos fichiers de profil : il dispose donc de l’invite de commande
 
 ## Ouvrir un terminal {#open-a-terminal}
 
-1. Cliquez sur **New Terminal** dans la [barre d’onglets](/docs/workspace/open-a-tab/), ou appuyez sur `⌘T` / `Ctrl+T`. Le launcher s’ouvre.
-2. Vérifiez le dossier, et changez-le si nécessaire. Par défaut, le launcher propose [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+1. Cliquez sur **New Terminal** dans la [barre d’onglets](/docs/workspace/open-a-tab/), ou appuyez sur `⌘T` / `Ctrl+T`. Le lanceur s’ouvre.
+2. Vérifiez le dossier, et changez-le si nécessaire. Par défaut, le lanceur propose [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
 3. Saisissez une première commande, ou laissez la zone de saisie vide.
 4. Appuyez sur `Enter`, ou cliquez sur **Open Terminal** ou **Run in Terminal**.
 
-Le terminal s’ouvre à la place du launcher. Si vous avez saisi une commande, le shell l’exécute après avoir lu vos fichiers de profil. Le shell reste ouvert lorsque la commande se termine.
+Le terminal s’ouvre à la place du lanceur. Si vous avez saisi une commande, le shell l’exécute après avoir lu vos fichiers de profil. Le shell reste ouvert lorsque la commande se termine.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher d’un terminal avec des boutons pour le Worker, le shell, le dossier, le mode Git et Options, la commande git status -sb, la case à cocher Keep Draft et le bouton Run in Terminal" caption="Vérifiez le shell et le dossier au-dessus de la zone de la première commande." >}}
+{{< screenshot src="new-terminal-dialog" alt="Lanceur d’un terminal avec des boutons pour le Worker, le shell, le dossier, le mode Git et Options, la commande git status -sb, la case à cocher Keep Draft et le bouton Run in Terminal" caption="Vérifiez le shell et le dossier au-dessus de la zone de la première commande." >}}
 
 Les boutons au-dessus de la zone de saisie ont les usages suivants :
 
@@ -43,7 +43,7 @@ Le terminal Quake est un shell dans un panneau qui glisse au-dessus de vos ongle
 2. Appuyez sur ``⌃` `` / ``Ctrl+` ``. Utilisez la touche située sous `Esc` et, sur un Mac, la touche Contrôle (Control), et non la touche Commande (Command). Le panneau s’ouvre.
 3. Appuyez de nouveau sur les mêmes touches pour masquer le panneau.
 
-{{< screenshot src="quake-terminal" alt="Panneau de terminal transparent qui couvre la partie supérieure de trois tiles et affiche la sortie de git diff --stat" caption="Le terminal Quake couvre une partie de vos tiles pendant que vous l’utilisez." >}}
+{{< screenshot src="quake-terminal" alt="Panneau de terminal transparent qui couvre la partie supérieure de trois tuiles et affiche la sortie de git diff --stat" caption="Le terminal Quake couvre une partie de vos tuiles pendant que vous l’utilisez." >}}
 
 Chaque dossier a son propre terminal Quake. Tous les onglets qui travaillent dans un même dossier affichent le même shell, sur tous vos appareils. Le raccourci n’affiche ou ne masque le panneau que sur l’appareil que vous utilisez. Les commandes `leapmux terminal quake open`, `close` et `toggle` agissent dans chaque fenêtre LeapMux ouverte qui a un onglet dans ce dossier.
 
@@ -69,7 +69,7 @@ Un point sur un onglet de terminal vous indique qu’un événement s’est prod
 
 ## Quand le shell se termine {#when-the-shell-ends}
 
-Un shell continue de s’exécuter lorsque vous fermez le navigateur, changez de workspace ou perdez la connexion. LeapMux affiche l’écran actuel à votre retour. Pour connaître les événements qui mettent fin à un shell, comme un redémarrage du Worker, consultez la page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/).
+Un shell continue de s’exécuter lorsque vous fermez le navigateur, changez d’espace de travail ou perdez la connexion. LeapMux affiche l’écran actuel à votre retour. Pour connaître les événements qui mettent fin à un shell, comme un redémarrage du Worker, consultez la page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/).
 
 Une fois le shell terminé, l’onglet reste ouvert et affiche la dernière sortie avec le code de sortie. Le nom de l’onglet est barré.
 
@@ -80,7 +80,7 @@ Lorsque vous fermez un onglet de terminal, LeapMux arrête le shell et tous les 
 
 ## Utiliser la commande leapmux dans un terminal {#use-the-leapmux-command-in-a-terminal}
 
-La commande `leapmux` vous permet de contrôler vos workspaces depuis le shell. Chaque terminal en dispose avec sa propre authentification, sauf dans la version `.AppImage` de LeapMux Desktop. Avec cette version, [installez d’abord la commande](/docs/getting-started/installation/#install-the-leapmux-command). Par exemple, cette commande affiche l’état de l’onglet :
+La commande `leapmux` vous permet de contrôler vos espaces de travail depuis le shell. Chaque terminal en dispose avec sa propre authentification, sauf dans la version `.AppImage` de LeapMux Desktop. Avec cette version, [installez d’abord la commande](/docs/getting-started/installation/#install-the-leapmux-command). Par exemple, cette commande affiche l’état de l’onglet :
 
 ```sh
 leapmux tab get
@@ -120,6 +120,6 @@ La machine est hors ligne, ou votre appareil a perdu la connexion. Le shell peut
 
 ## Pages associées {#related}
 
-- [Démarrer un agent](/docs/agents/start-an-agent/) : le choix d’un dossier et les autres champs du launcher.
+- [Démarrer un agent](/docs/agents/start-an-agent/) : le choix d’un dossier et les autres champs du lanceur.
 - [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) : tous les raccourcis qui fonctionnent dans un terminal.
 - [Préférences](/docs/preferences/settings/) : les polices, les couleurs et le terminal Quake.

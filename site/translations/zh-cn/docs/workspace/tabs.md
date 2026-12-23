@@ -1,12 +1,12 @@
 ---
 title: "标签页"
-description: "切换、重命名、关闭、重新打开和移动 workspace 中的标签页，并找回消失的标签页。"
+description: "切换、重命名、关闭、重新打开和移动工作空间中的标签页，并找回消失的标签页。"
 type: docs
 weight: 3
 source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 ---
 
-一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在 workspace 的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
+一个标签页包含一个智能体、一个终端、一个网页或一个文件。本页介绍如何在工作空间的标签页之间切换，以及如何关闭、重新打开和移动标签页。如需启动新的标签页，请参阅[打开标签页](/docs/workspace/open-a-tab/)。
 
 标签页位于 tile 中。tile 是窗口中的一个矩形区域，有自己的标签栏，一次显示一个标签页。如需同时查看多个标签页，请[拆分 tile](/docs/workspace/layout/)。
 
@@ -21,12 +21,12 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 | 图片 | 智能体回答中的图片 |
 | Artifact | [报告、示意图或文件的一个版本](/docs/workspace/artifacts/) |
 | Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
-| 用量 | [token、费用和限额](/docs/agents/usage/)。一个 workspace 最多有一个。 |
+| 用量 | [token、费用和限额](/docs/agents/usage/)。一个工作空间最多有一个。 |
 
 ## 在标签页之间切换 {#switch-between-tabs}
 
 - **在同一个 tile 中：**\ 点击标签页。按 `⌘[` 和 `⌘]` / `Ctrl+[` 和 `Ctrl+]` 可以转到上一个和下一个标签页。
-- **在另一个 tile 或 workspace 中：**\ 在左侧边栏中点击标签页。
+- **在另一个 tile 或工作空间中：**\ 在左侧边栏中点击标签页。
 - **在手机上：**\ 点按顶部当前标签页的名称，可以查看此 tile 的标签页。如需转到其他 tile 的标签页，请打开左侧边栏。
 
 如果标签页太多，标签栏中显示不下，请使用鼠标滚轮滚动标签栏。
@@ -57,7 +57,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 在前两个对话框中，点击 **Close Anyway** 后还需再点一次确认，以免意外关闭标签页。
 
-无法关闭已归档 workspace 中的标签页。请先取消归档该 workspace。
+无法关闭已归档工作空间中的标签页。请先取消归档该工作空间。
 
 ## 重新打开已关闭的标签页 {#reopen-a-closed-tab}
 
@@ -68,7 +68,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - 按 `⇧⌘T` / `Ctrl+Shift+T`。网页浏览器会保留此按键供自己使用，因此请在浏览器中使用菜单。
 - 关闭标签页后，会显示一条持续 5 秒的提示消息，点击其中的 **Undo**。只有在未显示对话框而直接关闭标签页时，LeapMux 才会显示此消息。
 
-再次执行此操作，可以重新打开在它之前关闭的标签页。每个浏览器都有自己的列表：每个 workspace 最近关闭的 20 个标签页，最多保留 30 天。
+再次执行此操作，可以重新打开在它之前关闭的标签页。每个浏览器都有自己的列表：每个工作空间最近关闭的 20 个标签页，最多保留 30 天。
 
 | 已关闭的标签页 | 恢复的内容 |
 | --- | --- |
@@ -87,7 +87,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 - **同一 tile 的另一个标签页**，以更改顺序
 - **另一个 tile 的标签栏**，以便移到该 tile
-- **左侧边栏中的 workspace**，以便移到该 workspace
+- **左侧边栏中的工作空间**，以便移到该工作空间
 
 无法将标签页拖放到 tile 的中间或边缘。如需将标签页放在另一个标签页旁边，请先拆分 tile。
 
@@ -97,10 +97,10 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 请按以下顺序检查可能的原因：
 
-1. **标签页在另一个 workspace 中。**\ 请在左侧边栏中查看其他 workspace 下列出的标签页。
+1. **标签页在另一个工作空间中。**\ 请在左侧边栏中查看其他工作空间下列出的标签页。
 2. **标签页在另一个 tile 或浮动窗口中。**\ 点击侧边栏中该标签页所在的行，即可转到该标签页。
 3. **您关闭了标签页。**\ 在关闭该标签页的设备上选择 **Reopen Closed Tab**。如果是智能体或脚本关闭了标签页，则它不在列表中。请在相同的文件夹中启动新的智能体，并[恢复原智能体的会话](/docs/agents/restart-and-fork/)。
-4. **workspace 已归档。**\ 请在 **Archived** 分区中查找该 workspace，并取消归档。
+4. **工作空间已归档。**\ 请在 **Archived** 分区中查找该工作空间，并取消归档。
 
 ### 标签页所在的机器处于离线状态 {#the-machine-of-a-tab-is-offline}
 
@@ -109,5 +109,5 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 ## 相关页面 {#related}
 
 - [Tile 与浮动窗口](/docs/workspace/layout/)：同时查看多个标签页。
-- [打开标签页](/docs/workspace/open-a-tab/)：launcher、新标签页的文件夹、子标签页和草稿。
-- [Workspace 与标签页命令](/docs/reference/commands/workspaces-and-tabs/)：通过脚本移动和关闭标签页。
+- [打开标签页](/docs/workspace/open-a-tab/)：启动器、新标签页的文件夹、子标签页和草稿。
+- [工作空间与标签页命令](/docs/reference/commands/workspaces-and-tabs/)：通过脚本移动和关闭标签页。

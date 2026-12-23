@@ -36,15 +36,15 @@ Los agentes de [otra máquina](#agents-on-another-machine) no se detienen cuando
 | --- | --- | --- |
 | **Interrupt** | El turno en curso. La cola del agente se pausa. | Haga clic en **Resume**, encima del composer |
 | **Pause Queue** | Nada. Los mensajes nuevos esperan. | Haga clic en **Resume Queue** |
-| Cambiar a otra pestaña o a otro workspace | Nada | |
+| Cambiar a otra pestaña o a otro espacio de trabajo | Nada | |
 | Cerrar una pestaña de agente | El agente | Seleccione **Reopen Closed Tab** en el menú de una pestaña |
 | Cerrar una pestaña de terminal | El shell y sus comandos | Al volver a abrir la pestaña, se inicia un shell nuevo |
-| Archivar un workspace | Todos sus agentes y terminales | Desarchívelo, y sus agentes se inician de nuevo |
-| Eliminar un workspace | Todo su contenido, de forma definitiva. Los archivos permanecen en el disco. | Esta acción no se puede deshacer |
+| Archivar un espacio de trabajo | Todos sus agentes y terminales | Desarchívelo, y sus agentes se inician de nuevo |
+| Eliminar un espacio de trabajo | Todo su contenido, de forma definitiva. Los archivos permanecen en el disco. | Esta acción no se puede deshacer |
 | **Restart Worker…** | Todo lo que se ejecuta en esa máquina | Los agentes se inician de nuevo automáticamente |
 | **Stop Worker…** | Todo lo que se ejecuta en esa máquina | [Vuelva a iniciar el Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
 
-Si la máquina está sin conexión cuando usted cierra una pestaña, o archiva o elimina un workspace, los agentes y las terminales afectados se detienen cuando la máquina vuelve a conectarse.
+Si la máquina está sin conexión cuando usted cierra una pestaña, o archiva o elimina un espacio de trabajo, los agentes y las terminales afectados se detienen cuando la máquina vuelve a conectarse.
 
 Al cerrar una pestaña, LeapMux también puede preguntar qué hacer con su worktree. Consulte [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/).
 
@@ -52,7 +52,7 @@ Al cerrar una pestaña, LeapMux también puede preguntar qué hacer con su workt
 
 Cuando LeapMux vuelve a iniciarse, restaura su trabajo:
 
-- **Workspaces y disposición:** Vuelven todos los workspaces, todas las pestañas y todas las divisiones.
+- **Espacios de trabajo y disposición:** Vuelven todos los espacios de trabajo, todas las pestañas y todas las divisiones.
 - **Agentes:** Cada agente se inicia de nuevo y continúa la misma conversación.
 - **Un turno que quedó a medias:** LeapMux no lo repite y pausa la cola de ese agente. Haga clic en **Resume**, encima del composer, y envíe un mensaje como “Continúe donde se detuvo”.
 - **Mensajes en cola:** Permanecen en la cola del agente. Una cola que usted pausó sigue en pausa.
@@ -92,7 +92,7 @@ Use esta opción cuando los agentes deban ejecutarse sin una aplicación abierta
    - `1` inicia LeapMux cuando usted inicia sesión en el equipo. Se detiene cuando cierra esa sesión.
    - `2` inicia LeapMux con el equipo. Sigue en marcha aunque nadie haya iniciado sesión. En macOS y Linux, LeapMux le pide su contraseña de `sudo`. En una máquina Linux sin escritorio gráfico, funciona solo esta opción.
 4. Escriba `y` para aplicar la configuración. En Windows, LeapMux también le pide la contraseña de su cuenta de Windows.
-5. Abra `http://127.0.0.1:4327` en un navegador web. En la primera visita, establezca una contraseña para la cuenta `solo`. Verá los mismos workspaces que en la aplicación.
+5. Abra `http://127.0.0.1:4327` en un navegador web. En la primera visita, establezca una contraseña para la cuenta `solo`. Verá los mismos espacios de trabajo que en la aplicación.
 
 Para usar LeapMux Desktop con este servicio, abra la aplicación. Es posible que primero muestre un error, porque intenta iniciar LeapMux por su cuenta. En la pantalla de inicio, seleccione **Distributed**, escriba `http://127.0.0.1:4327` y haga clic en **Connect**. Después, haga clic en **Sign In with Your Browser** e inicie sesión como `solo`. A partir de entonces, puede salir de la aplicación en cualquier momento, y los agentes siguen en marcha.
 

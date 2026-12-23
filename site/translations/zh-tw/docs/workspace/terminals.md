@@ -12,14 +12,14 @@ shell 會讀取您的 shell 設定檔，因此具有您熟悉的提示字元、�
 
 ## 開啟終端機 {#open-a-terminal}
 
-1. 按一下[分頁列](/docs/workspace/open-a-tab/)中的 **New Terminal**，或按 `⌘T` / `Ctrl+T`。launcher 隨即開啟。
-2. 檢查資料夾，並視需要變更。launcher 一開始會使用[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
+1. 按一下[分頁列](/docs/workspace/open-a-tab/)中的 **New Terminal**，或按 `⌘T` / `Ctrl+T`。啟動器隨即開啟。
+2. 檢查資料夾，並視需要變更。啟動器一開始會使用[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
 3. 輸入第一個命令，或將輸入框留空。
 4. 按 `Enter`，或按一下 **Open Terminal** 或 **Run in Terminal**。
 
-終端機會在 launcher 的位置開啟。如果您輸入了命令，shell 會在讀取您的 shell 設定檔後執行該命令。命令結束後，shell 會保持開啟。
+終端機會在啟動器的位置開啟。如果您輸入了命令，shell 會在讀取您的 shell 設定檔後執行該命令。命令結束後，shell 會保持開啟。
 
-{{< screenshot src="new-terminal-dialog" alt="終端機的 launcher，包含用於 Worker、shell、資料夾、Git 模式與 Options 的按鈕，以及命令 git status -sb、Keep Draft 核取方塊與 Run in Terminal 按鈕" caption="在第一個命令的輸入框上方，檢查 shell 與資料夾。" >}}
+{{< screenshot src="new-terminal-dialog" alt="終端機的啟動器，包含用於 Worker、shell、資料夾、Git 模式與 Options 的按鈕，以及命令 git status -sb、Keep Draft 核取方塊與 Run in Terminal 按鈕" caption="在第一個命令的輸入框上方，檢查 shell 與資料夾。" >}}
 
 輸入框上方的按鈕有下列用途：
 
@@ -69,7 +69,7 @@ Quake 終端機是位於面板中的 shell，該面板會滑出並覆蓋在分�
 
 ## Shell 結束時 {#when-the-shell-ends}
 
-當您關閉瀏覽器、切換到其他 workspace，或連線中斷時，shell 會繼續執行。您返回時，LeapMux 會顯示目前的畫面。如需會結束 shell 的事件（例如 Worker 重新啟動）的說明，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
+當您關閉瀏覽器、切換到其他工作空間，或連線中斷時，shell 會繼續執行。您返回時，LeapMux 會顯示目前的畫面。如需會結束 shell 的事件（例如 Worker 重新啟動）的說明，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
 
 shell 結束後，分頁會保持開啟，並顯示最後的輸出與結束代碼。分頁的名稱會加上刪除線。
 
@@ -80,7 +80,7 @@ shell 結束後，分頁會保持開啟，並顯示最後的輸出與結束代�
 
 ## 在終端機中使用 leapmux 命令 {#use-the-leapmux-command-in-a-terminal}
 
-使用 `leapmux` 命令，即可從 shell 控制您的 workspace。每個終端機都提供此命令，並具備專屬的登入資訊，但 LeapMux Desktop 的 `.AppImage` 版本除外。使用該版本時，請先[安裝此命令](/docs/getting-started/installation/#install-the-leapmux-command)。例如，下列命令會顯示分頁的狀態：
+使用 `leapmux` 命令，即可從 shell 控制您的工作空間。每個終端機都提供此命令，並具備專屬的登入資訊，但 LeapMux Desktop 的 `.AppImage` 版本除外。使用該版本時，請先[安裝此命令](/docs/getting-started/installation/#install-the-leapmux-command)。例如，下列命令會顯示分頁的狀態：
 
 ```sh
 leapmux tab get
@@ -120,6 +120,6 @@ Worker 只會在啟動時尋找 shell，且只會在自己的 `PATH` 中尋找�
 
 ## 相關頁面 {#related}
 
-- [啟動代理程式](/docs/agents/start-an-agent/)：如何選擇資料夾，以及 launcher 的其他欄位。
+- [啟動代理程式](/docs/agents/start-an-agent/)：如何選擇資料夾，以及啟動器的其他欄位。
 - [鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)：可在終端機中使用的所有按鍵。
 - [偏好設定](/docs/preferences/settings/)：字型、色彩與 Quake 終端機。

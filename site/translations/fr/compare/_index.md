@@ -20,7 +20,7 @@ LeapMux est l’un des outils qui permettent d’exécuter des agents de program
 
 ## En bref {#the-short-answer}
 
-Choisissez **LeapMux** lorsque vos agents s’exécutent sur des machines qui vous appartiennent, que certaines de ces machines se trouvent derrière un NAT et que vous souhaitez héberger vous-même le relais. C’est aussi le bon choix lorsque plusieurs personnes utilisent un même serveur, chacune avec ses propres identifiants et ses workspaces privés.
+Choisissez **LeapMux** lorsque vos agents s’exécutent sur des machines qui vous appartiennent, que certaines de ces machines se trouvent derrière un NAT et que vous souhaitez héberger vous-même le relais. C’est aussi le bon choix lorsque plusieurs personnes utilisent un même serveur, chacune avec ses propres identifiants et ses espaces de travail privés.
 
 Un autre outil est préférable dans les cas suivants :
 

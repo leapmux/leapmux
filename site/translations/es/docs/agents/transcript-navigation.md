@@ -73,7 +73,7 @@ LeapMux recuerda hasta dónde leyó usted en cada pestaña de agente. Cuando vue
 
 {{< screenshot src="transcript-read-position" alt="Un chat con el botón New since 17:55 en el encabezado, una línea verde azulada en el riel de desplazamiento y un separador con el texto New since 17:55 encima del primer prompt nuevo" caption="La misma marca está en el encabezado, en el chat y en el riel de desplazamiento." >}}
 
-Una línea con el mismo texto separa los mensajes antiguos de los nuevos en el chat y en el esquema. Un workspace archivado no muestra estas marcas.
+Una línea con el mismo texto separa los mensajes antiguos de los nuevos en el chat y en el esquema. Un espacio de trabajo archivado no muestra estas marcas.
 
 ## Usar la línea de comandos {#use-the-command-line}
 
@@ -82,5 +82,5 @@ Una línea con el mismo texto separa los mensajes antiguos de los nuevos en el c
 ## Páginas relacionadas {#related}
 
 - [Chatear con un agente](/docs/agents/chat/): llamadas a herramientas, imágenes y subagentes en el chat.
-- [Artifacts](/docs/workspace/artifacts/): vuelva de un artifact guardado a su mensaje.
-- [Workspaces](/docs/workspace/workspaces/): encuentre la pestaña que requiere su atención.
+- [Artefactos](/docs/workspace/artifacts/): vuelva de un artefacto guardado a su mensaje.
+- [Espacios de trabajo](/docs/workspace/workspaces/): encuentre la pestaña que requiere su atención.

@@ -16,7 +16,7 @@ Ces vérifications ne nécessitent aucune commande `leapmux`.
 
 | Ce que vous voyez | À vérifier d’abord |
 | --- | --- |
-| [Le launcher affiche « No agents available », ou votre agent n’y figure pas](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | Ouvrez un onglet de terminal dans LeapMux et démarrez-y votre agent, par exemple avec `claude`. |
+| [Le lanceur affiche « No agents available », ou votre agent n’y figure pas](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | Ouvrez un onglet de terminal dans LeapMux et démarrez-y votre agent, par exemple avec `claude`. |
 | [Vos agents se sont arrêtés lorsque vous avez fermé la fenêtre](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | Le paramètre **Menu bar icon** (macOS) ou **Tray icon** est-il activé dans **Preferences → Desktop** ? |
 | [Un agent ne fait rien après l’envoi d’un message](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | Regardez au-dessus du composer, la zone de saisie de la discussion. L’agent vous demande-t-il quelque chose, ou la file d’attente est-elle en pause ? |
 | [Une machine est signalée par un point rouge dans la section **Workers**](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | La machine est-elle allumée, sortie de veille et connectée au réseau ? |
@@ -34,7 +34,7 @@ flowchart TD
   Machine -- Non --> Network["Machines et réseau"]
   Machine -- Oui --> What{"Qu’est-ce qui ne fonctionne pas ?"}
   What -- "Un agent ou un terminal" --> Agents["Agents et terminaux"]
-  What -- "Un artifact ou son aperçu" --> Artifacts["Artifacts"]
+  What -- "Un artefact ou son aperçu" --> Artifacts["Artefacts"]
 
   click Desktop "/docs/troubleshooting/desktop-app/"
   click Services "/docs/troubleshooting/services-and-containers/"
@@ -82,13 +82,13 @@ La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshoot
 
 | Ce que vous voyez | À vérifier d’abord | Où |
 | --- | --- | --- |
-| [Un agent ne figure pas dans le launcher](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | Tout ordinateur connecté à votre compte |
+| [Un agent ne figure pas dans le lanceur](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | Tout ordinateur connecté à votre compte |
 | [Un agent ne démarre pas](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | Démarrez le même agent dans un onglet de terminal et lisez le message d’erreur. | La machine de l’agent |
 | [Le premier message envoyé à ZCode échoue](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | Ouvrez l’application de bureau ZCode. Y êtes-vous connecté à votre compte ? | La machine de l’agent |
 | [Une commande ou une clé d’API fonctionne dans votre terminal, mais pas dans un agent](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | Exécutez la commande dans un nouvel onglet de terminal de LeapMux. | La machine de l’agent |
 | [Un onglet a disparu](/docs/workspace/tabs/#a-tab-is-gone) | Ouvrez le menu de la flèche de la barre d’onglets. Pouvez-vous cliquer sur **Reopen Closed Tab** ? | L’application |
 | [Un terminal n’accepte aucune saisie et affiche « Press Enter to restart »](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | Le shell s’est terminé. Lisez les lignes situées au-dessus du message. | L’application |
-| [Votre shell ne figure pas dans le launcher](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | Tout ordinateur connecté à votre compte |
+| [Votre shell ne figure pas dans le lanceur](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | Tout ordinateur connecté à votre compte |
 | [`leapmux` affiche « no Hub selected »](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | L’onglet ou le terminal où l’erreur apparaît |
 | [« This Worker cannot run a browser »](/docs/self-hosting/worker-browser/) | Lisez la raison indiquée sous ce message dans l’onglet. | L’application |
 
@@ -129,7 +129,7 @@ La page [Résoudre les problèmes d’authentification et de données](/docs/tro
 | [L’authentification auprès d’un fournisseur d’identité échoue, ou son bouton est absent](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | L’ordinateur d’un administrateur |
 | [Une commande ou une application signale `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | L’ordinateur qui exécute la commande |
 | [Une application signale `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Tout ordinateur connecté à votre compte |
-| [Vos workspaces ont disparu après un redémarrage](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`, ou `docker inspect <container>` pour les volumes | Le serveur |
+| [Vos espaces de travail ont disparu après un redémarrage](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`, ou `docker inspect <container>` pour les volumes | Le serveur |
 | [Le Hub ne démarre pas après la restauration d’une sauvegarde](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | Le serveur |
 
 ## Services et conteneurs {#services-and-containers}
@@ -147,13 +147,13 @@ Effectuez ces vérifications sur l’ordinateur où s’exécute le service ou l
 | [Un autre ordinateur ou un téléphone ne peut pas ouvrir LeapMux](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status` affiche l’adresse. Une adresse contenant `127.0.0.1` ne fonctionne que sur le même ordinateur. |
 | [Un conteneur s’arrête immédiatement ou ne peut pas écrire ses données](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 
-## Artifacts {#artifacts}
+## Artefacts {#artifacts}
 
-La page [Résoudre les problèmes d’artifacts](/docs/troubleshooting/artifacts/) contient toutes les solutions.
+La page [Résoudre les problèmes d’artefacts](/docs/troubleshooting/artifacts/) contient toutes les solutions.
 
 | Ce que vous voyez | À vérifier d’abord | Où |
 | --- | --- | --- |
-| [Un agent ne peut pas publier d’artifact](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | Un onglet de terminal sur la même machine |
+| [Un agent ne peut pas publier d’artefact](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | Un onglet de terminal sur la même machine |
 | [Un tableau CSV ou TSV affiche une erreur](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | Lisez le numéro d’enregistrement (record) indiqué dans le message. | L’application |
 | [« Cannot open the artifact link »](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | Êtes-vous connecté avec le compte qui a créé le lien ? | L’application |
 | [Un aperçu HTML reste statique](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | Lisez le message situé au-dessus de l’aperçu. | L’application |

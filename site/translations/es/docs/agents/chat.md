@@ -65,7 +65,7 @@ Para ir a un prompt o a un error, consulte [Encontrar un punto en un chat largo]
 
 Una imagen del resultado de una herramienta, como una captura de pantalla, se muestra en el chat. Haga clic en ella para abrirla en su propia pestaña, donde puede acercarla o alejarla. En lugar de una imagen de más de 5,25 MiB, se muestra un marcador de posición. LeapMux no carga imágenes desde direcciones web. Muestra un enlace.
 
-Puede pedir a un agente un diagrama o una tabla en el chat. Consulte [Artifacts](/docs/workspace/artifacts/) para saber cómo abrirlos, citarlos o conservarlos.
+Puede pedir a un agente un diagrama o una tabla en el chat. Consulte [Artefactos](/docs/workspace/artifacts/) para saber cómo abrirlos, citarlos o conservarlos.
 
 ## Seguir los objetivos, las tareas pendientes y los subagentes {#follow-goals-to-dos-and-subagents}
 

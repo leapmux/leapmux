@@ -87,9 +87,9 @@ Um agente pode pedir que você realize uma etapa que ele não consegue realizar,
 - **Activity** lista o que os agentes fizeram nesta aba. Essa lista não inclui as suas próprias ações.
 - **Record** grava a aba até que você clique nele novamente. Para reproduzir uma gravação, abra **Activity**. As gravações de uma máquina compartilham 500 MB. Quando o espaço acaba, o LeapMux exclui gravações antigas, começando pelas dos agentes.
 - **Downloads** aparece depois que uma página baixa um arquivo. Escolha um arquivo para salvá-lo no seu dispositivo.
-- **More** (`⋯`) salva a página como um [artifact](/docs/workspace/artifacts/): uma captura de tela, um relatório com capturas de tela em três tamanhos ou um relatório de diagnóstico. O relatório de diagnóstico contém uma captura de tela, os erros do console, as solicitações e a atividade.
+- **More** (`⋯`) salva a página como um [artefato](/docs/workspace/artifacts/): uma captura de tela, um relatório com capturas de tela em três tamanhos ou um relatório de diagnóstico. O relatório de diagnóstico contém uma captura de tela, os erros do console, as solicitações e a atividade.
 
-Quando você fecha a aba de navegador, o LeapMux exclui as gravações e os downloads dela. Os artifacts são mantidos.
+Quando você fecha a aba de navegador, o LeapMux exclui as gravações e os downloads dela. Os artefatos são mantidos.
 
 ### Acompanhar em uma janela separada {#watch-in-a-separate-window}
 
@@ -132,4 +132,4 @@ Quando você abre a aba novamente ou clica em **Start Again** nela, o LeapMux ca
 
 - [Permitir que um agente use o navegador](/docs/cli/agent-browser/): os comandos e o que um agente pode ler.
 - [Apontar um elemento da página para corrigi-lo](/docs/guides/fix-a-page-element/): um exemplo do início ao fim.
-- [Artifacts](/docs/workspace/artifacts/): guarde, compare e cite uma captura de tela.
+- [Artefatos](/docs/workspace/artifacts/): guarde, compare e cite uma captura de tela.

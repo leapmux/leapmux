@@ -54,7 +54,7 @@ LeapMux propose une vue de discussion pour {{< agent-provider-count >}} agents. 
 
 Installez le programme de l’agent sur la machine qui l’exécute. Démarrez-le une fois dans un terminal, et connectez-vous à votre compte dans ce programme ; LeapMux utilise cette authentification. La rubrique [Agents pris en charge](/agents/) contient une page pour chaque agent.
 
-### Pourquoi mon agent n’apparaît-il pas dans le launcher ? {#why-does-my-agent-not-appear-in-the-launcher}
+### Pourquoi mon agent n’apparaît-il pas dans le lanceur ? {#why-does-my-agent-not-appear-in-the-launcher}
 
 LeapMux n’a pas trouvé le programme de l’agent sur la machine que vous avez sélectionnée. Vérifiez que sa commande, par exemple `claude`, fonctionne dans un nouveau terminal de cette machine (sous Windows, dans PowerShell et non dans WSL), puis cliquez sur le bouton d’actualisation situé à côté du champ de recherche de la liste des agents. La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) explique les autres causes.
 
@@ -74,11 +74,11 @@ LeapMux Desktop ne se met pas à jour automatiquement. Installez la nouvelle ver
 
 ### Que peut faire un agent sans me demander mon accord ? {#what-can-an-agent-do-without-asking-me}
 
-Cela dépend de l’agent et de son mode, que le launcher affiche avant le démarrage. LeapMux ne désactive jamais les approbations de lui-même, mais certains agents, comme Pi, n’ont pas de demandes d’approbation. La page [Autorisations et approbations](/docs/agents/permissions/) explique les modes.
+Cela dépend de l’agent et de son mode, que le lanceur affiche avant le démarrage. LeapMux ne désactive jamais les approbations de lui-même, mais certains agents, comme Pi, n’ont pas de demandes d’approbation. La page [Autorisations et approbations](/docs/agents/permissions/) explique les modes.
 
 ### Mes agents écrasent-ils les fichiers les uns des autres ? {#do-my-agents-overwrite-each-others-files}
 
-C’est possible lorsqu’ils travaillent dans le même dossier. Sélectionnez **Create New Worktree** dans le launcher pour attribuer à un agent ses propres fichiers et sa propre branche. La page [Worktrees et branches](/docs/workspace/worktrees-and-branches/) explique comment procéder.
+C’est possible lorsqu’ils travaillent dans le même dossier. Sélectionnez **Create New Worktree** dans le lanceur pour attribuer à un agent ses propres fichiers et sa propre branche. La page [Worktrees et branches](/docs/workspace/worktrees-and-branches/) explique comment procéder.
 
 ### Pourquoi mon nouveau worktree ne contient-il ni `.env` ni `node_modules` ? {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
@@ -98,7 +98,7 @@ LeapMux n’a pas de fonctionnalité de pull request. Demandez à l’agent de l
 
 ### Comment savoir qu’un agent a besoin de moi ? {#how-do-i-know-that-an-agent-needs-me}
 
-La barre latérale gauche répertorie chaque onglet qui vous attend, et `⇧⌘A` / `Ctrl+Shift+A` vous amène au suivant. LeapMux émet aussi un son lorsqu’un agent termine son tour ou vous pose une question. Il n’envoie aucune notification push sur téléphone. Consultez la page [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+La barre latérale gauche répertorie chaque onglet qui vous attend, et `⇧⌘A` / `Ctrl+Shift+A` vous amène au suivant. LeapMux émet aussi un son lorsqu’un agent termine son tour ou vous pose une question. Il n’envoie aucune notification push sur téléphone. Consultez la page [Espaces de travail](/docs/workspace/workspaces/#see-which-tabs-need-you).
 
 ### Comment supprimer les anciens worktrees qui remplissent mon disque ? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -112,7 +112,7 @@ Lorsque vous fermez la fenêtre de LeapMux Desktop, ses agents s’arrêtent, sa
 
 ### Qu’est-ce qui est rétabli après un redémarrage de l’ordinateur ? {#what-comes-back-after-i-restart-the-computer}
 
-Vous retrouvez vos workspaces, vos onglets et vos discussions, et chaque agent poursuit sa conversation. Un shell et les programmes qui s’y exécutent s’arrêtent lors du redémarrage, mais l’onglet conserve le dernier écran. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) donne les détails.
+Vous retrouvez vos espaces de travail, vos onglets et vos discussions, et chaque agent poursuit sa conversation. Un shell et les programmes qui s’y exécutent s’arrêtent lors du redémarrage, mais l’onglet conserve le dernier écran. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) donne les détails.
 
 ### Puis-je utiliser LeapMux depuis mon téléphone ? {#can-i-use-leapmux-from-my-phone}
 
@@ -124,7 +124,7 @@ Oui. La machine établit une connexion sortante vers un Hub que vous hébergez 
 
 ### D’autres personnes peuvent-elles utiliser mon installation de LeapMux ? {#can-other-people-use-my-leapmux}
 
-LeapMux Desktop et `leapmux up` comportent un seul compte, destiné à une seule personne. Pour plusieurs personnes, exécutez un Hub et créez un compte pour chacune d’elles. Elles ne peuvent pas voir les workspaces des autres : consultez la page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/).
+LeapMux Desktop et `leapmux up` comportent un seul compte, destiné à une seule personne. Pour plusieurs personnes, exécutez un Hub et créez un compte pour chacune d’elles. Elles ne peuvent pas voir les espaces de travail des autres : consultez la page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/).
 
 ## Données et problèmes {#data-and-problems}
 
