@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageGet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { pageTitle, resetPageTitleForTests, setWorkspaceTitle } from '~/lib/pageTitle'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
+import { deferred } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { LauncherView } from './LauncherView'
 
@@ -193,6 +194,113 @@ describe('LauncherView', () => {
     expect(await screen.findByText('no such hub')).toBeInTheDocument()
     expect(onConnected).not.toHaveBeenCalled()
     expect(bridgeMocks.connectDistributed).toHaveBeenCalledExactlyOnceWith('https://hub.example')
+  })
+
+  describe('enter in the Hub URL field', () => {
+    async function renderDistributed(hubUrl: string) {
+      const onConnected = vi.fn()
+      render(() => <LauncherView onConnected={onConnected} />)
+      await screen.findByText('lease release failed')
+      await chooseDistributed(hubUrl)
+      return {
+        onConnected,
+        field: screen.getByLabelText('Hub URL'),
+      }
+    }
+
+    it('connects to the Hub', async () => {
+      const { onConnected, field } = await renderDistributed('  hub.example  ')
+
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+      expect(bridgeMocks.connectDistributed).toHaveBeenCalledExactlyOnceWith('hub.example')
+    })
+
+    it.each([
+      ['an empty address', ''],
+      ['a blank address', '   '],
+      ['an invalid address', 'https://'],
+    ])('does nothing for %s, for which Connect is disabled', async (_label, hubUrl) => {
+      const { field } = await renderDistributed(hubUrl)
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled()
+
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      expect(bridgeMocks.connectDistributed).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [
+        'another key',
+        { key: 'a' },
+      ],
+      [
+        'an Enter that commits IME text',
+        { key: 'Enter', isComposing: true },
+      ],
+      [
+        'an Enter that WebKit reports after the composition',
+        { key: 'Enter', keyCode: 229 },
+      ],
+      [
+        'a held Enter',
+        { key: 'Enter', repeat: true },
+      ],
+    ])('ignores %s', async (_label, init) => {
+      const { field } = await renderDistributed('https://hub.example')
+
+      fireEvent.keyDown(field, init)
+
+      expect(bridgeMocks.connectDistributed).not.toHaveBeenCalled()
+    })
+
+    it('starts no second connection while one is in progress', async () => {
+      const pending = deferred<void>()
+      bridgeMocks.connectDistributed.mockReturnValue(pending.promise)
+      const { onConnected, field } = await renderDistributed('https://hub.example')
+
+      fireEvent.keyDown(field, { key: 'Enter' })
+      fireEvent.keyDown(field, { key: 'Enter' })
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled()
+      pending.resolve()
+
+      await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+      fireEvent.keyDown(field, { key: 'Enter' })
+      expect(bridgeMocks.connectDistributed).toHaveBeenCalledTimes(1)
+    })
+
+    it('tries again after a failure', async () => {
+      bridgeMocks.connectDistributed.mockRejectedValueOnce(new Error('no such hub'))
+      const { onConnected, field } = await renderDistributed('https://hub.example')
+      fireEvent.keyDown(field, { key: 'Enter' })
+      expect(await screen.findByText('no such hub')).toBeInTheDocument()
+      expect(onConnected).not.toHaveBeenCalled()
+
+      fireEvent.keyDown(field, { key: 'Enter' })
+
+      await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(1))
+      expect(bridgeMocks.connectDistributed).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  // A collapsed section has no height, but the Tab key still reaches its
+  // controls unless the section is inert.
+  it('keeps the controls of a collapsed section out of the Tab order', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    render(() => <LauncherView onConnected={() => {}} />)
+    const settings = await screen.findByRole('button', { name: 'Open System Settings' })
+    const hubUrl = screen.getByLabelText('Hub URL')
+    await vi.waitFor(() => expect(settings.closest('[inert]')).toBeNull())
+    expect(hubUrl.closest('[inert]')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Distributed/ }))
+    expect(hubUrl.closest('[inert]')).toBeNull()
+    expect(settings.closest('[inert]')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Solo/ }))
+    expect(hubUrl.closest('[inert]')).not.toBeNull()
+    expect(settings.closest('[inert]')).toBeNull()
   })
 
   // The log belongs to the error: a start screen without a problem shows no path.
