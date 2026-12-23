@@ -14,12 +14,18 @@ WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id);
 SELECT tab_id, worker_id, request_hash, response_payload FROM worker_tab_publications
 WHERE user_id = sqlc.arg(user_id) AND tab_id IN (sqlc.slice('tab_ids'));
 
--- name: DeleteOrphanedWorkerTabPublications :execresult
+-- name: ListRetiredWorkerTabPublicationIDs :many
+SELECT p.tab_id FROM worker_tab_publications p
+WHERE p.user_id = sqlc.arg(user_id) AND p.worker_id = sqlc.arg(worker_id)
+  AND NOT EXISTS (SELECT 1 FROM layout_tabs t WHERE t.user_id = p.user_id AND t.tab_id = p.tab_id);
+
+-- name: DeleteRetiredWorkerTabPublications :exec
+-- A live tab keeps its receipt, whatever the caller lists.
 DELETE FROM worker_tab_publications
-WHERE worker_tab_publications.created_at < sqlc.arg(cutoff)
+WHERE worker_tab_publications.user_id = sqlc.arg(user_id)
+  AND worker_tab_publications.worker_id = sqlc.arg(worker_id)
+  AND worker_tab_publications.tab_id IN (sqlc.slice('tab_ids'))
   AND NOT EXISTS (
     SELECT 1 FROM layout_tabs t
     WHERE t.user_id = worker_tab_publications.user_id AND t.tab_id = worker_tab_publications.tab_id
-  )
-ORDER BY worker_tab_publications.created_at ASC, worker_tab_publications.user_id ASC, worker_tab_publications.tab_id ASC
-LIMIT 1000;
+  );

@@ -101,11 +101,6 @@ func run(ctx context.Context, st store.Store) {
 	drainStep("expired command receipts", func() (int64, error) {
 		return cs.DeleteExpiredCommandReceipts(ctx, now)
 	})
-	// Each tab that a Worker opens leaves one receipt. It holds the workspace and
-	// the place of the tab, so it goes away with the tab.
-	drainStep("receipts of closed tabs", func() (int64, error) {
-		return cs.DeleteOrphanedWorkerTabPublications(ctx, cutoff)
-	})
 	drainStep("published revocation events", func() (int64, error) {
 		return cs.CompactPublishedRevocationEvents(ctx, store.CompactRevocationEventsParams{
 			Cutoff: cutoff,

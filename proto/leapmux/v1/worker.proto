@@ -549,10 +549,20 @@ message ConnectRequest {
 // The Hub reconciles only after the final segment. It tombstones unchanged
 // admission-time candidates that the complete report omits. BuildTabSync must
 // enumerate every hosted tab; an interrupted report deletes nothing.
+//
+// The complete report also states which publication receipts the worker no
+// longer needs. The hub deletes the receipt of a tab that was already closed at
+// admission when neither list holds the tab. That receipt is the only
+// retirement proof that the worker accepts, so a worker that omits a tab whose
+// close still runs can never finish that close.
 message WorkerTabInventory {
+  // The tabs that the worker hosts.
   repeated TabIdent tabs = 1;
   // Only the final segment permits reconciliation and acknowledgment.
   bool complete = 2;
+  // The tabs whose close the worker did not finish yet. An entry keeps only the
+  // receipt of its tab. It does not keep the tab in the layout.
+  repeated TabIdent closing_tabs = 3;
 }
 
 // WorkerTabInventoryResponse acknowledges a tab-sync. It is deliberately EMPTY:

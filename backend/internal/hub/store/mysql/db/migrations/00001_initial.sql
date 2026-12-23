@@ -801,23 +801,27 @@ CREATE TABLE altcha_used_salts (
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- A receipt survives ordinary command-receipt cleanup, because a Worker can
--- repeat its publication after a restart. DeleteOrphanedWorkerTabPublications
--- deletes it once its tab is gone and the cleanup retention passed.
+-- A receipt answers a Worker that repeats its publication, and it is the only
+-- retirement proof that the Worker accepts. A receipt with no layout_tabs row
+-- belongs to a closed tab or to a creation that the Hub refused. The Hub deletes
+-- such a receipt when a complete inventory proves that the Worker finished the
+-- close, and never by age: the Worker can stay away for longer than any
+-- retention.
 CREATE TABLE worker_tab_publications (
     user_id VARCHAR(48) NOT NULL,
     worker_id VARCHAR(48) NOT NULL,
     tab_id VARCHAR(128) NOT NULL,
     request_hash VARBINARY(32) NOT NULL CHECK (length(request_hash) = 32),
     response_payload LONGBLOB NOT NULL,
-    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 
+-- Serves the worker_id foreign key, which MySQL requires an index for, and its
+-- ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
-CREATE INDEX idx_worker_tab_publications_created_at ON worker_tab_publications(created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,

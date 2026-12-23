@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1160,7 +1161,7 @@ func (s *WorkerConnectorService) closeWorkerChannel(conn *workermgr.Conn, worker
 }
 
 // workerInventory belongs to one admitted connection. An incomplete upload
-// cannot delete tabs or trigger the Worker's orphan reconciler.
+// cannot delete tabs or receipts, or trigger the Worker's orphan reconciler.
 type workerInventory struct {
 	owner    userid.UserID
 	snapshot *layout.WorkerTabInventorySnapshot
@@ -1188,16 +1189,17 @@ func (s *WorkerConnectorService) handleWorkspaceTabsSync(ctx context.Context, co
 	if inventory == nil || inventory.complete {
 		return errors.New("worker sent inventory outside its initial synchronization")
 	}
-	if len(report.GetTabs()) == 0 && !report.GetComplete() {
+	if len(report.GetTabs()) == 0 && len(report.GetClosingTabs()) == 0 && !report.GetComplete() {
 		return errors.New("worker sent an empty incomplete inventory segment")
 	}
-	for _, tab := range report.GetTabs() {
+	for _, tab := range slices.Concat(report.GetTabs(), report.GetClosingTabs()) {
 		if _, known := leapmuxv1.TabType_name[int32(tab.GetTabType())]; tab == nil || tab.GetTabId() == "" || !known || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 			return errors.New("worker sent an invalid inventory entry")
 		}
 	}
 	if inventory.snapshot != nil {
 		inventory.snapshot.RecordHostedTabs(report.GetTabs())
+		inventory.snapshot.RecordClosingTabs(report.GetClosingTabs())
 	}
 	if !report.GetComplete() {
 		return nil

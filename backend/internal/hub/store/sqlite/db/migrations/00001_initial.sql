@@ -865,24 +865,26 @@ CREATE TABLE altcha_used_salts (
 );
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- A receipt survives ordinary command-receipt cleanup, because a Worker can
--- repeat its publication after a restart. DeleteOrphanedWorkerTabPublications
--- deletes it once its tab is gone and the cleanup retention passed.
+-- A receipt answers a Worker that repeats its publication, and it is the only
+-- retirement proof that the Worker accepts. A receipt with no layout_tabs row
+-- belongs to a closed tab or to a creation that the Hub refused. The Hub deletes
+-- such a receipt when a complete inventory proves that the Worker finished the
+-- close, and never by age: the Worker can stay away for longer than any
+-- retention.
 CREATE TABLE worker_tab_publications (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    worker_id TEXT NOT NULL,
+    worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     tab_id TEXT NOT NULL,
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     -- Encrypted payload carries 44 bytes of XChaCha20-Poly1305 envelope overhead
     -- (4-byte version + 24-byte nonce + 16-byte tag), so > 44 rejects empty plaintext.
     response_payload BLOB NOT NULL CHECK (length(response_payload) > 44),
-    created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id)
 );
 
+-- Serves the worker_id foreign key and its ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
-CREATE INDEX idx_worker_tab_publications_created_at ON worker_tab_publications(created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

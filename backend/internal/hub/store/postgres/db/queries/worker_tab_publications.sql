@@ -14,15 +14,18 @@ WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id);
 SELECT tab_id, worker_id, request_hash, response_payload FROM worker_tab_publications
 WHERE user_id = sqlc.arg(user_id) AND tab_id = ANY(sqlc.arg(tab_ids)::TEXT[]);
 
--- name: DeleteOrphanedWorkerTabPublications :execresult
--- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
-WITH to_delete AS (
-    SELECT p.user_id, p.tab_id
-    FROM worker_tab_publications p
-    WHERE p.created_at < sqlc.arg(cutoff)
-      AND NOT EXISTS (SELECT 1 FROM layout_tabs t WHERE t.user_id = p.user_id AND t.tab_id = p.tab_id)
-    LIMIT 1000
-)
-DELETE FROM worker_tab_publications w
-USING to_delete d
-WHERE w.user_id = d.user_id AND w.tab_id = d.tab_id;
+-- name: ListRetiredWorkerTabPublicationIDs :many
+SELECT p.tab_id FROM worker_tab_publications p
+WHERE p.user_id = sqlc.arg(user_id) AND p.worker_id = sqlc.arg(worker_id)
+  AND NOT EXISTS (SELECT 1 FROM layout_tabs t WHERE t.user_id = p.user_id AND t.tab_id = p.tab_id);
+
+-- name: DeleteRetiredWorkerTabPublications :exec
+-- A live tab keeps its receipt, whatever the caller lists.
+DELETE FROM worker_tab_publications
+WHERE worker_tab_publications.user_id = sqlc.arg(user_id)
+  AND worker_tab_publications.worker_id = sqlc.arg(worker_id)
+  AND worker_tab_publications.tab_id = ANY(sqlc.arg(tab_ids)::TEXT[])
+  AND NOT EXISTS (
+    SELECT 1 FROM layout_tabs t
+    WHERE t.user_id = worker_tab_publications.user_id AND t.tab_id = worker_tab_publications.tab_id
+  );

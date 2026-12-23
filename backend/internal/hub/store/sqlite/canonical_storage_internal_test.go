@@ -236,12 +236,6 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, consumedSalt)
 
-	// worker_tab_publications.created_at is the column default.
-	require.NoError(t, st.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
-		WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: userid.MustNew(user.ID), WorkerID: worker.ID, TabID: "canon-tab"},
-		WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
-	}))
-
 	// users.pending_email_expires_at, pending_email_unblocked_at, and
 	// pending_email_updated_at are Go-bound by SetPendingEmail and
 	// ClearPendingEmailCode.

@@ -75,40 +75,43 @@ func inventorySegments(ctx context.Context, inventory *leapmuxv1.WorkerTabInvent
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	snapshot := &leapmuxv1.WorkerTabInventory{}
-
 	size := func(entries int) int { return protowire.SizeTag(12) + protowire.SizeBytes(entries+2) }
-	for _, tab := range inventory.GetTabs() {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if _, known := leapmuxv1.TabType_name[int32(tab.GetTabType())]; tab == nil || tab.GetTabId() == "" || !known || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			return nil, fmt.Errorf("invalid worker tab inventory entry")
-		}
-		if size(protowire.SizeTag(1)+protowire.SizeBytes(proto.Size(tab))) > channelwire.WorkerStreamMaxMessageBytes {
-			return nil, fmt.Errorf("worker tab inventory entry exceeds the %d-byte message limit", channelwire.WorkerStreamMaxMessageBytes)
-		}
-		snapshot.Tabs = append(snapshot.Tabs, proto.CloneOf(tab))
-	}
+
 	var reports []*leapmuxv1.ConnectRequest
-	var tabs []*leapmuxv1.TabIdent
+	segment := &leapmuxv1.WorkerTabInventory{}
 	entries := 0
-	appendReport := func(complete bool) {
-		reports = append(reports, &leapmuxv1.ConnectRequest{Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs, Complete: complete}}})
-		tabs = nil
+	appendReport := func() {
+		reports = append(reports, &leapmuxv1.ConnectRequest{Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{WorkerTabInventory: segment}})
+		segment = &leapmuxv1.WorkerTabInventory{}
 		entries = 0
 	}
-	for _, tab := range snapshot.GetTabs() {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	for _, list := range []struct {
+		field protowire.Number
+		tabs  []*leapmuxv1.TabIdent
+		add   func(*leapmuxv1.TabIdent)
+	}{
+		{1, inventory.GetTabs(), func(tab *leapmuxv1.TabIdent) { segment.Tabs = append(segment.Tabs, tab) }},
+		{3, inventory.GetClosingTabs(), func(tab *leapmuxv1.TabIdent) { segment.ClosingTabs = append(segment.ClosingTabs, tab) }},
+	} {
+		for _, tab := range list.tabs {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if _, known := leapmuxv1.TabType_name[int32(tab.GetTabType())]; tab == nil || tab.GetTabId() == "" || !known || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
+				return nil, fmt.Errorf("invalid worker tab inventory entry")
+			}
+			n := protowire.SizeTag(list.field) + protowire.SizeBytes(proto.Size(tab))
+			if size(n) > channelwire.WorkerStreamMaxMessageBytes {
+				return nil, fmt.Errorf("worker tab inventory entry exceeds the %d-byte message limit", channelwire.WorkerStreamMaxMessageBytes)
+			}
+			if size(entries+n) > channelwire.WorkerStreamMaxMessageBytes {
+				appendReport()
+			}
+			list.add(proto.CloneOf(tab))
+			entries += n
 		}
-		n := protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(tab))
-		if size(entries+n) > channelwire.WorkerStreamMaxMessageBytes {
-			appendReport(false)
-		}
-		tabs = append(tabs, tab)
-		entries += n
 	}
-	appendReport(true)
+	segment.Complete = true
+	appendReport()
 	return reports, nil
 }

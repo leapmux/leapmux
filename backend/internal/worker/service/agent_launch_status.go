@@ -76,7 +76,9 @@ func (svc *Service) agentLaunchStatus(ctx context.Context, owner, attemptedID st
 	}
 	current, err := svc.ResolveTabPublication(ctx, publication)
 	if err != nil {
-		return unknown, nil
+		// The Hub deletes the receipt of a tab after the Worker finished its close,
+		// so an absent receipt does not mean an unknown launch.
+		return svc.finishedLaunchStatus(ctx, row)
 	}
 	if refused := current.GetReceipt().GetRejected(); refused != nil {
 		return &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_REFUSED, FailureMessage: refused.GetMessage()}, nil
@@ -97,4 +99,24 @@ func (svc *Service) agentLaunchStatus(ctx context.Context, owner, attemptedID st
 		}
 	}
 	return unknown, nil
+}
+
+// finishedLaunchStatus answers from the record of the Worker alone. That record
+// is enough only for a launch whose tab the Worker finished closing.
+func (svc *Service) finishedLaunchStatus(ctx context.Context, row db.TabCreation) (*leapmuxv1.GetAgentLaunchStatusResponse, error) {
+	finished, err := svc.tabCloseFinished(ctx, row)
+	if err != nil {
+		return nil, err
+	}
+	if !finished {
+		return &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_UNKNOWN}, nil
+	}
+	receipt := &leapmuxv1.PublishTabResponse{}
+	if err := proto.Unmarshal(row.PublicationResult, receipt); err != nil {
+		return nil, err
+	}
+	if placement := receipt.GetPublished(); placement != nil {
+		return &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_RETIRED, Publication: placement}, nil
+	}
+	return &leapmuxv1.GetAgentLaunchStatusResponse{Status: leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_REFUSED, FailureMessage: "Tab creation was canceled."}, nil
 }

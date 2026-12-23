@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -517,3 +518,30 @@ func (h *errorCountingHandler) Handle(_ context.Context, r slog.Record) error {
 
 func (h *errorCountingHandler) WithAttrs(attrs []slog.Attr) slog.Handler { return h }
 func (h *errorCountingHandler) WithGroup(name string) slog.Handler       { return h }
+
+// A receipt of a closed tab has no age limit, because only its Worker can state
+// that it needs the receipt no longer. The hard delete of the Worker ends that
+// need.
+func TestRun_KeepsAPublicationReceiptAsLongAsItsWorker(t *testing.T) {
+	st := setupTestStore(t)
+	ctx := t.Context()
+	owner := storetest.SeedUser(t, st, "receipt-owner")
+	present, removed := storetest.SeedWorker(t, st, owner.ID), storetest.SeedWorker(t, st, owner.ID)
+	receipt := func(workerID string) store.WorkerTabPublicationKey {
+		key := store.WorkerTabPublicationKey{UserID: userid.MustNew(owner.ID), WorkerID: workerID, TabID: "closed-on-" + workerID}
+		require.NoError(t, st.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
+			WorkerTabPublicationKey: key,
+			WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+		}))
+		return key
+	}
+	kept, deleted := receipt(present.ID), receipt(removed.ID)
+	require.NoError(t, st.TestHelper().SetDeletedAt(ctx, store.EntityWorkers, removed.ID, time.Now().UTC().Add(-8*24*time.Hour)))
+
+	run(ctx, st)
+
+	_, err := st.WorkerTabPublications().Get(ctx, kept)
+	require.NoError(t, err)
+	_, err = st.WorkerTabPublications().Get(ctx, deleted)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}

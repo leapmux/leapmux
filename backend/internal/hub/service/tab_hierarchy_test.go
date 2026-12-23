@@ -243,6 +243,13 @@ func TestExecuteLayoutCommandsOwnerSessionCanDetachChildrenOfLostWorker(t *testi
 	require.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED, denied.GetRejected().GetReason())
 	assertSameLayoutState(t, pre, f.snapshot(t))
 
+	// The receipt of the tab went away with its Worker. Another Worker still cannot
+	// take the ID of the live tab.
+	takeover, err := f.client.PublishTab(publicationConnectorContext(t.Context(), otherToken), &leapmuxv1.PublishTabRequest{Publication: parentRequest})
+	require.NoError(t, err)
+	require.NotNil(t, takeover.GetRejected())
+	assertSameLayoutState(t, pre, f.snapshot(t))
+
 	// Owner session recovery commits cleanly.
 	closed := f.exec(t, f.session(), "lost-parent-recovery", recoveryCmd)
 	require.NotNil(t, closed.GetCommitted(), closed)
@@ -258,9 +265,6 @@ func TestExecuteLayoutCommandsOwnerSessionCanDetachChildrenOfLostWorker(t *testi
 		assert.Equal(t, otherWorker.ID, row.WorkerID)
 		assert.Equal(t, afterTabs[expected.GetTab().GetTabId()].GetParentTabId(), row.ParentTabID)
 	}
-	ordinaryReplay, err := f.client.PublishTab(publicationConnectorContext(t.Context(), otherToken), &leapmuxv1.PublishTabRequest{Publication: parentRequest})
-	require.NoError(t, err)
-	require.NotNil(t, ordinaryReplay.GetRejected())
 }
 
 func TestChildPublicationAndSetTabParentApplyEndpointReach(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -188,6 +189,40 @@ func TestInventorySegments_ImmutableAndRejectsMalformedEntries(t *testing.T) {
 		reports, err := inventorySegments(t.Context(), &leapmuxv1.WorkerTabInventory{Tabs: []*leapmuxv1.TabIdent{entry}})
 		require.Error(t, err)
 		assert.Nil(t, reports)
+	}
+}
+
+// The Hub deletes the receipt of a closed tab that neither list holds, so every
+// closing tab must arrive, also when the two lists need several requests.
+func TestInventorySegments_PreserveBothLists(t *testing.T) {
+	idents := func(prefix string, count int) []*leapmuxv1.TabIdent {
+		tabs := make([]*leapmuxv1.TabIdent, count)
+		for i := range tabs {
+			tabs[i] = &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: fmt.Sprintf("%s-%d-%s", prefix, i, strings.Repeat("x", channelwire.WorkerStreamMaxMessageBytes/4))}
+		}
+		return tabs
+	}
+	inventory := &leapmuxv1.WorkerTabInventory{Tabs: idents("hosted", 5), ClosingTabs: idents("closing", 6)}
+	segments, err := inventorySegments(t.Context(), inventory)
+	require.NoError(t, err)
+	received := &leapmuxv1.WorkerTabInventory{}
+	mixed := false
+	for i, segment := range segments {
+		assert.LessOrEqual(t, proto.Size(segment), channelwire.WorkerStreamMaxMessageBytes)
+		report := segment.GetWorkerTabInventory()
+		assert.Equal(t, i == len(segments)-1, report.GetComplete())
+		mixed = mixed || len(report.GetTabs()) > 0 && len(report.GetClosingTabs()) > 0
+		received.Tabs = append(received.Tabs, report.GetTabs()...)
+		received.ClosingTabs = append(received.ClosingTabs, report.GetClosingTabs()...)
+	}
+	assert.True(t, mixed, "precondition: one request holds entries of both lists")
+	assert.True(t, proto.Equal(inventory, received), "a list lost, moved, or repeated an entry")
+
+	inventory.ClosingTabs[0].TabId = "mutated"
+	assert.NotEqual(t, "mutated", received.GetClosingTabs()[0].GetTabId())
+	for _, entry := range []*leapmuxv1.TabIdent{nil, {}, {TabId: "agent", TabType: leapmuxv1.TabType(999)}} {
+		_, err := inventorySegments(t.Context(), &leapmuxv1.WorkerTabInventory{ClosingTabs: []*leapmuxv1.TabIdent{entry}})
+		require.Error(t, err)
 	}
 }
 

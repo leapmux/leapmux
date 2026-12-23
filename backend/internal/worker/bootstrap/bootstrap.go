@@ -804,10 +804,13 @@ type TabSnapshot struct {
 	agents []db.ListHostedAgentIDsForTabSyncRow
 }
 
-// BuildTabSync enumerates every hosted tab from the caller's database snapshot.
+// BuildTabSync enumerates every hosted tab and every tab with an unfinished
+// close from the caller's database snapshot.
 // Every read and conversion must succeed before the client sends any segment.
 // The Hub can delete unchanged admission-time candidates omitted from a completed
 // report, so a missing tab type or a partial read could delete a user's tabs.
+// It also deletes the receipt of a closed tab that the report omits, and a close
+// without its receipt can never finish.
 // The client sends nothing after failure and retries on a later connection.
 func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*TabSnapshot, error) {
 	// The report carries no user axis on the wire, so the hub attributes ALL of it
@@ -820,16 +823,24 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		return nil, errors.New("tab sync: no registered owner yet")
 	}
 
-	exclusions, err := queries.ListTabInventoryExclusions(ctx, db.ListTabInventoryExclusionsParams{
+	unfinishedCloses, err := queries.ListUnfinishedTabCloses(ctx, db.ListUnfinishedTabClosesParams{
 		UserID: validatedOwner, WorkerID: workerID,
 		CancelRequestedState: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list fenced tab creations: %w", err)
+		return nil, fmt.Errorf("list unfinished tab closes: %w", err)
 	}
+	// Every unfinished close still needs the publication receipt of its tab. Only
+	// an admitted one leaves the hosted tabs: until the Hub confirms a
+	// cancellation, the tab can still be live there.
+	var closing []*leapmuxv1.TabIdent
 	excluded := make(map[leapmuxv1.TabType]map[string]struct{})
-	for _, row := range exclusions {
+	for _, row := range unfinishedCloses {
 		kind := leapmuxv1.TabType(row.TabType)
+		closing = append(closing, &leapmuxv1.TabIdent{TabType: kind, TabId: row.TabID})
+		if !row.Admitted {
+			continue
+		}
 		if excluded[kind] == nil {
 			excluded[kind] = make(map[string]struct{})
 		}
@@ -910,7 +921,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		}
 	}
 
-	return &TabSnapshot{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs}, agents: agents}, nil
+	return &TabSnapshot{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs, ClosingTabs: closing}, agents: agents}, nil
 }
 
 // payloadTabIDsByType returns owner's tab ids grouped by payload-backed kind,

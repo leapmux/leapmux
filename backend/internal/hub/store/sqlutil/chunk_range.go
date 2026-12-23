@@ -1,5 +1,10 @@
 package sqlutil
 
+// TabIDsPerDelete is the most tab IDs in one IN list of a SQLite or MySQL
+// DELETE. It keeps a long list below the limit of bind parameters. PostgreSQL
+// binds the whole list as one array.
+const TabIDsPerDelete = 500
+
 // ChunkRange walks [0, total) in chunks of at most size, invoking fn with each
 // half-open [start, end) window. It stops at the first error fn returns.
 //

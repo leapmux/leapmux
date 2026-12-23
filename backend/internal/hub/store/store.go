@@ -997,10 +997,6 @@ type CleanupStore interface {
 	// DeleteExpiredCommandReceipts purges user_command_receipts rows whose
 	// expires_at is earlier than before across all users.
 	DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error)
-	// DeleteOrphanedWorkerTabPublications deletes the receipts created before
-	// cutoff whose tab no longer exists. A receipt answers a Worker that repeats
-	// its publication, so it stays while its tab exists.
-	DeleteOrphanedWorkerTabPublications(ctx context.Context, cutoff time.Time) (int64, error)
 	// ClearStalePendingEmails wipes pending_email columns for users whose
 	// pending_email_expires_at is older than cutoff. Frees up index slots
 	// and ensures stale codes don't leak into future lookups.
