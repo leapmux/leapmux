@@ -288,6 +288,8 @@ export async function exerciseAgentDirectories(
   async function closeAgent(id: string) {
     // A Worker close requires the Hub retirement that the tab action submits.
     const row = tabById(page, id)
+    // A tab with a notification dot shows its close button only while the pointer is over the tab.
+    await row.hover()
     await row.getByTestId('tab-close').click()
     const review = page.getByRole('dialog', { name: 'Close Last Tab' })
     await expect.poll(async () => !await row.count() || await review.isVisible()).toBe(true)

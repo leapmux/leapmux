@@ -10,13 +10,14 @@ import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
 import { heldChildIdentity, heldChildOptions, nativeChildScriptContext, openRunningNativeChild } from '../helpers/runningChildProof'
 import { exerciseCapabilityProbe } from '../helpers/unsupportedConfiguration'
+import { readQoderToolResult } from './nativeToolResult'
 
 /** How a Qoder agent opens. Its working directory is the root of a git repository of its own. */
 export const QODER_AGENT: ProviderAgent = { provider: AgentProvider.QODER, prefix: 'qoder-e2e', workingDir: gitRepositoryWorkingDir }
 
-/** Build the scenario context of Qoder CLI. Its native protocol needs no field beyond the provider. */
+/** Build the scenario context of Qoder CLI. A tool result can end with reminders of the CLI, so it needs its own reader. */
 export async function nativeContext(fixtures: NativeContextFixtures): Promise<ManagedNativeScenarioContext> {
-  return managedNativeContext(fixtures, QODER_AGENT)
+  return managedNativeContext(fixtures, QODER_AGENT, { readToolResult: readQoderToolResult })
 }
 
 /** Select the actual isolated executable and hold only its native runtime invocation. */
