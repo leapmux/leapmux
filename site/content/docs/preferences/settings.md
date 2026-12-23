@@ -165,6 +165,7 @@ This category appears only in LeapMux Desktop.
 | **Start at login** | Account | Off | Starts LeapMux when you sign in to the computer. |
 | **Window at login** | Account | **Show the window** | Shows or hides the window at that start. Without the icon, a hidden window starts minimized. It appears when **Start at login** is on. |
 | **Run local Worker on this device** | This device | Off | Runs agents and terminals on this computer while you use a remote Hub. It appears in distributed mode only. |
+| **Let agents on your other machines use this computer** | This device | On | Lets the agents and terminals on your other machines use the local Worker of this computer. It appears in distributed mode only. |
 | **Interactive SSH authentication** | This device | On | Lets LeapMux ask for passphrases, passwords, and security keys. |
 
 {{< callout type="warning" >}}
@@ -182,6 +183,8 @@ A Worker is the program that runs your agents and terminals on a machine. In dis
 The status beside the switch shows when the Worker is connected. This computer then appears in the **Workers** section of the sidebar.
 
 The local Worker stops when you turn off the switch, log out of LeapMux, switch the mode, or quit LeapMux Desktop. LeapMux asks first when an agent or a terminal still works. **Stop Worker…** in the menu of the Worker also turns off the switch.
+
+While the local Worker runs, the agents and terminals on your other machines can use this computer too. They can read your files here, open terminals, and start agents. To refuse them, turn off **Let agents on your other machines use this computer**. The change applies immediately, and the agents on this computer keep running. You can also change this setting before you turn on the local Worker. [Refuse your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) lists what the setting does not prevent.
 
 ### Choose how long LeapMux keeps an SSH key unlocked
 
@@ -264,7 +267,7 @@ Remove a key from **Trusted Worker keys** only when you know why it changed. See
 
 - The values of your account
 - Your trusted keys
-- **Run local Worker on this device** and **Interactive SSH authentication** in LeapMux Desktop
+- **Run local Worker on this device**, **Let agents on your other machines use this computer**, and **Interactive SSH authentication** in LeapMux Desktop
 - The values that LeapMux stores on your machines
 
 ## Administration
