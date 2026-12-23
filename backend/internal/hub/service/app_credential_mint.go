@@ -277,13 +277,14 @@ type credentialNotice struct {
 	IssuedByAdmin bool
 }
 
-// CredentialNotices emails the account owner that an app credential was
-// minted. It is how somebody learns that a credential they did not create
-// exists -- the one signal that does not depend on them opening Preferences.
+// CredentialNotices emails the account owner that the Hub issued a credential for
+// their account: the token of an app, or the token of a new Worker. It is how somebody
+// learns that a credential they did not create exists -- the one signal that does not
+// depend on them opening Preferences.
 //
-// BOTH mint surfaces send it. The admin verb sent nothing, which left the one
-// surface a stolen administrator cookie reaches as the one surface that
-// minted a credential in silence.
+// BOTH mint surfaces of an app credential send it. The admin verb sent nothing, which
+// left the one surface a stolen administrator cookie reaches as the one surface that
+// minted a credential in silence. The registration of a Worker sends it too.
 //
 // Best-effort with a logged warning, NEVER an error. The token is already
 // committed by the time this runs, so failing here would leave the hub
@@ -308,7 +309,8 @@ type CredentialNotices struct {
 	backgroundMail
 }
 
-// NewCredentialNotices creates the shared owner for both credential mint surfaces.
+// NewCredentialNotices creates the notices that every surface which issues a credential
+// shares.
 // A nil sender disables notices. The renderer's zero value is valid.
 func NewCredentialNotices(sender mail.Sender, renderer mail.Renderer) *CredentialNotices {
 	return &CredentialNotices{sender: sender, renderer: renderer}
