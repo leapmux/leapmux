@@ -373,9 +373,13 @@ func TestDockerStartupScriptForwardsWorkerShutdown(t *testing.T) {
 	dir := t.TempDir()
 	stub := filepath.Join(dir, "leapmux")
 	testutil.WriteExecutable(t, stub, `#!/bin/sh
-trap 'printf "stopped\n"; exit 0' TERM
+trap 'kill "$child" 2>/dev/null; printf "stopped\n"; exit 0' TERM
 printf 'ready %s %s\n' "$$" "$LEAPMUX_CONTAINER_WORKER"
-while read -r line; do :; done
+# Block in wait, not read. With stdin held open on a pipe, bash 3.2
+# (macOS /bin/sh) retries the read after EINTR and never runs this trap.
+sleep 3600 &
+child=$!
+wait "$child"
 `)
 	cmd := exec.CommandContext(testutil.WallClockContext(t), "/bin/sh", dockerScriptPath(t, "leapmux-start"))
 	cmd.Env = append(os.Environ(), "LEAPMUX_BIN="+stub, "LEAPMUX_MODE=worker", "HOME="+dir, "XDG_DATA_HOME=", "XDG_STATE_HOME=", "LEAPMUX_CONTAINER_WORKER=")
