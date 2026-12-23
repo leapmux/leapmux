@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 
@@ -45,7 +44,7 @@ func TestPlanSteerImagesSplitsTheImagesFromTheOtherAttachments(t *testing.T) {
 	assert.Equal(t, "shot.png", images.batch.files[0].Leaf)
 	assert.Equal(t, "photo.jpg", images.batch.files[1].Leaf)
 	assert.Contains(t, images.Text(""), filepath.Join(images.batch.dir, "shot.png"))
-	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads", "steer-images"), filepath.Dir(images.batch.dir))
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(images.batch.dir))
 	_, statErr := os.Stat(filepath.Join(dir, ".leapmux"))
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "planning writes nothing")
 }
@@ -129,10 +128,10 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 // start of the content stays there, and an image alone still makes a text.
 func TestSteerImagesText(t *testing.T) {
 	t.Parallel()
-	one := SteerImages{batch: UploadBatch{dir: filepath.FromSlash("/repo/.leapmux/uploads/steer-images/x"), files: []UploadFile{{Leaf: "a.png"}}}}
-	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/steer-images/x/a.png"),
+	one := SteerImages{batch: UploadBatch{dir: filepath.FromSlash("/repo/.leapmux/uploads/x"), files: []UploadFile{{Leaf: "a.png"}}}}
+	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/x/a.png"),
 		one.Text("/review this"))
-	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/steer-images/x/a.png"),
+	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/x/a.png"),
 		one.Text(" \n"), "content of white space alone is no content")
 	two := SteerImages{batch: UploadBatch{dir: filepath.FromSlash("/r"), files: []UploadFile{{Leaf: "a.png"}, {Leaf: "b.png"}}}}
 	assert.Equal(t, "Look.\n\nAttached images, saved as files. Read each file to see its image:\n- "+filepath.FromSlash("/r/a.png")+"\n- "+filepath.FromSlash("/r/b.png"),
@@ -153,13 +152,13 @@ func TestSteerImagesWriteWritesEachFileUnderTheRepositoryUploadsDirectory(t *tes
 	require.NoError(t, err)
 	require.NoError(t, images.Write())
 
-	steerDir := filepath.Join(repo, ".leapmux", "uploads", "steer-images")
+	uploadsDir := filepath.Join(repo, ".leapmux", "uploads")
 	for _, want := range []struct {
 		name string
 		data string
 	}{{"a.png", "\x89PNG"}, {"b.gif", "GIF"}} {
 		path := filepath.Join(images.batch.dir, want.name)
-		assert.Equal(t, steerDir, filepath.Dir(filepath.Dir(path)))
+		assert.Equal(t, uploadsDir, filepath.Dir(filepath.Dir(path)))
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Equal(t, want.data, string(data))
@@ -186,7 +185,7 @@ func TestSteerImagesWriteOutsideARepository(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(images.batch.dir, "a.png"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte{1}, data)
-	assert.True(t, strings.HasPrefix(images.batch.dir, filepath.Join(dir, ".leapmux", "uploads", "steer-images")+string(filepath.Separator)))
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(images.batch.dir))
 }
 
 // The files exist once they are written, so a repository whose exclude file

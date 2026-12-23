@@ -100,7 +100,7 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // A steer carries text only: the inbox takes uploaded attachment references,
 // not the inline data that session/send carries. Text attachments inline into
 // the text, as a send inlines them. Each image goes to a file under
-// .leapmux/uploads/steer-images, and the text states its path (providerkit.PlanSteerImages).
+// .leapmux/uploads, and the text states its path (providerkit.PlanSteerImages).
 // Anything else goes in the next turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	images, others, err := providerkit.PlanSteerImages(a.workingDir, agent.ClassifyAttachments(request.Attachments))

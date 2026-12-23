@@ -3,7 +3,7 @@ title: "メッセージのキューへの追加、予約、実行中のターン
 description: "エージェントの作業中にメッセージを送る方法を説明します。実行中のターンへの送信、次のターンに向けたキューへの追加、予約、キューの一時停止、失敗したメッセージへの対処を扱います。"
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 エージェントの作業中にも、メッセージを送れます。このページでは、エージェントがメッセージを読むタイミングと、それを変更する方法を説明します。
@@ -105,7 +105,7 @@ LeapMuxは、エラーの後に、作業を続けるようエージェントに�
 - Claude Code、Grok Build、ZCode、Hermesは、テキストファイルと画像を受け取ります。
 - Command Codeは、テキストファイルだけを受け取ります。
 
-ZCodeとHermesの場合、LeapMuxは、実行中のターンに送られた画像を、Gitのworktreeのルートにある`.leapmux/uploads/steer-images/`に保存します。Gitの管理外では、作業ディレクトリ内の同じパスに保存します。その後、エージェントがファイルを読み取ります。
+ZCodeとHermesの場合、LeapMuxは、実行中のターンに送られた画像を、Gitのworktreeのルートにある`.leapmux/uploads/`に保存します。Gitの管理外では、作業ディレクトリ内の同じパスに保存します。その後、エージェントがファイルを読み取ります。
 
 ### メッセージにSteerではなくPreemptと表示される {#the-message-shows-preempt-and-not-steer}
 

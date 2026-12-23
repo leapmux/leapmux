@@ -3,7 +3,7 @@ title: "메시지 대기열, 예약, 작업 중 지시"
 description: "에이전트가 작업하는 동안 메시지를 보내는 방법을 설명합니다. 진행 중인 턴에 보내기, 다음 턴 대기열에 넣기, 예약, 대기열 일시 정지, 실패한 메시지 처리를 다룹니다."
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 에이전트가 작업하는 동안에도 메시지를 보낼 수 있습니다. 이 페이지에서는 에이전트가 메시지를 언제 읽는지, 그 시점을 어떻게 바꾸는지 설명합니다.
@@ -105,7 +105,7 @@ LeapMux는 오류가 발생한 뒤 작업을 계속하도록 에이전트에 요
 - Claude Code, Grok Build, ZCode, Hermes는 텍스트 파일과 이미지를 받습니다.
 - Command Code는 텍스트 파일만 받습니다.
 
-ZCode와 Hermes의 경우, LeapMux는 진행 중인 턴에 보낸 이미지를 Git 워크트리 루트의 `.leapmux/uploads/steer-images/`에 저장합니다. Git 저장소가 아니면 작업 디렉터리의 같은 경로에 저장합니다. 그러면 에이전트가 그 파일을 읽습니다.
+ZCode와 Hermes의 경우, LeapMux는 진행 중인 턴에 보낸 이미지를 Git 워크트리 루트의 `.leapmux/uploads/`에 저장합니다. Git 저장소가 아니면 작업 디렉터리의 같은 경로에 저장합니다. 그러면 에이전트가 그 파일을 읽습니다.
 
 ### 메시지에 Steer가 아니라 Preempt가 표시되는 경우 {#the-message-shows-preempt-and-not-steer}
 

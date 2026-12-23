@@ -3,7 +3,7 @@ title: "Nachrichten einreihen, planen und zum Nachsteuern nutzen"
 description: "So senden Sie Nachrichten, während ein Agent arbeitet: sofort, eingereiht oder geplant. Sie können die Warteschlange auch anhalten und Sendefehler beheben."
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 Sie können einem Agent Nachrichten senden, während er arbeitet. Diese Seite erklärt, wann der Agent sie liest und wie Sie das ändern.
@@ -105,7 +105,7 @@ Diese Agents nehmen während eines Durchgangs nur bestimmte Dateitypen an. Eine 
 - Claude Code, Grok Build, ZCode und Hermes nehmen Textdateien und Bilder an.
 - Command Code nimmt nur Textdateien an.
 
-Bei ZCode und Hermes speichert LeapMux ein Bild, das Sie in den laufenden Durchgang senden, in `.leapmux/uploads/steer-images/` im Stammverzeichnis des Git-Worktrees oder, außerhalb von Git, im Arbeitsverzeichnis. Der Agent liest dann die Datei.
+Bei ZCode und Hermes speichert LeapMux ein Bild, das Sie in den laufenden Durchgang senden, in `.leapmux/uploads/` im Stammverzeichnis des Git-Worktrees oder, außerhalb von Git, im Arbeitsverzeichnis. Der Agent liest dann die Datei.
 
 ### Die Nachricht zeigt „Preempt“ und nicht „Steer“ {#the-message-shows-preempt-and-not-steer}
 

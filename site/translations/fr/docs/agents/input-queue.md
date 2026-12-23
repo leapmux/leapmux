@@ -3,7 +3,7 @@ title: "File d’attente, envois planifiés et réorientation"
 description: "Envoyez des messages pendant qu’un agent travaille : dans le tour en cours, en file d’attente ou à une heure planifiée. Gérez aussi les pauses et les échecs."
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 Vous pouvez envoyer des messages à un agent pendant qu’il travaille. Cette page explique à quel moment l’agent les lit, et comment modifier ce comportement.
@@ -105,7 +105,7 @@ Les agents suivants n’acceptent que certains types de fichiers pendant un tour
 - Claude Code, Grok Build, ZCode et Hermes acceptent les fichiers texte et les images.
 - Command Code accepte uniquement les fichiers texte.
 
-Pour ZCode et Hermes, lorsque vous envoyez une image dans le tour en cours, LeapMux l’enregistre dans `.leapmux/uploads/steer-images/`, à la racine du worktree Git ou, en dehors de Git, dans le répertoire de travail. L’agent lit ensuite le fichier.
+Pour ZCode et Hermes, lorsque vous envoyez une image dans le tour en cours, LeapMux l’enregistre dans `.leapmux/uploads/`, à la racine du worktree Git ou, en dehors de Git, dans le répertoire de travail. L’agent lit ensuite le fichier.
 
 ### Le message affiche Preempt et non Steer {#the-message-shows-preempt-and-not-steer}
 
