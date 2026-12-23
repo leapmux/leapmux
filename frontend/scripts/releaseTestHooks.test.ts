@@ -52,26 +52,22 @@ describe('the test hooks', () => {
 
   it.each([
     {
-      name: 'a local build',
-      compress: '',
-      ci: '',
+      name: 'a build that states nothing',
+      requested: undefined,
+      hooks: false,
+    },
+    {
+      name: 'a build that the Taskfile started without the variable',
+      requested: 'false',
+      hooks: false,
+    },
+    {
+      name: 'a build that asks for the hooks',
+      requested: 'true',
       hooks: true,
     },
-    {
-      name: 'a CI build',
-      compress: '',
-      ci: 'true',
-      hooks: false,
-    },
-    {
-      name: 'a release build',
-      compress: 'true',
-      ci: '',
-      hooks: false,
-    },
-  ])('sets the constant to $hooks in $name', async ({ compress, ci, hooks }) => {
-    vi.stubEnv('LEAPMUX_COMPRESS_ASSETS', compress)
-    vi.stubEnv('CI', ci)
+  ])('sets the constant to $hooks in $name', async ({ requested, hooks }) => {
+    vi.stubEnv('LEAPMUX_TEST_HOOKS', requested)
     expect(await testHooksConstant()).toBe(hooks)
   })
 

@@ -33,16 +33,16 @@ const disabledShikiStub = fileURLToPath(new URL('./src/lib/disabledShikiStub.ts'
 const pierreShikiStub = () => pierreShikiStubPlugin(disabledShikiStub)
 const highlightsCoreEntry = require.resolve('@pierre/highlights/core')
 
-// CI, Docker and the release pipeline build what users install. Every other build
-// is a local one.
-const releaseBuild = process.env.LEAPMUX_COMPRESS_ASSETS === 'true' || process.env.CI === 'true'
+// CI, Docker and the release pipeline compress the assets. Every other build skips it.
+const compressAssets = process.env.LEAPMUX_COMPRESS_ASSETS === 'true' || process.env.CI === 'true'
 
 export default defineConfig({
-  // The hooks that the E2E suite uses exist only in a local build, and Rolldown
-  // drops the code behind a false constant. The E2E suite runs against the local
-  // build on purpose: a build of its own would replace the cached one on each run.
+  // The hooks that the E2E suite uses exist only in a build that asks for them, so an
+  // app that a user builds from source has none. Rolldown drops the code behind a false
+  // constant. `envPrefix` alone would supply the string 'false', which is a true
+  // condition.
   define: {
-    'import.meta.env.LEAPMUX_TEST_HOOKS': JSON.stringify(!releaseBuild),
+    'import.meta.env.LEAPMUX_TEST_HOOKS': JSON.stringify(process.env.LEAPMUX_TEST_HOOKS === 'true'),
   },
   // 4096 kB: the (app) chunk (the whole one-route SPA) and lazy syntax/diff
   // chunks legitimately exceed the 500 kB default. The one-route SPA has no
@@ -82,7 +82,7 @@ export default defineConfig({
       // falls back to uncompressed files otherwise. Skip expensive Brotli/gzip
       // precompression on local dev builds unless LEAPMUX_COMPRESS_ASSETS=true
       // (CI and Docker builds always enable it).
-      compressPublicAssets: releaseBuild
+      compressPublicAssets: compressAssets
         ? { gzip: true, brotli: true }
         : false,
     }),

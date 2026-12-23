@@ -375,6 +375,8 @@ task run-desktop-dev    # Launch the unbundled debug desktop build
 - Linux: `.AppImage` and `.deb`
 - Windows: `.msi`
 
+A build contains the test hooks of the terminal only with `LEAPMUX_TEST_HOOKS=true`. `task test-e2e` and `task generate-site-media` set the variable for their own builds. A switch between such a build and another one repeats the frontend build, which takes about a minute. To avoid that while you work on E2E tests, export the variable in your shell. Do not give a build with the hooks to a user: a script in its page can read and type in each terminal.
+
 Clean build outputs and generated directories:
 
 ```bash

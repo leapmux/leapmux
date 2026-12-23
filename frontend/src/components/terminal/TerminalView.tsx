@@ -269,7 +269,7 @@ if (import.meta.hot) {
   })
 }
 
-// This does nothing in a release build (see terminalTestHooks.ts).
+// This does nothing in a build without the test hooks (see terminalTestHooks.ts).
 installTerminalTestHooks({
   instance: id => instances.get(id),
   activeId: () => lastActiveTerminalId,

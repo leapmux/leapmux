@@ -1,11 +1,10 @@
 /**
  * Emit development events for end-to-end timing and instrumentation tests.
  *
- * A release build emits nothing. A local build emits when the build-time
- * `import.meta.env.LEAPMUX_DEV` or the runtime `window.__LEAPMUX_DEV__` is set,
- * and the detail function defers the event data until then. E2E fixtures set
- * `window.__LEAPMUX_DEV__ = true` via `addInitScript`, so `task test-e2e` shares
- * the same built frontend cache as regular local builds.
+ * A build without the test hooks emits nothing (see vite.config.ts). A build with
+ * them emits when the build-time `import.meta.env.LEAPMUX_DEV` or the runtime
+ * `window.__LEAPMUX_DEV__` is set, and the detail function defers the event data
+ * until then. E2E fixtures set `window.__LEAPMUX_DEV__ = true` via `addInitScript`.
  *
  * tests/e2e/claude-code/agent-startup.spec.ts listens for these events to measure handler latency:
  * - leapmux:rpc-send.

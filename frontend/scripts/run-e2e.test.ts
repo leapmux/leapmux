@@ -1166,6 +1166,7 @@ describe('end-to-end launcher', () => {
     processes()
     expect(await runE2E(['--workers=1', '--grep', 'a pattern with spaces'], projectRoot)).toBe(0)
     expect(calls[0]?.args).toEqual(['build-backend'])
+    expect(calls[0]?.env.LEAPMUX_TEST_HOOKS).toBe('true')
     expect(calls).toHaveLength(3)
     expect(calls.every(call => call.env.LEAPMUX_DEV === '')).toBe(true)
     expect(calls[1]?.args).toContain('--list')

@@ -4,11 +4,11 @@ import { webglPool } from '~/lib/webglTerminalPool'
 // The E2E suite and the scripts that record the web site read a terminal through
 // these hooks, because the WebGL renderer leaves no text in the DOM.
 //
-// A release build leaves the hooks out. Vite replaces
-// `import.meta.env.LEAPMUX_TEST_HOOKS` with a constant (see vite.config.ts), and
-// each export of this module returns at once without it, so a caller needs no
-// condition of its own. A script in the page of a release therefore cannot read
-// what the user typed in a terminal, and cannot type there.
+// A build contains the hooks only when LEAPMUX_TEST_HOOKS=true asks for them. Vite
+// replaces `import.meta.env.LEAPMUX_TEST_HOOKS` with a constant (see vite.config.ts),
+// and each export of this module returns at once without it, so a caller needs no
+// condition of its own. A script in the page of an installed app therefore cannot
+// read what the user typed in a terminal, and cannot type there.
 
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder()
