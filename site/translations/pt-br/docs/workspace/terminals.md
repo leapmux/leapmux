@@ -1,12 +1,12 @@
 ---
 title: "Terminais"
-description: "Abra um shell em uma aba, mostre o terminal Quake acima das suas abas com uma tecla, reinicie um shell encerrado e escolha os shells que o LeapMux oferece."
+description: "Abra um shell em uma aba, mostre o terminal Quake sobre as suas abas com uma tecla, reinicie um shell encerrado e escolha os shells que o LeapMux oferece."
 type: docs
 weight: 8
 source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 ---
 
-Uma aba de terminal roda um shell na mesma máquina que os seus agentes. Esta página mostra como abrir uma aba de terminal, como mostrar um shell acima das suas abas com uma única tecla e o que acontece quando um shell termina.
+Uma aba de terminal roda um shell na mesma máquina que os seus agentes. Esta página mostra como abrir uma aba de terminal, como mostrar um shell sobre as suas abas com uma única tecla e o que acontece quando um shell termina.
 
 O shell lê seus arquivos de perfil, portanto tem o prompt, os aliases e o `PATH` que você conhece. Programas que usam a tela inteira também funcionam, como `vim`, `htop` e `tmux`.
 
@@ -45,7 +45,7 @@ O terminal Quake é um shell em um painel que desliza sobre as suas abas. Use-o 
 
 {{< screenshot src="quake-terminal" alt="Painel de terminal transparente que cobre a parte superior de três tiles e mostra a saída de git diff --stat" caption="O terminal Quake cobre uma parte dos seus tiles enquanto você o usa." >}}
 
-Cada pasta tem o próprio terminal Quake. Todas as abas que trabalham em uma mesma pasta mostram o mesmo shell, em todos os seus dispositivos. As teclas mostram ou ocultam o painel somente no dispositivo que você está usando. Os comandos `leapmux terminal quake open`, `close` e `toggle` agem em todas as janelas abertas do LeapMux que têm uma aba na pasta.
+Cada pasta tem o próprio terminal Quake. Todas as abas que trabalham em uma mesma pasta mostram o mesmo shell, em todos os seus dispositivos. As teclas mostram ou ocultam o painel somente no dispositivo que você está usando. Os comandos `leapmux terminal quake open`, `close` e `toggle` atuam em todas as janelas abertas do LeapMux que têm uma aba na pasta.
 
 O shell continua em execução enquanto o painel está oculto. Ele termina quando você digita `exit` ou quando você fecha ou arquiva a última aba que usa a pasta. Quando você pressiona as teclas novamente, um novo shell é iniciado.
 
@@ -61,7 +61,7 @@ Você pode definir a posição, o tamanho e a velocidade do painel em **Preferen
 
 {{< screenshot src="terminal-pane" alt="Aba de terminal com a saída colorida de git status e de go test" caption="Uma aba de terminal aparece ao lado do diff de um arquivo." >}}
 
-Um ponto em uma aba de terminal informa que algo aconteceu enquanto você via outra aba:
+Um ponto em uma aba de terminal informa que algo aconteceu enquanto você estava em outra aba:
 
 - Um programa emitiu o sinal sonoro do terminal ou enviou uma notificação.
 - O shell terminou.
@@ -69,14 +69,14 @@ Um ponto em uma aba de terminal informa que algo aconteceu enquanto você via ou
 
 ## Quando o shell termina {#when-the-shell-ends}
 
-Um shell continua em execução quando você fecha o navegador, muda para outro workspace ou perde a conexão. O LeapMux mostra a tela atual quando você volta. Para conhecer os eventos que encerram um shell, como a reinicialização do Worker, consulte [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/).
+Um shell continua em execução quando você fecha o navegador, muda para outro workspace ou perde a conexão. O LeapMux mostra a tela atual quando você volta. Para conhecer os eventos que encerram um shell, como a reinicialização do Worker, consulte [O que para e o que continua em execução](/docs/machines/keep-agents-running/).
 
 Depois que o shell termina, a aba permanece aberta e mostra a última saída com o código de saída. O nome da aba aparece riscado.
 
 - Para iniciar um novo shell na mesma pasta, pressione `Enter`. O LeapMux mantém a saída antiga acima dele e não roda novamente o primeiro comando.
 - Para fechar a aba, pressione `Ctrl+D`.
 
-Quando você fecha uma aba de terminal, o LeapMux interrompe o shell e todos os programas que ele iniciou. O LeapMux [pergunta antes](/docs/workspace/tabs/#close-a-tab) quando um programa ainda está em execução.
+Quando você fecha uma aba de terminal, o LeapMux encerra o shell e todos os programas iniciados por esse shell. O LeapMux [pergunta antes](/docs/workspace/tabs/#close-a-tab) quando um programa ainda está em execução.
 
 ## Usar o comando leapmux em um terminal {#use-the-leapmux-command-in-a-terminal}
 
@@ -108,7 +108,7 @@ O Worker lê essas variáveis somente quando é iniciado. Um Worker que roda com
 
 ### Um shell não aparece na lista {#a-shell-is-missing-from-the-list}
 
-O Worker procura shells somente quando é iniciado e somente no próprio `PATH`. Até a próxima inicialização dele, abra um terminal e digite o nome do novo shell. Para que o Worker procure novamente agora, [reinicie-o](/docs/machines/workers/). A reinicialização encerra todos os shells e todos os turnos em andamento nessa máquina, portanto espere até que o trabalho deles esteja concluído.
+O Worker procura shells somente quando é iniciado e somente no próprio `PATH`. Enquanto ele não for reiniciado, abra um terminal e digite o nome do novo shell. Para que o Worker procure novamente agora, [reinicie-o](/docs/machines/workers/). A reinicialização encerra todos os shells e todos os turnos em andamento nessa máquina, portanto espere até que o trabalho deles esteja concluído.
 
 ### A tecla do terminal Quake não faz nada {#the-key-for-the-quake-terminal-does-nothing}
 

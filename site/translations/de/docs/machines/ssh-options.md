@@ -1,6 +1,6 @@
 ---
 title: "SSH-Optionen und Host-Schlüssel"
-description: "Legen Sie Benutzer, Port, Schlüssel, Ordner, Transport und Programmquelle eines SSH-Rechners fest und sehen Sie, welche Host-Schlüssel LeapMux akzeptiert."
+description: "Legen Sie Benutzer, Port, Schlüssel, Ordner, Transport und Programmquelle eines SSH-Rechners fest und erfahren Sie, welche Host-Schlüssel LeapMux akzeptiert."
 type: docs
 weight: 4
 source_blob: 85f4100e75dce53a9e6543657f7b7f45bc963970
@@ -36,16 +36,16 @@ Der Transport ist der Weg zwischen dem Rechner und dem Hub, also dem Teil von Le
 | Wenn das Gateway ausgeschaltet ist | Sie können den Rechner nicht erreichen | Sie können den Rechner weiterhin erreichen |
 | Nach **Disconnect SSH** | Der Rechner ist offline | Der Rechner bleibt online |
 
-Wählen Sie **Direct**, wenn Sie einen Hub auf einem Server verwenden, der Rechner die Adresse dieses Hubs öffnen kann und Sie den Rechner auch bei ausgeschaltetem Gateway erreichen möchten.
+Wählen Sie **Direct**, wenn Sie einen Hub auf einem Server verwenden, der Rechner die Adresse dieses Hubs erreichen kann und Sie den Rechner auch bei ausgeschaltetem Gateway erreichen möchten.
 
 ### Direct im Solo-Modus {#direct-in-solo-mode}
 
 Behalten Sie im Solo-Modus **Auto** bei. Der Hub läuft dort auf Ihrem eigenen Computer. Daher können Sie den Rechner nicht erreichen, während dieser Computer ausgeschaltet ist. **Direct** ändert daran nichts.
 
-Wenn Sie **Direct** trotzdem verwenden möchten, geben Sie Ihrem Computer zuerst eine Adresse, die der Rechner öffnen kann:
+Wenn Sie **Direct** trotzdem verwenden möchten, geben Sie Ihrem Computer zuerst eine Adresse, die der Rechner erreichen kann:
 
 1. [Fügen Sie eine Netzwerkadresse hinzu](/docs/machines/phone-and-other-devices/), die der Rechner erreichen kann. Wählen Sie eine einzelne Adresse und nicht **All interfaces**.
-2. Wenn Sie `leapmux up` verwenden oder mehrere Adressen hinzugefügt haben, öffnen Sie **Preferences → Administration → General**. Stellen Sie **Public base URL** auf die Adresse für den Rechner ein, zum Beispiel `http://192.168.1.20:4327`.
+2. Wenn Sie `leapmux up` verwenden oder mehrere Adressen hinzugefügt haben, öffnen Sie **Preferences → Administration → General**. Geben Sie unter **Public base URL** die Adresse ein, die der Rechner verwenden soll, zum Beispiel `http://192.168.1.20:4327`.
 
 Ohne diese Schritte erhält der Rechner keine Adresse oder eine Adresse mit `127.0.0.1` oder `localhost`. Eine solche Adresse funktioniert nur auf Ihrem eigenen Computer. Der Rechner geht dann nie online.
 

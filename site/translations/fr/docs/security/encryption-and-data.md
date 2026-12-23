@@ -3,7 +3,7 @@ title: "Chiffrement et données"
 description: "Les données stockées sur le Hub, sur un Worker et dans le navigateur, ce que LeapMux chiffre, la protection du fichier de clés et le renouvellement des clés."
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 Cette page répertorie les données que LeapMux stocke sur un disque, indique comment chaque élément est protégé et montre comment changer les clés d’un Hub. Pour les données qui transitent par le Hub, consultez la page [Modèle de confiance](/docs/security/trust-model/).
@@ -23,9 +23,9 @@ Le Hub stocke ses données dans une seule base de données. Par défaut, il s’
 - Noms et autorisations des identifiants d’application
 - Tous les paramètres du Hub
 
-Le Hub hache un mot de passe avec Argon2id avant de chiffrer le hachage.
+Le Hub hache les mots de passe avec Argon2id avant de chiffrer leur hachage.
 
-**Données stockées uniquement sous forme de condensat,** afin que personne ne puisse relire le secret. Le condensat est un HMAC-SHA256 calculé avec le pepper de `encryption.key` :
+**Données stockées uniquement sous forme de condensat,** afin que personne ne puisse retrouver le secret. Le condensat est un HMAC-SHA256 calculé avec le pepper de `encryption.key` :
 
 - Secrets de session, identifiants d’application, jetons de délégation et codes d’autorisation
 - Identifiants de Worker et clés d’enregistrement
@@ -35,9 +35,9 @@ Le Hub hache un mot de passe avec Argon2id avant de chiffrer le hachage.
 
 - Noms d’utilisateur, noms d’affichage, adresses e-mail et identités auprès des fournisseurs associés
 - ID, horodatages, compteurs et clés publiques des Workers
-- Disposition actuelle : type, Worker et emplacement de chaque onglet, affichage des onglets de fichier et d’artifact, taille des tiles et des fenêtres
+- Disposition actuelle : type, Worker et emplacement de chaque onglet, vue des onglets de fichier et d’artifact, et taille des tiles et des fenêtres
 
-Les codes d’appareil et les authentifications inachevées n’existent qu’en mémoire, et un redémarrage du Hub y met fin.
+Les codes d’appareil et les authentifications inachevées n’existent qu’en mémoire, et ils disparaissent au redémarrage du Hub.
 
 Deux secrets à usage unique ont un condensat sans pepper (SHA-256) : le lien de récupération de compte et une clé d’enregistrement qu’un Worker a déjà utilisée. Tous deux sont de longues valeurs aléatoires.
 
@@ -45,9 +45,9 @@ Deux secrets à usage unique ont un condensat sans pepper (SHA-256) : le lien d
 
 | Données | Fichier | Protection |
 | --- | --- | --- |
-| Conversations, sortie des terminaux, artifacts, enregistrements des worktrees, utilisation et liste des machines SSH | `worker.db` dans le répertoire de données | Non chiffrées. Seul le compte du Worker peut lire le fichier (mode `0600`). |
+| Conversations, sortie des terminaux, artifacts, enregistrements des worktrees, données d’utilisation et liste des machines SSH | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
 | La clé du Worker et ses identifiants d’accès au Hub | `credentials.json` dans le répertoire de données | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
-| Les mêmes secrets, tant qu’un enregistrement n’est pas terminé | `pending-registration.json` dans le répertoire d’état | Non chiffrés, mode `0600`. LeapMux supprime le fichier lorsque l’enregistrement est terminé ou lorsque le Hub refuse la clé. |
+| Les mêmes secrets, tant qu’un enregistrement n’est pas terminé | `pending-registration.json` dans le répertoire d’état | Non chiffrés, mode `0600`. LeapMux supprime le fichier lorsque l’enregistrement est terminé ou lorsque le Hub refuse l’enregistrement. |
 
 Les conversations et la sortie des terminaux peuvent contenir du code source et des mots de passe. Activez le chiffrement de disque du système d’exploitation sur chaque Worker.
 
@@ -57,11 +57,11 @@ Une machine sur laquelle LeapMux a démarré un Worker via SSH stocke les mêmes
 
 | Données | Emplacement | Protection |
 | --- | --- | --- |
-| L’authentification de la commande `leapmux` | Un fichier par Hub dans le [répertoire d’état de la commande](/docs/reference/cli-reference/) | Non chiffrée, mode `0600`. Traitez ce fichier comme un mot de passe. |
+| Les identifiants de connexion de la commande `leapmux` | Un fichier par Hub dans le [répertoire d’état de la commande](/docs/reference/cli-reference/) | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
 | Les mots de passe et les phrases secrètes SSH que vous avez choisi d’enregistrer dans LeapMux Desktop | Le trousseau de mots de passe du système d’exploitation : trousseau de macOS (macOS Keychain), Gestionnaire d’identification de Windows (Windows Credential Manager) ou Secret Service sous Linux | Protégés par le système d’exploitation. Sans un tel trousseau, LeapMux n’enregistre rien. |
 | Les machines SSH que la commande `leapmux` utilise sans Hub | `ssh-hosts.json` dans le [répertoire de configuration de la commande](/docs/reference/cli-reference/) | Non chiffrées, mode `0600`. Le fichier ne contient ni clé ni mot de passe. |
-| Les paramètres de LeapMux Desktop et un index des mots de passe SSH enregistrés | Deux fichiers JSON avec le mode `0600` | Non chiffrés. Ils ne contiennent ni mot de passe ni le texte d’une question posée par SSH. |
-| Les [fichiers journaux de LeapMux Desktop](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | Le dossier `desktop/logs` du [dossier d’état](/docs/reference/cli-reference/#files-and-directories) | Non chiffrés, mode `0600`. LeapMux n’y écrit ni mot de passe, ni jeton, ni texte d’une discussion. |
+| Les paramètres de LeapMux Desktop et un index des mots de passe SSH enregistrés | Deux fichiers JSON avec le mode `0600` | Non chiffrés. Ils ne contiennent ni mot de passe ni texte d’une invite SSH. |
+| Les [fichiers journaux de LeapMux Desktop](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | Le dossier `desktop/logs` du [répertoire d’état](/docs/reference/cli-reference/#files-and-directories) | Non chiffrés, mode `0600`. LeapMux n’y écrit ni mot de passe, ni jeton, ni texte d’une discussion. |
 
 ### Dans le navigateur {#in-the-browser}
 
@@ -128,7 +128,7 @@ Le Hub ne lit le fichier de clés qu’à son démarrage. N’omettez pas cette 
 leapmux recover encryption-key reencrypt
 ```
 
-La commande fait passer toutes les données des versions antérieures à la nouvelle version. Si elle s’arrête avant la fin, exécutez-la de nouveau. Elle continue avec le reste.
+La commande migre toutes les données des anciennes versions vers la nouvelle. Si elle s’arrête avant la fin, exécutez-la de nouveau. Elle traite alors les données restantes.
 
 ### Supprimer la version de clé mise hors service (facultatif) {#remove-the-retired-key-version-optional}
 
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 Rétablissez ensuite tous les accès :
 
 1. Connectez-vous de nouveau, dans le navigateur et avec `leapmux auth login`, et demandez à vos utilisateurs de faire de même. Les mots de passe et les clés d’accès fonctionnent toujours.
-2. Enregistrez de nouveau chaque Worker. Supprimez son ancienne entrée avec `leapmux admin worker deregister <worker>`, puis arrêtez le Worker. Supprimez `credentials.json` sur sa machine et [enregistrez le Worker avec une nouvelle clé](/docs/machines/outbound-worker/). Il obtient un nouvel ID. Le Worker du mode Solo et celui de LeapMux Desktop effectuent cette opération d’eux-mêmes.
+2. Enregistrez de nouveau chaque Worker. Supprimez son ancienne entrée avec `leapmux admin worker deregister <worker>`, puis arrêtez le Worker. Supprimez `credentials.json` sur sa machine et [enregistrez le Worker avec une nouvelle clé d’enregistrement](/docs/machines/outbound-worker/). Il obtient un nouvel ID. Le Worker du mode Solo et celui de LeapMux Desktop effectuent cette opération d’eux-mêmes.
 3. Émettez de nouveaux jetons pour vos scripts avec [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Enregistrez de nouveau chaque application Confidential, car son secret est invalide.
 
@@ -174,4 +174,4 @@ Le Hub ne démarre jamais avec une clé manquante ou erronée lorsque sa base de
 
 - La page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/) contient les commandes de sauvegarde et de restauration.
 - La page [Récupérer l’accès](/docs/self-hosting/recover/) répertorie chaque commande hors ligne et explique comment elle trouve le Hub.
-- La page [Mettre fin à un accès](/docs/security/end-access/) montre comment n’invalider que certains identifiants.
+- La page [Mettre fin à un accès](/docs/security/end-access/) montre comment n’invalider qu’un seul jeu d’identifiants plutôt que tous.

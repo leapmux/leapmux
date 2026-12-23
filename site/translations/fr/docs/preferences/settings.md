@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -86,13 +86,13 @@ Le composer est la zone de saisie des messages, située sous une discussion.
 
 | Paramètre | Portée | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| **Expand agent thoughts** | Compte | Activé | Affiche les réflexions d’un agent dépliées au lieu de repliées. |
+| **Expand agent thoughts** | Compte | Activé | Affiche les réflexions d’un agent dépliées plutôt que repliées. |
 | **Show hidden messages** | Compte | Désactivé | Affiche les messages internes que LeapMux masque normalement. |
-| **Enter key behavior** | Cet appareil | `⌘Enter` / `Ctrl+Enter` envoie | Choisit la touche qui envoie un message. |
+| **Enter key behavior** | Cet appareil | `⌘Enter` / `Ctrl+Enter` envoie | Choisit le raccourci qui envoie un message. |
 | **Send and steer** | Compte | Activé | Envoie un message dans le tour en cours au lieu de le placer dans la file d’attente. |
 | **Composer status bar** | Compte | Activé | Affiche la branche, le modèle, le niveau d’effort et le mode sous le composer. |
 
-La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/#send-a-message) indique l’effet de chaque touche pour chaque choix.
+La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/#send-a-message) indique l’effet de chaque raccourci pour chaque choix.
 
 Vous pouvez aussi modifier ces paramètres là où vous les utilisez :
 
@@ -103,8 +103,8 @@ Vous pouvez aussi modifier ces paramètres là où vous les utilisez :
 
 Cette catégorie installe deux éléments sur chacune de vos machines :
 
-- **Terminal :** la commande `leapmux` et l’autocomplétion du shell, pour vos propres terminaux. Les terminaux de LeapMux disposent de la commande sans cet interrupteur.
-- **Coding agents :** les [Agent Skills](/docs/cli/agent-skills/), qui apprennent à vos agents à utiliser LeapMux. Ils fonctionnent dans les onglets de LeapMux et dans vos propres terminaux.
+- **Terminal :** la commande `leapmux` et l’autocomplétion du shell, pour vos propres terminaux. Les terminaux de LeapMux disposent de la commande même si cet interrupteur est désactivé.
+- **Coding agents :** les [Agent Skills](/docs/cli/agent-skills/), qui apprennent à vos agents à utiliser LeapMux. Ces skills fonctionnent dans les onglets de LeapMux et dans vos propres terminaux.
 
 Un point à côté de **Developer Tools** signifie qu’un élément doit être réparé sur une machine. Ouvrez la catégorie pour voir lequel. La page [Configurer les outils de développement](/docs/cli/developer-tools/) décrit l’installation et les réparations.
 
@@ -159,8 +159,8 @@ Ces paramètres font partie de **Interactive SSH authentication**. Ils s’appli
 
 | Paramètre | Portée | Valeur par défaut | Effet |
 | --- | --- | --- | --- |
-| **Idle timeout** | Cet appareil | 4 heures | Verrouille une clé qu’aucune machine connectée n’a utilisée pendant cette durée. Vous avez le choix entre 15 minutes, 1 heure, 4 heures et la fermeture de LeapMux. |
-| **Maximum key lifetime** | Cet appareil | 12 heures | Verrouille une clé après cette durée, même lorsqu’une machine l’utilise. Vous avez le choix entre 4 heures, 8 heures, 12 heures et la fermeture de LeapMux. |
+| **Idle timeout** | Cet appareil | 4 heures | Verrouille une clé qu’aucune machine connectée n’a utilisée pendant cette durée. Vous pouvez choisir 15 minutes, 1 heure, 4 heures, ou jusqu’à la fermeture de LeapMux. |
+| **Maximum key lifetime** | Cet appareil | 12 heures | Verrouille une clé après cette durée, même lorsqu’une machine l’utilise. Vous pouvez choisir 4, 8 ou 12 heures, ou jusqu’à la fermeture de LeapMux. |
 | **Lock on sleep or screen lock** | Cet appareil | Désactivé | Verrouille toutes les clés lorsque l’ordinateur se met en veille ou que son écran se verrouille. |
 
 Les mêmes règles s’appliquent à un mot de passe que vous avez saisi. Une machine connectée reste connectée lorsque sa clé se verrouille, et LeapMux vous sollicite de nouveau à la connexion suivante.
@@ -214,7 +214,7 @@ Une machine hors ligne ne reçoit pas la modification. LeapMux vous indique quel
 
 ## Raccourcis clavier (Keyboard Shortcuts) {#keyboard-shortcuts}
 
-Cette catégorie modifie les touches des commandes de LeapMux. Pour connaître les valeurs par défaut et les étapes, consultez la page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/).
+Cette catégorie modifie les raccourcis des commandes de LeapMux. Pour connaître les valeurs par défaut et les étapes, consultez la page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/).
 
 ## Paramètres avancés (Advanced) {#advanced}
 
@@ -238,9 +238,9 @@ Supprimez une clé de **Trusted Worker keys** uniquement lorsque vous savez pour
 Les catégories **Administration** modifient le Hub, qui est la partie serveur de LeapMux, pour toutes les personnes qui l’utilisent. Seul un administrateur les voit.
 
 - **LeapMux Desktop en mode Solo :** vous êtes l’administrateur, et les catégories sont toujours déverrouillées.
-- **Un navigateur web, ou un Hub sur une autre machine :** cliquez sur **Unlock Administration…** et confirmez votre identité. LeapMux verrouille de nouveau les catégories lorsque cette confirmation prend fin. Avec `leapmux up`, vous êtes l’administrateur.
+- **Un navigateur web, ou un Hub sur une autre machine :** cliquez sur **Unlock Administration…** et confirmez votre identité. LeapMux verrouille de nouveau les catégories lorsque cette confirmation expire. Avec `leapmux up`, vous êtes l’administrateur.
 
-La catégorie dont vous avez besoin dépend de votre tâche :
+La catégorie dont vous avez besoin dépend de ce que vous voulez faire :
 
 - Pour ouvrir LeapMux sur votre téléphone, vous avez uniquement besoin de **Network Access**. Consultez la page [Utiliser un téléphone ou un autre ordinateur](/docs/machines/phone-and-other-devices/).
 - Pour toutes les autres catégories, consultez la page [Configuration](/docs/self-hosting/configuration/).

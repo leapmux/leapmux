@@ -12,7 +12,7 @@ Cette page définit les termes employés dans LeapMux et dans sa documentation. 
 
 ### Active client (client actif) {#active-client}
 
-La fenêtre ou l’onglet du navigateur que vous avez utilisé en dernier. Il n’y en a qu’un seul pour l’ensemble de vos appareils. Seul le client actif émet le son lorsqu’un agent termine un tour. Consultez la page [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+La dernière fenêtre ou le dernier onglet du navigateur que vous avez utilisé, tous appareils confondus. Seul le client actif émet le son lorsqu’un agent termine un tour. Consultez la page [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
 
 ### Agent {#agent}
 
@@ -28,7 +28,7 @@ Un programme qui demande l’accès à votre compte LeapMux, comme la commande `
 
 ### App registration (enregistrement d’une application) {#app-registration}
 
-L’entrée d’un Hub qui décrit une [application](#app) : son nom, les adresses vers lesquelles l’utilisateur peut être renvoyé et les autorisations qu’elle peut demander. Une application que vous enregistrez vous-même n’est visible que par vous, et une application valable pour tout le Hub, enregistrée par un administrateur, est visible par tout le monde. Consultez la page [Autorisation des applications](/docs/self-hosting/app-authorization/).
+L’entrée qui, sur un Hub, décrit une [application](#app) : son nom, les adresses vers lesquelles l’utilisateur peut être renvoyé et les autorisations qu’elle peut demander. Une application que vous enregistrez vous-même n’est visible que par vous, et une application disponible sur tout le Hub, enregistrée par un administrateur, est visible par tout le monde. Consultez la page [Autorisation des applications](/docs/self-hosting/app-authorization/).
 
 ### Approval prompt (demande d’approbation) {#approval-prompt}
 
@@ -56,7 +56,7 @@ Un répertoire qui contient une copie de travail d’un dépôt Git. Il s’agit
 
 ### Child tab (onglet enfant) {#child-tab}
 
-Un onglet qui appartient à un autre onglet, par exemple un deuxième agent que le premier agent a ouvert. La barre latérale l’affiche sous son onglet parent, et la fermeture de l’onglet parent ferme aussi l’onglet enfant. Consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/#open-a-child-tab).
+Un onglet qui appartient à un autre onglet, par exemple un deuxième agent que le premier agent a ouvert. La barre latérale l’affiche sous son onglet parent, et la fermeture de l’onglet parent entraîne celle de l’onglet enfant. Consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/#open-a-child-tab).
 
 ### Composer {#composer}
 
@@ -82,7 +82,7 @@ La manière d’exécuter LeapMux avec un Hub sur un ordinateur et des Workers s
 
 ### Draft (brouillon) {#draft}
 
-Un nouvel onglet que vous n’avez pas encore démarré. LeapMux conserve son texte et ses choix dans ce navigateur, pendant 30 jours au maximum. Consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/#drafts).
+Un nouvel onglet que vous n’avez pas encore démarré. LeapMux conserve le texte saisi et les options choisies dans ce navigateur, pendant 30 jours au maximum. Consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/#drafts).
 
 ## E {#e}
 
@@ -92,7 +92,7 @@ Le paramètre qui détermine à quel point un agent réfléchit avant d’agir. 
 
 ### Elevation (élévation de privilèges) {#elevation}
 
-Les {{< duration elevation-window >}} qui suivent la confirmation de votre identité, pendant lesquelles LeapMux autorise des modifications sensibles, comme un nouveau mot de passe. Vous confirmez votre identité avec votre mot de passe ou votre clé d’accès. Le titulaire d’un compte qui n’a ni l’un ni l’autre se connecte à nouveau auprès du fournisseur lié à ce compte. Cette confirmation est aussi appelée « step-up ». Consultez la page [Authentification et élévation de privilèges](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+Les {{< duration elevation-window >}} qui suivent la confirmation de votre identité, pendant lesquelles LeapMux autorise des modifications sensibles, comme un nouveau mot de passe. Vous confirmez votre identité avec votre mot de passe ou votre clé d’accès. Si votre compte n’a ni l’un ni l’autre, vous vous connectez à nouveau auprès du fournisseur d’identité lié à ce compte. Cette confirmation est aussi appelée « step-up ». Consultez la page [Authentification et élévation de privilèges](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
 
 ### End-to-end encryption (chiffrement de bout en bout) {#end-to-end-encryption}
 
@@ -120,7 +120,7 @@ Le choix, dans le launcher, qui détermine où travaille un nouvel onglet : dan
 
 ### Grid (grille) {#grid}
 
-Une tile divisée en lignes et en colonnes, jusqu’à 20 sur 20. Consultez la page [Tiles et fenêtres flottantes](/docs/workspace/layout/#make-a-grid).
+Une tile divisée en lignes et en colonnes, jusqu’à 20 × 20. Consultez la page [Tiles et fenêtres flottantes](/docs/workspace/layout/#make-a-grid).
 
 ## H {#h}
 
@@ -160,7 +160,7 @@ Le Worker que LeapMux Desktop peut exécuter sur votre ordinateur pendant que vo
 
 ### Network Worker (Worker réseau) {#network-worker}
 
-Un deuxième Worker, dont un onglet de navigateur utilise le réseau, alors que le navigateur lui-même s’exécute sur un autre Worker. Consultez la page [Onglets de navigateur](/docs/workspace/browser/#use-the-network-of-another-machine).
+Un deuxième Worker dont un onglet de navigateur utilise le réseau, alors que le navigateur lui-même s’exécute sur un autre Worker. Consultez la page [Onglets de navigateur](/docs/workspace/browser/#use-the-network-of-another-machine).
 
 ## P {#p}
 
@@ -170,7 +170,7 @@ Une action qu’une [application](#app) peut effectuer avec votre compte, comme 
 
 ### Permission mode (mode d’autorisation) {#permission-mode}
 
-Le paramètre d’un agent qui détermine quand il vous consulte avant d’agir. Chaque agent a ses propres modes. Consultez la page [Autorisations et approbations](/docs/agents/permissions/).
+Le paramètre d’un agent qui détermine quand il demande votre accord avant d’agir. Chaque agent a ses propres modes. Consultez la page [Autorisations et approbations](/docs/agents/permissions/).
 
 ### Permission preset (préréglage d’autorisations) {#permission-preset}
 

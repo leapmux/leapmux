@@ -1,6 +1,6 @@
 ---
 title: "LeapMuxと連携するアプリを作る"
-description: "アプリを登録し、ユーザーの許可を得てトークンを取得し、curlでLeapMuxのHubを初めて呼び出します。HTTPSで使える機能と使えない機能も説明します。"
+description: "アプリを登録し、ユーザーの許可を得てトークンを取得し、curlでLeapMuxのHubに最初のリクエストを送ります。HTTPSで使える機能と使えない機能も説明します。"
 type: docs
 weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
@@ -26,7 +26,7 @@ LeapMuxには、まだ安定版がありません。新しいバージョンで�
 4. 種類は**Public**のままにし、権限`workspace:read`と`worker:read`を選択します。
 5. **Register**をクリックします。LeapMuxが本人確認を求めた場合は、確認を済ませます。
 
-アプリが一覧に表示されます。名前の下に、英数字の長い文字列であるクライアントIDが表示されます。この文字列をコピーしてください。
+アプリが一覧に表示されます。名前の下にクライアントID（英数字の長い文字列）が表示されます。この文字列をコピーしてください。
 
 ## 2. 許可を求める {#2-ask-for-permission}
 
@@ -54,7 +54,7 @@ echo "$HUB/oauth/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=
 
 4. `code=`と`&state`の間のテキストをコピーします。次の手順は{{< duration authorization-code-ttl >}}以内に実行する必要があります。
 
-実際のアプリでは、`state`が自分の送信した値と等しいことも確認します。
+実際のアプリでは、`state`がアプリ自身の送信した値と一致することも確認します。
 
 ## 3. トークンを取得する {#3-get-a-token}
 
@@ -93,7 +93,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 - **メソッド:** 常に`POST`です。
 - **パス:** `/leapmux.v1.<Service>/<Method>`です。すべてのサービス、メソッド、フィールドは、[`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1)のファイルで確認できます。
 - **ボディ:** リクエストのフィールドを含むJSONオブジェクトです。フィールドが必要ない場合は`{}`を送信してください。空のボディはエラーになります。
-- **応答:** `createdAt`のような名前を持つJSONオブジェクトです。空のフィールドは省略されるため、workspaceのないアカウントでは`{}`が返ります。64ビットの数値は文字列です。
+- **応答:** `createdAt`のようなフィールド名を持つJSONオブジェクトです。空のフィールドは省略されるため、workspaceのないアカウントでは`{}`が返ります。64ビットの数値は文字列です。
 
 これらのファイルから、使用する言語用のConnectライブラリで、型付きのクライアントを生成することもできます。
 
@@ -109,9 +109,9 @@ Hubは、自分で処理できる呼び出しにだけ応答します。エー�
 | `worker:admin` | 登録キー、Workerの削除 | 名前の変更、再起動、SSHで接続するマシン |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | この種類のタブを閉じる操作（`workspace:write`と`worker:read`も必要） | そのほかのすべて |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | なし | すべて |
-| `admin:*` | アカウントの作成などの[6つの操作](/docs/security/authentication/#elevation-on-the-command-line)を除くすべて。ユーザーは管理者である必要があり、ほとんどの呼び出しには、権限を昇格するための本人確認である[ステップアップ認証](/docs/reference/oauth-api/#step-up)が必要です。 | |
+| `admin:*` | アカウントの作成などの[6つの操作](/docs/security/authentication/#elevation-on-the-command-line)を除くすべて。ユーザーは管理者である必要があり、ほとんどの呼び出しには、[ステップアップ認証](/docs/reference/oauth-api/#step-up)（権限を昇格するための本人確認）が必要です。 | |
 
-LeapMuxには、暗号化されたチャネル用のクライアントライブラリはありません。これらの呼び出しでは、ユーザーのトークンを渡して、アプリから[`leapmux`コマンド](/docs/cli/cli-guide/)を起動してください。次の例は、LeapMuxの外のシェルで実行してください。最初の行は、アプリ専用の設定とサインインを保存するフォルダーを指定します。
+LeapMuxには、暗号化されたチャネル用のクライアントライブラリはありません。これらの呼び出しでは、ユーザーのトークンを渡して、アプリから[`leapmux`コマンド](/docs/cli/cli-guide/)を起動してください。次の例は、LeapMuxの外のシェルで実行してください。最初の行は、アプリ専用の設定とサインイン情報を保存するフォルダーを指定します。
 
 ```bash
 export LEAPMUX_CONTROL_CONFIG_DIR="$PWD/leapmux-app"

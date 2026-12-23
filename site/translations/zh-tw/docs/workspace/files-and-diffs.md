@@ -6,7 +6,7 @@ weight: 7
 source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
 ---
 
-右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以用來查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
+右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
 
 您無法在此編輯檔案。請要求代理程式編輯，或在[終端機分頁](/docs/workspace/terminals/)中使用編輯器。
 
@@ -17,7 +17,7 @@ source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
 3. 按一下檔案。檔案會在分頁中開啟，顯示最後一個提交（`HEAD`）與磁碟上檔案之間的差異。
 4. 按一下 **Split** 可並排查看兩個版本，按一下 **Unified** 則可在單一欄中查看。**Preferences → Appearance → Diff view** 可設定之後開啟的差異所使用的版面配置。
 
-{{< screenshot src="file-browser-diff" alt="套用 Changed 篩選條件的 Files 區段，列出三個已變更的檔案，以及新增與刪除的行數。旁邊開啟了 backoff.go 的差異。" caption="Changed 篩選條件會列出與最後一個提交不同的檔案。按一下檔案即可開啟差異。" >}}
+{{< screenshot src="file-browser-diff" alt="套用 Changed 篩選條件的 Files 區段，列出 3 個已變更的檔案，以及新增與刪除的行數。旁邊開啟了 backoff.go 的差異。" caption="Changed 篩選條件會列出與最後一個提交不同的檔案。按一下檔案即可開啟差異。" >}}
 
 差異會隨著檔案更新：當代理程式再次變更檔案時，已開啟的分頁會顯示新版本。
 
@@ -56,7 +56,7 @@ LeapMux 會選擇顯示在螢幕上，並在相同 checkout（也就是儲存庫
 
 每當代理程式完成一個回合，LeapMux 都會重新讀取資料夾。若要在其他時間讀取，請按一下 **Refresh**（`⌘R` / `Ctrl+R`）。
 
-區段標頭中的圖示提供其他功能：
+區段標題列中的圖示提供其他功能：
 
 - **Locate Active File** 會在樹狀結構中顯示目前分頁的檔案。
 - **Collapse All** 會收合所有資料夾。
@@ -95,7 +95,7 @@ LeapMux 會選擇顯示在螢幕上，並在相同 checkout（也就是儲存庫
 
 如果一行超過 1,000 個字元，LeapMux 會截斷其後的內容。按一下截斷處的按鈕，即可顯示該行的其餘內容。
 
-{{< screenshot src="file-viewer-markdown" alt="並排檢視中的 README 檔案，左側是轉譯後的文字，右側是 Markdown 原始碼。右上方的三個圖示可切換檢視。" caption="使用三個圖示，可以將 Markdown 或 SVG 檔案切換為轉譯檢視、並排檢視或原始碼檢視。" >}}
+{{< screenshot src="file-viewer-markdown" alt="並排檢視中的 README 檔案，左側是轉譯後的文字，右側是 Markdown 原始碼。右上方的 3 個圖示可切換檢視。" caption="使用 3 個圖示，可以將 Markdown 或 SVG 檔案切換為轉譯檢視、並排檢視或原始碼檢視。" >}}
 
 若要縮放圖片，請按住 `⌘` 或 `Ctrl` 並轉動滑鼠滾輪，或以兩指縮放。拖曳即可移動圖片。
 

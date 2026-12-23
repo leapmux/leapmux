@@ -16,7 +16,7 @@ source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
 
 ### Agent（智能体） {#agent}
 
-代您编写代码和运行命令的程序，例如 Claude Code 或 Codex。LeapMux 可以运行 {{< agent-provider-count >}} 种不同的智能体，每个智能体都在自己的智能体标签页中运行，并使用您在机器上安装的命令。请参阅[与智能体聊天](/docs/agents/chat/)。
+代您编写代码和运行命令的程序，例如 Claude Code 或 Codex。LeapMux 可以运行 {{< agent-provider-count >}} 种不同的智能体，每个智能体都有自己的智能体标签页。LeapMux 使用您在机器上安装的命令来运行智能体。请参阅[与智能体聊天](/docs/agents/chat/)。
 
 ### Agent Skill {#agent-skill}
 
@@ -64,7 +64,7 @@ Hub 上描述一个[应用](#app)的条目，包括应用的名称、可以返�
 
 ### Connected app（已连接的应用） {#connected-app}
 
-您已允许其使用您账户的[应用](#app)。它在运行所在的每台机器上持有单独的凭据，因此可以只终止其中一台机器的访问权限。请参阅[账户与已连接的应用](/docs/preferences/account/#connected-apps)。
+您已允许其使用您账户的[应用](#app)。它在每台运行该应用的机器上都持有单独的凭据，因此可以只终止其中一台机器的访问权限。请参阅[账户与已连接的应用](/docs/preferences/account/#connected-apps)。
 
 ### Consent page（授权同意页面） {#consent-page}
 
@@ -92,11 +92,11 @@ LeapMux 的一种运行方式：Hub 在一台电脑上运行，Worker 在其他�
 
 ### Elevation（权限提升） {#elevation}
 
-确认身份后的一段时间，时长为 {{< duration elevation-window >}}。在此期间，LeapMux 允许进行敏感更改，例如设置新密码。可以使用密码或通行密钥确认身份。如果账户两者都没有，则需要在其关联的提供方重新登录。这种确认也称为 step-up。请参阅[登录与权限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
+验证身份后的一段时间，时长为 {{< duration elevation-window >}}。在此期间，LeapMux 允许进行敏感操作，例如设置新密码。可以使用密码或通行密钥验证身份。如果账户两者都没有，则需要在其关联的提供方重新登录。这种验证也称为 step-up（额外身份验证）。请参阅[登录与权限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
 
 ### End-to-end encryption（端到端加密） {#end-to-end-encryption}
 
-从您的应用到您的 Worker 的加密，使两者之间的 Hub 无法读取您的聊天、终端和文件。它使用的算法也能抵御量子计算机。请参阅[信任模型](/docs/security/trust-model/)。
+从您的应用到您的 Worker 的加密，使两者之间的 Hub 无法读取您的聊天、终端和文件。它使用的算法也能抵御量子计算机的攻击。请参阅[信任模型](/docs/security/trust-model/)。
 
 ## F {#f}
 
@@ -132,7 +132,7 @@ launcher 中的选项，决定新标签页在哪里工作：在您选择的文�
 
 ### Input queue（输入队列） {#input-queue}
 
-等待智能体处理的消息列表。可以更改消息的顺序、编辑消息、设置定时发送，以及暂停队列。请参阅[消息的排队、定时与引导](/docs/agents/input-queue/)。
+等待智能体处理的消息列表。可以更改消息的顺序、编辑消息、设置定时发送，以及暂停队列。请参阅[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)。
 
 ## L {#l}
 
@@ -166,7 +166,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Permission（权限） {#permission}
 
-[应用](#app)可以对您的账户执行的一项操作，例如 `file:read` 或 `terminal:write`。对应的技术术语是 scope。权限赋予应用的权利绝不会超过您自己拥有的权利。请参阅[应用授权](/docs/self-hosting/app-authorization/#permissions)。
+[应用](#app)可以对您的账户执行的一项操作，例如 `file:read` 或 `terminal:write`。对应的技术术语是 scope。任何权限都不会让应用获得超过您自身的权限。请参阅[应用授权](/docs/self-hosting/app-authorization/#permissions)。
 
 ### Permission mode（权限模式） {#permission-mode}
 
@@ -178,7 +178,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Pin（固定） {#pin}
 
-让某个对象保持不变的标记。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理 workspace](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
+将某个对象固定在原位的标记。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理 workspace](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主文件夹） {#primary-folder}
 
@@ -230,7 +230,7 @@ LeapMux 创建的全新空文件夹，用于在仓库之外进行试验。关闭
 
 ### Solo mode（Solo 模式） {#solo-mode}
 
-供一个人使用 LeapMux 的运行方式，Hub 和一个 Worker 在同一台电脑上的同一个程序中一起运行。LeapMux Desktop 和 `leapmux up` 都支持这种方式。请参阅[选择部署方式](/docs/getting-started/choose-a-setup/)。
+LeapMux 供单人使用的运行方式：Hub 和一个 Worker 在同一台电脑上的同一个程序中一起运行。LeapMux Desktop 和 `leapmux up` 都支持这种方式。请参阅[选择部署方式](/docs/getting-started/choose-a-setup/)。
 
 ### SSH bridge（SSH 桥接） {#ssh-bridge}
 
@@ -246,7 +246,7 @@ LeapMux Desktop 的第一个界面，用于选择 **Solo** 或 **Distributed**�
 
 ### Steer（引导） {#steer}
 
-将消息发送到智能体正在运行的轮次中，使智能体在该轮次结束之前读到它。请参阅[消息的排队、定时与引导](/docs/agents/input-queue/)。
+将消息发送到智能体正在运行的轮次中，使智能体在该轮次结束之前读到它。请参阅[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)。
 
 ### Subagent（子智能体） {#subagent}
 
@@ -256,7 +256,7 @@ LeapMux Desktop 的第一个界面，用于选择 **Solo** 或 **Distributed**�
 
 ### Tab（标签页） {#tab}
 
-tile 中的一个项目，共有八种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifacts Library 和 Usage。请参阅[标签页](/docs/workspace/tabs/)。
+tile 中的一项内容，共有八种类型：Agent、Terminal、Browser、File、Image、Artifact、Artifacts Library 和 Usage。请参阅[标签页](/docs/workspace/tabs/)。
 
 ### Tile {#tile}
 

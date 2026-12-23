@@ -16,7 +16,7 @@ Ein einzelner Coding-Agent in einem Terminal funktioniert gut. Drei oder vier Ag
 
 ## Was LeapMux bietet {#what-you-get}
 
-- **Eine Oberfläche für {{< agent-provider-count >}} Agents:** Claude Code, Codex, OpenCode und [die anderen unterstützten Agents](/agents/) verwenden denselben Chat, mit Diffs, Fragen und Genehmigungen an denselben Stellen.
+- **Eine Oberfläche für {{< agent-provider-count >}} Agents:** Claude Code, Codex, OpenCode und [die anderen unterstützten Agents](/agents/) verwenden dieselbe Chat-Oberfläche, mit Diffs, Fragen und Genehmigungen an denselben Stellen.
 - **Ein Ordner und ein Branch für jeden Agent:** LeapMux kann jeden Agent in einem Git-Worktree starten. Das ist ein zweiter Ordner desselben Repositorys.
 - **Ihre Tools neben dem Chat:** Terminals, Diffs, Browser-Tabs und gespeicherte Berichte öffnen sich in Tiles, die Sie selbst anordnen.
 - **Arbeit, die erhalten bleibt:** Nach einem Neustart sind Ihre Tabs, Ihr Layout und Ihre Unterhaltungen noch da.
@@ -41,10 +41,10 @@ Ein einzelner Coding-Agent in einem Terminal funktioniert gut. Drei oder vier Ag
 Wenn in Ihrem Terminal bereits ein Coding-Agent funktioniert, kann er LeapMux für Sie einrichten. Geben Sie ihm diesen Prompt:
 
 {{< copy-prompt label="Ihren Coding-Agent bitten, LeapMux einzurichten" >}}
-Lesen Sie https://leapmux.dev/agent-guide.md und helfen Sie mir, das richtige LeapMux-Setup für meinen Rechner zu wählen, LeapMux zu installieren und meine erste Sitzung mit parallelen Coding-Agents zu starten.
+Lies https://leapmux.dev/agent-guide.md und hilf mir, das richtige LeapMux-Setup für meinen Rechner zu wählen, LeapMux zu installieren und meine erste Sitzung mit parallelen Coding-Agents zu starten.
 {{< /copy-prompt >}}
 
 ## Nächste Schritte {#next-steps}
 
 - [Schnellstart](/docs/getting-started/quick-start/): Installieren Sie LeapMux und führen Sie in etwa fünf Minuten zwei Agents aus.
-- [Von tmux oder einem anderen Tool umsteigen](/docs/getting-started/migrating/): Erfahren Sie, wie Sie Ihre heutigen Aufgaben mit LeapMux erledigen.
+- [Von tmux oder einem anderen Tool umsteigen](/docs/getting-started/migrating/): Erfahren Sie, wie Sie Ihre gewohnten Arbeitsschritte mit LeapMux erledigen.

@@ -82,15 +82,15 @@ Ahora aparece el encabezado **Start a Workspace** con un formulario debajo. La d
 
 ### Iniciar el primer agente {#start-the-first-agent}
 
-En el formulario, deje seleccionada la opción **Agent**. La fila situada encima del cuadro de mensaje indica dónde trabaja el agente. La fila situada debajo indica qué agente usa.
+En el formulario, deje seleccionada la opción **Agent**. La fila situada encima del campo de mensaje indica dónde trabaja el agente. La fila situada debajo indica qué agente usa.
 
-{{< screenshot src="quick-start-launcher" alt="El formulario con el encabezado Start a Workspace: el repositorio payments-api está seleccionado, el botón de la rama muestra Create New Worktree, el nombre de la rama es explore y el cuadro de mensaje contiene el mensaje para el agente" caption="El formulario antes de hacer clic en **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="El formulario con el encabezado Start a Workspace: el repositorio payments-api está seleccionado, el botón de la rama muestra Create New Worktree, el nombre de la rama es explore y el campo de mensaje contiene el mensaje para el agente" caption="El formulario antes de hacer clic en **Send**." >}}
 
-1. Haga clic en el botón de carpeta situado encima del cuadro de mensaje. Muestra el nombre de su carpeta personal.
+1. Haga clic en el botón de carpeta situado encima del campo de mensaje. Muestra el nombre de su carpeta personal.
 2. Haga clic en su carpeta personal para abrirla y continúe hasta su repositorio. También puede escribir la ruta en el cuadro situado encima de la lista. Después, haga clic en **Use Folder**. Aparece un botón de rama, como `main · Use Current State`.
 3. Haga clic en el botón de la rama y seleccione **Create New Worktree**.
 4. En **Branch name**, sustituya el nombre sugerido por `explore`.
-5. Compruebe el agente que aparece debajo del cuadro de mensaje. Para usar otro agente o modelo, haga clic en su nombre.
+5. Compruebe el agente que aparece debajo del campo de mensaje. Para usar otro agente o modelo, haga clic en su nombre.
 6. Escriba este mensaje y haga clic en **Send**:
 
    ```text
@@ -103,7 +103,7 @@ Un worktree es una segunda carpeta del mismo repositorio, con su propia rama. Le
 
 Dos elementos pueden requerir su respuesta:
 
-- **Una solicitud de aprobación encima del cuadro de mensaje:** Un agente puede preguntar antes de ejecutar un comando o modificar un archivo. Haga clic en **Allow** o en **Deny**. Consulte [Permisos y aprobaciones](/docs/agents/permissions/).
+- **Una solicitud de aprobación encima del campo de mensaje:** Un agente puede preguntar antes de ejecutar un comando o modificar un archivo. Haga clic en **Allow** o en **Deny**. Consulte [Permisos y aprobaciones](/docs/agents/permissions/).
 - **Una barra en la parte superior de LeapMux Desktop:** Ofrece herramientas para usar fuera de LeapMux. Haga clic en **Not Now**. Puede [configurarlas más adelante](/docs/cli/developer-tools/).
 
 ### Iniciar el segundo agente {#start-the-second-agent}
@@ -126,7 +126,7 @@ La barra de pestañas contiene ahora dos pestañas. Ambos agentes trabajan al mi
 
 {{< screenshot src="quick-start-split" alt="La ventana de LeapMux con dos tiles: el primer agente describe el repositorio a la izquierda, y el segundo agente muestra su cambio en el archivo README a la derecha" caption="Dos agentes en un mismo repositorio, cada uno con su propio tile, su carpeta y su rama." >}}
 
-El cuadro de mensaje de la parte inferior de la ventana pertenece al chat en el que hizo clic por última vez. La documentación llama composer a este cuadro de mensaje.
+El campo de mensaje de la parte inferior de la ventana pertenece al chat en el que hizo clic por última vez. La documentación llama composer a este campo de mensaje.
 
 ### Revisar el cambio {#review-the-change}
 
@@ -155,7 +155,7 @@ LeapMux no tiene ningún botón para crear un pull request. Pida al agente que a
 
 ### Mantener los agentes en marcha {#keep-the-agents-running}
 
-Los agentes solo trabajan mientras LeapMux está en ejecución y el equipo no está suspendido.
+Los agentes trabajan solo mientras LeapMux está en ejecución y el equipo no está suspendido.
 
 - **En LeapMux Desktop:** LeapMux se cierra cuando usted cierra su ventana, y sus agentes se detienen. Para mantenerlos en marcha, haga clic en el botón **Menu**, en la parte superior izquierda, y abra **Preferences → Desktop**. Active **Menu bar icon** en macOS, o **Tray icon** en Windows y Linux.
 - **En un navegador web:** Puede cerrar el navegador, y sus agentes siguen en marcha. Si eligió iniciar LeapMux al iniciar sesión, LeapMux se detiene cuando usted cierra la sesión del equipo.
@@ -166,10 +166,10 @@ Cuando vuelve a iniciar LeapMux, sus pestañas y conversaciones aparecen de nuev
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **Falta su agente, o aparece “No agents available” (no hay agentes disponibles):** Compruebe que el comando del agente funciona en una ventana de terminal nueva. Después, abra el menú de agentes situado debajo del cuadro de mensaje y haga clic en el botón de actualización, en la parte superior de la lista. La página [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/) contiene más comprobaciones.
-- **No aparece ningún botón de rama:** La carpeta que seleccionó no es la carpeta superior de un repositorio de Git. Seleccione la carpeta que contiene `.git`.
+- **Falta su agente, o aparece “No agents available” (no hay agentes disponibles):** Compruebe que el comando del agente funciona en una ventana de terminal nueva. Después, abra el menú de agentes situado debajo del campo de mensaje y haga clic en el botón de actualización, en la parte superior de la lista. La página [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/) contiene más comprobaciones.
+- **No aparece ningún botón de rama:** La carpeta que seleccionó no es la carpeta raíz de un repositorio de Git. Seleccione la carpeta que contiene `.git`.
 - **En un Mac, no puede hacer clic en Connect:** LeapMux todavía no tiene acceso total al disco. Repita el paso 3 de la pestaña de macOS.
-- **Un agente no puede compilar ni probar su proyecto:** Un worktree nuevo solo contiene los archivos de su último commit, por lo que no tiene la carpeta `node_modules` ni el archivo `.env`. La sección [Preparar un worktree nuevo](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) muestra un mensaje que pide al agente que los añada.
+- **Un agente no puede compilar ni probar su proyecto:** Un worktree nuevo contiene solo los archivos de su último commit, por lo que no tiene la carpeta `node_modules` ni el archivo `.env`. La sección [Preparar un worktree nuevo](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) muestra un mensaje que pide al agente que los añada.
 
 ## Siguientes pasos {#next-steps}
 

@@ -4,7 +4,7 @@ description: "下載適用於 macOS、Windows 或 Linux 的 LeapMux Desktop，�
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: e181d8f005d990022b333212d628369e022fc1d8
+source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
 ---
 
 ## 使用壓縮檔安裝 {#install-from-an-archive}
@@ -79,12 +79,12 @@ docker run -d --name leapmux \
   {{< container-image >}}
 ```
 
-開啟 `http://127.0.0.1:4327`，然後建立管理員帳號。第一個開啟全新安裝環境的人會取得此帳號，因此請先建立帳號，再允許其他電腦連線。
+開啟 `http://127.0.0.1:4327`，然後建立管理員帳號。第一個開啟新安裝的 LeapMux 的人會取得此帳號，因此請先建立帳號，再允許其他電腦連線。
 
-映像檔不包含編碼代理程式，因此在您新增代理程式之前，LeapMux 會顯示「No agents available」（沒有可用的代理程式）。如需新增方式，以及更新、使用者與團隊伺服器的說明，請參閱[在容器中執行](/docs/self-hosting/containers/)。
+映像檔不包含程式開發代理程式，因此在您新增代理程式之前，LeapMux 會顯示「No agents available」（沒有可用的代理程式）。如需新增方式，以及更新、容器使用者與團隊伺服器的說明，請參閱[在容器中執行](/docs/self-hosting/containers/)。
 
 ## 後續步驟 {#next-steps}
 
-- [快速入門](/docs/getting-started/quick-start/)：約 5 分鐘即可並排執行兩個代理程式。
-- [安裝 LeapMux](/docs/getting-started/installation/)：查看需求條件、首次啟動，以及更新與移除 LeapMux 的方式。
-- [支援的代理程式](/agents/)：查看 {{< agent-provider-count >}} 種編碼代理程式各自支援的功能。
+- [快速入門](/docs/getting-started/quick-start/)：約 5 分鐘即可並排執行 2 個代理程式。
+- [安裝 LeapMux](/docs/getting-started/installation/)：查看系統需求、首次啟動的步驟，以及更新與移除 LeapMux 的方式。
+- [支援的代理程式](/agents/)：查看 {{< agent-provider-count >}} 種程式開發代理程式各自支援的功能。

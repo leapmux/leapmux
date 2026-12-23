@@ -20,11 +20,11 @@ Esta tabla se refiere a los agentes y las terminales del equipo que tiene delant
 | Usted cierra la ventana de LeapMux Desktop | Se detienen | Active el [icono de la bandeja](#keep-agents-running-with-the-tray-icon) |
 | Usted cierra la ventana con el icono de la bandeja activado | Siguen en marcha | |
 | Usted sale de LeapMux Desktop o selecciona **Switch Mode…** | Se detienen | Use el [servicio en segundo plano](#keep-agents-running-with-leapmux-up) |
-| El equipo se suspende | Se pausan hasta que el equipo se reactiva | [Evite que el equipo se suspenda](#when-the-computer-sleeps) |
+| El equipo se suspende | Se pausan hasta que el equipo se reactive | [Evite que el equipo se suspenda](#when-the-computer-sleeps) |
 | El equipo pierde la conexión de red | Siguen en marcha, pero un agente no puede acceder a su modelo | Vuelva a enviar su mensaje cuando se restablezca la red |
 | Usted cierra la sesión del equipo | Se detienen | Use el servicio en segundo plano con la opción de arranque con el sistema |
 | Usted reinicia el equipo | Se detienen | Configure el inicio automático del servicio o de la aplicación |
-| Usted actualiza LeapMux | Se detienen, porque LeapMux se reinicia | Actualice cuando no trabaje ningún agente |
+| Usted actualiza LeapMux | Se detienen, porque LeapMux se reinicia | Actualice cuando ningún agente esté trabajando |
 
 Si un agente o un comando está trabajando, LeapMux Desktop pregunta antes de cerrarse. El cuadro de diálogo enumera las pestañas con trabajo en curso, y **Quit Anyway** las detiene.
 
@@ -38,7 +38,7 @@ Los agentes de [otra máquina](#agents-on-another-machine) no se detienen cuando
 | **Pause Queue** | Nada. Los mensajes nuevos esperan. | Haga clic en **Resume Queue** |
 | Cambiar a otra pestaña o a otro workspace | Nada | |
 | Cerrar una pestaña de agente | El agente | Seleccione **Reopen Closed Tab** en el menú de una pestaña |
-| Cerrar una pestaña de terminal | El shell y sus comandos | Una pestaña que se vuelve a abrir inicia un shell nuevo |
+| Cerrar una pestaña de terminal | El shell y sus comandos | Al volver a abrir la pestaña, se inicia un shell nuevo |
 | Archivar un workspace | Todos sus agentes y terminales | Desarchívelo, y sus agentes se inician de nuevo |
 | Eliminar un workspace | Todo su contenido, de forma definitiva. Los archivos permanecen en el disco. | Esta acción no se puede deshacer |
 | **Restart Worker…** | Todo lo que se ejecuta en esa máquina | Los agentes se inician de nuevo automáticamente |
@@ -48,17 +48,17 @@ Si la máquina está sin conexión cuando usted cierra una pestaña, o archiva o
 
 Al cerrar una pestaña, LeapMux también puede preguntar qué hacer con su worktree. Consulte [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/).
 
-## Qué se recupera después de una detención {#what-comes-back-after-a-stop}
+## Qué se recupera después de que LeapMux se detenga {#what-comes-back-after-a-stop}
 
 Cuando LeapMux vuelve a iniciarse, restaura su trabajo:
 
 - **Workspaces y disposición:** Vuelven todos los workspaces, todas las pestañas y todas las divisiones.
 - **Agentes:** Cada agente se inicia de nuevo y continúa la misma conversación.
-- **Un turno interrumpido:** LeapMux no lo repite y pausa la cola de ese agente. Haga clic en **Resume**, encima del composer, y envíe un mensaje como “Continúe donde se detuvo”.
+- **Un turno que quedó a medias:** LeapMux no lo repite y pausa la cola de ese agente. Haga clic en **Resume**, encima del composer, y envíe un mensaje como “Continúe donde se detuvo”.
 - **Mensajes en cola:** Permanecen en la cola del agente. Una cola que usted pausó sigue en pausa.
 - **Terminales:** La pestaña muestra su última pantalla. Presione `Enter` para iniciar un shell nuevo. LeapMux no vuelve a ejecutar el comando anterior.
-- **Pestañas de navegador:** La pestaña vuelve a abrir su última dirección cuando usted la usa. Sus demás páginas y sus inicios de sesión se pierden. Ocurre lo mismo cuando nadie usa una pestaña de navegador en esa máquina durante 15 minutos. Consulte [Pestañas de navegador](/docs/workspace/browser/).
-- **Archivos:** Una detención no cambia ningún archivo. El trabajo de un agente permanece en su carpeta o worktree.
+- **Pestañas de navegador:** La pestaña vuelve a abrir su última dirección cuando usted la usa. Sus demás páginas y las sesiones iniciadas se pierden. Ocurre lo mismo cuando nadie usa una pestaña de navegador en esa máquina durante 15 minutos. Consulte [Pestañas de navegador](/docs/workspace/browser/).
+- **Archivos:** Cuando LeapMux se detiene, no cambia ningún archivo. El trabajo de un agente permanece en su carpeta o worktree.
 
 LeapMux no inicia un agente cuyo último inicio falló. La pestaña del agente muestra el error. Consulte [Reiniciar, reanudar y bifurcar](/docs/agents/restart-and-fork/).
 
@@ -73,7 +73,7 @@ Use esta opción si trabaja en LeapMux Desktop y quiere cerrar su ventana.
 
 Para volver a abrir la ventana, abra el menú del icono y seleccione **Show LeapMux**. En Windows, un clic en el icono también abre la ventana. En el mismo menú, **Quit LeapMux** detiene sus agentes.
 
-Para iniciar LeapMux cuando inicia sesión en el equipo, active también **Start at login**.
+Para que LeapMux se inicie cuando usted inicie sesión en el equipo, active también **Start at login**.
 
 En Linux, el icono de la bandeja necesita la biblioteca `libayatana-appindicator3`. Sin ella, al cerrar la ventana se sigue cerrando LeapMux.
 
@@ -90,7 +90,7 @@ Use esta opción cuando los agentes deban ejecutarse sin una aplicación abierta
 
 3. Elija cuándo se inicia LeapMux:
    - `1` inicia LeapMux cuando usted inicia sesión en el equipo. Se detiene cuando cierra esa sesión.
-   - `2` inicia LeapMux con el equipo. Sigue en marcha aunque nadie haya iniciado sesión. En macOS y Linux, LeapMux le pide su contraseña de `sudo`. En una máquina Linux sin escritorio gráfico, solo funciona esta opción.
+   - `2` inicia LeapMux con el equipo. Sigue en marcha aunque nadie haya iniciado sesión. En macOS y Linux, LeapMux le pide su contraseña de `sudo`. En una máquina Linux sin escritorio gráfico, funciona solo esta opción.
 4. Escriba `y` para aplicar la configuración. En Windows, LeapMux también le pide la contraseña de su cuenta de Windows.
 5. Abra `http://127.0.0.1:4327` en un navegador web. En la primera visita, establezca una contraseña para la cuenta `solo`. Verá los mismos workspaces que en la aplicación.
 
@@ -111,20 +111,20 @@ Un equipo suspendido pausa sus agentes y comandos. Continúan cuando el equipo s
 
 LeapMux evita que el equipo se suspenda en estos casos:
 
-- **Un agente trabaja:** durante un turno y mientras se ejecuta un subagente o un comando en segundo plano del agente. Esto también se aplica a una compilación larga que no muestra nada.
+- **Un agente está trabajando:** durante un turno y mientras se ejecuta un subagente o un comando en segundo plano del agente. Esto también se aplica a una compilación larga que no muestra nada.
 - **Una terminal está activa:** mientras un programa escribe algo en ella o mientras usted escribe.
 
 Aproximadamente un minuto después del final de este trabajo, el equipo puede volver a suspenderse.
 
 {{< callout type="info" >}}
-LeapMux no impone ningún límite de tiempo. Un comando en segundo plano que nunca termina, como un servidor de desarrollo, evita que el equipo se suspenda hasta que el comando se detiene. Lo mismo ocurre con un turno que se queda bloqueado. Deténgalos antes de dejar desatendido un equipo portátil que funciona con batería.
+LeapMux no impone ningún límite de tiempo. Un comando en segundo plano que nunca termina, como un servidor de desarrollo, evita que el equipo se suspenda hasta que el comando se detenga. Lo mismo ocurre con un turno que se queda bloqueado. Deténgalos antes de dejar desatendido un equipo portátil que funciona con batería.
 {{< /callout >}}
 
 El equipo puede suspenderse de todos modos en estos casos:
 
 - Usted cierra la tapa o suspende el equipo.
 - Un agente espera su respuesta. Mientras un subagente espera, el equipo también puede suspenderse entre los mensajes de los demás subagentes.
-- Un mensaje programado o un reintento automático espera su hora.
+- Hay un mensaje programado o un reintento automático pendiente.
 - Un comando en una terminal no escribe nada durante un minuto.
 - El equipo ejecuta Linux sin systemd o con el escritorio GNOME. GNOME decide por sí mismo sobre la suspensión.
 - Un equipo portátil con Windows funciona con batería. En ese caso, muchos equipos portátiles se suspenden poco después del tiempo que indican los ajustes de energía, aunque un agente esté trabajando.
@@ -137,7 +137,7 @@ Un agente en otra máquina no depende del equipo que usted usa.
 
 | Cómo se conecta la máquina | Cuando su equipo se suspende o LeapMux se cierra |
 | --- | --- |
-| [Por SSH](/docs/machines/ssh-hosts/) | Sus agentes siguen en marcha. Vuelve a acceder a ellos cuando su equipo se conecta de nuevo. |
+| [Por SSH](/docs/machines/ssh-hosts/) | Sus agentes siguen en marcha. Puede volver a acceder a ellos cuando su equipo se conecte de nuevo. |
 | [Con su propia conexión a un Hub](/docs/machines/outbound-worker/) | Sus agentes siguen en marcha. Si el Hub está en un servidor, puede seguir accediendo a ellos desde cualquier otro dispositivo. |
 
 ## Páginas relacionadas {#related}

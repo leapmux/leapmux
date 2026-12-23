@@ -166,7 +166,7 @@ Um segundo Worker cuja rede uma aba de navegador usa, enquanto o próprio navega
 
 ### Permission (permissão) {#permission}
 
-Uma ação que um [aplicativo](#app) pode realizar com a sua conta, como `file:read` ou `terminal:write`. O termo técnico é “scope” (escopo). Uma permissão nunca dá a um aplicativo mais direitos do que você tem. Consulte [Autorização de aplicativos](/docs/self-hosting/app-authorization/#permissions).
+Uma ação que um [aplicativo](#app) pode realizar com a sua conta, como `file:read` ou `terminal:write`. O termo técnico é “scope” (escopo). Uma permissão nunca dá a um aplicativo mais privilégios do que você tem. Consulte [Autorização de aplicativos](/docs/self-hosting/app-authorization/#permissions).
 
 ### Permission mode (modo de permissão) {#permission-mode}
 
@@ -176,7 +176,7 @@ A configuração de um agente que determina quando ele pergunta a você antes de
 
 Uma escolha que define de uma só vez todas as configurações de permissão de um agente, qualquer que seja o nome que o agente dá a elas. **Smart permissions** e **Bypass permissions** são exemplos. Consulte [Permissões e aprovações](/docs/agents/permissions/).
 
-### Pin (marca de fixação) {#pin}
+### Pin (fixação) {#pin}
 
 Uma marca que mantém algo no lugar. Um checkout fixado permanece na barra lateral depois que a última aba dele é fechada: consulte [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Uma chave fixada é a chave de um Worker em que o seu dispositivo confia: consulte [Suas máquinas (Workers)](/docs/machines/workers/).
 
@@ -216,7 +216,7 @@ A borda direita de um chat longo, com pequenas marcas para os [pontos de referê
 
 ### Service (serviço) {#service}
 
-Um programa que o sistema operacional inicia automaticamente, quando você faz login nele ou quando o computador é ligado. O LeapMux pode rodar como um serviço. Consulte [Rodar como serviço](/docs/self-hosting/services/).
+Um programa que o sistema operacional inicia automaticamente, quando você faz login ou quando o computador é ligado. O LeapMux pode rodar como um serviço. Consulte [Rodar como serviço](/docs/self-hosting/services/).
 
 ### Session (sessão) {#session}
 
@@ -250,7 +250,7 @@ Enviar uma mensagem para o turno em andamento de um agente, para que ele a leia 
 
 ### Subagent (subagente) {#subagent}
 
-Um auxiliar que um agente inicia por conta própria para uma parte do trabalho dele. Ele roda dentro do agente. Você pode ler o chat dele e, com alguns agentes, também enviar uma mensagem a ele. Consulte [Conversar com um agente](/docs/agents/chat/#follow-goals-to-dos-and-subagents).
+Um auxiliar que um agente inicia por conta própria para uma parte do trabalho dele. O subagente roda dentro do agente. Você pode ler o chat do subagente e, com alguns agentes, também enviar uma mensagem a ele. Consulte [Conversar com um agente](/docs/agents/chat/#follow-goals-to-dos-and-subagents).
 
 ## T {#t}
 
@@ -260,7 +260,7 @@ Um item em um tile, de um destes oito tipos: agente, terminal, navegador, arquiv
 
 ### Tile {#tile}
 
-Uma área da janela, com a própria barra de abas. Ela mostra uma aba por vez. Você pode dividir um tile em dois tiles ou em uma [grade](#grid). Consulte [Tiles e janelas flutuantes](/docs/workspace/layout/).
+Uma área da janela, com a própria barra de abas. O tile mostra uma aba por vez. Você pode dividir um tile em dois tiles ou em uma [grade](#grid). Consulte [Tiles e janelas flutuantes](/docs/workspace/layout/).
 
 ### Trust on first use (confiança no primeiro uso) {#trust-on-first-use}
 

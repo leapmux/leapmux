@@ -12,6 +12,6 @@ Diese Seiten zeigen, wo Sie jeden Schalter finden. Um den Dialog **Preferences**
 
 {{< cards >}}
   {{< card link="/docs/preferences/settings/" title="Einstellungen" icon="cog" subtitle="Jede Einstellung mit ihrem Standardwert: Farbschemas, Schriftarten, Töne, das Tray-Symbol und Terminals." >}}
-  {{< card link="/docs/preferences/keyboard-shortcuts/" title="Tastenkürzel" icon="lightning-bolt" subtitle="Die Standardtasten, die Tasten, die ein Webbrowser abfängt, und wie Sie ein Tastenkürzel ändern." >}}
-  {{< card link="/docs/preferences/account/" title="Konto und verbundene Apps" icon="user-circle" subtitle="Melden Sie sich an, fügen Sie einen Passkey hinzu, stellen Sie Ihr Konto wieder her und kontrollieren Sie die Apps, die es verwenden." >}}
+  {{< card link="/docs/preferences/keyboard-shortcuts/" title="Tastenkürzel" icon="lightning-bolt" subtitle="Die Standard-Tastenkürzel, die Tastenkombinationen, die ein Webbrowser abfängt, und wie Sie ein Tastenkürzel ändern." >}}
+  {{< card link="/docs/preferences/account/" title="Konto und verbundene Apps" icon="user-circle" subtitle="Melden Sie sich an, fügen Sie einen Passkey hinzu, stellen Sie Ihr Konto wieder her und legen Sie fest, welche Apps es verwenden dürfen." >}}
 {{< /cards >}}

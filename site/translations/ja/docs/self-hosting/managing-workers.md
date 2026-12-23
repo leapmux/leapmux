@@ -1,9 +1,9 @@
 ---
 title: "Workerを管理する"
-description: "LeapMux Workerをスクリプトから登録し、ファイルを保護し、移動または削除し、SSH接続を制御する方法と、管理者がすべてのWorkerを一覧表示する方法を説明します。"
+description: "スクリプトからのLeapMux Workerの登録、ファイルの保護、Workerの移動または削除、SSH接続の制御、管理者によるすべてのWorkerの一覧表示について説明します。"
 type: docs
 weight: 7
-source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
 ---
 
 このページは、Hubを運用する人や、スクリプトでマシンを準備する人を対象としています。スクリプトからマシンを登録する方法、Workerが保持するファイル、Workerを移動または削除する方法、管理者が確認できる内容を説明します。
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **キー:** 1回だけ使用でき、有効期間は5分間です。`--registration-key-stdin`は標準入力からキーを読み取るため、キーがプロセスの一覧やシェルの履歴に残ることはありません。
-- **2つ目のコマンド:** サービスをインストールして起動します。`--yes`は、サービスのインストールを承認します。macOSとLinuxでは、`sudo`がパスワードを求める場合があります。`ssh -t`を使うと、パスワードを入力できます。
+- **2つ目のコマンド:** サービスをインストールして起動します。`--yes`は、サービスのインストールを承認します。このフラグを指定しても、macOSとLinuxでは`sudo`がパスワードを求める場合があります。`ssh -t`を使うと、パスワードを入力できます。
 - **`ssh`がマシン上の`leapmux`を見つけられない場合:** プログラムの絶対パスを指定してください。
 
 その後、`leapmux worker ping name:build-box`で接続を確認してください。最初のコマンドがエラーを出力した場合は、「[登録に失敗する場合](/docs/machines/outbound-worker/#when-registration-fails)」を参照してください。
@@ -52,7 +52,7 @@ Workerは、次のファイルをデータディレクトリに保存します�
 | ファイル | 内容 | 保護 | バックアップ |
 | --- | --- | --- | --- |
 | `credentials.json` | Hubのアドレス、Workerのトークン、Workerの秘密鍵 | 必要。コピーを持つ人は、このWorkerになりすませます。 | 必要 |
-| `worker.db` | 暗号化されていない会話とターミナルの出力 | 必要。ソースコードやパスワードが含まれる場合があります。 | 履歴を残す場合は必要 |
+| `worker.db` | 会話とターミナルの出力（暗号化なし） | 必要。ソースコードやパスワードが含まれる場合があります。 | 履歴を残す場合は必要 |
 | `lifecycle/` | ロック | 変更しないでください。 | 不要 |
 
 状態ディレクトリには、ログ、サービス用に保存されたフラグ、このWorkerが信頼するほかのWorkerの鍵が保存されます。デフォルトは`~/.local/state/leapmux/worker`です。登録が完了するまでの間は、秘密鍵を含む`pending-registration.json`も保存されます。
@@ -81,7 +81,7 @@ leapmux daemon worker start
 Workerの登録を解除すると、Hubは、そのWorkerで動作しているものをすべて終了し、アクセスをすぐに遮断します。この操作は元に戻せません。`worker.db`ファイルはマシンに残ります。
 
 - **アプリの場合:** **Workers**セクションでWorkerのメニューを開き、**Deregister…**\ を選択します。
-- **マシン上の場合:** `leapmux daemon worker stop`を実行してから、`leapmux daemon worker deregister`を実行します。
+- **マシン上で操作する場合:** `leapmux daemon worker stop`を実行してから、`leapmux daemon worker deregister`を実行します。
 - **管理者がユーザーのWorkerを削除する場合:** `leapmux admin worker deregister <worker>`を実行します。どのユーザーのWorkerにも使えます。
 
 オンラインのWorkerは、自身の登録を削除して終了します。オフラインのWorkerも、7日以内に接続すれば、その接続時に同じ処理を行います。7日を過ぎると、HubはそのWorkerを認識しなくなります。Workerは、手動で停止するまで[接続を試み続けます](/docs/troubleshooting/workers-and-network/#http-401-or-http-403)。

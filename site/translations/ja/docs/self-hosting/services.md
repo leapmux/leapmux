@@ -3,7 +3,7 @@ title: "サービスとして実行する"
 description: "macOS、Linux、WindowsでLeapMuxをバックグラウンドで実行する方法です。ログイン時またはシステム起動時の自動起動、状態とログの確認、設定の変更、データの移動を扱います。"
 type: docs
 weight: 3
-source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
+source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 ---
 
 `leapmux daemon <mode> start`は、LeapMuxをオペレーティングシステムのバックグラウンドサービスとしてインストールし、起動します。その後はターミナルを閉じても、LeapMuxは動作し続けます。このページでは、このサービスを起動、確認、変更、移動する方法を説明します。
@@ -18,7 +18,7 @@ source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 
 1. コードまたはHubを所有するアカウントでログインします。
 2. Workerの場合は、先に[登録](/docs/machines/outbound-worker/)します。
-3. モードを起動します。
+3. モードを指定してLeapMuxを起動します。
 
    ```bash
    leapmux daemon hub start
@@ -65,7 +65,7 @@ leapmux daemon hub start --startup=boot
 
 ログイン時の自動起動を選んだ場合、画面をロックしたり、リモートデスクトップを切断したりしても、LeapMuxは停止しません。
 
-Windowsでは、LeapMuxがWindowsアカウントのパスワードの入力を求めます。LeapMuxをバックグラウンドで起動するために、Windowsがパスワードを必要とするためです。LeapMuxはパスワードをWindowsに渡し、保存しません。Windowsが管理者権限を求める場合もあります。
+Windowsでは、LeapMuxがWindowsアカウントのパスワードの入力を求めます。LeapMuxをバックグラウンドで起動するために、Windowsがパスワードを必要とするためです。LeapMuxはパスワードをWindowsに渡すだけで、保存しません。Windowsが管理者権限を求める場合もあります。
 
 ## 日常的に使うコマンド {#everyday-commands}
 
@@ -122,7 +122,7 @@ leapmux daemon hub restart
 | --- | --- |
 | `start`または`restart`に指定したフラグ（`--listen`など） | `leapmux daemon hub restart --listen 127.0.0.1:4400`のように、フラグをもう一度指定します。ほかのフラグはそのまま残ります。 |
 | ログイン時またはシステム起動時の自動起動 | `leapmux daemon hub restart --startup=boot` |
-| `leapmux`プログラムのパス | 別のプログラムで`stop`、`enable`、`start`を実行します。アップグレードの後は、[通常は再起動だけで十分です](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path)。 |
+| `leapmux`プログラムのパス | 新しいパスにあるプログラムで`stop`、`enable`、`start`を実行します。アップグレードの後は、[通常は再起動だけで十分です](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path)。 |
 | シェルの`PATH` | `stop`、`disable`、`start`を実行します。この操作では、フラグも消去されます。 |
 
 - 保存されたフラグは、次のシステム起動時も含めて、設定ファイルより優先されます。すべてのオプションを1か所で確認できるように、設定ファイルを使うことをお勧めします。
@@ -197,7 +197,7 @@ leapmux daemon worker start --startup=boot --yes
    leapmux daemon hub start
    ```
 
-ログは移動しません。Workerの場合は、保存されたほかのWorkerの鍵も移動しないため、各Workerが次に提示する鍵を信頼します。古い鍵を引き継ぐには、移動の前後に、`Full log:`の行で`logs/`の上のディレクトリを確認してください。Workerを停止し、`cross-worker-pins.json`ファイルを古いディレクトリから新しいディレクトリにコピーして、Workerを再び起動します。
+ログは移動しません。Workerの場合は、保存されたほかのWorkerの鍵も移動しないため、移動したWorkerは、ほかの各Workerが次に提示する鍵を信頼します。古い鍵を引き継ぐには、移動の前後に、`Full log:`の行で`logs/`の上のディレクトリを確認してください。Workerを停止し、`cross-worker-pins.json`ファイルを古いディレクトリから新しいディレクトリにコピーして、Workerを再び起動してください。
 
 ## 複数のインスタンスを実行する {#run-several-instances}
 

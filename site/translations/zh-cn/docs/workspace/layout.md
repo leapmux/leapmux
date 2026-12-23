@@ -1,12 +1,12 @@
 ---
 title: "Tile 与浮动窗口"
-description: "将智能体、其差异和终端并排显示：拆分 tile、创建网格、将标签页浮动在其他标签页上方，并隐藏侧边栏。"
+description: "将智能体、其更改的差异和终端并排显示：拆分 tile、创建网格、让标签页浮动在其他标签页上方，并隐藏侧边栏。"
 type: docs
 weight: 4
 source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
 ---
 
-tile 是窗口中的一个区域，有自己的标签栏，一次显示一个标签页。本页介绍如何将窗口划分为多个 tile，以及如何将标签页浮动在它们上方，以便同时查看多个标签页。
+tile 是窗口中的一个区域，有自己的标签栏，一次显示一个标签页。本页介绍如何将窗口划分为多个 tile，以及如何让标签页浮动在它们上方，以便同时查看多个标签页。
 
 LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)上显示相同的布局。手机除外，手机一次显示一个 tile。
 
@@ -54,7 +54,7 @@ LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/w
 
 无法关闭 workspace 的最后一个 tile。
 
-## 将标签页浮动在 tile 上方 {#float-a-tab-above-the-tiles}
+## 让标签页浮动在 tile 上方 {#float-a-tab-above-the-tiles}
 
 浮动窗口在 LeapMux 窗口内显示标签页，位于各个 tile 的上方。
 
@@ -63,12 +63,12 @@ LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/w
 1. 选择标签页。
 2. 点击标签栏右端的 **Pop Out to Floating Window**，或按 `⇧⌘O` / `Ctrl+Shift+O`。
 
-如需将标签页放回原处，请点击 **Pop In to Main Window**，或者在浮动窗口具有焦点时再次按相同的按键。
+如需将标签页放回原处，请点击 **Pop In to Main Window**，或者在焦点位于浮动窗口时再次按相同的按键。
 
 | 目的 | 操作 |
 | --- | --- |
 | 移动窗口 | 拖动其标题栏。窗口会吸附到附近的边缘。 |
-| 调整大小 | 拖动边缘或角 |
+| 调整大小 | 拖动边缘或边角 |
 | 设为透明 | 在其标题栏上滚动鼠标滚轮，不透明度最低可降至 20% |
 | 在其中显示多个标签页 | 将标签页拖到其标签栏上，或将其拆分 |
 | 关闭窗口 | 点击其标题栏中的 **×**。如果其中有标签页，您可以选择 **Move Tabs** 或 **Close N Tabs**。 |
@@ -88,18 +88,18 @@ LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/w
 - **隐藏或显示：**\ 按 `⇧⌘[` / `Ctrl+Shift+[` 切换左侧边栏，按 `⇧⌘]` / `Ctrl+Shift+]` 切换右侧边栏。标题栏中的两个侧边栏按钮具有相同的作用。
 - **调整宽度：**\ 拖动侧边栏的边框。
 
-当侧边栏需要占用超过一半的窗口时，LeapMux 也会将其隐藏。窗口足够宽时，侧边栏会重新出现。
+当侧边栏所需的宽度超过窗口的一半时，LeapMux 也会将其隐藏。窗口足够宽时，侧边栏会重新出现。
 
 ## 手机上的布局 {#layout-on-a-phone}
 
 宽度小于 768 像素的窗口一次显示一个 tile，没有拆分、网格和浮动窗口。workspace 的布局不会改变，因此在较大的窗口中仍会显示所有 tile。
 
-向右轻扫可以打开左侧边栏，向左轻扫可以打开右侧边栏。请参阅[使用手机或其他电脑](/docs/machines/phone-and-other-devices/)。
+向右滑动可以打开左侧边栏，向左滑动可以打开右侧边栏。请参阅[使用手机或其他电脑](/docs/machines/phone-and-other-devices/)。
 
 {{< video-clip src="phone-agent" alt="动画演示手机浏览器中的 LeapMux：智能体询问使用哪种抖动策略，用户点按两次作答，智能体随后编辑代码、构建模块，并在回答的末尾附上退避过程的示意图" caption="在手机上点按两次即可回答智能体。" >}}
 
 ## 相关页面 {#related}
 
 - [标签页](/docs/workspace/tabs/)：移动、关闭和重新打开标签页。
-- [终端](/docs/workspace/terminals/#quake-terminal)：用一个按键在 tile 上方显示 shell。
+- [终端](/docs/workspace/terminals/#quake-terminal)：一键在 tile 上方显示 shell。
 - [布局命令](/docs/reference/commands/layout-and-windows/)：通过脚本拆分 tile 和移动窗口。

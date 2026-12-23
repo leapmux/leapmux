@@ -26,7 +26,7 @@ source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
 | **Cancel** | 讓分頁保持開啟。 |
 | **Commit and Push** 或 **Push** | 將工作成果儲存到 `origin`。對話方塊會保持開啟。 |
 | **Close Anyway** | 關閉分頁。檔案與分支會留在磁碟上。 |
-| **Delete Worktree** 或 **Force Delete Worktree** | 關閉分頁，並刪除資料夾及其分支。如需會遺失哪些內容的說明，請參閱[刪除 worktree](#delete-a-worktree)。 |
+| **Delete Worktree** 或 **Force Delete Worktree** | 關閉分頁，並刪除資料夾及其分支。若要了解會遺失哪些內容，請參閱[刪除 worktree](#delete-a-worktree)。 |
 
 **Close Anyway** 與刪除按鈕都需要再按一下才會執行。選取 **Pin checkout in this workspace**，即可在分頁關閉後，將該列保留在側邊欄中。
 
@@ -52,7 +52,7 @@ LeapMux 會先關閉 worktree 的分頁，再刪除資料夾及其分支。
 
 ### 可能遺失工作成果的情況 {#when-you-can-lose-work}
 
-如果刪除作業可能導致工作成果遺失，對話方塊會列出原因，且您必須先選取核取方塊，才能刪除 worktree。這會發生在下列情況：
+如果刪除作業可能導致工作成果遺失，對話方塊會列出原因，且您必須先選取核取方塊，才能刪除 worktree。在下列情況中會需要這項確認：
 
 - worktree 有未提交的變更。
 - 分支中有未包含在其他任何本機分支、標籤或遠端追蹤分支中的提交。squash merge 會建立新的提交，因此不會保存該分支的提交。
@@ -134,4 +134,4 @@ LeapMux 無法得知 Git 是否已完成工作。再試一次之前，請先查�
 
 - [Worktree 與分支](/docs/workspace/worktrees-and-branches/)：建立 worktree，並提交與推送工作成果。
 - [封存或刪除 workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace)：workspace 會在磁碟上保留哪些內容。
-- [Git 與檔案命令](/docs/reference/commands/git-and-files/)：從指令碼檢查並移除 worktree。
+- [Git 與檔案命令](/docs/reference/commands/git-and-files/)：透過指令碼檢查並移除 worktree。

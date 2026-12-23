@@ -38,7 +38,7 @@ LeapMux funciona en equipos Mac con Apple silicon, en Windows y en Linux. No hay
 
 ### ¿Debo usar la aplicación de escritorio o un navegador? {#should-i-use-the-desktop-app-or-a-browser}
 
-Ambos muestran la misma interfaz. La aplicación de escritorio no necesita un inicio de sesión en su propio equipo, y un navegador funciona en cualquier dispositivo. Si otra persona gestiona su Hub, la aplicación de escritorio es más segura, porque [no ejecuta ningún código de ese Hub](/docs/security/trust-model/#what-the-encryption-does-not-protect-you-from).
+Ambos muestran la misma interfaz. En su propio equipo, la aplicación de escritorio no requiere iniciar sesión, y un navegador funciona en cualquier dispositivo. Si otra persona gestiona su Hub, la aplicación de escritorio es más segura, porque [no ejecuta ningún código de ese Hub](/docs/security/trust-model/#what-the-encryption-does-not-protect-you-from).
 
 ### ¿En qué se diferencia LeapMux de tmux y otras herramientas? {#how-does-leapmux-compare-with-tmux-and-other-tools}
 
@@ -68,17 +68,17 @@ LeapMux no tiene ningún ajuste para esto, porque cada agente usa la cuenta y el
 
 ### ¿Cómo actualizo o desinstalo LeapMux? {#how-do-i-update-or-remove-leapmux}
 
-LeapMux Desktop no se actualiza solo. Instale la versión nueva sobre la anterior, o ejecute `brew upgrade` si lo instaló con Homebrew. La página [Instalar LeapMux](/docs/getting-started/installation/) contiene los pasos para cada sistema, también para la desinstalación.
+LeapMux Desktop no se actualiza solo. Instale la versión nueva sobre la anterior, o ejecute `brew upgrade` si lo instaló con Homebrew. La página [Instalar LeapMux](/docs/getting-started/installation/) contiene los pasos para cada sistema, incluidos los de la desinstalación.
 
 ## Trabajar con agentes {#work-with-agents}
 
 ### ¿Qué puede hacer un agente sin preguntarme? {#what-can-an-agent-do-without-asking-me}
 
-Depende del agente y de su modo, que el launcher muestra antes de que usted lo inicie. LeapMux nunca desactiva las aprobaciones por su cuenta, pero algunos agentes, como Pi, no tienen aprobaciones. La página [Permisos y aprobaciones](/docs/agents/permissions/) explica los modos.
+Depende del agente y de su modo, que el launcher muestra antes de que usted lo inicie. LeapMux nunca desactiva las aprobaciones por sí solo, pero algunos agentes, como Pi, no tienen aprobaciones. La página [Permisos y aprobaciones](/docs/agents/permissions/) explica los modos.
 
-### ¿Sobrescriben mis agentes los archivos de otros agentes? {#do-my-agents-overwrite-each-others-files}
+### ¿Se sobrescriben mis agentes los archivos unos a otros? {#do-my-agents-overwrite-each-others-files}
 
-Pueden hacerlo cuando trabajan en la misma carpeta. Elija **Create New Worktree** en el launcher para dar a un agente sus propios archivos y su propia rama. La página [Worktrees y ramas](/docs/workspace/worktrees-and-branches/) muestra cómo hacerlo.
+Pueden hacerlo cuando trabajan en la misma carpeta. Seleccione **Create New Worktree** en el launcher para dar a un agente sus propios archivos y su propia rama. La página [Worktrees y ramas](/docs/workspace/worktrees-and-branches/) muestra cómo hacerlo.
 
 ### ¿Por qué mi worktree nuevo no tiene `.env` ni `node_modules`? {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
@@ -112,11 +112,11 @@ Cuando cierra la ventana de LeapMux Desktop, sus agentes se detienen, a menos qu
 
 ### ¿Qué se recupera después de reiniciar el equipo? {#what-comes-back-after-i-restart-the-computer}
 
-Sus workspaces, pestañas y chats vuelven a aparecer, y cada agente continúa su conversación. Un shell y los programas que contiene terminan con el reinicio, pero la pestaña conserva la última pantalla. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) contiene los detalles.
+Sus workspaces, pestañas y chats vuelven a aparecer, y cada agente continúa su conversación. Un shell y los programas que se ejecutan en él terminan con el reinicio, pero la pestaña conserva la última pantalla. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) contiene los detalles.
 
 ### ¿Puedo usar LeapMux desde mi teléfono? {#can-i-use-leapmux-from-my-phone}
 
-Sí, en el navegador web del teléfono. El teléfono debe poder acceder al equipo que ejecuta LeapMux, y usted debe definir primero una contraseña. La página [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/) contiene los pasos.
+Sí, en el navegador web del teléfono. El teléfono debe poder acceder al equipo que ejecuta LeapMux, y usted debe establecer primero una contraseña. La página [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/) contiene los pasos.
 
 ### ¿Puedo usar una máquina detrás de NAT o de un firewall? {#can-i-use-a-machine-behind-nat-or-a-firewall}
 

@@ -54,7 +54,7 @@ Quatre termes décrivent l’organisation de votre travail :
 
 Deux autres termes désignent des éléments de la fenêtre. Le **launcher** est le formulaire qui permet d’ouvrir un onglet. Le **composer** est la zone de saisie des messages, située sous une discussion.
 
-Chaque agent, chaque terminal et chaque fichier appartient à un seul Worker, que vous sélectionnez à l’ouverture de l’onglet. Vous ne pouvez l’utiliser que lorsque ce Worker est en cours d’exécution et connecté.
+Les agents, les terminaux et les fichiers appartiennent chacun à un seul Worker, que vous sélectionnez à l’ouverture de l’onglet. Vous ne pouvez les utiliser que lorsque ce Worker est en cours d’exécution et connecté.
 
 Un workspace appartient à un seul compte. Les autres utilisateurs du même Hub ne peuvent pas l’ouvrir, et aucun paramètre ne permet de le partager.
 

@@ -6,7 +6,7 @@ weight: 5
 source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
 ---
 
-Añada una máquina a la que no puede acceder con `ssh`, por ejemplo, una estación de trabajo de la oficina o un equipo con Windows. Usted instala LeapMux en la máquina, y la máquina se conecta por sí misma a su Hub. No necesita abrir ningún puerto en ella.
+Añada una máquina a la que no pueda acceder con `ssh`, por ejemplo, una estación de trabajo de la oficina o un equipo con Windows. Usted instala LeapMux en la máquina, y la máquina se conecta por sí misma a su Hub. No necesita abrir ningún puerto en ella.
 
 Use este método también para un servidor que debe seguir accesible cuando su propio equipo está apagado. Si puede acceder a la máquina con `ssh`, [añadirla por SSH](/docs/machines/ssh-hosts/) requiere menos trabajo.
 
@@ -20,13 +20,13 @@ flowchart LR
   Machine -->|"HTTPS"| Hub
 ```
 
-Ambos lados se conectan al Hub, y el Hub transmite el tráfico cifrado entre ellos. La máquina pertenece a la cuenta de LeapMux que la añade. Ningún otro usuario puede usarla, ni siquiera un administrador, por lo que cada persona añade sus propias máquinas.
+Ambos lados se conectan al Hub, y el Hub transmite el tráfico cifrado entre ellos. La máquina pertenece a la cuenta de LeapMux que la añade. Ningún otro usuario puede usarla, ni siquiera un administrador, por lo que cada usuario añade sus propias máquinas.
 
 ## Antes de empezar {#before-you-start}
 
 - **Un Hub al que la máquina pueda acceder.** Es uno de estos dos:
-  - **Un Hub en un servidor,** en el que usted tiene una cuenta. Puede usar la máquina nueva también mientras su propio equipo está apagado. La página [Alojar un Hub en su servidor](/docs/guides/host-a-hub/) muestra cómo instalar uno.
-  - **LeapMux en su propio equipo,** en modo Solo. Primero [añada una dirección de red](/docs/machines/phone-and-other-devices/) que la máquina nueva pueda abrir. Solo puede usar la máquina nueva mientras LeapMux se ejecuta en su equipo.
+  - **Un Hub en un servidor,** en el que usted tiene una cuenta. Puede usar la máquina nueva incluso mientras su propio equipo está apagado. La página [Alojar un Hub en su servidor](/docs/guides/host-a-hub/) muestra cómo instalar uno.
+  - **LeapMux en su propio equipo,** en modo Solo. Primero [añada una dirección de red](/docs/machines/phone-and-other-devices/) que la máquina nueva pueda abrir. Puede usar la máquina nueva solo mientras LeapMux se ejecuta en su equipo.
 - **El comando `leapmux`** en la máquina nueva. Consulte [Instalar LeapMux](/docs/getting-started/installation/). El script de instalación le indica que ejecute `leapmux up`. No lo ejecute allí, porque inicia un segundo LeapMux.
 - **Su agente de programación** en la máquina nueva, por ejemplo, `claude` o `codex`, con la sesión ya iniciada en él.
 - **Una cuenta del sistema operativo que no sea `root`** y que no pueda usar `sudo` sin una contraseña. Un agente puede hacer todo lo que puede hacer esta cuenta. La sección [A qué puede acceder un agente](/docs/security/trust-model/#what-an-agent-can-reach) muestra cómo comprobar la cuenta.
@@ -72,7 +72,7 @@ leapmux daemon worker start
 El comando hace dos preguntas:
 
 1. **Cuándo se inicia LeapMux:** Presione `Enter` para aceptar la respuesta sugerida. Con esa respuesta, LeapMux se inicia en un equipo personal cuando usted inicia sesión en él. En un servidor Linux sin escritorio, se inicia con la máquina y se ejecuta aunque nadie haya iniciado sesión. Si quiere este comportamiento en otra máquina, escriba `2`.
-2. **Si se instala el servicio:** Escriba `y`. Si solo presiona `Enter`, no cambia nada.
+2. **Si instalar o no el servicio:** Escriba `y`. Si solo presiona `Enter`, no cambia nada.
 
 En Windows, el comando pide después la contraseña de su cuenta. En macOS y Linux, `sudo` puede pedir su contraseña si LeapMux va a iniciarse con la máquina.
 
@@ -109,7 +109,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-Para preparar muchas máquinas, consulte [Registrar desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+Para preparar muchas máquinas, consulte [Registrar un Worker desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

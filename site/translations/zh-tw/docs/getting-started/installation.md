@@ -1,6 +1,6 @@
 ---
 title: "安裝 LeapMux"
-description: "在 macOS、Windows 與 Linux 上安裝 LeapMux Desktop 或 leapmux 命令。了解需求條件，以及首次開啟、更新與移除的步驟。"
+description: "在 macOS、Windows 與 Linux 上安裝 LeapMux Desktop 或 leapmux 命令。了解系統需求，以及首次開啟、更新與移除的步驟。"
 type: docs
 weight: 3
 source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
@@ -13,7 +13,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 
 兩者顯示相同的介面。如需兩者的比較，請參閱[選擇部署方式](/docs/getting-started/choose-a-setup/)。
 
-## 需求條件 {#requirements}
+## 系統需求 {#requirements}
 
 | 系統 | LeapMux Desktop | `leapmux` 命令 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 
 您還需要：
 
-- 至少一個[支援的編碼代理程式](/agents/)，而且已在執行代理程式的電腦上安裝並登入。LeapMux 不會安裝任何代理程式。在 Windows 上，請將代理程式安裝在 Windows 本身，因為 LeapMux 找不到僅安裝在 WSL 中的代理程式。
+- 至少一個[支援的程式開發代理程式](/agents/)，而且已在要執行該代理程式的電腦上完成安裝與登入。LeapMux 不會安裝任何代理程式。在 Windows 上，請將代理程式安裝在 Windows 本身，因為 LeapMux 找不到僅安裝在 WSL 中的代理程式。
 - Git（如果您要為每個代理程式提供專屬的 worktree）。
 
 ## 安裝 LeapMux Desktop {#install-leapmux-desktop}
@@ -80,7 +80,7 @@ AppImage 不包含 `leapmux` 命令。您的代理程式可以正常運作，但
 {{< screenshot src="launcher-view" alt="LeapMux Desktop 的啟動畫面，包含 Solo 與 Distributed 兩張卡片，以及 Connect 按鈕" caption="啟動畫面。Solo 會在這台電腦上執行所有元件。" >}}
 
 1. 在啟動畫面上，保持選取 **Solo**。若要改為使用團隊的 LeapMux 伺服器，請選取 **Distributed**，然後輸入伺服器的位址。
-2. 在 macOS 上，Solo 需要「完全取用磁碟」（Full Disk Access）權限，才能讀取主目錄中的資料夾。按一下 **Open System Settings**，然後啟用 **LeapMux Desktop**。LeapMux 接著會自動重新啟動。完成此步驟之前，**Connect** 會保持停用。
+2. 在 macOS 上，Solo 需要「完全取用磁碟」（Full Disk Access）權限，才能讀取家目錄中的資料夾。按一下 **Open System Settings**，然後啟用 **LeapMux Desktop**。LeapMux 接著會自動重新啟動。完成此步驟之前，**Connect** 會保持停用。
 3. 按一下 **Connect**。
 
 LeapMux 會記住您的選擇。若要日後變更，請按一下左上角的 **Menu** 按鈕，然後選取 **Switch Mode…**。
@@ -93,11 +93,11 @@ LeapMux 會記住您的選擇。若要日後變更，請按一下左上角的 **
 
 {{< install-command kind="install-script" >}}
 
-執行之前，您可以先[閱讀指令碼](/install.sh)。有三個變數可以改變指令碼的行為。請為 `sh` 設定這些變數，例如 `curl … | LEAPMUX_CHANNEL=prerelease sh`：
+執行之前，您可以先[閱讀指令碼](/install.sh)。有 3 個變數可以改變指令碼的行為。請為 `sh` 設定這些變數，例如 `curl … | LEAPMUX_CHANNEL=prerelease sh`：
 
 - `LEAPMUX_INSTALL_DIR` 指定存放程式的其他資料夾。
 - `LEAPMUX_CHANNEL` 用於選擇 `stable` 或 `prerelease`。如果未設定，指令碼會安裝最新的穩定版；在沒有穩定版時，則會安裝最新的預先發行版。
-- `LEAPMUX_VERSION` 用於安裝特定版本，可以是 `1.2.3` 之類的版本號碼，或 `prerelease-20261222-083440` 之類的預先發行版標籤。請在[版本清單](https://github.com/leapmux/leapmux/releases)中查詢。只有最新的三個預先發行版會繼續提供下載。請勿與 `LEAPMUX_CHANNEL` 同時使用。
+- `LEAPMUX_VERSION` 用於安裝特定版本，可以是 `1.2.3` 之類的版本號碼，或 `prerelease-20261222-083440` 之類的預先發行版標籤。請在[版本清單](https://github.com/leapmux/leapmux/releases)中查詢。只有最新的 3 個預先發行版會繼續提供下載。請勿與 `LEAPMUX_CHANNEL` 同時使用。
 
 如果使用 [Homebrew](https://brew.sh/)，請改為執行下列命令：
 
@@ -175,7 +175,7 @@ LeapMux 建立的 worktree 是一般的 git worktree。除非您自行刪除，�
 
 ## 其他安裝方式 {#other-ways-to-install}
 
-- **容器：**\ 如需適用於伺服器的映像檔，請參閱[在容器中執行](/docs/self-hosting/containers/)。映像檔不包含編碼代理程式，因此您必須自行新增。
+- **容器：**\ 如需適用於伺服器的映像檔，請參閱[在容器中執行](/docs/self-hosting/containers/)。映像檔不包含程式開發代理程式，因此您必須自行新增。
 - **從原始碼建置：**\ 所需工具與建置命令列於 [CONTRIBUTING.md](https://github.com/leapmux/leapmux/blob/main/CONTRIBUTING.md)。
 
 ## 如果發生問題 {#if-something-goes-wrong}

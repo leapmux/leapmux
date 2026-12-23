@@ -12,7 +12,7 @@ Esta página explica cómo enviar mensajes y archivos a un agente, cómo detener
 
 ## Enviar un mensaje {#send-a-message}
 
-El composer es el cuadro de mensaje situado debajo del chat. Escriba su mensaje y presione `⌘Enter` / `Ctrl+Enter`, o haga clic en **Send**. El agente inicia un turno: el trabajo que va desde el mensaje de usted hasta la última respuesta del agente.
+El composer es el campo de mensaje situado debajo del chat. Escriba su mensaje y presione `⌘Enter` / `Ctrl+Enter`, o haga clic en **Send**. El agente inicia un turno: el trabajo que va desde el mensaje de usted hasta la última respuesta del agente.
 
 - El composer da formato al texto Markdown mientras usted escribe, como `**bold**`, listas y bloques de código. `Enter` inicia una línea nueva.
 - Para enviar solo con `Enter`, abra el menú **+** del composer y desactive **Send with ⌘⏎** (**Send with Ctrl+⏎** en Windows y Linux). La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) enumera todas las teclas del composer.
@@ -30,7 +30,7 @@ Use uno de estos métodos:
 
 El texto y los archivos de un mismo mensaje pueden sumar como máximo 10 MiB, con un máximo de 100 archivos. Un agente puede tener un límite menor. LeapMux le avisa cuando el agente no puede leer un tipo de archivo. La [matriz de funciones](/docs/reference/agent-feature-matrix/) muestra qué agentes leen archivos de texto, imágenes, PDF y otros archivos.
 
-### Cómo lee un agente un PDF {#how-an-agent-reads-a-pdf}
+### Cómo leen los agentes un PDF {#how-an-agent-reads-a-pdf}
 
 Algunos agentes, como Codex, no pueden recibir un PDF. Para estos agentes, LeapMux guarda el PDF en la máquina del agente y le indica la ruta. Después, el agente abre el archivo con sus propias herramientas, y es posible que le pida permiso a usted.
 
@@ -44,7 +44,7 @@ LeapMux guarda el archivo en `.leapmux/uploads/pdfs/`, en la raíz del worktree 
 
 Haga clic en **Interrupt** en el composer. El agente detiene su turno, y el chat y los archivos modificados quedan como están. Mientras el agente espera su aprobación, la misma acción está en el botón cuadrado de la esquina de la solicitud de aprobación.
 
-Una interrupción también pausa la cola del agente, para que ningún mensaje en espera inicie un turno nuevo. Durante la pausa, el botón **Send** muestra **Queue**, y los mensajes nuevos también esperan. Haga clic en **Resume**, encima del composer, para enviar los mensajes en espera.
+Una interrupción también pausa la cola del agente, para que ningún mensaje en espera inicie un turno nuevo. Durante la pausa, el botón **Send** muestra **Queue**, y los mensajes nuevos también quedan en espera. Haga clic en **Resume**, encima del composer, para enviar los mensajes en espera.
 
 Si el agente continúa, vuelva a hacer clic en **Interrupt**. Si eso no sirve, [reinicie el agente](/docs/agents/restart-and-fork/). La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) compara una interrupción con las demás formas de detener un agente.
 
@@ -55,7 +55,7 @@ El chat muestra cada mensaje del agente y cada llamada a una herramienta con su 
 Sitúe el puntero sobre un mensaje o una llamada a una herramienta para ver sus botones, o haga clic con el botón derecho para abrir un menú:
 
 - **Expand** muestra completa una salida larga, que al principio aparece contraída.
-- **Quote** pone el texto en el composer para que pueda responder a él.
+- **Quote** pone el texto en el composer para que pueda responder a ese texto.
 - **Copy Markdown** copia el texto de un mensaje.
 - **Copy Raw JSON** copia los datos originales del agente.
 
@@ -63,7 +63,7 @@ Para ir a un prompt o a un error, consulte [Encontrar un punto en un chat largo]
 
 ### Imágenes y diagramas {#images-and-diagrams}
 
-Una imagen del resultado de una herramienta, como una captura de pantalla, se muestra en el chat. Haga clic en ella para abrirla en su propia pestaña, donde puede acercarla o alejarla. En lugar de una imagen de más de 5,25 MiB, se muestra un marcador de posición. LeapMux no carga una imagen desde una dirección web. Muestra un enlace.
+Una imagen del resultado de una herramienta, como una captura de pantalla, se muestra en el chat. Haga clic en ella para abrirla en su propia pestaña, donde puede acercarla o alejarla. En lugar de una imagen de más de 5,25 MiB, se muestra un marcador de posición. LeapMux no carga imágenes desde direcciones web. Muestra un enlace.
 
 Puede pedir a un agente un diagrama o una tabla en el chat. Consulte [Artifacts](/docs/workspace/artifacts/) para saber cómo abrirlos, citarlos o conservarlos.
 
@@ -98,7 +98,7 @@ La página [Permisos y aprobaciones](/docs/agents/permissions/) explica el modo,
 
 El nivel de esfuerzo determina cuánto piensa el modelo antes de responder. Un agente nuevo usa el nivel de su propia configuración. En ese caso, la barra de estado muestra, por ejemplo, **Low (configured)**, o **Configured** cuando el agente no indica ningún nivel. Cuando usted cambia esa configuración, el agente la sigue.
 
-Cuando elige un nivel, ese nivel se mantiene. **Auto** también es una elección: usa el nivel de esfuerzo predeterminado del modelo, y no el nivel de su configuración. Pi y Oh My Pi dan a **Auto** un significado propio, que explican sus [páginas](/agents/). Si cambia a un modelo que no tiene el nivel elegido, la configuración del agente vuelve a decidir.
+Cuando elige un nivel, ese nivel se mantiene. **Auto** también es una opción: usa el nivel de esfuerzo predeterminado del modelo, y no el nivel que usted configuró. Pi y Oh My Pi dan a **Auto** un significado propio, que explican sus [páginas](/agents/). Si cambia a un modelo que no tiene el nivel elegido, la configuración del agente vuelve a decidir.
 
 ## Usar la línea de comandos {#use-the-command-line}
 

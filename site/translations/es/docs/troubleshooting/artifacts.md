@@ -79,7 +79,7 @@ No aparece el botón **Run Preview**, o la vista previa se detiene con un mensaj
 
 **Causa:** La página no tiene ningún script, o usa algo que la vista previa aislada no admite. Algunos ejemplos son un canvas, un archivo externo y un documento muy grande.
 
-**Solución:** Lea el mensaje situado encima de la vista previa. Después, haga clic en **Open in Offline Browser Tab** para ver la página en un navegador real sin conexión a la red. Para corregir la página, abra su **Source**.
+**Solución:** Lea el mensaje situado encima de la vista previa. Después, haga clic en **Open in Offline Browser Tab** para ver la página en un navegador real sin conexión a la red. Para corregir la página, abra la vista **Source**.
 
 ## Un PDF no se muestra {#a-pdf-does-not-show}
 

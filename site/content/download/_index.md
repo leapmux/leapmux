@@ -80,7 +80,7 @@ docker run -d --name leapmux \
 
 Open `http://127.0.0.1:4327`, and create the administrator account. The first person who opens a new installation gets this account, so create it before you let other computers connect.
 
-The image holds no coding agent, so LeapMux shows "No agents available" until you add one. [Run in a Container](/docs/self-hosting/containers/) explains how, and it covers updates, users, and a server for a team.
+The image holds no coding agent, so LeapMux shows "No agents available" until you add one. [Run in a Container](/docs/self-hosting/containers/) explains how, and it covers updates, the user of the container, and a server for a team.
 
 ## Next steps
 

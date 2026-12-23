@@ -10,7 +10,7 @@ Diese Seite zeigt die häufigsten Aufgaben eines Administrators. Alle verwenden 
 
 Einen Teil dieser Aufgaben können Sie auch in der App erledigen: Unter **Preferences → Administration** ändern Sie die Einstellungen des Hubs und seine [Hub-weiten Apps](/docs/self-hosting/app-authorization/). Für Konten, Sitzungen, Worker anderer Personen, Token und Anmeldeanbieter benötigen Sie die Befehle auf dieser Seite.
 
-Wenn der Hub nicht startet oder wenn sich kein Administrator anmelden kann, verwenden Sie stattdessen die Seite [Zugriff wiederherstellen](/docs/self-hosting/recover/). Wie Sie auf einem neuen Hub den ersten Administrator erhalten, beschreibt der Abschnitt [Den ersten Administrator erstellen](/docs/self-hosting/recover/#create-the-first-administrator).
+Wenn der Hub nicht startet oder wenn sich kein Administrator anmelden kann, verwenden Sie stattdessen die Seite [Zugriff wiederherstellen](/docs/self-hosting/recover/). Wie Sie auf einem neuen Hub den ersten Administrator anlegen, beschreibt der Abschnitt [Den ersten Administrator erstellen](/docs/self-hosting/recover/#create-the-first-administrator).
 
 ## Anmelden {#sign-in}
 
@@ -67,7 +67,7 @@ Ein Secret geben Sie mit `set-secret` an. Der Hub verschlüsselt es, und kein Be
 leapmux admin settings set-secret smtp '{"password": "<password>"}'
 ```
 
-`leapmux admin settings reset <key>` stellt den Standardwert wieder her. Die Antwort jedes Befehls zeigt, ob die Änderung sofort (`hot`) oder nach einem Neustart (`restart`) wirksam wird. Die [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/) führt jeden Schlüssel auf.
+`leapmux admin settings reset <key>` stellt den Standardwert wieder her. Die Ausgabe jedes Befehls zeigt, ob die Änderung sofort (`hot`) oder nach einem Neustart (`restart`) wirksam wird. Die [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/) führt jeden Schlüssel auf.
 
 ## Ein Konto erstellen {#create-an-account}
 
@@ -127,7 +127,7 @@ Folgen Sie bei einem Diebstahl dem Abschnitt [Ein Gerät wurde gestohlen](/docs/
 
 Ein Skript, zum Beispiel ein CI-Job, kann sich nicht mit einem Browser anmelden. Ein Administrator stellt dafür mit `leapmux admin api-token issue` ein Token aus.
 
-Die Befehle finden Sie unter [Ein Token erstellen](/docs/guides/run-in-ci/#1-create-a-token) auf der Seite „Agents aus der CI heraus starten“. Sie eignen sich für jedes Skript, wenn Sie das Konto, den Namen und die Berechtigungen anpassen. Sie verwenden eine eigene Anmeldung, weil `leapmux-admin` nur `admin:`-Berechtigungen hat und eine Anmeldung kein Token ausstellen kann, das mehr erlaubt als sie selbst.
+Die Befehle finden Sie unter [Ein Token erstellen](/docs/guides/run-in-ci/#1-create-a-token) auf der Seite „Agents aus der CI heraus starten“. Diese Befehle eignen sich für jedes Skript, wenn Sie das Konto, den Namen und die Berechtigungen anpassen. Die Befehle verwenden eine eigene Anmeldung, weil `leapmux-admin` nur `admin:`-Berechtigungen hat und eine Anmeldung kein Token ausstellen kann, das mehr erlaubt als sie selbst.
 
 Es gelten diese Regeln:
 
@@ -136,7 +136,7 @@ Es gelten diese Regeln:
 - **Berechtigungen:** Erlauben Sie nur, was das Skript benötigt. Die Seite [App-Autorisierung](/docs/self-hosting/app-authorization/) erklärt jede Berechtigung. Ohne `--scope` erhält das Token alle Berechtigungen außer den `admin:`-Berechtigungen und `worker:setup`.
 - **Verwendung:** Das Skript meldet sich mit `leapmux auth login --hub <url> --with-token` an. Dieser Befehl liest das Token von der Standardeingabe.
 - **Ende:** Das Skript darf `leapmux auth logout` nicht ausführen, weil dieser Befehl das Token auf dem Hub ungültig macht.
-- **Verwaltung:** Planen Sie in einem Skript keine `leapmux admin`-Befehle ein. Sie erfordern eine erhöhte Berechtigung, und die muss eine Person in einem Browser bestätigen. [Sechs dieser Befehle](/docs/security/authentication/#elevation-on-the-command-line) verweigert der Hub für jedes Diensttoken.
+- **Verwaltung:** Planen Sie in einem Skript keine `leapmux admin`-Befehle ein. Diese Befehle erfordern eine erhöhte Berechtigung, und die muss eine Person in einem Browser bestätigen. [Sechs dieser Befehle](/docs/security/authentication/#elevation-on-the-command-line) verweigert der Hub für jedes Diensttoken.
 
 Wenn der Hub E-Mails senden kann, erhält der Inhaber des Kontos zu jedem neuen Token eine Nachricht.
 

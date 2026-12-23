@@ -60,15 +60,15 @@ leapmux admin idp add --type oidc --name "Example SSO" \
 {{< /tabs >}}
 
 4. Copie o ID que o comando exibe.
-5. No provedor, defina o endereço de callback com este valor, com o seu nome de host e o ID:
+5. No provedor, defina o endereço de callback como este valor, com o seu nome de host e o ID:
 
    ```text
    https://hub.example.com/auth/idp/<provider-id>/callback
    ```
 
-6. Abra a página de login do seu Hub em uma janela privada do navegador. Ela mostra um botão para o provedor. Clique nele e faça login como uma pessoa que tem uma conta no Hub ou, se o cadastro estiver aberto, como uma pessoa nova.
+6. Abra a página de login do seu Hub em uma janela privada do navegador. Ela mostra um botão para o provedor. Clique nele e faça login como uma pessoa que tem uma conta no Hub ou, se o cadastro estiver aberto, como uma pessoa que ainda não tem conta.
 
-O provedor funciona imediatamente, sem uma reinicialização do Hub.
+O provedor funciona imediatamente, sem reiniciar o Hub.
 
 Para o Google, a Apple e o OIDC, o Hub primeiro lê `<issuer-url>/.well-known/openid-configuration`. Por isso, o Hub precisa de acesso a esse endereço, inclusive mais tarde.
 
@@ -100,8 +100,8 @@ O Hub recusa um login sem um endereço de e-mail verificado. Um provedor OpenID 
 | | `--trust-email=true` | `--trust-email=false` |
 | --- | --- | --- |
 | A pessoa tem uma conta com o mesmo endereço verificado | O Hub vincula o provedor a essa conta e faz o login da pessoa. | O Hub não vincula a conta. |
-| A pessoa é nova, e o cadastro está aberto | A pessoa escolhe um nome de usuário. O endereço da nova conta é considerado verificado. | A pessoa escolhe um nome de usuário. Se o Hub puder enviar e-mails, a pessoa precisará confirmar o endereço. |
-| A pessoa é nova, e o cadastro está fechado | O Hub recusa o login. | O Hub recusa o login. |
+| A pessoa ainda não tem conta, e o cadastro está aberto | A pessoa escolhe um nome de usuário. O endereço da nova conta é considerado verificado. | A pessoa escolhe um nome de usuário. Se o Hub puder enviar e-mails, a pessoa precisará confirmar o endereço. |
+| A pessoa ainda não tem conta, e o cadastro está fechado | O Hub recusa o login. | O Hub recusa o login. |
 
 {{< callout type="warning" >}}
 Use `--trust-email=true` somente para um provedor que realmente verifica os endereços de e-mail, como o da sua própria empresa. Com um provedor que não faz isso, ou em que qualquer pessoa pode criar uma organização, um estranho pode informar o endereço de outra pessoa e entrar na conta dela.
@@ -141,7 +141,7 @@ Isso exclui todos os vínculos entre uma conta e o provedor. Um novo provedor co
 leapmux admin idp remove <provider-id>
 ```
 
-O Hub se recusa a removê-lo quando uma pessoa não tem outra forma de fazer login. Primeiro, dê uma senha a cada uma dessas pessoas com [`leapmux admin user reset-password`](/docs/self-hosting/admin-cli/#reset-a-password). Com `--force`, o comando remove o provedor mesmo assim, e essas pessoas ficam sem acesso até que recuperem a conta ou você redefina a senha delas.
+O Hub se recusa a remover o provedor quando uma pessoa não tem outra forma de fazer login. Primeiro, dê uma senha a cada uma dessas pessoas com [`leapmux admin user reset-password`](/docs/self-hosting/admin-cli/#reset-a-password). Com `--force`, o comando remove o provedor mesmo assim, e essas pessoas ficam sem acesso até que recuperem a conta ou você redefina a senha delas.
 
 ## Se algo der errado {#if-something-goes-wrong}
 
@@ -169,8 +169,8 @@ Para o Google e a Apple, omita `--issuer-url`.
 
 Nenhuma conta tem o endereço de e-mail verificado dessa pessoa, e o cadastro está fechado. Escolha uma destas soluções. Para as duas últimas, o provedor precisa de `--trust-email=true`, e, com isso, o Hub vincula a conta no próximo login.
 
-- **Para todas as pessoas novas:** Abra o cadastro com `leapmux admin settings set signup_enabled true`.
-- **Para uma única pessoa nova:** Crie uma conta com `leapmux admin user create <username> --email <address> --email-verified`.
+- **Para qualquer pessoa sem conta:** Abra o cadastro com `leapmux admin settings set signup_enabled true`.
+- **Para uma única pessoa sem conta:** Crie uma conta com `leapmux admin user create <username> --email <address> --email-verified`.
 - **Para uma conta sem endereço de e-mail,** como a do primeiro administrador criada com `leapmux recover create-admin`: Adicione o endereço com `leapmux admin user update <user> --email <address> --email-verified true`.
 
 ### A página informa que o provedor não retornou um endereço de e-mail {#the-page-says-that-the-provider-did-not-return-an-email-address}
@@ -187,6 +187,6 @@ O Hub em execução não conhece a nova chave. Reinicie o Hub. A seção [Rotaci
 
 ## Páginas relacionadas {#related}
 
-- [Conta e aplicativos conectados](/docs/preferences/account/) mostra o login do ponto de vista do usuário.
-- [Administrar um Hub em execução](/docs/self-hosting/admin-cli/) contém os comandos para contas e configurações.
-- [Autorização de aplicativos](/docs/self-hosting/app-authorization/) trata da outra direção: programas que usam uma conta do seu Hub.
+- A página [Conta e aplicativos conectados](/docs/preferences/account/) mostra o login do ponto de vista do usuário.
+- A página [Administrar um Hub em execução](/docs/self-hosting/admin-cli/) contém os comandos para contas e configurações.
+- A página [Autorização de aplicativos](/docs/self-hosting/app-authorization/) trata da outra direção: programas que usam uma conta do seu Hub.

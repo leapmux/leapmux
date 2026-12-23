@@ -1,22 +1,22 @@
 ---
 title: "管理 Worker"
-description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，以及以管理員身分列出所有 Worker。"
+description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
 
-Worker 是機器上的 LeapMux 程式，負責在該機器上執行代理程式與終端機。另外兩頁適用於機器的使用者：如需在應用程式中註冊機器的方式，請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/)；如需 **Workers** 清單的說明，請參閱[您的機器（Worker）](/docs/machines/workers/)。
+Worker 是機器上的 LeapMux 程式，負責在該機器上執行代理程式與終端機。另外兩頁適用於機器的使用者：如需在應用程式中註冊機器的說明，請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/)；如需 **Workers** 清單的說明，請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
-下列三項事實有助於您進行規劃：
+規劃時，請先了解下列三點：
 
-- **Worker 會主動連線至 Hub。**\ 沒有任何項目會連線至 Worker，因此機器不需要開啟連接埠。Worker 可以在防火牆後方與私人網路中運作。
+- **Worker 會主動連線至 Hub。**\ 不會有任何連線連入 Worker，因此機器不需要開放連接埠。Worker 可以在防火牆後方與私人網路中運作。
 - **一個 Worker 只屬於一個帳號，**\ 也就是建立其註冊金鑰的帳號。其他使用者都無法使用該 Worker，即使是管理員也一樣。在團隊中，每個人各自註冊自己的 Worker。
 - **代理程式以 Worker 的作業系統帳號執行。**\ 代理程式可以讀取並變更此帳號能存取的所有內容。請使用獨立的帳號，該帳號不得為 `root`，且無法在不輸入密碼的情況下使用 `sudo`。如需檢查方式的說明，請參閱[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)。
 
-LeapMux Desktop 與 `leapmux up` 都自帶 Worker，該 Worker 不需要註冊。
+LeapMux Desktop 與 `leapmux up` 都內建 Worker，該 Worker 不需要註冊。
 
 ## 透過指令碼註冊 {#register-from-a-script}
 
@@ -29,9 +29,9 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **金鑰**只能使用一次，有效時間為 5 分鐘。`--registration-key-stdin` 會從標準輸入讀取金鑰，因此金鑰不會出現在處理程序清單中，也不會出現在 shell 的歷程記錄中。
+- **金鑰**只能使用一次，有效期間為 5 分鐘。`--registration-key-stdin` 會從標準輸入讀取金鑰，因此金鑰不會出現在處理程序清單中，也不會出現在 shell 的歷程記錄中。
 - **第二個命令**會安裝並啟動服務。`--yes` 表示同意安裝服務。在 macOS 與 Linux 上，`sudo` 仍可能要求輸入密碼，而 `ssh -t` 可讓您輸入密碼。
-- **如果 `ssh` 找不到**機器上的 `leapmux`，請寫出程式的完整路徑。
+- **如果 `ssh` 找不到**機器上的 `leapmux`，請指定程式的完整路徑。
 
 接著使用 `leapmux worker ping name:build-box` 檢查連線。如果第一個命令顯示錯誤，請參閱[註冊失敗時](/docs/machines/outbound-worker/#when-registration-fails)。
 
@@ -59,11 +59,11 @@ Worker 會將下列檔案存放在資料目錄中，預設為 `~/.local/share/le
 
 如果您使用其他資料目錄，狀態目錄則為 `~/.local/state/leapmux/instances/<hash>`。`leapmux daemon worker status` 會顯示記錄檔的路徑，您可以藉此找到該目錄。
 
-如需建立備份的方式，請參閱[升級、備份與移除](/docs/self-hosting/upgrade-backup-remove/)。
+如需建立備份的說明，請參閱[升級、備份與移除](/docs/self-hosting/upgrade-backup-remove/)。
 
 ## 將 Worker 移至其他 Hub {#move-a-worker-to-another-hub}
 
-變更 Hub 的位址，或為 Worker 提供新的金鑰時，也採用相同的步驟。Worker 會成為新的 Worker，舊的分頁不會隨之移動。其代理程式與 shell 都會結束。
+變更 Hub 的位址，或為 Worker 更換新的金鑰時，也採用相同的步驟。此 Worker 之後會被視為全新的 Worker，舊的分頁不會移轉過去。Worker 上的代理程式與 shell 都會結束。
 
 請先在新的 Hub 上[建立註冊金鑰](/docs/machines/outbound-worker/#get-the-commands)，然後在機器上執行下列命令：
 
@@ -74,7 +74,7 @@ leapmux daemon worker register --hub https://new-hub.example.com --registration-
 leapmux daemon worker start
 ```
 
-`deregister` 必須能夠連線至舊的 Hub。如果舊的 Hub 已不存在，或該 Hub 不認得此 Worker，請刪除資料目錄中的 `credentials.json`，以取代第二個命令。如果舊的 Hub 仍顯示此 Worker，也請在該 Hub 上移除。
+`deregister` 必須能夠連線至舊的 Hub。如果舊的 Hub 已不存在，或該 Hub 不認得此 Worker，請不要執行第二個命令，改為刪除資料目錄中的 `credentials.json`。如果舊的 Hub 仍顯示此 Worker，也請在該 Hub 上移除。
 
 ## 移除 Worker {#remove-a-worker}
 
@@ -97,15 +97,15 @@ leapmux daemon worker start
 
 Worker 可以[透過 SSH](/docs/machines/ssh-hosts/) 連線至其他機器。此時，Worker 會使用自己的作業系統帳號的 SSH 金鑰與 SSH 設定。Hub 絕不會執行 `ssh`，也不會儲存 SSH 金鑰或這些機器的清單。
 
-若要在 Worker 上禁止此功能，請以 `--ssh-enabled=false` 啟動 Worker，或在其設定檔中加入 `ssh_enabled: false`。
+若要在 Worker 上停用此功能，請以 `--ssh-enabled=false` 啟動 Worker，或在其設定檔中加入 `ssh_enabled: false`。
 
-| Worker | 是否連線至其他機器 | 是否可以變更 |
+| Worker | 是否可連線至其他機器 | 是否可以變更 |
 | --- | --- | --- |
 | 您註冊的 Worker | 是 | 是，使用 `ssh_enabled` |
 | `solo` 或 `dev` 的 Worker，以及 LeapMux Desktop 的 Worker | 是 | 否 |
 | LeapMux 透過 SSH 啟動的 Worker | 否 | 否 |
 
-若要使用其他 SSH 檔案，請設定變數 `LEAPMUX_SSH_CONFIG` 與 `LEAPMUX_SSH_KNOWN_HOSTS`。在沒有網際網路的網路中，`LEAPMUX_SSH_WORKER_BINARY` 用來指定 LeapMux 要複製到其他機器的程式。如需這些變數的清單，請參閱 [CLI 參考資料](/docs/reference/cli-reference/)。對於背景服務，請將這些變數寫入服務的[環境檔案](/docs/self-hosting/services/)。
+若要使用其他 SSH 檔案，請設定變數 `LEAPMUX_SSH_CONFIG` 與 `LEAPMUX_SSH_KNOWN_HOSTS`。在無法存取網際網路的環境中，`LEAPMUX_SSH_WORKER_BINARY` 用來指定 LeapMux 要複製到其他機器的程式。如需這些變數的清單，請參閱 [CLI 參考資料](/docs/reference/cli-reference/)。對於背景服務，請將這些變數寫入服務的[環境檔案](/docs/self-hosting/services/)。
 
 ## Worker 如何維持連線 {#how-a-worker-keeps-its-connection}
 

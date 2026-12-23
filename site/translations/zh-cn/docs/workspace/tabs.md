@@ -51,11 +51,11 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 | --- | --- |
 | **Close Tab** | 智能体仍在工作，或者终端中仍有程序在运行。 |
 | **Close Last Tab** | 该标签页是某个 worktree 的最后一个标签页，或者是某个分支的最后一个标签页，并且该分支上的工作成果可能会丢失。请参阅[关闭 checkout 的最后一个标签页](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout)。 |
-| **Close Tabs** | 该标签页有[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)，或者您关闭了包含标签页的 tile。 |
+| **Close Tabs** | 该标签页有[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)，或者您要关闭包含标签页的 tile。 |
 
 {{< screenshot src="busy-tab-close-dialog" alt="Close Tab 对话框，文字为“This agent is still working. Closing the tab stops it.”，并有 Cancel 和 Close Anyway 按钮" caption="在停止正在工作的智能体之前，LeapMux 会先询问。" >}}
 
-在前两个对话框中，**Close Anyway** 需要再次点击才会执行，以免意外关闭标签页。
+在前两个对话框中，点击 **Close Anyway** 后还需再点一次确认，以免意外关闭标签页。
 
 无法关闭已归档 workspace 中的标签页。请先取消归档该 workspace。
 
@@ -66,7 +66,7 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 - 打开标签栏的箭头菜单，然后选择 **Reopen Closed Tab**。
 - 右键点击标签页，然后选择 **Reopen Closed Tab**。
 - 按 `⇧⌘T` / `Ctrl+Shift+T`。网页浏览器会保留此按键供自己使用，因此请在浏览器中使用菜单。
-- 关闭标签页后，点击显示 5 秒的提示消息中的 **Undo**。只有在未显示对话框而直接关闭标签页时，LeapMux 才会显示此消息。
+- 关闭标签页后，会显示一条持续 5 秒的提示消息，点击其中的 **Undo**。只有在未显示对话框而直接关闭标签页时，LeapMux 才会显示此消息。
 
 再次执行此操作，可以重新打开在它之前关闭的标签页。每个浏览器都有自己的列表：每个 workspace 最近关闭的 20 个标签页，最多保留 30 天。
 
@@ -97,9 +97,9 @@ source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 
 请按以下顺序检查可能的原因：
 
-1. **标签页在另一个 workspace 中。**\ 请在左侧边栏中其他 workspace 的下方查找。
+1. **标签页在另一个 workspace 中。**\ 请在左侧边栏中查看其他 workspace 下列出的标签页。
 2. **标签页在另一个 tile 或浮动窗口中。**\ 点击侧边栏中该标签页所在的行，即可转到该标签页。
-3. **您关闭了标签页。**\ 在关闭该标签页的设备上选择 **Reopen Closed Tab**。如果是智能体或脚本关闭了标签页，则它不在列表中。请在相同的文件夹中启动新的智能体，并[恢复其会话](/docs/agents/restart-and-fork/)。
+3. **您关闭了标签页。**\ 在关闭该标签页的设备上选择 **Reopen Closed Tab**。如果是智能体或脚本关闭了标签页，则它不在列表中。请在相同的文件夹中启动新的智能体，并[恢复原智能体的会话](/docs/agents/restart-and-fork/)。
 4. **workspace 已归档。**\ 请在 **Archived** 分区中查找该 workspace，并取消归档。
 
 ### 标签页所在的机器处于离线状态 {#the-machine-of-a-tab-is-offline}

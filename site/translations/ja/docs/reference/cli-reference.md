@@ -3,7 +3,7 @@ title: "CLIリファレンス"
 description: "すべてのleapmuxコマンドに共通する内容を調べられます。短縮名、グローバルフラグ、終了コード、Hubを見つける方法、環境変数、使用するファイルを掲載しています。"
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 このページには、すべての`leapmux`コマンドに共通する内容を掲載しています。個々のコマンドの引数とフラグについては、「[コマンドリファレンス](/docs/reference/commands/)」を参照してください。コマンドの使い方を学ぶには、「[コマンドラインを使う](/docs/cli/cli-guide/)」から始めてください。
@@ -30,8 +30,8 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 
 | フラグ | デフォルト | 機能 |
 |---|---|---|
-| `--hub <url>` | 「[Hubの決定順序](#hub-resolution-order)」を参照 | このHubを使用します。 |
-| `--ssh <target>` | なし | このマシンを[SSH経由で](/docs/cli/remote-commands/)使用します。保存済みのホスト、`~/.ssh/config`のホスト、`user@host[:port]`、`ssh://…`のいずれかを指定します。 |
+| `--hub <url>` | 「[Hubの決定順序](#hub-resolution-order)」を参照 | 指定したHubを使用します。 |
+| `--ssh <target>` | なし | 指定したマシンを[SSH経由で](/docs/cli/remote-commands/)使用します。保存済みのホスト、`~/.ssh/config`のホスト、`user@host[:port]`、`ssh://…`のいずれかを指定します。 |
 | `--via-worker <worker>` | コマンドが選択 | `ssh`を実行するWorkerを選択します。 |
 | `--json` | 無効 | 結果ごとに1行のJSONを出力します。 |
 | `--format <format>` | `text` | `text`、`json`、`ndjson`、`tsv`のいずれかです。 |
@@ -42,7 +42,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | `--color <when>` | `auto` | `auto`、`always`、`never`のいずれかです。 |
 | `-v`、`--version` | | プログラムのバージョンを出力します。このフラグを使えるのは、`leapmux`自体だけです。 |
 
-`--quiet`を、`--json`または`--format`と組み合わせないでください。これらのフラグの一部を拒否するコマンドもあります。該当するコマンドは、「[コマンドリファレンス](/docs/reference/commands/)」に記載しています。
+`--quiet`を、`--json`または`--format`と組み合わせないでください。これらのフラグの一部を受け付けないコマンドもあります。該当するコマンドは、「[コマンドリファレンス](/docs/reference/commands/)」に記載しています。
 
 `leapmux version`は、HubとWorkerのバージョンも出力します。
 
@@ -75,25 +75,25 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | 終了コード | エラーの`code` | 意味 | 対処 |
 |---|---|---|---|
 | 0 | | 成功しました。 | そのまま続けてください。 |
-| 1 | `invalid_argument`、`conflict`、`internal`、`version_mismatch` | Hub、Worker、または事前の確認がリクエストを拒否したか、そこで何らかの処理が失敗しました。 | メッセージを読んでください。`conflict`の場合は、現在の状態を確認してください。同じ`--request-id`を異なるメッセージに使用した場合も、`conflict`になります。 |
-| 2 | `usage` | コマンドラインが誤っているか、必要な選択が不足しています。LeapMuxは何も送信していません。 | コマンドを修正してください。 |
+| 1 | `invalid_argument`、`conflict`、`internal`、`version_mismatch` | HubやWorker、または事前の確認でリクエストが拒否されたか、処理が失敗しました。 | メッセージを読んでください。`conflict`の場合は、現在の状態を確認してください。同じ`--request-id`を異なるメッセージに使用した場合も、`conflict`になります。 |
+| 2 | `usage` | コマンドラインが誤っているか、選択が必要な項目が指定されていません。LeapMuxは何も送信していません。 | コマンドを修正してください。 |
 | 3 | `not_logged_in`、`permission_denied` | 有効なサインインがないか、権限が不足しています。 | もう一度サインインするか、より多くの権限を持つトークンを使用してください。 |
 | 4 | `not_found`、`ambiguous_target` | 一致する対象がないか、2つ以上あります。 | IDを使用してください。 |
 | 5 | `self_target_refused`、`tab_busy_refused` | 実行すると、コマンド自身のタブを閉じるか、実行中の作業を停止することになります。 | 待つか、メッセージに示されたフラグを指定してください。 |
 | 5 | `agent_waiting` | エージェントが回答を待っているため、メッセージは送信されませんでした。 | `leapmux agent requests`を実行してください。 |
 | 5 | `browser_refused` | Workerが`browser`コマンドを拒否しました。 | メッセージで理由を確認してください。 |
 | 5 | `conflict` | `git branch delete`または`worktree remove`: 削除すると、コミットまたは未コミットの変更が失われます。 | 作業内容を残すか、内容を確認してから`--force`を指定してください。 |
-| 5 | `conflict` | `file put`または`file get`: 宛先がすでに存在します。`worker exec`: ステータスファイルがすでに存在します。`worktree preview`または`verify`: checkoutが変更されたか、`--allow-transfer`が指定されていません。`worktree overlap --fail-on conflict`: 一部のマージをテストできませんでした。`worktree forget`: 実行がまだ続いている可能性があります。 | 別のファイルを選択するか、メッセージで求められている判断をしてください。 |
+| 5 | `conflict` | `file put`または`file get`: コピー先がすでに存在します。`worker exec`: ステータスファイルがすでに存在します。`worktree preview`または`verify`: checkoutが変更されたか、`--allow-transfer`が指定されていません。`worktree overlap --fail-on conflict`: 一部のマージをテストできませんでした。`worktree forget`: 実行がまだ続いている可能性があります。 | 別のファイルを選択するか、メッセージで求められている判断をしてください。 |
 | 6 | `timeout`、`not_found`、`conflict`、またはエラーなし | 条件が満たされる前に、待機が終了しました。`not_found`の場合は、タブが閉じられたか、誰かがメッセージを削除しました。`conflict`の場合は、スキーマに一致する返信がありませんでした。 | エージェントまたはターミナルを確認してください。 |
 | 7 | `worker_offline`、`unavailable` | HubまたはWorkerを現在利用できません。`retryable`は`true`です。 | 後でもう一度試してください。 |
 | 7 | | `worktree overlap`、`verify`、`cancel`: 結果が、すべてのcheckoutまたはマシンを網羅していません。 | 結果に示された対象範囲を確認してください。 |
-| 8 | | `daemon <mode> status`だけ: サービスが停止しています。 | |
+| 8 | | `daemon <mode> status`の場合のみ: サービスが停止しています。 | |
 | 130 | | `Ctrl+C`が押されました。この場合、`leapmux events`は0で終了します。 | |
 
 次の2つのコマンドは、ほかのコードを返します。
 
 - `worker exec`は、実行したプログラムの終了コードで終了します。`--json`を付けた場合は、プログラムが失敗すると1で終了します。
-- `daemon <mode> status`は、サービスが動作していれば0で終了します。WorkerがHubに現在接続されていない場合も同じです。サービスが失敗したか、応答しない場合は1で終了します。
+- `daemon <mode> status`は、サービスが動作していれば0で終了します。WorkerがHubに現在接続されていない場合も同じです。サービスの起動や実行に失敗したか、応答しない場合は1で終了します。
 
 また、`browser`コマンドは、Workerがブラウザーをダウンロードしている間と、正常に動作するブラウザーがWorkerにない場合にも、7で終了します。
 
@@ -103,7 +103,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 
 | 順序 | 指定元 | 備考 |
 |---|---|---|
-| 1 | `--hub <url>` | タブの中でも使用できます。ただし、タブの中では`browser`、`artifact publish`、`artifact revise`がこのフラグを拒否し、`admin`は動作しません。 |
+| 1 | `--hub <url>` | タブの中でも使用できます。ただし、タブの中では`browser`、`artifact publish`、`artifact revise`はこのフラグを受け付けず、`admin`は動作しません。 |
 | 2 | タブ | `LEAPMUX_CONTROL_SOCK`が、タブの中のコマンドをそのWorkerに接続します。 |
 | 3 | `LEAPMUX_HUB` | |
 | 4 | 保存済みのHub | `leapmux context use --hub <url>`または`leapmux auth use <url>`で保存します。 |
@@ -124,7 +124,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 4. `leapmux context use --ssh <host>`または`leapmux context use --worker <worker>`で保存したマシン
 5. オンラインの自分のWorkerが1つだけの場合は、そのWorker
 
-`file put`と`file get`では、常に`--worker`または`--ssh`の指定が必要です。`agent search`と`usage`は、Workerを指定しない場合、オンラインの自分のWorkerをすべて読み取ります。
+`file put`と`file get`では、常に`--worker`または`--ssh`の指定が必要です。`agent search`と`usage`は、Workerを指定しない場合、ユーザーのWorkerのうち、オンラインになっているものすべてから読み取ります。
 
 ## ローカルサービス {#local-services}
 
@@ -143,7 +143,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | `daemon worker register` | このコンピューターをWorkerとして登録します。起動はしません。 |
 | `daemon worker deregister` | このコンピューターにある、停止中のWorkerの登録を削除します。 |
 | `daemon worker cross-worker-pins` | このWorkerが保存した、ほかのWorkerの鍵の一覧表示と削除を行います。 |
-| `daemon worker browser` | ブラウザータブ用のブラウザーをインストールし、確認します。 |
+| `daemon worker browser` | ブラウザータブ用のブラウザーのインストールと確認を行います。 |
 
 ### `status --json` {#status---json}
 
@@ -169,7 +169,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | コマンド | 対象のWorker | 実行する場所 |
 |---|---|---|
 | `leapmux daemon worker deregister` | このコンピューターのWorker | Workerを停止した後、そのコンピューターで実行します。保存済みの認証情報も削除しますが、会話は残します。 |
-| `leapmux worker deregister <worker>` | 自分のWorkerのいずれか | どこでも、自分のサインインで実行できます。 |
+| `leapmux worker deregister <worker>` | 自分のWorkerのいずれか | 自分のアカウントでサインインしていれば、どこからでも実行できます。 |
 | `leapmux admin worker deregister <worker>` | 任意のユーザーのWorker | タブの外で、管理者として実行します。 |
 
 ## 環境変数 {#environment-variables}
@@ -203,12 +203,12 @@ LeapMuxは、各エージェントとターミナルに次の変数を設定し�
 | `LEAPMUX_CONTROL_USER_ID` | すべて | 自分のユーザーID |
 | `LEAPMUX_CONTROL_WORKER_ID` | すべて | タブのWorker |
 | `LEAPMUX_CONTROL_CLI` | すべて（`.AppImage`の場合を除く） | Workerに対応する`leapmux`の絶対パス |
-| `LEAPMUX_CONTROL_WORKING_DIR` | すべて | タブを起動したフォルダー |
+| `LEAPMUX_CONTROL_WORKING_DIR` | すべて | タブを開いたときの作業フォルダー |
 | `LEAPMUX_CONTROL_TAB_ID`、`LEAPMUX_CONTROL_TAB_TYPE` | すべて（Quakeターミナルを除く） | タブのIDと、`agent`または`terminal` |
 | `LEAPMUX_CONTROL_TERMINAL_ID` | ターミナル | ターミナルのID |
 | `LEAPMUX_CONTROL_AGENT_PROVIDER` | エージェント | エージェントの種類。`--provider`のデフォルト値にもなります。 |
 
-タブが、自身を開いたタブの値を受け取ることはありません。
+あるタブから別のタブを開いても、元のタブの値が引き継がれることはありません。
 
 ### Workerの変数 {#variables-of-a-worker}
 
@@ -218,9 +218,9 @@ Workerは、起動時に次の変数を読み取ります。サービスに変�
 |---|---|
 | `LEAPMUX_DEFAULT_SHELL`、`LEAPMUX_SHELLS` | [ターミナルタブのシェル](/docs/workspace/terminals/)を選択します。 |
 | `LEAPMUX_<AGENT>_DEFAULT_MODEL` | モデルを選択しない場合に、新しいエージェントが使うモデルです。`<AGENT>`は、`CLAUDE`、`CODEX`、`COPILOT`、`ANTIGRAVITY`、`GROK`、`MUSE`、`DEVIN`、`OPENCODE`、`COMMANDCODE`、`PI`、`OHMYPI`、`HERMES`、`ZCODE`、`QODER`、`DEEPSEEK_HARNESS`のいずれかです。 |
-| `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | 推論強度を選択しない場合に、新しいエージェントが使う推論強度です。対象は同じエージェントです。Claude Codeでは、モデルも設定または選択した場合にだけ機能します。 |
+| `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | 推論強度を選択しない場合に、新しいエージェントが使う推論強度です。対象のエージェントは、上の行と同じです。Claude Codeでは、モデルも設定または選択した場合にだけ機能します。 |
 | `LEAPMUX_ZCODE_SCRIPT`、`LEAPMUX_ZCODE_NODE` | LeapMuxがZCodeを見つけられない場合に使う、`zcode.cjs`のパスと、それを実行するNode.jsです。 |
-| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | GitHub CLIのログイン情報があるフォルダーの絶対パスです。`leapmux worktree inspect --verbose`は、これを使ってプルリクエストとそのチェックを読み取ります。Workerがこの目的でほかのGitHubログインを使うことはありません。 |
+| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | GitHub CLIのログイン情報があるフォルダーの絶対パスです。`leapmux worktree inspect --verbose`は、これを使ってプルリクエストとそのチェックを読み取ります。Workerがこの目的でほかのGitHubログイン情報を使うことはありません。 |
 
 `ssh`を実行するプログラム（Workerまたは`leapmux`コマンド）は、次の変数も読み取ります。
 
@@ -230,7 +230,7 @@ Workerは、起動時に次の変数を読み取ります。サービスに変�
 | `LEAPMUX_SSH_KNOWN_HOSTS` | 既知のホスト鍵を保存する別のファイルです。 |
 | `LEAPMUX_SSH_WORKER_BINARY` | SSH接続先のマシンにコピーする、このコンピューター上の`leapmux`プログラムです。 |
 | `LEAPMUX_RELEASES_URL` | リリースファイルのHTTPSアドレスです。デフォルトは`https://leapmux.dev/releases`です。 |
-| `LEAPMUX_CHANNEL` | `default`、`stable`、`prerelease`のいずれかです。開発ビルドは`prerelease`、リリースは`default`を使用します。 |
+| `LEAPMUX_CHANNEL` | `default`、`stable`、`prerelease`のいずれかです。開発ビルドは`prerelease`、リリース版は`default`を使用します。 |
 
 HubとWorkerのほとんどのオプションには、`LEAPMUX_HUB_`または`LEAPMUX_WORKER_`で始まる変数もあります。`storage.type`のように名前にドットを含むオプションには、変数がありません。すべてのオプションの一覧は、「[設定リファレンス](/docs/self-hosting/configuration-reference/)」にあります。コンテナーは、[`LEAPMUX_MODE`](/docs/self-hosting/containers/)も読み取ります。
 
@@ -261,7 +261,7 @@ LeapMuxは、OSアカウントごとに、自身のファイルを次の5つの�
 | `<data>/lifecycle/` | ロックファイルと、動作中のサービスの状態。編集しないでください。 |
 | `<state>/<mode>/service.yaml` | サービスの保存済みの設定 |
 | `<state>/<mode>/logs/` | 現在の起動分と、その前の10回の起動分のログ |
-| `<state>/<mode>/pending-registration.json` | 完了していない登録。秘密鍵が含まれます。登録が成功するか、Hubが登録キーを拒否すると、LeapMuxが削除します。 |
+| `<state>/<mode>/pending-registration.json` | 完了していない登録の情報。秘密鍵が含まれます。登録が成功するか、Hubが登録を拒否すると、LeapMuxが削除します。 |
 | `<state>/<mode>/cross-worker-pins.json` | このWorkerが信頼する、ほかのWorkerの鍵 |
 | `<runtime>/…/hub.sock`、`endpoints.json` | 動作中のサービスのローカルソケットとそのアドレス |
 
@@ -274,7 +274,7 @@ Soloモードでは、LeapMux Desktopは`solo`モードのファイルを使用�
 | ファイル | 内容 |
 |---|---|
 | `<config>/control/context.json` | `leapmux context use`で保存した値 |
-| `<config>/control/ssh-hosts.json` | コマンド自身が接続するSSH接続先のマシン |
+| `<config>/control/ssh-hosts.json` | コマンド自身がSSHで接続するマシン |
 | `<state>/control/credentials/<hub>.json` | 1つのHubに対する自分のサインイン情報。秘密情報として扱ってください。 |
 | `<state>/control/<hub>/pins.json` | コマンドが信頼するWorkerの鍵 |
 

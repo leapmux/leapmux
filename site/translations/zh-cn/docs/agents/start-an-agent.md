@@ -20,19 +20,19 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 {{< screenshot src="new-agent-dialog" alt="launcher，其中有 Agent、Terminal 和 Browser 模式，一排用于选择机器、文件夹、Git 模式和选项的按钮，一个包含第一项任务的消息输入框，以及显示智能体、推理强度、权限模式、Keep Draft 和 Send 的底栏" caption="launcher：消息输入框上方的控件决定智能体在哪里运行，下方的控件决定智能体如何运行。" >}}
 
 1. 点击标签栏中的 **New Agent**。在较窄的 tile 和手机上，则显示一个 **+** 按钮。在 LeapMux Desktop 中，也可以按 `⌘N` / `Ctrl+N`。launcher 随即打开。获得焦点的空 tile 中已经显示了 launcher。
-2. 查看消息输入框上方的一排按钮。第一个按钮显示运行智能体的机器的名称。对于您自己的电脑，该名称是其主机名。点击该按钮可选择其他机器。
+2. 查看消息输入框上方的一排按钮。第一个按钮显示运行智能体的机器名称。对于您自己的电脑，该名称是其主机名。点击该按钮可选择其他机器。
 3. 第二个按钮显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。如需更改，请点击该按钮，然后选择文件夹。点击 **Pinned** 或 **Recent** 下的文件夹，或者在目录树中找到文件夹并点击 **Use Folder**。
 4. 对于 Git 仓库，下一个按钮显示分支和 Git 模式，例如 `main · Use Current State`。点击它，然后选择智能体的工作位置：
-   - **Use Current State** 在您选择的文件夹中工作。
+   - **Use Current State** 让智能体在您选择的文件夹中工作。
    - **Create New Worktree** 在新分支上创建仓库的单独副本。当两个智能体在同一个仓库中工作时，请使用此选项。[Worktree 与分支](/docs/workspace/worktrees-and-branches/)介绍了所有 Git 模式。
 5. 在消息输入框下方，点击显示智能体和模型的控件，例如 `Claude Code · Sonnet`。选择智能体及其模型。
 6. 输入任务，然后点击 **Send**。如需添加文件，请点击回形针按钮，或将文件粘贴到输入框中。如需启动智能体而不附带任务，请将输入框留空，然后点击 **Open Without Sending**。
 
 launcher 会变为聊天。您可以看到自己的消息，智能体随即开始工作。
 
-如果第 5 步的列表中没有您的智能体，请在该机器上安装其程序，然后点击列表搜索字段旁边的刷新按钮。[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)说明了智能体不显示的其他原因。
+如果第 5 步的列表中没有您的智能体，请在该机器上安装其程序，然后点击列表搜索框旁边的刷新按钮。[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)说明了智能体不显示的其他原因。
 
-{{< screenshot src="launcher-model-picker" alt="launcher 的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索字段旁边的按钮会重新查找机器上的智能体。" >}}
+{{< screenshot src="launcher-model-picker" alt="launcher 的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索框旁边的按钮会重新查找机器上的智能体。" >}}
 
 在第 3 步中，目录树上方的眼睛图标显示隐藏文件，房屋图标打开您的主目录。在 Windows 上，路径旁边的菜单用于选择驱动器。
 
@@ -43,11 +43,11 @@ launcher 会变为聊天。您可以看到自己的消息，智能体随即开�
 消息输入框下方的控件决定智能体的运行方式。这些控件因智能体和模型而异：
 
 - **智能体和模型：**\ 在列表中搜索，或在列表顶部选择最近使用的模型。
-- **推理强度：**\ 模型在回答之前思考多少。新的智能体使用自身配置中的推理强度。请参阅[推理强度](/docs/agents/chat/#effort)。
-- **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。请参阅[新的智能体的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
+- **推理强度：**\ 模型在回答之前的思考深度。新的智能体使用自身配置中的推理强度。请参阅[推理强度](/docs/agents/chat/#effort)。
+- **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。请参阅[新智能体的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
 - **More Agent Options**（**…** 按钮）：**Smart permissions**、**Bypass permissions** 以及智能体的其他设置。在较窄的 tile 中，以及对于某些智能体，模式也位于此处。
 
-以上设置之后都可以在聊天中更改，但智能体本身除外。
+以上设置都可以稍后在聊天中更改，但智能体本身除外。
 
 ## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
 

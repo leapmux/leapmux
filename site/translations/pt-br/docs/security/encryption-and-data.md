@@ -3,7 +3,7 @@ title: "Criptografia e dados"
 description: "Quais dados o LeapMux armazena no Hub, em um Worker e no navegador, o que ele criptografa, como proteger o arquivo de chaves e como rotacionar as chaves."
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 Esta página lista os dados que o LeapMux armazena em disco, informa como cada parte é protegida e mostra como trocar as chaves de um Hub. Para os dados em trânsito pelo Hub, consulte [Modelo de confiança](/docs/security/trust-model/).
@@ -19,7 +19,7 @@ O Hub armazena os próprios dados em um único banco de dados. Por padrão, é o
 - Hashes de senhas, chaves públicas das chaves de acesso e preferências das contas
 - O endereço IP e o navegador de cada sessão
 - Títulos dos workspaces e o histórico de alterações do layout
-- Provedores de login com os respectivos segredos do cliente e aplicativos registrados
+- Provedores de login, com os respectivos segredos do cliente, e aplicativos registrados
 - Os nomes e as permissões das credenciais de aplicativos
 - Todas as configurações do Hub
 
@@ -47,7 +47,7 @@ Dois segredos que funcionam uma única vez têm um digest sem o pepper (SHA-256)
 | --- | --- | --- |
 | Conversas, saída dos terminais, artifacts, registros de worktrees, uso e a lista de máquinas SSH | `worker.db` no diretório de dados | Não criptografado. Somente a conta do Worker pode ler o arquivo (modo `0600`). |
 | A chave do Worker e a credencial dele no Hub | `credentials.json` no diretório de dados | Não criptografado, modo `0600`. Trate-o como uma senha. |
-| Os mesmos segredos, enquanto um registro não está concluído | `pending-registration.json` no diretório de estado | Não criptografado, modo `0600`. O LeapMux exclui o arquivo quando o registro é concluído ou quando o Hub recusa a chave. |
+| Os mesmos segredos, enquanto um registro não está concluído | `pending-registration.json` no diretório de estado | Não criptografado, modo `0600`. O LeapMux exclui o arquivo quando o registro é concluído ou quando o Hub recusa o registro. |
 
 As conversas e a saída dos terminais podem conter código-fonte e senhas. Ative a criptografia de disco do sistema operacional em todos os Workers.
 
@@ -59,7 +59,7 @@ Uma máquina em que o LeapMux iniciou um Worker por SSH armazena os mesmos arqui
 | --- | --- | --- |
 | O login do comando `leapmux` | Um arquivo para cada Hub no [diretório de estado do comando](/docs/reference/cli-reference/) | Não criptografado, modo `0600`. Trate-o como uma senha. |
 | As senhas e frases secretas de SSH que você optou por salvar no LeapMux Desktop | O repositório de senhas do sistema operacional: Chaves do macOS (Keychain), Gerenciador de Credenciais do Windows (Credential Manager) ou Secret Service no Linux | Protegidas pelo sistema operacional. Sem um repositório desse tipo, o LeapMux não salva nada. |
-| As máquinas SSH que o comando `leapmux` usa sem um Hub | `ssh-hosts.json` no [diretório de configuração do comando](/docs/reference/cli-reference/) | Não criptografado, modo `0600`. Ele não contém nenhuma chave e nenhuma senha. |
+| As máquinas SSH que o comando `leapmux` usa sem um Hub | `ssh-hosts.json` no [diretório de configuração do comando](/docs/reference/cli-reference/) | Não criptografado, modo `0600`. Ele não contém chaves nem senhas. |
 | As configurações do LeapMux Desktop e um índice das senhas SSH salvas | Dois arquivos JSON com modo `0600` | Não criptografados. Eles não contêm nenhuma senha nem o texto de nenhuma pergunta do SSH. |
 | Os [arquivos de log do LeapMux Desktop](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | A pasta `desktop/logs` na [pasta de estado](/docs/reference/cli-reference/#files-and-directories) | Não criptografados, modo `0600`. O LeapMux não grava neles nenhuma senha, nenhum token e nenhum texto de chat. |
 
@@ -67,7 +67,7 @@ Uma máquina em que o LeapMux iniciou um Worker por SSH armazena os mesmos arqui
 
 O seu navegador e o LeapMux Desktop mantêm dados para que o aplicativo abra rapidamente. Esses dados não são criptografados, e fazer logout não os exclui.
 
-| Dados | Por quanto tempo permanecem sem uso |
+| Dados | Por quanto tempo são mantidos sem uso |
 | --- | --- |
 | Mensagens e código que você visualizou | 7 dias. Essa parte não é separada por conta. |
 | Mensagens que você escreveu, mas não enviou | 7 dias |
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 Depois, restabeleça tudo:
 
 1. Faça login novamente, no navegador e com `leapmux auth login`, e peça aos seus usuários que façam o mesmo. As senhas e as chaves de acesso continuam funcionando.
-2. Registre cada Worker novamente. Remova a entrada antiga dele com `leapmux admin worker deregister <worker>` e pare o Worker. Exclua `credentials.json` na máquina dele e [registre-o com uma nova chave](/docs/machines/outbound-worker/). Ele recebe um novo ID. O Worker do modo Solo e do LeapMux Desktop faz isso por conta própria.
+2. Registre cada Worker novamente. Remova a entrada antiga dele com `leapmux admin worker deregister <worker>` e pare o Worker. Exclua `credentials.json` na máquina dele e [registre-o com uma nova chave de registro](/docs/machines/outbound-worker/). Ele recebe um novo ID. O Worker do modo Solo e do LeapMux Desktop faz isso por conta própria.
 3. Emita novos tokens para os seus scripts com [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Registre cada aplicativo Confidential novamente, porque o segredo dele é inválido.
 

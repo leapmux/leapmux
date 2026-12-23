@@ -6,7 +6,7 @@ weight: 2
 source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
 ---
 
-Cette page explique la section **Workers** de la barre latérale gauche. Elle affiche les machines qui exécutent vos agents, et vous y contrôlez chaque machine.
+Cette page présente la section **Workers** de la barre latérale gauche. Cette section affiche les machines qui exécutent vos agents et vous permet de gérer chacune d’elles.
 
 Un Worker est le composant de LeapMux qui s’exécute sur une machine et y démarre les agents, les terminaux et les onglets de navigateur. En mode Solo, LeapMux en démarre un de lui-même sur votre propre ordinateur. Chaque machine que vous ajoutez possède sa propre ligne.
 
@@ -41,9 +41,9 @@ La ligne située sous le nom vous indique le problème :
 
 | Texte | Signification | Bouton |
 | --- | --- | --- |
-| **Worker offline** | La machine n’a aucune connexion au Hub | **Refresh Status** relit l’état |
-| **Connection interrupted** | La machine est en ligne, mais cette fenêtre a perdu sa connexion avec elle | **Retry Connection** établit immédiatement la connexion |
-| **Reconnecting…** | Le Worker local de cet ordinateur attend sa prochaine tentative | **Reconnect** établit immédiatement la connexion |
+| **Worker offline** | La machine n’a aucune connexion au Hub | **Refresh Status** actualise l’état |
+| **Connection interrupted** | La machine est en ligne, mais cette fenêtre a perdu sa connexion avec elle | **Retry Connection** relance immédiatement la connexion |
+| **Reconnecting…** | Le Worker local de cet ordinateur attend sa prochaine tentative | **Reconnect** relance immédiatement la connexion |
 | **Local Worker failed** | Le Worker local de cet ordinateur n’a pas démarré | **Retry Local Worker** le démarre de nouveau |
 | **SSH disconnected** ou **Sign-in required** | LeapMux a perdu la connexion SSH | Consultez la section [Se reconnecter](/docs/machines/ssh-hosts/#reconnect) |
 | **Unknown host key** | L’ordinateur qui exécute `ssh` ne connaît pas la clé de cette machine SSH | **Verify Key** affiche la clé, afin que vous puissiez [la comparer](/docs/machines/ssh-hosts/#check-the-key-of-the-machine) |
@@ -55,11 +55,11 @@ Si une machine reste hors ligne, vérifiez qu’elle est allumée, qu’elle n�
 
 ## Arrêter ou redémarrer une machine {#stop-or-restart-a-machine}
 
-Un arrêt et un redémarrage mettent tous deux fin à chaque agent, shell, onglet de navigateur et tunnel de cette machine, dans tous les workspaces. La machine reste enregistrée, et LeapMux conserve les conversations ainsi que le dernier écran de chaque terminal. Si cette machine connecte d’autres machines via SSH, ces connexions prennent fin elles aussi, mais les agents de ces autres machines continuent de s’exécuter.
+L’arrêt comme le redémarrage mettent fin à tous les agents, shells, onglets de navigateur et tunnels de cette machine, dans tous les workspaces. La machine reste enregistrée, et LeapMux conserve les conversations ainsi que le dernier écran de chaque terminal. Si cette machine connecte d’autres machines via SSH, ces connexions prennent fin elles aussi, mais les agents de ces autres machines continuent de s’exécuter.
 
 1. Ouvrez le menu de la machine, puis choisissez **Restart Worker…** ou **Stop Worker…**.
 2. Ouvrez **View Affected Tabs** et vérifiez que rien d’important n’est en cours d’exécution.
-3. Cliquez sur **Restart Worker** ou **Stop Worker**. Lorsqu’un travail est en cours, le bouton de redémarrage affiche **Stop Work and Restart**. Si vous attendez plus de 60 secondes, cliquez d’abord sur **Check Again**, car la liste peut ne plus être à jour.
+3. Cliquez sur **Restart Worker** ou **Stop Worker**. Lorsque des tâches sont en cours, le bouton de redémarrage affiche **Stop Work and Restart**. Si vous attendez plus de 60 secondes, cliquez d’abord sur **Check Again**, car la liste peut ne plus être à jour.
 
 Après un redémarrage, les agents redémarrent d’eux-mêmes et conservent leurs conversations. Un tour que le redémarrage a interrompu ne reprend pas. Consultez la section [Ce que vous retrouvez après un arrêt](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop).
 
@@ -72,10 +72,10 @@ Après un arrêt, la façon de redémarrer dépend du mode d’exécution du Wor
 | Worker local de LeapMux Desktop | Réactivez **Run local Worker on this device** |
 | Dans un terminal avec `leapmux daemon worker run` | Exécutez de nouveau la commande |
 
-LeapMux désactive une action qui ne fonctionne pas pour une machine :
+LeapMux désactive les actions qui ne fonctionnent pas pour la machine concernée :
 
 - **Votre propre ordinateur en mode Solo :** le Worker fait partie de LeapMux lui-même. Quittez LeapMux Desktop et rouvrez-le, ou exécutez `leapmux daemon solo restart`.
-- **Worker local de LeapMux Desktop :** vous ne pouvez l’arrêter que sur cet ordinateur. Redémarrez l’application pour le redémarrer.
+- **Worker local de LeapMux Desktop :** vous ne pouvez l’arrêter que depuis cet ordinateur. Pour redémarrer le Worker, redémarrez l’application.
 - **Conteneur :** vous pouvez redémarrer le Worker, mais seul votre outil de gestion de conteneurs peut l’arrêter.
 - **Une machine hors ligne, ou un Worker qui s’exécute avec des droits d’administrateur :** utilisez les commandes sur la machine elle-même.
 
@@ -90,7 +90,7 @@ Une machine devrait exécuter la même version de LeapMux que le Hub. Avec une a
 - **Update available :** LeapMux peut mettre à jour cette machine SSH pour vous. Cliquez sur **Update**. Consultez la section [Mettre à jour LeapMux sur la machine](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine).
 - **Newer than Hub** ou **Build mismatch :** cliquez sur **Details** pour comparer les versions et copier la commande.
 
-Pour un service en arrière-plan, installez la version du Hub sur la machine, puis redémarrez-y le Worker. Cette opération met fin à ses agents et à ses shells. La page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/) décrit les étapes, y compris pour un conteneur.
+Pour un service en arrière-plan, installez sur la machine la même version que celle du Hub, puis redémarrez-y le Worker. Cette opération met fin à ses agents et à ses shells. La page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/) décrit les étapes, y compris pour un conteneur.
 
 ## Lorsque la clé d’une machine a changé {#when-the-key-of-a-machine-changed}
 
@@ -133,7 +133,7 @@ leapmux worker pins remove <worker>
 
 Si la commande utilisait `--hub`, indiquez ici la même valeur pour `--hub`. La connexion suivante enregistre la nouvelle clé.
 
-Un Worker mémorise aussi les clés d’autres Workers, par exemple pour un tunnel qui démarre dans un onglet. Supprimez une telle clé sur la machine qui a établi la connexion :
+Un Worker mémorise aussi les clés d’autres Workers, par exemple pour un tunnel qui démarre dans un onglet. Supprimez une telle clé sur la machine qui a initié la connexion :
 
 ```bash
 leapmux daemon worker cross-worker-pins list

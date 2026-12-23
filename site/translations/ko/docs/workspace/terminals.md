@@ -14,21 +14,21 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 
 1. [탭 표시줄](/docs/workspace/open-a-tab/)에서 **New Terminal**을 클릭하거나 `⌘T` / `Ctrl+T`를 누르세요. launcher가 열립니다.
 2. 폴더를 확인하고, 필요하면 바꾸세요. 처음에는 [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)가 선택되어 있습니다.
-3. 첫 명령을 입력하거나 상자를 비워 두세요.
+3. 첫 명령을 입력하거나 입력란을 비워 두세요.
 4. `Enter`를 누르거나, **Open Terminal** 또는 **Run in Terminal**을 클릭하세요.
 
 launcher가 있던 자리에 터미널이 열립니다. 명령을 입력했으면, 셸이 프로필 파일을 읽은 뒤에 그 명령을 실행합니다. 명령이 끝나도 셸은 열려 있습니다.
 
-{{< screenshot src="new-terminal-dialog" alt="터미널용 launcher. Worker, 셸, 폴더, Git 모드, Options 버튼과 git status -sb 명령, Keep Draft 확인란, Run in Terminal 버튼이 있습니다." caption="첫 명령을 입력하는 상자 위에서 셸과 폴더를 확인하세요." >}}
+{{< screenshot src="new-terminal-dialog" alt="터미널용 launcher. Worker, 셸, 폴더, Git 모드, Options 버튼과 git status -sb 명령, Keep Draft 확인란, Run in Terminal 버튼이 있습니다." caption="첫 명령 입력란 위에서 셸과 폴더를 확인하세요." >}}
 
-상자 위의 버튼은 다음과 같이 사용합니다.
+입력란 위의 버튼은 다음과 같이 사용합니다.
 
 | 버튼 | 용도 |
 | --- | --- |
 | Worker | 셸을 실행할 컴퓨터 |
 | 셸 | `bash` 같은 다른 셸 |
 | 폴더 | 셸이 시작되는 폴더 |
-| Git mode(Git 모드) | 다른 브랜치 또는 [worktree](/docs/workspace/worktrees-and-branches/) |
+| Git 모드 | 다른 브랜치 또는 [worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | 제목, 또는 [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)의 상위 탭 |
 
 여러 줄로 된 명령을 쓰려면 `Shift+Enter`를 누르세요. 터미널을 백그라운드에서 열고 다음 터미널을 위해 양식을 열어 두려면 **Keep Draft**를 선택하세요.
@@ -45,7 +45,7 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 
 {{< screenshot src="quake-terminal" alt="tile 세 개의 위쪽을 덮고 git diff --stat의 출력을 보여 주는 투명한 터미널 패널" caption="Quake 터미널은 사용하는 동안 tile의 일부를 덮습니다." >}}
 
-폴더마다 Quake 터미널이 하나씩 있습니다. 한 폴더에서 작업하는 모든 탭은 모든 기기에서 같은 셸을 보여 줍니다. 키를 누르면 지금 사용하는 기기에서만 패널이 표시되거나 숨겨집니다. `leapmux terminal quake open`, `close`, `toggle` 명령은 그 폴더의 탭이 있는, 열려 있는 모든 LeapMux 창에 적용됩니다.
+폴더마다 Quake 터미널이 하나씩 있습니다. 한 폴더에서 작업하는 모든 탭은 모든 기기에서 같은 셸을 보여 줍니다. 키를 누르면 지금 사용하는 기기에서만 패널이 표시되거나 숨겨집니다. `leapmux terminal quake open`, `close`, `toggle` 명령은 열려 있는 LeapMux 창 중 그 폴더의 탭이 있는 모든 창에 적용됩니다.
 
 패널이 숨겨져 있는 동안에도 셸은 계속 실행됩니다. `exit`를 입력하거나, 그 폴더를 사용하는 마지막 탭을 닫거나 보관하면 셸이 종료됩니다. 그 뒤에 다시 키를 누르면 새 셸이 시작됩니다.
 
@@ -56,8 +56,8 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 - **복사:** 텍스트를 선택하세요. LeapMux가 바로 복사합니다.
 - **붙여넣기:** `⌘V` / `Ctrl+Shift+V`를 누르세요.
 - **스크롤:** 마우스 휠을 사용하거나, `⌥PageUp`과 `⌥PageDown` / `Alt+PageUp`과 `Alt+PageDown`을 누르세요. 터미널은 마지막 1,000줄을 보관합니다.
-- **탭 이름 바꾸기:** 이름을 두 번 클릭하세요. 프로그램이 창 제목을 설정하면, 그 제목은 탭의 도구 설명에만 표시됩니다.
-- **글꼴과 색:** 텍스트 크기와 배경은 **Preferences → Terminal**에서, 색 테마는 **Preferences → Appearance**에서 설정하세요.
+- **탭 이름 바꾸기:** 이름을 두 번 클릭하세요. 프로그램이 창 제목을 설정하면, 그 제목은 탭의 툴팁에만 표시됩니다.
+- **글꼴과 색:** 텍스트 크기와 배경은 **Preferences → Terminal**에서, 색상 테마는 **Preferences → Appearance**에서 설정하세요.
 
 {{< screenshot src="terminal-pane" alt="git status와 go test의 출력이 색으로 표시된 터미널 탭" caption="파일의 diff 옆에 있는 터미널 탭." >}}
 
@@ -67,9 +67,9 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 - 셸이 종료되었습니다.
 - 셸이 시작되지 않았습니다.
 
-## 셸이 종료되는 경우 {#when-the-shell-ends}
+## 셸이 종료되었을 때 {#when-the-shell-ends}
 
-브라우저를 닫거나, 다른 workspace로 전환하거나, 연결이 끊어져도 셸은 계속 실행됩니다. 돌아오면 LeapMux가 현재 화면을 보여 줍니다. Worker를 다시 시작하는 것처럼 셸이 종료되는 경우는 [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
+브라우저를 닫거나, 다른 workspace로 전환하거나, 연결이 끊어져도 셸은 계속 실행됩니다. 돌아오면 LeapMux가 현재 화면을 보여 줍니다. Worker 재시작처럼 셸이 종료되는 경우는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
 
 셸이 종료된 뒤에도 탭은 열려 있으며, 마지막 출력과 종료 코드를 보여 줍니다. 탭 이름에는 취소선이 표시됩니다.
 
@@ -94,7 +94,7 @@ Quake 터미널은 탭이 아니라 폴더에 속합니다. 따라서 Quake 터�
 
 [Worker](/docs/machines/workers/)는 터미널을 실행하는 프로그램이며, 시작할 때 셸을 찾습니다. 먼저 기본 셸을 제공하고, 이어서 `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh`, `powershell` 중에서 Worker의 `PATH`에 있는 셸을 모두 제공합니다.
 
-기본 셸은 다음 중 가장 먼저 존재하는 셸입니다.
+기본 셸은 다음 중 존재하는 첫 번째 셸입니다.
 
 1. `LEAPMUX_DEFAULT_SHELL`의 값
 2. `SHELL`의 값
@@ -116,7 +116,7 @@ Worker는 시작할 때만, 그리고 자체 `PATH`에서만 셸을 찾습니다
 
 ### 탭 이름이 흐리게 표시되는 경우 {#the-name-of-the-tab-is-faded}
 
-컴퓨터가 오프라인이거나, 사용 중인 기기의 연결이 끊어졌습니다. 셸은 아직 실행 중일 수 있습니다. 연결이 돌아오면 LeapMux가 출력을 다시 표시합니다.
+컴퓨터가 오프라인이거나, 사용 중인 기기의 연결이 끊어졌습니다. 셸은 아직 실행 중일 수 있습니다. 연결이 복구되면 LeapMux가 출력을 다시 표시합니다.
 
 ## 관련 문서 {#related}
 

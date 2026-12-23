@@ -1,6 +1,6 @@
 ---
 title: "権限と承認"
-description: "新しいエージェントが確認なしで行うこと、確認の頻度を増減する方法、承認リクエスト、質問、計画に応答する方法を説明します。"
+description: "新しいエージェントが確認なしで行うこと、確認の頻度を増減する方法、承認リクエスト・質問・計画に応答する方法を説明します。"
 type: docs
 weight: 4
 source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
@@ -24,7 +24,7 @@ worktreeはファイルを分離しますが、サンドボックスではあり
 
 モードの名前は、エージェントごとに異なります。LeapMuxは、該当するモードがあるすべてのエージェントに、共通の名前を持つ2つのショートカットを追加します。**Smart permissions**と**Bypass permissions**です。
 
-| 選択肢 | 確認なしで実行されるもの | 適した場合 |
+| 選択肢 | 確認なしで実行されるもの | 適している場合 |
 | --- | --- | --- |
 | **Default**や**Manual**など、確認を求めるモード | エージェントのルールが許可するもの | リスクのある操作を1つずつ確認したい場合 |
 | **Smart permissions** | エージェントの安全性チェックが安全と判断したもの | 確認の回数を減らしたい場合 |
@@ -36,7 +36,7 @@ worktreeはファイルを分離しますが、サンドボックスではあり
 - Planモードは、Muse CodeとOh My Piでは使用できません。Antigravity CLIのPlanモードは、ファイルの変更をブロックしません。
 
 {{< callout type="warning" >}}
-**Bypass permissions**は、解除するまで有効です。その間、エージェントは確認なしでファイルを削除し、あらゆるコマンドを実行できます。
+**Bypass permissions**は、解除するまで有効です。その間、エージェントは確認なしでファイルを削除したり、あらゆるコマンドを実行したりできます。
 {{< /callout >}}
 
 ### モードを変更する {#change-the-mode}
@@ -133,6 +133,6 @@ leapmux agent deny <agent> --message "Run the unit tests only"
 
 ## 関連ページ {#related}
 
-- [エージェントとチャットする](/docs/agents/chat/): エージェントを停止し、ほかの設定を変更します。
+- [エージェントとチャットする](/docs/agents/chat/): エージェントの停止や、ほかの設定の変更ができます。
 - [Worktreeとブランチ](/docs/workspace/worktrees-and-branches/): エージェントごとに、専用のファイル一式を用意します。
 - [機能マトリックス](/docs/reference/agent-feature-matrix/): 各エージェントの承認、質問、Planモードへの対応を確認します。

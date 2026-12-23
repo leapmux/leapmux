@@ -1,6 +1,6 @@
 ---
 title: "Agent Skills"
-description: "Zeigen Sie Ihren Coding-Agents, wie sie mit LeapMux Aufgaben aufteilen, eine zweite Meinung einholen, Arbeit übergeben und Artifacts veröffentlichen."
+description: "Bringen Sie Coding-Agents LeapMux bei: Aufgaben aufteilen, zweite Meinung einholen, Arbeit übergeben, Artifacts veröffentlichen. Installation und Updates."
 type: docs
 weight: 7
 source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
@@ -14,10 +14,10 @@ Installieren Sie zuerst die Skills, wie unter [Die Skills installieren](#install
 
 | Ihr Ziel | Ihre Nachricht | Was geschieht |
 | --- | --- | --- |
-| Eine große Aufgabe schneller abschließen | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Jeder Agent erhält einen eigenen Worktree und öffnet sich als untergeordneter Tab. Ihr Agent prüft und testet das Gesamtergebnis. |
+| Eine große Aufgabe schneller abschließen | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Jeder Agent erhält einen eigenen Worktree und erscheint als untergeordneter Tab. Ihr Agent prüft und testet das Gesamtergebnis. |
 | Eine zweite Meinung einholen | `/leapmux-review Review the change on this branch against main` | Ein Agent eines anderen Anbieters liest die Änderung. Ihr Agent prüft jedes gemeldete Problem. |
-| Eine schwierige Frage entscheiden | `/leapmux-council Why does this test fail only on Linux?` | Mehrere Agents untersuchen die Frage gleichzeitig. Ihr Agent vergleicht ihre Antworten mit dem Code. |
-| Mit einem anderen Agent weiterarbeiten | `/leapmux-handoff --provider codex Finish the tests` | Ein neuer Agent öffnet sich mit einer Zusammenfassung der Arbeit, und Ihr Agent beendet seine Arbeit. |
+| Eine schwierige Frage klären | `/leapmux-council Why does this test fail only on Linux?` | Mehrere Agents untersuchen die Frage gleichzeitig. Ihr Agent vergleicht ihre Antworten mit dem Code. |
+| Mit einem anderen Agent weiterarbeiten | `/leapmux-handoff --provider codex Finish the tests` | Ein neuer Agent startet mit einer Zusammenfassung der bisherigen Arbeit, und Ihr Agent beendet seine Arbeit. |
 | Einen Plan, einen Bericht oder ein Mockup aufbewahren | `/leapmux-artifacts Write a migration plan` | Das Ergebnis öffnet sich als [Artifact](/docs/workspace/artifacts/) mit Versionen. |
 | Etwas über LeapMux erfahren oder ein Problem beheben | `/leapmux-help Why is my machine offline?` | Ihr Agent liest diese Dokumentation und führt Prüfungen durch, die nichts ändern. |
 
@@ -67,7 +67,7 @@ Mit `--scope project` liegen die Ordner im Repository, zum Beispiel `.agents/ski
 
 ### Ohne LeapMux installieren {#install-without-leapmux}
 
-`npx skills add leapmux/leapmux` installiert die Skills aus dem GitHub-Repository. Dort liegt die neueste Version. Sie kann Funktionen beschreiben, die Ihr LeapMux nicht hat.
+`npx skills add leapmux/leapmux` installiert die Skills aus dem GitHub-Repository. Dort liegt die neueste Version. Sie kann Funktionen beschreiben, die Ihre LeapMux-Instanz nicht hat.
 
 ## Einen Skill ändern {#change-a-skill}
 
@@ -99,4 +99,4 @@ Ein Agent ohne die Skills kann die Dokumentation als Markdown lesen. [llms.txt](
 
 - [Die Befehlszeile verwenden](/docs/cli/cli-guide/): der Befehl, den die Skills verwenden.
 - [Befehle in einem Tab](/docs/cli/inside-a-tab/): was ein Agent in einem Tab tun kann und was nicht.
-- [Befehle für Skills](/docs/reference/commands/devtools/): jede Option von `leapmux skill`.
+- [Befehle für Skills](/docs/reference/commands/devtools/): alle Optionen von `leapmux skill`.

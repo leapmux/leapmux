@@ -35,14 +35,14 @@ Antes de uma ação sensível, o LeapMux pede que você comprove novamente a sua
 
 Uma comprovação é válida por **{{< duration elevation-window >}}**. Cada ação sensível prolonga esse período, mas nunca além de {{< duration elevation-cap >}} após a comprovação. Um login com senha ou chave de acesso vale como comprovação por {{< duration fresh-authentication-window >}}.
 
-{{< screenshot src="preferences-admin" alt="Página Network Access, em Administration, nas preferências. Um aviso no topo informa que a sessão está verificada até determinado horário e tem um botão End Now." caption="Clique em End Now ao deixar um computador compartilhado." >}}
+{{< screenshot src="preferences-admin" alt="Página Network Access, em Administration, em Preferences. Um aviso no topo informa que a sessão está verificada até determinado horário e tem um botão End Now." caption="Clique em End Now ao deixar um computador compartilhado." >}}
 
 ### O que exige elevação {#what-needs-elevation}
 
 - Alterar ou definir uma senha, alterar o endereço de e-mail e desvincular um provedor de login
 - Adicionar, renomear e remover uma chave de acesso
 - Permitir que um aplicativo use a sua conta
-- Registrar um aplicativo, editá-lo, atestar que ele é confiável e definir se ele pode solicitar elevação
+- Registrar um aplicativo, editá-lo, avalizá-lo e definir se ele pode solicitar elevação
 - Administrar o Hub, mesmo que apenas para consultar os dados de administração
 
 Algumas ações apenas retiram o acesso. Elas não exigem elevação, porque você precisa poder executá-las rapidamente: **Revoke**, **Disconnect** e **Retire** para um aplicativo, **Sign Out** para uma sessão e **Deregister…** para um Worker.
@@ -86,9 +86,9 @@ Nesses comandos, o Hub recusa tokens de serviço e outros aplicativos, mesmo com
 | Token de delegação | Um Worker, para o comando `leapmux` nas abas de agente e de terminal dele | [Todos os Workers e workspaces do proprietário](/docs/security/trust-model/#what-an-agent-can-reach), sem acesso à administração | {{< duration access-token digits >}}. O Worker renova o token enquanto uma dessas abas estiver aberta. |
 | Credencial do Worker | Um Worker, em `credentials.json` | A conexão desse Worker e novos tokens de delegação para o proprietário dele | Até você cancelar o registro do Worker |
 
-Uma credencial de aplicativo tem dois segredos. O token de acesso funciona por {{< duration access-token >}}. O token de atualização obtém um novo token de acesso. Se alguém usar um token de atualização antigo mais de 60 segundos depois da substituição dele, o Hub interpretará isso como um roubo e encerrará a credencial.
+Uma credencial de aplicativo tem dois segredos. O token de acesso é válido por {{< duration access-token >}}. O token de atualização obtém um novo token de acesso. Se alguém usar um token de atualização antigo mais de 60 segundos depois da substituição dele, o Hub interpretará isso como um roubo e encerrará a credencial.
 
-Três códigos duram pouco tempo. O código de autorização de um aplicativo funciona por {{< duration authorization-code-ttl >}}, e um código de dispositivo, por {{< duration device-code-ttl >}}. A chave de registro de um Worker funciona por cinco minutos, e por mais tempo somente enquanto a caixa de diálogo dela permanecer aberta.
+Três códigos duram pouco tempo. O código de autorização de um aplicativo é válido por {{< duration authorization-code-ttl >}}, e um código de dispositivo, por {{< duration device-code-ttl >}}. A chave de registro de um Worker é válida por cinco minutos, e por mais tempo somente enquanto a caixa de diálogo dela permanecer aberta.
 
 ### O que um aplicativo nunca pode fazer {#what-an-app-can-never-do}
 
@@ -106,10 +106,10 @@ A sua senha não está nesta lista. Um aplicativo com a permissão `account:writ
 
 Quando o Hub pode enviar e-mails e o seu endereço está verificado, ele envia uma mensagem a você sempre que um aplicativo recebe uma credencial para a sua conta.
 
-## Proteção contra tentativas de adivinhação {#protection-against-guessing}
+## Proteção contra tentativas de adivinhar credenciais {#protection-against-guessing}
 
 - **Limites de taxa:** O Hub limita senhas incorretas, comprovações de identidade malsucedidas, alterações do endereço de e-mail e solicitações sem login. Alguns limites são contados por endereço IP. Atrás de um proxy reverso, defina `trusted_proxy_ranges`. Caso contrário, o Hub vê um único endereço para todos os usuários, e as senhas incorretas de uma pessoa podem bloquear o acesso de todos.
-- **Captcha:** Um captcha protege o login, o cadastro e a recuperação de contas. O captcha integrado precisa de HTTPS, portanto defina `public_url` com o endereço HTTPS. Sem ele, o Hub aceita um login sem captcha e grava um aviso no log.
+- **Captcha:** Um captcha protege o login, o cadastro e a recuperação de contas. O captcha integrado precisa de HTTPS, portanto defina `public_url` com o endereço HTTPS. Sem esse endereço, o Hub aceita um login sem captcha e grava um aviso no log.
 
 A página [Referência de configuração](/docs/self-hosting/configuration-reference/#rate-limits) apresenta os valores e as regras exatas.
 
@@ -117,7 +117,7 @@ A página [Referência de configuração](/docs/self-hosting/configuration-refer
 
 1. Disponibilize o Hub por HTTPS, defina `public_url`, `secure_cookies` e `trusted_proxy_ranges` e bloqueie `/metrics` no proxy. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/).
 2. Crie o administrador antes que outras pessoas possam acessar o Hub.
-3. Faça backup do banco de dados e de `encryption.key` juntos e criptografe a cópia armazenada. Consulte [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/).
+3. Faça backup do banco de dados e de `encryption.key` juntos e armazene a cópia de forma criptografada. Consulte [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/).
 4. Não salve um login com permissões `admin:` em uma conta do sistema operacional que também roda agentes.
 5. Trate uma chave de registro e o arquivo `credentials.json` de um Worker como senhas.
 6. Rode cada Worker com uma conta que não seja `root` e que não possa usar `sudo` sem senha. Consulte [O que um agente pode acessar](/docs/security/trust-model/#what-an-agent-can-reach).

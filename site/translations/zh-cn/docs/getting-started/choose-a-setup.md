@@ -24,9 +24,9 @@ LeapMux Desktop 和 `leapmux up` 都使用 Solo 模式。两者显示相同的�
 
 | | LeapMux Desktop | `leapmux up` |
 | --- | --- | --- |
-| 显示位置 | 独立的窗口中 | 网页浏览器中 |
+| 显示位置 | 独立窗口 | 网页浏览器 |
 | 关闭窗口时 | LeapMux 退出，除非您开启了托盘图标（在 macOS 上为菜单栏图标） | LeapMux 继续运行 |
-| 注销电脑时 | LeapMux 停止 | LeapMux 停止；如果使用了 `--startup=boot`，则继续运行 |
+| 从电脑注销时 | LeapMux 停止 | LeapMux 停止；如果使用了 `--startup=boot`，则继续运行 |
 | 网络 | 不开放任何网络端口 | 监听 `127.0.0.1:4327`，仅供这台电脑访问 |
 | 密码 | 无 | 首次访问时设置 |
 
@@ -34,7 +34,7 @@ LeapMux Desktop 和 `leapmux up` 都使用 Solo 模式。两者显示相同的�
 
 两者将数据保存在同一个文件夹中，因此包含相同的 workspace，并且同一时间只能运行其中一个。运行 `leapmux up` 之前，请先退出 LeapMux Desktop。如需通过桌面窗口使用 `leapmux up`，请在启动界面选择 **Distributed**，然后输入 `http://127.0.0.1:4327`。
 
-`leapmux up` 会安装一个服务，该服务在您每次登录电脑时或在电脑启动时重新启动。如果之后只想使用 LeapMux Desktop，请先[移除此服务](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up)。
+`leapmux up` 会安装一个服务，该服务会在您每次登录电脑或开机时自动启动。如果之后只想使用 LeapMux Desktop，请先[移除此服务](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up)。
 
 有关两者的安装方法，请参阅[安装 LeapMux](/docs/getting-started/installation/)。
 
@@ -57,7 +57,7 @@ LeapMux Desktop 和 `leapmux up` 都使用 Solo 模式。两者显示相同的�
 
 如果该机器位于防火墙或家用路由器之后、运行 Windows，或者必须在您自己的电脑关闭期间也能访问，请选择出站连接。该机器会连接到以下 Hub 之一：
 
-- **服务器上的 Hub：**\ 您可以随时从任何设备使用该机器。[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)介绍了完整的设置过程。
+- **服务器上的 Hub：**\ 您可以随时从任何设备使用该机器。[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 介绍了完整的设置过程。
 - **您自己电脑上以 Solo 模式运行的 LeapMux：**\ 该机器必须能够访问您电脑的某个网络地址，例如两者位于同一家庭网络或 VPN 中。请先[添加该地址](/docs/machines/phone-and-other-devices/)。只有当 LeapMux 在您的电脑上运行时，才能使用该机器。
 
 LeapMux Desktop 连接到 Hub 时，还可以在您自己的电脑上运行智能体。请在 **Preferences → Desktop** 中开启 **Run local Worker on this device**。
@@ -73,7 +73,7 @@ LeapMux Desktop 连接到 Hub 时，还可以在您自己的电脑上运行智�
 
 在服务器上运行一个 Hub。每个人都有一个账户，并添加自己使用的机器。LeapMux 将各个账户相互隔离：任何人都看不到他人的 workspace、智能体或终端，也没有任何方式可以共享它们。
 
-1. 首先按照[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)操作。
+1. 首先按照[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 操作。
 2. 在其他人开始使用之前，逐项完成[生产环境检查清单](/docs/self-hosting/production-checklist/)。
 
 新的 Hub 是空的。Solo 部署中的 workspace 不会转移到该 Hub。

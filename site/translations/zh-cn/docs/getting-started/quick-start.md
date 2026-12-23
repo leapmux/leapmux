@@ -158,7 +158,7 @@ LeapMux 没有用于拉取请求的按钮。请先让智能体创建拉取请求
 只有当 LeapMux 正在运行且电脑处于唤醒状态时，智能体才能工作。
 
 - **在 LeapMux Desktop 中：**\ 关闭窗口时，LeapMux 会退出，智能体也会停止。如需让它们继续运行，点击左上角的 **Menu** 按钮，然后打开 **Preferences → Desktop**。在 macOS 上开启 **Menu bar icon**，在 Windows 和 Linux 上开启 **Tray icon**。
-- **在网页浏览器中：**\ 您可以关闭浏览器，智能体会继续运行。如果您选择在登录电脑时启动 LeapMux，那么注销电脑时，LeapMux 会停止。
+- **在网页浏览器中：**\ 您可以关闭浏览器，智能体会继续运行。如果您选择在登录电脑时启动 LeapMux，那么从电脑注销时，LeapMux 会停止。
 
 再次启动 LeapMux 后，标签页和对话都会恢复。[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)列出了所有情况。
 
@@ -174,6 +174,6 @@ LeapMux 没有用于拉取请求的按钮。请先让智能体创建拉取请求
 ## 后续步骤 {#next-steps}
 
 - [并行运行智能体](/docs/guides/parallel-agents/)：将一项较大的任务交给多个智能体。
-- [审查更改并发送评论](/docs/guides/review-a-change/)：向智能体引用差异中的行，并推送结果。
+- [审查更改并发送评论](/docs/guides/review-a-change/)：引用差异中的行并发送给智能体，然后推送结果。
 - [LeapMux 的工作原理](/docs/getting-started/how-it-works/)：了解文档其余部分使用的几个术语。
 - [选择部署方式](/docs/getting-started/choose-a-setup/)：添加另一台机器、手机或团队。

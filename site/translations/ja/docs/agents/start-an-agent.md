@@ -24,7 +24,7 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 3. 2番目のボタンには、[現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が表示されます。変更するには、このボタンをクリックし、フォルダーを選択します。**Pinned**または**Recent**にあるフォルダーをクリックするか、ツリーでフォルダーを見つけて**Use Folder**をクリックします。
 4. Gitリポジトリの場合、次のボタンには、`main · Use Current State`のように、ブランチとGitモードが表示されます。このボタンをクリックし、エージェントが作業する場所を選択します。
    - **Use Current State**では、選択したフォルダーで作業します。
-   - **Create New Worktree**では、リポジトリの独立したコピーを新しいブランチに作成します。2つのエージェントが1つのリポジトリで作業する場合に使用します。すべてのGitモードについては、「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」を参照してください。
+   - **Create New Worktree**では、新しいブランチ用に、リポジトリの独立したコピーを作成します。2つのエージェントが1つのリポジトリで作業する場合に使用します。すべてのGitモードについては、「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」を参照してください。
 5. メッセージ入力欄の下で、`Claude Code · Sonnet`のようにエージェントとモデルが表示されたコントロールをクリックします。エージェントとそのモデルを選択します。
 6. タスクを入力し、**Send**をクリックします。ファイルを追加するには、クリップの形のボタンをクリックするか、入力欄にファイルを貼り付けます。タスクなしでエージェントを起動するには、入力欄を空のままにして、**Open Without Sending**をクリックします。
 
@@ -44,7 +44,7 @@ launcherがチャットに変わります。自分のメッセージが表示さ
 
 - **エージェントとモデル:** 一覧で検索するか、一覧の一番上にある最近使用したモデルを選択してください。
 - **推論強度:** モデルが答える前にどの程度考えるかを示します。新しいエージェントは、エージェント自体の設定にある推論強度を使用します。「[推論強度](/docs/agents/chat/#effort)」を参照してください。
-- **モード:** Planモードなど、エージェントの作業の進め方です。ほとんどのエージェントでは、エージェントが確認なしで行うことも、モードによって決まります。「[新しいエージェントのモード](/docs/agents/permissions/#what-a-new-agent-can-do)」を参照してください。
+- **モード:** Planモードなど、エージェントの作業の進め方です。ほとんどのエージェントでは、エージェントが確認なしで行うことも、モードによって決まります。[新しいエージェントのモード](/docs/agents/permissions/#what-a-new-agent-can-do)を参照してください。
 - **More Agent Options**（**…**\ ボタン）: **Smart permissions**、**Bypass permissions**、エージェントのそのほかの設定があります。幅の狭いtileと一部のエージェントでは、モードもここにあります。
 
 エージェント自体を除き、これらはすべて、後からチャットで変更できます。
@@ -82,11 +82,11 @@ Hermes、Pi、Grok Buildが作業できるフォルダーは、1つだけです�
 
 スクラッチフォルダーにはGitモードがありません。また、スクラッチフォルダーを選択して会話を再開またはフォークすることはできません。
 
-## タイトルを設定する、または別のタブの下にエージェントを開く {#set-the-title-or-open-the-agent-under-another-tab}
+## タイトルを設定する、または別のタブの配下でエージェントを起動する {#set-the-title-or-open-the-agent-under-another-tab}
 
-通常の起動では必要のない設定は、メッセージ入力欄の上の列にある**Options**をクリックすると表示されます。
+通常の起動では必要のない設定は、メッセージ入力欄の上の行にある**Options**をクリックすると表示されます。
 
-- **Placement:** **Top-level**、または別のタブの下にエージェントを開く**Child tab**を選択してください。
+- **Placement:** **Top-level**、または別のタブの配下でエージェントを起動する**Child tab**を選択してください。
 - **Title:** タブの名前です。LeapMuxが名前を提案します。
 - **Resume an existing session:** 以前の会話を続けます。「[以前のセッションを再開する](/docs/agents/restart-and-fork/#resume-an-old-session)」を参照してください。
 
@@ -105,6 +105,6 @@ leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --mes
 ## 関連ページ {#related}
 
 - [エージェントとチャットする](/docs/agents/chat/): エージェントの動作中にできることを確認します。
-- [権限と承認](/docs/agents/permissions/): エージェントが確認なしで行うことを確認します。
+- [権限と承認](/docs/agents/permissions/): エージェントが確認なしで行う操作を把握します。
 - [エージェントを並列で実行する](/docs/guides/parallel-agents/): 1つのタスクを複数のエージェントに分担させます。
 - [タブを開く](/docs/workspace/open-a-tab/): 下書き、子タブ、完了しなかった起動について確認します。

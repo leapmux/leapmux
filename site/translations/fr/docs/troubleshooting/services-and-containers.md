@@ -1,6 +1,6 @@
 ---
 title: "Résoudre les problèmes de services et de conteneurs"
-description: "Un service ou un conteneur LeapMux ne démarre pas, ne revient pas après un redémarrage ou reste inaccessible ? Repérez le message et suivez les étapes."
+description: "Un service ou un conteneur LeapMux ne démarre pas, ne se relance pas après un redémarrage ou reste inaccessible ? Repérez le message et suivez les étapes."
 type: docs
 weight: 5
 source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
@@ -8,7 +8,7 @@ source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
 
 Cette page vous aide lorsque LeapMux s’exécute en tant que service en arrière-plan ou dans un conteneur, et qu’il ne démarre pas, ne s’arrête pas ou reste inaccessible. Pour l’application installée sur votre ordinateur, consultez la page [Résoudre les problèmes de LeapMux Desktop](/docs/troubleshooting/desktop-app/).
 
-## Lire d’abord la raison {#read-the-reason-first}
+## Commencer par lire la raison de l’échec {#read-the-reason-first}
 
 Exécutez cette commande sur la machine du service, avec le compte qui exécute LeapMux. Remplacez `hub` par `solo`, `worker` ou `dev` pour un autre [mode](/docs/self-hosting/run-modes/) :
 
@@ -74,14 +74,14 @@ Dans Docker, modifiez uniquement le port de l’hôte : `-p 127.0.0.1:4400:4327
 
 ### « another Hub is already running » {#another-hub-is-already-running}
 
-La base de données n’autorise qu’un seul Hub à la fois. Après un plantage ou une coupure de courant, elle considère l’ancien Hub comme en cours d’exécution pendant 30 secondes au maximum.
+La base de données n’autorise qu’un seul Hub à la fois. Après un plantage ou une coupure de courant, elle considère que l’ancien Hub est encore en cours d’exécution pendant 30 secondes au maximum.
 
 1. Attendez 30 secondes, puis démarrez de nouveau le Hub.
 2. Si le message réapparaît, un second Hub utilise la même base de données. Trouvez-le et arrêtez-le.
 
 ### « the data directory is in use by another instance » {#the-data-directory-is-in-use-by-another-instance}
 
-LeapMux est déjà en cours d’exécution avec ces fichiers. Sur votre propre ordinateur, LeapMux Desktop en mode Solo et `leapmux up` utilisent les mêmes fichiers. Quittez l’application avant d’exécuter `leapmux up`. La page [Résoudre les problèmes de LeapMux Desktop](/docs/troubleshooting/desktop-app/) décrit le cas inverse.
+Une instance de LeapMux utilise déjà ces fichiers. Sur votre propre ordinateur, LeapMux Desktop en mode Solo et `leapmux up` utilisent les mêmes fichiers. Quittez l’application avant d’exécuter `leapmux up`. La page [Résoudre les problèmes de LeapMux Desktop](/docs/troubleshooting/desktop-app/) décrit le cas inverse.
 
 ### « the data directory … belongs to … » {#the-data-directory--belongs-to-}
 
@@ -106,7 +106,7 @@ Consultez la section [Lorsque le chemin du programme change](/docs/self-hosting/
 
 Le démarrage avec le système nécessite `sudo` pour installer et démarrer le service, et votre compte ne peut pas utiliser cette commande. `sudo` lui-même peut aussi afficher « Sorry, user … may not run sudo ».
 
-- **Un compte sans ce droit :** demandez à un administrateur de l’ajouter. Sous Debian et Ubuntu, `sudo usermod -aG sudo alice` ajoute le compte `alice`. Ouvrez ensuite une nouvelle session en tant que `alice`.
+- **Un compte sans ce droit :** demandez à un administrateur de le lui accorder. Sous Debian et Ubuntu, `sudo usermod -aG sudo alice` donne ce droit au compte `alice`. Ouvrez ensuite une nouvelle session en tant que `alice`.
 - **Le compte d’un Hub auquel ce droit a été volontairement retiré,** comme sur la page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/) : ne lui rendez pas ce droit. Utilisez plutôt un autre compte pour [redémarrer l’ordinateur](/docs/self-hosting/services/#everyday-commands).
 
 N’exécutez pas `sudo leapmux`, car le service s’exécuterait alors en tant que `root`.
@@ -185,13 +185,13 @@ Pour un répertoire vide de votre hôte, il existe une troisième solution : `s
 
 ### « unable to setgid to root », « Operation not permitted » ou « Read-only file system » {#unable-to-setgid-to-root-operation-not-permitted-or-read-only-file-system}
 
-Votre plateforme a retiré des droits nécessaires au démarrage du conteneur. La section [Restreindre le conteneur](/docs/self-hosting/containers/#restrict-the-container) répertorie les options pour chaque cas.
+Votre plateforme a retiré des droits nécessaires au démarrage du conteneur. La section [Restreindre les droits du conteneur](/docs/self-hosting/containers/#restrict-the-container) répertorie les options pour chaque cas.
 
 ## Un conteneur s’exécute, mais ne fonctionne pas {#a-container-runs-but-it-does-not-work}
 
 ### Le port ne répond pas {#the-port-does-not-answer}
 
-Le mode `solo` n’écoute qu’à l’intérieur du conteneur. Utilisez `LEAPMUX_MODE=dev` pour exécuter un Hub et un Worker dans un seul conteneur. Si le mode est `hub` ou `dev`, vérifiez avec `docker ps` que le port est publié, par exemple `127.0.0.1:4327->4327/tcp`. Cet exemple ne répond que sur la même machine.
+Le mode `solo` n’écoute qu’à l’intérieur du conteneur. Utilisez `LEAPMUX_MODE=dev` pour exécuter un Hub et un Worker dans un seul conteneur. Si le mode est `hub` ou `dev`, vérifiez avec `docker ps` que le port est publié, par exemple `127.0.0.1:4327->4327/tcp`. Dans cet exemple, le port n’est accessible que depuis la même machine.
 
 ### Le launcher affiche « No agents available » {#the-launcher-shows-no-agents-available}
 
@@ -210,7 +210,7 @@ storage:
 
 ### `docker exec` ne peut pas accéder à LeapMux {#docker-exec-cannot-reach-leapmux}
 
-Si le conteneur change d’utilisateur avec `LEAPMUX_UID`, `docker exec` s’exécute en tant que `root`, et LeapMux refuse la commande. Ajoutez le compte :
+Si le conteneur change d’utilisateur avec `LEAPMUX_UID`, `docker exec` s’exécute en tant que `root`, et LeapMux refuse la commande. Précisez le compte dans la commande :
 
 ```bash
 docker exec --user leapmux <container> leapmux daemon worker status

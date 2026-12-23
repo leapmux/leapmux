@@ -14,7 +14,7 @@ Uma worktree separa arquivos. Ela não é um sandbox. Um agente roda com a sua c
 
 ## O que um novo agente pode fazer {#what-a-new-agent-can-do}
 
-Um novo agente começa em um destes modos, a menos que você escolha outro. O LeapMux nunca seleciona **Bypass permissions** por conta própria. Mesmo assim, dois agentes trabalham sem perguntar: o Pi sempre, e o OpenCode até você definir **Permissions** como **Ask Before Changes** ou escrever regras que exijam uma pergunta.
+Um novo agente começa em um destes modos, a menos que você escolha outro. O LeapMux nunca seleciona **Bypass permissions** por conta própria. Mesmo assim, dois agentes trabalham sem perguntar: o Pi sempre, e o OpenCode até você definir **Permissions** como **Ask Before Changes** ou escrever regras que o façam perguntar.
 
 {{< agent-start-modes >}}
 
@@ -22,13 +22,13 @@ Se a sua instalação do Claude Code ou do GitHub Copilot recusar o modo desta t
 
 ## Escolher o quanto o agente pergunta {#choose-how-much-the-agent-asks}
 
-Cada agente tem os próprios nomes para os modos. O LeapMux acrescenta dois atalhos, cujos nomes são iguais em todos os agentes que têm um modo desse tipo: **Smart permissions** e **Bypass permissions**.
+Cada agente tem os próprios nomes para os modos. O LeapMux acrescenta dois atalhos que mantêm o mesmo nome em todos os agentes que têm um modo desse tipo: **Smart permissions** e **Bypass permissions**.
 
 | Opção | O que é executado sem perguntar | Quando usar |
 | --- | --- | --- |
 | Um modo que pergunta, como **Default** ou **Manual** | O que as regras do agente permitem | Você quer ver cada ação arriscada. |
 | **Smart permissions** | O que uma verificação de segurança do agente considera seguro | Você quer menos solicitações. |
-| **Bypass permissions** | Tudo | O agente trabalha em um contêiner ou em uma máquina que você pode perder. |
+| **Bypass permissions** | Tudo | O agente trabalha em um contêiner ou em uma máquina descartável. |
 | Modo Plan | A leitura de arquivos e a escrita de um plano | Você quer ver o plano antes que o agente altere arquivos. |
 
 - Nem todo agente tem **Smart permissions**. A [matriz de recursos](/docs/reference/agent-feature-matrix/#feature-smart-permissions-shortcut) mostra quais agentes têm esse modo. A verificação faz parte do agente. Em muitos casos, ela usa um modelo, que pode cometer erros e consumir tokens.
@@ -86,8 +86,8 @@ No modo Plan, o agente escreve um plano e pede a sua aprovação com **Plan read
      - O Codex e o GitHub Copilot mantêm as permissões que têm no momento, mesmo quando elas são **Bypass permissions**.
      - O Qoder CLI usa **Accept Edits**, que altera arquivos sem perguntar.
    - O Grok Build, o DeepSeek Harness e o Pi não mostram essa opção. Eles continuam com as permissões que têm no momento.
-3. Para começar o trabalho com um contexto vazio que contém somente o plano, ative **Clear Context**. O número ao lado mostra o quanto do contexto está ocupado no momento.
-4. Clique em **Approve**. Para mudar o plano, digite o que está errado no composer e clique em **Send Feedback**. **Reject** recusa o plano sem um motivo. Nos dois casos, o agente permanece no modo Plan.
+3. Para começar o trabalho com um contexto vazio que contém somente o plano, ative **Clear Context**. O número ao lado mostra quanto do contexto está ocupado no momento.
+4. Clique em **Approve**. Para mudar o plano, digite no composer o que está errado e clique em **Send Feedback**. **Reject** recusa o plano sem informar um motivo. Nos dois casos, o agente permanece no modo Plan.
 
 O OpenCode, o Command Code e o Hermes escrevem um plano e não pedem aprovação. No OpenCode e no Command Code, mude o modo você mesmo para começar o trabalho.
 
@@ -114,7 +114,7 @@ leapmux agent set <agent> --permissions bypass
 
 `--permissions` falha quando o agente não tem a predefinição. Nesse caso, `--prefer-permissions smart` de `leapmux agent open` inicia o agente no modo normal. `leapmux agent providers` lista as predefinições de cada agente.
 
-Responda a um agente por um terminal ou por um script:
+Responda a um agente a partir de um terminal ou de um script:
 
 ```sh
 leapmux agent requests
@@ -129,7 +129,7 @@ Um agente não pode aprovar as próprias solicitações. Para perguntas e segred
 - **O LeapMux não envia a sua aprovação com Clear Context:** O LeapMux não conseguiu ler o plano do agente, e um novo contexto não conteria o plano. Desative **Clear Context** e aprove o plano novamente.
 - **Smart permissions não aparece:** O seu agente não oferece esse modo, ou a sua conta ou o administrador dela não o permite.
 - **O agente não continua, e nenhuma solicitação aparece:** Outro agente ou um subagente pode estar à sua espera. A barra lateral mostra qual aba precisa de você. Consulte [Workspaces](/docs/workspace/workspaces/).
-- **O macOS pede acesso a uma pasta:** Essa pergunta vem do macOS, e não do agente. A página [Instalar o LeapMux](/docs/getting-started/installation/) explica como respondê-la uma única vez.
+- **O macOS pede acesso a uma pasta:** Essa pergunta vem do macOS, e não do agente. A página [Instalar o LeapMux](/docs/getting-started/installation/) explica como responder a ela uma única vez.
 
 ## Páginas relacionadas {#related}
 

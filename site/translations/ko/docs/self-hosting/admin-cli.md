@@ -26,7 +26,7 @@ LeapMux를 Solo 모드로 실행하는 컴퓨터에서는 이 섹션을 건너�
    alias leapmux-admin='LEAPMUX_CONTROL_CONFIG_DIR=~/.leapmux-admin leapmux'
    ```
 
-2. 필요한 권한으로 로그인하세요. 웹 브라우저가 열리면 그곳에서 확인합니다.
+2. 필요한 권한으로 로그인하세요. 웹 브라우저가 열리면 브라우저에서 확인하세요.
 
    ```bash
    leapmux-admin auth login --hub https://hub.example.com \
@@ -39,7 +39,7 @@ LeapMux를 Solo 모드로 실행하는 컴퓨터에서는 이 섹션을 건너�
    leapmux-admin admin user list
    ```
 
-   관리 작업에는 [권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)이 필요하므로, 처음 실행하는 관리 명령은 브라우저를 다시 엽니다. 그곳에서 **Verify**를 클릭하세요. 그러면 명령이 계정 목록을 출력합니다.
+   관리 작업에는 [권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)이 필요하므로, 처음 실행하는 관리 명령은 브라우저를 다시 엽니다. 브라우저에서 **Verify**를 클릭하세요. 그러면 명령이 계정 목록을 출력합니다.
 
 웹 브라우저가 없는 컴퓨터에서는 2단계의 명령에 `--device-code`를 추가하세요. 그러면 다른 기기의 브라우저에서 쓸 주소와 코드가 출력됩니다.
 
@@ -77,7 +77,7 @@ leapmux admin user create alice --email alice@example.com
 
 이 명령은 비밀번호를 묻습니다. 사용자에게 이 비밀번호를 알려 주고, **Preferences → Account**에서 변경하도록 요청하세요.
 
-- Hub가 이메일을 보내는 경우, 주소가 정확하다는 것을 알고 있으면 `--email-verified`를 추가하세요. 그렇지 않으면 사용자가 처음 로그인할 때 주소를 확인해야 합니다.
+- Hub가 이메일을 보내는 경우, 주소가 정확하다는 것을 알고 있으면 `--email-verified`를 추가하세요. 그렇지 않으면 사용자가 처음 로그인할 때 주소를 인증해야 합니다.
 - 관리자를 추가로 만들려면 `--admin`을 추가하세요.
 
 사용자는 이 비밀번호 대신 GitHub 같은 [제공자](/docs/self-hosting/sign-in-providers/)로도 로그인할 수 있습니다.
@@ -91,7 +91,7 @@ leapmux admin user grant-admin alice
 leapmux admin user revoke-admin alice
 ```
 
-Hub에는 항상 관리자가 한 명 이상 남습니다. 마지막 관리자를 없애려고 하면 Hub가 거부합니다. 자신의 관리자 권한을 없애려면 `--force`를 추가하세요.
+Hub에는 항상 관리자가 한 명 이상 남습니다. 마지막 관리자를 제거하려고 하면 Hub가 거부합니다. 자신의 관리자 권한을 제거하려면 `--force`를 추가하세요.
 
 ## 비밀번호 재설정하기 {#reset-a-password}
 
@@ -133,10 +133,10 @@ CI 작업 같은 스크립트는 브라우저로 로그인할 수 없습니다. 
 
 - **계정:** 토큰은 자기 계정의 Worker와 workspace에만 접근할 수 있습니다. `ci-bot` 같은 새 계정에는 Worker가 없으므로, 그 토큰으로는 아무것에도 접근할 수 없습니다. 먼저 그 계정으로 Worker를 등록하세요.
 - **수명:** 항상 `--ttl`로 수명을 초 단위로 지정하세요. 토큰은 스스로 갱신되지 않습니다. 계정의 비밀번호를 새로 설정하면 토큰도 무효화됩니다. `--ttl`을 생략하면 토큰은 발급한 사람의 로그인이 앞으로 유지될 수 있는 기간만큼 유효하며, 그 기간은 최대 {{< duration absolute-cap >}}입니다. Solo 모드에서만 예외적으로, `--ttl` 없이 발급한 토큰이 {{< duration access-token >}} 동안 유효하며, [OAuth API](/docs/reference/oauth-api/#refresh-a-token)에 쓰는 리프레시 토큰이 함께 발급됩니다.
-- **권한:** 스크립트에 필요한 권한만 허용하세요. 각 권한은 [앱 인증과 권한](/docs/self-hosting/app-authorization/)에서 설명합니다. `--scope`를 생략하면 토큰은 `admin:` 권한과 `worker:setup`을 제외한 모든 권한을 받습니다.
+- **권한:** 스크립트에 필요한 권한만 허용하세요. 각 권한은 [앱 권한 부여](/docs/self-hosting/app-authorization/)에서 설명합니다. `--scope`를 생략하면 토큰은 `admin:` 권한과 `worker:setup`을 제외한 모든 권한을 받습니다.
 - **사용:** 스크립트는 `leapmux auth login --hub <url> --with-token`으로 로그인합니다. 이 명령은 표준 입력에서 토큰을 읽습니다.
 - **무효화:** 스크립트에서 `leapmux auth logout`을 실행하면 안 됩니다. Hub에서 토큰이 무효화되기 때문입니다.
-- **관리:** 스크립트에서 `leapmux admin` 명령을 쓰는 계획은 세우지 마세요. 이 명령들에는 권한 상승이 필요하며, 사람이 브라우저에서 이를 확인해야 합니다. 그중 [여섯 개](/docs/security/authentication/#elevation-on-the-command-line)는 어떤 서비스 토큰으로 실행해도 Hub가 거부합니다.
+- **관리:** 스크립트에는 `leapmux admin` 명령을 넣지 마세요. 이 명령들에는 권한 상승이 필요하며, 사람이 브라우저에서 이를 확인해야 합니다. 그중 [여섯 개](/docs/security/authentication/#elevation-on-the-command-line)는 어떤 서비스 토큰으로 실행해도 Hub가 거부합니다.
 
 Hub가 이메일을 보낼 수 있으면, 새 토큰이 발급될 때마다 계정 소유자에게 메시지를 보냅니다.
 

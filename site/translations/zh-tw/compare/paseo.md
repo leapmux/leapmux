@@ -1,17 +1,17 @@
 ---
 title: "LeapMux 與 Paseo"
-description: "比較 LeapMux 與 Paseo（適用於編碼代理程式的開放原始碼環境）：帳號、中繼、SSH、代理程式，以及各自更適合的使用情境。"
+description: "比較 LeapMux 與 Paseo（適用於程式開發代理程式的開放原始碼環境）：帳號、中繼伺服器、SSH、代理程式，以及各自更適合的使用情境。"
 weight: 6
 source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
 ---
 
-Paseo 是適用於編碼代理程式的開放原始碼開發環境。daemon（背景服務）在存放程式碼的機器上執行。桌面應用程式、網頁應用程式、手機應用程式與命令列都會連線至該 daemon。在這些頁面介紹的工具中，Paseo 與 LeapMux 最為接近：兩者都讓代理程式留在您選擇的機器上，也都有傳輸端對端加密流量的中繼伺服器。
+Paseo 是適用於程式開發代理程式的開放原始碼開發環境。daemon（背景服務）在存放程式碼的機器上執行。桌面應用程式、網頁應用程式、手機應用程式與命令列工具都會連線至該 daemon。在這些頁面介紹的工具中，Paseo 與 LeapMux 最為接近：兩者都讓代理程式留在您選擇的機器上，也都有傳輸端對端加密流量的中繼伺服器。
 
 本頁關於 Paseo 的說明，均依據其網站、文件與儲存庫在 {{< compare-checked >}}的內容。
 
 ## 主要差異 {#the-main-difference}
 
-Paseo 將您的裝置連接至一或多個 daemon。一個 daemon 可以有多個帳號，您也可以邀請權限受限的團隊成員。同一個 daemon 的所有帳號會共用該 daemon 的 workspace。獨立程式 Paseo Hub 可以由 GitHub、Linear、Slack、Discord、排程與 webhook 啟動代理程式。Paseo 還提供編輯器、差異評論、pull request、語音與外掛程式。
+Paseo 將您的裝置連接至一或多個 daemon。一個 daemon 可以有多個帳號，您也可以邀請權限受限的團隊成員。同一個 daemon 的所有帳號會共用該 daemon 的 workspace。獨立程式 Paseo Hub 可以從 GitHub、Linear、Slack、Discord、排程與 webhook 啟動代理程式。Paseo 還提供編輯器、差異評論、pull request、語音功能與外掛程式。
 
 在單一電腦上使用，或使用透過 SSH 連線的機器時，LeapMux 不需要另外架設伺服器。如果機器位於 NAT 後方，或有多人使用，您需要架設一台伺服器。您的裝置與執行代理程式的機器都會連線至該伺服器，每個人各自登入，並擁有私人的 workspace。LeapMux 有檔案檢視器，但沒有編輯器，也沒有外掛程式。LeapMux 提供在網頁瀏覽器中也能使用的瀏覽器分頁、可保存的報告，以及浮動視窗。
 
@@ -29,7 +29,7 @@ Paseo 將您的裝置連接至一或多個 daemon。一個 daemon 可以有多�
 - 您希望團隊成員可以查看並使用相同的 workspace。LeapMux 的 workspace 一律為私人。
 - 您希望在代理程式所在的視窗中，也能使用編輯器、差異評論與 pull request。
 - 您希望由 GitHub、Linear、Slack、Discord 或排程啟動代理程式，或者需要外掛程式或 TypeScript SDK。
-- 您希望新的 worktree 能執行設定指令碼，或取得 `.env` 等遭 Git 忽略的檔案。LeapMux 只會根據 Git 的內容建立 worktree。
+- 您希望新的 worktree 能執行設定指令碼，或取得 `.env` 等 Git 忽略的檔案。LeapMux 只會根據 Git 的內容建立 worktree。
 - 您需要開放原始碼授權。Paseo 採用 Apache 2.0 授權，LeapMux 則是[原始碼可用（source-available）](/docs/reference/legal/)。
 
 ## 適合選擇 LeapMux 的情況 {#choose-leapmux-when}

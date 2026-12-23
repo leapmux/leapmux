@@ -1,6 +1,6 @@
 ---
 title: "Dateien und Diffs"
-description: "Sehen Sie die Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
+description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
 weight: 7
 source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
@@ -50,7 +50,7 @@ LeapMux wählt einen Agent, der auf Ihrem Bildschirm zu sehen ist und im selben 
 
 **Paste into Chat** in derselben Symbolleiste fügt denselben Text ohne Zitatzeichen ein. **Copy** kopiert ihn in Ihre Zwischenablage.
 
-Um auf eine ganze Datei zu verweisen, öffnen Sie ihr Menü **`⋯`** und wählen Sie **Mention in Chat**. Dadurch wird der Pfad zu Ihrer Nachricht hinzugefügt, zum Beispiel `@src/app.ts`.
+Um auf eine ganze Datei zu verweisen, öffnen Sie ihr Menü **`⋯`** und wählen Sie **Mention in Chat**. Dadurch wird der Pfad in Ihre Nachricht eingefügt, zum Beispiel `@src/app.ts`.
 
 ## Eine Datei finden {#find-a-file}
 
@@ -68,13 +68,13 @@ Ein Agent kann [mehr als einen Ordner](/docs/agents/start-an-agent/) haben. In d
 
 Die Farbe eines Symbols zeigt den Status einer Datei. Grün steht für eine neue oder gestagte Datei, Gelb für eine geänderte Datei und Rot für einen Merge-Konflikt. Die Zahlen neben einem Namen zählen die Änderungen: `+16 -9 *1` bedeutet 16 hinzugefügte Zeilen, 9 gelöschte Zeilen und 1 neue Datei.
 
-Ein Ordner mit mehr als 256 Einträgen zeigt die ersten 256 in der Reihenfolge der Namen.
+Ein Ordner mit mehr als 256 Einträgen zeigt die ersten 256 in alphabetischer Reihenfolge.
 
 ### Aktionen für eine Datei oder einen Ordner {#actions-on-a-file-or-a-folder}
 
 Das Menü **`⋯`** einer Zeile enthält diese Aktionen:
 
-- **Mention in Chat** fügt den Pfad zu Ihrer Nachricht an einen Agent hinzu.
+- **Mention in Chat** fügt den Pfad in Ihre Nachricht an einen Agent ein.
 - **Open as Child Tab…** öffnet die Datei in der Seitenleiste unter einem anderen Tab.
 - **Open a Terminal Tab Here** startet eine Shell in dem Ordner.
 - **Copy Path** und **Copy Relative Path** kopieren den Pfad.
@@ -89,13 +89,13 @@ Das Menü **`⋯`** einer Zeile enthält diese Aktionen:
 | Text und Code | Den Text mit Zeilennummern und Farben | Das erste MiB und höchstens 16.384 Zeilen |
 | Markdown | **Rendered View**, **Side-by-Side View** oder **Source View** | Das erste MiB |
 | Bild | Das Bild, das Sie zoomen und verschieben können | 5,25 MiB |
-| SVG | Das Bild, die Quelle oder beides | 5,25 MiB |
+| SVG | Das Bild, den Quelltext oder beides | 5,25 MiB |
 | HTML | **Preview** oder **Source** | 10 MiB für die Vorschau |
 | Jede andere Datei | Eine Schaltfläche zum Herunterladen und **Show Anyway** für die Bytes | |
 
 LeapMux schneidet eine Zeile nach 1.000 Zeichen ab. Eine Schaltfläche an dieser Stelle zeigt den Rest der Zeile.
 
-{{< screenshot src="file-viewer-markdown" alt="Eine README-Datei in der Ansicht nebeneinander, mit dem gerenderten Text links und der Markdown-Quelle rechts. Drei Symbole oben rechts wechseln die Ansicht." caption="Drei Symbole wechseln bei einer Markdown- oder SVG-Datei zwischen der gerenderten Ansicht, beiden Ansichten und der Quelle." >}}
+{{< screenshot src="file-viewer-markdown" alt="Eine README-Datei in der Side-by-Side-Ansicht, mit dem gerenderten Text links und dem Markdown-Quelltext rechts. Drei Symbole oben rechts wechseln die Ansicht." caption="Mit drei Symbolen wechseln Sie bei einer Markdown- oder SVG-Datei zwischen der gerenderten Ansicht, beiden Ansichten und dem Quelltext." >}}
 
 Um ein Bild zu zoomen, halten Sie `⌘` oder `Ctrl` gedrückt und drehen Sie das Mausrad, oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild, um es zu verschieben.
 

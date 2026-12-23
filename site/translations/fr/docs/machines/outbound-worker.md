@@ -24,12 +24,12 @@ Les deux côtés se connectent au Hub, et le Hub transmet entre eux le trafic ch
 
 ## Avant de commencer {#before-you-start}
 
-- **Un Hub auquel la machine peut accéder.** Il s’agit de l’un des deux suivants :
+- **Un Hub auquel la machine peut accéder.** Il s’agit de l’un des deux cas suivants :
   - **Un Hub sur un serveur,** où vous avez un compte. Vous pouvez alors utiliser la nouvelle machine même lorsque votre propre ordinateur est éteint. La page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/) indique comment en mettre un en place.
-  - **LeapMux sur votre propre ordinateur,** en mode Solo. [Ajoutez d’abord une adresse réseau](/docs/machines/phone-and-other-devices/) que la nouvelle machine peut ouvrir. Vous ne pouvez utiliser la nouvelle machine que lorsque LeapMux s’exécute sur votre ordinateur.
+  - **LeapMux sur votre propre ordinateur,** en mode Solo. [Ajoutez d’abord une adresse réseau](/docs/machines/phone-and-other-devices/) à laquelle la nouvelle machine peut accéder. Vous ne pouvez utiliser la nouvelle machine que lorsque LeapMux s’exécute sur votre ordinateur.
 - **La commande `leapmux`** sur la nouvelle machine. Consultez la page [Installer LeapMux](/docs/getting-started/installation/). Le script d’installation vous invite à exécuter `leapmux up`. Ne le faites pas sur cette machine, car cette commande y démarre un second LeapMux.
 - **Votre agent de programmation** sur la nouvelle machine, par exemple `claude` ou `codex`. Vous y avez déjà connecté cet agent à votre compte.
-- **Un compte du système d’exploitation qui n’est pas `root`,** et qui ne peut pas utiliser `sudo` sans mot de passe. Un agent peut faire tout ce que ce compte peut faire. La section [Ce qu’un agent peut atteindre](/docs/security/trust-model/#what-an-agent-can-reach) indique comment vérifier le compte.
+- **Un compte du système d’exploitation qui n’est pas `root`,** et qui ne peut pas utiliser `sudo` sans mot de passe. Un agent peut faire tout ce que ce compte peut faire. La section [Ce à quoi un agent peut accéder](/docs/security/trust-model/#what-an-agent-can-reach) indique comment vérifier le compte.
 
 Vérifiez depuis la nouvelle machine que le Hub répond. Indiquez l’adresse de votre propre Hub. Sous Windows, écrivez `curl.exe` à la place de `curl` :
 
@@ -82,7 +82,7 @@ Ne placez pas `sudo` devant la commande. LeapMux et tous ses agents s’exécute
 
 ### Vérifier que la machine est en ligne {#check-that-it-is-online}
 
-La boîte de dialogue de LeapMux affiche maintenant « gpu-box is online ». Cliquez sur **Close**. La machine comporte un point vert dans **Workers**.
+La boîte de dialogue de LeapMux affiche maintenant « gpu-box is online ». Cliquez sur **Close**. La machine affiche un point vert dans **Workers**.
 
 ### Ouvrir un agent sur cette machine {#open-an-agent-there}
 
@@ -121,7 +121,7 @@ Si la première commande s’est arrêtée avant d’afficher un résultat, par 
 | --- | --- | --- |
 | « registration key invalid or already consumed » | Quelqu’un a utilisé la clé, elle a expiré ou la boîte de dialogue a été fermée. | Ouvrez de nouveau la boîte de dialogue et exécutez la nouvelle commande. |
 | « a pending registration for Hub … exists » | Une tentative antérieure auprès d’un autre Hub ne s’est pas terminée. | Pour l’abandonner, supprimez le fichier indiqué dans le message et exécutez de nouveau la commande. Pour la terminer, exécutez la commande avec l’adresse et une clé de l’autre Hub. |
-| « this worker is already registered » | La machine possède déjà un enregistrement. | Démarrez LeapMux sur la machine, ou [enregistrez-la de nouveau](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
+| « this worker is already registered » | La machine est déjà enregistrée. | Démarrez LeapMux sur la machine, ou [enregistrez-la de nouveau](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | « this account already has … workers registered » | Vous avez atteint la limite de votre Hub. | [Supprimez une ancienne machine](/docs/machines/workers/#remove-a-machine), ou demandez à l’administrateur d’augmenter [la limite](/docs/self-hosting/configuration/#limits-for-each-user). |
 
 ### Lorsque la machine ne démarre pas ou reste hors ligne {#when-the-machine-does-not-start-or-stays-offline}

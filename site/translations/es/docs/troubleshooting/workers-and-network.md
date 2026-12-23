@@ -8,13 +8,13 @@ source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
 
 Use esta página cuando LeapMux no pueda conectarse a una de sus máquinas o cuando un Hub no funcione detrás de un proxy inverso. Cada sección empieza por el síntoma que usted observa.
 
-Muchas comprobaciones solo funcionan en un equipo concreto, así que cada una indica dónde debe hacerse. Un Worker es el programa de LeapMux en la máquina que ejecuta sus agentes. Un Hub es el servidor que lo conecta a usted con sus Workers.
+Muchas comprobaciones funcionan solo en un equipo concreto, así que cada una indica dónde debe hacerse. Un Worker es el programa de LeapMux en la máquina que ejecuta sus agentes. Un Hub es el servidor que lo conecta a usted con sus Workers.
 
 ## Una máquina aparece sin conexión {#a-machine-shows-offline}
 
 La máquina tiene un punto rojo en la sección **Workers**, o el launcher no la ofrece. Su Worker no tiene conexión con el Hub.
 
-El Worker vuelve a intentarlo por sí solo, al menos una vez cada cuatro minutos. No lo reinicie todavía, porque sus agentes aún pueden estar trabajando, y un reinicio los finaliza. Haga estas comprobaciones en orden:
+El Worker vuelve a intentarlo automáticamente, al menos una vez cada cuatro minutos. No lo reinicie todavía, porque sus agentes aún pueden estar trabajando, y un reinicio los finaliza. Haga estas comprobaciones en orden:
 
 1. **En su equipo:** Haga clic en **Refresh Status** debajo del nombre de la máquina. Si dispone de la línea de comandos, ejecute `leapmux worker list`. Si el punto se vuelve verde, o si la columna `ONLINE` indica `true`, la máquina funciona correctamente.
 2. **Junto a la máquina:** Compruebe que está encendida, que no está en suspensión y que tiene conexión a la red.
@@ -28,7 +28,7 @@ El Worker vuelve a intentarlo por sí solo, al menos una vez cada cuatro minutos
 
 | Qué indica el log | Causa | Qué hacer |
 | --- | --- | --- |
-| `connection refused`, `no such host` o un tiempo de espera agotado | La máquina no puede acceder al Hub. | Haga la comprobación 4. Si el Hub solo escucha en `127.0.0.1`, las demás máquinas necesitan su [dirección de proxy](/docs/self-hosting/reverse-proxy/). |
+| `connection refused`, `no such host` o un tiempo de espera agotado | La máquina no puede acceder al Hub. | Haga la comprobación 4. Si el Hub escucha solo en `127.0.0.1`, las demás máquinas necesitan la [dirección del proxy del Hub](/docs/self-hosting/reverse-proxy/). |
 | `x509: certificate …` | La máquina no confía en el certificado del Hub. | Use un certificado público o añada su propia autoridad de certificación al sistema de la máquina. |
 | `HTTP 401` o `HTTP 403` | El Hub no conoce el Worker, o un proxy lo rechaza. | Consulte [HTTP 401 o HTTP 403](#http-401-or-http-403). |
 | `HTTP 426 Upgrade Required` | El proxy no reenvía las conexiones WebSocket. | Reenvíelas en las rutas que empiezan por `/ws/`. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
@@ -71,10 +71,10 @@ Si el Hub ya no conoce el token, registre de nuevo el Worker:
 
 ### El Hub rechazó las claves de un Worker {#the-hub-refused-the-keys-of-a-worker}
 
-El Hub guarda las claves de un Worker en el momento del registro. Si las claves de su archivo `credentials.json` cambian más adelante, el Hub rechaza el Worker, y el Worker se detiene.
+El Hub guarda las claves de un Worker en el momento del registro. Si las claves del archivo `credentials.json` del Worker cambian más adelante, el Hub rechaza el Worker, y el Worker se detiene.
 
 - **Un Worker que usted registró:** [Regístrelo de nuevo](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub) en el mismo Hub.
-- **El Worker de LeapMux Desktop, `solo` o `dev`:** Reinicie LeapMux. LeapMux registra un Worker nuevo por sí solo.
+- **El Worker de LeapMux Desktop, `solo` o `dev`:** Reinicie LeapMux. LeapMux registra automáticamente un Worker nuevo.
 
 ## Una máquina está en línea, pero muestra “Connection interrupted” {#a-machine-is-online-but-says-connection-interrupted}
 
@@ -100,7 +100,7 @@ Si el comando muestra un error, el problema está en su configuración de SSH, n
 
 - **“Sign-in required”:** LeapMux necesita su contraseña o su frase de contraseña, y nunca la pide durante un intento automático. Haga clic en **Sign In**.
 - **“Permission denied”:** La máquina rechazó su clave, o LeapMux no pudo pedir una contraseña. Solo LeapMux Desktop la pide. Con `leapmux up` o con otro Worker, use una clave sin frase de contraseña o cargue la clave en `ssh-agent`.
-- **“SSH host key changed”:** Consulte la sección [SSH host key changed](/docs/machines/ssh-hosts/#ssh-host-key-changed).
+- **“SSH host key changed”:** Consulte la sección [SSH host key changed (la clave de host cambió)](/docs/machines/ssh-hosts/#ssh-host-key-changed).
 - **“OpenSSH client ('ssh') was not found on PATH”:** Instale OpenSSH en el equipo que ejecuta `ssh` y reinicie LeapMux allí.
 - **“unsupported remote platform” o “unsupported remote OS”:** Por SSH, LeapMux admite Linux (`amd64`, `arm64`) y macOS en Apple Silicon. Para Windows, [instale LeapMux en la máquina](/docs/machines/outbound-worker/).
 - **“is mounted noexec” o “is not writable”:** Elija otra carpeta en **Remote dir**, dentro de las [opciones avanzadas](/docs/machines/ssh-options/#advanced-options).
@@ -124,13 +124,13 @@ LeapMux usa una contraseña guardada solo para la misma clave del servidor y la 
 
 Un navegador no puede ejecutar `ssh`. La sección [Elegir la máquina que ejecuta ssh](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh) muestra tres formas de añadir una.
 
-### Mis agentes remotos se detuvieron después de quitar una máquina {#my-remote-agents-stopped-after-i-removed-a-machine}
+### Mis agentes remotos se detuvieron después de eliminar una máquina {#my-remote-agents-stopped-after-i-removed-a-machine}
 
 **Remove SSH Host…** también finaliza los agentes, a menos que desmarque **Deregister linked LeapMux Worker**. Para cerrar solo la conexión, seleccione **Disconnect SSH**.
 
 ## La página se carga, pero las terminales no se conectan {#the-page-loads-but-terminals-do-not-connect}
 
-La aplicación se abre en la dirección de su proxy, pero las terminales permanecen vacías y los cambios de otras ventanas no aparecen. El proxy no transmite correctamente las conexiones WebSocket.
+La aplicación se abre en la dirección de su proxy, pero las terminales permanecen vacías y los cambios de otras ventanas no aparecen. El proxy no reenvía correctamente las conexiones WebSocket.
 
 En el servidor, consulte el log del Hub con `leapmux daemon hub logs`:
 
@@ -139,9 +139,9 @@ En el servidor, consulte el log del Hub con `leapmux daemon hub logs`:
 
 ## Debo iniciar sesión una y otra vez detrás de un proxy {#i-must-sign-in-again-and-again-behind-a-proxy}
 
-1. Observe la dirección en su navegador. Si **Secure cookies** está activado, el inicio de sesión solo funciona en una dirección con `https://`. Con `http://`, el navegador rechaza la cookie.
-2. Haga [el paso de los tres ajustes del Hub](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Siga el orden de ese paso. Después, todos los usuarios deben iniciar sesión una vez más.
-3. Si la sesión solo caduca tras algunos días sin uso, aumente la [duración de la sesión](/docs/self-hosting/configuration-reference/#hub-settings).
+1. Observe la dirección en su navegador. Si **Secure cookies** está activado, el inicio de sesión funciona solo en una dirección con `https://`. Con `http://`, el navegador rechaza la cookie.
+2. Complete [el paso de los tres ajustes del Hub](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Siga el orden de ese paso. Después, todos los usuarios deben iniciar sesión una vez más.
+3. Si la sesión caduca solo tras algunos días sin uso, aumente la [duración de la sesión](/docs/self-hosting/configuration-reference/#hub-settings).
 
 ## Todas las sesiones muestran la dirección del proxy {#all-sessions-show-the-address-of-the-proxy}
 

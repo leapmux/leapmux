@@ -46,7 +46,7 @@ Les agents d’[une autre machine](#agents-on-another-machine) ne s’arrêtent 
 
 Si la machine est hors ligne lorsque vous fermez un onglet, ou que vous archivez ou supprimez un workspace, les agents et les terminaux concernés s’arrêtent dès que la machine se reconnecte.
 
-La fermeture d’un onglet peut aussi vous demander que faire de son worktree. Consultez la page [Fermer et supprimer des worktrees](/docs/workspace/close-and-delete-worktrees/).
+Lorsque vous fermez un onglet, LeapMux peut aussi vous demander ce que vous voulez faire de son worktree. Consultez la page [Fermer et supprimer des worktrees](/docs/workspace/close-and-delete-worktrees/).
 
 ## Ce que vous retrouvez après un arrêt {#what-comes-back-after-a-stop}
 
@@ -57,7 +57,7 @@ Lorsque LeapMux redémarre, il rétablit votre travail :
 - **Tour interrompu :** LeapMux ne le répète pas, et il met en pause la file d’attente de cet agent. Cliquez sur **Resume** au-dessus du composer, puis envoyez un message comme « Reprenez là où vous vous êtes arrêté ».
 - **Messages en attente :** ils restent dans la file d’attente de l’agent. Une file d’attente que vous avez mise en pause reste en pause.
 - **Terminaux :** l’onglet affiche son dernier écran. Appuyez sur `Enter` pour démarrer un nouveau shell. LeapMux n’exécute pas de nouveau la commande précédente.
-- **Onglets de navigateur :** l’onglet rouvre sa dernière adresse lorsque vous l’utilisez de nouveau. Ses autres pages et ses connexions aux sites sont perdues. Il en va de même lorsque personne n’utilise un onglet de navigateur de cette machine pendant 15 minutes. Consultez la page [Onglets de navigateur](/docs/workspace/browser/).
+- **Onglets de navigateur :** l’onglet rouvre sa dernière adresse lorsque vous l’utilisez de nouveau. Ses autres pages et ses connexions aux sites sont perdues. Il en va de même lorsqu’aucun onglet de navigateur de cette machine n’est utilisé pendant 15 minutes. Consultez la page [Onglets de navigateur](/docs/workspace/browser/).
 - **Fichiers :** un arrêt ne modifie aucun fichier. Le travail d’un agent reste dans son dossier ou dans son worktree.
 
 LeapMux ne démarre pas un agent dont le dernier démarrage a échoué. L’onglet de l’agent affiche l’erreur. Consultez la page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/).
@@ -144,4 +144,4 @@ Un agent qui s’exécute sur une autre machine ne dépend pas de votre ordinate
 
 - [Utiliser un téléphone ou un autre ordinateur](/docs/machines/phone-and-other-devices/) : suivez vos agents pendant qu’ils travaillent.
 - [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) : ce qu’il advient d’un message en attente.
-- [Dépannage](/docs/troubleshooting/) : un agent ou un onglet n’est pas revenu.
+- [Dépannage](/docs/troubleshooting/) : un agent ou un onglet ne réapparaît pas.

@@ -55,7 +55,7 @@ No macOS e no Linux, a inicialização com o sistema também precisa do `sudo`. 
 
 ### “address already in use” {#address-already-in-use}
 
-Outro programa usa a porta 4327. Muitas vezes, é um LeapMux que já está em execução.
+Outro programa já está usando a porta 4327. Muitas vezes, é uma instância do LeapMux que já está em execução.
 
 1. Encontre o programa:
    - macOS e Linux: `sudo lsof -nP -iTCP:4327 -sTCP:LISTEN`
@@ -77,7 +77,7 @@ No Docker, altere apenas a porta do host: `-p 127.0.0.1:4400:4327`.
 O banco de dados permite apenas um Hub por vez. Após uma falha inesperada ou uma queda de energia, ele considera o Hub antigo em execução por até 30 segundos.
 
 1. Aguarde 30 segundos e inicie o Hub novamente.
-2. Se a mensagem aparecer de novo, um segundo Hub usa o mesmo banco de dados. Encontre-o e pare-o.
+2. Se a mensagem aparecer de novo, há um segundo Hub usando o mesmo banco de dados. Encontre-o e pare-o.
 
 ### “the data directory is in use by another instance” {#the-data-directory-is-in-use-by-another-instance}
 
@@ -162,7 +162,7 @@ O navegador do outro computador mostra “connection refused” (conexão recusa
 2. Verifique o endereço. `solo` e qualquer Hub com `listen: 127.0.0.1:4327` respondem somente na mesma máquina:
    - Para `solo`, [adicione um endereço de rede](/docs/machines/phone-and-other-devices/).
    - Para um Hub atrás de um proxy, abra o endereço HTTPS do proxy.
-3. Verifique se o firewall da máquina permite a porta.
+3. Verifique se o firewall da máquina libera a porta.
 
 ## Um contêiner para imediatamente {#a-container-stops-immediately}
 
@@ -191,11 +191,11 @@ A sua plataforma removeu permissões de que a inicialização do contêiner prec
 
 ### A porta não responde {#the-port-does-not-answer}
 
-O modo `solo` escuta somente dentro do contêiner. Use `LEAPMUX_MODE=dev` para ter um Hub e um Worker em um único contêiner. Se o modo for `hub` ou `dev`, verifique com `docker ps` se a porta está publicada, por exemplo, `127.0.0.1:4327->4327/tcp`. Esse exemplo responde somente na mesma máquina.
+O modo `solo` escuta somente dentro do contêiner. Use `LEAPMUX_MODE=dev` para ter um Hub e um Worker em um único contêiner. Se o modo for `hub` ou `dev`, verifique com `docker ps` se a porta está publicada, por exemplo, `127.0.0.1:4327->4327/tcp`. Nesse exemplo, a porta responde somente na mesma máquina.
 
 ### O launcher mostra “No agents available” {#the-launcher-shows-no-agents-available}
 
-As imagens oficiais não contêm nenhum agente de programação. [Crie uma imagem que adicione um](/docs/self-hosting/containers/#add-a-coding-agent).
+As imagens oficiais não contêm nenhum agente de programação. [Crie uma imagem que adicione um agente](/docs/self-hosting/containers/#add-a-coding-agent).
 
 ### O Hub usa o SQLite em vez do meu banco de dados {#the-hub-uses-sqlite-instead-of-my-database}
 

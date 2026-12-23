@@ -1,6 +1,6 @@
 ---
 title: "로그인과 데이터 문제 해결하기"
-description: "거부된 비밀번호, 보이지 않는 패스키 옵션, 제공자를 통한 로그인 실패, 접근 권한을 잃은 앱, 사라진 workspace, 시작되지 않는 Hub 문제를 해결하는 방법을 설명합니다."
+description: "비밀번호가 거부되거나, 패스키 옵션이 없거나, 제공자로 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, workspace가 사라졌거나, Hub가 시작되지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -40,13 +40,13 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 
 ## LeapMux에 "Verify Your Email"만 표시될 때 {#leapmux-shows-only-verify-your-email}
 
-이메일을 보내도록 설정된 Hub이므로, 주소를 확인해야 LeapMux를 사용할 수 있습니다.
+이메일을 보내도록 설정된 Hub이므로, 이메일 주소를 인증해야 LeapMux를 사용할 수 있습니다.
 
 1. 이메일을 찾으세요. 스팸 폴더도 확인하세요. 코드는 30분 동안 유효하며, 5번까지 입력할 수 있습니다.
 2. 코드를 입력하거나, 이메일에 있는 링크를 클릭하세요.
 3. 이메일이 오지 않으면 1분 뒤에 **Resend Code**를 클릭하세요. 그래도 오지 않으면 관리자에게 알리세요. Hub의 이메일 설정이 잘못되었을 수 있습니다.
 
-관리자가 `leapmux admin user update <user> --email-verified true`를 실행해 주소를 확인된 상태로 바꿀 수도 있습니다.
+관리자가 `leapmux admin user update <user> --email-verified true`를 실행해 주소를 인증된 상태로 바꿀 수도 있습니다.
 
 ## 패스키 옵션이 없거나 비활성화되어 있을 때 {#the-passkey-option-is-missing-or-disabled}
 
@@ -80,12 +80,12 @@ Hub를 다시 시작하면 완료되지 않은 로그인이 모두 취소됩니�
 
 LeapMux는 민감한 작업을 하기 전에 본인 확인을 요청하며, 한 번 확인하면 {{< duration elevation-window >}} 동안 유효합니다. 어떤 방법으로도 확인되지 않는다면 계정에 본인 확인에 쓸 수단이 없는 것입니다.
 
-- **"This account has nothing to verify with yet":** 로그아웃한 뒤 다시 로그인하세요. {{< duration fresh-authentication-window >}} 안에 **Preferences → Account**를 열고 비밀번호를 설정하세요. 이메일 주소가 확인된 상태이거나, 계정에 연결된 제공자가 있어야 합니다.
-- **"Your passkey is the only thing this account can verify with":** 지금 연 페이지에서는 패스키를 사용할 수 없습니다. [패스키 옵션이 없거나 비활성화되어 있을 때](#the-passkey-option-is-missing-or-disabled)의 표를 따르세요. 패스키가 있는 동안에는 연결된 제공자가 도움이 되지 않습니다.
+- **"This account has nothing to verify with yet":** 로그아웃한 뒤 다시 로그인하세요. {{< duration fresh-authentication-window >}} 안에 **Preferences → Account**를 열고 비밀번호를 설정하세요. 이메일 주소가 인증된 상태이거나, 계정에 연결된 로그인 제공자가 있어야 합니다.
+- **"Your passkey is the only thing this account can verify with":** 지금 연 페이지에서는 패스키를 사용할 수 없습니다. [패스키 옵션이 없거나 비활성화되어 있을 때](#the-passkey-option-is-missing-or-disabled)의 표를 따르세요. 패스키가 있는 동안에는 연결된 로그인 제공자가 도움이 되지 않습니다.
 
 ## `leapmux auth login`으로 연 페이지가 로드되지 않을 때 {#leapmux-auth-login-opens-a-page-that-does-not-load}
 
-이 컴퓨터의 브라우저가 `--hub`로 지정한 주소에 접속할 수 있어야 합니다. 브라우저에서 그 주소를 여세요. 그 주소도 열리지 않으면 주소와 VPN을 확인하세요.
+이 컴퓨터의 브라우저가 `--hub`로 지정한 주소에 접속할 수 있어야 합니다. 브라우저에서 그 주소를 여세요. 브라우저에서도 열리지 않으면 주소와 VPN을 확인하세요.
 
 컴퓨터에 브라우저가 없으면 코드로 로그인하세요. 코드는 다른 기기의 브라우저에서 입력합니다.
 
@@ -155,7 +155,7 @@ Hub의 로그에 이유가 나옵니다.
 2. Hub의 데이터 디렉터리나 `encryption_key_path`에 지정된 경로에 넣으세요. Solo 모드에서는 데이터 디렉터리 안의 `hub/` 디렉터리입니다.
 3. Hub를 시작하세요.
 
-**키의 사본이 어디에도 없으면** 이 데이터베이스의 암호화된 데이터는 아무도 읽을 수 없으며, Hub도 이 데이터베이스로는 시작되지 않습니다. 이전 데이터베이스를 다른 곳으로 옮기고, 빈 데이터베이스로 Hub를 시작하세요. 계정을 다시 만드세요. 각 Worker를 중지하고, 그 Worker의 데이터 디렉터리에 있는 `credentials.json`을 삭제한 다음, [다시 등록하세요](/docs/machines/outbound-worker/). 이전 workspace와 탭은 돌아오지 않습니다.
+**키의 사본이 어디에도 없으면** 이 데이터베이스의 암호화된 데이터는 아무도 읽을 수 없으며, Hub도 이 데이터베이스로는 시작되지 않습니다. 이전 데이터베이스를 다른 곳으로 옮기고, 빈 데이터베이스로 Hub를 시작하세요. 계정을 다시 만드세요. 각 Worker를 중지하고, 그 Worker의 데이터 디렉터리에 있는 `credentials.json`을 삭제한 다음, [다시 등록하세요](/docs/machines/outbound-worker/). 이전 workspace와 탭은 복원되지 않습니다.
 
 ## 관련 문서 {#related}
 

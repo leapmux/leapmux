@@ -1,6 +1,6 @@
 ---
 title: "通过 SSH 添加机器"
-description: "在可以通过 ssh 访问的 Linux 或 Mac 机器上运行智能体和终端。LeapMux 会将自身复制到该机器，因此无需事先在机器上安装任何内容。"
+description: "在可以通过 ssh 访问的 Linux 或 Mac 机器上运行智能体和终端。LeapMux 会将自身复制到该机器，因此无需事先在机器上安装任何软件。"
 type: docs
 weight: 3
 source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
@@ -59,7 +59,7 @@ LeapMux 使用您自己电脑上的 `ssh` 命令、`~/.ssh/config` 文件和 SSH
 
 - **Use once：**\ LeapMux 会立即忘记它。
 - **Until LeapMux quits**（用于密码短语）或 **This session**（用于密码）：LeapMux 将其保留在内存中。默认情况下，LeapMux 会在 12 小时后，或连续 4 小时未使用后忘记它。
-- **操作系统的密码存储区**，例如 macOS 钥匙串：LeapMux 会一直保留它，直到您将其删除。如需删除密码，请在机器的菜单中选择 **Forget Saved Password**。此操作不会删除已保存的密码短语。如需删除密码短语，请打开密码存储区，然后移除 `LeapMux SSH Credentials` 中账户以 `key-v1` 开头的条目。
+- **操作系统的密码存储区**，例如 macOS 钥匙串（Keychain）：LeapMux 会一直保留它，直到您将其删除。如需删除密码，请在机器的菜单中选择 **Forget Saved Password**。此操作不会删除已保存的密码短语。如需删除密码短语，请打开密码存储区，然后移除 `LeapMux SSH Credentials` 中账户以 `key-v1` 开头的条目。
 
 LeapMux 从不提供保存一次性验证码或 PIN 的选项。如需更改上述两个时间，或关闭询问，请打开 [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)。
 
@@ -100,7 +100,7 @@ LeapMux 还会使用系统或密码管理器的 SSH agent。[信任模型](/docs
 
 1. 点击机器名称下方的 **Update**。
 2. 保持 **Refresh remote LeapMux binary before restarting** 处于选中状态。
-3. 比较版本，然后点击 **Update & Restart**。如果有工作正在运行，按钮会显示为 **Stop Work, Update and Restart**。
+3. 比较版本，然后点击 **Update & Restart**。如果有任务正在运行，按钮会显示为 **Stop Work, Update and Restart**。
 
 如果按钮显示为 **Downgrade & Restart**，表示将要安装的版本比机器上当前的版本更旧。对于某些开发版本，LeapMux 无法判断哪个版本更旧。此时，对话框会向您发出警告。
 

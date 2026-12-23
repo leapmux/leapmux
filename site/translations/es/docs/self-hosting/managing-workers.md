@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -14,13 +14,13 @@ Al planificar, tenga en cuenta tres aspectos:
 
 - **El Worker se conecta al Hub.** Nada se conecta al Worker, así que la máquina no necesita ningún puerto abierto. Funciona detrás de un firewall y en una red privada.
 - **Un Worker pertenece a una sola cuenta.** Es la cuenta que creó su clave de registro. Ningún otro usuario puede usar el Worker, ni siquiera un administrador. Si varias personas usan el Hub, cada una registra sus propios Workers.
-- **Los agentes se ejecutan con la cuenta del sistema operativo del Worker.** Pueden leer y modificar todo lo que esa cuenta puede leer y modificar. Use una cuenta aparte que no sea `root` y que no pueda usar `sudo` sin contraseña. [Modelo de confianza](/docs/security/trust-model/#what-an-agent-can-reach) muestra cómo comprobarlo.
+- **Los agentes se ejecutan con la cuenta del sistema operativo del Worker.** Pueden leer y modificar todo lo que esa cuenta puede leer y modificar. Use una cuenta aparte que no sea `root` y que no pueda usar `sudo` sin contraseña. La página [Modelo de confianza](/docs/security/trust-model/#what-an-agent-can-reach) muestra cómo comprobarlo.
 
 LeapMux Desktop y `leapmux up` incluyen su propio Worker, que no necesita registro.
 
-## Registrar desde un script {#register-from-a-script}
+## Registrar un Worker desde un script {#register-from-a-script}
 
-El comando `leapmux` debe estar [instalado](/docs/getting-started/installation/) en la máquina, aquí `build-box`. Ejecute estos comandos en su propio equipo. Antes, inicie sesión en él con la cuenta desde la que se usará el Worker:
+El comando `leapmux` debe estar [instalado](/docs/getting-started/installation/) en la máquina (en este ejemplo, `build-box`). Ejecute estos comandos en su propio equipo. Antes, inicie sesión en él con la cuenta desde la que se usará el Worker:
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **La clave** funciona una sola vez y es válida durante cinco minutos. `--registration-key-stdin` la lee de la entrada estándar, por lo que no aparece ni en la lista de procesos ni en el historial del shell.
-- **El segundo comando** instala el servicio y lo inicia. `--yes` acepta el servicio. En macOS y Linux, `sudo` todavía puede solicitar una contraseña, y `ssh -t` le permite escribirla.
+- **El segundo comando** instala el servicio y lo inicia. `--yes` confirma la instalación del servicio. En macOS y Linux, `sudo` puede solicitar una contraseña de todos modos, y `ssh -t` le permite escribirla.
 - **Si `ssh` no encuentra `leapmux`** en la máquina, escriba la ruta completa del programa.
 
 Después, compruebe la conexión con `leapmux worker ping name:build-box`. Si el primer comando muestra un error, consulte [Cuando falla el registro](/docs/machines/outbound-worker/#when-registration-fails).
@@ -57,13 +57,13 @@ El Worker guarda estos archivos en su directorio de datos, que de forma predeter
 
 El directorio de estado, que de forma predeterminada es `~/.local/state/leapmux/worker`, contiene los logs, las opciones guardadas del servicio y las claves de otros Workers en los que confía este Worker. Mientras un registro está sin terminar, contiene también `pending-registration.json`, que incluye claves privadas.
 
-Si usa otro directorio de datos, el directorio de estado es `~/.local/state/leapmux/instances/<hash>`. `leapmux daemon worker status` muestra la ruta del log, así que puede encontrarlo.
+Si usa otro directorio de datos, el directorio de estado es `~/.local/state/leapmux/instances/<hash>`. `leapmux daemon worker status` muestra la ruta del log, que le permite localizar ese directorio.
 
 La página [Actualizar, hacer copias de seguridad y desinstalar](/docs/self-hosting/upgrade-backup-remove/) muestra cómo hacer una copia de seguridad.
 
 ## Trasladar un Worker a otro Hub {#move-a-worker-to-another-hub}
 
-Siga los mismos pasos para cambiar la dirección del Hub o para dar claves nuevas a un Worker. El Worker se convierte en un Worker nuevo, y sus pestañas antiguas no se trasladan a él. Sus agentes y shells finalizan.
+Siga también estos pasos para cambiar la dirección del Hub o para dar claves nuevas a un Worker. El Worker se convierte en un Worker nuevo, y sus pestañas antiguas no se trasladan a él. Sus agentes y shells finalizan.
 
 Primero, [cree una clave de registro](/docs/machines/outbound-worker/#get-the-commands) en el Hub nuevo. Después, ejecute estos comandos en la máquina:
 
@@ -88,7 +88,7 @@ Un Worker que está en línea elimina su registro y finaliza. Un Worker que est�
 
 Para eliminar también el servicio en segundo plano, ejecute `leapmux daemon worker disable` en la máquina.
 
-Dos tipos de Workers son diferentes:
+Con dos tipos de Workers, el procedimiento es diferente:
 
 - **Una máquina a la que LeapMux se conecta por SSH** tiene [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) en lugar de **Deregister…**.
 - **El Worker de LeapMux Desktop o de `leapmux up`** no tiene **Deregister…** mientras está en línea. LeapMux lo registra por sí mismo.
@@ -99,7 +99,7 @@ Un Worker puede conectarse a otras máquinas [por SSH](/docs/machines/ssh-hosts/
 
 Para prohibirlo en un Worker, inícielo con `--ssh-enabled=false`, o escriba `ssh_enabled: false` en su archivo de configuración.
 
-| Worker | Conecta otras máquinas | ¿Se puede cambiar? |
+| Worker | Se conecta a otras máquinas | ¿Se puede cambiar? |
 | --- | --- | --- |
 | Un Worker que usted registró | Sí | Sí, con `ssh_enabled` |
 | El Worker de `solo` o `dev`, y el de LeapMux Desktop | Sí | No |
@@ -111,7 +111,7 @@ Defina las variables `LEAPMUX_SSH_CONFIG` y `LEAPMUX_SSH_KNOWN_HOSTS` para usar 
 
 El Hub envía un ping a cada Worker cada 10 segundos. Cierra la conexión después de dos pings sin respuesta. El Worker la cierra cuando no llega ningún ping durante 30 segundos.
 
-A continuación, el Worker intenta volver a conectarse por sí solo, mientras siga en ejecución. Espera 1 segundo antes del primer intento y duplica el tiempo después de cada fallo, hasta un máximo de 3 minutos. Cada espera puede ser hasta un 20 % más corta o más larga, para que muchos Workers no se conecten en el mismo momento. Durante este tiempo, sus agentes siguen trabajando.
+A continuación, el Worker intenta volver a conectarse automáticamente mientras siga en ejecución. Espera 1 segundo antes del primer intento y duplica el tiempo después de cada fallo, hasta un máximo de 3 minutos. Cada espera puede ser hasta un 20 % más corta o más larga, para evitar que muchos Workers se conecten al mismo tiempo. Durante este tiempo, sus agentes siguen trabajando.
 
 ## Ver los Workers de todos los usuarios {#see-the-workers-of-all-users}
 
@@ -120,7 +120,7 @@ Un administrador puede ver y eliminar cualquier Worker. Ejecute estos comandos e
 | Comando | Qué hace |
 | --- | --- |
 | `leapmux admin worker list` | Enumera los Workers. Añada `--user alice` para un solo usuario, o `--status all` para incluir los eliminados. |
-| `leapmux admin worker get <worker>` | Muestra un Worker, también si está eliminado. |
+| `leapmux admin worker get <worker>` | Muestra un Worker, aunque se haya eliminado. |
 | `leapmux admin worker deregister <worker>` | Elimina un Worker. |
 | `leapmux admin worker reg-key list` | Enumera las claves de registro válidas. Añada `--include-expired` para ver las demás. |
 | `leapmux admin worker reg-key revoke <reg-key>` | Invalida una clave. |

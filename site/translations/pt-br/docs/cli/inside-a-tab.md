@@ -11,7 +11,7 @@ Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapm
 ## O que uma aba fornece a um comando {#what-a-tab-gives-to-a-command}
 
 - **O comando:** `leapmux` e `lmx` estão no `PATH`, na versão que corresponde à máquina. Somente o `.AppImage` do LeapMux Desktop não os contém.
-- **Um login:** O Worker tem uma única credencial da sua conta para todas as abas dele. Ela dá acesso a todos os seus workspaces e máquinas, e não apenas a esta aba. Ela deixa de valer quando o último agente ou terminal no Worker é fechado.
+- **Um login:** O Worker tem uma única credencial da sua conta para todas as abas dele. Ela dá acesso a todos os seus workspaces e máquinas, e não apenas a esta aba. A credencial deixa de valer quando o último agente ou terminal no Worker é fechado.
 - **Padrões:** `self` é a própria aba. Um novo agente ou terminal é aberto ao lado dela, na mesma máquina e na mesma pasta.
 - **Uma pasta para arquivos temporários:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contém o caminho dela.
 
@@ -21,7 +21,7 @@ Para ver em nome de qual aba um comando age, rode:
 leapmux whoami
 ```
 
-O LeapMux passa essas informações em variáveis de ambiente, como `LEAPMUX_CONTROL_TAB_ID`. A página [Referência da CLI](/docs/reference/cli-reference/#variables-in-a-tab) as lista. Não as defina por conta própria.
+O LeapMux passa essas informações em variáveis de ambiente, como `LEAPMUX_CONTROL_TAB_ID`. A página [Referência da CLI](/docs/reference/cli-reference/#variables-in-a-tab) lista essas variáveis. Não as defina por conta própria.
 
 Um [terminal Quake](/docs/workspace/terminals/#quake-terminal) pertence a uma pasta, e não a uma aba. Nele, `self` significa o terminal ou a máquina. Um comando para uma aba ou um agente precisa de um destino.
 
@@ -53,7 +53,7 @@ TEXT
 leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
 ```
 
-- **Escreva `${LEAPMUX_DIR:?}` com `:?`:** Assim, o comando é interrompido quando a variável está vazia. Sem essa verificação, `"$LEAPMUX_DIR/tmp"` se torna `/tmp`, que todos os programas da máquina compartilham.
+- **Escreva `${LEAPMUX_DIR:?}` com `:?`:** Assim, o comando para quando a variável está vazia. Sem essa verificação, `"$LEAPMUX_DIR/tmp"` se torna `/tmp`, que todos os programas da máquina compartilham.
 - **Informe a outro agente o caminho completo, e não a variável:** Um agente em outra worktree tem outro `LEAPMUX_DIR`. O argumento de `--file` é seguro, porque o seu próprio shell lê o arquivo.
 - **Fora do LeapMux:** Defina você mesmo a variável na pasta do repositório:
 

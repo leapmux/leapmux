@@ -6,7 +6,7 @@ weight: 2
 source_blob: 39f1809fd9f09db756f4a5e34b53972d253604bf
 ---
 
-`leapmux` 명령에는 네 가지 모드가 있습니다. 모드에 따라 컴퓨터에서 LeapMux의 어느 부분이 실행되는지, 누가 로그인해야 하는지가 정해집니다. 이 페이지에서는 서버를 운영하는 사람을 위해 모드를 비교합니다.
+`leapmux` 명령에는 네 가지 모드가 있습니다. 모드에 따라 컴퓨터에서 LeapMux의 어떤 구성 요소가 실행되는지, 누가 로그인해야 하는지가 정해집니다. 이 페이지에서는 서버를 운영하는 사람을 위해 모드를 비교합니다.
 
 혼자 쓸 LeapMux를 실행하는 방법만 알고 싶다면 대신 [구성 선택하기](/docs/getting-started/choose-a-setup/)를 읽으세요.
 
@@ -14,7 +14,7 @@ source_blob: 39f1809fd9f09db756f4a5e34b53972d253604bf
 
 | 모드 | 실행되는 것 | 용도 |
 | --- | --- | --- |
-| `hub` | 사용자가 로그인하는 서버. 에이전트는 실행하지 않습니다. | 팀, 또는 방화벽 뒤에 있는 내 컴퓨터들 |
+| `hub` | 사용자가 로그인하는 서버. 에이전트는 실행하지 않습니다. | 팀, 또는 방화벽 뒤에 있는 자신의 여러 컴퓨터 |
 | `worker` | 에이전트와 터미널을 실행하고 Hub에 연결하는 프로그램 | 코드가 있는 각 컴퓨터 |
 | `solo` | 한 사람을 위해 Hub와 Worker를 한 프로그램으로 실행 | 자신의 컴퓨터 |
 | `dev` | 계정이 있는 Hub와 Worker를 한 프로그램으로 실행 | 테스트, 또는 모든 것을 담은 컨테이너 하나 |
@@ -25,7 +25,7 @@ source_blob: 39f1809fd9f09db756f4a5e34b53972d253604bf
 leapmux daemon hub start
 ```
 
-`leapmux up`과 `leapmux down`은 `leapmux daemon solo start`와 `leapmux daemon solo stop`의 줄임 명령입니다. 이렇게 시작하면 LeapMux가 [백그라운드 서비스](/docs/self-hosting/services/)로 실행됩니다. [컨테이너에서는](/docs/self-hosting/containers/) `LEAPMUX_MODE` 변수로 모드를 선택합니다.
+`leapmux up`과 `leapmux down`은 `leapmux daemon solo start`와 `leapmux daemon solo stop`의 단축 명령입니다. 이렇게 시작하면 LeapMux가 [백그라운드 서비스](/docs/self-hosting/services/)로 실행됩니다. [컨테이너에서는](/docs/self-hosting/containers/) `LEAPMUX_MODE` 변수로 모드를 선택합니다.
 
 {{< callout type="warning" >}}
 `hub`나 `dev` 모드의 새 Hub는 처음 여는 사람의 것이 됩니다. 또한 두 모드는 기본적으로 컴퓨터의 모든 네트워크에서 연결을 받습니다. Hub를 시작하기 전에 [관리자를 만드세요](/docs/self-hosting/recover/#create-the-first-administrator).
@@ -67,7 +67,7 @@ leapmux daemon hub start
 ```
 
 - 설정 파일은 없어도 됩니다. 자세한 내용은 [설정](/docs/self-hosting/configuration/)에서 설명합니다.
-- `solo`와 `dev`에서는 데이터 디렉터리에 `hub/`와 `worker/` 디렉터리가 있습니다. 데이터를 복사하거나 옮길 때 둘을 함께 다루세요.
+- `solo`와 `dev`에서는 데이터 디렉터리에 `hub/`와 `worker/` 디렉터리가 있습니다. 데이터를 복사하거나 옮길 때 두 디렉터리를 따로 떼어 놓지 마세요.
 - 데이터 디렉터리는 한 모드에 속합니다. `solo`의 데이터로 `hub`를 시작할 수 없으며, 데이터를 변환하는 명령은 없습니다.
 
 Windows를 포함한 모든 경로의 목록은 [CLI 참조](/docs/reference/cli-reference/)에 있습니다.

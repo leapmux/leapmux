@@ -3,7 +3,7 @@ title: "Référence de la CLI"
 description: "Les règles communes à toutes les commandes leapmux : noms courts, options globales, codes de sortie, choix du Hub, variables d’environnement et fichiers."
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 Cette page rassemble les informations valables pour toutes les commandes `leapmux`. Pour les arguments et les options d’une commande précise, consultez la page [Référence des commandes](/docs/reference/commands/). Pour découvrir la commande, commencez par la page [Utiliser la ligne de commande](/docs/cli/cli-guide/).
@@ -36,7 +36,7 @@ Un programme peut lire les mêmes informations : `leapmux commands [prefix] --j
 | `--json` | Désactivée | Affiche une ligne de JSON pour chaque résultat |
 | `--format <format>` | `text` | `text`, `json`, `ndjson` ou `tsv` |
 | `-q`, `--quiet` | Désactivée | N’affiche que les ID, un par ligne |
-| `--fields <names>` | Toutes | N’affiche que ces colonnes ou ces champs, séparés par des virgules |
+| `--fields <names>` | Tous | N’affiche que ces colonnes ou ces champs, séparés par des virgules |
 | `--no-header` | Désactivée | Omet la ligne d’en-tête d’un tableau |
 | `-w`, `--wide` | Désactivée | Affiche les ID complets et les valeurs longues |
 | `--color <when>` | `auto` | `auto`, `always` ou `never` |
@@ -72,7 +72,7 @@ Une option comme `--timeout` accepte `ms`, `s`, `m` et `h`, par exemple `90s` ou
 
 Toutes les commandes utilisent ces codes de sortie. Avec `--json`, une commande qui échoue affiche `{"error": …}` sur la sortie standard, avec les champs `code`, `message`, `hints` et `retryable`.
 
-| Sortie | `code` dans l’erreur | Signification | Que faire |
+| Code de sortie | `code` dans l’erreur | Signification | Que faire |
 |---|---|---|---|
 | 0 | | Réussite | Continuez. |
 | 1 | `invalid_argument`, `conflict`, `internal`, `version_mismatch` | Le Hub, le Worker ou une vérification a refusé la requête, ou une opération y a échoué. | Lisez le message. Pour `conflict`, examinez l’état actuel. Un `--request-id` déjà utilisé avec un autre message provoque aussi `conflict`. |
@@ -124,7 +124,7 @@ Une commande qui s’exécute sur un seul Worker utilise le premier de ces élé
 4. La machine que vous avez enregistrée avec `leapmux context use --ssh <host>` ou `leapmux context use --worker <worker>`
 5. Votre seul Worker en ligne
 
-`file put` et `file get` nécessitent toujours `--worker` ou `--ssh`. `agent search` et `usage` lisent tous vos Workers en ligne lorsque vous n’en indiquez aucun.
+`file put` et `file get` nécessitent toujours `--worker` ou `--ssh`. `agent search` et `usage` interrogent tous vos Workers en ligne lorsque vous n’en indiquez aucun.
 
 ## Services locaux {#local-services}
 
@@ -141,9 +141,9 @@ Une commande qui s’exécute sur un seul Worker utilise le premier de ces élé
 | `daemon <mode> disable` | Supprime le service. Arrêtez-le d’abord. |
 | `daemon <mode> run` | S’exécute au premier plan, sans service, pour un conteneur |
 | `daemon worker register` | Enregistre cet ordinateur comme Worker, sans démarrer celui-ci |
-| `daemon worker deregister` | Annule l’enregistrement du Worker arrêté de cet ordinateur |
-| `daemon worker cross-worker-pins` | Répertorie et supprime les clés d’autres Workers que ce Worker a enregistrées |
-| `daemon worker browser` | Installe et vérifie le navigateur des onglets de navigateur |
+| `daemon worker deregister` | Annule l’enregistrement du Worker de cet ordinateur, une fois celui-ci arrêté |
+| `daemon worker cross-worker-pins` | Répertorie et supprime les clés d’autres Workers enregistrées par ce Worker |
+| `daemon worker browser` | Installe et vérifie le navigateur utilisé par les onglets de navigateur |
 
 ### `status --json` {#status---json}
 
@@ -219,7 +219,7 @@ Un Worker lit ces variables à son démarrage. La page [Exécuter en tant que se
 | `LEAPMUX_DEFAULT_SHELL`, `LEAPMUX_SHELLS` | Sélectionnent les [shells des onglets de terminal](/docs/workspace/terminals/) |
 | `LEAPMUX_<AGENT>_DEFAULT_MODEL` | Le modèle d’un nouvel agent lorsque vous n’en choisissez aucun. `<AGENT>` est `CLAUDE`, `CODEX`, `COPILOT`, `ANTIGRAVITY`, `GROK`, `MUSE`, `DEVIN`, `OPENCODE`, `COMMANDCODE`, `PI`, `OHMYPI`, `HERMES`, `ZCODE`, `QODER` ou `DEEPSEEK_HARNESS`. |
 | `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | Le niveau d’effort d’un nouvel agent lorsque vous n’en choisissez aucun, pour les mêmes agents. Pour Claude Code, cette variable ne fonctionne que si vous définissez ou choisissez aussi un modèle. |
-| `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | Le chemin de `zcode.cjs`, et le Node.js qui l’exécute, lorsque LeapMux ne trouve pas ZCode |
+| `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | Le chemin de `zcode.cjs`, et le binaire Node.js qui l’exécute, lorsque LeapMux ne trouve pas ZCode |
 | `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | Le chemin complet d’un dossier qui contient une authentification GitHub CLI. `leapmux worktree inspect --verbose` l’utilise pour lire les pull requests et leurs vérifications. Le Worker n’utilise aucune autre authentification GitHub à cette fin. |
 
 Le programme qui exécute `ssh`, c’est-à-dire un Worker ou la commande `leapmux`, lit aussi ces variables :
@@ -244,7 +244,7 @@ Pour votre compte du système d’exploitation, LeapMux conserve ses fichiers da
 | Données (data) | `~/.local/share/leapmux` | `%LOCALAPPDATA%\leapmux\data` | `$XDG_DATA_HOME/leapmux` |
 | État (state) | `~/.local/state/leapmux` | `%LOCALAPPDATA%\leapmux\state` | `$XDG_STATE_HOME/leapmux` |
 | Cache | `~/.cache/leapmux` | `%LOCALAPPDATA%\leapmux\cache` | `$XDG_CACHE_HOME/leapmux` |
-| Exécution (runtime) | `/tmp/leapmux-<uid>` | Un dossier du dossier temporaire | `$XDG_RUNTIME_DIR/leapmux` |
+| Exécution (runtime) | `/tmp/leapmux-<uid>` | Un sous-dossier du dossier temporaire | `$XDG_RUNTIME_DIR/leapmux` |
 
 ### Fichiers d’un Hub et d’un Worker {#files-of-a-hub-and-a-worker}
 
@@ -261,7 +261,7 @@ Pour votre compte du système d’exploitation, LeapMux conserve ses fichiers da
 | `<data>/lifecycle/` | Les verrous et l’état du service en cours d’exécution. Ne modifiez pas ce contenu. |
 | `<state>/<mode>/service.yaml` | Les paramètres enregistrés du service |
 | `<state>/<mode>/logs/` | Les journaux du démarrage actuel et des dix démarrages précédents |
-| `<state>/<mode>/pending-registration.json` | Un enregistrement inachevé, avec des clés privées. LeapMux supprime ce fichier lorsque l’enregistrement réussit ou lorsque le Hub refuse la clé. |
+| `<state>/<mode>/pending-registration.json` | Un enregistrement inachevé, avec des clés privées. LeapMux supprime ce fichier lorsque l’enregistrement réussit ou lorsque le Hub refuse l’enregistrement. |
 | `<state>/<mode>/cross-worker-pins.json` | Les clés d’autres Workers auxquelles ce Worker fait confiance |
 | `<runtime>/…/hub.sock`, `endpoints.json` | Le socket local d’un service en cours d’exécution, et ses adresses |
 
@@ -275,14 +275,14 @@ En mode Solo, LeapMux Desktop utilise les fichiers du mode `solo`, mais écrit [
 |---|---|
 | `<config>/control/context.json` | Les valeurs que `leapmux context use` enregistre |
 | `<config>/control/ssh-hosts.json` | Les machines SSH auxquelles la commande se connecte elle-même |
-| `<state>/control/credentials/<hub>.json` | Votre authentification auprès d’un Hub. Gardez ce fichier secret. |
+| `<state>/control/credentials/<hub>.json` | Vos identifiants pour un Hub. Gardez ce fichier secret. |
 | `<state>/control/<hub>/pins.json` | Les clés des Workers auxquelles la commande fait confiance |
 
 `LEAPMUX_CONTROL_CONFIG_DIR` remplace les deux dossiers, `<config>/control` et `<state>/control`. `LEAPMUX_CONTROL_STATE_DIR` ne remplace que `<state>/control`, même lorsque vous définissez les deux variables.
 
 ### Téléchargements {#downloads}
 
-`<cache>/browser/chrome/` contient le navigateur des onglets de navigateur, et `<cache>/ssh-binaries/` contient des programmes pour les machines SSH. Vous pouvez supprimer les deux dossiers. LeapMux télécharge à nouveau leur contenu.
+`<cache>/browser/chrome/` contient le navigateur utilisé par les onglets de navigateur, et `<cache>/ssh-binaries/` contient des programmes pour les machines SSH. Vous pouvez supprimer les deux dossiers. LeapMux télécharge à nouveau leur contenu.
 
 Pour une sauvegarde, consultez la page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/).
 

@@ -8,7 +8,7 @@ sidebar:
 source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 ---
 
-Dieser Abschnitt richtet sich an die Person, die einen Hub betreibt, also den Server, mit dem sich ein Team oder Ihre eigenen Rechner verbinden. Wenn Sie LeapMux auf einem einzelnen Computer verwenden, mit LeapMux Desktop oder `leapmux up`, benötigen Sie ihn nicht.
+Dieser Abschnitt richtet sich an die Person, die einen Hub betreibt, also den Server, mit dem sich ein Team oder Ihre eigenen Rechner verbinden. Wenn Sie LeapMux auf einem einzelnen Computer verwenden, mit LeapMux Desktop oder `leapmux up`, benötigen Sie diesen Abschnitt nicht.
 
 Beginnen Sie mit der Anleitung [Einen Hub auf Ihrem Server betreiben](/docs/guides/host-a-hub/). Sie führt von einem leeren Server zu einem Hub mit HTTPS und zwei Workern. Gehen Sie danach die [Checkliste für den Produktivbetrieb](/docs/self-hosting/production-checklist/) durch, bevor sich andere Personen anmelden.
 
@@ -45,7 +45,7 @@ Lesen Sie auch die Seite [Vertrauensmodell](/docs/security/trust-model/), bevor 
 
 ## Wo Sie was ändern {#where-to-change-what}
 
-LeapMux hat drei Orte für die Verwaltung. Die App und `leapmux admin` benötigen einen laufenden Hub und einen Administrator, der sich anmelden kann. `leapmux recover` benötigt beides nicht. Dieser Befehl arbeitet auf dem Server direkt mit den Dateien des Hubs.
+LeapMux lässt sich auf drei Wegen verwalten. Die App und `leapmux admin` benötigen einen laufenden Hub und einen Administrator, der sich anmelden kann. `leapmux recover` benötigt beides nicht. Dieser Befehl arbeitet auf dem Server direkt mit den Dateien des Hubs.
 
 | Aufgabe | In der App | `leapmux admin` | `leapmux recover` |
 | --- | --- | --- | --- |

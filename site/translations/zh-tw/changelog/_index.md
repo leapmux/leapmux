@@ -8,7 +8,7 @@ source_blob: 2bf9ca10c1ef040d62b0c1d4d655267198133fb1
 <div class="hx:mt-6 hx:mb-6">
   <h1 class="hx:text-4xl hx:font-bold hx:tracking-tight hx:mb-3">更新紀錄</h1>
   <p class="hx:text-lg hx:text-gray-600 hx:dark:text-gray-400">
-    LeapMux 在 Hub、Worker、CLI、編碼代理程式支援與文件方面的近期里程碑。
+    LeapMux 在 Hub、Worker、CLI、程式開發代理程式支援與文件方面的近期里程碑。
   </p>
 </div>
 

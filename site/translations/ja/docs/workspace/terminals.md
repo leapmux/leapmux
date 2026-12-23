@@ -29,11 +29,11 @@ launcherがターミナルに置き換わります。コマンドを入力した
 | シェル | `bash`など、別のシェル |
 | フォルダー | シェルを起動するフォルダー |
 | Gitモード | 別のブランチまたは[worktree](/docs/workspace/worktrees-and-branches/) |
-| **Options** | タイトル、または[子タブ](/docs/workspace/open-a-tab/#open-a-child-tab)の親 |
+| **Options** | タイトル、または[子タブ](/docs/workspace/open-a-tab/#open-a-child-tab)の親タブ |
 
 複数行のコマンドを書くには、`Shift+Enter`を押してください。**Keep Draft**を選択すると、ターミナルはバックグラウンドで開き、フォームは開いたままになるため、続けて次のターミナルを開けます。
 
-フォームを使わずにシェルを開くには、タブバーの矢印メニューを開き、**Terminals**の下でシェルを選択してください。この場合も、シェルは現在のタブのフォルダーで起動します。
+フォームを使わずにシェルを起動するには、タブバーの矢印メニューを開き、**Terminals**の下でシェルを選択してください。この場合も、シェルは現在のタブのフォルダーで起動します。
 
 ## Quakeターミナル {#quake-terminal}
 
@@ -45,7 +45,7 @@ Quakeターミナルは、タブの上に重なって表示されるパネルの
 
 {{< screenshot src="quake-terminal" alt="3つのtileの上部を覆い、git diff --statの出力を表示している、半透明のターミナルのパネル" caption="Quakeターミナルは、使っている間、tileの一部を覆います。" >}}
 
-フォルダーごとに専用のQuakeターミナルがあります。同じフォルダーで作業するすべてのタブには、すべてのデバイスで同じシェルが表示されます。キーでパネルを表示または非表示にすると、使っているデバイスでのみ切り替わります。`leapmux terminal quake open`、`close`、`toggle`の各コマンドは、そのフォルダーのタブがある、開いているすべてのLeapMuxのウィンドウに作用します。
+フォルダーごとに専用のQuakeターミナルがあります。同じフォルダーで作業するすべてのタブには、すべてのデバイスで同じシェルが表示されます。キーでパネルを表示または非表示にすると、使っているデバイスでのみ切り替わります。`leapmux terminal quake open`、`close`、`toggle`の各コマンドは、開いているLeapMuxウィンドウのうち、そのフォルダーのタブがあるすべてのウィンドウに適用されます。
 
 パネルが隠れている間も、シェルは動作し続けます。シェルが終了するのは、`exit`を入力したとき、またはそのフォルダーを使う最後のタブを閉じるかアーカイブしたときです。次にキーを押すと、新しいシェルが起動します。
 
@@ -80,7 +80,7 @@ Quakeターミナルは、タブの上に重なって表示されるパネルの
 
 ## ターミナルでleapmuxコマンドを使う {#use-the-leapmux-command-in-a-terminal}
 
-`leapmux`コマンドを使うと、シェルからworkspaceを操作できます。どのターミナルでも、そのターミナル専用のサインインでこのコマンドを使えます。ただし、LeapMux Desktopの`.AppImage`版は例外で、先に[コマンドをインストール](/docs/getting-started/installation/#install-the-leapmux-command)する必要があります。たとえば、次のコマンドは、タブの状態を表示します。
+`leapmux`コマンドを使うと、シェルからworkspaceを操作できます。どのターミナルでも、そのターミナル専用にサインインされた状態でこのコマンドを使えます。ただし、LeapMux Desktopの`.AppImage`版は例外で、先に[コマンドをインストール](/docs/getting-started/installation/#install-the-leapmux-command)する必要があります。たとえば、次のコマンドは、タブの状態を表示します。
 
 ```sh
 leapmux tab get
@@ -94,7 +94,7 @@ Quakeターミナルは、タブではなくフォルダーに属します。そ
 
 [Worker](/docs/machines/workers/)は、ターミナルを実行するプログラムで、起動時にシェルを探します。最初の選択肢はデフォルトのシェルです。その後に、`sh`、`bash`、`zsh`、`fish`、`nu`、`elvish`、`pwsh`、`powershell`のうち、Workerの`PATH`で見つかったものが並びます。
 
-デフォルトのシェルは、次のうち最初に存在するものです。
+デフォルトのシェルは、次のうち、最初に見つかったものです。
 
 1. `LEAPMUX_DEFAULT_SHELL`の値
 2. `SHELL`の値
@@ -102,7 +102,7 @@ Quakeターミナルは、タブではなくフォルダーに属します。そ
 
 別の一覧にするには、Workerの環境変数`LEAPMUX_SHELLS`を設定してください。シェルは`:`で区切ります。Windowsでは`;`で区切ります。それぞれ、名前または絶対パスで指定します。たとえば、`LEAPMUX_SHELLS=/bin/bash:fish`と設定すると、Workerはデフォルトのシェル、`/bin/bash`、`fish`を選択肢として表示します。
 
-Workerがこれらの変数を読み込むのは、起動時だけです。サービスとして動作するWorkerは、シェルの変数を参照できません。Workerに変数を渡す方法については、「[サービスとして実行する](/docs/self-hosting/services/)」を参照してください。
+Workerがこれらの変数を読み込むのは、起動時だけです。サービスとして動作するWorkerには、シェルの変数が引き継がれません。Workerに変数を渡す方法については、「[サービスとして実行する](/docs/self-hosting/services/)」を参照してください。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 
@@ -112,7 +112,7 @@ Workerがシェルを探すのは起動時だけで、探す場所はWorker自�
 
 ### Quakeターミナルのキーが機能しない {#the-key-for-the-quake-terminal-does-nothing}
 
-日本語キーボードでは、このキーで入力方式が切り替わることがあります。**Preferences → Keyboard Shortcuts**で、**Toggle Quake Terminal**に別のキーを設定してください。
+日本語キーボードでは、このキーでIMEの入力モードが切り替わることがあります。**Preferences → Keyboard Shortcuts**で、**Toggle Quake Terminal**に別のキーを設定してください。
 
 ### タブの名前が薄く表示される {#the-name-of-the-tab-is-faded}
 

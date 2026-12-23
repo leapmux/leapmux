@@ -1,6 +1,6 @@
 ---
 title: "Fichiers et diffs"
-description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes commentées à l’agent, et prévisualisez Markdown, images et HTML."
+description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes à l’agent avec un commentaire et prévisualisez Markdown, images et HTML."
 type: docs
 weight: 7
 source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
@@ -89,13 +89,13 @@ Le menu **`⋯`** d’une ligne propose les actions suivantes :
 | Texte et code | Le texte avec les numéros de ligne et les couleurs | Le premier Mio, et au maximum 16 384 lignes |
 | Markdown | **Rendered View**, **Side-by-Side View** ou **Source View** | Le premier Mio |
 | Image | L’image, que vous pouvez agrandir et déplacer | 5,25 Mio |
-| SVG | L’image, la source ou les deux | 5,25 Mio |
+| SVG | L’image, le code source ou les deux | 5,25 Mio |
 | HTML | **Preview** ou **Source** | 10 Mio pour l’aperçu |
 | Tout autre fichier | Un bouton de téléchargement, et **Show Anyway** pour les octets | |
 
-LeapMux coupe une ligne après 1 000 caractères. Un bouton à l’endroit de la coupure affiche le reste de la ligne.
+LeapMux coupe les lignes après 1 000 caractères. Un bouton à l’endroit de la coupure affiche le reste de la ligne.
 
-{{< screenshot src="file-viewer-markdown" alt="Un fichier README dans la vue côte à côte, avec le texte mis en forme à gauche et la source Markdown à droite. Trois icônes en haut à droite permettent de changer de vue." caption="Pour un fichier Markdown ou SVG, trois icônes permettent d’afficher la vue mise en forme, les deux vues ou la source." >}}
+{{< screenshot src="file-viewer-markdown" alt="Un fichier README dans la vue côte à côte, avec le texte mis en forme à gauche et le code source Markdown à droite. Trois icônes en haut à droite permettent de changer de vue." caption="Pour un fichier Markdown ou SVG, trois icônes permettent d’afficher la vue mise en forme, les deux vues ou le code source." >}}
 
 Pour zoomer sur une image, maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez l’image. Faites-la glisser pour la déplacer.
 
@@ -103,7 +103,7 @@ Pour zoomer sur une image, maintenez la touche `⌘` ou `Ctrl` enfoncée et tour
 
 Un fichier HTML s’ouvre comme une page sans scripts. Cliquez sur **Run Preview** pour exécuter un script simple dans un aperçu isolé. Lorsque le fichier change, LeapMux arrête le script et affiche la nouvelle version.
 
-L’aperçu ne prend en charge qu’une partie de HTML et de CSS. Pour voir la page complète, cliquez sur l’icône de globe, **Open in Offline Browser Tab**. La page s’exécute alors dans un véritable navigateur sans connexion réseau. Il s’agit d’une copie faite à cet instant, qui ne suit pas les modifications ultérieures. Pour une page qui a besoin d’un serveur, ouvrez votre serveur de développement dans un [onglet de navigateur](/docs/workspace/browser/).
+L’aperçu ne prend en charge qu’une partie du HTML et du CSS. Pour voir la page complète, cliquez sur l’icône de globe, **Open in Offline Browser Tab**. La page s’exécute alors dans un véritable navigateur sans connexion réseau. Il s’agit d’une copie faite à cet instant, qui ne suit pas les modifications ultérieures. Pour une page qui a besoin d’un serveur, ouvrez votre serveur de développement dans un [onglet de navigateur](/docs/workspace/browser/).
 
 ## Conserver une version d’un fichier {#keep-a-version-of-a-file}
 

@@ -20,7 +20,7 @@ En mode Solo, LeapMux Desktop exécute vos agents sur ce Mac et affiche les doss
 2. Activez **LeapMux Desktop** dans la liste.
 3. Revenez à LeapMux Desktop. L’application redémarre d’elle-même un instant plus tard, et **Connect** fonctionne.
 
-Cet accès n’est pas nécessaire pour **Distributed**, car vos agents s’exécutent alors sur d’autres machines. Le paramètre **Run local Worker on this device** fait exception, car il exécute aussi des agents sur ce Mac. Lorsque l’accès manque, **Preferences → Desktop** affiche un avertissement avec le bouton **Open Settings**. Après avoir accordé l’accès, quittez LeapMux Desktop et ouvrez-le de nouveau.
+Cet accès n’est pas nécessaire pour **Distributed**, car vos agents s’exécutent alors sur d’autres machines. Le paramètre **Run local Worker on this device** fait exception, car il exécute aussi des agents sur ce Mac. Si cet accès n’est pas accordé, **Preferences → Desktop** affiche un avertissement avec le bouton **Open Settings**. Après avoir accordé l’accès, quittez LeapMux Desktop et ouvrez-le de nouveau.
 
 ## L’écran de démarrage affiche « the data directory is in use by another instance » {#the-start-screen-says-the-data-directory-is-in-use-by-another-instance}
 
@@ -51,7 +51,7 @@ Si `leapmux daemon solo status` n’affiche aucune instance en cours d’exécut
 LeapMux Desktop n’a trouvé aucun Hub à l’adresse que vous avez saisie pour **Distributed**.
 
 1. Ouvrez la même adresse dans un navigateur web sur cet ordinateur.
-2. Si le navigateur n’affiche aucune page de LeapMux, le Hub n’est pas en cours d’exécution, ou votre réseau ne permet pas de l’atteindre. Vérifiez votre VPN et adressez-vous à la personne qui gère le Hub.
+2. Si le navigateur n’affiche aucune page de LeapMux, le Hub n’est pas en cours d’exécution, ou votre réseau ne permet pas de le joindre. Vérifiez votre VPN et adressez-vous à la personne qui gère le Hub.
 3. Si le navigateur affiche la page, comparez les deux adresses. LeapMux Desktop utilise `https://` lorsque vous omettez le début de l’adresse. Pour un Hub sans HTTPS, saisissez l’adresse complète, par exemple `http://192.168.1.20:4327`.
 
 ## L’application s’ouvre dans le mauvais mode ou avec le mauvais Hub {#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub}
@@ -122,7 +122,7 @@ Joignez la sortie et le [fichier journal](#where-the-log-of-leapmux-desktop-is) 
 
 LeapMux Desktop écrit un fichier journal à chaque démarrage. En mode Solo, ce fichier contient aussi les messages du Hub et du Worker qui s’exécutent dans l’application.
 
-Pour ouvrir le dossier, cliquez sur le bouton **Menu** (☰), choisissez **About LeapMux Desktop…**, puis cliquez sur **Open Log Folder**. La boîte de dialogue affiche aussi le chemin du fichier actuel. En cas d’erreur, l’écran de démarrage affiche le même chemin et le même bouton sous celle-ci.
+Pour ouvrir le dossier, cliquez sur le bouton **Menu** (☰), choisissez **About LeapMux Desktop…**, puis cliquez sur **Open Log Folder**. La boîte de dialogue affiche aussi le chemin du fichier actuel. En cas d’erreur, l’écran de démarrage affiche le même chemin et le même bouton sous le message d’erreur.
 
 Si l’application ne s’ouvre pas, ouvrez le dossier vous-même :
 
@@ -137,11 +137,11 @@ LeapMux n’écrit dans ce fichier aucun mot de passe, aucun jeton et aucun text
 
 ### Messages de la fenêtre {#messages-of-the-window}
 
-Le fichier journal ne contient pas les messages de la fenêtre elle-même, par exemple une erreur survenue pendant l’affichage d’une discussion. L’inspecteur web les affiche, et uniquement pendant que l’application est en cours d’exécution.
+Le fichier journal ne contient pas les messages de la fenêtre elle-même, par exemple une erreur survenue pendant l’affichage d’une discussion. L’inspecteur web les affiche, mais uniquement tant que l’application est en cours d’exécution.
 
 1. Cliquez sur le bouton **Menu** (☰) et choisissez **Open Web Inspector**. Vous pouvez aussi appuyer sur `⌥⌘I` / `Ctrl+Alt+I`.
 2. Sélectionnez l’onglet **Console** de l’inspecteur.
 3. Pour obtenir plus de détails, activez **Debug logging** dans **Preferences → Advanced**.
 4. Répétez les étapes qui provoquent le problème, puis copiez les messages.
 
-Si vous exécutez plutôt LeapMux avec `leapmux up`, `leapmux daemon solo logs` affiche le journal.
+Si vous exécutez LeapMux avec `leapmux up` au lieu de l’application, affichez le journal avec `leapmux daemon solo logs`.

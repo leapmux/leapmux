@@ -1,6 +1,6 @@
 ---
 title: "LeapMux e Herdr"
-description: "Compare o LeapMux com o Herdr, o aplicativo e multiplexador de código aberto para agentes: chat ou terminal, retransmissão ou SSH e quando escolher cada um."
+description: "Compare o LeapMux com o Herdr, o aplicativo e multiplexador de código aberto para agentes: chat ou terminal, retransmissão ou SSH, e quando escolher cada um."
 weight: 3
 source_blob: 136d56d0c3b2e8554c47a2eb33e291105f50d33e
 ---
@@ -13,7 +13,7 @@ As afirmações sobre o Herdr nesta página descrevem o que o site, a documenta�
 
 O Herdr roda cada agente em um terminal real e mantém a interface do agente como ela é. Ele acessa outras máquinas por SSH, sem conta e sem servidor de retransmissão. Um agente pode reescrever o layout, os painéis e os menus do aplicativo Herdr.
 
-O LeapMux mostra uma única interface de chat para todos os agentes, com o diff de cada edição e as solicitações de aprovação dos agentes que as têm. Ele também se conecta a outras máquinas por SSH sem uma conta. Quando uma máquina está atrás de NAT, ela estabelece uma conexão de saída com um servidor de retransmissão hospedado por você. O tráfego que passa pelo servidor de retransmissão tem criptografia de ponta a ponta, e a página [Modelo de confiança](/docs/security/trust-model/) explica o que esse servidor ainda pode ver.
+O LeapMux mostra uma única interface de chat para todos os agentes, com o diff de cada edição e as solicitações de aprovação dos agentes que as têm. Ele também se conecta a outras máquinas por SSH sem exigir uma conta. Quando uma máquina está atrás de NAT, ela estabelece uma conexão de saída com um servidor de retransmissão hospedado por você. O tráfego que passa pelo servidor de retransmissão tem criptografia de ponta a ponta, e a página [Modelo de confiança](/docs/security/trust-model/) explica o que esse servidor ainda pode ver.
 
 As duas ferramentas preparam um host SSH para você e mantêm os agentes em execução nele quando o seu computador entra em suspensão.
 
@@ -31,11 +31,11 @@ As duas ferramentas preparam um host SSH para você e mantêm os agentes em exec
 
 ## Escolha o LeapMux quando {#choose-leapmux-when}
 
-- Você quer uma única interface de chat para {{< agent-provider-count >}} agentes, com diffs que você pode citar para o agente.
+- Você quer uma única interface de chat para {{< agent-provider-count >}} agentes, com diffs que você possa citar para o agente.
 - Seus agentes rodam em uma máquina atrás de NAT, e você não quer abrir uma porta SSH nela.
 - Você quer a interface completa em um navegador, sem instalar nada no computador que está à sua frente.
 - Você quer várias pessoas em um único servidor, cada uma com login próprio e workspaces privados.
-- Você quer abas de navegador que você e um agente controlam em conjunto, e relatórios que permanecem como [artifacts](/docs/workspace/artifacts/).
+- Você quer abas de navegador que você e um agente controlem em conjunto, e relatórios que fiquem salvos como [artifacts](/docs/workspace/artifacts/).
 - Você quer um script que exija um esquema JSON para a resposta de um agente. As duas ferramentas têm comandos que aguardam um agente e exibem JSON.
 - Você não quer relatórios de uso. O aplicativo Herdr envia um relatório anônimo por dia, a menos que você desative o envio, e o LeapMux não envia nenhum.
 

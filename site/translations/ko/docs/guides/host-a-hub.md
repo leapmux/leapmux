@@ -3,18 +3,18 @@ title: "내 서버에서 Hub 운영하기"
 description: "빈 Linux 서버를 HTTPS를 사용하는 LeapMux Hub로 만들고, 관리자 계정을 안전하게 만든 다음, 코딩 에이전트를 실행할 컴퓨터 두 대를 연결합니다."
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
-이 가이드에서는 빈 Linux 서버를 HTTPS를 사용하는 Hub로 만들고, 컴퓨터 두 대를 연결합니다. Hub는 로그인을 처리하고 메시지를 전달하는 서버입니다. Worker는 그중 한 컴퓨터에서 에이전트를 실행하는 프로그램입니다.
+이 가이드에서는 빈 Linux 서버를 HTTPS를 사용하는 Hub로 만들고, 컴퓨터 두 대를 연결합니다. Hub는 로그인을 처리하고 메시지를 전달하는 서버입니다. Worker는 각 컴퓨터에서 에이전트를 실행하는 프로그램입니다.
 
-Hub는 여러 사람이 LeapMux를 사용하거나, 모든 기기에서 컴퓨터에 연결하려는 경우에 필요합니다. 컴퓨터를 한 대만 쓰거나 SSH로 접속하는 컴퓨터를 쓴다면 [Hub가 필요하지 않습니다](/docs/getting-started/choose-a-setup/).
+Hub는 여러 사람이 LeapMux를 사용하거나, 어느 기기에서나 내 컴퓨터에 접속하려는 경우에 필요합니다. 컴퓨터를 한 대만 쓰거나 SSH로 접속하는 컴퓨터를 쓴다면 [Hub가 필요하지 않습니다](/docs/getting-started/choose-a-setup/).
 
 ## 시작하기 전에 {#before-you-begin}
 
 - **서버:** Debian 12, Ubuntu 24.04 또는 그 이후 버전이 필요합니다. 더 오래된 버전에는 이 가이드에서 쓰는 웹 서버의 패키지가 없습니다. 서버에는 공인 IP 주소와 `sudo`를 사용할 수 있는 계정이 있어야 합니다.
 - **Hub에 쓸 도메인 이름:** `hub.example.com` 같은 이름입니다. 이 이름의 DNS 항목이 서버를 가리켜야 합니다. 모든 단계에서 직접 준비한 이름을 사용하세요.
-- **열린 80번 포트와 443번 포트:** 방화벽에서 열려 있어야 합니다. 4327번 포트는 닫아 두세요.
+- **80번 포트와 443번 포트:** 방화벽에서 열려 있어야 합니다. 4327번 포트는 닫아 두세요.
 - **에이전트를 실행할 컴퓨터 한두 대:** Linux나 macOS를 사용해야 합니다. 코딩 에이전트가 그곳에 설치되어 있고 로그인되어 있어야 합니다.
 
 ## 서버 설정하기 {#set-up-the-server}
@@ -31,7 +31,7 @@ sudo usermod -aG sudo leapmux
 sudo -iu leapmux
 ```
 
-첫 번째 명령은 새 비밀번호를 묻습니다. 나중에 `sudo`가 이 비밀번호를 물으므로 기억해 두세요. 다른 질문에는 `Enter`를 누르세요. 마지막 명령을 실행하면 `leapmux` 계정으로 바뀝니다. 이후 단계에서 나가라고 안내할 때까지 이 셸에 머무르세요.
+첫 번째 명령은 새 비밀번호를 묻습니다. 나중에 `sudo`가 이 비밀번호를 물으므로 기억해 두세요. 다른 질문에는 `Enter`를 누르세요. 마지막 명령을 실행하면 `leapmux` 계정으로 바뀝니다. 이후 단계에서 나가라고 안내할 때까지 이 셸을 계속 사용하세요.
 
 ### LeapMux와 Caddy 설치하기 {#install-leapmux-and-caddy}
 
@@ -82,7 +82,7 @@ LeapMux가 설치할 서비스를 보여 줍니다. `y`를 입력하세요. 그�
 
 ### HTTPS 추가하기 {#add-https}
 
-파일의 첫 줄에 직접 준비한 이름을 쓰세요.
+파일의 첫 줄에 Hub의 이름을 쓰세요.
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
@@ -155,7 +155,7 @@ curl -fsSL https://leapmux.dev/install.sh \
 
 ### 컴퓨터 등록하기 {#register-the-machine}
 
-LeapMux에서 왼쪽 사이드바의 **Workers** 섹션에 있는 **+**\ 를 클릭하세요. `build-1` 같은 **Worker name**을 입력하세요. 대화 상자의 첫 번째 명령을 복사해 컴퓨터에서 실행하세요. 명령은 다음과 같은 형태입니다.
+LeapMux에서 왼쪽 사이드바의 **Workers** 섹션에 있는 **+**\ 를 클릭하세요. `build-1` 같은 **Worker name**을 입력하세요. 대화 상자의 첫 번째 명령을 복사해 그 컴퓨터에서 실행하세요. 명령은 다음과 같은 형태입니다.
 
 ```bash
 leapmux daemon worker register --hub 'https://hub.example.com' \
@@ -166,7 +166,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' \
 
 ### Worker 시작하기 {#start-the-worker}
 
-컴퓨터에서 대화 상자의 두 번째 명령을 실행하세요.
+그 컴퓨터에서 대화 상자의 두 번째 명령을 실행하세요.
 
 ```bash
 leapmux daemon worker start

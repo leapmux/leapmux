@@ -19,7 +19,7 @@ Esta página responde a tres preguntas: quién puede iniciar sesión, por qué L
 
 En un Hub nuevo, el primer visitante crea la primera cuenta, y esta cuenta es la del administrador. Por eso, [cree el administrador](/docs/self-hosting/recover/#create-the-first-administrator) antes de que otras personas puedan acceder al Hub. Después, el registro de usuarios queda cerrado. Un administrador [crea cada cuenta](/docs/self-hosting/admin-cli/#create-an-account) o abre el registro de usuarios para todo el mundo.
 
-Una persona inicia sesión con uno de estos métodos:
+Un usuario inicia sesión con uno de estos métodos:
 
 - **Una contraseña:** de 8 a 128 caracteres ASCII imprimibles.
 - **Una llave de acceso:** Funciona en un navegador web, en la dirección indicada en `public_url`. Esa dirección necesita un nombre de dominio y HTTPS. Un Hub sin `public_url` acepta llaves de acceso solo en `http://localhost`. Las llaves de acceso no funcionan en LeapMux Desktop ni en el modo Solo.
@@ -45,7 +45,7 @@ Una verificación es válida durante **{{< duration elevation-window >}}**. Cada
 - Registrar una aplicación, editarla, avalarla y cambiar si puede solicitar la elevación
 - La administración del Hub, incluso solo para consultarla
 
-Algunas acciones solo retiran el acceso. No requieren elevación, porque usted debe poder realizarlas con rapidez: **Revoke**, **Disconnect** y **Retire** para una aplicación, **Sign Out** para una sesión y **Deregister…** para un Worker.
+Algunas acciones solo quitan el acceso. No requieren elevación, porque usted debe poder realizarlas con rapidez: **Revoke**, **Disconnect** y **Retire** para una aplicación, **Sign Out** para una sesión y **Deregister…** para un Worker.
 
 ### Cómo demostrar su identidad {#how-you-prove-your-identity}
 
@@ -58,13 +58,13 @@ Algunas acciones solo retiran el acceso. No requieren elevación, porque usted d
 
 En el modo Distributed, LeapMux Desktop abre su navegador web para esta verificación.
 
-Un proveedor de inicio de sesión ofrece una verificación débil. Solo demuestra que su navegador mantiene la sesión iniciada en ese proveedor. A GitHub, por ejemplo, no se le puede indicar que vuelva a pedir la contraseña. Añada una contraseña o una llave de acceso para disponer de una segunda comprobación real.
+Un proveedor de inicio de sesión ofrece una verificación débil. Demuestra solo que su navegador mantiene la sesión iniciada en ese proveedor. A GitHub, por ejemplo, no se le puede indicar que vuelva a pedir la contraseña. Añada una contraseña o una llave de acceso para disponer de una segunda comprobación real.
 
 ### Elevación en la línea de comandos {#elevation-on-the-command-line}
 
 Un comando nunca le pide la contraseña en la terminal. Cuando requiere elevación, abre su navegador, o bien muestra una dirección y un código corto que usted introduce en cualquier navegador. Después de que usted confirme allí, el comando continúa.
 
-- **Una credencial no puede confirmarse a sí misma.** Solo puede confirmar un navegador con la sesión iniciada. Por lo tanto, quien robe el archivo de credenciales no puede iniciar una nueva elevación, pero sí puede usar una que todavía sea válida.
+- **Una credencial no puede confirmarse a sí misma.** Solo un navegador con la sesión iniciada puede confirmar. Por lo tanto, quien robe el archivo de credenciales no puede iniciar una nueva elevación, pero sí puede usar una que todavía sea válida.
 - **Un script no tiene a nadie que confirme.** Un comando que requiere elevación falla de inmediato cuando se ejecuta sin una terminal. Planifique los trabajos automatizados de modo que no requieran elevación.
 - **Una pestaña de LeapMux nunca obtiene la elevación.** La credencial de un agente o de una terminal no se puede elevar.
 
@@ -118,7 +118,7 @@ La página [Referencia de configuración](/docs/self-hosting/configuration-refer
 1. Ofrezca el acceso al Hub mediante HTTPS, configure `public_url`, `secure_cookies` y `trusted_proxy_ranges`, y bloquee `/metrics` en el proxy. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/).
 2. Cree el administrador antes de que otras personas puedan acceder al Hub.
 3. Haga una copia de seguridad conjunta de la base de datos y de `encryption.key`, y guarde esa copia cifrada. Consulte [Actualizar, hacer copias de seguridad y desinstalar](/docs/self-hosting/upgrade-backup-remove/).
-4. No guarde un inicio de sesión con permisos `admin:` en una cuenta del sistema operativo que también ejecuta agentes.
+4. No guarde un inicio de sesión con permisos `admin:` en una cuenta del sistema operativo que también ejecute agentes.
 5. Trate una clave de registro y el archivo `credentials.json` de un Worker como si fueran contraseñas.
 6. Ejecute cada Worker con una cuenta que no sea `root` y que no pueda usar `sudo` sin contraseña. Consulte [A qué puede acceder un agente](/docs/security/trust-model/#what-an-agent-can-reach).
 7. Muestre a sus usuarios cómo [comprobar una clave de Worker que ha cambiado](/docs/machines/workers/).

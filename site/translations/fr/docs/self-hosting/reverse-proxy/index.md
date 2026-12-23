@@ -1,12 +1,12 @@
 ---
 title: "Proxy inverse"
-description: "Donnez une adresse HTTPS à votre Hub LeapMux avec Caddy, nginx, Traefik, HAProxy ou Apache : fichiers testés, paramètres du Hub et vérifications."
+description: "Donnez une adresse HTTPS à votre Hub LeapMux avec Caddy, nginx, Traefik, HAProxy ou Apache : fichiers de configuration testés, paramètres du Hub, vérifications."
 type: docs
 weight: 6
 source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
 ---
 
-Le Hub ne fournit pas lui-même le protocole HTTPS. Placez un proxy inverse devant lui : les utilisateurs et les Workers se connectent alors à `https://hub.example.com`. Cette page fournit un fichier de configuration testé pour cinq proxys.
+Le Hub ne gère pas lui-même HTTPS. Placez un proxy inverse devant lui : les utilisateurs et les Workers se connectent alors à `https://hub.example.com`. Cette page fournit un fichier de configuration testé pour chacun des cinq proxys présentés.
 
 Si vous n’avez pas encore de proxy, utilisez Caddy. Il obtient et renouvelle lui-même le certificat.
 
@@ -16,7 +16,7 @@ Si vous n’avez pas encore de proxy, utilisez Caddy. Il obtient et renouvelle l
 - **Le Hub a son propre nom d’hôte,** comme `hub.example.com`, et l’entrée DNS pointe vers votre serveur. Un chemin comme `https://example.com/leapmux` ne fonctionne pas.
 - **Les ports 80 et 443 sont ouverts** dans le pare-feu du serveur.
 
-Pour LeapMux en mode Solo, les mêmes étapes s’appliquent. [Définissez d’abord un mot de passe](/docs/machines/phone-and-other-devices/). Sans mot de passe, le premier visiteur peut le définir.
+Pour LeapMux en mode Solo, les mêmes étapes s’appliquent. [Définissez d’abord un mot de passe](/docs/machines/phone-and-other-devices/). Tant qu’aucun mot de passe n’est défini, le premier visiteur peut en choisir un.
 
 ## Configurer HTTPS {#set-up-https}
 
@@ -24,7 +24,7 @@ Pour LeapMux en mode Solo, les mêmes étapes s’appliquent. [Définissez d’a
 
 ### Limiter l’écoute du Hub à l’adresse de bouclage {#bind-the-hub-to-loopback}
 
-Personne ne doit pouvoir atteindre le Hub sans passer par le proxy. Ajoutez ces lignes au [fichier de configuration](/docs/self-hosting/configuration/) du Hub, puis redémarrez-le :
+Personne ne doit pouvoir accéder au Hub sans passer par le proxy. Ajoutez ces lignes au [fichier de configuration](/docs/self-hosting/configuration/) du Hub, puis redémarrez-le :
 
 ```yaml
 listen:
@@ -35,7 +35,7 @@ En mode Solo, il s’agit de la valeur par défaut.
 
 ### Configurer le proxy {#configure-the-proxy}
 
-Copiez le fichier de votre proxy. Le titre de chaque bloc est le chemin du fichier sous Debian et Ubuntu. Remplacez `hub.example.com` par votre nom d’hôte.
+Copiez le fichier qui correspond à votre proxy. Le titre de chaque bloc est le chemin du fichier sous Debian et Ubuntu. Remplacez `hub.example.com` par votre nom d’hôte.
 
 {{< tabs >}}
 {{< tab name="Caddy" >}}
@@ -53,7 +53,7 @@ sudo systemctl reload caddy
 {{< tab name="nginx" >}}
 Obtenez d’abord un certificat, par exemple avec [Certbot](https://certbot.eff.org/). Le fichier utilise les chemins de Certbot.
 
-Le fichier nécessite nginx 1.25.1 ou une version ultérieure. Debian 12 et Ubuntu 24.04 contiennent une version plus ancienne. Pour une telle version, supprimez la ligne `http2 on;`, et écrivez `listen 443 ssl http2;` à la place de `listen 443 ssl;`.
+Le fichier nécessite nginx 1.25.1 ou une version ultérieure. Debian 12 et Ubuntu 24.04 fournissent une version plus ancienne. Pour une telle version, supprimez la ligne `http2 on;`, et écrivez `listen 443 ssl http2;` à la place de `listen 443 ssl;`.
 
 {{< config-file file="nginx.conf" lang="nginx" >}}
 
@@ -152,7 +152,7 @@ Si vous utilisez un autre proxy, ou si vous modifiez un fichier, respectez ces r
 - **Supprimez les en-têtes `Forwarded` et `X-Forwarded-*` envoyés par le client,** et définissez-les de nouveau à partir de la connexion réelle. Sinon, un client pourrait envoyer une fausse adresse.
 - **Bloquez `/metrics`.** Le Hub y affiche ses métriques sans authentification. Configurez votre outil de supervision pour qu’il lise `http://127.0.0.1:4327/metrics` sur le serveur lui-même.
 - **Autorisez les requêtes jusqu’à 16 Mio.** La valeur par défaut de nginx est de 1 Mio : le fichier désactive donc cette limite. Le Hub applique sa propre limite.
-- **Utilisez HTTP/1.1 vers le Hub.** Les navigateurs peuvent utiliser HTTP/2 vers le proxy.
+- **Utilisez HTTP/1.1 entre le proxy et le Hub.** Les navigateurs peuvent utiliser HTTP/2 pour se connecter au proxy.
 
 ## Autres installations {#other-setups}
 

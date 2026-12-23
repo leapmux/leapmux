@@ -21,7 +21,7 @@ Un Worker es el componente de LeapMux que se ejecuta en una máquina e inicia en
 
 Haga clic en una fila para ver los [túneles](/docs/machines/tunnels/) hacia esa máquina. Abra su menú `⋯`, o haga clic en la fila con el botón derecho, para ver su versión, su sistema operativo y todas las acciones. Haga doble clic en el nombre para cambiarlo.
 
-Cuando inicia un agente, una terminal o una pestaña de navegador, el menú **Worker** del launcher selecciona la máquina.
+Cuando inicia un agente, una terminal o una pestaña de navegador, la máquina se selecciona en el menú **Worker** del launcher.
 
 ## Añadir una máquina {#add-a-machine}
 
@@ -61,7 +61,7 @@ Tanto una detención como un reinicio finalizan todos los agentes, shells, pesta
 2. Abra **View Affected Tabs** y compruebe que no se está ejecutando nada importante.
 3. Haga clic en **Restart Worker** o **Stop Worker**. Cuando hay trabajo en curso, el botón de reinicio muestra **Stop Work and Restart**. Si espera más de 60 segundos, haga clic primero en **Check Again**, porque la lista puede estar desactualizada.
 
-Después de un reinicio, los agentes se inician de nuevo automáticamente y conservan sus conversaciones. Un turno que el reinicio interrumpió no continúa. Consulte [Qué se recupera después de una detención](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop).
+Después de un reinicio, los agentes se inician de nuevo automáticamente y conservan sus conversaciones. Un turno que el reinicio interrumpió no continúa. Consulte [Qué se recupera después de que LeapMux se detenga](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop).
 
 Después de una detención, la forma de volver a iniciarlo depende de cómo se ejecuta el Worker:
 
@@ -72,10 +72,10 @@ Después de una detención, la forma de volver a iniciarlo depende de cómo se e
 | Worker local de LeapMux Desktop | Vuelva a activar **Run local Worker on this device** |
 | En una terminal con `leapmux daemon worker run` | Vuelva a ejecutar el comando |
 
-LeapMux desactiva una acción que no funciona con una máquina:
+LeapMux desactiva las acciones que no funcionan con una máquina:
 
 - **Su propio equipo en modo Solo:** El Worker forma parte del propio LeapMux. Salga de LeapMux Desktop y vuelva a abrirlo, o ejecute `leapmux daemon solo restart`.
-- **Worker local de LeapMux Desktop:** Solo puede detenerlo en ese equipo. Para reiniciarlo, reinicie la aplicación.
+- **Worker local de LeapMux Desktop:** Puede detenerlo solo en ese equipo. Para reiniciarlo, reinicie la aplicación.
 - **Contenedor:** Puede reiniciar el Worker, pero solo su herramienta de contenedores puede detenerlo.
 - **Una máquina sin conexión o un Worker que se ejecuta con permisos de administrador:** Use los comandos en la propia máquina.
 
@@ -144,7 +144,7 @@ Para ver el valor SHA-256 de cada clave en la que confía esta aplicación o est
 
 ## Eliminar una máquina {#remove-a-machine}
 
-En el menú, **Deregister…** finaliza todo lo que se ejecuta en la máquina y elimina la máquina de LeapMux. Para una máquina SSH, el menú incluye en su lugar [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Para volver a usar la máquina, añádala de nuevo. La página [Administrar los Workers](/docs/self-hosting/managing-workers/) explica qué permanece en su disco.
+En el menú, **Deregister…** finaliza todo lo que se ejecuta en la máquina y elimina la máquina de LeapMux. Para una máquina SSH, el menú incluye en su lugar [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Para volver a usar la máquina, añádala de nuevo. La página [Administrar los Workers](/docs/self-hosting/managing-workers/) explica qué permanece en el disco de la máquina.
 
 ## Páginas relacionadas {#related}
 

@@ -22,7 +22,7 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 
 **解决方法：**
 
-1. 在出现失败的标签页中，输出将命令连接到 LeapMux 的变量：
+1. 在命令失败的标签页中，输出用于将命令连接到 LeapMux 的变量：
 
    ```sh
    echo "$LEAPMUX_CONTROL_SOCK"
@@ -42,7 +42,7 @@ CSV 或 TSV artifact 显示错误，并附有记录编号和字段编号。
 
 - 第一行是标题行。
 - 每一行的字段数与标题行相同。
-- 包含分隔符、引号或换行符的字段位于引号内。
+- 包含分隔符、引号或换行符的字段必须用引号括起来。
 - 表格最多包含 2,000 行、128 列和 20,000 个单元格。
 
 **解决方法：**\ 更正消息中指出的行，然后重新发布该文件。如需查看原始文件，请点击 **Download Original**。
@@ -53,7 +53,7 @@ LeapMux 显示 **Cannot open the artifact link**。
 
 **原因：**\ 存在以下情况之一：
 
-- 您没有登录创建该链接的账户。
+- 您当前登录的账户不是创建该链接的账户。
 - 保存该 artifact 的机器处于离线状态。
 - LeapMux 已删除该 artifact。
 
@@ -63,7 +63,7 @@ LeapMux 显示 **Cannot open the artifact link**。
 2. 查看左侧边栏的 **Workers** 分区，其中列出了您的机器。如果该机器离线，请在该机器上启动 LeapMux。
 3. 点击 **Retry**。
 
-如果链接仍然无法打开，请在 **Artifacts** 分区中搜索其标题。LeapMux 可能会删除没有被任何内容使用的 artifact，请参阅[隐藏与删除](/docs/workspace/artifacts/#hide-and-delete)。
+如果链接仍然无法打开，请在 **Artifacts** 分区中搜索其标题。LeapMux 可能会删除未被使用的 artifact，请参阅[隐藏与删除](/docs/workspace/artifacts/#hide-and-delete)。
 
 ## Message 按钮找不到消息 {#the-message-button-does-not-find-the-message}
 

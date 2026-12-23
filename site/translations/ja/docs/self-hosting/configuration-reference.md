@@ -47,7 +47,7 @@ source_blob: 4e336c32b5f5b659c239b4d653d3dfdcd0e3b7eb
 
 `solo`と`dev`では、Hubが同じプロセス内でWorkerを実行します。このWorkerには、専用の設定ファイルがありません。オプションは、`solo.yaml`または`dev.yaml`に書くか、`leapmux daemon solo start`のフラグで指定するか、接頭辞が`LEAPMUX_HUB_`の環境変数で指定します。
 
-このWorkerで使えるオプションは、[Workerの表](#worker-configuration)の「soloとdev」列に示しています。`hub`モードはWorkerを実行しません。このモードでは、Worker用のフラグは拒否され、`hub.yaml`に書いたWorker用のキーは無視されます。
+このWorkerで使えるオプションは、[Workerの表](#worker-configuration)の「soloとdev」列に示しています。`hub`モードはWorkerを実行しません。このモードでは、Worker用のフラグは受け付けられず、`hub.yaml`に書いたWorker用のキーは無視されます。
 
 ### Hubの設定 {#hub-settings}
 
@@ -69,11 +69,11 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `trusted_proxy_ranges` | 文字列のリスト | `[]` | 最大32個です。「[信頼済みリバースプロキシ](/docs/self-hosting/configuration/#trusted-reverse-proxies)」を参照してください。 |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *（空）* | `solo`だけで使用します。`192.168.1.20:4327`のようなポート付きのアドレス、またはすべてのインターフェイスを表す`*:4327`を、最大8個指定できます。ホスト名は指定できません。 |
 | `signup_enabled` | ブール値 | `false`。`dev`では`true` | Hubに接続できるすべての人に、アカウントの作成を許可します。 |
-| `session_duration_seconds` | 整数 | `604800`（7日間） | この時間使用しないと、サインインが終了します。`300`から`315360000`（10年）までの値を指定します。 |
+| `session_duration_seconds` | 整数 | `604800`（7日間） | この時間使用しないと、自動的にサインアウトされます。`300`から`315360000`（10年）までの値を指定します。 |
 | `open_app_registration` | ブール値 | `false` | すべての呼び出し元に、OAuthアプリの登録を許可します。「[アプリの認可](/docs/self-hosting/app-authorization/)」を参照してください。 |
 
-- **`secure_cookies`を有効にする場合:** それまでにサインインしていた人は全員、もう一度サインインする必要があります。ただし、信頼済みプロキシがすでに`https`と報告していたユーザーは除きます。無効にする場合は、全員のサインインが維持されます。
-- **`trusted_proxy_ranges`に項目を追加する場合:** `secure_cookies`が`false`の間は、そのプロキシが`https`と報告すると、そのプロキシを経由してLeapMuxを使う人は全員、もう一度サインインする必要があります。項目を削除する場合は、全員のサインインが維持されます。
+- **`secure_cookies`を有効にする場合:** それまでにサインインしていた人は全員、もう一度サインインする必要があります。ただし、経由する信頼済みプロキシがすでに`https`と報告していたユーザーは除きます。無効にする場合は、全員のサインインが維持されます。
+- **`trusted_proxy_ranges`に項目を追加する場合:** `secure_cookies`が`false`の状態で、そのプロキシが`https`と報告している場合は、そのプロキシを経由してLeapMuxを使う人は全員、もう一度サインインする必要があります。項目を削除する場合は、全員のサインインが維持されます。
 - **`public_url`を設定していない場合:** Hubは、`listen`にある最初のTCPアドレスからリンクを作成します。`:4327`、`0.0.0.0:4327`、`[::]:4327`の場合、ホストは`localhost`になります。`secure_cookies`が`true`の場合、または信頼済みプロキシがそのリクエストを`https`と報告した場合、スキームは`https`になります。
 - **`solo`の場合:** `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.elevation`、`rate_limit.email_change`の各設定はありません。アカウントが1つだけで、メールも使わないためです。
 
@@ -87,7 +87,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `smtp` | `username` | *（空）* | |
 | `smtp` | `password` | *（空）* | シークレットです。 |
 | `smtp` | `tls_mode` | `starttls` | `starttls`、`implicit`（ポート465）、`none`のいずれかです。 |
-| `mail_limits` | `failure_cooldown_seconds` | `10` | `0`から`60`までの値を指定します。メールの送信に失敗したアカウントは、この時間が過ぎるまで次のメールを送信できません。 |
+| `mail_limits` | `failure_cooldown_seconds` | `10` | `0`から`60`までの値を指定します。メールの送信に失敗した後、この時間が過ぎるまで、そのアカウントの次のメールは送信されません。 |
 | `mail_limits` | `recipient_max` | `10` | 集計期間内に1つのアドレスへ送信できるメールの数です。`0`から`1000`までの値を指定します。`0`は無制限を意味します。 |
 | `mail_limits` | `recipient_window_seconds` | `3600` | 集計期間です。`60`から`86400`までの値を指定します。 |
 
@@ -115,7 +115,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 ### 低速な接続のためのメモリ {#memory-for-slow-connections}
 
-クライアントがデータをゆっくり読み取っている間、Hubはそのデータをメモリに保持します。`queue_budget`の設定では、接続の種類ごとに専用の量を割り当てるため、ある種類の接続が別の種類の接続を妨げることはありません。値が`0`の場合は、Hubが使用できるメモリのうち、次の割合が割り当てられます。
+クライアントがデータをゆっくり読み取っている間、Hubはそのデータをメモリに保持します。`queue_budget`の設定では、接続の種類ごとに専用のメモリ量を割り当てるため、ある種類の接続が別の種類の接続を妨げることはありません。値が`0`の場合は、Hubが使用できるメモリのうち、次の割合が割り当てられます。
 
 | フィールド | 接続 | `0`の場合の割合 | メモリがいっぱいになったとき |
 | --- | --- | --- | --- |
@@ -337,13 +337,13 @@ Webアプリの開いているウィンドウには、それぞれユーザー�
 
 - **`mode`と`reason`:**
   - `initial`と`ok`: Hubがスナップショットを送信しました。
-  - `initial`と`error`: スナップショットに失敗しました。
+  - `initial`と`error`: スナップショットの作成に失敗しました。
   - `lightweight`と`no_state`: クライアントがスナップショットを要求しませんでした。
   - `invalid`と`invalid`: Hubが、スナップショットを作成する前に要求を拒否しました。
 - **`phase`:** スナップショットの場合は`bootstrap`、その後の変更の場合は`live`です。
 - **`bound`:** メッセージを止めた上限です。
   - `frames`: クライアントが遅すぎます。
-  - `bytes`: その時点で、共有メモリがいっぱいでした。
+  - `bytes`: その時点で、接続間で共有しているメモリがいっぱいでした。
   - `capacity`: メッセージのサイズがメモリ全体を超えています。`userevents_bytes`に有効な値を指定していれば、これは発生しません。
 
 ### 送信キューのプールのメトリクス {#outbound-queue-pool-metrics}
@@ -358,7 +358,7 @@ Hubは、低速な接続に送るデータを3つのプールに保持します�
 | `leapmux_sendq_pool_evictions_total` | カウンター | `pool` | Hubがメモリを解放するために閉じた接続の数です。 |
 | `leapmux_sendq_pool_overcommits_total` | カウンター | `pool` | プールがいっぱいの状態で、接続に最小限の量を割り当てた回数です。増え続ける場合は、プールが小さすぎます。 |
 | `leapmux_sendq_lane_sheds_total` | カウンター | `pool` | Hubがメモリを解放するために閉じたチャネルの数です。チャネルが属する接続は開いたままです。クライアントは、チャネルを開き直します。 |
-| `leapmux_sendq_giveups_total` | カウンター | `pool`、`reason` | キューが失敗したためにHubが閉じた接続の数です。 |
+| `leapmux_sendq_giveups_total` | カウンター | `pool`、`reason` | キューの処理に失敗したためにHubが閉じた接続の数です。 |
 
 `leapmux_sendq_giveups_total`には、さらに次の2種類のラベル値があります。
 

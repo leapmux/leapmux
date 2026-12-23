@@ -4,14 +4,14 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
 
 ## 開啟 Preferences 並尋找設定 {#open-preferences-and-find-a-setting}
 
-1. 按 `⌘,` / `Ctrl+,`。您也可以開啟左上角的 **Menu** 按鈕（☰），然後選取 **Preferences…**。
+1. 按 `⌘,` / `Ctrl+,`。您也可以按一下左上角的 **Menu** 按鈕（☰），然後選取 **Preferences…**。
 2. 在左側選擇類別。若要搜尋所有類別，請按 `/` 並輸入字詞，例如 `font`。
 3. 變更設定。LeapMux 會立即套用變更。具有專屬按鈕（例如 **Save Profile**）的表單，則會等到您按一下該按鈕時才套用。
 
@@ -26,7 +26,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 
 [用量（Usage）](#usage)下方的最後兩項設定則不同。雖然對話方塊會在這兩項設定旁顯示 **This device**，但 LeapMux 會將其儲存在您的機器上。
 
-您也可以在某一台裝置上，為帳號設定指定不同的值：
+您也可以在某一部裝置上，讓某項帳號設定使用不同的值：
 
 1. 按一下設定旁的 **Account default**。
 2. 選取 **Override on This Device**。
@@ -55,7 +55,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 | **Custom monospace fonts** | 帳號 | 關閉 | 在終端機與程式碼中使用您自己的字型。 |
 | **Monospace font stack** | 帳號 | 空白 | 列出這些字型。**Custom monospace fonts** 啟用時才會顯示。 |
 
-LeapMux 會使用清單中您的裝置所具備的第一個字型。拖曳字型可變更其在清單中的位置，按兩下字型則可編輯其名稱。一份清單最多可包含 32 個字型。
+LeapMux 會使用清單中第一個已安裝在您裝置上的字型。拖曳字型可變更其在清單中的位置，按兩下字型則可編輯其名稱。一份清單最多可包含 32 個字型。
 
 在您的等寬字型之後，LeapMux 會嘗試使用隨附的 **Hack NF** 字型。因此，不需任何設定，Nerd Font 的圖示就能正確顯示。
 
@@ -78,7 +78,7 @@ LeapMux 並非每次都會播放音效：
 - 終端機警示（OSC 9、777 或 99）會在該終端機沒有顯示於畫面上時顯示通知。終端機響鈴則不會。
 - `leapmux notify` 命令會在 LeapMux 視窗隱藏時顯示通知。
 
-停用此設定時，LeapMux 會在自己的視窗中顯示這些訊息。LeapMux 不會傳送推播通知，因此在手機上關閉 LeapMux 時，手機不會顯示任何內容。
+停用此設定時，LeapMux 會在自己的視窗中顯示這些訊息。LeapMux 不會傳送推播通知，因此當手機上的 LeapMux 未開啟時，手機不會顯示任何通知。
 
 ## 聊天與 composer（Chat & Composer） {#chat--composer}
 
@@ -103,8 +103,8 @@ composer 是聊天下方的訊息輸入框。
 
 此類別會在您的每台機器上安裝兩個項目：
 
-- **終端機：**\ `leapmux` 命令與 shell 自動完成，供您自己的終端機使用。LeapMux 中的終端機不需要此開關就能使用該命令。
-- **編碼代理程式：**\ [Agent Skills](/docs/cli/agent-skills/)，用來教導您的代理程式使用 LeapMux。這些技能在 LeapMux 分頁與您自己的終端機中都能使用。
+- **Terminal：**\ `leapmux` 命令與 shell 自動完成，供您自己的終端機使用。LeapMux 中的終端機不需要此開關就能使用該命令。
+- **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用來教導您的代理程式使用 LeapMux。這些技能在 LeapMux 分頁與您自己的終端機中都能使用。
 
 **Developer Tools** 旁的圓點表示某台機器上有項目需要修復。開啟此類別即可查看。如需安裝與修復的說明，請參閱[設定開發者工具](/docs/cli/developer-tools/)。
 
@@ -149,7 +149,7 @@ Worker 是在機器上執行代理程式與終端機的程式。在 Distributed 
 2. 啟用 **Run local Worker on this device**。
 3. 在 macOS 上，如果 LeapMux 要求「完全取用磁碟」（Full Disk Access）權限，請按一下 **Open Settings** 並授予權限。LeapMux 需要此權限才能讀取受保護的資料夾。然後結束 LeapMux Desktop，再重新開啟。
 
-開關旁的狀態會顯示 Worker 何時已連線。這台電腦隨後會出現在側邊欄的 **Workers** 區段中。
+開關旁的狀態會顯示 Worker 是否已連線。這台電腦隨後會出現在側邊欄的 **Workers** 區段中。
 
 當您停用此開關、登出 LeapMux、切換模式或結束 LeapMux Desktop 時，本機 Worker 就會停止。如果代理程式或終端機仍在工作，LeapMux 會先詢問您。Worker 選單中的 **Stop Worker…** 也會停用此開關。
 
@@ -198,8 +198,8 @@ LeapMux 要求輸入密碼片語或密碼的對話方塊需要 OpenSSH 8.5 或�
 | 設定 | 適用範圍 | 預設值 | 作用 |
 | --- | --- | --- | --- |
 | **Usage section in the sidebar** | 此裝置 | 開啟 | 在側邊欄中顯示 **Usage** 區段。 |
-| **Quota pace mode** | 此裝置 | **Workday (Mon–Fri)** | 將您的限額用量與平均速度比較，平均速度可依工作日或所有日子計算。 |
-| **Redact account identifiers** | 此裝置 | 關閉 | 在 Usage 檢視與匯出內容中隱藏電子郵件、組織與資料夾名稱。 |
+| **Quota pace mode** | 此裝置 | **Workday (Mon–Fri)** | 將您的限額用量與均勻的消耗步調比較，可依工作日或全部天數計算。 |
+| **Redact account identifiers** | 此裝置 | 關閉 | 在 Usage 檢視與匯出內容中隱藏電子郵件地址、組織與資料夾名稱。 |
 | **Worker history retention & local CLI scanning** | 單一機器 | 92 天，不掃描 | 設定機器保留用量歷史記錄的時間，以及要讀取哪些代理程式的歷史記錄。 |
 | **Model pricing overrides** | 您處於線上狀態的機器 | 無 | 為模型設定自訂價格（單位為每百萬個 token 的美元金額），或使用其他模型的價格。 |
 
@@ -245,6 +245,6 @@ LeapMux 要求輸入密碼片語或密碼的對話方塊需要 OpenSSH 8.5 或�
 - 若要在手機上開啟 LeapMux，您只需要 **Network Access**。請參閱[使用手機或其他電腦](/docs/machines/phone-and-other-devices/)。
 - 如需其他所有類別的說明，請參閱[設定](/docs/self-hosting/configuration/)。
 
-## 從指令碼變更設定 {#change-a-setting-from-a-script}
+## 透過指令碼變更設定 {#change-a-setting-from-a-script}
 
 `leapmux settings list` 會輸出您的帳號設定。`leapmux settings set <key> <value>` 會變更其中一項設定。如需這些命令的清單，請參閱[命令參考資料](/docs/reference/commands/auth-and-session/)。適用於此裝置的設定沒有對應的命令。

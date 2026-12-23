@@ -1,6 +1,6 @@
 ---
 title: "Resolver problemas do LeapMux Desktop"
-description: "Resolva problemas do LeapMux Desktop: Connect desativado, erro na tela inicial, agentes que param com a janela ou comando leapmux ausente."
+description: "Resolva problemas do LeapMux Desktop: Connect desativado, erro na tela inicial, agentes que param quando você fecha a janela ou comando leapmux ausente."
 type: docs
 weight: 1
 source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
@@ -67,9 +67,9 @@ Fechar a janela encerra o LeapMux Desktop, e os agentes que rodam nele param tam
 1. Abra **Preferences → Desktop**.
 2. Ative **Menu bar icon** no macOS ou **Tray icon** no Windows e no Linux.
 
-A partir de então, fechar a janela apenas a oculta. Para vê-la novamente, escolha **Show LeapMux** no menu do ícone.
+A partir de agora, fechar a janela apenas a oculta. Para vê-la novamente, escolha **Show LeapMux** no menu do ícone.
 
-Suas conversas não foram perdidas. Abra o LeapMux Desktop e selecione a aba do agente. O LeapMux não repete um turno que foi interrompido. Se você vir **Resume** acima do composer, que é a caixa de mensagem do chat, clique nesse botão. Em seguida, envie uma mensagem como “Continue de onde você parou”. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) lista todos os outros casos, como a suspensão e o logout.
+Suas conversas não foram perdidas. Abra o LeapMux Desktop e selecione a aba do agente. O LeapMux não repete um turno que foi interrompido. Se você vir **Resume** acima do composer, que é a caixa de mensagem do chat, clique nesse botão. Em seguida, envie uma mensagem como “Continue de onde você parou”. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) lista todos os outros casos, como a suspensão e o logout.
 
 ## O ícone da bandeja não aparece no Linux {#the-tray-icon-does-not-appear-on-linux}
 
@@ -137,7 +137,7 @@ O LeapMux não grava nesse arquivo nenhuma senha, nenhum token e nenhum texto do
 
 ### Mensagens da janela {#messages-of-the-window}
 
-O arquivo de log não contém as mensagens da própria janela, como um erro ao desenhar um chat. O Web Inspector mostra essas mensagens, e somente enquanto o aplicativo está em execução.
+O arquivo de log não contém as mensagens da própria janela, como um erro ao renderizar um chat. O Web Inspector mostra essas mensagens, e somente enquanto o aplicativo está em execução.
 
 1. Clique no botão **Menu** (☰) e escolha **Open Web Inspector**. Você também pode pressionar `⌥⌘I` / `Ctrl+Alt+I`.
 2. Selecione a aba **Console** do inspetor.

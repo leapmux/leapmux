@@ -13,7 +13,7 @@ source_blob: 1d629f3825ee8346885a28710323d4b1c998f4a1
 {{< cards >}}
   {{< card link="/docs/reference/cli-reference/" title="CLI 參考資料" icon="terminal" subtitle="結束代碼、全域旗標、環境變數與檔案。" >}}
   {{< card link="/docs/reference/commands/" title="命令參考資料" icon="terminal" subtitle="所有 leapmux 命令，以及各命令的引數、旗標與範例。" >}}
-  {{< card link="/docs/reference/agent-feature-matrix/" title="代理程式功能矩陣" icon="cube" subtitle="各個編碼代理程式可以使用哪些功能。" >}}
+  {{< card link="/docs/reference/agent-feature-matrix/" title="代理程式功能矩陣" icon="cube" subtitle="各個程式開發代理程式可以使用哪些功能。" >}}
   {{< card link="/docs/reference/oauth-api/" title="OAuth API" icon="shield-check" subtitle="供連線至 Hub 的應用程式使用的端點與規則。" >}}
   {{< card link="/docs/reference/faq/" title="常見問題" icon="question-mark-circle" subtitle="常見問題的簡短解答。" >}}
   {{< card link="/docs/reference/glossary/" title="詞彙表" icon="book-open" subtitle="LeapMux 中各個術語的意義。" >}}

@@ -20,7 +20,7 @@ source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
 2. 在列表中开启 **LeapMux Desktop**。
 3. 返回 LeapMux Desktop。片刻之后，它会自动重启，**Connect** 随即可用。
 
-使用 **Distributed** 时不需要此访问权限，因为此时您的智能体在其他机器上运行。例外情况是开启了设置 **Run local Worker on this device**，此时也会在这台 Mac 上运行智能体。如果缺少此访问权限，**Preferences → Desktop** 会显示一条警告和 **Open Settings** 按钮。授予访问权限后，请退出 LeapMux Desktop，然后重新打开。
+使用 **Distributed** 时不需要此访问权限，因为此时您的智能体在其他机器上运行。例外情况是开启了 **Run local Worker on this device** 设置，此时也会在这台 Mac 上运行智能体。如果缺少此访问权限，**Preferences → Desktop** 会显示一条警告和 **Open Settings** 按钮。授予访问权限后，请退出 LeapMux Desktop，然后重新打开。
 
 ## 启动界面提示“the data directory is in use by another instance” {#the-start-screen-says-the-data-directory-is-in-use-by-another-instance}
 
@@ -56,7 +56,7 @@ LeapMux Desktop 在您为 **Distributed** 输入的地址上没有找到 Hub。
 
 ## 应用以错误的模式打开，或者连接了错误的 Hub {#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub}
 
-LeapMux Desktop 启动时，会按照您上次的选择进行连接。如需重新选择，请点击 **Menu** 按钮（☰），然后点击 **Switch Mode…**。如果您看到的是 Hub 的登录页面，请点击页面末尾的 **Switch Mode…**。随后会显示启动界面。
+LeapMux Desktop 启动时，会按照您上次的选择进行连接。如需重新选择，请点击 **Menu** 按钮（☰），然后点击 **Switch Mode…**。如果您看到的是 Hub 的登录页面，请点击页面底部的 **Switch Mode…**。随后会显示启动界面。
 
 切换模式会停止 LeapMux Desktop 在这台电脑上运行的智能体和终端。如果其中任何一个仍在工作，LeapMux 会先询问您。
 
@@ -80,7 +80,7 @@ LeapMux Desktop 启动时，会按照您上次的选择进行连接。如需重�
 
 在图标出现之前，关闭窗口会退出 LeapMux Desktop。
 
-## launcher 显示“No agents available” {#the-launcher-shows-no-agents-available}
+## Launcher 显示“No agents available” {#the-launcher-shows-no-agents-available}
 
 launcher 是用于打开标签页的表单。LeapMux Desktop 不会安装智能体，而是查找在这台电脑上您自己的 shell 中可用的智能体。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。
 
@@ -131,13 +131,13 @@ LeapMux Desktop 每次启动都会写入一个日志文件。在 Solo 模式下�
 | macOS 和 Linux | `~/.local/state/leapmux/desktop/logs` |
 | Windows | `%LOCALAPPDATA%\leapmux\state\desktop\logs` |
 
-按名称对文件排序时，最新的文件排在最后。LeapMux Desktop 会保留本次启动以及之前十次启动的文件。对于每次启动，它会保留约 12 MiB 的日志，存放在以 `.log`、`.log.1` 和 `.log.2` 结尾的文件中。其中，`.log` 文件是三个文件中最新的。
+按名称对文件排序时，最新的文件排在最后。LeapMux Desktop 会保留本次启动以及之前 10 次启动的文件。对于每次启动，它会保留约 12 MiB 的日志，存放在以 `.log`、`.log.1` 和 `.log.2` 结尾的文件中。其中，`.log` 文件是三个文件中最新的。
 
 LeapMux 不会将任何密码、令牌或聊天文本写入该文件。但该文件包含文件夹和分支的名称，以及您的 Hub 和隧道的地址。它还包含来自智能体和 Git 的错误消息，而 LeapMux 无法检查其他程序写入的内容。在将该文件发送给他人之前，请先阅读其内容。
 
 ### 窗口的消息 {#messages-of-the-window}
 
-日志文件不包含窗口本身的消息，例如绘制聊天时发生的错误。这些消息显示在 Web Inspector 中，并且仅在应用运行期间显示。
+日志文件不包含窗口本身的消息，例如渲染聊天界面时发生的错误。这些消息显示在 Web Inspector 中，并且仅在应用运行期间显示。
 
 1. 点击 **Menu** 按钮（☰），然后选择 **Open Web Inspector**。也可以按 `⌥⌘I` / `Ctrl+Alt+I`。
 2. 选择检查器的 **Console** 标签页。

@@ -6,7 +6,7 @@ weight: 6
 source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 ---
 
-각 제목은 겪을 수 있는 문제입니다. 일반적인 사용 방법은 [Artifact](/docs/workspace/artifacts/)를 참고하세요.
+이 페이지의 각 제목은 겪을 수 있는 문제를 나타냅니다. 일반적인 사용 방법은 [Artifact](/docs/workspace/artifacts/)를 참고하세요.
 
 ## 에이전트나 터미널이 artifact를 게시하지 못할 때 {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
@@ -71,7 +71,7 @@ artifact 탭에서 **Message**를 클릭하면 탭에 **The source message is un
 
 **원인:** artifact를 게시한 메시지가 더는 존재하지 않습니다. 파일에서 저장했거나 터미널이 게시한 artifact에는 처음부터 메시지가 없습니다.
 
-**해결 방법:** 잃어버린 것은 없습니다. artifact를 계속 읽고, 인용하고, 다운로드할 수 있습니다.
+**해결 방법:** 유실된 내용은 없습니다. artifact를 계속 읽고, 인용하고, 다운로드할 수 있습니다.
 
 ## HTML 미리 보기가 정적인 페이지로만 표시되거나 실행되지 않을 때 {#an-html-preview-stays-static-or-does-not-run}
 
@@ -87,7 +87,7 @@ artifact 탭에서 **Message**를 클릭하면 탭에 **The source message is un
 
 **해결 방법:** **Download Original**을 클릭하고, 사용 중인 기기에서 파일을 여세요.
 
-## 다운로드할 때 Git 파일이 변경되었다고 나올 때 {#a-download-says-that-the-git-file-changed}
+## 다운로드 시 Git 파일이 변경되었다는 메시지가 표시될 때 {#a-download-says-that-the-git-file-changed}
 
 HTML 파일의 **HEAD** 버전이나 스테이징된 사본을 다운로드하면 LeapMux에 **The selected Git file changed. Refresh it and try again.**\ 이 표시됩니다.
 

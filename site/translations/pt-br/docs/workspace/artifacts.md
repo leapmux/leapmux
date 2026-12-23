@@ -46,13 +46,13 @@ Para guardar o desenho, clique em **Turn into Artifact** nele. Quando uma respos
 | Markdown, diagrama, tabela, carrossel, gráfico | Ler o conteúdo ou ver o código-fonte em **Source** |
 | CSV e TSV | Ler como tabela. Valores como `0042` mantêm os zeros |
 | Imagem e SVG | Ampliar, mover e comparar duas versões com **Compare** |
-| PDF | Virar as páginas e ampliar |
+| PDF | Navegar pelas páginas e ampliar |
 | HTML | Ver a página e rodar o script dela. Consulte [Artifacts HTML](#html-artifacts) |
 | Qualquer outro arquivo | Ver o nome e o tamanho e baixar o arquivo |
 
 - **Mudar a versão:** Abra o menu ao lado do título, como **Version 1**. A aba permanece na sua versão até que você escolha outra.
 - **Comparar duas imagens:** Clique em **Compare**, escolha a outra versão e selecione **Swipe**, **Overlay** ou **Split**. Esse botão aparece quando uma imagem ou um SVG tem duas versões.
-- **Ampliar uma imagem:** Mantenha `⌘` ou `Ctrl` pressionado e gire a roda de rolagem ou faça o gesto de pinça. Arraste para mover a imagem.
+- **Ampliar uma imagem:** Mantenha `⌘` ou `Ctrl` pressionado e gire a roda do mouse, ou faça o gesto de pinça. Arraste para mover a imagem.
 - **Voltar ao chat:** Clique em **Message** para ver a mensagem que publicou o artifact.
 
 Uma imagem animada começa como uma imagem estática. Para iniciar a animação, clique em **Play**. Quando o seu sistema pede movimento reduzido, o botão fica desativado.
@@ -99,7 +99,7 @@ O LeapMux exclui artifacts antigos para liberar espaço. Ele nunca exclui um art
 
 ## Artifacts HTML {#html-artifacts}
 
-Um artifact HTML é aberto como uma página sem scripts. Para rodar o script dela, clique em **Run Preview**; para interrompê-lo, clique em **Stop Preview**. O script roda em isolamento: ele não consegue acessar a rede, seus arquivos nem o LeapMux.
+Um artifact HTML é aberto como uma página sem scripts. Para rodar o script dela, clique em **Run Preview**; para encerrá-lo, clique em **Stop Preview**. O script roda em isolamento: ele não consegue acessar a rede, seus arquivos nem o LeapMux.
 
 A pré-visualização é compatível com uma parte do HTML, do CSS e do JavaScript. Quando a página precisa de mais, como um canvas, WebGL ou um arquivo externo, uma mensagem informa por que a pré-visualização tem uma aparência diferente ou não pode rodar o script.
 
@@ -133,7 +133,7 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
 
 Três regras são úteis em um script:
 
-- **Título:** Uma imagem ou um arquivo binário não contém título. Informe um com `--title`, também para cada nova versão.
+- **Título:** Uma imagem ou um arquivo binário não contém título. Informe um com `--title`, inclusive para cada nova versão.
 - **Autor:** Somente o agente ou o terminal que publicou um artifact pode adicionar uma versão a ele. Quando outro agente ou outro terminal roda `revise`, o LeapMux cria um novo artifact com a versão 1.
 - **Duas gravações simultâneas:** Passe `--base-revision` com o `revisionId` da última resposta. Nesse caso, o comando falha se alguém tiver publicado uma versão depois da sua.
 

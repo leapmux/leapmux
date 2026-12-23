@@ -1,6 +1,6 @@
 ---
 title: "Exécuter des commandes sur une autre machine"
-description: "Exécutez un programme sur une autre machine, obtenez sa sortie et son code de sortie, copiez des fichiers et utilisez une machine accessible seulement via SSH."
+description: "Exécutez un programme sur une autre machine, obtenez sa sortie et son code de sortie, échangez des fichiers et utilisez une machine joignable en SSH seulement."
 type: docs
 weight: 4
 source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
@@ -19,7 +19,7 @@ leapmux worker exec name:build-box --dir /srv/app -- npm test
 Vous voyez la sortie pendant que le programme s’exécute. Lorsque le programme prend fin, `leapmux worker exec` se termine avec le même code de sortie : un script échoue donc lorsque les tests échouent.
 
 - Placez toutes les options de `leapmux` avant `--`. Tout ce qui suit constitue le programme et ses arguments.
-- `--dir` accepte le chemin complet d’un dossier du Worker. Sans cette option, le programme démarre dans votre dossier personnel sur le Worker.
+- `--dir` attend le chemin complet d’un dossier du Worker. Sans cette option, le programme démarre dans votre dossier personnel sur le Worker.
 - `--timeout 20m` arrête le programme au bout de 20 minutes, et la commande se termine avec le code 6. Sans cette option, aucune limite ne s’applique. La valeur maximale est de 24 heures.
 - `--env NAME=value` définit une variable, et `--stdin` envoie votre entrée standard au programme.
 
@@ -61,7 +61,7 @@ leapmux file get --worker name:build-box /srv/test/result.bin ./result.bin
 | Option | Effet |
 | --- | --- |
 | `-r` | Copie un dossier. La destination ne doit pas exister. |
-| `--mkdir` | Crée les dossiers manquants au-dessus de la destination |
+| `--mkdir` | Crée les dossiers parents manquants de la destination |
 | `--overwrite` | Remplace un fichier existant. Sans cette option, la commande se termine avec le code 5. |
 | `--dry-run` | Vérifie les deux chemins et ne copie rien. La commande lit l’intégralité de la source pour en déterminer la taille. |
 
@@ -84,7 +84,7 @@ Lors de la première utilisation, LeapMux copie son programme sur la machine. La
 
 - Une commande qui accepte `--worker` accepte aussi `--worker ssh:gpu-box`.
 - Pour utiliser la machine dans chaque commande, définissez `LEAPMUX_SSH=gpu-box`, ou exécutez `leapmux context use --ssh gpu-box`. Une option `--worker` présente dans la commande est prioritaire.
-- Dans un script, SSH ne peut pas vous interroger au sujet d’une clé d’hôte inconnue. Vérifiez la clé et enregistrez-la une seule fois : `leapmux ssh trust gpu-box`. Avec `--yes`, la commande ne demande pas de confirmation.
+- Dans un script, SSH ne peut pas vous interroger au sujet d’une clé d’hôte inconnue. Vérifiez la clé et enregistrez-la une fois pour toutes : `leapmux ssh trust gpu-box`. Avec `--yes`, la commande ne demande pas de confirmation.
 
 ### Point de départ de la connexion SSH {#where-the-ssh-connection-starts}
 
@@ -99,7 +99,7 @@ Lorsque l’ordinateur sur lequel vous saisissez la commande exécute `ssh`, cha
 
 ### Sans Hub {#without-a-hub}
 
-Si vous ne vous êtes jamais connecté à un Hub et que LeapMux ne s’exécute pas sur votre ordinateur, `--ssh` fonctionne tout de même. La commande démarre un LeapMux temporaire et privé pour cette seule exécution. À la fin, elle supprime tout ce qu’elle a placé sur l’autre machine, à l’exception de son programme.
+Si vous ne vous êtes jamais connecté à un Hub et que LeapMux ne s’exécute pas sur votre ordinateur, `--ssh` fonctionne tout de même. La commande démarre une instance temporaire et privée de LeapMux pour cette seule exécution. À la fin, elle supprime tout ce qu’elle a placé sur l’autre machine, à l’exception de son programme.
 
 Ces commandes fonctionnent dans ce cas :
 
@@ -109,18 +109,18 @@ Ces commandes fonctionnent dans ce cas :
 - `tunnel`, `usage`, `terminal shells` et `skill list`
 - `agent open --wait`, `terminal open --wait`, `agent providers` et `agent sessions`
 
-Les autres commandes, comme `tree`, `workspace`, `tab` ou `agent open` sans `--wait`, ont besoin d’un LeapMux qui continue de s’exécuter. Démarrez-le d’abord avec `leapmux up`.
+Les autres commandes, comme `tree`, `workspace`, `tab` ou `agent open` sans `--wait`, ont besoin d’une instance de LeapMux qui reste active. Démarrez-la d’abord avec `leapmux up`.
 
 ## En cas de problème {#if-something-goes-wrong}
 
-- **La connexion est coupée pendant `worker exec` :** vous ne savez pas si le programme est allé jusqu’au bout. Examinez la machine avant d’exécuter de nouveau une commande qui modifie quelque chose. Si LeapMux perd la connexion dès le début, le Worker arrête le programme au bout de 60 secondes.
+- **La connexion est coupée pendant `worker exec` :** vous ne savez pas si le programme est allé jusqu’au bout. Vérifiez l’état de la machine avant d’exécuter de nouveau une commande qui modifie quelque chose. Si LeapMux perd la connexion dès le début, le Worker arrête le programme au bout de 60 secondes.
 - **Un programme continue de s’exécuter après la fin de la commande ou après `Ctrl+C` :** LeapMux arrête le programme et les programmes que celui-ci a démarrés. Sous macOS et Linux, un programme qui se détache, comme un service en arrière-plan, peut subsister. Ne démarrez pas de services de cette façon.
 - **Une copie prend fin sans résultat :** examinez la destination avant de répéter la commande.
-- **`--ssh` échoue parce que votre Hub ne répond pas :** après une authentification, la commande utilise toujours ce Hub. Pour travailler [sans Hub](#without-a-hub) le temps d’une commande, donnez à `LEAPMUX_CONTROL_CONFIG_DIR` un nouveau dossier vide comme valeur.
+- **`--ssh` échoue parce que votre Hub ne répond pas :** après une authentification, la commande utilise toujours ce Hub. Pour travailler [sans Hub](#without-a-hub) le temps d’une commande, attribuez à `LEAPMUX_CONTROL_CONFIG_DIR` le chemin d’un nouveau dossier vide.
 - **SSH ne connaît pas la clé de la machine, ou la clé a changé :** consultez la page [Ajouter une machine via SSH](/docs/machines/ssh-hosts/).
 
 ## Pages associées {#related}
 
-- [Vérifier le travail mené en parallèle avant de fusionner](/docs/guides/verify-parallel-work/) : exécutez vos tests sur une modification combinée, sur une autre machine.
+- [Vérifier le travail mené en parallèle avant de fusionner](/docs/guides/verify-parallel-work/) : testez les modifications combinées sur une autre machine.
 - [Accéder à un service d’une autre machine](/docs/machines/tunnels/) : utilisez un port d’une machine distante.
 - [`leapmux worker exec`](/docs/reference/commands/workers-and-events/#leapmux-worker-exec) et [`leapmux file put`](/docs/reference/commands/git-and-files/#leapmux-file-put) : toutes les options.

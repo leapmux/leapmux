@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 Localize em uma das tabelas o que você vê na tela e faça a verificação indicada ao lado. Em seguida, clique no sintoma para abrir a solução. Nenhuma verificação altera a sua instalação.
@@ -50,7 +50,7 @@ Um ponto verde na seção **Workers** da barra lateral esquerda significa que a 
 
 O LeapMux tem três partes, que podem rodar em três computadores diferentes. Uma verificação ajuda somente quando é feita no computador certo.
 
-| Parte | O que faz | Onde roda |
+| Parte | Função | Onde roda |
 | --- | --- | --- |
 | O aplicativo | Mostra suas abas | O computador ou o celular à sua frente |
 | O Worker | Roda seus agentes e terminais | A máquina que contém o seu código |

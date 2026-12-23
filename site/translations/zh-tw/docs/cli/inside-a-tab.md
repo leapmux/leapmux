@@ -1,6 +1,6 @@
 ---
 title: "分頁內的命令"
-description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。並說明分頁無法執行的操作。"
+description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。同時說明分頁無法執行的操作。"
 type: docs
 weight: 5
 source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
@@ -37,7 +37,7 @@ LeapMux 會透過環境變數傳遞這些資訊，例如 `LEAPMUX_CONTROL_TAB_ID
 - **自己的提問：**\ 代理程式無法回應自己提出的問題與核准要求。
 - **分頁本身：**\ 分頁只有在使用 `--allow-self` 時，才能關閉或重新啟動自己。
 
-如需此認證資訊的存取範圍，請參閱[信任模型](/docs/security/trust-model/)。
+若要了解此認證資訊的存取範圍，請參閱[信任模型](/docs/security/trust-model/)。
 
 ## 將暫存檔案存放在 LEAPMUX_DIR {#keep-scratch-files-in-leapmux_dir}
 
@@ -71,11 +71,11 @@ LeapMux 本身會使用下列資料夾：
 | `tmp` | 暫存檔案 | 是 |
 | `conf` | 目前沒有內容。LeapMux 保留此資料夾，供團隊提交的設定使用。 | 否 |
 
-LeapMux 會將前四個資料夾新增至 `.git/info/exclude`，這是一份只存在於您的儲存庫副本中的忽略檔案清單。您的 `.gitignore` 不會變更。
+LeapMux 會將前 4 個資料夾新增至 `.git/info/exclude`，這是一份只存在於您的儲存庫副本中的忽略檔案清單。您的 `.gitignore` 不會變更。
 
 ## 開啟子分頁 {#open-child-tabs}
 
-子分頁會顯示在側邊欄中的父分頁下方，並與父分頁一併關閉。啟動協助代理程式的代理程式會使用此功能，讓您看出哪些分頁屬於同一組：
+子分頁會顯示在側邊欄中的父分頁下方，並與父分頁一併關閉。代理程式啟動其他代理程式來協助時，會使用此功能，讓您看出哪些分頁屬於同一組：
 
 ```sh
 leapmux agent open --provider codex --child --no-focus --message "Review the last commit"
@@ -83,7 +83,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - 如果沒有 `--child`，新分頁就沒有父分頁。由代理程式開啟的分頁也是如此。
 - `--parent <tab>` 會選取其他父分頁，在 LeapMux 以外的 shell 中也可以使用。只有代理程式或終端機可以作為父分頁。
-- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會將該分頁移出。兩個分頁必須位於同一個 workspace。
+- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會再將該分頁移回最上層。兩個分頁必須位於同一個 workspace。
 
 子分頁可以使用不同的資料夾、不同的 worktree 或不同的機器。
 
@@ -114,7 +114,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 - **Shell 找不到 `leapmux`：**\ 該機器執行的是 `.AppImage`，或您的 shell 設定檔取代了 `PATH`。在第二種情況下，請執行 `"$LEAPMUX_CONTROL_CLI"`，其中包含命令的完整路徑。
 - **先執行的是另一個 `leapmux`：**\ 這不是問題。如果您的 shell 設定檔將另一個版本放在 `PATH` 的最前面，該程式會將命令轉交給分頁的版本。若要停止此行為，請設定 `LEAPMUX_NO_CONTROL_HANDOFF=1`。
 - **「no Hub selected」：**\ 該命令需要[您自己的登入資訊](#what-a-tab-cannot-do)。
-- **「not allowed for delegation tokens」：**\ 分頁共用的認證資訊不允許使用此命令。請在 LeapMux 以外的 shell 或應用程式中執行。
+- **「not allowed for delegation tokens」：**\ 分頁共用的認證資訊不允許使用此命令。請在 LeapMux 以外的 shell 中執行，或在應用程式中操作。
 
 ## 相關頁面 {#related}
 

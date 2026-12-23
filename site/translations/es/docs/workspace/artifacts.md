@@ -1,6 +1,6 @@
 ---
 title: "Artifacts"
-description: "Conserve un plan, un diagrama, un informe, una tabla o una imagen de un agente. Compare versiones, cite una parte al agente, exporte y publique sus archivos."
+description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
 weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
@@ -50,10 +50,10 @@ Haga clic en **Turn into Artifact** en el dibujo para conservarlo. Cuando una re
 | HTML | Ver la página y ejecutar su script. Consulte [Artifacts HTML](#html-artifacts) |
 | Cualquier otro archivo | Ver su nombre y su tamaño, y descargarlo |
 
-- **Cambiar de versión:** Abra el menú situado junto al título, como **Version 1**. La pestaña permanece en su versión hasta que elija otra.
+- **Cambiar de versión:** Abra el menú situado junto al título, como **Version 1**. La pestaña sigue mostrando la misma versión hasta que usted elija otra.
 - **Comparar dos imágenes:** Haga clic en **Compare**, elija la otra versión y seleccione **Swipe**, **Overlay** o **Split**. Este botón aparece cuando una imagen o un SVG tiene dos versiones.
 - **Hacer zoom en una imagen:** Mantenga presionada la tecla `⌘` o `Ctrl` y gire la rueda de desplazamiento, o pellizque la imagen. Arrástrela para moverla.
-- **Volver al chat:** Haga clic en **Message** para ver el mensaje que publicó el artifact.
+- **Volver al chat:** Haga clic en **Message** para ver el mensaje con el que se publicó el artifact.
 
 Una imagen animada aparece al principio como imagen fija. Haga clic en **Play** para iniciarla. Cuando su sistema solicita reducir el movimiento, el botón está desactivado.
 
@@ -61,7 +61,7 @@ Una imagen animada aparece al principio como imagen fija. Haga clic en **Play** 
 
 1. Seleccione una parte del texto.
 2. Haga clic en **Quote** en la pequeña barra de herramientas.
-3. El composer, el cuadro de mensaje situado debajo del chat, contiene ahora la cita. Escriba su pregunta debajo de ella y envíe el mensaje.
+3. El composer, el campo de mensaje situado debajo del chat, contiene ahora la cita. Escriba su pregunta debajo de ella y envíe el mensaje.
 
 La cita indica de dónde procede el texto:
 
@@ -92,14 +92,14 @@ Haga clic en **Expand to Tab** para abrir **Artifacts Library**, la biblioteca d
 
 Cuando cierra la pestaña de un artifact, el artifact permanece en la lista. **Hide** lo quita de la lista, y **Undo** en el mensaje lo recupera. Más adelante, active **Show hidden** en la biblioteca y haga clic en **Restore**. Los enlaces del chat siguen funcionando.
 
-LeapMux elimina artifacts antiguos para liberar espacio. Nunca elimina uno que todavía use un mensaje o una pestaña abierta, por lo que un artifact de un chat se conserva tanto tiempo como su mensaje. A los demás se les aplican dos reglas:
+LeapMux elimina artifacts antiguos para liberar espacio. Nunca elimina uno que todavía esté en uso en un mensaje o en una pestaña abierta, por lo que un artifact de un chat se conserva tanto tiempo como su mensaje. A los demás se les aplican dos reglas:
 
 - **Un artifact que publicó un agente:** LeapMux puede eliminarlo 7 días después de su última versión.
 - **Un artifact que guardó usted o que publicó una terminal:** Se conserva hasta que usted lo oculte. LeapMux puede eliminarlo 7 días después de que lo oculte.
 
 ## Artifacts HTML {#html-artifacts}
 
-Un artifact HTML se abre como una página sin scripts. Haga clic en **Run Preview** para ejecutar su script y en **Stop Preview** para detenerlo. El script se ejecuta de forma aislada: no puede acceder a la red, a sus archivos ni a LeapMux.
+Un artifact HTML se abre como una página sin scripts. Haga clic en **Run Preview** para ejecutar su script y en **Stop Preview** para detenerlo. El script se ejecuta de forma aislada: no puede acceder a la red, a los archivos de usted ni a LeapMux.
 
 La vista previa admite una parte de HTML, CSS y JavaScript. Cuando la página necesita más, como un canvas, WebGL o un archivo externo, un mensaje indica por qué la vista previa tiene un aspecto distinto o no puede ejecutar el script.
 

@@ -24,7 +24,7 @@ Ambos muestran la misma interfaz. La página [Elegir un tipo de instalación](/d
 
 También necesita:
 
-- Al menos un [agente de programación compatible](/agents/), instalado y con la sesión iniciada en el equipo que lo ejecuta. LeapMux no instala ningún agente. En Windows, instale el agente en el propio Windows, porque LeapMux no encuentra un agente que solo esté en WSL.
+- Al menos un [agente de programación compatible](/agents/), instalado y con la sesión iniciada en el equipo que lo ejecuta. LeapMux no instala ningún agente. En Windows, instale el agente en el propio Windows, porque LeapMux no encuentra un agente que esté solo en WSL.
 - Git, si quiere asignar a cada agente su propio worktree.
 
 ## Instalar LeapMux Desktop {#install-leapmux-desktop}
@@ -62,7 +62,7 @@ Hay dos paquetes, y puede [descargar ambos](/download/#linux):
   sudo apt install ./leapmux-desktop_*.deb
   ```
 
-- **`.AppImage`, para otras distribuciones:** Un solo archivo que se ejecuta sin instalación. En la carpeta de la descarga, ejecute:
+- **`.AppImage`, para otras distribuciones:** un solo archivo que se ejecuta sin instalación. En la carpeta de la descarga, ejecute:
 
   ```sh
   chmod +x leapmux-desktop_*.AppImage
@@ -79,7 +79,7 @@ La AppImage no contiene el comando `leapmux`. Sus agentes funcionan, pero no pue
 
 {{< screenshot src="launcher-view" alt="La pantalla de inicio de LeapMux Desktop con las tarjetas Solo y Distributed y el botón Connect" caption="La pantalla de inicio. La opción Solo ejecuta todo en este equipo." >}}
 
-1. En la pantalla de inicio, deje seleccionada la opción **Solo**. Para usar en su lugar un servidor de LeapMux de su equipo de trabajo, seleccione **Distributed** y escriba su dirección.
+1. En la pantalla de inicio, deje seleccionada la opción **Solo**. Para usar en su lugar un servidor de LeapMux de su equipo de trabajo, seleccione **Distributed** y escriba la dirección de ese servidor.
 2. En macOS, el modo Solo necesita acceso total al disco (Full Disk Access) para leer las carpetas de su carpeta personal. Haga clic en **Open System Settings** y active **LeapMux Desktop**. Después, LeapMux se reinicia automáticamente. **Connect** permanece desactivado hasta que complete este paso.
 3. Haga clic en **Connect**.
 
@@ -97,13 +97,13 @@ Puede [leer el script](/install.sh) antes de ejecutarlo. Tres variables cambian 
 
 - `LEAPMUX_INSTALL_DIR` indica otra carpeta para el programa.
 - `LEAPMUX_CHANNEL` selecciona `stable` o `prerelease`. Sin esta variable, el script instala la versión estable más reciente, o la versión preliminar más reciente mientras no exista ninguna versión estable.
-- `LEAPMUX_VERSION` instala una versión concreta: un número de versión como `1.2.3`, o la etiqueta de una versión preliminar como `prerelease-20261222-083440`. Búsquela en la [lista de versiones](https://github.com/leapmux/leapmux/releases). Solo siguen disponibles las tres versiones preliminares más recientes. No combine esta variable con `LEAPMUX_CHANNEL`.
+- `LEAPMUX_VERSION` instala una versión concreta: un número de versión como `1.2.3`, o la etiqueta de una versión preliminar como `prerelease-20261222-083440`. Búsquela en la [lista de versiones](https://github.com/leapmux/leapmux/releases). Solo las tres versiones preliminares más recientes siguen disponibles. No combine esta variable con `LEAPMUX_CHANNEL`.
 
 Con [Homebrew](https://brew.sh/), ejecute este comando en su lugar:
 
 {{< install-command kind="homebrew-cli" >}}
 
-En Windows, o sin un script, [use un archivo comprimido](/download/#install-from-an-archive).
+En Windows, o si prefiere no usar un script, [use un archivo comprimido](/download/#install-from-an-archive).
 
 Compruebe la instalación:
 
@@ -137,14 +137,14 @@ LeapMux es software en versión preliminar, y es posible que una versión nueva 
 
 En el caso de un servidor, lea primero [Actualizar, hacer copias de seguridad y desinstalar](/docs/self-hosting/upgrade-backup-remove/). Esa página explica la copia de seguridad, el orden de las máquinas y cómo volver a la versión anterior.
 
-Un paquete de Homebrew pertenece a un solo canal de versiones. Un paquete con el sufijo `@prerelease` solo recibe versiones preliminares. Para cambiar al canal estable, desinstale ese paquete antes de instalar el otro.
+Un paquete de Homebrew pertenece a un solo canal de versiones. Un paquete con el sufijo `@prerelease` recibe solo versiones preliminares. Para cambiar al canal estable, desinstale ese paquete antes de instalar el otro.
 
 ## Desinstalar {#remove}
 
 1. Elimine lo que LeapMux guardó fuera de sus propias carpetas:
    - **Developer Tools:** En **Preferences → Developer Tools**, desactive **Terminal** y **Coding agents**.
-   - **Start at login:** En LeapMux Desktop, abra **Preferences → Desktop** y desactive **Start at login**. Si usa la misma cuenta en otros equipos, elija primero **Override on This Device** junto al ajuste. Así, los demás equipos lo conservan.
-   - **Contraseñas y frases de contraseña de SSH guardadas:** En el almacén de contraseñas de su sistema operativo, como el llavero de macOS, elimine las entradas de `LeapMux SSH Credentials`.
+   - **Start at login:** En LeapMux Desktop, abra **Preferences → Desktop** y desactive **Start at login**. Si usa la misma cuenta en otros equipos, seleccione primero **Override on This Device** junto al ajuste. Así, los demás equipos lo conservan.
+   - **Contraseñas y frases de contraseña de SSH guardadas:** En el almacén de contraseñas de su sistema operativo, como el llavero de macOS (Keychain), elimine las entradas de `LeapMux SSH Credentials`.
 2. Si usa `leapmux up`, detenga LeapMux y elimine su servicio en segundo plano:
 
    ```sh
@@ -153,7 +153,7 @@ Un paquete de Homebrew pertenece a un solo canal de versiones. Un paquete con el
    ```
 
 3. Salga de LeapMux Desktop y elimine el programa:
-   - **macOS:** Mueva **LeapMux Desktop** a la papelera.
+   - **macOS:** Mueva **LeapMux Desktop** a la Papelera (Trash).
    - **Windows:** Desinstale **LeapMux Desktop** en la configuración de Windows.
    - **Debian y Ubuntu:** Ejecute `sudo apt remove leapmux-desktop`.
    - **`.AppImage`:** Elimine el archivo.
@@ -169,7 +169,7 @@ Un paquete de Homebrew pertenece a un solo canal de versiones. Un paquete con el
    - **Linux:** `~/.local/share/dev.leapmux.desktop`
    - **Windows:** `%LOCALAPPDATA%\dev.leapmux.desktop`
 
-Si usó LeapMux en un navegador web, borre en ese navegador los datos del sitio que corresponden a su dirección.
+Si usó LeapMux en un navegador web, borre en ese navegador los datos del sitio que corresponden a la dirección de LeapMux.
 
 Los worktrees que creó LeapMux son worktrees normales de Git. Permanecen en su disco hasta que usted los elimine.
 

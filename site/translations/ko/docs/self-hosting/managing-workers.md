@@ -3,7 +3,7 @@ title: "Worker 관리하기"
 description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
 type: docs
 weight: 7
-source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
 ---
 
 이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
@@ -30,8 +30,8 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **키**는 한 번만 쓸 수 있고 5분 동안 유효합니다. `--registration-key-stdin`은 키를 표준 입력에서 읽으므로, 키가 프로세스 목록이나 셸 기록에 나타나지 않습니다.
-- **두 번째 명령**은 서비스를 설치하고 시작합니다. `--yes`는 서비스 설치에 동의합니다. macOS와 Linux에서는 그래도 `sudo`가 비밀번호를 물을 수 있으며, `ssh -t`를 쓰면 비밀번호를 입력할 수 있습니다.
-- **`ssh`가 컴퓨터에서 `leapmux`를 찾지 못하면** 프로그램의 전체 경로를 쓰세요.
+- **두 번째 명령**은 서비스를 설치하고 시작합니다. `--yes`는 서비스 설치에 동의한다는 뜻입니다. macOS와 Linux에서는 그래도 `sudo`가 비밀번호를 물을 수 있으며, `ssh -t`를 쓰면 비밀번호를 입력할 수 있습니다.
+- **`ssh`가 등록할 컴퓨터에서 `leapmux`를 찾지 못하면** 프로그램의 전체 경로를 쓰세요.
 
 그런 다음 `leapmux worker ping name:build-box`로 연결을 확인하세요. 첫 번째 명령이 오류를 출력하면 [등록에 실패할 때](/docs/machines/outbound-worker/#when-registration-fails)를 참고하세요.
 
@@ -81,14 +81,14 @@ leapmux daemon worker start
 Worker의 등록을 해제하면 Hub는 그 Worker에서 실행 중인 모든 것을 종료하고 접근을 즉시 차단합니다. 이 작업은 되돌릴 수 없습니다. `worker.db` 파일은 컴퓨터에 남습니다.
 
 - **앱에서:** **Workers** 섹션에서 Worker의 메뉴를 열고 **Deregister…**\ 를 선택하세요.
-- **컴퓨터에서:** `leapmux daemon worker stop`을 실행한 다음 `leapmux daemon worker deregister`를 실행하세요.
+- **Worker가 있는 컴퓨터에서:** `leapmux daemon worker stop`을 실행한 다음 `leapmux daemon worker deregister`를 실행하세요.
 - **관리자로서:** 어느 사용자의 Worker든 `leapmux admin worker deregister <worker>`를 실행해 제거할 수 있습니다.
 
-온라인 상태인 Worker는 자신의 등록 정보를 삭제하고 종료됩니다. 오프라인 상태인 Worker는 7일 안에 다시 연결하면, 그때 똑같이 등록 정보를 삭제하고 종료됩니다. 7일이 지나면 Hub는 그 Worker를 더는 알지 못하며, Worker는 중지할 때까지 [계속 연결을 시도합니다](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
+온라인 상태인 Worker는 자신의 등록 정보를 삭제하고 종료됩니다. 오프라인 상태인 Worker는 7일 안에 다시 연결하면, 그때 똑같이 등록 정보를 삭제하고 종료됩니다. 7일이 지나면 Hub는 그 Worker를 더는 알지 못하며, Worker는 사용자가 중지할 때까지 [계속 연결을 시도합니다](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 
 백그라운드 서비스도 제거하려면 그 컴퓨터에서 `leapmux daemon worker disable`을 실행하세요.
 
-다음 두 종류의 Worker는 다릅니다.
+다음 두 종류의 Worker는 제거하는 방법이 다릅니다.
 
 - **LeapMux가 SSH로 연결하는 컴퓨터**에는 **Deregister…** 대신 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)가 있습니다.
 - **LeapMux Desktop이나 `leapmux up`의 Worker**에는 온라인 상태인 동안 **Deregister…**\ 가 없습니다. LeapMux가 이 Worker를 직접 등록합니다.
@@ -135,4 +135,4 @@ Hub는 10초마다 각 Worker에 ping을 보냅니다. ping 두 번에 응답이
 - [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/): 컴퓨터의 상태, 중지와 다시 시작, 변경된 키
 - [컴퓨터와 네트워크 문제 해결하기](/docs/troubleshooting/workers-and-network/): 컴퓨터가 오프라인인 이유
 - [Worker의 브라우저 지원](/docs/self-hosting/worker-browser/): 브라우저 탭을 위해 컴퓨터 준비하기
-- [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/): Worker의 파일 저장하기, 새 버전 설치하기
+- [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/): Worker의 파일 백업하기, 새 버전 설치하기

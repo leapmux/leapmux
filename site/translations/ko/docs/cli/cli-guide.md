@@ -13,8 +13,8 @@ source_blob: 3faf453c47e9cc4d23344b98c80c8e3b8a18d259
 | 사용할 위치 | 할 일 |
 | --- | --- |
 | LeapMux의 탭 | 없습니다. 명령이 이미 있고, 로그인도 되어 있습니다. |
-| macOS에서 LeapMux Desktop을 쓰는 경우의 일반 터미널 | **Preferences → Developer Tools**를 열고 **Terminal**을 켜세요. [개발자 도구 설정하기](/docs/cli/developer-tools/)를 참고하세요. |
-| Windows에서 LeapMux Desktop을 쓰거나 `.deb` 패키지로 설치한 경우의 일반 터미널 | 없습니다. 설치 프로그램이 명령을 추가했습니다. |
+| 일반 터미널(macOS에서 LeapMux Desktop을 쓰는 경우) | **Preferences → Developer Tools**를 열고 **Terminal**을 켜세요. [개발자 도구 설정하기](/docs/cli/developer-tools/)를 참고하세요. |
+| 일반 터미널(Windows에서 LeapMux Desktop을 쓰거나 `.deb` 패키지로 설치한 경우) | 없습니다. 설치 프로그램이 명령을 추가했습니다. |
 | 그 밖의 컴퓨터 | [`leapmux` 명령을 설치하세요](/docs/getting-started/installation/). |
 
 셸이 명령을 찾는지 확인하려면 `leapmux --version`을 실행하세요.
@@ -23,7 +23,7 @@ LeapMux Desktop의 `.AppImage`에는 이 명령이 없으므로, 그 앱의 탭�
 
 ## 로그인하기 {#sign-in}
 
-LeapMux의 탭에서 명령을 쓸 때는 로그인하지 않아도 됩니다. LeapMux가 같은 컴퓨터에서 Solo 모드의 LeapMux Desktop이나 `leapmux up`으로 실행 중일 때도 마찬가지입니다.
+LeapMux의 탭에서 명령을 쓸 때는 로그인하지 않아도 됩니다. 같은 컴퓨터에서 Solo 모드의 LeapMux Desktop이 실행 중이거나 `leapmux up`으로 LeapMux를 실행 중일 때도 마찬가지입니다.
 
 다른 컴퓨터에 있는 Hub를 쓰려면 한 번 로그인하세요. 주소는 사용할 Hub의 주소로 바꾸세요.
 
@@ -33,8 +33,8 @@ leapmux auth login --hub https://hub.example.com
 
 브라우저가 열리고 명령을 승인할지 묻습니다. 브라우저가 없는 컴퓨터에서는 `--device-code`를 추가하세요. 그러면 명령이 다른 기기에서 열 수 있는 주소와 코드를 출력합니다.
 
-- **유효 기간:** 로그인은 사용할 때마다 갱신됩니다. {{< duration refresh-token >}} 동안 사용하지 않으면 만료되고, 계속 사용하더라도 최대 {{< duration absolute-cap >}} 뒤에는 만료됩니다.
-- **허용되는 작업:** Hub 관리와 개발자 도구 설정을 제외하고, 사용자가 할 수 있는 모든 일을 할 수 있습니다. 범위를 줄이려면 `--scope "file:read git:read"`처럼 권한을 나열하세요. 모든 권한은 [앱 인증과 권한](/docs/self-hosting/app-authorization/)에서 설명합니다.
+- **유효 기간:** 로그인은 사용할 때마다 갱신됩니다. {{< duration refresh-token >}} 동안 사용하지 않으면 만료되고, 계속 사용하더라도 늦어도 {{< duration absolute-cap >}} 뒤에는 만료됩니다.
+- **허용되는 작업:** Hub 관리와 개발자 도구 설정을 제외하고, 사용자가 할 수 있는 모든 일을 할 수 있습니다. 범위를 줄이려면 `--scope "file:read git:read"`처럼 권한을 나열하세요. 모든 권한은 [앱 권한 부여](/docs/self-hosting/app-authorization/)에서 설명합니다.
 - **Hub마다 로그인 하나:** 같은 Hub에 새로 로그인하면 이전 로그인은 무효화됩니다. 둘 다 유지하려면 두 번째 로그인용 폴더를 새로 정하고, 이 로그인을 쓰는 모든 명령에서 `LEAPMUX_CONTROL_CONFIG_DIR` 변수를 그 폴더로 설정하세요.
 - **여러 Hub:** `leapmux auth list`는 로그인 목록을 보여 주고, `leapmux auth use <url>`은 기본 Hub를 선택하고, `leapmux auth logout`은 로그아웃합니다.
 
@@ -74,7 +74,7 @@ leapmux auth login --hub https://hub.example.com
    leapmux agent send tests "Which test command does this project use?" --wait
    ```
 
-   명령은 에이전트의 마지막 응답을 출력합니다. 에이전트가 먼저 승인을 받아야 하면 명령은 종료 코드 6으로 멈춥니다. 앱에서 답하거나 [`leapmux agent approve`](/docs/reference/commands/agents/#leapmux-agent-approve)로 답하세요.
+   명령은 에이전트의 마지막 응답을 출력합니다. 에이전트가 먼저 승인을 받아야 하면 명령은 종료 코드 6으로 종료됩니다. 앱에서 답하거나 [`leapmux agent approve`](/docs/reference/commands/agents/#leapmux-agent-approve)로 답하세요.
 
 4. 에이전트를 닫으세요. `--worktree keep`은 파일과 브랜치를 그대로 둡니다.
 
@@ -140,7 +140,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 | --- | --- | --- |
 | 명령을 실행하고 있는 탭, tile, 창, workspace 닫기 | 5 | `--allow-self` |
 | 작업 중인 탭을 닫거나 다시 시작하기 | 5 | `--allow-busy` |
-| worktree의 마지막 탭, 또는 다른 곳에 없는 변경 사항이 있는 브랜치의 마지막 탭 닫기 | 2 | `--worktree keep`, `push` 또는 `discard` |
+| Worktree의 마지막 탭, 또는 다른 곳에 없는 변경 사항이 있는 브랜치의 마지막 탭 닫기 | 2 | `--worktree keep`, `push` 또는 `discard` |
 | 다른 곳에 없는 커밋이나, 커밋하지 않은 변경 사항이 있는 worktree 삭제하기 | 5, `--worktree discard`이면 2 | `--force` |
 
 - `keep`은 파일과 브랜치를 그대로 둡니다. `push`는 먼저 브랜치의 마지막 커밋을 푸시합니다. 변경 사항은 커밋되지 않으며, 파일에 그대로 남습니다. `discard`는 worktree와 그 브랜치를 삭제합니다. 어떤 것을 선택할지는 [Worktree 닫기와 삭제](/docs/workspace/close-and-delete-worktrees/)에서 설명합니다.
@@ -154,9 +154,9 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 `leapmux doctor`를 실행하세요. 로컬 서비스, Hub, 로그인, Worker를 점검합니다.
 
 - **"no Hub selected":** 명령이 어떤 Hub를 써야 할지 모릅니다. `--hub <url>`을 지정하거나 로그인하세요. 명령이 Hub를 찾는 위치는 [Hub 결정 순서](/docs/reference/cli-reference/#hub-resolution-order)에 나와 있습니다. 탭 안에서도 [일부 명령](/docs/cli/inside-a-tab/#what-a-tab-cannot-do)에는 사용자 본인의 로그인이 필요합니다.
-- **명령에 내 컴퓨터의 LeapMux가 나오지 않음:** Hub에 로그인하면 명령은 그 Hub를 사용합니다. 내 컴퓨터의 LeapMux를 쓰려면 그곳의 탭에서 명령을 실행하거나, `leapmux auth logout`으로 Hub에서 로그아웃하세요.
+- **명령 출력에 내 컴퓨터의 LeapMux가 나오지 않음:** Hub에 로그인하면 명령은 그 Hub를 사용합니다. 내 컴퓨터의 LeapMux를 쓰려면 그 앱의 탭에서 명령을 실행하거나, `leapmux auth logout`으로 Hub에서 로그아웃하세요.
 - **명령이 Worker의 키를 거부함:** 키를 수락하기 전에 [키를 확인하세요](/docs/machines/workers/#when-the-key-of-a-machine-changed).
-- **`-`로 시작하는 메시지가 알 수 없는 플래그라며 실패함:** `leapmux agent send tests -- "-v is the verbose flag"`처럼 메시지 앞에 `--`를 넣으세요.
+- **`-`로 시작하는 메시지가 알 수 없는 플래그로 인식되어 실패함:** `leapmux agent send tests -- "-v is the verbose flag"`처럼 메시지 앞에 `--`를 넣으세요.
 
 ## 관련 문서 {#related}
 

@@ -24,7 +24,7 @@ Les deux outils configurent un hôte SSH pour vous et y gardent les agents actif
 ## Quand choisir Herdr {#choose-herdr-when}
 
 - Vous souhaitez que chaque agent conserve sa propre interface de terminal, sans modification.
-- Vous souhaitez une application pour iPhone, iPad ou Android, avec une liste des agents qui ont besoin de vous et la dictée vocale. LeapMux n’a pas d’application pour téléphone, mais fonctionne dans le navigateur d’un téléphone.
+- Vous souhaitez une application pour iPhone, iPad ou Android, avec la dictée vocale et une liste des agents qui ont besoin de vous. LeapMux n’a pas d’application pour téléphone, mais fonctionne dans le navigateur d’un téléphone.
 - Vous souhaitez que le téléphone se connecte directement à chaque machine via SSH, sans serveur intermédiaire. Un téléphone accède à LeapMux par l’adresse web de votre serveur LeapMux.
 - Vous souhaitez modifier le client lui-même, au moyen de dispositions et de mods écrits par un agent, ou de plugins de Herdr TUI.
 - Vous avez besoin d’une licence open source. Herdr est sous licence Apache 2.0, tandis que LeapMux est un logiciel à [code source disponible (source-available)](/docs/reference/legal/).

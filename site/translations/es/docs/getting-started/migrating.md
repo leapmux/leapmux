@@ -38,8 +38,8 @@ Deje que el agente termine su turno y, después, salga de él en `tmux`. El agen
 
 ### Continuar la conversación en LeapMux {#continue-the-conversation-in-leapmux}
 
-1. En el launcher, deje seleccionada la opción **Agent**. Debajo del cuadro de mensaje, seleccione el agente que usaba en `tmux`.
-2. Haga clic en el botón de carpeta situado encima del cuadro de mensaje, seleccione la carpeta en la que ejecutaba el agente y haga clic en **Use Folder**.
+1. En el launcher, deje seleccionada la opción **Agent**. Debajo del campo de mensaje, seleccione el agente que usaba en `tmux`.
+2. Haga clic en el botón de carpeta situado encima del campo de mensaje, seleccione la carpeta en la que ejecutaba el agente y haga clic en **Use Folder**.
 3. Haga clic en **Options**.
 4. Seleccione su conversación en **Resume an existing session**.
 5. Escriba un mensaje como `What did we do last?` y haga clic en **Send**.
@@ -52,7 +52,7 @@ En la barra de pestañas, haga clic en **New Terminal**, seleccione una carpeta 
 
 ### Organizar los tiles {#arrange-the-tiles}
 
-Haga clic en **Split Vertically**, a la derecha de la barra de pestañas, para obtener dos tiles uno junto al otro, o en **Split Horizontally** para obtener uno encima del otro. El tile nuevo está vacío. Arrastre una pestaña a su barra de pestañas, o haga clic en el tile y abra en él una pestaña nueva.
+Haga clic en **Split Vertically**, a la derecha de la barra de pestañas, para obtener dos tiles uno junto al otro, o en **Split Horizontally** para obtener uno encima del otro. El tile nuevo está vacío. Arrastre una pestaña a la barra de pestañas de ese tile, o haga clic en el tile y abra en él una pestaña nueva.
 
 ### Cerrar la sesión anterior {#close-the-old-session}
 
@@ -68,7 +68,7 @@ Un servidor de `tmux` mantiene sus programas en marcha después de que usted se 
 
 ## Sus tareas diarias de tmux {#your-daily-tmux-tasks}
 
-`prefix` es la tecla de prefijo de `tmux`, que es `Ctrl+B` de forma predeterminada. Cada atajo muestra primero macOS y después Windows y Linux. Los comandos se ejecutan en una pestaña de terminal de LeapMux, y `leapmux tree` muestra el ID de cada workspace, tile y pestaña. Un comando está pensado para su propio programa de terminal, fuera de LeapMux: `leapmux terminal attach` muestra allí una terminal de LeapMux.
+`prefix` es la tecla de prefijo de `tmux`, que es `Ctrl+B` de forma predeterminada. De cada atajo se indica primero la forma para macOS y después la de Windows y Linux. Los comandos se ejecutan en una pestaña de terminal de LeapMux, y `leapmux tree` muestra el ID de cada workspace, tile y pestaña. Un comando está pensado para su propio programa de terminal, fuera de LeapMux: `leapmux terminal attach` muestra allí una terminal de LeapMux.
 
 | Tarea | tmux | Aplicación LeapMux | Comando |
 | --- | --- | --- | --- |
@@ -150,7 +150,7 @@ Las páginas de [Comparación](/compare/) describen cada herramienta en detalle 
 Pegue este prompt en el agente de programación que usa actualmente:
 
 {{< copy-prompt label="Pedir a su agente de programación que planifique la migración" >}}
-Lea https://leapmux.dev/agent-guide.md. Después, examine mis repositorios de Git, las CLI de agentes de programación que tengo instaladas y mis scripts de tmux o de worktrees. Recomiéndeme un tipo de instalación de LeapMux, ayúdeme a instalarlo y dígame cómo queda cada uno de mis scripts con el comando leapmux. No cambie nada antes de que yo dé mi conformidad.
+Lea https://leapmux.dev/agent-guide.md. Después, examine mis repositorios de Git, las CLI de agentes de programación que tengo instaladas y mis scripts de tmux o de worktrees. Recomiéndeme un tipo de instalación de LeapMux, ayúdeme a instalarlo y dígame cómo queda cada uno de mis scripts con el comando leapmux. No cambie nada antes de que yo lo apruebe.
 {{< /copy-prompt >}}
 
 ## Siguientes pasos {#next-steps}

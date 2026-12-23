@@ -20,7 +20,7 @@ Die Beispiele laufen in einem Tab in LeapMux. In Ihrem eigenen Terminal [legen S
 
 ## Einen Agent fragen und auf die Antwort warten {#ask-an-agent-and-wait-for-the-reply}
 
-1. Starten Sie einen Agent und merken Sie sich seine ID:
+1. Starten Sie einen Agent und speichern Sie seine ID:
 
    ```sh
    A=$(leapmux agent open --provider claude -q)
@@ -46,7 +46,7 @@ Der Exit-Code teilt dem Skript mit, was geschehen ist:
 
 ### Die Antwort als JSON abrufen {#get-the-reply-as-json}
 
-Ein Skript kann sich nicht auf freien Text verlassen. Geben Sie dem Befehl ein [JSON Schema](https://json-schema.org/), und er akzeptiert nur eine Antwort, die dazu passt:
+Ein Skript kann sich nicht auf Freitext verlassen. Geben Sie dem Befehl ein [JSON Schema](https://json-schema.org/), und er akzeptiert nur eine Antwort, die dazu passt:
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -67,7 +67,7 @@ leapmux agent send "$A" "Run npm test, and report the result." \
   jq -r '.failures[]' "$LEAPMUX_DIR/tmp/tests.json"
 ```
 
-Wenn eine Antwort nicht passt, sendet der Befehl die Fehler an den Agent und wartet auf eine neue Antwort, höchstens zweimal. `--schema-retries` ändert diese Anzahl, bis höchstens 10. Wenn keine Antwort passt, endet der Befehl mit 6.
+Wenn eine Antwort nicht passt, sendet der Befehl die Fehler an den Agent und wartet auf eine neue Antwort, höchstens zweimal. `--schema-retries` ändert diese Anzahl auf höchstens 10. Wenn keine Antwort passt, endet der Befehl mit Exit-Code 6.
 
 `$LEAPMUX_DIR` ist [ein Ordner für solche Dateien](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir), den LeapMux in jedem Tab festlegt.
 
@@ -90,7 +90,7 @@ AGENT     STATE             REACHED  REASON   REQUESTS
 Sehen Sie sich in jeder Zeile mit `true` die Spalte **REASON** an:
 
 - **`idle`:** Der Agent ist fertig. Lesen Sie seine Antwort mit `leapmux agent messages <agent>` und lassen Sie ihn beim nächsten Warten weg.
-- **`request`** oder **`waiting_for_user`:** Der Agent fragt Sie etwas. Zeigen Sie die Frage mit `leapmux agent requests <agent>` an. Beantworten Sie die Frage mit `leapmux agent approve`, `leapmux agent deny` oder `leapmux agent answer` und warten Sie erneut. Bis Sie antworten, endet das nächste Warten wegen derselben Anfrage sofort.
+- **`request`** oder **`waiting_for_user`:** Der Agent fragt Sie etwas. Zeigen Sie die Frage mit `leapmux agent requests <agent>` an. Beantworten Sie die Frage mit `leapmux agent approve`, `leapmux agent deny` oder `leapmux agent answer` und warten Sie erneut. Solange Sie nicht antworten, endet das nächste Warten wegen derselben Anfrage sofort.
 
 Ohne `--any` wartet der Befehl, bis jeder Agent einen dieser Zustände erreicht hat. Um nur auf einen einzigen Zustand zu warten, fügen Sie `--until` hinzu, zum Beispiel `--until idle`. [`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait) führt die Zustände auf.
 
@@ -104,7 +104,7 @@ Verwenden Sie einen Terminal-Tab, wenn Sie das Programm beobachten möchten oder
 T=$(leapmux terminal open -q)
 ```
 
-Jeder der folgenden Wartebefehle endet mit 6, wenn zuerst sein `--timeout` abläuft.
+Jeder der folgenden Wartebefehle endet mit Exit-Code 6, wenn sein `--timeout` vorher abläuft.
 
 ### Auf eine Textzeile warten {#wait-for-a-line-of-text}
 
@@ -181,9 +181,9 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
   --request-id "release-notes-1.4"
 ```
 
-Das funktioniert bei `agent send`, `agent open`, `agent fork` und `terminal run`. Drei Regeln gelten:
+Das funktioniert bei `agent send`, `agent open`, `agent fork` und `terminal run`. Es gelten drei Regeln:
 
-- Verwenden Sie für jede neue Nachricht eine neue ID. Dieselbe ID mit einem anderen Text schlägt mit `conflict` fehl.
+- Verwenden Sie für jede neue Nachricht eine neue ID. Ein Befehl mit derselben ID und einem anderen Text schlägt mit `conflict` fehl.
 - Wiederholen Sie den Befehl, wenn er mit dem Exit-Code 7 fehlgeschlagen ist. Der Hub oder der Rechner war nicht verfügbar, und ein neuer Versuch kann erfolgreich sein.
 - Für eine Nachricht, die Sie mit `--at` planen, geben Sie einen absoluten Zeitpunkt an, zum Beispiel `2026-12-24T09:00:00Z`. Ein relativer Zeitpunkt wie `+10m` ist bei jeder Ausführung ein anderer.
 

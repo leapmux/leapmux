@@ -11,7 +11,7 @@ O LeapMux é uma das várias ferramentas que rodam agentes de programação em p
 
 {{< cards >}}
   {{< card link="/compare/tmux/" title="LeapMux e tmux" icon="terminal" subtitle="Um multiplexador de terminais em que muitas pessoas rodam os próprios agentes." >}}
-  {{< card link="/compare/orca/" title="LeapMux e Orca" icon="view-grid" subtitle="Um aplicativo para desktop de código aberto para agentes em paralelo em worktrees do Git." >}}
+  {{< card link="/compare/orca/" title="LeapMux e Orca" icon="view-grid" subtitle="Um aplicativo de código aberto para desktop que roda agentes em paralelo em worktrees do Git." >}}
   {{< card link="/compare/herdr/" title="LeapMux e Herdr" icon="collection" subtitle="Um aplicativo e multiplexador de terminais de código aberto para agentes em terminais." >}}
   {{< card link="/compare/cmux/" title="LeapMux e cmux" icon="desktop-computer" subtitle="Um aplicativo nativo para Mac com terminais, chats com agentes e abas de navegador." >}}
   {{< card link="/compare/t3-code/" title="LeapMux e T3 Code" icon="chat-alt-2" subtitle="Uma interface de código aberto para agentes no desktop, na web e no celular." >}}
@@ -20,14 +20,14 @@ O LeapMux é uma das várias ferramentas que rodam agentes de programação em p
 
 ## Em resumo {#the-short-answer}
 
-Escolha o **LeapMux** quando seus agentes trabalharem nas suas próprias máquinas, algumas delas estiverem atrás de NAT e você mesmo quiser hospedar o servidor de retransmissão. Ele também é a escolha certa para várias pessoas em um único servidor, cada uma com login próprio e workspaces privados.
+Escolha o **LeapMux** quando seus agentes rodarem nas suas próprias máquinas, algumas delas estiverem atrás de NAT e você mesmo quiser hospedar o servidor de retransmissão. Ele também é a escolha certa para várias pessoas em um único servidor, cada uma com login próprio e workspaces privados.
 
 Outra ferramenta é a melhor escolha nestes casos:
 
-- **Você precisa de uma licença de código aberto.** Os aplicativos das seis ferramentas têm uma. O LeapMux tem código-fonte disponível (source-available).
-- **Você quer um aplicativo nativo para celular.** Orca, Herdr, cmux, T3 Code e Paseo têm um, e os aplicativos do Orca e do cmux estão em versão beta. O LeapMux funciona no navegador do celular.
+- **Você precisa de uma licença de código aberto.** Os aplicativos das seis ferramentas têm uma licença desse tipo. O LeapMux tem código-fonte disponível (source-available).
+- **Você quer um aplicativo nativo para celular.** Orca, Herdr, cmux, T3 Code e Paseo têm um aplicativo nativo, e os do Orca e do cmux estão em versão beta. O LeapMux funciona no navegador do celular.
 - **Você quer pull requests e um editor ao lado dos seus agentes.** Orca, T3 Code e Paseo oferecem as duas coisas. O LeapMux não oferece nenhuma delas: um agente ou o `gh` abre o pull request.
-- **Você quer um script de preparação para cada nova worktree.** Orca, T3 Code e Paseo rodam um. Orca e Paseo também copiam arquivos que o Git ignora, como `.env`. O LeapMux cria a worktree somente a partir do Git.
+- **Você quer um script de preparação para cada nova worktree.** Orca, T3 Code e Paseo rodam esse tipo de script. Orca e Paseo também copiam arquivos que o Git ignora, como `.env`. O LeapMux cria a worktree somente a partir do Git.
 - **Você quer um produto finalizado, com uma comunidade grande.** O LeapMux é um software em pré-lançamento e muda com frequência.
 
 ## Número de agentes {#the-number-of-agents}

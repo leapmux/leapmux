@@ -1,6 +1,6 @@
 ---
 title: "Was stoppt und was weiterläuft"
-description: "Was mit Agents, Terminals und Nachrichten in der Warteschlange beim Schließen, Beenden, im Ruhezustand oder beim Abmelden geschieht und wie Agents weiterlaufen."
+description: "Was mit Agents, Terminals und wartenden Nachrichten beim Schließen des Fensters, Beenden, Ruhezustand und Abmelden geschieht, und wie Agents weiterlaufen."
 type: docs
 weight: 1
 source_blob: 91c90e5380e0cfee897deefd32b744e56a11bb88
@@ -26,9 +26,9 @@ Diese Tabelle betrifft die Agents und Terminals auf dem Computer, vor dem Sie si
 | Sie starten den Computer neu | Stoppen | Lassen Sie den Dienst oder die App automatisch starten |
 | Sie aktualisieren LeapMux | Stoppen, weil LeapMux neu startet | Aktualisieren Sie, wenn kein Agent arbeitet |
 
-Wenn noch ein Agent oder ein Befehl arbeitet, fragt LeapMux Desktop nach, bevor es sich beendet. Der Dialog listet die Tabs mit laufender Arbeit auf, und **Quit Anyway** stoppt sie.
+Wenn noch ein Agent arbeitet oder ein Befehl läuft, fragt LeapMux Desktop nach, bevor es sich beendet. Der Dialog listet die Tabs mit laufender Arbeit auf, und **Quit Anyway** stoppt sie.
 
-Agents auf [einem anderen Rechner](#agents-on-another-machine) stoppen nicht, wenn Sie auf diesem Computer die App beenden, sich abmelden oder neu starten.
+Agents auf [einem anderen Rechner](#agents-on-another-machine) stoppen nicht, wenn Sie auf diesem Computer die App beenden, sich abmelden oder den Computer neu starten.
 
 ## Aktionen in LeapMux {#actions-in-leapmux}
 
@@ -54,8 +54,8 @@ Wenn LeapMux wieder startet, stellt es Ihre Arbeit wieder her:
 
 - **Workspaces und Layout:** Jeder Workspace, jeder Tab und jede Teilung ist wieder da.
 - **Agents:** Jeder Agent startet wieder und setzt dieselbe Unterhaltung fort.
-- **Ein abgebrochener Durchgang:** LeapMux wiederholt ihn nicht und hält die Warteschlange dieses Agents an. Klicken Sie über dem Composer auf **Resume** und senden Sie eine Nachricht wie „Machen Sie dort weiter, wo Sie aufgehört haben“.
-- **Nachrichten in der Warteschlange:** Sie bleiben in der Warteschlange des Agents. Eine Warteschlange, die Sie angehalten haben, bleibt angehalten.
+- **Ein abgebrochener Durchgang:** LeapMux wiederholt ihn nicht und hält die Warteschlange dieses Agents an. Klicken Sie über dem Composer auf **Resume** und senden Sie eine Nachricht wie „Mach dort weiter, wo du aufgehört hast“.
+- **Nachrichten in der Warteschlange:** Die Nachrichten bleiben in der Warteschlange des Agents. Eine Warteschlange, die Sie angehalten haben, bleibt angehalten.
 - **Terminals:** Der Tab zeigt seinen letzten Bildschirminhalt. Drücken Sie `Enter`, um eine neue Shell zu starten. LeapMux führt den vorherigen Befehl nicht erneut aus.
 - **Browser-Tabs:** Der Tab öffnet seine letzte Adresse wieder, wenn Sie ihn verwenden. Seine anderen Seiten und seine Anmeldungen sind verloren. Dasselbe geschieht, wenn auf diesem Rechner 15 Minuten lang niemand einen Browser-Tab verwendet. Siehe [Browser-Tabs](/docs/workspace/browser/).
 - **Dateien:** Ein Stopp ändert keine Datei. Die Arbeit eines Agents bleibt in seinem Ordner oder Worktree.
@@ -68,7 +68,7 @@ Gehen Sie so vor, wenn Sie in LeapMux Desktop arbeiten und dessen Fenster schlie
 
 1. Öffnen Sie **Preferences → Desktop**.
 2. Aktivieren Sie **Menu bar icon** unter macOS oder **Tray icon** unter Windows und Linux.
-3. Prüfen Sie, ob **When you close the window** auf **Hide to the menu bar** oder **Hide to the tray** eingestellt ist. Das ist der Standard.
+3. Prüfen Sie, ob **When you close the window** auf **Hide to the menu bar** oder **Hide to the tray** eingestellt ist. Das ist die Standardeinstellung.
 4. Schließen Sie das Fenster. Das Symbol von LeapMux bleibt in der Menüleiste oder im Tray, und Ihre Agents laufen weiter.
 
 Um das Fenster wieder zu öffnen, öffnen Sie das Menü des Symbols und wählen Sie **Show LeapMux** aus. Unter Windows öffnet auch ein Klick auf das Symbol das Fenster. **Quit LeapMux** im selben Menü stoppt Ihre Agents.
@@ -79,7 +79,7 @@ Unter Linux benötigt das Tray-Symbol die Bibliothek `libayatana-appindicator3`.
 
 ## Agents mit `leapmux up` weiterlaufen lassen {#keep-agents-running-with-leapmux-up}
 
-Verwenden Sie dies, wenn Agents ohne geöffnete App laufen müssen, zum Beispiel wenn Sie in einem Webbrowser, auf einem Smartphone oder auf der Befehlszeile arbeiten. `leapmux up` führt LeapMux als Hintergrunddienst Ihres Betriebssystems aus. Dafür ist der Befehl `leapmux` erforderlich. Siehe [Installation](/docs/getting-started/installation/).
+Gehen Sie so vor, wenn Agents ohne geöffnete App laufen müssen, zum Beispiel wenn Sie in einem Webbrowser, auf einem Smartphone oder auf der Befehlszeile arbeiten. `leapmux up` führt LeapMux als Hintergrunddienst Ihres Betriebssystems aus. Dafür ist der Befehl `leapmux` erforderlich. Siehe [Installation](/docs/getting-started/installation/).
 
 1. Beenden Sie LeapMux Desktop. Die App im Solo-Modus und der Dienst verwenden dieselben Daten. Daher kann immer nur eines von beiden laufen. Wenn die App geöffnet ist, schlägt `leapmux up` mit „the data directory is in use by another instance“ fehl.
 2. Starten Sie den Dienst:
@@ -94,7 +94,7 @@ Verwenden Sie dies, wenn Agents ohne geöffnete App laufen müssen, zum Beispiel
 4. Geben Sie `y` ein, um die Konfiguration zu übernehmen. Unter Windows fragt LeapMux außerdem nach dem Passwort Ihres Windows-Kontos.
 5. Öffnen Sie `http://127.0.0.1:4327` in einem Webbrowser. Legen Sie beim ersten Besuch ein Passwort für das Konto `solo` fest. Sie sehen dieselben Workspaces wie in der App.
 
-Um LeapMux Desktop mit diesem Dienst zu verwenden, öffnen Sie die App. Sie kann zuerst einen Fehler anzeigen, weil sie versucht, LeapMux selbst zu starten. Wählen Sie auf dem Startbildschirm **Distributed** aus, geben Sie `http://127.0.0.1:4327` ein und klicken Sie auf **Connect**. Klicken Sie dann auf **Sign In with Your Browser** und melden Sie sich als `solo` an. Sie können die App nun jederzeit beenden, und die Agents laufen weiter.
+Um LeapMux Desktop mit diesem Dienst zu verwenden, öffnen Sie die App. Die App kann zuerst einen Fehler anzeigen, weil sie versucht, LeapMux selbst zu starten. Wählen Sie auf dem Startbildschirm **Distributed** aus, geben Sie `http://127.0.0.1:4327` ein und klicken Sie auf **Connect**. Klicken Sie dann auf **Sign In with Your Browser** und melden Sie sich als `solo` an. Sie können die App nun jederzeit beenden, und die Agents laufen weiter.
 
 Um wieder nur die App zu verwenden, führen Sie diese Befehle aus. Öffnen Sie dann die App und wählen Sie auf dem Startbildschirm **Solo** aus.
 
@@ -107,7 +107,7 @@ Nach einem Absturz startet der Dienst nicht von selbst neu. Die Seite [Als Diens
 
 ## Wenn der Computer in den Ruhezustand wechselt {#when-the-computer-sleeps}
 
-Ein Computer im Ruhezustand hält seine Agents und Befehle an. Sie laufen weiter, wenn der Computer aufwacht. Ein Durchgang kann mit einem Fehler enden, weil die Verbindung zum Modell während des Ruhezustands abgebrochen ist. Senden Sie Ihre Nachricht dann erneut.
+Ein Computer im Ruhezustand hält seine Agents und Befehle an. Die Agents und Befehle laufen weiter, wenn der Computer aufwacht. Ein Durchgang kann mit einem Fehler enden, weil die Verbindung zum Modell während des Ruhezustands abgebrochen ist. Senden Sie Ihre Nachricht dann erneut.
 
 In diesen Fällen hält LeapMux den Computer wach:
 
@@ -124,7 +124,7 @@ In diesen Fällen kann der Computer trotzdem in den Ruhezustand wechseln:
 
 - Sie klappen den Deckel zu oder versetzen den Computer selbst in den Ruhezustand.
 - Ein Agent wartet auf Ihre Antwort. Während ein Subagent wartet, kann der Computer auch zwischen den Nachrichten der anderen Subagents in den Ruhezustand wechseln.
-- Eine geplante Nachricht oder eine automatische Wiederholung wartet auf ihren Zeitpunkt.
+- Eine geplante Nachricht oder eine automatische Wiederholung steht noch aus.
 - Ein Befehl in einem Terminal gibt eine Minute lang nichts aus.
 - Auf dem Computer läuft Linux ohne systemd oder mit der Desktop-Umgebung GNOME. GNOME entscheidet selbst über den Ruhezustand.
 - Ein Windows-Laptop läuft im Akkubetrieb. Viele Laptops wechseln dann kurz nach Ablauf der Zeit, die in den Energieeinstellungen festgelegt ist, in den Ruhezustand, obwohl ein Agent arbeitet.

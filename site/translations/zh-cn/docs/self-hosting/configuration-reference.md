@@ -33,7 +33,7 @@ Hub 数据库中的设置（例如 `timeouts`）使用不带单位的秒数。
 
 | 配置键 | CLI 标志 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `listen` | `--listen`（可重复使用） | `:4327`，在 `solo` 中为 `127.0.0.1:4327` | Hub 监听的地址。请参阅[监听地址](/docs/self-hosting/configuration/#listen-addresses)。 |
+| `listen` | `--listen`（可多次指定） | `:4327`，在 `solo` 中为 `127.0.0.1:4327` | Hub 监听的地址。请参阅[监听地址](/docs/self-hosting/configuration/#listen-addresses)。 |
 | `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | 存放数据库、密钥和锁文件的目录 |
 | `encryption_key_path` | `--encryption-key-path`（仅限 `hub`） | `{data_dir}/encryption.key` | 包含加密密钥和令牌 pepper 的文件。请使用绝对路径。 |
 | `log_level` | `--log-level` | `info` | `debug`、`info`、`warn` 或 `error` |
@@ -72,7 +72,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `session_duration_seconds` | 整数 | `604800`（7 天） | 登录状态在闲置达到此时长后失效。取值范围为 `300` 到 `315360000`（10 年）。 |
 | `open_app_registration` | 布尔值 | `false` | 允许任何调用方注册 OAuth 应用。请参阅[应用授权](/docs/self-hosting/app-authorization/)。 |
 
-- **启用 `secure_cookies` 时：**\ 此前登录的所有用户都必须重新登录，但受信任的代理此前已报告 `https` 的用户除外。停用该设置时，所有用户都会保持登录状态。
+- **启用 `secure_cookies` 时：**\ 此前登录的所有用户都必须重新登录，但通过受信任的代理访问且该代理此前已报告 `https` 的用户除外。关闭该设置时，所有用户都会保持登录状态。
 - **向 `trusted_proxy_ranges` 添加条目时：**\ 如果 `secure_cookies` 为 `false`，且该代理报告 `https`，则通过该代理使用 LeapMux 的所有用户都必须重新登录。移除条目时，所有用户都会保持登录状态。
 - **未设置 `public_url` 时：**\ Hub 使用 `listen` 中的第一个 TCP 地址生成链接。对于 `:4327`、`0.0.0.0:4327` 和 `[::]:4327`，主机为 `localhost`。当 `secure_cookies` 为 `true`，或受信任的代理报告该请求使用 `https` 时，协议为 `https`。
 - **在 `solo` 中：**\ 没有 `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.elevation` 和 `rate_limit.email_change` 这些设置，因为该模式只有一个账户，也没有电子邮件功能。
@@ -119,9 +119,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 | 字段 | 连接 | 值为 `0` 时的比例 | 内存用满时 |
 | --- | --- | --- | --- |
-| `relay_bytes` | Web 应用和桌面应用 | 12.5% | Hub 关闭等待数据最多的通道。客户端会重新打开该通道。 |
-| `worker_bytes` | Worker | 6.25% | Hub 关闭等待数据最多的通道。客户端会重新打开该通道。 |
-| `userevents_bytes` | workspace 和标签页的实时更新 | 6.25% | Hub 关闭无法接收更新的连接。客户端会重新连接并获取完整状态。 |
+| `relay_bytes` | Web 应用和桌面应用 | 12.5% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
+| `worker_bytes` | Worker | 6.25% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
+| `userevents_bytes` | Workspace 和标签页的实时更新 | 6.25% | Hub 关闭无法接收更新的连接。客户端会重新连接并获取完整状态。 |
 
 每份额度最多为 8 GiB。在确定可用内存时，Hub 首先采用变量 `GOMEMLIMIT` 的值；如果没有该变量，则采用所在容器的内存限制；如果也没有容器限制，则采用机器的内存。Hub 每次启动时都会将各项额度写入日志。
 
@@ -144,7 +144,7 @@ leapmux daemon hub restart
 | 设置键 | 计数内容 | 计数对象 | 默认值 |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 使用错误密码的登录 | 客户端地址 | 15 分钟内 10 次 |
-| `rate_limit.elevation` | 进行敏感更改前验证身份时失败的尝试 | 用户 | 15 分钟内 5 次 |
+| `rate_limit.elevation` | 进行敏感操作前验证身份时失败的尝试 | 用户 | 15 分钟内 5 次 |
 | `rate_limit.email_change` | 会向新地址发送电子邮件的请求 | 用户 | 15 分钟内 6 次 |
 | `rate_limit.oauth_anonymous` | 未登录时向 OAuth 端点发送的请求 | 客户端地址 | 10 分钟内 600 次 |
 | `rate_limit.solo_password_setup` | 设置首个密码的尝试（仅限 `solo`） | 客户端地址 | 15 分钟内 10 次 |
@@ -225,7 +225,7 @@ Worker 将对话和终端输出保存在 `<data_dir>/worker.db` 中。在 `solo`
 
 | 配置键 | CLI 标志 | 默认值 | 在 solo 和 dev 中 | 含义 |
 | --- | --- | --- | --- | --- |
-| `db_max_conns` | `--db-max-conns` | `4` | `storage.sqlite.max_conns` | 打开的数据库连接的最大数量 |
+| `db_max_conns` | `--db-max-conns` | `4` | `storage.sqlite.max_conns` | 最大打开数据库连接数 |
 | `db_cache_size` | `--db-cache-size` | `0` | `storage.sqlite.cache_size` | SQLite 的页缓存。正值表示页数。负值以 KiB 为单位，因此 `-65536` 表示 64 MiB。`0` 表示使用 SQLite 的默认值。 |
 | `db_mmap_size` | `--db-mmap-size` | `0` | `storage.sqlite.mmap_size` | SQLite 的内存映射 I/O，以字节为单位。`0` 表示关闭。 |
 
@@ -248,7 +248,7 @@ Worker 将对话和终端输出保存在 `<data_dir>/worker.db` 中。在 `solo`
 | 配置键 | CLI 标志 | 默认值 | 含义 |
 | --- | --- | --- | --- |
 | `storage.sqlite.path` | `--storage-sqlite-path` | `{data_dir}/hub.db` | 数据库文件。请使用绝对路径。 |
-| `storage.sqlite.max_conns` | `--storage-sqlite-max-conns` | `4` | 打开的连接的最大数量 |
+| `storage.sqlite.max_conns` | `--storage-sqlite-max-conns` | `4` | 最大打开连接数 |
 | `storage.sqlite.cache_size` | `--storage-sqlite-cache-size` | `0` | 页缓存。正值表示页数，负值以 KiB 为单位。`0` 表示使用 SQLite 的默认值，约 2 MiB。 |
 | `storage.sqlite.mmap_size` | `--storage-sqlite-mmap-size` | `0` | 内存映射 I/O，以字节为单位。`0` 表示关闭。 |
 
@@ -261,7 +261,7 @@ Hub 运行期间，数据库旁边的文件 `hub.db-wal` 和 `hub.db-shm` 也是
 | 配置键（`storage.<name>.*`） | 默认值 | 含义 |
 | --- | --- | --- |
 | `dsn` | *（必填）* | 数据库的地址，例如 `postgres://user:pass@host:5432/db?sslmode=require` |
-| `max_conns` | `25` | 打开的连接的最大数量 |
+| `max_conns` | `25` | 最大打开连接数 |
 | `min_conns` | `5` | 闲置时仍保持打开的连接数量 |
 | `conn_max_lifetime` | `1h` | 连接的最长存续时间 |
 | `max_conn_idle_time` | `5m` | 连接在闲置时保持打开的最长时间 |
@@ -276,8 +276,8 @@ Hub 运行期间，数据库旁边的文件 `hub.db-wal` 和 `hub.db-shm` 也是
 | 配置键（`storage.<name>.*`） | 默认值 | 含义 |
 | --- | --- | --- |
 | `dsn` | *（必填）* | 数据库的地址，例如 `leapmux:secret@tcp(db.internal:3306)/leapmux?tls=true` |
-| `max_conns` | `25` | 打开的连接的最大数量 |
-| `max_idle_conns` | `5` | 闲置时仍保持打开的连接的最大数量 |
+| `max_conns` | `25` | 最大打开连接数 |
+| `max_idle_conns` | `5` | 最大空闲连接数 |
 | `conn_max_lifetime` | `1h` | 连接的最长存续时间 |
 | `conn_max_idle_time` | `5m` | 连接在闲置时保持打开的最长时间 |
 
@@ -287,7 +287,7 @@ Hub 运行期间，数据库旁边的文件 `hub.db-wal` 和 `hub.db-shm` 也是
 
 ## 健康检查端点 {#health-endpoints}
 
-Hub 无需登录即可响应对以下路径的 `GET` 和 `HEAD` 请求。
+Hub 会响应对以下路径的 `GET` 和 `HEAD` 请求，无需登录。
 
 | 路径 | 响应 | 用途 |
 | --- | --- | --- |
@@ -343,8 +343,8 @@ Web 应用的每个打开的窗口都有一个用于用户事件的连接。Hub 
 - **`phase`：**\ `bootstrap` 表示快照，`live` 表示之后的更改。
 - **`bound`：**\ 使消息无法发送的限制：
   - `frames`：客户端过慢。
-  - `bytes`：共享内存当时已满。
-  - `capacity`：消息大于全部内存。将 `userevents_bytes` 设为有效值即可避免这种情况。
+  - `bytes`：各连接共用的内存池当时已满。
+  - `capacity`：消息大于整个内存池的容量。将 `userevents_bytes` 设为有效值即可避免这种情况。
 
 ### 出站队列池指标 {#outbound-queue-pool-metrics}
 
@@ -358,11 +358,11 @@ Hub 将慢速连接的数据保存在三个池中。标签 `pool` 的值为 `rel
 | `leapmux_sendq_pool_evictions_total` | Counter | `pool` | Hub 为释放内存而关闭的连接数量 |
 | `leapmux_sendq_pool_overcommits_total` | Counter | `pool` | 在池已满的情况下，连接仍获得其最低额度的次数。如果该值持续增加，说明池太小。 |
 | `leapmux_sendq_lane_sheds_total` | Counter | `pool` | Hub 为释放内存而关闭的通道数量，这些通道所属的连接仍保持打开。客户端会重新打开通道。 |
-| `leapmux_sendq_giveups_total` | Counter | `pool`、`reason` | 因队列失败而被 Hub 关闭的连接数量 |
+| `leapmux_sendq_giveups_total` | Counter | `pool`、`reason` | 因队列出错而被 Hub 关闭的连接数量 |
 
 `leapmux_sendq_giveups_total` 还有两类标签值：
 
-- **`reason`：**\ `stall`、`write_timeout` 或 `write_error` 表示连接过慢或已中断，`over_budget` 表示连接的等待数据过多，`pool_pressure` 表示池已满。
+- **`reason`：**\ `stall`、`write_timeout` 或 `write_error` 表示连接过慢或已中断，`over_budget` 表示连接的待发送数据过多，`pool_pressure` 表示池已满。
 - **`pool="worker_client"`：**\ `solo` 和 `dev` 中 Worker 的队列，该 Worker 在 Hub 的进程中运行。
 
 ### 连接与接入拒绝指标 {#connection-and-admission-refusal-metrics}

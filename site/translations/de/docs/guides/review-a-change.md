@@ -8,7 +8,7 @@ source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
 
 Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen prüfen: Sie lesen den Diff, kommentieren Zeilen, prüfen die Korrektur und pushen das Ergebnis.
 
-{{< video-clip src="review-and-fix" alt="Neben dem Chat erscheint der Diff einer Änderung. Die prüfende Person zieht über die Zeilennummern von drei Zeilen und zitiert die Zeilen mit einer Notiz im Composer des Agents. Der Agent korrigiert den Vergleich, während der Diff der Datei folgt." caption="Ziehen Sie über die Zeilennummern, zitieren Sie die Zeilen mit einer Notiz und sehen Sie zu, wie der Diff der Korrektur folgt." >}}
+{{< video-clip src="review-and-fix" alt="Neben dem Chat erscheint der Diff einer Änderung. Die prüfende Person zieht mit der Maus über die Zeilennummern von drei Zeilen und zitiert die Zeilen mit einer Notiz im Composer des Agents. Der Agent korrigiert den Vergleich, während der Diff der Datei folgt." caption="Ziehen Sie mit der Maus über die Zeilennummern, zitieren Sie die Zeilen mit einer Notiz und sehen Sie zu, wie der Diff der Korrektur folgt." >}}
 
 ## Bevor Sie beginnen {#before-you-begin}
 
@@ -19,8 +19,8 @@ Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen pr
 
 1. Wählen Sie den Tab des Agents aus. Der Abschnitt **Files** auf der rechten Seite zeigt den Ordner dieses Agents. Wenn die rechte Seitenleiste ausgeblendet ist, drücken Sie `⇧⌘]` / `Ctrl+Shift+]`.
 2. Wählen Sie **Changed** aus. Die Liste zeigt jede geänderte und jede neue Datei.
-3. Klicken Sie auf eine Datei. Ihr Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically** und ziehen Sie den Tab der Datei auf die Tab-Leiste der neuen Tile.
-4. Ziehen Sie über die Zeilennummern der Zeilen, die Sie besprechen möchten, und klicken Sie auf **Quote**. Der Pfad, die Zeilennummern und der Code werden in den Composer eingefügt, das Nachrichtenfeld des Agents.
+3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically** und ziehen Sie den Tab der Datei auf die Tab-Leiste der neuen Tile.
+4. Ziehen Sie mit der Maus über die Zeilennummern der Zeilen, die Sie besprechen möchten, und klicken Sie auf **Quote**. Der Pfad, die Zeilennummern und der Code werden in den Composer eingefügt, das Nachrichtenfeld des Agents.
 5. Schreiben Sie Ihren Kommentar unter die zitierten Zeilen, zum Beispiel:
 
    ```text
@@ -41,7 +41,7 @@ Bitten Sie den Agent darum. Er kennt die Änderung und kann daher die Commit-Nac
 Commit this change with a short message that says why. Then push the branch.
 ```
 
-LeapMux hat keinen Befehl für einen Pull Request. Bitten Sie den Agent, einen zu öffnen, oder führen Sie das Tool Ihres Git-Anbieters in einem Terminal-Tab aus. Ein Beispiel mit der GitHub CLI:
+LeapMux hat keinen Befehl für einen Pull Request. Bitten Sie den Agent, einen zu öffnen, oder führen Sie das Tool Ihres Git-Hosting-Dienstes in einem Terminal-Tab aus. Ein Beispiel mit der GitHub CLI:
 
 ```sh
 gh pr create --fill
@@ -57,7 +57,7 @@ Die Liste **Changed** ist dann leer. Öffnen Sie einen Terminal-Tab im Ordner de
 leapmux git diff --base main
 ```
 
-Die Ausgabe enthält auch die nicht committeten Änderungen. Senden Sie Ihre Kommentare mit dem Pfad und der Zeilennummer. Wenn Sie die nächste Änderung in der Liste **Changed** sehen möchten, weisen Sie den Agent an, nicht zu committen, bevor Sie sie geprüft haben.
+Die Ausgabe enthält auch die nicht committeten Änderungen. Senden Sie Ihre Kommentare mit dem Pfad und der Zeilennummer. Wenn Sie die nächste Änderung in der Liste **Changed** sehen möchten, weisen Sie den Agent an, nicht zu committen, bevor Sie die Änderung geprüft haben.
 
 ## Über die Befehlszeile {#from-the-command-line}
 

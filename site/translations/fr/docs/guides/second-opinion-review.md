@@ -1,6 +1,6 @@
 ---
 title: "Demander un deuxième avis"
-description: "Faites relire une modification par un agent d’une autre entreprise avant la fusion : application, skill /leapmux-review ou script avec réponse vérifiée."
+description: "Faites relire une modification par un agent d’un autre fournisseur avant la fusion : application, skill /leapmux-review ou script avec réponse vérifiée."
 type: docs
 weight: 4
 source_blob: 7424d11f6125cc7e6acb20cf76ee09ef1f4244dd

@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 Repérez dans l’un des tableaux ce que vous voyez à l’écran, puis effectuez la vérification indiquée à côté. Cliquez ensuite sur le symptôme pour ouvrir sa solution. Aucune vérification ne modifie votre installation.
@@ -50,7 +50,7 @@ Un point vert dans la section **Workers** de la barre latérale gauche signifie 
 
 LeapMux comprend trois composants, qui peuvent s’exécuter sur trois ordinateurs différents. Une vérification n’est utile que sur le bon ordinateur.
 
-| Composant | Effet | Emplacement |
+| Composant | Rôle | Emplacement |
 | --- | --- | --- |
 | L’application | Affiche vos onglets | L’ordinateur ou le téléphone que vous avez devant vous |
 | Le Worker | Exécute vos agents et vos terminaux | La machine qui contient votre code |
@@ -83,10 +83,10 @@ La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshoot
 | Ce que vous voyez | À vérifier d’abord | Où |
 | --- | --- | --- |
 | [Un agent ne figure pas dans le launcher](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | Tout ordinateur connecté à votre compte |
-| [Un agent ne démarre pas](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | Démarrez le même agent dans un onglet de terminal et lisez son erreur. | La machine de l’agent |
+| [Un agent ne démarre pas](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | Démarrez le même agent dans un onglet de terminal et lisez le message d’erreur. | La machine de l’agent |
 | [Le premier message envoyé à ZCode échoue](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | Ouvrez l’application de bureau ZCode. Y êtes-vous connecté à votre compte ? | La machine de l’agent |
 | [Une commande ou une clé d’API fonctionne dans votre terminal, mais pas dans un agent](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | Exécutez la commande dans un nouvel onglet de terminal de LeapMux. | La machine de l’agent |
-| [Un onglet a disparu](/docs/workspace/tabs/#a-tab-is-gone) | Ouvrez le menu fléché de la barre d’onglets. Pouvez-vous cliquer sur **Reopen Closed Tab** ? | L’application |
+| [Un onglet a disparu](/docs/workspace/tabs/#a-tab-is-gone) | Ouvrez le menu de la flèche de la barre d’onglets. Pouvez-vous cliquer sur **Reopen Closed Tab** ? | L’application |
 | [Un terminal n’accepte aucune saisie et affiche « Press Enter to restart »](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | Le shell s’est terminé. Lisez les lignes situées au-dessus du message. | L’application |
 | [Votre shell ne figure pas dans le launcher](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | Tout ordinateur connecté à votre compte |
 | [`leapmux` affiche « no Hub selected »](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | L’onglet ou le terminal où l’erreur apparaît |
@@ -163,7 +163,7 @@ La page [Résoudre les problèmes d’artifacts](/docs/troubleshooting/artifacts
 Dans LeapMux, un agent peut effectuer ces vérifications pour vous. Ouvrez un agent sur la machine qui présente le problème et envoyez ce prompt. Décrivez le problème à la dernière ligne.
 
 {{< copy-prompt label="Demandez à votre agent de programmation de diagnostiquer LeapMux" >}}
-Lisez https://leapmux.dev/docs/troubleshooting/index.md et déterminez pourquoi LeapMux ne fonctionne pas comme prévu. N’exécutez que des commandes de lecture et ne modifiez rien. Indiquez-moi la cause, les éléments qui la démontrent et la solution. Le problème est le suivant :
+Lisez https://leapmux.dev/docs/troubleshooting/index.md et déterminez pourquoi LeapMux ne fonctionne pas comme prévu. N’exécutez que des commandes en lecture seule et ne modifiez rien. Indiquez-moi la cause, les éléments qui la démontrent et la solution. Le problème est le suivant :
 {{< /copy-prompt >}}
 
 ## Trouver les journaux {#find-the-logs}

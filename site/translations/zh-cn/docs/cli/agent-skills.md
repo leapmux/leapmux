@@ -15,7 +15,7 @@ source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
 | 目的 | 发送的消息 | 执行过程 |
 | --- | --- | --- |
 | 更快地完成大型任务 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 每个智能体都有自己的 worktree，并在子标签页中打开。您的智能体会审查并测试合并后的结果。 |
-| 听取另一个智能体的意见 | `/leapmux-review Review the change on this branch against main` | 由另一家公司的智能体阅读更改。您的智能体会核实报告的每个问题。 |
+| 听取另一个智能体的意见 | `/leapmux-review Review the change on this branch against main` | 由另一家公司的智能体查看更改。您的智能体会核实报告的每个问题。 |
 | 解决疑难问题 | `/leapmux-council Why does this test fail only on Linux?` | 多个智能体同时分析该问题。您的智能体会对照代码比较它们的回答。 |
 | 换用另一个智能体继续工作 | `/leapmux-handoff --provider codex Finish the tests` | 打开一个新的智能体，并附上工作摘要；您的智能体随即停止。 |
 | 保存计划、报告或界面原型 | `/leapmux-artifacts Write a migration plan` | 结果以带有版本记录的 [artifact](/docs/workspace/artifacts/) 形式打开。 |
@@ -74,12 +74,12 @@ leapmux skill install --all --worker name:build-box --auto-sync
 可以编辑已安装的文件。LeapMux 不会替换您修改过的文件，因此也不会更新它。
 
 - 如需将您的副本与原始版本进行比较，请运行 `leapmux skill diff leapmux-review`。在应用中，打开 **Developer Tools** 中该机器所在的行，然后选择 **View Diff**。
-- 如需恢复原始版本，请在应用中选择 **Reset to Bundled**，或运行 `leapmux skill install leapmux-review --force`。应用会先保存您的副本的备份。
+- 如需恢复原始版本，请在应用中选择 **Reset to Bundled**，或运行 `leapmux skill install leapmux-review --force`。应用会先备份您的副本。
 - 如需移除技能，请运行 `leapmux skill uninstall leapmux-review`。添加 `--dry-run` 可以先查看该命令会移除哪些内容。
 
-## 阅读技能 {#read-a-skill}
+## 查看技能 {#read-a-skill}
 
-`leapmux skill show leapmux-review` 在 shell 中输出一个技能。`leapmux guide` 输出 `leapmux` 技能，或其中的一节。也可以在这里阅读所有技能：
+`leapmux skill show leapmux-review` 在 shell 中输出一个技能。`leapmux guide` 输出 `leapmux` 技能，或其中的一节。也可以在这里查看所有技能：
 
 | 技能 | 该技能的其他页面 |
 | --- | --- |

@@ -1,6 +1,6 @@
 ---
 title: "Raccourcis clavier"
-description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, les touches que le navigateur web se réserve, les touches d’envoi et la modification d’un raccourci."
+description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que le navigateur web se réserve, les raccourcis d’envoi et la modification d’un raccourci."
 type: docs
 weight: 2
 llms_full: false
@@ -16,17 +16,17 @@ Cette page répertorie les raccourcis clavier de LeapMux et explique comment les
 | Ouvrir un nouvel agent | `⌘N` | `Ctrl+N` |
 | Ouvrir un nouveau terminal | `⌘T` | `Ctrl+T` |
 | Ouvrir ou fermer un shell rapide par-dessus n’importe quel onglet | ``⌃` `` | ``Ctrl+` `` |
-| Passer à l’onglet suivant qui a besoin de vous | `⇧⌘A` | `Ctrl+Shift+A` |
+| Passer au prochain onglet qui requiert votre attention | `⇧⌘A` | `Ctrl+Shift+A` |
 | Envoyer un message, même pendant que l’agent travaille | `⌘Enter` | `Ctrl+Enter` |
 | Diviser la tile en deux colonnes | `⇧⌘\` | `Ctrl+Shift+\` |
 
 Sous macOS, `⌘` correspond à Commande, `⇧` à Majuscule, `⌥` à Option et `⌃` à Contrôle.
 
-## Les touches que le navigateur web se réserve {#keys-that-a-web-browser-keeps-for-itself}
+## Les raccourcis que le navigateur web se réserve {#keys-that-a-web-browser-keeps-for-itself}
 
-Lorsque vous utilisez LeapMux dans un navigateur web, celui-ci traite lui-même certaines touches et ne les transmet jamais à LeapMux. Les touches exactes dépendent du navigateur. Chrome et Edge se réservent toutes les touches suivantes :
+Lorsque vous utilisez LeapMux dans un navigateur web, celui-ci traite lui-même certains raccourcis et ne les transmet jamais à LeapMux. Les raccourcis exacts dépendent du navigateur. Chrome et Edge se réservent tous les raccourcis suivants :
 
-| Touche | Effet dans le navigateur | Solution dans LeapMux |
+| Raccourci | Effet dans le navigateur | Solution dans LeapMux |
 | --- | --- | --- |
 | `⌘N` / `Ctrl+N` | Ouvre une fenêtre du navigateur | Le bouton **New Agent** dans la barre d’onglets |
 | `⌘T` / `Ctrl+T` | Ouvre un onglet du navigateur | Le bouton **New Terminal** dans la barre d’onglets |
@@ -38,20 +38,20 @@ Lorsque vous utilisez LeapMux dans un navigateur web, celui-ci traite lui-même 
 Pour disposer de tous les raccourcis, choisissez l’une des solutions suivantes :
 
 - Utilisez LeapMux Desktop.
-- Dans Chrome ou Edge, installez LeapMux en tant qu’application depuis le menu du navigateur. Le navigateur transmet ces touches à LeapMux dans la fenêtre d’une application installée.
-- [Attribuez une autre touche à la commande](#change-a-shortcut).
+- Dans Chrome ou Edge, installez LeapMux en tant qu’application depuis le menu du navigateur. Le navigateur transmet ces raccourcis à LeapMux dans la fenêtre d’une application installée.
+- [Attribuez un autre raccourci à la commande](#change-a-shortcut).
 
 ## Envoyer un message {#send-a-message}
 
-Le composer est la zone de saisie des messages, située sous une discussion. Avec les paramètres par défaut, il utilise les touches suivantes :
+Le composer est la zone de saisie des messages, située sous une discussion. Avec les paramètres par défaut, il utilise les raccourcis suivants :
 
-| Touche | Effet |
+| Raccourci | Effet |
 | --- | --- |
-| `⌘Enter` / `Ctrl+Enter` | Envoie le message. Pendant que l’agent travaille, le message entre dans le tour en cours. |
+| `⌘Enter` / `Ctrl+Enter` | Envoie le message. Pendant que l’agent travaille, le message est envoyé dans le tour en cours. |
 | `⌥⌘Enter` / `Ctrl+Alt+Enter` | Envoie le message dans la file d’attente. L’agent le lit après le tour en cours. |
 | `Enter` | Commence une nouvelle ligne. |
 
-Deux interrupteurs du menu **+** du composer changent ces touches. Le premier est **Send with ⌘⏎** sous macOS et **Send with Ctrl+⏎** sous Windows et Linux. Le second est **Send and Steer**, qui détermine si la touche principale envoie le message dans le tour en cours.
+Deux interrupteurs du menu **+** du composer changent ces raccourcis. Le premier est **Send with ⌘⏎** sous macOS et **Send with Ctrl+⏎** sous Windows et Linux. Le second est **Send and Steer**, qui détermine si le raccourci principal envoie le message dans le tour en cours.
 
 | Send with ⌘⏎ | Send and Steer | Dans le tour en cours | Dans la file d’attente | Nouvelle ligne |
 | --- | --- | --- | --- | --- |
@@ -60,19 +60,19 @@ Deux interrupteurs du menu **+** du composer changent ces touches. Le premier es
 | Désactivé | Activé | `Enter` | `⌥Enter` / `Alt+Enter` | `Shift+Enter` |
 | Désactivé | Désactivé | `⌥Enter` / `Alt+Enter` | `Enter` | `Shift+Enter` |
 
-Le bouton **Send** a le même effet que la touche principale.
+Le bouton **Send** a le même effet que le raccourci principal.
 
 Il arrive qu’un agent ne puisse pas lire de message pendant son tour. Lorsque **Send and Steer** est activé, le message attend alors dans la file d’attente. Lorsque cette option est désactivée, la combinaison avec `⌥` / `Alt` a le même effet que [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer), et ce message est le prochain que l’agent lira.
 
 ### Envoyer immédiatement un message en attente {#send-a-waiting-message-now}
 
-Lorsque le composer est vide, `⌘Enter` / `Ctrl+Enter` agit sur la file d’attente. Cette combinaison reprend une file d’attente en pause. Elle insère aussi un message dans le tour en cours : le premier message que l’agent peut recevoir à ce moment-là. Si ce message affiche [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) et non **Steer**, la combinaison a le même effet que ce bouton.
+Lorsque le composer est vide, `⌘Enter` / `Ctrl+Enter` agit sur la file d’attente. Cette combinaison relance la file d’attente si elle est en pause. Elle insère aussi un message dans le tour en cours : le premier message que l’agent peut recevoir à ce moment-là. Si ce message affiche [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) et non **Steer**, la combinaison a le même effet que ce bouton.
 
 Lorsque la file d’attente attend que vous vous connectiez de nouveau au compte de l’agent, la même combinaison ouvre la boîte de dialogue **Recover Login**. Elle ne confirme rien dans cette boîte de dialogue.
 
 ## Tous les raccourcis par défaut {#all-default-shortcuts}
 
-Une action porte le nom qu’affiche **Preferences → Keyboard Shortcuts**, lorsqu’elle y figure. « Unbound » signifie que l’action n’a aucune touche tant que vous ne lui en attribuez pas une.
+Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent ici le même nom. « Unbound » signifie que l’action n’a aucun raccourci tant que vous ne lui en attribuez pas un.
 
 {{< table-filter placeholder="Filtrer les raccourcis par action, touche ou section..." class="lm-table-filter--shortcuts" >}}
 
@@ -81,7 +81,7 @@ Une action porte le nom qu’affiche **Preferences → Keyboard Shortcuts**, lor
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
-| Open Usage | `⌘U` | `Ctrl+U` | Sous Windows et Linux, un terminal qui a le focus reçoit cette touche à la place. |
+| Open Usage | `⌘U` | `Ctrl+U` | Sous Windows et Linux, un terminal qui a le focus reçoit ce raccourci à la place. |
 | New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
 | Fermer un menu, une recherche ou une boîte de dialogue | `Esc` | `Esc` | Ferme un seul de ces éléments à la fois. Vous ne pouvez pas modifier cette touche. |
 
@@ -94,7 +94,7 @@ Une action porte le nom qu’affiche **Preferences → Keyboard Shortcuts**, lor
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Ouvre le formulaire de création d’un onglet de navigateur. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` ou `⇧⌘N` | `Ctrl+Shift+T` ou `Ctrl+Shift+N` | |
-| Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Compte les onglets de la tile qui a le focus. Les chiffres du pavé numérique ne fonctionnent pas ici. |
+| Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Le numéro correspond à la position de l’onglet dans la tile qui a le focus. Les chiffres du pavé numérique ne fonctionnent pas ici. |
 | Previous Tab | `⌘[` ou `⌘PageUp` | `Ctrl+[` ou `Ctrl+PageUp` | |
 | Next Tab | `⌘]` ou `⌘PageDown` | `Ctrl+]` ou `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les workspaces. Les questions et les demandes d’approbation passent en premier. |
@@ -103,7 +103,7 @@ Une action porte le nom qu’affiche **Preferences → Keyboard Shortcuts**, lor
 
 ### Launcher {#launcher}
 
-Ces touches fonctionnent dans le launcher, le formulaire qui ouvre un agent, un terminal ou un onglet de navigateur.
+Ces raccourcis fonctionnent dans le launcher, le formulaire qui ouvre un agent, un terminal ou un onglet de navigateur.
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un works
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
-| Refresh Directory Tree | `⌘R` ou `F5` | `Ctrl+R` ou `F5` | Un onglet de navigateur qui a le focus reçoit ces touches à la place. Un terminal qui a le focus reçoit `F5`, ainsi que `Ctrl+R` sous Windows et Linux. |
+| Refresh Directory Tree | `⌘R` ou `F5` | `Ctrl+R` ou `F5` | Un onglet de navigateur qui a le focus reçoit ces raccourcis à la place. Un terminal qui a le focus reçoit `F5`, ainsi que `Ctrl+R` sous Windows et Linux. |
 | Toggle Hidden Files | `⇧⌘H` | `Ctrl+Shift+H` | Affiche ou masque les fichiers dont le nom commence par un point. |
 
 ### Discussion {#chat}
@@ -156,7 +156,7 @@ Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un works
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Revient à l’endroit où vous étiez avant le dernier déplacement. |
-| Send Message | Unbound | Unbound | Ajoute une touche supplémentaire qui envoie un message. |
+| Send Message | Unbound | Unbound | Ajoute un raccourci supplémentaire qui envoie un message. |
 
 ### Terminal {#terminal}
 
@@ -174,7 +174,7 @@ Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un works
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
-| Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Démarre ou arrête le sélecteur d’éléments dans un onglet de navigateur qui a le focus. |
+| Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Active ou désactive le sélecteur d’éléments dans un onglet de navigateur qui a le focus. |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -189,9 +189,9 @@ Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un works
 
 ### Modification du texte dans le composer {#text-editing-in-the-composer}
 
-Vous ne pouvez pas modifier ces touches.
+Vous ne pouvez pas modifier ces raccourcis.
 
-| Position du curseur | Touche | Effet |
+| Position du curseur | Raccourci | Effet |
 | --- | --- | --- |
 | N’importe quel texte | `⌘E` / `Ctrl+E` | Active ou désactive le format de code en ligne. |
 | Un élément de liste, une citation ou un bloc de code | `Tab`, `Shift+Tab` | Ajoute ou supprime un niveau de retrait. |
@@ -204,29 +204,29 @@ Vous ne pouvez pas modifier ces touches.
 ## Modifier un raccourci {#change-a-shortcut}
 
 1. Ouvrez **Preferences → Keyboard Shortcuts**.
-2. Trouvez la ligne de la commande et cliquez sur sa touche dans la colonne **Binding**. Le bouton affiche **Press Keys…**.
+2. Trouvez la ligne de la commande et cliquez sur son raccourci dans la colonne **Binding**. Le bouton affiche **Press Keys…**.
 3. Appuyez sur la nouvelle combinaison de touches. Pour annuler, appuyez sur `Esc`.
 
 LeapMux enregistre immédiatement le nouveau raccourci, pour tous les appareils de votre compte. La colonne **Source** passe de « Default » à « Custom ».
 
-{{< screenshot src="preferences-keyboard-shortcuts" alt="La catégorie Keyboard Shortcuts de Preferences : un tableau avec les colonnes Command, Binding et Source" caption="Dans la colonne Binding, cliquez sur une touche pour la modifier, sur le × à côté pour la supprimer, ou sur le + pour ajouter une autre touche." >}}
+{{< screenshot src="preferences-keyboard-shortcuts" alt="La catégorie Keyboard Shortcuts de Preferences : un tableau avec les colonnes Command, Binding et Source" caption="Dans la colonne Binding, cliquez sur un raccourci pour le modifier, sur le × à côté pour le supprimer, ou sur le + pour ajouter un autre raccourci." >}}
 
-- **Pour ajouter une deuxième touche :** cliquez sur le **+** après la dernière touche, puis appuyez sur la nouvelle combinaison. La commande conserve ses autres touches.
-- **Lorsqu’une commande a deux touches :** chaque touche a son propre bouton. Votre nouvelle touche remplace uniquement celle sur laquelle vous avez cliqué.
-- **Pour supprimer une touche :** cliquez sur le **×** à côté. Les autres touches de la commande sont conservées. Une commande sans touche affiche « Unbound ». Cliquez sur ce bouton pour attribuer de nouveau une touche à la commande.
-- **Pour revenir en arrière :** cliquez sur **Reset** dans la ligne. La commande retrouve toutes ses touches par défaut.
-- **Lorsqu’une autre commande utilise la combinaison :** LeapMux refuse celle-ci et affiche cette commande, mais uniquement lorsque les deux commandes ont la même [condition](#limit-a-shortcut-to-one-situation). Lorsque les conditions diffèrent, LeapMux accepte la combinaison, et la touche peut encore exécuter l’autre commande. Dans ce cas, choisissez une autre combinaison.
+- **Pour ajouter un deuxième raccourci :** cliquez sur le **+** après le dernier raccourci, puis appuyez sur la nouvelle combinaison. La commande conserve ses autres raccourcis.
+- **Lorsqu’une commande a deux raccourcis :** chaque raccourci a son propre bouton. Votre nouveau raccourci remplace uniquement celui sur lequel vous avez cliqué.
+- **Pour supprimer un raccourci :** cliquez sur le **×** à côté. Les autres raccourcis de la commande sont conservés. Une commande sans raccourci affiche « Unbound ». Cliquez sur ce bouton pour attribuer de nouveau un raccourci à la commande.
+- **Pour revenir en arrière :** cliquez sur **Reset** dans la ligne. La commande retrouve tous ses raccourcis par défaut.
+- **Lorsqu’une autre commande utilise la combinaison :** LeapMux refuse celle-ci et affiche cette commande, mais uniquement lorsque les deux commandes ont la même [condition](#limit-a-shortcut-to-one-situation). Lorsque les conditions diffèrent, LeapMux accepte la combinaison, et le raccourci peut encore exécuter l’autre commande. Dans ce cas, choisissez une autre combinaison.
 - **Lorsque la combinaison ne contient ni `⌘`, ni `Ctrl`, ni `⌥` / `Alt`, ni `⇧` :** elle ne fonctionne pas lorsque le curseur se trouve dans un champ de texte. Les touches `F1` à `F12` y fonctionnent toujours.
 
 ## Utiliser deux touches successives ou définir une condition {#use-two-keys-in-sequence-or-set-a-condition}
 
-Le tableau de Preferences enregistre une seule combinaison par touche. Pour attribuer à une commande une séquence de deux touches, ou pour [limiter un raccourci à une seule situation](#limit-a-shortcut-to-one-situation), définissez le paramètre `keybindings` avec la [commande `leapmux`](/docs/cli/cli-guide/).
+Le tableau de Preferences enregistre une seule combinaison par raccourci. Pour attribuer à une commande une séquence de deux touches, ou pour [limiter un raccourci à une seule situation](#limit-a-shortcut-to-one-situation), définissez le paramètre `keybindings` avec la [commande `leapmux`](/docs/cli/cli-guide/).
 
 {{< callout type="warning" >}}
 `settings set` remplace la liste complète de vos raccourcis personnalisés. Exécutez d’abord `leapmux settings get keybindings --json`, et copiez chaque entrée que vous voulez conserver.
 {{< /callout >}}
 
-Cet exemple attribue une séquence à une commande, ajoute une deuxième touche à une autre commande et supprime la touche d’une troisième :
+Cet exemple attribue une séquence à une commande, ajoute un deuxième raccourci à une autre commande et supprime le raccourci d’une troisième :
 
 ```bash
 leapmux settings set keybindings '[
@@ -239,13 +239,13 @@ leapmux settings set keybindings '[
 
 - `command` est un ID du [tableau ci-dessous](#command-ids).
 - `key` contient la combinaison. `$mod` correspond à Commande sous macOS et à Ctrl sous Windows et Linux. Un espace sépare les deux étapes d’une séquence. Effectuez la deuxième étape en moins d’une seconde.
-- Les entrées d’une commande remplacent toutes ses touches par défaut. Écrivez une entrée pour chaque touche que la commande doit avoir, y compris pour une touche par défaut que vous voulez conserver. Une seule entrée avec une valeur `key` vide laisse la commande sans touche.
+- Les entrées d’une commande remplacent tous ses raccourcis par défaut. Écrivez une entrée pour chaque raccourci que la commande doit avoir, y compris pour un raccourci par défaut que vous voulez conserver. Une seule entrée avec une valeur `key` vide laisse la commande sans raccourci.
 
 Écrivez les lettres en minuscules, et désignez les touches suivantes par leur nom : `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` pour un chiffre du pavé numérique, et `grave` pour la touche située sous `Esc`. La liste peut contenir 200 entrées. LeapMux ignore une entrée pour `Escape`.
 
 ### Limiter un raccourci à une seule situation {#limit-a-shortcut-to-one-situation}
 
-Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Sans `when`, l’entrée utilise la condition de la première touche par défaut de sa commande. Vous pouvez utiliser `&&`, `||`, `!`, `==`, `!=` et des parenthèses.
+Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Sans `when`, l’entrée utilise la condition du premier raccourci par défaut de sa commande. Vous pouvez utiliser `&&`, `||`, `!`, `==`, `!=` et des parenthèses.
 
 | Nom | Valeur |
 | --- | --- |
@@ -280,7 +280,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 
 ## Si un raccourci ne fait rien ou s’exécute par accident {#if-a-shortcut-does-nothing-or-runs-by-accident}
 
-- **Un navigateur web a pris la touche.** Consultez la section [Les touches que le navigateur web se réserve](#keys-that-a-web-browser-keeps-for-itself).
+- **Le navigateur web a intercepté le raccourci.** Consultez la section [Les raccourcis que le navigateur web se réserve](#keys-that-a-web-browser-keeps-for-itself).
 - **Vous avez appuyé sur `AltGr`.** `AltGr` permet de saisir un caractère, comme `€` : LeapMux n’exécute donc aucun raccourci avec cette touche. Pour un raccourci avec `Ctrl+Alt`, appuyez sur `Ctrl` et sur la touche `Alt` de gauche.
 - **Une méthode de saisie est active.** LeapMux n’exécute aucun raccourci pendant que vous composez du texte chinois, japonais, coréen ou autre. La touche `Enter` qui confirme le texte n’envoie pas le message.
 

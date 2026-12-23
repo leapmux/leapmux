@@ -17,14 +17,14 @@ LeapMux는 workspace마다 레이아웃을 기억합니다. [모든 기기](/doc
 1. 탭 표시줄의 오른쪽 끝에서 **Split Vertically**를 클릭하세요. 오른쪽에 "No tabs in this tile."이라는 문구와 함께 새 tile이 열립니다.
 2. 새 tile의 탭 표시줄로 탭을 드래그하세요. 그 자리에 새 탭을 열려면 드래그하는 대신 tile을 클릭하세요. 그러면 탭을 여는 양식인 launcher가 표시됩니다.
 
-분할의 이름은 나누는 선의 방향을 나타냅니다.
+분할 버튼의 이름은 tile을 나누는 선의 방향을 나타냅니다.
 
 | 버튼 | 결과 | 단축키 |
 | --- | --- | --- |
-| **Split Vertically** | tile 두 개가 좌우로 놓입니다 | `⇧⌘\` / `Ctrl+Shift+\` |
-| **Split Horizontally** | tile 두 개가 위아래로 놓입니다 | `⌘\` / `Ctrl+\` |
+| **Split Vertically** | Tile 두 개가 좌우로 놓입니다 | `⇧⌘\` / `Ctrl+Shift+\` |
+| **Split Horizontally** | Tile 두 개가 위아래로 놓입니다 | `⌘\` / `Ctrl+\` |
 
-기존 tile의 탭은 왼쪽 또는 위쪽 tile에 남습니다. 나눈 tile을 다시 나눌 수 있으며, 최대 세 단계까지 가능합니다. 그보다 깊은 단계에서는 tile에 분할 버튼이 없습니다. 플로팅 창에는 이 제한이 없습니다.
+기존 tile의 탭은 왼쪽 또는 위쪽 tile에 남습니다. 나눈 tile을 다시 나눌 수 있으며, 최대 세 단계까지 가능합니다. 세 단계까지 나눈 tile에는 분할 버튼이 없습니다. 플로팅 창에는 이 제한이 없습니다.
 
 {{< video-clip src="tiling-floating-layout" alt="tile을 좌우로 나눈 다음 위아래로 나누고, 파일 탭을 새 tile로 드래그하고, 에이전트 탭을 플로팅 창으로 꺼내고, 그 창을 오른쪽 아래로 옮겨 반투명하게 만들고, 드래그해서 탭을 다시 넣고, Quake 터미널에서 테스트를 실행하는 과정을 보여 주는 영상" caption="tile을 나누고, 탭을 그 안으로 옮기고, 에이전트를 그 위에 띄웁니다." >}}
 
@@ -41,7 +41,7 @@ LeapMux는 workspace마다 레이아웃을 기억합니다. [모든 기기](/doc
 1. 탭 표시줄의 오른쪽 끝에서 **Make Grid**를 클릭하세요.
 2. 원하는 크기에 해당하는 칸을 클릭하세요(예: 2 × 2). 더 큰 그리드가 필요하면 행과 열의 수를 각각 최대 20까지 입력하고 **Create**를 클릭하세요.
 
-{{< screenshot src="tile-grid-popover" alt="6 × 9칸 중 3 × 4칸이 선택된 그리드 선택기. 행과 열을 입력하는 상자 두 개와 Create 버튼이 있습니다." caption="마우스로 크기를 선택하거나 행과 열의 수를 입력하세요." >}}
+{{< screenshot src="tile-grid-popover" alt="6 × 9칸 중 3 × 4칸이 선택된 그리드 선택기. 행과 열 입력란 두 개와 Create 버튼이 있습니다." caption="마우스로 크기를 선택하거나 행과 열의 수를 입력하세요." >}}
 
 기존 tile의 탭은 왼쪽 위 칸으로 옮겨집니다. 다른 칸은 비어 있습니다.
 
@@ -73,7 +73,7 @@ workspace의 마지막 tile은 닫을 수 없습니다.
 | 창 하나에 여러 탭 표시하기 | 창의 탭 표시줄로 탭을 드래그하거나 창을 나누세요 |
 | 닫기 | 제목 표시줄에서 **×**\ 를 클릭하세요. 탭이 있으면 **Move Tabs**와 **Close N Tabs** 중에서 선택합니다. |
 
-플로팅 창에서 마지막 탭을 옮기면 창이 닫힙니다.
+플로팅 창에서 마지막 탭을 밖으로 옮기면 창이 닫힙니다.
 
 ## 작은 tile에서 launcher 사용하기 {#use-the-launcher-in-a-small-tile}
 
@@ -81,7 +81,7 @@ workspace의 마지막 tile은 닫을 수 없습니다.
 
 어떤 tile에서든 큰 양식을 쓰려면 `⇧⌘F` / `Ctrl+Shift+F`를 누르세요.
 
-## 사이드바 표시하기와 숨기기 {#show-or-hide-the-sidebars}
+## 사이드바 표시하거나 숨기기 {#show-or-hide-the-sidebars}
 
 왼쪽 사이드바에는 workspace와 Worker가 있습니다. 오른쪽 사이드바에는 현재 탭의 파일, artifact, 백그라운드 작업이 있습니다.
 
@@ -96,7 +96,7 @@ workspace의 마지막 tile은 닫을 수 없습니다.
 
 왼쪽 사이드바를 열려면 오른쪽으로 밀고, 오른쪽 사이드바를 열려면 왼쪽으로 미세요. [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)를 참고하세요.
 
-{{< video-clip src="phone-agent" alt="휴대폰 브라우저에서 LeapMux를 사용하는 영상. 에이전트가 어떤 jitter 전략을 쓸지 묻고, 사용자가 두 번 터치해 답하고, 에이전트가 코드를 수정하고 모듈을 빌드한 다음 백오프 다이어그램으로 답변을 마칩니다." caption="휴대폰에서 두 번만 터치하면 에이전트에 답할 수 있습니다." >}}
+{{< video-clip src="phone-agent" alt="휴대폰 브라우저에서 LeapMux를 사용하는 영상. 에이전트가 어떤 jitter 전략을 쓸지 묻고, 사용자가 두 번 눌러 답하고, 에이전트가 코드를 수정하고 모듈을 빌드한 다음 백오프 다이어그램으로 답변을 마칩니다." caption="휴대폰에서 두 번만 누르면 에이전트에 답할 수 있습니다." >}}
 
 ## 관련 문서 {#related}
 

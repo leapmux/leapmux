@@ -39,7 +39,7 @@ Der Agent, der die Änderung geschrieben hat, kann den prüfenden Agent selbst s
 /leapmux-review --provider codex Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
-Der prüfende Agent öffnet sich als untergeordneter Tab. Ihr Agent wartet auf ihn, vergleicht jedes gemeldete Problem mit dem Code und sagt Ihnen, welche Probleme tatsächlich bestehen.
+Der prüfende Agent erscheint als untergeordneter Tab. Ihr Agent wartet auf ihn, vergleicht jedes gemeldete Problem mit dem Code und sagt Ihnen, welche Probleme tatsächlich bestehen.
 
 ## Aus einem Skript {#from-a-script}
 
@@ -81,7 +81,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-Der Befehl gibt die Antwort als JSON aus und endet mit `0`. Er endet mit `6`, wenn die Zeit abläuft, wenn der prüfende Agent auf Ihre Genehmigung wartet oder wenn keine Antwort zum Schema passt. Sehen Sie in diesem Fall nach, was der prüfende Agent benötigt:
+Der Befehl gibt die Antwort als JSON aus und endet mit Exit-Code `0`. Er endet mit Exit-Code `6`, wenn die Zeit abläuft, wenn der prüfende Agent auf Ihre Genehmigung wartet oder wenn keine Antwort zum Schema passt. Sehen Sie in diesem Fall nach, was der prüfende Agent benötigt:
 
 ```sh
 leapmux agent requests title:change-review

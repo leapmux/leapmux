@@ -17,7 +17,7 @@ Hub 是 OAuth 2.1 授權伺服器，實作了 PKCE（RFC 7636）、原生應用�
 
 | 目的 | 流程 |
 | --- | --- |
-| 在程式能夠於同一台電腦上開啟瀏覽器，或在網頁伺服器上執行時，取得存取權 | [使用 PKCE 的授權碼](#authorization-code-with-pkce) |
+| 為可以在同一台電腦上開啟瀏覽器，或在網頁伺服器上執行的程式取得存取權 | [使用 PKCE 的授權碼](#authorization-code-with-pkce) |
 | 在沒有瀏覽器的電腦（例如伺服器或容器）上取得存取權 | [裝置授權](#device-authorization) |
 | 使用您已有的認證資訊執行敏感操作 | [Step-up（額外身分驗證）](#step-up) |
 
@@ -102,7 +102,7 @@ Hub 會在註冊時檢查下列規則：
 - 最多 16 個位址，不得重複。
 - 每個位址都必須是絕對位址，不得包含 `#`、`*` 或換行字元。
 - 所有主機都必須使用 `https://`，但使用者的電腦除外。在使用者的電腦上，也可以使用 `http://127.0.0.1` 與 `http://localhost`。無法使用 IPv6 位址，例如 `http://[::1]`。
-- 應用程式也可以使用自己的通訊協定（scheme），例如 `com.example.app:/callback`。該通訊協定必須包含點，且位址中不含主機。
+- 應用程式也可以使用自己的 URI 配置（scheme），例如 `com.example.app:/callback`。該 scheme 必須包含句點，且位址中不含主機。
 
 授權時，位址必須與已註冊的位址完全相同。只有一個例外（RFC 8252）：對於 `127.0.0.1` 與 `localhost`，任何連接埠都視為相符。因此，請註冊 `http://127.0.0.1/callback`，並使用未占用的連接埠。
 
@@ -119,7 +119,7 @@ Hub 會在註冊時檢查下列規則：
 | `token_endpoint_auth_method` | 否 | `none`（預設）、`client_secret_basic` 或 `client_secret_post`。 |
 | `client_uri` | 否 | 應用程式的首頁，最多 512 個位元組。 |
 
-回應為 `201`。回應會重複已接受的值，並加入 `client_id`、`client_id_issued_at`（以秒為單位的 Unix 時間），如果是 Confidential 應用程式，還會加入 `client_secret`。回應中的 `scope` 也會列出由其他權限所包含的權限。
+回應為 `201`。回應會原樣傳回已接受的值，並加入 `client_id`、`client_id_issued_at`（以秒為單位的 Unix 時間），如果是 Confidential 應用程式，還會加入 `client_secret`。回應中的 `scope` 也會列出由其他權限所包含的權限。
 
 ## 使用 PKCE 的授權碼 {#authorization-code-with-pkce}
 
@@ -250,9 +250,9 @@ scope=<optional, to give up permissions>
 
 - **每次重新整理都會提供新的重新整理權杖（refresh token）。**\ 使用新的存取權杖之前，請先儲存新的重新整理權杖。舊的重新整理權杖已失效。
 - **如果遺失回應，可以重複傳送請求。**\ 在 60 秒內，使用同一個舊的重新整理權杖會再次取得相同的新權杖。
-- **超過 60 秒後，使用舊的重新整理權杖會被視為遭竊。**\ 此時，Hub 會使該認證資訊失效。因此，絕不可在兩台電腦上使用同一個重新整理權杖。
-- **`scope` 只能移除權限。**\ 若要取得更多權限，請啟動新的授權。
-- **認證資訊有期限。**\ 如果 {{< duration refresh-token >}}內未重新整理，認證資訊就會失效；最遲則會在使用者允許後的 {{< duration absolute-cap >}}失效。之後，Hub 會回應 `invalid_grant`。
+- **超過 60 秒後，使用舊的重新整理權杖會被視為權杖遭竊。**\ 此時，Hub 會使該認證資訊失效。因此，絕不可在兩台電腦上使用同一個重新整理權杖。
+- **`scope` 只能移除權限。**\ 若要取得更多權限，請發起新的授權流程。
+- **認證資訊有期限。**\ 如果 {{< duration refresh-token >}}內未重新整理，認證資訊就會失效；最遲則會在使用者允許 {{< duration absolute-cap >}}後失效。之後，Hub 會回應 `invalid_grant`。
 
 ## 查詢認證資訊 {#describe-a-credential}
 
@@ -287,7 +287,7 @@ Hub 會使該認證資訊失效，因此存取權杖與重新整理權杖都無�
 
 敏感操作需要[權限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)，也就是使用者必須在瀏覽器中再次證明身分。如果沒有權限提升，API 會回應 `400`，並附上代碼 `failed_precondition` 與標頭 `Leapmux-Elevation-Required: 1`。如果[註冊允許 step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)，應用程式就可以要求權限提升。應用程式不會取得新的權杖，而是由現有的認證資訊取得權限提升，為期 {{< duration elevation-window >}}。每次執行敏感操作都會延長這段時間，總計最多 {{< duration elevation-cap >}}。
 
-即使使用 step-up，應用程式也無法執行[六項管理員操作](/docs/security/authentication/#elevation-on-the-command-line)，例如建立帳號。此時，回應中不會有這個標頭。
+即使使用 step-up，應用程式也無法執行 [6 項管理員操作](/docs/security/authentication/#elevation-on-the-command-line)，例如建立帳號。此時，回應中不會有這個標頭。
 
 執行方式取決於應用程式取得認證資訊的方式。
 
@@ -338,17 +338,17 @@ LeapMux Desktop 對其工作階段使用相同的方式，並使用 `step_up=ses
 | `401` | JSON，包含 `invalid_client` 或 `invalid_token`，以及標頭 `WWW-Authenticate` | Hub 不接受該應用程式或存取權杖。 |
 | `401` | 文字，`not authenticated` | 在未登入的情況下對 `/oauth/consent` 或 `/oauth/device` 發出 `POST`。 |
 | `403` | JSON，包含 `access_denied` 或 `unauthorized_client` | 註冊功能已停用，或應用程式不得使用 step-up。 |
-| `403` | 頁面或文字 | 使用者必須先確認身分，或不得授予 `admin:` 權限。 |
+| `403` | 頁面或文字 | 使用者必須先確認身分，或使用者無權授予 `admin:` 權限。 |
 | `405` | 文字，`method not allowed` | HTTP 方法錯誤。 |
 | `413` | JSON，包含 `invalid_client_metadata` | 註冊內容大於 16 KiB。 |
 | `429` | JSON，包含 `slow_down` | 來自同一個 IP 位址的請求過多。對於所有不需要在瀏覽器中登入的 `/oauth/` 端點，Hub 在 10 分鐘內總共允許 600 次請求。 |
-| `500` | 文字，`internal server error` | Hub 內部發生失敗。請再試一次。 |
+| `500` | 文字，`internal server error` | Hub 內部發生錯誤。請再試一次。 |
 | `503` | JSON，包含 `server_error` | Hub 不知道自己的位址。 |
 
 `/oauth/authorize` 的錯誤會以 `error` 與 `error_description` 傳送至您的重新導向位址，但 `client_id` 或 `redirect_uri` 錯誤時除外。除了上述代碼之外，`error` 也可能是 `access_denied` 或 `unsupported_response_type`。
 
 ## 相關頁面 {#related}
 
-- [以 LeapMux 為基礎開發應用程式](/docs/guides/build-an-app/)會從頭到尾使用這些請求。
+- [以 LeapMux 為基礎開發應用程式](/docs/guides/build-an-app/)示範使用這些請求的完整流程。
 - [應用程式授權](/docs/self-hosting/app-authorization/)列出所有權限。
 - [終止存取權](/docs/security/end-access/)說明使用者如何終止您應用程式的存取權。

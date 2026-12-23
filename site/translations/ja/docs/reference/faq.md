@@ -22,9 +22,9 @@ LeapMuxは無料です。会社内の業務で使う場合も無料です。ラ�
 
 いいえ。LeapMuxのソフトウェアが、使用状況レポート、分析データ、クラッシュレポートをLeapMuxプロジェクトに送信することはありません。一部の機能が他社に送信する少数のリクエストは、「[プライバシー](/privacy/)」に一覧があります。
 
-### Hubは自分のコードやチャットを読み取れますか？ {#can-the-hub-read-my-code-or-my-chats}
+### Hubはコードやチャットを読み取れますか？ {#can-the-hub-read-my-code-or-my-chats}
 
-Hubは、アプリとエージェントのマシンの間でメッセージを受け渡すサーバーです。メッセージはエンドツーエンド暗号化されているため、メッセージを観察するだけのHubは、内容を読み取れません。一方、誰かに乗っ取られたHubは、ユーザーになりすまして操作できます。その理由は、「[信頼モデル](/docs/security/trust-model/)」で説明しています。
+Hubは、アプリとエージェントのマシンの間でメッセージを受け渡すサーバーです。メッセージはエンドツーエンド暗号化されているため、メッセージを監視するだけのHubは、内容を読み取れません。一方、誰かに乗っ取られたHubは、ユーザーになりすまして操作できます。その理由は、「[信頼モデル](/docs/security/trust-model/)」で説明しています。
 
 ## インストールとセットアップ {#install-and-set-up}
 
@@ -34,7 +34,7 @@ Hubは、アプリとエージェントのマシンの間でメッセージを�
 
 ### どのコンピューターでLeapMuxを実行できますか？ {#which-computers-can-run-leapmux}
 
-LeapMuxは、Appleシリコンを搭載したMac、Windows、Linuxで動作します。Intelプロセッサを搭載したMac向けのダウンロードはありません。対応するシステムとプロセッサは、「[LeapMuxをインストールする](/docs/getting-started/installation/)」に一覧があります。
+LeapMuxは、Appleシリコンを搭載したMac、Windows、Linuxで動作します。Intelプロセッサーを搭載したMac向けの配布ファイルはありません。対応するシステムとプロセッサーは、「[LeapMuxをインストールする](/docs/getting-started/installation/)」に一覧があります。
 
 ### デスクトップアプリとブラウザーのどちらを使うべきですか？ {#should-i-use-the-desktop-app-or-a-browser}
 
@@ -52,7 +52,7 @@ LeapMuxには、{{< agent-provider-count >}}種類のエージェントに対応
 
 ### エージェントをインストールしてサインインするには、どうすればよいですか？ {#how-do-i-install-an-agent-and-sign-in}
 
-エージェントを実行するマシンに、そのエージェントのプログラムをインストールしてください。ターミナルで一度起動し、そこでサインインすると、LeapMuxはそのサインインを使用します。「[対応エージェント](/agents/)」に、エージェントごとのページがあります。
+エージェントを実行するマシンに、そのエージェントのプログラムをインストールしてください。ターミナルで一度起動し、そこでサインインすると、LeapMuxはそのサインイン情報を使用します。「[対応エージェント](/agents/)」に、エージェントごとのページがあります。
 
 ### エージェントがlauncherに表示されないのはなぜですか？ {#why-does-my-agent-not-appear-in-the-launcher}
 
@@ -96,9 +96,9 @@ LeapMuxのブラウザータブでページを開き、ボタンを指定し、�
 
 LeapMuxには、プルリクエストの機能がありません。エージェントに作成を依頼するか、ターミナルタブで`gh pr create`などのツールを実行してください。差分からプルリクエストまでの流れは、「[変更をレビューしてコメントを送る](/docs/guides/review-a-change/)」で説明しています。
 
-### エージェントが自分の対応を待っていることは、どうすればわかりますか？ {#how-do-i-know-that-an-agent-needs-me}
+### エージェントが対応を待っていることは、どうすればわかりますか？ {#how-do-i-know-that-an-agent-needs-me}
 
-左サイドバーに、対応を待っているタブがすべて表示されます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、次のタブに移動します。また、エージェントが作業を終えたときや質問をしたときに、LeapMuxは音を鳴らします。スマートフォンにプッシュ通知を送ることはありません。「[Workspaceを管理する](/docs/workspace/workspaces/#see-which-tabs-need-you)」を参照してください。
+左サイドバーに、対応を待っているタブがすべて表示されます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、対応を待っている次のタブに移動します。また、エージェントが作業を終えたときや質問をしたときに、LeapMuxは音を鳴らします。スマートフォンにプッシュ通知を送ることはありません。「[Workspaceを管理する](/docs/workspace/workspaces/#see-which-tabs-need-you)」を参照してください。
 
 ### ディスクを圧迫している古いworktreeを削除するには、どうすればよいですか？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -122,15 +122,15 @@ workspace、タブ、チャットが復元され、各エージェントは会�
 
 はい。そのマシンから、自分で運用するHubに向けて接続するため、マシンのポートを開放する必要はありません。手順は、「[SSHで接続できないマシンを追加する](/docs/machines/outbound-worker/)」にあります。
 
-### ほかの人が自分のLeapMuxを使えますか？ {#can-other-people-use-my-leapmux}
+### 自分が使っているLeapMuxを、ほかの人も使えますか？ {#can-other-people-use-my-leapmux}
 
 LeapMux Desktopと`leapmux up`のアカウントは1つだけで、1人で使うものです。複数の人で使うには、Hubを運用し、1人ずつアカウントを作成してください。互いのworkspaceは見えません。「[自分のサーバーでHubを運用する](/docs/guides/host-a-hub/)」を参照してください。
 
 ## データと問題 {#data-and-problems}
 
-### LeapMuxは自分のデータをどこに保存しますか？ {#where-does-leapmux-keep-my-data}
+### LeapMuxはデータをどこに保存しますか？ {#where-does-leapmux-keep-my-data}
 
-自分のマシンに保存します。macOSとLinuxでは`~/.local/share/leapmux`、Windowsでは`%LOCALAPPDATA%\leapmux\data`です。チャットとターミナルの出力は、エージェントを実行するマシンにあります。それぞれのデータの保存場所は、「[暗号化とデータ](/docs/security/encryption-and-data/)」に一覧があります。
+ユーザー自身のマシンに保存されます。macOSとLinuxでは`~/.local/share/leapmux`、Windowsでは`%LOCALAPPDATA%\leapmux\data`です。チャットとターミナルの出力は、エージェントを実行するマシンにあります。それぞれのデータの保存場所は、「[暗号化とデータ](/docs/security/encryption-and-data/)」に一覧があります。
 
 ### LeapMuxは日常の業務に使える状態ですか？ {#is-leapmux-ready-for-daily-work}
 

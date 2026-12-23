@@ -1,6 +1,6 @@
 ---
 title: "셀프 호스팅"
-description: "팀이나 내 컴퓨터에서 쓸 LeapMux Hub를 운영하는 방법입니다. 구축, HTTPS 접속, 계정과 Worker 관리, 백업, 업그레이드를 다룹니다."
+description: "팀이나 내 여러 컴퓨터가 연결할 LeapMux Hub를 운영하는 방법입니다. 구축, HTTPS 접속, 계정과 Worker 관리, 백업, 업그레이드를 다룹니다."
 type: docs
 weight: 8
 sidebar:
@@ -19,7 +19,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
   {{< card link="/docs/self-hosting/run-modes/" title="실행 모드" icon="server" subtitle="hub, worker, solo, dev가 각각 무엇을 실행하고 누가 로그인해야 하는지 설명합니다." >}}
   {{< card link="/docs/self-hosting/services/" title="서비스로 실행하기" icon="play" subtitle="로그인 또는 부팅 시 시작, 상태, 로그, 저장된 설정을 다룹니다." >}}
   {{< card link="/docs/self-hosting/containers/" title="컨테이너에서 실행하기" icon="cube" subtitle="Docker와 Compose, 에이전트를 넣은 자체 이미지, 컨테이너 사용자를 다룹니다." >}}
-  {{< card link="/docs/self-hosting/upgrade-backup-remove/" title="업그레이드, 백업, 제거" icon="refresh" subtitle="데이터를 저장하고, 새 버전을 설치하고, 이전 버전으로 되돌립니다." >}}
+  {{< card link="/docs/self-hosting/upgrade-backup-remove/" title="업그레이드, 백업, 제거" icon="refresh" subtitle="데이터를 백업하고, 새 버전을 설치하고, 이전 버전으로 되돌립니다." >}}
 {{< /cards >}}
 
 ## Hub 설정하기 {#configure-the-hub}
@@ -36,9 +36,9 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
   {{< card link="/docs/self-hosting/managing-workers/" title="Worker 관리하기" icon="chip" subtitle="스크립트로 컴퓨터를 등록하고, 옮기거나 제거합니다." >}}
   {{< card link="/docs/self-hosting/worker-browser/" title="Worker의 브라우저 지원" icon="desktop-computer" subtitle="브라우저 탭을 쓸 수 있도록 컴퓨터를 준비합니다." >}}
   {{< card link="/docs/self-hosting/sign-in-providers/" title="로그인 제공자" icon="key" subtitle="GitHub, Google, Apple 또는 회사 계정으로 로그인합니다." >}}
-  {{< card link="/docs/self-hosting/app-authorization/" title="앱 인증과 권한" icon="shield-check" subtitle="사용자에게 접근 권한을 요청할 수 있는 앱을 정합니다." >}}
+  {{< card link="/docs/self-hosting/app-authorization/" title="앱 권한 부여" icon="shield-check" subtitle="사용자에게 접근 권한을 요청할 수 있는 앱을 정합니다." >}}
   {{< card link="/docs/self-hosting/admin-cli/" title="실행 중인 Hub 관리하기" icon="terminal" subtitle="계정을 만들고, 세션을 종료하고, 토큰을 발급합니다." >}}
-  {{< card link="/docs/self-hosting/recover/" title="접근 권한 복구하기" icon="support" subtitle="첫 관리자를 만들거나, 아무도 로그인할 수 없을 때 해결합니다." >}}
+  {{< card link="/docs/self-hosting/recover/" title="접근 권한 복구하기" icon="support" subtitle="첫 관리자를 만들거나, 아무도 로그인할 수 없는 문제를 해결합니다." >}}
 {{< /cards >}}
 
 다른 사람에게 Hub를 공개하기 전에 [신뢰 모델](/docs/security/trust-model/)도 읽으세요. Hub가 무엇을 볼 수 있는지 설명합니다.

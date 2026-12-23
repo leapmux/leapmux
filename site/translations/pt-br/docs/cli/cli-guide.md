@@ -112,13 +112,13 @@ leapmux agent open --provider claude --workspace Shop --worker name:build-box --
 - Coloque entre aspas um caminho que começa com `~`. Sem as aspas, o seu shell substitui `~` pela sua pasta pessoal local, que é a pasta errada em outra máquina.
 - O aplicativo muda para a nova aba quando você mesmo digita o comando. Um comando de um script ou de um agente abre a aba em segundo plano. `--focus` e `--no-focus` alteram esse comportamento.
 
-Para não repetir as mesmas opções em cada comando, salve-as com `leapmux context use --worker build-box --workspace Shop`. `leapmux context show` exibe os valores salvos, e `leapmux context clear` os remove. Em vez deles, um comando em uma aba usa o workspace e a máquina da aba.
+Para não repetir as mesmas opções em cada comando, salve-as com `leapmux context use --worker build-box --workspace Shop`. `leapmux context show` exibe os valores salvos, e `leapmux context clear` os remove. Em vez desses valores, um comando em uma aba usa o workspace e a máquina da aba.
 
 ## Ler a saída {#read-the-output}
 
 | Opção | Saída |
 | --- | --- |
-| Nenhuma | Tabelas e texto para pessoas |
+| Nenhuma | Tabelas e texto para leitura por pessoas |
 | `-q` | Apenas os IDs, um por linha |
 | `--json` | Uma linha `{"data": …}` ou, após uma falha, `{"error": …}` |
 | `--format ndjson` | JSON sem o `data` externo, um objeto por linha |

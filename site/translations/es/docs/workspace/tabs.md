@@ -6,7 +6,7 @@ weight: 3
 source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 ---
 
-Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar de una pestaña a otra en un workspace, y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
+Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un workspace y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
 
 Las pestañas están en tiles. Un tile es un área rectangular de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Para ver varias pestañas a la vez, [divida el tile](/docs/workspace/layout/).
 
@@ -21,17 +21,17 @@ Las pestañas están en tiles. Un tile es un área rectangular de la ventana con
 | Imagen | Una imagen de la respuesta de un agente |
 | Artifact | [Una versión de un informe, un diagrama o un archivo](/docs/workspace/artifacts/) |
 | Biblioteca de artifacts (Artifacts Library) | [Todos sus artifacts](/docs/workspace/artifacts/) |
-| Uso (Usage) | [Tokens, costos y límites](/docs/agents/usage/). Un workspace tiene como máximo una. |
+| Uso (Usage) | [Tokens, costos y límites](/docs/agents/usage/). Un workspace tiene como máximo una pestaña de este tipo. |
 
 ## Cambiar de una pestaña a otra {#switch-between-tabs}
 
-- **En el mismo tile:** Haga clic en la pestaña. Las teclas `⌘[` y `⌘]` / `Ctrl+[` y `Ctrl+]` van a la pestaña anterior y a la siguiente.
+- **En el mismo tile:** Haga clic en la pestaña. Las teclas `⌘[` y `⌘]` / `Ctrl+[` y `Ctrl+]` llevan a la pestaña anterior y a la siguiente.
 - **En otro tile o en otro workspace:** Haga clic en la pestaña en la barra lateral izquierda.
 - **En un teléfono:** Toque el nombre de la pestaña actual, en la parte superior, para ver las pestañas de este tile. Para una pestaña de otro tile, abra la barra lateral izquierda.
 
-Cuando una barra de pestañas tiene más pestañas de las que caben, desplácela con la rueda de desplazamiento.
+Cuando una barra de pestañas tiene más pestañas de las que caben, desplácese por ella con la rueda de desplazamiento.
 
-Un punto en una pestaña marca algo que todavía no ha visto. El punto desaparece cuando abre la pestaña. Un script o un agente también puede mostrar un estado breve y su progreso en una pestaña (consulte [Comandos dentro de una pestaña](/docs/cli/inside-a-tab/)).
+Un punto en una pestaña indica que hay algo que todavía no ha visto. El punto desaparece cuando abre la pestaña. Un script o un agente también puede mostrar un estado breve y su progreso en una pestaña (consulte [Comandos dentro de una pestaña](/docs/cli/inside-a-tab/)).
 
 ## Cambiar el nombre de una pestaña {#rename-a-tab}
 
@@ -49,7 +49,7 @@ LeapMux le pregunta antes en estos casos:
 
 | Cuadro de diálogo | Cuándo se abre |
 | --- | --- |
-| **Close Tab** | El agente todavía trabaja, o la terminal todavía ejecuta un programa. |
+| **Close Tab** | El agente sigue trabajando, o la terminal sigue ejecutando un programa. |
 | **Close Last Tab** | La pestaña es la última de un worktree, o de una rama con trabajo que puede perder. Consulte [Cerrar la última pestaña de un checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | La pestaña tiene [pestañas hijas](/docs/workspace/open-a-tab/#open-a-child-tab), o usted cierra un tile que tiene pestañas. |
 
@@ -79,7 +79,7 @@ Repita la acción para volver a abrir la pestaña que cerró antes de esa. Cada 
 | Archivo, imagen o artifact | La misma vista |
 | Pestaña padre con sus pestañas hijas | Todas ellas, en el mismo grupo |
 
-LeapMux no puede volver a abrir una pestaña mientras su máquina está sin conexión. La lista no contiene una pestaña cuyo worktree eliminó junto con ella.
+LeapMux no puede volver a abrir una pestaña mientras la máquina de esa pestaña está sin conexión. La lista no incluye las pestañas cuyo worktree eliminó junto con ellas.
 
 ## Mover una pestaña {#move-a-tab}
 

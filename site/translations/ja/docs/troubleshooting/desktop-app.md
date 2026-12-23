@@ -56,7 +56,7 @@ leapmux daemon solo status
 
 ## アプリが意図しないモードまたはHubで開く {#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub}
 
-LeapMux Desktopは、起動すると前回の選択先に接続します。選び直すには、**Menu**ボタン（☰）をクリックし、**Switch Mode…**\ を選択してください。Hubのサインインページが表示されている場合は、ページの末尾の**Switch Mode…**\ をクリックしてください。スタート画面が表示されます。
+LeapMux Desktopは、起動すると前回の選択先に接続します。選び直すには、**Menu**ボタン（☰）をクリックし、**Switch Mode…**\ を選択してください。Hubのサインインページが表示されている場合は、ページの下部にある**Switch Mode…**\ をクリックしてください。スタート画面が表示されます。
 
 モードを切り替えると、LeapMux Desktopがこのコンピューターで実行しているエージェントとターミナルは停止します。作業中のものがある場合、LeapMuxは先に確認を求めます。
 
@@ -82,7 +82,7 @@ LeapMux Desktopは、起動すると前回の選択先に接続します。選�
 
 ## launcherに「No agents available」と表示される {#the-launcher-shows-no-agents-available}
 
-launcherは、タブを開くためのフォームです。LeapMux Desktopは、エージェントをインストールしません。このコンピューターの自分のシェルで動作するエージェントを見つけます。Windowsでは、このシェルはPowerShellです。そのため、WSLにだけインストールしたエージェントは見つかりません。
+launcherは、タブを開くためのフォームです。LeapMux Desktopは、エージェントをインストールしません。このコンピューターで、ユーザーのシェルから実行できるエージェントを見つけます。Windowsでは、このシェルはPowerShellです。そのため、WSLにだけインストールしたエージェントは見つかりません。
 
 LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。起動できた場合は、launcherのエージェントメニューで**Refresh Available Agents**をクリックしてください。シェルがコマンドを見つけられない場合は、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/)」を参照してください。
 
@@ -131,7 +131,7 @@ LeapMux Desktopは、起動するたびに1つのログファイルを作成し�
 | macOSとLinux | `~/.local/state/leapmux/desktop/logs` |
 | Windows | `%LOCALAPPDATA%\leapmux\state\desktop\logs` |
 
-ファイルを名前順に並べると、最も新しいファイルが最後になります。LeapMux Desktopは、現在の起動と、その前の10回の起動のファイルを保持します。1回の起動につき、名前が`.log`、`.log.1`、`.log.2`で終わるファイルに、合わせて約12 MiBを残します。3つの中で最も新しいファイルは`.log`です。
+ファイルを名前順に並べると、最も新しいファイルが最後になります。LeapMux Desktopは、現在の起動分と、直前10回の起動分のファイルを保持します。1回の起動につき、名前が`.log`、`.log.1`、`.log.2`で終わるファイルに、合わせて約12 MiBを残します。3つの中で最も新しいファイルは`.log`です。
 
 LeapMuxが、パスワード、トークン、チャットの本文をこのファイルに書き込むことはありません。ただし、フォルダーとブランチの名前、Hubとトンネルのアドレスは含まれます。エージェントとGitのエラーメッセージも含まれます。ほかのプログラムが書き込む内容を、LeapMuxは確認できません。ファイルを誰かに送る前に、内容を読んでください。
 
@@ -144,4 +144,4 @@ LeapMuxが、パスワード、トークン、チャットの本文をこのフ�
 3. より詳しい情報が必要な場合は、**Preferences → Advanced**で**Debug logging**をオンにします。
 4. 問題が起きる操作をもう一度行い、メッセージをコピーします。
 
-代わりに`leapmux up`でLeapMuxを実行している場合は、`leapmux daemon solo logs`を実行すると、ログが出力されます。
+LeapMux Desktopではなく`leapmux up`でLeapMuxを実行している場合は、`leapmux daemon solo logs`を実行すると、ログが出力されます。

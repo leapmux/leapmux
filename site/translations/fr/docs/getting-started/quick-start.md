@@ -53,7 +53,7 @@ LeapMux Desktop s’ouvre sur un écran de démarrage. Laissez-y **Solo** sélec
    sudo apt install ./leapmux-desktop_*.deb
    ```
 
-3. Ouvrez **LeapMux Desktop** depuis le menu de votre bureau, puis cliquez sur **Connect**.
+3. Ouvrez **LeapMux Desktop** depuis le menu des applications de votre bureau, puis cliquez sur **Connect**.
 {{< /tab >}}
 
 {{< tab name="Navigateur web" >}}

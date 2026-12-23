@@ -1,6 +1,6 @@
 ---
 title: "Tastenkürzel"
-description: "Die Tastenkürzel von LeapMux für macOS, Windows und Linux, die Tasten, die ein Webbrowser selbst verwendet, die Sendetasten und wie Sie ein Kürzel ändern."
+description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombinationen, die ein Webbrowser selbst nutzt, die Sendetasten und wie Sie ein Tastenkürzel ändern."
 type: docs
 weight: 2
 llms_full: false
@@ -9,24 +9,24 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
 
-## Diese zuerst lernen {#learn-these-first}
+## Diese Tastenkürzel zuerst lernen {#learn-these-first}
 
 | Ihr Ziel | macOS | Windows / Linux |
 | --- | --- | --- |
 | Einen neuen Agent öffnen | `⌘N` | `Ctrl+N` |
 | Ein neues Terminal öffnen | `⌘T` | `Ctrl+T` |
-| Eine schnelle Shell über einem beliebigen Tab öffnen oder schließen | ``⌃` `` | ``Ctrl+` `` |
+| Eine Shell für zwischendurch über einem beliebigen Tab öffnen oder schließen | ``⌃` `` | ``Ctrl+` `` |
 | Zum nächsten Tab springen, der Sie braucht | `⇧⌘A` | `Ctrl+Shift+A` |
 | Eine Nachricht senden, auch während der Agent arbeitet | `⌘Enter` | `Ctrl+Enter` |
 | Die Tile in zwei Spalten teilen | `⇧⌘\` | `Ctrl+Shift+\` |
 
 Unter macOS steht `⌘` für Command, `⇧` für Shift, `⌥` für Option und `⌃` für Control.
 
-## Tasten, die ein Webbrowser selbst verwendet {#keys-that-a-web-browser-keeps-for-itself}
+## Tastenkombinationen, die ein Webbrowser selbst verwendet {#keys-that-a-web-browser-keeps-for-itself}
 
-Wenn Sie LeapMux in einem Webbrowser verwenden, reagiert der Browser selbst auf einige Tasten und gibt sie nie an LeapMux weiter. Welche Tasten das genau sind, hängt vom Browser ab. Chrome und Edge behalten alle diese Tasten:
+Wenn Sie LeapMux in einem Webbrowser verwenden, reagiert der Browser selbst auf einige Tastenkombinationen und gibt sie nie an LeapMux weiter. Welche Tastenkombinationen das genau sind, hängt vom Browser ab. Chrome und Edge verwenden alle diese Kombinationen selbst:
 
-| Taste | Was der Browser tut | Was Sie in LeapMux verwenden |
+| Tastenkombination | Was der Browser tut | Was Sie in LeapMux verwenden |
 | --- | --- | --- |
 | `⌘N` / `Ctrl+N` | Öffnet ein Browserfenster | Die Schaltfläche **New Agent** in der Tab-Leiste |
 | `⌘T` / `Ctrl+T` | Öffnet einen Browser-Tab | Die Schaltfläche **New Terminal** in der Tab-Leiste |
@@ -38,20 +38,20 @@ Wenn Sie LeapMux in einem Webbrowser verwenden, reagiert der Browser selbst auf 
 Um alle Tastenkürzel nutzen zu können, wählen Sie eine dieser Möglichkeiten:
 
 - Verwenden Sie LeapMux Desktop.
-- Installieren Sie LeapMux in Chrome oder Edge über das Menü des Browsers als App. Im Fenster einer installierten App gibt der Browser diese Tasten an LeapMux weiter.
-- [Weisen Sie dem Befehl eine andere Taste zu](#change-a-shortcut).
+- Installieren Sie LeapMux in Chrome oder Edge über das Menü des Browsers als App. Im Fenster einer installierten App gibt der Browser diese Tastenkombinationen an LeapMux weiter.
+- [Weisen Sie dem Befehl ein anderes Tastenkürzel zu](#change-a-shortcut).
 
 ## Eine Nachricht senden {#send-a-message}
 
-Der Composer ist das Nachrichtenfeld unter einem Chat. Mit den Standardeinstellungen verwendet er diese Tasten:
+Der Composer ist das Nachrichtenfeld unter einem Chat. Mit den Standardeinstellungen verwendet er diese Tastenkürzel:
 
-| Taste | Wirkung |
+| Tastenkürzel | Wirkung |
 | --- | --- |
 | `⌘Enter` / `Ctrl+Enter` | Sendet die Nachricht. Während der Agent arbeitet, geht die Nachricht in den laufenden Durchgang. |
-| `⌥⌘Enter` / `Ctrl+Alt+Enter` | Sendet die Nachricht in die Warteschlange. Der Agent liest sie nach dem laufenden Durchgang. |
+| `⌥⌘Enter` / `Ctrl+Alt+Enter` | Stellt die Nachricht in die Warteschlange. Der Agent liest sie nach dem laufenden Durchgang. |
 | `Enter` | Beginnt eine neue Zeile. |
 
-Zwei Schalter im Menü **+** des Composers ändern diese Tasten. Der erste heißt **Send with ⌘⏎** unter macOS und **Send with Ctrl+⏎** unter Windows und Linux. Der zweite heißt **Send and Steer** und entscheidet, ob die Haupttaste in den laufenden Durchgang sendet.
+Zwei Schalter im Menü **+** des Composers ändern diese Tastenkürzel. Der erste heißt **Send with ⌘⏎** unter macOS und **Send with Ctrl+⏎** unter Windows und Linux. Der zweite heißt **Send and Steer** und entscheidet, ob das primäre Tastenkürzel in den laufenden Durchgang sendet.
 
 | Send with ⌘⏎ | Send and Steer | In den laufenden Durchgang | In die Warteschlange | Neue Zeile |
 | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ Zwei Schalter im Menü **+** des Composers ändern diese Tasten. Der erste heiß
 | Aus | Ein | `Enter` | `⌥Enter` / `Alt+Enter` | `Shift+Enter` |
 | Aus | Aus | `⌥Enter` / `Alt+Enter` | `Enter` | `Shift+Enter` |
 
-Die Schaltfläche **Send** bewirkt dasselbe wie die Haupttaste.
+Die Schaltfläche **Send** bewirkt dasselbe wie das primäre Tastenkürzel.
 
 Manchmal kann ein Agent während seines Durchgangs keine Nachricht lesen. Solange **Send and Steer** eingeschaltet ist, wartet die Nachricht dann in der Warteschlange. Solange es ausgeschaltet ist, bewirkt die Tastenkombination mit `⌥` / `Alt` dasselbe wie [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer), und der Agent liest die Nachricht als nächste.
 
@@ -72,7 +72,7 @@ Wenn die Warteschlange darauf wartet, dass Sie sich wieder beim Agent anmelden, 
 
 ## Alle Standard-Tastenkürzel {#all-default-shortcuts}
 
-Eine Aktion hat den Namen, den **Preferences → Keyboard Shortcuts** zeigt, sofern sie dort aufgeführt ist. „Unbound“ (nicht belegt) bedeutet, dass die Aktion keine Taste hat, bis Sie ihr eine zuweisen.
+Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben hier denselben Namen. „Unbound“ (nicht belegt) bedeutet, dass die Aktion kein Tastenkürzel hat, bis Sie ihr eines zuweisen.
 
 {{< table-filter placeholder="Tastenkürzel nach Aktion, Taste oder Abschnitt filtern..." class="lm-table-filter--shortcuts" >}}
 
@@ -81,7 +81,7 @@ Eine Aktion hat den Namen, den **Preferences → Keyboard Shortcuts** zeigt, sof
 | Aktion | macOS | Windows / Linux | Hinweise |
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | |
-| Open Usage | `⌘U` | `Ctrl+U` | Unter Windows und Linux erhält stattdessen ein fokussiertes Terminal diese Taste. |
+| Open Usage | `⌘U` | `Ctrl+U` | Unter Windows und Linux erhält stattdessen ein fokussiertes Terminal diese Tastenkombination. |
 | New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
 | Ein Menü, eine Suche oder einen Dialog schließen | `Esc` | `Esc` | Schließt immer nur eines davon. Diese Taste können Sie nicht ändern. |
 
@@ -94,7 +94,7 @@ Eine Aktion hat den Namen, den **Preferences → Keyboard Shortcuts** zeigt, sof
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Öffnet das Formular für einen neuen Browser-Tab. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` oder `⇧⌘N` | `Ctrl+Shift+T` oder `Ctrl+Shift+N` | |
-| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Zählt die Tabs der fokussierten Tile. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
+| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Die Nummer bezieht sich auf die Tabs der fokussierten Tile. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
 | Previous Tab | `⌘[` oder `⌘PageUp` | `Ctrl+[` oder `Ctrl+PageUp` | |
 | Next Tab | `⌘]` oder `⌘PageDown` | `Ctrl+]` oder `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
@@ -103,7 +103,7 @@ Eine Aktion hat den Namen, den **Preferences → Keyboard Shortcuts** zeigt, sof
 
 ### Launcher {#launcher}
 
-Diese Tasten funktionieren im Launcher, dem Formular, mit dem Sie einen Agent, ein Terminal oder einen Browser-Tab öffnen.
+Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen Agent, ein Terminal oder einen Browser-Tab öffnen.
 
 | Aktion | macOS | Windows / Linux | Hinweise |
 | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ Diese Tasten funktionieren, solange ein Tab in der Tab-Leiste oder ein Workspace
 
 | Aktion | macOS | Windows / Linux | Hinweise |
 | --- | --- | --- | --- |
-| Refresh Directory Tree | `⌘R` oder `F5` | `Ctrl+R` oder `F5` | Ein fokussierter Browser-Tab erhält diese Tasten stattdessen. Ein fokussiertes Terminal erhält `F5` und unter Windows und Linux auch `Ctrl+R`. |
+| Refresh Directory Tree | `⌘R` oder `F5` | `Ctrl+R` oder `F5` | Ein fokussierter Browser-Tab erhält diese Tastenkürzel stattdessen. Ein fokussiertes Terminal erhält `F5` und unter Windows und Linux auch `Ctrl+R`. |
 | Toggle Hidden Files | `⇧⌘H` | `Ctrl+Shift+H` | Blendet Dateien ein oder aus, deren Name mit einem Punkt beginnt. |
 
 ### Chat {#chat}
@@ -156,7 +156,7 @@ Diese Tasten funktionieren, solange ein Tab in der Tab-Leiste oder ein Workspace
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Kehrt zu der Stelle vor dem letzten Sprung zurück. |
-| Send Message | Unbound | Unbound | Fügt eine weitere Taste hinzu, die eine Nachricht sendet. |
+| Send Message | Unbound | Unbound | Fügt ein weiteres Tastenkürzel hinzu, das eine Nachricht sendet. |
 
 ### Terminal {#terminal}
 
@@ -194,8 +194,8 @@ Diese Tasten können Sie nicht ändern.
 | Wo der Cursor ist | Taste | Wirkung |
 | --- | --- | --- |
 | Beliebiger Text | `⌘E` / `Ctrl+E` | Schaltet Inline-Code ein oder aus. |
-| Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab`, `Shift+Tab` | Fügt eine Einrückungsebene hinzu oder entfernt sie. |
-| Eine Überschrift | `Tab`, `Shift+Tab` | Macht die Überschrift eine Ebene kleiner oder größer. |
+| Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab`, `Shift+Tab` | Erhöht oder verringert die Einrückung um eine Ebene. |
+| Eine Überschrift | `Tab`, `Shift+Tab` | Stuft die Überschrift um eine Ebene herab oder herauf. |
 | Ein normaler Absatz | `Tab` | Macht aus dem Absatz eine Überschrift. |
 | Ein normaler Absatz | `Shift+Tab` | Schaltet den Plan-Modus ein oder aus, wenn der Agent ihn unterstützt. |
 | Der Anfang eines Zitats | `Backspace` | Entfernt das Zitat und behält den Text. |
@@ -204,29 +204,29 @@ Diese Tasten können Sie nicht ändern.
 ## Ein Tastenkürzel ändern {#change-a-shortcut}
 
 1. Öffnen Sie **Preferences → Keyboard Shortcuts**.
-2. Suchen Sie die Zeile des Befehls und klicken Sie in der Spalte **Binding** auf seine Taste. Die Schaltfläche zeigt **Press Keys…**.
+2. Suchen Sie die Zeile des Befehls und klicken Sie in der Spalte **Binding** auf sein Tastenkürzel. Die Schaltfläche zeigt **Press Keys…**.
 3. Drücken Sie die neue Tastenkombination. Um abzubrechen, drücken Sie `Esc`.
 
 LeapMux speichert das neue Tastenkürzel sofort, für jedes Gerät Ihres Kontos. Die Spalte **Source** wechselt von „Default“ zu „Custom“.
 
-{{< screenshot src="preferences-keyboard-shortcuts" alt="Die Kategorie Keyboard Shortcuts in Preferences: eine Tabelle mit den Spalten Command, Binding und Source" caption="Klicken Sie in der Spalte Binding auf eine Taste, um sie zu ändern, auf das × daneben, um sie zu entfernen, oder auf das +, um eine weitere Taste hinzuzufügen." >}}
+{{< screenshot src="preferences-keyboard-shortcuts" alt="Die Kategorie Keyboard Shortcuts in Preferences: eine Tabelle mit den Spalten Command, Binding und Source" caption="Klicken Sie in der Spalte Binding auf ein Tastenkürzel, um es zu ändern, auf das × daneben, um es zu entfernen, oder auf das +, um ein weiteres Tastenkürzel hinzuzufügen." >}}
 
-- **Um eine zweite Taste hinzuzufügen:** Klicken Sie auf das **+** hinter der letzten Taste und drücken Sie die neue Kombination. Der Befehl behält seine anderen Tasten.
-- **Wenn ein Befehl zwei Tasten hat:** Jede Taste hat eine eigene Schaltfläche. Ihre neue Taste ersetzt nur die Taste, auf die Sie geklickt haben.
-- **Um eine Taste zu entfernen:** Klicken Sie auf das **×** daneben. Die anderen Tasten des Befehls bleiben erhalten. Ein Befehl ohne Taste zeigt „Unbound“. Klicken Sie auf diese Schaltfläche, um dem Befehl wieder eine Taste zuzuweisen.
-- **Um zum Standard zurückzukehren:** Klicken Sie in der Zeile auf **Reset**. Der Befehl erhält wieder alle seine Standardtasten.
-- **Wenn ein anderer Befehl die Kombination hat:** LeapMux lehnt sie ab und zeigt diesen Befehl an, aber nur, wenn beide Befehle dieselbe [Bedingung](#limit-a-shortcut-to-one-situation) haben. Wenn sich die Bedingungen unterscheiden, nimmt LeapMux die Kombination an, und die Taste kann weiterhin den anderen Befehl ausführen. Wählen Sie in diesem Fall eine andere Kombination.
+- **Ein zweites Tastenkürzel hinzufügen:** Klicken Sie auf das **+** hinter dem letzten Tastenkürzel und drücken Sie die neue Kombination. Der Befehl behält seine anderen Tastenkürzel.
+- **Wenn ein Befehl zwei Tastenkürzel hat:** Jedes Tastenkürzel hat eine eigene Schaltfläche. Ihr neues Tastenkürzel ersetzt nur das Tastenkürzel, auf das Sie geklickt haben.
+- **Ein Tastenkürzel entfernen:** Klicken Sie auf das **×** daneben. Die anderen Tastenkürzel des Befehls bleiben erhalten. Ein Befehl ohne Tastenkürzel zeigt „Unbound“. Klicken Sie auf diese Schaltfläche, um dem Befehl wieder ein Tastenkürzel zuzuweisen.
+- **Zum Standard zurückkehren:** Klicken Sie in der Zeile auf **Reset**. Der Befehl erhält wieder alle seine Standard-Tastenkürzel.
+- **Wenn ein anderer Befehl die Kombination bereits verwendet:** LeapMux lehnt sie ab und zeigt diesen Befehl an, aber nur, wenn beide Befehle dieselbe [Bedingung](#limit-a-shortcut-to-one-situation) haben. Wenn sich die Bedingungen unterscheiden, nimmt LeapMux die Kombination an, und die Tastenkombination kann weiterhin den anderen Befehl ausführen. Wählen Sie in diesem Fall eine andere Kombination.
 - **Wenn die Kombination kein `⌘`, `Ctrl`, `⌥` / `Alt` oder `⇧` enthält:** Sie funktioniert nicht, solange der Cursor in einem Textfeld ist. Die Tasten `F1` bis `F12` funktionieren dort immer.
 
-## Zwei Tasten nacheinander verwenden oder eine Bedingung festlegen {#use-two-keys-in-sequence-or-set-a-condition}
+## Zwei Tastenkombinationen nacheinander verwenden oder eine Bedingung festlegen {#use-two-keys-in-sequence-or-set-a-condition}
 
-Die Tabelle in Preferences zeichnet für jede Taste eine einzige Kombination auf. Um einem Befehl eine Folge von zwei Tasten zu geben oder um [ein Tastenkürzel auf eine Situation zu beschränken](#limit-a-shortcut-to-one-situation), legen Sie die Einstellung `keybindings` mit dem [Befehl `leapmux`](/docs/cli/cli-guide/) fest.
+In der Tabelle in Preferences können Sie pro Tastenkürzel nur eine einzige Tastenkombination festlegen. Um einem Befehl eine Folge aus zwei Tastenkombinationen zuzuweisen oder um [ein Tastenkürzel auf eine Situation zu beschränken](#limit-a-shortcut-to-one-situation), legen Sie die Einstellung `keybindings` mit dem [Befehl `leapmux`](/docs/cli/cli-guide/) fest.
 
 {{< callout type="warning" >}}
 `settings set` ersetzt die vollständige Liste Ihrer eigenen Tastenkürzel. Führen Sie zuerst `leapmux settings get keybindings --json` aus und kopieren Sie jeden Eintrag, den Sie behalten möchten.
 {{< /callout >}}
 
-Dieses Beispiel gibt einem Befehl eine Tastenfolge, fügt einem anderen Befehl eine zweite Taste hinzu und entfernt die Taste eines dritten:
+Dieses Beispiel gibt einem Befehl eine Tastenfolge, fügt einem anderen Befehl ein zweites Tastenkürzel hinzu und entfernt das Tastenkürzel eines dritten:
 
 ```bash
 leapmux settings set keybindings '[
@@ -239,13 +239,13 @@ leapmux settings set keybindings '[
 
 - `command` ist eine ID aus der [Tabelle unten](#command-ids).
 - `key` enthält die Kombination. `$mod` ist unter macOS Command und unter Windows und Linux Ctrl. Ein Leerzeichen trennt die beiden Schritte einer Folge. Führen Sie den zweiten Schritt innerhalb einer Sekunde aus.
-- Die Einträge eines Befehls ersetzen alle seine Standardtasten. Schreiben Sie einen Eintrag für jede Taste, die der Befehl haben soll, auch für eine Standardtaste, die Sie behalten möchten. Ein einzelner Eintrag mit leerem `key` lässt den Befehl ohne Taste.
+- Die Einträge eines Befehls ersetzen alle seine Standard-Tastenkürzel. Schreiben Sie einen Eintrag für jedes Tastenkürzel, das der Befehl haben soll, auch für ein Standard-Tastenkürzel, das Sie behalten möchten. Ein einzelner Eintrag mit leerem `key` lässt den Befehl ohne Tastenkürzel.
 
 Schreiben Sie Buchstaben klein und diese Tasten mit ihrem Namen: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` für eine Ziffer des Ziffernblocks und `grave` für die Taste unter `Esc`. Die Liste kann 200 Einträge enthalten. Einen Eintrag für `Escape` ignoriert LeapMux.
 
 ### Ein Tastenkürzel auf eine Situation beschränken {#limit-a-shortcut-to-one-situation}
 
-Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Ohne `when` verwendet der Eintrag die Bedingung der ersten Standardtaste seines Befehls. Sie können `&&`, `||`, `!`, `==`, `!=` und Klammern verwenden.
+Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Ohne `when` verwendet der Eintrag die Bedingung des ersten Standard-Tastenkürzels seines Befehls. Sie können `&&`, `||`, `!`, `==`, `!=` und Klammern verwenden.
 
 | Name | Wert |
 | --- | --- |
@@ -280,11 +280,11 @@ Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTa
 
 ## Wenn ein Tastenkürzel nichts bewirkt oder versehentlich ausgelöst wird {#if-a-shortcut-does-nothing-or-runs-by-accident}
 
-- **Ein Webbrowser hat die Taste abgefangen.** Siehe [Tasten, die ein Webbrowser selbst verwendet](#keys-that-a-web-browser-keeps-for-itself).
+- **Ein Webbrowser hat die Tastenkombination abgefangen.** Siehe [Tastenkombinationen, die ein Webbrowser selbst verwendet](#keys-that-a-web-browser-keeps-for-itself).
 - **Sie haben `AltGr` gedrückt.** Mit `AltGr` geben Sie ein Zeichen ein, zum Beispiel `€`. LeapMux führt damit deshalb kein Tastenkürzel aus. Für ein Tastenkürzel mit `Ctrl+Alt` drücken Sie `Ctrl` und die linke Taste `Alt`.
 - **Eine Eingabemethode ist aktiv.** LeapMux führt kein Tastenkürzel aus, während Sie chinesischen, japanischen, koreanischen oder anderen Text zusammensetzen. Das `Enter`, mit dem Sie den Text bestätigen, sendet die Nachricht nicht.
 
-Tastenkürzel mit einem Buchstaben oder einer Ziffer richten sich nach der Position der Taste. Sie bleiben deshalb auf jeder Tastaturbelegung an derselben Stelle. LeapMux zeigt den Buchstaben, den eine US-Tastatur an dieser Position hat. Auf einer französischen Tastatur erscheint zum Beispiel die Taste `A` als `Q`.
+Tastenkürzel mit einem Buchstaben oder einer Ziffer richten sich nach der Position der Taste. Die Tastenkürzel bleiben deshalb bei jeder Tastaturbelegung an derselben Stelle. LeapMux zeigt den Buchstaben, den eine US-Tastatur an dieser Position hat. Auf einer französischen Tastatur erscheint zum Beispiel die Taste `A` als `Q`.
 
 ## Verwandte Seiten {#related}
 

@@ -3,7 +3,7 @@ title: "使用手机或其他电脑"
 description: "通过家庭网络或私有 VPN，从手机、平板电脑或另一台电脑打开在您的电脑上运行的 LeapMux。"
 type: docs
 weight: 6
-source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
+source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
 从手机、平板电脑或另一台电脑打开在您的电脑上运行的 LeapMux。您会看到相同的 workspace，也可以从那里回答智能体。
@@ -20,10 +20,10 @@ source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
 - 两台设备位于同一网络中。可以是您的家庭网络，也可以是 Tailscale 或 WireGuard 等私有 VPN。使用 VPN 时，另一台设备可以位于任何地方。
 
 {{< callout type="warning" >}}
-通过该地址登录的任何人都可以在您的电脑上运行命令。该地址使用普通的 HTTP，登录时不会加密您的密码。请仅在您信任的网络中这样做。在其他任何网络中，请使用私有 VPN 或 [HTTPS](#use-https)。
+通过该地址登录的任何人都可以在您的电脑上运行命令。该地址使用明文 HTTP，登录时不会加密您的密码。请仅在您信任的网络中这样做。在其他任何网络中，请使用私有 VPN 或 [HTTPS](#use-https)。
 {{< /callout >}}
 
-## 使 LeapMux 可以访问 {#make-leapmux-reachable}
+## 让其他设备可以访问 LeapMux {#make-leapmux-reachable}
 
 在运行 LeapMux 的电脑上执行以下步骤。
 
@@ -36,7 +36,7 @@ source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
 5. 如果面板显示 **Sign-in password for the “solo” account**，请输入两次新密码。
 6. 点击 **Apply**。该地址随后会出现在 **TCP listeners** 下。
 
-**All interfaces** 会使 LeapMux 可以从电脑加入的每个网络访问。在您会携带到其他地方的笔记本电脑上，请勿选择该项。
+选择 **All interfaces** 后，电脑加入的每个网络都可以访问 LeapMux。在您会携带到其他地方的笔记本电脑上，请勿选择该项。
 
 所有网页浏览器都会要求输入该密码，包括这台电脑上的浏览器。只有 LeapMux Desktop 的窗口不会要求输入。
 
@@ -53,8 +53,8 @@ source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
 
 当窗口宽度小于 768 像素时，LeapMux 使用手机布局。大多数平板电脑会显示常规布局。
 
-- **一次显示一个 tile：**\ 拆分、网格和浮动窗口只保留在电脑上。点按顶部当前标签页的名称，可以选择同一 tile 中的另一个标签页。
-- **侧边栏：**\ 向右滑动可以打开 workspace 列表，其他 tile 的标签页也在其中。向左滑动可以打开文件。顶部的按钮作用相同。
+- **一次显示一个 tile：**\ 拆分、网格和浮动窗口会保留在电脑上。点按顶部当前标签页的名称，可以选择同一 tile 中的另一个标签页。
+- **侧边栏：**\ 向右滑动可以打开 workspace 列表，其他 tile 的标签页也在其中。向左滑动可以打开文件列表。顶部的按钮作用相同。
 - **菜单：**\ 长按标签页或行，可以打开其菜单。
 - **通知：**\ LeapMux 不发送推送通知。请打开页面，查看哪些智能体正在等待您。
 
@@ -64,7 +64,7 @@ source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
 
 如需使用 HTTPS 地址，请在 LeapMux 前面部署 Web 服务器。请参阅[反向代理](/docs/self-hosting/reverse-proxy/)。如果希望从任何地方访问 LeapMux，或与其他人共用，请在服务器上[托管 Hub](/docs/guides/host-a-hub/)。
 
-## 停止访问 {#stop-the-access}
+## 关闭网络访问 {#stop-the-access}
 
 再次打开 **Preferences → Administration → Network Access**。点击地址旁边的 **×**，然后点击 **Apply**。
 
@@ -79,4 +79,4 @@ source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
 
 - [哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)：在您离开期间让智能体继续运行。
 - [权限与审批](/docs/agents/permissions/)：回答智能体的问题。
-- [信任模型](/docs/security/trust-model/)：谁可以控制没有密码的 LeapMux。
+- [信任模型](/docs/security/trust-model/)：谁无需输入密码即可控制 LeapMux。

@@ -44,7 +44,7 @@ Cuando un archivo tiene tanto cambios preparados como cambios sin preparar, apar
 
 1. Arrastre hacia abajo sobre los números de línea de un archivo o de un diff para seleccionar líneas completas. También puede seleccionar una parte del texto.
 2. Haga clic en **Quote** en la pequeña barra de herramientas que aparece. Antes, coloque el puntero sobre el botón para ver qué agente recibe las líneas.
-3. El composer, el cuadro de mensaje situado debajo del chat, contiene ahora la ruta, los números de línea y las líneas. Escriba su comentario debajo de ellas y envíe el mensaje.
+3. El composer, el campo de mensaje situado debajo del chat, contiene ahora la ruta, los números de línea y las líneas. Escriba su comentario debajo de ellas y envíe el mensaje.
 
 LeapMux elige un agente que está en su pantalla y trabaja en el mismo checkout, es decir, en la misma copia del repositorio. Si no hay ninguno, elige el último agente que usted usó.
 
@@ -68,7 +68,7 @@ Un agente puede tener [más de una carpeta](/docs/agents/start-an-agent/). En es
 
 El color de un icono muestra el estado de un archivo. El verde indica un archivo nuevo o preparado; el ámbar, un archivo modificado, y el rojo, un conflicto de fusión. Los números situados junto a un nombre cuentan los cambios: `+16 -9 *1` significa 16 líneas añadidas, 9 líneas eliminadas y 1 archivo nuevo.
 
-Una carpeta con más de 256 entradas muestra las primeras 256 por orden de nombre.
+Una carpeta con más de 256 entradas muestra las primeras 256 ordenadas por nombre.
 
 ### Acciones sobre un archivo o una carpeta {#actions-on-a-file-or-a-folder}
 
@@ -95,7 +95,7 @@ El menú **`⋯`** de una fila tiene estas acciones:
 
 LeapMux corta una línea después de 1000 caracteres. Un botón situado en el corte muestra el resto de la línea.
 
-{{< screenshot src="file-viewer-markdown" alt="Archivo README en la vista en paralelo, con el texto procesado a la izquierda y el código Markdown a la derecha. Tres iconos en la parte superior derecha cambian la vista." caption="Tres iconos alternan un archivo Markdown o SVG entre la vista procesada, ambas vistas y el código fuente." >}}
+{{< screenshot src="file-viewer-markdown" alt="Archivo README en la vista en paralelo, con el texto renderizado a la izquierda y el código Markdown a la derecha. Tres iconos en la parte superior derecha cambian la vista." caption="Tres iconos alternan un archivo Markdown o SVG entre la vista renderizada, ambas vistas y el código fuente." >}}
 
 Para hacer zoom en una imagen, mantenga presionada la tecla `⌘` o `Ctrl` y gire la rueda de desplazamiento, o pellizque la imagen. Arrástrela para moverla.
 
@@ -107,7 +107,7 @@ La vista previa admite solo una parte de HTML y CSS. Para ver la página complet
 
 ## Conservar una versión de un archivo {#keep-a-version-of-a-file}
 
-**Save as Artifact**, en la parte superior de un archivo, guarda el contenido como [artifact](/docs/workspace/artifacts/). Un artifact conserva cada versión que usted guarda, también después de que el archivo cambie o desaparezca. En un diff, haga clic primero en **Working** o en **HEAD**, porque LeapMux guarda una versión del archivo, y no el diff.
+**Save as Artifact**, en la parte superior de un archivo, guarda el contenido como [artifact](/docs/workspace/artifacts/). Un artifact conserva cada versión que usted guarda, incluso después de que el archivo cambie o desaparezca. En un diff, haga clic primero en **Working** o en **HEAD**, porque LeapMux guarda una versión del archivo, y no el diff.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

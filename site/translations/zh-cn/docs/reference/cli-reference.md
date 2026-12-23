@@ -3,7 +3,7 @@ title: "CLI 参考"
 description: "查阅适用于所有 leapmux 命令的内容：简称、全局标志、退出码、查找 Hub 的方式、环境变量以及命令使用的文件。"
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 本页列出适用于所有 `leapmux` 命令的内容。如需查看某个命令的参数和标志，请参阅[命令参考](/docs/reference/commands/)。如需学习如何使用该命令，请从[使用命令行](/docs/cli/cli-guide/)开始。
@@ -14,7 +14,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 
 | 命令组 | 命令 | 参考 |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [workspace 与标签页](/docs/reference/commands/workspaces-and-tabs/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/) |
+| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [Workspace 与标签页](/docs/reference/commands/workspaces-and-tabs/)、[智能体](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[终端](/docs/reference/commands/terminals/)、[浏览器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 与文件](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [布局与窗口](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [身份验证与会话](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[开发者工具](/docs/reference/commands/devtools/) |
@@ -77,29 +77,29 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 | 0 | | 成功 | 继续操作。 |
 | 1 | `invalid_argument`、`conflict`、`internal`、`version_mismatch` | Hub、Worker 或某项检查拒绝了请求，或者其中某处发生了故障。 | 阅读错误消息。如果是 `conflict`，请查看当前状态。将同一个 `--request-id` 用于不同的消息，也会导致 `conflict`。 |
 | 2 | `usage` | 命令行有误，或者缺少必需的选项。LeapMux 未发送任何内容。 | 更正命令。 |
-| 3 | `not_logged_in`、`permission_denied` | 没有有效的登录，或者缺少权限 | 重新登录，或使用具有更多权限的令牌。 |
+| 3 | `not_logged_in`、`permission_denied` | 没有有效的登录信息，或者缺少权限 | 重新登录，或使用具有更多权限的令牌。 |
 | 4 | `not_found`、`ambiguous_target` | 没有匹配的对象，或者匹配的对象不止一个。 | 使用 ID。 |
 | 5 | `self_target_refused`、`tab_busy_refused` | 该命令会关闭自身所在的标签页，或者停止正在进行的工作。 | 等待，或传入消息中显示的标志。 |
 | 5 | `agent_waiting` | 智能体正在等待答复，因此您的消息未发送。 | 运行 `leapmux agent requests`。 |
 | 5 | `browser_refused` | Worker 拒绝了 `browser` 命令。 | 阅读消息中的原因。 |
-| 5 | `conflict` | `git branch delete` 或 `worktree remove`：删除会丢失提交或未提交的更改。 | 保留这些内容，或者检查后传入 `--force`。 |
+| 5 | `conflict` | `git branch delete` 或 `worktree remove`：删除会导致已有的提交或未提交的更改丢失。 | 保留这些内容，或者检查后传入 `--force`。 |
 | 5 | `conflict` | `file put` 或 `file get`：目标已存在。`worker exec`：状态文件已存在。`worktree preview` 或 `verify`：某个 checkout 已更改，或者缺少 `--allow-transfer`。`worktree overlap --fail-on conflict`：未能测试每一次合并。`worktree forget`：该次运行可能仍在进行。 | 选择其他文件，或者根据消息中的询问作出决定。 |
 | 6 | `timeout`、`not_found`、`conflict` 或无错误 | 等待在条件满足之前结束。如果是 `not_found`，说明标签页已关闭，或者有人移除了该消息。如果是 `conflict`，说明没有回复符合该 schema。 | 查看智能体或终端。 |
 | 7 | `worker_offline`、`unavailable` | Hub 或 Worker 当前不可用。`retryable` 为 `true`。 | 稍后重试。 |
 | 7 | | `worktree overlap`、`verify` 或 `cancel`：结果未覆盖所有 checkout 或机器。 | 查看结果中的覆盖范围。 |
 | 8 | | 仅限 `daemon <mode> status`：服务已停止。 | |
-| 130 | | 您按下了 `Ctrl+C`。在这种情况下，`leapmux events` 以 0 退出。 | |
+| 130 | | 您按下了 `Ctrl+C`。在这种情况下，`leapmux events` 以退出码 0 退出。 | |
 
 有两个命令返回其他退出码：
 
-- `worker exec` 以其所运行程序的退出码退出。使用 `--json` 时，如果程序失败，则以 1 退出。
-- 服务正在运行时，`daemon <mode> status` 以 0 退出，即使 Worker 当前未连接到其 Hub 也是如此。如果服务失败或没有响应，则以 1 退出。
+- `worker exec` 以其所运行程序的退出码退出。使用 `--json` 时，如果程序失败，则以退出码 1 退出。
+- 服务正在运行时，`daemon <mode> status` 以退出码 0 退出，即使 Worker 当前未连接到其 Hub 也是如此。如果服务失败或没有响应，则以退出码 1 退出。
 
-当 Worker 正在下载浏览器，或者 Worker 没有可用的浏览器时，`browser` 命令也会以 7 退出。
+当 Worker 正在下载浏览器，或者 Worker 没有可用的浏览器时，`browser` 命令也会以退出码 7 退出。
 
 ## Hub 的解析顺序 {#hub-resolution-order}
 
-命令使用以下来源中第一个存在的来源：
+命令按以下顺序查找，并使用找到的第一个来源：
 
 | 顺序 | 来源 | 备注 |
 |---|---|---|
@@ -116,7 +116,7 @@ source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
 
 ## Worker 的解析顺序 {#worker-resolution-order}
 
-在单个 Worker 上运行的命令使用以下来源中第一个存在的来源：
+在单个 Worker 上运行的命令按以下顺序查找，并使用找到的第一个来源：
 
 1. `<worker>` 参数、`--worker` 或 `--ssh`
 2. `LEAPMUX_SSH`
@@ -220,7 +220,7 @@ Worker 在启动时读取以下变量。如需了解如何为服务设置变量�
 | `LEAPMUX_<AGENT>_DEFAULT_MODEL` | 未选择模型时，新智能体所用的模型。`<AGENT>` 为 `CLAUDE`、`CODEX`、`COPILOT`、`ANTIGRAVITY`、`GROK`、`MUSE`、`DEVIN`、`OPENCODE`、`COMMANDCODE`、`PI`、`OHMYPI`、`HERMES`、`ZCODE`、`QODER` 或 `DEEPSEEK_HARNESS`。 |
 | `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | 未选择推理强度时，新智能体所用的推理强度，适用于上述智能体。对于 Claude Code，仅当您还设置或选择了模型时才有效。 |
 | `LEAPMUX_ZCODE_SCRIPT`、`LEAPMUX_ZCODE_NODE` | LeapMux 找不到 ZCode 时使用的 `zcode.cjs` 路径，以及运行它的 Node.js |
-| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | 包含 GitHub CLI 登录信息的文件夹的完整路径。`leapmux worktree inspect --verbose` 使用它来读取拉取请求及其检查。Worker 不会为此使用任何其他 GitHub 登录信息。 |
+| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | 包含 GitHub CLI 登录信息的文件夹的完整路径。`leapmux worktree inspect --verbose` 使用它来读取拉取请求及其检查状态。Worker 不会为此使用任何其他 GitHub 登录信息。 |
 
 运行 `ssh` 的程序（即 Worker 或 `leapmux` 命令）还会读取以下变量：
 
@@ -260,8 +260,8 @@ LeapMux 为您的操作系统账户保存的文件位于以下五个文件夹中
 | `<data>/credentials.json` | Worker 的注册信息，包含其私钥。请妥善保密。 |
 | `<data>/lifecycle/` | 锁文件和正在运行的服务的状态。请勿编辑。 |
 | `<state>/<mode>/service.yaml` | 已保存的服务设置 |
-| `<state>/<mode>/logs/` | 本次启动以及之前十次启动的日志 |
-| `<state>/<mode>/pending-registration.json` | 尚未完成的注册，包含私钥。注册成功或 Hub 拒绝密钥时，LeapMux 会删除此文件。 |
+| `<state>/<mode>/logs/` | 本次启动以及之前 10 次启动的日志 |
+| `<state>/<mode>/pending-registration.json` | 尚未完成的注册信息，包含私钥。注册成功或 Hub 拒绝注册时，LeapMux 会删除此文件。 |
 | `<state>/<mode>/cross-worker-pins.json` | 此 Worker 信任的其他 Worker 的密钥 |
 | `<runtime>/…/hub.sock`、`endpoints.json` | 正在运行的服务的本地套接字及其地址 |
 

@@ -20,9 +20,9 @@ source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 4. 保留建議的 **Branch name**，或輸入自己的名稱。新分支會從 **Base branch** 的最後一個提交開始。
 5. 輸入訊息，然後啟動代理程式。
 
-左側邊欄會顯示新的列，其中包含儲存庫與新分支。代理程式的分頁位於該列之下。
+左側邊欄會顯示新項目，其中包含儲存庫與新分支。代理程式的分頁位於該項目之下。
 
-{{< screenshot src="launcher-git-options" alt="代理程式的 launcher，其 Git 按鈕顯示 main 與 Use Current State，已開啟的選單列出五種 Git 模式" caption="launcher 的 Git 按鈕會顯示分支與 Git 模式。" >}}
+{{< screenshot src="launcher-git-options" alt="代理程式的 launcher，其 Git 按鈕顯示 main 與 Use Current State，已開啟的選單列出 5 種 Git 模式" caption="launcher 的 Git 按鈕會顯示分支與 Git 模式。" >}}
 
 {{< callout type="warning" >}}
 launcher 一開始會使用 **Use Current State**，此模式不會建立 worktree。如果您以此方式在同一個資料夾中啟動兩個代理程式，這些代理程式會共用檔案、分支與已暫存的變更。從 worktree 中代理程式的分頁啟動第二個代理程式時，也是如此。
@@ -47,7 +47,7 @@ LeapMux 不會複製這些檔案，也不會執行任何設定命令。在執行
 這個資料夾是新的 Git worktree。請從主要 checkout 複製 .env 檔案，主要 checkout 的位置可以使用「git worktree list」找到。然後安裝專案的相依套件。
 {{< /copy-prompt >}}
 
-## 五種 Git 模式 {#the-five-git-modes}
+## 5 種 Git 模式 {#the-five-git-modes}
 
 代理程式的 launcher 與終端機的 launcher 具有相同的 Git 模式：
 
@@ -81,9 +81,9 @@ LeapMux 不會複製這些檔案，也不會執行任何設定命令。在執行
 
 請要求代理程式提交，或在終端機分頁中執行 `git`。LeapMux 沒有用於 pull request 的命令。請要求代理程式建立 pull request，或在終端機分頁中執行 `gh` 等工具。
 
-關閉最後一個分頁或刪除 worktree 的對話方塊中，有可先儲存工作成果的按鈕：
+用來關閉最後一個分頁或刪除 worktree 的對話方塊，提供可先儲存工作成果的按鈕：
 
-- **Commit and Push** 會加入所有變更，以訊息 `WIP` 提交這些變更，並將分支推送到 `origin`。
+- **Commit and Push** 會將所有變更加入暫存區，以訊息 `WIP` 提交這些變更，並將分支推送到 `origin`。
 - **Push** 會在沒有內容可提交時顯示。此按鈕會將分支推送到 `origin`。
 
 在下列情況下，對話方塊不會顯示這些按鈕：
@@ -112,6 +112,6 @@ Git 在 checkout 所在的機器上執行，無法向您要求密碼。若為私
 ## 相關頁面 {#related}
 
 - [關閉與刪除 worktree](/docs/workspace/close-and-delete-worktrees/)：關閉最後一個分頁、刪除 worktree，以及尋找舊的 worktree。
-- [檔案與差異](/docs/workspace/files-and-diffs/)：在提交之前，閱讀 checkout 的變更。
+- [檔案與差異](/docs/workspace/files-and-diffs/)：在提交之前，檢視 checkout 的變更。
 - [平行執行代理程式](/docs/guides/parallel-agents/)：每個代理程式各使用一個 worktree 的完整範例。
-- [Git 與檔案命令](/docs/reference/commands/git-and-files/)：從指令碼建立與檢查 worktree。
+- [Git 與檔案命令](/docs/reference/commands/git-and-files/)：透過指令碼建立與檢查 worktree。

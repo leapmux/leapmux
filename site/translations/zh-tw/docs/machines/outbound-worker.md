@@ -25,10 +25,10 @@ flowchart LR
 ## 開始之前 {#before-you-start}
 
 - **機器可以連線的 Hub。**\ 可以是下列兩者之一：
-  - **伺服器上的 Hub，**\ 且您在其中擁有帳號。即使您自己的電腦已關機，也可以使用新機器。如需架設方式的說明，請參閱[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/)。
-  - **您自己電腦上的 LeapMux，**\ 以 Solo 模式執行。請先[新增網路位址](/docs/machines/phone-and-other-devices/)，讓新機器可以開啟該位址。只有在您的電腦上執行 LeapMux 時，才能使用新機器。
+  - **伺服器上的 Hub：**\ 您必須在該 Hub 擁有帳號。即使您自己的電腦已關機，也可以使用新機器。如需架設方式的說明，請參閱[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/)。
+  - **您自己電腦上的 LeapMux：**\ 必須以 Solo 模式執行。請先[新增網路位址](/docs/machines/phone-and-other-devices/)，讓新機器可以開啟該位址。只有在您的電腦上執行 LeapMux 時，才能使用新機器。
 - 新機器上的 **`leapmux` 命令**。請參閱[安裝 LeapMux](/docs/getting-started/installation/)。安裝指令碼會指示您執行 `leapmux up`。請勿在該機器上執行此命令，因為這會啟動第二個 LeapMux。
-- 新機器上的**編碼代理程式**，例如 `claude` 或 `codex`，且您已在該機器上登入。
+- 新機器上的**程式開發代理程式**，例如 `claude` 或 `codex`，且您已在該機器上登入該代理程式。
 - **不是 `root` 的作業系統帳號，**\ 且該帳號無法在不輸入密碼的情況下使用 `sudo`。代理程式可以執行該帳號能執行的所有操作。如需檢查帳號的方式，請參閱[代理程式可存取的範圍](/docs/security/trust-model/#what-an-agent-can-reach)。
 
 在新機器上確認 Hub 有回應。請填入您自己的 Hub 的位址。在 Windows 上，請以 `curl.exe` 取代 `curl`：
@@ -43,7 +43,7 @@ curl -sI https://hub.example.com/
 
 ### 取得命令 {#get-the-commands}
 
-在 LeapMux 中，按一下左側邊欄 **Workers** 區段中的 **+**，**Register Worker** 就會開啟。輸入 **Worker name**，例如 `gpu-box`。對於 Windows，請選取 **PowerShell**。
+在 LeapMux 中，按一下左側邊欄 **Workers** 區段中的 **+**，**Register Worker** 就會開啟。輸入 **Worker name**，例如 `gpu-box`。若為 Windows，請選取 **PowerShell**。
 
 {{< screenshot src="register-worker-dialog" alt="Register Worker 對話方塊，包含 Worker name 欄位、POSIX 與 PowerShell 的選項，以及用於註冊 Worker 與啟動 Worker 的命令各一個" caption="對話方塊會顯示要在新機器上執行的兩個命令。" >}}
 
@@ -51,7 +51,7 @@ curl -sI https://hub.example.com/
 
 ### 註冊機器 {#register-the-machine}
 
-複製第一個命令，並在新機器上執行。PowerShell 的命令比較長。對於其他 shell，命令如下所示：
+複製第一個命令，並在新機器上執行。PowerShell 的命令比較長。若為其他 shell，命令如下所示：
 
 ```bash
 leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
@@ -71,7 +71,7 @@ leapmux daemon worker start
 
 命令會詢問兩個問題：
 
-1. **LeapMux 的啟動時機：**\ 按 `Enter` 接受建議的答案。在個人電腦上，LeapMux 隨後會在您登入時啟動。在沒有桌面的 Linux 伺服器上，LeapMux 會隨機器一起啟動，並在沒有人登入時持續執行。如果您希望在其他機器上也採用這種方式，請輸入 `2`。
+1. **LeapMux 的啟動時機：**\ 按 `Enter` 接受建議的答案。在個人電腦上，LeapMux 就會在您登入時啟動。在沒有桌面的 Linux 伺服器上，LeapMux 會隨機器一起啟動，並在沒有人登入時持續執行。如果您希望在其他機器上也採用這種方式，請輸入 `2`。
 2. **是否安裝服務：**\ 輸入 `y`。只按 `Enter` 不會變更任何內容。
 
 在 Windows 上，命令接著會要求輸入您的帳號密碼。在 macOS 與 Linux 上，如果 LeapMux 會隨機器一起啟動，`sudo` 可能會要求輸入您的密碼。
@@ -124,11 +124,11 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 | 「this worker is already registered」 | 該機器已經註冊。 | 在該機器上啟動 LeapMux，或[重新註冊](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)。 |
 | 「this account already has … workers registered」 | 您已達到 Hub 的上限。 | [移除舊機器](/docs/machines/workers/#remove-a-machine)，或請管理員提高[上限](/docs/self-hosting/configuration/#limits-for-each-user)。 |
 
-### 機器未啟動或保持離線時 {#when-the-machine-does-not-start-or-stays-offline}
+### 機器未啟動或一直離線時 {#when-the-machine-does-not-start-or-stays-offline}
 
 - **在 Linux 上，啟動命令拒絕使用「登入時啟動」：**\ 「登入時啟動」需要作用中的桌面工作階段。請再次執行命令，並選擇 `2`。
 - **啟動命令顯示「the Worker is unregistered」：**\ 您是以另一個帳號或透過 `sudo` 註冊該機器。請參閱 [Worker 未註冊](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered)。
-- **機器保持離線：**\ 在該機器上執行 `leapmux daemon worker status`，並依照[離線機器的檢查步驟](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline)進行。
+- **機器一直離線：**\ 在該機器上執行 `leapmux daemon worker status`，並依照[離線機器的檢查步驟](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline)進行。
 
 ## 相關頁面 {#related}
 

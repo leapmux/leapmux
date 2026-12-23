@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -21,10 +21,10 @@ Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. D
 
 LeapMux speichert die meisten Einstellungen an einem von zwei Orten. Die Tabellen unten zeigen den Ort in der Spalte „Gilt für“.
 
-- **Konto:** LeapMux speichert den Wert in Ihrem Konto. Er gilt in jedem Browser und in jeder Desktop-App, in denen Sie sich anmelden.
+- **Konto:** LeapMux speichert den Wert in Ihrem Konto. Er gilt in allen Browsern und Desktop-Apps, in denen Sie sich anmelden.
 - **Dieses Gerät:** LeapMux speichert den Wert in diesem Browser oder in dieser Installation von LeapMux Desktop. Kein anderes Gerät sieht ihn.
 
-Die letzten beiden Einstellungen unter [Nutzung (Usage)](#usage) sind anders. LeapMux speichert sie auf Ihren Rechnern, obwohl der Dialog **This device** neben ihnen zeigt.
+Die letzten beiden Einstellungen unter [Nutzung (Usage)](#usage) bilden eine Ausnahme. LeapMux speichert sie auf Ihren Rechnern, obwohl der Dialog **This device** neben ihnen zeigt.
 
 Sie können einer Einstellung des Kontos auf einem Gerät auch einen anderen Wert geben:
 
@@ -88,11 +88,11 @@ Der Composer ist das Nachrichtenfeld unter einem Chat.
 | --- | --- | --- | --- |
 | **Expand agent thoughts** | Konto | Ein | Zeigt den Denkprozess eines Agents aufgeklappt statt eingeklappt. |
 | **Show hidden messages** | Konto | Aus | Zeigt die internen Nachrichten, die LeapMux normalerweise ausblendet. |
-| **Enter key behavior** | Dieses Gerät | `⌘Enter` / `Ctrl+Enter` sendet | Legt fest, welche Taste eine Nachricht sendet. |
+| **Enter key behavior** | Dieses Gerät | `⌘Enter` / `Ctrl+Enter` sendet | Legt fest, welches Tastenkürzel eine Nachricht sendet. |
 | **Send and steer** | Konto | Ein | Sendet eine Nachricht in den laufenden Durchgang statt in die Warteschlange. |
 | **Composer status bar** | Konto | Ein | Zeigt den Branch, das Modell, den Denkaufwand und den Modus unter dem Composer. |
 
-Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/#send-a-message) zeigt für jede Auswahl, was jede Taste bewirkt.
+Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/#send-a-message) zeigt für jede Auswahl, was jedes Tastenkürzel bewirkt.
 
 Sie können diese Einstellungen auch dort ändern, wo Sie sie verwenden:
 
@@ -101,12 +101,12 @@ Sie können diese Einstellungen auch dort ändern, wo Sie sie verwenden:
 
 ## Entwicklertools (Developer Tools) {#developer-tools}
 
-Diese Kategorie installiert zwei Dinge auf jedem Ihrer Rechner:
+Über diese Kategorie installieren Sie zwei Dinge auf jedem Ihrer Rechner:
 
 - **Terminal:** der Befehl `leapmux` und die Shell-Vervollständigung, für Ihre eigenen Terminals. Die Terminals in LeapMux haben den Befehl auch ohne diesen Schalter.
 - **Coding agents:** die [Agent Skills](/docs/cli/agent-skills/), die Ihren Agents die Verwendung von LeapMux beibringen. Sie funktionieren in LeapMux-Tabs und in Ihren eigenen Terminals.
 
-Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repariert werden muss. Öffnen Sie die Kategorie, um es zu sehen. Die Seite [Entwicklertools einrichten](/docs/cli/developer-tools/) erklärt die Einrichtung und die Reparaturen.
+Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repariert werden muss. Öffnen Sie die Kategorie, um zu sehen, worum es geht. Die Seite [Entwicklertools einrichten](/docs/cli/developer-tools/) erklärt die Einrichtung und die Reparaturen.
 
 ## Terminal {#terminal}
 
@@ -117,9 +117,9 @@ Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repar
 | **Quake terminal position** | Konto | **Top** | Legt den Rand fest, von dem aus sich das Quake-Terminal öffnet. |
 | **Quake terminal size** | Konto | 65 % | Legt fest, wie viel des mittleren Bereichs das Quake-Terminal bedeckt, von 20 % bis 100 %. |
 | **Quake terminal animation** | Konto | 200 ms | Legt fest, wie lange das Öffnen oder Schließen dauert, von 0 bis 2000 ms. |
-| **Terminal renderer** | Dieses Gerät | **Auto** | Legt fest, wie die App den Text von Terminals zeichnet: mit dem Grafikprozessor (**WebGL**) oder als Text der Seite (**DOM**). |
+| **Terminal renderer** | Dieses Gerät | **Auto** | Legt fest, wie die App den Text von Terminals darstellt: mit dem Grafikprozessor (**WebGL**) oder als Text der Seite (**DOM**). |
 
-Das [Quake-Terminal](/docs/workspace/terminals/) ist die Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über einem beliebigen Tab öffnen und schließen. Es öffnet sich ohne Animation, wenn Ihr System reduzierte Bewegung verlangt.
+Das [Quake-Terminal](/docs/workspace/terminals/) ist die Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über einem beliebigen Tab öffnen und schließen. Es öffnet sich ohne Animation, wenn in Ihrem System reduzierte Bewegung aktiviert ist.
 
 **Auto** verwendet WebGL, außer in LeapMux Desktop unter Linux, wo es DOM verwendet. Eine Änderung gilt für ein Terminal ab dem Zeitpunkt, an dem es geöffnet wird. Laden Sie die Seite neu, um die offenen Terminals zu ändern.
 
@@ -131,17 +131,17 @@ Diese Kategorie erscheint nur in LeapMux Desktop.
 | --- | --- | --- | --- |
 | **Menu bar icon** (macOS), **Tray icon** (Windows und Linux) | Konto | Aus | Zeigt ein Symbol und hält LeapMux verfügbar, wenn kein Fenster geöffnet ist. |
 | **When you close the window** | Konto | **Hide to the menu bar** oder **Hide to the tray** | Blendet das Fenster aus oder beendet LeapMux. Erscheint, wenn das Symbol eingeschaltet ist. |
-| **When you minimize the window** | Konto | **Keep in the Dock** oder **Keep in the taskbar** | Legt fest, wohin das Fenster verschwindet. Erscheint, wenn das Symbol eingeschaltet ist. |
+| **When you minimize the window** | Konto | **Keep in the Dock** oder **Keep in the taskbar** | Legt fest, wohin das Fenster minimiert wird. Erscheint, wenn das Symbol eingeschaltet ist. |
 | **Start at login** | Konto | Aus | Startet LeapMux, wenn Sie sich am Computer anmelden. |
 | **Window at login** | Konto | **Show the window** | Zeigt das Fenster bei diesem Start oder blendet es aus. Ohne das Symbol startet ein ausgeblendetes Fenster minimiert. Erscheint, wenn **Start at login** eingeschaltet ist. |
-| **Run local Worker on this device** | Dieses Gerät | Aus | Führt Agents und Terminals auf diesem Computer aus, während Sie einen entfernten Hub verwenden. Erscheint nur im Distributed-Modus. |
+| **Run local Worker on this device** | Dieses Gerät | Aus | Führt Agents und Terminals auf diesem Computer aus, während Sie einen Remote-Hub verwenden. Erscheint nur im Distributed-Modus. |
 | **Interactive SSH authentication** | Dieses Gerät | Ein | Erlaubt LeapMux, nach Passphrasen, Passwörtern und Sicherheitsschlüsseln zu fragen. |
 
 {{< callout type="warning" >}}
 Solange das Symbol ausgeschaltet ist, beenden Sie LeapMux, wenn Sie das Fenster schließen. Die Agents und Terminals, die LeapMux Desktop auf diesem Computer ausführt, stoppen dann. Siehe [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/).
 {{< /callout >}}
 
-### Agents auf diesem Computer ausführen, während Sie einen entfernten Hub verwenden {#run-agents-on-this-computer-while-you-use-a-remote-hub}
+### Agents auf diesem Computer ausführen, während Sie einen Remote-Hub verwenden {#run-agents-on-this-computer-while-you-use-a-remote-hub}
 
 Ein Worker ist das Programm, das Ihre Agents und Terminals auf einem Rechner ausführt. Im Distributed-Modus verbindet sich LeapMux Desktop mit einem Hub auf einem anderen Rechner und führt selbst keine Agents aus. So verwenden Sie auch diesen Computer:
 
@@ -159,8 +159,8 @@ Diese Einstellungen gehören zu **Interactive SSH authentication**. Sie gelten, 
 
 | Einstellung | Gilt für | Standardwert | Wirkung |
 | --- | --- | --- | --- |
-| **Idle timeout** | Dieses Gerät | 4 Stunden | Sperrt einen Schlüssel, den so lange kein verbundener Rechner verwendet hat. Zur Auswahl stehen 15 Minuten, 1 Stunde, 4 Stunden oder bis zum Beenden. |
-| **Maximum key lifetime** | Dieses Gerät | 12 Stunden | Sperrt einen Schlüssel nach dieser Zeit, auch wenn ein Rechner ihn verwendet. Zur Auswahl stehen 4, 8 oder 12 Stunden oder bis zum Beenden. |
+| **Idle timeout** | Dieses Gerät | 4 Stunden | Sperrt einen Schlüssel, den so lange kein verbundener Rechner verwendet hat. Sie können 15 Minuten, 1 Stunde oder 4 Stunden wählen oder den Schlüssel bis zum Beenden entsperrt lassen. |
+| **Maximum key lifetime** | Dieses Gerät | 12 Stunden | Sperrt einen Schlüssel nach dieser Zeit, auch wenn ein Rechner ihn verwendet. Sie können 4, 8 oder 12 Stunden wählen oder den Schlüssel bis zum Beenden entsperrt lassen. |
 | **Lock on sleep or screen lock** | Dieses Gerät | Aus | Sperrt alle Schlüssel, wenn der Computer in den Ruhezustand wechselt oder sein Bildschirm gesperrt wird. |
 
 Dieselben Regeln gelten für ein Passwort, das Sie eingegeben haben. Ein verbundener Rechner bleibt verbunden, wenn sein Schlüssel gesperrt wird, und LeapMux fragt bei der nächsten Verbindung erneut.
@@ -198,9 +198,9 @@ Diese Einstellungen steuern den Abschnitt **Usage** der Seitenleiste und den Tab
 | Einstellung | Gilt für | Standardwert | Wirkung |
 | --- | --- | --- | --- |
 | **Usage section in the sidebar** | Dieses Gerät | Ein | Zeigt den Abschnitt **Usage** in der Seitenleiste. |
-| **Quota pace mode** | Dieses Gerät | **Workday (Mon–Fri)** | Vergleicht Ihren Verbrauch eines Limits mit einem gleichmäßigen Tempo über die Arbeitstage oder über alle Tage. |
+| **Quota pace mode** | Dieses Gerät | **Workday (Mon–Fri)** | Vergleicht, wie schnell Sie ein Limit ausschöpfen, mit einem gleichmäßigen Verbrauch über die Arbeitstage oder über alle Tage. |
 | **Redact account identifiers** | Dieses Gerät | Aus | Blendet E-Mail-Adressen, Organisationen und Ordnernamen in den Ansichten und Exporten von „Usage“ aus. |
-| **Worker history retention & local CLI scanning** | Einen Rechner | 92 Tage, kein Einlesen | Legt fest, wie lange ein Rechner seinen Nutzungsverlauf aufbewahrt und von welchen Agents er den Verlauf liest. |
+| **Worker history retention & local CLI scanning** | Ein Rechner | 92 Tage, kein Einlesen | Legt fest, wie lange ein Rechner seinen Nutzungsverlauf aufbewahrt und von welchen Agents er den Verlauf liest. |
 | **Model pricing overrides** | Ihre Rechner, die online sind | Keine | Legt Ihren eigenen Preis für ein Modell fest, in USD pro Million Tokens, oder verwendet den Preis eines anderen Modells. |
 
 So ändern Sie die Einstellungen für den Verlauf eines Rechners:
@@ -214,7 +214,7 @@ Ein Rechner, der offline ist, erhält die Änderung nicht. LeapMux teilt Ihnen m
 
 ## Tastenkürzel (Keyboard Shortcuts) {#keyboard-shortcuts}
 
-Diese Kategorie ändert die Tasten der Befehle in LeapMux. Die Standardtasten und die Schritte finden Sie auf der Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/).
+In dieser Kategorie ändern Sie die Tastenkürzel der Befehle in LeapMux. Die Standard-Tastenkürzel und die Schritte finden Sie auf der Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/).
 
 ## Erweitert (Advanced) {#advanced}
 
@@ -235,7 +235,7 @@ Entfernen Sie einen Schlüssel nur dann aus **Trusted Worker keys**, wenn Sie wi
 
 ## Verwaltung (Administration) {#administration}
 
-Die Kategorien unter **Administration** ändern den Hub, also den Serverteil von LeapMux, für alle Personen, die ihn verwenden. Nur ein Administrator sieht sie.
+Über die Kategorien unter **Administration** konfigurieren Sie den Hub, also den Serverteil von LeapMux, für alle Personen, die ihn verwenden. Nur ein Administrator sieht sie.
 
 - **LeapMux Desktop im Solo-Modus:** Sie sind der Administrator, und die Kategorien sind immer entsperrt.
 - **Ein Webbrowser oder ein Hub auf einem anderen Rechner:** Klicken Sie auf **Unlock Administration…** und bestätigen Sie Ihre Identität. LeapMux sperrt die Kategorien wieder, wenn diese Bestätigung abläuft. Mit `leapmux up` sind Sie der Administrator.

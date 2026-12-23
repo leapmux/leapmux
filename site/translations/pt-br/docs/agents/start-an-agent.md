@@ -57,7 +57,7 @@ Você pode mudar tudo isso depois no chat, exceto o próprio agente.
 2. Digite a primeira tarefa e clique em **Send**. O agente inicia em uma aba em segundo plano. O launcher permanece aberto com uma caixa de mensagem vazia e mantém a pasta, o agente e as configurações.
 3. Digite a próxima tarefa e envie-a.
 
-Com **Create New Worktree**, o launcher sugere um novo nome de branch para cada agente, para que cada um tenha a própria worktree. Para manter o rascunho somente em uma inicialização, pressione `⌥⌘Enter` / `Ctrl+Alt+Enter`.
+Com **Create New Worktree**, o launcher sugere um novo nome de branch para cada agente, para que cada um tenha a própria worktree. Para manter o rascunho por apenas uma inicialização, pressione `⌥⌘Enter` / `Ctrl+Alt+Enter`.
 
 ## Dar mais pastas ao agente {#give-the-agent-more-folders}
 

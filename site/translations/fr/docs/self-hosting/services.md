@@ -3,7 +3,7 @@ title: "Exécuter en tant que service"
 description: "Exécutez LeapMux en arrière-plan sous macOS, Linux ou Windows : démarrage automatique, état, journaux, paramètres et déplacement des données."
 type: docs
 weight: 3
-source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
+source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 ---
 
 `leapmux daemon <mode> start` installe LeapMux en tant que service en arrière-plan de votre système d’exploitation, et le démarre. Vous pouvez ensuite fermer le terminal : LeapMux continue de fonctionner. Cette page indique comment démarrer, vérifier, modifier et déplacer un tel service.
@@ -63,7 +63,7 @@ Pour éviter la question, donnez la réponse dans la commande :
 leapmux daemon hub start --startup=boot
 ```
 
-Avec le démarrage à l’ouverture de session, LeapMux continue de s’exécuter lorsque vous verrouillez l’écran ou déconnectez un bureau à distance.
+Avec le démarrage à l’ouverture de session, LeapMux continue de s’exécuter lorsque vous verrouillez l’écran ou fermez une connexion de bureau à distance.
 
 Sous Windows, LeapMux demande le mot de passe de votre compte Windows, car Windows en a besoin pour démarrer LeapMux en arrière-plan. LeapMux transmet le mot de passe à Windows et ne l’enregistre pas. Windows peut aussi demander des droits d’administrateur.
 
@@ -81,7 +81,7 @@ Sous Windows, LeapMux demande le mot de passe de votre compte Windows, car Windo
 
 Pour `solo`, `worker` et `dev`, un arrêt ou un redémarrage met fin à tous les agents, shells et commandes de cette machine. Les agents redémarrent au prochain démarrage de LeapMux, mais un tour interrompu ne reprend pas. L’arrêt d’un `hub` ne met fin à aucun agent, car les agents s’exécutent sur les Workers. La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) donne les détails.
 
-Utilisez ces commandes plutôt que `systemctl`, `launchctl` ou les outils de services de Windows. Elles attendent que LeapMux soit prêt ou qu’il ait enregistré ses données. La [référence de `leapmux daemon`](/docs/reference/commands/daemon/) répertorie toutes les options.
+Utilisez ces commandes plutôt que `systemctl`, `launchctl` ou les outils de gestion des services de Windows. Elles attendent que LeapMux soit prêt ou qu’il ait enregistré ses données. La [référence de `leapmux daemon`](/docs/reference/commands/daemon/) répertorie toutes les options.
 
 Lorsque LeapMux démarre avec le système, un compte qui ne peut pas utiliser `sudo` peut tout de même exécuter `status`, `logs` et `stop`. À la place de `start` et de `restart`, redémarrez l’ordinateur avec un autre compte, par exemple avec `sudo reboot`.
 
@@ -97,7 +97,7 @@ La première ligne affiche l’état, comme `Hub: Running` ou `Hub: Failed`. `Fu
 leapmux daemon hub logs -n 200
 ```
 
-`logs` affiche les dernières lignes du démarrage actuel, 100 par défaut. Lorsque LeapMux n’est pas en cours d’exécution, la commande affiche celles du dernier démarrage. Les journaux plus anciens se trouvent dans `~/.local/state/leapmux/<mode>/logs/`, un par démarrage. LeapMux conserve le démarrage actuel et les dix démarrages précédents. Pour chacun d’eux, il conserve au maximum 12 Mio : un Hub qui s’exécute pendant des mois perd donc ses lignes les plus anciennes.
+`logs` affiche les dernières lignes du démarrage actuel, 100 par défaut. Lorsque LeapMux n’est pas en cours d’exécution, la commande affiche celles du dernier démarrage. Les journaux plus anciens se trouvent dans `~/.local/state/leapmux/<mode>/logs/`, un par démarrage. LeapMux conserve les journaux du démarrage actuel et des dix démarrages précédents. Pour chacun d’eux, il conserve au maximum 12 Mio : un Hub qui s’exécute pendant des mois perd donc ses lignes les plus anciennes.
 
 ## Après un plantage {#after-a-crash}
 
@@ -133,10 +133,10 @@ Un service a aussi ses propres paramètres. LeapMux les enregistre au premier d�
 
 Un service ne voit aucune variable de votre shell, à l’exception de `PATH` et, si vous les avez définies, de `XDG_STATE_HOME` et `XDG_DATA_HOME`. Dans les deux cas suivants, vous n’avez besoin d’aucune autre variable :
 
-- **Clés d’API pour les agents :** un Worker démarre les agents par l’intermédiaire de votre shell de connexion. Un agent voit donc les variables de votre profil du shell, comme `~/.zshrc` ou `~/.bashrc`.
+- **Clés d’API pour les agents :** un Worker démarre les agents par l’intermédiaire de votre shell de connexion. Un agent voit donc les variables du profil de votre shell, comme `~/.zshrc` ou `~/.bashrc`.
 - **Options de LeapMux :** utilisez le fichier de configuration, et non des variables `LEAPMUX_`.
 
-Pour d’autres variables, comme un proxy réseau, écrivez un fichier YAML avec une chaîne pour chaque nom :
+Pour d’autres variables, comme celles d’un proxy réseau, créez un fichier YAML avec une chaîne pour chaque nom :
 
 ```yaml
 # /home/alice/.config/leapmux/worker/environment.yaml
@@ -163,7 +163,7 @@ Un script ne peut pas répondre aux questions de `start`. Donnez donc les répon
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` accepte le service. Cette option ne fournit aucun mot de passe à `sudo` ni à Windows. Une personne doit le saisir, par exemple via `ssh -t`.
+- `--yes` confirme l’installation du service. Cette option ne fournit aucun mot de passe à `sudo` ni à Windows. Une personne doit le saisir, par exemple via `ssh -t`.
 - `--timeout` modifie le délai d’attente d’une commande. Par défaut, ce délai est de 1 minute pour `start`, de 3 minutes pour `stop`, de 4 minutes pour `restart` et de 3 secondes pour `status`. Passé ce délai, LeapMux peut encore poursuivre son démarrage ou son arrêt. Exécutez `status` avant de réessayer.
 - Le système d’exploitation force l’arrêt de LeapMux lorsque celui-ci met plus de 3 minutes à s’arrêter.
 

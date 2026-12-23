@@ -1,6 +1,6 @@
 ---
 title: "Attendre des agents, des terminaux et des événements"
-description: "Poursuivez un script lorsqu’un agent répond, pose une question ou termine, qu’une commande prend fin ou qu’un événement survient dans vos workspaces."
+description: "Poursuivez un script dès qu’un agent répond, pose une question ou termine, qu’une commande de terminal finit ou qu’un événement survient dans vos workspaces."
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
@@ -46,7 +46,7 @@ Le code de sortie indique au script ce qui s’est passé :
 
 ### Obtenir la réponse au format JSON {#get-the-reply-as-json}
 
-Un script ne peut pas se fier à un texte libre. Donnez à la commande un [schéma JSON](https://json-schema.org/), et elle n’accepte qu’une réponse conforme :
+Un script ne peut pas se fier à du texte libre. Donnez à la commande un [schéma JSON](https://json-schema.org/), et elle n’acceptera qu’une réponse conforme :
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -94,7 +94,7 @@ Consultez **REASON** dans chaque ligne qui contient `true` :
 
 Sans `--any`, la commande attend que chaque agent ait atteint l’un de ces états. Pour n’attendre qu’un seul état, ajoutez `--until`, par exemple `--until idle`. La section [`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait) répertorie les états.
 
-Dans un onglet d’agent, `leapmux agent wait children` attend tous les agents que cet agent a démarrés. Un agent ne peut pas s’attendre lui-même.
+Dans un onglet d’agent, `leapmux agent wait children` attend tous les agents que cet agent a démarrés. Un agent ne peut pas se cibler lui-même avec cette commande.
 
 ## Attendre un terminal {#wait-for-a-terminal}
 
@@ -104,7 +104,7 @@ Utilisez un onglet de terminal lorsque vous voulez observer le programme, ou lor
 T=$(leapmux terminal open -q)
 ```
 
-Chacune des attentes ci-dessous se termine avec le code 6 lorsque le délai `--timeout` s’écoule en premier.
+Chacune des attentes ci-dessous se termine avec le code 6 si le délai `--timeout` expire avant que la condition soit remplie.
 
 ### Attendre une ligne de texte {#wait-for-a-line-of-text}
 
@@ -197,9 +197,9 @@ Lorsque la connexion est coupée pendant l’exécution de `agent open` ou de `a
 
 1. Exécutez la commande `leapmux agent launch-status …` indiquée dans le message.
 2. Si elle affiche `ready`, l’agent existe. Si elle affiche `pending`, l’agent est encore en cours de démarrage. Si elle affiche `refused`, l’agent n’a pas démarré, et la sortie en donne la raison.
-3. Si elle affiche `unknown`, la machine ne sait encore rien de la demande, mais celle-ci peut encore arriver. Exécutez la commande de nouvelle tentative indiquée dans le message. Elle utilise le même ID de demande, de sorte qu’aucun second agent ne démarre.
+3. Si elle affiche `unknown`, la machine ne sait encore rien de la requête, mais celle-ci peut encore arriver. Exécutez la commande indiquée dans le message pour réessayer. Elle utilise le même ID de requête, ce qui évite de démarrer un second agent.
 
-Le message n’affiche aucune commande de nouvelle tentative lorsque vous avez utilisé `--file`, `--attach`, `--output-schema` ou l’entrée standard. Dans ce cas, vérifiez de nouveau l’état un peu plus tard.
+Le message n’affiche aucune commande pour réessayer lorsque vous avez utilisé `--file`, `--attach`, `--output-schema` ou l’entrée standard. Dans ce cas, vérifiez de nouveau l’état un peu plus tard.
 
 ### L’attente se termine aussitôt {#the-wait-ends-at-once}
 
@@ -209,5 +209,5 @@ Le message n’affiche aucune commande de nouvelle tentative lorsque vous avez u
 ## Pages associées {#related}
 
 - [Commandes dans un onglet](/docs/cli/inside-a-tab/) : informez l’utilisateur et affichez la progression sur un onglet.
-- [Référence de la CLI](/docs/reference/cli-reference/#exit-codes) : tous les codes de sortie, et que faire pour chacun d’eux.
-- [Exécuter des agents depuis la CI](/docs/guides/run-in-ci/) : une tâche complète.
+- [Référence de la CLI](/docs/reference/cli-reference/#exit-codes) : tous les codes de sortie et la marche à suivre pour chacun d’eux.
+- [Exécuter des agents depuis la CI](/docs/guides/run-in-ci/) : un job complet.

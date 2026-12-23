@@ -37,7 +37,7 @@ leapmux admin user reset-password alice
 | 접근 권한을 회수할 대상 | 앱에서 | 명령으로 |
 | --- | --- | --- |
 | 컴퓨터 한 대의 앱 하나, 또는 서비스 토큰 하나 | **Preferences → Apps → Revoke** | `leapmux` 명령의 경우 그 컴퓨터에서 `leapmux auth logout` |
-| 모든 곳의 앱 하나 | **Preferences → Apps → Disconnect** | |
+| 모든 컴퓨터의 앱 하나 | **Preferences → Apps → Disconnect** | |
 | 내 브라우저 하나, 또는 컴퓨터 한 대의 LeapMux Desktop | **Preferences → Account → Sessions → Sign Out** | `leapmux auth revoke-session <session>` |
 | 내 다른 모든 브라우저와 데스크톱 앱 | **Preferences → Account → Sessions → Sign Out All Others** | |
 | 지금 사용하는 것을 제외한 내 모든 브라우저와 앱 | **Preferences → Account → Change Password** | `leapmux auth change-password` |
@@ -47,7 +47,7 @@ leapmux admin user reset-password alice
 | 한 사용자의 모든 브라우저와 앱, 그리고 모든 패스키 | | `leapmux admin user reset-password <user>` |
 | Hub의 모든 자격 증명 | | [페퍼 교체](/docs/security/encryption-and-data/#end-every-credential-at-once) |
 
-접근 권한은 즉시 회수됩니다. Hub는 그 자격 증명으로 열린 연결도 모두 닫으므로, 앱이 이전에 연 채널로 계속 읽을 수 없습니다. `leapmux recover`로 변경한 내용은 몇 초 안에 실행 중인 Hub에 반영됩니다.
+접근 권한은 즉시 회수됩니다. Hub는 그 자격 증명으로 열린 연결도 모두 닫으므로, 앱이 이전에 연 채널로 데이터를 계속 읽을 수 없습니다. `leapmux recover`로 변경한 내용은 몇 초 안에 실행 중인 Hub에 반영됩니다.
 
 - **비밀번호를 바꿔도** 패스키는 제거되지 않습니다. Worker의 접근 권한도 회수되지 않습니다. Worker에는 자체 자격 증명이 있기 때문입니다.
 - **패스키를 제거해도** 그 패스키로 이미 로그인한 세션은 종료되지 않습니다. **Sessions**에서 종료하세요.

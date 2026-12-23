@@ -12,7 +12,7 @@ Esta página muestra qué puede perder al cerrar o eliminar un [worktree](/docs/
 
 Cuando cierra la última pestaña de un worktree, LeapMux le pregunta qué hacer con el trabajo. Para ello, abre el cuadro de diálogo **Close Last Tab**.
 
-{{< screenshot src="close-last-tab-dialog" alt="Cuadro de diálogo Close Last Tab de un worktree con cambios sin confirmar, la casilla para una eliminación forzada, la casilla Pin checkout in this workspace y los botones Cancel, Commit and Push, Force Delete Worktree y Close Anyway" caption="El cuadro de diálogo muestra qué puede perder antes de cerrar la pestaña." >}}
+{{< screenshot src="close-last-tab-dialog" alt="Cuadro de diálogo Close Last Tab de un worktree con cambios sin confirmar, la casilla para una eliminación forzada, la casilla Pin checkout in this workspace y los botones Cancel, Commit and Push, Force Delete Worktree y Close Anyway" caption="Antes de cerrar la pestaña, el cuadro de diálogo muestra qué puede perder." >}}
 
 En el caso del checkout principal, el cuadro de diálogo se abre solo cuando cierra la última pestaña de una rama y se cumple una de estas condiciones:
 
@@ -26,7 +26,7 @@ En el caso del checkout principal, el cuadro de diálogo se abre solo cuando cie
 | **Cancel** | Mantiene abierta la pestaña. |
 | **Commit and Push** o **Push** | Guarda el trabajo en `origin`. El cuadro de diálogo permanece abierto. |
 | **Close Anyway** | Cierra la pestaña. Los archivos y la rama permanecen en el disco. |
-| **Delete Worktree** o **Force Delete Worktree** | Cierra la pestaña y elimina la carpeta y su rama. La [sección siguiente](#delete-a-worktree) indica qué pierde. |
+| **Delete Worktree** o **Force Delete Worktree** | Cierra la pestaña y elimina la carpeta y su rama. La [sección siguiente](#delete-a-worktree) indica qué se pierde. |
 
 **Close Anyway** y el botón de eliminación requieren un segundo clic. Marque la casilla **Pin checkout in this workspace** para conservar la fila en la barra lateral después de que se cierre la pestaña.
 
@@ -55,7 +55,7 @@ LeapMux cierra las pestañas del worktree y, a continuación, elimina la carpeta
 Cuando la eliminación puede causar la pérdida de trabajo, el cuadro de diálogo enumera los motivos, y usted debe marcar una casilla antes de poder eliminar el worktree. Esto ocurre en los casos siguientes:
 
 - El worktree tiene cambios sin confirmar.
-- La rama tiene commits que no contiene ninguna otra rama local, ninguna etiqueta y ninguna rama de seguimiento remoto. Una fusión con squash crea un commit nuevo, por lo que no conserva los commits de la rama.
+- La rama tiene commits que no están en ninguna otra rama local, ni en ninguna etiqueta, ni en ninguna rama de seguimiento remoto. Una fusión con squash crea un commit nuevo, por lo que no conserva los commits de la rama.
 - El worktree contiene un submódulo u otro repositorio de Git.
 - LeapMux no pudo comprobar todos los archivos, o no pudo comprobar los commits.
 
@@ -65,7 +65,7 @@ Elija una de estas opciones:
 
 - **Commit and Push** o **Push** guarda el trabajo en `origin`. Después puede eliminar el worktree sin forzar la eliminación.
 - **Close Tabs, Keep Worktree** cierra las pestañas y conserva la carpeta.
-- **Force Delete Worktree** elimina la carpeta con todo su contenido, y la rama. Antes de hacer clic en el botón, marque la casilla que indica qué pierde. No puede recuperar un cambio que no haya confirmado con un commit.
+- **Force Delete Worktree** elimina la carpeta con todo su contenido, y la rama. Antes de hacer clic en el botón, marque la casilla que indica qué se pierde. No puede recuperar un cambio que no haya confirmado con un commit.
 
 ### Recuperar una rama eliminada {#get-a-deleted-branch-back}
 
@@ -74,15 +74,15 @@ Después de una eliminación, un mensaje muestra el ID del último commit de la 
 1. Haga clic en **Copy Commit ID** en el mensaje antes de que se cierre.
 2. Ejecute `git branch <branch> <commit-id>` en el repositorio.
 
-Esto funciona hasta que Git elimina los commits, algún tiempo después de la eliminación.
+Esto funciona hasta que Git elimine los commits, algún tiempo después de la eliminación.
 
 ## Limpiar los worktrees antiguos {#clean-up-old-worktrees}
 
-LeapMux no elimina los worktrees antiguos por sí mismo. Un worktree permanece en el disco después de que usted cierra sus pestañas con **Close Anyway**, y después de que elimina su workspace. La barra lateral muestra solo los worktrees que tienen una pestaña o que están anclados.
+LeapMux no elimina los worktrees antiguos automáticamente. Un worktree permanece en el disco después de que usted cierra sus pestañas con **Close Anyway**, y después de que elimina su workspace. La barra lateral muestra solo los worktrees que tienen una pestaña o que están anclados.
 
 Para eliminar un worktree antiguo en la aplicación:
 
-1. Haga clic en **New Terminal** y elija la carpeta del repositorio.
+1. Haga clic en **New Terminal** y seleccione la carpeta del repositorio.
 2. Haga clic en el botón que muestra la rama y el modo de Git, y seleccione **Use Existing Worktree**.
 3. Seleccione el worktree en la lista y haga clic en **Open Terminal**.
 4. Cierre la pestaña, haga clic en **Delete Worktree** en el cuadro de diálogo y vuelva a hacer clic en el botón para confirmar. Si el botón muestra **Force Delete Worktree**, [puede perder trabajo](#when-you-can-lose-work).
@@ -104,9 +104,9 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 - Una pestaña usa el worktree. Una pestaña de un workspace archivado también cuenta.
 - El worktree tiene cambios sin confirmar.
-- La rama tiene commits que no contiene ninguna otra rama local, ninguna etiqueta y ninguna rama de seguimiento remoto. Una fusión con squash crea un commit nuevo, por lo que no conserva los commits de la rama.
+- La rama tiene commits que no están en ninguna otra rama local, ni en ninguna etiqueta, ni en ninguna rama de seguimiento remoto. Una fusión con squash crea un commit nuevo, por lo que no conserva los commits de la rama.
 
-Añada `--keep-branch` para eliminar solo la carpeta. Añada `--force` para eliminar el worktree y su rama, junto con todo el trabajo que contienen. `remove` imprime el ID del commit que tenía la rama y el comando que la restaura. Esto funciona hasta que Git elimina los commits, algún tiempo después de la eliminación. Consulte [`leapmux worktree remove`](/docs/reference/commands/git-and-files/#leapmux-worktree-remove).
+Añada `--keep-branch` para eliminar solo la carpeta. Añada `--force` para eliminar el worktree y su rama, junto con todo el trabajo que contienen. `remove` imprime el ID del commit que tenía la rama y el comando que la restaura. Esto funciona hasta que Git elimine los commits, algún tiempo después de la eliminación. Consulte [`leapmux worktree remove`](/docs/reference/commands/git-and-files/#leapmux-worktree-remove).
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

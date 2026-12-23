@@ -91,13 +91,13 @@ leapmux worktree cancel <run>
 ## 如果發生問題 {#if-something-goes-wrong}
 
 - **結果中出現 `cleanup unconfirmed`：**\ LeapMux 無法確認程式是否已結束，以及臨時資料夾是否已刪除。再次執行命令之前，請先檢查該機器。
-- **啟動測試執行時連線中斷：**\ 使用 `leapmux worktree status <run>`。如果顯示 `unknown`，表示 LeapMux 無法判斷測試是否已開始。請取消該次執行，然後啟動新的執行。
+- **啟動測試執行時連線中斷：**\ 使用 `leapmux worktree status <run>`。如果顯示 `unknown`，表示 LeapMux 無法判斷測試是否已開始。請取消該次執行，然後重新執行測試。
 - **啟動時間過長：**\ 每台機器都必須在 15 分鐘內準備就緒，包括傳輸時間。透過延遲為 30 毫秒的連線傳輸 1 GiB，所需時間就已超過此限制。大小上限為 2 GiB。
 - **快照已不存在：**\ LeapMux 會在 24 小時後刪除快照。請建立新的快照。
 - **缺少 Git LFS 的檔案：**\ 臨時資料夾只包含小型的指標檔案。
 
 ## 後續步驟 {#next-steps}
 
-- [審查變更並傳送評論](/docs/guides/review-a-change/)：在合併之前閱讀每個代理程式的變更。
+- [審查變更並傳送評論](/docs/guides/review-a-change/)：在合併之前查看每個代理程式的變更。
 - [從 CI 執行代理程式](/docs/guides/run-in-ci/)：不需要輸入命令即可測試每次推送。
 - [`leapmux worktree verify`](/docs/reference/commands/git-and-files/#leapmux-worktree-verify)：所有旗標，以及供指令碼使用的輸出。

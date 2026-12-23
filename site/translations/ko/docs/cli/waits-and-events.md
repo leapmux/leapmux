@@ -14,7 +14,7 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 | 동시에 작업하는 여러 에이전트 | [`leapmux agent wait`](#wait-for-several-agents) |
 | 터미널 탭의 프로그램 | [`leapmux terminal wait`](#wait-for-a-terminal) |
 | 터미널 없이 실행하는 프로그램과 그 종료 코드 | [`leapmux worker exec`](/docs/cli/remote-commands/) |
-| workspace에서 일어나는 모든 이벤트 | [`leapmux events`](#follow-events) |
+| Workspace에서 일어나는 모든 이벤트 | [`leapmux events`](#follow-events) |
 
 예시는 LeapMux의 탭에서 실행합니다. 일반 터미널에서는 먼저 [새 탭이 열리는 위치를 선택](/docs/cli/cli-guide/#where-a-new-tab-opens)하세요. `npm test`는 프로젝트에서 쓰는 명령으로 바꾸세요.
 
@@ -34,13 +34,13 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 
 명령은 에이전트의 마지막 응답을 출력합니다. `--all`을 쓰면 모든 응답을 출력합니다. `--timeout`은 항상 지정하세요. 지정하지 않으면 명령이 제한 없이 기다립니다.
 
-종료 코드를 보면 무슨 일이 일어났는지 스크립트가 알 수 있습니다.
+스크립트는 종료 코드로 무슨 일이 일어났는지 알 수 있습니다.
 
 | 종료 코드 | 일어난 일 | 조치 |
 | --- | --- | --- |
-| 0 | 에이전트가 턴을 마쳤고, 응답이 표준 출력에 있습니다. | 계속 진행하세요. |
+| 0 | 에이전트가 턴을 마쳤고, 응답이 표준 출력으로 출력됩니다. | 계속 진행하세요. |
 | 5 | 에이전트가 이미 답변을 기다리고 있어서 명령이 메시지를 보내지 않았습니다. | 에이전트에 답한 다음 메시지를 다시 보내세요. |
-| 6 | 시간이 다 되었거나, 에이전트가 사용자에게 무언가를 묻고 있거나, 에이전트의 턴이 실패했습니다. | 메시지를 다시 보내지 마세요. `leapmux agent requests "$A"`와 `leapmux agent messages "$A"`를 확인하세요. |
+| 6 | 시간이 초과되었거나, 에이전트가 사용자에게 무언가를 묻고 있거나, 에이전트의 턴이 실패했습니다. | 메시지를 다시 보내지 마세요. `leapmux agent requests "$A"`와 `leapmux agent messages "$A"`를 확인하세요. |
 
 `leapmux agent open --wait "Run npm test."`는 두 단계를 명령 하나로 처리합니다. `-q`를 쓰면 대기가 끝난 뒤 응답 대신 에이전트의 ID를 출력합니다.
 
@@ -67,7 +67,7 @@ leapmux agent send "$A" "Run npm test, and report the result." \
   jq -r '.failures[]' "$LEAPMUX_DIR/tmp/tests.json"
 ```
 
-응답이 스키마와 일치하지 않으면 명령은 오류를 에이전트에 보내고 새 응답을 기다립니다. 최대 두 번까지 이렇게 합니다. `--schema-retries`로 이 횟수를 10까지 바꿀 수 있습니다. 일치하는 응답이 없으면 명령은 6으로 종료됩니다.
+응답이 스키마와 일치하지 않으면 명령은 오류를 에이전트에 보내고 새 응답을 기다립니다. 최대 두 번까지 이렇게 합니다. 이 횟수는 `--schema-retries`로 바꿀 수 있으며, 최댓값은 10입니다. 일치하는 응답이 없으면 명령은 종료 코드 6으로 종료됩니다.
 
 `$LEAPMUX_DIR`은 LeapMux가 탭마다 설정하는 [임시 파일용 폴더](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir)입니다.
 
@@ -90,7 +90,7 @@ AGENT     STATE             REACHED  REASON   REQUESTS
 `true`가 있는 각 행에서 **REASON**을 확인하세요.
 
 - **`idle`:** 에이전트가 작업을 마쳤습니다. `leapmux agent messages <agent>`로 응답을 읽고, 다음에 기다릴 때는 이 에이전트를 빼세요.
-- **`request`** 또는 **`waiting_for_user`:** 에이전트가 사용자에게 무언가를 묻고 있습니다. `leapmux agent requests <agent>`로 내용을 확인하세요. `leapmux agent approve`, `leapmux agent deny`, `leapmux agent answer` 중 하나로 답한 다음 다시 기다리세요. 답하지 않으면 다음에 기다릴 때도 같은 요청 때문에 바로 끝납니다.
+- **`request`** 또는 **`waiting_for_user`:** 에이전트가 사용자에게 무언가를 묻고 있습니다. `leapmux agent requests <agent>`로 내용을 확인하세요. `leapmux agent approve`, `leapmux agent deny`, `leapmux agent answer` 중 하나로 답한 다음 다시 기다리세요. 답하기 전에는 다시 기다려도 같은 요청 때문에 대기가 바로 끝납니다.
 
 `--any`가 없으면 명령은 모든 에이전트가 이 상태 중 하나가 될 때까지 기다립니다. 한 가지 상태만 기다리려면 `--until idle`처럼 `--until`을 추가하세요. 상태의 목록은 [`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait)에 있습니다.
 
@@ -104,7 +104,7 @@ AGENT     STATE             REACHED  REASON   REQUESTS
 T=$(leapmux terminal open -q)
 ```
 
-아래의 대기 명령은 모두 `--timeout`이 먼저 끝나면 6으로 종료됩니다.
+아래의 대기 명령은 모두 `--timeout`으로 지정한 시간이 먼저 지나면 종료 코드 6으로 종료됩니다.
 
 ### 특정 텍스트가 있는 줄 기다리기 {#wait-for-a-line-of-text}
 
@@ -143,7 +143,7 @@ leapmux terminal send "$T" "h" --key enter
 leapmux terminal wait "$T" --change --after-offset "$OFFSET" --timeout 30s
 ```
 
-## 이벤트 따라가기 {#follow-events}
+## 이벤트 실시간으로 받기 {#follow-events}
 
 `leapmux events`는 일이 일어날 때마다 한 줄씩 출력합니다. 탭이 열리거나, 에이전트가 턴을 마치거나 질문하거나, 터미널의 프로그램이 끝나는 일이 여기에 해당합니다. 이 명령은 `Ctrl+C`를 누를 때까지 실행됩니다.
 
@@ -161,7 +161,7 @@ leapmux events --kind agent.turn_end,agent.request
 
 ### 중단된 뒤 이어서 받기 {#continue-after-an-interruption}
 
-`--checkpoint`를 쓰면 명령이 자신의 위치를 파일에 저장합니다. 다음에 같은 파일과 같은 `--kind`로 실행하면 그 위치에서 시작해 그사이에 일어난 일을 출력합니다.
+`--checkpoint`를 쓰면 명령이 어디까지 읽었는지를 파일에 저장합니다. 다음에 같은 파일과 같은 `--kind`로 실행하면 그 위치에서 시작해 그사이에 일어난 일을 출력합니다.
 
 ```sh
 leapmux events --kind agent.request --json \
@@ -169,10 +169,10 @@ leapmux events --kind agent.request --json \
 ```
 
 - `--snapshot`을 추가하면 놓친 이벤트를 출력한 다음 종료합니다. 정해진 시각에 실행되는 스크립트에 유용합니다.
-- LeapMux는 에이전트와 터미널의 이벤트를 7일 동안, 탭마다 최대 4,096개까지 보관합니다. 스크립트가 더 오래 멈춰 있으면 이벤트를 잃을 수 있습니다. 이때 명령은 `stream.gap`을 보고합니다.
+- LeapMux는 에이전트와 터미널의 이벤트를 7일 동안, 탭마다 최대 4,096개까지 보관합니다. 스크립트가 더 오래 멈춰 있으면 일부 이벤트를 놓칠 수 있습니다. 이때 명령은 `stream.gap`을 보고합니다.
 - 명령이 위치를 저장하는 동안 스크립트가 멈추면 같은 이벤트가 두 번 나올 수 있습니다. 두 이벤트의 `journal_id`, `tab_stream_id`, `sequence` 필드는 같습니다.
 
-## 명령을 안전하게 반복하기 {#repeat-a-command-safely}
+## 명령을 안전하게 다시 실행하기 {#repeat-a-command-safely}
 
 명령을 실행하는 도중에 연결이 끊기면 에이전트가 메시지를 받았는지 알 수 없습니다. `--request-id`를 쓰면 같은 명령을 다시 실행할 수 있습니다. 그러면 LeapMux는 첫 실행의 결과를 반환하고, 아무것도 두 번 보내지 않습니다.
 
@@ -184,7 +184,7 @@ leapmux agent send "$A" "Write the release notes" --wait --timeout 10m \
 이 방법은 `agent send`, `agent open`, `agent fork`, `terminal run`에서 작동합니다. 다음 세 가지 규칙을 지키세요.
 
 - 새 메시지마다 새 ID를 쓰세요. 같은 ID를 다른 텍스트와 함께 쓰면 `conflict`로 실패합니다.
-- 종료 코드 7로 실패했으면 명령을 반복하세요. Hub나 컴퓨터를 사용할 수 없었던 경우이므로, 다시 시도하면 성공할 수 있습니다.
+- 종료 코드 7로 실패했으면 명령을 다시 실행하세요. Hub나 컴퓨터를 사용할 수 없었던 경우이므로, 다시 시도하면 성공할 수 있습니다.
 - `--at`으로 예약하는 메시지에는 `2026-12-24T09:00:00Z` 같은 절대 시각을 지정하세요. `+10m` 같은 상대 시각은 실행할 때마다 달라집니다.
 
 `--request-id`가 없으면 LeapMux가 ID를 정하고 오류 메시지에 출력합니다. `leapmux agent request-status <agent> <request-id>`를 실행하면 메시지가 어떻게 되었는지 볼 수 있습니다.

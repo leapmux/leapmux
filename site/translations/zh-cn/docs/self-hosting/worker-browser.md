@@ -3,7 +3,7 @@ title: "Worker 上的浏览器支持"
 description: "为使用浏览器标签页准备机器：Worker 运行哪个浏览器、各平台和容器需要什么、页面可以访问什么，以及可以设置的限制。"
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
 [浏览器标签页](/docs/workspace/browser/)需要其 Worker 上有浏览器。当有人打开第一个浏览器标签页时，Worker 会下载浏览器，因此在 macOS 和 Windows（x64）上无需执行任何操作。在 Linux 上，浏览器还需要系统库，而容器需要包含浏览器的镜像。本页介绍如何准备这样的机器、页面可以访问什么，以及如何设置限制。
@@ -19,9 +19,9 @@ Worker 绝不会运行它在机器上找到的 Chrome、Chromium 或 Edge。Chro
 
 ## 准备机器 {#prepare-the-machine}
 
-| 平台 | 处理方法 |
+| 平台 | 准备工作 |
 | --- | --- |
-| macOS，以及 x64 上的 Windows | 无 |
+| macOS，以及 x64 架构的 Windows | 无 |
 | Debian 和 Ubuntu（x64 或 arm64） | 按照下面的步骤操作 |
 | 其他使用 glibc 的 Linux，例如 Fedora | 安装该发行版中 Chromium 软件包的依赖项 |
 | Alpine Linux | 运行 `apk add chromium`，然后设置 `--browser-executable /usr/bin/chromium` |
@@ -48,7 +48,7 @@ Worker 绝不会运行它在机器上找到的 Chrome、Chromium 或 Edge。Chro
    leapmux daemon worker browser check
    ```
 
-4. 如果检查报告沙盒存在问题，请继续阅读下一节。
+4. 如果检查结果显示沙盒存在问题，请继续阅读下一节。
 
 如果使用 `install --dir <path>` 将浏览器安装到其他目录，还要将该命令输出的路径提供给 `--browser-executable`。Worker 不会自行在该目录中找到浏览器。
 
@@ -56,7 +56,7 @@ Worker 绝不会运行它在机器上找到的 Chrome、Chromium 或 Edge。Chro
 
 浏览器在沙盒中运行每个页面，使有害页面无法访问机器的其余部分。对于并非来自软件包的浏览器，Ubuntu 23.10 及更高版本会阻止此沙盒（`kernel.apparmor_restrict_unprivileged_userns=1`）。此时，浏览器无法启动。
 
-请通过适用于该浏览器的 AppArmor 配置文件允许沙盒。该配置文件的说明，请参阅 Chromium 的指南 [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)。浏览器的路径包含其版本，因此请编写适用于 `~/.cache/leapmux/browser/chrome/` 下所有版本的配置文件。
+请为该浏览器添加 AppArmor 配置文件，以允许其使用沙盒。该配置文件的说明，请参阅 Chromium 的指南 [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)。浏览器的路径包含其版本，因此请编写适用于 `~/.cache/leapmux/browser/chrome/` 下所有版本的配置文件。
 
 {{< callout type="warning" >}}
 **不要为了省事而关闭沙盒。**\ 没有沙盒时，有害页面可以利用浏览器的漏洞，以 Worker 用户的身份运行命令。随后，它可以读取该用户的代码和凭据。请仅在容器中或沙盒无法运行的环境中使用 `--browser-no-sandbox`。
@@ -64,13 +64,13 @@ Worker 绝不会运行它在机器上找到的 Chrome、Chromium 或 Edge。Chro
 
 ### 容器 {#containers}
 
-请使用标签以 `-browser` 结尾的 LeapMux 镜像。它包含浏览器、浏览器所需的库，以及中文、日文、韩文和 emoji 字体。默认容器无法运行浏览器的沙盒，因此该镜像关闭了沙盒。这样，有害页面可以访问容器中的所有内容。请参阅[在容器中运行](/docs/self-hosting/containers/)。
+请使用标签以 `-browser` 结尾的 LeapMux 镜像。它包含浏览器、浏览器所需的库，以及中文、日文、韩文和 emoji 字体。使用默认设置的容器无法运行浏览器的沙盒，因此该镜像关闭了沙盒。这样，有害页面可以访问容器中的所有内容。请参阅[在容器中运行](/docs/self-hosting/containers/)。
 
 在您的自定义镜像中，请安装浏览器，并使用 `--browser-no-sandbox` 运行 Worker。
 
 ## 设置选项 {#set-an-option}
 
-每个选项都可以通过 `leapmux daemon worker start` 的标志、配置文件中的键或环境变量进行设置。然后重启 Worker。Solo 模式内置的 Worker 从 `solo.yaml` 读取相同的键。[配置参考](/docs/self-hosting/configuration-reference/)列出了所有形式和默认值。
+每个选项都可以通过 `leapmux daemon worker start` 的标志、配置文件中的键或环境变量进行设置。设置后，请重启 Worker。Solo 模式内置的 Worker 从 `solo.yaml` 读取相同的键。[配置参考](/docs/self-hosting/configuration-reference/)列出了所有形式和默认值。
 
 | 目的 | 选项 |
 | --- | --- |
@@ -90,23 +90,23 @@ Worker 能够访问的内容，页面都能访问，因为每个连接都从 Wor
 - **允许：**\ Worker 的 `localhost`、Worker 的专用网络和互联网。
 - **拒绝：**\ 链路本地地址（包括云提供商的元数据地址 `169.254.169.254`）、这些元数据服务的名称，以及多播地址。
 
-因此，页面可以打开无需登录的内部服务。请将 Worker 放在这样的网络中：该网络允许智能体及其页面使用它们能够访问的所有内容。
+因此，页面可以打开无需登录的内部服务。请确保在 Worker 所在的网络中，智能体及其页面能够访问的所有内容，都是允许它们使用的。
 
-以下三条规则也适用于每个浏览器标签页：
+另有三条规则适用于每个浏览器标签页：
 
-- **名称的地址类型保持不变。**\ 如果某个公共名称后来指向 `localhost` 或专用网络，Worker 会拒绝连接。这可以阻止一种称为 DNS 重新绑定（DNS rebinding）的攻击。
+- **主机名的地址类型保持不变。**\ 如果某个公网主机名后来指向 `localhost` 或专用网络，Worker 会拒绝连接。这可以阻止一种称为 DNS 重绑定（DNS rebinding）的攻击。
 - **不使用 UDP：**\ 浏览器既不使用 QUIC，也不为 WebRTC 使用 UDP 连接。
-- **不产生自身的流量：**\ Worker 会关闭 Chrome for Testing 自行向 Google 发出的请求。
+- **不自行产生流量：**\ Worker 会禁止 Chrome for Testing 自行向 Google 发送请求。
 
 ### 使用 HTTP 代理时 {#behind-an-http-proxy}
 
 浏览器使用 Worker 的 `HTTPS_PROXY` 或 `HTTP_PROXY` 变量中的代理。除 `localhost` 和 Worker 自身的地址外，浏览器对所有主机都使用该代理。如需直接访问专用网络中的主机，请将其列在 `NO_PROXY` 中。
 
-负责查询每个名称对应地址的是代理，而不是 Worker。Worker 无法检查这些地址，因此请将代理配置为拒绝页面不得访问的主机。
+负责解析每个主机名的是代理，而不是 Worker。Worker 无法检查这些地址，因此请将代理配置为拒绝页面不得访问的主机。
 
 ### 另一个 Worker 的网络 {#the-network-of-another-worker}
 
-用户可以在一个 Worker 上运行浏览器，并从该用户的另一个 Worker 发出其连接。此时，由另一个 Worker 应用本节中的规则。它不需要浏览器，并且在其上设置 `--browser-enabled=false` 不会阻止这种用法。
+用户可以在一个 Worker 上运行浏览器，并从该用户的另一个 Worker 发起浏览器的连接。此时，由另一个 Worker 应用本节中的规则。它不需要浏览器，并且在其上设置 `--browser-enabled=false` 不会阻止这种用法。
 
 ## 浏览器占用的资源 {#what-a-browser-uses}
 

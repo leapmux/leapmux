@@ -6,7 +6,7 @@ weight: 2
 source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
 ---
 
-Ein neuer Agent, ein neues Terminal oder eine neue Webseite startet in einem eigenen Tab. Diese Seite zeigt, wie Sie einen Tab öffnen, in welchem Ordner er startet und wie Sie einen Hilfs-Tab unter seinem übergeordneten Tab behalten.
+Ein neuer Agent, ein neues Terminal oder eine neue Webseite startet in einem eigenen Tab. Diese Seite zeigt, wie Sie einen Tab öffnen, in welchem Ordner er startet und wie Sie einen Hilfs-Tab unter seinem übergeordneten Tab einordnen.
 
 Wie Sie einen geöffneten Tab schließen, wieder öffnen oder verschieben, beschreibt die Seite [Tabs](/docs/workspace/tabs/).
 
@@ -18,11 +18,11 @@ Wie Sie einen geöffneten Tab schließen, wieder öffnen oder verschieben, besch
 
 Eine schmale Tile und ein Smartphone haben anstelle der drei Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal** oder **Browser**.
 
-{{< screenshot src="tab-bar-more-menu" alt="Schmale Tile mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Tile hat die Schaltfläche + und das Pfeilmenü, das hier geöffnet ist." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Schmale Tile mit einer Schaltfläche + und einem geöffneten Menü, das Agents, Terminals mit drei Shells, Browser, Reopen Closed Tab und zwei Optionen unter Advanced auflistet" caption="Eine schmale Tile zeigt die Schaltfläche + und das geöffnete Pfeilmenü." >}}
 
-Der Pfeil neben den Schaltflächen öffnet ein Menü. Wenn Sie dort einen Agent oder eine Shell auswählen, startet LeapMux sie sofort im Ordner des aktuellen Tabs.
+Der Pfeil neben den Schaltflächen öffnet ein Menü. Wenn Sie dort einen Agent oder eine Shell auswählen, startet der Agent oder die Shell sofort im Ordner des aktuellen Tabs.
 
-Das Tastenkürzel für einen Agent ist `⌘N` / `Ctrl+N` und für ein Terminal `⌘T` / `Ctrl+T`. Verwenden Sie in einem Webbrowser die Schaltflächen, weil die meisten Browser [diese Tasten selbst verwenden](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself).
+Das Tastenkürzel für einen Agent ist `⌘N` / `Ctrl+N` und für ein Terminal `⌘T` / `Ctrl+T`. Verwenden Sie in einem Webbrowser die Schaltflächen, weil die meisten Browser [diese Tastenkürzel selbst verwenden](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself).
 
 Um einen Tab zu öffnen, der einem vorhandenen gleicht, klicken Sie mit der rechten Maustaste auf diesen Tab und wählen Sie **New Tab with Same Settings**:
 
@@ -51,7 +51,7 @@ LeapMux merkt sich einen Ordner nur, wenn Sie ihn im Launcher auswählen. Ein Ta
 
 ## Einen untergeordneten Tab öffnen {#open-a-child-tab}
 
-Ein untergeordneter Tab ist ein Tab, den die Seitenleiste unter seinem übergeordneten Tab zeigt. Verwenden Sie ihn für einen Helfer bei einer längeren Aufgabe, zum Beispiel für einen Prüfer oder einen Testlauf. Ein untergeordneter Tab kann einen anderen Rechner, ein anderes Repository oder einen anderen Branch verwenden als sein übergeordneter Tab.
+Ein untergeordneter Tab ist ein Tab, den die Seitenleiste unter seinem übergeordneten Tab zeigt. Verwenden Sie ihn für einen Helfer bei einer längeren Aufgabe, zum Beispiel für einen Reviewer oder einen Testlauf. Ein untergeordneter Tab kann einen anderen Rechner, ein anderes Repository oder einen anderen Branch verwenden als sein übergeordneter Tab.
 
 1. Klicken Sie mit der rechten Maustaste auf den Tab eines Agents oder eines Terminals. Halten Sie den Tab auf einem Touchscreen gedrückt.
 2. Wählen Sie **New Child Tab…**.
@@ -63,9 +63,9 @@ Um die Gruppe eines geöffneten Tabs zu ändern, verwenden Sie dasselbe Menü:
 - **Change Tab Parent…** wählt einen anderen übergeordneten Tab aus.
 - **Move to Top Level** löst den Tab von seinem übergeordneten Tab.
 
-Nur ein Agent oder ein Terminal kann ein übergeordneter Tab sein. Ein untergeordneter Agent gibt am Ende eines Durchgangs keinen Ton aus. Seine Anfragen und seine Fehler erscheinen trotzdem in der [Liste der Neuigkeiten](/docs/workspace/workspaces/#see-which-tabs-need-you). Wenn Sie einen untergeordneten Tab ohne seinen übergeordneten Tab in einen anderen Workspace verschieben, wird er zu einem Tab der obersten Ebene.
+Nur ein Agent oder ein Terminal kann ein übergeordneter Tab sein. Ein untergeordneter Agent gibt am Ende eines Durchgangs keinen Ton aus. Seine Anfragen und seine Fehler erscheinen trotzdem in der [Liste der Statusmeldungen](/docs/workspace/workspaces/#see-which-tabs-need-you). Wenn Sie einen untergeordneten Tab ohne seinen übergeordneten Tab in einen anderen Workspace verschieben, wird er zu einem Tab der obersten Ebene.
 
-Wenn Sie einen übergeordneten Tab schließen, schließt LeapMux auch alle seine untergeordneten Tabs. Der Dialog **Close Tabs** listet sie vorher auf, zusammen mit der Arbeit, die dadurch stoppt. Um einen untergeordneten Tab geöffnet zu lassen, verschieben Sie ihn auf die oberste Ebene, bevor Sie den übergeordneten Tab schließen.
+Wenn Sie einen übergeordneten Tab schließen, schließt LeapMux auch alle seine untergeordneten Tabs. Der Dialog **Close Tabs** listet sie vorher auf, zusammen mit der Arbeit, die dadurch gestoppt wird. Um einen untergeordneten Tab geöffnet zu lassen, verschieben Sie ihn auf die oberste Ebene, bevor Sie den übergeordneten Tab schließen.
 
 ## Entwürfe {#drafts}
 
@@ -80,7 +80,7 @@ Wenn Sie eine Tile mit bearbeiteten Entwürfen schließen, fragt LeapMux, was mi
 
 ## Wenn LeapMux nicht bestätigt hat, dass ein Tab geöffnet wurde {#if-leapmux-did-not-confirm-that-a-tab-opened}
 
-Die Verbindung kann abbrechen, während ein Tab geöffnet wird. Der Agent oder die Shell kann dann laufen, obwohl Sie keinen Tab sehen. Starten Sie den Agent oder die Shell daher nicht ein zweites Mal. Öffnen Sie den Launcher, suchen Sie **Pending launches** und klicken Sie auf **Retry Same Launch**. LeapMux fragt nach dem Ergebnis des ersten Starts und sendet Ihre Nachricht oder Ihren Befehl nicht noch einmal.
+Die Verbindung kann abbrechen, während ein Tab geöffnet wird. Der Agent oder die Shell kann dann laufen, obwohl Sie keinen Tab sehen. Starten Sie den Agent oder die Shell daher nicht ein zweites Mal. Öffnen Sie den Launcher, suchen Sie **Pending launches** und klicken Sie auf **Retry Same Launch**. LeapMux fragt das Ergebnis des ersten Starts ab und sendet Ihre Nachricht oder Ihren Befehl nicht noch einmal.
 
 ## Verwandte Seiten {#related}
 

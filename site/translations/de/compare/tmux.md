@@ -1,6 +1,6 @@
 ---
 title: "LeapMux und tmux"
-description: "LeapMux im Vergleich mit tmux für Coding-Agents: ein Workspace mit Chats, Diffs und Worktrees oder einfache Terminals und wann welches Tool besser ist."
+description: "LeapMux im Vergleich mit tmux für Coding-Agents: ein Workspace mit Chats, Diffs und Worktrees oder einfache Terminals – und wann welches Tool besser ist."
 weight: 1
 source_blob: f1944155640dbb3441fe8fbc8124641e67c80365
 ---
@@ -19,7 +19,7 @@ LeapMux kommuniziert mit jedem Agent über dessen natives Protokoll. Es zeigt da
 
 {{< compare-table tool="tmux" >}}
 
-Die Tasten und Befehle für den Alltag finden Sie unter [Ihre täglichen tmux-Aufgaben](/docs/getting-started/migrating/#your-daily-tmux-tasks).
+Die Tastenkürzel und Befehle für den Alltag finden Sie unter [Ihre täglichen tmux-Aufgaben](/docs/getting-started/migrating/#your-daily-tmux-tasks).
 
 ## Wann tmux die richtige Wahl ist {#choose-tmux-when}
 
@@ -31,8 +31,8 @@ Die Tasten und Befehle für den Alltag finden Sie unter [Ihre täglichen tmux-Au
 
 ## Wann LeapMux die richtige Wahl ist {#choose-leapmux-when}
 
-- Sie führen mehrere Agents aus und verlieren den Überblick, welcher davon auf Sie wartet.
-- Sie möchten, dass LeapMux für jeden Agent einen Git-Worktree erstellt und Sie warnt, bevor es nicht committete Arbeit löscht.
+- Sie führen mehrere Agents aus und verlieren den Überblick darüber, welcher davon auf Sie wartet.
+- Sie möchten, dass LeapMux für jeden Agent einen Git-Worktree erstellt und Sie warnt, bevor es Arbeit löscht, die noch nicht committet ist.
 - Sie möchten die Diffs aller Agents in derselben Oberfläche lesen und Zeilen eines Diffs in Ihren Nachrichten an den Agent zitieren.
 - Ihre Agents laufen auf einem Rechner hinter NAT, und Sie möchten keinen SSH-Port öffnen.
 - Sie möchten Ihre Agents von einem Browser aus erreichen, auch auf einem Smartphone.

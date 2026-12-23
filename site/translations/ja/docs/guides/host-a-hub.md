@@ -3,7 +3,7 @@ title: "自分のサーバーでHubを運用する"
 description: "初期状態のLinuxサーバーに、HTTPSに対応したLeapMuxのHubを構築します。管理者アカウントを安全に作成し、コーディングエージェントを実行する2台のマシンを接続します。"
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
 このガイドでは、初期状態のLinuxサーバーに、HTTPSに対応したHubを構築し、2台のマシンを接続します。Hubは、サインインを処理し、メッセージを受け渡すサーバーです。Workerは、1台のマシンでエージェントを実行するプログラムです。
@@ -44,7 +44,7 @@ curl -fsSL https://leapmux.dev/install.sh \
 leapmux --version
 ```
 
-`LEAPMUX_INSTALL_DIR`は、プログラムを`/usr/local/bin`に配置します。ここに置くと、すべてのアカウントがすぐにプログラムを使えます。指定しない場合、スクリプトは`~/.local/bin`を使います。新しいアカウントは、次にログインするまで、そこにあるプログラムを見つけられません。
+`LEAPMUX_INSTALL_DIR`は、プログラムを`/usr/local/bin`に配置します。ここに置くと、すべてのアカウントがすぐにプログラムを使えます。指定しない場合、スクリプトは`~/.local/bin`を使います。新しいアカウントでは、次にログインするまで、そこにあるプログラムをコマンド名だけで実行できません。
 
 スクリプトは`leapmux up`を実行するように案内しますが、実行しないでください。このコマンドは、1台のコンピューターだけで使うLeapMuxを起動し、Hubが使うポートを占有します。
 
@@ -109,7 +109,7 @@ sudo reboot
 
 再起動すると、以前の権限をまだ持っているプログラムがすべて終了します。1分ほど待ってから、`https://hub.example.com`をもう一度開きます。ページが表示されれば、Hubが自動的に起動したことを確認できます。
 
-Hubのアカウントでは、サービスを再起動できなくなります。別のページに`leapmux daemon hub restart`を実行するように書かれている場合は、代わりに、最初のアカウントで`sudo reboot`を実行します。
+Hubのアカウントでは、サービスを再起動できなくなります。別のページに`leapmux daemon hub restart`を実行するように書かれている場合は、代わりに、最初のアカウントで`sudo reboot`を実行してください。
 
 ### Hubにアドレスを設定する {#tell-the-hub-its-address}
 
@@ -117,9 +117,9 @@ Hubのアカウントでは、サービスを再起動できなくなります�
 
 1. **General**で、**Public base URL**を`https://hub.example.com`に設定します。
 2. **General**で、**Secure cookies**をオンにします。LeapMuxからサインアウトされます。もう一度サインインし、**Preferences…**\ をもう一度開きます。
-3. **Network Access**で、**Trusted reverse proxies**を見つけます。**Add → IP Address or Range**をクリックし、`127.0.0.1`を入力します。同じ方法で`::1`を追加し、**Apply**をクリックします。
+3. **Network Access**にある**Trusted reverse proxies**で、**Add → IP Address or Range**をクリックし、`127.0.0.1`を入力します。同じ方法で`::1`を追加し、**Apply**をクリックします。
 
-これらのページが表示されない場合は、**Unlock Administration…**\ をクリックし、パスワードを入力します。
+これらのページが表示されない場合は、**Unlock Administration…**\ をクリックし、パスワードを入力してください。
 
 {{% /steps %}}
 
@@ -140,7 +140,7 @@ sudo -n true
 
 最初のコマンドは、以前に入力したパスワードによる`sudo`の認証を無効にします。2つ目のコマンドは、パスワードなしで`sudo`を使おうとします。エラーメッセージが表示されれば正常です。
 
-メッセージが何も表示されない場合、`sudo`はパスワードを必要としないため、マシンのすべてのエージェントが`root`になれます。`ubuntu`のような、クラウドサーバーの最初のアカウントでは、よくある設定です。このアカウントは使わないでください。DebianとUbuntuでは、`sudo adduser <name>`と`sudo usermod -aG sudo <name>`で別のアカウントを作成し、`sudo -iu <name>`で切り替えます。そのアカウントにエージェントがない場合はインストールし、エージェントにサインインして、リポジトリをクローンします。
+メッセージが何も表示されない場合、`sudo`はパスワードを必要としないため、マシンのすべてのエージェントが`root`になれます。`ubuntu`のような、クラウドサーバーの最初のアカウントでは、よくある設定です。このアカウントは使わないでください。DebianとUbuntuでは、`sudo adduser <name>`と`sudo usermod -aG sudo <name>`で別のアカウントを作成し、`sudo -iu <name>`で切り替えます。そのアカウントにエージェントがインストールされていない場合は、インストールします。そのうえで、エージェントにサインインし、リポジトリをクローンします。
 
 ### マシンにLeapMuxをインストールする {#install-leapmux-on-the-machine}
 
@@ -172,7 +172,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' \
 leapmux daemon worker start
 ```
 
-LeapMuxを起動するタイミングを尋ねられます。誰もログインしていない間もWorkerが動作するように、`2`を入力します。次に`y`を入力し、`sudo`が求めた場合はパスワードを入力します。ダイアログに、マシンがオンラインになったことが表示されます。各キーは1回しか使えないため、ダイアログを閉じ、次のマシンを登録するときにもう一度開きます。
+LeapMuxを起動するタイミングを尋ねられます。誰もログインしていない間もWorkerが動作するように、`2`を入力します。次に`y`を入力し、`sudo`からパスワードを求められた場合は入力します。ダイアログに、マシンがオンラインになったことが表示されます。登録キーは1回しか使えないため、ダイアログを閉じ、次のマシンを登録するときにもう一度開きます。
 
 {{% /steps %}}
 

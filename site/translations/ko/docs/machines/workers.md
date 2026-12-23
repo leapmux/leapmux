@@ -1,6 +1,6 @@
 ---
 title: "내 컴퓨터(Worker) 관리하기"
-description: "Workers 목록에서 어떤 컴퓨터가 온라인인지 보고, 다시 연결하고, 중단하고, 다시 시작하고, 업데이트하고, 키가 바뀐 컴퓨터를 확인하는 방법을 설명합니다."
+description: "Workers 목록에서 어떤 컴퓨터가 온라인인지 보고, 다시 연결하고, 중지하고, 다시 시작하고, 업데이트하고, 키가 바뀐 컴퓨터를 확인하는 방법을 설명합니다."
 type: docs
 weight: 2
 source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
@@ -8,11 +8,11 @@ source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
 
 이 페이지에서는 왼쪽 사이드바의 **Workers** 섹션을 설명합니다. 이 섹션에는 에이전트를 실행하는 컴퓨터가 표시되며, 여기에서 각 컴퓨터를 제어합니다.
 
-Worker는 컴퓨터에서 실행되면서 그곳의 에이전트, 터미널, 브라우저 탭을 시작하는 LeapMux의 한 부분입니다. Solo 모드에서는 LeapMux가 내 컴퓨터에서 Worker 하나를 자동으로 시작합니다. 컴퓨터를 추가하면 각각 별도의 행으로 표시됩니다.
+Worker는 컴퓨터에서 실행되면서 그곳의 에이전트, 터미널, 브라우저 탭을 시작하는 LeapMux의 구성 요소입니다. Solo 모드에서는 LeapMux가 내 컴퓨터에서 Worker 하나를 자동으로 시작합니다. 컴퓨터를 추가하면 각각 별도의 행으로 표시됩니다.
 
-## 목록 읽기 {#read-the-list}
+## 목록 보는 법 {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="컴퓨터 네 대가 있는 Workers 섹션. SSH 배지가 있는 ml-train, gpu-devbox, Local에는 초록색 점이 있습니다. staging-box에는 주황색 점, Unknown host key라는 텍스트, Verify Key 버튼이 있습니다." caption="행 하나가 컴퓨터 한 대입니다. 점은 컴퓨터의 상태를 나타냅니다." >}}
+{{< screenshot src="workers-sidebar-ssh" alt="컴퓨터 네 대가 있는 Workers 섹션. ml-train, gpu-devbox, Local에는 초록색 점이 있고, 그중 ml-train에는 SSH 배지가 있습니다. staging-box에는 주황색 점, Unknown host key라는 텍스트, Verify Key 버튼이 있습니다." caption="행 하나가 컴퓨터 한 대입니다. 점은 컴퓨터의 상태를 나타냅니다." >}}
 
 - **초록색 점:** 컴퓨터가 온라인입니다.
 - **빨간색 점:** 컴퓨터가 오프라인입니다. 이 컴퓨터의 탭에는 마지막 내용이 표시되며, 탭을 사용할 수는 없습니다.
@@ -27,11 +27,11 @@ Worker는 컴퓨터에서 실행되면서 그곳의 에이전트, 터미널, 브
 
 | 상황 | 조치 |
 | --- | --- |
-| `ssh`로 접속할 수 있는 컴퓨터 | 섹션 머리글에서 `>_`를 클릭하세요. [SSH로 컴퓨터 추가하기](/docs/machines/ssh-hosts/)를 참고하세요. |
-| `ssh`로 접속할 수 없거나, Windows를 실행하거나, 내 컴퓨터가 꺼져 있을 때도 접속할 수 있어야 하는 컴퓨터 | 섹션 머리글에서 **+**\ 를 클릭하세요. [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/)를 참고하세요. |
+| `ssh`로 접속할 수 있는 컴퓨터 | 섹션 헤더에서 `>_`를 클릭하세요. [SSH로 컴퓨터 추가하기](/docs/machines/ssh-hosts/)를 참고하세요. |
+| `ssh`로 접속할 수 없거나, Windows를 사용하거나, 내 컴퓨터가 꺼져 있을 때도 접속할 수 있어야 하는 컴퓨터 | 섹션 헤더에서 **+**\ 를 클릭하세요. [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/)를 참고하세요. |
 | 지금 쓰는 컴퓨터이고, LeapMux Desktop이 다른 컴퓨터의 Hub에 연결되어 있음 | **Preferences → Desktop → Run local Worker on this device**를 켜세요. |
 
-마지막 행의 로컬 Worker는 LeapMux Desktop이 열려 있고 로그인되어 있는 동안 실행됩니다. 로그아웃하거나, **Switch Mode…**\ 를 선택하거나, 앱을 종료하면 이 Worker의 에이전트가 중단됩니다.
+마지막 행의 로컬 Worker는 LeapMux Desktop이 열려 있고 로그인되어 있는 동안 실행됩니다. 로그아웃하거나, **Switch Mode…**\ 를 선택하거나, 앱을 종료하면 이 Worker의 에이전트가 중지됩니다.
 
 ## 컴퓨터가 오프라인일 때 {#when-a-machine-is-offline}
 
@@ -47,23 +47,23 @@ Worker는 자동으로 다시 연결됩니다. 실패할 때마다 더 오래 �
 | **Local Worker failed** | 이 컴퓨터의 로컬 Worker가 시작되지 않았습니다. | **Retry Local Worker**는 다시 시작합니다. |
 | **SSH disconnected** 또는 **Sign-in required** | LeapMux의 SSH 연결이 끊겼습니다. | [다시 연결하기](/docs/machines/ssh-hosts/#reconnect)를 참고하세요. |
 | **Unknown host key** | `ssh`를 실행하는 컴퓨터가 이 SSH 컴퓨터의 키를 모릅니다. | **Verify Key**는 키를 표시하므로 [비교할 수 있습니다](/docs/machines/ssh-hosts/#check-the-key-of-the-machine). |
-| **Host key changed** | SSH 컴퓨터가 이전과 다른 키를 제시합니다. | **Verify Key**는 새 키와 [해결 단계](/docs/machines/ssh-hosts/#ssh-host-key-changed)를 표시합니다. |
+| **Host key changed** | SSH 컴퓨터가 이전과 다른 키를 제시합니다. | **Verify Key**는 새 키와 [해결 방법](/docs/machines/ssh-hosts/#ssh-host-key-changed)을 표시합니다. |
 
 게이트웨이가 오프라인이라고 나오면 그 줄에 표시된 컴퓨터를 켜세요. 그 컴퓨터가 이 컴퓨터로 [SSH 연결](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh)을 만듭니다.
 
 컴퓨터가 계속 오프라인이면, 켜져 있고, 깨어 있고, 네트워크에 연결되어 있는지 확인하세요. 그런 다음 그 컴퓨터에서 `leapmux daemon worker status`를 실행하세요. 다른 원인은 [컴퓨터와 네트워크 문제 해결하기](/docs/troubleshooting/workers-and-network/)를 참고하세요.
 
-## 컴퓨터의 Worker를 중단하거나 다시 시작하기 {#stop-or-restart-a-machine}
+## 컴퓨터의 Worker를 중지하거나 다시 시작하기 {#stop-or-restart-a-machine}
 
-중단하든 다시 시작하든, 모든 workspace에서 그 컴퓨터의 에이전트, 셸, 브라우저 탭, 터널이 전부 종료됩니다. 컴퓨터의 등록은 유지되고, LeapMux는 대화와 각 터미널의 마지막 화면을 보관합니다. 이 컴퓨터가 다른 컴퓨터를 SSH로 연결하고 있다면 그 연결도 끊기지만, 그 컴퓨터들의 에이전트는 계속 실행됩니다.
+중지하든 다시 시작하든, 모든 workspace에서 그 컴퓨터의 에이전트, 셸, 브라우저 탭, 터널이 전부 종료됩니다. 컴퓨터의 등록은 유지되고, LeapMux는 대화와 각 터미널의 마지막 화면을 보관합니다. 이 컴퓨터가 다른 컴퓨터를 SSH로 연결하고 있다면 그 연결도 끊기지만, 그 컴퓨터들의 에이전트는 계속 실행됩니다.
 
 1. 컴퓨터의 메뉴를 열고 **Restart Worker…** 또는 **Stop Worker…**\ 를 선택하세요.
 2. **View Affected Tabs**를 열고 중요한 작업이 실행되고 있지 않은지 확인하세요.
 3. **Restart Worker** 또는 **Stop Worker**를 클릭하세요. 작업이 실행 중이면 다시 시작 버튼에 **Stop Work and Restart**라고 표시됩니다. 60초가 넘게 지났으면 목록이 최신 상태가 아닐 수 있으므로 먼저 **Check Again**을 클릭하세요.
 
-다시 시작하면 에이전트가 자동으로 다시 시작되고 대화를 유지합니다. 다시 시작하면서 끊긴 턴은 이어지지 않습니다. [중단된 뒤 돌아오는 것](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop)을 참고하세요.
+다시 시작하면 에이전트가 자동으로 다시 시작되고 대화를 유지합니다. 재시작으로 끊긴 턴은 이어지지 않습니다. [중지된 뒤 복원되는 것](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop)을 참고하세요.
 
-중단한 뒤에 다시 시작하는 방법은 Worker가 실행되는 방식에 따라 다릅니다.
+중지한 뒤에 다시 시작하는 방법은 Worker가 실행되는 방식에 따라 다릅니다.
 
 | Worker의 실행 방식 | 다시 시작하는 방법 |
 | --- | --- |
@@ -72,11 +72,11 @@ Worker는 자동으로 다시 연결됩니다. 실패할 때마다 더 오래 �
 | LeapMux Desktop의 로컬 Worker | **Run local Worker on this device**를 다시 켜세요. |
 | 터미널에서 `leapmux daemon worker run`으로 실행 | 명령을 다시 실행하세요. |
 
-LeapMux는 컴퓨터에서 작동하지 않는 동작을 비활성화합니다.
+LeapMux는 해당 컴퓨터에 사용할 수 없는 동작을 비활성화합니다.
 
 - **Solo 모드로 쓰는 내 컴퓨터:** Worker가 LeapMux 자체의 일부입니다. LeapMux Desktop을 종료했다가 다시 열거나 `leapmux daemon solo restart`를 실행하세요.
-- **LeapMux Desktop의 로컬 Worker:** 그 컴퓨터에서만 중단할 수 있습니다. 다시 시작하려면 앱을 다시 시작하세요.
-- **컨테이너:** Worker를 다시 시작할 수는 있지만, 중단은 컨테이너 도구로만 할 수 있습니다.
+- **LeapMux Desktop의 로컬 Worker:** 그 컴퓨터에서만 중지할 수 있습니다. Worker를 다시 시작하려면 앱을 다시 시작하세요.
+- **컨테이너:** Worker를 다시 시작할 수는 있지만, 중지는 컨테이너 도구로만 할 수 있습니다.
 - **오프라인 컴퓨터 또는 관리자 권한으로 실행되는 Worker:** 그 컴퓨터에서 직접 명령을 사용하세요.
 
 대화 상자에 **Restart unconfirmed** 또는 **Stop unconfirmed**가 표시되면, LeapMux가 결과를 확인하기 전에 연결이 끊긴 것입니다. 다시 시도하기 전에 컴퓨터를 확인하세요.
@@ -90,19 +90,19 @@ LeapMux는 컴퓨터에서 작동하지 않는 동작을 비활성화합니다.
 - **Update available:** LeapMux가 이 SSH 컴퓨터를 대신 업데이트할 수 있습니다. **Update**를 클릭하세요. [컴퓨터의 LeapMux 업데이트하기](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine)를 참고하세요.
 - **Newer than Hub** 또는 **Build mismatch:** **Details**를 클릭하면 버전을 비교하고 명령을 복사할 수 있습니다.
 
-백그라운드 서비스이면 그 컴퓨터에 Hub와 같은 버전을 설치하고 그곳에서 Worker를 다시 시작하세요. 이렇게 하면 그 컴퓨터의 에이전트와 셸이 종료됩니다. 컨테이너를 포함한 자세한 단계는 [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/)에 있습니다.
+백그라운드 서비스이면 그 컴퓨터에 Hub와 같은 버전을 설치하고 그곳에서 Worker를 다시 시작하세요. 이렇게 하면 그 컴퓨터의 에이전트와 셸이 종료됩니다. 컨테이너를 포함한 자세한 방법은 [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/)에 나와 있습니다.
 
 ## 컴퓨터의 키가 바뀌었을 때 {#when-the-key-of-a-machine-changed}
 
 각 Worker에는 자신의 신원을 증명하는 키가 있습니다. LeapMux는 처음 연결할 때 키를 기억합니다. 나중에 키가 달라지면 LeapMux는 그 컴퓨터에 아무것도 보내지 않고 **Worker public key changed**를 엽니다.
 
-이런 일은 드뭅니다. Worker는 자신의 키를 유지하며, 다시 등록한 컴퓨터는 이 경고 없이 새 컴퓨터로 취급됩니다. 키가 다르면 다른 프로그램이 내 컴퓨터인 척하고 있을 수 있습니다. 키를 수락하기 전에 확인하세요.
+이런 일은 드뭅니다. Worker는 자신의 키를 유지하며, 다시 등록한 컴퓨터는 이 경고 없이 새 컴퓨터로 취급됩니다. 키가 다르면 다른 프로그램이 내 컴퓨터를 사칭하고 있을 수 있습니다. 키를 수락하기 전에 확인하세요.
 
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed 대화 상자. 예상한 키와 제시된 키의 SHA-256 값과 전체 공개 키, Reject 버튼과 Accept 버튼이 있습니다." caption="Announced 값을 그 컴퓨터에서 직접 확인한 값과 비교하세요." >}}
 
 1. **Announced** 아래의 **SHA-256** 값을 복사하고 **Reject**를 클릭하세요.
 2. `ssh` 등을 사용해 LeapMux를 거치지 않고 그 컴퓨터에서 셸을 여세요.
-3. Worker의 상태를 표시하세요.
+3. Worker의 상태를 확인하세요.
 
    ```bash
    leapmux daemon worker status
@@ -148,6 +148,6 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 ## 관련 문서 {#related}
 
-- [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/): 각 동작이 에이전트에 어떤 영향을 주는지 알아봅니다.
+- [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/): 각 동작이 에이전트에 어떤 영향을 주는지 알아봅니다.
 - [다른 컴퓨터의 서비스에 연결하기](/docs/machines/tunnels/): 이 목록에 있는 터널을 설명합니다.
 - [신뢰 모델](/docs/security/trust-model/): LeapMux가 키를 기억하는 이유와 Hub가 볼 수 있는 것을 알아봅니다.

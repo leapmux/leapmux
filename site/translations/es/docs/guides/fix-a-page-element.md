@@ -1,6 +1,6 @@
 ---
 title: "Señalar un elemento de la página para corregirlo"
-description: "Abra su servidor de desarrollo junto a un agente, haga clic en el elemento incorrecto y envíeselo con una nota, su línea de código fuente y una imagen."
+description: "Abra su servidor de desarrollo junto a un agente, haga clic en el elemento que está mal y envíeselo con una nota, su línea de código fuente y una imagen."
 type: docs
 weight: 3
 source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
@@ -18,14 +18,14 @@ Un botón de su página no funciona, y usted no sabe qué archivo lo genera. Est
 1. Haga clic en **New Terminal** en la barra de pestañas, abra la terminal en la carpeta del proyecto e inicie el servidor de desarrollo. Anote su puerto, por ejemplo, `5173`.
 2. Haga clic en **New Browser** en la barra de pestañas, o presione `⇧⌘B` / `Ctrl+Shift+B`. Escriba el puerto en **URL** y haga clic en **Open**. Aparece su página. El navegador se ejecuta en la máquina de su agente, por lo que esto también funciona con una máquina remota.
 3. Haga clic en el icono **Select Element** de la barra de herramientas, o presione `⇧⌘E` / `Ctrl+Shift+E`.
-4. Haga clic en el elemento incorrecto. Se abre el cuadro **Element**, que muestra su nombre, su línea de código fuente y una imagen.
+4. Haga clic en el elemento que está mal. Se abre el cuadro **Element**, que muestra su nombre, su línea de código fuente y una imagen.
 5. Escriba qué está mal, por ejemplo:
 
    ```text
    Save does nothing after I change the billing email. Find the reason and correct it.
    ```
 
-6. Seleccione su agente en el menú **To:** y haga clic en **Send**. Se abre la pestaña del agente, y este empieza a trabajar. Si el agente ya está trabajando, elija **Queue** para enviar el elemento después del turno, o **Steer** para añadirlo al turno.
+6. Seleccione su agente en el menú **To:** y haga clic en **Send**. Se abre la pestaña del agente, y este empieza a trabajar. Si el agente ya está trabajando, seleccione **Queue** para enviar el elemento después del turno, o **Steer** para añadirlo al turno.
 
 {{< screenshot src="browser-pick-popover" alt="El cuadro Element sobre un botón Save. Muestra el nombre del botón, la línea de código fuente src/SaveBar.tsx:8, una imagen del botón, una nota, el menú To y el botón Send." caption="El agente recibe el elemento, su línea de código fuente, la imagen y la nota que usted escribió." >}}
 
@@ -33,7 +33,7 @@ Un botón de su página no funciona, y usted no sabe qué archivo lo genera. Est
 
 1. Vuelva a la pestaña de navegador. La mayoría de los servidores de desarrollo cargan de nuevo la página cuando cambia un archivo. Si el suyo no lo hace, haga clic en **Reload**.
 2. Pruebe de nuevo el elemento. Si sigue mal, selecciónelo otra vez e indique al agente lo que ve ahora.
-3. Para que el agente pruebe la página por sí mismo, haga clic en **Hand Back**. La línea situada encima de la página indica **Agents control this browser** (los agentes controlan este navegador). Pida al agente que haga clic en el elemento y que le comunique el resultado.
+3. Para que el agente pruebe la página por sí mismo, haga clic en **Hand Back**. La línea situada encima de la página indica **Agents control this browser** (los agentes controlan este navegador). Pida al agente que haga clic en el elemento y que le informe del resultado.
 
 ## Dejar que el agente lo haga todo {#let-the-agent-do-all-of-it}
 
@@ -61,7 +61,7 @@ La página [Dejar que un agente use el navegador](/docs/cli/agent-browser/) enum
 
 ## Cuándo aparece la línea de código fuente {#when-the-source-line-appears}
 
-LeapMux lee el archivo y la línea de código fuente de la compilación de desarrollo de la página:
+LeapMux obtiene el archivo y la línea de código fuente a partir de la compilación de desarrollo de la página:
 
 - **React y Svelte:** No es necesaria ninguna configuración.
 - **Vue:** LeapMux muestra el archivo. Para obtener también la línea, añada `vite-plugin-vue-inspector`.
@@ -78,5 +78,5 @@ El archivo debe estar en la carpeta de la pestaña de navegador, y no en `node_m
 
 ## Siguientes pasos {#next-steps}
 
-- [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/): lea la corrección antes de confirmarla.
+- [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/): lea la corrección antes de confirmar los cambios.
 - [Pestañas de navegador](/docs/workspace/browser/): inicie sesión, pruebe una vista de teléfono y grabe una pestaña.

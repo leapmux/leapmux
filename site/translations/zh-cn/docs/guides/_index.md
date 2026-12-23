@@ -14,7 +14,7 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 
 {{< cards >}}
   {{< card link="/docs/guides/parallel-agents/" title="并行运行智能体" icon="view-grid" subtitle="将一项任务分配给两个智能体，让它们各自在单独的 worktree 中工作，然后合并结果。" >}}
-  {{< card link="/docs/guides/review-a-change/" title="审查更改并发送评论" icon="document-text" subtitle="阅读差异，将个别行连同评论发回给智能体，然后提交。" >}}
+  {{< card link="/docs/guides/review-a-change/" title="审查更改并发送评论" icon="document-text" subtitle="查看差异，将单行连同评论发回给智能体，然后提交。" >}}
   {{< card link="/docs/guides/fix-a-page-element/" title="点选页面元素并修复" icon="globe-alt" subtitle="在开发服务器的页面上点击有问题的内容，并将其发送给智能体。" >}}
   {{< card link="/docs/guides/second-opinion-review/" title="听取另一个智能体的意见" icon="users" subtitle="让另一家公司的智能体审查更改。" >}}
   {{< card link="/docs/guides/verify-parallel-work/" title="合并前验证并行工作" icon="check-circle" subtitle="测试多个分支合并后的更改，同时保持各个分支不变。" >}}

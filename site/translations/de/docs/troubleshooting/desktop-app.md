@@ -69,7 +69,7 @@ Das Schließen des Fensters beendet LeapMux Desktop und damit auch die Agents, d
 
 Von nun an wird das Fenster beim Schließen nur ausgeblendet. Um es wieder zu sehen, wählen Sie im Menü des Symbols **Show LeapMux**.
 
-Ihre Unterhaltungen sind nicht verloren. Öffnen Sie LeapMux Desktop und wählen Sie den Tab des Agents aus. Einen Durchgang, der abgebrochen wurde, wiederholt LeapMux nicht. Wenn Sie über dem Composer, dem Nachrichtenfeld des Chats, **Resume** sehen, klicken Sie darauf. Senden Sie dann eine Nachricht wie „Machen Sie dort weiter, wo Sie aufgehört haben“. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) führt alle anderen Fälle auf, zum Beispiel den Ruhezustand und das Abmelden.
+Ihre Unterhaltungen sind nicht verloren. Öffnen Sie LeapMux Desktop und wählen Sie den Tab des Agents aus. Einen Durchgang, der abgebrochen wurde, wiederholt LeapMux nicht. Wenn Sie über dem Composer, dem Nachrichtenfeld des Chats, **Resume** sehen, klicken Sie darauf. Senden Sie dann eine Nachricht wie „Mach dort weiter, wo du aufgehört hast“. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) führt alle anderen Fälle auf, zum Beispiel den Ruhezustand und das Abmelden.
 
 ## Das Tray-Symbol erscheint unter Linux nicht {#the-tray-icon-does-not-appear-on-linux}
 
@@ -109,7 +109,7 @@ Starten Sie die App aus einem Terminal. Unter macOS und Linux gibt sie ihre Fehl
 leapmux-desktop
 ```
 
-Bei der `.AppImage`-Datei führen Sie die Datei selbst aus. Wenn sie ausgibt, dass sie kein `fusermount` findet, fügen Sie die Option `--appimage-extract-and-run` hinzu.
+Bei der `.AppImage`-Datei führen Sie die Datei selbst aus. Wenn sie meldet, dass sie kein `fusermount` findet, fügen Sie die Option `--appimage-extract-and-run` hinzu.
 {{< /tab >}}
 {{< tab name="Windows" >}}
 Unter Windows gibt die App in einem Terminal nichts aus. Lesen Sie stattdessen ihre [Logdatei](#where-the-log-of-leapmux-desktop-is). Führen Sie dann das [Installationsprogramm](/download/#windows) erneut aus. Die App benötigt Microsoft Edge WebView2, und das Installationsprogramm installiert diese Komponente, wenn sie fehlt.
@@ -122,7 +122,7 @@ Fügen Sie die Ausgabe und die [Logdatei](#where-the-log-of-leapmux-desktop-is) 
 
 LeapMux Desktop schreibt für jeden Start eine Logdatei. Im Solo-Modus enthält die Datei auch die Meldungen des Hubs und des Workers, die in der App laufen.
 
-Um den Ordner zu öffnen, klicken Sie auf die Schaltfläche **Menu** (☰), wählen Sie **About LeapMux Desktop…** und klicken Sie auf **Open Log Folder**. Der Dialog zeigt auch den Pfad der aktuellen Datei. Der Startbildschirm zeigt denselben Pfad und dieselbe Schaltfläche unter einem Fehler.
+Um den Ordner zu öffnen, klicken Sie auf die Schaltfläche **Menu** (☰), wählen Sie **About LeapMux Desktop…** und klicken Sie auf **Open Log Folder**. Der Dialog zeigt auch den Pfad der aktuellen Datei. Der Startbildschirm zeigt denselben Pfad und dieselbe Schaltfläche unterhalb einer Fehlermeldung.
 
 Wenn sich die App nicht öffnen lässt, öffnen Sie den Ordner selbst:
 

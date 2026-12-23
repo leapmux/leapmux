@@ -14,7 +14,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 
 - 至少有一個提交的 Git 儲存庫，位於執行代理程式的機器上。
 - 兩個可以在 LeapMux 中使用的代理程式。您也可以啟動同一種代理程式兩次。
-- 兩項變更不同檔案的工作。如果代理程式變更相同的程式碼行，合併時就會發生衝突。
+- 兩項工作，且分別變更不同的檔案。如果代理程式變更相同的程式碼行，合併時就會發生衝突。
 
 ## 在應用程式中 {#in-the-app}
 
@@ -65,13 +65,13 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 新的代理程式會以子分頁的形式，在協調代理程式下方開啟。協調代理程式會回答這些代理程式的一般問題、審查其變更，並在執行有風險的操作之前徵求您的同意。
 
-{{< video-clip src="agent-team" alt="一個代理程式將自己的 tile 分割為網格，並以子分頁啟動三個代理程式，各自使用專屬的 Git worktree。子分頁在側邊欄中顯示於該代理程式下方。每個子分頁中的代理程式都編輯一個檔案，第一個代理程式再回報其結果。" caption="一個代理程式啟動另外三個代理程式，等待其完成，並回報結果。" >}}
+{{< video-clip src="agent-team" alt="一個代理程式將自己的 tile 分割為網格，並以子分頁啟動 3 個代理程式，各自使用專屬的 Git worktree。子分頁在側邊欄中顯示於該代理程式下方。每個子分頁中的代理程式都編輯一個檔案，第一個代理程式再回報其結果。" caption="一個代理程式啟動另外 3 個代理程式，等待其完成，並回報結果。" >}}
 
 ## 從命令列操作 {#from-the-command-line}
 
 在主要 checkout 的 `main` 分支上，開啟 LeapMux 的終端機分頁。這樣命令就會使用這台機器與這個儲存庫。
 
-啟動兩個代理程式，並保留其 ID：
+啟動兩個代理程式，並儲存其 ID：
 
 ```sh
 A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
@@ -82,7 +82,7 @@ B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -
 
 `--prefer-permissions smart` 會減少代理程式提問的次數。如需說明，請參閱[權限與核准](/docs/agents/permissions/)。
 
-等待每個代理程式完成工作或需要回應：
+等到每個代理程式完成工作，或需要您回應為止：
 
 ```sh
 leapmux agent wait "$A" "$B" --timeout 30m
@@ -91,7 +91,7 @@ leapmux agent requests "$A" "$B"
 
 如果第二個命令顯示要求，請在該代理程式的分頁中回應，或使用 `leapmux agent approve "$A"`。然後再次執行這兩個命令。
 
-閱讀兩項變更、進行合併，並執行檢查：
+查看兩項變更、進行合併，並執行檢查：
 
 ```sh
 leapmux git diff --base main --dir "$(leapmux worktree get branch:rate-limit -q)"
@@ -101,7 +101,7 @@ git merge rate-limit-docs
 npm test
 ```
 
-關閉分頁，並移除 worktree 及其分支。如果有提交沒有其他副本（例如您既未合併也未推送該分支），`worktree remove` 會拒絕刪除：
+關閉分頁，並移除 worktree 及其分支。`worktree remove` 會拒絕刪除沒有其他副本的提交，例如您既未合併也未推送的分支上的提交：
 
 ```sh
 leapmux agent close "$A" "$B" --worktree keep

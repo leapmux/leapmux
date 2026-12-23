@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -24,9 +24,9 @@ LeapMux 将大多数设置存储在两个位置之一。下面的表格在“适
 - **账户：**\ LeapMux 将该值保存到您的账户。它适用于您登录的每个浏览器和每个桌面应用。
 - **此设备：**\ LeapMux 将该值保存在此浏览器中，或保存在此设备上安装的 LeapMux Desktop 中。其他设备看不到该值。
 
-[用量（Usage）](#usage) 下的最后两项设置有所不同。虽然对话框在它们旁边显示 **This device**，但 LeapMux 会将它们存储在您的机器上。
+[用量（Usage）](#usage)下的最后两项设置有所不同。虽然对话框在它们旁边显示 **This device**，但 LeapMux 会将它们存储在您的机器上。
 
-也可以在一台设备上为账户设置指定不同的值：
+也可以在一台设备上为适用于账户的设置指定不同的值：
 
 1. 点击设置旁边的 **Account default**。
 2. 选择 **Override on This Device**。
@@ -55,7 +55,7 @@ LeapMux 将大多数设置存储在两个位置之一。下面的表格在“适
 | **Custom monospace fonts** | 账户 | 关闭 | 在终端和代码中使用您自己的字体。 |
 | **Monospace font stack** | 账户 | 空 | 列出这些字体。仅在 **Custom monospace fonts** 开启时显示。 |
 
-LeapMux 使用列表中您的设备上已有的第一种字体。拖动字体可更改其在列表中的位置，双击字体可编辑其名称。一个列表最多可容纳 32 种字体。
+LeapMux 会从列表中选用您的设备上已有的第一种字体。拖动字体可更改其在列表中的位置，双击字体可编辑其名称。一个列表最多可容纳 32 种字体。
 
 在您的等宽字体之后，LeapMux 会尝试使用其内置的 **Hack NF** 字体。因此，无需任何设置，Nerd Font 的图标也能正确显示。
 
@@ -65,11 +65,11 @@ LeapMux 使用列表中您的设备上已有的第一种字体。拖动字体可
 | --- | --- | --- | --- |
 | **Turn-end sound** | 账户 | **Ding dong** | 当智能体完成轮次、等待您的回答或退出时播放提示音。 |
 | **Turn-end volume** | 账户 | 100% | 设置该提示音的音量。 |
-| **Desktop notifications** | 此设备 | 关闭 | 显示操作系统的通知。开启时，LeapMux 会请求相应权限。 |
+| **Desktop notifications** | 此设备 | 关闭 | 通过操作系统显示通知。开启时，LeapMux 会请求相应权限。 |
 
 LeapMux 并非每次都会播放提示音：
 
-- 只有您上次使用的窗口会播放提示音。您的其他设备保持静音。
+- 只有您最近一次使用的窗口会播放提示音。您的其他设备保持静音。
 - LeapMux 每分钟最多播放一次。
 - 如果智能体在轮次中没有使用任何工具，则不会播放提示音。子智能体或子标签页也不会播放提示音。
 
@@ -103,8 +103,8 @@ composer 是聊天下方的消息输入框。
 
 此类别会在您的每台机器上安装两项内容：
 
-- **终端（Terminal）：**\ `leapmux` 命令和 shell 补全，供您自己的终端使用。LeapMux 中的终端无需此开关即可使用该命令。
-- **编程智能体（Coding agents）：**\ [Agent Skills](/docs/cli/agent-skills/)，用于教您的智能体使用 LeapMux。它们可在 LeapMux 标签页和您自己的终端中使用。
+- **Terminal：**\ `leapmux` 命令和 shell 补全，供您自己的终端使用。LeapMux 中的终端无需此开关即可使用该命令。
+- **Coding agents：**\ [Agent Skills](/docs/cli/agent-skills/)，用于教您的智能体使用 LeapMux。它们可在 LeapMux 标签页和您自己的终端中使用。
 
 **Developer Tools** 旁边的圆点表示某台机器上有内容需要修复。打开该类别即可查看。[设置开发者工具](/docs/cli/developer-tools/)介绍了设置和修复方法。
 
@@ -153,9 +153,9 @@ Worker 是在机器上运行智能体和终端的程序。在 Distributed 模式
 
 当您关闭该开关、退出登录、切换模式或退出 LeapMux Desktop 时，本地 Worker 会停止。如果有智能体或终端仍在工作，LeapMux 会先询问您。Worker 菜单中的 **Stop Worker…** 也会关闭该开关。
 
-### 选择 LeapMux 让 SSH 密钥保持解锁的时长 {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
+### 选择 SSH 密钥保持解锁的时长 {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
-这些设置属于 **Interactive SSH authentication**。当您从这台电脑[通过 SSH 添加机器](/docs/machines/ssh-hosts/)时，这些设置适用。
+这些设置属于 **Interactive SSH authentication**。从这台电脑[通过 SSH 添加机器](/docs/machines/ssh-hosts/)时，这些设置会生效。
 
 | 设置 | 适用范围 | 默认值 | 作用 |
 | --- | --- | --- | --- |
@@ -198,7 +198,7 @@ LeapMux 用于询问密码短语或密码的对话框需要 OpenSSH 8.5 或更�
 | 设置 | 适用范围 | 默认值 | 作用 |
 | --- | --- | --- | --- |
 | **Usage section in the sidebar** | 此设备 | 开启 | 在侧边栏中显示 **Usage** 分区。 |
-| **Quota pace mode** | 此设备 | **Workday (Mon–Fri)** | 将您对限额的使用情况与按工作日或按所有日期匀速使用的情况进行比较。 |
+| **Quota pace mode** | 此设备 | **Workday (Mon–Fri)** | 比较限额的实际使用进度与匀速使用时的进度。匀速进度可以只按工作日计算，也可以按所有日期计算。 |
 | **Redact account identifiers** | 此设备 | 关闭 | 在 Usage 视图和导出内容中隐藏电子邮件地址、组织和文件夹名称。 |
 | **Worker history retention & local CLI scanning** | 一台机器 | 92 天，不扫描 | 设置机器保留用量历史记录的时间，以及它读取哪些智能体的历史记录。 |
 | **Model pricing overrides** | 您的在线机器 | 无 | 为模型设置您自己的价格（单位为美元/百万 token），或使用另一个模型的价格。 |
@@ -221,7 +221,7 @@ LeapMux 用于询问密码短语或密码的对话框需要 OpenSSH 8.5 或更�
 | 设置 | 适用范围 | 默认值 | 作用 |
 | --- | --- | --- | --- |
 | **Debug logging** | 账户 | 关闭 | 将详细消息写入浏览器或 LeapMux Desktop 的控制台。 |
-| **Trusted Worker keys** | 此设备 | 空 | 列出此设备信任其密钥的机器，以及每个密钥的 SHA-256 值。 |
+| **Trusted Worker keys** | 此设备 | 空 | 列出密钥受此设备信任的机器，以及每个密钥的 SHA-256 值。 |
 | **Reset all browser overrides** | 此设备 | 无 | 移除您在此设备上设置的覆盖值，并将此浏览器或应用的设置恢复为默认值。 |
 
 仅当您知道密钥更改的原因时，才从 **Trusted Worker keys** 中移除该密钥。请参阅[您的机器（Worker）](/docs/machines/workers/)。

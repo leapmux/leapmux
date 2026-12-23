@@ -156,7 +156,7 @@ Worker 会主动连接到您的 Hub，因此其容器不发布任何端口。
 | `{{< container-image browser >}}` | 包含浏览器的 Alpine Linux，大约多占用 1 GB |
 | `{{< container-image ubuntu-browser >}}` | 包含浏览器的 Ubuntu，大约多占用 1 GB |
 
-- **如需使用浏览器标签页，**\ 请为 Worker 使用包含浏览器的镜像。该镜像运行浏览器时不使用沙盒，因为普通容器无法使用沙盒。因此，有害页面能够以容器中 `leapmux` 账户的身份执行操作。请参阅 [Worker 上的浏览器支持](/docs/self-hosting/worker-browser/)。
+- **如需使用浏览器标签页，**\ 请为 Worker 使用包含浏览器的镜像。该镜像运行浏览器时不使用沙盒，因为普通容器无法使用沙盒。因此，恶意页面能够以容器中 `leapmux` 账户的身份执行操作。请参阅 [Worker 上的浏览器支持](/docs/self-hosting/worker-browser/)。
 - **`dev`** 是开发分支的最新构建，经常变化。
 - **稳定版**还带有 `latest`、`<version>` 和 `<major>` 标签。如需使用表中的其他镜像，请在标签后加上相应的后缀，例如 `latest-ubuntu`。在生产环境中，请使用 `<version>` 标签，这样只有在您主动选择时才会升级。在首个稳定版发布之前，只有 `dev`。
 
@@ -164,7 +164,7 @@ Worker 会主动连接到您的 Hub，因此其容器不发布任何端口。
 
 变量 `LEAPMUX_MODE` 是必需的，其值为 `hub`、`worker` 或 `dev`。所有其他选项和文件都与在主机上运行时相同。可以通过以下方式之一设置选项：
 
-- **作为变量：**\ 例如 `-e LEAPMUX_HUB_LOG_LEVEL=debug`。`hub` 和 `dev` 的前缀为 `LEAPMUX_HUB_`，`worker` 的前缀为 `LEAPMUX_WORKER_`。变量不能设置 `storage` 选项。
+- **通过环境变量：**\ 例如 `-e LEAPMUX_HUB_LOG_LEVEL=debug`。`hub` 和 `dev` 的前缀为 `LEAPMUX_HUB_`，`worker` 的前缀为 `LEAPMUX_WORKER_`。变量不能设置 `storage` 选项。
 - **在配置文件中：**\ 例如数据卷中的 `/home/leapmux/.config/leapmux/hub/hub.yaml`。请使用该文件设置外部数据库的地址。
 
 如需使用主机上的配置文件，请将以下选项添加到 `docker run`：
@@ -181,7 +181,7 @@ Worker 会主动连接到您的 Hub，因此其容器不发布任何端口。
 
 | 路径 | 保存的内容 |
 | --- | --- |
-| `/home/leapmux/.local/share/leapmux` | 数据库、加密密钥和 Worker 的身份 |
+| `/home/leapmux/.local/share/leapmux` | 数据库、加密密钥和 Worker 的身份信息 |
 | `/home/leapmux/.local/state/leapmux` | 日志、未完成的注册和其他 Worker 的密钥 |
 | `/home/leapmux/.config/leapmux` | 配置文件 |
 | `/home/leapmux/.cache/leapmux` | LeapMux 可以重新下载的内容 |
@@ -230,10 +230,10 @@ LeapMux 以 `leapmux` 账户运行，其 UID 为 1000，GID 为 1000。使用命
 - **不要使用只读的根文件系统。**\ LeapMux 会将新的 ID 写入 `/etc/passwd` 和 `/etc/group`。
 - **选择镜像未使用的 UID。**\ 例如，65534 属于 `nobody`。
 
-不要只指定 `--user 1001:1001` 或其他 UID，而不进行其他设置。镜像中没有对应的账户，因此 LeapMux 找不到主目录，容器会停止。
+不要单独使用 `--user 1001:1001` 或其他 UID。镜像中没有对应的账户，因此 LeapMux 找不到主目录，容器会停止。
 
 {{< callout type="warning" >}}
-如果使用 `--user root` 但未设置 `LEAPMUX_UID` 和 `LEAPMUX_GID`，LeapMux 和所有智能体都会在容器中以 `root` 身份运行。它们可以更改已挂载目录中的所有文件。如果智能体确实需要这样做，请将数据卷挂载到 `/root`，因为此时 LeapMux 会将其文件保存在那里。
+如果使用 `--user root` 但未设置 `LEAPMUX_UID` 和 `LEAPMUX_GID`，LeapMux 和所有智能体都会在容器中以 `root` 身份运行。它们可以更改已挂载目录中的所有文件。如果智能体确实需要以该身份运行，请将数据卷挂载到 `/root`，因为此时 LeapMux 会将其文件保存在那里。
 {{< /callout >}}
 
 ## 限制容器 {#restrict-the-container}

@@ -1,9 +1,9 @@
 ---
 title: "Browser auf einem Worker"
-description: "Bereiten Sie den Rechner eines Workers für Browser-Tabs vor: welcher Browser läuft, was jede Plattform benötigt, was Seiten erreichen und welche Limits gelten."
+description: "Bereiten Sie einen Worker für Browser-Tabs vor: welcher Browser läuft, was jede Plattform benötigt, was Seiten erreichen und welche Limits Sie setzen können."
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
 Ein [Browser-Tab](/docs/workspace/browser/) benötigt einen Browser auf seinem Worker. Der Worker lädt einen Browser herunter, wenn jemand den ersten Browser-Tab öffnet. Unter macOS und unter Windows (x64) müssen Sie deshalb nichts tun. Unter Linux benötigt der Browser außerdem Systembibliotheken, und ein Container benötigt ein Image mit einem Browser. Diese Seite zeigt, wie Sie einen solchen Rechner vorbereiten, was eine Seite erreichen kann und wie Sie Limits festlegen.
@@ -19,16 +19,16 @@ Der Worker führt niemals einen Chrome-, Chromium- oder Edge-Browser aus, den er
 
 ## Den Rechner vorbereiten {#prepare-the-machine}
 
-| Plattform | Was zu tun ist |
+| Plattform | Vorbereitung |
 | --- | --- |
-| macOS und Windows auf x64 | Nichts |
+| macOS und Windows (x64) | Nichts |
 | Debian und Ubuntu (x64 oder arm64) | Folgen Sie den Schritten unten |
 | Ein anderes Linux mit glibc, zum Beispiel Fedora | Installieren Sie die Abhängigkeiten des Chromium-Pakets der Distribution |
 | Alpine Linux | Führen Sie `apk add chromium` aus und legen Sie dann `--browser-executable /usr/bin/chromium` fest |
 | Ein Container | Verwenden Sie ein `-browser`-Image, siehe [Container](#containers) |
 | Jede andere Plattform | Installieren Sie Chromium oder Chrome und legen Sie dann `--browser-executable <path>` fest |
 
-Führen Sie unter Debian und Ubuntu diese Befehle auf dem Rechner des Workers aus, als der Benutzer, unter dem der Worker läuft:
+Führen Sie unter Debian und Ubuntu diese Befehle auf dem Rechner des Workers aus, und zwar mit dem Benutzerkonto, unter dem der Worker läuft:
 
 1. Laden Sie den Browser jetzt herunter, weil der nächste Schritt dessen Liste der Bibliotheken liest.
 
@@ -59,7 +59,7 @@ Ein Browser führt jede Seite in einer Sandbox aus, damit eine schädliche Seite
 Erlauben Sie die Sandbox mit einem AppArmor-Profil für den Browser. Die Anleitung von Chromium, [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md), beschreibt das Profil. Der Pfad des Browsers enthält dessen Version. Schreiben Sie das Profil deshalb für alle Versionen unter `~/.cache/leapmux/browser/chrome/`.
 
 {{< callout type="warning" >}}
-**Deaktivieren Sie die Sandbox nicht, um sich diese Arbeit zu sparen.** Ohne die Sandbox kann eine schädliche Seite einen Fehler des Browsers ausnutzen, um Befehle als der Benutzer des Workers auszuführen. Sie kann dann den Code und die Zugangsdaten dieses Benutzers lesen. Verwenden Sie `--browser-no-sandbox` nur in einem Container oder dort, wo die Sandbox nicht laufen kann.
+**Deaktivieren Sie die Sandbox nicht, um sich diese Arbeit zu sparen.** Ohne die Sandbox kann eine schädliche Seite einen Fehler des Browsers ausnutzen, um Befehle mit den Rechten des Worker-Benutzers auszuführen. Sie kann dann den Code und die Zugangsdaten dieses Benutzers lesen. Verwenden Sie `--browser-no-sandbox` nur in einem Container oder dort, wo die Sandbox nicht laufen kann.
 {{< /callout >}}
 
 ### Container {#containers}
@@ -90,11 +90,11 @@ Eine Seite erreicht, was ihr Worker erreicht, weil jede Verbindung auf dem Worke
 - **Erlaubt:** `localhost` des Workers, das private Netzwerk des Workers und das Internet.
 - **Abgelehnt:** Link-Local-Adressen, zu denen die Metadatenadresse von Cloud-Anbietern (`169.254.169.254`) gehört, die Namen dieser Metadatendienste und Multicast-Adressen.
 
-Eine Seite kann deshalb einen internen Dienst öffnen, der keine Anmeldung hat. Betreiben Sie einen Worker in einem Netzwerk, in dem die Agents und ihre Seiten alles verwenden dürfen, was sie erreichen können.
+Eine Seite kann deshalb einen internen Dienst öffnen, der keine Anmeldung erfordert. Betreiben Sie einen Worker in einem Netzwerk, in dem die Agents und ihre Seiten alles verwenden dürfen, was sie erreichen können.
 
 Drei weitere Regeln gelten für jeden Browser-Tab:
 
-- **Ein Name behält seine Art von Adresse.** Wenn ein öffentlicher Name später auf `localhost` oder auf das private Netzwerk zeigt, lehnt der Worker die Verbindung ab. Dies verhindert einen Angriff, der als DNS-Rebinding bekannt ist.
+- **Ein Name darf die Art seiner Adresse nicht wechseln.** Wenn ein öffentlicher Name später auf `localhost` oder auf das private Netzwerk zeigt, lehnt der Worker die Verbindung ab. Dies verhindert einen Angriff, der als DNS-Rebinding bekannt ist.
 - **Kein UDP:** Der Browser verwendet weder QUIC noch UDP-Verbindungen für WebRTC.
 - **Kein eigener Datenverkehr:** Der Worker deaktiviert die Anfragen, die Chrome for Testing von sich aus an Google sendet.
 
@@ -106,11 +106,11 @@ Der Proxy, nicht der Worker, löst jeden Namen in eine Adresse auf. Der Worker k
 
 ### Das Netzwerk eines anderen Workers {#the-network-of-another-worker}
 
-Ein Benutzer kann den Browser auf einem Worker ausführen und dessen Verbindungen von einem anderen Worker desselben Benutzers aus senden. Der andere Worker wendet dann die Regeln dieses Abschnitts an. Er benötigt keinen Browser, und `--browser-enabled=false` auf dem anderen Worker verhindert diese Verwendung nicht.
+Ein Benutzer kann den Browser auf einem Worker ausführen und die Verbindungen des Browsers von einem anderen Worker desselben Benutzers aus aufbauen. Der andere Worker wendet dann die Regeln dieses Abschnitts an. Er benötigt keinen Browser, und `--browser-enabled=false` auf dem anderen Worker verhindert diese Verwendung nicht.
 
 ## Was ein Browser verbraucht {#what-a-browser-uses}
 
-Ein einziger Browser bedient alle Browser-Tabs eines Workers. Er startet, wenn jemand einen Tab öffnet, und stoppt, wenn 15 Minuten lang kein Tab verwendet wird. Als grober Richtwert verbrauchen 16 Tabs etwa 1,3 GB Arbeitsspeicher.
+Ein einziger Browser bedient alle Browser-Tabs eines Workers. Er startet, wenn jemand einen Tab öffnet, und stoppt, wenn 15 Minuten lang kein Tab verwendet wird. Als grober Richtwert gilt: 16 Tabs verbrauchen etwa 1,3 GB Arbeitsspeicher.
 
 - **Die Anzahl der Tabs:** Der Worker erlaubt 16 Browser-Tabs. Er zählt einen Tab ab dessen erster Verwendung nach dem Start des Workers, bis der Tab geschlossen wird, auch wenn dessen Browser gestoppt ist.
 - **Aufzeichnungen:** Alle Aufzeichnungen eines Workers belegen höchstens 500 MB. Sie können dieses Limit nicht ändern.
@@ -132,9 +132,9 @@ Unter Linux und Windows hat der Browser bei keinem dieser Werte ein Fenster. Auf
 
 Ein Browser-Tab zeigt **This Worker cannot run a browser** (dieser Worker kann keinen Browser ausführen) mit dem Grund. Die häufigsten Gründe sind:
 
-- **„Chrome for Testing needs libraries that this system lacks“ (dem System fehlen Bibliotheken):** Führen Sie den Befehl aus dem Tab oder Schritt 2 von [Den Rechner vorbereiten](#prepare-the-machine) aus.
+- **„Chrome for Testing needs libraries that this system lacks“ (dem System fehlen Bibliotheken):** Führen Sie den im Tab angezeigten Befehl oder Schritt 2 von [Den Rechner vorbereiten](#prepare-the-machine) aus.
 - **Ein Text über AppArmor und `kernel.apparmor_restrict_unprivileged_userns=1`:** Siehe [Die Sandbox unter Ubuntu 23.10 und neuer](#the-sandbox-on-ubuntu-2310-and-later).
-- **„The browser refuses to run as root with its sandbox“ (der Browser läuft mit Sandbox nicht als root):** Führen Sie den Worker als einen anderen Benutzer als `root` aus.
+- **„The browser refuses to run as root with its sandbox“ (der Browser läuft mit Sandbox nicht als root):** Führen Sie den Worker unter einem anderen Benutzer als `root` aus.
 - **„No browser is installed, and --browser-download=false forbids the download“ (kein Browser ist installiert, und der Download ist verboten):** Führen Sie `leapmux daemon worker browser install` aus oder legen Sie `--browser-executable` fest.
 - **Die Schaltfläche New Browser ist deaktiviert:** Zeigen Sie mit der Maus darauf, um den Grund zu lesen. LeapMux deaktiviert sie nur, wenn kein Worker, der online ist, einen Browser ausführen kann.
 

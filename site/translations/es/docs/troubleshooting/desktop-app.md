@@ -14,11 +14,11 @@ La **pantalla de inicio** es la primera pantalla de LeapMux Desktop, con las tar
 
 La pantalla de inicio muestra la tarjeta **Full Disk Access required**, y no puede hacer clic en **Connect**.
 
-En modo Solo, LeapMux Desktop ejecuta sus agentes en este Mac y muestra las carpetas de su carpeta personal. macOS bloquea algunas de estas carpetas hasta que usted concede acceso a LeapMux Desktop.
+En modo Solo, LeapMux Desktop ejecuta sus agentes en este Mac y muestra las carpetas de su carpeta personal. macOS bloquea algunas de estas carpetas hasta que usted conceda acceso a LeapMux Desktop.
 
 1. En la tarjeta, haga clic en **Open System Settings**. Se abre la página de acceso total al disco (Full Disk Access).
 2. Active **LeapMux Desktop** en la lista.
-3. Vuelva a LeapMux Desktop. Se reinicia por sí solo un momento después, y **Connect** funciona.
+3. Vuelva a LeapMux Desktop. Se reinicia automáticamente un momento después, y **Connect** funciona.
 
 No necesita este acceso para **Distributed**, porque en ese caso sus agentes se ejecutan en otras máquinas. La excepción es el ajuste **Run local Worker on this device**, que también ejecuta agentes en este Mac. Si falta el acceso, **Preferences → Desktop** muestra una advertencia con el botón **Open Settings**. Después de conceder el acceso, salga de LeapMux Desktop y vuelva a abrirlo.
 
@@ -69,7 +69,7 @@ Al cerrar la ventana, se cierra LeapMux Desktop, y los agentes que ejecuta se de
 
 A partir de ese momento, cerrar la ventana solo la oculta. Para volver a verla, seleccione **Show LeapMux** en el menú del icono.
 
-Sus conversaciones no se han perdido. Abra LeapMux Desktop y seleccione la pestaña del agente. LeapMux no repite un turno que quedó interrumpido. Si ve **Resume** encima del composer, que es el cuadro de mensaje del chat, haga clic en ese botón. Después, envíe un mensaje como “Continúe donde se detuvo”. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) enumera todos los demás casos, como la suspensión y el cierre de sesión.
+Sus conversaciones no se han perdido. Abra LeapMux Desktop y seleccione la pestaña del agente. LeapMux no repite un turno que quedó interrumpido. Si ve **Resume** encima del composer, que es el campo de mensaje del chat, haga clic en ese botón. Después, envíe un mensaje como “Continúe donde se detuvo”. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) enumera todos los demás casos, como la suspensión y el cierre de sesión.
 
 ## El icono de la bandeja no aparece en Linux {#the-tray-icon-does-not-appear-on-linux}
 

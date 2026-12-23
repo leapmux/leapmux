@@ -1,12 +1,12 @@
 ---
 title: "管理 workspace"
-description: "创建 workspace，查找需要您处理的标签页，固定仓库，归档或删除旧工作，并在多台设备上使用同一个 workspace。"
+description: "创建 workspace，查找需要您处理的标签页，固定仓库，归档或删除旧的工作内容，并在多台设备上使用同一个 workspace。"
 type: docs
 weight: 1
 source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 ---
 
-一个 **workspace** 包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。本页介绍如何创建 workspace、如何在其中查找标签页，以及如何处理旧工作。
+一个 **workspace** 包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。本页介绍如何创建 workspace、如何在其中查找标签页，以及如何归档或删除旧的工作内容。
 
 界面一次显示一个 workspace。其他 workspace 中的智能体和终端会继续运行。每个 workspace 都属于您的账户，无法与他人共享。
 
@@ -14,7 +14,7 @@ source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 
 1. 在左侧边栏中，打开 **Workspaces** 旁的 **`⋯`** 菜单。
 2. 选择 **New Workspace…**，或按 `⌥⌘N` / `Ctrl+Alt+N`。
-3. 保留建议的标题，或输入自己的标题。[Hub](/docs/getting-started/how-it-works/) 可以读取标题，因此请勿在其中填写机密信息或私有路径。
+3. 保留建议的标题，或输入自己的标题。[Hub](/docs/getting-started/how-it-works/) 可以读取标题，因此请勿在其中填写机密信息或不宜公开的路径。
 4. 点击 **Create**。
 
 新的 workspace 随即打开，并显示 launcher。您可以在这个表单中[打开第一个标签页](/docs/workspace/open-a-tab/)。
@@ -24,7 +24,7 @@ source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 还有两种更快捷的方式：
 
 - **从 launcher 创建：**\ 没有打开的 workspace 时，LeapMux 会在 **Start a Workspace** 标题下显示 launcher。在其中打开标签页。LeapMux 会创建 workspace，并使用三个随机单词作为标题。
-- **在仓库中创建：**\ 在同一菜单的 **New Workspace In** 下选择仓库，然后点击 **Create**。launcher 随即打开并选定该文件夹，同时采用您上次在那里使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。该菜单最多列出八个由已打开的标签页使用的仓库。
+- **在仓库中创建：**\ 在同一菜单的 **New Workspace In** 下选择仓库，然后点击 **Create**。launcher 随即打开并选定该文件夹，同时采用您上次在那里使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。该菜单会列出已打开标签页正在使用的仓库，最多八个。
 
 ## 在侧边栏中定位 {#find-your-way-in-the-sidebar}
 
@@ -34,7 +34,7 @@ source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 - 不使用 Git 的**文件夹**显示其路径。
 - **Viewers** 包含不属于任何文件夹的标签页，例如图片。
 
-{{< screenshot src="sidebar-workspaces" alt="左侧边栏，其中有三个 workspace（一个已展开，包含三个 checkout 及其标签页）、Archived 分区、两个 Worker 和 Usage 分区" caption="每个 workspace 都在标签页所用的仓库和分支下方列出这些标签页。" >}}
+{{< screenshot src="sidebar-workspaces" alt="左侧边栏，其中有三个 workspace（一个已展开，包含三个 checkout 及其标签页）、Archived 分区、两个 Worker 和 Usage 分区" caption="每个 workspace 都会在仓库和分支下方列出使用它们的标签页。" >}}
 
 对勾标记表示您正在查看的标签页。workspace 行末尾的数字是其中已打开标签页的数量。
 
@@ -53,15 +53,15 @@ source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 
 ## 查看哪些标签页需要您处理 {#see-which-tabs-need-you}
 
-LeapMux 在 **Workspaces** 标题下方显示最新动态列表。该列表涵盖所有未归档的 workspace，最紧急的项目排在最前面：
+LeapMux 在 **Workspaces** 标题下方显示最新动态列表。该列表涵盖所有未归档的 workspace，最紧急的条目排在最前面：
 
 1. 正在等待权限、回答或计划批准的智能体。
 2. 错误，以及已结束的终端。
 3. 已完成的轮次，以及终端中的新活动。轮次是指智能体从收到您的消息到给出最后一条回复所做的工作。
 
-点击某个项目可以转到其标签页，按 `⇧⌘A` / `Ctrl+Shift+A` 可以转到下一个。列表显示两个项目。点击 **Show N More** 可以查看其余项目。
+点击某个条目可以转到其标签页，按 `⇧⌘A` / `Ctrl+Shift+A` 可以转到下一个。列表显示两个条目。点击 **Show N More** 可以查看其余条目。
 
-请求会一直保留在列表中，直到您作出回答或智能体将其取消。如需移除其他项目，请点击 **×**。当列表中的项目超过两个时，点击 **Clear Done** 可以移除第三组的所有项目。
+请求会一直保留在列表中，直到您作出回应或智能体将其取消。如需移除其他条目，请点击 **×**。当列表中的条目超过两个时，点击 **Clear Done** 可以移除第三组的所有条目。
 
 如果标签页正显示在您的屏幕上，列表不会显示其错误或动态。列表也不会显示[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)已完成的轮次。
 
@@ -90,7 +90,7 @@ LeapMux 在 **Workspaces** 标题下方显示最新动态列表。该列表涵�
 
 ## 归档或删除 workspace {#archive-or-delete-a-workspace}
 
-如果希望保留 workspace 的对话记录，请将其归档。如果不再需要对话记录，请将其删除。
+如果希望保留 workspace 的对话记录，请归档该 workspace。如果不再需要对话记录，请删除该 workspace。
 
 | | **Archive** | **Delete** |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ workspace 的删除操作无法撤销。
 
 如需在手机或其他电脑上打开这台电脑的 workspace，请参阅[使用手机或其他电脑](/docs/machines/phone-and-other-devices/)。
 
-LeapMux 只在您上次使用的窗口中播放轮次结束提示音。网页浏览器中的每个标签页和每个桌面应用窗口都算作一个窗口，无论其中显示哪个 workspace。如需让某台设备保持静音，请在该设备上执行以下步骤：
+LeapMux 只在您最后使用的窗口中播放轮次结束提示音。网页浏览器中的每个标签页和每个桌面应用窗口都算作一个窗口，无论其中显示哪个 workspace。如需让某台设备保持静音，请在该设备上执行以下步骤：
 
 1. 打开 **Preferences → Notifications**。
 2. 点击 **Turn-end sound** 旁的 **Account default**，然后选择 **Override on This Device**。如果不执行此步骤，您接下来的选择会应用于所有设备。
@@ -146,14 +146,14 @@ LeapMux 创建 workspace 时，与 Hub 的连接可能会中断。即使对话�
 
 如果 workspace 打开后没有布局，请点击 **Retry Load**。
 
-### 固定的位置显示警告 {#a-pinned-location-shows-a-warning}
+### 已固定的位置显示警告 {#a-pinned-location-shows-a-warning}
 
 将鼠标指针停留在该行上，可以查看保存的路径和原因。然后使用该行的菜单。
 
 | 标签 | 含义 | 处理方法 |
 | --- | --- | --- |
 | **Missing** | 文件夹不在保存的路径中。 | 将文件夹放回原处，然后选择 **Retry**。 |
-| **Inaccessible** | LeapMux 无法读取该文件夹。 | 更正权限，然后选择 **Retry**。 |
+| **Inaccessible** | LeapMux 无法读取该文件夹。 | 修正权限，然后选择 **Retry**。 |
 | **Replaced** | 该路径中是另一个文件夹或仓库。 | 在那里打开标签页，固定新的行，并取消固定旧的行。 |
 
 即使机器处于离线状态，也可以取消固定对应的行。如果 workspace 显示 **Retry Pin Change** 按钮，则说明 Hub 未确认您上次的固定或取消固定操作。点击该按钮可以重新发送。

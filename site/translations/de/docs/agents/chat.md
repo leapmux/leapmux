@@ -6,16 +6,16 @@ weight: 2
 source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
 ---
 
-Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit lesen und wie Sie seine Einstellungen ändern.
+Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
 
-{{< screenshot src="coding-agent-chat" alt="Ein Agent-Tab mit dem Diff einer Go-Datei, darunter ein Testbefehl, über dem Composer eine Genehmigungsanfrage mit den Schaltflächen Deny und Allow und die Statusleiste mit Branch, Modell, Denkaufwand und Modus" caption="Ein Agent hat eine Datei geändert und fragt nun, bevor er die Tests ausführt." >}}
+{{< screenshot src="coding-agent-chat" alt="Ein Agent-Tab mit dem Diff einer Go-Datei, darunter ein Testbefehl, über dem Composer eine Genehmigungsanfrage mit den Schaltflächen Deny und Allow und die Statusleiste mit Branch, Modell, Denkaufwand und Modus" caption="Ein Agent hat eine Datei geändert und fragt nun nach, bevor er die Tests ausführt." >}}
 
 ## Eine Nachricht senden {#send-a-message}
 
 Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ein und drücken Sie `⌘Enter` / `Ctrl+Enter` oder klicken Sie auf **Send**. Der Agent beginnt einen Durchgang, also die Arbeit von Ihrer Nachricht bis zu seiner letzten Antwort.
 
 - Der Composer formatiert Markdown während der Eingabe, zum Beispiel `**bold**`, Listen und Codeblöcke. `Enter` beginnt eine neue Zeile.
-- Wenn Sie mit `Enter` allein senden möchten, öffnen Sie das Menü **+** des Composers und schalten Sie **Send with ⌘⏎** aus (**Send with Ctrl+⏎** unter Windows und Linux). Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tasten des Composers auf.
+- Wenn Sie mit `Enter` allein senden möchten, öffnen Sie das Menü **+** des Composers und schalten Sie **Send with ⌘⏎** aus (**Send with Ctrl+⏎** unter Windows und Linux). Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkombinationen des Composers auf.
 - Eine Nachricht, die mit `/` beginnt, führt einen Befehl des Agents aus. Zwei Befehle funktionieren bei jedem Agent: `/clear` startet im selben Tab eine neue Sitzung mit leerem Kontext, und `/compact` weist den Agent an, die Unterhaltung zusammenzufassen, um Kontext freizugeben. Die früheren Nachrichten bleiben im Chat erhalten.
 
 Sie können auch eine Nachricht senden, während der Agent arbeitet. Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agents/input-queue/) erklärt, wann der Agent sie liest.
@@ -48,13 +48,13 @@ Eine Unterbrechung hält auch die Warteschlange des Agents an, damit keine warte
 
 Wenn der Agent weiterarbeitet, klicken Sie noch einmal auf **Interrupt**. Wenn das nicht hilft, [starten Sie den Agent neu](/docs/agents/restart-and-fork/). Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) vergleicht eine Unterbrechung mit den anderen Möglichkeiten, einen Agent zu stoppen.
 
-## Lesen, was der Agent tut {#read-what-the-agent-does}
+## Nachvollziehen, was der Agent tut {#read-what-the-agent-does}
 
-Der Chat zeigt jede Nachricht des Agents und jeden Tool-Aufruf mit seinem Ergebnis: Befehle, geänderte Dateien, Suchen und Webseiten. Eine geänderte Datei erscheint als Diff, den Sie zwischen einer einspaltigen und einer zweispaltigen Ansicht umschalten können.
+Der Chat zeigt jede Nachricht des Agents und jeden Tool-Aufruf mit seinem Ergebnis: Befehle, geänderte Dateien, Suchen und Webseiten. Eine geänderte Datei erscheint als Diff, bei dem Sie zwischen einer einspaltigen und einer zweispaltigen Ansicht umschalten können.
 
 Zeigen Sie auf eine Nachricht oder einen Tool-Aufruf, um die Schaltflächen dafür zu sehen, oder klicken Sie mit der rechten Maustaste darauf, um ein Menü zu öffnen:
 
-- **Expand** zeigt eine lange Ausgabe vollständig, die zunächst eingeklappt ist.
+- **Expand** zeigt eine lange, zunächst eingeklappte Ausgabe vollständig an.
 - **Quote** fügt den Text in den Composer ein, damit Sie darauf antworten können.
 - **Copy Markdown** kopiert den Text einer Nachricht.
 - **Copy Raw JSON** kopiert die Originaldaten des Agents.
@@ -69,7 +69,7 @@ Sie können einen Agent bitten, im Chat ein Diagramm oder eine Tabelle zu erstel
 
 ## Ziele, To-dos und Subagents verfolgen {#follow-goals-to-dos-and-subagents}
 
-Zwei Abschnitte der rechten Seitenleiste zeigen die Arbeit des aktiven Agents. Jeder Abschnitt erscheint, wenn es darin etwas zu sehen gibt. Während der Agent arbeitet, zeigt auch das Ende des Chats Zähler an, zum Beispiel `2 background tasks`. Klicken Sie auf einen Zähler, um dieselbe Liste zu sehen.
+Zwei Abschnitte der rechten Seitenleiste zeigen die Arbeit des aktiven Agents. Jeder Abschnitt erscheint, wenn es darin etwas zu sehen gibt. Während der Agent arbeitet, erscheinen auch am Ende des Chats Zähler, zum Beispiel `2 background tasks`. Klicken Sie auf einen Zähler, um dieselbe Liste zu sehen.
 
 {{< screenshot src="agent-goals-subagents" alt="Der Abschnitt Goals & To-dos mit der Schaltfläche Set a Goal, einem To-do in Arbeit, einem offenen To-do und einem erledigten To-do" caption="Goals & To-dos zeigt den Plan des Agents, während er arbeitet." >}}
 

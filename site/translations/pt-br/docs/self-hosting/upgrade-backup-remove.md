@@ -10,7 +10,7 @@ Esta página mostra como salvar os dados de um Hub, como instalar uma nova vers�
 
 Os exemplos usam um Hub que roda como [um serviço](/docs/self-hosting/services/), com os diretórios padrão e SQLite. Faça login com a conta que roda o Hub, e não como `root`. Para o Docker, consulte [a seção sobre contêineres](#containers).
 
-Se essa conta não puder usar `sudo`, como ocorre depois do guia [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/), rode cada comando `sudo` desta página com outra conta. Com essa outra conta, rode também `sudo reboot` em vez de `leapmux daemon hub start` e `leapmux daemon hub restart`. O Hub então [é iniciado com o servidor](/docs/self-hosting/services/#everyday-commands).
+Se essa conta não puder usar `sudo`, como ocorre depois do guia [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/), rode cada comando `sudo` desta página com outra conta. Com essa outra conta, rode também `sudo reboot` em vez de `leapmux daemon hub start` e `leapmux daemon hub restart`. Com isso, o Hub [é iniciado com o servidor](/docs/self-hosting/services/#everyday-commands).
 
 ## Fazer backup de um Hub {#back-up-a-hub}
 
@@ -31,7 +31,7 @@ cp ~/.local/share/leapmux/hub/encryption.key ~/leapmux-backup/
 Criptografe o diretório e mantenha-o em outra máquina. Quem tiver os dois arquivos poderá ler tudo o que o Hub criptografa.
 
 {{< callout type="warning" >}}
-Não copie `hub.db` com `cp` enquanto o Hub está em execução. [O SQLite ainda pode ter alterações em outros arquivos](https://www.sqlite.org/howtocorrupt.html), e a cópia pode ficar corrompida. Use o comando acima ou interrompa o Hub primeiro.
+Não copie `hub.db` com `cp` enquanto o Hub está em execução. [O SQLite ainda pode ter alterações em outros arquivos](https://www.sqlite.org/howtocorrupt.html), e a cópia pode ficar corrompida. Use o comando acima ou pare o Hub primeiro.
 {{< /callout >}}
 
 - **PostgreSQL ou MySQL:** Use a ferramenta do banco de dados, como `pg_dump` ou `mysqldump`, e copie `encryption.key` ao mesmo tempo.
@@ -55,7 +55,7 @@ sqlite3 ~/.local/share/leapmux/worker/worker.db ".backup $HOME/leapmux-backup/wo
 cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
-Proteja os dois arquivos. `credentials.json` pode agir como este Worker, e `worker.db` não é criptografado. Os seus repositórios e os logins dos seus agentes não estão neste backup.
+Proteja os dois arquivos. Quem tem `credentials.json` pode se passar por este Worker, e `worker.db` não é criptografado. Os seus repositórios e os logins dos seus agentes não estão neste backup.
 
 Alguns Workers mantêm esses arquivos em outro diretório:
 
@@ -66,7 +66,7 @@ Alguns Workers mantêm esses arquivos em outro diretório:
 
 Você pode restaurar no mesmo servidor ou em um novo. Em um novo servidor, primeiro [instale o LeapMux e escreva o arquivo de configuração](/docs/guides/host-a-hub/). Não crie um administrador e não inicie o Hub.
 
-1. No mesmo servidor, interrompa o Hub e mova os arquivos antigos para outro local. Isso também remove `hub.db-wal` e `hub.db-shm`, que pertencem ao banco de dados antigo:
+1. No mesmo servidor, pare o Hub e mova os arquivos antigos para outro local. Isso também remove `hub.db-wal` e `hub.db-shm`, que pertencem ao banco de dados antigo:
 
    ```bash
    leapmux daemon hub stop
@@ -96,7 +96,7 @@ Copie somente esses arquivos, e não um diretório de dados inteiro de outra con
 - **Um Worker que você registrou depois do backup:** O Hub restaurado não o conhece e o recusa com `HTTP 401`. [Remova o registro antigo dele e registre-o novamente](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 - **`another Hub is already running`:** O backup foi feito há menos de 30 segundos. Aguarde e inicie o Hub novamente.
 
-Para restaurar um Worker, interrompa-o, mova os arquivos `worker.db*` antigos para outro local, copie `credentials.json` e `worker.db` para o diretório de dados dele e inicie-o. Nunca use o mesmo `credentials.json` em duas máquinas.
+Para restaurar um Worker, pare-o, mova os arquivos `worker.db*` antigos para outro local, copie `credentials.json` e `worker.db` para o diretório de dados dele e inicie-o. Nunca use o mesmo `credentials.json` em duas máquinas.
 
 ## Atualizar {#upgrade}
 
@@ -104,7 +104,7 @@ Para restaurar um Worker, interrompa-o, mova os arquivos `worker.db*` antigos pa
 Primeiro, faça backup do Hub e dos Workers e guarde o programa antigo. Enquanto o LeapMux estiver em pré-lançamento, uma nova versão pode alterar a estrutura do banco de dados sem converter os dados existentes. Nesse caso, o programa antigo e o backup são a única maneira de voltar.
 {{< /callout >}}
 
-O LeapMux não garante que versões diferentes funcionem juntas. Atualize primeiro o Hub e, em seguida, todos os Workers dele, sem uma pausa longa. Uma reinicialização do Hub não interrompe os seus agentes. Uma reinicialização de um Worker interrompe os agentes e os shells nessa máquina. Depois disso, os agentes são iniciados novamente, mas um turno que a reinicialização interrompeu não continua.
+O LeapMux não garante que versões diferentes funcionem juntas. Atualize primeiro o Hub e, em seguida, todos os Workers dele, sem uma pausa longa. Uma reinicialização do Hub não encerra os seus agentes. Uma reinicialização de um Worker encerra os agentes e os shells nessa máquina. Depois disso, os agentes são iniciados novamente, mas um turno que a reinicialização interrompeu não continua.
 
 Siga estas etapas no servidor do Hub e, depois, em cada Worker, com `worker` em vez de `hub`:
 
@@ -147,7 +147,7 @@ O serviço se lembra do caminho completo do programa. Com o script de instalaç�
 - **O programa salvo não existe mais:** O LeapMux informa isso, mostra o serviço alterado e pede confirmação. Digite `y`. A partir daí, o serviço roda o programa que você usou para este comando. Uma inicialização no login ou com o sistema não pode fazer essa alteração, portanto rode `restart` logo após a atualização.
 - **O programa salvo ainda existe:** O serviço o mantém, para que uma versão de teste nunca assuma o seu serviço. O LeapMux exibe os dois caminhos e o comando que faz a troca.
 
-Para trocar, interrompa o serviço e rode `enable` e `start` com o novo programa. Por exemplo, com a nova versão em `/opt/leapmux-new`:
+Para trocar, pare o serviço e rode `enable` e `start` com o novo programa. Por exemplo, com a nova versão em `/opt/leapmux-new`:
 
 ```bash
 leapmux daemon hub stop
@@ -164,7 +164,7 @@ leapmux daemon hub stop
 
 Quando a nova versão não funcionar, restaure o programa antigo e o backup:
 
-1. Interrompa o serviço com `leapmux daemon hub stop`.
+1. Pare o serviço com `leapmux daemon hub stop`.
 2. Coloque o programa antigo de volta:
 
    ```bash
@@ -225,13 +225,13 @@ A etapa 4 exclui as contas, os workspaces, as chaves e as conversas desta instâ
    leapmux daemon hub status
    ```
 
-2. Interrompa o LeapMux:
+2. Pare o LeapMux:
 
    ```bash
    leapmux daemon hub stop
    ```
 
-   No caso de um Worker, use `worker` em vez de `hub` em cada comando. Depois de interrompê-lo, remova-o também do Hub dele com `leapmux daemon worker deregister`.
+   No caso de um Worker, use `worker` em vez de `hub` em cada comando. Depois de pará-lo, remova-o também do Hub dele com `leapmux daemon worker deregister`.
 
 3. Remova o serviço:
 
@@ -239,7 +239,7 @@ A etapa 4 exclui as contas, os workspaces, as chaves e as conversas desta instâ
    leapmux daemon hub disable
    ```
 
-   Um serviço que é iniciado com o computador precisa de `sudo` nesta etapa. Se a conta não tiver esse direito, primeiro rode `sudo usermod -aG sudo leapmux` com outra conta. Em seguida, faça login novamente com a conta do Hub, porque uma sessão de login mantém os direitos antigos.
+   Um serviço que é iniciado com o computador precisa de `sudo` nesta etapa. Se a conta não tiver essa permissão, primeiro rode `sudo usermod -aG sudo leapmux` com outra conta. Em seguida, faça login novamente com a conta do Hub, porque uma sessão de login mantém as permissões antigas.
 
 4. Exclua o diretório de dados e o diretório de estado. Por padrão, eles são `~/.local/share/leapmux/<mode>` e `~/.local/state/leapmux/<mode>`. Se você escolheu outro diretório de dados, o diretório de estado é o que está acima de `logs/` no caminho da etapa 1.
 5. Quando nenhuma outra instância os utilizar, exclua os arquivos de configuração em `~/.config/leapmux`, os downloads em `~/.cache/leapmux` e o programa: `sudo rm /usr/local/bin/leapmux /usr/local/bin/lmx`.

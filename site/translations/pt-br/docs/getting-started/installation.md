@@ -1,12 +1,12 @@
 ---
 title: "Instalar o LeapMux"
-description: "Instale o LeapMux Desktop ou o comando leapmux no macOS, no Windows e no Linux. Veja os requisitos, a primeira abertura, a atualização e a remoção."
+description: "Instale o LeapMux Desktop ou o comando leapmux no macOS, no Windows e no Linux. Veja os requisitos e como abri-lo pela primeira vez, atualizá-lo e removê-lo."
 type: docs
 weight: 3
 source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 ---
 
-Esta página apresenta todas as formas de instalar o LeapMux em um computador. Para instalá-lo e iniciar seus primeiros agentes imediatamente, siga a página [Início rápido](/docs/getting-started/quick-start/).
+Esta página apresenta todas as formas de instalar o LeapMux em um computador. Para instalá-lo e iniciar seus primeiros agentes imediatamente, siga as instruções da página [Início rápido](/docs/getting-started/quick-start/).
 
 - **LeapMux Desktop:** um aplicativo com janela própria. Escolha-o para o computador em que você trabalha.
 - **O comando `leapmux`:** O LeapMux roda em segundo plano, e você o usa em um navegador web. Escolha-o para um servidor ou para um computador em que os agentes precisam rodar sem um aplicativo aberto.
@@ -117,11 +117,11 @@ Depois, inicie o LeapMux e responda às duas perguntas dele:
 leapmux up
 ```
 
-A página [Início rápido](/docs/getting-started/quick-start/#install-and-open-leapmux) explica as perguntas e a primeira visita no navegador. Para um servidor usado por várias pessoas, continue em [Escolher um tipo de instalação](/docs/getting-started/choose-a-setup/#a-team).
+A página [Início rápido](/docs/getting-started/quick-start/#install-and-open-leapmux) explica as perguntas e o primeiro acesso pelo navegador. Para um servidor usado por várias pessoas, continue em [Escolher um tipo de instalação](/docs/getting-started/choose-a-setup/#a-team).
 
 ## Atualizar {#update}
 
-O LeapMux não se atualiza sozinho. Uma atualização interrompe os agentes que estão trabalhando naquele momento. Seus workspaces e suas conversas normalmente são mantidos.
+O LeapMux não se atualiza sozinho. Uma atualização encerra os agentes que estão trabalhando naquele momento. Seus workspaces e suas conversas normalmente são mantidos.
 
 {{< callout type="warning" >}}
 O LeapMux é um software em pré-lançamento, e uma nova versão pode não conseguir ler o banco de dados da versão antiga. Se você precisa das suas conversas, encerre o LeapMux ou rode `leapmux down` e copie a pasta `~/.local/share/leapmux/solo` antes da atualização. No Windows, a pasta é `%LOCALAPPDATA%\leapmux\data\solo`.

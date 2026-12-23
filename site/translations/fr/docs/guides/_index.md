@@ -1,6 +1,6 @@
 ---
 title: "Guides"
-description: "Des tâches de bout en bout : agents en parallèle, relecture, correction d’une page, test du travail combiné, agents en CI, Hub à héberger, application à créer."
+description: "Guides complets : agents en parallèle, relecture, correction de page, test du travail combiné, agents en CI, hébergement d’un Hub, création d’une application."
 type: docs
 weight: 2
 sidebar:
@@ -16,7 +16,7 @@ Chaque guide décrit une tâche du début à la fin. Si vous n’avez pas encore
   {{< card link="/docs/guides/parallel-agents/" title="Exécuter des agents en parallèle" icon="view-grid" subtitle="Répartissez une tâche entre deux agents, chacun dans son propre worktree, et fusionnez les résultats." >}}
   {{< card link="/docs/guides/review-a-change/" title="Relire une modification et envoyer des commentaires" icon="document-text" subtitle="Lisez le diff, renvoyez certaines lignes avec un commentaire et validez la modification dans un commit." >}}
   {{< card link="/docs/guides/fix-a-page-element/" title="Désigner un élément de page pour le corriger" icon="globe-alt" subtitle="Dans votre serveur de développement, cliquez sur l’élément qui pose problème et envoyez-le à l’agent." >}}
-  {{< card link="/docs/guides/second-opinion-review/" title="Demander un deuxième avis" icon="users" subtitle="Faites relire la modification par un agent d’une autre entreprise." >}}
+  {{< card link="/docs/guides/second-opinion-review/" title="Demander un deuxième avis" icon="users" subtitle="Faites relire la modification par un agent d’un autre fournisseur." >}}
   {{< card link="/docs/guides/verify-parallel-work/" title="Vérifier le travail mené en parallèle avant de fusionner" icon="check-circle" subtitle="Testez les modifications combinées de plusieurs branches, sans modifier vos branches." >}}
 {{< /cards >}}
 

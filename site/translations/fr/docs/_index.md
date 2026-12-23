@@ -1,6 +1,6 @@
 ---
 title: "Documentation"
-description: "Exécutez vos premiers agents avec LeapMux, puis trouvez la page de votre prochaine tâche : machines, ligne de commande, serveur d’équipe ou problème à résoudre."
+description: "Exécutez vos premiers agents avec LeapMux, puis trouvez la page de votre prochaine tâche : autres machines, ligne de commande, serveur d’équipe ou dépannage."
 type: docs
 weight: 1
 toc: false
@@ -13,7 +13,7 @@ LeapMux exécute plusieurs agents de programmation côte à côte sur des ordina
   {{< card link="/docs/getting-started/quick-start/" title="Exécuter deux agents sur cet ordinateur" icon="sparkles" subtitle="Installez LeapMux, confiez une tâche à deux agents sur un même dépôt et relisez le résultat. Comptez cinq minutes environ." >}}
 {{< /cards >}}
 
-## Partir de votre tâche {#start-from-your-task}
+## Choisir selon votre tâche {#start-from-your-task}
 
 {{< cards >}}
   {{< card link="/docs/getting-started/choose-a-setup/#more-machines" title="Ajouter une autre machine" icon="server" subtitle="Exécutez des agents sur un serveur ou un deuxième ordinateur, via SSH ou derrière un pare-feu." >}}

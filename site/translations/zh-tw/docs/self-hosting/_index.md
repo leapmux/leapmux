@@ -10,7 +10,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 本區段適用於執行 Hub 的人。Hub 是供團隊或您自己的機器連線的伺服器。如果您透過 LeapMux Desktop 或 `leapmux up` 在單一電腦上使用 LeapMux，則不需要閱讀本區段。
 
-請從[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 開始。該指南從一台空白的伺服器開始，一直到完成具備 HTTPS 與兩個 Worker 的 Hub。接著，在其他人登入之前，請依照[正式環境檢查清單](/docs/self-hosting/production-checklist/)逐項確認。
+請從[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 開始。該指南會從一台全新的伺服器開始，逐步架設出具備 HTTPS 與兩個 Worker 的 Hub。接著，在其他人登入之前，請依照[正式環境檢查清單](/docs/self-hosting/production-checklist/)逐項確認。
 
 ## 部署並執行 Hub {#set-up-and-run-the-hub}
 
@@ -45,7 +45,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 ## 各項管理工作的操作位置 {#where-to-change-what}
 
-LeapMux 提供三種管理途徑。使用應用程式或 `leapmux admin` 時，Hub 必須正在執行，且必須有一位能夠登入的管理員。`leapmux recover` 則不需要這兩項條件，而是在伺服器上直接處理 Hub 的檔案。
+LeapMux 提供 3 種管理途徑。使用應用程式或 `leapmux admin` 時，Hub 必須正在執行，且必須有一位能夠登入的管理員。`leapmux recover` 則不需要這兩項條件，而是在伺服器上直接處理 Hub 的檔案。
 
 | 工作 | 在應用程式中 | `leapmux admin` | `leapmux recover` |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ LeapMux 提供三種管理途徑。使用應用程式或 `leapmux admin` 時，H
 | 設定登入提供者 | 否 | `idp` | 否 |
 | 管理適用於所有使用者的應用程式 | **Hub-Wide Apps** | `app` | 否 |
 | 建立、變更與刪除帳號 | 否 | `user` | `create-admin`（建立第一位管理員）與 `reset-password` |
-| 結束其他人的工作階段與權杖 | 否 | `session`、`api-token`、`delegation-token` | 否 |
+| 結束其他人的工作階段，並撤銷其權杖 | 否 | `session`、`api-token`、`delegation-token` | 否 |
 | 管理 Worker 與註冊金鑰 | 僅限您自己的項目，位於 **Workers** 區段 | 使用 `worker` 管理所有使用者的項目 | 否 |
 | 變更加密金鑰 | 否 | 否 | `encryption-key` |
 | 檢查或更新資料庫 schema | 否 | 否 | `db` |

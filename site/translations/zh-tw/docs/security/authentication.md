@@ -6,7 +6,7 @@ weight: 2
 source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 ---
 
-本頁回答三個問題：誰可以登入、LeapMux 為何有時會再次要求輸入密碼，以及哪些認證資訊能以您的身分執行操作、有效期間多長。
+本頁回答 3 個問題：誰可以登入、LeapMux 為何有時會再次要求輸入密碼，以及哪些認證資訊能以您的身分執行操作、有效期間多長。
 
 裝置遭竊了嗎？請前往[終止存取權](/docs/security/end-access/)。
 
@@ -33,13 +33,13 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 即使您已經登入，LeapMux 仍會在敏感操作之前要求您再次證明身分。這就是**權限提升**。如果有人使用您未關閉的瀏覽器，或取得您工作階段 cookie 的副本，權限提升會限制對方能執行的操作。在未證明身分的情況下，對方無法變更您的密碼，也無法管理 Hub，但仍然可以使用您的代理程式、終端機與檔案。
 
-每次證明身分的有效時間為 **{{< duration elevation-window >}}**。每次執行敏感操作都會延長有效時間，但絕不會超過證明身分後的 {{< duration elevation-cap >}}。使用密碼或密碼金鑰登入也算是證明身分，有效時間為 {{< duration fresh-authentication-window >}}。
+每次證明身分的有效期間為 **{{< duration elevation-window >}}**。每次執行敏感操作都會延長有效期間，但絕不會超過證明身分後的 {{< duration elevation-cap >}}。使用密碼或密碼金鑰登入也算是證明身分，有效期間為 {{< duration fresh-authentication-window >}}。
 
 {{< screenshot src="preferences-admin" alt="Preferences 中 Administration 下的 Network Access 頁面。頂端的通知說明工作階段在指定時間之前處於已驗證狀態，並提供 End Now 按鈕。" caption="離開共用電腦時，請按一下 End Now。" >}}
 
 ### 需要權限提升的操作 {#what-needs-elevation}
 
-- 變更或設定密碼、變更電子郵件地址，以及解除連結登入提供者
+- 變更或設定密碼、變更電子郵件地址，以及解除登入提供者的連結
 - 新增、重新命名與移除密碼金鑰
 - 允許應用程式使用您的帳號
 - 註冊應用程式、編輯應用程式、為應用程式擔保，以及變更應用程式是否可以要求權限提升
@@ -65,10 +65,10 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 命令絕不會在終端機中要求輸入您的密碼。需要權限提升時，命令會開啟您的瀏覽器，或顯示一個位址與一組簡短代碼，供您在任何瀏覽器中輸入。在瀏覽器中確認後，命令就會繼續執行。
 
 - **認證資訊無法自行確認。**\ 只有已登入的瀏覽器才能確認。因此，竊取認證資訊檔案的人無法啟動新的權限提升，但可以使用仍然有效的權限提升。
-- **指令碼執行時沒有人可以確認。**\ 需要權限提升的命令若在沒有終端機的情況下執行，會立即失敗。請將工作規劃為不需要權限提升。
+- **指令碼執行時沒有人可以確認。**\ 需要權限提升的命令若在沒有終端機的情況下執行，會立即失敗。設計自動化工作時，請避免使用需要權限提升的命令。
 - **LeapMux 中的分頁絕不會取得權限提升。**\ 代理程式或終端機的認證資訊無法提升權限。
 
-有六個管理員命令只接受瀏覽器工作階段，或透過 `leapmux auth login` 進行的登入，因為這些命令會建立或接管帳號：
+有 6 個管理員命令只接受瀏覽器工作階段，或透過 `leapmux auth login` 進行的登入，因為這些命令會建立或接管帳號：
 
 - `admin user create`、`reset-password`、`grant-admin` 與 `revoke-admin`
 - 搭配 `--email` 或 `--email-verified` 的 `admin user update`
@@ -80,15 +80,15 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 | 認證資訊 | 持有者 | 可存取的範圍 | 有效期間 |
 | --- | --- | --- | --- |
-| 工作階段 | 您的瀏覽器或 LeapMux Desktop。[**Sessions**](/docs/preferences/account/#sign-out-another-device) 會顯示每一個工作階段。 | 您帳號中的所有內容 | 未使用達 7 天為止 |
-| 應用程式認證資訊 | 登入後的 `leapmux` 命令，或[已連結的應用程式](/docs/preferences/account/#connected-apps) | 您允許的[權限](/docs/self-hosting/app-authorization/) | 未使用達 {{< duration refresh-token digits >}}為止，且最多 {{< duration absolute-cap digits >}} |
+| 工作階段 | 您的瀏覽器或 LeapMux Desktop。[**Sessions**](/docs/preferences/account/#sign-out-another-device) 會顯示每一個工作階段。 | 您帳號中的所有內容 | 連續 7 天未使用即失效 |
+| 應用程式認證資訊 | 登入後的 `leapmux` 命令，或[已連結的應用程式](/docs/preferences/account/#connected-apps) | 您允許的[權限](/docs/self-hosting/app-authorization/) | 連續 {{< duration refresh-token digits >}}未使用即失效，且最長為 {{< duration absolute-cap digits >}} |
 | 服務權杖 | 指令碼。由管理員[核發](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) | 管理員選擇的權限 | `--ttl` 指定的時間，最多 {{< duration absolute-cap digits >}}。帳號設定新密碼時會提前失效。 |
 | 委派權杖 | Worker，供其代理程式與終端機分頁中的 `leapmux` 命令使用 | [擁有者的所有 Worker 與 workspace](/docs/security/trust-model/#what-an-agent-can-reach)，不含管理權限 | {{< duration access-token digits >}}。只要其中任一分頁仍開啟，Worker 就會為此權杖續期。 |
 | Worker 認證資訊 | Worker，存放於 `credentials.json` | 該 Worker 的連線，以及為其擁有者取得新的委派權杖 | 直到您取消註冊該 Worker 為止 |
 
-應用程式認證資訊包含兩項機密資訊。存取權杖（access token）的有效時間為 {{< duration access-token >}}。重新整理權杖（refresh token）則用來取得新的存取權杖。如果有人在重新整理權杖被取代超過 60 秒後，仍使用舊的重新整理權杖，Hub 會視為遭竊，並讓該認證資訊失效。
+應用程式認證資訊包含兩項機密資訊。存取權杖（access token）的有效期間為 {{< duration access-token >}}。重新整理權杖（refresh token）則用來取得新的存取權杖。如果有人在重新整理權杖被取代超過 60 秒後，仍使用舊的重新整理權杖，Hub 會視為遭竊，並讓該認證資訊失效。
 
-有三種代碼只在短時間內有效。應用程式的授權碼有效時間為 {{< duration authorization-code-ttl >}}，裝置代碼則為 {{< duration device-code-ttl >}}。Worker 的註冊金鑰有效時間為 5 分鐘，只有在其對話方塊保持開啟時才會延長。
+有 3 種代碼只在短時間內有效。應用程式的授權碼有效期間為 {{< duration authorization-code-ttl >}}，裝置代碼則為 {{< duration device-code-ttl >}}。Worker 的註冊金鑰有效期間為 5 分鐘，只有在其對話方塊保持開啟時才會延長。
 
 ### 應用程式絕對無法執行的操作 {#what-an-app-can-never-do}
 
@@ -96,7 +96,7 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 - 新增或移除密碼金鑰
 - 變更您的電子郵件地址
-- 解除連結登入提供者
+- 解除登入提供者的連結
 - 終止其他應用程式的存取權
 - 查看或結束您的工作階段。`leapmux` 命令是例外：執行 `leapmux auth login` 之後，這兩項操作都可以執行。
 
@@ -115,14 +115,14 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 ## 管理員檢查清單 {#checklist-for-administrators}
 
-1. 透過 HTTPS 提供 Hub，設定 `public_url`、`secure_cookies` 與 `trusted_proxy_ranges`，並在代理伺服器中封鎖 `/metrics`。請參閱[反向代理](/docs/self-hosting/reverse-proxy/)。
+1. 讓 Hub 透過 HTTPS 提供服務，設定 `public_url`、`secure_cookies` 與 `trusted_proxy_ranges`，並在代理伺服器中封鎖 `/metrics`。請參閱[反向代理](/docs/self-hosting/reverse-proxy/)。
 2. 在其他人能夠連線至 Hub 之前，先建立管理員。
 3. 將資料庫與 `encryption.key` 一起備份，並以加密方式儲存副本。請參閱[升級、備份與移除](/docs/self-hosting/upgrade-backup-remove/)。
 4. 如果某個作業系統帳號也會執行代理程式，請勿在該帳號下儲存具備 `admin:` 權限的登入資訊。
 5. 將註冊金鑰與 Worker 的 `credentials.json` 檔案視同密碼保管。
-6. 使用非 `root`，且無法在不輸入密碼的情況下使用 `sudo` 的帳號執行每個 Worker。請參閱[代理程式可存取的範圍](/docs/security/trust-model/#what-an-agent-can-reach)。
+6. 使用非 `root` 且不能免密碼使用 `sudo` 的帳號執行每個 Worker。請參閱[代理程式可存取的範圍](/docs/security/trust-model/#what-an-agent-can-reach)。
 7. 向使用者說明如何[檢查已變更的 Worker 金鑰](/docs/machines/workers/)。
-8. 有人離開時，執行 `leapmux admin user delete <user>`。此命令會讓該使用者的所有認證資訊失效、取消註冊所有 Worker，並刪除其 workspace。
+8. 有成員離開團隊時，執行 `leapmux admin user delete <user>`。此命令會讓該使用者的所有認證資訊失效、取消註冊所有 Worker，並刪除其 workspace。
 
 ## 相關頁面 {#related}
 

@@ -1,6 +1,6 @@
 ---
 title: "Referência de configuração"
-description: "Todas as chaves, opções e variáveis de ambiente do Hub e do Worker, configurações do Hub com limites, endpoints de verificação de integridade e métricas."
+description: "Todas as chaves, opções e variáveis de ambiente do Hub e do Worker, configurações do Hub e os limites delas, endpoints de verificação de integridade e métricas."
 type: docs
 weight: 14
 llms_full: false
@@ -21,7 +21,7 @@ Um script pode ler as mesmas tabelas em JSON em [`/config-reference.json`](/conf
 
 ### Durações {#durations}
 
-Uma chave como `agent_startup_timeout` recebe um número com uma unidade: `30s`, `1h30m` ou `2d12h`. As unidades são `ns`, `us`, `ms`, `s`, `m`, `h`, `d` e `w`. Um número sem unidade é uma quantidade de segundos.
+Uma chave como `agent_startup_timeout` recebe um número com uma unidade: `30s`, `1h30m` ou `2d12h`. As unidades são `ns`, `us`, `ms`, `s`, `m`, `h`, `d` e `w`. Um número sem unidade é interpretado como segundos.
 
 As configurações armazenadas no banco de dados do Hub, como `timeouts`, recebem apenas um número de segundos, sem unidade.
 
@@ -34,7 +34,7 @@ Os modos `hub`, `solo` e `dev` leem estas opções.
 | Chave de configuração | Opção da CLI | Padrão | Significado |
 | --- | --- | --- | --- |
 | `listen` | `--listen` (pode ser repetida) | `:4327`, ou `127.0.0.1:4327` em `solo` | Os endereços em que o Hub aguarda conexões. Consulte [Endereços de escuta](/docs/self-hosting/configuration/#listen-addresses). |
-| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | O diretório do banco de dados, das chaves e dos bloqueios. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/<mode>` | O diretório do banco de dados, das chaves e dos arquivos de bloqueio. |
 | `encryption_key_path` | `--encryption-key-path` (somente `hub`) | `{data_dir}/encryption.key` | O arquivo com as chaves de criptografia e o pepper dos tokens. Use um caminho absoluto. |
 | `log_level` | `--log-level` | `info` | `debug`, `info`, `warn` ou `error`. |
 | `dev_frontend` | `--dev-frontend` | *(vazio)* | A URL de um servidor de desenvolvimento do Frontend. Somente para o desenvolvimento do próprio LeapMux. |
@@ -45,7 +45,7 @@ Os modos `hub`, `solo` e `dev` leem estas opções.
 
 ### O Worker de `solo` e `dev` {#the-worker-of-solo-and-dev}
 
-Em `solo` e `dev`, o Hub roda um Worker no mesmo processo. Esse Worker não tem um arquivo de configuração próprio. As opções dele ficam em `solo.yaml` ou `dev.yaml`, são opções de `leapmux daemon solo start` ou têm o prefixo `LEAPMUX_HUB_`.
+Em `solo` e `dev`, o Hub roda um Worker no mesmo processo. Esse Worker não tem um arquivo de configuração próprio. As opções dele ficam em `solo.yaml` ou `dev.yaml`, são informadas na linha de comando de `leapmux daemon solo start` ou têm o prefixo `LEAPMUX_HUB_`.
 
 A coluna “Em solo e dev” das [tabelas do Worker](#worker-configuration) mostra quais opções esse Worker aceita. O modo `hub` não roda nenhum Worker. Ele recusa essas opções na linha de comando e ignora essas chaves em `hub.yaml`.
 
@@ -75,7 +75,7 @@ Toda alteração é aplicada imediatamente, exceto uma alteração de `max_messa
 - **Quando você ativa `secure_cookies`:** Todas as pessoas que já haviam feito login precisam fazer login novamente, exceto um usuário cujo proxy confiável já informava `https`. Quando você desativa essa configuração, todos continuam com o login ativo.
 - **Quando você adiciona uma entrada a `trusted_proxy_ranges`:** Enquanto `secure_cookies` for `false`, todas as pessoas que usam o LeapMux por meio desse proxy precisam fazer login novamente, se o proxy informar `https`. Quando você remove uma entrada, todos continuam com o login ativo.
 - **Sem `public_url`:** O Hub monta os links a partir do primeiro endereço TCP em `listen`. Para `:4327`, `0.0.0.0:4327` e `[::]:4327`, o host é `localhost`. O esquema é `https` quando `secure_cookies` é `true` ou quando um proxy confiável informa `https` para a solicitação.
-- **Em `solo`:** As configurações `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation` e `rate_limit.email_change` não existem, porque há uma única conta e nenhum e-mail.
+- **Em `solo`:** As configurações `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation` e `rate_limit.email_change` não existem, porque há uma única conta e não há envio de e-mails.
 
 ### Configurações de e-mail {#email-settings}
 
@@ -187,7 +187,7 @@ O endereço do Hub não é uma opção. `leapmux daemon worker register` o salva
 | Chave de configuração | Opção da CLI | Padrão | Em solo e dev | Significado |
 | --- | --- | --- | --- | --- |
 | `name` | `--name` | O nome de host | Não | O nome na lista **Workers**, até que o Worker tenha um nome salvo. |
-| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Opção do servidor | O diretório das credenciais, do banco de dados e dos bloqueios. |
+| `data_dir` | `--data-dir` | `~/.local/share/leapmux/worker` | Opção do servidor | O diretório das credenciais, do banco de dados e dos arquivos de bloqueio. |
 | `log_level` | `--log-level` | `info` | Opção do servidor | `debug`, `info`, `warn` ou `error`. |
 | `use_login_shell` | `--use-login-shell` | `true` | Sim | Inicia cada agente no seu shell de login, para que ele receba o ambiente desse shell. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Sempre ativada | Permite que os usuários se conectem a outras máquinas [por SSH, por meio deste Worker](/docs/self-hosting/managing-workers/#control-ssh-connections). |
@@ -291,8 +291,8 @@ O Hub responde, sem exigir login, a solicitações `GET` e `HEAD` para estes cam
 
 | Caminho | Resposta | Uso |
 | --- | --- | --- |
-| `/livez` | `200` enquanto o processo está em execução, inclusive durante uma inicialização e um desligamento. | Sonda de atividade (liveness probe) |
-| `/readyz` | `200` quando o Hub pode atender os usuários. `503` durante uma inicialização, durante um desligamento e quando o banco de dados não responde em até 2 segundos. | Sonda de prontidão (readiness probe), balanceador de carga ou verificação de disponibilidade |
+| `/livez` | `200` enquanto o processo está em execução, inclusive durante a inicialização e o desligamento. | Sonda de atividade (liveness probe) |
+| `/readyz` | `200` quando o Hub pode atender os usuários. `503` durante a inicialização, durante o desligamento e quando o banco de dados não responde em até 2 segundos. | Sonda de prontidão (readiness probe), balanceador de carga ou verificação de disponibilidade |
 | `/version` | A versão e o build do Hub, em JSON. | Verificação após uma atualização |
 
 Os [exemplos de proxy](/docs/self-hosting/reverse-proxy/) também expõem esses caminhos à internet. Esses caminhos mostram somente o estado e a versão do Hub.

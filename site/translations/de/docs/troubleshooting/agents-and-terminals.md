@@ -42,7 +42,7 @@ Der Tab behält seinen Chat und seine Einstellungen. Die Seite [Neu starten, for
 
 ### Der Start dauert länger als fünf Minuten {#the-start-takes-longer-than-five-minutes}
 
-LeapMux beendet einen Agent, der nach fünf Minuten nicht bereit ist. Geben Sie einem langsamen Rechner mehr Zeit. Das neue Limit gilt nach einem Neustart von LeapMux, und **ein Neustart beendet jede Shell und jeden Durchgang eines Agents auf diesem Rechner**.
+LeapMux beendet einen Agent, der nach fünf Minuten noch nicht bereit ist. Geben Sie einem langsamen Rechner mehr Zeit. Das neue Limit gilt nach einem Neustart von LeapMux, und **ein Neustart beendet jede Shell und jeden Durchgang eines Agents auf diesem Rechner**.
 
 Für LeapMux Desktop und `leapmux up` öffnen Sie **Preferences → Administration → Limits & Timeouts** und setzen **Agent startup timeout** auf `600` Sekunden. Starten Sie LeapMux dann neu.
 
@@ -74,7 +74,7 @@ Sehen Sie über dem Composer nach. Dort steht einer dieser Gründe:
 
 - **Eine Genehmigungsanfrage oder eine Frage ist offen.** Der Agent wartet auf Ihre Antwort. Die nächste Nachricht wird gesendet, wenn der Durchgang beendet ist.
 - **Queue paused because the agent was interrupted.** (Warteschlange angehalten, weil der Agent unterbrochen wurde.) Sie oder ein anderer Agent haben ihn unterbrochen, und LeapMux hält die Warteschlange nach jeder Unterbrechung an. Klicken Sie auf **Resume**, um die wartenden Nachrichten zu senden.
-- **Queue paused because LeapMux restarted while the agent worked.** (Warteschlange angehalten, weil LeapMux während der Arbeit des Agents neu gestartet wurde.) Der Agent wiederholt den Durchgang nicht, den der Neustart beendet hat. Klicken Sie auf **Resume** und senden Sie eine Nachricht wie „Machen Sie dort weiter, wo Sie aufgehört haben“.
+- **Queue paused because LeapMux restarted while the agent worked.** (Warteschlange angehalten, weil LeapMux während der Arbeit des Agents neu gestartet wurde.) Der Agent wiederholt den Durchgang nicht, den der Neustart beendet hat. Klicken Sie auf **Resume** und senden Sie eine Nachricht wie „Mach dort weiter, wo du aufgehört hast“.
 - **Queue paused because the agent stopped.** (Warteschlange angehalten, weil der Agent beendet wurde.) Lesen Sie den Fehler im Chat, starten Sie den Agent neu und klicken Sie auf **Resume**.
 - **Queue paused because an input may not have reached the agent.** (Warteschlange angehalten, weil eine Eingabe den Agent möglicherweise nicht erreicht hat.) Lesen Sie die letzten Nachrichten des Chats, bevor Sie auf **Retry** klicken, denn ein erneuter Versuch kann die Nachricht zweimal senden.
 

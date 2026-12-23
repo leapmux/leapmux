@@ -1,18 +1,18 @@
 ---
 title: "Häufige Fragen"
-description: "Kurze Antworten auf häufige Fragen zu LeapMux: Kosten, Abonnements, Telemetrie, unterstützte Computer und Agents, Worktrees, Smartphones, Rechner und Daten."
+description: "Häufige Fragen zu LeapMux kurz beantwortet: Kosten, Abonnements, Telemetrie, unterstützte Computer und Agents, Worktrees, Smartphones, andere Rechner und Daten."
 type: docs
 weight: 5
 source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
 ---
 
-Diese Seite gibt kurze Antworten auf häufige Fragen. Jede Antwort verlinkt die Seite mit den Einzelheiten.
+Diese Seite gibt kurze Antworten auf häufige Fragen. Jede Antwort verweist auf die Seite mit den Einzelheiten.
 
 ## Kosten, Lizenz und Datenschutz {#cost-license-and-privacy}
 
 ### Verwendet LeapMux mein Claude- oder ChatGPT-Abonnement? {#does-leapmux-use-my-claude-or-chatgpt-subscription}
 
-Ja. LeapMux führt das Agent-Programm aus, das Sie installiert haben und bei dem Sie angemeldet sind. Ein Abonnement oder ein API-Schlüssel funktioniert daher wie bisher. LeapMux selbst hat kein Abonnement und verkauft keine Token. Die Seite [Einen Agent starten](/docs/agents/start-an-agent/) zeigt, was Sie benötigen.
+Ja. LeapMux führt das Agent-Programm aus, das Sie installiert haben und bei dem Sie angemeldet sind. Ein Abonnement oder ein API-Schlüssel funktioniert daher wie bisher. LeapMux selbst bietet kein Abonnement an und verkauft keine Tokens. Die Seite [Einen Agent starten](/docs/agents/start-an-agent/) zeigt, was Sie benötigen.
 
 ### Ist LeapMux kostenlos, und welche Lizenz hat es? {#is-leapmux-free-and-what-is-its-license}
 
@@ -20,7 +20,7 @@ LeapMux ist kostenlos, auch für die Arbeit innerhalb Ihres Unternehmens. Die Li
 
 ### Sendet LeapMux Telemetriedaten? {#does-leapmux-send-telemetry}
 
-Nein. Die Software sendet dem Projekt keine Nutzungsberichte, keine Analysedaten und keine Absturzberichte. Die Seite [Datenschutz](/privacy/) führt die wenigen Anfragen auf, die einige Funktionen an andere Unternehmen senden.
+Nein. Die Software sendet keine Nutzungsberichte, keine Analysedaten und keine Absturzberichte an das Projekt. Die Seite [Datenschutz](/privacy/) führt die wenigen Anfragen auf, die einige Funktionen an andere Unternehmen senden.
 
 ### Kann der Hub meinen Code oder meine Chats lesen? {#can-the-hub-read-my-code-or-my-chats}
 
@@ -34,7 +34,7 @@ Nein. LeapMux Desktop führt alles auf einem einzigen Computer aus. Ein Server h
 
 ### Auf welchen Computern läuft LeapMux? {#which-computers-can-run-leapmux}
 
-LeapMux läuft auf Macs mit Apple-Chip, unter Windows und unter Linux. Für einen Mac mit Intel-Prozessor gibt es keinen Download. Die Seite [LeapMux installieren](/docs/getting-started/installation/) führt die Systeme und die Prozessoren auf.
+LeapMux läuft auf Macs mit Apple Silicon, unter Windows und unter Linux. Für einen Mac mit Intel-Prozessor gibt es keinen Download. Die Seite [LeapMux installieren](/docs/getting-started/installation/) führt die Systeme und die Prozessoren auf.
 
 ### Soll ich die Desktop-App oder einen Browser verwenden? {#should-i-use-the-desktop-app-or-a-browser}
 
@@ -74,9 +74,9 @@ LeapMux Desktop aktualisiert sich nicht selbst. Installieren Sie die neue Versio
 
 ### Was kann ein Agent tun, ohne mich zu fragen? {#what-can-an-agent-do-without-asking-me}
 
-Das hängt vom Agent und von seinem Modus ab, den der Launcher vor dem Start anzeigt. LeapMux schaltet Genehmigungen nie von sich aus ab, aber einige Agents, zum Beispiel Pi, haben keine Genehmigungen. Die Seite [Berechtigungen und Genehmigungen](/docs/agents/permissions/) erklärt die Modi.
+Das hängt vom Agent und von seinem Modus ab, den der Launcher vor dem Start anzeigt. LeapMux schaltet Genehmigungen nie von sich aus ab, aber bei einigen Agents, zum Beispiel Pi, gibt es keine Genehmigungen. Die Seite [Berechtigungen und Genehmigungen](/docs/agents/permissions/) erklärt die Modi.
 
-### Überschreiben meine Agents gegenseitig ihre Dateien? {#do-my-agents-overwrite-each-others-files}
+### Überschreiben sich meine Agents gegenseitig die Dateien? {#do-my-agents-overwrite-each-others-files}
 
 Das kann geschehen, wenn sie im selben Ordner arbeiten. Wählen Sie im Launcher **Create New Worktree**, um einem Agent eigene Dateien und einen eigenen Branch zu geben. Die Seite [Worktrees und Branches](/docs/workspace/worktrees-and-branches/) zeigt, wie das geht.
 
@@ -94,7 +94,7 @@ Ein neuer Worktree enthält nur die Dateien, die Sie committet haben, und LeapMu
 
 ### Wie öffne ich einen Pull Request? {#how-do-i-open-a-pull-request}
 
-LeapMux hat keine Funktion für Pull Requests. Bitten Sie den Agent, ihn zu öffnen, oder führen Sie ein Tool wie `gh pr create` in einem Terminal-Tab aus. Die Seite [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/) zeigt den Weg vom Diff zum Pull Request.
+LeapMux hat keine Funktion für Pull Requests. Bitten Sie den Agent, den Pull Request zu öffnen, oder führen Sie ein Tool wie `gh pr create` in einem Terminal-Tab aus. Die Seite [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/) zeigt den Weg vom Diff zum Pull Request.
 
 ### Woran erkenne ich, dass ein Agent mich braucht? {#how-do-i-know-that-an-agent-needs-me}
 
@@ -102,7 +102,7 @@ Die linke Seitenleiste führt jeden Tab auf, der auf Sie wartet, und `⇧⌘A` /
 
 ### Wie entferne ich alte Worktrees, die meine Festplatte füllen? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
-In einem LeapMux-Terminal gibt `leapmux worktree list` die Worktrees eines Repositorys aus, und `leapmux worktree remove <path>` löscht einen davon zusammen mit seinem Branch. Der Befehl weigert sich, nicht committete Änderungen zu löschen, und ebenso Commits, die es sonst nirgends gibt. Der Abschnitt [Alte Worktrees aufräumen](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees) zeigt, wie Sie das in der App erledigen.
+In einem LeapMux-Terminal gibt `leapmux worktree list` die Worktrees eines Repositorys aus, und `leapmux worktree remove <path>` löscht einen davon zusammen mit seinem Branch. Der Befehl verweigert das Löschen, wenn dabei nicht committete Änderungen oder Commits verloren gingen, die es sonst nirgends gibt. Der Abschnitt [Alte Worktrees aufräumen](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees) zeigt, wie Sie das in der App erledigen.
 
 ## Andere Geräte, Rechner und Personen {#other-devices-machines-and-people}
 
@@ -122,7 +122,7 @@ Ja, im Webbrowser des Smartphones. Das Smartphone muss den Computer erreichen k�
 
 Ja. Der Rechner baut eine ausgehende Verbindung zu einem Hub auf, den Sie betreiben. Sie öffnen also keinen Port auf dem Rechner. Die Seite [Einen Rechner ohne SSH-Zugang hinzufügen](/docs/machines/outbound-worker/) enthält die Schritte.
 
-### Können andere Personen mein LeapMux verwenden? {#can-other-people-use-my-leapmux}
+### Können andere Personen meine LeapMux-Instanz verwenden? {#can-other-people-use-my-leapmux}
 
 LeapMux Desktop und `leapmux up` haben ein einziges Konto für eine Person. Für mehrere Personen betreiben Sie einen Hub und erstellen für jede Person ein Konto. Die Personen können die Workspaces der anderen nicht sehen: siehe [Einen Hub auf Ihrem Server betreiben](/docs/guides/host-a-hub/).
 

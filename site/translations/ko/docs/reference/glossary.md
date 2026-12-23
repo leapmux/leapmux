@@ -28,7 +28,7 @@ Claude Code나 Codex처럼 사용자를 대신해 코드를 작성하고 명령�
 
 ### App registration(앱 등록) {#app-registration}
 
-Hub에 있는, [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱이 돌아갈 수 있는 주소, 앱이 요청할 수 있는 권한이 들어 있습니다. 직접 등록한 앱은 자신에게만 보이고, 관리자가 등록한 Hub 전체 앱은 모든 사용자에게 보입니다. [앱 인증과 권한](/docs/self-hosting/app-authorization/)을 참고하세요.
+Hub에서 [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱에 허용된 리디렉션 주소, 앱이 요청할 수 있는 권한이 들어 있습니다. 직접 등록한 앱은 자신에게만 보이고, 관리자가 등록한 Hub 전체 앱은 모든 사용자에게 보입니다. [앱 권한 부여](/docs/self-hosting/app-authorization/)를 참고하세요.
 
 ### Approval prompt(승인 요청) {#approval-prompt}
 
@@ -92,7 +92,7 @@ Worker의 탭에서 `leapmux` 명령이 로그인 없이 작동하게 하는 자
 
 ### Elevation(권한 상승) {#elevation}
 
-본인임을 확인한 뒤 이어지는 {{< duration elevation-window >}}입니다. 이 시간 동안 LeapMux는 비밀번호 변경처럼 민감한 변경을 허용합니다. 비밀번호나 패스키로 확인합니다. 둘 다 없는 계정은 연결된 로그인 제공자에서 다시 로그인합니다. 이 확인을 step-up이라고도 합니다. [로그인과 권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 참고하세요.
+본인임을 확인한 뒤 이어지는 {{< duration elevation-window >}}입니다. 이 시간 동안 LeapMux는 비밀번호 변경처럼 민감한 작업을 허용합니다. 비밀번호나 패스키로 확인합니다. 둘 다 없는 계정은 연결된 로그인 제공자에서 다시 로그인합니다. 이 확인을 step-up이라고도 합니다. [로그인과 권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 참고하세요.
 
 ### End-to-end encryption(종단간 암호화) {#end-to-end-encryption}
 
@@ -132,7 +132,7 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 ### Input queue(입력 대기열) {#input-queue}
 
-에이전트를 기다리는 메시지의 목록입니다. 메시지의 순서를 바꾸고, 메시지를 편집하거나 예약하고, 대기열을 일시 정지할 수 있습니다. [메시지 대기, 예약, 작업 중 지시](/docs/agents/input-queue/)를 참고하세요.
+에이전트를 기다리는 메시지의 목록입니다. 메시지의 순서를 바꾸고, 메시지를 편집하거나 예약하고, 대기열을 일시 정지할 수 있습니다. [메시지 대기열, 예약, 작업 중 지시](/docs/agents/input-queue/)를 참고하세요.
 
 ## L {#l}
 
@@ -150,27 +150,27 @@ LeapMux의 명령줄 도구입니다. 앱에서 하는 일을 셸에서 할 수 
 
 ### LeapMux Desktop {#leapmux-desktop}
 
-macOS, Windows, Linux용 앱입니다. 자신의 컴퓨터에서 모든 부분을 실행하거나, 다른 컴퓨터의 Hub에 연결할 수 있습니다. [LeapMux 설치하기](/docs/getting-started/installation/)를 참고하세요.
+macOS, Windows, Linux용 앱입니다. 사용자의 컴퓨터에서 모든 구성 요소를 실행하거나, 다른 컴퓨터의 Hub에 연결할 수 있습니다. [LeapMux 설치하기](/docs/getting-started/installation/)를 참고하세요.
 
 ### Local Worker(로컬 Worker) {#local-worker}
 
-원격 Hub를 사용하는 동안 LeapMux Desktop이 자신의 컴퓨터에서 실행할 수 있는 Worker입니다. **Run local Worker on this device**로 켭니다. [환경설정](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)을 참고하세요.
+원격 Hub를 사용하는 동안 LeapMux Desktop이 사용자의 컴퓨터에서 실행할 수 있는 Worker입니다. **Run local Worker on this device**로 켭니다. [환경설정](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)을 참고하세요.
 
 ## N {#n}
 
 ### Network Worker(네트워크 Worker) {#network-worker}
 
-브라우저 자체는 다른 Worker에서 실행되는 동안, 브라우저 탭에 자신의 네트워크를 제공하는 두 번째 Worker입니다. [브라우저 탭](/docs/workspace/browser/#use-the-network-of-another-machine)을 참고하세요.
+브라우저 탭이 네트워크를 빌려 쓰는 두 번째 Worker입니다. 브라우저 자체는 다른 Worker에서 실행됩니다. [브라우저 탭](/docs/workspace/browser/#use-the-network-of-another-machine)을 참고하세요.
 
 ## P {#p}
 
 ### Permission(권한) {#permission}
 
-`file:read`나 `terminal:write`처럼 [앱](#app)이 계정으로 할 수 있는 일 한 가지입니다. 기술 용어로는 scope라고 합니다. 어떤 권한도 앱이 사용자보다 더 많은 일을 할 수 있게 하지는 않습니다. [앱 인증과 권한](/docs/self-hosting/app-authorization/#permissions)을 참고하세요.
+`file:read`나 `terminal:write`처럼 [앱](#app)이 계정으로 할 수 있는 일 한 가지입니다. 기술 용어로는 scope라고 합니다. 어떤 권한도 앱이 사용자보다 더 많은 일을 할 수 있게 하지는 않습니다. [앱 권한 부여](/docs/self-hosting/app-authorization/#permissions)를 참고하세요.
 
 ### Permission mode(권한 모드) {#permission-mode}
 
-에이전트가 작업하기 전에 언제 사용자에게 물을지 정하는 에이전트 설정입니다. 에이전트마다 모드가 다릅니다. [권한과 승인](/docs/agents/permissions/)을 참고하세요.
+에이전트가 어떤 경우에 사용자에게 먼저 묻고 작업할지 정하는 에이전트 설정입니다. 에이전트마다 모드가 다릅니다. [권한과 승인](/docs/agents/permissions/)을 참고하세요.
 
 ### Permission preset(권한 프리셋) {#permission-preset}
 
@@ -202,7 +202,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### Registration key(등록 키) {#registration-key}
 
-컴퓨터 한 대가 Hub에 참여할 수 있게 하는 키입니다. 한 번만 쓸 수 있으며, 5분 동안 유효합니다. 키를 보여 주는 대화 상자가 열려 있는 동안에는 이 시간이 연장됩니다. [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/#get-the-commands)를 참고하세요.
+컴퓨터 한 대가 Hub에 등록할 수 있게 하는 키입니다. 한 번만 쓸 수 있으며, 5분 동안 유효합니다. 키를 보여 주는 대화 상자가 열려 있는 동안에는 이 시간이 연장됩니다. [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/#get-the-commands)를 참고하세요.
 
 ## S {#s}
 
@@ -234,7 +234,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### SSH bridge(SSH 브리지) {#ssh-bridge}
 
-SSH로 추가한 컴퓨터가 Hub에 접속하는 연결입니다. SSH 연결 안에서 작동하므로, 그 컴퓨터가 Hub에 직접 연결할 필요가 없습니다. [SSH 옵션과 호스트 키](/docs/machines/ssh-options/#transport)를 참고하세요.
+SSH로 추가한 컴퓨터가 Hub에 접속할 때 거치는 연결입니다. SSH 연결 안에서 작동하므로, 그 컴퓨터가 Hub에 직접 연결할 필요가 없습니다. [SSH 옵션과 호스트 키](/docs/machines/ssh-options/#transport)를 참고하세요.
 
 ### SSH host(SSH 호스트) {#ssh-host}
 
@@ -246,7 +246,7 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 ### Steer(진행 중인 턴에 지시하기) {#steer}
 
-에이전트의 진행 중인 턴에 메시지를 보내, 턴이 끝나기 전에 에이전트가 읽게 하는 것입니다. [메시지 대기, 예약, 작업 중 지시](/docs/agents/input-queue/)를 참고하세요.
+에이전트의 진행 중인 턴에 메시지를 보내, 턴이 끝나기 전에 에이전트가 읽게 하는 것입니다. [메시지 대기열, 예약, 작업 중 지시](/docs/agents/input-queue/)를 참고하세요.
 
 ### Subagent(하위 에이전트) {#subagent}
 

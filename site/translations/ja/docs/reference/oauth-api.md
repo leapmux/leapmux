@@ -7,7 +7,7 @@ llms_full: false
 source_blob: 1d660e99497ecfb46e9727913a21f2fab4630803
 ---
 
-このページでは、プログラムがLeapMuxのHubのアカウントへのアクセス権を取得、更新、取り消すための仕様を説明します。初めてアプリを作る場合は、「[LeapMuxと連携するアプリを作る](/docs/guides/build-an-app/)」から始めてください。アプリに関する管理者向けの規則は、「[アプリの認可](/docs/self-hosting/app-authorization/)」にあります。
+このページでは、プログラムがLeapMuxのHubのアカウントへのアクセス権の取得、更新、取り消しを行うための仕様を説明します。初めてアプリを作る場合は、「[LeapMuxと連携するアプリを作る](/docs/guides/build-an-app/)」から始めてください。アプリに関する管理者向けの規則は、「[アプリの認可](/docs/self-hosting/app-authorization/)」にあります。
 
 HubはOAuth 2.1の認可サーバーです。PKCE（RFC 7636）、ネイティブアプリ（RFC 8252）、デバイス認可（RFC 8628）、取り消し（RFC 7009）、動的登録（RFC 7591）、RFC 8414とRFC 9728のメタデータドキュメントを実装しています。
 
@@ -52,7 +52,7 @@ sequenceDiagram
 
 ## エンドポイント {#endpoints}
 
-| エンドポイント | 本文 | 呼び出し元 |
+| エンドポイント | ボディ | 呼び出し元 |
 | --- | --- | --- |
 | `GET /.well-known/oauth-authorization-server` | | 誰でも |
 | `GET /.well-known/oauth-protected-resource` | | 誰でも |
@@ -93,16 +93,16 @@ Hubは、自身のアドレスがわからない場合、`503`を返します。
 | Public（`none`） | なし。PKCEがアプリを保護します。 | コマンドやデスクトップアプリなど、ユーザーがインストールするプログラム |
 | Confidential（`client_secret_basic`または`client_secret_post`） | Hubが登録時に一度だけ表示します。 | 自分で運用するサーバー |
 
-Confidentialアプリは、`/oauth/token`、`/oauth/device-authorization`、`/oauth/revoke`を呼び出すたびに認証を行います。シークレットは、HTTP Basicで送信するか、フォームの`client_secret`として送信します。Publicアプリは、シークレットを送信しないでください。送信すると、Hubは拒否します。
+Confidentialアプリは、`/oauth/token`、`/oauth/device-authorization`、`/oauth/revoke`を呼び出すたびに認証を行います。シークレットは、HTTP Basic認証で送信するか、フォームの`client_secret`として送信します。Publicアプリからは、シークレットを送信しないでください。送信すると、Hubはそのリクエストを拒否します。
 
 ### リダイレクトアドレス {#redirect-addresses}
 
 Hubは、登録時に次の規則を確認します。
 
 - アドレスは最大16個で、重複は認められません。
-- 各アドレスは絶対アドレスで、`#`、`*`、改行を含みません。
+- 各アドレスは絶対URIで、`#`、`*`、改行を含みません。
 - ユーザーのコンピューターを除き、どのホストでも`https://`を使用します。ユーザーのコンピューターでは、`http://127.0.0.1`と`http://localhost`も使用できます。`http://[::1]`などのIPv6アドレスは使用できません。
-- アプリは、`com.example.app:/callback`のような独自のスキームも使用できます。スキームには必ずドットを含め、アドレスにはホストを含めません。
+- アプリは、`com.example.app:/callback`のような独自のスキームも使用できます。スキームにはドットを含める必要があり、アドレスにホストを含めることはできません。
 
 認可の際、アドレスは、登録済みのアドレスのいずれかと一致する必要があります。例外が1つあります（RFC 8252）。`127.0.0.1`と`localhost`では、すべてのポートが一致とみなされます。そのため、`http://127.0.0.1/callback`を登録し、空いているポートを使用してください。
 
@@ -158,7 +158,7 @@ Hubは、登録時に次の規則を確認します。
    redirect_uri=<the same address as in step 2>
    ```
 
-   応答は、[トークンの応答](#the-token-response)です。
+   応答の内容は、「[トークンの応答](#the-token-response)」で説明しています。
 
 パラメーターの規則は次のとおりです。
 
@@ -250,7 +250,7 @@ scope=<optional, to give up permissions>
 
 - **リフレッシュするたびに、新しいリフレッシュトークンが発行されます。**\ 新しいアクセストークンを使う前に、保存してください。古いリフレッシュトークンは無効になります。
 - **応答を受け取れなかったリクエストは、繰り返せます。**\ 60秒以内であれば、同じ古いリフレッシュトークンで、同じ新しいトークンをもう一度取得できます。
-- **60秒を過ぎた古いリフレッシュトークンの使用は、盗難と見なされます。**\ その場合、Hubは認証情報を失効させます。そのため、1つのリフレッシュトークンを2台のコンピューターで絶対に使わないでください。
+- **60秒を過ぎた古いリフレッシュトークンの使用は、盗用と見なされます。**\ その場合、Hubは認証情報を失効させます。そのため、1つのリフレッシュトークンを2台のコンピューターで絶対に使わないでください。
 - **`scope`でできるのは、権限を減らすことだけです。**\ 権限を増やすには、新しい認可を開始してください。
 - **認証情報には期限があります。**\ {{< duration refresh-token >}}間リフレッシュしないと失効し、リフレッシュしていても、ユーザーが許可してから最長{{< duration absolute-cap >}}で失効します。その後、Hubは`invalid_grant`を返します。
 
@@ -275,7 +275,7 @@ token=<access or refresh token>
 client_id=<client-id>
 ```
 
-Hubが認証情報を失効させるため、アクセストークンもリフレッシュトークンも使えなくなります。Hubは、空の本文とともに`200`を返します。認識していないトークンの場合も`200`を返すため、トークンが有効かどうかを試すことは、誰にもできません。
+Hubが認証情報を失効させるため、アクセストークンもリフレッシュトークンも使えなくなります。Hubは、空のボディとともに`200`を返します。認識していないトークンの場合も`200`を返すため、トークンが有効かどうかを試すことは、誰にもできません。
 
 次の場合、Hubはリクエストを拒否します。
 
@@ -285,7 +285,7 @@ Hubが認証情報を失効させるため、アクセストークンもリフ�
 
 ## ステップアップ認証 {#step-up}
 
-機密性の高い操作には、[権限の昇格](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)が必要です。ユーザーは、ブラウザーで本人確認をもう一度行う必要があります。権限の昇格がない場合、APIは、コード`failed_precondition`とヘッダー`Leapmux-Elevation-Required: 1`を付けて`400`を返します。[登録でステップアップ認証が許可されている](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)場合、アプリは権限の昇格を要求できます。アプリが新しいトークンを受け取ることはありません。既存の認証情報が、{{< duration elevation-window >}}の間、この権利を得ます。機密性の高い操作を行うたびに時間が延長され、合計で最大{{< duration elevation-cap >}}続きます。
+機密性の高い操作には、[権限の昇格](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)が必要です。ユーザーは、ブラウザーで本人確認をもう一度行う必要があります。権限の昇格がない場合、APIは、コード`failed_precondition`とヘッダー`Leapmux-Elevation-Required: 1`を付けて`400`を返します。[登録でステップアップ認証が許可されている](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)場合、アプリは権限の昇格を要求できます。アプリが新しいトークンを受け取ることはありません。{{< duration elevation-window >}}の間、既存の認証情報で機密性の高い操作を行えるようになります。機密性の高い操作を行うたびに時間が延長され、合計で最大{{< duration elevation-cap >}}続きます。
 
 アカウントの作成など、[管理者用の6つの操作](/docs/security/authentication/#elevation-on-the-command-line)は、ステップアップ認証を行ってもアプリからは実行できません。その場合の応答に、このヘッダーはありません。
 
@@ -295,7 +295,7 @@ Hubが認証情報を失効させるため、アクセストークンもリフ�
 
 1. `Authorization`ヘッダーにアクセストークンを付けて、`POST /oauth/step-up`を送信します。応答のフィールドは、[デバイス認可](#device-authorization)と同じです。
 2. ページとコードをユーザーに表示します。
-3. 応答が`{"elevated": true}`になるまで、デバイスコードを付けて`/oauth/token`に要求します。
+3. 応答が`{"elevated": true}`になるまで、デバイスコードを付けて`/oauth/token`へのリクエストを繰り返します。
 4. 操作をもう一度行います。
 
 **認可コードで取得した場合:**
@@ -330,11 +330,11 @@ LeapMux Desktopは、自身のセッションに対して同じ方法を使い�
 { "error": "invalid_grant", "error_description": "code expired or already consumed" }
 ```
 
-| ステータス | 本文 | 発生する場合 |
+| ステータス | ボディ | 発生する場合 |
 | --- | --- | --- |
 | `400` | JSON（`invalid_request`、`invalid_grant`、`invalid_scope`、`unauthorized_client`、`unsupported_grant_type`、または上記の表のコード） | リクエストを、そのままの内容では処理できません。 |
 | `400` | JSON（`invalid_client_metadata`または`invalid_redirect_uri`） | `/oauth/register`がフィールドを拒否しました。 |
-| `400` | テキスト | フォームが壊れているか、`/oauth/device`のコードが不明です。 |
+| `400` | テキスト | フォームの形式が不正であるか、`/oauth/device`のコードが不明です。 |
 | `401` | JSON（`invalid_client`または`invalid_token`）と、ヘッダー`WWW-Authenticate` | アプリまたはアクセストークンが受け入れられませんでした。 |
 | `401` | テキスト（`not authenticated`） | サインインせずに、`/oauth/consent`または`/oauth/device`に`POST`を送信しました。 |
 | `403` | JSON（`access_denied`または`unauthorized_client`） | 登録の受け付けが無効になっているか、アプリにステップアップ認証の使用が許可されていません。 |
@@ -349,6 +349,6 @@ LeapMux Desktopは、自身のセッションに対して同じ方法を使い�
 
 ## 関連ページ {#related}
 
-- [LeapMuxと連携するアプリを作る](/docs/guides/build-an-app/)では、これらのリクエストを最初から最後まで使います。
-- [アプリの認可](/docs/self-hosting/app-authorization/)には、すべての権限の一覧があります。
-- [アクセス権を取り消す](/docs/security/end-access/)では、ユーザーがアプリのアクセス権を取り消す方法を説明します。
+- 「[LeapMuxと連携するアプリを作る](/docs/guides/build-an-app/)」では、これらのリクエストを最初から最後まで使います。
+- 「[アプリの認可](/docs/self-hosting/app-authorization/)」には、すべての権限の一覧があります。
+- 「[アクセス権を取り消す](/docs/security/end-access/)」では、ユーザーがアプリのアクセス権を取り消す方法を説明します。

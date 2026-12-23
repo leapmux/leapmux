@@ -3,12 +3,12 @@ title: "휴대폰이나 다른 컴퓨터에서 사용하기"
 description: "내 컴퓨터에서 실행 중인 LeapMux를 홈 네트워크나 사설 VPN을 통해 휴대폰, 태블릿, 다른 컴퓨터에서 여는 방법을 설명합니다."
 type: docs
 weight: 6
-source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
+source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
-내 컴퓨터에서 실행 중인 LeapMux를 휴대폰, 태블릿, 다른 컴퓨터에서 열 수 있습니다. 같은 workspace가 표시되고, 그곳에서 에이전트에 답할 수 있습니다.
+내 컴퓨터에서 실행 중인 LeapMux를 휴대폰, 태블릿, 다른 컴퓨터에서 열 수 있습니다. 같은 workspace가 표시되고, 그 기기에서 에이전트에 답할 수 있습니다.
 
-이 방법은 내 컴퓨터에서 실행하는 LeapMux, 즉 Solo 모드의 LeapMux Desktop이나 `leapmux up`을 위한 것입니다. 이미 서버의 Hub를 쓰고 있다면 다른 기기의 브라우저에서 그 Hub의 주소를 열고 로그인하세요.
+이 방법은 내 컴퓨터에서 LeapMux를 실행하는 경우, 즉 Solo 모드의 LeapMux Desktop이나 `leapmux up`을 쓰는 경우에 해당합니다. 이미 서버의 Hub를 쓰고 있다면 다른 기기의 브라우저에서 그 Hub의 주소를 열고 로그인하세요.
 
 `leapmux up`이 서버에서 실행 중이면 주소를 추가하지 않고도 내 컴퓨터에서 열 수 있습니다. 내 컴퓨터에서 `ssh -L 4327:127.0.0.1:4327 <user>@<server>`를 실행하고, 같은 컴퓨터에서 `http://127.0.0.1:4327`을 여세요.
 
@@ -16,7 +16,7 @@ source_blob: 083bf5a16e54a950995fde1b0b966cd95224d3cf
 
 ## 시작하기 전에 {#before-you-start}
 
-- LeapMux가 내 컴퓨터에서 계속 실행되고, 컴퓨터가 깨어 있어야 합니다. [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
+- LeapMux가 내 컴퓨터에서 계속 실행되고, 컴퓨터가 깨어 있어야 합니다. [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
 - 두 기기가 같은 네트워크에 있어야 합니다. 홈 네트워크이거나, Tailscale이나 WireGuard 같은 사설 VPN입니다. VPN을 쓰면 다른 기기가 어디에 있든 상관없습니다.
 
 {{< callout type="warning" >}}
@@ -36,7 +36,7 @@ LeapMux를 실행하는 컴퓨터에서 다음 단계를 따르세요.
 5. 패널에 **Sign-in password for the “solo” account**가 표시되면 새 비밀번호를 두 번 입력하세요.
 6. **Apply**를 클릭하세요. 그러면 주소가 **TCP listeners** 아래에 나타납니다.
 
-**All interfaces**를 선택하면 컴퓨터가 연결하는 모든 네트워크에서 LeapMux에 접속할 수 있게 됩니다. 다른 곳에 들고 다니는 노트북에서는 선택하지 마세요.
+**All interfaces**를 선택하면 컴퓨터가 연결되는 모든 네트워크에서 LeapMux에 접속할 수 있게 됩니다. 밖에 들고 다니는 노트북에서는 선택하지 마세요.
 
 모든 웹 브라우저가 이 비밀번호를 요구하며, LeapMux를 실행하는 컴퓨터의 브라우저도 마찬가지입니다. LeapMux Desktop의 창만 비밀번호를 묻지 않습니다.
 
@@ -77,6 +77,6 @@ HTTPS 주소를 쓰려면 LeapMux 앞에 웹 서버를 두세요. [리버스 프
 
 ## 관련 문서 {#related}
 
-- [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/): 자리를 비운 동안 에이전트를 계속 실행합니다.
+- [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/): 자리를 비운 동안 에이전트를 계속 실행합니다.
 - [권한과 승인](/docs/agents/permissions/): 에이전트의 질문에 답합니다.
-- [신뢰 모델](/docs/security/trust-model/): 비밀번호가 없는 LeapMux를 누가 제어할 수 있는지 알아봅니다.
+- [신뢰 모델](/docs/security/trust-model/): 누가 비밀번호를 입력하지 않고 LeapMux를 제어할 수 있는지 알아봅니다.

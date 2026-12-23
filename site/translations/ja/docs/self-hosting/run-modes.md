@@ -19,7 +19,7 @@ source_blob: 39f1809fd9f09db756f4a5e34b53972d253604bf
 | `solo` | HubとWorkerを1つにまとめた、1人用のプログラム | 自分のコンピューター |
 | `dev` | HubとWorkerを1つにまとめた、アカウント機能のあるプログラム | テスト、またはすべてを1つのコンテナーで実行する場合 |
 
-モードを起動するには、`leapmux daemon <mode> start`を実行します。たとえば、次のように実行します。
+モードを指定してLeapMuxを起動するには、`leapmux daemon <mode> start`を実行します。たとえば、次のように実行します。
 
 ```bash
 leapmux daemon hub start
@@ -55,7 +55,7 @@ leapmux daemon hub start
 | [アプリからのアクセス](/docs/self-hosting/app-authorization/) | 対応 | 対応 | 対応 |
 | [PostgreSQL、MySQL、そのほかのデータベース](/docs/self-hosting/configuration/) | 対応 | 対応 | 対応 |
 
-複数の人で使う場合は、`hub`を使い、Workerは別のマシンで実行してください。`dev`モードでは、エージェントがHubと同じOSアカウントで動作するため、Hubのデータベースと鍵を読み取れます。
+複数の人で使う場合は、`hub`を使い、Workerは別のマシンで実行してください。`dev`モードでは、エージェントがHubと同じOSアカウントで動作するため、Hubのデータベースと鍵を読み取れてしまいます。
 
 ## 各モードのファイル {#files-of-each-mode}
 
@@ -75,6 +75,6 @@ Windowsも含めたすべてのパスの一覧は、「[CLIリファレンス](/
 ## 関連ページ {#related}
 
 - [自分のサーバーでHubを運用する](/docs/guides/host-a-hub/): `hub`と2つのWorkerを、最初から最後までセットアップします。
-- [サービスとして実行する](/docs/self-hosting/services/): モードの起動、状態、ログ、設定について説明しています。
+- [サービスとして実行する](/docs/self-hosting/services/): 各モードの自動起動、状態、ログ、設定について説明しています。
 - [設定リファレンス](/docs/self-hosting/configuration-reference/): 各モードのすべてのオプションの一覧です。
 - [`leapmux daemon`](/docs/reference/commands/daemon/): 各モードのすべてのコマンドとフラグの一覧です。

@@ -25,7 +25,7 @@ Inicie um modo com `leapmux daemon <mode> start`, por exemplo:
 leapmux daemon hub start
 ```
 
-`leapmux up` e `leapmux down` são formas curtas de `leapmux daemon solo start` e `leapmux daemon solo stop`. Com eles, o LeapMux roda como [um serviço em segundo plano](/docs/self-hosting/services/). [Em um contêiner](/docs/self-hosting/containers/), a variável `LEAPMUX_MODE` seleciona o modo.
+`leapmux up` e `leapmux down` são formas curtas de `leapmux daemon solo start` e `leapmux daemon solo stop`. Depois de iniciado, o LeapMux roda como [um serviço em segundo plano](/docs/self-hosting/services/). [Em um contêiner](/docs/self-hosting/containers/), a variável `LEAPMUX_MODE` seleciona o modo.
 
 {{< callout type="warning" >}}
 Um novo Hub no modo `hub` ou `dev` pertence à primeira pessoa que o abrir. Por padrão, os dois modos também escutam em todas as redes da máquina. [Crie o administrador](/docs/self-hosting/recover/#create-the-first-administrator) antes de iniciar o Hub.
@@ -74,7 +74,7 @@ A página [Referência da CLI](/docs/reference/cli-reference/) lista todos os ca
 
 ## Páginas relacionadas {#related}
 
-- [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/): instale o `hub` e dois Workers do início ao fim.
+- [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/): configure o modo `hub` e dois Workers do início ao fim.
 - [Rodar como serviço](/docs/self-hosting/services/): inicialização, status, logs e configurações de um modo.
 - [Referência de configuração](/docs/self-hosting/configuration-reference/): todas as opções de cada modo.
 - [`leapmux daemon`](/docs/reference/commands/daemon/): todos os comandos e opções de cada modo.

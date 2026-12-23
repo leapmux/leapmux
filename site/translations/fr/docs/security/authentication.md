@@ -35,14 +35,14 @@ LeapMux vous demande de prouver de nouveau votre identité avant une action sens
 
 Une preuve est valable pendant **{{< duration elevation-window >}}**. Chaque action sensible prolonge cette durée, mais jamais au-delà de {{< duration elevation-cap >}} après la preuve. Une authentification par mot de passe ou par clé d’accès tient lieu de preuve pendant {{< duration fresh-authentication-window >}}.
 
-{{< screenshot src="preferences-admin" alt="La page Network Access sous Administration dans Preferences. En haut, un avis indique que la session est vérifiée jusqu’à une heure donnée et comporte un bouton End Now." caption="Cliquez sur End Now lorsque vous quittez un ordinateur partagé." >}}
+{{< screenshot src="preferences-admin" alt="La page Network Access sous Administration dans Preferences. En haut, un bandeau indique que la session est vérifiée jusqu’à une heure donnée et comporte un bouton End Now." caption="Cliquez sur End Now lorsque vous quittez un ordinateur partagé." >}}
 
 ### Actions qui exigent une élévation {#what-needs-elevation}
 
 - Modifier ou définir un mot de passe, modifier l’adresse e-mail et dissocier un fournisseur d’identité
 - Ajouter, renommer et supprimer une clé d’accès
 - Autoriser une application à utiliser votre compte
-- Enregistrer une application, la modifier, se porter garant d’elle et choisir si elle peut demander une élévation
+- Enregistrer une application, la modifier, s’en porter garant et choisir si elle peut demander une élévation
 - Administrer le Hub, y compris en simple lecture
 
 Certaines actions ne font que retirer un accès. Elles n’exigent aucune élévation, car vous devez pouvoir les effectuer rapidement : **Revoke**, **Disconnect** et **Retire** pour une application, **Sign Out** pour une session, et **Deregister…** pour un Worker.
@@ -60,7 +60,7 @@ En mode Distributed, LeapMux Desktop ouvre votre navigateur web à cette fin.
 
 Un fournisseur d’identité constitue une preuve faible. Il montre seulement que votre navigateur y est toujours connecté. Il est par exemple impossible de demander à GitHub d’exiger de nouveau le mot de passe. Ajoutez un mot de passe ou une clé d’accès pour obtenir une véritable seconde vérification.
 
-### L’élévation sur la ligne de commande {#elevation-on-the-command-line}
+### L’élévation en ligne de commande {#elevation-on-the-command-line}
 
 Une commande ne demande jamais votre mot de passe dans le terminal. Lorsqu’elle a besoin d’une élévation, elle ouvre votre navigateur, ou elle affiche une adresse et un code court que vous saisissez dans n’importe quel navigateur. Une fois que vous y avez confirmé votre identité, la commande se poursuit.
 
@@ -118,15 +118,15 @@ La page [Référence de configuration](/docs/self-hosting/configuration-referenc
 1. Rendez le Hub accessible via HTTPS, définissez `public_url`, `secure_cookies` et `trusted_proxy_ranges`, et bloquez `/metrics` dans le proxy. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/).
 2. Créez l’administrateur avant que d’autres personnes puissent accéder au Hub.
 3. Sauvegardez ensemble la base de données et `encryption.key`, et conservez la copie sous forme chiffrée. Consultez la page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/).
-4. N’enregistrez pas d’authentification dotée d’autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
+4. N’enregistrez pas d’identifiants dotés d’autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
 5. Traitez une clé d’enregistrement et le fichier `credentials.json` d’un Worker comme des mots de passe.
-6. Exécutez chaque Worker avec un compte qui n’est pas `root` et qui ne peut pas utiliser `sudo` sans mot de passe. Consultez la section [Ce qu’un agent peut atteindre](/docs/security/trust-model/#what-an-agent-can-reach).
+6. Exécutez chaque Worker avec un compte qui n’est pas `root` et qui ne peut pas utiliser `sudo` sans mot de passe. Consultez la section [Ce à quoi un agent peut accéder](/docs/security/trust-model/#what-an-agent-can-reach).
 7. Montrez à vos utilisateurs comment [vérifier une clé de Worker modifiée](/docs/machines/workers/).
 8. Au départ d’une personne, exécutez `leapmux admin user delete <user>`. Cette commande invalide tous les identifiants de l’utilisateur, annule l’enregistrement de tous ses Workers et supprime ses workspaces.
 
 ## Pages associées {#related}
 
-- La page [Mettre fin à un accès](/docs/security/end-access/) montre comment mettre fin à chaque type d’accès et que faire après un vol.
+- La page [Mettre fin à un accès](/docs/security/end-access/) montre comment mettre fin à chaque type d’accès et ce qu’il faut faire après un vol.
 - La page [Compte et applications connectées](/docs/preferences/account/) présente chaque étape dans l’application : clés d’accès, récupération et autorisations des applications.
 - La page [Modèle de confiance](/docs/security/trust-model/) indique ce que le Hub peut voir et ce que le chiffrement ne protège pas.
 - La page [Administrer un Hub en cours d’exécution](/docs/self-hosting/admin-cli/) contient les commandes relatives aux comptes et aux jetons.

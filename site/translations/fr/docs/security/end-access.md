@@ -6,7 +6,7 @@ weight: 3
 source_blob: 145110a2e433e7a5460885f6c0b73df3c7d46299
 ---
 
-Cette page indique que faire en cas de vol d’un appareil, et comment mettre fin à tout autre accès à votre compte ou à un Hub.
+Cette page indique ce qu’il faut faire en cas de vol d’un appareil, et comment mettre fin à tout autre accès à votre compte ou à un Hub.
 
 ## Un appareil a été volé {#a-device-was-stolen}
 
@@ -30,7 +30,7 @@ leapmux admin user reset-password alice
 
 `reset-password` demande un nouveau mot de passe, supprime toutes les clés d’accès, met fin à toutes les sessions et invalide tous les identifiants d’application, jetons de service et jetons de délégation de l’utilisateur.
 
-Le disque d’un Worker volé contient des conversations et la sortie de terminaux sans chiffrement. Utilisez le chiffrement de disque du système d’exploitation sur chaque Worker.
+Le disque d’un Worker volé contient les conversations et la sortie des terminaux en clair. Utilisez le chiffrement de disque du système d’exploitation sur chaque Worker.
 
 ## Mettre fin à un type d’accès précis {#end-one-kind-of-access}
 
@@ -40,14 +40,14 @@ Le disque d’un Worker volé contient des conversations et la sortie de termina
 | Une application partout | **Preferences → Apps → Disconnect** | |
 | L’un de vos navigateurs, ou LeapMux Desktop sur un ordinateur | **Preferences → Account → Sessions → Sign Out** | `leapmux auth revoke-session <session>` |
 | Tous vos autres navigateurs et applications de bureau | **Preferences → Account → Sessions → Sign Out All Others** | |
-| Tous vos navigateurs et toutes vos applications, sauf l’accès que vous utilisez actuellement | **Preferences → Account → Change Password** | `leapmux auth change-password` |
+| Tous vos navigateurs et toutes vos applications, sauf celui ou celle que vous utilisez actuellement | **Preferences → Account → Change Password** | `leapmux auth change-password` |
 | Un Worker | **Deregister…** dans le menu de la machine | `leapmux worker deregister <worker>` |
 | Un navigateur d’un autre utilisateur | | `leapmux admin session revoke <session>` |
 | Tous les navigateurs et toutes les applications d’un utilisateur | | `leapmux admin session revoke-user <user>` |
 | Tous les navigateurs, toutes les applications et toutes les clés d’accès d’un utilisateur | | `leapmux admin user reset-password <user>` |
 | Tous les identifiants du Hub | | [Renouveler le pepper](/docs/security/encryption-and-data/#end-every-credential-at-once) |
 
-L’effet est immédiat. Le Hub ferme aussi chaque connexion ouverte avec ces identifiants : une application ne peut donc pas continuer à lire par un canal qu’elle a ouvert auparavant. Une modification effectuée par `leapmux recover` atteint un Hub en cours d’exécution en quelques secondes.
+L’effet est immédiat. Le Hub ferme aussi chaque connexion ouverte avec ces identifiants : une application ne peut donc pas continuer à lire par un canal qu’elle a ouvert auparavant. Une modification effectuée par `leapmux recover` est prise en compte par un Hub en cours d’exécution en quelques secondes.
 
 - **Un nouveau mot de passe** ne supprime pas vos clés d’accès. Il ne met pas fin non plus à l’accès d’un Worker, car celui-ci possède ses propres identifiants.
 - **La suppression d’une clé d’accès** ne met pas fin à une session que cette clé a déjà ouverte. Mettez-y fin sous **Sessions**.

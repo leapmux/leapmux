@@ -62,13 +62,13 @@ composerの\ **+**\ メニューにある2つのスイッチで、これらの�
 
 **Send**ボタンは、メインのキーと同じ動作をします。
 
-エージェントが、ターンの実行中にメッセージを読めないことがあります。**Send and Steer**がオンの場合、メッセージはキューで待機します。オフの場合、`⌥` / `Alt`を加えたキーは[**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)と同じ動作をし、エージェントは次にそのメッセージを読みます。
+エージェントが、ターンの実行中にメッセージを読めないことがあります。その場合、**Send and Steer**がオンであれば、メッセージはキューで待機します。オフであれば、`⌥` / `Alt`を加えたキーは[**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)と同じ動作をし、エージェントは次にそのメッセージを読みます。
 
 ### 待機中のメッセージをすぐに送る {#send-a-waiting-message-now}
 
-composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューに作用します。一時停止しているキューを再開します。また、エージェントが現在受け取れる最初のメッセージを、実行中のターンに送ります。そのメッセージに**Steer**ではなく[**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)と表示されている場合、このキーはそのボタンと同じ動作をします。
+composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューを操作します。一時停止しているキューを再開します。また、エージェントが現在受け取れる最初のメッセージを、実行中のターンに送ります。そのメッセージに**Steer**ではなく[**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)と表示されている場合、このキーはそのボタンと同じ動作をします。
 
-キューが、エージェントへの再サインインを待っている場合は、同じキーで**Recover Login**ダイアログが開きます。このキーが、ダイアログの内容を確定することはありません。
+キューが、エージェントへの再サインインを待っている場合は、同じキーで**Recover Login**ダイアログが開きます。このキーを押しても、ダイアログの内容が確定されることはありません。
 
 ## すべてのデフォルトのショートカット {#all-default-shortcuts}
 
@@ -103,14 +103,14 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューに作用しま�
 
 ### Launcher {#launcher}
 
-これらのキーは、エージェント、ターミナル、またはブラウザータブを開くフォームである、launcherで機能します。
+これらのキーは、launcher（エージェント、ターミナル、またはブラウザータブを開くためのフォーム）で機能します。
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
 | タブを開く | `⌘Enter` | `Ctrl+Enter` | |
 | Launcherを開いたままタブを開く | `⌥⌘Enter` | `Ctrl+Alt+Enter` | エージェントとターミナルで使用できます。タブはバックグラウンドで開きます。 |
 | ターミナルの最初のコマンドで改行する | `⇧Enter` | `Shift+Enter` | |
-| Refresh New Tab | `⌘R`または`F5` | `Ctrl+R`または`F5` | マシン、エージェント、モデル、ブランチ、ファイルを更新します。 |
+| Refresh New Tab | `⌘R`または`F5` | `Ctrl+R`または`F5` | マシン、エージェント、モデル、ブランチ、ファイルの情報を更新します。 |
 | Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 小さいtileのlauncherを大きく表示します。 |
 | Launcherを閉じる | `Esc` | `Esc` | 何かを入力していた場合、LeapMuxは数秒間**Undo**を表示します。 |
 
@@ -127,7 +127,7 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューに作用しま�
 
 ### タブバーとworkspaceの一覧 {#tab-bar-and-workspace-list}
 
-これらのキーは、タブバーのタブ、または左サイドバーのworkspaceにフォーカスがある間に機能します。これらのキーは変更できません。
+これらのキーは、タブバーのタブ、または左サイドバーのworkspaceにフォーカスがあるときに機能します。これらのキーは変更できません。
 
 | フォーカスの位置 | キー | 機能 |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューに作用しま�
 | Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
 | Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
-| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | 最後に移動する前の場所に戻ります。 |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | 直前の移動元の場所に戻ります。 |
 | Send Message | Unbound | Unbound | メッセージを送信するキーを、もう1つ追加します。 |
 
 ### ターミナル {#terminal}
@@ -174,7 +174,7 @@ composerが空のとき、`⌘Enter` / `Ctrl+Enter`はキューに作用しま�
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
-| Select Element | `⇧⌘E` | `Ctrl+Shift+E` | フォーカスのあるブラウザータブで、要素の選択を開始または停止します。 |
+| Select Element | `⇧⌘E` | `Ctrl+Shift+E` | フォーカスのあるブラウザータブで、要素選択モードをオンまたはオフにします。 |
 
 ### LeapMux Desktop {#leapmux-desktop}
 
@@ -212,10 +212,10 @@ LeapMuxは、新しいショートカットをすぐに保存し、アカウン�
 {{< screenshot src="preferences-keyboard-shortcuts" alt="PreferencesのKeyboard Shortcutsカテゴリーにある、Command、Binding、Sourceの各列の表" caption="Binding列のキーをクリックすると変更、横の×をクリックすると削除、+をクリックすると別のキーの追加ができます。" >}}
 
 - **2つ目のキーを追加する場合:** 最後のキーの後ろにある\ **+**\ をクリックし、新しい組み合わせを押してください。コマンドのほかのキーは維持されます。
-- **コマンドに2つのキーがある場合:** キーごとに独自のボタンがあります。新しいキーで置き換えられるのは、クリックしたキーだけです。
+- **コマンドに2つのキーがある場合:** キーごとに別々のボタンがあります。新しいキーで置き換えられるのは、クリックしたキーだけです。
 - **キーを削除する場合:** キーの横にある\ **×**\ をクリックしてください。コマンドのほかのキーは残ります。キーのないコマンドには、「Unbound」と表示されます。もう一度キーを割り当てるには、そのボタンをクリックしてください。
 - **元に戻す場合:** その行の**Reset**をクリックしてください。コマンドのキーが、すべてデフォルトに戻ります。
-- **別のコマンドが同じ組み合わせを使用している場合:** LeapMuxは、その組み合わせを拒否し、別のコマンドを表示します。ただし、両方のコマンドの[条件](#limit-a-shortcut-to-one-situation)が同じ場合に限ります。条件が異なる場合、LeapMuxは組み合わせを受け入れますが、そのキーが別のコマンドを実行することがあります。この場合は、別の組み合わせを選択してください。
+- **別のコマンドが同じ組み合わせを使用している場合:** LeapMuxは、その組み合わせを拒否し、該当するコマンドを表示します。ただし、両方のコマンドの[条件](#limit-a-shortcut-to-one-situation)が同じ場合に限ります。条件が異なる場合、LeapMuxは組み合わせを受け入れますが、そのキーが別のコマンドを実行することがあります。この場合は、別の組み合わせを選択してください。
 - **組み合わせに`⌘`、`Ctrl`、`⌥` / `Alt`、`⇧`のいずれも含まれない場合:** カーソルがテキスト入力欄にある間は機能しません。`F1`～`F12`のキーは、テキスト入力欄でも常に機能します。
 
 ## 2つのキーを順に押すショートカットや、条件を設定する {#use-two-keys-in-sequence-or-set-a-condition}
@@ -238,10 +238,10 @@ leapmux settings set keybindings '[
 ```
 
 - `command`は、[下の表](#command-ids)にあるIDです。
-- `key`には、組み合わせを指定します。`$mod`は、macOSではCommand、WindowsとLinuxではCtrlです。シーケンスの2つのステップは、スペースで区切ります。2つ目のステップは、1秒以内に押してください。
+- `key`には、組み合わせを指定します。`$mod`は、macOSではCommand、WindowsとLinuxではCtrlです。シーケンスの2つのステップは、スペースで区切ります。2つ目のステップのキーは、1秒以内に押してください。
 - コマンドのエントリは、そのコマンドのすべてのデフォルトのキーを置き換えます。残したいデフォルトのキーも含めて、コマンドに必要なキーごとに1つのエントリを書いてください。`key`が空のエントリを1つ書くと、コマンドのキーがなくなります。
 
-文字は小文字で書き、次のキーは名前で書いてください。`Comma`、`Backslash`、`BracketLeft`、`BracketRight`、`ArrowUp`、`PageUp`、テンキーの数字を表す`Numpad0`、`Esc`の下にあるキーを表す`grave`です。一覧に保存できるエントリは、最大200件です。LeapMuxは、`Escape`のエントリを無視します。
+アルファベットは小文字で書き、次のキーは名前で書いてください。`Comma`、`Backslash`、`BracketLeft`、`BracketRight`、`ArrowUp`、`PageUp`、テンキーの数字を表す`Numpad0`、`Esc`の下にあるキーを表す`grave`です。一覧に保存できるエントリは、最大200件です。LeapMuxは、`Escape`のエントリを無視します。
 
 ### ショートカットを1つの状況に限定する {#limit-a-shortcut-to-one-situation}
 
@@ -255,7 +255,7 @@ leapmux settings set keybindings '[
 | `dialogOpen` | ダイアログが開いている間はtrue |
 | `sidebarVisible` | 左サイドバーが開いている間はtrue |
 | `draftTabActive` | 現在のタブがlauncherである間はtrue |
-| `launcherExpandable` | launcherを大きい表示に切り替えられる間はtrue |
+| `launcherExpandable` | Launcherを大きい表示に切り替えられる間はtrue |
 | `inputFocused` | カーソルがいずれかのテキスト入力欄にある間はtrue |
 | `editorFocused` | カーソルがMarkdownエディターにある間はtrue |
 | `chatInputFocused` | カーソルがcomposerにある間はtrue |
@@ -282,12 +282,12 @@ leapmux settings set keybindings '[
 
 - **Webブラウザーがキーを処理した:** 「[Webブラウザー自体が使用するキー](#keys-that-a-web-browser-keeps-for-itself)」を参照してください。
 - **`AltGr`を押した:** `AltGr`は`€`などの文字を入力するキーであるため、LeapMuxはこのキーでショートカットを実行しません。`Ctrl+Alt`を使うショートカットでは、`Ctrl`と左の`Alt`キーを押してください。
-- **入力メソッドが動作している:** 中国語、日本語、韓国語などのテキストを変換している間、LeapMuxはショートカットを実行しません。テキストを確定するための`Enter`で、メッセージが送信されることはありません。
+- **IMEで入力している:** 中国語、日本語、韓国語などのテキストを変換している間、LeapMuxはショートカットを実行しません。テキストを確定するための`Enter`で、メッセージが送信されることはありません。
 
 文字または数字を使うショートカットは、キーの位置に基づきます。そのため、どのキーボードレイアウトでも同じ位置で機能します。LeapMuxは、USキーボードでその位置にある文字を表示します。たとえば、フランス語キーボードでは、`A`キーは`Q`と表示されます。
 
 ## 関連ページ {#related}
 
 - [環境設定](/docs/preferences/settings/): そのほかのすべての設定の一覧です。
-- [メッセージのキュー、予約、実行中のターンへの指示](/docs/agents/input-queue/): エージェントの作業中に送ったメッセージがどうなるかを説明します。
+- [メッセージのキューへの追加、予約、実行中のターンへの指示](/docs/agents/input-queue/): エージェントの作業中に送ったメッセージがどうなるかを説明します。
 - [ターミナル](/docs/workspace/terminals/): Quakeターミナルについて説明します。

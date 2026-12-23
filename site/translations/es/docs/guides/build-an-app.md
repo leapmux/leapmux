@@ -1,14 +1,14 @@
 ---
 title: "Crear una aplicación basada en LeapMux"
-description: "Registre una aplicación, obtenga un token con el permiso de una persona y llame por primera vez a un Hub con curl. Vea también qué funciona por HTTPS y qué no."
+description: "Registre una aplicación, obtenga un token con el permiso de un usuario y haga su primera llamada a un Hub con curl. Vea también qué funciona por HTTPS y qué no."
 type: docs
 weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-Esta guía le lleva desde cero hasta una llamada que funciona: una aplicación que muestra los workspaces de una persona. Solo usa `curl` y `openssl`, de modo que puede ver cada solicitud.
+Esta guía le lleva desde cero hasta una llamada que funciona: una aplicación que muestra los workspaces de un usuario. Usa solo `curl` y `openssl`, de modo que puede ver cada solicitud.
 
-No necesita una aplicación para un script propio. En ese caso, use el [comando `leapmux`](/docs/cli/cli-guide/). Necesita una aplicación cuando su programa va a usar la cuenta de LeapMux de otras personas, con el permiso de estas.
+No necesita una aplicación para un script propio. En ese caso, use el [comando `leapmux`](/docs/cli/cli-guide/). Necesita una aplicación cuando otros usuarios permiten que su programa use sus cuentas de LeapMux.
 
 LeapMux todavía no tiene ninguna versión estable. Una versión nueva puede cambiar las llamadas de esta página.
 
@@ -99,7 +99,7 @@ También puede generar un cliente tipado a partir de estos archivos con una bibl
 
 ## Qué funciona por HTTPS {#what-works-over-https}
 
-El Hub solo responde a las llamadas que puede gestionar por sí mismo. Los agentes, las terminales y los archivos están en un Worker, y un programa solo accede a ellos a través del canal cifrado de extremo a extremo.
+El Hub responde solo a las llamadas que puede gestionar por sí mismo. Los agentes, las terminales y los archivos están en un Worker, y un programa accede a ellos solo a través del canal cifrado de extremo a extremo.
 
 | Permiso | Por HTTPS | A través del canal cifrado |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ El Hub solo responde a las llamadas que puede gestionar por sí mismo. Los agent
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nada | Todo |
 | `admin:*` | Todo, excepto [seis acciones](/docs/security/authentication/#elevation-on-the-command-line), como la creación de una cuenta. El usuario debe ser administrador, y la mayoría de las llamadas requieren [step-up](/docs/reference/oauth-api/#step-up) (una confirmación adicional de la identidad). | |
 
-LeapMux no tiene ninguna biblioteca de cliente para el canal cifrado. Para estas llamadas, haga que su aplicación inicie el [comando `leapmux`](/docs/cli/cli-guide/) con el token de la persona. Ejecute este ejemplo en un shell fuera de LeapMux. La primera línea asigna a la aplicación una carpeta para sus propios ajustes y su propio inicio de sesión:
+LeapMux no tiene ninguna biblioteca de cliente para el canal cifrado. Para estas llamadas, haga que su aplicación ejecute el [comando `leapmux`](/docs/cli/cli-guide/) con el token del usuario. Ejecute este ejemplo en un shell fuera de LeapMux. La primera línea asigna a la aplicación una carpeta para sus propios ajustes y su propio inicio de sesión:
 
 ```bash
 export LEAPMUX_CONTROL_CONFIG_DIR="$PWD/leapmux-app"
@@ -119,7 +119,7 @@ printf '%s' "$TOKEN" | leapmux auth login --hub "$HUB" --with-token
 leapmux worker list
 ```
 
-El último comando muestra los Workers de la persona. Sus nombres llegan a través del canal cifrado, y `worker:read` lo permite. Un comando como `leapmux agent list` necesita también `agent:read`. El inicio de sesión caduca con el token de acceso, así que repítalo después de cada renovación.
+El último comando muestra los Workers del usuario. Sus nombres llegan a través del canal cifrado, y `worker:read` lo permite. Un comando como `leapmux agent list` necesita también `agent:read`. El inicio de sesión caduca con el token de acceso, así que repítalo después de cada renovación.
 
 [`leapmux rpc`](/docs/reference/commands/auth-and-session/) llama directamente a un método de un Worker.
 
@@ -130,7 +130,7 @@ El último comando muestra los Workers de la persona. Sus nombres llegan a trav�
 | `401` con `unauthenticated` | El token es incorrecto o ha caducado. Renuévelo. |
 | `403` con `this app was not granted the ... permission` | El usuario no concedió este permiso, o no figura en el registro de la aplicación. Vuelva a empezar en el paso 2 con los permisos correctos. |
 | `403` con `this app's authorization does not cover ...` | [Ninguna aplicación puede hacer esto.](/docs/security/authentication/#what-an-app-can-never-do) |
-| `200` con una página HTML | El Hub no tiene este método. Compruebe la ortografía. Para un método de un Worker, use el canal cifrado. |
+| `200` con una página HTML | El Hub no tiene este método. Compruebe que el nombre esté bien escrito. Para un método de un Worker, use el canal cifrado. |
 | `invalid_grant` en el paso 3 | El código se generó hace más de {{< duration authorization-code-ttl >}}, ya se usó o pertenece a otro `VERIFIER`. Vuelva a empezar en el paso 2. |
 
 ## Siguientes pasos {#next-steps}

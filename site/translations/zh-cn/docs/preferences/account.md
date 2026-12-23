@@ -15,8 +15,8 @@ source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
 | LeapMux 的运行方式 | 您的账户 | 登录方式 |
 | --- | --- | --- |
 | Solo 模式下的 LeapMux Desktop | `solo`，从一开始就存在 | 无需登录。 |
-| 通过浏览器使用 `leapmux up` | `solo`，从一开始就存在 | 首次访问时设置密码。 |
-| 由他人为团队运行的 Hub | 您自己的账户 | 使用密码、通行密钥或 GitHub 等提供方。 |
+| 使用 `leapmux up` 启动，并通过浏览器访问 | `solo`，从一开始就存在 | 首次访问时设置密码。 |
+| 由他人为团队运行的 Hub | 您自己的账户 | 使用密码、通行密钥或 GitHub 等登录提供方。 |
 
 Hub 是将您的浏览器与您的机器连接起来的服务器。
 
@@ -27,7 +27,7 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 {{< screenshot src="login-page" alt="登录页面，其中有 Username 字段、Password 与 Passkey 选项、Password 字段和登录按钮" caption="Hub 的登录页面。" >}}
 
 1. 打开您的 Hub 的地址。
-2. 输入用户名，然后选择 **Password** 或 **Passkey**。如果您的 Hub 提供 GitHub 或 Google 等提供方，也可以改用顶部的相应按钮。
+2. 输入用户名，然后选择 **Password** 或 **Passkey**。如果您的 Hub 支持 GitHub 或 Google 等登录提供方，也可以改用顶部的相应按钮。
 3. 点击 **Sign In** 或 **Sign In with Passkey**。
 
 在 LeapMux Desktop 中，点击 **Sign In with Your Browser**。网页浏览器会打开以供您登录，登录后您将返回应用。
@@ -38,8 +38,8 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 只有在管理员允许时，登录页面才会显示 **Sign Up** 链接。否则，请向管理员申请账户。
 
-- **用户名：**\ 1 到 32 个字符。可以使用 `a` 到 `z`、`0` 到 `9`，以及它们之间的单个连字符。`solo` 和 `admin` 是保留名称。
-- **密码：**\ 8 到 128 个字符。允许使用空格，因此可以使用一个句子作为密码。不允许使用 ASCII 之外的字母，例如 `é`。
+- **Username：**\ 1 到 32 个字符。可以使用 `a` 到 `z`、`0` 到 `9`，以及它们之间的单个连字符。`solo` 和 `admin` 是保留名称。
+- **Password：**\ 8 到 128 个字符。允许使用空格，因此可以使用一个句子作为密码。不允许使用 ASCII 之外的字母，例如 `é`。
 
 如果 Hub 可以发送电子邮件，它会向您发送一个 6 个字符的验证码。输入该验证码，或点击邮件中的链接。在此之前，您无法使用 LeapMux。验证码的有效期为 30 分钟，最多允许输错 5 次。如需获取新的验证码，请在 1 分钟后点击 **Resend Code**。
 
@@ -50,7 +50,7 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 1. 在网页浏览器中打开 **Preferences → Account**。
 2. 在 **Passkeys** 下，点击 **Add Passkey**。
 3. 为通行密钥指定一个名称，例如 `Work laptop`，然后点击 **Continue**。
-4. 按照浏览器的步骤操作。新的通行密钥随后会显示在列表中。
+4. 按照浏览器的提示操作。新的通行密钥随后会显示在列表中。
 
 通行密钥只能在网页浏览器中使用，并且仅当 Hub 的地址使用域名和 HTTPS 时才能使用。`https://192.168.1.20` 这样的地址无法使用通行密钥，而 `http://localhost` 可以。在 LeapMux Desktop 中，点击 **Open in Browser** 可在浏览器中继续操作。
 
@@ -67,7 +67,7 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 - **Password：**\ 输入新密码，然后点击 **Change Password**。如果您的账户还没有密码，按钮会显示为 **Set Password**。此浏览器保持登录状态。您的所有其他浏览器和桌面应用都会退出登录，每个已连接的应用都必须重新请求访问权限。
 - **Linked accounts：**\ 查看您用于登录的提供方。如需移除某个提供方，请点击 **Unlink**。您无法移除唯一的登录方式，因此请先设置密码。您无法在此处添加提供方。
 
-在进行敏感更改之前，LeapMux 会要求您验证身份。验证后，{{< duration elevation-window >}}内不会再次要求验证。如需提前结束这段时间（例如在共用的电脑上），请点击页面顶部的 **End Now**。具体规则请参阅[登录与权限提升](/docs/security/authentication/)。
+在进行敏感操作之前，LeapMux 会要求您验证身份。验证后，{{< duration elevation-window >}}内不会再次要求验证。如需提前结束这段时间（例如在共用的电脑上），请点击页面顶部的 **End Now**。具体规则请参阅[登录与权限提升](/docs/security/authentication/)。
 
 ### 验证电子邮件地址 {#confirm-your-email-address}
 
@@ -79,23 +79,23 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 ## 让其他设备退出登录 {#sign-out-another-device}
 
-打开 **Preferences → Account**。**Sessions** 显示登录到您账户的每个浏览器和每个 LeapMux Desktop。对于每个会话，可以看到上次使用时间、登录时间、不再使用时的到期时间，以及登录时所用的地址。**This session** 标记表示您当前使用的会话。
+打开 **Preferences → Account**。**Sessions** 显示登录到您账户的每个浏览器和每个 LeapMux Desktop。对于每个会话，可以看到上次使用时间、登录时间、不再使用时的到期时间，以及登录来源的 IP 地址。**This session** 标记表示您当前使用的会话。
 
 - **Sign Out** 结束一个会话。
 - **Sign Out All Others** 结束除您当前会话之外的所有会话。已连接的应用会保留其访问权限。
 
 确认后，会话会立即结束。LeapMux 不会在此处要求输入密码。其他机器上的智能体会继续运行。在命令行中，`leapmux auth sessions` 显示该列表，`leapmux auth revoke-session <session>` 结束一个会话。
 
-如果他人拥有您的密码，或拥有该设备上的通行密钥，就可以再次登录。如果设备被盗，请按照[撤销访问权限](/docs/security/end-access/)中的步骤操作。
+如果他人知道您的密码，或能使用该设备上的通行密钥，就可以再次登录。如果设备被盗，请按照[撤销访问权限](/docs/security/end-access/)中的步骤操作。
 
 在 Solo 模式下，该列表显示通过网络登录的浏览器和手机。同一台电脑上的 LeapMux Desktop 不在列表中，因为它无需登录。
 
 ## 恢复账户 {#recover-your-account}
 
-如果您忘记了密码、丢失了通行密钥，或无法再使用提供方，仍可以恢复您的账户。Hub 必须能够发送电子邮件，并且您的账户在 **Preferences → Account** 中必须有一个带有 `verified` 标记的地址。如果标记为 `unverified`，请立即[验证该地址](#confirm-your-email-address)。
+如果您忘记了密码、丢失了通行密钥，或无法再使用登录提供方，仍可以恢复您的账户。Hub 必须能够发送电子邮件，并且您的账户在 **Preferences → Account** 中必须有一个带有 `verified` 标记的地址。如果标记为 `unverified`，请立即[验证该地址](#confirm-your-email-address)。
 
 {{< callout type="warning" >}}
-恢复账户会移除您的所有通行密钥，使您的所有浏览器退出登录，并终止每个已连接应用的访问权限。如果您选择设置新的通行密钥，而不是新密码，恢复操作还会移除您的旧密码。已关联的提供方会保留。
+恢复账户会移除您的所有通行密钥，使您的所有浏览器退出登录，并终止每个已连接应用的访问权限。如果您选择设置新的通行密钥，而不是新密码，恢复操作还会移除您的旧密码。已关联的登录提供方会保留。
 {{< /callout >}}
 
 1. 在登录页面上，点击 **Can't sign in?**。
@@ -111,24 +111,24 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 ### 决定是否允许应用 {#decide-whether-to-allow-an-app}
 
-{{< screenshot src="oauth-consent" alt="针对名为 Deploy Bot 的应用的 Authorize an unverified app? 页面。其中显示红色警告、账户、应用返回的地址，以及带有对勾的权限列表。按钮为 Deny 和 Allow。" caption="已勾选的权限是该应用请求的权限。" >}}
+{{< screenshot src="oauth-consent" alt="针对名为 Deploy Bot 的应用的 Authorize an unverified app? 页面。其中显示红色警告、账户、授权后跳转到的应用地址，以及带有对勾的权限列表。按钮为 Deny 和 Allow。" caption="已勾选的权限是该应用请求的权限。" >}}
 
-当程序请求访问权限时，您的 Hub 会在浏览器中显示此页面。在点击 **Allow** 之前，请检查三件事。如果程序提供了需要您输入的代码，页面标题则为“Authorize an app”，按钮为 **Authorize**。
+当程序请求访问权限时，您的 Hub 会在浏览器中显示此页面。在点击 **Allow** 之前，请确认以下三点。如果程序提供了需要您输入的代码，页面标题则为“Authorize an app”，按钮为 **Authorize**。
 
 1. **这是您自己发起的吗？**\ 如果不是，请点击 **Deny**。标题“Authorize an unverified app?”表示没有管理员检查过该应用。
-2. **这是您的账户吗？**\ 还要检查您是否认识应用返回的地址。
+2. **这是您的账户吗？**\ 还要确认您认识授权后跳转到的应用地址。
 3. **该应用需要这些权限吗？**\ 下表中的权限会让应用控制您的机器。
 
 | 权限 | 应用可以执行的操作 |
 | --- | --- |
 | `terminal:write` | 打开终端并运行任何命令。它包括 `terminal:read` 和 `worker:exec`。 |
 | `worker:exec` | 无需终端即可运行任何程序。 |
-| `agent:write` | 向您的智能体发送提示词，并回答其审批请求。智能体随后可以为该应用运行命令。 |
+| `agent:write` | 向您的智能体发送提示词，并回应其审批请求。智能体随后可以为该应用运行命令。 |
 | `file:write` | 创建和替换文件。它包括 `file:read`。 |
 | `browser:write` | 在您的浏览器标签页中执行操作，并接管这些标签页。 |
 | `tunnel:open` | 访问您的机器所在网络中的任何服务。 |
 
-具有 `account:write` 的应用可以更改您的个人资料和账户设置。它还可以更改您的密码，但仅在您在浏览器中确认时才能更改。请参阅[应用永远无法执行的操作](/docs/security/authentication/#what-an-app-can-never-do)。
+具有 `account:write` 的应用可以更改您的个人资料和账户设置。它还可以更改您的密码，但只有在您通过浏览器确认后才能更改。请参阅[应用永远无法执行的操作](/docs/security/authentication/#what-an-app-can-never-do)。
 
 以 `admin:` 开头的权限控制整个 Hub。只有管理员可以允许这些权限。
 
@@ -147,13 +147,13 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 ### 注册您自己的应用 {#register-your-own-app}
 
-如果您编写的程序需要请求他人授予其 LeapMux 账户的访问权限，则需要注册应用。您自己使用的脚本无需注册：请使用 `leapmux` 命令。
+如果您编写的程序需要请求用户授权访问他们的 LeapMux 账户，则需要注册应用。您自己使用的脚本无需注册：请使用 `leapmux` 命令。
 
 {{< screenshot src="preferences-apps" alt="Preferences 的 Apps 类别，其中已连接应用的列表为空，App registrations 下有三个内置应用及其权限" caption="管理员看到的 Preferences → Apps。" >}}
 
 1. 打开 **Preferences → Apps**。
 2. 在 **App registrations** 下，点击 **Register an App**。
-3. 输入名称、允许应用返回的确切地址，以及允许应用请求的权限。如果一项权限包括另一项权限，表单会同时选中两者。
+3. 输入名称、允许在授权后跳转到的确切地址，以及允许应用请求的权限。如果一项权限包括另一项权限，表单会同时选中两者。
 4. 选择应用的类型。**Public** 适用于由用户安装的程序。**Confidential** 适用于能够安全保管机密信息的服务器。
 5. 点击 **Register**。对于 Confidential 应用，请立即复制客户端密钥。Hub 无法再次显示该密钥。
 

@@ -1,21 +1,21 @@
 ---
 title: "Nachrichten einreihen, planen und zum Nachsteuern nutzen"
-description: "So senden Sie Nachrichten, während ein Agent arbeitet: sofort, eingereiht oder geplant. Mit Hinweisen zum Anhalten und zu fehlgeschlagenen Nachrichten."
+description: "So senden Sie Nachrichten, während ein Agent arbeitet: sofort, eingereiht oder geplant. Sie können die Warteschlange auch anhalten und Sendefehler beheben."
 type: docs
 weight: 3
-source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
+source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 ---
 
 Sie können einem Agent Nachrichten senden, während er arbeitet. Diese Seite erklärt, wann der Agent sie liest und wie Sie das ändern.
 
-| Der Agent soll die Nachricht lesen | Vorgehen |
+| Wann der Agent die Nachricht lesen soll | Vorgehen |
 | --- | --- |
 | Sofort, während des laufenden Durchgangs | Drücken Sie `⌘Enter` / `Ctrl+Enter` oder klicken Sie auf **Send** |
 | Nach dem Ende des Durchgangs | Drücken Sie `⌥⌘Enter` / `Ctrl+Alt+Enter` |
 | Zu einer bestimmten Zeit | Klicken Sie auf die Kalender-Schaltfläche neben **Send** |
 | Erst wenn Sie es erlauben | Klicken Sie auf **Pause Queue** |
 
-Dies sind die Standardtasten. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) zeigt die Tasten für die anderen Einstellungen.
+Dies sind die Standard-Tastenkürzel. Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) zeigt die Tastenkürzel, die nach einer Änderung der Composer-Einstellungen gelten.
 
 ## Eine Nachricht senden, während der Agent arbeitet {#send-a-message-while-the-agent-works}
 
@@ -29,27 +29,27 @@ Die *Eingabewarteschlange* ist die Liste der wartenden Nachrichten. Die erste Na
 2. Um beim Agent nachzusteuern, drücken Sie `⌘Enter` / `Ctrl+Enter`. Die Nachricht erscheint im Chat.
 3. Um die Nachricht stattdessen einzureihen, drücken Sie `⌥⌘Enter` / `Ctrl+Alt+Enter`. Die Nachricht erscheint in der Liste über dem Composer mit dem Hinweis **Queued**.
 
-**Send and Steer** im Menü **+** des Composers vertauscht die beiden Tasten. Wenn Sie es ausschalten, reiht `⌘Enter` / `Ctrl+Enter` die Nachricht ein, und über die Tastenkombination mit `⌥` / `Alt` steuern Sie nach.
+**Send and Steer** im Menü **+** des Composers vertauscht die beiden Tastenkombinationen. Wenn Sie es ausschalten, reiht `⌘Enter` / `Ctrl+Enter` die Nachricht ein, und über die Tastenkombination mit `⌥` / `Alt` steuern Sie nach.
 
-LeapMux bewahrt die Warteschlange auf dem Rechner des Agents auf. Die Nachrichten bleiben erhalten, wenn Sie die Seite neu laden, LeapMux auf einem anderen Gerät öffnen oder LeapMux neu starten.
+LeapMux speichert die Warteschlange auf dem Rechner, auf dem der Agent läuft. Die Nachrichten bleiben erhalten, wenn Sie die Seite neu laden, LeapMux auf einem anderen Gerät öffnen oder LeapMux neu starten.
 
-Auf der Befehlszeile reiht `leapmux agent send` eine Nachricht ein. Fügen Sie `--steer` hinzu, um die Nachricht in den laufenden Durchgang zu senden, oder `--at +10m`, um sie zu planen. `--preempt` unterbricht den laufenden Durchgang und sendet die Nachricht als nächste. Das funktioniert bei jedem Agent, und die Arbeit, die der Durchgang nicht abgeschlossen hat, geht verloren.
+Auf der Befehlszeile reiht `leapmux agent send` eine Nachricht ein. Fügen Sie `--steer` hinzu, um die Nachricht in den laufenden Durchgang zu senden, oder `--at +10m`, um sie zu planen. `--preempt` unterbricht den laufenden Durchgang und sendet die Nachricht als Nächstes. Das funktioniert bei jedem Agent, und die Arbeit, die der Durchgang nicht abgeschlossen hat, geht verloren.
 
 ## Die wartenden Nachrichten ändern {#change-the-messages-that-wait}
 
-{{< screenshot src="input-queue" alt="Drei eingereihte Nachrichten über dem Composer. Zwei haben die Schaltflächen Move Up, Move Down, Edit, Delete und Steer. Die dritte ist geplant und zeigt ihr Datum und ihre Uhrzeit. Der Composer zeigt Pause Queue, Interrupt, die Kalender-Schaltfläche und Send" caption="Die Eingabewarteschlange über dem Composer. Die letzte Nachricht hat einen Zeitplan." >}}
+{{< screenshot src="input-queue" alt="Drei eingereihte Nachrichten über dem Composer. Zwei haben die Schaltflächen Move Up, Move Down, Edit, Delete und Steer. Die dritte ist geplant und zeigt ihr Datum und ihre Uhrzeit. Der Composer zeigt Pause Queue, Interrupt, die Kalender-Schaltfläche und Send" caption="Die Eingabewarteschlange über dem Composer. Die letzte Nachricht ist für einen späteren Zeitpunkt geplant." >}}
 
 Jede Nachricht in der Warteschlange hat diese Bedienelemente:
 
 | Bedienelement | Wirkung |
 | --- | --- |
 | **Steer** | Sendet die Nachricht in den laufenden Durchgang. |
-| **Move Up**, **Move Down** | Ändert die Reihenfolge. Sie können die Nachricht auch ziehen. |
-| **Edit** | Holt die Nachricht zurück in den Composer, in dem Sie ihren Text oder ihre Uhrzeit ändern. |
-| **Take Over** | Ersetzt **Edit**, während eine Nachricht der Warteschlange bereits in einem Composer ist, zum Beispiel auf einem anderen Gerät. |
+| **Move Up**, **Move Down** | Ändert die Reihenfolge. Sie können die Nachricht auch an eine andere Stelle ziehen. |
+| **Edit** | Holt die Nachricht zurück in den Composer, in dem Sie ihren Text oder ihren Sendezeitpunkt ändern. |
+| **Take Over** | Ersetzt **Edit**, solange eine Nachricht der Warteschlange bereits in einem Composer geöffnet ist, zum Beispiel auf einem anderen Gerät. |
 | **Delete** | Entfernt die Nachricht. Klicken Sie auf die Schaltfläche und klicken Sie zur Bestätigung noch einmal darauf. |
 
-Bei leerem Composer sendet `⌘Enter` / `Ctrl+Enter` die erste Nachricht, die der Agent annehmen kann, in den laufenden Durchgang. Wenn die Warteschlange angehalten ist, setzt die Taste sie zuerst fort. Wenn die Nachricht **Preempt** und nicht **Steer** zeigt, bewirkt die Taste dasselbe wie **Preempt**. Siehe [Die Nachricht zeigt „Preempt“ und nicht „Steer“](#the-message-shows-preempt-and-not-steer).
+Bei leerem Composer sendet `⌘Enter` / `Ctrl+Enter` die erste Nachricht, die der Agent annehmen kann, in den laufenden Durchgang. Wenn die Warteschlange angehalten ist, setzt das Tastenkürzel sie zuerst fort. Wenn die Nachricht **Preempt** und nicht **Steer** zeigt, bewirkt es dasselbe wie **Preempt**. Siehe [Die Nachricht zeigt „Preempt“ und nicht „Steer“](#the-message-shows-preempt-and-not-steer).
 
 Wenn ein Agent eine Nachricht, die Sie in den laufenden Durchgang gesendet haben, ungelesen verwirft, zum Beispiel nach einer Unterbrechung, stellt LeapMux die Nachricht zurück in die Warteschlange und weist im Chat darauf hin.
 
@@ -94,7 +94,7 @@ Ein anderer Agent kann mit `leapmux agent send` eine Nachricht senden. Der Chat 
 
 ### Eine Nachricht hat den Agent nicht erreicht {#a-message-did-not-reach-the-agent}
 
-Die Nachricht zeigt **Failed** oder **Delivery uncertain**, und die Nachrichten dahinter warten. Lesen Sie den Fehler in der Nachricht. Klicken Sie dann auf **Retry** (den kreisförmigen Pfeil) oder löschen Sie die Nachricht.
+Die Nachricht zeigt **Failed** oder **Delivery uncertain**, und die Nachrichten dahinter warten. Lesen Sie die Fehlermeldung in der Nachricht. Klicken Sie dann auf **Retry** (den kreisförmigen Pfeil) oder löschen Sie die Nachricht.
 
 **Delivery uncertain** bedeutet, dass der Agent die Nachricht möglicherweise erhalten hat. Sehen Sie zuerst im Chat nach, denn eine Wiederholung kann die Nachricht ein zweites Mal senden. LeapMux bittet Sie, eine solche Wiederholung zu bestätigen.
 
@@ -116,10 +116,10 @@ Der Agent kann im Moment während seines Durchgangs keine Nachricht annehmen, zu
 
 Solange die vorgezogene Nachricht noch wartet, können Sie das Vorziehen abbrechen: Bearbeiten oder löschen Sie die Nachricht oder halten Sie die Warteschlange an. Wenn Sie eine andere Nachricht vorziehen, tritt diese an die Stelle der ersten. Wenn Sie zuvor mit einer Nachricht nachgesteuert haben, die der Agent noch nicht gelesen hat, kann er diese Nachricht zuerst lesen.
 
-Zwei Tasten bewirken dasselbe wie **Preempt**:
+Zwei Tastenkürzel bewirken dasselbe wie **Preempt**:
 
-- **Bei leerem Composer:** `⌘Enter` / `Ctrl+Enter`. Die Taste wirkt auf die erste Nachricht, die **Preempt** zeigt.
-- **Mit Text im Composer:** `⌥⌘Enter` / `Ctrl+Alt+Enter`, aber nur, während **Send and Steer** ausgeschaltet ist. Die Taste sendet Ihren Text und zieht ihn vor.
+- **Bei leerem Composer:** `⌘Enter` / `Ctrl+Enter`. Das Tastenkürzel wirkt auf die erste Nachricht, die **Preempt** zeigt.
+- **Mit Text im Composer:** `⌥⌘Enter` / `Ctrl+Alt+Enter`, aber nur, solange **Send and Steer** ausgeschaltet ist. Das Tastenkürzel sendet Ihren Text und zieht ihn vor.
 
 ### Eine Anmeldung erneuern {#recover-a-login}
 

@@ -1,6 +1,6 @@
 ---
 title: "ガイド"
-description: "1つのタスクの手順を最初から最後まで説明します。エージェントの並列実行、変更のレビュー、ページの修正、統合した作業の検証、CIからの実行、Hubの運用、アプリの作成を取り上げます。"
+description: "1つのタスクの手順を最初から最後まで説明します。エージェントの並列実行、変更のレビュー、ページの修正、統合した作業の検証、CIからのエージェントの実行、Hubの運用、アプリの作成を取り上げます。"
 type: docs
 weight: 2
 sidebar:
@@ -25,5 +25,5 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 {{< cards >}}
   {{< card link="/docs/guides/run-in-ci/" title="CIからエージェントを実行する" icon="refresh" subtitle="CIジョブで、自分のマシンを使ってビルドし、エージェントからレビューを受けます。" >}}
   {{< card link="/docs/guides/host-a-hub/" title="自分のサーバーでHubを運用する" icon="server" subtitle="初期状態のLinuxサーバーから始めて、HTTPS、管理者、2つのWorkerを用意します。" >}}
-  {{< card link="/docs/guides/build-an-app/" title="LeapMuxと連携するアプリを作る" icon="code" subtitle="独自のアプリを登録し、トークンを取得して、APIを初めて呼び出します。" >}}
+  {{< card link="/docs/guides/build-an-app/" title="LeapMuxと連携するアプリを作る" icon="code" subtitle="独自のアプリを登録し、トークンを取得して、最初のAPI呼び出しを行います。" >}}
 {{< /cards >}}

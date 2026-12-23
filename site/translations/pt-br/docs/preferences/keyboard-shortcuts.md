@@ -17,7 +17,7 @@ Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No 
 | Abrir um novo terminal | `⌘T` | `Ctrl+T` |
 | Abrir ou fechar um shell rápido sobre qualquer aba | ``⌃` `` | ``Ctrl+` `` |
 | Ir para a próxima aba que precisa de você | `⇧⌘A` | `Ctrl+Shift+A` |
-| Enviar uma mensagem, também enquanto o agente trabalha | `⌘Enter` | `Ctrl+Enter` |
+| Enviar uma mensagem, mesmo enquanto o agente trabalha | `⌘Enter` | `Ctrl+Enter` |
 | Dividir o tile em duas colunas | `⇧⌘\` | `Ctrl+Shift+\` |
 
 No macOS, `⌘` é Command, `⇧` é Shift, `⌥` é Option e `⌃` é Control.
@@ -32,7 +32,7 @@ Quando você usa o LeapMux em um navegador da web, o navegador processa algumas 
 | `⌘T` / `Ctrl+T` | Abre uma aba do navegador | O botão **New Terminal** na barra de abas |
 | `⌘W` / `Ctrl+W` | Fecha a aba do navegador que mostra o LeapMux | O **×** na aba do LeapMux |
 | `⇧⌘T` / `Ctrl+Shift+T` | Reabre uma aba do navegador | **Reopen Closed Tab** no menu do botão direito de uma aba |
-| `⇧⌘N` / `Ctrl+Shift+N` | Abre uma janela privada | **Reopen Closed Tab** no menu do botão direito de uma aba |
+| `⇧⌘N` / `Ctrl+Shift+N` | Abre uma janela anônima | **Reopen Closed Tab** no menu do botão direito de uma aba |
 | `Ctrl+PageUp`, `Ctrl+PageDown` (Windows e Linux) | Muda para outra aba do navegador | `Ctrl+[`, `Ctrl+]` |
 
 Para ter todos os atalhos, escolha uma destas formas:
@@ -72,7 +72,7 @@ Quando a fila espera que você faça login no agente novamente, a mesma combina�
 
 ## Todos os atalhos padrão {#all-default-shortcuts}
 
-Quando uma ação aparece em **Preferences → Keyboard Shortcuts**, ela tem aqui o mesmo nome que lá. “Unbound” significa que a ação não tem nenhuma tecla até você atribuir uma.
+As ações listadas em **Preferences → Keyboard Shortcuts** aparecem com o mesmo nome aqui. “Unbound” significa que a ação não tem nenhuma tecla até você atribuir uma.
 
 {{< table-filter placeholder="Filtrar atalhos por ação, tecla ou seção..." class="lm-table-filter--shortcuts" >}}
 
@@ -239,13 +239,13 @@ leapmux settings set keybindings '[
 
 - `command` é um ID da [tabela abaixo](#command-ids).
 - `key` contém a combinação. `$mod` é Command no macOS e Ctrl no Windows e no Linux. Um espaço separa as duas etapas de uma sequência. Pressione as teclas da segunda etapa em até um segundo.
-- As entradas de um comando substituem todas as teclas padrão dele. Escreva uma entrada para cada tecla que o comando deve ter, também para uma tecla padrão que você quer manter. Uma única entrada com `key` vazio deixa o comando sem tecla.
+- As entradas de um comando substituem todas as teclas padrão dele. Escreva uma entrada para cada tecla que o comando deve ter, inclusive para uma tecla padrão que você queira manter. Uma única entrada com `key` vazio deixa o comando sem tecla.
 
-Escreva as letras em minúsculas e escreva estas teclas pelo nome: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` para um dígito do teclado numérico e `grave` para a tecla abaixo de `Esc`. A lista pode conter 200 entradas. O LeapMux ignora uma entrada para `Escape`.
+Escreva as letras em minúsculas e escreva estas teclas pelo nome: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` para um dígito do teclado numérico e `grave` para a tecla abaixo de `Esc`. A lista pode conter até 200 entradas. O LeapMux ignora uma entrada para `Escape`.
 
 ### Limitar um atalho a uma situação {#limit-a-shortcut-to-one-situation}
 
-Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Sem `when`, a entrada usa a condição da primeira tecla padrão do comando dela. Você pode usar `&&`, `||`, `!`, `==`, `!=` e parênteses.
+Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Sem `when`, a entrada usa a condição da primeira tecla padrão do comando correspondente. Você pode usar `&&`, `||`, `!`, `==`, `!=` e parênteses.
 
 | Nome | Valor |
 | --- | --- |
@@ -255,7 +255,7 @@ Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \
 | `dialogOpen` | Verdadeiro enquanto uma caixa de diálogo está aberta |
 | `sidebarVisible` | Verdadeiro enquanto a barra lateral esquerda está aberta |
 | `draftTabActive` | Verdadeiro enquanto a aba atual é um launcher |
-| `launcherExpandable` | Verdadeiro enquanto o launcher pode abrir a visualização maior dele |
+| `launcherExpandable` | Verdadeiro enquanto o launcher pode ser ampliado |
 | `inputFocused` | Verdadeiro enquanto o cursor está em qualquer campo de texto |
 | `editorFocused` | Verdadeiro enquanto o cursor está em um editor de Markdown |
 | `chatInputFocused` | Verdadeiro enquanto o cursor está no composer |

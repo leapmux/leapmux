@@ -10,7 +10,7 @@ Mit dem Befehl `leapmux` erledigen Sie in einer Shell, was Sie sonst in der App 
 
 ## Den Befehl einrichten {#get-the-command}
 
-| Wo Sie ihn verwenden möchten | Was Sie tun |
+| Wo Sie ihn verwenden möchten | Was zu tun ist |
 | --- | --- |
 | In einem Tab in LeapMux | Nichts. Der Befehl ist vorhanden und angemeldet. |
 | In Ihrem eigenen Terminal, mit LeapMux Desktop unter macOS | Öffnen Sie **Preferences → Developer Tools** und aktivieren Sie **Terminal**. Siehe [Entwicklertools einrichten](/docs/cli/developer-tools/). |
@@ -66,7 +66,7 @@ Diese Befehle starten einen Agent, geben ihm eine Aufgabe und schließen ihn wie
    leapmux agent open --provider claude --title tests
    ```
 
-   Der Agent öffnet sich als Tab in der App. In Ihrem eigenen Terminal fügen Sie `--workspace <title>` hinzu, wenn Sie [mehr als einen Workspace](#where-a-new-tab-opens) haben.
+   Der Agent erscheint als Tab in der App. In Ihrem eigenen Terminal fügen Sie `--workspace <title>` hinzu, wenn Sie [mehr als einen Workspace](#where-a-new-tab-opens) haben.
 
 3. Senden Sie ihm eine Nachricht und warten Sie auf die Antwort:
 
@@ -101,14 +101,14 @@ Wenn ein Titel zu mehreren Tabs passt, ändert der Befehl nichts und listet die 
 
 ### Wo sich ein neuer Tab öffnet {#where-a-new-tab-opens}
 
-In einem Tab öffnet sich ein neuer Agent oder ein neues Terminal daneben, auf demselben Rechner und im selben Ordner. In Ihrem eigenen Terminal geben Sie dem Befehl an, wo er den Tab öffnen soll:
+Wenn Sie den Befehl in einem Tab ausführen, öffnet sich der neue Agent oder das neue Terminal neben diesem Tab, auf demselben Rechner und im selben Ordner. In Ihrem eigenen Terminal geben Sie im Befehl an, wo der Tab geöffnet werden soll:
 
 ```sh
 leapmux agent open --provider claude --workspace Shop --worker name:build-box --dir '~/src/shop'
 ```
 
 - Sie können `--worker` weglassen, wenn nur einer Ihrer Worker online ist, und `--workspace`, wenn Sie nur einen Workspace haben.
-- Sie können `--dir` weglassen, wenn Sie das LeapMux auf diesem Computer verwenden und kein `--worker` angeben. Der Tab öffnet sich dann im aktuellen Ordner Ihrer Shell.
+- Sie können `--dir` weglassen, wenn Sie die LeapMux-Instanz auf diesem Computer verwenden und kein `--worker` angeben. Der Tab öffnet sich dann im aktuellen Ordner Ihrer Shell.
 - Setzen Sie einen Pfad, der mit `~` beginnt, in Anführungszeichen. Sonst ersetzt Ihre Shell `~` durch Ihr lokales Home-Verzeichnis, und das ist auf einem anderen Rechner falsch.
 - Die App wechselt zum neuen Tab, wenn Sie den Befehl selbst eingeben. Ein Befehl aus einem Skript oder von einem Agent öffnet den Tab im Hintergrund. Mit `--focus` und `--no-focus` ändern Sie das.
 
@@ -139,7 +139,7 @@ Vier Prüfungen schützen Ihre Arbeit vor einem falschen Befehl. Die Fehlermeldu
 | Der Befehl würde | Exit-Code | Trotzdem ausführen |
 | --- | --- | --- |
 | Den Tab, die Tile, das Fenster oder den Workspace schließen, in dem er läuft | 5 | `--allow-self` |
-| Einen Tab schließen oder neu starten, der gerade arbeitet | 5 | `--allow-busy` |
+| Einen Tab schließen oder neu starten, in dem gerade etwas läuft | 5 | `--allow-busy` |
 | Den letzten Tab eines Worktrees schließen oder den letzten Tab eines Branches mit Änderungen, die es sonst nirgends gibt | 2 | `--worktree keep`, `push` oder `discard` |
 | Commits löschen, die es sonst nirgends gibt, oder einen Worktree mit nicht committeten Änderungen löschen | 5, oder 2 bei `--worktree discard` | `--force` |
 
@@ -154,13 +154,13 @@ In einem Tab verwendet ein Befehl, der nur liest, den Tab selbst, wenn Sie kein 
 Führen Sie `leapmux doctor` aus. Der Befehl prüft die lokalen Dienste, den Hub, Ihre Anmeldung und Ihre Worker.
 
 - **„no Hub selected“:** Der Befehl weiß nicht, welchen Hub er verwenden soll. Übergeben Sie `--hub <url>` oder melden Sie sich an. Der Abschnitt [Reihenfolge bei der Auswahl des Hubs](/docs/reference/cli-reference/#hub-resolution-order) führt die Stellen auf, an denen der Befehl sucht. In einem Tab benötigen [einige Befehle](/docs/cli/inside-a-tab/#what-a-tab-cannot-do) Ihre eigene Anmeldung.
-- **Der Befehl zeigt nicht das LeapMux auf Ihrem eigenen Computer:** Nachdem Sie sich bei einem Hub angemeldet haben, verwendet der Befehl diesen Hub. Um Ihren eigenen Computer zu verwenden, führen Sie den Befehl dort in einem Tab aus oder melden Sie sich mit `leapmux auth logout` vom Hub ab.
+- **Der Befehl zeigt nicht die LeapMux-Instanz auf Ihrem eigenen Computer:** Nachdem Sie sich bei einem Hub angemeldet haben, verwendet der Befehl diesen Hub. Um Ihren eigenen Computer zu verwenden, führen Sie den Befehl dort in einem Tab aus oder melden Sie sich mit `leapmux auth logout` vom Hub ab.
 - **Der Befehl lehnt den Schlüssel eines Workers ab:** [Prüfen Sie den Schlüssel](/docs/machines/workers/#when-the-key-of-a-machine-changed), bevor Sie ihn akzeptieren.
-- **Eine Nachricht, die mit `-` beginnt, schlägt als unbekannte Option fehl:** Setzen Sie `--` davor, wie in `leapmux agent send tests -- "-v is the verbose flag"`.
+- **Eine Nachricht, die mit `-` beginnt, wird als unbekannte Option abgelehnt:** Setzen Sie `--` davor, wie in `leapmux agent send tests -- "-v is the verbose flag"`.
 
 ## Verwandte Seiten {#related}
 
-- [Entwicklertools einrichten](/docs/cli/developer-tools/): Installieren Sie den Befehl, seine Vervollständigung und die Skills auf jedem Rechner.
+- [Entwicklertools einrichten](/docs/cli/developer-tools/): Installieren Sie den Befehl, seine Shell-Vervollständigung und die Skills auf jedem Rechner.
 - [Auf Agents, Terminals und Ereignisse warten](/docs/cli/waits-and-events/): der nächste Schritt für ein Skript.
 - [Einen Dienst auf einem anderen Rechner erreichen](/docs/machines/tunnels/): Öffnen Sie mit `leapmux tunnel` einen Port eines anderen Rechners.
 - [CLI-Referenz](/docs/reference/cli-reference/): Kurznamen, Exit-Codes, Variablen und Dateien.

@@ -21,7 +21,7 @@ El workspace nuevo se abre y muestra el launcher. Este es el formulario en el qu
 
 {{< screenshot src="workspace-section-menu" alt="Menú de la sección Workspaces con New Workspace, cuatro repositorios bajo New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All y Locate Active Tab" caption="El menú situado junto a Workspaces." >}}
 
-Hay dos formas más cortas:
+Hay dos formas más rápidas:
 
 - **Desde el launcher:** Cuando no tiene ningún workspace abierto, LeapMux muestra el launcher bajo el encabezado **Start a Workspace**. Abra allí una pestaña. LeapMux crea el workspace y le asigna un título de tres palabras aleatorias.
 - **En un repositorio:** Seleccione un repositorio bajo **New Workspace In** en el mismo menú y haga clic en **Create**. El launcher se abre en esa carpeta, con el último [modo de Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que usó en ella. El menú enumera hasta ocho de los repositorios en uso en sus pestañas abiertas.
@@ -36,7 +36,7 @@ Debajo de cada workspace, la barra lateral agrupa las pestañas por ubicación:
 
 {{< screenshot src="sidebar-workspaces" alt="Barra lateral izquierda con tres workspaces, uno de ellos abierto con tres checkouts y sus pestañas, la sección Archived, dos Workers y la sección Usage" caption="Cada workspace enumera sus pestañas debajo del repositorio y la rama que usan." >}}
 
-Una marca de verificación indica la pestaña que está viendo. El número situado al final de la fila de un workspace cuenta sus pestañas abiertas.
+Una marca de verificación indica la pestaña que está viendo. El número situado al final de la fila de un workspace indica cuántas pestañas abiertas tiene ese workspace.
 
 | Para | Haga esto |
 | --- | --- |
@@ -49,21 +49,21 @@ Una marca de verificación indica la pestaña que está viendo. El número situa
 | Ocultar los workspaces que no necesita ahora | Seleccione **Filter Workspaces** en el menú de **Workspaces** y escriba una parte del título |
 | Cambiar el orden | Seleccione **Sort By** en el menú de **Workspaces** |
 
-Para colocar los workspaces en su propio orden, conserve **Sort By → Manual** y arrastre una fila. No puede arrastrar una fila a otra posición mientras hay un filtro u otro criterio de orden activo.
+Para ordenar los workspaces a su gusto, deje seleccionado **Sort By → Manual** y arrastre una fila. No puede arrastrar una fila a otra posición mientras hay un filtro u otro criterio de orden activo.
 
 ## Ver qué pestañas requieren su atención {#see-which-tabs-need-you}
 
 LeapMux muestra una lista de novedades debajo del encabezado **Workspaces**. Abarca todos sus workspaces que no están archivados, con los elementos más urgentes al principio:
 
 1. Agentes que esperan un permiso, una respuesta o la aprobación de un plan.
-2. Errores, y terminales que terminaron.
+2. Errores, y terminales que finalizaron.
 3. Turnos completados, y actividad nueva en las terminales. Un turno es el trabajo de un agente desde que usted envía un mensaje hasta la última respuesta del agente.
 
 Haga clic en un elemento para ir a su pestaña, o presione `⇧⌘A` / `Ctrl+Shift+A` para ir al siguiente. La lista muestra dos elementos. Haga clic en **Show N More** para ver el resto.
 
-Una solicitud permanece en la lista hasta que usted la responde o el agente la cancela. Para quitar cualquier otro elemento, haga clic en **×**. Cuando la lista tiene más de dos elementos, **Clear Done** quita todos los elementos del tercer grupo.
+Una solicitud permanece en la lista hasta que usted la responda o el agente la cancele. Para quitar cualquier otro elemento, haga clic en **×**. Cuando la lista tiene más de dos elementos, **Clear Done** quita todos los elementos del tercer grupo.
 
-La lista no muestra un error ni una novedad de una pestaña que está en su pantalla. Tampoco muestra los turnos completados de una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab).
+La lista no muestra los errores ni las novedades de una pestaña que está en su pantalla. Tampoco muestra los turnos completados de una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab).
 
 Haga clic en la campana situada junto a **Workspaces** para ocultar o mostrar la lista. La campana desaparece cuando la lista está vacía. Una campana tachada significa que el sonido de fin de turno está desactivado.
 
@@ -72,7 +72,7 @@ Haga clic en la campana situada junto a **Workspaces** para ocultar o mostrar la
 La barra lateral muestra un checkout solo mientras una pestaña lo usa. Ancle el checkout para conservar su fila después de cerrar la última pestaña.
 
 1. Abra el menú **`⋯`** del checkout o de la carpeta en la barra lateral.
-2. Seleccione **Pin Checkout** o **Pin Folder**. La fila muestra una chincheta.
+2. Seleccione **Pin Checkout** o **Pin Folder**. La fila muestra un icono de anclaje.
 
 {{< screenshot src="checkout-pins" alt="Menú de un checkout anclado en la barra lateral con New Tab Here, Inspect Changes, Unpin y los comandos de ramas y worktrees" caption="El menú de un checkout anclado." >}}
 
@@ -90,12 +90,12 @@ También puede anclar un repositorio cuando crea un workspace para él. Marque *
 
 ## Archivar o eliminar un workspace {#archive-or-delete-a-workspace}
 
-Archive un workspace cuando quiera conservar los historiales de sus conversaciones. Elimínelo cuando no los necesite.
+Archive un workspace cuando quiera conservar sus historiales. Elimínelo cuando no los necesite.
 
 | | **Archive** | **Delete** |
 | --- | --- | --- |
 | Agentes y terminales en ejecución | Se detienen | Se detienen |
-| Pestañas, historiales de las conversaciones y disposición | Se conservan en modo de solo lectura | Se pierden |
+| Pestañas, historiales y disposición | Se conservan en modo de solo lectura | Se pierden |
 | Archivos, ramas y worktrees | Permanecen en el disco | Permanecen en el disco |
 | Forma de recuperarlo | **Unarchive** | Ninguna |
 
@@ -105,13 +105,13 @@ La eliminación de un workspace no se puede deshacer.
 
 1. Abra el menú **`⋯`** del workspace.
 2. Seleccione **Archive** o **Delete**.
-3. Confirme el cuadro de diálogo.
+3. Confirme la acción en el cuadro de diálogo.
 
 También puede arrastrar el workspace a la sección **Archived**. Se abre el mismo cuadro de diálogo.
 
 Si una máquina está sin conexión en ese momento, sus agentes y terminales se detienen cuando vuelve a conectarse.
 
-Un workspace archivado pasa a la sección **Archived**. Puede leer los historiales de sus conversaciones, pero no puede enviar un mensaje, abrir una pestaña ni cambiar una rama.
+Un workspace archivado pasa a la sección **Archived**. Puede leer sus historiales, pero no puede enviar un mensaje, abrir una pestaña ni cambiar de rama.
 
 Para continuar el trabajo, seleccione **Unarchive** en el menú del workspace. LeapMux vuelve a iniciar sus agentes y reanuda las colas de estos. El turno que se detuvo al archivar no continúa, así que indique al agente que siga. Para iniciar un shell nuevo en una terminal, presione `Enter` en ella.
 
@@ -128,11 +128,11 @@ Verá los mismos workspaces en todos los navegadores y en todas las instancias d
 | Los workspaces, sus títulos, su orden y sus anclajes | El workspace, el tile y la pestaña que está viendo |
 | Las pestañas y sus títulos | El texto que escribió pero no envió |
 | Los tiles, sus tamaños y las ventanas flotantes | Los [borradores](/docs/workspace/open-a-tab/#drafts) y la lista de pestañas cerradas |
-| Los agentes, las terminales y su salida | El orden, los filtros y los grupos cerrados de la barra lateral |
+| Los agentes, las terminales y su salida | El criterio de orden, los filtros y los grupos cerrados de la barra lateral |
 
 Para abrir los workspaces de su equipo en un teléfono o en otro equipo, consulte [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/).
 
-LeapMux reproduce el sonido de fin de turno solo en la última ventana que usted usó. Cada pestaña de su navegador web y cada ventana de escritorio cuentan como una ventana, sin importar qué workspace muestran. Para silenciar un dispositivo, siga estos pasos en ese dispositivo:
+LeapMux reproduce el sonido de fin de turno solo en la última ventana que usted usó. Cada pestaña de su navegador web y cada ventana de escritorio cuentan como una ventana, sin importar qué workspace muestre. Para silenciar un dispositivo, siga estos pasos en ese dispositivo:
 
 1. Abra **Preferences → Notifications**.
 2. Haga clic en **Account default** junto a **Turn-end sound** y seleccione **Override on This Device**. Sin este paso, la opción que elija a continuación se aplica a todos sus dispositivos.
@@ -142,7 +142,7 @@ LeapMux reproduce el sonido de fin de turno solo en la última ventana que usted
 
 ### LeapMux no confirmó el workspace nuevo {#leapmux-did-not-confirm-the-new-workspace}
 
-La conexión con el Hub puede fallar mientras LeapMux crea un workspace. El workspace puede existir aunque el cuadro de diálogo muestre un error. Haga clic en **Retry Same Creation**. LeapMux envía de nuevo la misma solicitud, por lo que no obtiene un segundo workspace.
+La conexión con el Hub puede fallar mientras LeapMux crea un workspace. El workspace puede existir aunque el cuadro de diálogo muestre un error. Haga clic en **Retry Same Creation**. LeapMux envía de nuevo la misma solicitud, por lo que no se crea un segundo workspace.
 
 Si el workspace se abre sin una disposición, haga clic en **Retry Load**.
 
@@ -152,11 +152,11 @@ Coloque el puntero sobre la fila para ver la ruta guardada y el motivo. Después
 
 | Etiqueta | Significado | Qué hacer |
 | --- | --- | --- |
-| **Missing** | La carpeta no está en la ruta guardada. | Vuelva a colocar la carpeta y seleccione **Retry**. |
+| **Missing** | La carpeta no está en la ruta guardada. | Vuelva a poner la carpeta en esa ruta y seleccione **Retry**. |
 | **Inaccessible** | LeapMux no puede leer la carpeta. | Corrija los permisos y seleccione **Retry**. |
 | **Replaced** | La ruta contiene otra carpeta u otro repositorio. | Abra allí una pestaña, ancle la fila nueva y desancle la fila anterior. |
 
-También puede desanclar una fila mientras su máquina está sin conexión. Si un workspace muestra el botón **Retry Pin Change**, el Hub no confirmó la última acción de anclar o desanclar. Haga clic en el botón para enviarla de nuevo.
+Puede desanclar una fila incluso mientras la máquina de esa fila está sin conexión. Si un workspace muestra el botón **Retry Pin Change**, el Hub no confirmó la última acción de anclar o desanclar. Haga clic en el botón para enviarla de nuevo.
 
 ### Un segundo dispositivo no muestra un cambio {#a-second-device-does-not-show-a-change}
 

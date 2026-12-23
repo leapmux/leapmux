@@ -28,7 +28,7 @@ Everybody connects to the proxy, also the Workers. A Worker needs no open port, 
 
 ## Prepare the server
 
-- [ ] **Account:** The Hub runs as an account of its own, never as `root`. It needs `sudo` only to install, start, or restart the service, and you removed this right afterwards. (In the guide)
+- [ ] **Account:** The Hub runs as an account of its own, never as `root`. It needs `sudo` only to install, start, or restart the service, and you removed this permission afterwards. (In the guide)
 - [ ] **Database:** SQLite is enough for one server. Choose PostgreSQL if you want managed backups. LeapMux has no command that moves the data later. See [Choose a database](/docs/self-hosting/configuration/#choose-a-database).
 - [ ] **Address:** `listen` in the config file is `127.0.0.1:4327`, so that only the proxy reaches the Hub. (In the guide)
 - [ ] **Secrets on the disk:** If the config file holds a database password, its mode is `0600`. LeapMux itself protects `encryption.key`.

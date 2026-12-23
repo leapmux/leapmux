@@ -6,9 +6,9 @@ weight: 3
 source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
 ---
 
-Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un workspace, et comment les fermer, les rouvrir et les déplacer. Pour en démarrer un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
+Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un workspace, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
 
-Les onglets se trouvent dans des tiles. Une tile est une zone rectangulaire de la fenêtre dotée de sa propre barre d’onglets, qui affiche un onglet à la fois. Pour voir plusieurs onglets à la fois, [divisez la tile](/docs/workspace/layout/).
+Les onglets se trouvent dans des tiles. Une tile est une zone rectangulaire de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Pour voir plusieurs onglets en même temps, [divisez la tile](/docs/workspace/layout/).
 
 ## Types d’onglets {#types-of-tabs}
 
@@ -18,20 +18,20 @@ Les onglets se trouvent dans des tiles. Une tile est une zone rectangulaire de l
 | Terminal | [Un shell](/docs/workspace/terminals/) |
 | Navigateur | [Une page web en direct que vous et vos agents utilisez](/docs/workspace/browser/) |
 | Fichier | [Un fichier ou son diff Git, en lecture seule](/docs/workspace/files-and-diffs/) |
-| Image | Une image de la réponse d’un agent |
+| Image | Une image issue de la réponse d’un agent |
 | Artifact | [Une version d’un rapport, d’un diagramme ou d’un fichier](/docs/workspace/artifacts/) |
 | Artifacts Library | [Tous vos artifacts](/docs/workspace/artifacts/) |
 | Utilisation (Usage) | [Les tokens, les coûts et les limites](/docs/agents/usage/). Un workspace en contient un au maximum. |
 
 ## Changer d’onglet {#switch-between-tabs}
 
-- **Dans la même tile :** cliquez sur l’onglet. Les touches `⌘[` et `⌘]` / `Ctrl+[` et `Ctrl+]` permettent de passer à l’onglet précédent et à l’onglet suivant.
+- **Dans la même tile :** cliquez sur l’onglet. Les raccourcis `⌘[` et `⌘]` / `Ctrl+[` et `Ctrl+]` permettent de passer à l’onglet précédent et à l’onglet suivant.
 - **Dans une autre tile ou un autre workspace :** cliquez sur l’onglet dans la barre latérale gauche.
 - **Sur un téléphone :** appuyez sur le nom de l’onglet actuel en haut de l’écran pour voir les onglets de cette tile. Pour un onglet d’une autre tile, ouvrez la barre latérale gauche.
 
 Lorsqu’une barre d’onglets contient plus d’onglets qu’elle ne peut en afficher, faites-la défiler avec la molette de la souris.
 
-Un point sur un onglet signale un élément que vous n’avez pas encore vu. Il disparaît lorsque vous ouvrez l’onglet. Un script ou un agent peut aussi afficher un court message d’état et sa progression sur un onglet (consultez la page [Commandes dans un onglet](/docs/cli/inside-a-tab/)).
+Un point sur un onglet signale un élément que vous n’avez pas encore vu. Ce point disparaît lorsque vous ouvrez l’onglet. Un script ou un agent peut aussi afficher un court message d’état et sa progression sur un onglet (consultez la page [Commandes dans un onglet](/docs/cli/inside-a-tab/)).
 
 ## Renommer un onglet {#rename-a-tab}
 
@@ -41,7 +41,7 @@ Un nouvel onglet d’agent a un nom généré, comme `Agent Gabe`. Lorsque l’a
 
 ## Fermer un onglet {#close-a-tab}
 
-Cliquez sur **×** dans l’onglet, ou cliquez sur l’onglet avec le bouton central de la souris. Vous pouvez aussi appuyer sur `⌘W` / `Ctrl+W`, mais un navigateur web peut utiliser cette touche pour fermer sa propre page.
+Cliquez sur **×** dans l’onglet, ou cliquez sur l’onglet avec le bouton central de la souris. Vous pouvez aussi appuyer sur `⌘W` / `Ctrl+W`, mais un navigateur web peut utiliser ce raccourci pour fermer sa propre page.
 
 Lorsque l’onglet se ferme, son agent ou son shell s’arrête. Vos fichiers restent sur le disque.
 
@@ -50,7 +50,7 @@ LeapMux vous demande d’abord confirmation dans les cas suivants :
 | Boîte de dialogue | Quand elle s’ouvre |
 | --- | --- |
 | **Close Tab** | L’agent travaille encore, ou le terminal exécute encore un programme. |
-| **Close Last Tab** | L’onglet est le dernier d’un worktree, ou d’une branche contenant un travail que vous pouvez perdre. Consultez la section [Fermer le dernier onglet d’un checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
+| **Close Last Tab** | L’onglet est le dernier d’un worktree, ou d’une branche contenant du travail que vous risquez de perdre. Consultez la section [Fermer le dernier onglet d’un checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
 | **Close Tabs** | L’onglet a des [onglets enfants](/docs/workspace/open-a-tab/#open-a-child-tab), ou vous fermez une tile qui contient des onglets. |
 
 {{< screenshot src="busy-tab-close-dialog" alt="Boîte de dialogue Close Tab avec le texte « This agent is still working. Closing the tab stops it. » et les boutons Cancel et Close Anyway" caption="LeapMux demande confirmation avant d’arrêter un agent qui travaille." >}}
@@ -65,7 +65,7 @@ Utilisez l’une des méthodes suivantes pour rouvrir l’onglet que vous avez f
 
 - Ouvrez le menu de la flèche de la barre d’onglets et choisissez **Reopen Closed Tab**.
 - Faites un clic droit sur un onglet et choisissez **Reopen Closed Tab**.
-- Appuyez sur `⇧⌘T` / `Ctrl+Shift+T`. Un navigateur web se réserve cette touche : utilisez-y plutôt un menu.
+- Appuyez sur `⇧⌘T` / `Ctrl+Shift+T`. Un navigateur web se réserve ce raccourci : utilisez plutôt un menu dans ce cas.
 - Cliquez sur **Undo** dans le message qui s’affiche pendant 5 secondes après la fermeture d’un onglet. LeapMux n’affiche ce message que lorsqu’il a fermé l’onglet sans boîte de dialogue.
 
 Recommencez pour rouvrir l’onglet que vous avez fermé avant celui-ci. Chaque navigateur conserve sa propre liste : les 20 derniers onglets fermés de chaque workspace, pendant 30 jours au maximum.

@@ -22,7 +22,7 @@ Cada comando precisa encontrar o banco de dados correto. Isso depende de como o 
 | `leapmux up` ou LeapMux Desktop no modo Solo | `--data-dir ~/.local/share/leapmux/solo/hub` |
 | `leapmux daemon dev` | `--data-dir ~/.local/share/leapmux/dev/hub` |
 
-- **Sem `--config`,** um comando abre `hub.db` e `encryption.key` no diretório de dados. Ele é interrompido quando o arquivo de configuração padrão, como `~/.config/leapmux/hub/hub.yaml`, ou uma variável `LEAPMUX_HUB_` seleciona outro banco de dados, arquivo de chaves ou diretório de dados. A mensagem contém o comando exato que você deve rodar no lugar dele. Um arquivo de configuração que define somente outras opções, como `listen`, não interrompe nenhum comando.
+- **Sem `--config`,** um comando abre `hub.db` e `encryption.key` no diretório de dados. Ele encerra a execução quando o arquivo de configuração padrão, como `~/.config/leapmux/hub/hub.yaml`, ou uma variável `LEAPMUX_HUB_` seleciona outro banco de dados, arquivo de chaves ou diretório de dados. A mensagem contém o comando exato que você deve rodar no lugar dele. Um arquivo de configuração que define somente outras opções, como `listen`, não impede nenhum comando.
 - **Com `--config`,** um comando lê o arquivo e as variáveis `LEAPMUX_HUB_`, assim como o Hub. Essa é a única forma de acessar um Hub que usa PostgreSQL, MySQL ou outro servidor de banco de dados. Nos modos Solo e dev, adicione também `--data-dir`, porque os arquivos do Hub ficam em `hub/`.
 
 Um comando não conhece um arquivo de configuração em outro local nem as opções de armazenamento que você informou a `leapmux daemon hub start`. Informe esse arquivo com `--config` ou grave primeiro as opções em um arquivo de configuração.
@@ -30,7 +30,7 @@ Um comando não conhece um arquivo de configuração em outro local nem as opç�
 {{< callout type="warning" >}}
 Nos modos Solo e dev, o Hub mantém os próprios arquivos no diretório `hub/`, dentro do diretório de dados.
 
-O diretório acima dele, sem `/hub`, é o local errado. Um comando é interrompido nesse caso, e a mensagem contém o comando exato que você deve rodar no lugar dele.
+O diretório acima dele, sem `/hub`, é o local errado. Um comando encerra a execução nesse caso, e a mensagem contém o comando exato que você deve rodar no lugar dele.
 {{< /callout >}}
 
 ## Criar o primeiro administrador {#create-the-first-administrator}
@@ -56,7 +56,7 @@ Isso exclui todas as chaves de acesso da conta e encerra todas as sessões e tod
 leapmux recover reset-password alice
 ```
 
-O comando solicita a nova senha. Você não precisa interromper o Hub. Um Hub em execução encerra as sessões antigas em poucos segundos.
+O comando solicita a nova senha. Você não precisa parar o Hub. Um Hub em execução encerra as sessões antigas em poucos segundos.
 
 A conta do modo Solo tem o nome `solo`:
 
@@ -76,9 +76,9 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 | `encryption-key rotate-pepper --yes` | Sim. O efeito começa na próxima reinicialização. | Invalida todas as credenciais no Hub. |
 | `db path` | Sim | Exibe o caminho do arquivo SQLite. Exibe esse caminho mesmo quando o Hub usa outro banco de dados. |
 | `db version` | Sim | Exibe a versão atual e a versão mais recente do esquema do banco de dados. |
-| `db migrate` | Interrompa-o primeiro | Atualiza o esquema para a versão mais recente. O próprio Hub faz isso a cada inicialização, portanto você raramente precisa deste comando. |
+| `db migrate` | Pare-o primeiro | Atualiza o esquema para a versão mais recente. O próprio Hub faz isso a cada inicialização, portanto você raramente precisa deste comando. |
 
-As seções [Rotacionar a chave de criptografia](/docs/security/encryption-and-data/#rotate-the-encryption-key) e [Encerrar todas as credenciais de uma vez](/docs/security/encryption-and-data/#end-every-credential-at-once) contêm os procedimentos completos para os comandos de chaves. [`leapmux recover`](/docs/reference/commands/recover/) lista todas as opções.
+As seções [Rotacionar a chave de criptografia](/docs/security/encryption-and-data/#rotate-the-encryption-key) e [Encerrar todas as credenciais de uma vez](/docs/security/encryption-and-data/#end-every-credential-at-once) contêm os procedimentos completos para os comandos de chaves. A página [`leapmux recover`](/docs/reference/commands/recover/) lista todas as opções.
 
 {{< callout type="warning" >}}
 `leapmux recover db migrate --to <version>` com uma versão mais antiga volta a esse esquema e pode excluir dados. `--to 0` exclui todas as tabelas. O comando recusa as duas ações até que você adicione `--yes`. Faça primeiro um [backup](/docs/self-hosting/upgrade-backup-remove/).
@@ -94,6 +94,6 @@ As seções [Rotacionar a chave de criptografia](/docs/security/encryption-and-d
 
 ## Páginas relacionadas {#related}
 
-- [Administrar um Hub em execução](/docs/self-hosting/admin-cli/) contém as tarefas do dia a dia.
-- [Criptografia e dados](/docs/security/encryption-and-data/) explica o arquivo de chaves.
-- [Resolver problemas de login e dados](/docs/troubleshooting/auth-and-data/) ajuda quando um login falha.
+- A página [Administrar um Hub em execução](/docs/self-hosting/admin-cli/) contém as tarefas do dia a dia.
+- A página [Criptografia e dados](/docs/security/encryption-and-data/) explica o arquivo de chaves.
+- A página [Resolver problemas de login e dados](/docs/troubleshooting/auth-and-data/) ajuda quando um login falha.

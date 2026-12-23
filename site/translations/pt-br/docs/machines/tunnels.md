@@ -34,7 +34,7 @@ Se o seu computador já usa essa porta, digite uma porta livre em **Bind port**.
 
 Para encerrar o túnel, clique nele com o botão direito e escolha **Delete…**. **Delete All Desktop Tunnels…** no menu da máquina encerra todos eles. Eles também são encerrados quando você faz logout ou encerra o LeapMux Desktop.
 
-A lista pode conter um túnel que você não adicionou. **Open in System Browser** em uma [aba de navegador](/docs/workspace/browser/) adiciona um para mostrar uma página de `localhost` de outra máquina. Ele permanece até que você o exclua.
+A lista pode conter um túnel que você não adicionou. **Open in System Browser** em uma [aba de navegador](/docs/workspace/browser/) adiciona um túnel para mostrar uma página de `localhost` de outra máquina. Ele permanece até que você o exclua.
 
 ### Acessar uma rede inteira com SOCKS5 {#reach-a-whole-network-with-socks5}
 

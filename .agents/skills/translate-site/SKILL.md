@@ -49,6 +49,7 @@ Run each command as `bun scripts/site-translations.mjs <command>` from the root 
 | `source <page>` | The English page to translate, with the anchor of each heading and without the tips |
 | `check <language> <page>...` | The errors of these pages only |
 | `diff <language> <page>` | What changed in the English page since its translation, and the translated lines that belong to the change |
+| `pairs <language> [<page>...]` | Each English text with its translation and the line number of the translation, for a review. Without a page: the catalog and every page. A repeated pair appears once |
 | `changes <language> [<commit>]` | Each text that differs from the commit (`HEAD` without one), with its English text, the old text, and the new text |
 | `stamp <language> <page>...` | Writes `source_blob`. It refuses a page with an error and prints the error |
 | `strings <language>` | The missing texts as JSON, `{"English": ""}` |
@@ -70,7 +71,7 @@ Run each command as `bun scripts/site-translations.mjs <command>` from the root 
 
 Many agents translate one language, and a reader must not notice it. Consistency comes from decisions that are made once, before the text is split:
 
-- **Tone:** formal and professional in every language, as `references/languages.md` says. `register` in `glossary.yaml` lists the forms that break it, and the check rejects them.
+- **Tone:** formal and professional in every language, as `references/languages.md` says. `register` in `glossary.yaml` lists the forms that break it, and also wrong spaces. The check rejects them.
 - **Terms, shared headings, and shared column headers:** `terms` and `phrases` in `glossary.yaml`. When you replace a form of a term, add the old form to `avoid` of its entry, so that the check finds it on every page.
 - **Titles:** the title of a page is also the text of each link to it, and often a label of the menu. The check compares all three.
 - **Repeated sentences:** the same English line has the same translation on every page. The check reports the page that differs from the others.
@@ -139,7 +140,7 @@ So translate in two passes. First write what the English says. Then hide the Eng
 
 ## Review
 
-The reviewer gets the English text, the translation, `site/translations/glossary.yaml`, and [references/languages.md](references/languages.md). For a rewrite of texts that already had a review, give it the output of `changes` instead of the whole pages. A rewritten sentence reads well, so a lost condition or a new subject is easy to miss without the English line beside it. The reviewer reports only these, each with the English sentence, the translated sentence, and a correction:
+The reviewer gets the English text, the translation, `site/translations/glossary.yaml`, and [references/languages.md](references/languages.md). For a rewrite of texts that already had a review, give it the output of `changes` instead of the whole pages, and for a new page, the output of `pairs`. A rewritten sentence reads well, so a lost condition or a new subject is easy to miss without the English line beside it. The reviewer reports only these, each with the English sentence, the translated sentence, and a correction:
 
 - A meaning that differs: a lost condition, a wrong subject, a wrong technical concept
 - A word with the wrong meaning in this product, such as an agent as a person, a turn as a rotation, or a session as a meeting
@@ -148,6 +149,13 @@ The reviewer gets the English text, the translation, `site/translations/glossary
 - A tone, a term, or a phrase that differs from the model page or from the other pages
 
 It does not report a matter of taste.
+
+**To review a whole language again**, use several independent reviewers, from different model families when you can. In the review of 2026-12-23, each of three reviewers found less than 60% of the errors that they found together, and two thirds of the errors had only one finder.
+
+1. Save the output of `pairs <language>` in a scratch file, and split it at the `# ` headings into parts of about 60,000 tokens. Split the catalog, which is longer, between two texts. Give each reviewer every part, and let it write a replacement for the exact text that is wrong.
+2. Let new sessions of all reviewers vote on each proposal, without the name of its author. A change needs two of three votes.
+3. Apply the texts with a script, and run the check. Shorten each description that grew past 160 characters.
+4. Repeat the search on the new text. A line with several changes needs it most.
 
 ## Add a language
 

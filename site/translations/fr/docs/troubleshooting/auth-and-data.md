@@ -68,7 +68,7 @@ Si vous avez perdu l’appareil qui contient votre unique clé d’accès, utili
 
 | Ce que vous voyez | Solution |
 | --- | --- |
-| Le bouton du fournisseur est absent | L’administrateur vérifie `leapmux admin idp list`. Le fournisseur est peut-être désactivé, ou personne ne l’a ajouté. |
+| Le bouton du fournisseur est absent | L’administrateur consulte la liste qu’affiche `leapmux admin idp list`. Le fournisseur est peut-être désactivé, ou personne ne l’a ajouté. |
 | `sign-up is disabled; no existing account linked to this identity` | Vous n’avez aucun compte associé à cette identité. L’administrateur [en crée ou en associe un](/docs/self-hosting/sign-in-providers/#if-something-goes-wrong). |
 | `invalid or expired signup token` sur **Complete Sign Up** | Vous disposez de cinq minutes pour choisir un nom d’utilisateur. Recommencez depuis la page d’authentification. |
 | `a different browser started this sign-in` | Terminez l’authentification dans le navigateur où vous l’avez commencée. |
@@ -85,7 +85,7 @@ LeapMux demande cette confirmation avant une action sensible, et une réponse re
 
 ## `leapmux auth login` ouvre une page qui ne se charge pas {#leapmux-auth-login-opens-a-page-that-does-not-load}
 
-Le navigateur de cet ordinateur doit pouvoir accéder à l’adresse que vous avez indiquée avec `--hub`. Ouvrez cette adresse dans le navigateur. Si elle ne s’y charge pas non plus, vérifiez l’adresse et votre VPN.
+Le navigateur de cet ordinateur doit pouvoir accéder à l’adresse que vous avez indiquée avec `--hub`. Ouvrez cette adresse dans le navigateur. Si la page ne s’y charge pas non plus, vérifiez l’adresse et votre VPN.
 
 Si l’ordinateur n’a pas de navigateur, connectez-vous à l’aide d’un code, que vous saisissez dans un navigateur sur un autre appareil :
 
@@ -112,7 +112,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 **Pour une autre application,** consultez ses autorisations dans **Preferences → Apps → Connected apps**. Recommencez ensuite l’authentification de l’application et accordez l’autorisation manquante.
 
 - Une autorisation qui commence par `admin:` n’a aucun effet pour un compte qui n’est pas administrateur.
-- `the application owner disabled identity verification for this credential` signifie que cette application n’a pas le droit d’effectuer des actions sensibles. Le propriétaire de l’application peut [lui accorder ce droit](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). Dans le cas d’une application valable pour tout le Hub, il s’agit d’un administrateur.
+- `the application owner disabled identity verification for this credential` signifie que cette application n’a pas le droit d’effectuer des actions sensibles. Le propriétaire de l’application peut [lui accorder ce droit](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). Dans le cas d’une application disponible sur tout le Hub, il s’agit d’un administrateur.
 - `this credential cannot verify your identity` signifie qu’une application, un jeton destiné à un script ou un onglet n’a pas le droit d’effectuer cette action. Effectuez-la dans votre navigateur, ou dans un terminal en dehors de LeapMux après `leapmux auth login`.
 - Une commande exécutée dans un onglet de LeapMux [dispose de moins de droits](/docs/cli/inside-a-tab/) que la même commande dans votre propre terminal.
 
@@ -129,7 +129,7 @@ Autorisez de nouveau l’application. Le texte qui suit `invalid_grant` vous ind
 
 ## Une application ne peut pas s’enregistrer elle-même (`403`) {#an-app-cannot-register-itself-403}
 
-`/oauth/register` répond `403`, car le Hub ne permet pas aux programmes de s’enregistrer eux-mêmes. [Enregistrez l’application vous-même](/docs/preferences/account/#register-your-own-app), ou demandez à l’administrateur de [permettre cet enregistrement](/docs/self-hosting/app-authorization/#let-apps-register-themselves).
+`/oauth/register` répond `403`, car le Hub ne permet pas aux programmes de s’enregistrer eux-mêmes. [Enregistrez l’application vous-même](/docs/preferences/account/#register-your-own-app), ou demandez à l’administrateur de [permettre aux applications de s’enregistrer elles-mêmes](/docs/self-hosting/app-authorization/#let-apps-register-themselves).
 
 ## Mes workspaces et mes comptes ont disparu après un redémarrage {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
@@ -151,11 +151,11 @@ Le journal du Hub indique la raison :
 
 Pour les deux premiers messages, restaurez le bon fichier de clés. Le Hub n’a pas modifié les données chiffrées.
 
-1. Prenez `encryption.key` dans la même sauvegarde que la base de données.
+1. Récupérez `encryption.key` dans la même sauvegarde que la base de données.
 2. Placez ce fichier dans le répertoire de données du Hub, ou à l’emplacement indiqué par `encryption_key_path`. En mode Solo, il s’agit du répertoire `hub/` à l’intérieur du répertoire de données.
 3. Démarrez le Hub.
 
-**S’il n’existe aucune copie de la clé,** personne ne peut lire les données chiffrées de cette base de données, et le Hub ne démarre pas avec elle. Déplacez l’ancienne base de données et démarrez le Hub avec une base vide. Créez de nouveau les comptes. Pour chaque Worker, arrêtez-le, supprimez `credentials.json` dans son répertoire de données et [enregistrez-le de nouveau](/docs/machines/outbound-worker/). Les anciens workspaces et les anciens onglets ne réapparaissent pas.
+**S’il n’existe aucune copie de la clé,** personne ne peut lire les données chiffrées de cette base de données, et le Hub ne démarre pas avec cette base. Déplacez l’ancienne base de données et démarrez le Hub avec une base vide. Créez de nouveau les comptes. Pour chaque Worker, arrêtez-le, supprimez `credentials.json` dans son répertoire de données et [enregistrez-le de nouveau](/docs/machines/outbound-worker/). Les anciens workspaces et les anciens onglets ne réapparaissent pas.
 
 ## Pages associées {#related}
 

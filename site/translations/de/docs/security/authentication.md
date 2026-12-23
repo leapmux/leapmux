@@ -64,7 +64,7 @@ Ein Anmeldeanbieter ist ein schwacher Nachweis. Er zeigt nur, dass Ihr Browser d
 
 Ein Befehl fragt nie im Terminal nach Ihrem Passwort. Wenn er eine erhöhte Berechtigung benötigt, öffnet er Ihren Browser, oder er gibt eine Adresse und einen kurzen Code aus, den Sie in einem beliebigen Browser eingeben. Sobald Sie dort bestätigt haben, läuft der Befehl weiter.
 
-- **Zugangsdaten können sich nicht selbst bestätigen.** Nur ein angemeldeter Browser kann bestätigen. Wer die Datei mit den Zugangsdaten stiehlt, kann daher keine neue erhöhte Berechtigung erlangen, aber eine noch gültige verwenden.
+- **Zugangsdaten können sich nicht selbst bestätigen.** Nur ein angemeldeter Browser kann die Identität bestätigen. Wer die Datei mit den Zugangsdaten stiehlt, kann daher keine neue erhöhte Berechtigung erlangen, aber eine noch gültige verwenden.
 - **Bei einem Skript gibt es niemanden, der bestätigt.** Ein Befehl, der eine erhöhte Berechtigung benötigt, schlägt sofort fehl, wenn er ohne Terminal läuft. Planen Sie Jobs so, dass sie keine erhöhte Berechtigung benötigen.
 - **Ein Tab in LeapMux erhält nie eine erhöhte Berechtigung.** Für die Zugangsdaten eines Agents oder eines Terminals ist sie nicht möglich.
 
@@ -78,7 +78,7 @@ Diensttoken und andere Apps lehnt der Hub dort ab, auch mit erhöhter Berechtigu
 
 ## Was in Ihrem Namen handeln kann und wie lange {#what-can-act-as-you-and-for-how-long}
 
-| Zugangsdaten | Wer sie hat | Was sie erreichen | Wie lange sie gelten |
+| Zugangsdaten | Wer sie hat | Zugriffsumfang | Wie lange sie gelten |
 | --- | --- | --- | --- |
 | Sitzung | Ihr Browser oder LeapMux Desktop. Unter [**Sessions**](/docs/preferences/account/#sign-out-another-device) wird jede Sitzung angezeigt. | Alles in Ihrem Konto | 7 Tage ohne Nutzung |
 | Zugangsdaten einer App | Der Befehl `leapmux` nach einer Anmeldung oder eine [verbundene App](/docs/preferences/account/#connected-apps) | Die [Berechtigungen](/docs/self-hosting/app-authorization/), die Sie erlaubt haben | {{< duration refresh-token digits >}} ohne Nutzung und höchstens {{< duration absolute-cap digits >}} |
@@ -86,7 +86,7 @@ Diensttoken und andere Apps lehnt der Hub dort ab, auch mit erhöhter Berechtigu
 | Delegierungstoken | Ein Worker, für den Befehl `leapmux` in seinen Agent- und Terminal-Tabs | [Alle Worker und Workspaces des Besitzers](/docs/security/trust-model/#what-an-agent-can-reach), aber nicht die Verwaltung | {{< duration access-token digits >}}. Der Worker erneuert das Token, solange einer dieser Tabs geöffnet ist. |
 | Zugangsdaten eines Workers | Ein Worker, in `credentials.json` | Die Verbindung dieses Workers und neue Delegierungstoken für seinen Besitzer | Bis Sie den Worker abmelden |
 
-Die Zugangsdaten einer App bestehen aus zwei Secrets. Das Zugriffstoken gilt {{< duration access-token >}} lang. Mit dem Refresh-Token erhält die App ein neues. Wenn jemand ein altes Refresh-Token mehr als 60 Sekunden nach dessen Ersetzung verwendet, geht der Hub von einem Diebstahl aus und macht die Zugangsdaten ungültig.
+Die Zugangsdaten einer App bestehen aus zwei Secrets. Das Zugriffstoken gilt {{< duration access-token >}} lang. Mit dem Refresh-Token erhält die App ein neues Zugriffstoken. Wenn jemand ein altes Refresh-Token mehr als 60 Sekunden nach dessen Ersetzung verwendet, geht der Hub von einem Diebstahl aus und macht die Zugangsdaten ungültig.
 
 Drei Codes gelten nur kurze Zeit. Der Autorisierungscode einer App gilt {{< duration authorization-code-ttl >}} lang und ein Gerätecode {{< duration device-code-ttl >}} lang. Der Registrierungsschlüssel eines Workers gilt fünf Minuten lang, und länger nur, solange der zugehörige Dialog geöffnet bleibt.
 
@@ -108,7 +108,7 @@ Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, schreibt er Ih
 
 ## Schutz vor Rateversuchen {#protection-against-guessing}
 
-- **Ratenlimits:** Der Hub begrenzt falsche Passwörter, fehlgeschlagene Identitätsnachweise, Änderungen der E-Mail-Adresse und Anfragen ohne Anmeldung. Einige Limits zählen pro IP-Adresse. Legen Sie hinter einem Reverse-Proxy `trusted_proxy_ranges` fest. Andernfalls sieht der Hub für alle Benutzer dieselbe Adresse, und die falschen Passwörter einer einzigen Person können alle aussperren.
+- **Ratenlimits:** Der Hub begrenzt falsche Passwörter, fehlgeschlagene Identitätsnachweise, Änderungen der E-Mail-Adresse und Anfragen ohne Anmeldung. Einige Limits gelten pro IP-Adresse. Legen Sie hinter einem Reverse-Proxy `trusted_proxy_ranges` fest. Andernfalls sieht der Hub für alle Benutzer dieselbe Adresse, und die falschen Passwörter einer einzigen Person können alle aussperren.
 - **Captcha:** Ein Captcha schützt die Anmeldung, die Registrierung und die Kontowiederherstellung. Das eingebaute Captcha benötigt HTTPS. Setzen Sie `public_url` daher auf die HTTPS-Adresse. Andernfalls akzeptiert der Hub eine Anmeldung ohne Captcha und schreibt eine Warnung in sein Log.
 
 Die Werte und die genauen Regeln finden Sie in der [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/#rate-limits).

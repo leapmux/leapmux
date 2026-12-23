@@ -71,7 +71,7 @@ leapmux daemon worker start
 
 该命令会提出两个问题：
 
-1. **LeapMux 何时启动：**\ 按 `Enter` 接受建议的答案。在个人电脑上，LeapMux 随后会在您登录时启动。在没有桌面的 Linux 服务器上，它会随机器一起启动，并在没有人登录时运行。如需在其他机器上也采用这种方式，请输入 `2`。
+1. **LeapMux 何时启动：**\ 按 `Enter` 接受建议的答案。在个人电脑上，LeapMux 随后会在您登录时启动。在没有桌面的 Linux 服务器上，它会随机器一起启动，即使没有人登录也会运行。如需在其他机器上也采用这种方式，请输入 `2`。
 2. **是否安装服务：**\ 输入 `y`。只按 `Enter` 不会进行任何更改。
 
 在 Windows 上，该命令随后会要求输入您账户的密码。在 macOS 和 Linux 上，如果 LeapMux 将随机器一起启动，`sudo` 可能会要求输入您的密码。
@@ -122,7 +122,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 | “registration key invalid or already consumed” | 密钥已被使用、已过期，或对话框已关闭。 | 重新打开对话框，然后运行新的命令。 |
 | “a pending registration for Hub … exists” | 之前向另一个 Hub 注册的尝试没有完成。 | 如需放弃该次注册，请删除消息中显示的文件，然后再次运行命令。如需完成该次注册，请使用另一个 Hub 的地址和密钥运行命令。 |
 | “this worker is already registered” | 该机器已有注册信息。 | 在该机器上启动 LeapMux，或[重新注册](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)。 |
-| “this account already has … workers registered” | 您已达到 Hub 的数量限制。 | [移除旧机器](/docs/machines/workers/#remove-a-machine)，或请管理员提高[该限制](/docs/self-hosting/configuration/#limits-for-each-user)。 |
+| “this account already has … workers registered” | 您已达到 Hub 允许的 Worker 数量上限。 | [移除旧机器](/docs/machines/workers/#remove-a-machine)，或请管理员提高[该限制](/docs/self-hosting/configuration/#limits-for-each-user)。 |
 
 ### 机器无法启动或一直离线时 {#when-the-machine-does-not-start-or-stays-offline}
 

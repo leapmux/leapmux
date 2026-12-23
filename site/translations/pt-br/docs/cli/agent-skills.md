@@ -10,7 +10,7 @@ Com as Agent Skills, um agente pode fazer no LeapMux o que você faz manualmente
 
 ## O que você pode pedir {#what-you-can-ask-for}
 
-Primeiro, siga a seção [Instalar as skills](#install-the-skills). Depois, envie mensagens como estas a um agente no LeapMux:
+Primeiro, siga as etapas de [Instalar as skills](#install-the-skills). Depois, envie mensagens como estas a um agente no LeapMux:
 
 | Quero | Diga isto | O que acontece |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ Você pode editar os arquivos instalados. O LeapMux não substitui um arquivo qu
 | [`leapmux-handoff`](/skills/leapmux-handoff/SKILL.md) | |
 | [`leapmux-help`](/skills/leapmux-help/SKILL.md) | |
 
-## Dar esta documentação a um agente {#give-an-agent-these-docs}
+## Fornecer esta documentação a um agente {#give-an-agent-these-docs}
 
 Um agente sem as skills pode ler a documentação em Markdown. O arquivo [llms.txt](/llms.txt) lista todas as páginas e todas as skills.
 

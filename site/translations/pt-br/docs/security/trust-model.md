@@ -55,7 +55,7 @@ Dois desses itens podem revelar mais do que você espera:
 
 O Worker não tem como verificar quem abre um canal. O Hub cuida do seu login e informa ao Worker quem você é. Portanto, a criptografia não oferece proteção contra o seguinte:
 
-- **Um Hub comprometido ou malicioso.** Ele pode abrir o próprio canal com o seu Worker em seu nome e, em seguida, ler arquivos e rodar comandos. Ele também pode enviar código alterado ao seu navegador.
+- **Um Hub comprometido ou malicioso.** Ele pode abrir o próprio canal com o seu Worker em seu nome e, em seguida, ler arquivos e rodar comandos. Esse Hub também pode enviar código alterado ao seu navegador.
 - **Um administrador do Hub.** Um administrador pode redefinir a sua senha e fazer login como você, ou emitir um token para a sua conta.
 - **Seu provedor de login.** Quem controla a sua conta no GitHub, no Google ou em outro provedor vinculado pode fazer login como você.
 - **Uma sessão ou credencial roubada.** Alguém que copia o cookie de sessão do seu navegador ou o arquivo de credenciais do comando `leapmux` pode agir como você até que você [encerre esse acesso](/docs/security/end-access/).
@@ -91,7 +91,7 @@ sudo -k
 sudo -n true
 ```
 
-O primeiro comando faz o `sudo` esquecer uma senha que você digitou antes. Se o segundo exibir um erro, essa conta não poderá usar `sudo` sem senha. Se ele não exibir nada, ela poderá. Nesse caso, use outra conta para o Worker.
+O primeiro comando faz o `sudo` esquecer uma senha que você digitou antes. Se o segundo exibir um erro, essa conta não pode usar `sudo` sem senha. Se ele não exibir nada, ela pode. Nesse caso, use outra conta para o Worker.
 
 Em uma aba de agente ou de terminal, o comando `leapmux` não precisa de login. O Worker tem uma única credencial para todas as abas dele, um token de delegação, e a usa para esses comandos. Esse token age em nome do proprietário do Worker:
 

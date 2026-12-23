@@ -48,15 +48,15 @@ Cuatro términos describen cómo se organiza su trabajo:
 | Término | Qué es | Cuándo termina |
 | --- | --- | --- |
 | Workspace | El contenedor de un trabajo concreto, con sus propias pestañas y su propia disposición. | Al archivarlo o eliminarlo. |
-| Tile | Un área del centro con su propia barra de pestañas. Puede dividirla para ver varias pestañas a la vez. | Al cerrarlo. Sus pestañas pueden pasar a otro tile. |
+| Tile | Un área del centro con su propia barra de pestañas. Puede dividir el tile para ver varias pestañas a la vez. | Al cerrarlo. Sus pestañas pueden pasar a otro tile. |
 | Pestaña | Un agente, una terminal, una página web, un archivo, una imagen o un artifact. El panel de uso y la lista de artifacts también son pestañas. | Al cerrarla. |
 | Checkout | Una carpeta con una copia de trabajo de un repositorio: su propia carpeta o un worktree de Git. Cada agente trabaja en un solo checkout. | Al eliminar la carpeta. Si cierra una pestaña, la carpeta se conserva, a menos que elija eliminar el worktree. |
 
-Otros dos términos describen partes de la ventana. El **launcher** es el formulario para abrir una pestaña. El **composer** es el cuadro de mensaje situado debajo de un chat.
+Otros dos términos describen partes de la ventana. El **launcher** es el formulario para abrir una pestaña. El **composer** es el campo de mensaje situado debajo de un chat.
 
-Los agentes, las terminales y los archivos pertenecen a un único Worker, que se selecciona al abrir la pestaña. Solo puede usarlos mientras ese Worker está en ejecución y conectado.
+Los agentes, las terminales y los archivos pertenecen a un único Worker, que se selecciona al abrir la pestaña. Puede usarlos solo mientras ese Worker está en ejecución y conectado.
 
-Un workspace pertenece a una sola cuenta. Las demás personas que usan el mismo Hub no pueden abrirlo, y ningún ajuste permite compartirlo.
+Un workspace pertenece a una sola cuenta. Los demás usuarios del mismo Hub no pueden abrirlo, y ningún ajuste permite compartirlo.
 
 ## Dónde se guardan sus datos {#where-your-data-lives}
 

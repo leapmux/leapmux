@@ -20,7 +20,7 @@ Los ejemplos se ejecutan en una pestaña de LeapMux. En su propia terminal, prim
 
 ## Preguntar a un agente y esperar la respuesta {#ask-an-agent-and-wait-for-the-reply}
 
-1. Inicie un agente y conserve su ID:
+1. Inicie un agente y guarde su ID:
 
    ```sh
    A=$(leapmux agent open --provider claude -q)
@@ -46,7 +46,7 @@ El código de salida indica al script qué ocurrió:
 
 ### Obtener la respuesta en JSON {#get-the-reply-as-json}
 
-Un script no puede depender de texto libre. Proporcione al comando un [JSON Schema](https://json-schema.org/), y solo aceptará una respuesta que lo cumpla:
+Un script no puede depender de texto libre. Proporcione al comando un [JSON Schema](https://json-schema.org/), y el comando aceptará solo una respuesta que lo cumpla:
 
 ```sh
 mkdir -p "${LEAPMUX_DIR:?}/tmp"
@@ -67,7 +67,7 @@ leapmux agent send "$A" "Run npm test, and report the result." \
   jq -r '.failures[]' "$LEAPMUX_DIR/tmp/tests.json"
 ```
 
-Si una respuesta no cumple el esquema, el comando envía los errores al agente y espera una respuesta nueva, como máximo dos veces. `--schema-retries` cambia este número, hasta 10. Si ninguna respuesta cumple el esquema, el comando termina con 6.
+Si una respuesta no cumple el esquema, el comando envía los errores al agente y espera una respuesta nueva, como máximo dos veces. `--schema-retries` cambia este número, hasta 10. Si ninguna respuesta cumple el esquema, el comando termina con el código 6.
 
 `$LEAPMUX_DIR` es [una carpeta para este tipo de archivos](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) que LeapMux define en cada pestaña.
 
@@ -92,7 +92,7 @@ Observe **REASON** en cada fila con `true`:
 - **`idle`:** El agente terminó. Lea su respuesta con `leapmux agent messages <agent>` y no lo incluya en la siguiente espera.
 - **`request`** o **`waiting_for_user`:** El agente le pregunta algo. Muestre la pregunta con `leapmux agent requests <agent>`. Respóndala con `leapmux agent approve`, `leapmux agent deny` o `leapmux agent answer`, y vuelva a esperar. Mientras no responda, la siguiente espera termina de inmediato por la misma solicitud.
 
-Sin `--any`, el comando espera hasta que cada agente llega a uno de estos estados. Para esperar un solo estado, añada `--until`, por ejemplo, `--until idle`. [`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait) enumera los estados.
+Sin `--any`, el comando espera hasta que cada agente llegue a uno de estos estados. Para esperar un solo estado, añada `--until`, por ejemplo, `--until idle`. [`leapmux agent wait`](/docs/reference/commands/agents/#leapmux-agent-wait) enumera los estados.
 
 En una pestaña de agente, `leapmux agent wait children` espera a todos los agentes que inició este agente. Un agente no puede esperarse a sí mismo.
 
@@ -104,7 +104,7 @@ Use una pestaña de terminal cuando quiera observar el programa o cuando el prog
 T=$(leapmux terminal open -q)
 ```
 
-Cada una de las siguientes esperas termina con 6 si antes se agota su `--timeout`.
+Cada una de las siguientes esperas termina con el código 6 si antes se agota su `--timeout`.
 
 ### Esperar una línea de texto {#wait-for-a-line-of-text}
 
@@ -114,7 +114,7 @@ Este comando inicia un servidor de desarrollo y termina cuando una línea contie
 leapmux terminal run "$T" 'npm run dev' --wait --text 'Local:' --timeout 1m
 ```
 
-La espera solo examina la salida que sigue a su comando. Omite el texto que la terminal mostraba antes y también la propia línea de comandos. Por tanto, puede volver a ejecutar el mismo comando o terminar cada comando con el mismo marcador, como `echo DONE`. `--regex` acepta un patrón, como `'^Local:'`.
+La espera examina solo la salida que sigue a su comando. Omite el texto que la terminal mostraba antes y también la propia línea del comando. Por tanto, puede volver a ejecutar el mismo comando o terminar cada comando con el mismo marcador, como `echo DONE`. `--regex` acepta un patrón, como `'^Local:'`.
 
 Si otro programa sigue en ejecución en la terminal, su salida también cuenta.
 
@@ -135,7 +135,7 @@ El código de salida del propio `terminal wait` es 0 cuando el shell finalizó, 
 
 ### Esperar a que cambie la pantalla {#wait-until-the-screen-changes}
 
-Use esta opción para un programa que se controla con teclas individuales. Este ejemplo escribe `h`, que muestra la ayuda de muchos servidores de desarrollo. La posición guardada garantiza que no se pierda la salida que llega antes de que empiece la espera:
+Use esta espera para un programa que se controla con teclas individuales. Este ejemplo escribe `h`, que muestra la ayuda de muchos servidores de desarrollo. La posición guardada garantiza que no se pierda la salida que llega antes de que empiece la espera:
 
 ```sh
 OFFSET=$(leapmux terminal read "$T" --json | jq -r .data.screen_end_offset)
@@ -145,7 +145,7 @@ leapmux terminal wait "$T" --change --after-offset "$OFFSET" --timeout 30s
 
 ## Seguir los eventos {#follow-events}
 
-`leapmux events` muestra una línea por cada cosa que ocurre: se abre una pestaña, un agente termina su turno o hace una pregunta, finaliza un programa en una terminal. Se ejecuta hasta que usted presiona `Ctrl+C`.
+`leapmux events` muestra una línea por cada cosa que ocurre: se abre una pestaña, un agente termina su turno o hace una pregunta, finaliza un programa en una terminal. Se ejecuta hasta que usted presione `Ctrl+C`.
 
 ```sh
 leapmux events --kind agent.turn_end,agent.request
@@ -157,7 +157,7 @@ leapmux events --kind agent.turn_end,agent.request
 - `--json` muestra una línea de JSON por cada evento. Los campos están en `.data`, como `.data.kind`, `.data.tab_id` y `.data.summary`.
 - Los eventos con un nombre como `stream.ready` o `stream.gap` informan sobre la propia conexión. Con `--kind`, se escriben en la salida de error estándar, para que su script lea solo los eventos que seleccionó.
 
-`leapmux events` solo muestra cambios. Para leer el estado actual, use `leapmux tree` o `leapmux agent list`.
+`leapmux events` muestra solo cambios. Para leer el estado actual, use `leapmux tree` o `leapmux agent list`.
 
 ### Continuar después de una interrupción {#continue-after-an-interruption}
 
@@ -168,7 +168,7 @@ leapmux events --kind agent.request --json \
   --checkpoint "${LEAPMUX_DIR:?}/tmp/requests.json"
 ```
 
-- Añada `--snapshot` para mostrar los eventos perdidos y terminar a continuación. Esto es útil para un script que se ejecuta a horas fijas.
+- Añada `--snapshot` para mostrar los eventos pendientes y terminar a continuación. Esto es útil para un script que se ejecuta a horas fijas.
 - LeapMux conserva los eventos de los agentes y las terminales durante 7 días, y como máximo 4096 por cada pestaña. Si su script se detiene durante más tiempo, puede perder eventos. En ese caso, el comando informa de `stream.gap`.
 - Un evento puede llegar dos veces si el script se detiene mientras el comando guarda su posición. Los campos `journal_id`, `tab_stream_id` y `sequence` son iguales en ambos.
 

@@ -1,6 +1,6 @@
 ---
 title: "Resolver problemas de inicio de sesión y datos"
-description: "Qué hacer si se rechaza su contraseña, falta la llave de acceso, falla un proveedor, una aplicación pierde el acceso, faltan workspaces o el Hub no se inicia."
+description: "Qué hacer si se rechaza la contraseña, falta la opción de llave de acceso, falla un proveedor, una aplicación pierde acceso, faltan workspaces o falla el Hub."
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -12,7 +12,7 @@ Esta página le ayuda cuando no puede iniciar sesión, cuando una aplicación pi
 
 El mensaje es `invalid credentials`. El Hub no indica si lo incorrecto es el nombre de usuario o la contraseña.
 
-1. Compruebe el nombre de usuario. Solo contiene letras minúsculas, dígitos y guiones. Si siempre ha iniciado sesión con una llave de acceso o con un proveedor, es posible que su cuenta no tenga contraseña. Inicie sesión de la misma forma que antes.
+1. Compruebe el nombre de usuario. Contiene solo letras minúsculas, dígitos y guiones. Si siempre ha iniciado sesión con una llave de acceso o con un proveedor, es posible que su cuenta no tenga contraseña. Inicie sesión de la misma forma que antes.
 2. Si la página muestra **Can't sign in?**, haga clic en esa opción para [recuperar su cuenta](/docs/preferences/account/#recover-your-account) por correo electrónico.
 3. En caso contrario, pida una contraseña nueva al administrador. El administrador ejecuta `leapmux admin user reset-password <user>`. Este comando cierra todas sus sesiones y elimina sus llaves de acceso.
 
@@ -38,9 +38,9 @@ La página de inicio de sesión no tiene el enlace **Sign Up**, o la página mue
 - Crear una cuenta para usted: `leapmux admin user create <username>`.
 - Abrir el registro de usuarios para todos: `leapmux admin settings set signup_enabled true`.
 
-## LeapMux solo muestra “Verify Your Email” {#leapmux-shows-only-verify-your-email}
+## LeapMux muestra solo “Verify Your Email” {#leapmux-shows-only-verify-your-email}
 
-El Hub envía correos electrónicos, por lo que debe confirmar su dirección antes de poder usar LeapMux.
+El Hub envía correos electrónicos, por lo que usted debe confirmar su dirección antes de poder usar LeapMux.
 
 1. Busque el correo electrónico, también en la carpeta de correo no deseado. El código es válido durante 30 minutos y para 5 intentos.
 2. Escriba el código o haga clic en el enlace del correo electrónico.
@@ -68,7 +68,7 @@ Si perdió el dispositivo que contenía su única llave de acceso, use **Can't s
 
 | Síntoma | Solución |
 | --- | --- |
-| Falta el botón del proveedor | El administrador comprueba `leapmux admin idp list`. Es posible que el proveedor esté desactivado o que nadie lo haya añadido. |
+| Falta el botón del proveedor | El administrador comprueba la salida de `leapmux admin idp list`. Es posible que el proveedor esté desactivado o que nadie lo haya añadido. |
 | `sign-up is disabled; no existing account linked to this identity` | No tiene ninguna cuenta que corresponda a esta identidad. El administrador [crea o vincula una](/docs/self-hosting/sign-in-providers/#if-something-goes-wrong). |
 | `invalid or expired signup token` en **Complete Sign Up** | Dispone de cinco minutos para elegir un nombre de usuario. Empiece de nuevo desde la página de inicio de sesión. |
 | `a different browser started this sign-in` | Complete el inicio de sesión en el navegador en el que lo empezó. |
@@ -112,7 +112,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 **Para otra aplicación,** consulte sus permisos en **Preferences → Apps → Connected apps**. Después, vuelva a empezar el inicio de sesión de la aplicación y conceda el permiso que falta.
 
 - Un permiso que empieza por `admin:` no tiene ningún efecto en una cuenta que no es de administrador.
-- `the application owner disabled identity verification for this credential` significa que esta aplicación no puede realizar acciones sensibles. El propietario de la aplicación puede [permitirlo](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). Si la aplicación es de todo el Hub, el propietario es un administrador.
+- `the application owner disabled identity verification for this credential` significa que esta aplicación no puede realizar acciones sensibles. El propietario de la aplicación puede [permitirlo](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). Si es una aplicación para todo el Hub, el propietario es un administrador.
 - `this credential cannot verify your identity` significa que una aplicación, un token para un script o una pestaña no puede realizar esta acción. Hágala en su navegador, o en una terminal fuera de LeapMux después de ejecutar `leapmux auth login`.
 - Un comando en una pestaña de LeapMux [tiene menos permisos](/docs/cli/inside-a-tab/) que el mismo comando en su propia terminal.
 
@@ -139,7 +139,7 @@ El Hub se inició con otro directorio de datos, o un contenedor perdió sus dato
 2. Encuentre el directorio de datos que el Hub usa ahora. `leapmux daemon hub status` muestra comandos que lo contienen después de `--data-dir`. En el caso de un contenedor, `docker inspect <container>` muestra los volúmenes.
 3. Inicie de nuevo el Hub con el directorio antiguo: el mismo `--data-dir`, el mismo archivo de configuración o el mismo volumen.
 
-Un contenedor solo conserva los datos que están en un volumen. La página [Ejecutar en un contenedor](/docs/self-hosting/containers/) muestra qué rutas necesitan uno. Las conversaciones y las terminales están en el Worker, así que un Worker en un contenedor también necesita un volumen.
+Un contenedor conserva solo los datos que están en un volumen. La página [Ejecutar en un contenedor](/docs/self-hosting/containers/) muestra qué rutas necesitan uno. Las conversaciones y las terminales están en el Worker, así que un Worker en un contenedor también necesita un volumen.
 
 ## El Hub no se inicia después de una restauración {#the-hub-does-not-start-after-a-restore}
 

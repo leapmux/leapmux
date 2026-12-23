@@ -18,10 +18,10 @@ El ejemplo añade un límite de frecuencia al inicio de sesión de un servicio w
 
 ## En la aplicación {#in-the-app}
 
-1. Haga clic en **New Agent** en la barra de pestañas, o presione `⌘N` / `Ctrl+N`, y elija la carpeta de su repositorio.
-2. Haga clic en el botón que muestra la rama, como `main · Use Current State`, y elija **Create New Worktree**.
+1. Haga clic en **New Agent** en la barra de pestañas, o presione `⌘N` / `Ctrl+N`, y seleccione la carpeta de su repositorio.
+2. Haga clic en el botón que muestra la rama, como `main · Use Current State`, y seleccione **Create New Worktree**.
 3. Escriba `rate-limit` en **Branch name** y compruebe que **Base branch** sea `main`.
-4. Seleccione Claude Code debajo del cuadro de mensaje y seleccione **Keep Draft**.
+4. Seleccione Claude Code debajo del campo de mensaje y seleccione **Keep Draft**.
 5. Escriba la primera tarea y haga clic en **Send**:
 
    ```text
@@ -50,7 +50,7 @@ Cuando ambos agentes hayan terminado, complete el trabajo:
    npm test
    ```
 
-4. Cierre la pestaña de cada agente y elija **Delete Worktree** en el cuadro de diálogo. Esta acción también elimina la rama, que ya no necesita después de la fusión.
+4. Cierre la pestaña de cada agente y seleccione **Delete Worktree** en el cuadro de diálogo. Esta acción también elimina la rama, que ya no necesita después de la fusión.
 
 ## Con un solo coordinador {#with-one-coordinator}
 
@@ -65,7 +65,7 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 Los agentes nuevos se abren como pestañas hijas debajo del coordinador. El coordinador responde a las preguntas rutinarias de esos agentes, revisa los cambios que hacen y le pregunta a usted antes de hacer algo arriesgado.
 
-{{< video-clip src="agent-team" alt="Un agente divide su tile en una cuadrícula e inicia tres agentes como sus pestañas hijas, cada uno en su propio worktree de Git. Las pestañas hijas aparecen debajo de él en la barra lateral. Cada una de ellas edita un archivo, y el primer agente informa de los resultados." caption="Un agente inicia otros tres, espera a que terminen e informa de los resultados." >}}
+{{< video-clip src="agent-team" alt="Un agente divide su tile en una cuadrícula e inicia tres agentes como sus pestañas hijas, cada uno en su propio worktree de Git. Las pestañas hijas aparecen debajo de él en la barra lateral. Cada uno de esos agentes edita un archivo, y el primer agente informa de los resultados." caption="Un agente inicia otros tres, espera a que terminen e informa de los resultados." >}}
 
 ## Desde la línea de comandos {#from-the-command-line}
 

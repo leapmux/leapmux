@@ -8,7 +8,7 @@ source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
 
 Hub 本身不提供 HTTPS。请在其前面部署反向代理，用户和 Worker 将连接到 `https://hub.example.com`。本页为五种代理提供经过测试的配置文件。
 
-如果您还没有代理，请使用 Caddy。它会自行获取和续订证书。
+如果您还没有代理，请使用 Caddy。它会自行获取和续签证书。
 
 ## 开始之前 {#before-you-start}
 
@@ -16,7 +16,7 @@ Hub 本身不提供 HTTPS。请在其前面部署反向代理，用户和 Worker
 - **Hub 拥有自己的主机名，**\ 例如 `hub.example.com`，并且 DNS 记录指向您的服务器。`https://example.com/leapmux` 这样的路径无法使用。
 - **服务器的防火墙已开放端口 80 和 443。**
 
-对于 Solo 模式的 LeapMux，步骤相同。请先[设置密码](/docs/machines/phone-and-other-devices/)。如果没有密码，第一个访问者就可以设置该密码。
+对于 Solo 模式的 LeapMux，步骤相同。请先[设置密码](/docs/machines/phone-and-other-devices/)。如果没有密码，第一个访问者就可以设置密码。
 
 ## 设置 HTTPS {#set-up-https}
 
@@ -117,7 +117,7 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 如果没有看到这些页面，请点击 **Unlock Administration…**，然后验证您的身份。
 
-{{< screenshot src="preferences-admin" alt="管理偏好设置中的 Network Access 页面，包含 Trusted reverse proxies 部分、有关提供方地址范围的警告、地址示例，以及 Add、Cancel 和 Apply 按钮" caption="在 Trusted reverse proxies 下添加代理的地址。" >}}
+{{< screenshot src="preferences-admin" alt="Administration 偏好设置中的 Network Access 页面，包含 Trusted reverse proxies 部分、有关提供方地址范围的警告、地址示例，以及 Add、Cancel 和 Apply 按钮" caption="在 Trusted reverse proxies 下添加代理的地址。" >}}
 
 也可以使用 `leapmux` 命令完成相同的操作。该命令需要[以管理员权限登录](/docs/self-hosting/admin-cli/)：
 
@@ -157,15 +157,15 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ## 其他部署方式 {#other-setups}
 
 - **使用 443 以外的端口：**\ 将端口添加到 `public_url`，例如 `https://hub.example.com:8443`。对于 nginx，还要将 `proxy_set_header Host` 一行中的 `$host` 替换为 `$http_host`，因为 `$host` 不包含端口。
-- **代理位于另一台机器上：**\ 让 Hub 监听专用地址，并将该地址写入代理的配置文件。将代理的地址添加到受信任的代理中。两者之间的连接未加密，因此请使用专用网络。
+- **代理位于另一台机器上：**\ 让 Hub 监听私有地址，并将该地址写入代理的配置文件。将代理的地址添加到受信任的代理中。两者之间的连接未加密，因此请使用专用网络。
 - **Hub 在容器中运行：**\ 不要更改 Hub 的 `listen` 选项，并使用 `-p 127.0.0.1:4327:4327` 发布端口。Hub 会将 Docker 网络的网关视为代理。请信任该地址，例如 `172.17.0.1`。命令 `docker network inspect bridge` 会将其显示为 `Gateway`。使用 Compose 时，请改为检查网络 `<project>_default`。
 - **代理前面还有 Cloudflare 或 CloudFront：**\ 在信任提供方的地址之前，请先阅读[受信任的反向代理](/docs/self-hosting/configuration/#trusted-reverse-proxies)。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **页面可以加载，但终端和实时更新不工作：**\ 请参阅[页面可以加载，但终端无法连接](/docs/troubleshooting/workers-and-network/#the-page-loads-but-terminals-do-not-connect)。
+- **页面可以加载，但终端和实时更新无法正常工作：**\ 请参阅[页面可以加载，但终端无法连接](/docs/troubleshooting/workers-and-network/#the-page-loads-but-terminals-do-not-connect)。
 - **Worker 反复连接又断开：**\ 请参阅[机器显示为离线](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline)。
-- **您必须反复登录：**\ 请参阅[Hub 在代理后面时，我需要反复登录](/docs/troubleshooting/workers-and-network/#i-must-sign-in-again-and-again-behind-a-proxy)。
+- **需要反复登录：**\ 请参阅 [Hub 在代理后面时，我需要反复登录](/docs/troubleshooting/workers-and-network/#i-must-sign-in-again-and-again-behind-a-proxy)。
 
 ## 相关页面 {#related}
 

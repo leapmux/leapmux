@@ -31,7 +31,7 @@ Both tools create Git worktrees, set up a remote machine over SSH, and show brow
 
 ## Choose LeapMux when
 
-- You work on Linux or Windows, or you want the full interface in a browser. The cmux app needs a Mac. The terminal program `cmux-tui` runs on macOS and Linux and has a web frontend. The site of cmux also lists Windows, but we found no Windows build of it.
+- You work on Linux or Windows, or you want the full interface in a browser. The cmux app needs a Mac. The terminal program `cmux-tui` runs on macOS and Linux and has a web frontend. The site of cmux also lists Windows, but we found no Windows build.
 - Your agents run on a machine behind NAT, and you want to reach it from any browser through a relay that you host. The cmux app reaches your machines over SSH or Tailscale. The separate program `cmux-tui` can also use Iroh, or an encrypted relay that you build and host.
 - You want to host every server part without a commercial license. Most of the server software of cmux uses BUSL 1.1, which requires one for production use, also when you host it yourself. LeapMux allows internal use in a company.
 - You want several people on one server, each with their own sign-in and private workspaces.

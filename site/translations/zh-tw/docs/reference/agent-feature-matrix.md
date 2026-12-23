@@ -1,17 +1,17 @@
 ---
 title: "代理程式功能矩陣"
-description: "在一份表格中比較 LeapMux 支援的編碼代理程式：各代理程式可以使用哪些功能、無法使用哪些功能，以及 LeapMux 用來尋找代理程式的命令。"
+description: "在一份表格中比較 LeapMux 支援的程式開發代理程式：各代理程式可以使用哪些功能、無法使用哪些功能，以及 LeapMux 為偵測代理程式而尋找的命令。"
 type: docs
 weight: 3
 llms_full: false
 source_blob: 105dbbc500b5620ce576660348150ee8dfc22b0e
 ---
 
-本頁顯示各個編碼代理程式可以使用哪些 LeapMux 功能。LeapMux 可以執行 {{< agent-provider-count >}} 種編碼代理程式。每一種都提供聊天，並會在工作時顯示其工具呼叫。
+本頁顯示各個程式開發代理程式可以使用哪些 LeapMux 功能。LeapMux 可以執行 {{< agent-provider-count >}} 種程式開發代理程式。每一種都提供聊天功能，並會在執行時顯示工具呼叫。
 
 {{< agent-logos >}}
 
-如果只想查看單一代理程式，請開啟該代理程式的頁面，例如 [Claude Code](/agents/claude-code/) 或 [Codex](/agents/codex/)。每個頁面都說明設定步驟、新代理程式的權限模式，以及該代理程式的限制。[支援的代理程式](/agents/)列出所有代理程式。
+如果只想查看單一代理程式，請開啟該代理程式的頁面，例如 [Claude Code](/agents/claude-code/) 或 [Codex](/agents/codex/)。每個頁面都說明設定步驟、新代理程式的權限模式，以及該代理程式的限制。如需所有代理程式的清單，請參閱[支援的代理程式](/agents/)。
 
 ## 如何閱讀矩陣 {#how-to-read-the-matrix}
 

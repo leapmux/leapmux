@@ -3,7 +3,7 @@ title: "暗号化とデータ"
 description: "LeapMuxがHub、Worker、ブラウザーに保存するデータ、そのうち暗号化するもの、鍵ファイルの保護方法、鍵のローテーション方法を説明します。"
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 このページでは、LeapMuxがディスクに保存するデータを一覧で示し、それぞれの保護方法と、Hubの鍵を変更する方法を説明します。Hubを経由して転送されるデータについては、「[信頼モデル](/docs/security/trust-model/)」を参照してください。
@@ -39,7 +39,7 @@ Hubは、パスワードをArgon2idでハッシュ化してから、そのハッ
 
 デバイスコードと未完了のサインインはメモリ上にだけ存在し、Hubを再起動すると失われます。
 
-1回だけ使える2つのシークレットは、ペッパーを使わないダイジェスト（SHA-256）で保存します。アカウントの回復用リンクと、Workerが使用済みの登録キーです。どちらも長いランダムな値です。
+1回だけ使える2つのシークレットは、ペッパーを使わないダイジェスト（SHA-256）で保存します。アカウントの回復用リンクと、Workerがすでに使用した登録キーです。どちらも長いランダムな値です。
 
 ### Worker {#on-a-worker}
 
@@ -47,7 +47,7 @@ Hubは、パスワードをArgon2idでハッシュ化してから、そのハッ
 | --- | --- | --- |
 | 会話、ターミナルの出力、artifact、worktreeの記録、使用量、SSHマシンの一覧 | データディレクトリの`worker.db` | 暗号化されません。このファイルを読み取れるのは、Workerのアカウントだけです（モード`0600`）。 |
 | Workerの鍵とHub認証情報 | データディレクトリの`credentials.json` | 暗号化されません。モードは`0600`です。パスワードと同じように扱ってください。 |
-| 登録が完了するまでの間の、同じシークレット | 状態ディレクトリの`pending-registration.json` | 暗号化されません。モードは`0600`です。登録が完了したとき、またはHubが鍵を拒否したときに、LeapMuxがこのファイルを削除します。 |
+| 登録が完了するまでの間の、同じシークレット | 状態ディレクトリの`pending-registration.json` | 暗号化されません。モードは`0600`です。登録が完了したとき、またはHubが登録を拒否したときに、LeapMuxがこのファイルを削除します。 |
 
 会話とターミナルの出力には、ソースコードやパスワードが含まれることがあります。すべてのWorkerで、OSのディスク暗号化を有効にしてください。
 
@@ -60,7 +60,7 @@ LeapMuxがSSH経由でWorkerを起動したマシンは、同じファイルを`
 | `leapmux`コマンドのサインイン情報 | [コマンドの状態ディレクトリ](/docs/reference/cli-reference/)に、Hubごとに1ファイル | 暗号化されません。モードは`0600`です。パスワードと同じように扱ってください。 |
 | LeapMux Desktopで保存を選択したSSHのパスワードとパスフレーズ | OSのパスワードストア（macOSのキーチェーン、Windowsの資格情報マネージャー、LinuxのSecret Service） | OSによって保護されます。こうしたストアがない場合、LeapMuxは何も保存しません。 |
 | `leapmux`コマンドがHubなしで使うSSHマシン | [コマンドの設定ディレクトリ](/docs/reference/cli-reference/)の`ssh-hosts.json` | 暗号化されません。モードは`0600`です。鍵やパスワードは含まれません。 |
-| LeapMux Desktopの設定と、保存したSSHパスワードの索引 | モード`0600`の2つのJSONファイル | 暗号化されません。パスワードも、SSHが入力を求めるときの文も含まれません。 |
+| LeapMux Desktopの設定と、保存したSSHパスワードのインデックス | モード`0600`の2つのJSONファイル | 暗号化されません。パスワードも、SSHが入力を求めるときの文も含まれません。 |
 | [LeapMux Desktopのログファイル](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | [状態フォルダー](/docs/reference/cli-reference/#files-and-directories)の`desktop/logs`フォルダー | 暗号化されません。モードは`0600`です。LeapMuxは、パスワード、トークン、チャットの本文をログに書き込みません。 |
 
 ### ブラウザー {#in-the-browser}
@@ -74,7 +74,7 @@ WebブラウザーとLeapMux Desktopは、アプリをすばやく開けるよ�
 | タブのタイトル、閉じたタブ、Workerの名前、開いたフォルダー、使用量の数値 | 30日間 |
 | Workerの鍵と、このブラウザーの設定 | 1年間 |
 
-LeapMuxは、開かれたときに古い項目を削除します。そのため、二度とLeapMuxを開かないブラウザーでは、期限どおりに削除できません。共用のコンピューターをほかの人に渡す前に、ブラウザーでHubのサイトデータを消去してください。LeapMux Desktopの場合は、「[削除する](/docs/getting-started/installation/#remove)」に記載されている、ウィンドウのフォルダーを削除してください。
+古い項目は、LeapMuxを開いたときに削除されます。そのため、二度とLeapMuxを開かないブラウザーでは、期限どおりに削除されません。共用のコンピューターをほかの人に渡す前に、ブラウザーでHubのサイトデータを消去してください。LeapMux Desktopの場合は、「[削除する](/docs/getting-started/installation/#remove)」に記載されている、ウィンドウのフォルダーを削除してください。
 
 ## Hubの鍵ファイル {#the-key-file-of-the-hub}
 
@@ -90,7 +90,7 @@ LeapMuxは、開かれたときに古い項目を削除します。そのため�
 pepper:<pepper, in Base64>
 ```
 
-Hubは、初回の起動時に、このファイルをデータディレクトリにモード`0600`で作成します。SoloモードとDevモードでは、データディレクトリの中の`hub/`ディレクトリです。ファイルを別の場所に保存するには、設定ファイルで`encryption_key_path`を設定します。環境変数`LEAPMUX_HUB_ENCRYPTION_KEY_PATH`でも同じことができ、`leapmux daemon hub`では`--encryption-key-path`フラグも使えます。設定ファイルの使用をお勧めします。[回復用のコマンド](/docs/self-hosting/recover/)は設定ファイルを読み取りますが、このフラグは備えていないためです。
+Hubは、初回の起動時に、このファイルをデータディレクトリにモード`0600`で作成します。SoloモードとDevモードでは、データディレクトリの中の`hub/`ディレクトリです。ファイルを別の場所に保存するには、設定ファイルで`encryption_key_path`を設定します。環境変数`LEAPMUX_HUB_ENCRYPTION_KEY_PATH`でも同じことができ、`leapmux daemon hub`では`--encryption-key-path`フラグも使えます。設定ファイルの使用をお勧めします。[回復用のコマンド](/docs/self-hosting/recover/)は設定ファイルを読み取りますが、このフラグには対応していないためです。
 
 {{< callout type="warning" >}}
 `encryption.key`とデータベースの両方を持つ人は、Hubが暗号化したすべてのデータを読み取れます。`encryption.key`を失うと、そのデータは永久に失われます。両方のコピーを一緒に、安全な場所に保管してください。コマンドについては、「[アップグレード、バックアップ、削除](/docs/self-hosting/upgrade-backup-remove/)」を参照してください。
@@ -100,13 +100,13 @@ LeapMuxは、XChaCha20-Poly1305で暗号化します。暗号化された値は�
 
 ## 暗号化鍵をローテーションする {#rotate-the-encryption-key}
 
-セキュリティ規則で定められている場合や、このファイルを読み取れる立場にあった人が離れる場合は、鍵をローテーションしてください。ユーザーへの影響は、2回の短い再起動だけです。セッション、Worker、認証情報は引き続き有効です。ただし、ローテーション前のデータベースのコピーは、すべて古い鍵で読み取れるままです。
+セキュリティ規則で定められている場合や、このファイルを読み取れる立場にあった人がチームを離れる場合は、鍵をローテーションしてください。ユーザーへの影響は、2回の短い再起動だけです。セッション、Worker、認証情報は引き続き有効です。ただし、ローテーション前のデータベースのコピーは、すべて古い鍵で読み取れるままです。
 
 コマンドは、Hubのホスト上で、Hubを実行しているアカウントとして実行してください。それぞれの`leapmux recover`コマンドに`--config`または`--data-dir`を付ける必要があるかどうかは、「[Hubを選択する](/docs/self-hosting/recover/#select-the-hub)」で確認できます。Soloモードでは必ず`--data-dir`を付け、再起動には`leapmux daemon solo restart`を使うか、LeapMux Desktopを終了して開き直してください。
 
 {{% steps %}}
 
-### 新しいバージョンの有効な鍵を生成する {#generate-a-new-active-key-version}
+### アクティブな鍵の新しいバージョンを生成する {#generate-a-new-active-key-version}
 
 ```bash
 leapmux recover encryption-key rotate
@@ -154,7 +154,7 @@ leapmux recover encryption-key rotate-pepper --yes
 leapmux daemon hub restart
 ```
 
-その後、次の手順ですべてを復元します。
+その後、次の手順ですべてを使える状態に戻します。
 
 1. ブラウザーと`leapmux auth login`でサインインし直し、ユーザーにも同じ操作を依頼します。パスワードとパスキーは引き続き使えます。
 2. 各Workerを登録し直します。`leapmux admin worker deregister <worker>`で古い登録を削除し、Workerを停止します。そのマシンの`credentials.json`を削除し、[新しい登録キーで登録します](/docs/machines/outbound-worker/)。Workerには新しいIDが割り当てられます。SoloモードとLeapMux DesktopのWorkerでは、この処理が自動的に行われます。

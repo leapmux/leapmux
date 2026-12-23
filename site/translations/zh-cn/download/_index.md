@@ -4,7 +4,7 @@ description: "下载适用于 macOS、Windows 或 Linux 的 LeapMux Desktop，�
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: e181d8f005d990022b333212d628369e022fc1d8
+source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
 ---
 
 ## 使用压缩包安装 {#install-from-an-archive}
@@ -63,7 +63,7 @@ gh release list --repo leapmux/leapmux
 gh release download <tag> --repo leapmux/leapmux --pattern 'leapmux_*_linux_amd64.tar.gz'
 ```
 
-对于其他系统，请将该模式的结尾改为 `linux_arm64.tar.gz`、`darwin_arm64.tar.gz` 或 `windows_amd64.zip`。
+对于其他系统，请将匹配模式的结尾改为 `linux_arm64.tar.gz`、`darwin_arm64.tar.gz` 或 `windows_amd64.zip`。
 {{< /tab >}}
 {{< /tabs >}}
 
@@ -81,10 +81,10 @@ docker run -d --name leapmux \
 
 打开 `http://127.0.0.1:4327`，然后创建管理员账户。第一个打开新安装的 LeapMux 的人会获得此账户，因此请先创建该账户，再允许其他电脑连接。
 
-镜像不包含编程智能体，因此在您添加智能体之前，LeapMux 会显示“No agents available”（没有可用的智能体）。[在容器中运行](/docs/self-hosting/containers/)介绍了添加方法，以及更新、用户和供团队使用的服务器。
+镜像不包含编程智能体，因此在您添加智能体之前，LeapMux 会显示“No agents available”（没有可用的智能体）。[在容器中运行](/docs/self-hosting/containers/)介绍了添加方法，并涵盖更新、容器用户设置以及团队服务器等内容。
 
 ## 后续步骤 {#next-steps}
 
 - [快速入门](/docs/getting-started/quick-start/)：大约 5 分钟即可让两个智能体并排运行起来。
-- [安装 LeapMux](/docs/getting-started/installation/)：了解系统要求、首次启动，以及更新和移除 LeapMux 的方法。
+- [安装 LeapMux](/docs/getting-started/installation/)：了解系统要求、首次启动，以及更新和卸载 LeapMux 的方法。
 - [支持的智能体](/agents/)：了解 {{< agent-provider-count >}} 种编程智能体各自支持哪些功能。

@@ -226,6 +226,63 @@ describe('pageErrors', () => {
     expect(pageErrors(page('Send an email.'), page('Envíe un email.'), 'es', email)).toEqual(['write "correo", not "email"'])
   })
 
+  it('lets a prompt to an agent use the casual form, and no other text', () => {
+    const errors = (english, german) => pageErrors(page(english), page(german), 'de', GLOSSARY)
+    const prompt = (label, text) => `{{< copy-prompt label="${label}" >}}\n${text}\n{{< /copy-prompt >}}`
+    const tone = expect.stringContaining('breaks the style of the language: do not write du')
+    // The reader writes this text to an agent: in a `copy-prompt`, or quoted in a sentence.
+    expect(errors(prompt('Ask', 'Read it.'), prompt('Fragen', 'Lies es.'))).toEqual([])
+    expect(errors('Send “Go on.”', 'Senden Sie „Mach weiter, wo du aufgehört hast.“')).toEqual([])
+    // The label of the prompt and the text around it speak to the reader, also between two prompts.
+    expect(errors(prompt('Ask', 'Read it.'), prompt('Lies es', 'Lies es.'))).toEqual([tone])
+    expect(errors(`${prompt('Ask', 'Read it.')}\n\nStart it.`, `${prompt('Fragen', 'Lies es.')}\n\nStarte es.`)).toEqual([tone])
+    const twice = (label, text, between) => `${prompt(label, text)}\n\n${between}\n\n${prompt(label, text)}`
+    expect(errors(twice('Ask', 'Read it.', 'Start it.'), twice('Fragen', 'Lies es.', 'Starten Sie es.'))).toEqual([])
+    expect(errors(twice('Ask', 'Read it.', 'Start it.'), twice('Fragen', 'Lies es.', 'Starte es.'))).toEqual([tone])
+    // The other rules of the tone hold for a prompt too.
+    expect(errors('Start “the agents”.', 'Starten Sie „die Agenten“.')).toEqual([
+      expect.stringContaining('do not write Agenten'),
+    ])
+  })
+
+  it('wants a space between Chinese and a number or a Latin letter', () => {
+    for (const language of ['zh-cn', 'zh-tw']) {
+      const errors = text => pageErrors(page('Text.'), page(text), language, GLOSSARY).filter(error => error.includes('style of the language'))
+      // A full-width mark needs no space, and code is no Latin text of the sentence.
+      for (const text of ['在 3 台 Mac 上，用 `leapmux`命令。', '（Hub）、Worker。', '安装 [Hub](/a/) 之后，[安装](/a/)它。'])
+        expect(errors(text), `${language}: ${text}`).toEqual([])
+      for (const text of [
+        '在3 台机器上。',
+        '共 3台机器。',
+        '一台Mac。',
+        '用 Mac工作。',
+        '安装[Hub](/a/)。',
+        '[安装 Hub](/a/)之后。',
+      ])
+        expect(errors(text).join(), `${language}: ${text}`).toMatch(/put a space between them/)
+    }
+  })
+
+  it('wants a no-break space before a high mark in French', () => {
+    const errors = text => pageErrors(page('Text.'), page(text), 'fr', GLOSSARY).filter(error => error.includes('style of the language'))
+    for (const text of [
+      'Exécutez-le\u00A0: «\u00A0oui\u00A0».',
+      'Exécutez `a ; b`\u00A0: à 10:30, 50\u00A0% est fait.',
+      '| Oui |\n| :--- |\n| Non |',
+    ])
+      expect(errors(text), text).toEqual([])
+    for (const text of [
+      'Exécutez-le : maintenant.',
+      'Exécutez `a` : maintenant.',
+      'Consultez [la page](/a/) : elle aide.',
+      'Est-ce fini ?',
+      'Il reste 50 %.',
+      '« oui\u00A0»',
+      '«\u00A0oui ».',
+    ])
+      expect(errors(text).join(), text).toMatch(/no-break space/)
+  })
+
   it('compares the front matter, and limits the description', () => {
     const long = '가'.repeat(161)
     const translated = page('Text.').replace('weight: 3', 'weight: 4').replace('"All about tabs."', `"${long}"`).replace('type: docs\n', '')
@@ -269,7 +326,7 @@ describe('the formal tone', () => {
     ['de', 'Erstelle einen Branch.'],
     ['de', 'Die Agenten arbeiten.'],
   ]
-  const toneErrors = (text, language) => errorsOf('Text.', text, language).filter(error => error.includes('formal tone'))
+  const toneErrors = (text, language) => errorsOf('Text.', text, language).filter(error => error.includes('style of the language'))
 
   it('accepts formal text in each language', () => {
     for (const [language, text] of Object.entries(formalTexts))
@@ -298,6 +355,11 @@ describe('stringErrors', () => {
     expect(errors('January 2, 2006', '2 de January de 2006')).toEqual([])
     expect(errors('January 2, 2006', '2 de enero de 2006').join()).toMatch(/date layout/)
     expect(errors('Copy', '{{ .x }}').join()).toMatch(/template/)
+  })
+
+  it('lets a text that is a prompt use the casual form', () => {
+    expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY).join()).toMatch(/do not write du/)
+    expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY, { isPrompt: true })).toEqual([])
   })
 })
 
@@ -387,6 +449,12 @@ describe('the site of this repository', () => {
     expect(site.strings.has('/docs/')).toBe(false)
   })
 
+  it('knows the prompt of the landing page as a prompt', () => {
+    const { prompt } = Bun.YAML.parse(readFileSync(join(site.site, 'data/home.yaml'), 'utf8'))
+    expect(site.prompts.has(prompt.text)).toBe(true)
+    expect(site.strings.has(prompt.text)).toBe(true)
+  })
+
   it('gives every language its own label, locale, and pages directory', () => {
     const mounts = site.config.module.mounts.filter(({ source }) => source.startsWith('translations/'))
     expect(mounts.map(({ sites }) => sites.matrix.languages[0])).toEqual(site.languages)
@@ -450,6 +518,24 @@ params: {tagline: Run agents., description: Run agents., card_font: fonts/font.t
     expect(out).toContain('site/i18n/ko.yaml: "Docs" has no translation (hugo.yaml)')
     expect(out).not.toContain('commands')
     expect(out).not.toContain('/de')
+  })
+
+  it('lets a text of the catalog use the casual form only when a page has it as a prompt', () => {
+    write('site/translations/glossary.yaml', 'keep: []\nterms: []\nsystem: []\nphrases: []\nregister: {ko: [{not: casual, pattern: 해줘, prompts: true}], de: []}\n')
+    write('site/content/docs/tabs.md', page('{{< copy-prompt label="Ask" >}}\nMux.\n{{< /copy-prompt >}}\n'))
+    const add = (texts) => {
+      write('new.json', JSON.stringify(texts))
+      return command('add-strings', 'ko', join(root, 'new.json'))
+    }
+    expect(add({ 'Mux.': '해줘' })).toEqual({ out: '1 texts added to site/i18n/ko.yaml.', status: 0 })
+    expect(add({ 'Run agents.': '해줘' })).toEqual({
+      out: expect.stringContaining('do not write casual'),
+      status: 1,
+    })
+    expect(command('check', 'ko').out).not.toContain('do not write casual')
+    // Without the prompt on a page, the same text speaks to the reader.
+    write('site/content/docs/tabs.md', page('Text.\n'))
+    expect(command('check', 'ko').out).toContain('site/i18n/ko.yaml: "Mux.": "해줘" breaks the style of the language: do not write casual')
   })
 
   it('leads from an empty language to a passing check, and notices each later change', () => {
@@ -582,6 +668,94 @@ params: {tagline: Run agents., description: Run agents., card_font: fonts/font.t
     write('site/translations/ko/docs/new.md', page('글.\n'))
     expect(command('changes', 'ko').out).toContain('# site/translations/ko/docs/new.md\n\nThe page is new. Compare the whole page with `source docs/new.md`.')
     expect(command('changes', 'ko', 'nothing')).toEqual({ out: 'Git has no commit "nothing"', status: 2 })
+  })
+
+  describe('pairs', () => {
+    const translate = (path, body) => write(`site/translations/ko/${path}`, stampPage(page(body), 'one'))
+
+    beforeEach(() => {
+      write('site/content/docs/tabs.md', page('## Open\n\nText.\n'))
+      translate('docs/tabs.md', '## 열기 {#open}\n\n글.\n')
+      write('site/i18n/ko.yaml', '# hugo.yaml\n? "Docs"\n: "문서"\n? "Run agents."\n: "Run agents."\n')
+    })
+
+    it('prints each English line with its translation and the line number of the translation', () => {
+      expect(command('pairs', 'ko')).toEqual({
+        out: [
+          '# site/i18n/ko.yaml',
+          'EN: Docs\nTR: 문서',
+          'EN: Run agents.\nTR: Run agents.',
+          '# site/translations/ko/docs/tabs.md',
+          '2 EN: title: "Tabs"\n2 TR: title: "Tabs"',
+          '3 EN: description: "All about tabs."\n3 TR: description: "All about tabs."',
+          '9 EN: ## Open {#open}\n9 TR: ## 열기 {#open}',
+          '11 EN: Text.\n11 TR: 글.',
+          '6 texts of ko.',
+        ].join('\n\n'),
+        status: 0,
+      })
+    })
+
+    it('prints only the pages that it gets, and no catalog', () => {
+      write('site/content/docs/other.md', page('Other.\n'))
+      translate('docs/other.md', '다른 글.\n')
+      const { out } = command('pairs', 'ko', 'docs/other.md')
+      expect(out).toContain('# site/translations/ko/docs/other.md')
+      expect(out).toContain('EN: Other.\n')
+      expect(out).not.toContain('i18n')
+      expect(out).not.toContain('docs/tabs.md')
+    })
+
+    it('leaves out what no translator writes, and shows a sentence that stayed in English', () => {
+      const english = [
+        'Forgotten.',
+        '- **New Agent**',
+        '| `leapmux up` | **Send** |\n| --- | --- |',
+        '{{< screenshot src="a" >}}',
+        '```sh\n# Start it\nleapmux up\n```',
+        '```mermaid\nflowchart LR\n  A["One"]\n```',
+        '    ```sh\n    leapmux down\n    ```',
+      ].join('\n\n')
+      write('site/content/docs/tabs.md', page(english))
+      translate('docs/tabs.md', english.replace('# Start it', '# 시작하기').replace('"One"', '"하나"'))
+      const { out } = command('pairs', 'ko', 'docs/tabs.md')
+      expect(out.split('\n\n').slice(3, -1).map(pair => pair.replaceAll(/^\d+ /gm, ''))).toEqual([
+        'EN: Forgotten.\nTR: Forgotten.',
+        'EN: # Start it\nTR: # 시작하기',
+        'EN:   A["One"]\nTR:   A["하나"]',
+      ])
+    })
+
+    it('prints a repeated pair once, and another translation of the same English again', () => {
+      for (const [name, text] of [
+        ['a', '글.'],
+        ['b', '본문.'],
+      ]) {
+        write(`site/content/docs/${name}.md`, page('Text.\n'))
+        translate(`docs/${name}.md`, `${text}\n`)
+      }
+      const { out } = command('pairs', 'ko')
+      expect(out.match(/TR: 글\./g)).toHaveLength(1)
+      expect(out.match(/TR: 본문\./g)).toHaveLength(1)
+      expect(out.match(/EN: title: "Tabs"/g)).toHaveLength(1)
+      // A page without a new pair needs no heading: docs/tabs.md repeats a.md, except for its own heading.
+      write('site/content/docs/c.md', page('Text.\n'))
+      translate('docs/c.md', '글.\n')
+      expect(command('pairs', 'ko').out).not.toContain('docs/c.md')
+    })
+
+    it('says which page has no translation, or lines without a sure partner', () => {
+      write('site/content/docs/new.md', page('New.\n'))
+      translate('docs/tabs.md', '## 열기 {#open}\n\n글.\n\n더.\n')
+      const { out, status } = command('pairs', 'ko')
+      expect(status).toBe(0)
+      expect(out).toContain('# site/translations/ko/docs/new.md\n\nThe page has no translation.')
+      expect(out).toContain('# site/translations/ko/docs/tabs.md\n\nThe lines do not match. Compare the whole page with `source docs/tabs.md`.')
+      expect(command('pairs', 'ko', 'docs/commands/a.md').status).toBe(2)
+      // A new language has no catalog and no page.
+      expect(command('pairs', 'de').out).toMatch(/^# site.translations.de.docs.new\.md\n\nThe page has no translation\.[\s\S]*\n\n0 texts of de\.$/)
+      expect(command('pairs', 'xx').status).toBe(2)
+    })
   })
 
   it('rejects an unknown language, page, and command', () => {

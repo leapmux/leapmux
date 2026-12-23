@@ -3,7 +3,7 @@ title: "Referencia de la CLI"
 description: "Consulte lo común a todos los comandos de leapmux: nombres cortos, opciones globales, códigos de salida, selección del Hub, variables de entorno y archivos."
 type: docs
 weight: 1
-source_blob: 4f8064515f3f02611bc5f4e0db19aeb4d54eae62
+source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 ---
 
 Esta página reúne la información válida para todos los comandos de `leapmux`. Para conocer los argumentos y las opciones de un comando concreto, use la [Referencia de comandos](/docs/reference/commands/). Para aprender a usar el comando, empiece por [Usar la línea de comandos](/docs/cli/cli-guide/).
@@ -88,14 +88,14 @@ Todos los comandos usan estos códigos de salida. Con `--json`, un comando falli
 | 7 | `worker_offline`, `unavailable` | El Hub o el Worker no está disponible en este momento. `retryable` es `true`. | Vuelva a intentarlo más tarde. |
 | 7 | | `worktree overlap`, `verify` o `cancel`: el resultado no abarca todos los checkouts o todas las máquinas. | Revise la cobertura en el resultado. |
 | 8 | | Solo `daemon <mode> status`: el servicio está detenido. | |
-| 130 | | Usted presionó `Ctrl+C`. En este caso, `leapmux events` termina con 0. | |
+| 130 | | Usted presionó `Ctrl+C`. En este caso, `leapmux events` termina con el código 0. | |
 
 Dos comandos devuelven otros códigos:
 
-- `worker exec` termina con el código del programa que ejecutó. Con `--json`, termina con 1 cuando el programa falló.
-- `daemon <mode> status` termina con 0 cuando el servicio está en ejecución, también cuando un Worker no tiene conexión con su Hub en ese momento. Termina con 1 cuando el servicio falló o no responde.
+- `worker exec` termina con el código del programa que ejecutó. Con `--json`, termina con el código 1 cuando el programa falló.
+- `daemon <mode> status` termina con el código 0 cuando el servicio está en ejecución, incluso cuando un Worker no tiene conexión con su Hub en ese momento. Termina con el código 1 cuando el servicio falló o no responde.
 
-Un comando `browser` también termina con 7 mientras el Worker descarga su navegador, y cuando el Worker no tiene ningún navegador que funcione.
+Un comando `browser` también termina con el código 7 mientras el Worker descarga su navegador, y cuando el Worker no tiene ningún navegador que funcione.
 
 ## Orden de selección del Hub {#hub-resolution-order}
 
@@ -112,7 +112,7 @@ Un comando usa la primera de estas fuentes que exista:
 
 La última fuente está desactivada cuando `LEAPMUX_CONTROL_CONFIG_DIR` o `LEAPMUX_CONTROL_STATE_DIR` está definida.
 
-Si no coincide ninguna fuente, el comando falla con el mensaje “no Hub selected”. En ese caso, con `--ssh`, muchos comandos [funcionan sin un Hub](/docs/cli/remote-commands/#without-a-hub).
+Si no existe ninguna de estas fuentes, el comando falla con el mensaje “no Hub selected”. En ese caso, con `--ssh`, muchos comandos [funcionan sin un Hub](/docs/cli/remote-commands/#without-a-hub).
 
 ## Orden de selección del Worker {#worker-resolution-order}
 
@@ -181,7 +181,7 @@ Un comando que se ejecuta en un Worker usa el primero de estos valores:
 | `LEAPMUX_HUB` | El Hub, cuando no se indica `--hub` y el comando no se ejecuta en una pestaña |
 | `LEAPMUX_SSH` | La máquina SSH, cuando no se indica `--ssh` ni `--worker` |
 | `LEAPMUX_CONTROL_CONFIG_DIR` | La carpeta de [todos los archivos del comando](#files-of-the-leapmux-command): los valores predeterminados guardados, los inicios de sesión y las claves |
-| `LEAPMUX_CONTROL_STATE_DIR` | La carpeta solo de los inicios de sesión y las claves |
+| `LEAPMUX_CONTROL_STATE_DIR` | La carpeta que contiene solo los inicios de sesión y las claves |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Con cualquier valor, el comando nunca hace una pregunta ni muestra una animación de progreso. Falla cuando necesita una respuesta. Una pestaña de agente y `CI=true` tienen el mismo efecto. |
 | `LEAPMUX_FOCUS_NEW` | `1` muestra cada pestaña nueva de inmediato, y `0` la abre en segundo plano. `--focus` y `--no-focus` tienen prioridad. |
 | `LEAPMUX_NO_CONTROL_HANDOFF` | Con cualquier valor, el `leapmux` que se ejecuta en una pestaña procesa por sí mismo cada comando. Sin esta variable, una versión distinta transfiere el comando a la versión de la pestaña. |
@@ -217,8 +217,8 @@ Un Worker lee estas variables al iniciarse. La página [Ejecutar como servicio](
 | Variable | Qué hace |
 |---|---|
 | `LEAPMUX_DEFAULT_SHELL`, `LEAPMUX_SHELLS` | Seleccionan los [shells de las pestañas de terminal](/docs/workspace/terminals/) |
-| `LEAPMUX_<AGENT>_DEFAULT_MODEL` | El modelo de un agente nuevo cuando no elige ninguno. `<AGENT>` es `CLAUDE`, `CODEX`, `COPILOT`, `ANTIGRAVITY`, `GROK`, `MUSE`, `DEVIN`, `OPENCODE`, `COMMANDCODE`, `PI`, `OHMYPI`, `HERMES`, `ZCODE`, `QODER` o `DEEPSEEK_HARNESS`. |
-| `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | El nivel de esfuerzo de un agente nuevo cuando no elige ninguno, para los mismos agentes. En Claude Code, solo funciona cuando también define o elige un modelo. |
+| `LEAPMUX_<AGENT>_DEFAULT_MODEL` | El modelo de un agente nuevo cuando usted no elige ninguno. `<AGENT>` es `CLAUDE`, `CODEX`, `COPILOT`, `ANTIGRAVITY`, `GROK`, `MUSE`, `DEVIN`, `OPENCODE`, `COMMANDCODE`, `PI`, `OHMYPI`, `HERMES`, `ZCODE`, `QODER` o `DEEPSEEK_HARNESS`. |
+| `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | El nivel de esfuerzo de un agente nuevo cuando usted no elige ninguno, para los mismos agentes. En Claude Code, funciona solo cuando usted también define o elige un modelo. |
 | `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | La ruta de `zcode.cjs` y el Node.js que lo ejecuta, cuando LeapMux no encuentra ZCode |
 | `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | La ruta completa de una carpeta con un inicio de sesión de la CLI de GitHub. `leapmux worktree inspect --verbose` lo usa para leer los pull requests y sus comprobaciones. El Worker no usa ningún otro inicio de sesión de GitHub para esto. |
 
@@ -261,7 +261,7 @@ Para su cuenta del sistema operativo, LeapMux guarda sus propios archivos dentro
 | `<data>/lifecycle/` | Los bloqueos y el estado del servicio en ejecución. No edite esta carpeta. |
 | `<state>/<mode>/service.yaml` | Los ajustes guardados del servicio |
 | `<state>/<mode>/logs/` | Los logs del inicio actual y de los diez anteriores |
-| `<state>/<mode>/pending-registration.json` | Un registro que no se ha completado, con claves privadas. LeapMux lo elimina cuando el registro se completa correctamente o cuando el Hub rechaza la clave. |
+| `<state>/<mode>/pending-registration.json` | Un registro que no se ha completado, con claves privadas. LeapMux lo elimina cuando el registro se completa correctamente o cuando el Hub rechaza el registro. |
 | `<state>/<mode>/cross-worker-pins.json` | Las claves de otros Workers en los que confía este Worker |
 | `<runtime>/…/hub.sock`, `endpoints.json` | El socket local de un servicio en ejecución y sus direcciones |
 
@@ -278,7 +278,7 @@ En el modo Solo, LeapMux Desktop usa los archivos del modo `solo`, pero escribe 
 | `<state>/control/credentials/<hub>.json` | Su inicio de sesión en un Hub. Manténgalo en secreto. |
 | `<state>/control/<hub>/pins.json` | Las claves de los Workers en los que confía el comando |
 
-`LEAPMUX_CONTROL_CONFIG_DIR` reemplaza ambas carpetas, `<config>/control` y `<state>/control`. `LEAPMUX_CONTROL_STATE_DIR` solo reemplaza `<state>/control`, también cuando define ambas variables.
+`LEAPMUX_CONTROL_CONFIG_DIR` reemplaza ambas carpetas, `<config>/control` y `<state>/control`. `LEAPMUX_CONTROL_STATE_DIR` reemplaza solo `<state>/control`, incluso cuando define ambas variables.
 
 ### Descargas {#downloads}
 

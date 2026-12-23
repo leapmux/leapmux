@@ -1,12 +1,12 @@
 ---
 title: "Workspaces"
-description: "Créez un workspace, trouvez l’onglet qui a besoin de vous, épinglez un dépôt, archivez ou supprimez un travail et utilisez un workspace sur plusieurs appareils."
+description: "Créez, archivez ou supprimez un workspace, trouvez l’onglet qui a besoin de vous, épinglez un dépôt et utilisez le même workspace sur plusieurs appareils."
 type: docs
 weight: 1
 source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 ---
 
-Un **workspace** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Cette page explique comment créer un workspace, comment y trouver un onglet et comment ranger un ancien travail.
+Un **workspace** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Cette page explique comment créer un workspace, comment y trouver un onglet et comment archiver ou supprimer un workspace dont vous n’avez plus besoin.
 
 Vous consultez un seul workspace à la fois. Les agents et les terminaux de vos autres workspaces continuent de s’exécuter. Un workspace appartient à votre compte, et vous ne pouvez pas le partager avec une autre personne.
 
@@ -56,7 +56,7 @@ Pour ranger les workspaces dans l’ordre de votre choix, conservez **Sort By �
 LeapMux affiche une liste des nouveautés sous le titre **Workspaces**. Elle couvre tous vos workspaces non archivés et commence par les éléments les plus urgents :
 
 1. Les agents qui attendent une autorisation, une réponse ou l’approbation d’un plan.
-2. Les erreurs, et les terminaux qui se sont terminés.
+2. Les erreurs, et les terminaux dont le shell s’est terminé.
 3. Les tours terminés et la nouvelle activité dans les terminaux. Un tour est le travail d’un agent, de votre message à sa dernière réponse.
 
 Cliquez sur un élément pour accéder à son onglet, ou appuyez sur `⇧⌘A` / `Ctrl+Shift+A` pour passer au suivant. La liste affiche deux éléments. Cliquez sur **Show N More** pour voir les autres.
@@ -121,14 +121,14 @@ Un workspace supprimé laisse ses worktrees sur le disque. Pour les supprimer, c
 
 ## Utiliser un workspace sur plusieurs appareils {#use-a-workspace-on-several-devices}
 
-Vous voyez les mêmes workspaces dans chaque navigateur et chaque LeapMux Desktop connecté au même Hub avec votre compte. Une modification faite sur un appareil apparaît immédiatement sur les autres. Si deux appareils modifient le même élément au même moment, la modification la plus récente est conservée.
+Vous voyez les mêmes workspaces dans chaque navigateur et chaque application LeapMux Desktop connectés au même Hub avec votre compte. Une modification faite sur un appareil apparaît immédiatement sur les autres. Si deux appareils modifient le même élément au même moment, la modification la plus récente est conservée.
 
 | Identique sur tous les appareils | Propre à chaque appareil |
 | --- | --- |
 | Les workspaces, leurs titres, leur ordre et leurs épingles | Le workspace, la tile et l’onglet que vous consultez |
 | Les onglets et leurs titres | Le texte que vous avez écrit sans l’envoyer |
 | Les tiles, leurs tailles et les fenêtres flottantes | Les [brouillons](/docs/workspace/open-a-tab/#drafts) et la liste des onglets fermés |
-| Les agents, les terminaux et leur sortie | L’ordre de tri, les filtres et les groupes fermés de la barre latérale |
+| Les agents, les terminaux et leur sortie | L’ordre de tri, les filtres et les groupes repliés de la barre latérale |
 
 Pour ouvrir les workspaces de votre ordinateur sur un téléphone ou sur un autre ordinateur, consultez la page [Utiliser un téléphone ou un autre ordinateur](/docs/machines/phone-and-other-devices/).
 
@@ -142,7 +142,7 @@ LeapMux n’émet le son de fin de tour que dans la fenêtre que vous avez utili
 
 ### LeapMux n’a pas confirmé le nouveau workspace {#leapmux-did-not-confirm-the-new-workspace}
 
-La connexion au Hub peut échouer pendant que LeapMux crée un workspace. Le workspace peut exister même si la boîte de dialogue affiche une erreur. Cliquez sur **Retry Same Creation**. LeapMux envoie de nouveau la même demande : vous n’obtenez donc pas un second workspace.
+La connexion au Hub peut échouer pendant que LeapMux crée un workspace. Le workspace peut exister même si la boîte de dialogue affiche une erreur. Cliquez sur **Retry Same Creation**. LeapMux envoie de nouveau la même requête : vous n’obtenez donc pas un second workspace.
 
 Si le workspace s’ouvre sans disposition, cliquez sur **Retry Load**.
 
@@ -154,7 +154,7 @@ Placez le pointeur sur la ligne pour voir le chemin enregistré et la raison. Ut
 | --- | --- | --- |
 | **Missing** | Le dossier ne se trouve pas au chemin enregistré. | Remettez le dossier en place, et choisissez **Retry**. |
 | **Inaccessible** | LeapMux ne peut pas lire le dossier. | Corrigez les autorisations, et choisissez **Retry**. |
-| **Replaced** | Le chemin contient un autre dossier ou un autre dépôt. | Ouvrez-y un onglet, épinglez la nouvelle ligne et désépinglez l’ancienne. |
+| **Replaced** | Le chemin désigne un autre dossier ou un autre dépôt. | Ouvrez-y un onglet, épinglez la nouvelle ligne et désépinglez l’ancienne. |
 
 Vous pouvez désépingler une ligne même lorsque sa machine est hors ligne. Si un workspace affiche le bouton **Retry Pin Change**, le Hub n’a pas confirmé la dernière épingle que vous avez ajoutée ou retirée. Cliquez sur le bouton pour renvoyer cette modification.
 

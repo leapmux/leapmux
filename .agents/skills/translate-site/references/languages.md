@@ -2,7 +2,7 @@
 
 Each section gives the tone, the punctuation, and the mistakes to avoid. The rules of `SKILL.md` come first.
 
-Every language uses the formal, professional tone of technical documentation. Do not switch to a casual form of address, also in the landing page.
+Every language uses the formal, professional tone of technical documentation. Do not switch to a casual form of address, also in the landing page. The user decides on each exception, and the section of the language states it.
 
 The headlines of the landing page are the titles in `site/data/home.yaml`. In Spanish, Portuguese, and French, a headline that says what the visitor can do is an imperative: "Reoriente al agente sin esperar a que termine", "Responda aos seus agentes pelo celular", "Répondez à vos agents depuis votre téléphone". The headings of the manual keep the infinitive. The other languages use the form of their headings in both places.
 
@@ -10,6 +10,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 
 - **Close bold text.** `task test-site` reports this one. Markdown does not close `**` when the last character inside is a punctuation mark and a letter follows. `**New Agent…**를` shows its asterisks. Write `\ ` between them: `**New Agent…**\ 를`. The separator is invisible. The same holds after `)` and `"`.
 - **Write each paragraph on one line**, as English does.
+- **Give a headline a place to break.** A browser breaks a Chinese line between any two characters, also inside a word: "大约 5 分钟即可运 / 行…". When a headline of the landing page does this at 360 or 390 px, add a comma or change its length, and look at it again in both engines: "只需约 5 分钟，即可运行您的前两个智能体".
 - **Keep Latin words as they are**, without a plural "s": "Workers" becomes "Worker". A product term in lowercase stays in lowercase at the start of a sentence, "worktree는…", and has a capital letter only at the start of a title, a heading, or a table cell.
 
 ## Korean (`ko`)
@@ -29,6 +30,11 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Take back access with 회수하다 ("접근 권한을 회수합니다"), and make a token, a key, or a credential useless with 무효화하다. 종료하다 is only for a program, a session, or a turn.
 - "Never" is 전혀 or 〜하는 경우는 없습니다 for a fact, and 절대 only in an order.
 - Interactive is 인터랙티브, and 대화형 only for a shell or a prompt in a terminal.
+- 중단 is only for a turn that somebody interrupts. An agent, a terminal, or a Worker that stops is 중지되다 or 종료되다. A tab, a conversation, or a layout that comes back is 복원되다, and not 돌아오다.
+- Avoid the literal verb: one looks at a status or an amount (확인하다) and does not read it (읽다), and one clicks a button (클릭하다) and does not open it (열다). 로그인 is an action, so what an agent stores is 로그인 정보.
+- Give 계속하다 an object ("작업을 계속하다"), and put the reason for an event directly before its verb: "에이전트가 작업하는 동안 업데이트로 다시 시작되었습니다".
+- The parts of LeapMux are 구성 요소, the bar at the top of a tab or a section is 헤더, and to verify an email address is 인증하다.
+- "Exits with 6" is "종료 코드 6으로 종료됩니다". A lead-in before a colon ends in "~는 경우:", and not in 습니다.
 
 ## Japanese (`ja`)
 
@@ -52,6 +58,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Explain a product term in parentheses behind it, launcher（タブを開くためのフォーム）, and not in front of it, タブを開くためのフォームであるlauncher.
 - For actions that are independent, write 〜たり、〜たりできます or nouns. A chain of 〜し reads as steps in a fixed order.
 - "All 15 agents" is 全15種類のエージェント, and not 15種類すべてのエージェント.
+- The title of a page and the text of a button can share the form 〜を〜: "LeapMuxをダウンロード".
 
 ## Simplified Chinese (`zh-cn`)
 
@@ -72,6 +79,9 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Use digits before a unit ("5 分钟", "30 天") and 一个, 两个, 三个 for small counts.
 - Count kinds of agents with 种. A note of the reader is 说明, and not 批注 or 备注.
 - Use a plain verb: 比较了…, and not 对…进行了比较. "A test backs the cell" is 由…测试验证. "Without a password" is 免密码, and not 在没有密码的情况下.
+- To remove LeapMux or another program is 卸载, and 移除 is for a machine, a Worker, or a setting. One answers a question (回答) and responds to a request (回应审批请求). To prove who you are is 验证身份.
+- 引用 takes no recipient with 向: "引用这些行并发送给智能体". "Exits with 6" is "以退出码 6 退出".
+- "Relay" as a noun is 中继服务器, and not 中继 alone.
 
 ## Traditional Chinese (`zh-tw`)
 
@@ -92,6 +102,9 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - 文件 is documentation and never a file. 程序 is not a program. A project is 專案 and never 項目.
 - Count kinds of agents with 種. 開啟 and 關閉 as verbs are only for a window, a tab, or a file.
 - "In about five minutes" is 約 5 分鐘即可…, and not 在大約 5 分鐘內…. Do not use 之 as a possessive.
+- One reads documentation (閱讀) and looks at a log, a status, or a reason (查看). 長篇 is only for prose, so tool output is 較長的輸出.
+- 如需 takes a noun. Before a question clause, write 若要了解: "若要了解哪些機器…，請參閱…".
+- "From a script" is 使用指令碼, and not 從指令碼. The measure word of 裝置 is 部. The lifetime of a token is 有效期間. A note that a user adds to a line or an element is 備註. The requirements of an installation are 系統需求.
 
 ## Spanish (`es`)
 
@@ -116,6 +129,9 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - "Then" is no "entonces" behind the verb. Write "En ese caso," or "A continuación,", or leave it out.
 - "Report" is indicar, informar de, or notificar, and not comunicar. "Everybody" and "people" are los usuarios, and not las personas. "Let an agent do X" is "dejar que un agente…" or "pida al agente que…", and not "permitir que". "By itself" is automáticamente for a reconnect or a restart.
 - A transcript is the "historial", without "de la conversación". Write "historial del agente" when the owner is not clear.
+- The message box of a chat is "campo de mensaje", because "cuadro de mensaje" is a dialog. "Even when" is "incluso cuando", and not "también cuando".
+- "Hasta que" with an event in the future takes the subjunctive: "hasta que usted presione…". To leave a value in a form as it is is "mantener" or "dejar", and not "conservar".
+- "Exits with 6" is "termina con el código 6". "Here" before the value of an example is "en este ejemplo", and not "aquí".
 
 ## Brazilian Portuguese (`pt-br`)
 
@@ -127,7 +143,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Put "A página" in front of a title that is the subject of a sentence, and translate "See X" with Consulte: "A página [Iniciar um agente](…) explica…", "Consulte [Iniciar um agente](…)".
 - Name a type of LeapMux tab without an article: aba de agente, aba de terminal, aba de navegador. "Aba do navegador" is a tab of the reader's own browser.
 - Write "turno em andamento" for the running turn. Use orientar only with the agent as its object: "Oriente o agente", but "Envie a mensagem para o turno em andamento".
-- "Run" is rodar, with an object and without one: "rode o comando", "o agente roda no Worker". The user chose this word of the developers as the one exception to the formal tone. Keep em execução for a state, and executar for an action, a step, a request, or a change: "o agente executa a tarefa".
+- "Run" is rodar, with an object and without one: "rode o comando", "o agente roda no Worker". The user chose this word of the developers as an exception to the formal tone. Keep em execução for a state, and executar for an action, a step, a request, or a change: "o agente executa a tarefa".
 - Use one verb for each action: excluir for delete (never deletar or apagar), remover for remove, ativar and desativar for turn on and off, fazer login and fazer logout.
 - Use seu and sua only for the reader, and dele or dela for an agent, a Worker, or a tab. Write "você pode" for "you can", and "não é possível" for "cannot" when the subject does not matter.
 - In a step, put the purpose or the condition first, and give a label no article: "Para fechar a aba, clique em **Close Anyway**." A table cell about a button uses the third person: "Fecha a aba."
@@ -137,6 +153,8 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Write "o sandbox", "e-mail", and "nome de host". Put "só" or "apenas" directly before the word that it limits.
 - "Then" is no "então" behind the subject. Write "Nesse caso,", "Com isso,", or "Em seguida,".
 - Do not start two sentences in a row with Ele. Repeat the noun, or join the sentences.
+- "Interromper" is only for a turn. An agent, a terminal, or a service that stops is "parar" or "encerrar".
+- A token or a code "é válido por" a time, and not "funciona por". A live page is "página da web real" or "interativa", because "ao vivo" is a broadcast. A request for a secret is "solicitação de segredo".
 
 ## French (`fr`)
 
@@ -156,6 +174,9 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - "Sandbox" is feminine: "la sandbox". Repeat the subject after "et" when the verb could belong to another noun.
 - An agent that "asks" is one that "demande votre accord". Keep "approbation" for an approval that LeapMux records.
 - To revoke is révoquer. When a token, a key, or another credential stops to work for another reason, it is invalidated: invalider or expirer, and not mettre fin à. To keep an agent running is garder actif.
+- "Signaler" is for an event or a problem. An agent that reports a value, such as its tokens, "l’indique". To reach a host or a resource is "joindre" or "accéder à", and not "atteindre".
+- "Touche" is one physical key, and a combination such as `⌘Enter` is a "raccourci".
+- A general statement takes the plural: "enregistre les longues sorties", and not "enregistre une longue sortie".
 
 ## German (`de`)
 
@@ -176,3 +197,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - A guide or a page is no actor: "Mit dieser Anleitung erstellen Sie…", and not "Diese Anleitung erstellt…".
 - An agent läuft on a machine: "der Rechner, auf dem der Agent läuft", and not "der Rechner, der den Agent ausführt".
 - A secret is das Secret, die Secrets. One does not "beenden" a token or another credential: write widerrufen for "revoke", and otherwise ungültig machen.
+- A prompt that the reader sends to an agent uses "du", in a `copy-prompt` or as a quotation: "Lies … und hilf mir …", „Mach dort weiter“. The label and the text around it keep Sie.
+- One pins a key ("pinnen", "gepinnter Schlüssel"), and "anheften" is for a folder or a checkout.
+- A Taste is one physical key, and a combination is a Tastenkombination or a Tastenkürzel. The text behind a rendered view is the Quelltext. A remote machine is a Remote-Rechner, because "entfernt" also means "removed".
+- No article stands before the product name: "die LeapMux-Instanz auf Ihrem Computer", and not "das LeapMux". "Exits with 6" is "endet mit Exit-Code 6". The plural of the token of a model is Tokens.

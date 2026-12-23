@@ -16,15 +16,15 @@ source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
 2. 填寫表單。
 3. 按一下表單的按鈕，例如 **Open Terminal**。新分頁會取代表單。
 
-較窄的 tile 與手機則以一個 **+** 按鈕取代這三個按鈕。按一下該按鈕，然後在 launcher 中選擇 **Agent**、**Terminal** 或 **Browser**。
+較窄的 tile 與手機則以一個 **+** 按鈕取代這 3 個按鈕。按一下該按鈕，然後在 launcher 中選擇 **Agent**、**Terminal** 或 **Browser**。
 
-{{< screenshot src="tab-bar-more-menu" alt="較窄的 tile，有一個 + 按鈕與已開啟的選單，其中列出代理程式、三種 shell 的終端機、Browser、Reopen Closed Tab，以及兩個 Advanced 選項" caption="較窄的 tile，顯示 + 按鈕與已開啟的箭頭選單" >}}
+{{< screenshot src="tab-bar-more-menu" alt="較窄的 tile，有一個 + 按鈕與已開啟的選單，其中列出代理程式、3 種 shell 的終端機、Browser、Reopen Closed Tab，以及兩個 Advanced 選項" caption="較窄的 tile，顯示 + 按鈕與已開啟的箭頭選單" >}}
 
 按鈕旁的箭頭會開啟選單。在選單中選擇代理程式或 shell，即可立即在目前分頁的資料夾中啟動。
 
-代理程式的快速鍵是 `⌘N` / `Ctrl+N`，終端機的快速鍵是 `⌘T` / `Ctrl+T`。在網頁瀏覽器中請使用按鈕，因為大多數瀏覽器會[將這些按鍵保留給自己使用](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself)。
+代理程式的快速鍵是 `⌘N` / `Ctrl+N`，終端機的快速鍵是 `⌘T` / `Ctrl+T`。在網頁瀏覽器中請使用按鈕，因為大多數瀏覽器會[保留這些按鍵](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself)。
 
-若要開啟與現有分頁相同的分頁，請在該分頁上按一下滑鼠右鍵，然後選擇 **New Tab with Same Settings**：
+若要開啟與現有分頁設定相同的新分頁，請在該分頁上按一下滑鼠右鍵，然後選擇 **New Tab with Same Settings**：
 
 - 若為代理程式，LeapMux 會使用相同的代理程式、資料夾、模型、推理強度與權限，開始新的對話。若要同時保留對話，請使用 [**Fork Agent…**](/docs/agents/restart-and-fork/)。
 - 若為終端機，LeapMux 會在相同的資料夾中啟動相同的 shell，但不會再次執行第一個命令。
@@ -45,13 +45,13 @@ source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
 
 launcher 會顯示資料夾，因此您可以在啟動前選擇其他資料夾。如果目前的分頁位於 worktree 中，新分頁會以 **Use Current State** 在同一個 worktree 中啟動。
 
-如果目前分頁的資料夾已不存在，launcher 會顯示您上次在該機器上選擇的資料夾。如果機器已離線，launcher 會選取一台已連線的機器，並顯示您上次在該機器上選擇的資料夾。如果您尚未選擇過資料夾，則會顯示您的主目錄。
+如果目前分頁的資料夾已不存在，launcher 會顯示您上次在該機器上選擇的資料夾。如果機器已離線，launcher 會選取一台已連線的機器，並顯示您上次在該機器上選擇的資料夾。如果您尚未選擇過資料夾，則會顯示您的家目錄。
 
 LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的資料夾中啟動的分頁，不會變更這項記錄。
 
 ## 開啟子分頁 {#open-a-child-tab}
 
-子分頁是側邊欄顯示在父分頁之下的分頁。您可以將子分頁用於較長工作中的輔助項目，例如審查程式碼或執行測試。子分頁使用的機器、儲存庫或分支可以與其父分頁不同。
+子分頁是側邊欄顯示在父分頁之下的分頁。執行較長的工作時，您可以使用子分頁處理輔助工作，例如審查程式碼或執行測試。子分頁使用的機器、儲存庫或分支可以與其父分頁不同。
 
 1. 在代理程式或終端機的分頁上按一下滑鼠右鍵。在觸控螢幕上，按住該分頁。
 2. 選擇 **New Child Tab…**。
@@ -60,7 +60,7 @@ LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的�
 若要變更已開啟分頁的群組，請使用同一個選單：
 
 - **Make Child Tab…** 會將分頁放在父分頁之下。您也可以在側邊欄中，將分頁拖曳到代理程式或終端機上。
-- **Change Tab Parent…** 會選取其他父分頁。
+- **Change Tab Parent…** 可讓您選取其他父分頁。
 - **Move to Top Level** 會將分頁從其父分頁中移出。
 
 只有代理程式或終端機可以作為父分頁。子分頁中的代理程式不會發出回合結束音效，但其要求與錯誤仍會顯示在[更新清單](/docs/workspace/workspaces/#see-which-tabs-need-you)中。如果您將子分頁移至其他 workspace，而未一起移動其父分頁，該子分頁會成為最上層的分頁。
@@ -80,10 +80,10 @@ LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的�
 
 ## 如果 LeapMux 未確認分頁已開啟 {#if-leapmux-did-not-confirm-that-a-tab-opened}
 
-分頁開啟時，連線可能會失敗。此時，即使您看不到分頁，代理程式或 shell 仍可能正在執行，因此請勿再次啟動。開啟 launcher，找到 **Pending launches**，然後按一下 **Retry Same Launch**。LeapMux 會查詢第一次啟動的結果，不會再次傳送您的訊息或命令。
+在開啟分頁的過程中，連線可能會失敗。此時，即使您看不到分頁，代理程式或 shell 仍可能正在執行，因此請勿再次啟動。開啟 launcher，找到 **Pending launches**，然後按一下 **Retry Same Launch**。LeapMux 會查詢第一次啟動的結果，不會再次傳送您的訊息或命令。
 
 ## 相關頁面 {#related}
 
 - [啟動代理程式](/docs/agents/start-an-agent/)：launcher 中用於代理程式的欄位。
 - [分頁](/docs/workspace/tabs/)：在分頁之間切換，以及關閉、重新開啟或移動分頁。
-- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：從指令碼開啟分頁。
+- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：透過指令碼開啟分頁。

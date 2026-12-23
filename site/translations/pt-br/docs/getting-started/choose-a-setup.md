@@ -13,7 +13,7 @@ Esta página ajuda você a decidir como rodar o LeapMux. Se não tiver certeza, 
 | Você trabalha em um único computador | [LeapMux Desktop](#one-computer) com **Solo** | O aplicativo para desktop | Nenhum |
 | Os agentes precisam rodar sem um aplicativo aberto, ou você prefere um navegador web | [`leapmux up`](#one-computer) | O comando `leapmux` | Uma senha |
 | Seu código está em máquinas que você acessa por SSH | Uma das duas opções acima, mais [SSH](#more-machines) | Nas outras máquinas, apenas os seus agentes de programação | Nenhum, ou uma senha |
-| Seu código está em outra máquina, que não tem uma porta SSH aberta ou que usa o Windows | [Um Hub e um Worker em cada máquina](#more-machines) | O comando `leapmux` em um servidor e em cada máquina | Uma conta |
+| Seu código está em outra máquina que não tem uma porta SSH aberta ou que usa o Windows | [Um Hub e um Worker em cada máquina](#more-machines) | O comando `leapmux` em um servidor e em cada máquina | Uma conta |
 | Várias pessoas usam o LeapMux | [Um Hub para a equipe](#a-team) | O comando `leapmux` em um servidor e em cada máquina | Uma conta para cada pessoa |
 
 O Hub é o servidor que cuida do seu login e retransmite as mensagens. Um Worker é o programa que roda agentes em uma máquina. A página [Como o LeapMux funciona](/docs/getting-started/how-it-works/) explica os dois. O modo Solo roda um Hub e um Worker juntos, portanto você não precisa configurá-los.
@@ -26,11 +26,11 @@ O LeapMux Desktop e o `leapmux up` usam o modo Solo. Os dois mostram a mesma int
 | --- | --- | --- |
 | Onde ele aparece | Em uma janela própria | Em um navegador web |
 | Quando você fecha a janela | O LeapMux é encerrado, a menos que você ative o ícone da bandeja (no macOS, o ícone da barra de menus) | O LeapMux continua em execução |
-| Quando você faz logout do computador | O LeapMux é interrompido | O LeapMux é interrompido, ou continua em execução com `--startup=boot` |
+| Quando você faz logout do computador | O LeapMux para | O LeapMux para, ou continua em execução com `--startup=boot` |
 | Rede | Não abre nenhuma porta de rede | Escuta em `127.0.0.1:4327`, apenas para este computador |
-| Senha | Nenhuma | Você a define na primeira visita |
+| Senha | Nenhuma | Você a define no primeiro acesso |
 
-Escolha o LeapMux Desktop para o computador em que você trabalha. Escolha o `leapmux up` para um computador em que os agentes precisam rodar mesmo quando ninguém fez login no sistema, como um servidor doméstico. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) compara os dois em detalhes.
+Escolha o LeapMux Desktop para o computador em que você trabalha. Escolha o `leapmux up` para um computador em que os agentes precisam rodar mesmo quando ninguém fez login no sistema, como um servidor doméstico. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) compara os dois em detalhes.
 
 Os dois guardam os dados na mesma pasta. Por isso, contêm os mesmos workspaces, e só um deles pode rodar por vez. Encerre o LeapMux Desktop antes de rodar `leapmux up`. Para usar a janela do aplicativo para desktop com o `leapmux up`, selecione **Distributed** na tela inicial e digite `http://127.0.0.1:4327`.
 
@@ -58,7 +58,7 @@ Escolha SSH quando você já se conecta à máquina com o `ssh`. Essa opção fu
 Escolha a conexão de saída quando a máquina está atrás de um firewall ou de um roteador doméstico, quando ela usa o Windows ou quando você precisa acessá-la enquanto o seu próprio computador está desligado. A máquina se conecta a um destes Hubs:
 
 - **Um Hub em um servidor:** Você pode usar a máquina a qualquer momento e de qualquer dispositivo. O guia [Hospedar um Hub no seu servidor](/docs/guides/host-a-hub/) mostra essa instalação do início ao fim.
-- **O LeapMux no seu próprio computador, no modo Solo:** Essa opção funciona quando a máquina consegue abrir um endereço de rede do seu computador, por exemplo, na mesma rede doméstica ou VPN. Primeiro, [adicione esse endereço](/docs/machines/phone-and-other-devices/). Você pode usar a máquina apenas enquanto o LeapMux está em execução no seu computador.
+- **O LeapMux no seu próprio computador, no modo Solo:** Essa opção funciona quando a máquina consegue acessar um endereço de rede do seu computador, por exemplo, na mesma rede doméstica ou VPN. Primeiro, [adicione esse endereço](/docs/machines/phone-and-other-devices/). Você pode usar a máquina apenas enquanto o LeapMux está em execução no seu computador.
 
 Quando o LeapMux Desktop está conectado a um Hub, ele também pode rodar agentes no seu próprio computador. Ative **Run local Worker on this device** em **Preferences → Desktop**.
 

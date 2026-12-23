@@ -6,7 +6,7 @@ weight: 1
 source_blob: 8d789a90ea428a14855089d5b122dea2c3912cd6
 ---
 
-Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie alte Arbeit wegräumen.
+Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie alte Workspaces archivieren oder löschen.
 
 Sie sehen jeweils nur einen Workspace. Die Agents und Terminals Ihrer anderen Workspaces laufen weiter. Ein Workspace gehört zu Ihrem Konto, und Sie können ihn nicht für eine andere Person freigeben.
 
@@ -49,11 +49,11 @@ Ein Häkchen kennzeichnet den Tab, den Sie gerade ansehen. Die Zahl am Ende eine
 | Die Workspaces ausblenden, die Sie gerade nicht benötigen | Wählen Sie **Filter Workspaces** im Menü von **Workspaces** und geben Sie einen Teil des Titels ein |
 | Die Reihenfolge ändern | Wählen Sie **Sort By** im Menü von **Workspaces** |
 
-Um die Workspaces in eine eigene Reihenfolge zu bringen, lassen Sie **Sort By → Manual** ausgewählt und ziehen Sie eine Zeile. Solange ein Filter oder eine andere Sortierung aktiv ist, können Sie keine Zeile an eine andere Stelle ziehen.
+Um die Workspaces in eine eigene Reihenfolge zu bringen, lassen Sie **Sort By → Manual** ausgewählt und ziehen Sie die Zeilen an die gewünschte Stelle. Solange ein Filter oder eine andere Sortierung aktiv ist, können Sie keine Zeile an eine andere Stelle ziehen.
 
 ## Sehen, welche Tabs Ihre Aufmerksamkeit erfordern {#see-which-tabs-need-you}
 
-LeapMux zeigt unter der Überschrift **Workspaces** eine Liste der Neuigkeiten. Sie umfasst alle Ihre Workspaces, die nicht archiviert sind, und beginnt mit den dringendsten Einträgen:
+LeapMux zeigt unter der Überschrift **Workspaces** eine Liste der Statusmeldungen. Sie umfasst alle Ihre Workspaces, die nicht archiviert sind, und beginnt mit den dringendsten Einträgen:
 
 1. Agents, die auf eine Berechtigung, eine Antwort oder die Genehmigung eines Plans warten.
 2. Fehler und beendete Terminals.
@@ -63,7 +63,7 @@ Klicken Sie auf einen Eintrag, um zu dessen Tab zu wechseln, oder drücken Sie `
 
 Eine Anfrage bleibt in der Liste, bis Sie sie beantworten oder der Agent sie abbricht. Um einen anderen Eintrag zu entfernen, klicken Sie auf **×**. Wenn die Liste mehr als zwei Einträge hat, entfernt **Clear Done** alle Einträge der dritten Gruppe.
 
-Einen Fehler oder eine Neuigkeit eines Tabs, der auf Ihrem Bildschirm zu sehen ist, zeigt die Liste nicht. Auch die abgeschlossenen Durchgänge eines [untergeordneten Tabs](/docs/workspace/open-a-tab/#open-a-child-tab) zeigt sie nicht.
+Einen Fehler oder eine Statusmeldung eines Tabs, der auf Ihrem Bildschirm zu sehen ist, zeigt die Liste nicht. Auch die abgeschlossenen Durchgänge eines [untergeordneten Tabs](/docs/workspace/open-a-tab/#open-a-child-tab) zeigt sie nicht.
 
 Klicken Sie auf die Glocke neben **Workspaces**, um die Liste aus- oder einzublenden. Die Glocke verschwindet, wenn die Liste leer ist. Eine durchgestrichene Glocke bedeutet, dass der Ton am Ende eines Durchgangs ausgeschaltet ist.
 
@@ -97,7 +97,7 @@ Archivieren Sie einen Workspace, wenn Sie seine Chatverläufe behalten möchten.
 | Laufende Agents und Terminals | Stoppen | Stoppen |
 | Tabs, Chatverläufe und Layout | Bleiben erhalten, schreibgeschützt | Gehen verloren |
 | Dateien, Branches und Worktrees | Bleiben auf dem Datenträger | Bleiben auf dem Datenträger |
-| Weg zurück | **Unarchive** | Keiner |
+| Wiederherstellung | **Unarchive** | Nicht möglich |
 
 {{< callout type="warning" >}}
 Das Löschen eines Workspaces können Sie nicht rückgängig machen.
@@ -121,7 +121,7 @@ Die Worktrees eines gelöschten Workspaces bleiben auf dem Datenträger. Wie Sie
 
 ## Einen Workspace auf mehreren Geräten verwenden {#use-a-workspace-on-several-devices}
 
-Sie sehen dieselben Workspaces in jedem Browser und in jedem LeapMux Desktop, der sich mit Ihrem Konto beim selben Hub anmeldet. Eine Änderung auf einem Gerät erscheint sofort auf den anderen. Wenn zwei Geräte im selben Moment dasselbe ändern, bleibt die spätere Änderung erhalten.
+Sie sehen dieselben Workspaces in jedem Browser und jeder LeapMux-Desktop-Instanz, wenn Sie sich dort mit Ihrem Konto beim selben Hub anmelden. Eine Änderung auf einem Gerät erscheint sofort auf den anderen. Wenn zwei Geräte im selben Moment dasselbe ändern, bleibt die spätere Änderung erhalten.
 
 | Auf allen Geräten gleich | Auf jedem Gerät getrennt |
 | --- | --- |
@@ -152,13 +152,13 @@ Zeigen Sie auf die Zeile, um den gespeicherten Pfad und den Grund zu sehen. Verw
 
 | Beschriftung | Bedeutung | Was zu tun ist |
 | --- | --- | --- |
-| **Missing** | Der Ordner befindet sich nicht unter dem gespeicherten Pfad. | Stellen Sie den Ordner dort wieder bereit und wählen Sie **Retry**. |
+| **Missing** | Der Ordner befindet sich nicht unter dem gespeicherten Pfad. | Verschieben Sie den Ordner dorthin zurück und wählen Sie **Retry**. |
 | **Inaccessible** | LeapMux kann den Ordner nicht lesen. | Korrigieren Sie die Berechtigungen und wählen Sie **Retry**. |
 | **Replaced** | Unter dem Pfad liegt ein anderer Ordner oder ein anderes Repository. | Öffnen Sie dort einen Tab, heften Sie die neue Zeile an und heben Sie das Anheften der alten auf. |
 
 Sie können das Anheften einer Zeile auch aufheben, während ihr Rechner offline ist. Wenn ein Workspace die Schaltfläche **Retry Pin Change** zeigt, hat der Hub das letzte Anheften oder Aufheben nicht bestätigt. Klicken Sie auf die Schaltfläche, um die Änderung noch einmal zu senden.
 
-### Ein zweites Gerät zeigt eine Änderung nicht {#a-second-device-does-not-show-a-change}
+### Ein zweites Gerät zeigt eine Änderung nicht an {#a-second-device-does-not-show-a-change}
 
 1. Prüfen Sie, ob beide Geräte denselben Hub und dasselbe Konto verwenden.
 2. Prüfen Sie, ob beide Geräte denselben Workspace zeigen.
@@ -166,6 +166,6 @@ Sie können das Anheften einer Zeile auch aufheben, während ihr Rechner offline
 
 ## Verwandte Seiten {#related}
 
-- [Tabs](/docs/workspace/tabs/): Schließen und verschieben Sie die Tabs eines Workspaces und öffnen Sie sie wieder.
+- [Tabs](/docs/workspace/tabs/): Schließen und verschieben Sie die Tabs eines Workspaces und öffnen Sie geschlossene Tabs wieder.
 - [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): Geben Sie jedem Agent eine eigene Kopie des Repositorys.
 - [Workspace- und Tab-Befehle](/docs/reference/commands/workspaces-and-tabs/): Erstellen, archivieren und exportieren Sie Workspaces mit einem Skript.

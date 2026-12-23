@@ -3,7 +3,7 @@ title: "Rodar como serviço"
 description: "Rode o LeapMux em segundo plano no macOS, Linux ou Windows: inicie-o no login ou com o sistema, veja status e logs, altere as configurações e mova os dados."
 type: docs
 weight: 3
-source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
+source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 ---
 
 `leapmux daemon <mode> start` instala o LeapMux como um serviço em segundo plano do seu sistema operacional e o inicia. Depois disso, você pode fechar o terminal, e o LeapMux continua em execução. Esta página mostra como iniciar, verificar, alterar e mover esse serviço.
@@ -13,7 +13,7 @@ Os comandos são os mesmos para todos os [modos](/docs/self-hosting/run-modes/):
 ## Iniciar o LeapMux {#start-leapmux}
 
 {{< callout type="warning" >}}
-Não coloque `sudo` antes de `leapmux` nem trabalhe como `root`. O serviço roda com a conta que o inicia. Como `root`, todos os agentes e todos os terminais têm todos os direitos na máquina. O próprio LeapMux chama o `sudo` nas etapas que precisam dele.
+Não coloque `sudo` antes de `leapmux` nem trabalhe como `root`. O serviço roda com a conta que o inicia. Como `root`, todos os agentes e todos os terminais têm todas as permissões na máquina. O próprio LeapMux chama o `sudo` nas etapas que precisam dele.
 {{< /callout >}}
 
 1. Faça login no computador com a conta à qual pertence o seu código ou o seu Hub.
@@ -51,9 +51,9 @@ Um Worker fica pronto antes de se conectar ao Hub. O `leapmux daemon worker stat
 
 | | Inicialização no login | Inicialização com o sistema |
 | --- | --- | --- |
-| Quando escolher | Para o seu próprio computador | Para um servidor ou um computador que trabalha enquanto ninguém está com a sessão iniciada |
+| Quando escolher | Para o seu próprio computador | Para um servidor ou um computador que opera mesmo quando ninguém fez login nele |
 | Início | Quando você faz login | Quando o computador é iniciado |
-| Interrupção | Quando a sua última sessão de login termina | Quando o computador é desligado |
+| Parada | Quando a sua última sessão de login termina | Quando o computador é desligado |
 | `sudo` no macOS e no Linux | Nunca | Para `start`, `restart`, `enable` e `disable` |
 | No Linux | Exige um ambiente gráfico. Um login por SSH não conta. | Funciona em qualquer máquina com systemd |
 
@@ -73,17 +73,17 @@ No Windows, o LeapMux solicita a senha da sua conta do Windows, porque o Windows
 | --- | --- |
 | `leapmux daemon hub status` | Mostra se o LeapMux está em execução, o endereço e o motivo da última falha |
 | `leapmux daemon hub logs -f` | Mostra o log e o acompanha |
-| `leapmux daemon hub restart` | Interrompe o LeapMux e o inicia novamente |
-| `leapmux daemon hub stop` | Interrompe o LeapMux até o próximo login ou a próxima inicialização do sistema |
+| `leapmux daemon hub restart` | Encerra o LeapMux e o inicia novamente |
+| `leapmux daemon hub stop` | Encerra o LeapMux até o próximo login ou a próxima inicialização do sistema |
 | `leapmux daemon hub start` | Inicia-o novamente agora, com as mesmas configurações |
 | `leapmux daemon hub enable` | Instala ou repara o serviço sem iniciá-lo |
-| `leapmux daemon hub disable` | Remove o serviço e descarta as opções salvas dele. Interrompa o LeapMux primeiro. |
+| `leapmux daemon hub disable` | Remove o serviço e descarta as opções salvas dele. Pare o LeapMux primeiro. |
 
-Nos modos `solo`, `worker` e `dev`, uma interrupção ou reinicialização encerra todos os agentes, shells e comandos nessa máquina. Os agentes são iniciados novamente na próxima inicialização do LeapMux, mas um turno que foi interrompido não continua. A interrupção de um `hub` não encerra nenhum agente, porque os agentes rodam nos Workers. A página [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) contém os detalhes.
+Nos modos `solo`, `worker` e `dev`, uma parada ou reinicialização encerra todos os agentes, shells e comandos nessa máquina. Os agentes são iniciados novamente na próxima inicialização do LeapMux, mas um turno que foi interrompido não continua. Parar um `hub` não encerra nenhum agente, porque os agentes rodam nos Workers. A página [O que para e o que continua em execução](/docs/machines/keep-agents-running/) contém os detalhes.
 
 Use estes comandos em vez de `systemctl`, `launchctl` ou das ferramentas de serviços do Windows. Eles aguardam até que o LeapMux esteja pronto ou tenha salvado os dados. A [referência de `leapmux daemon`](/docs/reference/commands/daemon/) lista todas as opções.
 
-Com a inicialização com o sistema, uma conta que não pode usar `sudo` ainda pode rodar `status`, `logs` e `stop`. Em vez de `start` e `restart`, reinicie o computador com outra conta, por exemplo com `sudo reboot`.
+Quando o serviço usa a inicialização com o sistema, uma conta que não pode usar `sudo` ainda pode rodar `status`, `logs` e `stop`. Em vez de `start` e `restart`, reinicie o computador com outra conta, por exemplo com `sudo reboot`.
 
 ## Verificar o status e os logs {#check-status-and-logs}
 
@@ -120,7 +120,7 @@ Um serviço também tem configurações próprias. O LeapMux as salva na primeir
 
 | Configuração salva | Como alterá-la |
 | --- | --- |
-| As opções que você informou a `start` ou `restart`, como `--listen` | Informe a opção novamente: `leapmux daemon hub restart --listen 127.0.0.1:4400`. As outras opções são mantidas. |
+| As opções que você passou para `start` ou `restart`, como `--listen` | Informe a opção novamente: `leapmux daemon hub restart --listen 127.0.0.1:4400`. As outras opções são mantidas. |
 | Inicialização no login ou com o sistema | `leapmux daemon hub restart --startup=boot` |
 | O caminho do programa `leapmux` | Rode `stop`, `enable` e `start` com o outro programa. Após uma atualização, uma reinicialização [normalmente é suficiente](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path). |
 | O `PATH` do seu shell | Rode `stop`, `disable` e `start`. Isso também descarta as opções. |
@@ -153,7 +153,7 @@ O LeapMux lê o arquivo a cada inicialização, portanto uma alteração posteri
 
 - `--environment-file=` sem um caminho remove o arquivo do serviço.
 - Se você adicionar `PATH` ao arquivo mais tarde, informe a opção novamente. Caso contrário, o `PATH` salvo continua valendo.
-- O arquivo não pode alterar a conta. Ele não deve conter `HOME`, `USER`, `LOGNAME`, `UID`, `EUID` ou `SUDO_USER`, nem as formas correspondentes do Windows: `USERNAME`, `USERPROFILE`, `HOMEDRIVE` e `HOMEPATH`.
+- O arquivo não pode alterar a conta. Ele não pode conter `HOME`, `USER`, `LOGNAME`, `UID`, `EUID` ou `SUDO_USER`, nem as formas correspondentes do Windows: `USERNAME`, `USERPROFILE`, `HOMEDRIVE` e `HOMEPATH`.
 
 ## Usar os comandos em um script {#use-the-commands-in-a-script}
 
@@ -163,15 +163,15 @@ Um script não pode responder às perguntas do `start`, portanto informe as resp
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` aceita o serviço. Essa opção não fornece uma senha ao `sudo` nem ao Windows. Uma pessoa precisa digitá-la, por exemplo por `ssh -t`.
-- `--timeout` altera o tempo que um comando aguarda. O padrão é de 1 minuto para `start`, 3 minutos para `stop`, 4 minutos para `restart` e 3 segundos para `status`. Depois desse tempo, a inicialização ou a interrupção do LeapMux ainda pode continuar. Rode `status` antes de tentar novamente.
+- `--yes` confirma a instalação do serviço. Essa opção não fornece uma senha ao `sudo` nem ao Windows. Uma pessoa precisa digitá-la, por exemplo por `ssh -t`.
+- `--timeout` altera o tempo que um comando aguarda. O padrão é de 1 minuto para `start`, 3 minutos para `stop`, 4 minutos para `restart` e 3 segundos para `status`. Depois desse tempo, o LeapMux ainda pode continuar iniciando ou parando. Rode `status` antes de tentar novamente.
 - O sistema operacional encerra o LeapMux à força quando o encerramento leva mais de 3 minutos.
 
 ## Mover o diretório de dados {#move-the-data-directory}
 
 Você pode mover uma instância para outro caminho na mesma máquina, por exemplo para um disco maior. Para outra máquina, [restaure um backup](/docs/self-hosting/upgrade-backup-remove/#restore-a-hub).
 
-1. Interrompa e remova o serviço:
+1. Pare e remova o serviço:
 
    ```bash
    leapmux daemon hub stop
@@ -197,7 +197,7 @@ Você pode mover uma instância para outro caminho na mesma máquina, por exempl
    leapmux daemon hub start
    ```
 
-Os logs não são movidos. No caso de um Worker, as chaves salvas dos seus outros Workers também não são movidas; por isso, ele confia na próxima chave que cada um deles apresentar. Para manter as chaves antigas, anote o diretório acima de `logs/` na linha `Full log:` antes e depois da mudança. Interrompa o Worker, copie o arquivo `cross-worker-pins.json` do diretório antigo para o novo e inicie o Worker novamente.
+Os logs não são movidos. No caso de um Worker, as chaves salvas dos seus outros Workers também não são movidas; por isso, ele confia na próxima chave que cada um deles apresentar. Para manter as chaves antigas, anote o diretório acima de `logs/` na linha `Full log:` antes e depois da mudança. Pare o Worker, copie o arquivo `cross-worker-pins.json` do diretório antigo para o novo e inicie o Worker novamente.
 
 ## Rodar várias instâncias {#run-several-instances}
 
@@ -225,4 +225,4 @@ Rode primeiro `leapmux daemon <mode> status`. Ele mostra o motivo da última fal
 ## Páginas relacionadas {#related}
 
 - [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/): instale uma nova versão, salve os dados ou remova o LeapMux.
-- [Suas máquinas (Workers)](/docs/machines/workers/): interrompa ou reinicie um Worker pelo aplicativo.
+- [Suas máquinas (Workers)](/docs/machines/workers/): pare ou reinicie um Worker pelo aplicativo.

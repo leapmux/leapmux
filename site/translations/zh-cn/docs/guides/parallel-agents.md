@@ -35,9 +35,9 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
    ```
 
-左侧边栏现在为每个分支显示一行，其中包含该分支的智能体标签页。您可以处理其他工作。按 `⇧⌘A` / `Ctrl+Shift+A` 可以转到下一个需要您处理的标签页，然后回答其中的问题或审批请求。
+左侧边栏现在为每个分支显示一行，其中包含该分支的智能体标签页。您可以处理其他工作。按 `⇧⌘A` / `Ctrl+Shift+A` 可以转到下一个需要您处理的标签页，然后回答其中的问题或处理审批请求。
 
-两个智能体都完成后，按以下步骤结束工作：
+两个智能体都完成后，按以下步骤完成收尾：
 
 1. 审查每个分支。具体方法请参阅[审查更改并发送评论](/docs/guides/review-a-change/)。
 2. 让每个智能体提交自己的工作。
@@ -82,16 +82,16 @@ B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -
 
 `--prefer-permissions smart` 会减少提问的次数。详情请参阅[权限与审批](/docs/agents/permissions/)。
 
-等待，直到每个智能体完成工作或需要您回答：
+一直等到每个智能体都完成工作或需要您回答：
 
 ```sh
 leapmux agent wait "$A" "$B" --timeout 30m
 leapmux agent requests "$A" "$B"
 ```
 
-如果第二条命令显示了请求，请在该智能体的标签页中回答，或者使用 `leapmux agent approve "$A"`。然后再次运行这两条命令。
+如果第二条命令显示了请求，请在该智能体的标签页中处理，或者使用 `leapmux agent approve "$A"`。然后再次运行这两条命令。
 
-阅读两项更改，将其合并，然后运行检查：
+查看两项更改，将其合并，然后运行检查：
 
 ```sh
 leapmux git diff --base main --dir "$(leapmux worktree get branch:rate-limit -q)"

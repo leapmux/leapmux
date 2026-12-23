@@ -45,7 +45,7 @@ No modo Solo, mantenha **Auto**. Nesse modo, o Hub roda no seu próprio computad
 Se mesmo assim você quiser usar **Direct**, primeiro dê ao seu computador um endereço que a máquina consiga abrir:
 
 1. [Adicione um endereço de rede](/docs/machines/phone-and-other-devices/) que a máquina consiga acessar. Escolha um endereço, e não **All interfaces**.
-2. Se você usa `leapmux up` ou se adicionou vários endereços, abra **Preferences → Administration → General**. Defina **Public base URL** com o endereço para a máquina, por exemplo, `http://192.168.1.20:4327`.
+2. Se você usa `leapmux up` ou se adicionou vários endereços, abra **Preferences → Administration → General**. Defina **Public base URL** como o endereço para a máquina, por exemplo, `http://192.168.1.20:4327`.
 
 Sem essas etapas, a máquina não recebe nenhum endereço ou recebe um com `127.0.0.1` ou `localhost`. Um endereço desse tipo funciona somente no seu próprio computador, portanto a máquina nunca fica online.
 
@@ -62,8 +62,8 @@ As outras escolhas limitam a origem do programa:
 
 | Escolha | O que o LeapMux usa |
 | --- | --- |
-| **Upload** | A cópia anterior. Se não houver uma, o gateway envia o programa, portanto a máquina não precisa de acesso à internet. |
-| **Download** | A cópia anterior. Se não houver uma, a própria máquina baixa a versão publicada. |
+| **Upload** | A cópia anterior. Se não houver nenhuma, o gateway envia o programa, portanto a máquina não precisa de acesso à internet. |
+| **Download** | A cópia anterior. Se não houver nenhuma, a própria máquina baixa a versão publicada. |
 | **Existing** | Somente o comando `leapmux` instalado na máquina. Ele deve ter a mesma versão que o LeapMux no gateway. |
 
 Depois de [uma atualização](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine), o LeapMux mantém o programa atualizado para essa máquina, mesmo que você altere **Binary source**. Para substituí-lo, rode `leapmux ssh update <host>` em um terminal fora do LeapMux.

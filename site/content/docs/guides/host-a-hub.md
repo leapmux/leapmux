@@ -81,7 +81,7 @@ LeapMux shows the service that it will install. Type `y`. If `sudo` then asks fo
 
 ### Add HTTPS
 
-Write your own name in the first line of the file.
+Write the name of your Hub in the first line of the file.
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'

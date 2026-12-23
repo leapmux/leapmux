@@ -14,7 +14,7 @@ You can send messages to an agent while it works. This page explains when the ag
 | At a certain time | Click the calendar button beside **Send** |
 | Not before you allow it | Click **Pause Queue** |
 
-These are the default keys. [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) shows the keys for the other settings.
+These are the default keys. [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) shows which keys apply after you change the settings of the composer.
 
 ## Send a message while the agent works
 
@@ -108,7 +108,7 @@ These agents take only some types of files during a turn. A message with another
 - Claude Code, Grok Build, ZCode, and Hermes take text files and images.
 - Command Code takes text files only.
 
-For ZCode and Hermes, LeapMux saves a steered image in `.leapmux/uploads/steer-images/` at the root of the Git worktree, or in the working directory outside Git. The agent then reads the file.
+For ZCode and Hermes, LeapMux saves a steered image in `.leapmux/uploads/steer-images/`. This folder is at the root of the Git worktree or, outside Git, in the working directory. The agent then reads the file.
 
 ### The message shows Preempt and not Steer
 

@@ -1,9 +1,9 @@
 ---
 title: "Verschlüsselung und Daten"
-description: "Welche Daten LeapMux auf dem Hub, auf einem Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüssel schützen und rotieren."
+description: "Welche Daten LeapMux auf Hub, Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüsseldatei schützen und die Schlüssel rotieren."
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 Diese Seite führt die Daten auf, die LeapMux auf einem Datenträger speichert, beschreibt den Schutz jedes Teils und zeigt, wie Sie die Schlüssel eines Hubs wechseln. Zu Daten auf ihrem Weg durch den Hub siehe [Vertrauensmodell](/docs/security/trust-model/).
@@ -25,16 +25,16 @@ Der Hub speichert seine Daten in einer einzigen Datenbank. Standardmäßig ist d
 
 Der Hub hasht ein Passwort mit Argon2id, bevor er den Hash verschlüsselt.
 
-**Nur als Digest gespeichert,** sodass niemand das Secret zurücklesen kann. Der Digest ist HMAC-SHA256 mit dem Pepper aus `encryption.key`:
+**Nur als Digest gespeichert,** sodass niemand das Secret daraus wiederherstellen kann. Der Digest ist HMAC-SHA256 mit dem Pepper aus `encryption.key`:
 
-- Sitzungsgeheimnisse, Zugangsdaten von Apps, Delegierungstoken und Autorisierungscodes
+- Sitzungs-Secrets, Zugangsdaten von Apps, Delegierungstoken und Autorisierungscodes
 - Zugangsdaten von Workern und Registrierungsschlüssel
 - Secrets von Confidential-Apps
 
 **Nicht verschlüsselt,** weil der Hub diese Werte durchsucht, sortiert oder prüft:
 
 - Benutzernamen, Anzeigenamen, E-Mail-Adressen und Identitäten bei verknüpften Anbietern
-- IDs, Zeiten, Zähler und öffentliche Schlüssel von Workern
+- IDs, Zeitstempel, Zähler und öffentliche Schlüssel von Workern
 - Das aktuelle Layout: der Typ, der Worker und die Position jedes Tabs, die Ansicht von Datei- und Artifact-Tabs und die Größe von Tiles und Fenstern
 
 Gerätecodes und nicht abgeschlossene Anmeldungen existieren nur im Arbeitsspeicher. Ein Neustart des Hubs macht sie ungültig.
@@ -45,9 +45,9 @@ Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-
 
 | Daten | Datei | Schutz |
 | --- | --- | --- |
-| Unterhaltungen, Terminalausgabe, Artifacts, Worktree-Einträge, Nutzung und die Liste der SSH-Rechner | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
+| Unterhaltungen, Terminalausgabe, Artifacts, Worktree-Einträge, Nutzungsdaten und die Liste der SSH-Rechner | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
 | Der Schlüssel des Workers und seine Hub-Zugangsdaten | `credentials.json` im Datenverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
-| Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub den Schlüssel ablehnt. |
+| Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub die Registrierung ablehnt. |
 
 Unterhaltungen und Terminalausgaben können Quellcode und Passwörter enthalten. Aktivieren Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems.
 
@@ -67,7 +67,7 @@ Ein Rechner, auf dem LeapMux einen Worker über SSH gestartet hat, speichert die
 
 Ihr Webbrowser und LeapMux Desktop bewahren Daten auf, damit die App schnell startet. Diese Daten sind nicht verschlüsselt, und beim Abmelden werden sie nicht gelöscht.
 
-| Daten | Wie lange sie ohne Nutzung bleiben |
+| Daten | Wie lange sie ohne Nutzung gespeichert bleiben |
 | --- | --- |
 | Nachrichten und Code, die Sie angesehen haben | 7 Tage. Dieser Teil ist nicht nach Konten getrennt. |
 | Nachrichten, die Sie geschrieben, aber nicht gesendet haben | 7 Tage |
@@ -90,7 +90,7 @@ LeapMux löscht alte Einträge, wenn Sie es öffnen. In einem Browser, den Sie n
 pepper:<pepper, in Base64>
 ```
 
-Der Hub erstellt die Datei beim ersten Start in seinem Datenverzeichnis, mit Dateimodus `0600`. Im Solo- und im Dev-Modus ist das der Ordner `hub/` innerhalb des Datenverzeichnisses. Um die Datei an einem anderen Ort zu speichern, legen Sie `encryption_key_path` in der Konfigurationsdatei fest. Die Umgebungsvariable `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` und, bei `leapmux daemon hub`, die Option `--encryption-key-path` bewirken dasselbe. Bevorzugen Sie die Konfigurationsdatei: Die [Wiederherstellungsbefehle](/docs/self-hosting/recover/) lesen sie, und sie haben keine solche Option.
+Der Hub erstellt die Datei beim ersten Start in seinem Datenverzeichnis, mit Dateimodus `0600`. Im Solo- und im Dev-Modus ist das der Ordner `hub/` innerhalb des Datenverzeichnisses. Um die Datei an einem anderen Ort zu speichern, legen Sie `encryption_key_path` in der Konfigurationsdatei fest. Die Umgebungsvariable `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` und bei `leapmux daemon hub` die Option `--encryption-key-path` bewirken dasselbe. Bevorzugen Sie die Konfigurationsdatei: Die [Wiederherstellungsbefehle](/docs/self-hosting/recover/) lesen diese Datei und haben keine solche Option.
 
 {{< callout type="warning" >}}
 Wer `encryption.key` und die Datenbank hat, kann alles lesen, was der Hub verschlüsselt. Wer `encryption.key` verliert, verliert diese Daten endgültig. Bewahren Sie von beiden zusammen eine Kopie an einem sicheren Ort auf. Die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/) enthält die Befehle.
@@ -100,9 +100,9 @@ LeapMux verschlüsselt mit XChaCha20-Poly1305. Jeder verschlüsselte Wert ist an
 
 ## Den Verschlüsselungsschlüssel rotieren {#rotate-the-encryption-key}
 
-Rotieren Sie den Schlüssel, wenn Ihre Sicherheitsregeln es verlangen oder wenn eine Person ausscheidet, die die Datei lesen konnte. Benutzer bemerken nur die zwei kurzen Neustarts: Sitzungen, Worker und Zugangsdaten funktionieren weiter. Der alte Schlüssel kann weiterhin jede Kopie der Datenbank lesen, die vor der Rotation entstanden ist.
+Rotieren Sie den Schlüssel, wenn Ihre Sicherheitsrichtlinien es verlangen oder wenn eine Person ausscheidet, die die Datei lesen konnte. Benutzer bemerken nur die zwei kurzen Neustarts: Sitzungen, Worker und Zugangsdaten funktionieren weiter. Mit dem alten Schlüssel lässt sich weiterhin jede Kopie der Datenbank lesen, die vor der Rotation entstanden ist.
 
-Führen Sie die Befehle auf dem Rechner des Hubs aus, und zwar unter dem Konto, unter dem der Hub läuft. Der Abschnitt [Den Hub auswählen](/docs/self-hosting/recover/#select-the-hub) zeigt, ob Sie jedem `leapmux recover`-Befehl `--config` oder `--data-dir` hinzufügen müssen. Im Solo-Modus fügen Sie immer `--data-dir` hinzu. Für den Neustart verwenden Sie dort `leapmux daemon solo restart`, oder Sie beenden LeapMux Desktop und öffnen es wieder.
+Führen Sie die Befehle auf dem Rechner des Hubs aus, und zwar unter dem Konto, unter dem der Hub läuft. Der Abschnitt [Den Hub auswählen](/docs/self-hosting/recover/#select-the-hub) zeigt, ob Sie bei jedem `leapmux recover`-Befehl `--config` oder `--data-dir` angeben müssen. Im Solo-Modus geben Sie immer `--data-dir` an. Für den Neustart verwenden Sie dort `leapmux daemon solo restart`, oder Sie beenden LeapMux Desktop und öffnen es wieder.
 
 {{% steps %}}
 
@@ -128,7 +128,7 @@ Der Hub liest die Schlüsseldatei nur beim Start. Überspringen Sie diesen Schri
 leapmux recover encryption-key reencrypt
 ```
 
-Der Befehl überträgt alle Daten von älteren Versionen auf die neue. Wenn er mittendrin abbricht, führen Sie ihn erneut aus. Er fährt mit dem Rest fort.
+Der Befehl stellt alle Daten von älteren Versionen auf die neue um. Wenn er mittendrin abbricht, führen Sie ihn erneut aus. Er fährt mit dem Rest fort.
 
 ### Die außer Betrieb genommene Schlüsselversion entfernen (optional) {#remove-the-retired-key-version-optional}
 
@@ -146,7 +146,7 @@ Der Befehl weigert sich, eine Version zu entfernen, die noch Daten schützt. Ein
 Rotieren Sie den Pepper, wenn jemand `encryption.key` oder die Datenbank kopiert haben könnte. Dadurch wird jeder Digest ungültig, und damit verlieren alle Zugangsdaten ihre Gültigkeit.
 
 {{< callout type="warning" >}}
-Sie können diesen Vorgang nicht rückgängig machen. Nach dem Neustart ist jeder Browser abgemeldet, jeder Worker wird abgelehnt, und alle Zugangsdaten von Apps, Delegierungstoken, App-Secrets und Registrierungsschlüssel sind ungültig.
+Sie können diesen Vorgang nicht rückgängig machen. Nach dem Neustart ist jeder Browser abgemeldet, jeder Worker wird abgelehnt, und alle App-Zugangsdaten, Delegierungstoken, App-Secrets und Registrierungsschlüssel sind ungültig.
 {{< /callout >}}
 
 ```bash
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 Stellen Sie danach alles wieder her:
 
 1. Melden Sie sich erneut an, sowohl im Browser als auch mit `leapmux auth login`, und fordern Sie Ihre Benutzer auf, dasselbe zu tun. Passwörter und Passkeys funktionieren weiterhin.
-2. Registrieren Sie jeden Worker erneut. Entfernen Sie seinen alten Eintrag mit `leapmux admin worker deregister <worker>` und stoppen Sie den Worker. Löschen Sie `credentials.json` auf seinem Rechner und [registrieren Sie ihn mit einem neuen Schlüssel](/docs/machines/outbound-worker/). Er erhält eine neue ID. Der Worker des Solo-Modus und der von LeapMux Desktop erledigen dies selbst.
+2. Registrieren Sie jeden Worker erneut. Entfernen Sie seinen alten Eintrag mit `leapmux admin worker deregister <worker>` und stoppen Sie den Worker. Löschen Sie `credentials.json` auf seinem Rechner und [registrieren Sie ihn mit einem neuen Registrierungsschlüssel](/docs/machines/outbound-worker/). Er erhält eine neue ID. Im Solo-Modus und in LeapMux Desktop erledigt der Worker dies selbst.
 3. Stellen Sie mit [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) neue Token für Ihre Skripte aus.
 4. Registrieren Sie jede Confidential-App erneut, weil ihr Secret ungültig ist.
 
@@ -165,7 +165,7 @@ Wenn jemand die Schlüsseldatei kopiert haben könnte, [rotieren Sie auch den Ve
 
 ## Wenn Sie die Schlüsseldatei verloren haben {#if-you-lost-the-key-file}
 
-Der Hub startet nie mit einem fehlenden oder falschen Schlüssel, wenn seine Datenbank bereits verschlüsselte Daten enthält. Er erstellt für eine solche Datenbank auch nie eine neue Schlüsseldatei. Die Seite [Probleme mit Anmeldung und Daten beheben](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) zeigt die Meldungen und das weitere Vorgehen.
+Der Hub startet nie, wenn seine Datenbank bereits verschlüsselte Daten enthält und der Schlüssel fehlt oder falsch ist. Er erstellt für eine solche Datenbank auch nie eine neue Schlüsseldatei. Die Seite [Probleme mit Anmeldung und Daten beheben](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) zeigt die Meldungen und das weitere Vorgehen.
 
 - **Sie haben eine Sicherung:** Stellen Sie `encryption.key` und die Datenbank aus derselben Sicherung wieder her.
 - **Sie haben keine Kopie des Schlüssels:** Die verschlüsselten Daten sind verloren. Verschieben Sie die alte Datenbank an einen anderen Ort, starten Sie den Hub mit einer leeren Datenbank, erstellen Sie die Konten neu und registrieren Sie jeden Worker erneut.

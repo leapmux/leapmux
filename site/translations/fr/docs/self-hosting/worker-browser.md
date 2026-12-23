@@ -3,10 +3,10 @@ title: "Navigateur sur un Worker"
 description: "Préparez un Worker pour les onglets de navigateur : navigateur utilisé, besoins de chaque plateforme, accès réseau d’une page et limites à définir."
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
-Un [onglet de navigateur](/docs/workspace/browser/) a besoin d’un navigateur sur son Worker. Le Worker en télécharge un lorsque quelqu’un ouvre le premier onglet de navigateur : sous macOS et sous Windows (x64), vous n’avez donc rien à faire. Sous Linux, le navigateur nécessite aussi des bibliothèques système, et un conteneur nécessite une image avec un navigateur. Cette page indique comment préparer une telle machine, ce qu’une page peut atteindre et comment définir des limites.
+Un [onglet de navigateur](/docs/workspace/browser/) a besoin d’un navigateur sur son Worker. Le Worker en télécharge un lorsque quelqu’un ouvre le premier onglet de navigateur : sous macOS et sous Windows (x64), vous n’avez donc rien à faire. Sous Linux, le navigateur nécessite aussi des bibliothèques système, et un conteneur nécessite une image avec un navigateur. Cette page indique comment préparer une telle machine, ce à quoi une page peut accéder et comment définir des limites.
 
 ## Quel navigateur s’exécute {#which-browser-runs}
 
@@ -19,7 +19,7 @@ Le Worker n’exécute jamais un navigateur Chrome, Chromium ou Edge qu’il tro
 
 ## Préparer la machine {#prepare-the-machine}
 
-| Plateforme | Que faire |
+| Plateforme | Préparation |
 | --- | --- |
 | macOS, et Windows sur x64 | Rien |
 | Debian et Ubuntu (x64 ou arm64) | Suivez les étapes ci-dessous |
@@ -28,7 +28,7 @@ Le Worker n’exécute jamais un navigateur Chrome, Chromium ou Edge qu’il tro
 | Un conteneur | Utilisez une image `-browser` (voir la section [Conteneurs](#containers)) |
 | Toute autre plateforme | Installez Chromium ou Chrome, puis définissez `--browser-executable <path>` |
 
-Sous Debian et Ubuntu, exécutez ces commandes sur la machine du Worker, avec l’utilisateur qui exécute le Worker :
+Sous Debian et Ubuntu, exécutez ces commandes sur la machine du Worker, sous le compte qui exécute le Worker :
 
 1. Téléchargez le navigateur dès maintenant, car l’étape suivante lit sa liste de bibliothèques.
 
@@ -54,7 +54,7 @@ Si vous installez le navigateur dans un autre répertoire avec `install --dir <p
 
 ### La sandbox sous Ubuntu 23.10 et versions ultérieures {#the-sandbox-on-ubuntu-2310-and-later}
 
-Un navigateur exécute chaque page dans une sandbox, afin qu’une page malveillante ne puisse pas atteindre le reste de la machine. Ubuntu 23.10 et les versions ultérieures bloquent cette sandbox pour un navigateur qui ne provient pas d’un paquet (`kernel.apparmor_restrict_unprivileged_userns=1`). Le navigateur ne démarre alors pas.
+Un navigateur exécute chaque page dans une sandbox, afin qu’une page malveillante ne puisse pas accéder au reste de la machine. Ubuntu 23.10 et les versions ultérieures bloquent cette sandbox pour un navigateur qui ne provient pas d’un paquet (`kernel.apparmor_restrict_unprivileged_userns=1`). Dans ce cas, le navigateur ne démarre pas.
 
 Autorisez la sandbox avec un profil AppArmor pour le navigateur. Le guide de Chromium, [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md), décrit ce profil. Le chemin du navigateur contient sa version : écrivez donc le profil pour toutes les versions situées sous `~/.cache/leapmux/browser/chrome/`.
 
@@ -64,28 +64,28 @@ Autorisez la sandbox avec un profil AppArmor pour le navigateur. Le guide de Chr
 
 ### Conteneurs {#containers}
 
-Utilisez une image de LeapMux dont le tag se termine par `-browser`. Elle contient un navigateur, ses bibliothèques, et des polices pour le chinois, le japonais, le coréen et les emojis. Par défaut, un conteneur ne peut pas exécuter la sandbox d’un navigateur : cette image désactive donc la sandbox. Une page malveillante peut alors atteindre tout ce qui se trouve dans le conteneur. Consultez la page [Exécuter dans un conteneur](/docs/self-hosting/containers/).
+Utilisez une image de LeapMux dont le tag se termine par `-browser`. Elle contient un navigateur, ses bibliothèques, et des polices pour le chinois, le japonais, le coréen et les emojis. Par défaut, un conteneur ne peut pas exécuter la sandbox d’un navigateur : cette image désactive donc la sandbox. Une page malveillante peut alors accéder à tout ce qui se trouve dans le conteneur. Consultez la page [Exécuter dans un conteneur](/docs/self-hosting/containers/).
 
 Dans votre propre image, installez un navigateur, et exécutez le Worker avec `--browser-no-sandbox`.
 
 ## Définir une option {#set-an-option}
 
-Définissez chaque option au moyen d’une option de ligne de commande de `leapmux daemon worker start`, d’une clé du fichier de configuration ou d’une variable d’environnement. Redémarrez ensuite le Worker. Le Worker intégré au mode Solo lit les mêmes clés dans `solo.yaml`. La page [Référence de configuration](/docs/self-hosting/configuration-reference/) répertorie toutes les formes et toutes les valeurs par défaut.
+Définissez chaque option en ligne de commande avec `leapmux daemon worker start`, comme clé du fichier de configuration ou comme variable d’environnement. Redémarrez ensuite le Worker. Le Worker intégré au mode Solo lit les mêmes clés dans `solo.yaml`. La page [Référence de configuration](/docs/self-hosting/configuration-reference/) répertorie toutes les formes et toutes les valeurs par défaut.
 
 | Votre objectif | Option |
 | --- | --- |
 | Désactiver les onglets de navigateur sur ce Worker | `--browser-enabled=false` |
 | Interdire le téléchargement du navigateur | `--browser-download=false` |
 | Exécuter un autre navigateur | `--browser-executable <path>` |
-| Garder un navigateur inutilisé ouvert pendant plus de 15 minutes | `--browser-idle-timeout 4h` |
-| Autoriser plus ou moins de 16 onglets de navigateur | `--browser-max-sessions 32` |
+| Garder un navigateur inutilisé actif pendant plus de 15 minutes | `--browser-idle-timeout 4h` |
+| Autoriser plus de 16 onglets de navigateur, ou moins | `--browser-max-sessions 32` |
 | Ne jamais proposer de fenêtre de navigateur sur ce Mac | `--browser-window off` |
 
 En mode Distributed, le Worker que LeapMux Desktop exécute sur votre ordinateur utilise les valeurs par défaut. Il ne dispose d’aucune option pour le navigateur.
 
-## Ce qu’une page peut atteindre {#what-a-page-can-reach}
+## Ce à quoi une page peut accéder {#what-a-page-can-reach}
 
-Une page atteint ce que son Worker atteint, car chaque connexion part du Worker :
+Une page peut atteindre ce que son Worker peut atteindre, car chaque connexion part du Worker :
 
 - **Autorisé :** `localhost` du Worker, le réseau privé du Worker et Internet.
 - **Refusé :** les adresses de lien local, dont l’adresse de métadonnées des fournisseurs de cloud (`169.254.169.254`), les noms de ces services de métadonnées, et les adresses de multidiffusion (multicast).
@@ -95,8 +95,8 @@ Une page peut donc ouvrir un service interne qui n’exige aucune authentificati
 Trois autres règles s’appliquent à chaque onglet de navigateur :
 
 - **Un nom conserve son type d’adresse.** Si un nom public désigne plus tard `localhost` ou le réseau privé, le Worker refuse la connexion. Cette règle bloque une attaque connue sous le nom de DNS rebinding.
-- **Aucun UDP :** le navigateur n’utilise ni QUIC ni les connexions UDP de WebRTC.
-- **Aucun trafic propre :** le Worker désactive les requêtes que Chrome for Testing envoie de lui-même à Google.
+- **Pas d’UDP :** le navigateur n’utilise ni QUIC ni les connexions UDP de WebRTC.
+- **Aucun trafic spontané :** le Worker désactive les requêtes que Chrome for Testing envoie de lui-même à Google.
 
 ### Derrière un proxy HTTP {#behind-an-http-proxy}
 
@@ -126,7 +126,7 @@ Sous macOS, un utilisateur peut afficher une page dans une fenêtre sur l’écr
 - `on` la propose pour chaque Worker.
 - `off` ne la propose jamais.
 
-Sous Linux et Windows, le navigateur n’a pas de fenêtre, quelle que soit la valeur. Sur un Mac sans session ouverte à l’écran, comme un Mac que vous n’atteignez que via SSH, le navigateur s’exécute sans fenêtre.
+Sous Linux et Windows, le navigateur n’a pas de fenêtre, quelle que soit la valeur. Sur un Mac sans session ouverte à l’écran, comme un Mac auquel vous n’accédez que via SSH, le navigateur s’exécute sans fenêtre.
 
 ## En cas de problème {#if-something-goes-wrong}
 
@@ -134,7 +134,7 @@ Un onglet de navigateur affiche **This Worker cannot run a browser** (ce Worker 
 
 - **« Chrome for Testing needs libraries that this system lacks » :** exécutez la commande affichée dans l’onglet, ou l’étape 2 de la section [Préparer la machine](#prepare-the-machine).
 - **Un texte à propos d’AppArmor et de `kernel.apparmor_restrict_unprivileged_userns=1` :** consultez la section [La sandbox sous Ubuntu 23.10 et versions ultérieures](#the-sandbox-on-ubuntu-2310-and-later).
-- **« The browser refuses to run as root with its sandbox » :** exécutez le Worker avec un autre utilisateur que `root`.
+- **« The browser refuses to run as root with its sandbox » :** exécutez le Worker sous un autre compte que `root`.
 - **« No browser is installed, and --browser-download=false forbids the download » :** exécutez `leapmux daemon worker browser install`, ou définissez `--browser-executable`.
 - **Le bouton New Browser est désactivé :** placez le pointeur sur le bouton pour lire la raison. LeapMux ne le désactive que lorsqu’aucun Worker en ligne ne peut exécuter de navigateur.
 
@@ -144,4 +144,4 @@ Après avoir corrigé la cause, cliquez sur **Check Again** dans l’onglet.
 
 - [Onglets de navigateur](/docs/workspace/browser/) : la manière dont une personne les utilise.
 - [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/) : ce qu’un agent peut lire et faire.
-- [Modèle de confiance](/docs/security/trust-model/) : ce qu’un agent peut atteindre sur une machine.
+- [Modèle de confiance](/docs/security/trust-model/) : ce à quoi un agent peut accéder sur une machine.

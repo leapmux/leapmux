@@ -1,6 +1,6 @@
 ---
 title: "Laisser un agent utiliser le navigateur"
-description: "Avec leapmux browser, un agent ou un script ouvre une page, la lit sous forme de texte, clique, saisit, vérifie le résultat et vous demande de vous connecter."
+description: "Avec leapmux browser, un agent ou un script ouvre une page, la lit sous forme de texte, clique, écrit, vérifie le résultat et vous demande de vous connecter."
 type: docs
 weight: 6
 source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
@@ -20,7 +20,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 Un onglet de navigateur s’ouvre en arrière-plan, à côté de l’onglet de l’agent. Cliquez dessus pour observer chaque action. Sa liste **Activity** en conserve la trace.
 
-{{< video-clip src="browser-tab-workflow" alt="Un agent divise sa tile, ouvre une page de facturation à côté de sa discussion et modifie l’adresse e-mail de facturation. L’utilisateur prend le contrôle, sélectionne le bouton Save et l’envoie à l’agent avec une note. L’agent lit le code source de la page et explique pourquoi Save n’a aucun effet." caption="Un agent ouvre une page à côté de sa discussion et la modifie. L’utilisateur lui envoie ensuite un élément de la page." >}}
+{{< video-clip src="browser-tab-workflow" alt="Un agent divise sa tile, ouvre une page de facturation à côté de sa discussion et modifie l’adresse e-mail de facturation. L’utilisateur prend le contrôle, sélectionne le bouton Save et l’envoie à l’agent avec une remarque. L’agent lit le code source de la page et explique pourquoi Save n’a aucun effet." caption="Un agent ouvre une page à côté de sa discussion et la modifie. L’utilisateur lui envoie ensuite un élément de la page." >}}
 
 Les agents apprennent ces commandes grâce aux [skills de LeapMux](/docs/cli/agent-skills/) ou à la commande `leapmux guide browser`.
 
@@ -111,7 +111,7 @@ Pendant que l’utilisateur contrôle l’onglet, les commandes qui utilisent la
 
 ## Lire un élément sélectionné par l’utilisateur {#read-an-element-that-the-user-picked}
 
-L’utilisateur peut [désigner un élément](/docs/workspace/browser/#ask-about-an-element) et l’envoyer à un agent. Le message contient la note de l’utilisateur et un bloc `leapmux-browser-pick`. Ce bloc indique l’onglet de navigateur, la page, la référence et, si LeapMux l’a trouvée, la ligne du code source. Transmettez l’onglet et la page indiqués dans le bloc, afin que LeapMux trouve la référence sur la bonne page :
+L’utilisateur peut [désigner un élément](/docs/workspace/browser/#ask-about-an-element) et l’envoyer à un agent. Le message contient la remarque de l’utilisateur et un bloc `leapmux-browser-pick`. Ce bloc indique l’onglet de navigateur, la page, la référence et, si LeapMux l’a trouvée, la ligne du code source. Transmettez l’onglet et la page indiqués dans le bloc, afin que LeapMux trouve la référence sur la bonne page :
 
 ```sh
 leapmux browser click e12 --tab <tab> --page <page>
@@ -126,7 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Onglet précis :** ajoutez `--tab <tab>`. `leapmux browser list` affiche les ID de tous vos onglets de navigateur sur le Worker.
 - **Autre emplacement :** `open --tile <tile>` crée l’onglet dans une tile, `open --after <tab>` le crée après un onglet, et `open --focus` le place au premier plan.
 - **Autre machine :** `open --worker <worker>` exécute le navigateur sur un autre Worker. `open --network <worker>` laisse le navigateur sur son Worker et utilise le réseau d’un autre Worker : `localhost` désigne alors cette autre machine.
-- **Fermeture :** `leapmux browser close` ferme l’onglet par défaut. Un onglet reste ouvert lorsque son agent se ferme.
+- **Fermeture :** `leapmux browser close` ferme l’onglet par défaut. Un onglet reste ouvert lorsque son agent est fermé.
 
 ## Téléverser et télécharger des fichiers {#upload-and-download-files}
 

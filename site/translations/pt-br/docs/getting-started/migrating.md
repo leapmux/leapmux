@@ -56,7 +56,7 @@ Clique em **Split Vertically**, na extremidade direita da barra de abas, para te
 
 ### Fechar a sessão antiga {#close-the-old-session}
 
-Quando tudo estiver em execução no LeapMux, feche a sessão do `tmux`. Este comando interrompe todos os programas que ainda estão em execução nela:
+Quando tudo estiver em execução no LeapMux, feche a sessão do `tmux`. Este comando encerra todos os programas que ainda estão em execução nela:
 
 ```bash
 tmux kill-session -t <session>
@@ -64,7 +64,7 @@ tmux kill-session -t <session>
 
 {{% /steps %}}
 
-Um servidor do `tmux` mantém seus programas em execução depois que você se desconecta dele. Para ter o mesmo resultado com o LeapMux, leia [O que é interrompido e o que continua em execução](/docs/machines/keep-agents-running/) antes de fechar a janela pela primeira vez.
+Um servidor do `tmux` mantém seus programas em execução depois que você se desconecta dele. Para ter o mesmo resultado com o LeapMux, leia [O que para e o que continua em execução](/docs/machines/keep-agents-running/) antes de fechar a janela pela primeira vez.
 
 ## Suas tarefas diárias do tmux {#your-daily-tmux-tasks}
 
@@ -81,7 +81,7 @@ Um servidor do `tmux` mantém seus programas em execução depois que você se d
 | Dividir lado a lado | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
 | Dividir um acima do outro | `prefix "` | `⌘\` / `Ctrl+\` | `leapmux tile split <tile> --direction horizontal` |
 | Renomear uma janela | `prefix ,` | Clique duas vezes na aba | `leapmux tab rename <tab> <title>` |
-| Rolar para trás | `prefix [` | Role a tela ou use `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
+| Rolar para cima | `prefix [` | Role a tela ou use `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Fechar um painel | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Abrir um shell por um momento | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
 | Encontrar o painel que precisa de você | Uma marca de sinal sonoro (bell) na janela | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
@@ -127,7 +127,7 @@ leapmux agent send <agent> 'Run the tests and fix the first failure' --wait
 As worktrees do Orca, do Herdr, do cmux, do T3 Code e do Paseo são worktrees comuns do Git. O LeapMux pode abri-las onde elas estão.
 
 {{< callout type="warning" >}}
-Não exclua nem arquive a tarefa na ferramenta antiga antes de terminar. Se você fizer isso, o Orca e o Paseo excluem a worktree dela, e o Orca exclui também o branch.
+Não exclua nem arquive a tarefa na ferramenta antiga antes de terminar a migração. Se você fizer isso, o Orca e o Paseo excluem a worktree dela, e o Orca exclui também o branch.
 {{< /callout >}}
 
 1. Rode `git worktree list` no seu repositório. O comando exibe a pasta de cada worktree.

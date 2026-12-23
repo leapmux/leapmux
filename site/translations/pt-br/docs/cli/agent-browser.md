@@ -75,7 +75,7 @@ O snapshot completo de uma página grande custa muitos tokens a um agente. Estes
 - `leapmux browser snapshot --ref e12 --depth 3` exibe uma parte da página.
 - `leapmux browser get text e12` exibe o texto de um elemento.
 
-Para enviar várias etapas em uma única chamada, passe-as ao `run`, uma por linha. Ele é interrompido na primeira linha que falha:
+Para enviar várias etapas em uma única chamada, passe-as ao `run`, uma por linha. Ele para na primeira linha que falha:
 
 ```sh
 printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapmux browser run
@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-A URL é uma credencial, portanto não a inclua em logs nem em arquivos. Ela aceita novas conexões durante uma hora. Ela deixa de funcionar quando o usuário assume o controle, arquiva o workspace ou fecha a aba. Rode o comando novamente para obter uma nova URL.
+A URL é uma credencial, portanto não a inclua em logs nem em arquivos. Ela aceita novas conexões durante uma hora e deixa de funcionar quando o usuário assume o controle, arquiva o workspace ou fecha a aba. Rode o comando novamente para obter uma nova URL.
 
 ## Usar fora de uma aba do LeapMux {#use-it-outside-a-leapmux-tab}
 
@@ -187,7 +187,7 @@ Um aplicativo conectado ou um token precisa da permissão `browser:read` para le
 | `6` | O tempo se esgotou | Leia a página e aguarde novamente |
 | `7` | O Worker não consegue rodar um navegador ou ainda está baixando um | Leia a mensagem |
 
-A [referência da CLI](/docs/reference/cli-reference/) lista todos os códigos de saída.
+A [Referência da CLI](/docs/reference/cli-reference/) lista todos os códigos de saída.
 
 ## Páginas relacionadas {#related}
 

@@ -1,6 +1,6 @@
 ---
 title: "アクセスを回復する"
-description: "leapmux recoverを使って、LeapMux Hubの最初の管理者を作成し、誰もサインインできないときにパスワードを再設定し、鍵やデータベースを修復する方法を説明します。"
+description: "leapmux recoverを使って、LeapMux Hubの最初の管理者の作成、誰もサインインできないときのパスワードの再設定、鍵やデータベースの修復を行う方法を説明します。"
 type: docs
 weight: 13
 source_blob: b38231b9c49830d7675716970d54c93ff7bad08c
@@ -41,7 +41,7 @@ SoloモードとDevモードでは、Hubのファイルは、データディレ�
 leapmux recover create-admin alice
 ```
 
-コマンドを実行すると、パスワードの入力を求められ、`Created administrator "alice"`という文と、アカウントを保存したデータベースが出力されます。このコマンドは、Hubを初めて起動する前にも、Hubの稼働中にも使えます。その後、ブラウザーでこのアカウントを使ってサインインしてください。
+コマンドを実行すると、パスワードの入力を求められ、`Created administrator "alice"`というメッセージと、アカウントを保存したデータベースが出力されます。このコマンドは、Hubを初めて起動する前にも、Hubの稼働中にも使えます。その後、ブラウザーでこのアカウントを使ってサインインしてください。
 
 - スクリプトでは、`--password-stdin`を使って、標準入力からパスワードを渡してください。`--password`に指定したパスワードは、マシンのほかのユーザーに見えます。
 - 管理者がすでにいる場合、このコマンドは実行できません。ほかのアカウントは、[`leapmux admin user create`](/docs/self-hosting/admin-cli/#create-an-account)で作成してください。
@@ -69,7 +69,7 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 | コマンド | Hubの稼働中の実行 | 機能 |
 | --- | --- | --- |
 | `create-admin <username>` | 可能 | 最初の管理者を作成します。 |
-| `reset-password <user>` | 可能 | 新しいパスワードを設定し、アカウントのすべてのアクセス権を取り消します。 |
+| `reset-password <user>` | 可能 | 新しいパスワードを設定し、アカウントの既存のアクセスをすべて無効にします。 |
 | `encryption-key rotate` | 可能。コマンドの実行後にHubを再起動してください。 | `encryption.key`に新しい鍵バージョンを追加します。 |
 | `encryption-key reencrypt` | 可能。ただし、先に`rotate`を実行し、Hubを再起動しておく必要があります。 | すべてのデータを最新の鍵バージョンに移行します。 |
 | `encryption-key remove <version>` | 可能。コマンドの実行後にHubを再起動してください。 | どのデータも保護していない古い鍵バージョンを削除します。 |

@@ -3,7 +3,7 @@ title: "Lista de comprobación para producción"
 description: "Compruebe un Hub antes de que lo usen otras personas: cuenta, base de datos, administrador, HTTPS, inicio de sesión, Workers, copias de seguridad y supervisión."
 type: docs
 weight: 1
-source_blob: 93647db98c2e1f96b97980a87c56030788743774
+source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
 ---
 
 Repase esta lista antes de que otras personas usen su Hub. Cada elemento indica qué debe cumplirse y enlaza a la página que lo explica.
@@ -29,29 +29,29 @@ Todas las conexiones llegan al proxy, también las de los Workers. Un Worker no 
 
 ## Preparar el servidor {#prepare-the-server}
 
-- [ ] **Cuenta:** El Hub se ejecuta con una cuenta propia, nunca como `root`. Necesita `sudo` solo para instalar, iniciar o reiniciar el servicio, y usted le quitó este permiso inmediatamente después. (Incluido en la guía)
-- [ ] **Base de datos:** SQLite es suficiente para un servidor. Elija PostgreSQL si quiere copias de seguridad administradas. LeapMux no tiene ningún comando para trasladar los datos más adelante. Consulte [Elegir una base de datos](/docs/self-hosting/configuration/#choose-a-database).
+- [ ] **Cuenta:** El Hub se ejecuta con una cuenta propia, nunca como `root`. Necesita `sudo` solo para instalar, iniciar o reiniciar el servicio, y usted le quitó este permiso después. (Incluido en la guía)
+- [ ] **Base de datos:** SQLite es suficiente para un solo servidor. Elija PostgreSQL si quiere copias de seguridad administradas. LeapMux no tiene ningún comando para trasladar los datos más adelante. Consulte [Elegir una base de datos](/docs/self-hosting/configuration/#choose-a-database).
 - [ ] **Dirección:** `listen` es `127.0.0.1:4327` en el archivo de configuración, para que solo el proxy acceda al Hub. (Incluido en la guía)
-- [ ] **Secretos en el disco:** Si el archivo de configuración contiene la contraseña de una base de datos, su modo es `0600`. LeapMux protege por sí mismo `encryption.key`.
+- [ ] **Secretos en el disco:** Si el archivo de configuración contiene la contraseña de una base de datos, sus permisos son `0600`. LeapMux protege por sí mismo `encryption.key`.
 
 ## Antes de que el Hub sea accesible {#before-the-hub-is-reachable}
 
-- [ ] **Administrador:** El primer administrador existe. Créelo con [`leapmux recover create-admin`](/docs/self-hosting/recover/). Si el archivo de configuración selecciona otra base de datos u otro directorio de datos, añada `--config <file>`. (Incluido en la guía)
+- [ ] **Administrador:** El primer administrador ya existe. Créelo con [`leapmux recover create-admin`](/docs/self-hosting/recover/). Si el archivo de configuración selecciona otra base de datos u otro directorio de datos, añada `--config <file>`. (Incluido en la guía)
 - [ ] **Arranque:** El servicio usa `--startup=boot`. Reinicie el servidor una vez y compruebe con `leapmux daemon hub status` que el Hub volvió a iniciarse. Consulte [Ejecutar como servicio](/docs/self-hosting/services/). (Incluido en la guía)
 
 ## HTTPS {#https}
 
 - [ ] **Proxy:** El Hub tiene su propio nombre de host con HTTPS, y el proxy bloquea `/metrics`. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/). (Incluido en la guía)
-- [ ] **Ajustes del Hub:** Usted definió **Public base URL**, **Secure cookies** y **Trusted reverse proxies**, [en este orden](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Sin el último, el Hub ve la dirección del proxy para todos los usuarios, por lo que las contraseñas incorrectas de una persona pueden bloquear el acceso de todas. (Incluido en la guía)
+- [ ] **Ajustes del Hub:** Usted definió **Public base URL**, **Secure cookies** y **Trusted reverse proxies**, [en este orden](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Sin el último, el Hub ve la dirección del proxy para todos los usuarios, por lo que las contraseñas incorrectas de un solo usuario pueden bloquear el acceso de todos. (Incluido en la guía)
 
-## Personas {#people}
+## Usuarios {#people}
 
 - [ ] **Cuentas:** Usted decidió cómo obtienen una cuenta los usuarios. De forma predeterminada, el registro de usuarios está desactivado. [Cree las cuentas usted mismo](/docs/self-hosting/admin-cli/), use [un proveedor de inicio de sesión](/docs/self-hosting/sign-in-providers/) o active **Open sign-up** en **Preferences → Administration → Sign-Up & Access**.
 - [ ] **Segundo administrador:** `leapmux admin user grant-admin <user>` da acceso a una segunda persona, por si la primera no está disponible.
-- [ ] **Correo electrónico:** El Hub está configurado para enviar correo electrónico, si los usuarios deben poder recuperar por sí mismos una contraseña perdida. Defina **SMTP relay** en **Preferences → Administration → Email (SMTP)**.
+- [ ] **Correo electrónico:** Si los usuarios deben poder recuperar por sí mismos una contraseña perdida, el Hub está configurado para enviar correo electrónico. Defina **SMTP relay** en **Preferences → Administration → Email (SMTP)**.
 - [ ] **Seguridad:** Usted leyó la [lista de comprobación para administradores](/docs/security/authentication/) y [lo que puede ver el Hub](/docs/security/trust-model/).
-- [ ] **Workers:** Cada persona [registra sus propios Workers](/docs/machines/outbound-worker/), porque un Worker sirve a una sola cuenta. En un servidor, cada Worker usa `--startup=boot`.
-- [ ] **Derechos de los agentes:** Ningún Worker se ejecuta como `root`. La cuenta de cada Worker no puede usar `sudo` sin contraseña, porque de lo contrario cualquier agente de esa máquina [puede convertirse en `root`](/docs/security/trust-model/#what-an-agent-can-reach). (Incluido en la guía)
+- [ ] **Workers:** Cada usuario [registra sus propios Workers](/docs/machines/outbound-worker/), porque un Worker sirve a una sola cuenta. En un servidor, cada Worker usa `--startup=boot`.
+- [ ] **Permisos de los agentes:** Ningún Worker se ejecuta como `root`. La cuenta de cada Worker no puede usar `sudo` sin contraseña, porque de lo contrario cualquier agente de esa máquina [puede convertirse en `root`](/docs/security/trust-model/#what-an-agent-can-reach). (Incluido en la guía)
 
 ## Operación {#operation}
 
@@ -80,4 +80,4 @@ El primer comando muestra `ok`. El segundo muestra `404` o `403`. El último mue
 
 - [Resolver problemas de servicios y contenedores](/docs/troubleshooting/services-and-containers/): el Hub no se inicia o no se puede acceder a él.
 - [Ejecutar en un contenedor](/docs/self-hosting/containers/): el mismo Hub con Docker o Compose.
-- [Referencia de configuración](/docs/self-hosting/configuration-reference/): todas las claves, endpoints de comprobación de estado y métricas.
+- [Referencia de configuración](/docs/self-hosting/configuration-reference/): todas las claves, los endpoints de comprobación de estado y las métricas.

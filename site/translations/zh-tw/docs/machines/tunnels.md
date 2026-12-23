@@ -8,14 +8,14 @@ source_blob: 124823e34a27269d61b9b7dddd6af498589a83ed
 
 通道可以讓您在自己的電腦上使用另一台機器的連接埠。如果只有另一台機器可以連線至某項服務，您可以透過通道，將資料庫用戶端、指令碼或 `ssh` 連線至該服務。流量會以端對端加密經由 LeapMux 傳送，因此不需要在另一台機器上開放任何連接埠。
 
-若要檢視另一台機器上的網頁，則不需要通道。請在該機器上開啟[瀏覽器分頁](/docs/workspace/browser/)，並在位址欄位中輸入連接埠，例如 `5173`。
+若要檢視另一台機器上的網頁，則不需要通道。請在該機器上開啟[瀏覽器分頁](/docs/workspace/browser/)，並在網址欄位中輸入連接埠，例如 `5173`。
 
 ## 選擇方式 {#choose-a-way}
 
 | 目的 | 使用方式 |
 | --- | --- |
 | 使用滑鼠操作，而不輸入命令 | [LeapMux Desktop 中的 **Add Tunnel…**](#in-leapmux-desktop) |
-| 在您的電腦上從 shell 或指令碼開啟連接埠 | [`leapmux tunnel forward`](#from-a-shell) |
+| 在您的電腦上透過 shell 或指令碼開啟連接埠 | [`leapmux tunnel forward`](#from-a-shell) |
 | 對位於防火牆後方的機器使用 `ssh` | [`leapmux tunnel connect`](#use-ssh-through-leapmux) |
 | 讓代理程式使用另一台機器的連接埠 | [在分頁中使用相同的命令](#from-a-tab-in-leapmux) |
 
@@ -52,9 +52,9 @@ curl --proxy socks5h://127.0.0.1:1080 http://intranet.example.com/
 leapmux tunnel forward 5432:127.0.0.1:5432 --worker name:db-box
 ```
 
-這三個部分依序是您電腦上的連接埠、該機器要連線的位址，以及該位址的連接埠。通道會保持開啟，直到您按 `Ctrl+C` 為止。如果第一個連接埠為 `0`，LeapMux 會選擇一個未使用的連接埠並輸出。
+這 3 個部分依序是您電腦上的連接埠、該機器要連線的位址，以及該位址的連接埠。通道會保持開啟，直到您按 `Ctrl+C` 為止。如果第一個連接埠為 `0`，LeapMux 會選擇一個未使用的連接埠並輸出。
 
-對於 SSH 設定中的機器，請以 `--ssh <host>` 取代 `--worker`。
+若為 SSH 設定中的機器，請以 `--ssh <host>` 取代 `--worker`。
 
 該連接埠只對您電腦上的程式開放。若要對整個網路開放，請在前面加上位址，例如 `0.0.0.0:8080:127.0.0.1:3000`。通道沒有密碼，因此網路中的任何人都可以使用該服務。
 
@@ -70,7 +70,7 @@ ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" alice
 
 ## 從 LeapMux 的分頁操作 {#from-a-tab-in-leapmux}
 
-分頁中的代理程式或指令碼可以執行相同的命令。此時連接埠會在執行該分頁的機器上開啟，而不是在您的電腦上。若要在您自己的電腦上取得連接埠，請在 LeapMux 以外的 shell 中執行命令。
+分頁中的代理程式或指令碼可以執行相同的命令。此時連接埠會在執行該分頁的機器上開啟，而不是在您的電腦上。若要在您自己的電腦上開啟連接埠，請在 LeapMux 以外的 shell 中執行命令。
 
 - 只有該機器上的程式可以使用該連接埠。LeapMux 會拒絕 `0.0.0.0` 之類的位址。
 - 如果未指定 `--worker`，通道會連線至分頁所在的機器。

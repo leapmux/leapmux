@@ -1,6 +1,6 @@
 ---
 title: "クイックスタート"
-description: "LeapMuxをインストールし、それぞれ専用のgit worktreeで動作する2つのコーディングエージェントを、約5分で並べて実行します。その後、変更をレビューして作業を完了します。"
+description: "約5分でLeapMuxをインストールし、2つのコーディングエージェントをそれぞれ専用のgit worktreeで並べて実行します。その後、変更をレビューして作業を完了します。"
 type: docs
 weight: 2
 source_blob: ee060b110235651559c14daf158847e0725ef13b
@@ -22,15 +22,15 @@ source_blob: ee060b110235651559c14daf158847e0725ef13b
 
 ### LeapMuxをインストールして開く {#install-and-open-leapmux}
 
-使用しているオペレーティングシステムのタブの手順に従います。デスクトップアプリの代わりにWebブラウザーを使う場合は、最後のタブの手順に従います。
+使用しているオペレーティングシステムのタブの手順に従ってください。デスクトップアプリの代わりにWebブラウザーを使う場合は、最後のタブの手順に従ってください。
 
-LeapMux Desktopを開くと、スタート画面が表示されます。そこで**Solo**を選択したままにします。Soloでは、すべてがこのコンピューターで動作し、アカウントは必要ありません。
+LeapMux Desktopを開くと、スタート画面が表示されます。そこでは、**Solo**を選択したままにしてください。Soloでは、すべてがこのコンピューターで動作し、アカウントは必要ありません。
 
 {{< screenshot src="launcher-view" alt="SoloとDistributedのカードとConnectボタンがあり、Soloが選択されている、LeapMuxの最初の画面" caption="LeapMux Desktopのスタート画面" >}}
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
-1. [macOS用のLeapMuxをダウンロード](/download/#macos)し、`.dmg`ファイルを開いて、**LeapMux Desktop**を「アプリケーション」フォルダーにドラッグします。Homebrewを使う場合は、代わりに次のコマンドを実行します。
+1. [macOS用のLeapMuxをダウンロード](/download/#macos)し、`.dmg`ファイルを開いて、**LeapMux Desktop**を「アプリケーション」（Applications）フォルダーにドラッグします。Homebrewを使う場合は、代わりに次のコマンドを実行します。
 
    {{< install-command kind="homebrew-desktop" >}}
 
@@ -57,7 +57,7 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
 {{< /tab >}}
 
 {{< tab name="Webブラウザー" >}}
-1. macOSまたはLinuxでは、`leapmux`コマンドをインストールします。Windowsでは、[アーカイブ](/download/#install-from-an-archive)を使います。
+1. macOSまたはLinuxでは、`leapmux`コマンドをインストールします。Windowsでは、[アーカイブファイル](/download/#install-from-an-archive)を使います。
 
    {{< install-command kind="install-script" >}}
 
@@ -82,7 +82,7 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
 
 ### 1つ目のエージェントを起動する {#start-the-first-agent}
 
-フォームで、**Agent**を選択したままにします。メッセージ入力欄の上の行は、エージェントが作業する場所を示します。下の行は、使用するエージェントを示します。
+フォームでは、**Agent**を選択したままにしてください。メッセージ入力欄の上の行は、エージェントが作業する場所を示します。下の行は、使用するエージェントを示します。
 
 {{< screenshot src="quick-start-launcher" alt="「Start a Workspace」という見出しのフォーム。リポジトリpayments-apiが選択され、ブランチボタンにCreate New Worktreeと表示され、ブランチ名がexploreになり、メッセージ入力欄にエージェントへのメッセージが入力された状態" caption="**Send**をクリックする前のフォーム" >}}
 
@@ -99,12 +99,12 @@ LeapMux Desktopを開くと、スタート画面が表示されます。そこ�
 
 チャットが開き、エージェントがファイルを読み始めます。左サイドバーには、タブが入った新しいworkspaceが表示されます。`Agent Gabe`のようなエージェントの名前と、workspaceの名前は、LeapMuxが決めます。
 
-worktreeは、同じリポジトリの2つ目のフォルダーで、専用のブランチを使います。LeapMuxは、リポジトリの横の`<repository>-worktrees/explore`にworktreeを作成します。
+worktreeは、同じリポジトリの2つ目のフォルダーで、専用のブランチを使います。LeapMuxは、リポジトリと同じ親フォルダー内の`<repository>-worktrees/explore`にworktreeを作成します。
 
 次の2つが表示され、応答を求められることがあります。
 
-- **メッセージ入力欄の上の承認リクエスト:** エージェントは、コマンドの実行やファイルの変更の前に、確認を求めることがあります。**Allow**または**Deny**をクリックします。「[権限と承認](/docs/agents/permissions/)」を参照してください。
-- **LeapMux Desktopの上部のバー:** LeapMuxの外で使うツールを提案します。**Not Now**をクリックします。[後でセットアップ](/docs/cli/developer-tools/)できます。
+- **メッセージ入力欄の上の承認リクエスト:** エージェントは、コマンドの実行やファイルの変更の前に、確認を求めることがあります。**Allow**または**Deny**をクリックしてください。「[権限と承認](/docs/agents/permissions/)」を参照してください。
+- **LeapMux Desktopの上部のバー:** LeapMuxの外で使うツールのセットアップを案内します。**Not Now**をクリックしてください。[後でセットアップ](/docs/cli/developer-tools/)できます。
 
 ### 2つ目のエージェントを起動する {#start-the-second-agent}
 
@@ -132,7 +132,7 @@ worktreeは、同じリポジトリの2つ目のフォルダーで、専用の�
 
 1. 2つ目のエージェントの回答の下に「Turn ended」という行が表示されるまで待ち、そのチャットをクリックします。
 2. 右サイドバーの**Files**で、**Changed**を選択します。このworktreeの最後のコミットと異なるファイルの一覧が表示されます。
-3. READMEファイルをクリックします。チャットを覆う形で新しいタブが開き、変更前と変更後のテキストが表示されます。
+3. READMEファイルをクリックします。新しいタブが開いてチャットが隠れ、変更前と変更後のテキストが表示されます。
 
 修正を頼む場合は、エージェントのタブをクリックしてチャットに戻り、メッセージを送信します。[差分の行をコメント付きで送る](/docs/guides/review-a-change/)こともできます。
 
@@ -145,7 +145,7 @@ worktreeは、同じリポジトリの2つ目のフォルダーで、専用の�
    ```
 
 2. もう一度「Turn ended」と表示されたら、READMEファイルのタブを閉じ、次にエージェントのタブを閉じます。このworktreeを使うタブがほかにないため、**Close Last Tab**ダイアログが開きます。
-3. ダイアログに**Push**が表示された場合は、クリックしてブランチを`origin`に送信します。ダイアログは開いたままになります。
+3. ダイアログに**Push**が表示された場合は、クリックしてブランチを`origin`にプッシュします。ダイアログは開いたままになります。
 4. 次のどちらかのボタンをクリックし、もう一度クリックして確定します。
    - **Close Anyway**は、フォルダーとブランチをディスクに残します。
    - **Delete Worktree**は、フォルダーとブランチを削除します。ブランチをプッシュもマージもしていない場合、そのコミットは失われます。
@@ -157,7 +157,7 @@ LeapMuxには、プルリクエスト用のボタンはありません。タブ�
 
 エージェントが作業するのは、LeapMuxが動作していて、コンピューターがスリープしていない間だけです。
 
-- **LeapMux Desktopの場合:** ウィンドウを閉じるとLeapMuxは終了し、エージェントは停止します。エージェントを動かし続けるには、左上の**Menu**ボタンをクリックし、**Preferences → Desktop**を開きます。macOSでは**Menu bar icon**、WindowsとLinuxでは**Tray icon**をオンにします。
+- **LeapMux Desktopの場合:** ウィンドウを閉じるとLeapMuxは終了し、エージェントは停止します。エージェントを動かし続けるには、左上の**Menu**ボタンをクリックし、**Preferences → Desktop**を開いてください。macOSでは**Menu bar icon**、WindowsとLinuxでは**Tray icon**をオンにしてください。
 - **Webブラウザーの場合:** ブラウザーを閉じても、エージェントは動作を続けます。ログイン時にLeapMuxを起動することを選択した場合、コンピューターからログアウトするとLeapMuxは停止します。
 
 LeapMuxをもう一度起動すると、タブと会話が復元されます。そのほかの場合も含めた一覧については、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。

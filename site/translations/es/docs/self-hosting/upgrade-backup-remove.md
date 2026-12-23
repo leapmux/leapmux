@@ -88,7 +88,7 @@ Puede restaurar en el mismo servidor o en uno nuevo. En un servidor nuevo, prime
    leapmux daemon hub start --startup=boot
    ```
 
-4. Inicie sesión. Si el Hub tiene la misma dirección que antes, sus Workers vuelven a conectarse por sí solos en pocos minutos.
+4. Inicie sesión. Si el Hub tiene la misma dirección que antes, sus Workers vuelven a conectarse automáticamente en pocos minutos.
 
 Copie solo estos archivos, no el directorio de datos completo de otra cuenta. El directorio `lifecycle/` pertenece a la cuenta que lo creó, y otra cuenta no puede usarlo.
 
@@ -101,10 +101,10 @@ Para restaurar un Worker, deténgalo, mueva a otro lugar los archivos `worker.db
 ## Actualizar {#upgrade}
 
 {{< callout type="warning" >}}
-Haga primero una copia de seguridad del Hub y de los Workers, y conserve el programa antiguo. Mientras LeapMux sea una versión preliminar, una versión nueva puede cambiar la estructura de la base de datos sin convertir los datos existentes. En ese caso, el programa antiguo y la copia de seguridad son la única forma de volver atrás.
+Haga primero una copia de seguridad del Hub y de los Workers, y conserve el programa antiguo. Mientras LeapMux siga en versión preliminar, una versión nueva puede cambiar la estructura de la base de datos sin convertir los datos existentes. En ese caso, el programa antiguo y la copia de seguridad son la única forma de volver atrás.
 {{< /callout >}}
 
-LeapMux no garantiza que versiones distintas funcionen juntas. Actualice primero el Hub y después todos sus Workers, sin una pausa larga. Un reinicio del Hub no detiene sus agentes. Un reinicio de un Worker detiene los agentes y shells de esa máquina. Los agentes vuelven a iniciarse después, pero un turno interrumpido por el reinicio no continúa.
+LeapMux no garantiza que versiones distintas funcionen juntas. Actualice primero el Hub y después todos sus Workers, sin dejar pasar mucho tiempo. Un reinicio del Hub no detiene sus agentes. Un reinicio de un Worker detiene los agentes y shells de esa máquina. Los agentes vuelven a iniciarse después, pero un turno interrumpido por el reinicio no continúa.
 
 Siga estos pasos en el servidor del Hub, y después en cada Worker con `worker` en lugar de `hub`:
 
@@ -144,7 +144,7 @@ El servicio recuerda la ruta completa del programa. Con el script de instalació
 
 `start`, `restart` y `leapmux up` comparan el programa guardado con el que usted ejecuta:
 
-- **El programa guardado ya no existe:** LeapMux lo indica, muestra el servicio modificado y pregunta. Escriba `y`. A partir de entonces, el servicio ejecuta el programa que usó para este comando. Un arranque al iniciar sesión o con el sistema no puede hacer este cambio, así que ejecute `restart` inmediatamente después de la actualización.
+- **El programa guardado ya no existe:** LeapMux lo indica, muestra el servicio modificado y pide confirmación. Escriba `y`. A partir de entonces, el servicio ejecuta el programa que usted usó para este comando. Un arranque al iniciar sesión o con el sistema no puede hacer este cambio, así que ejecute `restart` inmediatamente después de la actualización.
 - **El programa guardado todavía existe:** El servicio lo mantiene, para que una versión de prueba nunca sustituya a la de su servicio. LeapMux muestra ambas rutas y el comando para cambiar de programa.
 
 Para cambiar de programa, detenga el servicio y ejecute `enable` y `start` con el programa nuevo. Por ejemplo, si la versión nueva está en `/opt/leapmux-new`:
@@ -179,7 +179,7 @@ No cuente con poder descargar de nuevo la versión anterior: permanecen disponib
 
 ## Contenedores {#containers}
 
-Una versión nueva requiere un contenedor nuevo. Un reinicio, también desde la aplicación, mantiene la imagen antigua. Los nombres son los de la página [Ejecutar en un contenedor](/docs/self-hosting/containers/).
+Una versión nueva requiere un contenedor nuevo. Un reinicio, incluso desde la aplicación, mantiene la imagen antigua. Los nombres son los de la página [Ejecutar en un contenedor](/docs/self-hosting/containers/).
 
 Haga una copia de seguridad del Hub. Docker puede copiar archivos de un contenedor detenido. En el caso de un Worker, escriba `worker` en lugar de `hub` en la ruta y en el nombre:
 
@@ -202,7 +202,7 @@ El primer comando conserva la imagen antigua con el nombre `leapmux-old`, para q
 
 Después, vuelva a ejecutar el comando `docker run` del Hub con las mismas opciones. Con Compose, ejecute en su lugar `docker compose pull` y `docker compose up -d`. Para [una imagen propia](/docs/self-hosting/containers/#add-a-coding-agent), ejecute `docker build --pull -t my-leapmux .` en lugar de `docker pull`.
 
-Para restaurar, copie los dos archivos en un volumen nuevo, aquí `leapmux-restored`. Después, inicie el Hub con este volumen:
+Para restaurar, copie los dos archivos en un volumen nuevo (en este ejemplo, `leapmux-restored`). Después, inicie el Hub con este volumen:
 
 ```bash
 docker run --rm --user root \

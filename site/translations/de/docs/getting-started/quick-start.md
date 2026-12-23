@@ -12,7 +12,7 @@ In etwa fünf Minuten installieren Sie LeapMux und führen zwei Coding-Agents ne
 
 Sie benötigen:
 
-- **Einen unterstützten Computer:** einen Mac mit Apple-Chip, einen Windows-PC (x64) oder einen Linux-Computer (x64 oder ARM64).
+- **Einen unterstützten Computer:** einen Mac mit Apple Silicon, einen Windows-PC (x64) oder einen Linux-Computer (x64 oder ARM64).
 - **Einen Coding-Agent, der in Ihrem Terminal funktioniert:** Öffnen Sie ein neues Terminalfenster und führen Sie den Befehl Ihres Agents aus, zum Beispiel `claude --version` oder `codex --version`. Melden Sie sich dort bei dem Agent an, denn LeapMux verwendet diese Anmeldung und Ihr Abonnement. Verwenden Sie unter Windows PowerShell für diese Prüfung. LeapMux findet keinen Agent, den Sie nur in WSL installiert haben. Siehe [Unterstützte Agents](/agents/).
 - **Ein Git-Repository:** Es liegt auf diesem Computer und enthält mindestens einen Commit.
 
@@ -47,7 +47,7 @@ LeapMux Desktop öffnet sich mit einem Startbildschirm. Lassen Sie dort **Solo**
 
 {{< tab name="Linux" >}}
 1. Unter Debian oder Ubuntu [laden Sie das `.deb`-Paket herunter](/download/#linux). Verwenden Sie für eine andere Distribution das [AppImage](/docs/getting-started/installation/#install-leapmux-desktop).
-2. Installieren Sie das Paket im Download-Ordner:
+2. Wechseln Sie in den Download-Ordner und installieren Sie das Paket:
 
    ```sh
    sudo apt install ./leapmux-desktop_*.deb
@@ -69,7 +69,7 @@ LeapMux Desktop öffnet sich mit einem Startbildschirm. Lassen Sie dort **Solo**
 
    Wenn Ihr Terminal `leapmux` nicht findet, führen Sie `~/.local/bin/leapmux up` aus.
 
-3. Der Befehl fragt, wann LeapMux automatisch startet. Drücken Sie Enter, um die vorgeschlagene Antwort zu übernehmen: bei Ihrer Anmeldung oder, auf einem Linux-Server ohne Desktop, beim Hochfahren des Computers.
+3. Der Befehl fragt, wann LeapMux automatisch starten soll. Drücken Sie Enter, um die vorgeschlagene Antwort zu übernehmen: bei Ihrer Anmeldung oder, auf einem Linux-Server ohne Desktop, beim Hochfahren des Computers.
 4. Geben Sie bei `Apply this configuration? [y/N]` den Buchstaben `y` ein. Wenn Sie nur Enter drücken, startet LeapMux nicht. Unter Windows fragt LeapMux auch nach dem Passwort Ihres Windows-Kontos.
 5. Wenn der Befehl `Solo started.` ausgibt, öffnen Sie `http://127.0.0.1:4327` in Ihrem Browser.
 6. Geben Sie zweimal ein neues Passwort für das Konto `solo` ein und klicken Sie auf **Set Password**.
@@ -86,7 +86,7 @@ Lassen Sie im Formular **Agent** ausgewählt. Die Zeile über dem Nachrichtenfel
 
 {{< screenshot src="quick-start-launcher" alt="Das Formular mit der Überschrift Start a Workspace: Das Repository payments-api ist ausgewählt, die Branch-Schaltfläche zeigt Create New Worktree, der Branch-Name lautet explore, und das Nachrichtenfeld enthält die Nachricht für den Agent" caption="Das Formular, bevor Sie auf **Send** klicken." >}}
 
-1. Klicken Sie auf die Ordnerschaltfläche über dem Nachrichtenfeld. Sie zeigt den Namen Ihres Home-Verzeichnisses.
+1. Klicken Sie auf die Ordnerschaltfläche über dem Nachrichtenfeld. Die Schaltfläche zeigt den Namen Ihres Home-Verzeichnisses.
 2. Klicken Sie auf Ihr Home-Verzeichnis, um es zu öffnen, und gehen Sie weiter zu Ihrem Repository. Sie können den Pfad auch in das Feld über der Liste eingeben. Klicken Sie dann auf **Use Folder**. Eine Branch-Schaltfläche erscheint, zum Beispiel `main · Use Current State`.
 3. Klicken Sie auf die Branch-Schaltfläche und wählen Sie **Create New Worktree** aus.
 4. Ersetzen Sie unter **Branch name** den vorgeschlagenen Namen durch `explore`.
@@ -132,7 +132,7 @@ Das Nachrichtenfeld am unteren Rand des Fensters gehört zu dem Chat, den Sie zu
 
 1. Warten Sie, bis unter der Antwort des zweiten Agents die Zeile „Turn ended“ (Durchgang beendet) erscheint, und klicken Sie auf seinen Chat.
 2. Wählen Sie in der rechten Seitenleiste unter **Files** die Ansicht **Changed** aus. Die Liste zeigt die Dateien, die sich vom letzten Commit dieses Worktrees unterscheiden.
-3. Klicken Sie auf die README-Datei. Sie öffnet sich in einem neuen Tab, der den Chat verdeckt, und der Tab zeigt den alten und den neuen Text.
+3. Klicken Sie auf die README-Datei. Die Datei öffnet sich in einem neuen Tab, der den Chat verdeckt, und der Tab zeigt den alten und den neuen Text.
 
 Wenn Sie eine Korrektur wünschen, klicken Sie auf den Tab des Agents, um den Chat wieder zu sehen, und senden Sie eine Nachricht. Sie können auch [Zeilen des Diffs mit einer Notiz senden](/docs/guides/review-a-change/).
 
@@ -147,7 +147,7 @@ Wenn Sie eine Korrektur wünschen, klicken Sie auf den Tab des Agents, um den Ch
 2. Wenn wieder „Turn ended“ erscheint, schließen Sie den Tab der README-Datei und danach den Tab des Agents. Der Dialog **Close Last Tab** öffnet sich, weil kein anderer Tab diesen Worktree verwendet.
 3. Wenn der Dialog **Push** zeigt, klicken Sie darauf, um den Branch an `origin` zu senden. Der Dialog bleibt geöffnet.
 4. Klicken Sie auf eine dieser Schaltflächen, und klicken Sie zur Bestätigung noch einmal darauf:
-   - **Close Anyway** behält den Ordner und den Branch auf Ihrer Festplatte.
+   - **Close Anyway** belässt den Ordner und den Branch auf Ihrer Festplatte.
    - **Delete Worktree** löscht den Ordner und den Branch. Wenn Sie den Branch weder gepusht noch gemergt haben, verlieren Sie seine Commits.
 5. Schließen Sie den Tab des ersten Agents. Dieser Agent hat nichts geändert. Klicken Sie daher auf **Delete Worktree** und bestätigen Sie.
 

@@ -34,9 +34,9 @@ Si la liste de l’étape 5 ne contient pas votre agent, installez son programme
 
 {{< screenshot src="launcher-model-picker" alt="La liste ouverte sous la zone de saisie du launcher. Elle contient le champ Search agent or model, avec un bouton d’actualisation à côté, et une ligne pour chaque agent. La ligne de Claude Code est ouverte et affiche cinq modèles, et une coche indique que Sonnet est sélectionné." caption="Le bouton à côté du champ de recherche relance la détection des agents sur la machine." >}}
 
-À l’étape 3, l’œil au-dessus de l’arborescence des dossiers affiche les fichiers cachés, et la maison ouvre votre dossier personnel. Sous Windows, un menu à côté du chemin permet de sélectionner le lecteur.
+À l’étape 3, l’icône en forme d’œil au-dessus de l’arborescence des dossiers affiche les fichiers cachés, et l’icône en forme de maison ouvre votre dossier personnel. Sous Windows, un menu à côté du chemin permet de sélectionner le lecteur.
 
-Pour démarrer immédiatement un agent avec ses paramètres par défaut, ouvrez le menu fléché à côté de **New Agent** (**More Options**) et cliquez sur l’icône de l’agent. Il démarre lui aussi dans le dossier de l’onglet actuel.
+Pour démarrer immédiatement un agent avec ses paramètres par défaut, cliquez sur la flèche à côté de **New Agent** (**More Options**), puis sur l’icône de l’agent. Il démarre lui aussi dans le dossier de l’onglet actuel.
 
 ## Choisir le modèle, le niveau d’effort et les autorisations {#choose-the-model-the-effort-and-the-permissions}
 
@@ -88,7 +88,7 @@ Cliquez sur **Options** dans la rangée au-dessus de la zone de saisie pour acc�
 
 - **Placement :** **Top-level**, ou **Child tab** pour ouvrir l’agent sous un autre onglet.
 - **Title :** le nom de l’onglet. LeapMux en propose un.
-- **Resume an existing session :** poursuivez une conversation antérieure. Consultez la section [Reprendre une ancienne session](/docs/agents/restart-and-fork/#resume-an-old-session).
+- **Resume an existing session :** poursuivre une conversation antérieure. Consultez la section [Reprendre une ancienne session](/docs/agents/restart-and-fork/#resume-an-old-session).
 
 Muse Code ajoute ici **Workspace trust**, qui détermine s’il charge la configuration du projet.
 

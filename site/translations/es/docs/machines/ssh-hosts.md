@@ -1,22 +1,22 @@
 ---
 title: "Añadir una máquina por SSH"
-description: "Ejecute agentes y terminales en una máquina Linux o Mac a la que puede acceder con ssh. LeapMux se copia en ella, por lo que no necesita instalar nada antes."
+description: "Ejecute agentes y terminales en una máquina Linux o Mac a la que pueda acceder con ssh. LeapMux se copia en ella, por lo que no necesita instalar nada antes."
 type: docs
 weight: 3
 source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
 ---
 
-Conecte una máquina a la que puede acceder con `ssh` y ejecute en ella agentes y terminales. No necesita instalar LeapMux antes, porque LeapMux se copia a sí mismo en la máquina.
+Conecte una máquina a la que pueda acceder con `ssh` y ejecute en ella agentes y terminales. No necesita instalar LeapMux antes, porque LeapMux se copia a sí mismo en la máquina.
 
 LeapMux usa el comando `ssh`, el archivo `~/.ssh/config` y las claves SSH de su propio equipo. Así, los agentes, las terminales, los archivos y los worktrees de Git funcionan en la máquina igual que en su propio equipo. Los agentes siguen en marcha allí mientras su equipo está suspendido.
 
-{{< video-clip src="remote-workers-ssh" alt="Recorrido animado que muestra un Worker con conexión saliente ya existente en la barra lateral, abre Connect SSH Host, selecciona una máquina Linux de la configuración SSH, verifica su huella digital SHA-256, observa cómo LeapMux copia e inicia un Worker en ella y abre allí una terminal que ejecuta uname y git status" caption="Seleccione una máquina de su configuración SSH, compruebe su clave y abra una terminal en ella." >}}
+{{< video-clip src="remote-workers-ssh" alt="Demostración animada: en la barra lateral aparece un Worker con conexión saliente ya existente, se abre Connect SSH Host, se selecciona una máquina Linux de la configuración SSH, se verifica su huella digital SHA-256, LeapMux copia e inicia un Worker en ella y se abre allí una terminal que ejecuta uname y git status" caption="Seleccione una máquina de su configuración SSH, compruebe su clave y abra una terminal en ella." >}}
 
 ## Antes de empezar {#before-you-start}
 
 - LeapMux se ejecuta en su equipo, como LeapMux Desktop en modo Solo o con `leapmux up`. Para otro tipo de instalación, consulte [Elegir la máquina que ejecuta ssh](#choose-the-machine-that-runs-ssh).
 - `ssh <machine>` funciona en una terminal de su equipo. También funciona un host de salto definido en su `~/.ssh/config`.
-- La máquina ejecuta Linux (`amd64` o `arm64`) o macOS en Apple Silicon. Para Windows, o para una máquina a la que no puede acceder con `ssh`, consulte [Añadir una máquina sin acceso SSH](/docs/machines/outbound-worker/).
+- La máquina ejecuta Linux (`amd64` o `arm64`) o macOS en Apple Silicon. Para Windows, o para una máquina a la que no pueda acceder con `ssh`, consulte [Añadir una máquina sin acceso SSH](/docs/machines/outbound-worker/).
 - Su agente de programación, por ejemplo, `claude` o `codex`, está instalado en la máquina, y usted ya inició sesión en él.
 
 ## Conectar la máquina {#connect-the-machine}
@@ -59,7 +59,7 @@ Cuando SSH necesita una contraseña, una frase de contraseña, un código de un 
 
 - **Use once:** LeapMux la olvida de inmediato.
 - **Until LeapMux quits** para una frase de contraseña, o **This session** para una contraseña: LeapMux la conserva en la memoria. De forma predeterminada, LeapMux la olvida después de 12 horas, o después de 4 horas sin uso.
-- **El almacén de contraseñas de su sistema operativo**, por ejemplo, el Llavero de macOS: LeapMux la conserva hasta que usted la elimina. Para eliminar una contraseña, seleccione **Forget Saved Password** en el menú de la máquina. Esta acción no elimina una frase de contraseña guardada. Para eliminar una, abra el almacén de contraseñas y quite la entrada de `LeapMux SSH Credentials` cuya cuenta empieza por `key-v1`.
+- **El almacén de contraseñas de su sistema operativo**, por ejemplo, el llavero de macOS (Keychain): LeapMux la conserva hasta que usted la elimine. Para eliminar una contraseña, seleccione **Forget Saved Password** en el menú de la máquina. Esta acción no elimina una frase de contraseña guardada. Para eliminar una, abra el almacén de contraseñas y quite la entrada de `LeapMux SSH Credentials` cuya cuenta empieza por `key-v1`.
 
 LeapMux nunca ofrece guardar un código de un solo uso ni un PIN. Para cambiar los dos plazos o desactivar las preguntas, abra [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked).
 
@@ -87,11 +87,11 @@ Seleccione la acción en el menú de la máquina:
 | --- | --- | --- |
 | **Disconnect SSH** | Siguen en marcha | Permanece, pero sin conexión. Con el [transporte **Direct**](/docs/machines/ssh-options/#transport), sigue en línea. |
 | **Restart Worker…** | Se detienen, y los agentes se inician de nuevo | Permanece |
-| **Stop Worker…** | Se detienen | Permanece. LeapMux solo vuelve a conectarse cuando usted lo elige. |
+| **Stop Worker…** | Se detienen | Permanece. LeapMux vuelve a conectarse solo cuando usted lo indica. |
 | **Remove SSH Host…** | Se detienen | Desaparece |
 
 {{< callout type="warning" >}}
-**Remove SSH Host…** finaliza los agentes y las terminales de una máquina conectada. Para conservarlos, desmarque **Deregister linked LeapMux Worker** en el cuadro de diálogo. Si la máquina no está conectada, sus agentes siguen en marcha donde usted no puede verlos. Seleccione **Stop remote Worker daemon** para finalizarlos.
+**Remove SSH Host…** finaliza los agentes y las terminales de una máquina conectada. Para conservarlos, desmarque **Deregister linked LeapMux Worker** en el cuadro de diálogo. Si la máquina no está conectada, sus agentes siguen en marcha, pero usted no puede verlos. Seleccione **Stop remote Worker daemon** para finalizarlos.
 {{< /callout >}}
 
 ## Actualizar LeapMux en la máquina {#update-leapmux-on-the-machine}
@@ -116,7 +116,7 @@ Un navegador web no puede ejecutar `ssh`, y el Hub nunca lo ejecuta. Un Worker l
 
 Si varios Workers pueden ejecutar `ssh`, seleccione uno en **Connect via Worker**. Después, la lista **Workers** muestra `via <gateway>` debajo de cada máquina SSH.
 
-Si no tiene otro Worker, use el comando `leapmux` en su equipo. La máquina permanece conectada hasta que usted presiona `Ctrl+C`:
+Si no tiene otro Worker, use el comando `leapmux` en su equipo. La máquina permanece conectada hasta que usted presione `Ctrl+C`:
 
 ```bash
 leapmux auth login --hub https://hub.example.com
@@ -125,7 +125,7 @@ leapmux ssh bridge <host>
 
 ## Desde la línea de comandos {#from-the-command-line}
 
-Estos comandos hacen lo mismo. Ejecútelos en una terminal fuera de LeapMux. En una pestaña de LeapMux, solo funcionan `leapmux ssh list` y `leapmux ssh get`.
+Estos comandos hacen lo mismo. Ejecútelos en una terminal fuera de LeapMux. En una pestaña de LeapMux, funcionan solo `leapmux ssh list` y `leapmux ssh get`.
 
 ```bash
 leapmux ssh config list
@@ -149,7 +149,7 @@ La máquina muestra una clave distinta de la anterior. Alguien reinstaló el ser
 
 ### El botón para confiar en la clave está desactivado {#the-button-to-trust-the-key-is-disabled}
 
-El botón muestra **Trust & Test** o **Trust & Connect**. Está desactivado cuando la clave del host de salto es desconocida, porque LeapMux solo puede añadir la clave de la máquina final. Ejecute `ssh <jump-host>` una vez en una terminal del equipo que ejecuta `ssh` y acepte allí la clave.
+El botón muestra **Trust & Test** o **Trust & Connect**. Está desactivado cuando la clave del host de salto es desconocida, porque LeapMux puede añadir solo la clave de la máquina final. Ejecute `ssh <jump-host>` una vez en una terminal del equipo que ejecuta `ssh` y acepte allí la clave.
 
 ### La máquina no puede ejecutar el programa {#the-machine-cannot-run-the-program}
 

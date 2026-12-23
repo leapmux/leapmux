@@ -24,7 +24,7 @@ LeapMuxがエージェントを一覧に表示するのは、マシンのログ�
 表示されない場合は、次の原因を確認してください。
 
 - **エイリアスまたはラッパー:** エイリアス、関数、スクリプトを、コマンドの代わりに使うこともできます。その場合は、エージェントをフォアグラウンドで実行し、すべての引数を渡し、標準入力と標準出力をエージェントにそのまま使わせ、エージェントの終了ステータスを返す必要があります。
-- **Windowsのコマンドプロンプト:** LeapMuxは、コマンドプロンプトを通じてエージェントを起動できません。`LEAPMUX_DEFAULT_SHELL`にコマンドプロンプトを設定している場合は、LeapMuxを実行するプロセスについて、この変数を削除するか、PowerShellに設定してください。
+- **Windowsのコマンドプロンプト:** LeapMuxは、コマンドプロンプトを通じてエージェントを起動できません。`LEAPMUX_DEFAULT_SHELL`にコマンドプロンプトを設定している場合は、LeapMuxを実行するプロセスの環境で、この変数を削除するか、PowerShellに設定してください。
 - **一般的ではないシェル:** LeapMuxは、Bash、Zsh、Fish、POSIX sh、Dash、BusyBox ash、posh、Ksh 93、mksh、Csh、Tcsh、Elvish、Nushell、Xonsh、Yash、Windows PowerShell 5.1、PowerShell 7のプロファイルを読み込みます。Nushellは、最新のリリースを使用してください。
 - **ログインシェルの無効化:** オプション`use_login_shell`は、デフォルトでオンです。オフの場合、LeapMuxはログインプロファイルを読み込みません。詳しくは、「[設定リファレンス](/docs/self-hosting/configuration-reference/)」を参照してください。
 - **ZCode:** LeapMuxは、ZCodeのデスクトップアプリも探します。別の場所を設定する方法については、「[LeapMuxでZCodeを使う](/agents/zcode/)」を参照してください。
@@ -54,7 +54,7 @@ leapmux daemon worker restart --agent-startup-timeout 10m
 
 ## ZCodeへの最初のメッセージが失敗する {#the-first-message-to-zcode-fails}
 
-ZCodeが、モデルプロバイダーが設定されていない、またはLeapMuxに認証情報がないと報告します。この場合、LeapMuxが使用できるZCodeのサインインが、このマシンにありません。
+ZCodeが、モデルプロバイダーが設定されていない、またはLeapMuxに認証情報がないと報告します。この場合、LeapMuxが使用できるZCodeのサインイン情報が、このマシンにありません。
 
 1. エージェントを実行しているマシンで、ZCodeのデスクトップアプリを開きます。
 2. サインインし、そこでメッセージを1つ送信します。
@@ -62,7 +62,7 @@ ZCodeが、モデルプロバイダーが設定されていない、またはLea
 
 ## コマンドまたはAPIキーが、ターミナルでは使えるのにエージェントでは使えない {#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent}
 
-LeapMuxは、ログインシェルを通じて各エージェントを起動します。そのため、エージェントはシェルのプロファイルにある変数を受け取ります。1つのターミナルウィンドウでだけ設定した変数は受け取りません。
+LeapMuxは、ログインシェルを通じて各エージェントを起動します。そのため、エージェントには、シェルのプロファイルで設定した変数が引き継がれます。1つのターミナルウィンドウでだけ設定した変数は引き継がれません。
 
 1. 変数をシェルのプロファイルに追加します。たとえば、`~/.zshrc`に`export MY_API_KEY=...`と書きます。
 2. LeapMuxで新しいターミナルタブを開き、`printenv MY_API_KEY`を実行します。シェルに値が表示されます。
@@ -76,9 +76,9 @@ composerの上を確認してください。次のいずれかの理由が表示
 - **Queue paused because the agent was interrupted.** ユーザーまたは別のエージェントが、このエージェントを中断しました。LeapMuxは、中断のたびにキューを一時停止します。待機中のメッセージを送信するには、**Resume**をクリックしてください。
 - **Queue paused because LeapMux restarted while the agent worked.** 再起動によって終了したターンを、エージェントが再実行することはありません。**Resume**をクリックし、「中断したところから続けてください」のようなメッセージを送信してください。
 - **Queue paused because the agent stopped.** チャットのエラーを読み、エージェントを再起動してから、**Resume**をクリックしてください。
-- **Queue paused because an input may not have reached the agent.**（入力がエージェントに届いていない可能性があるため、キューが一時停止しました。）再試行すると、メッセージが2回送信される可能性があります。**Retry**をクリックする前に、チャットの最後のメッセージを確認してください。
+- **Queue paused because an input may not have reached the agent.**（入力がエージェントに届いていない可能性があるため、キューが一時停止しました。）再試行すると、メッセージが2回送信される可能性があります。**Retry**をクリックする前に、チャットの直近のメッセージを確認してください。
 
-キューの各状態については、「[メッセージのキュー、予約、実行中のターンへの指示](/docs/agents/input-queue/)」を参照してください。
+キューの各状態については、「[メッセージのキューへの追加、予約、実行中のターンへの指示](/docs/agents/input-queue/)」を参照してください。
 
 ## 設定を変更するとエージェントが再起動する {#the-agent-restarts-after-i-change-a-setting}
 
@@ -119,7 +119,7 @@ error: not_logged_in: no Hub selected
 
 1. `env | grep LEAPMUX_CONTROL`を実行します。変数がある場合は、複数の行が出力されます。
 2. 何も出力されない場合は、スクリプトまたは入れ子になったシェルが変数を削除しています。新しいターミナルタブを開き、そこでコマンドを実行します。
-3. 新しいタブにも変数がない場合は、LeapMuxがタブ用の接続を作成できていません。「[トラブルシューティング](/docs/troubleshooting/)」でそのマシンのログの場所を確認し、ログに記録された理由を読みます。macOSとLinuxでよくある理由は、データディレクトリの権限と、長すぎるパスです。
+3. 新しいタブにも変数がない場合は、LeapMuxがタブ用の接続を作成できていません。「[トラブルシューティング](/docs/troubleshooting/)」でそのマシンのログの場所を確認し、ログに記録された理由を読みます。macOSとLinuxでよくある原因は、データディレクトリの権限と、パスが長すぎることです。
 
 **自分のターミナル**では、一度サインインしてください。
 
@@ -132,6 +132,6 @@ leapmux auth login --hub https://hub.example.com
 ## 関連ページ {#related}
 
 - [対応エージェント](/agents/): 各エージェントのセットアップ手順と制限を確認します。
-- [権限と承認](/docs/agents/permissions/): エージェントが確認を求める理由と、求めない理由を確認します。
+- [権限と承認](/docs/agents/permissions/): エージェントが承認を求める理由と、求めない理由を確認します。
 - [停止する条件と動き続ける条件](/docs/machines/keep-agents-running/): コンピューターの再起動、スリープ、ログアウトで終了するものを確認します。
 - [トラブルシューティング](/docs/troubleshooting/): そのほかの症状と、報告に添える情報を確認します。

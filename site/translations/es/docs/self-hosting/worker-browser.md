@@ -3,10 +3,10 @@ title: "Navegador en un Worker"
 description: "Prepare una máquina para las pestañas de navegador: qué navegador ejecuta un Worker, qué necesita cada plataforma, a qué accede una página y qué límites hay."
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
-Una [pestaña de navegador](/docs/workspace/browser/) necesita un navegador en su Worker. El Worker descarga uno cuando alguien abre la primera pestaña de navegador, por lo que en macOS y en Windows (x64) no tiene que hacer nada. En Linux, el navegador necesita además bibliotecas del sistema, y un contenedor necesita una imagen con navegador. Esta página muestra cómo preparar una máquina de este tipo, a qué puede acceder una página y cómo establecer límites.
+Una [pestaña de navegador](/docs/workspace/browser/) necesita un navegador en su Worker. El Worker descarga uno cuando alguien abre la primera pestaña de navegador, por lo que en macOS y en Windows (x64) usted no tiene que hacer nada. En Linux, el navegador necesita además bibliotecas del sistema, y un contenedor necesita una imagen con navegador. Esta página muestra cómo preparar una máquina de este tipo, a qué puede acceder una página y cómo establecer límites.
 
 ## Qué navegador se ejecuta {#which-browser-runs}
 
@@ -19,7 +19,7 @@ El Worker nunca ejecuta un Chrome, Chromium o Edge que encuentre en la máquina.
 
 ## Preparar la máquina {#prepare-the-machine}
 
-| Plataforma | Qué hacer |
+| Plataforma | Preparación |
 | --- | --- |
 | macOS, y Windows en x64 | Nada |
 | Debian y Ubuntu (x64 o arm64) | Siga los pasos que aparecen a continuación |
@@ -78,7 +78,7 @@ Defina cada opción en la línea de comandos de `leapmux daemon worker start`, c
 | Prohibir la descarga del navegador | `--browser-download=false` |
 | Ejecutar otro navegador | `--browser-executable <path>` |
 | Mantener en ejecución más de 15 minutos un navegador que no se usa | `--browser-idle-timeout 4h` |
-| Permitir más o menos de 16 pestañas de navegador | `--browser-max-sessions 32` |
+| Permitir más de 16 pestañas de navegador, o menos | `--browser-max-sessions 32` |
 | No ofrecer nunca una ventana de navegador en este Mac | `--browser-window off` |
 
 En modo Distributed, el Worker que LeapMux Desktop ejecuta en su equipo usa los valores predeterminados. No tiene opciones para el navegador.
@@ -112,11 +112,11 @@ Un usuario puede ejecutar el navegador en un Worker y enviar sus conexiones desd
 
 Un solo navegador atiende todas las pestañas de navegador de un Worker. Se inicia cuando alguien abre una pestaña, y se detiene después de 15 minutos sin ninguna pestaña en uso. Como valor aproximado, 16 pestañas usan alrededor de 1,3 GB de memoria.
 
-- **El número de pestañas:** El Worker permite 16 pestañas de navegador. Cuenta una pestaña desde su primer uso después de que se inicia el Worker hasta que se cierra la pestaña, también cuando su navegador se detuvo.
-- **Grabaciones:** Todas las grabaciones de un Worker usan como máximo 500 MB. Este límite no se puede cambiar.
-- **Archivos de una pestaña:** Las descargas y las grabaciones de una pestaña permanecen en el directorio de datos del Worker hasta que se cierra la pestaña, también después de un reinicio.
+- **El número de pestañas:** El Worker permite 16 pestañas de navegador. Una pestaña cuenta desde su primer uso después de iniciarse el Worker hasta que se cierra, aunque su navegador se haya detenido.
+- **Grabaciones:** En conjunto, las grabaciones de un Worker usan como máximo 500 MB. Este límite no se puede cambiar.
+- **Archivos de una pestaña:** Las descargas y las grabaciones de una pestaña permanecen en el directorio de datos del Worker hasta que se cierra la pestaña, incluso después de un reinicio.
 
-Después de un cierre inesperado, el navegador vuelve a iniciarse solo cuando alguien usa una pestaña.
+Después de un cierre inesperado, el navegador vuelve a iniciarse únicamente cuando alguien usa una pestaña.
 
 ## La ventana del navegador en un Mac {#the-browser-window-on-a-mac}
 

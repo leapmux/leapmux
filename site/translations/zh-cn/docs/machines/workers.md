@@ -1,18 +1,18 @@
 ---
 title: "您的机器（Worker）"
-description: "了解如何阅读 Workers 列表：查看哪些机器在线，重新连接、停止、重启或更新机器，以及检查密钥已更改的机器。"
+description: "读懂 Workers 列表：查看哪些机器在线，重新连接、停止、重启或更新机器，以及检查密钥已更改的机器。"
 type: docs
 weight: 2
 source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
 ---
 
-本页介绍左侧边栏的 **Workers** 分区。该分区显示运行智能体的机器，也可以从那里控制每台机器。
+本页介绍左侧边栏的 **Workers** 分区。该分区显示运行智能体的机器，您也可以在其中控制每台机器。
 
-Worker 是 LeapMux 的一部分，在机器上运行，并在其中启动智能体、终端和浏览器标签页。在 Solo 模式下，LeapMux 会在您自己的电脑上自动启动一个 Worker。您添加的每台机器各占一行。
+Worker 是 LeapMux 在机器上运行的部分，负责启动该机器上的智能体、终端和浏览器标签页。在 Solo 模式下，LeapMux 会在您自己的电脑上自动启动一个 Worker。您添加的每台机器各占一行。
 
-## 阅读列表 {#read-the-list}
+## 读懂列表 {#read-the-list}
 
-{{< screenshot src="workers-sidebar-ssh" alt="包含四台机器的 Workers 分区：带有 SSH 徽标的 ml-train、gpu-devbox 和 Local 显示绿点，staging-box 显示琥珀色点、文本 Unknown host key 和 Verify Key 按钮" caption="每行代表一台机器。圆点显示其状态。" >}}
+{{< screenshot src="workers-sidebar-ssh" alt="包含四台机器的 Workers 分区：ml-train（带有 SSH 徽标）、gpu-devbox 和 Local 显示绿点，staging-box 显示琥珀色点、文本 Unknown host key 和 Verify Key 按钮" caption="每行代表一台机器。圆点显示其状态。" >}}
 
 - **绿点：**\ 机器在线。
 - **红点：**\ 机器离线。其标签页显示最后的内容，但无法使用。
@@ -28,14 +28,14 @@ Worker 是 LeapMux 的一部分，在机器上运行，并在其中启动智能�
 | 您的情况 | 处理方法 |
 | --- | --- |
 | 可以通过 `ssh` 访问该机器 | 点击分区标题中的 `>_`。请参阅[通过 SSH 添加机器](/docs/machines/ssh-hosts/)。 |
-| 无法通过 `ssh` 访问该机器，该机器运行 Windows，或您的电脑关闭时仍需访问该机器 | 点击分区标题中的 **+**。请参阅[添加无法通过 SSH 访问的机器](/docs/machines/outbound-worker/)。 |
+| 无法通过 `ssh` 访问该机器、该机器运行 Windows，或者需要在您的电脑关机后仍能访问该机器 | 点击分区标题中的 **+**。请参阅[添加无法通过 SSH 访问的机器](/docs/machines/outbound-worker/)。 |
 | 该机器就是这台电脑，并且 LeapMux Desktop 已连接到另一台机器上的 Hub | 开启 **Preferences → Desktop → Run local Worker on this device** |
 
 最后一行中的本地 Worker 在 LeapMux Desktop 处于打开状态且您已登录时运行。当您退出登录、选择 **Switch Mode…** 或退出应用时，其智能体会停止。
 
 ## 机器离线时 {#when-a-machine-is-offline}
 
-Worker 会自动重新连接。每次失败后，等待时间都会延长，但绝不会超过 4 分钟左右。请勿为了加快连接而重启 Worker，因为重启会终止其智能体和 shell。
+Worker 会自动重新连接。每次失败后，等待时间都会延长，但最长约为 4 分钟。请勿为了加快连接而重启 Worker，因为重启会终止其智能体和 shell。
 
 名称下方的一行会说明出现了什么问题：
 
@@ -55,7 +55,7 @@ Worker 会自动重新连接。每次失败后，等待时间都会延长，但�
 
 ## 停止或重启机器 {#stop-or-restart-a-machine}
 
-停止和重启都会终止该机器在所有 workspace 中的全部智能体、shell、浏览器标签页和隧道。机器仍保持注册状态，LeapMux 会保留对话和每个终端的最后屏幕内容。如果该机器通过 SSH 连接其他机器，这些连接也会结束，但那些机器上的智能体会继续运行。
+停止和重启都会终止该机器在所有 workspace 中的全部智能体、shell、浏览器标签页和隧道。机器仍保持注册状态，LeapMux 会保留对话和每个终端的最后一屏内容。如果该机器通过 SSH 连接其他机器，这些连接也会结束，但那些机器上的智能体会继续运行。
 
 1. 打开机器的菜单，然后选择 **Restart Worker…** 或 **Stop Worker…**。
 2. 打开 **View Affected Tabs**，并确认没有重要的工作正在运行。
@@ -77,7 +77,7 @@ LeapMux 会禁用不适用于某台机器的操作：
 - **Solo 模式下您自己的电脑：**\ Worker 是 LeapMux 本身的一部分。请退出并重新打开 LeapMux Desktop，或运行 `leapmux daemon solo restart`。
 - **LeapMux Desktop 的本地 Worker：**\ 只能在那台电脑上停止它。如需重启它，请重启应用。
 - **容器：**\ 可以重启 Worker，但只有您的容器工具才能停止它。
-- **处于离线状态的机器，或以管理员权限运行的 Worker：**\ 请在该机器上使用命令。
+- **处于离线状态的机器，或以管理员权限运行的 Worker：**\ 请在该机器上运行命令。
 
 如果对话框显示 **Restart unconfirmed** 或 **Stop unconfirmed**，表示 LeapMux 在看到结果之前就已失去连接。再次尝试之前，请先检查该机器。
 
@@ -90,7 +90,7 @@ LeapMux 会禁用不适用于某台机器的操作：
 - **Update available：**\ LeapMux 可以为您更新这台 SSH 机器。点击 **Update**。请参阅[更新机器上的 LeapMux](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine)。
 - **Newer than Hub** 或 **Build mismatch：**\ 点击 **Details**，比较版本并复制命令。
 
-对于后台服务，请在该机器上安装与 Hub 相同的版本，并在那里重启 Worker。此操作会终止其智能体和 shell。具体步骤（包括容器的步骤）请参阅[升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)。
+对于后台服务，请在该机器上安装与 Hub 相同的版本并重启 Worker。此操作会终止其智能体和 shell。具体步骤（包括容器的步骤）请参阅[升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)。
 
 ## 机器的密钥更改时 {#when-the-key-of-a-machine-changed}
 
@@ -101,8 +101,8 @@ LeapMux 会禁用不适用于某台机器的操作：
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed 对话框，其中有预期的和对方提供的 SHA-256 值及完整公钥，以及 Reject 和 Accept 按钮" caption="将 Announced 值与该机器自身的值进行比较。" >}}
 
 1. 复制 **Announced** 下的 **SHA-256** 值，然后点击 **Reject**。
-2. 不使用 LeapMux，在该机器上打开 shell，例如通过 `ssh`。
-3. 显示 Worker 的状态：
+2. 绕过 LeapMux，用 `ssh` 等方式直接在该机器上打开 shell。
+3. 查看 Worker 的状态：
 
    ```bash
    leapmux daemon worker status
@@ -124,7 +124,7 @@ LeapMux 会禁用不适用于某台机器的操作：
 
 ### 命令拒绝密钥时 {#when-a-command-refuses-the-key}
 
-`leapmux` 命令会单独记住密钥，与应用分开。当它拒绝密钥时，会在 `presented` 之后输出新的值。请用同样的方法比较该值。如果该值正确，请在命令失败的电脑上移除旧密钥：
+`leapmux` 命令与应用分开保存密钥。当它拒绝密钥时，会在 `presented` 之后输出新的值。请用同样的方法比较该值。如果该值正确，请在命令失败的电脑上移除旧密钥：
 
 ```bash
 leapmux worker pins list
@@ -144,7 +144,7 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 ## 移除机器 {#remove-a-machine}
 
-菜单中的 **Deregister…** 会终止该机器上运行的所有内容，并将该机器从 LeapMux 中移除。对于 SSH 机器，菜单中对应的是 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)。如需再次使用该机器，请重新添加。[管理 Worker](/docs/self-hosting/managing-workers/)说明了哪些内容会保留在其磁盘上。
+菜单中的 **Deregister…** 会终止该机器上正在运行的一切，并将该机器从 LeapMux 中移除。对于 SSH 机器，菜单中对应的是 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)。如需再次使用该机器，请重新添加。[管理 Worker](/docs/self-hosting/managing-workers/) 说明了哪些内容会保留在其磁盘上。
 
 ## 相关页面 {#related}
 

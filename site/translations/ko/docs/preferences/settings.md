@@ -4,14 +4,14 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
 
 ## Preferences를 열고 설정 찾기 {#open-preferences-and-find-a-setting}
 
-1. `⌘,` / `Ctrl+,`를 누르세요. 왼쪽 위의 **Menu** 버튼(☰)을 열고 **Preferences…**\ 를 선택해도 됩니다.
+1. `⌘,` / `Ctrl+,`를 누르세요. 왼쪽 위의 **Menu** 버튼(☰)을 클릭하고 **Preferences…**\ 를 선택해도 됩니다.
 2. 왼쪽에서 카테고리를 선택하세요. 모든 카테고리에서 검색하려면 `/`를 누르고 `font` 같은 단어를 입력하세요.
 3. 설정을 바꾸세요. LeapMux는 변경을 바로 적용합니다. **Save Profile**처럼 자체 버튼이 있는 양식은 그 버튼을 클릭해야 적용됩니다.
 
@@ -57,7 +57,7 @@ LeapMux는 대부분의 설정을 두 위치 중 한 곳에 저장합니다. 아
 
 LeapMux는 목록의 글꼴 중에서 기기에 있는 첫 번째 글꼴을 사용합니다. 글꼴을 끌면 목록에서의 위치가 바뀌고, 두 번 클릭하면 이름을 편집할 수 있습니다. 목록에는 글꼴을 32개까지 넣을 수 있습니다.
 
-LeapMux는 직접 지정한 고정폭 글꼴 다음으로 내장된 **Hack NF** 글꼴을 시도합니다. 따라서 Nerd Font의 아이콘은 별도의 설정 없이도 제대로 표시됩니다.
+LeapMux는 직접 지정한 고정폭 글꼴 다음으로 내장된 **Hack NF** 글꼴을 사용합니다. 따라서 Nerd Font의 아이콘은 별도의 설정 없이도 제대로 표시됩니다.
 
 ## 알림(Notifications) {#notifications}
 
@@ -70,10 +70,10 @@ LeapMux는 직접 지정한 고정폭 글꼴 다음으로 내장된 **Hack NF** 
 LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 - 마지막으로 사용한 창에서만 소리가 납니다. 다른 기기에서는 소리가 나지 않습니다.
-- 소리는 최대 1분에 한 번만 납니다.
+- 소리는 1분에 최대 한 번만 납니다.
 - 에이전트가 도구를 사용하지 않은 턴에서는 소리가 나지 않습니다. 하위 에이전트나 하위 탭도 소리를 내지 않습니다.
 
-**Desktop notifications**가 켜져 있으면 다음 두 가지가 알림을 표시합니다.
+**Desktop notifications**가 켜져 있으면 다음 두 경우에 알림이 표시됩니다.
 
 - 터미널 알림(OSC 9, 777 또는 99)은 그 터미널이 화면에 보이지 않을 때 운영체제 알림을 표시합니다. 터미널 벨은 표시하지 않습니다.
 - `leapmux notify` 명령은 LeapMux 창이 숨겨져 있는 동안 운영체제 알림을 표시합니다.
@@ -86,11 +86,11 @@ composer는 채팅 아래에 있는 메시지 입력란입니다.
 
 | 설정 | 적용 범위 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
-| **Expand agent thoughts** | 계정 | 켜짐 | 에이전트의 생각을 접지 않고 펼쳐서 표시합니다. |
+| **Expand agent thoughts** | 계정 | 켜짐 | 에이전트의 추론 과정을 접지 않고 펼쳐서 표시합니다. |
 | **Show hidden messages** | 계정 | 꺼짐 | LeapMux가 평소에 숨기는 내부 메시지를 표시합니다. |
 | **Enter key behavior** | 이 기기 | `⌘Enter` / `Ctrl+Enter`로 보내기 | 메시지를 보내는 키를 선택합니다. |
 | **Send and steer** | 계정 | 켜짐 | 메시지를 대기열이 아니라 진행 중인 턴에 보냅니다. |
-| **Composer status bar** | 계정 | 켜짐 | composer 아래에 브랜치, 모델, 추론 강도, 모드를 표시합니다. |
+| **Composer status bar** | 계정 | 켜짐 | Composer 아래에 브랜치, 모델, 추론 강도, 모드를 표시합니다. |
 
 각 선택에 따라 키가 하는 일은 [키보드 단축키](/docs/preferences/keyboard-shortcuts/#send-a-message)에 나와 있습니다.
 
@@ -119,7 +119,7 @@ composer는 채팅 아래에 있는 메시지 입력란입니다.
 | **Quake terminal animation** | 계정 | 200 ms | Quake 터미널이 열리거나 닫히는 데 걸리는 시간을 정합니다. 범위는 0 ms에서 2000 ms까지입니다. |
 | **Terminal renderer** | 이 기기 | **Auto** | 앱이 터미널 글자를 그리는 방식을 선택합니다. 그래픽 프로세서를 사용하거나(**WebGL**) 페이지의 텍스트로 표시합니다(**DOM**). |
 
-[Quake 터미널](/docs/workspace/terminals/)은 ``⌃` `` / ``Ctrl+` ``으로 어떤 탭 위에서든 열고 닫는 셸입니다. 시스템이 동작 줄이기를 요청하면 애니메이션 없이 열립니다.
+[Quake 터미널](/docs/workspace/terminals/)은 ``⌃` `` / ``Ctrl+` ``으로 어떤 탭 위에서든 열고 닫는 셸입니다. 시스템 설정에서 동작 줄이기가 켜져 있으면 애니메이션 없이 열립니다.
 
 **Auto**는 WebGL을 사용합니다. 단, Linux의 LeapMux Desktop에서는 DOM을 사용합니다. 변경은 터미널이 열릴 때 적용되므로, 열려 있는 터미널에 적용하려면 페이지를 새로 고치세요.
 
@@ -133,12 +133,12 @@ composer는 채팅 아래에 있는 메시지 입력란입니다.
 | **When you close the window** | 계정 | **Hide to the menu bar** 또는 **Hide to the tray** | 창을 숨기거나 LeapMux를 종료합니다. 아이콘이 켜져 있을 때 나타납니다. |
 | **When you minimize the window** | 계정 | **Keep in the Dock** 또는 **Keep in the taskbar** | 최소화한 창이 들어갈 위치를 선택합니다. 아이콘이 켜져 있을 때 나타납니다. |
 | **Start at login** | 계정 | 꺼짐 | 컴퓨터에 로그인할 때 LeapMux를 시작합니다. |
-| **Window at login** | 계정 | **Show the window** | 그렇게 시작할 때 창을 표시하거나 숨깁니다. 아이콘이 꺼져 있으면 숨긴 창은 최소화된 상태로 시작됩니다. **Start at login**이 켜져 있을 때 나타납니다. |
+| **Window at login** | 계정 | **Show the window** | 로그인할 때 LeapMux가 시작되면 창을 표시하거나 숨깁니다. 아이콘이 꺼져 있으면 숨긴 창은 최소화된 상태로 시작됩니다. **Start at login**이 켜져 있을 때 나타납니다. |
 | **Run local Worker on this device** | 이 기기 | 꺼짐 | 원격 Hub를 사용하는 동안 이 컴퓨터에서 에이전트와 터미널을 실행합니다. Distributed 모드에서만 나타납니다. |
 | **Interactive SSH authentication** | 이 기기 | 켜짐 | LeapMux가 암호 문구(passphrase), 비밀번호, 보안 키를 요청할 수 있게 합니다. |
 
 {{< callout type="warning" >}}
-아이콘이 꺼져 있을 때 창을 닫으면 LeapMux가 종료됩니다. 그러면 LeapMux Desktop이 이 컴퓨터에서 실행하는 에이전트와 터미널도 중지됩니다. [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
+아이콘이 꺼져 있을 때 창을 닫으면 LeapMux가 종료됩니다. 그러면 LeapMux Desktop이 이 컴퓨터에서 실행하는 에이전트와 터미널도 중지됩니다. [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
 {{< /callout >}}
 
 ### 원격 Hub를 사용하면서 이 컴퓨터에서 에이전트 실행하기 {#run-agents-on-this-computer-while-you-use-a-remote-hub}
@@ -159,8 +159,8 @@ Worker는 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램
 
 | 설정 | 적용 범위 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
-| **Idle timeout** | 이 기기 | 4시간 | 연결된 어떤 컴퓨터도 이 시간 동안 사용하지 않은 키를 잠급니다. 15분, 1시간, 4시간 또는 종료할 때까지로 선택할 수 있습니다. |
-| **Maximum key lifetime** | 이 기기 | 12시간 | 컴퓨터가 키를 사용하고 있어도 이 시간이 지나면 키를 잠급니다. 4시간, 8시간, 12시간 또는 종료할 때까지로 선택할 수 있습니다. |
+| **Idle timeout** | 이 기기 | 4시간 | 연결된 컴퓨터가 이 시간 동안 한 번도 사용하지 않은 키를 잠급니다. 15분, 1시간, 4시간, 또는 앱을 종료할 때까지 중에서 선택할 수 있습니다. |
+| **Maximum key lifetime** | 이 기기 | 12시간 | 컴퓨터가 키를 사용하고 있어도 이 시간이 지나면 키를 잠급니다. 4시간, 8시간, 12시간, 또는 앱을 종료할 때까지 중에서 선택할 수 있습니다. |
 | **Lock on sleep or screen lock** | 이 기기 | 꺼짐 | 컴퓨터가 절전 모드로 들어가거나 화면이 잠길 때 모든 키를 잠급니다. |
 
 직접 입력한 비밀번호에도 같은 규칙이 적용됩니다. 키가 잠겨도 이미 연결된 컴퓨터의 연결은 유지되며, 다음에 연결할 때 LeapMux가 다시 묻습니다.
@@ -198,7 +198,7 @@ LeapMux가 암호 문구(passphrase)나 비밀번호를 묻는 대화 상자를 
 | 설정 | 적용 범위 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
 | **Usage section in the sidebar** | 이 기기 | 켜짐 | 사이드바에 **Usage** 섹션을 표시합니다. |
-| **Quota pace mode** | 이 기기 | **Workday (Mon–Fri)** | 한도 사용량을 일정한 속도와 비교합니다. 이 속도는 평일만 또는 모든 요일을 기준으로 계산합니다. |
+| **Quota pace mode** | 이 기기 | **Workday (Mon–Fri)** | 현재 한도 사용량을 평일에만, 또는 모든 요일에 고르게 사용했을 때의 사용량과 비교합니다. |
 | **Redact account identifiers** | 이 기기 | 꺼짐 | Usage 화면과 내보낸 파일에서 이메일, 조직, 폴더 이름을 숨깁니다. |
 | **Worker history retention & local CLI scanning** | 컴퓨터 하나 | 92일, 스캔 안 함 | 컴퓨터가 사용 기록을 보관하는 기간과, 읽어 들일 에이전트 기록을 정합니다. |
 | **Model pricing overrides** | 온라인 상태인 컴퓨터 | 없음 | 모델의 가격을 토큰 100만 개당 USD로 직접 정하거나, 다른 모델의 가격을 사용합니다. |
@@ -206,15 +206,15 @@ LeapMux가 암호 문구(passphrase)나 비밀번호를 묻는 대화 상자를 
 컴퓨터의 기록 설정을 바꾸려면 다음과 같이 하세요.
 
 1. 컴퓨터를 선택하세요.
-2. 일수를 입력하세요. `0`은 기록을 기간 제한 없이 보관합니다.
-3. LeapMux가 자체 기록을 읽어도 되는 에이전트를 선택하세요. 그러면 LeapMux가 LeapMux 밖에서 한 작업도 계산에 포함합니다.
+2. 일수를 입력하세요. `0`을 입력하면 기록을 기간 제한 없이 보관합니다.
+3. 에이전트가 직접 남긴 기록을 LeapMux가 읽어도 된다면 해당 에이전트를 선택하세요. 그러면 사용자가 LeapMux 밖에서 한 작업도 집계에 포함됩니다.
 4. **Save Worker**를 클릭하세요. 모든 곳에서 같은 값을 사용하려면 대신 **Apply to All Online Workers**를 클릭하세요.
 
 오프라인 상태인 컴퓨터에는 변경이 적용되지 않습니다. 건너뛴 컴퓨터는 LeapMux가 알려 줍니다.
 
 ## 키보드 단축키(Keyboard Shortcuts) {#keyboard-shortcuts}
 
-이 카테고리에서는 LeapMux 명령의 키를 바꿉니다. 기본값과 절차는 [키보드 단축키](/docs/preferences/keyboard-shortcuts/)를 참고하세요.
+이 카테고리에서는 LeapMux 명령의 단축키를 바꿉니다. 기본값과 절차는 [키보드 단축키](/docs/preferences/keyboard-shortcuts/)를 참고하세요.
 
 ## 고급(Advanced) {#advanced}
 
@@ -231,11 +231,11 @@ LeapMux가 암호 문구(passphrase)나 비밀번호를 묻는 대화 상자를 
 - 계정의 값
 - 신뢰하는 키
 - LeapMux Desktop의 **Run local Worker on this device**와 **Interactive SSH authentication**
-- LeapMux가 에이전트를 실행하는 컴퓨터에 저장하는 값
+- LeapMux가 각 컴퓨터(Worker)에 저장하는 값
 
 ## 관리(Administration) {#administration}
 
-**Administration** 카테고리는 LeapMux의 서버 부분인 Hub를 바꾸며, 변경은 Hub를 사용하는 모든 사람에게 적용됩니다. 관리자에게만 표시됩니다.
+**Administration** 카테고리는 LeapMux의 서버 구성 요소인 Hub의 설정을 바꾸며, 변경 사항은 Hub를 사용하는 모든 사람에게 적용됩니다. 관리자에게만 표시됩니다.
 
 - **Solo 모드의 LeapMux Desktop:** 사용자가 관리자이며, 이 카테고리는 항상 잠금 해제되어 있습니다.
 - **웹 브라우저 또는 다른 컴퓨터의 Hub:** **Unlock Administration…**\ 을 클릭하고 본인 확인을 하세요. 이 확인의 유효 시간이 끝나면 LeapMux가 카테고리를 다시 잠급니다. `leapmux up`에서는 사용자가 관리자입니다.

@@ -6,15 +6,15 @@ weight: 6
 source_blob: 82ea600431ca4a610ac0a22dd9dcc2fc53045b5e
 ---
 
-Esta página mostra como encontrar um ponto em um chat longo: um dos seus prompts, um erro ou a primeira mensagem que é nova para você. Tudo isso funciona no chat inteiro, também para mensagens antigas que o navegador ainda não carregou.
+Esta página mostra como encontrar um ponto em um chat longo: um dos seus prompts, um erro ou a primeira mensagem que é nova para você. Tudo isso funciona no chat inteiro, inclusive nas mensagens antigas que o navegador ainda não carregou.
 
 O LeapMux marca os pontos importantes de um chat. Cada um deles é um *ponto de referência*: os seus prompts e respostas, o fim de cada turno, os erros, os relatórios de subagentes e as compactações do contexto.
 
-{{< video-clip src="transcript-navigation" alt="O ponteiro se move sobre o trilho de rolagem e abre uma lista dos pontos próximos, clica em um deles para ir até lá, navega entre os prompts com os botões de seta do cabeçalho, abre a estrutura de tópicos, filtra por Needs you e volta com o botão Back" caption="Vá até um ponto com o trilho de rolagem, navegue entre os prompts com o cabeçalho, filtre a estrutura de tópicos e volte." >}}
+{{< video-clip src="transcript-navigation" alt="Ponteiro se move sobre o trilho de rolagem e abre uma lista dos pontos próximos, clica em um deles para ir até lá, navega entre os prompts com os botões de seta do cabeçalho, abre a estrutura de tópicos, filtra por Needs you e volta com o botão Back" caption="Vá até um ponto com o trilho de rolagem, navegue entre os prompts com o cabeçalho, filtre a estrutura de tópicos e volte." >}}
 
 ## Navegar entre os seus prompts {#move-between-your-prompts}
 
-O cabeçalho acima do chat mostra o prompt ao qual pertencem as mensagens na tela. Quando vários turnos seguiram um mesmo prompt, ele também mostra o turno, como `turn 2 of 3`. Há três botões na extremidade direita dele:
+O cabeçalho acima do chat mostra o prompt ao qual pertencem as mensagens na tela. Quando vários turnos ocorreram após um mesmo prompt, ele também mostra o turno, como `turn 2 of 3`. Há três botões na extremidade direita dele:
 
 - **Previous Prompt** (seta para cima) e **Next Prompt** (seta para baixo) vão de um prompt a outro, um por vez. As teclas são `⌥⌘↑` / `Ctrl+Alt+↑` e `⌥⌘↓` / `Ctrl+Alt+↓`. Depois do último prompt, a seta para baixo leva ao fim do chat.
 - **Go Back in Chat** (seta curva, `⌥⌘B` / `Ctrl+Alt+B`) volta ao ponto em que você estava antes do último salto. O botão fica verde-azulado quando há um ponto ao qual voltar.
@@ -69,7 +69,7 @@ Arraste o bloco cinza para rolar como em uma barra de rolagem normal.
 
 ## Continuar de onde você parou de ler {#continue-where-you-stopped-reading}
 
-O LeapMux se lembra de até onde você leu em cada aba de agente. Quando você volta depois de 10 minutos ou mais e há mensagens novas, o cabeçalho mostra **New since** com o horário. Clique nele para ir até a primeira mensagem nova. O **×** ao lado remove a marca.
+O LeapMux se lembra de até onde você leu em cada aba de agente. Quando você volta depois de 10 minutos ou mais e há mensagens novas, o cabeçalho mostra o botão **New since** com o horário. Clique nesse botão para ir até a primeira mensagem nova. O **×** ao lado remove a marca.
 
 {{< screenshot src="transcript-read-position" alt="Chat com o botão New since 17:55 no cabeçalho, uma linha verde-azulada no trilho de rolagem e um divisor com o texto New since 17:55 acima do primeiro prompt novo" caption="A mesma marca está no cabeçalho, no chat e no trilho de rolagem." >}}
 

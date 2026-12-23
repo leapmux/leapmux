@@ -1,12 +1,12 @@
 ---
 title: "Probleme mit Rechnern und Netzwerk beheben"
-description: "Hilfe, wenn ein Rechner offline ist, ein Worker sich nicht registrieren lässt, eine SSH-Verbindung scheitert oder ein Hub hinter einem Proxy nicht funktioniert."
+description: "Hilfe, wenn ein Rechner offline ist, ein Worker sich nicht registrieren lässt, eine SSH-Verbindung scheitert oder ein Hub hinter einem Reverse-Proxy versagt."
 type: docs
 weight: 3
 source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
 ---
 
-Verwenden Sie diese Seite, wenn LeapMux einen Ihrer Rechner nicht erreicht oder wenn ein Hub hinter einem Reverse-Proxy nicht funktioniert. Jeder Abschnitt beginnt mit dem, was Sie sehen.
+Lesen Sie diese Seite, wenn LeapMux einen Ihrer Rechner nicht erreicht oder wenn ein Hub hinter einem Reverse-Proxy nicht funktioniert. Jeder Abschnitt beginnt mit dem, was Sie sehen.
 
 Viele Prüfungen funktionieren nur auf einem bestimmten Computer. Deshalb gibt jede Prüfung an, wo Sie sie ausführen. Ein Worker ist das LeapMux-Programm auf dem Rechner, auf dem Ihre Agents laufen. Ein Hub ist der Server, der Sie mit Ihren Workern verbindet.
 
@@ -16,14 +16,14 @@ Der Rechner hat im Abschnitt **Workers** einen roten Punkt, oder der Launcher bi
 
 Der Worker versucht es von selbst erneut, mindestens alle vier Minuten. Starten Sie ihn jetzt nicht neu, denn seine Agents arbeiten möglicherweise noch, und ein Neustart beendet sie. Führen Sie diese Prüfungen der Reihe nach aus:
 
-1. **Auf Ihrem Computer:** Klicken Sie unter dem Namen des Rechners auf **Refresh Status**. Wenn Sie die Befehlszeile haben, führen Sie `leapmux worker list` aus. Wenn der Punkt grün wird oder die Spalte `ONLINE` den Wert `true` zeigt, ist der Rechner in Ordnung.
+1. **Auf Ihrem Computer:** Klicken Sie unter dem Namen des Rechners auf **Refresh Status**. Wenn Sie die LeapMux-Befehlszeile installiert haben, führen Sie `leapmux worker list` aus. Wenn der Punkt grün wird oder die Spalte `ONLINE` den Wert `true` zeigt, ist der Rechner in Ordnung.
 2. **Am Rechner:** Prüfen Sie, ob er eingeschaltet, nicht im Ruhezustand und mit dem Netzwerk verbunden ist.
 3. **Auf dem Rechner:** Führen Sie `leapmux daemon worker status` aus und lesen Sie diese Zeilen:
    - `Registration: Unregistered`: Siehe [Der Worker ist nicht registriert](#the-worker-is-unregistered).
    - `Worker: Stopped` oder `Worker: Failed`: Führen Sie `leapmux daemon worker start` aus.
    - `Hub:` zeigt eine falsche Adresse: [Registrieren Sie den Worker erneut](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub) mit der richtigen Adresse.
    - `Connection: Disconnected`: Lesen Sie `Last error` und fahren Sie mit der nächsten Prüfung fort.
-4. **Auf dem Rechner:** Öffnen Sie die Adresse des Hubs, zum Beispiel mit `curl -sI https://hub.example.com/`. Wenn Sie keine Antwort erhalten, blockiert eine Firewall, ein Proxy oder das DNS des Rechners den Weg, oder der Hub läuft nicht. Der Rechner benötigt ausgehende Verbindungen zum Port des Hubs und keine eingehenden.
+4. **Auf dem Rechner:** Öffnen Sie die Adresse des Hubs, zum Beispiel mit `curl -sI https://hub.example.com/`. Wenn Sie keine Antwort erhalten, blockiert eine Firewall, ein Proxy oder das DNS des Rechners die Verbindung, oder der Hub läuft nicht. Der Rechner benötigt ausgehende Verbindungen zum Port des Hubs und keine eingehenden.
 5. **Auf dem Rechner:** Führen Sie `leapmux daemon worker logs -n 100` aus und suchen Sie die letzte Meldung in dieser Tabelle.
 
 | Meldung im Log | Ursache | Was zu tun ist |
@@ -40,7 +40,7 @@ Wenn das Log mehr als vier Minuten lang keinen neuen Versuch zeigt, starten Sie 
 
 Für zwei Arten von Rechnern sind die Prüfungen auf dem Rechner anders:
 
-- **Ein Rechner, mit dem sich LeapMux über SSH verbindet:** Lesen Sie den Abschnitt [Ein Rechner stellt keine Verbindung über SSH her](#a-machine-does-not-connect-over-ssh).
+- **Ein Rechner, mit dem sich LeapMux über SSH verbindet:** Lesen Sie den Abschnitt [Die SSH-Verbindung zu einem Rechner schlägt fehl](#a-machine-does-not-connect-over-ssh).
 - **Ein Worker in einem Container:** Führen Sie `docker logs <container>` anstelle von `leapmux daemon worker logs` aus.
 
 ### HTTP 401 oder HTTP 403 {#http-401-or-http-403}
@@ -74,7 +74,7 @@ Wenn der Hub das Token nicht mehr kennt, registrieren Sie den Worker erneut:
 Der Hub speichert die Schlüssel eines Workers bei der Registrierung. Wenn sich die Schlüssel in der Datei `credentials.json` des Workers später ändern, lehnt der Hub den Worker ab, und der Worker stoppt.
 
 - **Ein Worker, den Sie registriert haben:** [Registrieren Sie ihn erneut](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub) beim selben Hub.
-- **Der Worker von LeapMux Desktop, `solo` oder `dev`:** Starten Sie LeapMux neu. Es registriert von selbst einen neuen Worker.
+- **Der Worker von LeapMux Desktop, `solo` oder `dev`:** Starten Sie LeapMux neu. LeapMux registriert von selbst einen neuen Worker.
 
 ## Ein Rechner ist online, meldet aber „Connection interrupted“ {#a-machine-is-online-but-says-connection-interrupted}
 
@@ -82,13 +82,13 @@ Der Hub sieht den Rechner, aber Ihr Fenster hat seine eigene Verbindung zu ihm v
 
 ## LeapMux meldet „Worker public key changed“ {#leapmux-says-worker-public-key-changed}
 
-Der Rechner zeigt einen anderen Schlüssel als zuvor. LeapMux sendet ihm nichts, bis Sie sich entscheiden. Wählen Sie zuerst **Reject**. Führen Sie dann `leapmux daemon worker status` auf dem Rechner aus und [vergleichen Sie die Schlüssel](/docs/machines/workers/#when-the-key-of-a-machine-changed).
+Der Rechner zeigt einen anderen Schlüssel als zuvor. LeapMux sendet nichts an den Rechner, bis Sie sich entschieden haben. Wählen Sie zuerst **Reject**. Führen Sie dann `leapmux daemon worker status` auf dem Rechner aus und [vergleichen Sie die Schlüssel](/docs/machines/workers/#when-the-key-of-a-machine-changed).
 
 ## Ich kann keinen Worker registrieren {#i-cannot-register-a-worker}
 
 Lesen Sie die Meldung von `leapmux daemon worker register`. Der Abschnitt [Wenn die Registrierung fehlschlägt](/docs/machines/outbound-worker/#when-registration-fails) erklärt die Meldungen.
 
-## Ein Rechner stellt keine Verbindung über SSH her {#a-machine-does-not-connect-over-ssh}
+## Die SSH-Verbindung zu einem Rechner schlägt fehl {#a-machine-does-not-connect-over-ssh}
 
 LeapMux führt den Befehl `ssh` auf einem Ihrer Computer aus. Das ist Ihr eigener Computer oder der Worker, den die Liste nach `via` zeigt. Führen Sie diese Prüfung dort aus:
 
@@ -109,16 +109,16 @@ Wenn der Befehl einen Fehler ausgibt, liegt das Problem in Ihrem SSH-Setup und n
 
 ### LeapMux Desktop fragt nicht nach einem Passwort {#leapmux-desktop-does-not-ask-for-a-password}
 
-Öffnen Sie **Preferences → Desktop → Interactive SSH authentication**. Der Teil **Diagnostics** zeigt, was LeapMux gefunden hat.
+Öffnen Sie **Preferences → Desktop → Interactive SSH authentication**. Der Bereich **Diagnostics** zeigt, was LeapMux gefunden hat.
 
-- **Die Fragen sind deaktiviert:** Aktivieren Sie **Enable interactive SSH prompts**. Prüfen Sie außerdem, ob **Require non-interactive SSH only** in den Optionen des Rechners deaktiviert ist.
+- **Die SSH-Abfragen sind deaktiviert:** Aktivieren Sie **Enable interactive SSH prompts**. Prüfen Sie außerdem, ob **Require non-interactive SSH only** in den Optionen des Rechners deaktiviert ist.
 - **OpenSSH ist älter als 8.5:** Aktualisieren Sie OpenSSH und klicken Sie auf **Refresh**.
 - **„SSH agent: Not detected“:** Eine App, die Sie über den Desktop starten, sieht `SSH_AUTH_SOCK` nicht immer. Setzen Sie `IdentityAgent` in `~/.ssh/config`, oder exportieren Sie `SSH_AUTH_SOCK` im Profil Ihrer Login-Shell. Klicken Sie dann auf **Refresh**. Dies gilt auch für die SSH-Agents von 1Password, Secretive und Bitwarden.
 - **Unter Linux fehlt die Möglichkeit, ein Passwort zu speichern:** LeapMux benötigt das Programm `secret-tool` und einen laufenden Passwortspeicher, zum Beispiel GNOME Keyring.
 
 ### LeapMux fragt erneut nach einem gespeicherten Passwort {#leapmux-asks-again-for-a-saved-password}
 
-LeapMux verwendet ein gespeichertes Passwort nur für denselben Serverschlüssel und dieselbe Frage. Nach einem abgelehnten Versuch verwendet LeapMux das Passwort außerdem nicht noch einmal. Klicken Sie auf **Sign In** und geben Sie das Passwort erneut ein. Um das alte zu löschen, wählen Sie im Menü des Rechners **Forget Saved Password**.
+LeapMux verwendet ein gespeichertes Passwort nur für denselben Serverschlüssel und dieselbe Abfrage. Wenn der Server das Passwort einmal abgelehnt hat, sendet LeapMux es nicht noch einmal. Klicken Sie auf **Sign In** und geben Sie das Passwort erneut ein. Um das alte zu löschen, wählen Sie im Menü des Rechners **Forget Saved Password**.
 
 ### Die Web-App meldet, dass sie SSH nicht ausführen kann {#the-web-app-says-that-it-cannot-run-ssh}
 
@@ -140,7 +140,7 @@ Sehen Sie auf dem Server mit `leapmux daemon hub logs` in das Log des Hubs:
 ## Ich muss mich hinter einem Proxy immer wieder anmelden {#i-must-sign-in-again-and-again-behind-a-proxy}
 
 1. Sehen Sie sich die Adresse in Ihrem Browser an. Wenn **Secure cookies** aktiviert ist, funktioniert die Anmeldung nur unter einer Adresse mit `https://`. Unter `http://` lehnt der Browser das Cookie ab.
-2. Führen Sie [den Schritt für die drei Hub-Einstellungen](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies) aus. Halten Sie die Reihenfolge dieses Schritts ein. Danach müssen sich alle noch einmal anmelden.
+2. Führen Sie [den Schritt für die drei Hub-Einstellungen](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies) aus. Halten Sie die Reihenfolge in diesem Schritt ein. Danach müssen sich alle noch einmal anmelden.
 3. Wenn die Anmeldung erst nach einigen Tagen ohne Nutzung endet, erhöhen Sie die [Sitzungsdauer](/docs/self-hosting/configuration-reference/#hub-settings).
 
 ## Alle Sitzungen zeigen die Adresse des Proxys {#all-sessions-show-the-address-of-the-proxy}

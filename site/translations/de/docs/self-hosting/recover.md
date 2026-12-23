@@ -8,13 +8,13 @@ source_blob: b38231b9c49830d7675716970d54c93ff7bad08c
 
 `leapmux recover` repariert einen Hub, ohne dass Sie sich anmelden müssen. Verwenden Sie diesen Befehl, um den ersten Administrator zu erstellen, oder wenn sich kein Administrator anmelden kann. Solange der Hub läuft und sich ein Administrator anmelden kann, verwenden Sie stattdessen [`leapmux admin`](/docs/self-hosting/admin-cli/).
 
-Die Befehle öffnen die Datenbank und die Schlüsseldatei direkt. Führen Sie sie auf dem Host des Hubs aus, mit dem Betriebssystemkonto, unter dem der Hub läuft. Wer dieses Konto verwenden kann, kontrolliert den Hub. Beschränken Sie deshalb den Zugriff darauf.
+Die Befehle öffnen die Datenbank und die Schlüsseldatei direkt. Führen Sie sie auf dem Host des Hubs aus, mit dem Betriebssystemkonto, unter dem der Hub läuft. Wer dieses Konto verwenden kann, hat die volle Kontrolle über den Hub. Beschränken Sie deshalb den Zugriff auf dieses Konto.
 
 ## Den Hub auswählen {#select-the-hub}
 
 Jeder Befehl muss die richtige Datenbank finden. Dies hängt davon ab, wie der Hub läuft:
 
-| Der Hub | Fügen Sie jedem Befehl hinzu |
+| Der Hub | Jedem Befehl hinzufügen |
 | --- | --- |
 | `leapmux daemon hub` mit dem Standard-Datenverzeichnis und der Standarddatenbank SQLite | Nichts |
 | `leapmux daemon hub` mit einer Konfigurationsdatei, die `data_dir`, `storage` oder `encryption_key_path` festlegt | `--config <file>` |
@@ -22,7 +22,7 @@ Jeder Befehl muss die richtige Datenbank finden. Dies hängt davon ab, wie der H
 | `leapmux up` oder LeapMux Desktop im Solo-Modus | `--data-dir ~/.local/share/leapmux/solo/hub` |
 | `leapmux daemon dev` | `--data-dir ~/.local/share/leapmux/dev/hub` |
 
-- **Ohne `--config`** öffnet ein Befehl `hub.db` und `encryption.key` im Datenverzeichnis. Er bricht ab, wenn die Standard-Konfigurationsdatei, zum Beispiel `~/.config/leapmux/hub/hub.yaml`, oder eine Variable mit dem Präfix `LEAPMUX_HUB_` eine andere Datenbank, eine andere Schlüsseldatei oder ein anderes Datenverzeichnis festlegt. Die Meldung enthält den genauen Befehl, den Sie stattdessen ausführen müssen. Eine Konfigurationsdatei, die nur andere Optionen wie `listen` festlegt, hält keinen Befehl auf.
+- **Ohne `--config`** öffnet ein Befehl `hub.db` und `encryption.key` im Datenverzeichnis. Er bricht ab, wenn die Standard-Konfigurationsdatei, zum Beispiel `~/.config/leapmux/hub/hub.yaml`, oder eine Variable mit dem Präfix `LEAPMUX_HUB_` eine andere Datenbank, eine andere Schlüsseldatei oder ein anderes Datenverzeichnis festlegt. Die Meldung enthält den genauen Befehl, den Sie stattdessen ausführen müssen. Eine Konfigurationsdatei, die nur andere Optionen wie `listen` festlegt, führt nicht zum Abbruch.
 - **Mit `--config`** liest ein Befehl die Datei und die Variablen mit dem Präfix `LEAPMUX_HUB_`, so wie es der Hub tut. Nur auf diesem Weg erreichen Sie einen Hub mit PostgreSQL, MySQL oder einem anderen Datenbankserver. Fügen Sie im Solo- und im Dev-Modus auch `--data-dir` hinzu, weil der Hub seine Dateien dort in `hub/` hat.
 
 Ein Befehl kennt weder eine Konfigurationsdatei an einem anderen Ort noch die Datenbankoptionen, die Sie `leapmux daemon hub start` übergeben haben. Übergeben Sie ihm diese Datei mit `--config` oder schreiben Sie die Optionen zuerst in eine Konfigurationsdatei.
@@ -41,7 +41,7 @@ Tun Sie dies auf einem neuen Hub, bevor andere Personen ihn erreichen können. A
 leapmux recover create-admin alice
 ```
 
-Der Befehl fragt nach einem Passwort und gibt `Created administrator "alice"` zusammen mit der Datenbank aus, die das Konto enthält. Er funktioniert vor dem ersten Start des Hubs und auch, während der Hub läuft. Melden Sie sich danach mit diesem Konto im Browser an.
+Der Befehl fragt nach einem Passwort und gibt `Created administrator "alice"` aus, zusammen mit der Angabe, welche Datenbank das Konto enthält. Er funktioniert vor dem ersten Start des Hubs und auch, während der Hub läuft. Melden Sie sich danach mit diesem Konto im Browser an.
 
 - Übergeben Sie das Passwort in einem Skript mit `--password-stdin` über die Standardeingabe. Ein Passwort in `--password` ist für andere Benutzer des Rechners sichtbar.
 - Der Befehl verweigert die Ausführung, wenn es bereits einen Administrator gibt. Erstellen Sie weitere Konten mit [`leapmux admin user create`](/docs/self-hosting/admin-cli/#create-an-account).
@@ -73,7 +73,7 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 | `encryption-key rotate` | Ja. Starten Sie ihn nach dem Befehl neu. | Fügt `encryption.key` eine neue Schlüsselversion hinzu. |
 | `encryption-key reencrypt` | Ja, aber erst nach dem Neustart, der auf `rotate` folgt | Stellt alle Daten auf die neueste Schlüsselversion um. |
 | `encryption-key remove <version>` | Ja. Starten Sie ihn nach dem Befehl neu. | Entfernt eine alte Schlüsselversion, die keine Daten schützt. |
-| `encryption-key rotate-pepper --yes` | Ja. Die Wirkung beginnt mit dem nächsten Neustart. | Macht alle Zugangsdaten auf dem Hub ungültig. |
+| `encryption-key rotate-pepper --yes` | Ja. Die Änderung wird mit dem nächsten Neustart wirksam. | Macht alle Zugangsdaten auf dem Hub ungültig. |
 | `db path` | Ja | Gibt den Pfad der SQLite-Datei aus. Der Befehl gibt diesen Pfad auch aus, wenn der Hub eine andere Datenbank verwendet. |
 | `db version` | Ja | Gibt die aktuelle und die neueste Version des Datenbankschemas aus. |
 | `db migrate` | Stoppen Sie ihn zuerst | Aktualisiert das Schema auf die neueste Version. Der Hub tut dies bei jedem Start selbst, daher benötigen Sie diesen Befehl selten. |

@@ -41,7 +41,7 @@ As etapas 1 e 2 são chamadas ao Hub por HTTPS. Depois delas, o canal opera pelo
 
 | Finalidade | Clássico | Pós-quântico |
 | --- | --- | --- |
-| Acordo de chaves com sigilo encaminhado | ECDH P-521, chaves efêmeras | ML-KEM-1024 (FIPS 203), chave efêmera |
+| Acordo de chaves com sigilo de encaminhamento (forward secrecy) | ECDH P-521, chaves efêmeras | ML-KEM-1024 (FIPS 203), chave efêmera |
 | Autenticação do Worker | Troca P-521 com a chave estática do Worker (`es`) | Encapsulamento para a chave ML-KEM-1024 estática do Worker e uma assinatura SLH-DSA-SHAKE-256f (FIPS 205) sobre o hash do handshake |
 | Criptografia das mensagens | ChaCha20-Poly1305 | |
 | Hash e derivação de chaves | BLAKE2b | |
@@ -129,10 +129,10 @@ Um cliente confia nas chaves de um Worker no primeiro contato, depois que a assi
 | Cliente | Local | O que acontece quando a chave é diferente |
 | --- | --- | --- |
 | Navegador e LeapMux Desktop | O banco de dados `leapmux-trust` do navegador, separado para cada conta. As entradas expiram após um ano sem uso. | O aplicativo mostra as duas chaves e pergunta o que você quer fazer. |
-| Comando `leapmux` | `pins.json`, um para cada Hub, no diretório de estado do comando | O comando é interrompido e exibe o novo digest. |
+| Comando `leapmux` | `pins.json`, um para cada Hub, no diretório de estado do comando | O comando para e exibe o novo digest. |
 | Um Worker que se conecta a outro Worker | `cross-worker-pins.json` no diretório de estado do Worker | A conexão falha e informa o novo digest. |
 
-Um túnel do LeapMux Desktop usa as chaves do aplicativo. Ele mantém a chave com a qual foi iniciado e é interrompido quando o Hub anuncia outra.
+Um túnel do LeapMux Desktop usa as chaves do aplicativo. Ele mantém a chave com a qual foi iniciado e é encerrado quando o Hub anuncia outra.
 
 A página [Suas máquinas (Workers)](/docs/machines/workers/) mostra como comparar uma chave alterada e como remover uma chave salva.
 

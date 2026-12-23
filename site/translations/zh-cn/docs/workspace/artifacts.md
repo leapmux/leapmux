@@ -1,6 +1,6 @@
 ---
 title: "Artifact"
-description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、向智能体引用其中一部分、导出内容，或者发布自己的文件。"
+description: "保留智能体生成的计划、示意图、报告、表格或图片。可以比较各个版本、引用其中一部分并发送给智能体、导出内容，或者发布自己的文件。"
 type: docs
 weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
@@ -39,12 +39,12 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 - **文件：**\ 从 **Files** 分区打开文件，然后点击 **Save as Artifact**。选择 **Save as New Artifact**，或者选择 **Add as Version…** 将其添加到已有的 artifact。如果之前保存过同一个文件，菜单中还会直接提供下一个版本。在差异中，请先点击 **Working** 或 **HEAD**。
 - **网页：**\ 在[浏览器标签页](/docs/workspace/browser/)中，从 **More**（`⋯`）菜单中选择一项保存操作。下载的文件、录制内容中的一帧，以及您选取的元素也都有保存按钮。
 
-## 阅读与比较 {#read-and-compare}
+## 查看与比较 {#read-and-compare}
 
 | 类型 | 在标签页中可以执行的操作 |
 | --- | --- |
 | Markdown、示意图、表格、轮播、图表 | 阅读内容，或查看其 **Source** |
-| CSV 和 TSV | 以表格形式阅读。`0042` 等值会保留开头的零 |
+| CSV 和 TSV | 以表格形式查看。`0042` 之类的值会保留开头的零 |
 | 图片和 SVG | 缩放、移动，以及使用 **Compare** 比较两个版本 |
 | PDF | 翻页和缩放 |
 | HTML | 查看页面，并运行其脚本。请参阅 [HTML artifact](#html-artifacts) |
@@ -84,7 +84,7 @@ At CI queue v2, row 12:
 
 ## 再次查找 artifact {#find-an-artifact-again}
 
-右侧边栏的 **Artifacts** 分区列出您在此 workspace 中保留的内容。选择 **All** 可以查看所有 workspace 的 artifact。您可以进行搜索，并按类型和机器筛选。
+右侧边栏的 **Artifacts** 分区列出您在此 workspace 中保留的内容。选择 **All** 可以查看所有 workspace 的 artifact。可以搜索，也可以按类型和机器筛选。
 
 点击 **Expand to Tab** 可以打开 **Artifacts Library**，其中的表格支持排序。在表格中选择多行，可以一次隐藏多个 artifact。
 
@@ -103,7 +103,7 @@ HTML artifact 以不运行脚本的页面形式打开。点击 **Run Preview** �
 
 预览支持一部分 HTML、CSS 和 JavaScript。如果页面需要更多功能，例如 canvas、WebGL 或外部文件，则会显示一条消息，说明预览效果为何不同，或者为何无法运行脚本。
 
-在这两种情况下，点击消息中的 **Open in Offline Browser Tab**。页面随后会在真实的浏览器中运行，并显示 **Offline preview** 标记，表明该标签页没有网络连接。您还可以在其中[选取元素](/docs/workspace/browser/#ask-about-an-element)，并将其发送给智能体。
+在这两种情况下，点击消息中的 **Open in Offline Browser Tab**。页面随后会在真实的浏览器中运行，并显示 **Offline preview** 徽标，表明该标签页没有网络连接。您还可以在其中[选取元素](/docs/workspace/browser/#ask-about-an-element)，并将其发送给智能体。
 
 技能参考文档[发布 artifact](/skills/leapmux-artifacts/references/artifact-authoring.md) 列出了所有受支持的 HTML、CSS 和脚本功能。
 

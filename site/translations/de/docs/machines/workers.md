@@ -1,6 +1,6 @@
 ---
 title: "Ihre Rechner (Worker)"
-description: "Die Liste Workers zeigt, welcher Rechner online ist. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
+description: "Die Liste Workers zeigt, welche Rechner online sind. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
 type: docs
 weight: 2
 source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
@@ -19,7 +19,7 @@ Ein Worker ist der Teil von LeapMux, der auf einem Rechner läuft und dort die A
 - **Gelber Punkt:** Der Rechner erfordert Ihre Aufmerksamkeit. Die Zeile unter dem Namen gibt den Grund an.
 - **Badge SSH:** LeapMux verbindet sich mit diesem Rechner [über SSH](/docs/machines/ssh-hosts/).
 
-Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Das Menü `⋯` der Zeile, das sich auch mit einem Rechtsklick auf die Zeile öffnet, enthält die Version, das Betriebssystem und alle Aktionen. Um den Namen zu ändern, doppelklicken Sie darauf.
+Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Öffnen Sie das Menü `⋯` oder klicken Sie mit der rechten Maustaste auf die Zeile, um die Version, das Betriebssystem und alle Aktionen anzuzeigen. Um den Namen zu ändern, doppelklicken Sie darauf.
 
 Wenn Sie einen Agent, ein Terminal oder einen Browser-Tab starten, wählen Sie den Rechner im Menü **Worker** des Launchers aus.
 
@@ -29,7 +29,7 @@ Wenn Sie einen Agent, ein Terminal oder einen Browser-Tab starten, wählen Sie d
 | --- | --- |
 | Sie können den Rechner mit `ssh` erreichen | Klicken Sie in der Kopfzeile des Abschnitts auf `>_`. Siehe [Einen Rechner über SSH hinzufügen](/docs/machines/ssh-hosts/). |
 | Sie können ihn nicht mit `ssh` erreichen, auf ihm läuft Windows, oder er muss erreichbar bleiben, wenn Ihr Computer ausgeschaltet ist | Klicken Sie in der Kopfzeile des Abschnitts auf **+**. Siehe [Einen Rechner ohne SSH-Zugang hinzufügen](/docs/machines/outbound-worker/). |
-| Es ist dieser Computer, und LeapMux Desktop ist mit einem Hub auf einem anderen Rechner verbunden | Aktivieren Sie **Preferences → Desktop → Run local Worker on this device** |
+| Es handelt sich um diesen Computer, und LeapMux Desktop ist mit einem Hub auf einem anderen Rechner verbunden | Aktivieren Sie **Preferences → Desktop → Run local Worker on this device** |
 
 Der lokale Worker aus der letzten Zeile läuft, solange LeapMux Desktop geöffnet ist und Sie angemeldet sind. Seine Agents stoppen, wenn Sie sich abmelden, **Switch Mode…** auswählen oder die App beenden.
 
@@ -42,24 +42,24 @@ Die Zeile unter dem Namen sagt Ihnen, was nicht stimmt:
 | Text | Bedeutung | Schaltfläche |
 | --- | --- | --- |
 | **Worker offline** | Der Rechner hat keine Verbindung zum Hub | **Refresh Status** liest den Zustand erneut ein |
-| **Connection interrupted** | Der Rechner ist online, aber dieses Fenster hat seine Verbindung zu ihm verloren | **Retry Connection** verbindet sofort |
-| **Reconnecting…** | Der lokale Worker dieses Computers wartet auf seinen nächsten Versuch | **Reconnect** verbindet sofort |
+| **Connection interrupted** | Der Rechner ist online, aber dieses Fenster hat seine Verbindung zu ihm verloren | **Retry Connection** stellt die Verbindung sofort wieder her |
+| **Reconnecting…** | Der lokale Worker dieses Computers wartet auf seinen nächsten Versuch | **Reconnect** stellt die Verbindung sofort wieder her |
 | **Local Worker failed** | Der lokale Worker dieses Computers ist nicht gestartet | **Retry Local Worker** startet ihn erneut |
 | **SSH disconnected** oder **Sign-in required** | LeapMux hat die SSH-Verbindung verloren | Siehe [Die Verbindung wiederherstellen](/docs/machines/ssh-hosts/#reconnect) |
 | **Unknown host key** | Der Computer, der `ssh` ausführt, kennt den Schlüssel dieses SSH-Rechners nicht | **Verify Key** zeigt den Schlüssel, damit Sie [ihn vergleichen](/docs/machines/ssh-hosts/#check-the-key-of-the-machine) können |
 | **Host key changed** | Der SSH-Rechner zeigt einen anderen Schlüssel als zuvor | **Verify Key** zeigt den neuen Schlüssel und [die Schritte](/docs/machines/ssh-hosts/#ssh-host-key-changed) |
 
-Wenn in der Zeile steht, dass ein Gateway offline ist, starten Sie den Rechner, den die Zeile angibt. Dieser Rechner stellt die [SSH-Verbindung](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh) zu dem Rechner in der Liste her.
+Wenn in der Zeile steht, dass ein Gateway offline ist, starten Sie den Rechner, den die Zeile angibt. Dieser Rechner stellt die [SSH-Verbindung](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh) zu dem Rechner her, bei dem diese Zeile steht.
 
-Wenn ein Rechner offline bleibt, prüfen Sie, ob er eingeschaltet, wach und mit dem Netzwerk verbunden ist. Führen Sie dann `leapmux daemon worker status` darauf aus. Weitere Ursachen behandelt die Seite [Probleme mit Rechnern und Netzwerk beheben](/docs/troubleshooting/workers-and-network/).
+Wenn ein Rechner offline bleibt, prüfen Sie, ob er eingeschaltet, nicht im Ruhezustand und mit dem Netzwerk verbunden ist. Führen Sie dann `leapmux daemon worker status` darauf aus. Weitere Ursachen behandelt die Seite [Probleme mit Rechnern und Netzwerk beheben](/docs/troubleshooting/workers-and-network/).
 
 ## Einen Rechner stoppen oder neu starten {#stop-or-restart-a-machine}
 
-Sowohl ein Stopp als auch ein Neustart beenden jeden Agent, jede Shell, jeden Browser-Tab und jeden Tunnel auf diesem Rechner, und zwar in allen Workspaces. Der Rechner bleibt registriert, und LeapMux behält die Unterhaltungen und den letzten Bildschirminhalt jedes Terminals. Wenn dieser Rechner andere Rechner über SSH verbindet, enden auch diese Verbindungen, aber die Agents dort laufen weiter.
+Sowohl ein Stopp als auch ein Neustart beenden jeden Agent, jede Shell, jeden Browser-Tab und jeden Tunnel auf diesem Rechner, und zwar in allen Workspaces. Der Rechner bleibt registriert, und LeapMux behält die Unterhaltungen und den letzten Bildschirminhalt jedes Terminals. Wenn dieser Rechner die SSH-Verbindung zu anderen Rechnern herstellt, enden auch diese Verbindungen, aber die Agents dort laufen weiter.
 
 1. Öffnen Sie das Menü des Rechners und wählen Sie **Restart Worker…** oder **Stop Worker…** aus.
 2. Öffnen Sie **View Affected Tabs** und vergewissern Sie sich, dass nichts Wichtiges läuft.
-3. Klicken Sie auf **Restart Worker** oder **Stop Worker**. Wenn noch Arbeit läuft, heißt die Schaltfläche für den Neustart **Stop Work and Restart**. Wenn Sie länger als 60 Sekunden warten, klicken Sie zuerst auf **Check Again**, denn die Liste kann veraltet sein.
+3. Klicken Sie auf **Restart Worker** oder **Stop Worker**. Wenn noch Aufgaben laufen, heißt die Schaltfläche für den Neustart **Stop Work and Restart**. Wenn Sie länger als 60 Sekunden warten, klicken Sie zuerst auf **Check Again**, denn die Liste kann veraltet sein.
 
 Nach einem Neustart starten die Agents von selbst wieder und behalten ihre Unterhaltungen. Ein durch den Neustart abgebrochener Durchgang wird nicht fortgesetzt. Siehe [Was nach einem Stopp wiederhergestellt wird](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop).
 
@@ -85,7 +85,7 @@ Wenn der Dialog **Restart unconfirmed** oder **Stop unconfirmed** zeigt, hat Lea
 
 ## Wenn ein Rechner eine andere Version hat {#when-a-machine-has-another-version}
 
-Auf einem Rechner sollte dieselbe Version von LeapMux laufen wie auf dem Hub. Mit einer anderen Version können sich einige Tabs nicht wieder öffnen. Die Zeile unter dem Namen zeigt einen dieser Texte:
+Auf einem Rechner sollte dieselbe Version von LeapMux laufen wie auf dem Hub. Bei einer anderen Version lassen sich einige Tabs nicht wieder öffnen. Die Zeile unter dem Namen zeigt einen dieser Texte:
 
 - **Update available:** LeapMux kann diesen SSH-Rechner für Sie aktualisieren. Klicken Sie auf **Update**. Siehe [LeapMux auf dem Rechner aktualisieren](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine).
 - **Newer than Hub** oder **Build mismatch:** Klicken Sie auf **Details**, um die Versionen zu vergleichen und den Befehl zu kopieren.
@@ -94,14 +94,14 @@ Installieren Sie bei einem Hintergrunddienst die Version des Hubs auf dem Rechne
 
 ## Wenn sich der Schlüssel eines Rechners geändert hat {#when-the-key-of-a-machine-changed}
 
-Jeder Worker hat einen Schlüssel, der seine Identität beweist. LeapMux merkt sich den Schlüssel bei der ersten Verbindung. Wenn der Schlüssel später ein anderer ist, sendet LeapMux nichts an den Rechner und öffnet **Worker public key changed**.
+Jeder Worker hat einen Schlüssel, der seine Identität nachweist. LeapMux merkt sich den Schlüssel bei der ersten Verbindung. Wenn der Schlüssel später ein anderer ist, sendet LeapMux nichts an den Rechner und öffnet **Worker public key changed**.
 
-Das kommt selten vor. Ein Worker behält seinen Schlüssel, und ein Rechner, den Sie erneut registrieren, gilt ohne diese Warnung als neuer Rechner. Ein anderer Schlüssel kann bedeuten, dass sich ein anderes Programm als Ihr Rechner ausgibt. Prüfen Sie den Schlüssel, bevor Sie ihn akzeptieren.
+Das kommt selten vor. Ein Worker behält seinen Schlüssel, und ein Rechner, den Sie erneut registrieren, gilt als neuer Rechner und löst diese Warnung nicht aus. Ein anderer Schlüssel kann bedeuten, dass sich ein anderes Programm als Ihr Rechner ausgibt. Prüfen Sie den Schlüssel, bevor Sie ihn akzeptieren.
 
 {{< screenshot src="worker-key-mismatch" alt="Der Dialog Worker public key changed mit dem erwarteten und dem gemeldeten SHA-256-Wert, dem jeweiligen vollständigen öffentlichen Schlüssel und den Schaltflächen Reject und Accept" caption="Vergleichen Sie den Wert unter Announced mit dem Wert auf dem Rechner selbst." >}}
 
 1. Kopieren Sie den Wert **SHA-256** unter **Announced** und klicken Sie auf **Reject**.
-2. Öffnen Sie auf dem Rechner eine Shell ohne LeapMux, zum Beispiel mit `ssh`.
+2. Öffnen Sie ohne LeapMux eine Shell auf dem Rechner, zum Beispiel mit `ssh`.
 3. Zeigen Sie den Zustand des Workers an:
 
    ```bash
@@ -131,7 +131,7 @@ leapmux worker pins list
 leapmux worker pins remove <worker>
 ```
 
-Wenn der Befehl `--hub` verwendet hat, übergeben Sie hier dasselbe `--hub`. Die nächste Verbindung speichert den neuen Schlüssel.
+Wenn der Befehl `--hub` verwendet hat, übergeben Sie hier dieselbe Option `--hub`. Die nächste Verbindung speichert den neuen Schlüssel.
 
 Auch ein Worker merkt sich die Schlüssel anderer Worker, zum Beispiel für einen Tunnel, der in einem Tab gestartet wird. Entfernen Sie einen solchen Schlüssel auf dem Rechner, der die Verbindung gestartet hat:
 

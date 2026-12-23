@@ -3,7 +3,7 @@ title: "운영 환경 점검 목록"
 description: "팀이 LeapMux Hub를 쓰기 전에 계정, 데이터베이스, 관리자, HTTPS, 로그인, Worker, 백업, 모니터링을 점검하세요."
 type: docs
 weight: 1
-source_blob: 93647db98c2e1f96b97980a87c56030788743774
+source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
 ---
 
 다른 사람이 Hub를 쓰기 전에 이 목록을 점검하세요. 각 항목은 갖춰야 할 조건을 설명하고, 자세한 내용이 있는 페이지로 연결합니다.
@@ -29,10 +29,10 @@ Worker를 포함해 모두가 프록시에 연결합니다. Worker에는 열린 
 
 ## 서버 준비하기 {#prepare-the-server}
 
-- [ ] **계정:** Hub는 전용 계정으로 실행되며, `root`로 실행되는 경우는 없습니다. `sudo`는 서비스를 설치, 시작, 다시 시작할 때만 필요하며, 그 직후에 이 권한을 제거했습니다. (가이드에 있음)
+- [ ] **계정:** Hub는 전용 계정으로 실행되며, `root`로 실행되는 경우는 없습니다. `sudo`는 서비스를 설치, 시작, 다시 시작할 때만 필요하며, 그 뒤에 이 권한을 제거했습니다. (가이드에 있음)
 - [ ] **데이터베이스:** 서버 한 대에는 SQLite로 충분합니다. 관리형 백업을 원하면 PostgreSQL을 선택하세요. LeapMux에는 나중에 데이터를 옮기는 명령이 없습니다. [데이터베이스 선택하기](/docs/self-hosting/configuration/#choose-a-database)를 참고하세요.
 - [ ] **주소:** 프록시만 Hub에 접속할 수 있도록 설정 파일의 `listen`이 `127.0.0.1:4327`로 되어 있습니다. (가이드에 있음)
-- [ ] **디스크의 시크릿:** 설정 파일에 데이터베이스 비밀번호가 있다면 파일의 모드가 `0600`입니다. `encryption.key`는 LeapMux가 직접 보호합니다.
+- [ ] **디스크의 시크릿:** 설정 파일에 데이터베이스 비밀번호가 있다면 파일 권한이 `0600`입니다. `encryption.key`는 LeapMux가 직접 보호합니다.
 
 ## Hub를 공개하기 전 {#before-the-hub-is-reachable}
 
@@ -61,7 +61,7 @@ Worker를 포함해 모두가 프록시에 연결합니다. Worker에는 열린 
   - `leapmux_active_workers`: 연결된 Worker의 수
   - `leapmux_connections_refused_total`: Hub가 거부한 연결의 수(예: 사용자가 한도에 도달한 경우)
   - `leapmux_sendq_pool_overcommits_total`: 꾸준히 증가하면 [느린 연결을 위한 메모리](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)가 너무 작다는 뜻입니다.
-- [ ] **로그:** Hub는 이번 실행과 그 이전 10회 실행의 로그를 [실행 한 번마다 최대 12MiB](/docs/self-hosting/services/#check-status-and-logs)까지 보관합니다. 더 필요하면 다른 시스템에 로그를 수집하세요.
+- [ ] **로그:** Hub는 이번 실행과 그 이전 10회 실행의 로그를 [실행 한 번마다 최대 12 MiB](/docs/self-hosting/services/#check-status-and-logs)까지 보관합니다. 더 필요하면 다른 시스템에 로그를 수집하세요.
 
 ## 결과 확인하기 {#test-the-result}
 
@@ -78,6 +78,6 @@ leapmux worker ping name:<worker>
 
 ## 관련 문서 {#related}
 
-- [서비스와 컨테이너 문제 해결하기](/docs/troubleshooting/services-and-containers/): Hub가 시작되지 않거나 접속할 수 없는 경우
+- [서비스와 컨테이너 문제 해결하기](/docs/troubleshooting/services-and-containers/): Hub가 시작되지 않거나 Hub에 접속할 수 없는 경우
 - [컨테이너에서 실행하기](/docs/self-hosting/containers/): 같은 Hub를 Docker나 Compose로 실행하기
 - [설정 참조](/docs/self-hosting/configuration-reference/): 모든 키, 상태 확인 엔드포인트, 메트릭

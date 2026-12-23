@@ -6,11 +6,11 @@ weight: 2
 source_blob: 23bf60929a366f5b6e42f668112e24c7eb4f3ec8
 ---
 
-開発者ツールとは、自分のターミナルで使う`leapmux`コマンドと、エージェントが使うAgent Skillsのことです。このページでは、これらをインストール、修復、削除する方法を説明します。LeapMuxは、マシン上の自分のOSアカウント用に、次のものをインストールします。
+開発者ツールとは、自分のターミナルで使う`leapmux`コマンドと、エージェントが使うAgent Skillsのことです。このページでは、これらをインストール、修復、削除する方法を説明します。LeapMuxは、マシン上のユーザーのOSアカウント用に、次のものをインストールします。
 
 | スイッチ | インストールされるもの | 場所 |
 | --- | --- | --- |
-| **Terminal** | `leapmux`、`lmx`、およびBash、Zsh、Fish、PowerShell、Nushell、Elvish用の補完 | `~/.local/bin`（Windowsでは`%LOCALAPPDATA%\leapmux\data\bin`） |
+| **Terminal** | `leapmux`、`lmx`、およびBash、Zsh、Fish、PowerShell、Nushell、Elvish用の補完機能 | `~/.local/bin`（Windowsでは`%LOCALAPPDATA%\leapmux\data\bin`） |
 | **Coding agents** | [Agent Skills](/docs/cli/agent-skills/) | `~/.agents/skills`と、`~/.claude/skills`など、LeapMuxが見つけたエージェントのフォルダー |
 
 ## アプリでインストールする {#install-them-in-the-app}
@@ -41,7 +41,7 @@ leapmux setup
 
 ほかのWorkerをセットアップするには、アプリのスイッチを使ってください。`leapmux setup --worker name:build-box`を使うとシェルからもセットアップできますが、`--scope "worker:setup"`を指定した別のサインインが必要です。このサインインは通常のサインインを置き換えるため、作業が終わったら`--scope`なしでもう一度サインインしてください。
 
-すべてのフラグは、[コマンドリファレンス](/docs/reference/commands/devtools/)にあります。補完を自分で読み込むには、`leapmux completion <shell>`が出力するスクリプトを使ってください。
+すべてのフラグは、「[コマンドリファレンス](/docs/reference/commands/devtools/)」にあります。補完機能を自分で読み込むには、`leapmux completion <shell>`が出力するスクリプトを使ってください。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 
@@ -51,4 +51,4 @@ leapmux setup
 ## 関連ページ {#related}
 
 - [コマンドラインを使う](/docs/cli/cli-guide/): サインインし、最初のコマンドを実行します。
-- [Agent Skills](/docs/cli/agent-skills/): スキルを使ってエージェントにできることを確認します。
+- [Agent Skills](/docs/cli/agent-skills/): エージェントがスキルを使ってできることを確認します。

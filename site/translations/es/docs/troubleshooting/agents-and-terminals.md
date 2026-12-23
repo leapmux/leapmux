@@ -14,7 +14,7 @@ El menú del agente y del modelo muestra **No agents available**, o no incluye u
 
 LeapMux muestra un agente solo cuando el shell de inicio de sesión de la máquina encuentra el comando de ese agente. En Windows, este shell es PowerShell de forma predeterminada, por lo que LeapMux no encuentra un agente que usted instaló solo en WSL. Instale ese agente también en Windows. La [matriz de funciones de los agentes](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) indica el comando de cada agente.
 
-1. En el launcher, observe el primer botón situado encima del cuadro de mensaje. Debe mostrar la máquina en la que instaló el agente.
+1. En el launcher, observe el primer botón situado encima del campo de mensaje. Debe mostrar la máquina en la que instaló el agente.
 2. Abra una pestaña de terminal en esa máquina y ejecute el comando del agente, por ejemplo `claude --version`.
 3. Si el shell no encuentra el comando, instale el agente allí. Si el agente ya está instalado, añada su directorio a `PATH` en el perfil de su shell, como `~/.zshrc` o `~/.bashrc`.
 4. En el launcher, abra el menú del agente y del modelo, y haga clic en **Refresh Available Agents**.
@@ -101,7 +101,7 @@ Presione **Enter** para iniciar un shell nuevo en el mismo directorio. Presione 
 
 El launcher no incluye un shell que usted instaló, o muestra **No shells available**.
 
-LeapMux busca `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh` y `powershell` en `PATH`, y añade su shell predeterminado. Lo hace una sola vez y conserva el resultado hasta que se reinicia.
+LeapMux busca `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh` y `powershell` en `PATH`, y añade su shell predeterminado. Lo hace una sola vez y conserva el resultado hasta que se reinicie.
 
 - **Un shell que acaba de instalar:** Reinicie LeapMux en esa máquina. Esto finaliza sus shells en ejecución y los turnos de sus agentes.
 - **Otro shell:** Asigne a `LEAPMUX_DEFAULT_SHELL` el nombre o la ruta del shell en el entorno del proceso que ejecuta LeapMux.

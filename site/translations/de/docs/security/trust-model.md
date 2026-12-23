@@ -36,7 +36,7 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Das **kann** der Hub sehen | Das kann der Hub **nicht** sehen |
 | --- | --- |
 | Ihren Benutzernamen, Ihren Anzeigenamen, Ihre E-Mail-Adresse und den Hash Ihres Passworts | Ihre Chats mit Agents: Prompts, Antworten, Tool-Aufrufe und deren Ergebnisse |
-| Ihre Anmeldungen: die Zeit, die IP-Adresse und den Browser oder die App | Was Sie in ein Terminal eingeben, und dessen Ausgabe |
+| Ihre Anmeldungen: den Zeitpunkt, die IP-Adresse und den Browser oder die App | Was Sie in ein Terminal eingeben, und dessen Ausgabe |
 | Ihre Passkeys (öffentlicher Teil), verknüpfte Anmeldeanbieter, verbundene Apps und deren Berechtigungen | Den Inhalt von Dateien und Diffs |
 | Die Titel Ihrer Workspaces | Die Titel von Tabs sowie die Namen, Pfade und Branches Ihrer Repositorys |
 | Ihr Layout: den Typ, die Position und den Worker jedes Tabs sowie die Größe von Tiles und Fenstern | Die Seiten in Ihren Browser-Tabs |
@@ -61,7 +61,7 @@ Der Worker kann nicht prüfen, wer einen Kanal öffnet. Der Hub meldet Sie an un
 - **Gestohlene Sitzungen oder Zugangsdaten.** Wer das Sitzungs-Cookie Ihres Browsers oder die Datei mit den Zugangsdaten des Befehls `leapmux` kopiert, kann in Ihrem Namen handeln, bis Sie [diesen Zugriff beenden](/docs/security/end-access/).
 - **Personen mit Zugang zum Rechner des Workers.** Der Worker speichert Ihre Unterhaltungen und Terminalausgaben in einer [Datei ohne Verschlüsselung](/docs/security/encryption-and-data/#on-a-worker).
 
-LeapMux Desktop und der Befehl `leapmux` beseitigen eines dieser Risiken. Sie führen den Code aus, den Sie installiert haben. Ein Hub kann ihnen daher keinen veränderten Code senden. Die anderen Risiken bleiben bestehen.
+LeapMux Desktop und der Befehl `leapmux` beseitigen eines dieser Risiken. Beide führen den Code aus, den Sie installiert haben. Ein Hub kann ihnen daher keinen veränderten Code senden. Die anderen Risiken bleiben bestehen.
 
 ### Was der Schlüssel eines Workers beweist {#what-the-key-of-a-worker-proves}
 
@@ -96,10 +96,10 @@ Der erste Befehl sorgt dafür, dass `sudo` ein zuvor eingegebenes Passwort vergi
 In einem Agent- oder Terminal-Tab benötigt der Befehl `leapmux` keine Anmeldung. Der Worker besitzt ein einziges Delegierungstoken für alle seine Tabs und verwendet es für diese Befehle. Dieses Token handelt für den Besitzer des Workers:
 
 - **Es erreicht** alle Workspaces des Besitzers sowie die Agents, Terminals, Dateien und Browser-Tabs auf **jedem** Worker des Besitzers.
-- **Es kann nicht** den Hub verwalten, das Passwort oder das Profil des Kontos ändern, einen Worker registrieren oder abmelden, Entwicklertools einrichten oder einen Workspace erstellen, umbenennen, archivieren oder löschen.
+- **Es kann Folgendes nicht:** den Hub verwalten, das Passwort oder das Profil des Kontos ändern, einen Worker registrieren oder abmelden, Entwicklertools einrichten oder einen Workspace erstellen, umbenennen, archivieren oder löschen.
 - **Es wird ungültig,** wenn der letzte Agent oder das letzte Terminal auf dem Worker geschlossen wird, oder {{< duration access-token >}}, nachdem der Worker es zuletzt erneuert hat. Nachdem Sie diesen Worker abgemeldet haben, erreicht das Token keinen anderen Worker, und niemand kann es erneuern.
 
-Diese Grenzen verhindern Versehen. Ein bösartiges Programm halten sie nicht auf, denn es kann eine Anmeldung verwenden, die Sie auf dem Rechner gespeichert haben. Führen Sie `leapmux auth login` mit `admin:`-Berechtigungen daher nicht unter einem Betriebssystemkonto aus, unter dem auch Agents laufen.
+Diese Grenzen schützen vor Versehen. Ein bösartiges Programm halten sie nicht auf, denn es kann eine Anmeldung verwenden, die Sie auf dem Rechner gespeichert haben. Führen Sie `leapmux auth login` mit `admin:`-Berechtigungen daher nicht unter einem Betriebssystemkonto aus, unter dem auch Agents laufen.
 
 Wenn zwei Projekte einander nicht erreichen dürfen, geben Sie jedem ein eigenes LeapMux-Konto und einen eigenen Worker unter einem eigenen Betriebssystemkonto.
 
@@ -107,12 +107,12 @@ Wenn zwei Projekte einander nicht erreichen dürfen, geben Sie jedem ein eigenes
 
 Im Solo-Modus laufen der Hub und ein Worker auf Ihrem Computer, und ein einziges Konto mit dem Namen `solo` besitzt alles.
 
-- **Programme Ihres Betriebssystemkontos benötigen keine Anmeldung.** Sie verbinden sich über einen lokalen Socket, und LeapMux prüft, ob die Gegenseite unter demselben Konto läuft. Jedes dieser Programme ist ein vollwertiger Administrator von LeapMux.
+- **Programme Ihres Betriebssystemkontos benötigen keine Anmeldung.** Diese Programme verbinden sich über einen lokalen Socket, und LeapMux prüft, ob die Gegenseite unter demselben Konto läuft. Jedes dieser Programme ist ein vollwertiger Administrator von LeapMux.
 - **Niemand kann LeapMux Desktop über das Netzwerk erreichen,** bis Sie unter **Preferences → Administration → Network Access** eine Adresse hinzufügen. `leapmux up` lauscht auf `127.0.0.1:4327`. Diese Adresse können nur Programme auf demselben Computer erreichen.
 - **Ein Webbrowser benötigt immer das Passwort.** Das gilt auch auf demselben Computer.
 
 {{< callout type="warning" >}}
-Solange das Konto `solo` kein Passwort hat, können alle, die den Port erreichen, das Passwort festlegen und Ihr LeapMux übernehmen. Legen Sie das Passwort fest, bevor Sie eine Adresse hinzufügen, die andere Computer erreichen können.
+Solange das Konto `solo` kein Passwort hat, können alle, die den Port erreichen, das Passwort festlegen und Ihre LeapMux-Instanz übernehmen. Legen Sie das Passwort fest, bevor Sie eine Adresse hinzufügen, die andere Computer erreichen können.
 {{< /callout >}}
 
 Wenn eine andere Person das Passwort zuerst festgelegt hat, ersetzen Sie es auf dem Computer, auf dem LeapMux läuft. Dadurch wird jeder Browser abgemeldet. Öffnen Sie in LeapMux Desktop **Preferences → Account** und klicken Sie auf **Change Password**. Bei `leapmux up` verwenden Sie [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).
@@ -128,13 +128,13 @@ LeapMux prüft zwei Identitäten, und keine ersetzt die andere:
 - **Der SSH-Host-Schlüssel** beweist, dass das Gateway mit dem richtigen Rechner kommuniziert. OpenSSH prüft ihn anhand von `known_hosts`. LeapMux zeigt Ihnen einen neuen Schlüssel zuerst an und lehnt einen geänderten Schlüssel ab. Die SSH-Konfiguration des Gateway-Kontos kann diese Prüfung ausschalten. Siehe [Host-Schlüssel](/docs/machines/ssh-options/#host-keys).
 - **Der Schlüssel des Workers** beweist, dass Ihre App über den Hub mit dem richtigen Worker kommuniziert.
 
-Ein Gateway bringt ein zusätzliches Risiko mit sich. Ein kompromittierter Hub kann in Ihrem Namen handeln. Er kann Ihr Gateway daher auch auffordern, sich mit den SSH-Schlüsseln seines Kontos mit anderen Rechnern zu verbinden. LeapMux selbst akzeptiert keine SSH-Option, die einen Befehl ausführt, und leitet Ihren SSH-Agent nicht weiter, es sei denn, Sie schalten das ein. OpenSSH liest jedoch weiterhin die Datei `~/.ssh/config` des Kontos, und diese Datei kann Befehle ausführen, zum Beispiel mit `ProxyCommand`.
+Ein Gateway bringt ein zusätzliches Risiko mit sich. Ein kompromittierter Hub kann in Ihrem Namen handeln. Er kann Ihr Gateway daher auch auffordern, mit den SSH-Schlüsseln seines Kontos Verbindungen zu anderen Rechnern aufzubauen. LeapMux selbst akzeptiert keine SSH-Option, die einen Befehl ausführt, und leitet Ihren SSH-Agent nicht weiter, es sei denn, Sie schalten das ein. OpenSSH liest jedoch weiterhin die Datei `~/.ssh/config` des Kontos, und diese Datei kann Befehle ausführen, zum Beispiel mit `ProxyCommand`.
 
 Schalten Sie das Gateway auf einem Worker, der sich mit keinem anderen Rechner verbindet, mit `--ssh-enabled=false` aus. Siehe [SSH-Verbindungen steuern](/docs/self-hosting/managing-workers/#control-ssh-connections).
 
 ## Inhalte, die nicht von Ihnen stammen {#content-that-you-did-not-write}
 
-- **Git-Repositorys.** Git kann Programme ausführen, die die Datei `.git/config` eines Repositorys festlegt. Wenn LeapMux ein Repository liest, schaltet es den Dateisystemmonitor und die externen Diff-Programme aus. Filter schaltet es nicht aus, und Agents und Terminals führen Git ohne diesen Schutz aus. Öffnen Sie daher keinen Repository-Ordner, den Sie als Archivdatei von jemandem erhalten haben, dem Sie nicht vertrauen. Ein normales `git clone` kopiert diese Datei nicht.
+- **Git-Repositorys.** Git kann Programme ausführen, die in der Datei `.git/config` eines Repositorys festgelegt sind. Wenn LeapMux ein Repository liest, schaltet es den Dateisystemmonitor und die externen Diff-Programme aus. Filter schaltet es nicht aus, und Agents und Terminals führen Git ohne diesen Schutz aus. Öffnen Sie daher keinen Repository-Ordner, den Sie als Archivdatei von jemandem erhalten haben, dem Sie nicht vertrauen. Ein normales `git clone` kopiert diese Datei nicht.
 - **HTML-Artifacts.** LeapMux zeigt ein HTML-Artifact ohne dessen Skripte an. Wenn Sie auf **Run Preview** klicken, läuft das Skript isoliert, ohne Zugriff auf das Netzwerk, Ihre Dateien oder LeapMux. Die Seite [Artifacts](/docs/workspace/artifacts/) beschreibt die Vorschau.
 - **Webseiten.** Ein Browser-Tab läuft auf dem Rechner des Workers und erreicht das Netzwerk dieses Rechners. Wenn Sie sich dort anmelden, kann ein Agent lesen, was Sie senden, auch [das Passwort](/docs/workspace/browser/#sign-in-for-an-agent).
 

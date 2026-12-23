@@ -41,7 +41,7 @@ Um novo login substitui o login salvo para o mesmo Hub, junto com as permissões
 
    O primeiro comando de administração abre o navegador mais uma vez, porque a administração exige [elevação](/docs/security/authentication/#why-leapmux-asks-for-your-password-again). Clique em **Verify** nele. Em seguida, o comando exibe a lista de contas.
 
-Em um computador sem navegador, adicione `--device-code` à etapa 2. Com essa opção, o comando exibe um endereço e um código para um navegador em outro dispositivo.
+Em um computador sem navegador, adicione `--device-code` à etapa 2. Com essa opção, o comando exibe um endereço e um código para você usar no navegador de outro dispositivo.
 
 O restante desta página usa `leapmux admin`. Se você criou o segundo comando, use `leapmux-admin admin`.
 
@@ -80,7 +80,7 @@ O comando solicita uma senha. Informe essa senha à pessoa e peça que ela a alt
 - Se o Hub envia e-mails, adicione `--email-verified` quando você souber que o endereço está correto. Caso contrário, a pessoa precisará confirmá-lo no primeiro login.
 - Para criar outro administrador, adicione `--admin`.
 
-As pessoas também podem fazer login com um [provedor](/docs/self-hosting/sign-in-providers/), como o GitHub, em vez dessa senha.
+As pessoas também podem fazer login com um [provedor](/docs/self-hosting/sign-in-providers/), como o GitHub, em vez de usar essa senha.
 
 ## Alterar uma conta {#change-an-account}
 
@@ -117,7 +117,7 @@ O comando solicita a nova senha. Os Workers da pessoa continuam conectados, porq
 | Cancelar uma chave de registro não utilizada | `leapmux admin worker reg-key revoke <key>` |
 | Excluir uma conta | `leapmux admin user delete alice` |
 
-Encontre o ID com o comando `list` do mesmo grupo, por exemplo `leapmux admin session list --user alice`.
+Encontre o ID com o comando `list` do mesmo grupo, por exemplo, `leapmux admin session list --user alice`.
 
 O `user delete` também exclui os workspaces da pessoa e remove do Hub todos os Workers dela. Os arquivos nessas máquinas são mantidos. Para excluir um administrador, adicione `--force`.
 
@@ -127,16 +127,16 @@ Em caso de roubo, siga as instruções de [Um dispositivo foi roubado](/docs/sec
 
 Um script, como um job de CI, não pode fazer login com um navegador. Um administrador emite um token para ele com `leapmux admin api-token issue`.
 
-A seção [Criar um token](/docs/guides/run-in-ci/#1-create-a-token), em “Rodar agentes a partir da CI”, contém os comandos. Eles funcionam para qualquer script quando você altera a conta, o nome e as permissões. Eles usam um login próprio, porque o `leapmux-admin` tem somente permissões `admin:`, e um login não pode emitir um token que permita mais do que ele próprio.
+A seção [Criar um token](/docs/guides/run-in-ci/#1-create-a-token), em “Rodar agentes a partir da CI”, contém os comandos. Eles funcionam para qualquer script quando você altera a conta, o nome e as permissões. Esses comandos usam um login próprio, porque o `leapmux-admin` tem somente permissões `admin:`, e um login não pode emitir um token que permita mais do que ele próprio.
 
 Estas regras se aplicam:
 
 - **Conta:** Um token acessa somente os Workers e os workspaces da própria conta. Uma conta nova, como `ci-bot`, não tem nenhum Worker, portanto o token dela não acessa nada. Primeiro, registre um Worker com essa conta.
-- **Validade:** Sempre defina `--ttl`, o tempo de validade em segundos. O token não se renova sozinho. Uma nova senha para a conta o encerra. Sem `--ttl`, ele é válido pelo tempo que ainda resta ao seu próprio login, até o máximo de {{< duration absolute-cap >}}. Somente no modo Solo, um token sem `--ttl` funciona por {{< duration access-token >}} e tem um token de atualização para a [API OAuth](/docs/reference/oauth-api/#refresh-a-token).
-- **Permissões:** Permita somente o que o script precisa. A página [Autorização de aplicativos](/docs/self-hosting/app-authorization/) explica cada permissão. Sem `--scope`, o token recebe tudo, exceto as permissões `admin:` e `worker:setup`.
+- **Validade:** Sempre defina `--ttl`, o tempo de validade em segundos. O token não se renova sozinho. Uma nova senha para a conta o encerra. Sem `--ttl`, ele é válido pelo tempo que ainda resta ao seu próprio login, até o máximo de {{< duration absolute-cap >}}. Somente no modo Solo, um token sem `--ttl` é válido por {{< duration access-token >}} e tem um token de atualização para a [API OAuth](/docs/reference/oauth-api/#refresh-a-token).
+- **Permissões:** Permita somente aquilo de que o script precisa. A página [Autorização de aplicativos](/docs/self-hosting/app-authorization/) explica cada permissão. Sem `--scope`, o token recebe tudo, exceto as permissões `admin:` e `worker:setup`.
 - **Uso:** O script faz login com `leapmux auth login --hub <url> --with-token`. Esse comando lê o token da entrada padrão.
 - **Encerramento:** O script não deve rodar `leapmux auth logout`, porque isso encerra o token no Hub.
-- **Administração:** Não planeje usar comandos `leapmux admin` em um script. Eles exigem elevação, e uma pessoa precisa confirmá-la em um navegador. O Hub recusa [seis deles](/docs/security/authentication/#elevation-on-the-command-line) para qualquer token de serviço.
+- **Administração:** Não conte com comandos `leapmux admin` em um script. Eles exigem elevação, e uma pessoa precisa confirmá-la em um navegador. O Hub recusa [seis deles](/docs/security/authentication/#elevation-on-the-command-line) para qualquer token de serviço.
 
 Quando o Hub pode enviar e-mails, o proprietário da conta recebe uma mensagem sobre cada novo token.
 
@@ -175,7 +175,7 @@ O `set` não ativa um limite que você desativou. Para isso, use `leapmux admin 
 
 ## Páginas relacionadas {#related}
 
-- [`leapmux admin`](/docs/reference/commands/admin/) lista todos os comandos e opções.
-- [Recuperar o acesso](/docs/self-hosting/recover/) funciona sem um Hub em execução.
-- [Login e elevação](/docs/security/authentication/) explica por que um comando abre o navegador.
-- [Gerenciar Workers](/docs/self-hosting/managing-workers/) mostra como registrar um Worker a partir de um script e como remover um Worker.
+- A página [`leapmux admin`](/docs/reference/commands/admin/) lista todos os comandos e opções.
+- A página [Recuperar o acesso](/docs/self-hosting/recover/) mostra comandos que funcionam sem um Hub em execução.
+- A página [Login e elevação](/docs/security/authentication/) explica por que um comando abre o navegador.
+- A página [Gerenciar Workers](/docs/self-hosting/managing-workers/) mostra como registrar um Worker a partir de um script e como remover um Worker.

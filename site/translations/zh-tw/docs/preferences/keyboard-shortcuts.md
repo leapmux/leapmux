@@ -1,6 +1,6 @@
 ---
 title: "鍵盤快速鍵"
-description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏覽器保留給自己使用的按鍵、傳送訊息的按鍵，以及變更快速鍵的方式。"
+description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏覽器保留的按鍵、傳送訊息的按鍵，以及變更快速鍵的方式。"
 type: docs
 weight: 2
 llms_full: false
@@ -9,9 +9,9 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
 
-## 優先學會這些快速鍵 {#learn-these-first}
+## 先學會這些快速鍵 {#learn-these-first}
 
-| 若要執行此動作 | macOS | Windows / Linux |
+| 動作 | macOS | Windows / Linux |
 | --- | --- | --- |
 | 開啟新的代理程式 | `⌘N` | `Ctrl+N` |
 | 開啟新的終端機 | `⌘T` | `Ctrl+T` |
@@ -22,7 +22,7 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 
 在 macOS 上，`⌘` 是 Command，`⇧` 是 Shift，`⌥` 是 Option，`⌃` 是 Control。
 
-## 網頁瀏覽器保留給自己使用的按鍵 {#keys-that-a-web-browser-keeps-for-itself}
+## 網頁瀏覽器保留的按鍵 {#keys-that-a-web-browser-keeps-for-itself}
 
 在網頁瀏覽器中使用 LeapMux 時，瀏覽器會自行處理某些按鍵，一律不會傳遞給 LeapMux。確切的按鍵取決於瀏覽器。Chrome 與 Edge 會保留下列所有按鍵：
 
@@ -111,7 +111,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | 開啟分頁，並讓 launcher 保持開啟 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 適用於代理程式與終端機。分頁會在背景開啟。 |
 | 在終端機的第一個命令中換行 | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab（重新整理新分頁） | `⌘R` 或 `F5` | `Ctrl+R` 或 `F5` | 更新機器、代理程式、模型、分支與檔案。 |
-| Toggle Launcher Full View（切換 launcher 完整檢視） | `⇧⌘F` | `Ctrl+Shift+F` | 放大小型 tile 中的 launcher。 |
+| Toggle Launcher Full View（切換 launcher 完整檢視） | `⇧⌘F` | `Ctrl+Shift+F` | 將小型 tile 中的 launcher 放大。 |
 | 關閉 launcher | `Esc` | `Esc` | 如果您已輸入內容，LeapMux 會顯示 **Undo** 幾秒鐘。 |
 
 ### 版面配置與檢視 {#layout-and-view}
@@ -195,7 +195,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | --- | --- | --- |
 | 任何文字 | `⌘E` / `Ctrl+E` | 啟用或停用行內程式碼格式。 |
 | 清單項目、引用或程式碼區塊 | `Tab`、`Shift+Tab` | 增加或減少一層縮排。 |
-| 標題 | `Tab`、`Shift+Tab` | 將標題縮小或放大一個層級。 |
+| 標題 | `Tab`、`Shift+Tab` | 將標題降低或提高一個層級。 |
 | 一般段落 | `Tab` | 將段落轉換為標題。 |
 | 一般段落 | `Shift+Tab` | 在代理程式支援時，啟用或停用 Plan 模式。 |
 | 引用的開頭 | `Backspace` | 移除引用格式並保留文字。 |
@@ -212,7 +212,7 @@ LeapMux 會立即儲存新的快速鍵，並套用到您帳號的所有裝置。
 {{< screenshot src="preferences-keyboard-shortcuts" alt="Preferences 的 Keyboard Shortcuts 類別：包含 Command、Binding 與 Source 欄的表格" caption="按一下 Binding 欄中的按鍵可加以變更，按一下旁邊的 × 可移除按鍵，按一下 + 則可新增其他按鍵。" >}}
 
 - **若要新增第二個按鍵：**\ 按一下最後一個按鍵後方的 **+**，然後按下新的組合。命令會保留其他按鍵。
-- **當命令有兩個按鍵時：**\ 每個按鍵都有自己的按鈕。新的按鍵只會取代您按一下的那個按鍵。
+- **當命令有兩個按鍵時：**\ 每個按鍵都有自己的按鈕。新的按鍵只會取代您點選的那個按鍵。
 - **若要移除按鍵：**\ 按一下按鍵旁的 **×**。命令的其他按鍵會保留。沒有按鍵的命令會顯示「Unbound」。按一下該按鈕，即可重新為命令指定按鍵。
 - **若要恢復預設值：**\ 按一下該列中的 **Reset**。命令會恢復所有預設按鍵。
 - **當其他命令已使用該組合時：**\ LeapMux 會拒絕該組合，並顯示已使用該組合的命令，但只有在兩個命令具有相同的[條件](#limit-a-shortcut-to-one-situation)時才會如此。如果條件不同，LeapMux 會接受該組合，而該按鍵仍可能執行另一個命令。在這種情況下，請選擇其他組合。
@@ -239,7 +239,7 @@ leapmux settings set keybindings '[
 
 - `command` 是[下方表格](#command-ids)中的 ID。
 - `key` 包含按鍵組合。`$mod` 在 macOS 上是 Command，在 Windows 與 Linux 上是 Ctrl。連續按鍵的兩個步驟以空格分隔。請在 1 秒內按下第二個步驟的按鍵。
-- 一個命令的項目會取代其所有預設按鍵。請為該命令必須具有的每個按鍵撰寫一個項目，包括您要保留的預設按鍵。只有一個 `key` 為空的項目時，該命令就沒有按鍵。
+- 一個命令的項目會取代其所有預設按鍵。請為該命令必須具有的每個按鍵撰寫一個項目，包括您要保留的預設按鍵。如果寫入一個 `key` 為空的項目，該命令就沒有按鍵。
 
 字母請以小寫撰寫，下列按鍵則以名稱撰寫：`Comma`、`Backslash`、`BracketLeft`、`BracketRight`、`ArrowUp`、`PageUp`、代表數字鍵台數字的 `Numpad0`，以及代表 `Esc` 下方按鍵的 `grave`。清單最多可包含 200 個項目。LeapMux 會忽略 `Escape` 的項目。
 
@@ -280,7 +280,7 @@ leapmux settings set keybindings '[
 
 ## 如果快速鍵沒有作用，或意外執行 {#if-a-shortcut-does-nothing-or-runs-by-accident}
 
-- **網頁瀏覽器攔截了按鍵。**\ 請參閱[網頁瀏覽器保留給自己使用的按鍵](#keys-that-a-web-browser-keeps-for-itself)。
+- **網頁瀏覽器攔截了按鍵。**\ 請參閱[網頁瀏覽器保留的按鍵](#keys-that-a-web-browser-keeps-for-itself)。
 - **您按下了 `AltGr`。**\ `AltGr` 用來輸入字元（例如 `€`），因此 LeapMux 不會以此按鍵執行任何快速鍵。若要使用包含 `Ctrl+Alt` 的快速鍵，請按 `Ctrl` 與左側的 `Alt` 鍵。
 - **輸入法正在使用中。**\ 在您以輸入法組字（中文、日文、韓文或其他文字）時，LeapMux 不會執行任何快速鍵。用來確認文字的 `Enter` 不會傳送訊息。
 
@@ -289,5 +289,5 @@ leapmux settings set keybindings '[
 ## 相關頁面 {#related}
 
 - 如需其他所有設定的清單，請參閱[偏好設定](/docs/preferences/settings/)。
-- 如需代理程式工作時訊息會如何處理的說明，請參閱[訊息的排隊、排程與引導](/docs/agents/input-queue/)。
+- 若要了解代理程式工作時訊息會如何處理，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。
 - 如需 Quake 終端機的說明，請參閱[終端機](/docs/workspace/terminals/)。

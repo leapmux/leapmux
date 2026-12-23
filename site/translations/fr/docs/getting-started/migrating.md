@@ -34,7 +34,7 @@ Appuyez sur `⌥⌘N` / `Ctrl+Alt+N`, ou ouvrez le menu **`⋯`** à côté de *
 
 ### Arrêter l’agent dans tmux {#end-the-agent-in-tmux}
 
-Laissez l’agent terminer son tour, puis quittez-le dans `tmux`. L’agent conserve la conversation sur le disque. N’exécutez pas une même conversation dans deux programmes en même temps, car cela peut l’endommager.
+Laissez l’agent terminer son tour, puis quittez-le dans `tmux`. L’agent conserve la conversation sur le disque. N’utilisez pas une même conversation dans deux programmes en même temps, car cela peut l’endommager.
 
 ### Poursuivre la conversation dans LeapMux {#continue-the-conversation-in-leapmux}
 
@@ -84,7 +84,7 @@ Lorsque vous vous détachez d’une session, le serveur `tmux` laisse vos progra
 | Remonter dans l’affichage | `prefix [` | Faites défiler l’affichage, ou appuyez sur `⌥PageUp` / `Alt+PageUp` | `leapmux terminal read <terminal> --scrollback` |
 | Fermer un volet | `prefix x` | `⌘W` / `Ctrl+W` | `leapmux tab close <tab>` |
 | Ouvrir brièvement un shell | `tmux display-popup` | ``⌃` `` / ``Ctrl+` `` | `leapmux terminal quake open` |
-| Trouver le volet qui requiert votre attention | Une marque de signal (bell) sur la fenêtre | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
+| Trouver le volet qui requiert votre attention | Un indicateur de sonnerie (bell) sur la fenêtre | `⇧⌘A` / `Ctrl+Shift+A` | `leapmux tree --attention` |
 
 Un navigateur web se réserve certains de ces raccourcis, comme celui qui ouvre un nouvel onglet. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) les répertorie tous et indique comment en modifier un.
 
@@ -94,7 +94,7 @@ Certains éléments de `tmux` n’ont pas d’équivalent dans LeapMux :
 
 - LeapMux n’a pas de touche de préfixe et ne lit pas `.tmux.conf`.
 - Une tile n’a pas de zoom. Appuyez sur `⇧⌘O` / `Ctrl+Shift+O` pour afficher un onglet dans une fenêtre flottante, au-dessus des tiles.
-- Vous ne pouvez pas saisir du texte dans plusieurs terminaux à la fois.
+- Vous ne pouvez pas saisir de texte dans plusieurs terminaux à la fois.
 
 ## Remplacer vos scripts {#replace-your-scripts}
 

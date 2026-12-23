@@ -3,7 +3,7 @@ title: "作为服务运行"
 description: "在 macOS、Linux 或 Windows 的后台运行 LeapMux：设置登录时或开机时启动，查看状态和日志，更改设置，以及移动数据。"
 type: docs
 weight: 3
-source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
+source_blob: b7b314ecea626ca65f07c9259a38a77da341e5c9
 ---
 
 `leapmux daemon <mode> start` 会将 LeapMux 安装为操作系统的后台服务并启动它。之后可以关闭终端，LeapMux 会继续运行。本页介绍如何启动、检查、更改和移动这样的服务。
@@ -13,7 +13,7 @@ source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ## 启动 LeapMux {#start-leapmux}
 
 {{< callout type="warning" >}}
-不要在 `leapmux` 前面添加 `sudo`，也不要以 `root` 身份操作。服务以启动它的账户运行。如果以 `root` 身份运行，所有智能体和所有终端都将拥有该机器的全部权限。对于需要 `sudo` 的步骤，LeapMux 会自行调用它。
+不要在 `leapmux` 前面添加 `sudo`，也不要以 `root` 身份操作。服务以启动它的账户运行。如果以 `root` 身份运行，所有智能体和所有终端都将拥有该机器的全部权限。LeapMux 会在需要的步骤中自行调用 `sudo`。
 {{< /callout >}}
 
 1. 使用拥有代码或 Hub 的账户登录操作系统。
@@ -63,7 +63,7 @@ Worker 在连接到其 Hub 之前就已准备就绪。`leapmux daemon worker sta
 leapmux daemon hub start --startup=boot
 ```
 
-锁定屏幕或断开远程桌面不会停止以“登录时启动”方式运行的服务。
+选择“登录时启动”时，即使锁定屏幕或断开远程桌面连接，LeapMux 也会继续运行。
 
 在 Windows 上，LeapMux 会要求输入您的 Windows 账户密码，因为 Windows 需要该密码才能在后台启动 LeapMux。LeapMux 将密码提供给 Windows，而不会保存它。Windows 也可能要求管理员权限。
 
@@ -97,7 +97,7 @@ leapmux daemon hub status
 leapmux daemon hub logs -n 200
 ```
 
-`logs` 输出本次启动的最后若干行日志，默认为 100 行。如果 LeapMux 没有运行，则输出上次启动的日志。较早的日志位于 `~/.local/state/leapmux/<mode>/logs/`，每次启动对应一个文件。LeapMux 保留本次启动以及之前十次启动的日志。每次启动最多保留 12 MiB，因此连续运行数月的 Hub 会丢失最早的日志行。
+`logs` 输出本次启动的最后若干行日志，默认为 100 行。如果 LeapMux 没有运行，则输出上次启动的日志。较早的日志位于 `~/.local/state/leapmux/<mode>/logs/`，每次启动对应一个文件。LeapMux 保留本次启动以及之前 10 次启动的日志。每次启动最多保留 12 MiB，因此连续运行数月的 Hub 会丢失最早的日志行。
 
 ## 崩溃之后 {#after-a-crash}
 
@@ -127,7 +127,7 @@ leapmux daemon hub restart
 
 - 已保存的标志优先于配置文件，下次开机时也是如此。请优先使用配置文件，以便在一处找到所有选项。
 - `--listen` 的每个新值都会替换已保存的整个列表。
-- LeapMux 会显示对服务的每项更改，并在应用前进行询问。
+- LeapMux 会显示对服务的每项更改，并在应用前向您确认。
 
 ## 为服务提供环境变量 {#give-the-service-environment-variables}
 
@@ -163,7 +163,7 @@ LeapMux 每次启动时都会读取该文件，因此以后更改时只需重启
 leapmux daemon worker start --startup=boot --yes
 ```
 
-- `--yes` 表示同意安装服务。它不会向 `sudo` 或 Windows 提供密码。密码必须由人输入，例如通过 `ssh -t`。
+- `--yes` 用于确认安装服务。它不会向 `sudo` 或 Windows 提供密码。密码必须手动输入，例如通过 `ssh -t`。
 - `--timeout` 更改命令的等待时间。默认情况下，`start` 为 1 分钟，`stop` 为 3 分钟，`restart` 为 4 分钟，`status` 为 3 秒。超过该时间后，LeapMux 仍可能继续启动或停止。请先运行 `status`，然后再重试。
 - 如果关闭过程超过 3 分钟，操作系统会强制终止 LeapMux。
 
@@ -224,5 +224,5 @@ leapmux daemon hub status --config ~/.config/leapmux/hub/test.yaml
 
 ## 相关页面 {#related}
 
-- [升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)：安装新版本、保存数据或移除 LeapMux。
-- [您的机器（Worker）](/docs/machines/workers/)：从应用中停止或重启 Worker。
+- [升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)：安装新版本、保存数据或卸载 LeapMux。
+- [您的机器（Worker）](/docs/machines/workers/)：在应用中停止或重启 Worker。

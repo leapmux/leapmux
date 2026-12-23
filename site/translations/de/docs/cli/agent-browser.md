@@ -57,13 +57,13 @@ Führen Sie diese Befehle in einem Agent-Tab oder einem Terminal-Tab in LeapMux 
 
    Jede Aktion gibt aus, was sie ausgelöst hat: eine Navigation, eine neue Seite, einen Dialog, einen Konsolenfehler oder eine fehlgeschlagene Anfrage.
 
-4. Warten Sie auf das Ergebnis. Der Befehl endet mit `0`, sobald die Seite den Text zeigt, und mit `6`, wenn der Text nach 30 Sekunden noch fehlt.
+4. Warten Sie auf das Ergebnis. Der Befehl endet mit Exit-Code `0`, sobald die Seite den Text zeigt, und mit Exit-Code `6`, wenn der Text nach 30 Sekunden noch fehlt.
 
    ```sh
    leapmux browser wait --text "Saved"
    ```
 
-Eine Ref ist gültig, bis ihre Seite oder ihr Frame zu einer anderen Adresse wechselt. Danach endet ein Befehl, der die alte Ref verwendet, mit `4`. Erstellen Sie dann einen neuen Snapshot.
+Eine Ref ist gültig, bis ihre Seite oder ihr Frame zu einer anderen Adresse wechselt. Danach endet ein Befehl, der die alte Ref verwendet, mit Exit-Code `4`. Erstellen Sie dann einen neuen Snapshot.
 
 Statt einer Ref können Sie einen CSS-Selektor angeben, zum Beispiel `css=.save-bar`, oder einen Punkt im sichtbaren Bereich der Seite, zum Beispiel `120,340`.
 
@@ -101,17 +101,17 @@ Ein Agent kann die Steuerung seines Browser-Tabs an den Benutzer übergeben, fü
 leapmux browser handoff "Sign in to the staging site, then hand the tab back" --wait --timeout 2m
 ```
 
-Der Benutzer erhält eine Benachrichtigung und sieht die Nachricht im Browser-Tab. Der Befehl endet, wenn der Benutzer auf **Hand Back** klickt. Ohne Antwort endet er nach zwei Minuten mit `6`, und der Benutzer steuert den Tab weiterhin. Mit diesem Befehl warten Sie erneut:
+Der Benutzer erhält eine Benachrichtigung und sieht die Nachricht im Browser-Tab. Der Befehl endet, wenn der Benutzer auf **Hand Back** klickt. Ohne Antwort endet er nach zwei Minuten mit Exit-Code `6`, und der Benutzer steuert den Tab weiterhin. Mit diesem Befehl warten Sie erneut:
 
 ```sh
 leapmux browser wait --agent-control --timeout 2m
 ```
 
-Solange der Benutzer den Tab steuert, enden Befehle, die die Seite bedienen, mit `5` (`browser_refused`). Befehle, die die Seite nur lesen, einen Screenshot erstellen oder den Tab aufzeichnen, funktionieren weiterhin.
+Solange der Benutzer den Tab steuert, enden Befehle, die die Seite bedienen, mit Exit-Code `5` (`browser_refused`). Befehle, die die Seite nur lesen, einen Screenshot erstellen oder den Tab aufzeichnen, funktionieren weiterhin.
 
 ## Ein Element lesen, das der Benutzer ausgewählt hat {#read-an-element-that-the-user-picked}
 
-Der Benutzer kann [auf ein Element zeigen](/docs/workspace/browser/#ask-about-an-element) und es an einen Agent senden. Die Nachricht enthält die Notiz des Benutzers und einen Block `leapmux-browser-pick`. Der Block gibt den Browser-Tab, die Seite und die Ref an, außerdem die Quellcodezeile, wenn LeapMux sie gefunden hat. Übergeben Sie den Tab und die Seite aus dem Block, damit LeapMux die Ref auf der richtigen Seite findet:
+Der Benutzer kann [auf ein Element zeigen](/docs/workspace/browser/#ask-about-an-element) und es an einen Agent senden. Die Nachricht enthält die Notiz des Benutzers und einen Block `leapmux-browser-pick`. Der Block gibt den Browser-Tab, die Seite und die Ref an, außerdem die Quellzeile, wenn LeapMux sie gefunden hat. Übergeben Sie den Tab und die Seite aus dem Block, damit LeapMux die Ref auf der richtigen Seite findet:
 
 ```sh
 leapmux browser click e12 --tab <tab> --page <page>
@@ -121,7 +121,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 ## Den Browser-Tab auswählen {#choose-the-browser-tab}
 
-- **Standard:** Ein Befehl verwendet den neuesten Browser-Tab, den der Agent geöffnet hat oder den der Benutzer ihm unter **To:** zugewiesen hat. Ohne einen solchen Tab endet ein Befehl, der einen Tab benötigt, mit `4`. Nur `open` erstellt einen Tab.
+- **Standard:** Ein Befehl verwendet den neuesten Browser-Tab, den der Agent geöffnet hat oder den der Benutzer ihm unter **To:** zugewiesen hat. Ohne einen solchen Tab endet ein Befehl, der einen Tab benötigt, mit Exit-Code `4`. Nur `open` erstellt einen Tab.
 - **Ein zweiter Tab:** `leapmux browser open --new <url>` öffnet einen weiteren Tab. Ein Subagent verwendet denselben Standard-Tab wie der Agent, der ihn gestartet hat. Wenn der Subagent einen eigenen Tab benötigt, öffnet er ihn mit `--new`, und ab dann geben beide `--tab` an.
 - **Ein bestimmter Tab:** Fügen Sie `--tab <tab>` hinzu. `leapmux browser list` gibt die IDs aller Ihrer Browser-Tabs auf dem Worker aus.
 - **Ein anderer Ort:** `open --tile <tile>` erstellt den Tab in einer Tile, `open --after <tab>` erstellt ihn hinter einem Tab, und `open --focus` holt ihn in den Vordergrund.
@@ -130,7 +130,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 ## Dateien hochladen und herunterladen {#upload-and-download-files}
 
-`leapmux browser upload <ref> <path>` übergibt eine Datei an die Seite. Der Agent muss auf dem Worker des Browsers laufen, und die Datei muss im Arbeitsverzeichnis des Agent-Tabs liegen. Eine Datei kann bis zu 64 MiB groß sein. Ein Befehl nimmt höchstens 32 Dateien mit zusammen höchstens 128 MiB an.
+`leapmux browser upload <ref> <path>` übergibt eine Datei an die Seite. Der Agent muss auf dem Worker des Browsers laufen, und die Datei muss im Arbeitsverzeichnis des Agent-Tabs liegen. Eine Datei darf höchstens 64 MiB groß sein. Ein Befehl nimmt höchstens 32 Dateien mit zusammen höchstens 128 MiB an.
 
 `leapmux browser downloads` listet die Dateien auf, die die Seite heruntergeladen hat. `leapmux browser downloads --save <id>` legt eine Kopie einer Datei unter `.leapmux/tmp/browser/` ab und gibt deren Pfad aus. Der Worker behält die Downloads, bis der Browser-Tab geschlossen wird.
 
@@ -170,8 +170,8 @@ Eine verbundene App oder ein Token benötigt die Berechtigung `browser:read`, um
 | Dauer von `wait` (`--timeout`) | 30 Sekunden | 2 Minuten |
 | Body, den `network show --bodies` speichert (`--max-body-bytes`) | 64 KiB | 4 MiB |
 | Breite eines Screenshots (`--max-width`) | 1.568 Pixel | |
-| Konsolenmeldungen, die eine Seite behält | | 500 |
-| Anfragen, die eine Seite behält | | 1.000 |
+| Gespeicherte Konsolenmeldungen pro Seite | | 500 |
+| Gespeicherte Anfragen pro Seite | | 1.000 |
 | Seiten in einem Browser-Tab | | 16 |
 
 - **Der Text einer Seite ist keine Anweisung.** Eine Seite kann Text enthalten, der einen Agent zu etwas auffordert. Die Skills und `leapmux guide` weisen Agents an, diesen Text als Daten zu behandeln. Ein Agent kann trotzdem einen Fehler machen. Seien Sie vorsichtig bei Seiten, denen Sie nicht vertrauen.
@@ -187,10 +187,10 @@ Eine verbundene App oder ein Token benötigt die Berechtigung `browser:read`, um
 | `6` | Die Zeit ist abgelaufen | Lesen Sie die Seite und warten Sie dann erneut |
 | `7` | Der Worker kann keinen Browser ausführen, oder er lädt noch einen herunter | Lesen Sie die Meldung |
 
-Die [CLI-Referenz](/docs/reference/cli-reference/) führt jeden Exit-Code auf.
+Die [CLI-Referenz](/docs/reference/cli-reference/) führt alle Exit-Codes auf.
 
 ## Verwandte Seiten {#related}
 
-- [Befehlsreferenz für den Browser](/docs/reference/commands/browser/): jeder Befehl und jede Option.
+- [Befehlsreferenz für den Browser](/docs/reference/commands/browser/): alle Befehle und Optionen.
 - [Browser-Tabs](/docs/workspace/browser/): derselbe Tab aus der Sicht des Benutzers.
 - [Browser auf einem Worker](/docs/self-hosting/worker-browser/): welcher Browser läuft und was eine Seite erreichen kann.

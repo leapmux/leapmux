@@ -1,6 +1,6 @@
 ---
 title: "Comandos dentro de una pestaña"
-description: "Qué ofrece una pestaña de LeapMux a un agente o a un script (el comando leapmux, un inicio de sesión y una carpeta temporal) y qué no puede hacer."
+description: "Qué ofrece una pestaña de LeapMux a un agente o script (el comando leapmux, un inicio de sesión y una carpeta para archivos temporales) y qué no puede hacer."
 type: docs
 weight: 5
 source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
@@ -11,7 +11,7 @@ Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el co
 ## Qué ofrece una pestaña a un comando {#what-a-tab-gives-to-a-command}
 
 - **El comando:** `leapmux` y `lmx` están en el `PATH`, en la versión que corresponde a la máquina. Solo el `.AppImage` de LeapMux Desktop no los contiene.
-- **Un inicio de sesión:** El Worker tiene una sola credencial de la cuenta de usted para todas las pestañas de ese Worker. Da acceso a todos los workspaces y a todas las máquinas de usted, y no solo a esta pestaña. Deja de ser válida cuando se cierra el último agente o la última terminal del Worker.
+- **Un inicio de sesión:** El Worker tiene una sola credencial de la cuenta de usted para todas las pestañas de ese Worker. Da acceso a todos los workspaces y a todas las máquinas de esa cuenta, y no solo a esta pestaña. Deja de ser válida cuando se cierra el último agente o la última terminal del Worker.
 - **Valores predeterminados:** `self` es la propia pestaña. Un agente o una terminal nuevos se abren junto a ella, en la misma máquina y en la misma carpeta.
 - **Una carpeta para archivos temporales:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contiene su ruta.
 
@@ -30,12 +30,12 @@ Una [terminal Quake](/docs/workspace/terminals/#quake-terminal) pertenece a una 
 La credencial de las pestañas permite menos que el inicio de sesión de usted:
 
 - **Administración:** `leapmux admin` no se ejecuta en una pestaña.
-- **Workspaces:** Una pestaña no puede crear, cambiar de nombre, archivar ni eliminar un workspace.
+- **Workspaces:** Una pestaña no puede crear, renombrar, archivar ni eliminar un workspace.
 - **Su cuenta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` y `leapmux worker key` no usan la credencial de las pestañas. Funcionan donde LeapMux se ejecuta en modo Solo. En otra máquina, necesitan que ejecute en ella `leapmux auth login`. Después, los agentes de esa máquina también pueden usar este inicio de sesión.
 - **Otro Hub:** `leapmux browser`, `leapmux artifact publish` y `leapmux artifact revise` rechazan `--hub`, porque actúan en nombre de esta pestaña. Otros comandos con `--hub` usan el inicio de sesión de usted.
 - **Máquinas SSH:** Solo funcionan `leapmux ssh list` y `leapmux ssh get`. Un comando con `--ssh` puede usar las máquinas que ya están conectadas.
 - **Sus propias solicitudes:** Un agente no puede responder a sus propias preguntas ni a sus propias solicitudes de aprobación.
-- **La propia pestaña:** Una pestaña solo puede cerrarse o reiniciarse a sí misma con `--allow-self`.
+- **La propia pestaña:** Una pestaña puede cerrarse o reiniciarse a sí misma solo con `--allow-self`.
 
 La página [Modelo de confianza](/docs/security/trust-model/) explica a qué da acceso esta credencial.
 
@@ -67,11 +67,11 @@ El propio LeapMux usa estas carpetas:
 | --- | --- | --- |
 | `plans` | Una copia de cada plan de un agente | Sí |
 | `uploads` | Archivos adjuntos que LeapMux guarda para un agente | Sí |
-| `ledgers` | Notas que los agentes conservan durante una tarea larga | Sí |
+| `ledgers` | Notas que los agentes toman durante una tarea larga | Sí |
 | `tmp` | Archivos temporales | Sí |
 | `conf` | Nada por ahora. LeapMux la reserva para los ajustes que un equipo de trabajo incluye en sus commits. | No |
 
-LeapMux añade las cuatro primeras a `.git/info/exclude`, una lista de archivos ignorados que solo existe en su copia del repositorio. Su `.gitignore` no cambia.
+LeapMux añade las cuatro primeras a `.git/info/exclude`, una lista de archivos ignorados que existe solo en su copia del repositorio. Su `.gitignore` no cambia.
 
 ## Abrir pestañas hijas {#open-child-tabs}
 
@@ -89,7 +89,7 @@ Una pestaña hija puede usar otra carpeta, otro worktree u otra máquina.
 
 ## Informar al usuario de lo que ocurre {#tell-the-user-what-happens}
 
-Muestre un estado junto al título de la pestaña. Permanece hasta que usted lo borra, se cierra la pestaña o LeapMux se detiene en esa máquina:
+Muestre un estado junto al título de la pestaña. Permanece hasta que usted lo borre, se cierre la pestaña o LeapMux se detenga en esa máquina:
 
 ```sh
 leapmux tab status set self "Running tests" --progress 40

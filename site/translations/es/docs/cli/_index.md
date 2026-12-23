@@ -8,7 +8,7 @@ sidebar:
 source_blob: 23bc55ef60e36e166b289b63088ebaeff948b1e8
 ---
 
-El comando `leapmux` hace en un shell lo mismo que usted hace en la aplicación. Puede usarlo en su terminal o en un script. Sus agentes también lo usan, por ejemplo, para iniciar otros agentes. Si aún no lo conoce, empiece por [Usar la línea de comandos](/docs/cli/cli-guide/).
+El comando `leapmux` hace en un shell lo mismo que usted hace en la aplicación. Puede usarlo en su terminal o en un script. Sus agentes también lo usan, por ejemplo, para iniciar otros agentes. Si aún no lo conoce, empiece por la página [Usar la línea de comandos](/docs/cli/cli-guide/).
 
 {{< cards >}}
   {{< card link="/docs/cli/cli-guide/" title="Usar la línea de comandos" icon="terminal" subtitle="Obtenga el comando, inicie sesión, ejecute sus primeros comandos y lea la salida." >}}

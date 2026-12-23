@@ -1,6 +1,6 @@
 ---
 title: "Artifact"
-description: "エージェントが作成した計画、図、レポート、表、画像を保管します。バージョンを比較し、一部をエージェントへのメッセージに引用し、エクスポートできます。自分のファイルも公開できます。"
+description: "エージェントが作成した計画、図、レポート、表、画像を保管します。バージョンを比較したり、一部を引用してエージェントに送ったり、エクスポートしたりできます。自分のファイルも公開できます。"
 type: docs
 weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
@@ -10,7 +10,7 @@ source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
 
 ## エージェントからartifactを受け取る {#get-an-artifact-from-an-agent}
 
-1. 残しておきたい成果を依頼します。たとえば、次のように入力します。
+1. 残しておきたい内容の作成を依頼します。たとえば、次のように入力します。
 
    ```text
    Write a plan for the retry change and publish it as an artifact.
@@ -50,7 +50,7 @@ Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report
 | HTML | ページの表示、スクリプトの実行。「[HTMLのartifact](#html-artifacts)」を参照してください。 |
 | そのほかのファイル | 名前とサイズの確認、ダウンロード |
 
-- **バージョンを切り替える:** タイトルの横にある**Version 1**のようなメニューを開いてください。別のバージョンを選択するまで、タブには現在のバージョンが表示され続けます。
+- **バージョンを切り替える:** タイトルの横にある**Version 1**のようなメニューを開いてください。別のバージョンを選択するまで、タブには選択中のバージョンが表示され続けます。
 - **2つの画像を比較する:** **Compare**をクリックし、もう一方のバージョンを選択してから、**Swipe**、**Overlay**、**Split**のいずれかを選択してください。このボタンは、画像またはSVGに2つのバージョンがある場合に表示されます。
 - **画像を拡大・縮小する:** `⌘`または`Ctrl`を押しながらスクロールホイールを回すか、ピンチ操作をしてください。ドラッグすると移動できます。
 - **チャットに戻る:** **Message**をクリックすると、artifactを公開したメッセージが表示されます。
@@ -82,7 +82,7 @@ Webページからの引用では、そのテキストがページのデータ�
 
 スマートフォンでは、これらの操作は**More**（`⋯`）メニューにあります。
 
-## Artifactをもう一度見つける {#find-an-artifact-again}
+## Artifactを後から探す {#find-an-artifact-again}
 
 右サイドバーの**Artifacts**セクションに、このworkspaceで保管したものが一覧表示されます。すべてのworkspaceのartifactを表示するには、**All**を選択してください。検索したり、種類やマシンで絞り込んだりできます。
 
@@ -90,7 +90,7 @@ Webページからの引用では、そのテキストがページのデータ�
 
 ### 非表示と削除 {#hide-and-delete}
 
-artifactのタブを閉じても、artifactは一覧に残ります。**Hide**をクリックすると一覧から消え、メッセージの**Undo**をクリックすると元に戻ります。後で戻すには、ライブラリで**Show hidden**をオンにし、**Restore**をクリックしてください。チャット内のリンクは引き続き機能します。
+artifactのタブを閉じても、artifactは一覧に残ります。**Hide**をクリックすると一覧から消え、その直後に表示されるメッセージの**Undo**をクリックすると元に戻ります。後で戻すには、ライブラリで**Show hidden**をオンにし、**Restore**をクリックしてください。チャット内のリンクは引き続き機能します。
 
 LeapMuxは、空き容量を確保するために古いartifactを削除します。ただし、メッセージまたは開いているタブがまだ使っているartifactを削除することはありません。そのため、チャット内のartifactは、メッセージがある限り残ります。それ以外のartifactには、次の2つのルールが適用されます。
 
@@ -105,13 +105,13 @@ HTMLのartifactを開いても、スクリプトは実行されず、ページ�
 
 どちらの場合も、メッセージの**Open in Offline Browser Tab**をクリックしてください。ページが実際のブラウザーで動作し、タブがネットワークに接続していないことを示す**Offline preview**バッジが表示されます。そこで[要素を指定](/docs/workspace/browser/#ask-about-an-element)して、エージェントに送ることもできます。
 
-対応しているHTML、CSS、スクリプトのすべての機能は、スキルのリファレンス「[artifactを公開する](/skills/leapmux-artifacts/references/artifact-authoring.md)」に記載されています。
+対応しているHTML、CSS、スクリプトのすべての機能は、スキルのリファレンス「[Artifactを公開する](/skills/leapmux-artifacts/references/artifact-authoring.md)」に記載されています。
 
 ## コマンドで公開する {#publish-from-a-command}
 
 次のコマンドは、エージェントがターンの中で使うものです。ターミナルタブで自分で使うこともできます。Quakeターミナルでは動作しません。
 
-1. ファイルを公開します。LeapMuxは、ファイル名から種類を判断します。Markdownファイルのタイトルは、最初の見出しになります。
+1. ファイルを公開します。LeapMuxは、ファイル名から種類を判断します。Markdownファイルでは、最初の見出しがタイトルになります。
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -125,7 +125,7 @@ HTMLのartifactを開いても、スクリプトは実行されず、ページ�
    leapmux artifact revise <artifact> plan.md --json
    ```
 
-3. 結果を確認します。一覧には、各artifactの最後のバージョンが表示されます。
+3. 結果を確認します。一覧には、各artifactの最新バージョンが表示されます。
 
    ```sh
    leapmux artifact list --json
@@ -135,7 +135,7 @@ HTMLのartifactを開いても、スクリプトは実行されず、ページ�
 
 - **タイトル:** 画像やバイナリファイルにはタイトルが含まれていません。`--title`で指定してください。新しいバージョンを追加するたびに指定する必要があります。
 - **作成元:** artifactにバージョンを追加できるのは、そのartifactを公開したエージェントまたはターミナルだけです。ほかのエージェントやターミナルが`revise`を実行すると、LeapMuxはバージョン1の新しいartifactを作成します。
-- **複数の書き込み元:** 最後の応答の`revisionId`を、`--base-revision`で渡してください。自分のバージョンの後にほかの誰かがバージョンを公開していた場合、コマンドは失敗します。
+- **複数の書き込み元:** 直前の応答の`revisionId`を、`--base-revision`で渡してください。自分のバージョンの後にほかの誰かがバージョンを公開していた場合、コマンドは失敗します。
 
 標準入力から読み取るには、`--input -`を使い、`--kind`で種類を指定してください。artifactのバイト列を取得するには、`leapmux artifact get <artifact> --output <file>`を実行してください。すべてのフラグは、[artifactコマンドのリファレンス](/docs/reference/commands/artifacts/)に記載されています。
 

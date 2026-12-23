@@ -1,6 +1,6 @@
 ---
 title: "Resolver problemas de servicios y contenedores"
-description: "Soluciones para un servicio o contenedor de LeapMux que no se inicia, no se recupera tras reiniciar el equipo o no responde. Busque el mensaje y siga los pasos."
+description: "Qué hacer si un servicio o contenedor de LeapMux no se inicia, no vuelve a iniciarse tras un reinicio o no responde. Busque el mensaje y siga los pasos."
 type: docs
 weight: 5
 source_blob: bcd27c3ccf72c29341fe37c16e760c29428b1f55
@@ -55,12 +55,12 @@ En macOS y Linux, el arranque con el sistema también necesita `sudo`. Un script
 
 ### “address already in use” {#address-already-in-use}
 
-Otro programa usa el puerto 4327. A menudo se trata de un LeapMux que ya está en ejecución.
+Otro programa usa el puerto 4327. A menudo se trata de una instancia de LeapMux que ya está en ejecución.
 
-1. Encuentre el programa:
+1. Localice el programa:
    - macOS y Linux: `sudo lsof -nP -iTCP:4327 -sTCP:LISTEN`
    - Windows: `netstat -ano | findstr 4327`
-2. Si es LeapMux en otro modo, detenga el que no necesita, por ejemplo con `leapmux down`. Su servicio se inicia de nuevo en el próximo inicio de sesión o arranque del equipo. Para evitarlo, ejecute también `leapmux daemon solo disable`.
+2. Si es LeapMux en otro modo, detenga la instancia que no necesita, por ejemplo con `leapmux down`. El servicio de esa instancia se inicia de nuevo en el próximo inicio de sesión o arranque del equipo. Para evitarlo, ejecute también `leapmux daemon solo disable`.
 3. Si necesita ambos programas, asigne otro puerto a LeapMux en su [archivo de configuración](/docs/self-hosting/configuration/). Conserve la dirección delante del puerto. Sin ella, LeapMux escucha en todas las redes:
 
    ```yaml
@@ -74,10 +74,10 @@ En Docker, cambie solo el puerto del host: `-p 127.0.0.1:4400:4327`.
 
 ### “another Hub is already running” {#another-hub-is-already-running}
 
-La base de datos solo admite un Hub a la vez. Tras un cierre inesperado o un corte de corriente, considera que el Hub anterior sigue en ejecución durante un máximo de 30 segundos.
+La base de datos admite solo un Hub a la vez. Tras un cierre inesperado o un corte de corriente, considera que el Hub anterior sigue en ejecución durante un máximo de 30 segundos.
 
 1. Espere 30 segundos y vuelva a iniciar el Hub.
-2. Si el mensaje vuelve a aparecer, un segundo Hub usa la misma base de datos. Encuéntrelo y deténgalo.
+2. Si el mensaje vuelve a aparecer, un segundo Hub usa la misma base de datos. Localícelo y deténgalo.
 
 ### “the data directory is in use by another instance” {#the-data-directory-is-in-use-by-another-instance}
 
@@ -107,7 +107,7 @@ Consulte [Cuando el programa tiene una ruta nueva](/docs/self-hosting/upgrade-ba
 El arranque con el sistema necesita `sudo` para instalar e iniciar el servicio, y su cuenta no puede usarlo. El propio `sudo` también puede mostrar “Sorry, user … may not run sudo”.
 
 - **Una cuenta sin ese permiso:** Pida a un administrador que se lo conceda. En Debian y Ubuntu, `sudo usermod -aG sudo alice` añade la cuenta `alice`. Después, vuelva a iniciar sesión como `alice`.
-- **La cuenta de un Hub a la que se retiró este permiso a propósito,** como en [Alojar un Hub en su servidor](/docs/guides/host-a-hub/): No le devuelva el permiso. En su lugar, use otra cuenta para [reiniciar el equipo](/docs/self-hosting/services/#everyday-commands).
+- **La cuenta de un Hub a la que se le retiró este permiso a propósito,** como en [Alojar un Hub en su servidor](/docs/guides/host-a-hub/): No le devuelva el permiso. En su lugar, use otra cuenta para [reiniciar el equipo](/docs/self-hosting/services/#everyday-commands).
 
 No ejecute `sudo leapmux`, porque entonces el servicio se ejecutaría como `root`.
 
@@ -139,13 +139,13 @@ leapmux daemon hub start
    - `Startup: Login` significa que LeapMux espera hasta que usted inicie sesión en el equipo. Cámbielo con `leapmux daemon hub restart --startup=boot`.
    - `Configured: false` significa que no hay ningún servicio instalado. Ejecute `leapmux daemon hub start`.
    - `Hub: Failed` significa que el inicio falló o que LeapMux se cerró de forma inesperada. El motivo aparece debajo.
-2. Corrija el motivo y ejecute `leapmux daemon hub start`.
+2. Corrija la causa del fallo y ejecute `leapmux daemon hub start`.
 
-LeapMux [no vuelve a iniciarse por sí solo](/docs/self-hosting/services/#after-a-crash) después de un cierre inesperado o de un inicio fallido.
+LeapMux [no vuelve a iniciarse automáticamente](/docs/self-hosting/services/#after-a-crash) después de un cierre inesperado o de un inicio fallido.
 
-## Un comando se rechaza porque LeapMux está en ejecución {#a-command-refuses-because-leapmux-runs}
+## LeapMux rechaza un comando porque está en ejecución {#a-command-refuses-because-leapmux-runs}
 
-`start` solo funciona cuando LeapMux está detenido. Para reiniciar una instancia en ejecución, use `leapmux daemon hub restart`. `disable` y `leapmux daemon worker deregister` también necesitan una instancia detenida, así que ejecute antes `stop`.
+`start` funciona solo cuando LeapMux está detenido. Para reiniciar una instancia en ejecución, use `leapmux daemon hub restart`. `disable` y `leapmux daemon worker deregister` también necesitan una instancia detenida, así que ejecute antes `stop`.
 
 ## “Shutdown could not be confirmed.” {#shutdown-could-not-be-confirmed}
 
@@ -159,10 +159,10 @@ LeapMux no se detuvo en el plazo de tres minutos. Es posible que el proceso de d
 El navegador del otro equipo indica que se rechazó la conexión (“connection refused”), o espera sin recibir respuesta.
 
 1. Compruebe que `leapmux daemon <mode> status` muestra `Running`.
-2. Compruebe la dirección. `solo`, y todos los Hubs con `listen: 127.0.0.1:4327`, responden únicamente en la misma máquina:
+2. Compruebe la dirección. El modo `solo` y todos los Hubs con `listen: 127.0.0.1:4327` responden únicamente en la misma máquina:
    - Para `solo`, [añada una dirección de red](/docs/machines/phone-and-other-devices/).
    - Para un Hub detrás de un proxy, abra en su lugar la dirección HTTPS del proxy.
-3. Compruebe que el firewall de la máquina permite el puerto.
+3. Compruebe que el firewall de la máquina permite el tráfico por ese puerto.
 
 ## Un contenedor se detiene de inmediato {#a-container-stops-immediately}
 
@@ -191,7 +191,7 @@ Su plataforma retiró permisos que el contenedor necesita para iniciarse. La sec
 
 ### El puerto no responde {#the-port-does-not-answer}
 
-El modo `solo` escucha únicamente dentro del contenedor. Use `LEAPMUX_MODE=dev` para tener un Hub y un Worker en un mismo contenedor. Si el modo es `hub` o `dev`, compruebe con `docker ps` que el puerto está publicado, por ejemplo `127.0.0.1:4327->4327/tcp`. Este ejemplo solo responde en la misma máquina.
+El modo `solo` escucha únicamente dentro del contenedor. Use `LEAPMUX_MODE=dev` para tener un Hub y un Worker en un mismo contenedor. Si el modo es `hub` o `dev`, compruebe con `docker ps` que el puerto está publicado, por ejemplo `127.0.0.1:4327->4327/tcp`. Este ejemplo responde solo en la misma máquina.
 
 ### El launcher muestra “No agents available” {#the-launcher-shows-no-agents-available}
 
@@ -210,7 +210,7 @@ storage:
 
 ### `docker exec` no puede acceder a LeapMux {#docker-exec-cannot-reach-leapmux}
 
-Si el contenedor cambia de usuario con `LEAPMUX_UID`, `docker exec` se ejecuta como `root`, y LeapMux lo rechaza. Añada la cuenta:
+Si el contenedor cambia de usuario con `LEAPMUX_UID`, `docker exec` se ejecuta como `root`, y LeapMux lo rechaza. Indique la cuenta en el comando:
 
 ```bash
 docker exec --user leapmux <container> leapmux daemon worker status
@@ -218,7 +218,7 @@ docker exec --user leapmux <container> leapmux daemon worker status
 
 ### Las cuentas y los workspaces han desaparecido en el contenedor nuevo {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
-El contenedor nuevo usa otro volumen, o ninguno. `docker inspect <container>` muestra el volumen debajo de `Mounts`. Vuelva a iniciar el contenedor con el volumen antiguo en `/home/leapmux`.
+El contenedor nuevo usa otro volumen, o ninguno. `docker inspect <container>` muestra el volumen bajo `Mounts`. Vuelva a iniciar el contenedor con el volumen antiguo en `/home/leapmux`.
 
 ## Páginas relacionadas {#related}
 

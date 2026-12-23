@@ -1,12 +1,12 @@
 ---
 title: "Worktrees e branches"
-description: "Dê a cada agente uma worktree própria do Git, prepare-a para o trabalho, troque de branch ou crie um, faça commit do resultado e faça push dele."
+description: "Dê a cada agente uma worktree Git própria, prepare-a para o trabalho, troque de branch ou crie um e faça commit e push do resultado."
 type: docs
 weight: 5
 source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 ---
 
-Dois agentes que trabalham na mesma pasta sobrescrevem os arquivos um do outro. Esta página mostra como dar a cada agente uma worktree própria do Git, como mudar de branch e como fazer push do trabalho. Quando o trabalho estiver concluído, consulte [Fechar e excluir worktrees](/docs/workspace/close-and-delete-worktrees/).
+Dois agentes que trabalham na mesma pasta sobrescrevem os arquivos um do outro. Esta página mostra como dar a cada agente uma worktree Git própria, como mudar de branch e como fazer push do trabalho. Quando o trabalho estiver concluído, consulte [Fechar e excluir worktrees](/docs/workspace/close-and-delete-worktrees/).
 
 Uma **worktree** é uma segunda pasta com uma cópia própria dos arquivos de um repositório, em um branch próprio. Todas as worktrees de um repositório compartilham um único histórico, portanto você pode mesclar os branches como de costume. A pasta que você clonou é o **checkout principal**.
 
@@ -39,7 +39,7 @@ Uma worktree separa arquivos. Ela não limita o que um agente pode fazer na máq
 
 ## Preparar uma nova worktree {#prepare-a-new-worktree}
 
-Uma nova worktree contém somente os arquivos que estão no último commit do branch de base. Ela não contém as suas alterações sem commit nem os arquivos que o Git ignora, como `.env`, `node_modules` e a saída da compilação.
+Uma nova worktree contém somente os arquivos que estão no último commit do branch base. Ela não contém as suas alterações sem commit nem os arquivos que o Git ignora, como `.env`, `node_modules` e a saída da compilação.
 
 O LeapMux não copia esses arquivos nem roda um comando de preparação. Antes de rodar o projeto, copie os arquivos e instale as dependências em um terminal ou envie primeiro esta mensagem ao agente:
 
@@ -92,7 +92,7 @@ A caixa de diálogo não tem nenhum desses botões nestes casos:
 - Não há um repositório remoto com o nome `origin`.
 - Nenhuma aba está aberta no checkout.
 
-O Git roda na máquina do checkout e não pode pedir uma senha a você. Para um repositório remoto privado, configure nela um agente SSH (ssh-agent) ou um auxiliar de credenciais do Git. O LeapMux interrompe um push que demora mais de 60 segundos. Para um push grande ou um repositório remoto lento, rode `git push` em uma aba de terminal.
+O Git roda na máquina do checkout e não pode pedir uma senha a você. Para um repositório remoto privado, configure nessa máquina um agente SSH (ssh-agent) ou um auxiliar de credenciais do Git. O LeapMux interrompe um push que demora mais de 60 segundos. Para um push grande ou um repositório remoto lento, rode `git push` em uma aba de terminal.
 
 ## Excluir um branch do checkout principal {#delete-a-branch-of-the-main-checkout}
 

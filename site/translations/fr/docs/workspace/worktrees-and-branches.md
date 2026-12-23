@@ -6,7 +6,7 @@ weight: 5
 source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 ---
 
-Deux agents qui travaillent dans le même dossier écrasent mutuellement leurs fichiers. Cette page explique comment attribuer à chaque agent son propre worktree Git, comment changer de branche et comment pousser le travail. Une fois le travail terminé, consultez la page [Fermer et supprimer des worktrees](/docs/workspace/close-and-delete-worktrees/).
+Deux agents qui travaillent dans le même dossier écrasent les fichiers l’un de l’autre. Cette page explique comment attribuer à chaque agent son propre worktree Git, comment changer de branche et comment pousser le travail. Une fois le travail terminé, consultez la page [Fermer et supprimer des worktrees](/docs/workspace/close-and-delete-worktrees/).
 
 Un **worktree** est un second dossier qui contient sa propre copie des fichiers d’un dépôt, sur sa propre branche. Tous les worktrees d’un dépôt partagent le même historique : vous pouvez donc fusionner les branches comme d’habitude. Le dossier que vous avez cloné est le **checkout principal**.
 
@@ -14,8 +14,8 @@ Un **worktree** est un second dossier qui contient sa propre copie des fichiers 
 
 Vous avez besoin d’un dépôt Git contenant au moins un commit.
 
-1. Cliquez sur **New Agent** dans la [barre d’onglets](/docs/workspace/open-a-tab/). Le launcher, le formulaire de création d’un onglet, s’ouvre.
-2. Choisissez le dossier racine du dépôt. Le launcher propose d’abord [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Pour un sous-dossier, il n’affiche aucun bouton Git.
+1. Cliquez sur **New Agent** dans la [barre d’onglets](/docs/workspace/open-a-tab/). Cela ouvre le launcher, le formulaire de création d’un onglet.
+2. Choisissez le dossier racine du dépôt. Par défaut, le launcher propose [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Pour un sous-dossier, il n’affiche aucun bouton Git.
 3. Cliquez sur le bouton qui affiche la branche et **Use Current State**, et choisissez **Create New Worktree**.
 4. Conservez le nom suggéré dans **Branch name**, ou saisissez le vôtre. La nouvelle branche part du dernier commit de la branche indiquée dans **Base branch**.
 5. Écrivez votre message, et démarrez l’agent.
@@ -25,7 +25,7 @@ La barre latérale gauche affiche une nouvelle ligne avec le dépôt et la nouve
 {{< screenshot src="launcher-git-options" alt="Launcher d’un agent avec le bouton Git main, Use Current State, et son menu ouvert, qui répertorie les cinq modes Git" caption="Le bouton Git du launcher affiche la branche et le mode Git." >}}
 
 {{< callout type="warning" >}}
-Le launcher propose d’abord **Use Current State**, qui ne crée aucun worktree. Deux agents que vous démarrez ainsi dans un même dossier partagent les fichiers, la branche et les modifications indexées. C’est également le cas d’un second agent que vous démarrez depuis l’onglet d’un agent situé dans un worktree.
+Par défaut, le launcher propose **Use Current State**, qui ne crée aucun worktree. Deux agents que vous démarrez ainsi dans un même dossier partagent les fichiers, la branche et les modifications indexées. C’est également le cas d’un second agent que vous démarrez depuis l’onglet d’un agent situé dans un worktree.
 {{< /callout >}}
 
 LeapMux place le worktree à côté du dépôt, dans un dossier dont le nom se termine par `-worktrees` :
@@ -99,7 +99,7 @@ Git s’exécute sur la machine du checkout et ne peut pas vous demander de mot 
 Lorsque vous supprimez la branche du checkout principal, le dossier est conservé et passe à une autre branche. Vos onglets restent ouverts et continuent sur cette branche.
 
 1. Ouvrez le menu **`⋯`** du checkout principal dans la barre latérale gauche, et choisissez **Delete Branch…**.
-2. Sous **Switch this working directory to:**, choisissez la branche que le dossier utilise ensuite.
+2. Sous **Switch this working directory to:**, choisissez la branche que le dossier utilisera ensuite.
 3. Cliquez sur **Delete Branch**, puis cliquez de nouveau dessus pour confirmer.
 
 La suppression peut faire perdre des commits que ne contient aucune autre branche locale, aucun tag ni aucune branche de suivi à distance. La boîte de dialogue en indique alors le nombre, et le bouton affiche **Force Delete Branch**. Poussez d’abord la branche, ou cochez la case pour supprimer ces commits. Pour restaurer la branche plus tard, consultez la section [Récupérer une branche supprimée](/docs/workspace/close-and-delete-worktrees/#get-a-deleted-branch-back).

@@ -156,7 +156,7 @@ Workerが、緑色の点とともに**Workers**セクションに表示されま
 | `{{< container-image browser >}}` | Alpine Linuxとブラウザー（サイズは約1 GB増加） |
 | `{{< container-image ubuntu-browser >}}` | Ubuntuとブラウザー（サイズは約1 GB増加） |
 
-- **ブラウザータブを使う場合:** Workerには、ブラウザーを含むイメージを使用してください。通常のコンテナーではブラウザーのサンドボックスを使えないため、このイメージはサンドボックスなしでブラウザーを実行します。その場合、有害なページが、コンテナー内で`leapmux`アカウントとして動作できます。「[Workerのブラウザー対応](/docs/self-hosting/worker-browser/)」を参照してください。
+- **ブラウザータブを使う場合:** Workerには、ブラウザーを含むイメージを使用してください。通常のコンテナーではブラウザーのサンドボックスを使えないため、このイメージはサンドボックスなしでブラウザーを実行します。その場合、有害なページがコンテナー内で`leapmux`アカウントの権限で動作するおそれがあります。「[Workerのブラウザー対応](/docs/self-hosting/worker-browser/)」を参照してください。
 - **`dev`:** 開発ブランチの最新ビルドです。頻繁に変更されます。
 - **安定版:** `latest`、`<version>`、`<major>`のタグも付きます。表にあるほかのイメージを使う場合は、`latest-ubuntu`のように、そのイメージの接尾辞を付けてください。本番環境では、自分で選んだときにだけアップグレードされるように、`<version>`タグを使用してください。最初の安定版がリリースされるまでは、`dev`だけが存在します。
 
@@ -164,8 +164,8 @@ Workerが、緑色の点とともに**Workers**セクションに表示されま
 
 環境変数`LEAPMUX_MODE`は必須です。値は`hub`、`worker`、`dev`のいずれかです。ほかのオプションとファイルは、すべてホストで実行する場合と同じです。オプションは、次のいずれかの方法で設定します。
 
-- **環境変数:** 例: `-e LEAPMUX_HUB_LOG_LEVEL=debug`。接頭辞は、`hub`と`dev`では`LEAPMUX_HUB_`、`worker`では`LEAPMUX_WORKER_`です。`storage`のオプションは、環境変数では設定できません。
-- **設定ファイル:** 例: ボリューム内の`/home/leapmux/.config/leapmux/hub/hub.yaml`。外部のデータベースのアドレスには、設定ファイルを使用してください。
+- **環境変数:** たとえば、`-e LEAPMUX_HUB_LOG_LEVEL=debug`のように指定します。接頭辞は、`hub`と`dev`では`LEAPMUX_HUB_`、`worker`では`LEAPMUX_WORKER_`です。`storage`のオプションは、環境変数では設定できません。
+- **設定ファイル:** たとえば、ボリューム内の`/home/leapmux/.config/leapmux/hub/hub.yaml`に記述します。外部のデータベースのアドレスを指定するには、設定ファイルを使用してください。
 
 ホストの設定ファイルを使うには、次のオプションを`docker run`に追加します。
 
@@ -207,7 +207,7 @@ Kubernetesなどのプログラムは、ポート4327の`/livez`と`/readyz`を�
 
 LeapMuxは、UID 1000、GID 1000の`leapmux`アカウントとして動作します。名前付きボリュームを使う場合、必要な作業はありません。
 
-ソースコードなど、ホストのディレクトリをマウントする場合は、ユーザーの選択が重要になります。エージェントが、ユーザーの所有するファイルに書き込む必要があるためです。選択肢は2つあります。
+ソースコードなど、ホストのディレクトリをマウントする場合は、コンテナーをどのユーザーで実行するかが重要になります。エージェントが、ユーザーの所有するファイルに書き込む必要があるためです。選択肢は2つあります。
 
 - **ディレクトリの所有者がUID 1000の場合:** そのままマウントします。UID 1000は、ほとんどのLinuxマシンで最初のアカウントです。自分のUIDは`id -u`で確認できます。
 - **ディレクトリの所有者が別のUIDの場合:** コンテナーを`root`として起動し、自分のIDをLeapMuxに渡します。LeapMuxは、これらのIDに切り替えてから起動します。
@@ -230,10 +230,10 @@ LeapMuxは、UID 1000、GID 1000の`leapmux`アカウントとして動作しま
 - **読み取り専用のルートファイルシステムを使わないでください。** LeapMuxは、新しいIDを`/etc/passwd`と`/etc/group`に書き込みます。
 - **イメージが使っていないUIDを選んでください。** たとえば、65534は`nobody`のUIDです。
 
-`--user 1001:1001`などの別のUIDを、単独で指定しないでください。イメージにはそのアカウントがないため、LeapMuxはホームディレクトリを見つけられず、コンテナーが停止します。
+`--user 1001:1001`のように、別のUIDを単独で指定しないでください。イメージにはそのアカウントがないため、LeapMuxはホームディレクトリを見つけられず、コンテナーが停止します。
 
 {{< callout type="warning" >}}
-`--user root`を指定し、`LEAPMUX_UID`と`LEAPMUX_GID`を指定しないと、LeapMuxとすべてのエージェントが、コンテナー内で`root`として動作します。その場合、マウントしたディレクトリのすべてのファイルを変更できます。エージェントに本当に必要な場合は、ボリュームを`/root`にマウントしてください。この構成では、LeapMuxがファイルをそこに保存するためです。
+`--user root`を指定し、`LEAPMUX_UID`と`LEAPMUX_GID`を指定しないと、LeapMuxとすべてのエージェントが、コンテナー内で`root`として動作します。その場合、マウントしたディレクトリのすべてのファイルを変更できます。エージェントをこの権限で実行することがどうしても必要な場合は、ボリュームを`/root`にマウントしてください。この構成では、LeapMuxがファイルをそこに保存するためです。
 {{< /callout >}}
 
 ## コンテナーを制限する {#restrict-the-container}
@@ -244,10 +244,10 @@ LeapMuxは、UID 1000、GID 1000の`leapmux`アカウントとして動作しま
 | --- | --- |
 | `--cap-drop ALL` | `--security-opt no-new-privileges`。Kubernetesでは`allowPrivilegeEscalation: false`です。 |
 | `--read-only` | `--tmpfs /run:exec,uid=1000,gid=1000`と`--tmpfs /tmp` |
-| `--cap-drop ALL`と、`LEAPMUX_UID`または`LEAPMUX_GID` | `CHOWN`、`SETUID`、`SETGID`に対する`--cap-add`。Ubuntuのイメージでは`DAC_READ_SEARCH`も必要です。 |
+| `--cap-drop ALL`と、`LEAPMUX_UID`または`LEAPMUX_GID` | `--cap-add`で`CHOWN`、`SETUID`、`SETGID`を追加します。Ubuntuのイメージでは`DAC_READ_SEARCH`も必要です。 |
 | `--cap-drop ALL`（LeapMuxを`root`として実行する場合） | `--cap-add CHOWN` |
 
-イメージではユーザーを番号で指定しているため、Kubernetesでは、`runAsUser`がなくても`runAsNonRoot: true`を使えます。
+イメージではユーザーを数値で指定しているため、Kubernetesでは、`runAsUser`がなくても`runAsNonRoot: true`を使えます。
 
 独自のイメージでスクリプトからLeapMuxを起動する場合は、そのスクリプトで`#!/command/with-contenv`を使わないでください。この行は`HOME`を`/root`に戻すため、LeapMuxがファイルを書き込めなくなります。
 

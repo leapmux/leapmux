@@ -15,7 +15,7 @@ source_blob: 145110a2e433e7a5460885f6c0b73df3c7d46299
 1. **移除该设备的通行密钥。**\ 打开 **Preferences → Account**。在 **Passkeys** 下，点击该通行密钥旁边的 **Remove**。请先执行此步骤，因为更改密码后，通行密钥仍然有效。如果这是您唯一的通行密钥，且您没有密码，LeapMux 会在此处要求您设置新密码。
 2. **取消注册该设备上的 Worker**（如果该设备运行了 Worker）。在侧边栏的 **Workers** 分区中，打开该机器的菜单，然后选择 **Deregister…**。如果不执行此步骤，持有该设备文件的人仍然可以获取能以您的身份执行操作的凭据。
 3. **更改密码。**\ 在 **Password** 下输入新密码，然后点击 **Change Password**。此操作会使所有其他会话、所有应用凭据和所有服务令牌失效，包括窃贼在此期间创建的会话、凭据和令牌。
-4. **检查您的账户。**\ 确认电子邮件地址、通行密钥和已关联的账户都属于您，**Sessions** 中只显示带有 **This session** 标记的会话，并且您认识 **Workers** 下的每台机器。
+4. **检查您的账户。**\ 确认电子邮件地址、通行密钥和已关联的账户都属于您，**Sessions** 中只显示带有 **This session** 标记的会话，并且 **Workers** 下的每台机器您都认识。
 5. **撤销不受 LeapMux 控制的访问权限。**\ 该设备上还保存着编程智能体的登录信息、SSH 密钥和 Git 令牌。请在相应的提供方处逐一撤销，并从您的其他机器上移除该设备的 SSH 密钥。
 
 **如果您无法登录，**\ 或者 LeapMux 不接受您的任何身份验证方式，请使用登录页面上的 **Can't sign in?** 链接[恢复账户](/docs/preferences/account/)。只有当 Hub 能够发送电子邮件时，才会有该链接。恢复账户会同时完成第 1 步和第 3 步。恢复之后，请执行第 2 步。
@@ -37,7 +37,7 @@ leapmux admin user reset-password alice
 | 要撤销的访问权限 | 在应用中 | 使用命令 |
 | --- | --- | --- |
 | 一台电脑上的一个应用，或一个服务令牌 | **Preferences → Apps → Revoke** | 对于 `leapmux` 命令：在该电脑上运行 `leapmux auth logout` |
-| 一个应用在所有位置的访问权限 | **Preferences → Apps → Disconnect** | |
+| 一个应用在所有机器上的访问权限 | **Preferences → Apps → Disconnect** | |
 | 您的一个浏览器，或一台电脑上的 LeapMux Desktop | **Preferences → Account → Sessions → Sign Out** | `leapmux auth revoke-session <session>` |
 | 您的所有其他浏览器和桌面应用 | **Preferences → Account → Sessions → Sign Out All Others** | |
 | 您的所有浏览器和应用，当前使用的除外 | **Preferences → Account → Change Password** | `leapmux auth change-password` |
@@ -50,7 +50,7 @@ leapmux admin user reset-password alice
 撤销会立即生效。Hub 还会关闭该凭据的所有已打开的连接，因此应用无法继续通过之前打开的通道读取数据。`leapmux recover` 所做的更改会在几秒钟内对运行中的 Hub 生效。
 
 - **设置新密码**不会移除您的通行密钥，也不会撤销 Worker 的访问权限，因为 Worker 有自己的凭据。
-- **移除通行密钥**不会结束已通过该通行密钥建立的登录。请在 **Sessions** 下结束该登录。
+- **移除通行密钥**不会结束已通过该通行密钥建立的登录会话。请在 **Sessions** 下结束该会话。
 - **结束会话**不会移除建立该会话时使用的密码或通行密钥。持有其中任何一项的人都可以再次登录，因此设备被盗后，仅结束会话是不够的。
 
 ## 相关页面 {#related}

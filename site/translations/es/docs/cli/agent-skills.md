@@ -12,7 +12,7 @@ Con las Agent Skills, un agente puede hacer en LeapMux lo que usted hace manualm
 
 Primero, siga los pasos de [Instalar las skills](#install-the-skills). Después, envíe un mensaje como estos a un agente en LeapMux:
 
-| Objetivo | Mensaje | Qué ocurre |
+| Qué quiere hacer | Mensaje | Qué ocurre |
 | --- | --- | --- |
 | Terminar antes una tarea grande | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Cada agente recibe su propio worktree y se abre como pestaña hija. Su agente revisa y prueba el resultado combinado. |
 | Obtener una segunda opinión | `/leapmux-review Review the change on this branch against main` | Un agente de otra empresa lee el cambio. Su agente comprueba cada problema señalado. |

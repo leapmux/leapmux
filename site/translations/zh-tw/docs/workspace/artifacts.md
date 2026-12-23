@@ -1,6 +1,6 @@
 ---
 title: "Artifact"
-description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、將部分內容引用給代理程式、匯出，或發布自己的檔案。"
+description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
@@ -18,9 +18,9 @@ source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
 
 2. 聊天中會出現顯示標題的卡片。按一下 **Open in Tab**。若為 HTML 頁面，則按一下 **Preview**。
 3. 閱讀內容，並要求代理程式進行變更。
-4. 代理程式會發布新版本。分頁的標頭中會出現 **View Version 2** 之類的按鈕。按一下該按鈕，即可查看新版本。
+4. 代理程式會發布新版本。分頁的標題列中會出現 **View Version 2** 之類的按鈕。按一下該按鈕，即可查看新版本。
 
-{{< screenshot src="interactive-artifacts" alt="顯示 Mermaid 示意圖的 artifact 分頁。標頭包含標題、版本選單、Preview 與 Source、返回訊息的連結，以及用於儲存、建立連結、匯出與下載的圖示。" caption="artifact 分頁。標題旁的版本選單會列出每個版本。" >}}
+{{< screenshot src="interactive-artifacts" alt="顯示 Mermaid 示意圖的 artifact 分頁。標題列包含標題、版本選單、Preview 與 Source、返回訊息的連結，以及用於儲存、建立連結、匯出與下載的圖示。" caption="artifact 分頁。標題旁的版本選單會列出每個版本。" >}}
 
 代理程式會從 [LeapMux 的技能](/docs/cli/agent-skills/)學會如何發布。
 
@@ -94,8 +94,8 @@ At CI queue v2, row 12:
 
 LeapMux 會刪除舊的 artifact 以釋放空間。LeapMux 絕不會刪除訊息或已開啟的分頁仍在使用的 artifact，因此只要訊息仍在，聊天中的 artifact 就會保留。其他 artifact 適用下列兩項規則：
 
-- **由代理程式發布的 artifact：**\ LeapMux 可以在最後一個版本發布 7 天後將其刪除。
-- **由您儲存或由終端機發布的 artifact：**\ 會一直保留，直到您將其隱藏為止。LeapMux 可以在您隱藏 7 天後將其刪除。
+- **由代理程式發布的 artifact：**\ 最後一個版本發布滿 7 天後，LeapMux 就可能會刪除該 artifact。
+- **由您儲存或由終端機發布的 artifact：**\ 會一直保留，直到您將其隱藏為止。隱藏滿 7 天後，LeapMux 就可能會刪除該 artifact。
 
 ## HTML artifact {#html-artifacts}
 
@@ -103,9 +103,9 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
 
 預覽支援部分 HTML、CSS 與 JavaScript。如果頁面需要更多功能，例如 canvas、WebGL 或外部檔案，則會顯示訊息，說明預覽的外觀為何不同，或為何無法執行指令碼。
 
-在這兩種情況下，請按一下訊息中的 **Open in Offline Browser Tab**。頁面隨後會在真正的瀏覽器中執行，並以 **Offline preview** 徽章表示該分頁沒有網路連線。您也可以在該處[指定元素](/docs/workspace/browser/#ask-about-an-element)，並將其傳送給代理程式。
+在這兩種情況下，請按一下訊息中的 **Open in Offline Browser Tab**。頁面隨後會在真正的瀏覽器中執行，並以 **Offline preview** 徽章表示該分頁沒有網路連線。您也可以在該處[點選元素](/docs/workspace/browser/#ask-about-an-element)，並將其傳送給代理程式。
 
-如需所有支援的 HTML、CSS 與指令碼函式的清單，請參閱技能參考資料 [發布 artifact](/skills/leapmux-artifacts/references/artifact-authoring.md)。
+如需所有支援的 HTML、CSS 與指令碼函式的清單，請參閱技能參考資料[發布 artifact](/skills/leapmux-artifacts/references/artifact-authoring.md)。
 
 ## 使用命令發布 {#publish-from-a-command}
 
@@ -131,7 +131,7 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
    leapmux artifact list --json
    ```
 
-下列三項規則在指令碼中很有用：
+下列 3 項規則在指令碼中很有用：
 
 - **標題：**\ 圖片或二進位檔案不包含標題。請使用 `--title` 指定標題，每個新版本也都要指定。
 - **作者：**\ 只有發布該 artifact 的代理程式或終端機，才能為其新增版本。由其他代理程式或終端機執行 `revise` 時，LeapMux 會建立新的 artifact，並從版本 1 開始。

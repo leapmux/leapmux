@@ -11,7 +11,7 @@ Diese Seite zeigt, wie Sie einen [Hub, einen Worker oder beides](/docs/self-host
 Beachten Sie zuerst diese Punkte:
 
 - **Die Images enthalten keinen Coding-Agent.** Ein Container mit einem Worker benötigt [ein eigenes Image](#add-a-coding-agent), das einen hinzufügt.
-- **Die erste Person, die einen neuen Hub öffnet, wird sein Administrator.** Deshalb erstellen die folgenden Schritte den Administrator, bevor sie den Hub starten.
+- **Die erste Person, die einen neuen Hub öffnet, wird sein Administrator.** Deshalb erstellen Sie in den folgenden Schritten den Administrator, bevor Sie den Hub starten.
 - **Das Volume enthält alles, was erhalten bleiben muss:** die Datenbank, die Schlüssel und die Anmeldungen Ihrer Agents. Ohne das Volume startet ein neuer Container leer.
 
 ## Einen Hub ausführen {#run-a-hub}
@@ -73,7 +73,7 @@ Beachten Sie zuerst diese Punkte:
 
 Öffnen Sie danach `http://localhost:4327` auf demselben Rechner und melden Sie sich an. Die Adresse `127.0.0.1` in den Optionen hält den Port für andere Rechner geschlossen. Um den Hub von dort zu erreichen, schalten Sie ihm [einen Reverse-Proxy](/docs/self-hosting/reverse-proxy/) mit HTTPS vor und behalten Sie `127.0.0.1` bei. Der Hub sieht den Proxy dann unter [einer Adresse des Docker-Netzwerks](/docs/self-hosting/reverse-proxy/#other-setups), und Sie müssen dieser Adresse vertrauen.
 
-Die Option `--stop-timeout 180` gibt LeapMux drei Minuten Zeit, um seine Daten zu speichern. Standardmäßig erzwingt Docker das Ende eines Containers nach 10 Sekunden.
+Die Option `--stop-timeout 180` gibt LeapMux drei Minuten Zeit, um seine Daten zu speichern. Standardmäßig beendet Docker einen Container nach 10 Sekunden zwangsweise.
 
 ## Einen Coding-Agent hinzufügen {#add-a-coding-agent}
 
@@ -174,7 +174,7 @@ Um eine Konfigurationsdatei des Hosts zu verwenden, fügen Sie `docker run` dies
 ```
 
 {{< callout type="warning" >}}
-Fügen Sie bei einer externen Datenbank `--config /home/leapmux/.config/leapmux/hub/hub.yaml` zu `create-admin` hinzu und geben Sie diesem Container dieselbe Konfigurationsdatei. Ohne die Datei erstellt der Befehl das Konto in einer SQLite-Datei. Der Hub hat dann keinen Administrator, und die erste Person, die ihn öffnet, wird Administrator.
+Fügen Sie bei einer externen Datenbank `--config /home/leapmux/.config/leapmux/hub/hub.yaml` zu `create-admin` hinzu und stellen Sie diesem Container dieselbe Konfigurationsdatei bereit. Ohne die Datei erstellt der Befehl das Konto in einer SQLite-Datei. Der Hub hat dann keinen Administrator, und die erste Person, die ihn öffnet, wird Administrator.
 {{< /callout >}}
 
 Behalten Sie das Volume auch bei einer externen Datenbank, weil es die Datei `encryption.key` enthält. Wenn Sie mehrere Volumes bevorzugen, binden Sie unter jedem dieser Pfade eines ein:
@@ -197,7 +197,7 @@ docker stop leapmux-hub
 docker start leapmux-hub
 ```
 
-Verwenden Sie Docker, um LeapMux zu stoppen, zu starten oder neu zu starten. Die Befehle `leapmux daemon <mode> start`, `restart` und `enable` installieren einen Dienst des Betriebssystems, und den gibt es in einem Container nicht.
+Verwenden Sie Docker, um LeapMux zu stoppen, zu starten oder neu zu starten. Die Befehle `leapmux daemon <mode> start`, `restart` und `enable` installieren einen Dienst des Betriebssystems, aber in einem Container gibt es keine Betriebssystemdienste.
 
 Einen Worker können Sie in der App mit **Restart Worker…** neu starten. Dies installiert kein neues Image. Wie Sie einen Container aktualisieren und sichern, zeigt die Seite [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/).
 
@@ -225,12 +225,12 @@ Wichtig wird dies, wenn Sie ein Verzeichnis des Hosts einbinden, zum Beispiel Ih
 Beachten Sie bei der zweiten Möglichkeit diese Regeln:
 
 - **Verwenden Sie dieselben Optionen für jeden Container des Volumes,** auch für `create-admin` und `register`.
-- **Beginnen Sie mit einem neuen Volume.** LeapMux bindet seine Daten an die UID, die sie erstellt hat, und verweigert die Daten unter einer anderen UID.
+- **Beginnen Sie mit einem neuen Volume.** LeapMux bindet seine Daten an die UID, die sie erstellt hat, und lehnt die Daten unter einer anderen UID ab.
 - **Fügen Sie `docker exec` die Option `--user leapmux` hinzu,** weil `docker exec` in diesem Container als `root` läuft.
 - **Verwenden Sie kein schreibgeschütztes Root-Dateisystem.** LeapMux schreibt die neuen IDs in `/etc/passwd` und `/etc/group`.
 - **Wählen Sie eine UID, die das Image nicht verwendet.** Zum Beispiel gehört 65534 zu `nobody`.
 
-Verwenden Sie nicht `--user 1001:1001` oder eine andere UID allein. Das Image hat dafür kein Konto. LeapMux findet deshalb kein Home-Verzeichnis, und der Container stoppt.
+Verwenden Sie `--user 1001:1001` oder eine andere UID nicht allein. Das Image hat dafür kein Konto. LeapMux findet deshalb kein Home-Verzeichnis, und der Container stoppt.
 
 {{< callout type="warning" >}}
 Mit `--user root` und ohne `LEAPMUX_UID` und `LEAPMUX_GID` laufen LeapMux und alle Agents im Container als `root`. Sie können jede Datei eines eingebundenen Verzeichnisses ändern. Wenn ein Agent dies wirklich benötigt, binden Sie das Volume unter `/root` ein, weil LeapMux seine Dateien dann dort aufbewahrt.
@@ -238,13 +238,13 @@ Mit `--user root` und ohne `LEAPMUX_UID` und `LEAPMUX_GID` laufen LeapMux und al
 
 ## Die Rechte des Containers einschränken {#restrict-the-container}
 
-Manche Plattformen entziehen einem Container Rechte. LeapMux benötigt dann weitere Optionen. Wenn mehrere Zeilen zutreffen, kombinieren Sie sie:
+Manche Plattformen entziehen einem Container Rechte. LeapMux benötigt dann weitere Optionen. Wenn mehrere Zeilen zutreffen, kombinieren Sie die Optionen:
 
-| Sie verwenden | Legen Sie außerdem fest |
+| Sie verwenden | Zusätzlich festlegen |
 | --- | --- |
 | `--cap-drop ALL` | `--security-opt no-new-privileges`. In Kubernetes ist dies `allowPrivilegeEscalation: false`. |
 | `--read-only` | `--tmpfs /run:exec,uid=1000,gid=1000` und `--tmpfs /tmp` |
-| `--cap-drop ALL` und `LEAPMUX_UID` oder `LEAPMUX_GID` | `--cap-add` für `CHOWN`, `SETUID` und `SETGID`. Die Ubuntu-Images benötigen außerdem `DAC_READ_SEARCH`. |
+| `--cap-drop ALL` sowie `LEAPMUX_UID` oder `LEAPMUX_GID` | `--cap-add` für `CHOWN`, `SETUID` und `SETGID`. Die Ubuntu-Images benötigen außerdem `DAC_READ_SEARCH`. |
 | `--cap-drop ALL`, und LeapMux läuft als `root` | `--cap-add CHOWN` |
 
 Die Images geben ihren Benutzer als Zahl an. Kubernetes akzeptiert deshalb `runAsNonRoot: true` ohne `runAsUser`.

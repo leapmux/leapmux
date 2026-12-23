@@ -13,11 +13,11 @@ Não é possível editar um arquivo aqui. Peça a alteração a um agente ou use
 ## Ver o que um agente alterou {#see-what-an-agent-changed}
 
 1. Selecione a aba do agente. A seção **Files** passa a mostrar a pasta desse agente.
-2. Escolha **Changed** na parte superior da seção. A lista mostra cada arquivo diferente do último commit e cada arquivo novo.
+2. Escolha **Changed** na parte superior da seção. A lista mostra cada arquivo que difere do último commit e cada arquivo novo.
 3. Clique em um arquivo. Ele é aberto em uma aba como um diff entre o último commit (`HEAD`) e o arquivo no disco.
 4. Para ver as duas versões lado a lado, clique em **Split**; para vê-las em uma única coluna, clique em **Unified**. **Preferences → Appearance → Diff view** define o layout dos próximos diffs que você abrir.
 
-{{< screenshot src="file-browser-diff" alt="Seção Files com o filtro Changed, que lista três arquivos alterados com o número de linhas adicionadas e excluídas. Um diff de backoff.go está aberto ao lado dela." caption="O filtro Changed lista os arquivos diferentes do último commit. Um clique abre o diff." >}}
+{{< screenshot src="file-browser-diff" alt="Seção Files com o filtro Changed, que lista três arquivos alterados com o número de linhas adicionadas e excluídas. Um diff de backoff.go está aberto ao lado dela." caption="O filtro Changed lista os arquivos que diferem do último commit. Um clique abre o diff." >}}
 
 O diff acompanha o arquivo: quando o agente altera o arquivo novamente, a aba aberta mostra a nova versão.
 
@@ -97,11 +97,11 @@ O LeapMux corta uma linha depois de 1.000 caracteres. Um botão no ponto do cort
 
 {{< screenshot src="file-viewer-markdown" alt="Arquivo README na visualização lado a lado, com o texto renderizado à esquerda e o código-fonte Markdown à direita. Três ícones no canto superior direito alternam a visualização." caption="Três ícones alternam um arquivo Markdown ou SVG entre a visualização renderizada, as duas visualizações e o código-fonte." >}}
 
-Para ampliar uma imagem, mantenha `⌘` ou `Ctrl` pressionado e gire a roda de rolagem ou faça o gesto de pinça. Arraste para mover a imagem.
+Para ampliar uma imagem, mantenha `⌘` ou `Ctrl` pressionado e gire a roda do mouse, ou faça o gesto de pinça. Arraste para mover a imagem.
 
 ### Arquivos HTML {#html-files}
 
-Um arquivo HTML é aberto como uma página sem scripts. Para rodar um script simples em uma pré-visualização isolada, clique em **Run Preview**. Quando o arquivo muda, o LeapMux interrompe o script e mostra a nova versão.
+Um arquivo HTML é aberto como uma página sem scripts. Para rodar um script simples em uma pré-visualização isolada, clique em **Run Preview**. Quando o arquivo muda, o LeapMux encerra o script e mostra a nova versão.
 
 A pré-visualização é compatível somente com uma parte do HTML e do CSS. Para ver a página completa, clique no ícone de globo, **Open in Offline Browser Tab**. Assim, a página roda em um navegador real, sem conexão de rede. Ela é uma cópia desse momento e não acompanha alterações posteriores. Para uma página que precisa de um servidor, abra o seu servidor de desenvolvimento em uma [aba de navegador](/docs/workspace/browser/).
 
@@ -115,7 +115,7 @@ A pré-visualização é compatível somente com uma parte do HTML e do CSS. Par
 - **Você não vê as suas últimas alterações:** Clique em **Refresh**.
 - **Você quer ler a cópia preparada como um arquivo:** Nenhum botão a mostra. Rode `leapmux file open <path> --view-mode staged` em uma aba de terminal.
 - **Um arquivo desapareceu enquanto a aba dele estava aberta:** Deixe a aba aberta. Ela mostra o arquivo novamente quando ele volta a existir.
-- **Você precisa de um arquivo da pasta Scratch de um agente que você fechou:** Clique em **New Agent**, abra o menu de pastas e escolha **Previous Scratch Folders**. Escolha a pasta e abra o agente. **Files** então mostra a pasta.
+- **Você precisa de um arquivo da pasta Scratch de um agente que você fechou:** Clique em **New Agent**, abra o menu de pastas e escolha **Previous Scratch Folders**. Escolha a pasta e abra o agente. Com isso, **Files** mostra a pasta.
 
 ## Páginas relacionadas {#related}
 

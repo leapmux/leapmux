@@ -29,7 +29,7 @@ sequenceDiagram
     H->>W: ID utilisateur de l’appelant, message 1
     W-->>H: Mode, message 2 signé
     H-->>C: ID utilisateur, message 2
-    Note over C,W: Les deux côtés détiennent les clés de session
+    Note over C,W: Les deux parties détiennent les clés de session
     C->>W: 3. Ping chiffré, envoyé sur le WebSocket
     W-->>C: Pong chiffré
     Note over C: Au premier contact, enregistrer les clés du Worker
@@ -63,7 +63,7 @@ Le Worker signe ce hachage dans un domaine de signature distinct. Le client vér
 
 `post-quantum` est le seul mode, et le mode par défaut. Le client envoie l’ID du mode dans les quatre premiers octets du message 1 (big-endian), et le Worker doit renvoyer le même ID. Un ID manquant, inconnu ou différent met fin au handshake. Il n’existe aucun repli vers un mode plus faible.
 
-Le paramètre est `encryption_mode`, ou `--encryption-mode` sur la ligne de commande. Il accepte aussi les graphies `pq` et `post_quantum`. Toute autre valeur empêche le démarrage.
+Le paramètre est `encryption_mode`, ou `--encryption-mode` en ligne de commande. Il accepte aussi les graphies `pq` et `post_quantum`. Toute autre valeur empêche le démarrage.
 
 ### L’identité de l’appelant {#the-identity-of-the-caller}
 
@@ -78,8 +78,8 @@ Le handshake n’authentifie pas le client. Le Hub authentifie l’appelant et c
 | Messages avec une même clé, limite stricte | 2³² − 1 | Le chiffrement et le déchiffrement échouent. |
 | Âge d’une clé | 1 heure | Le client remplace la clé. |
 | Âge d’une clé, limite stricte | 70 minutes | Le client ferme le canal et commence un nouveau handshake. |
-| Délai minimal entre deux remplacements de clé | 50 minutes | Le Worker refuse une demande plus précoce, sauf si la limite souple du nombre de messages est atteinte. |
-| Trame impossible à déchiffrer | | Le côté qui la détecte ferme le canal. |
+| Délai minimal entre deux remplacements de clé | 50 minutes | Le Worker refuse une demande faite avant la fin de ce délai, sauf si la limite souple du nombre de messages est atteinte. |
+| Trame impossible à déchiffrer | | La partie qui la détecte ferme le canal. |
 | Un message | 16 Mio par défaut, au plus 64 Mio (`max_message_size_bytes`), plus 64 Kio pour l’enveloppe | Le Hub fait respecter cette taille sans déchiffrer le message. |
 
 Le Hub n’autorise qu’un seul message fragmenté à la fois pour chaque canal et chaque sens. Avant toute opération post-quantique coûteuse, un Worker refuse un ID de canal déjà en cours d’utilisation.

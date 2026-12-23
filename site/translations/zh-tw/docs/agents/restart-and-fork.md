@@ -15,7 +15,7 @@ source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
 | 嘗試另一個方向，並保留原本的方向 | [分叉](#fork-a-conversation) | 含有對話副本的新分頁 |
 | 讓代理程式忘記對話並重新開始 | 傳送 `/clear` | 同一個分頁，脈絡為空 |
 
-LeapMux 也會自行繼續代理程式的工作階段。LeapMux 在停止後再次啟動時，每個代理程式分頁都會顯示其聊天，代理程式則會在您傳送下一則訊息時繼續對話。如需哪些情況會使代理程式停止的說明，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
+LeapMux 也會自行繼續代理程式的工作階段。LeapMux 在停止後再次啟動時，每個代理程式分頁都會顯示其聊天內容，代理程式則會在您傳送下一則訊息時繼續對話。若要了解哪些情況會使代理程式停止，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
 
 ## 重新啟動代理程式 {#restart-an-agent}
 
@@ -57,11 +57,11 @@ leapmux agent restart <agent> <agent>
 3. 在 **Resume an existing session** 下方，選取工作階段。清單會顯示此資料夾中最近幾個工作階段的標題，以及距今多久。
 4. 輸入訊息並按一下 **Send**，或按一下 **Open Without Sending**。
 
-如果工作階段來自終端機，請先在終端機中結束代理程式，再繼續該工作階段。兩個程式同時使用同一個工作階段可能會造成損壞。新的聊天開始時可能不會顯示先前的訊息，但代理程式仍記得這些訊息。
+如果工作階段來自終端機，請先在終端機中結束代理程式，再繼續該工作階段。兩個程式同時使用同一個工作階段，可能會損壞該工作階段。新的聊天開始時可能不會顯示先前的訊息，但代理程式仍記得這些訊息。
 
 清單最多包含 50 個最新的工作階段，且不包含已開啟分頁正在使用的工作階段。若要使用其他工作階段，請選取 **Enter a session ID…**。如果 LeapMux 找不到任何工作階段，則會顯示用來輸入 ID 的欄位，而不顯示清單。對於將工作階段保存在檔案中的代理程式（例如 Pi），您也可以輸入該檔案的路徑。
 
-繼續的工作階段不一定會以新代理程式的模式啟動。Claude Code 會以 **Default** 啟動，此模式比 **Auto Mode** 更常詢問您。請檢查 composer 下方的模式。
+繼續先前的工作階段時，不一定會以新代理程式的模式啟動。Claude Code 會以 **Default** 啟動，此模式比 **Auto Mode** 更常詢問您。請檢查 composer 下方的模式。
 
 ## 分叉對話 {#fork-a-conversation}
 
@@ -92,13 +92,13 @@ leapmux agent fork <agent> --fresh --title reviewer
 
 ### 代理程式沒有啟動 {#the-agent-does-not-start}
 
-分頁會顯示代理程式的名稱與「failed to start」（啟動失敗），並附上錯誤。
+分頁會顯示代理程式的名稱與「failed to start」（啟動失敗），並附上錯誤訊息。
 
-1. 閱讀錯誤。錯誤通常會說明缺少程式，或代理程式需要登入。
+1. 查看錯誤訊息。錯誤訊息通常會說明缺少程式，或代理程式需要登入。
 2. 在執行代理程式的機器上修正問題。
 3. 按一下錯誤下方的 **Restart Agent…**。
 
-如果代理程式無法繼續其對話，LeapMux 會保留聊天，不會以空白的工作階段取代。若要在同一個分頁中開始新的工作階段，請傳送 `/clear`。如果找不到原因，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
+如果代理程式無法繼續其對話，LeapMux 會保留聊天內容，不會以空白的工作階段取代。若要在同一個分頁中開始新的工作階段，請傳送 `/clear`。如果找不到原因，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
 
 如果分頁顯示 **Review Instructions**，表示代理程式在啟動之前需要您回應。
 
@@ -112,8 +112,8 @@ leapmux agent fork <agent> --fresh --title reviewer
 | --- | --- |
 | **Skipped** | 檢查之後，分頁有所變更。請再執行一次重新啟動。 |
 | **Refused** | LeapMux 沒有重新啟動此分頁，例如因為無法連線到該機器。結果下方的文字會說明原因。 |
-| **Failed** | 開啟該分頁並閱讀錯誤。 |
-| **Unconfirmed** | LeapMux 無法得知結果，例如因為連線中斷。請先檢查該分頁，因為重新啟動仍可能發生。 |
+| **Failed** | 開啟該分頁並查看錯誤訊息。 |
+| **Unconfirmed** | LeapMux 無法得知結果，例如因為連線中斷。請先檢查該分頁，因為代理程式之後仍可能重新啟動。 |
 | **Not attempted** | LeapMux 在出現無法確認的結果後停止。請針對這些分頁再執行一次重新啟動。 |
 
 在對話方塊中，**Retry Checks** 會重新尋找 LeapMux 無法檢查的分頁。您也可以略過這些分頁，只重新啟動其他分頁。
@@ -121,5 +121,5 @@ leapmux agent fork <agent> --fresh --title reviewer
 ## 相關頁面 {#related}
 
 - [啟動代理程式](/docs/agents/start-an-agent/)：launcher 及其選項。
-- [訊息的排隊、排程與引導](/docs/agents/input-queue/)：等待中的訊息會如何處理。
+- [訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)：等待中的訊息會如何處理。
 - [您的機器（Worker）](/docs/machines/workers/)：重新啟動機器上的所有項目，而不只是一個代理程式。

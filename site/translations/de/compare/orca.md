@@ -23,23 +23,23 @@ Beide Tools führen Agents auf Ihrem Computer aus, richten einen Remote-Rechner 
 
 ## Wann Orca die richtige Wahl ist {#choose-orca-when}
 
-- Sie möchten mehr Agents. Orca richtet 42 Agents ein und hat für 20 davon einen strukturierten Chat. LeapMux unterstützt {{< agent-provider-count >}} Agents.
+- Sie möchten mehr Agents. Orca kann 42 Agents einrichten und hat für 20 davon einen strukturierten Chat. LeapMux unterstützt {{< agent-provider-count >}} Agents.
 - Sie möchten Apps für iOS und Android, mit Push-Benachrichtigungen und Diktierfunktion. Die Apps von Orca befinden sich in der Betaphase. LeapMux hat keine Smartphone-App, funktioniert aber im Browser eines Smartphones.
 - Sie möchten Bots, die Aufträge aus Slack, Discord, Telegram, GitHub oder Linear, über einen Webhook oder nach einem Zeitplan annehmen.
 - Sie möchten einen Editor, Notizen an Diff-Zeilen, Pull Requests oder Plugins in derselben App.
-- Sie möchten, dass ein neuer Worktree ein Setup-Skript ausführt oder ignorierte Dateien wie `.env` erhält. LeapMux erstellt den Worktree ausschließlich aus Git.
+- Sie möchten, dass in einem neuen Worktree ein Setup-Skript ausgeführt wird oder dass er ignorierte Dateien wie `.env` erhält. LeapMux erstellt den Worktree ausschließlich aus Git.
 - Sie benötigen eine Open-Source-Lizenz. Orca verwendet die MIT-Lizenz, und LeapMux ist [quellverfügbar (source-available)](/docs/reference/legal/).
 - Sie möchten ein bereits veröffentlichtes Produkt mit einer großen Community. LeapMux ist eine Vorabversion.
 
 ## Wann LeapMux die richtige Wahl ist {#choose-leapmux-when}
 
-- Ihre Agents laufen auf einem Rechner hinter NAT, und Sie möchten ihn ohne VPN von jedem Browser aus erreichen. Orca hat ebenfalls einen Webclient, aber dieser benötigt einen Netzwerkpfad zum Orca-Server, zum Beispiel über Tailscale.
+- Ihre Agents laufen auf einem Rechner hinter NAT, und Sie möchten ihn ohne VPN von jedem Browser aus erreichen. Orca hat ebenfalls einen Webclient, aber dieser benötigt eine Netzwerkverbindung zum Orca-Server, zum Beispiel über Tailscale.
 - Sie möchten das Relay selbst hosten. Orca hat ebenfalls ein Ende-zu-Ende-verschlüsseltes Relay. Orca betreibt es selbst, es erfordert ein Orca-Konto, und nur die Smartphone-App verwendet es.
 - Ihre Agents laufen auf SSH-Hosts, und Sie möchten dort denselben Chat wie auf Ihrem eigenen Computer. In Orca ist ein Chat auf einem SSH-Host eine Ansicht des Terminals, in dem der Agent läuft, und nicht dessen strukturierter Chat.
 - Sie möchten, dass ein neuer Agent standardmäßig um Genehmigung bittet. Orca startet die meisten Agents ohne Genehmigungsanfragen. Das können Sie mit einer Einstellung ändern. LeapMux deaktiviert Genehmigungen nie von sich aus, aber [einige wenige Agents](/docs/agents/permissions/#what-a-new-agent-can-do), zum Beispiel Pi, fragen nie nach.
 - Sie möchten, dass mehrere Personen einen Server verwenden, jeweils mit eigener Anmeldung und privaten Workspaces.
 - Sie möchten, dass keine Nutzungsberichte gesendet werden. Orca sendet Ereignisse zur Produktnutzung, sofern Sie das nicht deaktivieren, und LeapMux sendet keine.
-- Sie möchten wissen, was mit jedem Agent funktioniert, bevor Sie beginnen. Ein bestandener End-to-End-Test sichert jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ab.
+- Sie möchten wissen, was mit jedem Agent funktioniert, bevor Sie beginnen. Jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ist durch einen bestandenen End-to-End-Test belegt.
 
 ## Von Orca umsteigen {#move-from-orca}
 

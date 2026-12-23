@@ -38,14 +38,14 @@ La sesión permanece abierta mientras use LeapMux al menos una vez cada 7 días.
 
 El enlace **Sign Up** aparece en la página de inicio de sesión solo cuando el administrador lo permite. En caso contrario, pida una cuenta al administrador.
 
-- **Username:** De 1 a 32 caracteres. Use letras de `a` a `z`, dígitos de `0` a `9` y guiones sueltos entre ellos. Los nombres `solo` y `admin` están reservados.
+- **Username:** De 1 a 32 caracteres. Use letras de `a` a `z`, dígitos de `0` a `9` y guiones simples entre ellos. Los nombres `solo` y `admin` están reservados.
 - **Password:** De 8 a 128 caracteres. Se permiten espacios, por lo que una frase es una buena opción. No se permiten letras que no sean ASCII, como `é`.
 
 Cuando el Hub puede enviar correo electrónico, le envía un código de 6 caracteres. Escriba el código, o haga clic en el enlace del correo. Hasta entonces, no puede usar LeapMux. El código es válido durante 30 minutos y permite 5 intentos incorrectos. Para obtener uno nuevo, haga clic en **Resend Code** cuando haya pasado un minuto.
 
 ## Añadir una llave de acceso {#add-a-passkey}
 
-Una llave de acceso le permite iniciar sesión con su huella digital, su rostro o una llave de seguridad en lugar de una contraseña.
+Una llave de acceso le permite iniciar sesión con su huella dactilar, su rostro o una llave de seguridad en lugar de una contraseña.
 
 1. Abra **Preferences → Account** en su navegador web.
 2. En **Passkeys**, haga clic en **Add Passkey**.
@@ -95,7 +95,7 @@ En modo Solo, la lista muestra los navegadores y los teléfonos que iniciaron se
 Puede recuperar su cuenta después de perder su contraseña, su llave de acceso o su proveedor. El Hub debe poder enviar correo electrónico, y su cuenta necesita una dirección con la marca `verified` en **Preferences → Account**. Si la marca es `unverified`, [confirme la dirección](#confirm-your-email-address) ahora.
 
 {{< callout type="warning" >}}
-Una recuperación elimina todas sus llaves de acceso, cierra la sesión en todos sus navegadores y revoca el acceso de todas las aplicaciones conectadas. Si elige una llave de acceso nueva en lugar de una contraseña nueva, también elimina su contraseña anterior. Los proveedores vinculados se conservan.
+Una recuperación elimina todas sus llaves de acceso, cierra la sesión en todos sus navegadores y revoca el acceso de todas las aplicaciones conectadas. Si elige una llave de acceso nueva en lugar de una contraseña nueva, también se elimina su contraseña anterior. Los proveedores vinculados se conservan.
 {{< /callout >}}
 
 1. En la página de inicio de sesión, haga clic en **Can't sign in?**.
@@ -143,11 +143,11 @@ Abra **Preferences → Apps**. **Connected apps** muestra cada aplicación y, de
 
 Un cuadro de diálogo le pregunta si está seguro, y después el acceso termina de inmediato. LeapMux no le pide aquí su contraseña. `leapmux auth credentials` muestra la misma lista en una terminal.
 
-Si perdió un dispositivo, esto no basta, porque la sesión de su navegador [permanece abierta](#sign-out-another-device). La página [Revocar el acceso](/docs/security/end-access/) contiene los pasos para un dispositivo robado.
+Si perdió un dispositivo, esto no basta, porque la sesión del navegador de ese dispositivo [permanece abierta](#sign-out-another-device). La página [Revocar el acceso](/docs/security/end-access/) contiene los pasos para un dispositivo robado.
 
 ### Registrar su propia aplicación {#register-your-own-app}
 
-Se registra una aplicación cuando se escribe un programa que pide a otras personas acceso a sus cuentas de LeapMux. Un script propio no necesita ningún registro: use el comando `leapmux`.
+Se registra una aplicación cuando se escribe un programa que pide a los usuarios acceso a sus cuentas de LeapMux. Un script propio no necesita ningún registro: use el comando `leapmux`.
 
 {{< screenshot src="preferences-apps" alt="La categoría Apps de Preferences con una lista vacía de aplicaciones conectadas y, en App registrations, tres aplicaciones integradas con sus permisos" caption="Preferences → Apps, tal como la ve un administrador." >}}
 
@@ -166,5 +166,5 @@ La página [Crear una aplicación basada en LeapMux](/docs/guides/build-an-app/)
 ## Páginas relacionadas {#related}
 
 - [Usar la línea de comandos](/docs/cli/cli-guide/) explica cómo iniciar sesión desde una terminal.
-- [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica cuánto dura un inicio de sesión.
+- [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) explica cuánto dura una sesión.
 - [Autorización de aplicaciones](/docs/self-hosting/app-authorization/) explica a los administradores las reglas para las aplicaciones.

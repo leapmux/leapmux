@@ -106,5 +106,5 @@ O comando `leapmux skill show leapmux-review --reference review-schemas` exibe m
 ## Próximos passos {#next-steps}
 
 - [Revisar uma alteração e enviar comentários](/docs/guides/review-a-change/): envie os seus próprios comentários sobre linhas específicas.
-- [Rodar agentes a partir da CI](/docs/guides/run-in-ci/): rode um agente em um job de CI.
+- [Rodar agentes a partir da CI](/docs/guides/run-in-ci/): rode um agente a partir de um job de CI.
 - [Agent Skills](/docs/cli/agent-skills/): consulte vários agentes sobre uma decisão difícil com `/leapmux-council`.

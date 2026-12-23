@@ -69,7 +69,7 @@ LeapMux 遇到無法辨識的設定鍵時，不會顯示任何訊息。如果某
 有兩項規則常出乎管理員的意料：
 
 - **背景服務會記住旗標。**\ 當您將旗標傳給 `leapmux daemon hub start` 或 `restart` 時，LeapMux 會儲存該旗標。之後每次啟動時，該旗標都會優先於設定檔。對於服務，建議使用設定檔。如需變更已儲存旗標的方式，請參閱[以服務方式執行](/docs/self-hosting/services/)。
-- **背景服務看不到您 shell 中的變數。**\ 請使用 `--environment-file` 為服務提供檔案。請參閱[以服務方式執行](/docs/self-hosting/services/)。
+- **背景服務看不到您 shell 中的變數。**\ 請使用 `--environment-file` 為服務指定環境變數檔案。請參閱[以服務方式執行](/docs/self-hosting/services/)。
 
 ## 範例：使用 PostgreSQL 的 Hub {#example-a-hub-with-postgresql}
 
@@ -155,7 +155,7 @@ listen:
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-之後，Hub 會在速率限制與工作階段清單中使用真實位址。Hub 也會知道使用者是透過 HTTPS 連線，因此會設定安全 cookie。如果 **Secure cookies** 處於停用狀態，所有透過此代理伺服器使用 LeapMux 的人因此都必須重新登入。所以請依照[反向代理頁面中的順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)，先啟用此設定。
+之後，Hub 會在速率限制與工作階段清單中使用真實位址。Hub 也會知道使用者是透過 HTTPS 連線，並設定安全 cookie。如果 **Secure cookies** 處於停用狀態，所有透過此代理伺服器使用 LeapMux 的人因此都必須重新登入。所以請依照[反向代理頁面中的順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)，先啟用此設定。
 
 項目可以採用下列形式：
 
@@ -201,9 +201,9 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 ## 每位使用者的限制 {#limits-for-each-user}
 
-`limits` 設定可以保護 Hub，避免單一使用者開啟過多連線或 Worker。大多數團隊永遠不會達到預設的上限。
+`limits` 設定可以保護 Hub，避免單一使用者建立過多連線或註冊過多 Worker。大多數團隊永遠不會達到預設的上限。
 
-- **`max_connections_per_user`** 為 `32`。網頁應用程式的每個開啟的視窗會使用兩個連線，與 Worker 的數量無關，因此預設值足以供 16 個視窗使用。執行中的 `leapmux` 命令與通道也會計入。當使用者達到上限時，Hub 會拒絕下一個連線，並保留已開啟的連線。
+- **`max_connections_per_user`** 為 `32`。網頁應用程式每個開啟中的視窗會使用兩個連線，與 Worker 的數量無關，因此預設值足以供 16 個視窗使用。執行中的 `leapmux` 命令與通道也會計入。當使用者達到上限時，Hub 會拒絕下一個連線，並保留現有的連線。
 - **`max_workers_per_user`** 為 `64`。LeapMux 透過 SSH 連線的機器也會計入。達到上限的使用者無法再新增機器。
 
 下列命令允許 64 個連線。設為 `0` 會停用該項限制。
@@ -214,7 +214,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 指標 `leapmux_connections_refused_total` 與 `leapmux_worker_admissions_refused_total` 會計算遭拒絕的次數。
 
-Hub 也會限制慢速連線可以使用的記憶體，並自行決定用量。如需何時該變更此限制的說明，請參閱[慢速連線的記憶體](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)。
+Hub 也會限制慢速連線可以使用的記憶體，並自行決定額度。若要了解何時該變更此限制，請參閱[慢速連線的記憶體](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)。
 
 ## 相關頁面 {#related}
 

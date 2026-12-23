@@ -11,7 +11,7 @@ source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
 ## 标签页为命令提供的内容 {#what-a-tab-gives-to-a-command}
 
 - **命令：**\ `leapmux` 和 `lmx` 位于 `PATH` 中，其版本与该机器匹配。只有 LeapMux Desktop 的 `.AppImage` 不包含它们。
-- **登录信息：**\ Worker 为其所有标签页持有您账户的一个凭据。该凭据可以访问您的所有 workspace 和机器，而不仅限于当前标签页。Worker 上的最后一个智能体或终端关闭时，该凭据随之失效。
+- **登录信息：**\ Worker 持有您账户的一个凭据，供其所有标签页使用。该凭据可以访问您的所有 workspace 和机器，而不仅限于当前标签页。Worker 上的最后一个智能体或终端关闭时，该凭据随之失效。
 - **默认值：**\ `self` 指标签页本身。新的智能体或终端会在它旁边打开，并使用同一台机器和同一个文件夹。
 - **存放临时文件的文件夹：**\ [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) 保存其路径。
 
@@ -23,7 +23,7 @@ leapmux whoami
 
 LeapMux 通过环境变量传递这些信息，例如 `LEAPMUX_CONTROL_TAB_ID`。[CLI 参考](/docs/reference/cli-reference/#variables-in-a-tab)列出了这些变量。请勿自行设置它们。
 
-[Quake 终端](/docs/workspace/terminals/#quake-terminal)属于文件夹，而不属于标签页。在其中，`self` 指该终端或该机器。针对标签页或智能体的命令需要指定目标。
+[Quake 终端](/docs/workspace/terminals/#quake-terminal)属于文件夹，而不属于标签页。在 Quake 终端中，`self` 指该终端或该机器。针对标签页或智能体的命令需要指定目标。
 
 ## 标签页无法执行的操作 {#what-a-tab-cannot-do}
 
@@ -34,7 +34,7 @@ LeapMux 通过环境变量传递这些信息，例如 `LEAPMUX_CONTROL_TAB_ID`�
 - **您的账户：**\ `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister` 和 `leapmux worker key` 不使用标签页的凭据。在以 Solo 模式运行 LeapMux 的电脑上，可以使用这些命令。在其他机器上，需要先在该机器上运行 `leapmux auth login`。此后，该机器上的智能体也可以使用该登录信息。
 - **另一个 Hub：**\ `leapmux browser`、`leapmux artifact publish` 和 `leapmux artifact revise` 会拒绝 `--hub`，因为它们代表该标签页执行操作。其他带 `--hub` 的命令使用您自己的登录信息。
 - **SSH 机器：**\ 只能使用 `leapmux ssh list` 和 `leapmux ssh get`。带 `--ssh` 的命令可以使用已经连接的机器。
-- **自己的请求：**\ 智能体无法回答自己提出的问题和审批请求。
+- **自己的请求：**\ 智能体无法回答自己提出的问题，也无法处理自己的审批请求。
 - **标签页自身：**\ 只有使用 `--allow-self` 时，标签页才能关闭或重启自己。
 
 [信任模型](/docs/security/trust-model/)说明了该凭据可以访问的内容。
@@ -67,7 +67,7 @@ LeapMux 自身使用以下文件夹：
 | --- | --- | --- |
 | `plans` | 智能体的每份计划的副本 | 是 |
 | `uploads` | LeapMux 为智能体保存的附件 | 是 |
-| `ledgers` | 智能体在长时间任务中保留的笔记 | 是 |
+| `ledgers` | 智能体在长时间任务中记录的笔记 | 是 |
 | `tmp` | 临时文件 | 是 |
 | `conf` | 目前为空。LeapMux 将其预留给由团队提交的设置。 | 否 |
 

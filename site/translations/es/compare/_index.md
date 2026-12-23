@@ -10,7 +10,7 @@ source_blob: 324ea5122a03ff9993096acada021f8e87c87197
 LeapMux es una de las herramientas que ejecutan agentes de programación en paralelo. Esta sección compara LeapMux con otras seis. Cada página indica cuándo la otra herramienta es la mejor opción.
 
 {{< cards >}}
-  {{< card link="/compare/tmux/" title="LeapMux y tmux" icon="terminal" subtitle="Un multiplexor de terminales en el que muchas personas ejecutan sus agentes." >}}
+  {{< card link="/compare/tmux/" title="LeapMux y tmux" icon="terminal" subtitle="Un multiplexor de terminales en el que muchos usuarios ejecutan sus agentes." >}}
   {{< card link="/compare/orca/" title="LeapMux y Orca" icon="view-grid" subtitle="Una aplicación de escritorio de código abierto para agentes en paralelo en worktrees de Git." >}}
   {{< card link="/compare/herdr/" title="LeapMux y Herdr" icon="collection" subtitle="Una aplicación y un multiplexor de terminales, de código abierto, para agentes que se ejecutan en terminales." >}}
   {{< card link="/compare/cmux/" title="LeapMux y cmux" icon="desktop-computer" subtitle="Una aplicación nativa para Mac con terminales, chats con agentes y pestañas de navegador." >}}
@@ -35,7 +35,7 @@ Otra herramienta es la mejor opción en estos casos:
 LeapMux tiene una vista de chat para {{< agent-provider-count >}} agentes, y cada celda de la [Matriz de funciones de los agentes](/docs/reference/agent-feature-matrix/) está respaldada por una prueba automatizada de extremo a extremo. Cualquier otro agente de línea de comandos se ejecuta en una pestaña de terminal. Algunas de las herramientas son compatibles con más agentes:
 
 - Orca configura 42 agentes y tiene un chat estructurado para 20 de ellos.
-- Paseo tiene 11 agentes integrados y un catálogo de 37 agentes o más que usan el Agent Client Protocol (ACP).
+- Paseo tiene 11 agentes integrados y un catálogo de al menos 37 agentes que usan el Agent Client Protocol (ACP).
 - T3 Code tiene 9 agentes integrados y ejecuta cualquier agente del registro de ACP.
 - Herdr, cmux y `tmux` ejecutan cualquier agente en una terminal. La aplicación de terminal de Herdr muestra el estado de 27 agentes, y cmux muestra como chat los agentes que usan ACP.
 

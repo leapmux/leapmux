@@ -17,7 +17,7 @@ Si vous voulez seulement savoir comment exécuter LeapMux pour vous-même, lisez
 | `hub` | Le serveur sur lequel les utilisateurs se connectent à leur compte, sans agents | Une équipe, ou vos propres machines derrière des pare-feu |
 | `worker` | Le programme qui exécute les agents et les terminaux, connecté à un Hub | Chaque machine qui contient votre code |
 | `solo` | Un Hub et un Worker dans un seul programme, pour une seule personne | Votre propre ordinateur |
-| `dev` | Un Hub et un Worker dans un seul programme, avec des comptes | Un test, ou un seul conteneur pour l’ensemble |
+| `dev` | Un Hub et un Worker dans un seul programme, avec des comptes | Un test, ou un seul conteneur qui regroupe tout |
 
 Démarrez un mode avec `leapmux daemon <mode> start`, par exemple :
 
@@ -40,7 +40,7 @@ En mode `hub` ou `dev`, un nouveau Hub appartient à la première personne qui l
 | Authentification sur le même ordinateur par le socket local | Un compte | | Aucune | Un compte |
 | Ajout d’une adresse sans redémarrage | Non | | Oui, dans **Network Access** | Non |
 
-Seul le compte du système d’exploitation qui exécute LeapMux peut utiliser le socket local de `solo`. LeapMux Desktop en mode Solo utilise ce socket, et n’ouvre par défaut aucun port réseau. Pour atteindre une instance `solo` depuis un autre appareil, consultez la page [Utiliser un téléphone ou un autre ordinateur](/docs/machines/phone-and-other-devices/).
+Seul le compte du système d’exploitation qui exécute LeapMux peut utiliser le socket local de `solo`. LeapMux Desktop en mode Solo utilise ce socket, et n’ouvre par défaut aucun port réseau. Pour accéder à une instance `solo` depuis un autre appareil, consultez la page [Utiliser un téléphone ou un autre ordinateur](/docs/machines/phone-and-other-devices/).
 
 ## Fonctionnalités de chaque mode {#features-of-each-mode}
 
@@ -52,7 +52,7 @@ Seul le compte du système d’exploitation qui exécute LeapMux peut utiliser l
 | Les nouveaux utilisateurs peuvent s’inscrire eux-mêmes | Désactivé par défaut | Non | Activé par défaut |
 | [Clés d’accès](/docs/security/authentication/) et [fournisseurs d’identité](/docs/self-hosting/sign-in-providers/) | Oui | Non | Oui |
 | E-mails, récupération de compte et protection contre les robots | Oui | Non | Oui |
-| [Accès pour les applications](/docs/self-hosting/app-authorization/) | Oui | Oui | Oui |
+| [Accès des applications](/docs/self-hosting/app-authorization/) | Oui | Oui | Oui |
 | [PostgreSQL, MySQL et d’autres bases de données](/docs/self-hosting/configuration/) | Oui | Oui | Oui |
 
 Pour plusieurs personnes, utilisez `hub`, et exécutez les Workers sur d’autres machines. En mode `dev`, les agents s’exécutent sous le même compte du système d’exploitation que le Hub : ils peuvent donc lire sa base de données et ses clés.

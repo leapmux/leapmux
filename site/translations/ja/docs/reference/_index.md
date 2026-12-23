@@ -17,7 +17,7 @@ source_blob: 1d629f3825ee8346885a28710323d4b1c998f4a1
   {{< card link="/docs/reference/oauth-api/" title="OAuth API" icon="shield-check" subtitle="Hubに接続するアプリのためのエンドポイントと規則です。" >}}
   {{< card link="/docs/reference/faq/" title="よくある質問" icon="question-mark-circle" subtitle="よくある質問に短く答えます。" >}}
   {{< card link="/docs/reference/glossary/" title="用語集" icon="book-open" subtitle="LeapMuxで使われる用語の意味を説明します。" >}}
-  {{< card link="/docs/reference/legal/" title="法的情報" icon="scale" subtitle="ライセンス、商標、ほかのプロジェクトに関する通知です。" >}}
+  {{< card link="/docs/reference/legal/" title="法的情報" icon="scale" subtitle="ライセンス、商標、ほかのプロジェクトの権利表記です。" >}}
 {{< /cards >}}
 
 うまく動作しない場合は、「[トラブルシューティング](/docs/troubleshooting/)」に進んでください。サーバーのオプションについては、「[設定リファレンス](/docs/self-hosting/configuration-reference/)」を参照してください。

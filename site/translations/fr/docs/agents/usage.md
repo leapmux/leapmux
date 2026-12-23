@@ -25,11 +25,11 @@ Pour plus de détails, cliquez sur **Open Usage Tab**, ou choisissez **Limits** 
 - **Pay-as-you-go agents :** ce que vous avez dépensé avec un agent sans limite de forfait.
 - **Burning now & waiting for reset :** les agents qui utilisent actuellement des tokens, et les agents qui attendent la réinitialisation d’une limite. **Focus Tab** ouvre l’onglet, **Interrupt** arrête le tour, et **Cancel Retry** supprime une nouvelle tentative planifiée.
 
-{{< screenshot src="usage-limits" alt="L’onglet Usage en mode Limits : des cartes pour un compte Claude Code, un compte Codex et un compte OpenCode avec leurs périodes de 5 heures et de 7 jours, et un solde de crédits Codex" caption="La fine marque sur chaque barre indique le rythme régulier. Une barre qui dépasse la marque signale une utilisation trop rapide de la limite." >}}
+{{< screenshot src="usage-limits" alt="L’onglet Usage en mode Limits : des cartes pour un compte Claude Code, un compte Codex et un compte OpenCode avec leurs périodes de 5 heures et de 7 jours, et un solde de crédits Codex" caption="La fine marque sur chaque barre correspond à un rythme régulier. Une barre qui dépasse la marque signale une consommation trop rapide du quota." >}}
 
 La fine marque sur une barre indique ce que vous auriez utilisé jusqu’à maintenant à un rythme régulier. La ligne sous la barre donne le résultat : **Lasts to reset**, ou le temps restant jusqu’à ce que vous atteigniez la limite. Le bouton **Pace** détermine si LeapMux compte cinq jours ouvrés ou les sept jours de la semaine.
 
-LeapMux affiche une limite uniquement lorsque l’agent ou son fournisseur en signale une. Un agent que vous utilisez avec une clé API n’a pas de limite de forfait.
+LeapMux affiche une limite uniquement lorsque l’agent ou son fournisseur en indique une. Un agent que vous utilisez avec une clé API n’a pas de limite de forfait.
 
 Le launcher affiche aussi le pourcentage dans sa liste d’agents : vous pouvez donc choisir un autre agent avant d’atteindre une limite. Lorsque l’agent sélectionné est proche d’une limite, ou qu’il l’atteindra avant la réinitialisation, le launcher affiche aussi cette limite au-dessus de la zone de saisie. Par exemple, `Claude Code 74% 5h · ~1h 9m` signifie que 74 % du quota de la période de 5 heures sont utilisés et que, à ce rythme, vous atteindrez la limite dans 1 heure et 9 minutes environ.
 
@@ -77,7 +77,7 @@ LeapMux ne fait que lire ces fichiers. Pour changer votre réponse, ouvrez **Pre
 
 Le coût est une estimation au tarif des API. **Il ne s’agit pas de la facture de votre abonnement.** Pour chaque tour, LeapMux utilise le premier des prix suivants qui existe :
 
-1. Le coût que l’agent signale.
+1. Le coût que l’agent indique.
 2. Votre propre prix pour le modèle.
 3. La liste de prix de LeapMux. Elle fait partie de chaque version : LeapMux n’effectue donc aucune requête réseau pour l’obtenir.
 

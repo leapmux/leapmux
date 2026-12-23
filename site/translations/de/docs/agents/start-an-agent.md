@@ -23,7 +23,7 @@ Sie benötigen:
 2. Sehen Sie sich die Reihe von Schaltflächen über dem Nachrichtenfeld an. Die erste Schaltfläche zeigt den Namen des Rechners, auf dem der Agent läuft. Bei Ihrem eigenen Computer ist das sein Hostname. Klicken Sie auf die Schaltfläche, um einen anderen Rechner auszuwählen.
 3. Die zweite Schaltfläche zeigt [den Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Um ihn zu ändern, klicken Sie auf die Schaltfläche und wählen Sie einen Ordner aus. Klicken Sie auf einen Ordner unter **Pinned** oder **Recent** oder suchen Sie ihn im Verzeichnisbaum und klicken Sie auf **Use Folder**.
 4. Bei einem Git-Repository zeigt die nächste Schaltfläche den Branch und den Git-Modus, zum Beispiel `main · Use Current State`. Klicken Sie darauf und wählen Sie aus, wo der Agent arbeitet:
-   - **Use Current State** arbeitet in dem Ordner, den Sie ausgewählt haben.
+   - Mit **Use Current State** arbeitet der Agent in dem Ordner, den Sie ausgewählt haben.
    - **Create New Worktree** legt eine separate Kopie des Repositorys auf einem neuen Branch an. Verwenden Sie diesen Modus, wenn zwei Agents an einem Repository arbeiten. Die Seite [Worktrees und Branches](/docs/workspace/worktrees-and-branches/) erklärt alle Git-Modi.
 5. Klicken Sie unter dem Nachrichtenfeld auf das Bedienelement, das einen Agent und ein Modell zeigt, zum Beispiel `Claude Code · Sonnet`. Wählen Sie den Agent und sein Modell aus.
 6. Geben Sie die Aufgabe ein und klicken Sie auf **Send**. Um Dateien hinzuzufügen, klicken Sie auf die Schaltfläche mit der Büroklammer oder fügen Sie sie aus der Zwischenablage in das Feld ein. Um den Agent ohne Aufgabe zu starten, lassen Sie das Feld leer und klicken Sie auf **Open Without Sending**.
@@ -44,7 +44,7 @@ Die Bedienelemente unter dem Nachrichtenfeld legen fest, wie der Agent arbeitet.
 
 - **Agent und Modell:** Suchen Sie in der Liste oder wählen Sie ganz oben ein zuletzt verwendetes Modell aus.
 - **Denkaufwand:** wie viel das Modell nachdenkt, bevor es antwortet. Ein neuer Agent verwendet den Denkaufwand aus seiner eigenen Konfiguration. Siehe [Denkaufwand](/docs/agents/chat/#effort).
-- **Modus:** wie der Agent arbeitet, zum Beispiel in einem Plan-Modus. Bei den meisten Agents entscheidet der Modus auch, was der Agent ohne Rückfrage tut. Siehe [Was ein neuer Agent tun kann](/docs/agents/permissions/#what-a-new-agent-can-do).
+- **Modus:** wie der Agent arbeitet, zum Beispiel im Plan-Modus. Bei den meisten Agents entscheidet der Modus auch, was der Agent ohne Rückfrage tut. Siehe [Was ein neuer Agent tun kann](/docs/agents/permissions/#what-a-new-agent-can-do).
 - **More Agent Options** (die Schaltfläche **…**): **Smart permissions**, **Bypass permissions** und die anderen Einstellungen des Agents. In einer schmalen Tile und bei einigen Agents finden Sie hier auch den Modus.
 
 Alle diese Einstellungen können Sie später im Chat ändern, nur den Agent selbst nicht.

@@ -3,10 +3,10 @@ title: "File d’attente, envois planifiés et réorientation"
 description: "Envoyez des messages pendant qu’un agent travaille : dans le tour en cours, en file d’attente ou à une heure planifiée. Gérez aussi les pauses et les échecs."
 type: docs
 weight: 3
-source_blob: 79c8d28121c7f2f4db9315ebfff30220fb4f0b55
+source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 ---
 
-Vous pouvez envoyer des messages à un agent pendant qu’il travaille. Cette page explique à quel moment l’agent les lit, et comment changer ce moment.
+Vous pouvez envoyer des messages à un agent pendant qu’il travaille. Cette page explique à quel moment l’agent les lit, et comment modifier ce comportement.
 
 | Quand l’agent doit lire le message | Procédure |
 | --- | --- |
@@ -15,7 +15,7 @@ Vous pouvez envoyer des messages à un agent pendant qu’il travaille. Cette pa
 | À une heure précise | Cliquez sur le bouton calendrier à côté de **Send** |
 | Pas avant que vous ne l’autorisiez | Cliquez sur **Pause Queue** |
 
-Ce sont les touches par défaut. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) indique les touches qui correspondent aux autres paramètres.
+Ce sont les raccourcis par défaut. La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) indique les raccourcis à utiliser lorsque vous modifiez les paramètres du composer.
 
 ## Envoyer un message pendant que l’agent travaille {#send-a-message-while-the-agent-works}
 
@@ -27,13 +27,13 @@ La *file d’attente des messages* est la liste des messages en attente. Le prem
 
 1. Saisissez votre message pendant que l’agent travaille.
 2. Pour réorienter l’agent, appuyez sur `⌘Enter` / `Ctrl+Enter`. Le message apparaît dans la discussion.
-3. Pour placer plutôt le message dans la file d’attente, appuyez sur `⌥⌘Enter` / `Ctrl+Alt+Enter`. Le message apparaît dans la liste au-dessus du composer, avec la mention **Queued**.
+3. Si vous préférez placer le message dans la file d’attente, appuyez sur `⌥⌘Enter` / `Ctrl+Alt+Enter`. Le message apparaît dans la liste au-dessus du composer, avec la mention **Queued**.
 
 Dans le menu **+** du composer, **Send and Steer** permute les deux combinaisons de touches. Lorsque vous désactivez cette option, `⌘Enter` / `Ctrl+Enter` place le message dans la file d’attente, et la combinaison avec `⌥` / `Alt` réoriente l’agent.
 
 LeapMux conserve la file d’attente sur la machine de l’agent. Les messages restent en place lorsque vous rechargez la page, que vous ouvrez LeapMux sur un autre appareil ou que vous redémarrez LeapMux.
 
-Sur la ligne de commande, `leapmux agent send` place un message dans la file d’attente. Ajoutez `--steer` pour l’insérer dans le tour en cours, ou `--at +10m` pour le planifier. `--preempt` interrompt le tour en cours, puis envoie ce message avant tous les autres. Cette option fonctionne avec tous les agents, et le travail que le tour n’a pas terminé est perdu.
+Depuis la ligne de commande, `leapmux agent send` place un message dans la file d’attente. Ajoutez `--steer` pour l’insérer dans le tour en cours, ou `--at +10m` pour le planifier. `--preempt` interrompt le tour en cours, puis envoie ce message avant tous les autres. Cette option fonctionne avec tous les agents, et le travail que le tour n’a pas terminé est perdu.
 
 ## Modifier les messages en attente {#change-the-messages-that-wait}
 
@@ -45,11 +45,11 @@ Chaque message de la file d’attente comporte les boutons suivants :
 | --- | --- |
 | **Steer** | Insère le message dans le tour en cours. |
 | **Move Up**, **Move Down** | Change l’ordre. Vous pouvez aussi faire glisser le message. |
-| **Edit** | Replace le message dans le composer, où vous modifiez son texte ou son heure d’envoi. |
+| **Edit** | Remet le message dans le composer, où vous modifiez son texte ou son heure d’envoi. |
 | **Take Over** | Remplace **Edit** lorsqu’un message de la file d’attente se trouve déjà dans un composer, par exemple sur un autre appareil. |
 | **Delete** | Supprime le message. Cliquez sur ce bouton, puis cliquez de nouveau dessus pour confirmer. |
 
-Lorsque le composer est vide, `⌘Enter` / `Ctrl+Enter` envoie dans le tour en cours le premier message que l’agent peut recevoir. Si la file d’attente est en pause, cette combinaison la reprend d’abord. Si le message affiche **Preempt** et non **Steer**, la combinaison a le même effet que **Preempt**. Consultez la section [Le message affiche Preempt et non Steer](#the-message-shows-preempt-and-not-steer).
+Lorsque le composer est vide, `⌘Enter` / `Ctrl+Enter` envoie dans le tour en cours le premier message que l’agent peut recevoir. Si la file d’attente est en pause, cette combinaison la relance d’abord. Si le message affiche **Preempt** et non **Steer**, la combinaison a le même effet que **Preempt**. Consultez la section [Le message affiche Preempt et non Steer](#the-message-shows-preempt-and-not-steer).
 
 Si un agent abandonne un message envoyé dans le tour en cours avant de l’avoir lu, par exemple après une interruption, LeapMux replace ce message dans la file d’attente et l’indique dans la discussion.
 
@@ -59,7 +59,7 @@ Si un agent abandonne un message envoyé dans le tour en cours avant de l’avoi
 2. Choisissez une date et une heure, puis cliquez sur **Schedule**.
 3. Cliquez sur **Send**.
 
-{{< screenshot src="schedule-send-popover" alt="Une fenêtre contextuelle avec le champ Send not earlier than, une date et une heure, et les boutons Clear Schedule, Cancel et Schedule" caption="L’heure utilise le fuseau horaire de votre navigateur." >}}
+{{< screenshot src="schedule-send-popover" alt="Une fenêtre contextuelle avec le champ Send not earlier than, une date et une heure, et les boutons Clear Schedule, Cancel et Schedule" caption="L’heure est exprimée dans le fuseau horaire de votre navigateur." >}}
 
 Le message attend dans la file d’attente jusqu’à cette heure. Il rejoint ensuite les autres messages en attente : un tour encore en cours se termine donc d’abord. La machine de l’agent doit être allumée. Si elle est éteinte à ce moment-là, le message part lorsque LeapMux s’y exécute de nouveau.
 
@@ -81,10 +81,10 @@ Lisez la raison, vérifiez les messages en attente, puis cliquez sur **Resume** 
 
 LeapMux peut demander à un agent de continuer après une erreur. Cette demande apparaît sous la forme d’un message planifié dans la file d’attente :
 
-- **Auto-retry (usage limit) :** l’agent a atteint la limite de votre forfait et a signalé le moment où cette limite est réinitialisée. Le message part peu après ce moment.
+- **Auto-retry (usage limit) :** l’agent a atteint la limite de votre forfait et a indiqué le moment où cette limite est réinitialisée. Le message part peu après ce moment.
 - **Auto-retry (server error) :** une erreur temporaire du service du modèle a mis fin au tour. Le message part au bout de 10 secondes environ. Après d’autres erreurs, LeapMux attend plus longtemps, jusqu’à 3 minutes environ.
 
-Vous pouvez modifier ou supprimer un tel message comme les vôtres. Un tour qui réussit le supprime. LeapMux ne limite pas le nombre de nouvelles tentatives. Supprimez le message lorsque vous ne voulez pas que l’agent continue.
+Vous pouvez modifier ou supprimer un tel message comme vos propres messages. Un tour qui réussit le supprime. LeapMux ne limite pas le nombre de nouvelles tentatives. Supprimez le message lorsque vous ne voulez pas que l’agent continue.
 
 ## Messages d’autres agents {#messages-from-other-agents}
 
@@ -109,7 +109,7 @@ Pour ZCode et Hermes, lorsque vous envoyez une image dans le tour en cours, Leap
 
 ### Le message affiche Preempt et non Steer {#the-message-shows-preempt-and-not-steer}
 
-À ce moment-là, l’agent ne peut pas recevoir de message pendant son tour, par exemple lorsque GitHub Copilot compacte son contexte. Votre message attend dans la file d’attente. **Preempt** en fait le prochain message que l’agent lira :
+L’agent ne peut momentanément pas recevoir de message pendant son tour, par exemple lorsque GitHub Copilot compacte son contexte. Votre message attend dans la file d’attente. **Preempt** en fait le prochain message que l’agent lira :
 
 - **Pendant un tour :** LeapMux interrompt le tour. Le travail que le tour n’a pas terminé est perdu.
 - **Pendant que l’agent compacte son contexte :** LeapMux n’interrompt pas le compactage. Le message affiche **Next, waiting for the compaction to end**. Lorsque le compactage se termine et que le tour continue, LeapMux interrompt le tour.

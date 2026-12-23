@@ -6,7 +6,7 @@ weight: 12
 source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
 ---
 
-本页介绍如何保存 Hub 的数据、如何安装新版本，以及如何从服务器中移除 LeapMux。对于您自己电脑上的 LeapMux，请参阅安装页面中的[更新](/docs/getting-started/installation/#update)和[移除](/docs/getting-started/installation/#remove)部分。
+本页介绍如何保存 Hub 的数据、如何安装新版本，以及如何从服务器卸载 LeapMux。对于您自己电脑上的 LeapMux，请参阅安装页面中的[更新](/docs/getting-started/installation/#update)和[卸载](/docs/getting-started/installation/#remove)部分。
 
 示例中的 Hub 作为[服务](/docs/self-hosting/services/)运行，并使用默认目录和 SQLite。请以运行 Hub 的账户登录操作系统，不要以 `root` 身份登录。如果使用 Docker，请参阅[容器部分](#containers)。
 
@@ -19,7 +19,7 @@ Hub 的备份包含两个部分，缺少任何一个，另一个就毫无用处�
 - **数据库**保存账户、workspace 和设置。
 - **`encryption.key`** 是用于解密数据库的密钥。没有它，Hub 无法启动。
 
-可以在 Hub 运行时进行备份。SQLite 的命令行程序可以为正在使用的数据库写出完整副本。请先安装该程序，例如使用 `sudo apt install sqlite3`。
+可以在 Hub 运行时进行备份。SQLite 的命令行程序可以为正在使用的数据库生成完整副本。请先安装该程序，例如使用 `sudo apt install sqlite3`。
 
 ```bash
 umask 077
@@ -66,7 +66,7 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 
 可以在同一台服务器上还原，也可以在新服务器上还原。在新服务器上，请先[安装 LeapMux 并编写配置文件](/docs/guides/host-a-hub/)。不要创建管理员，也不要启动 Hub。
 
-1. 在同一台服务器上，停止 Hub，并移走旧文件。此操作还会移走属于旧数据库的 `hub.db-wal` 和 `hub.db-shm`：
+1. 如果在同一台服务器上还原，先停止 Hub，并移走旧文件。此操作还会移走属于旧数据库的 `hub.db-wal` 和 `hub.db-shm`：
 
    ```bash
    leapmux daemon hub stop
@@ -101,7 +101,7 @@ cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ## 升级 {#upgrade}
 
 {{< callout type="warning" >}}
-请先备份 Hub 和 Worker，并保留旧程序。LeapMux 处于预发布阶段期间，新版本可能会更改数据库的结构，而不对原有数据进行转换。此时，只有依靠旧程序和备份才能退回旧版本。
+请先备份 Hub 和 Worker，并保留旧程序。在 LeapMux 处于预发布阶段时，新版本可能会更改数据库的结构，而不对原有数据进行转换。此时，只有依靠旧程序和备份才能退回旧版本。
 {{< /callout >}}
 
 LeapMux 不保证不同版本能够协同工作。请先升级 Hub，然后尽快升级其所有 Worker，中间不要长时间停顿。重启 Hub 不会停止您的智能体。重启 Worker 会停止该机器上的智能体和 shell。之后，智能体会重新启动，但因重启而中断的轮次不会继续。
@@ -142,10 +142,10 @@ LeapMux 不保证不同版本能够协同工作。请先升级 Hub，然后尽�
 
 服务会记住程序的完整路径。使用安装脚本或 Homebrew 时，该路径保持不变，只需重启即可。如果将新版本解压到另一个目录，路径就会改变。
 
-`start`、`restart` 和 `leapmux up` 会将已保存的程序与您运行的程序进行比较：
+`start`、`restart` 和 `leapmux up` 会比较已保存的程序与您运行的程序：
 
-- **已保存的程序不再存在：**\ LeapMux 会说明这一情况，显示更改后的服务，并进行询问。输入 `y`。此后，服务会运行您执行此命令时使用的程序。登录时或开机时的启动无法完成此更改，因此请在升级后立即运行 `restart`。
-- **已保存的程序仍然存在：**\ 服务会保留该程序，因此测试版本绝不会接管您的服务。LeapMux 会输出两个路径，以及用于切换的命令。
+- **已保存的程序不再存在：**\ LeapMux 会说明这一情况，显示更改后的服务，并向您确认。输入 `y`。此后，服务会运行您执行此命令时使用的程序。登录时或开机时的启动无法完成此更改，因此请在升级后立即运行 `restart`。
+- **已保存的程序仍然存在：**\ 服务会继续使用该程序，因此测试版本绝不会接管您的服务。LeapMux 会输出两个路径，以及用于切换的命令。
 
 如需切换，请停止服务，然后使用新程序运行 `enable` 和 `start`。例如，新版本位于 `/opt/leapmux-new` 时：
 
@@ -162,7 +162,7 @@ leapmux daemon hub stop
 
 ## 退回旧版本 {#go-back-to-the-old-version}
 
-如果新版本无法正常工作，请恢复旧程序和备份：
+如果新版本无法正常工作，请换回旧程序并还原备份：
 
 1. 使用 `leapmux daemon hub stop` 停止服务。
 2. 恢复旧程序：
@@ -171,7 +171,7 @@ leapmux daemon hub stop
    sudo install -m 0755 ~/leapmux-old /usr/local/bin/leapmux
    ```
 
-   如果使用的不是 Hub 的账户，请写出副本的完整路径，例如 `/home/leapmux/leapmux-old`。
+   如果使用的不是 Hub 的账户，请使用副本的完整路径，例如 `/home/leapmux/leapmux-old`。
 
 3. [还原备份](#restore-a-hub)，因为旧程序在使用已由较新版本更改的数据库时可能会失败。您会丢失备份之后的所有更改。
 
@@ -213,7 +213,7 @@ docker run --rm --user root \
       /home/leapmux/.local/share/leapmux/hub/'
 ```
 
-## 从服务器中移除 LeapMux {#remove-leapmux-from-a-server}
+## 从服务器卸载 LeapMux {#remove-leapmux-from-a-server}
 
 {{< callout type="warning" >}}
 步骤 4 会删除此实例的账户、workspace、密钥和对话。如果没有备份，此操作无法撤销。

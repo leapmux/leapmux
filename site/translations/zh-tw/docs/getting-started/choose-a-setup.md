@@ -12,7 +12,7 @@ source_blob: 8de471dc3effadef51c87d437353706c2540bfec
 | --- | --- | --- | --- |
 | 在一台電腦上工作 | [LeapMux Desktop](#one-computer)，並選取 **Solo** | 桌面應用程式 | 不需要 |
 | 應用程式未開啟時，代理程式也必須能執行，或您偏好使用網頁瀏覽器 | [`leapmux up`](#one-computer) | `leapmux` 命令 | 一組密碼 |
-| 程式碼位於可以透過 SSH 連線的機器上 | 上述兩種方式之一，再加上 [SSH](#more-machines) | 其他機器上只需要編碼代理程式 | 不需要，或一組密碼 |
+| 程式碼位於可以透過 SSH 連線的機器上 | 上述兩種方式之一，再加上 [SSH](#more-machines) | 其他機器上只需要程式開發代理程式 | 不需要，或一組密碼 |
 | 程式碼位於另一台機器上，而該機器沒有開放的 SSH 連接埠，或執行 Windows | [一個 Hub，以及每台機器上各一個 Worker](#more-machines) | 伺服器與每台機器上的 `leapmux` 命令 | 一個帳號 |
 | 多人使用 LeapMux | [供團隊使用的 Hub](#a-team) | 伺服器與每台機器上的 `leapmux` 命令 | 每人一個帳號 |
 
@@ -27,7 +27,7 @@ LeapMux Desktop 與 `leapmux up` 都使用 Solo 模式。兩者顯示相同的�
 | 顯示位置 | 專屬的視窗 | 網頁瀏覽器 |
 | 關閉視窗時 | LeapMux 會結束，除非您啟用系統匣圖示（在 macOS 上為選單列圖示） | LeapMux 繼續執行 |
 | 登出電腦時 | LeapMux 停止 | LeapMux 停止；使用 `--startup=boot` 時則繼續執行 |
-| 網路 | 不開啟任何網路連接埠 | 接聽 `127.0.0.1:4327`，僅供這台電腦使用 |
+| 網路 | 不開放任何網路連接埠 | 接聽 `127.0.0.1:4327`，僅供這台電腦使用 |
 | 密碼 | 無 | 第一次開啟時設定 |
 
 如果是您平常工作的電腦，請選擇 LeapMux Desktop。如果電腦在無人登入時也必須執行代理程式（例如家用伺服器），請選擇 `leapmux up`。如需兩者的詳細比較，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
@@ -40,7 +40,7 @@ LeapMux Desktop 與 `leapmux up` 都使用 Solo 模式。兩者顯示相同的�
 
 ## 更多機器 {#more-machines}
 
-代理程式會在存放程式碼的機器上執行。請在該機器上安裝編碼代理程式，並在該處登入代理程式。LeapMux 不會從您的電腦複製代理程式。
+代理程式會在存放程式碼的機器上執行。請在該機器上安裝程式開發代理程式，並在該處登入代理程式。LeapMux 不會從您的電腦複製代理程式。
 
 新增機器的方式有兩種：
 
@@ -55,10 +55,10 @@ LeapMux Desktop 與 `leapmux up` 都使用 Solo 模式。兩者顯示相同的�
 
 如果您已經使用 `ssh` 連線至該機器，請選擇 SSH。這種方式適用於 LeapMux Desktop 與 `leapmux up`。
 
-如果機器位於防火牆或家用路由器後方、執行 Windows，或您必須在自己的電腦關機時連線至該機器，請選擇主動向外連線。該機器會連線至下列其中一種 Hub：
+如果機器位於防火牆或家用路由器後方、執行 Windows，或您必須在自己的電腦關機時也能連線至該機器，請選擇主動向外連線。該機器會連線至下列其中一種 Hub：
 
 - **伺服器上的 Hub：**\ 您可以隨時從任何裝置使用該機器。如需從頭到尾的架設步驟，請參閱[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/)。
-- **您自己的電腦上以 Solo 模式執行的 LeapMux：**\ 該機器必須能夠開啟您電腦的網路位址，例如位於同一個家用網路或 VPN 中。請先[新增該位址](/docs/machines/phone-and-other-devices/)。只有當 LeapMux 在您的電腦上執行時，才能使用該機器。
+- **您自己的電腦上以 Solo 模式執行的 LeapMux：**\ 該機器必須能夠連線至您電腦的網路位址，例如位於同一個家用網路或 VPN 中。請先[新增該位址](/docs/machines/phone-and-other-devices/)。只有當 LeapMux 在您的電腦上執行時，才能使用該機器。
 
 LeapMux Desktop 連線至 Hub 時，也可以在您自己的電腦上執行代理程式。請在 **Preferences → Desktop** 中啟用 **Run local Worker on this device**。
 

@@ -30,7 +30,7 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
-1. [macOS용 LeapMux를 다운로드](/download/#macos)하고, `.dmg` 파일을 연 다음, **LeapMux Desktop**을 응용 프로그램 폴더로 드래그하세요. Homebrew를 사용한다면 대신 다음 명령을 실행하세요.
+1. [macOS용 LeapMux를 다운로드](/download/#macos)하고, `.dmg` 파일을 연 다음, **LeapMux Desktop**을 응용 프로그램(Applications) 폴더로 드래그하세요. Homebrew를 사용한다면 대신 다음 명령을 실행하세요.
 
    {{< install-command kind="homebrew-desktop" >}}
 
@@ -41,8 +41,8 @@ LeapMux Desktop을 열면 시작 화면이 나타납니다. **Solo**를 선택�
 
 {{< tab name="Windows" >}}
 1. [Windows용 LeapMux를 다운로드](/download/#windows)하고 `.msi` 파일을 실행하세요. 관리자 권한은 필요하지 않습니다.
-2. 설치 프로그램에는 코드 서명이 없습니다. Windows에서 알 수 없는 게시자라는 경고가 나오면 [파일을 확인](/docs/getting-started/installation/#install-leapmux-desktop)할 수 있습니다. 그런 다음 "More info"(추가 정보)와 "Run anyway"(실행)를 차례로 클릭하세요.
-3. 시작 메뉴에서 **LeapMux Desktop**을 열고 **Connect**를 클릭하세요.
+2. 설치 프로그램에는 코드 서명이 없습니다. Windows에서 알 수 없는 게시자라는 경고가 나오면 [파일을 확인](/docs/getting-started/installation/#install-leapmux-desktop)할 수 있습니다. 그런 다음 "추가 정보"(More info)와 "실행"(Run anyway)을 차례로 클릭하세요.
+3. 시작 메뉴(Start menu)에서 **LeapMux Desktop**을 열고 **Connect**를 클릭하세요.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
@@ -149,7 +149,7 @@ worktree는 같은 저장소의 또 다른 폴더이며, 자체 브랜치를 사
 4. 다음 버튼 중 하나를 클릭하고, 한 번 더 클릭해 확인하세요.
    - **Close Anyway**는 폴더와 브랜치를 디스크에 남겨 둡니다.
    - **Delete Worktree**는 폴더와 브랜치를 삭제합니다. 브랜치를 푸시하지도 병합하지도 않았다면 그 브랜치의 커밋을 잃게 됩니다.
-5. 첫 번째 에이전트의 탭을 닫으세요. 이 에이전트는 아무것도 변경하지 않았으므로 **Delete Worktree**를 클릭하고 확인하세요.
+5. 첫 번째 에이전트의 탭을 닫으세요. 이 에이전트는 아무것도 변경하지 않았으므로 **Delete Worktree**를 클릭하고, 한 번 더 클릭해 확인하세요.
 
 LeapMux에는 풀 리퀘스트를 만드는 버튼이 없습니다. 에이전트의 탭을 닫기 전에 에이전트에 풀 리퀘스트를 만들어 달라고 요청하세요.
 
@@ -157,16 +157,16 @@ LeapMux에는 풀 리퀘스트를 만드는 버튼이 없습니다. 에이전트
 
 에이전트는 LeapMux가 실행 중이고 컴퓨터가 깨어 있는 동안에만 작업합니다.
 
-- **LeapMux Desktop에서:** 창을 닫으면 LeapMux가 종료되고 에이전트가 중단됩니다. 에이전트를 계속 실행하려면 왼쪽 위의 **Menu** 버튼을 클릭하고 **Preferences → Desktop**을 여세요. macOS에서는 **Menu bar icon**을, Windows와 Linux에서는 **Tray icon**을 켜세요.
-- **웹 브라우저에서:** 브라우저를 닫아도 에이전트는 계속 실행됩니다. 로그인할 때 LeapMux를 시작하도록 선택했다면, 컴퓨터에서 로그아웃할 때 LeapMux가 중단됩니다.
+- **LeapMux Desktop에서:** 창을 닫으면 LeapMux가 종료되고 에이전트가 중지됩니다. 에이전트를 계속 실행하려면 왼쪽 위의 **Menu** 버튼을 클릭하고 **Preferences → Desktop**을 여세요. macOS에서는 **Menu bar icon**을, Windows와 Linux에서는 **Tray icon**을 켜세요.
+- **웹 브라우저에서:** 브라우저를 닫아도 에이전트는 계속 실행됩니다. 로그인할 때 LeapMux를 시작하도록 선택했다면, 컴퓨터에서 로그아웃할 때 LeapMux가 중지됩니다.
 
-LeapMux를 다시 시작하면 탭과 대화가 돌아옵니다. 모든 경우는 [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
+LeapMux를 다시 시작하면 탭과 대화가 복원됩니다. 모든 경우는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
 
 {{% /steps %}}
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 
-- **에이전트가 없거나 "No agents available"이 표시되는 경우:** 새 터미널 창에서 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 메시지 입력란 아래의 에이전트 메뉴를 열고, 목록 위쪽의 새로 고침 버튼을 클릭하세요. 더 확인할 사항은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에 있습니다.
+- **사용하는 에이전트가 목록에 없거나 "No agents available"이 표시되는 경우:** 새 터미널 창에서 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 메시지 입력란 아래의 에이전트 메뉴를 열고, 목록 위쪽의 새로 고침 버튼을 클릭하세요. 더 확인할 사항은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에 있습니다.
 - **브랜치 버튼이 나타나지 않는 경우:** 선택한 폴더가 Git 저장소의 최상위 폴더가 아닙니다. `.git`이 있는 폴더를 선택하세요.
 - **Mac에서 Connect를 클릭할 수 없는 경우:** LeapMux에 아직 전체 디스크 접근 권한(Full Disk Access)이 없습니다. macOS 탭의 3단계를 다시 진행하세요.
 - **에이전트가 프로젝트를 빌드하거나 테스트하지 못하는 경우:** 새 worktree에는 마지막 커밋의 파일만 있으므로 `node_modules` 폴더와 `.env` 파일이 없습니다. [새 worktree 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에서 에이전트에 이를 추가해 달라고 요청하는 메시지를 확인할 수 있습니다.
@@ -176,4 +176,4 @@ LeapMux를 다시 시작하면 탭과 대화가 돌아옵니다. 모든 경우�
 - [에이전트를 병렬로 실행하기](/docs/guides/parallel-agents/): 더 큰 작업 하나를 여러 에이전트에 맡깁니다.
 - [변경 사항을 검토하고 의견 보내기](/docs/guides/review-a-change/): diff의 줄을 인용해 에이전트에 보내고, 결과를 푸시합니다.
 - [LeapMux의 작동 방식](/docs/getting-started/how-it-works/): 나머지 문서에서 쓰는 몇 가지 용어를 알아봅니다.
-- [구성 선택하기](/docs/getting-started/choose-a-setup/): 다른 컴퓨터, 휴대폰, 팀을 추가합니다.
+- [구성 선택하기](/docs/getting-started/choose-a-setup/): 다른 컴퓨터나 휴대폰을 추가하거나 팀을 위한 구성을 설정합니다.

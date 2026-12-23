@@ -26,11 +26,11 @@ LeapMux Desktop과 `leapmux up`은 모두 Solo 모드를 사용합니다. 인터
 | --- | --- | --- |
 | 표시되는 곳 | 자체 창 | 웹 브라우저 |
 | 창을 닫으면 | 트레이 아이콘(macOS에서는 메뉴 막대 아이콘)을 켜지 않았다면 LeapMux가 종료됩니다. | LeapMux가 계속 실행됩니다. |
-| 컴퓨터에서 로그아웃하면 | LeapMux가 중단됩니다. | LeapMux가 중단됩니다. `--startup=boot`를 사용하면 계속 실행됩니다. |
+| 컴퓨터에서 로그아웃하면 | LeapMux가 중지됩니다. | LeapMux가 중지됩니다. `--startup=boot`를 사용하면 계속 실행됩니다. |
 | 네트워크 | 네트워크 포트를 열지 않습니다. | `127.0.0.1:4327`에서 연결을 받으며, 이 컴퓨터에서만 접속할 수 있습니다. |
 | 비밀번호 | 없음 | 처음 접속할 때 설정합니다. |
 
-평소 작업하는 컴퓨터에는 LeapMux Desktop을 선택하세요. 홈 서버처럼 아무도 로그인하지 않은 상태에서도 에이전트가 실행되어야 하는 컴퓨터에는 `leapmux up`을 선택하세요. 자세한 비교는 [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
+평소 작업하는 컴퓨터에는 LeapMux Desktop을 선택하세요. 홈 서버처럼 아무도 로그인하지 않은 상태에서도 에이전트가 실행되어야 하는 컴퓨터에는 `leapmux up`을 선택하세요. 자세한 비교는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
 
 두 방식은 같은 폴더에 데이터를 저장하므로 workspace가 같으며, 한 번에 하나만 실행할 수 있습니다. `leapmux up`을 실행하기 전에 LeapMux Desktop을 종료하세요. `leapmux up`을 데스크톱 창에서 사용하려면 시작 화면에서 **Distributed**를 선택하고 `http://127.0.0.1:4327`을 입력하세요.
 
@@ -51,7 +51,7 @@ LeapMux Desktop과 `leapmux up`은 모두 Solo 모드를 사용합니다. 인터
 | 서버의 Hub | 필요하지 않습니다. | 내 컴퓨터가 꺼져 있는 동안에도 추가한 컴퓨터를 사용하려는 경우에만 필요합니다. |
 | 시스템 | Linux(x64, ARM64), Apple Silicon 기반 macOS | Linux, Apple Silicon 기반 macOS, Windows |
 | 추가할 컴퓨터의 열린 포트 | SSH | 없음 |
-| 내 컴퓨터가 절전 모드가 되면 | 에이전트는 계속 실행되며, 컴퓨터가 깨어나면 다시 연결됩니다. | 에이전트는 계속 실행됩니다. Hub가 서버에 있으면 다른 어떤 기기에서도 에이전트에 연결할 수 있습니다. |
+| 내 컴퓨터가 절전 모드로 전환되면 | 에이전트는 계속 실행되며, 컴퓨터가 깨어나면 다시 연결됩니다. | 에이전트는 계속 실행됩니다. Hub가 서버에 있으면 다른 어떤 기기에서도 에이전트에 연결할 수 있습니다. |
 
 이미 `ssh`로 접속하는 컴퓨터라면 SSH를 선택하세요. LeapMux Desktop과 `leapmux up`에서 모두 사용할 수 있습니다.
 
@@ -64,9 +64,9 @@ LeapMux Desktop은 Hub에 연결된 상태에서도 내 컴퓨터에서 에이�
 
 ## 휴대폰이나 두 번째 컴퓨터 {#a-phone-or-a-second-computer}
 
-같은 Hub를 여는 모든 기기에는 같은 workspace가 표시됩니다.
+같은 Hub에 접속하는 모든 기기에는 같은 workspace가 표시됩니다.
 
-- **Solo 구성:** 비밀번호를 설정하고, LeapMux가 네트워크 주소에서 연결을 받도록 설정하세요. 단계와 보안 규칙은 [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)에 나와 있습니다.
+- **Solo 구성:** 비밀번호를 설정하고, LeapMux가 네트워크 주소에서 연결을 받도록 설정하세요. 설정 방법과 보안 규칙은 [휴대폰이나 다른 컴퓨터에서 사용하기](/docs/machines/phone-and-other-devices/)에 나와 있습니다.
 - **서버의 Hub:** 기기의 브라우저에서 Hub의 주소를 열고 로그인하세요.
 
 ## 팀 {#a-team}

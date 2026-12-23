@@ -32,14 +32,14 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 | `⌘T` / `Ctrl+T` | 打开浏览器标签页 | 标签栏中的 **New Terminal** 按钮 |
 | `⌘W` / `Ctrl+W` | 关闭显示 LeapMux 的浏览器标签页 | LeapMux 标签页上的 **×** |
 | `⇧⌘T` / `Ctrl+Shift+T` | 重新打开浏览器标签页 | 标签页右键菜单中的 **Reopen Closed Tab** |
-| `⇧⌘N` / `Ctrl+Shift+N` | 打开隐私窗口 | 标签页右键菜单中的 **Reopen Closed Tab** |
+| `⇧⌘N` / `Ctrl+Shift+N` | 打开无痕窗口 | 标签页右键菜单中的 **Reopen Closed Tab** |
 | `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 和 Linux） | 切换浏览器标签页 | `Ctrl+[`、`Ctrl+]` |
 
 如需使用所有快捷键，请选择以下任一方式：
 
 - 使用 LeapMux Desktop。
 - 在 Chrome 或 Edge 中，通过浏览器菜单将 LeapMux 安装为应用。在已安装应用的窗口中，浏览器会将这些按键传递给 LeapMux。
-- [为该命令指定其他按键](#change-a-shortcut)。
+- [为相应命令指定其他按键](#change-a-shortcut)。
 
 ## 发送消息 {#send-a-message}
 
@@ -90,7 +90,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
 | New Agent（新建智能体） | `⌘N` | `Ctrl+N` | 以[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)打开 launcher。 |
-| New Terminal（新建终端） | `⌘T` | `Ctrl+T` | 对终端执行相同的操作。 |
+| New Terminal（新建终端） | `⌘T` | `Ctrl+T` | 与上一项相同，但用于新建终端。 |
 | Configure Browser Tab（配置浏览器标签页） | `⇧⌘B` | `Ctrl+Shift+B` | 打开用于新建浏览器标签页的表单。 |
 | Close Active Tab（关闭当前标签页） | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab（重新打开已关闭的标签页） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
@@ -98,7 +98,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Previous Tab（上一个标签页） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
 | Next Tab（下一个标签页） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有 workspace 中查找。问题和审批请求优先。 |
-| Toggle Floating Tab（切换浮动标签页） | `⇧⌘O` | `Ctrl+Shift+O` | 将标签页移到浮动窗口中，或移回主窗口。 |
+| Toggle Floating Tab（切换标签页的浮动状态） | `⇧⌘O` | `Ctrl+Shift+O` | 将标签页移到浮动窗口中，或移回主窗口。 |
 | Locate Active Tab（定位当前标签页） | Unbound | Unbound | 在侧边栏中显示当前标签页。 |
 
 ### Launcher {#launcher}
@@ -133,7 +133,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | --- | --- | --- |
 | 标签页 | `←`、`→`、`Home`、`End` | 将焦点移到另一个标签页。按 `Enter` 打开该标签页。 |
 | 标签页 | `Delete` | 关闭该标签页。 |
-| Workspace | `Space`、`→`、`←` | 打开或关闭其标签页列表。 |
+| Workspace | `Space`、`→`、`←` | 展开或折叠其标签页列表。 |
 | Workspace | `F2` | 重命名该 workspace。 |
 | Workspace | `Shift+F10` | 打开该 workspace 的菜单。 |
 
@@ -193,11 +193,11 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 
 | 光标位置 | 按键 | 作用 |
 | --- | --- | --- |
-| 任意文本 | `⌘E` / `Ctrl+E` | 打开或关闭行内代码。 |
+| 任意文本 | `⌘E` / `Ctrl+E` | 开启或关闭行内代码格式。 |
 | 列表项、引用或代码块 | `Tab`、`Shift+Tab` | 增加或减少一级缩进。 |
-| 标题 | `Tab`、`Shift+Tab` | 将标题缩小或放大一级。 |
+| 标题 | `Tab`、`Shift+Tab` | 将标题降低或提升一级。 |
 | 普通段落 | `Tab` | 将段落转换为标题。 |
-| 普通段落 | `Shift+Tab` | 如果智能体支持，则打开或关闭 Plan 模式。 |
+| 普通段落 | `Shift+Tab` | 如果智能体支持，则开启或关闭 Plan 模式。 |
 | 引用的开头 | `Backspace` | 移除引用格式，并保留文本。 |
 | 空代码块 | `Backspace` | 将代码块转换为普通段落。 |
 
@@ -220,7 +220,7 @@ LeapMux 会立即保存新的快捷键，并应用于您账户的每台设备。
 
 ## 使用两个连续按键，或设置条件 {#use-two-keys-in-sequence-or-set-a-condition}
 
-Preferences 中的表格为每个按键记录一个组合键。如需为命令指定由两个按键组成的序列，或[将快捷键限制在一种情况下](#limit-a-shortcut-to-one-situation)，请使用 [`leapmux` 命令](/docs/cli/cli-guide/)写入 `keybindings` 设置。
+Preferences 中的表格为每个按键记录一个组合键。如需为命令指定由两个按键组成的序列，或[让快捷键仅在特定情况下生效](#limit-a-shortcut-to-one-situation)，请使用 [`leapmux` 命令](/docs/cli/cli-guide/)写入 `keybindings` 设置。
 
 {{< callout type="warning" >}}
 `settings set` 会替换您的整个自定义快捷键列表。请先运行 `leapmux settings get keybindings --json`，并复制要保留的每个条目。
@@ -243,7 +243,7 @@ leapmux settings set keybindings '[
 
 字母使用小写，以下按键使用名称：`Comma`、`Backslash`、`BracketLeft`、`BracketRight`、`ArrowUp`、`PageUp`、表示数字小键盘数字的 `Numpad0`，以及表示 `Esc` 下方按键的 `grave`。列表最多可容纳 200 个条目。LeapMux 会忽略 `Escape` 的条目。
 
-### 将快捷键限制在一种情况下 {#limit-a-shortcut-to-one-situation}
+### 让快捷键仅在特定情况下生效 {#limit-a-shortcut-to-one-situation}
 
 条目可以在 `when` 中包含条件，例如 `"when": "activeTabType == \"terminal\" && !dialogOpen"`。如果没有 `when`，该条目会使用其命令的第一个默认按键的条件。可以使用 `&&`、`||`、`!`、`==`、`!=` 和括号。
 
@@ -281,13 +281,13 @@ leapmux settings set keybindings '[
 ## 如果快捷键不起作用或被意外触发 {#if-a-shortcut-does-nothing-or-runs-by-accident}
 
 - **网页浏览器占用了该按键。**\ 请参阅[网页浏览器保留的按键](#keys-that-a-web-browser-keeps-for-itself)。
-- **您按了 `AltGr`。**\ `AltGr` 用于输入字符，例如 `€`，因此 LeapMux 不会对包含它的组合键运行任何快捷键。对于包含 `Ctrl+Alt` 的快捷键，请按 `Ctrl` 和左侧的 `Alt` 键。
-- **输入法正在输入。**\ 当您使用输入法输入中文、日文、韩文或其他文字时，LeapMux 不会运行任何快捷键。用于确认文字的 `Enter` 不会发送消息。
+- **您按了 `AltGr`。**\ `AltGr` 用于输入字符，例如 `€`，因此包含它的组合键不会触发 LeapMux 的任何快捷键。对于包含 `Ctrl+Alt` 的快捷键，请按 `Ctrl` 和左侧的 `Alt` 键。
+- **正在使用输入法。**\ 当您使用输入法输入中文、日文、韩文或其他文字时，LeapMux 不会触发任何快捷键。用于确认文字的 `Enter` 不会发送消息。
 
 包含字母或数字的快捷键取决于按键的位置，因此在每种键盘布局上都位于相同的位置。LeapMux 显示的是美式键盘在该位置上的字母。例如，在法语键盘上，按键 `A` 会显示为 `Q`。
 
 ## 相关页面 {#related}
 
 - [偏好设置](/docs/preferences/settings/)列出了所有其他设置。
-- [消息的排队、定时与引导](/docs/agents/input-queue/)说明智能体工作时如何处理消息。
+- [消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明智能体工作时如何处理消息。
 - [终端](/docs/workspace/terminals/)介绍了 Quake 终端。

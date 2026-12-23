@@ -33,26 +33,26 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 
 ## 無法建立帳號 {#i-cannot-create-an-account}
 
-登入頁面沒有 **Sign Up** 連結，或頁面顯示「Sign-up disabled」。註冊帳號的功能預設為關閉。管理員可以採取下列其中一種做法：
+登入頁面沒有 **Sign Up** 連結，或頁面顯示「Sign-up disabled」。註冊帳號的功能預設為停用。管理員可以採取下列其中一種做法：
 
 - 為您建立帳號：`leapmux admin user create <username>`。
 - 開放所有人註冊帳號：`leapmux admin settings set signup_enabled true`。
 
 ## LeapMux 只顯示「Verify Your Email」 {#leapmux-shows-only-verify-your-email}
 
-此 Hub 會傳送電子郵件，因此您必須先確認電子郵件地址，才能使用 LeapMux。
+此 Hub 會傳送電子郵件，因此您必須先驗證電子郵件地址，才能使用 LeapMux。
 
-1. 尋找該電子郵件，也請查看垃圾郵件資料夾。驗證碼的有效時間為 30 分鐘，最多可以嘗試 5 次。
+1. 尋找該電子郵件，也請查看垃圾郵件資料夾。驗證碼的有效期間為 30 分鐘，最多可以嘗試 5 次。
 2. 輸入驗證碼，或按一下電子郵件中的連結。
 3. 如果沒有收到電子郵件，請在 1 分鐘後按一下 **Resend Code**。如果仍然沒有收到，請通知管理員。Hub 的電子郵件設定可能有誤。
 
-管理員也可以確認該地址：`leapmux admin user update <user> --email-verified true`。
+管理員也可以將該地址標示為已驗證：`leapmux admin user update <user> --email-verified true`。
 
 ## 沒有密碼金鑰選項，或該選項已停用 {#the-passkey-option-is-missing-or-disabled}
 
 | 看到的情況 | 原因 | 解決方法 |
 | --- | --- | --- |
-| **Passkey** 已停用，並提及安全頁面 | 位址以 `http://` 開頭。 | 以 `https://` 開啟 Hub，或在 `http://localhost` 開啟 Hub。 |
+| **Passkey** 已停用，並提及安全頁面 | 位址以 `http://` 開頭。 | 以 `https://` 或 `http://localhost` 開啟 Hub。 |
 | 沒有 **Passkey**，或訊息為 `origin is not allowed for passkey ceremonies` | 您開啟 Hub 時使用的位址，與 `public_url` 中的位址不同。 | 以該設定中的位址開啟 Hub。如果設定有誤，由管理員修正：`leapmux admin settings set public_url https://hub.example.com`。 |
 | 沒有 **Passkey**，且位址是 IP 位址 | 密碼金鑰需要主機名稱，因此無法用於 IP 位址，包括 `127.0.0.1`。 | 為 Hub 設定主機名稱。在您自己的電腦上，請使用 `http://localhost:<port>`。 |
 | LeapMux Desktop 中沒有 **Passkey** | 桌面應用程式無法使用密碼金鑰。 | 按一下 **Sign In with Your Browser**。 |
@@ -78,7 +78,7 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 
 ## LeapMux 反覆要求驗證身分 {#leapmux-asks-again-and-again-to-verify-my-identity}
 
-LeapMux 會在敏感操作之前要求驗證身分，一次驗證的有效時間為 {{< duration elevation-window >}}。如果 LeapMux 不接受任何驗證，表示您的帳號沒有可用於驗證的方式。
+LeapMux 會在敏感操作之前要求驗證身分，一次驗證的有效期間為 {{< duration elevation-window >}}。如果 LeapMux 不接受任何驗證，表示您的帳號沒有可用於驗證的方式。
 
 - **「This account has nothing to verify with yet」（此帳號尚無可用的驗證方式）：**\ 登出，然後重新登入。請在 {{< duration fresh-authentication-window >}}內開啟 **Preferences → Account**，並設定密碼。您的電子郵件地址必須已經過驗證，或您的帳號必須有已連結的提供者。
 - **「Your passkey is the only thing this account can verify with」（此帳號只能以密碼金鑰驗證）：**\ 您開啟的頁面無法使用密碼金鑰。請依照[沒有密碼金鑰選項，或該選項已停用](#the-passkey-option-is-missing-or-disabled)中的表格處理。只要您有密碼金鑰，已連結的提供者就沒有幫助。
@@ -93,7 +93,7 @@ LeapMux 會在敏感操作之前要求驗證身分，一次驗證的有效時間
 leapmux auth login --hub https://hub.example.com --device-code
 ```
 
-如果輸出的代碼頁面位址有誤，例如 `http://localhost:4327/oauth/device`，表示 Hub 不知道自己的公開位址。由管理員修正該位址，這也能協助找不到 Hub 的其他應用程式：
+如果輸出的代碼頁面位址有誤，例如 `http://localhost:4327/oauth/device`，表示 Hub 不知道自己的公開位址。由管理員修正該位址，這也能解決其他應用程式找不到 Hub 的問題：
 
 ```bash
 leapmux admin settings set public_url https://hub.example.com
@@ -103,7 +103,7 @@ leapmux admin settings set public_url https://hub.example.com
 
 顯示的訊息是 `this app was not granted the ... permission`，或 `permission_denied`。
 
-**如果是 `leapmux` 命令，**\ 請重新登入，並列出您需要的所有權限。新的登入會取代舊的登入，因此也請列出您原有的權限。`leapmux auth status` 會顯示原有的權限。
+**如果是 `leapmux` 命令，**\ 請重新登入，並列出您需要的所有權限。新的登入資訊會取代舊的登入資訊，因此也請列出您原有的權限。`leapmux auth status` 會顯示原有的權限。
 
 ```bash
 leapmux auth login --hub <url> --scope "<permissions>"
@@ -135,11 +135,11 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 Hub 以其他資料目錄啟動，或容器遺失了資料。舊的資料往往仍然存在。
 
-1. 停止 Hub，並請勿在空的 Hub 中建立帳號。
+1. 停止 Hub。請勿在空的 Hub 中建立帳號。
 2. 找出 Hub 目前使用的資料目錄。`leapmux daemon hub status` 會輸出命令，資料目錄就在命令的 `--data-dir` 後面。如果是容器，`docker inspect <container>` 會顯示磁碟區（volume）。
 3. 再次以舊的目錄啟動 Hub：使用相同的 `--data-dir`、相同的設定檔，或相同的磁碟區。
 
-容器只會保留磁碟區中的資料。如需哪些路徑需要磁碟區的說明，請參閱[在容器中執行](/docs/self-hosting/containers/)。對話與終端機位於 Worker 上，因此在容器中執行的 Worker 也需要磁碟區。
+容器只會保留磁碟區中的資料。若要了解哪些路徑需要磁碟區，請參閱[在容器中執行](/docs/self-hosting/containers/)。對話與終端機位於 Worker 上，因此在容器中執行的 Worker 也需要磁碟區。
 
 ## 還原後 Hub 無法啟動 {#the-hub-does-not-start-after-a-restore}
 

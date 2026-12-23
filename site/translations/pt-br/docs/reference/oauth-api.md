@@ -9,7 +9,7 @@ source_blob: 1d660e99497ecfb46e9727913a21f2fab4630803
 
 Esta página especifica como um programa obtém, renova e encerra o acesso a uma conta de um Hub do LeapMux. Para escrever o seu primeiro aplicativo, comece pela página [Criar um aplicativo integrado ao LeapMux](/docs/guides/build-an-app/). Um administrador encontra as regras para aplicativos na página [Autorização de aplicativos](/docs/self-hosting/app-authorization/).
 
-O Hub é um servidor de autorização OAuth 2.1. Ele implementa PKCE (RFC 7636), aplicativos nativos (RFC 8252), autorização de dispositivos (RFC 8628), revogação (RFC 7009), registro dinâmico (RFC 7591) e os documentos de metadados das RFC 8414 e RFC 9728.
+O Hub é um servidor de autorização OAuth 2.1. Ele implementa PKCE (RFC 7636), aplicativos nativos (RFC 8252), autorização de dispositivos (RFC 8628), revogação (RFC 7009), registro dinâmico (RFC 7591) e os documentos de metadados da RFC 8414 e da RFC 9728.
 
 Os exemplos usam o Hub `https://hub.example.com`.
 
@@ -31,7 +31,7 @@ sequenceDiagram
   rect rgba(59, 130, 246, 0.08)
     note over App,Hub: Código de autorização com PKCE
     App->>Browser: Abre /oauth/authorize com um code challenge
-    Browser->>Hub: O usuário faz login e permite o aplicativo
+    Browser->>Hub: O usuário faz login e permite o acesso do aplicativo
     Hub-->>Browser: Redireciona para o aplicativo com um código
     Browser-->>App: code, state
     App->>Hub: POST /oauth/token com o código e o verificador
@@ -42,7 +42,7 @@ sequenceDiagram
     note over App,Hub: Autorização de dispositivos
     App->>Hub: POST /oauth/device-authorization
     Hub-->>App: device_code, user_code, verification_uri
-    Browser->>Hub: O usuário digita o código e permite o aplicativo
+    Browser->>Hub: O usuário digita o código e permite o acesso do aplicativo
     loop A cada 5 segundos
       App->>Hub: POST /oauth/token com o código de dispositivo
       Hub-->>App: authorization_pending e, depois, os tokens
@@ -91,20 +91,20 @@ Toda solicitação precisa de um `client_id`. Você o recebe quando [registra o 
 | Tipo | Segredo | Uso |
 | --- | --- | --- |
 | Public (`none`) | Nenhum. O PKCE protege o aplicativo. | Um programa que as pessoas instalam, como um comando ou um aplicativo para desktop |
-| Confidential (`client_secret_basic` ou `client_secret_post`) | O Hub o mostra uma única vez, no registro. | Um servidor que você opera |
+| Confidential (`client_secret_basic` ou `client_secret_post`) | O Hub o mostra uma única vez, no momento do registro. | Um servidor que você opera |
 
 Um aplicativo Confidential se autentica em cada chamada a `/oauth/token`, `/oauth/device-authorization` e `/oauth/revoke`. Ele envia o segredo com HTTP Basic ou como `client_secret` no formulário. Um aplicativo Public não deve enviar um segredo. O Hub recusa esse envio.
 
 ### Endereços de redirecionamento {#redirect-addresses}
 
-O Hub verifica estas regras no registro:
+O Hub verifica estas regras no momento do registro:
 
 - No máximo 16 endereços, sem duplicatas.
 - Cada endereço é absoluto, sem `#`, `*` nem quebras de linha.
 - `https://` para todos os hosts, exceto no computador do usuário. Nele, `http://127.0.0.1` e `http://localhost` também são permitidos. Um endereço IPv6, como `http://[::1]`, não é permitido.
 - Um aplicativo também pode usar um esquema próprio, como `com.example.app:/callback`. O esquema precisa conter um ponto, e o endereço não tem host.
 
-Na autorização, o endereço precisa ser igual a um dos endereços registrados. Há uma exceção (RFC 8252): para `127.0.0.1` e `localhost`, qualquer porta corresponde. Portanto, registre `http://127.0.0.1/callback` e use uma porta livre.
+Na autorização, o endereço precisa ser igual a um dos endereços registrados. Há uma exceção (RFC 8252): para `127.0.0.1` e `localhost`, qualquer porta é aceita. Portanto, registre `http://127.0.0.1/callback` e use uma porta livre.
 
 ### Registro dinâmico {#dynamic-registration}
 
@@ -119,7 +119,7 @@ Na autorização, o endereço precisa ser igual a um dos endereços registrados.
 | `token_endpoint_auth_method` | Não | `none` (padrão), `client_secret_basic` ou `client_secret_post`. |
 | `client_uri` | Não | A página inicial do aplicativo, com no máximo 512 bytes. |
 
-A resposta é `201`. Ela repete os valores aceitos e acrescenta `client_id`, `client_id_issued_at` (timestamp Unix, em segundos) e, no caso de um aplicativo Confidential, `client_secret`. Na resposta, `scope` também lista as permissões que outras incluem.
+A resposta é `201`. Ela repete os valores aceitos e acrescenta `client_id`, `client_id_issued_at` (timestamp Unix, em segundos) e, no caso de um aplicativo Confidential, `client_secret`. Na resposta, `scope` também lista as permissões incluídas por outras.
 
 ## Código de autorização com PKCE {#authorization-code-with-pkce}
 
@@ -138,14 +138,14 @@ A resposta é `201`. Ela repete os valores aceitos e acrescenta `client_id`, `cl
      &installation_name=<name of this computer>
    ```
 
-3. O usuário faz login, comprova a identidade se o Hub pedir e permite ou recusa o aplicativo. Em seguida, o navegador abre o seu endereço de redirecionamento:
+3. O usuário faz login, comprova a identidade, se o Hub pedir, e permite ou recusa o acesso do aplicativo. Em seguida, o navegador abre o seu endereço de redirecionamento:
 
    ```text
    <redirect_uri>?code=<code>&state=<state>
    <redirect_uri>?error=access_denied&error_description=...&state=<state>
    ```
 
-4. Verifique se `state` é igual ao seu valor.
+4. Verifique se `state` é igual ao valor que você criou.
 5. Troque o código em até {{< duration authorization-code-ttl >}}:
 
    ```text
@@ -158,7 +158,7 @@ A resposta é `201`. Ela repete os valores aceitos e acrescenta `client_id`, `cl
    redirect_uri=<the same address as in step 2>
    ```
 
-   O Hub retorna [a resposta do token](#the-token-response).
+   O Hub retorna [a resposta de token](#the-token-response).
 
 Regras para os parâmetros:
 
@@ -211,10 +211,10 @@ Até que o aplicativo receba os tokens, o Hub responde `400` com um destes códi
 | `authorization_pending` | Continue. |
 | `slow_down` | Aumente em 5 segundos a espera entre duas solicitações e continue. |
 | `access_denied` | Pare. O usuário recusou. |
-| `expired_token` | Pare. Ninguém respondeu em até {{< duration device-code-ttl >}}. |
+| `expired_token` | Pare. Ninguém respondeu no prazo de {{< duration device-code-ttl >}}. |
 | `invalid_grant` | Pare e recomece. O código já foi usado, ou o Hub não o conhece. Uma reinicialização do Hub também encerra todas as solicitações abertas. |
 
-## A resposta do token {#the-token-response}
+## A resposta de token {#the-token-response}
 
 ```json
 {
@@ -231,7 +231,7 @@ Até que o aplicativo receba os tokens, o Hub responde `400` com um destes códi
 ```
 
 - `expires_in` e `refresh_expires_in` são expressos em segundos.
-- `scope` lista o que a credencial pode fazer agora: as permissões que o usuário concedeu, limitadas pelo registro do aplicativo. Um administrador pode reduzir o registro a qualquer momento.
+- `scope` lista o que a credencial pode fazer agora: as permissões que o usuário concedeu, limitadas pelo registro do aplicativo. Um administrador pode restringir o registro a qualquer momento.
 
 Envie o token de acesso no cabeçalho `Authorization: Bearer <access_token>`. O Hub não o aceita no endereço nem em um formulário.
 
@@ -246,17 +246,17 @@ refresh_token=<refresh_token>
 scope=<optional, to give up permissions>
 ```
 
-A resposta tem os mesmos campos que a resposta do token, mas sem `user_id` e `username`. Guarde esses dois valores da primeira resposta.
+A resposta tem os mesmos campos que a resposta de token, mas sem `user_id` e `username`. Guarde esses dois valores da primeira resposta.
 
 - **Cada renovação dá a você um novo token de atualização.** Salve-o antes de usar o novo token de acesso. O antigo é inválido.
-- **Você pode repetir uma solicitação perdida.** Em até 60 segundos, o mesmo token de atualização antigo fornece novamente os mesmos novos tokens.
+- **Você pode repetir uma solicitação perdida.** Durante 60 segundos, o mesmo token de atualização antigo fornece novamente os mesmos novos tokens.
 - **Após 60 segundos, o uso de um token de atualização antigo parece um roubo.** Nesse caso, o Hub encerra a credencial. Portanto, nunca use um mesmo token de atualização em dois computadores.
 - **`scope` só pode remover permissões.** Para obter mais permissões, inicie uma nova autorização.
-- **Uma credencial tem validade limitada.** Ela termina após {{< duration refresh-token >}} sem uma renovação e, no máximo, {{< duration absolute-cap >}} depois que o usuário a permitiu. A partir daí, o Hub responde `invalid_grant`.
+- **Uma credencial tem validade limitada.** Ela expira após {{< duration refresh-token >}} sem uma renovação e, no máximo, {{< duration absolute-cap >}} depois que o usuário permitiu o acesso. A partir daí, o Hub responde `invalid_grant`.
 
 ## Descrever uma credencial {#describe-a-credential}
 
-`GET /oauth/credential` com o token de acesso informa a um aplicativo o que é a credencial dele. Essa solicitação não precisa de nenhuma permissão.
+`GET /oauth/credential` com o token de acesso informa a um aplicativo qual é a credencial dele. Essa solicitação não precisa de nenhuma permissão.
 
 | Campo | Valor |
 | --- | --- |
@@ -275,7 +275,7 @@ token=<access or refresh token>
 client_id=<client-id>
 ```
 
-O Hub encerra a credencial; portanto, o token de acesso e o token de atualização deixam de funcionar. Ele responde `200` com um corpo vazio. Ele também responde `200` para um token que não conhece, para que ninguém possa testar tokens.
+O Hub encerra a credencial; portanto, o token de acesso e o token de atualização deixam de funcionar. Ele responde `200` com um corpo vazio. O Hub também responde `200` para um token que não conhece, para que ninguém possa testar tokens.
 
 Ele recusa a solicitação nestes casos:
 
@@ -285,7 +285,7 @@ Ele recusa a solicitação nestes casos:
 
 ## Step-up {#step-up}
 
-Uma ação sensível exige [elevação](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): o usuário precisa comprovar novamente a identidade em um navegador. Sem ela, a API responde `400` com o código `failed_precondition` e o cabeçalho `Leapmux-Elevation-Required: 1`. Se o [registro permitir step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), o aplicativo poderá solicitá-lo. O aplicativo não recebe um novo token. A credencial que ele já tem recebe o direito por {{< duration elevation-window >}}, e cada ação sensível prolonga esse tempo, até o máximo de {{< duration elevation-cap >}} no total.
+Uma ação sensível exige [elevação](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): o usuário precisa comprovar novamente a identidade em um navegador. Sem ela, a API responde `400` com o código `failed_precondition` e o cabeçalho `Leapmux-Elevation-Required: 1`. Se o [registro permitir step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), o aplicativo poderá solicitá-lo. O aplicativo não recebe um novo token. A credencial que ele já tem recebe a elevação por {{< duration elevation-window >}}, e cada ação sensível prolonga esse tempo, até o máximo de {{< duration elevation-cap >}} no total.
 
 O step-up não ajuda um aplicativo em [seis ações de administrador](/docs/security/authentication/#elevation-on-the-command-line), como criar uma conta. Nesses casos, a resposta não tem esse cabeçalho.
 
@@ -315,10 +315,10 @@ Respostas de `/oauth/step-up`:
 
 | Resposta | Significado |
 | --- | --- |
-| `401` `invalid_token` | O token de acesso está ausente, está incorreto ou foi encerrado. |
+| `401` `invalid_token` | O token de acesso está ausente, está incorreto ou não é mais válido. |
 | `403` `unauthorized_client` | O aplicativo não pode usar step-up. |
 | `400` `browser_step_up_required` | A credencial veio de um código de autorização. Use o segundo procedimento. |
-| `400` `unsupported_credential` | A credencial que um Worker mantém para as suas abas não pode receber elevação. |
+| `400` `unsupported_credential` | A credencial que um Worker mantém para as abas dele não pode receber elevação. |
 
 O LeapMux Desktop usa o mesmo procedimento para a própria sessão, com `step_up=session:<session_id>`. O código de login dele fornece um cookie de sessão e `{"signed_in": true}` em vez de tokens.
 
@@ -332,7 +332,7 @@ A maioria dos erros está em JSON, como na RFC 6749:
 
 | Status | Corpo | Quando |
 | --- | --- | --- |
-| `400` | JSON com `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type` ou um código das tabelas acima | A solicitação não é possível da forma como está. |
+| `400` | JSON com `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type` ou um código das tabelas acima | A solicitação não pode ser atendida da forma como está. |
 | `400` | JSON com `invalid_client_metadata` ou `invalid_redirect_uri` | `/oauth/register` recusa um campo. |
 | `400` | Texto | O formulário está corrompido, ou o código em `/oauth/device` é desconhecido. |
 | `401` | JSON com `invalid_client` ou `invalid_token` e o cabeçalho `WWW-Authenticate` | O aplicativo ou o token de acesso não é aceito. |

@@ -3,7 +3,7 @@ title: "Worker 上的瀏覽器支援"
 description: "為瀏覽器分頁準備機器：Worker 執行哪個瀏覽器、各平台與容器需要什麼、頁面可以存取哪些項目，以及您可以設定的限制。"
 type: docs
 weight: 8
-source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
 ---
 
 [瀏覽器分頁](/docs/workspace/browser/)需要 Worker 上有瀏覽器。當有人開啟第一個瀏覽器分頁時，Worker 會下載瀏覽器，因此在 macOS 與 Windows（x64）上，您不需要進行任何準備。在 Linux 上，瀏覽器還需要系統程式庫，而容器則需要含有瀏覽器的映像檔。本頁說明如何準備這類機器、頁面可以存取哪些項目，以及如何設定限制。
@@ -19,7 +19,7 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 ## 準備機器 {#prepare-the-machine}
 
-| 平台 | 處理方式 |
+| 平台 | 準備工作 |
 | --- | --- |
 | macOS，以及 x64 上的 Windows | 無須處理 |
 | Debian 與 Ubuntu（x64 或 arm64） | 依照下列步驟進行 |
@@ -56,7 +56,7 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 瀏覽器會在沙盒中執行每個頁面，讓有害的頁面無法存取機器的其他部分。對於不是來自套件的瀏覽器，Ubuntu 23.10 與更新版本會封鎖此沙盒（`kernel.apparmor_restrict_unprivileged_userns=1`）。因此，瀏覽器無法啟動。
 
-請使用瀏覽器專用的 AppArmor profile 允許沙盒。Chromium 的指南 [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) 說明了該 profile。瀏覽器的路徑包含版本，因此撰寫 profile 時，請涵蓋 `~/.cache/leapmux/browser/chrome/` 下的所有版本。
+請使用瀏覽器專用的 AppArmor profile 允許沙盒運作。Chromium 的指南 [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) 說明了該 profile。瀏覽器的路徑包含版本，因此撰寫 profile 時，請涵蓋 `~/.cache/leapmux/browser/chrome/` 下的所有版本。
 
 {{< callout type="warning" >}}
 **請勿為了省事而停用沙盒。**\ 沒有沙盒時，有害的頁面可以利用瀏覽器的漏洞，以 Worker 使用者的身分執行命令。該頁面因此可以讀取該使用者的程式碼與認證資訊。只有在容器中，或沙盒無法執行的環境中，才使用 `--browser-no-sandbox`。
@@ -92,11 +92,11 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 因此，頁面可以開啟不需要登入的內部服務。選擇 Worker 所在的網路時，請確定您允許代理程式及其頁面使用在該網路中可存取的所有項目。
 
-每個瀏覽器分頁還適用另外三項規則：
+每個瀏覽器分頁還適用另外 3 項規則：
 
-- **名稱會維持其位址的種類。**\ 如果公開名稱之後指向 `localhost` 或私人網路，Worker 會拒絕連線。這可以阻止稱為 DNS rebinding 的攻擊。
+- **名稱所對應的位址類型不得改變。**\ 如果公開名稱後來改為指向 `localhost` 或私人網路，Worker 會拒絕連線。這可以阻止稱為 DNS rebinding 的攻擊。
 - **不使用 UDP：**\ 瀏覽器不會使用 QUIC，也不會使用 WebRTC 的 UDP 連線。
-- **不產生自己的流量：**\ Worker 會停用 Chrome for Testing 自行向 Google 傳送的請求。
+- **不會自行產生流量：**\ Worker 會停用 Chrome for Testing 自行向 Google 傳送的請求。
 
 ### 在 HTTP 代理伺服器後方 {#behind-an-http-proxy}
 
@@ -106,7 +106,7 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 ### 其他 Worker 的網路 {#the-network-of-another-worker}
 
-使用者可以在一個 Worker 上執行瀏覽器，並從同一位使用者的另一個 Worker 傳送其連線。此時，由另一個 Worker 套用本區段的規則。另一個 Worker 不需要瀏覽器，而在該 Worker 上設定 `--browser-enabled=false` 也不會阻止這種用法。
+使用者可以在一個 Worker 上執行瀏覽器，並讓瀏覽器的連線經由同一位使用者的另一個 Worker 送出。此時，由另一個 Worker 套用本區段的規則。另一個 Worker 不需要瀏覽器，而在該 Worker 上設定 `--browser-enabled=false` 也不會阻止這種用法。
 
 ## 瀏覽器使用的資源 {#what-a-browser-uses}
 
@@ -120,7 +120,7 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 ## Mac 上的瀏覽器視窗 {#the-browser-window-on-a-mac}
 
-在 macOS 上，使用者可以在機器螢幕上的視窗中顯示頁面。`--browser-window` 設定有三個值：
+在 macOS 上，使用者可以在機器螢幕上的視窗中顯示頁面。`--browser-window` 設定有 3 個值：
 
 - `auto` 是預設值，會為 LeapMux Desktop 以及 Solo 與 dev 模式提供視窗，但不會為獨立 Worker 提供。
 - `on` 會為每個 Worker 提供視窗。

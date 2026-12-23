@@ -17,7 +17,7 @@ LeapMux es compatible con {{< agent-provider-count >}} agentes. Las [páginas de
   {{< card link="/docs/agents/chat/" title="Chatear con un agente" icon="chat" subtitle="Envíe archivos, detenga el agente, lea su trabajo y cambie su modelo." >}}
   {{< card link="/docs/agents/input-queue/" title="Poner en cola y programar mensajes, y reorientar al agente" icon="clock" subtitle="Envíe mensajes mientras el agente trabaja, ahora o más tarde." >}}
   {{< card link="/docs/agents/permissions/" title="Permisos y aprobaciones" icon="shield-check" subtitle="Descubra por qué le pregunta un agente y haga que pregunte más o menos." >}}
-  {{< card link="/docs/agents/restart-and-fork/" title="Reiniciar, reanudar y bifurcar" icon="refresh" subtitle="Cargue una versión nueva, continúe una sesión anterior o pruebe otra dirección." >}}
+  {{< card link="/docs/agents/restart-and-fork/" title="Reiniciar, reanudar y bifurcar" icon="refresh" subtitle="Cargue una versión nueva, continúe una sesión anterior o pruebe otro enfoque." >}}
   {{< card link="/docs/agents/transcript-navigation/" title="Encontrar un punto en un chat largo" icon="view-list" subtitle="Vaya a un prompt, a un error o al primer mensaje nuevo." >}}
   {{< card link="/docs/agents/usage/" title="Uso y límites" icon="chart-bar" subtitle="Consulte sus tokens, sus costos y los límites de sus planes." >}}
   {{< card link="/docs/agents/hermes-gateway/" title="Reiniciar el gateway de Hermes" icon="server" subtitle="Reinicie el servicio que ejecuta sus pestañas de Hermes." >}}

@@ -32,7 +32,7 @@ Claude CodeやCodexなど、ユーザーに代わってコードを書き、コ�
 
 ### Approval prompt（承認リクエスト） {#approval-prompt}
 
-コマンドの実行などを行ってよいかどうかを、エージェントがcomposerの上で尋ねるメッセージです。エージェントは、回答があるまで待機します。「[権限と承認](/docs/agents/permissions/#answer-an-approval-prompt)」を参照してください。
+コマンドの実行などを行ってよいかどうかをエージェントが尋ねる、composerの上に表示されるメッセージです。エージェントは、回答があるまで待機します。「[権限と承認](/docs/agents/permissions/#answer-an-approval-prompt)」を参照してください。
 
 ### Artifact {#artifact}
 
@@ -42,7 +42,7 @@ Claude CodeやCodexなど、ユーザーに代わってコードを書き、コ�
 
 ### Browser tab（ブラウザータブ） {#browser-tab}
 
-Webページを表示するタブです。ブラウザーは自分のマシンの1つで動作するため、そのマシンの`localhost`にあるページも表示できます。ユーザーとエージェントの両方が使えます。「[ブラウザータブ](/docs/workspace/browser/)」を参照してください。
+Webページを表示するタブです。ブラウザーは、ユーザーのいずれかのマシンで動作するため、そのマシンの`localhost`にあるページも表示できます。ユーザーとエージェントの両方が使えます。「[ブラウザータブ](/docs/workspace/browser/)」を参照してください。
 
 ## C {#c}
 
@@ -74,11 +74,11 @@ Gitリポジトリの作業コピーが入ったディレクトリです。`git 
 
 ### Delegation token（委任トークン） {#delegation-token}
 
-Workerのタブの中で、`leapmux`コマンドがサインインなしで動作するために使う認証情報です。Workerは、すべてのエージェントとターミナル用に1つを保持します。自分のすべてのWorkerとworkspaceに対して、ユーザーの権限で操作できますが、アカウントの変更や、HubまたはWorkerの管理はできません。そのWorkerで最後のエージェントまたはターミナルが閉じると、失効します。「[サインインと権限の昇格](/docs/security/authentication/)」を参照してください。
+Workerのタブの中で、`leapmux`コマンドがサインインなしで動作するために使う認証情報です。Workerは、すべてのエージェントとターミナル用に1つを保持します。この認証情報を使うと、ユーザーのすべてのWorkerとworkspaceをそのユーザーとして操作できますが、アカウントの変更や、HubまたはWorkerの管理はできません。そのWorkerで最後のエージェントまたはターミナルが閉じると、失効します。「[サインインと権限の昇格](/docs/security/authentication/)」を参照してください。
 
 ### Distributed mode（Distributedモード） {#distributed-mode}
 
-Hubを1台のコンピューターで、Workerをほかのコンピューターで実行する、LeapMuxの実行方法です。反対の方法は[Soloモード](#solo-mode)です。「[構成を選ぶ](/docs/getting-started/choose-a-setup/)」を参照してください。
+Hubを1台のコンピューターで、Workerをほかのコンピューターで実行する、LeapMuxの実行方法です。これと対になるのは[Soloモード](#solo-mode)です。「[構成を選ぶ](/docs/getting-started/choose-a-setup/)」を参照してください。
 
 ### Draft（下書き） {#draft}
 
@@ -132,7 +132,7 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 
 ### Input queue（入力キュー） {#input-queue}
 
-エージェントへの送信を待っているメッセージのリストです。順序の変更、メッセージの編集と予約、キューの一時停止ができます。「[メッセージのキュー、予約、実行中のターンへの指示](/docs/agents/input-queue/)」を参照してください。
+エージェントへの送信を待っているメッセージのリストです。順序の変更、メッセージの編集と予約、キューの一時停止ができます。「[メッセージのキューへの追加、予約、実行中のターンへの指示](/docs/agents/input-queue/)」を参照してください。
 
 ## L {#l}
 
@@ -154,7 +154,7 @@ macOS、Windows、Linux用のアプリです。すべてを自分のコンピュ
 
 ### Local Worker（ローカルWorker） {#local-worker}
 
-リモートのHubを使っている間に、LeapMux Desktopが自分のコンピューターで実行できるWorkerです。**Run local Worker on this device**で有効にします。「[環境設定](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)」を参照してください。
+リモートのHubを使っている間に、LeapMux Desktopがユーザーのコンピューターで実行できるWorkerです。**Run local Worker on this device**で有効にします。「[環境設定](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)」を参照してください。
 
 ## N {#n}
 
@@ -170,7 +170,7 @@ macOS、Windows、Linux用のアプリです。すべてを自分のコンピュ
 
 ### Permission mode（権限モード） {#permission-mode}
 
-エージェントが行動する前に、どのような場合に確認を求めるかを決める設定です。エージェントごとに独自のモードがあります。「[権限と承認](/docs/agents/permissions/)」を参照してください。
+エージェントが、どのような場合に実行前の確認を求めるかを決める設定です。エージェントごとに独自のモードがあります。「[権限と承認](/docs/agents/permissions/)」を参照してください。
 
 ### Permission preset（権限のプリセット） {#permission-preset}
 
@@ -190,13 +190,13 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ### PTY {#pty}
 
-疑似ターミナル（pseudo-terminal）のことです。LeapMuxなどのプログラムが本物のシェルを実行できるようにする、オペレーティングシステムの機能です。ターミナルタブは、それぞれ1つのPTYを使用します。「[ターミナル](/docs/workspace/terminals/)」を参照してください。
+疑似端末（pseudo-terminal）のことです。LeapMuxなどのプログラムが本物のシェルを実行できるようにする、オペレーティングシステムの機能です。ターミナルタブは、それぞれ1つのPTYを使用します。「[ターミナル](/docs/workspace/terminals/)」を参照してください。
 
 ## Q {#q}
 
 ### Quake terminal（Quakeターミナル） {#quake-terminal}
 
-``⌃` `` / ``Ctrl+` ``を押して、どのタブの上にも開閉できるシェルです。マシンの同じフォルダーで作業するすべてのタブが、1つを共有します。「[ターミナル](/docs/workspace/terminals/#quake-terminal)」を参照してください。
+``⌃` `` / ``Ctrl+` ``を押して、どのタブの上でも開閉できるシェルです。同じマシンの同じフォルダーで作業するタブは、すべて1つのQuakeターミナルを共有します。「[ターミナル](/docs/workspace/terminals/#quake-terminal)」を参照してください。
 
 ## R {#r}
 
@@ -208,7 +208,7 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ### Scratch folder（スクラッチフォルダー） {#scratch-folder}
 
-リポジトリの外で試し作業をするためにLeapMuxが作成する、新しい空のフォルダーです。中のファイルは、タブを閉じた後もマシンに残ります。LeapMuxがこれらのファイルを削除することはありません。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
+リポジトリの外で何かを試すときのためにLeapMuxが作成する、新しい空のフォルダーです。中のファイルは、タブを閉じた後もマシンに残ります。LeapMuxがこれらのファイルを削除することはありません。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
 
 ### Scroll rail（スクロールレール） {#scroll-rail}
 
@@ -246,11 +246,11 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 ### Steer（実行中のターンに指示する） {#steer}
 
-エージェントの実行中のターンにメッセージを送り、ターンが終わる前にエージェントに読ませることです。「[メッセージのキュー、予約、実行中のターンへの指示](/docs/agents/input-queue/)」を参照してください。
+エージェントの実行中のターンにメッセージを送り、ターンが終わる前にエージェントに読ませることです。「[メッセージのキューへの追加、予約、実行中のターンへの指示](/docs/agents/input-queue/)」を参照してください。
 
 ### Subagent（サブエージェント） {#subagent}
 
-エージェントが、作業の一部を任せるために自ら起動する補助役です。元のエージェントの中で動作します。サブエージェントのチャットを読むことができ、一部のエージェントではメッセージを送ることもできます。「[エージェントとチャットする](/docs/agents/chat/#follow-goals-to-dos-and-subagents)」を参照してください。
+エージェントが、作業の一部を任せるために自ら起動する補助的なエージェントです。元のエージェントの中で動作します。サブエージェントのチャットを読むことができ、一部のエージェントではメッセージを送ることもできます。「[エージェントとチャットする](/docs/agents/chat/#follow-goals-to-dos-and-subagents)」を参照してください。
 
 ## T {#t}
 
@@ -286,4 +286,4 @@ tileの中の1つの項目です。Agent、Terminal、Browser、File、Image、A
 
 ### Worktree {#worktree}
 
-同じGitリポジトリの2つ目の作業ディレクトリで、専用のブランチがあります。エージェントごとに1つのworktreeを使うと、複数のエージェントが、互いのファイルを変更せずに同じプロジェクトを変更できます。「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」を参照してください。
+同じGitリポジトリに追加した別の作業ディレクトリで、専用のブランチがあります。エージェントごとに1つのworktreeを使うと、複数のエージェントが、互いのファイルを変更せずに同じプロジェクトを変更できます。「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」を参照してください。

@@ -1,12 +1,12 @@
 ---
 title: "Qué es LeapMux"
-description: "LeapMux ejecuta muchos agentes de programación en paralelo en sus propios equipos. Conozca qué ofrece, qué no es y qué necesita antes de empezar."
+description: "Con LeapMux, usted ejecuta muchos agentes de programación en paralelo en sus propios equipos. Descubra qué ofrece, qué no es y qué necesita antes de empezar."
 type: docs
 weight: 1
 source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
 ---
 
-LeapMux ejecuta varios agentes de programación en paralelo en sus propios equipos. Todos se controlan desde una sola ventana: la aplicación de escritorio o un navegador web.
+Con LeapMux, usted ejecuta varios agentes de programación en paralelo en sus propios equipos. Todos se controlan desde una sola ventana: la aplicación de escritorio o un navegador web.
 
 {{< screenshot src="hero-workspace" alt="La ventana de LeapMux: una lista de workspaces a la izquierda, el chat de un agente y un diff en el centro, una terminal debajo del diff y los archivos modificados a la derecha" caption="Un workspace con varios agentes, un diff, terminales y los archivos modificados." >}}
 
@@ -16,7 +16,7 @@ Un solo agente de programación en una terminal funciona bien. Con tres o cuatro
 
 ## Qué ofrece {#what-you-get}
 
-- **Una sola interfaz para {{< agent-provider-count >}} agentes:** Claude Code, Codex, OpenCode y [los demás agentes compatibles](/agents/) comparten un mismo chat, con los diffs, las preguntas y las aprobaciones en los mismos lugares.
+- **Una sola interfaz para {{< agent-provider-count >}} agentes:** Claude Code, Codex, OpenCode y [los demás agentes compatibles](/agents/) comparten la misma interfaz de chat, con los diffs, las preguntas y las aprobaciones en los mismos lugares.
 - **Una carpeta y una rama para cada agente:** LeapMux puede iniciar cada agente en un worktree de Git, que es una segunda carpeta del mismo repositorio.
 - **Sus herramientas junto al chat:** Las terminales, los diffs, las pestañas de navegador y los informes guardados se abren en tiles que usted organiza.
 - **Recuperación del trabajo:** Después de un reinicio, sus pestañas, su disposición y sus conversaciones siguen ahí.
@@ -26,9 +26,9 @@ Un solo agente de programación en una terminal funciona bien. Con tres o cuatro
 ## Qué no es LeapMux {#what-leapmux-is-not}
 
 - **No es un modelo de IA ni una suscripción:** LeapMux ejecuta los agentes que usted ha instalado y en los que ha iniciado sesión, con sus propias suscripciones y claves de API.
-- **No es un servicio en la nube:** LeapMux guarda su código y sus chats en sus propios equipos, y no envía telemetría. Sus agentes siguen comunicándose con sus proveedores de modelos, igual que en una terminal.
-- **No es un editor compartido:** Varias personas pueden usar un mismo servidor de LeapMux, pero cada una solo ve sus propios workspaces.
-- **No es un sandbox (entorno aislado):** Un agente tiene el mismo acceso a su equipo que en su terminal. Un worktree separa los archivos de dos agentes, pero no los restringe.
+- **No es un servicio en la nube:** LeapMux guarda el código y los chats en los equipos de usted, y no envía telemetría. Sus agentes siguen comunicándose con sus proveedores de modelos, igual que en una terminal.
+- **No es un editor compartido:** Varias personas pueden usar un mismo servidor de LeapMux, pero cada una ve solo sus propios workspaces.
+- **No es un sandbox (entorno aislado):** Un agente tiene el mismo acceso a su equipo que en su terminal. Un worktree separa los archivos de dos agentes, pero no restringe a los agentes.
 
 ## Qué debe tener en cuenta {#what-to-expect}
 

@@ -6,7 +6,7 @@ weight: 6
 source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
 ---
 
-El Hub no ofrece HTTPS por sí mismo. Coloque un proxy inverso delante de él, y los usuarios y los Workers se conectarán a `https://hub.example.com`. Esta página contiene un archivo de configuración probado para cada uno de cinco proxies.
+El Hub no ofrece HTTPS por sí mismo. Coloque un proxy inverso delante de él, y los usuarios y los Workers se conectarán a `https://hub.example.com`. Esta página contiene archivos de configuración probados para cinco proxies.
 
 Si todavía no tiene un proxy, use Caddy. Obtiene y renueva el certificado automáticamente.
 
@@ -75,7 +75,7 @@ El segundo archivo envía las solicitudes al Hub. Cambie las rutas del certifica
 
 Reinicie Traefik.
 
-Traefik también puede obtener el certificado automáticamente. Defina un solucionador de certificados (certificate resolver) en `traefik.yml`, asigne `tls.certResolver` en el router y elimine `tls.certificates`.
+Traefik también puede obtener el certificado automáticamente. Defina un solucionador de certificados (certificate resolver) en `traefik.yml`, configure `tls.certResolver` en el router y elimine `tls.certificates`.
 {{< /tab >}}
 
 {{< tab name="HAProxy" >}}
@@ -138,7 +138,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 
 ### Registrar e iniciar un Worker a través del proxy {#register-and-start-a-worker-through-the-proxy}
 
-[Registre un Worker](/docs/machines/outbound-worker/) con `--hub https://hub.example.com` e inícielo. Aparece en la sección **Workers** con un punto verde. Abra una terminal en él: si ve la línea de entrada del shell, las conexiones WebSocket también funcionan.
+[Registre un Worker](/docs/machines/outbound-worker/) con `--hub https://hub.example.com` e inícielo. Aparece en la sección **Workers** con un punto verde. Abra una terminal en él: si aparece el prompt del shell, las conexiones WebSocket también funcionan.
 
 {{% /steps %}}
 
@@ -148,11 +148,11 @@ Si usa otro proxy, o si modifica un archivo, respete estas reglas:
 
 - **Reenvíe las conexiones WebSocket** cuya ruta empieza por `/ws/`. Las usan las actualizaciones en vivo, las terminales y los Workers, y permanecen abiertas durante horas.
 - **Espere al menos un minuto** antes de cerrar una conexión inactiva. El Hub envía un ping cada 10 segundos, por lo que una conexión en buen estado nunca permanece inactiva tanto tiempo.
-- **Conserve el encabezado `Host`.** El Hub rechaza un WebSocket cuando su `Host` es distinto de la dirección del navegador.
+- **Conserve el encabezado `Host`.** El Hub rechaza un WebSocket cuando su `Host` es distinto de la dirección que aparece en el navegador.
 - **Elimine los encabezados `Forwarded` y `X-Forwarded-*` que envíe el cliente,** y vuelva a establecerlos a partir de la conexión real. De lo contrario, un cliente podría enviar una dirección falsa.
 - **Bloquee `/metrics`.** El Hub muestra allí sus métricas sin necesidad de iniciar sesión. Configure su herramienta de supervisión para que lea `http://127.0.0.1:4327/metrics` en el propio servidor.
 - **Permita solicitudes de hasta 16 MiB.** El valor predeterminado de nginx es 1 MiB, por lo que el archivo de configuración desactiva ese límite. El Hub tiene su propio límite.
-- **Use HTTP/1.1 hacia el Hub.** Los navegadores pueden usar HTTP/2 hacia el proxy.
+- **Use HTTP/1.1 para la conexión con el Hub.** Los navegadores pueden usar HTTP/2 para la conexión con el proxy.
 
 ## Otros tipos de instalación {#other-setups}
 
@@ -165,7 +165,7 @@ Si usa otro proxy, o si modifica un archivo, respete estas reglas:
 
 - **La página se carga, pero las terminales y las actualizaciones en vivo no funcionan:** Consulte [La página se carga, pero las terminales no se conectan](/docs/troubleshooting/workers-and-network/#the-page-loads-but-terminals-do-not-connect).
 - **Un Worker se conecta y se desconecta una y otra vez:** Consulte [Una máquina aparece sin conexión](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline).
-- **Debe iniciar sesión una y otra vez:** Consulte [Debo iniciar sesión una y otra vez detrás de un proxy](/docs/troubleshooting/workers-and-network/#i-must-sign-in-again-and-again-behind-a-proxy).
+- **Tiene que iniciar sesión una y otra vez:** Consulte [Debo iniciar sesión una y otra vez detrás de un proxy](/docs/troubleshooting/workers-and-network/#i-must-sign-in-again-and-again-behind-a-proxy).
 
 ## Páginas relacionadas {#related}
 

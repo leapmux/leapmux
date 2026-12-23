@@ -17,7 +17,7 @@ source_blob: b38231b9c49830d7675716970d54c93ff7bad08c
 | Hub | 각 명령에 추가할 내용 |
 | --- | --- |
 | 기본 데이터 디렉터리와 기본 데이터베이스인 SQLite를 쓰는 `leapmux daemon hub` | 없음 |
-| `data_dir`, `storage` 또는 `encryption_key_path`를 설정하는 설정 파일을 쓰는 `leapmux daemon hub` | `--config <file>` |
+| `data_dir`, `storage` 또는 `encryption_key_path`를 지정한 설정 파일로 실행하는 `leapmux daemon hub` | `--config <file>` |
 | `--data-dir`을 따로 지정한 `leapmux daemon hub` | 같은 `--data-dir` |
 | `leapmux up` 또는 Solo 모드의 LeapMux Desktop | `--data-dir ~/.local/share/leapmux/solo/hub` |
 | `leapmux daemon dev` | `--data-dir ~/.local/share/leapmux/dev/hub` |
@@ -88,9 +88,9 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 
 - **`... selects the ..., but this command would use the ...`:** Hub가 이 명령과 다른 데이터베이스를 사용합니다. 힌트에 나오는 명령을 실행하세요.
 - **`encryption key file ... is missing, but the database already contains encrypted data`:** `create-admin`이 이미 있는 데이터베이스에 새 키를 만드는 경우는 없습니다. [키 파일을 복원하세요](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore).
-- **`no encryption key file at ...`:** 명령이 잘못된 디렉터리를 찾고 있거나, Hub를 한 번도 시작하지 않았습니다. [Hub 선택하기](#select-the-hub)에서 디렉터리를 확인하세요.
+- **`no encryption key file at ...`:** 명령이 잘못된 디렉터리에서 키 파일을 찾고 있거나, Hub를 한 번도 시작하지 않았습니다. [Hub 선택하기](#select-the-hub)에서 디렉터리를 확인하세요.
 - **`verify keyring`:** 키 파일이 이 데이터베이스의 것이 아닙니다. [백업을 복원한 뒤 Hub가 시작되지 않을 때](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore)를 참고하세요.
-- **`an administrator already exists`:** 그 관리자에 대해 `reset-password`를 사용하세요.
+- **`an administrator already exists`:** `reset-password`로 그 관리자의 비밀번호를 재설정하세요.
 
 ## 관련 문서 {#related}
 

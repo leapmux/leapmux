@@ -22,7 +22,7 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 
 ## 登录后再次出现登录页面 {#after-i-sign-in-the-sign-in-page-appears-again}
 
-设置 `secure_cookies` 已开启，但您使用 `http://` 打开了 Hub，因此浏览器拒绝了 cookie。请使用 `https://` 打开 Hub。如果 Hub 没有 HTTPS，请设置[反向代理](/docs/self-hosting/reverse-proxy/)。
+`secure_cookies` 设置已开启，但您使用 `http://` 打开了 Hub，因此浏览器拒绝了 cookie。请使用 `https://` 打开 Hub。如果 Hub 没有 HTTPS，请设置[反向代理](/docs/self-hosting/reverse-proxy/)。
 
 ## LeapMux 要求我创建首个管理员 {#leapmux-asks-me-to-create-the-first-administrator}
 
@@ -112,8 +112,8 @@ leapmux auth login --hub <url> --scope "<permissions>"
 **对于其他应用，**\ 请在 **Preferences → Apps → Connected apps** 中查看其权限。然后重新开始该应用的登录，并允许缺少的权限。
 
 - 对于非管理员账户，以 `admin:` 开头的权限不起任何作用。
-- `the application owner disabled identity verification for this credential` 表示该应用不得执行敏感操作。应用的所有者可以[允许此类操作](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)。对于面向整个 Hub 的应用，所有者是管理员。
-- `this credential cannot verify your identity` 表示应用、脚本使用的令牌或标签页不得执行此操作。请在浏览器中执行，或者在运行 `leapmux auth login` 之后，在 LeapMux 之外的终端中执行。
+- `the application owner disabled identity verification for this credential` 表示该应用无权执行敏感操作。应用的所有者可以[允许此类操作](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)。对于面向整个 Hub 的应用，所有者是管理员。
+- `this credential cannot verify your identity` 表示应用、脚本使用的令牌或标签页无权执行此操作。请在浏览器中执行，或者在运行 `leapmux auth login` 之后，在 LeapMux 之外的终端中执行。
 - 与您自己的终端中的同一命令相比，LeapMux 标签页中的命令[拥有的权限更少](/docs/cli/inside-a-tab/)。
 
 ## 应用失去了访问权限（`invalid_grant`） {#an-app-lost-its-access-invalid_grant}
@@ -149,7 +149,7 @@ Hub 的日志会显示原因：
 - `verify keyring: ...`：文件 `encryption.key` 与该数据库不对应。
 - `another Hub is already running`：该备份创建后还不到 30 秒。请等待片刻，然后重新启动 Hub。
 
-如果是前两条消息，请恢复正确的密钥文件。Hub 没有更改已加密的数据。
+如果是前两条消息，请还原正确的密钥文件。Hub 没有更改已加密的数据。
 
 1. 从与数据库相同的备份中取出 `encryption.key`。
 2. 将其放入 Hub 的数据目录，或放到 `encryption_key_path` 指定的路径。在 Solo 模式下，该目录是数据目录中的 `hub/`。

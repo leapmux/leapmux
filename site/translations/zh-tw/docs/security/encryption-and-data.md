@@ -3,7 +3,7 @@ title: "加密與資料"
 description: "LeapMux 在 Hub、Worker 與瀏覽器中儲存哪些資料、加密哪些資料、如何保護金鑰檔案，以及如何輪替金鑰。"
 type: docs
 weight: 4
-source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
 ---
 
 本頁列出 LeapMux 儲存在磁碟上的資料、說明各部分的保護方式，並介紹如何變更 Hub 的金鑰。如需資料經過 Hub 傳輸時的說明，請參閱[信任模型](/docs/security/trust-model/)。
@@ -33,7 +33,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 **下列資料未加密，**\ 因為 Hub 需要搜尋、排序或檢查這些值：
 
-- 使用者名稱、顯示名稱、電子郵件地址，以及在已連結提供者的身分
+- 使用者名稱、顯示名稱、電子郵件地址，以及在已連結登入提供者的身分
 - ID、時間、計數器，以及 Worker 的公開金鑰
 - 目前的版面配置：每個分頁的類型、所屬 Worker 與位置、檔案分頁與 artifact 分頁的檢視方式，以及 tile 與視窗的大小
 
@@ -47,9 +47,9 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 | --- | --- | --- |
 | 對話、終端機輸出、artifact、worktree 記錄、用量，以及 SSH 機器清單 | 資料目錄中的 `worker.db` | 未加密。只有 Worker 的帳號可以讀取該檔案（檔案權限為 `0600`）。 |
 | Worker 的金鑰及其 Hub 認證資訊 | 資料目錄中的 `credentials.json` | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
-| 註冊尚未完成時的相同機密資訊 | 狀態目錄中的 `pending-registration.json` | 未加密，檔案權限為 `0600`。註冊完成時，或 Hub 拒絕金鑰時，LeapMux 會刪除該檔案。 |
+| 註冊尚未完成時的相同機密資訊 | 狀態目錄中的 `pending-registration.json` | 未加密，檔案權限為 `0600`。註冊完成時，或 Hub 拒絕註冊時，LeapMux 會刪除該檔案。 |
 
-對話與終端機輸出可能包含原始碼與密碼。請在每個 Worker 上開啟作業系統的磁碟加密功能。
+對話與終端機輸出可能包含原始碼與密碼。請在每個 Worker 上啟用作業系統的磁碟加密功能。
 
 如果 LeapMux 透過 SSH 在某台機器上啟動了 Worker，該機器會將相同的檔案儲存在 `~/.local/share/leapmux/ssh-worker/` 下。SSH 機器清單包含位址、選項與金鑰檔案的路徑，絕不包含私密金鑰、密碼片語（passphrase）或密碼。
 
@@ -57,7 +57,7 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 | 資料 | 位置 | 保護方式 |
 | --- | --- | --- |
-| `leapmux` 命令的登入 | [命令的狀態目錄](/docs/reference/cli-reference/)中，每個 Hub 各一個檔案 | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
+| `leapmux` 命令的登入資訊 | [命令的狀態目錄](/docs/reference/cli-reference/)中，每個 Hub 各一個檔案 | 未加密，檔案權限為 `0600`。請將其視同密碼保管。 |
 | 您選擇儲存在 LeapMux Desktop 中的 SSH 密碼與密碼片語 | 作業系統的密碼儲存區：macOS 鑰匙圈（Keychain）、Windows 認證管理員（Credential Manager），或 Linux 上的 Secret Service | 由作業系統保護。如果沒有這類儲存區，LeapMux 不會儲存任何內容。 |
 | `leapmux` 命令在沒有 Hub 的情況下使用的 SSH 機器 | [命令的設定目錄](/docs/reference/cli-reference/)中的 `ssh-hosts.json` | 未加密，檔案權限為 `0600`。不包含金鑰，也不包含密碼。 |
 | LeapMux Desktop 的設定，以及已儲存 SSH 密碼的索引 | 兩個 JSON 檔案，檔案權限為 `0600` | 未加密。不包含密碼，也不包含 SSH 提示訊息的文字。 |
@@ -81,7 +81,7 @@ LeapMux 會在您開啟應用程式時刪除舊項目，因此如果您不再使
 `encryption.key` 是一個文字檔，包含兩種機密資訊：
 
 - **加密金鑰：**\ 每個金鑰都有版本號碼。Hub 使用最高的版本加密新資料，並保留舊版本以讀取較舊的資料。
-- **pepper：**\ 所有認證資訊摘要共用的一個祕密值。
+- **pepper：**\ 所有認證資訊摘要共用的一項機密資訊。
 
 ```text
 1:<key 1, in Base64>
@@ -100,9 +100,9 @@ LeapMux 使用 XChaCha20-Poly1305 進行加密。每個加密值都與其資料�
 
 ## 輪替加密金鑰 {#rotate-the-encryption-key}
 
-當您的安全規則要求輪替，或能夠讀取該檔案的人離開時，請輪替金鑰。使用者只會察覺到兩次短暫的重新啟動：工作階段、Worker 與認證資訊都會繼續運作。舊金鑰仍然可以讀取輪替之前的所有資料庫副本。
+當您的安全規則要求輪替，或能夠讀取該檔案的成員離開團隊時，請輪替金鑰。使用者只會察覺到兩次短暫的重新啟動：工作階段、Worker 與認證資訊都會繼續運作。舊金鑰仍然可以讀取輪替之前的所有資料庫副本。
 
-請在 Hub 主機上，以執行 Hub 的帳號執行這些命令。如需判斷是否必須在每個 `leapmux recover` 命令中加上 `--config` 或 `--data-dir`，請參閱[選擇 Hub](/docs/self-hosting/recover/#select-the-hub)。在 Solo 模式中，一律要加上 `--data-dir`，並使用 `leapmux daemon solo restart` 重新啟動，或結束 LeapMux Desktop 後再次開啟。
+請在 Hub 主機上，以執行 Hub 的帳號執行這些命令。若要了解是否必須在每個 `leapmux recover` 命令中加上 `--config` 或 `--data-dir`，請參閱[選擇 Hub](/docs/self-hosting/recover/#select-the-hub)。在 Solo 模式中，一律要加上 `--data-dir`，並使用 `leapmux daemon solo restart` 重新啟動，或結束 LeapMux Desktop 後再次開啟。
 
 {{% steps %}}
 
@@ -157,7 +157,7 @@ leapmux daemon hub restart
 接著，請讓所有項目恢復運作：
 
 1. 在瀏覽器中以及透過 `leapmux auth login` 重新登入，並通知使用者執行相同操作。密碼與密碼金鑰仍然有效。
-2. 重新註冊每個 Worker。使用 `leapmux admin worker deregister <worker>` 移除舊項目，然後停止該 Worker。刪除其機器上的 `credentials.json`，再[使用新的金鑰註冊](/docs/machines/outbound-worker/)。該 Worker 會取得新的 ID。Solo 模式與 LeapMux Desktop 的 Worker 會自行完成這些步驟。
+2. 重新註冊每個 Worker。使用 `leapmux admin worker deregister <worker>` 移除舊項目，然後停止該 Worker。刪除其機器上的 `credentials.json`，再[使用新的註冊金鑰註冊](/docs/machines/outbound-worker/)。該 Worker 會取得新的 ID。Solo 模式與 LeapMux Desktop 的 Worker 會自行完成這些步驟。
 3. 使用 [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) 為您的指令碼核發新的權杖。
 4. 重新註冊每個 Confidential 應用程式，因為其密鑰已失效。
 

@@ -6,7 +6,7 @@ weight: 1
 source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 ---
 
-In dieser Anleitung teilen Sie eine Aufgabe auf zwei Agents auf, die gleichzeitig arbeiten. Jeder Agent erhält einen eigenen Git-Worktree, also einen separaten Ordner mit eigenem Branch. Dadurch überschreiben die Agents ihre Dateien nicht gegenseitig.
+In dieser Anleitung teilen Sie eine Aufgabe auf zwei Agents auf, die gleichzeitig arbeiten. Jeder Agent erhält einen eigenen Git-Worktree, also einen separaten Ordner mit eigenem Branch. Dadurch überschreiben sich die Agents nicht gegenseitig ihre Dateien.
 
 Das Beispiel ergänzt die Anmeldung eines Webdienstes um ein Ratenlimit. Claude Code schreibt den Code, und Codex schreibt die Dokumentation.
 
@@ -63,7 +63,7 @@ Ein einzelner Agent kann diese Schritte für Sie ausführen. [Installieren Sie d
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-Die neuen Agents öffnen sich als untergeordnete Tabs unter dem Koordinator. Er beantwortet ihre Routinefragen, prüft ihre Änderungen und fragt Sie, bevor er etwas Riskantes tut.
+Die neuen Agents erscheinen als untergeordnete Tabs unter dem Koordinator. Er beantwortet ihre Routinefragen, prüft ihre Änderungen und fragt Sie, bevor er etwas Riskantes tut.
 
 {{< video-clip src="agent-team" alt="Ein Agent teilt seine Tile in ein Raster und startet drei Agents als untergeordnete Tabs, jeden in einem eigenen Git-Worktree. Die untergeordneten Tabs erscheinen in der Seitenleiste unter ihm. Jeder dieser Agents bearbeitet eine Datei, und der erste Agent meldet ihre Ergebnisse." caption="Ein Agent startet drei andere, wartet auf sie und meldet die Ergebnisse." >}}
 

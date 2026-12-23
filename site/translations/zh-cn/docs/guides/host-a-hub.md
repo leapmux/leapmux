@@ -3,18 +3,18 @@ title: "在自己的服务器上托管 Hub"
 description: "将一台全新的 Linux 服务器设置为使用 HTTPS 的 LeapMux Hub，安全地创建管理员账户，并连接两台运行编程智能体的机器。"
 type: docs
 weight: 7
-source_blob: 83c0d0d42ed6637e62fd3bea24c5ed25b778eed9
+source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
 ---
 
-本指南介绍如何将一台全新的 Linux 服务器设置为使用 HTTPS 的 Hub，然后将两台机器连接到该 Hub。Hub 是负责处理登录和转发消息的服务器。Worker 是在其中一台机器上运行智能体的程序。
+本指南介绍如何将一台全新的 Linux 服务器设置为使用 HTTPS 的 Hub，然后将两台机器连接到该 Hub。Hub 是负责处理登录和转发消息的服务器。Worker 是在这些机器上运行智能体的程序。
 
 如果有多人使用 LeapMux，或者您希望从任何设备访问自己的机器，就需要 Hub。如果只使用一台电脑，或者机器可以通过 SSH 访问，则[不需要 Hub](/docs/getting-started/choose-a-setup/)。
 
 ## 开始之前 {#before-you-begin}
 
 - **一台服务器：**\ 运行 Debian 12、Ubuntu 24.04 或更高版本。更早的版本没有本指南所用 Web 服务器的软件包。该服务器具有公网 IP 地址，以及一个可以使用 `sudo` 的账户。
-- **Hub 的域名：**\ 例如 `hub.example.com`。其 DNS 条目指向该服务器。请在每个步骤中使用您自己的域名。
-- **开放的端口 80 和 443：**\ 在防火墙中开放这两个端口。端口 4327 保持关闭。
+- **Hub 的域名：**\ 例如 `hub.example.com`。其 DNS 记录指向该服务器。请在每个步骤中使用您自己的域名。
+- **端口 80 和 443：**\ 在防火墙中开放这两个端口，并保持端口 4327 关闭。
 - **一台或两台用于运行智能体的机器：**\ 运行 Linux 或 macOS。机器上已安装您的编程智能体，并且您已登录该智能体。
 
 ## 设置服务器 {#set-up-the-server}
@@ -35,7 +35,7 @@ sudo -iu leapmux
 
 ### 安装 LeapMux 和 Caddy {#install-leapmux-and-caddy}
 
-Caddy 是一个 Web 服务器。它会在后面的步骤中添加 HTTPS。
+Caddy 是一个 Web 服务器。后面的步骤会用它启用 HTTPS。
 
 ```bash
 sudo apt update && sudo apt install -y curl caddy
@@ -44,13 +44,13 @@ curl -fsSL https://leapmux.dev/install.sh \
 leapmux --version
 ```
 
-`LEAPMUX_INSTALL_DIR` 将程序放入 `/usr/local/bin`，所有账户都可以立即在那里找到它。如果不设置，脚本会使用 `~/.local/bin`，而新账户要到下次登录后才能找到该位置的程序。
+`LEAPMUX_INSTALL_DIR` 将程序放入 `/usr/local/bin`，所有账户都可以立即找到它。如果不设置，脚本会使用 `~/.local/bin`，而新账户要到下次登录后才能找到该位置的程序。
 
-请勿运行 `leapmux up`，即使脚本提示您运行它。该命令启动的 LeapMux 仅供一台电脑使用，并且会占用 Hub 的端口。
+即使脚本提示您运行，也请勿运行 `leapmux up`。该命令启动的 LeapMux 仅供一台电脑使用，并且会占用 Hub 的端口。
 
 ### 暂时不对外开放 Hub {#keep-the-hub-private-for-now}
 
-使用以下文件后，只有服务器上的程序可以访问 Hub。没有该文件时，Hub 会监听所有网络。
+使用以下文件后，只有服务器上的程序可以访问 Hub。没有该文件时，Hub 会监听所有网络接口。
 
 ```bash
 mkdir -p ~/.config/leapmux/hub
@@ -80,9 +80,9 @@ leapmux daemon hub start --startup=boot
 
 LeapMux 会显示它将要安装的服务。输入 `y`。如果 `sudo` 随后要求输入密码，请输入账户 `leapmux` 的密码。该命令会输出 `Hub started.`。从现在起，Hub 也会随服务器一起启动。
 
-### 添加 HTTPS {#add-https}
+### 启用 HTTPS {#add-https}
 
-在文件的第一行中写入您自己的域名。
+在文件的第一行中写入您的 Hub 的域名。
 
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
@@ -107,7 +107,7 @@ sudo usermod -rG sudo leapmux
 sudo reboot
 ```
 
-重启会结束所有仍具有旧权限的程序。等待 1 分钟，然后再次打开 `https://hub.example.com`。能够看到该页面，就说明 Hub 会自动启动。
+重启会结束所有仍具有旧权限的程序。等待 1 分钟，然后再次打开 `https://hub.example.com`。能够看到该页面，就说明 Hub 已自动启动。
 
 Hub 账户不能再重启该服务。当其他页面要求您运行 `leapmux daemon hub restart` 时，请改为使用最初的账户运行 `sudo reboot`。
 
@@ -140,7 +140,7 @@ sudo -n true
 
 第一条命令让 `sudo` 忘记您之前输入的密码。第二条命令尝试免密码使用 `sudo`。出现错误消息才是正确的结果。
 
-如果没有看到消息，说明 `sudo` 不需要密码，该机器上的所有智能体都可以成为 `root`。云服务器的第一个账户（例如 `ubuntu`）通常就是这种情况。请勿使用此账户。在 Debian 和 Ubuntu 上，请使用 `sudo adduser <name>` 和 `sudo usermod -aG sudo <name>` 创建另一个账户，并使用 `sudo -iu <name>` 切换到该账户。如果该账户中没有您的智能体，请在那里安装它。然后登录智能体，并克隆您的仓库。
+如果没有看到消息，说明 `sudo` 不需要密码，该机器上的所有智能体都可以成为 `root`。云服务器的第一个账户（例如 `ubuntu`）通常就是这种情况。请勿使用此账户。在 Debian 和 Ubuntu 上，请使用 `sudo adduser <name>` 和 `sudo usermod -aG sudo <name>` 创建另一个账户，并使用 `sudo -iu <name>` 切换到该账户。如果该账户中没有安装您的智能体，请在该账户中安装。然后登录智能体，并克隆您的仓库。
 
 ### 在机器上安装 LeapMux {#install-leapmux-on-the-machine}
 
@@ -189,7 +189,7 @@ leapmux worker ping name:build-1
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
-- **浏览器不显示页面，或者显示证书错误：**\ 检查 DNS 条目是否指向该服务器，以及端口 80 和 443 是否开放。`sudo journalctl -u caddy -n 50` 会显示 Caddy 没有获得证书的原因。
+- **浏览器不显示页面，或者显示证书错误：**\ 检查 DNS 记录是否指向该服务器，以及端口 80 和 443 是否开放。`sudo journalctl -u caddy -n 50` 会显示 Caddy 没有获得证书的原因。
 - **页面显示“Create the first administrator account”：**\ Hub 没有管理员。请立即创建账户，以免被其他人抢先创建。
 - **Hub 无法启动：**\ 在服务器上，使用 `sudo -iu leapmux` 切换到 Hub 的账户。运行 `leapmux daemon hub status`，然后在[解决服务与容器问题](/docs/troubleshooting/services-and-containers/)中查找相应的消息。
 - **Worker 无法启动，或者机器一直离线：**\ 在该机器上运行 `leapmux daemon worker status`，并参阅[解决机器与网络问题](/docs/troubleshooting/workers-and-network/)。

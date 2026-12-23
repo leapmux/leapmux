@@ -54,14 +54,14 @@ sequenceDiagram
 
 - 密碼套件的標籤
 - 包含模式 ID 與確切 Worker ID 的前置資料（prologue）
-- Worker 的三個靜態公開金鑰
+- Worker 的 3 個靜態公開金鑰
 - 每一則交握訊息
 
 Worker 會使用獨立的簽章領域（signature domain）簽署此雜湊值。用戶端會先驗證簽章，再使用工作階段。之後的每個訊框都會驗證其加密連線 ID、關聯 ID 與旗標。
 
 ### 模式 {#mode}
 
-`post-quantum` 是唯一的模式，也是預設值。用戶端會在訊息 1 的前四個位元組中傳送模式 ID（big-endian），而 Worker 必須傳回相同的 ID。如果 ID 缺漏、不明或不同，交握就會結束。LeapMux 不會退回較弱的模式。
+`post-quantum` 是唯一的模式，也是預設值。用戶端會在訊息 1 的前 4 個位元組中傳送模式 ID（big-endian），而 Worker 必須傳回相同的 ID。如果 ID 缺漏、不明或不同，交握就會結束。LeapMux 不會退回較弱的模式。
 
 對應的設定是 `encryption_mode`，在命令列中則是 `--encryption-mode`。此設定也接受 `pq` 與 `post_quantum` 這兩種寫法。使用任何其他值都會導致無法啟動。
 
@@ -78,7 +78,7 @@ Worker 會使用獨立的簽章領域（signature domain）簽署此雜湊值。
 | 每個金鑰的訊息數，硬性限制 | 2³² − 1 | 加密與解密會失敗。 |
 | 金鑰的使用時間 | 1 小時 | 用戶端會更換金鑰。 |
 | 金鑰的使用時間，硬性限制 | 70 分鐘 | 用戶端會關閉加密連線，並開始新的交握。 |
-| 兩次更換金鑰之間的最短時間 | 50 分鐘 | Worker 會拒絕更早的請求，除非已達到訊息數的軟性限制。 |
+| 兩次更換金鑰之間的最短時間 | 50 分鐘 | Worker 會拒絕在此時間之前提出的更換請求，除非已達到訊息數的軟性限制。 |
 | 無法解密的訊框 | | 偵測到該訊框的一方會關閉加密連線。 |
 | 單一訊息 | 預設 16 MiB，最多 64 MiB（`max_message_size_bytes`），另加 64 KiB 供外層資料（envelope）使用 | Hub 不需解密即可強制執行此大小限制。 |
 
@@ -88,7 +88,7 @@ Worker 會使用獨立的簽章領域（signature domain）簽署此雜湊值。
 
 用戶端更換金鑰時不會關閉加密連線，因此聊天、終端機與通道都會繼續運作。
 
-- 每次更換都會將三個新的祕密值混入目前的金鑰：兩個臨時金鑰之間的 P-521 金鑰協議、以 Worker 的靜態 ML-KEM-1024 金鑰進行的金鑰封裝，以及臨時的 ML-KEM-1024 交換。
+- 每次更換都會將 3 個新的祕密值混入目前的金鑰：兩個臨時金鑰之間的 P-521 金鑰協議、以 Worker 的靜態 ML-KEM-1024 金鑰進行的金鑰封裝，以及臨時的 ML-KEM-1024 交換。
 - 每個方向都會透過兩個 HKDF 步驟衍生下一個金鑰。
 - 接收方會將前一個金鑰保留 10 秒，用於仍在傳輸途中的訊框。
 - 更換過程由目前的金鑰驗證。只得知目前的金鑰並進行監聽的人，無法計算出下一個金鑰。得知目前的金鑰且還能變更流量的人，則可以偽造更換過程。
@@ -97,7 +97,7 @@ Worker 會使用獨立的簽章領域（signature domain）簽署此雜湊值。
 
 ## Worker 的金鑰 {#the-keys-of-a-worker}
 
-`leapmux daemon worker register` 會在 Worker 機器上建立三組靜態金鑰。LeapMux 不會將私密金鑰傳送至其他機器。私密金鑰以未加密的形式存放在 [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker) 中。
+`leapmux daemon worker register` 會在 Worker 機器上建立 3 組靜態金鑰對。LeapMux 不會將私密金鑰傳送至其他機器。私密金鑰以未加密的形式存放在 [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker) 中。
 
 Hub 會將公開金鑰與 Worker ID 永久繫結，並拒絕使用其他金鑰的連線。因此，Worker 無法變更其金鑰。若要使用新的金鑰，必須重新註冊，而重新註冊會建立新的 Worker ID。
 
@@ -128,7 +128,7 @@ Hub 會將公開金鑰與 Worker ID 永久繫結，並拒絕使用其他金鑰�
 
 | 用戶端 | 位置 | 金鑰不同時的處理方式 |
 | --- | --- | --- |
-| 瀏覽器與 LeapMux Desktop | 瀏覽器資料庫 `leapmux-trust`，每個帳號各自獨立。項目若一年未使用，就會失效。 | 應用程式會顯示兩個金鑰並詢問您。 |
+| 瀏覽器與 LeapMux Desktop | 瀏覽器資料庫 `leapmux-trust`，每個帳號各自獨立。項目若 1 年未使用，就會失效。 | 應用程式會顯示兩個金鑰並詢問您。 |
 | `leapmux` 命令 | 命令狀態目錄中的 `pins.json`，每個 Hub 各一個 | 命令會停止，並顯示新的摘要。 |
 | 連線至其他 Worker 的 Worker | Worker 狀態目錄中的 `cross-worker-pins.json` | 連線失敗，並顯示新的摘要。 |
 

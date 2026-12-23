@@ -1,6 +1,6 @@
 ---
 title: "Compte et applications connectées"
-description: "Connectez-vous à LeapMux, ajoutez une clé d’accès, changez de mot de passe ou d’e-mail, récupérez un compte et contrôlez les applications qui l’utilisent."
+description: "Connectez-vous à LeapMux, ajoutez une clé d’accès, changez de mot de passe ou d’adresse e-mail, récupérez un compte et contrôlez l’accès des applications."
 type: docs
 weight: 3
 source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
@@ -16,7 +16,7 @@ Un compte est privé. Personne d’autre ne peut ouvrir vos workspaces, vos agen
 | --- | --- | --- |
 | LeapMux Desktop en mode Solo | `solo`, qui existe dès le départ | Aucune authentification n’est nécessaire. |
 | Un navigateur avec `leapmux up` | `solo`, qui existe dès le départ | Vous choisissez le mot de passe lors de la première visite. |
-| Un Hub que quelqu’un exécute pour une équipe | Votre propre compte | Vous utilisez un mot de passe, une clé d’accès ou un fournisseur comme GitHub. |
+| Un Hub que quelqu’un gère pour une équipe | Votre propre compte | Vous utilisez un mot de passe, une clé d’accès ou un fournisseur comme GitHub. |
 
 Un Hub est le serveur qui relie vos navigateurs à vos machines.
 
@@ -41,7 +41,7 @@ Le lien **Sign Up** apparaît sur la page d’authentification uniquement lorsqu
 - **Nom d’utilisateur :** de 1 à 32 caractères. Utilisez les lettres de `a` à `z`, les chiffres de `0` à `9`, et des traits d’union simples entre ces caractères. Les noms `solo` et `admin` sont réservés.
 - **Mot de passe :** de 8 à 128 caractères. Les espaces sont autorisés : une phrase convient donc bien. Les lettres hors ASCII, comme `é`, ne sont pas autorisées.
 
-Lorsque le Hub peut envoyer des e-mails, il vous envoie un code de 6 caractères. Saisissez le code, ou cliquez sur le lien dans l’e-mail. Jusque-là, vous ne pouvez pas utiliser LeapMux. Le code fonctionne pendant 30 minutes et autorise 5 essais incorrects. Pour en obtenir un nouveau, cliquez sur **Resend Code** après une minute.
+Lorsque le Hub peut envoyer des e-mails, il vous envoie un code de 6 caractères. Saisissez le code, ou cliquez sur le lien dans l’e-mail. Jusque-là, vous ne pouvez pas utiliser LeapMux. Le code fonctionne pendant 30 minutes et tolère 5 saisies erronées. Pour en obtenir un nouveau, cliquez sur **Resend Code** après une minute.
 
 ## Ajouter une clé d’accès {#add-a-passkey}
 
@@ -50,15 +50,15 @@ Une clé d’accès vous permet de vous connecter avec votre empreinte digitale,
 1. Ouvrez **Preferences → Account** dans votre navigateur web.
 2. Sous **Passkeys**, cliquez sur **Add Passkey**.
 3. Donnez un nom à la clé d’accès, comme `Work laptop`, puis cliquez sur **Continue**.
-4. Suivez les étapes de votre navigateur. La nouvelle clé d’accès apparaît ensuite dans la liste.
+4. Suivez les instructions de votre navigateur. La nouvelle clé d’accès apparaît ensuite dans la liste.
 
-Les clés d’accès fonctionnent uniquement dans un navigateur web, et uniquement lorsque l’adresse du Hub comporte un nom et utilise HTTPS. Une adresse comme `https://192.168.1.20` ne permet pas d’utiliser des clés d’accès. `http://localhost` le permet. Dans LeapMux Desktop, cliquez sur **Open in Browser** pour continuer dans votre navigateur.
+Les clés d’accès fonctionnent uniquement dans un navigateur web, et uniquement lorsque l’adresse du Hub comporte un nom d’hôte et utilise HTTPS. Une adresse comme `https://192.168.1.20` ne permet pas d’utiliser des clés d’accès. `http://localhost` le permet. Dans LeapMux Desktop, cliquez sur **Open in Browser** pour continuer dans votre navigateur.
 
 **Disable Passkey Sign-In** supprime toutes vos clés d’accès. Lorsque vous supprimez votre dernière clé d’accès et que vous n’avez pas de mot de passe, LeapMux vous demande d’abord de définir un mot de passe.
 
 ## Modifier votre mot de passe, votre adresse e-mail ou votre nom {#change-your-password-email-or-name}
 
-{{< screenshot src="preferences-account" alt="La catégorie Account de Preferences. Un avis en haut indique que la session est vérifiée et comporte un bouton End Now. En dessous se trouvent les sections Profile et Email." caption="Preferences → Account sur un Hub avec authentification." >}}
+{{< screenshot src="preferences-account" alt="La catégorie Account de Preferences. Un bandeau en haut indique que la session est vérifiée et comporte un bouton End Now. En dessous se trouvent les sections Profile et Email." caption="Preferences → Account sur un Hub avec authentification." >}}
 
 Ouvrez **Preferences → Account**.
 
@@ -84,7 +84,7 @@ Ouvrez **Preferences → Account**. **Sessions** affiche chaque navigateur et ch
 - **Sign Out** met fin à une seule session.
 - **Sign Out All Others** met fin à toutes les sessions, sauf celle que vous utilisez. Vos applications connectées conservent leur accès.
 
-Après votre confirmation, la session prend fin immédiatement. LeapMux ne demande pas votre mot de passe ici. Les agents de vos autres machines continuent de s’exécuter. Sur la ligne de commande, `leapmux auth sessions` affiche la liste, et `leapmux auth revoke-session <session>` met fin à une session.
+Après votre confirmation, la session prend fin immédiatement. LeapMux ne demande pas votre mot de passe ici. Les agents de vos autres machines continuent de s’exécuter. En ligne de commande, `leapmux auth sessions` affiche la liste, et `leapmux auth revoke-session <session>` met fin à une session.
 
 Une personne qui possède votre mot de passe, ou une clé d’accès sur cet appareil, peut se connecter de nouveau. Si un appareil a été volé, suivez les étapes de la page [Mettre fin à un accès](/docs/security/end-access/).
 
@@ -154,7 +154,7 @@ Vous enregistrez une application lorsque vous écrivez un programme qui demande 
 1. Ouvrez **Preferences → Apps**.
 2. Sous **App registrations**, cliquez sur **Register an App**.
 3. Saisissez un nom, les adresses de redirection exactes que l’application peut utiliser et les autorisations qu’elle peut demander. Lorsqu’une autorisation en inclut une autre, le formulaire sélectionne les deux.
-4. Choisissez le type de l’application. **Public** convient à un programme que des personnes installent. **Confidential** convient à un serveur capable de garder un secret.
+4. Choisissez le type de l’application. **Public** convient à un programme que les utilisateurs installent. **Confidential** convient à un serveur capable de garder un secret.
 5. Cliquez sur **Register**. Pour une application Confidential, copiez le secret immédiatement. Le Hub ne peut pas l’afficher de nouveau.
 
 Vous seul pouvez voir et utiliser l’application. Un administrateur peut enregistrer une application pour tous les utilisateurs du Hub.
@@ -166,5 +166,5 @@ La page [Créer une application qui utilise LeapMux](/docs/guides/build-an-app/)
 ## Pages associées {#related}
 
 - La page [Utiliser la ligne de commande](/docs/cli/cli-guide/) explique comment vous connecter depuis un terminal.
-- La page [Authentification et élévation de privilèges](/docs/security/authentication/) explique combien de temps dure une authentification.
+- La page [Authentification et élévation de privilèges](/docs/security/authentication/) explique combien de temps vous restez connecté.
 - La page [Autorisation des applications](/docs/self-hosting/app-authorization/) explique aux administrateurs les règles relatives aux applications.

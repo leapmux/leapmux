@@ -104,7 +104,7 @@ Hubは、確認済みのメールアドレスがないサインインを拒否�
 | 新しいユーザーで、サインアップが無効な場合 | Hubはサインインを拒否します。 | Hubはサインインを拒否します。 |
 
 {{< callout type="warning" >}}
-`--trust-email=true`は、自分の会社のプロバイダーなど、メールアドレスを実際に確認しているプロバイダーに限り使ってください。確認していないプロバイダーや、誰でも組織を作成できるプロバイダーでは、第三者が他人のアドレスを入力し、その人のアカウントに侵入できます。
+`--trust-email=true`は、自分の会社のプロバイダーなど、メールアドレスを実際に確認しているプロバイダーに限り使ってください。確認していないプロバイダーや、誰でも組織を作成できるプロバイダーでは、第三者が他人のアドレスを入力し、その人のアカウントに侵入できてしまいます。
 {{< /callout >}}
 
 サインイン済みのユーザーが、環境設定でプロバイダーを追加することはできません。**Preferences → Account → Linked accounts**にはリンクが表示されますが、できるのはリンクの削除だけです。
@@ -155,7 +155,7 @@ leapmux admin idp remove <provider-id>
 leapmux admin settings set public_url https://hub.example.com
 ```
 
-### `add`が「issuer validation failed」と報告する {#add-says-issuer-validation-failed}
+### `add`を実行すると「issuer validation failed」と表示される {#add-says-issuer-validation-failed}
 
 Hubが、プロバイダーの設定を読み取れません。`--issuer-url`を確認し、Hubが次のアドレスに接続できることを確認してください。
 
@@ -175,7 +175,7 @@ GoogleとAppleでは、`--issuer-url`を省略してください。
 
 ### プロバイダーがメールアドレスを返さなかったというメッセージがページに表示される {#the-page-says-that-the-provider-did-not-return-an-email-address}
 
-メールアドレス用のスコープがないか、プロバイダーがこのユーザーの確認済みアドレスを報告していません。GitHubでは`user:email`を、ほかの種類では`openid email`を残してください。OpenID Connectプロバイダーは、値が`true`の`email_verified`クレームも送信する必要があります。
+メールアドレス用のスコープがないか、プロバイダーがこのユーザーの確認済みアドレスを返していません。GitHubでは`user:email`を、ほかの種類では`openid email`を残してください。OpenID Connectプロバイダーは、値が`true`の`email_verified`クレームも送信する必要があります。
 
 ### 数か月後に「Appleでサインイン」が使えなくなった {#sign-in-with-apple-stopped-after-some-months}
 

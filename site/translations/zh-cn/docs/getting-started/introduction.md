@@ -10,7 +10,7 @@ LeapMux 在您自己的电脑上并排运行多个编程智能体。您可以在
 
 {{< screenshot src="hero-workspace" alt="LeapMux 窗口：左侧是 workspace 列表，中间是智能体的聊天和差异，差异下方是终端，右侧是已更改的文件" caption="一个 workspace，其中包含多个智能体、差异、终端和已更改的文件" >}}
 
-## 解决的问题 {#the-problem-that-it-solves}
+## LeapMux 要解决的问题 {#the-problem-that-it-solves}
 
 在终端中使用一个编程智能体时，一切都很顺利。使用三四个智能体时，它们会覆盖彼此的文件，您也会忘记哪个终端对应哪个分支，还会错过正在等待您回答的智能体。重启之后，您又要重新设置一切。
 
@@ -47,4 +47,4 @@ LeapMux 在您自己的电脑上并排运行多个编程智能体。您可以在
 ## 后续步骤 {#next-steps}
 
 - [快速入门](/docs/getting-started/quick-start/)：安装 LeapMux，大约 5 分钟即可让两个智能体运行起来。
-- [从 tmux 或其他工具迁移](/docs/getting-started/migrating/)：了解如何用 LeapMux 完成您目前的工作。
+- [从 tmux 或其他工具迁移](/docs/getting-started/migrating/)：了解您现在的日常操作在 LeapMux 中如何完成。

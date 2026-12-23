@@ -8,7 +8,7 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 에이전트나 터미널이 시작되지 않거나, 응답하지 않거나, 평소 쓰는 셸과 다르게 작동할 때 이 페이지를 참고하세요. 각 확인은 에이전트를 실행하는 컴퓨터에서 하세요. LeapMux 밖의 터미널을 쓰라고 하는 단계가 아니라면, 그 컴퓨터에서 LeapMux의 터미널 탭을 여는 것이 가장 빠릅니다.
 
-## launcher에 에이전트가 나타나지 않을 때 {#my-agent-does-not-appear-in-the-launcher}
+## Launcher에 에이전트가 나타나지 않을 때 {#my-agent-does-not-appear-in-the-launcher}
 
 에이전트와 모델을 고르는 메뉴에 **No agents available**이 표시되거나, 설치한 에이전트가 목록에 없습니다. **Agents unavailable**이 표시되면 LeapMux가 컴퓨터에 목록을 요청하지 못한 것이므로, 컴퓨터가 온라인인지 확인하세요.
 
@@ -42,7 +42,7 @@ LeapMux는 컴퓨터의 로그인 셸이 에이전트의 명령을 찾을 수 �
 
 ### 시작하는 데 5분이 넘게 걸릴 때 {#the-start-takes-longer-than-five-minutes}
 
-LeapMux는 5분이 지나도 준비되지 않은 에이전트를 중단합니다. 느린 컴퓨터에서는 제한 시간을 늘리세요. 새 제한 시간은 다시 시작한 뒤에 적용되며, **다시 시작하면 그 컴퓨터의 모든 셸과 모든 에이전트의 턴이 종료됩니다**.
+LeapMux는 5분이 지나도 준비되지 않은 에이전트를 중지합니다. 느린 컴퓨터에서는 제한 시간을 늘리세요. 새 제한 시간은 다시 시작한 뒤에 적용되며, **다시 시작하면 그 컴퓨터의 모든 셸과 모든 에이전트의 턴이 종료됩니다**.
 
 LeapMux Desktop과 `leapmux up`에서는 **Preferences → Administration → Limits & Timeouts**를 열고 **Agent startup timeout**을 `600`초로 설정하세요. 그다음 LeapMux를 다시 시작하세요.
 
@@ -54,7 +54,7 @@ leapmux daemon worker restart --agent-startup-timeout 10m
 
 ## ZCode에 보내는 첫 메시지가 실패할 때 {#the-first-message-to-zcode-fails}
 
-모델 제공자가 설정되지 않았다거나 LeapMux에 자격 증명이 없다는 ZCode의 메시지가 표시됩니다. 이 컴퓨터에 LeapMux가 사용할 수 있는 ZCode 로그인이 없다는 뜻입니다.
+모델 제공자가 설정되지 않았다거나 LeapMux에 자격 증명이 없다는 ZCode의 메시지가 표시됩니다. 이 컴퓨터에 LeapMux가 사용할 수 있는 ZCode 로그인 정보가 없다는 뜻입니다.
 
 1. 에이전트를 실행하는 컴퓨터에서 ZCode 데스크톱 앱을 여세요.
 2. 로그인하고, 그 앱에서 메시지를 하나 보내세요.
@@ -72,13 +72,13 @@ LeapMux는 로그인 셸을 통해 각 에이전트를 시작합니다. 그래�
 
 composer 위를 보세요. 다음 이유 중 하나가 표시됩니다.
 
-- **승인 요청이나 질문이 열려 있음:** 에이전트가 답변을 기다리고 있습니다. 다음 메시지는 턴이 끝난 뒤에 전송됩니다.
+- **답하지 않은 승인 요청이나 질문이 있음:** 에이전트가 답변을 기다리고 있습니다. 다음 메시지는 턴이 끝난 뒤에 전송됩니다.
 - **Queue paused because the agent was interrupted.** 사용자나 다른 에이전트가 이 에이전트를 중단했습니다. LeapMux는 에이전트가 중단될 때마다 대기열을 일시 정지합니다. 대기 중인 메시지를 보내려면 **Resume**을 클릭하세요.
-- **Queue paused because LeapMux restarted while the agent worked.** 다시 시작하면서 종료된 턴은 에이전트가 반복하지 않습니다. **Resume**을 클릭하고 "중단된 부분부터 계속해 주세요" 같은 메시지를 보내세요.
+- **Queue paused because LeapMux restarted while the agent worked.** LeapMux가 다시 시작되면서 종료된 턴은 에이전트가 다시 실행하지 않습니다. **Resume**을 클릭하고 "중단된 부분부터 계속해 주세요" 같은 메시지를 보내세요.
 - **Queue paused because the agent stopped.** 채팅에 표시된 오류를 읽고, 에이전트를 다시 시작한 다음 **Resume**을 클릭하세요.
 - **Queue paused because an input may not have reached the agent.** 다시 시도하면 메시지가 두 번 전송될 수 있으므로, **Retry**를 클릭하기 전에 채팅의 마지막 메시지들을 읽으세요.
 
-대기열의 각 상태는 [메시지 대기, 예약, 작업 중 지시](/docs/agents/input-queue/)에서 설명합니다.
+대기열의 각 상태는 [메시지 대기열, 예약, 작업 중 지시](/docs/agents/input-queue/)에서 설명합니다.
 
 ## 설정을 바꾼 뒤 에이전트가 다시 시작될 때 {#the-agent-restarts-after-i-change-a-setting}
 
@@ -97,7 +97,7 @@ composer 위를 보세요. 다음 이유 중 하나가 표시됩니다.
 
 같은 디렉터리에서 새 셸을 시작하려면 **Enter**를 누르세요. 탭을 닫으려면 `Ctrl+D`를 누르세요.
 
-## launcher에 셸이 나타나지 않을 때 {#my-shell-does-not-appear-in-the-launcher}
+## Launcher에 셸이 나타나지 않을 때 {#my-shell-does-not-appear-in-the-launcher}
 
 설치한 셸이 launcher의 목록에 없거나 **No shells available**이 표시됩니다.
 
@@ -133,5 +133,5 @@ leapmux auth login --hub https://hub.example.com
 
 - [지원하는 에이전트](/agents/): 각 에이전트의 설정 단계와 제한 사항
 - [권한과 승인](/docs/agents/permissions/): 에이전트가 승인을 요청하거나 요청하지 않는 이유
-- [중단되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/): 컴퓨터를 다시 시작하거나, 컴퓨터가 절전 모드로 전환되거나, 컴퓨터에서 로그아웃할 때 종료되는 것
+- [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/): 컴퓨터를 다시 시작하거나, 컴퓨터가 절전 모드로 전환되거나, 컴퓨터에서 로그아웃할 때 종료되는 것
 - [문제 해결](/docs/troubleshooting/): 그 밖의 증상과 신고할 때 첨부할 정보

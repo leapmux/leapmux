@@ -1,6 +1,6 @@
 ---
 title: "Mise à niveau, sauvegarde et désinstallation"
-description: "Sauvegardez et restaurez un Hub LeapMux et ses Workers, installez une version dans le bon ordre, revenez à l’ancienne et désinstallez une instance."
+description: "Sauvegardez et restaurez un Hub LeapMux et ses Workers, installez une nouvelle version dans le bon ordre, revenez à l’ancienne et désinstallez une instance."
 type: docs
 weight: 12
 source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
@@ -10,7 +10,7 @@ Cette page indique comment sauvegarder les données d’un Hub, comment installe
 
 Les exemples utilisent un Hub qui s’exécute en tant que [service](/docs/self-hosting/services/), avec les répertoires par défaut et SQLite. Ouvrez une session avec le compte qui exécute le Hub, et non en tant que `root`. Pour Docker, consultez [la section consacrée aux conteneurs](#containers).
 
-Si ce compte ne peut pas utiliser `sudo`, comme à l’issue de la page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/), exécutez chaque commande `sudo` de cette page avec un autre compte. Avec cet autre compte, exécutez aussi `sudo reboot` à la place de `leapmux daemon hub start` et de `leapmux daemon hub restart`. Le Hub [démarre alors avec le serveur](/docs/self-hosting/services/#everyday-commands).
+Si ce compte ne peut pas utiliser `sudo`, comme c’est le cas si vous avez suivi la page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/), exécutez chaque commande `sudo` de cette page avec un autre compte. Avec cet autre compte, exécutez aussi `sudo reboot` à la place de `leapmux daemon hub start` et de `leapmux daemon hub restart`. Le Hub [démarre alors avec le serveur](/docs/self-hosting/services/#everyday-commands).
 
 ## Sauvegarder un Hub {#back-up-a-hub}
 
@@ -19,7 +19,7 @@ La sauvegarde d’un Hub comporte deux éléments, et l’un est inutile sans l�
 - **La base de données** contient les comptes, les workspaces et les paramètres.
 - **`encryption.key`** est la clé qui déchiffre la base de données. Sans elle, le Hub ne démarre pas.
 
-Vous pouvez effectuer la sauvegarde pendant que le Hub s’exécute. Le programme en ligne de commande de SQLite écrit une copie complète d’une base de données en cours d’utilisation. Installez-le d’abord, par exemple avec `sudo apt install sqlite3`.
+Vous pouvez effectuer la sauvegarde pendant que le Hub s’exécute. Le programme en ligne de commande de SQLite crée une copie complète d’une base de données en cours d’utilisation. Installez-le d’abord, par exemple avec `sudo apt install sqlite3`.
 
 ```bash
 umask 077
@@ -41,7 +41,7 @@ Ne copiez pas `hub.db` avec `cp` pendant que le Hub s’exécute. [D’autres fi
 
 ## Sauvegarder un Worker {#back-up-a-worker}
 
-Le Hub ne possède pas les conversations de vos agents. Elles se trouvent sur chaque Worker, dans `~/.local/share/leapmux/worker/` :
+Le Hub ne stocke pas les conversations de vos agents. Elles se trouvent sur chaque Worker, dans `~/.local/share/leapmux/worker/` :
 
 | Fichier | Sans sauvegarde |
 | --- | --- |
@@ -55,7 +55,7 @@ sqlite3 ~/.local/share/leapmux/worker/worker.db ".backup $HOME/leapmux-backup/wo
 cp ~/.local/share/leapmux/worker/credentials.json ~/leapmux-backup/
 ```
 
-Protégez les deux fichiers. `credentials.json` permet d’agir en tant que ce Worker, et `worker.db` n’est pas chiffré. Vos dépôts et les authentifications de vos agents ne figurent pas dans cette sauvegarde.
+Protégez les deux fichiers. `credentials.json` permet de se faire passer pour ce Worker, et `worker.db` n’est pas chiffré. Vos dépôts et les données d’authentification de vos agents ne figurent pas dans cette sauvegarde.
 
 Certains Workers conservent ces fichiers dans un autre répertoire :
 
@@ -136,7 +136,7 @@ Effectuez ces étapes sur le serveur du Hub, puis sur chaque Worker en remplaça
    leapmux version --hub https://hub.example.com
    ```
 
-Rechargez ensuite les fenêtres de navigateur ouvertes. Dans la section **Workers**, une marque signale chaque machine dont la version diffère de celle du Hub.
+Rechargez ensuite les fenêtres de navigateur ouvertes. Dans la section **Workers**, un indicateur signale chaque machine dont la version diffère de celle du Hub.
 
 ### Lorsque le chemin du programme change {#when-the-program-has-a-new-path}
 
@@ -175,7 +175,7 @@ Si la nouvelle version ne fonctionne pas, remettez en place l’ancien programme
 
 3. [Restaurez la sauvegarde](#restore-a-hub), car l’ancien programme peut échouer avec une base de données qu’une version plus récente a déjà modifiée. Vous perdez toutes les modifications effectuées depuis la sauvegarde.
 
-Ne comptez pas télécharger de nouveau l’ancienne version : seules les trois préversions les plus récentes restent disponibles.
+Ne comptez pas pouvoir télécharger de nouveau l’ancienne version : seules les trois préversions les plus récentes restent disponibles.
 
 ## Conteneurs {#containers}
 

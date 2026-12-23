@@ -1,12 +1,12 @@
 ---
 title: "從 CI 執行代理程式"
-description: "透過 CI 作業在您自己的機器上建置並測試提交，讓代理程式審查變更，並在建置或審查失敗時讓作業失敗。"
+description: "透過 CI 作業在您自己的機器上建置並測試某個提交，讓代理程式審查變更，並在建置或審查失敗時讓作業失敗。"
 type: docs
 weight: 6
 source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
 ---
 
-本指南會建立一個使用您自己機器的 GitHub Actions 作業。此作業會在該機器上建置並測試提交，然後由代理程式審查變更。如果測試失敗，或代理程式發現嚴重的錯誤，作業就會失敗。
+本指南會建立一個使用您自己機器的 GitHub Actions 作業。此作業會在該機器上建置並測試某個提交，然後由代理程式審查變更。如果測試失敗，或代理程式發現嚴重的錯誤，作業就會失敗。
 
 您可以在其他任何 CI 系統中使用相同的命令。
 
@@ -43,7 +43,7 @@ leapmux auth logout --hub https://hub.example.com
 
 第三個命令可能會再次開啟瀏覽器以確認您的身分，然後顯示權杖或失敗的原因。權杖只會顯示一次。最後一個命令會結束管理員的登入狀態，而權杖仍然有效。
 
-- 第一行會為這次登入建立新的空白資料夾。如果省略此行，這次登入會取代您平常的登入狀態。
+- 第一行會為這次登入建立新的空白資料夾。如果省略此行，這次登入會取代您平常的登入資訊。
 - 登入時必須具備權杖的每一項權限，因為任何人都無法授予超出自己所擁有的權限。
 - `--ttl 7776000` 會讓權杖的有效期間為 90 天，上限為 {{< duration absolute-cap >}}。權杖不會自動更新，因此請在到期之前建立新的權杖。
 
@@ -139,10 +139,10 @@ jobs:
 | --- | --- | --- |
 | 3 | 權杖已到期、已撤銷，或缺少權限。 | 建立新的權杖。 |
 | 4 | 權杖所屬的帳號沒有 Worker `build-box` 或沒有 workspace `CI`。 | 檢查名稱與帳號。 |
-| 6 | 代理程式提出了問題、時間已到，或沒有任何回覆符合結構描述。 | 在作業執行期間，於 workspace `CI` 中開啟該分頁，或為代理程式指定更明確的工作。 |
+| 6 | 代理程式提出了問題、執行逾時，或沒有任何回覆符合結構描述。 | 在作業執行期間，於 workspace `CI` 中開啟該分頁，或為代理程式指定更明確的工作。 |
 | 7 | Worker 處於離線狀態。 | 啟動 Worker，然後再次執行作業。 |
 
-- **錯誤為 `version_mismatch`：**\ 作業會安裝最新版本的 LeapMux，而您的 Hub 或 `build-box` 使用較舊的版本。[請升級兩者](/docs/self-hosting/upgrade-backup-remove/)。若要讓作業維持使用與 Hub 相同的版本，請為安裝指令碼設定 [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command)。預先發行版會在推出三個更新的版本後消失，因此只有使用穩定版時，此方法才能長期有效。
+- **錯誤為 `version_mismatch`：**\ 作業會安裝最新版本的 LeapMux，而您的 Hub 或 `build-box` 使用較舊的版本。[請升級兩者](/docs/self-hosting/upgrade-backup-remove/)。若要讓作業維持使用與 Hub 相同的版本，請為安裝指令碼設定 [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command)。預先發行版會在推出 3 個更新的版本後消失，因此只有使用穩定版時，此方法才能長期有效。
 - **Worker 找不到 `npm`：**\ `bash -lc` 會讀取帳號的 shell 設定檔。請在該檔案中將程式加入 `PATH`。
 - **`git fetch` 失敗：**\ Worker 上的帳號需要有自己的儲存庫存取權，例如部署金鑰（deploy key）。
 

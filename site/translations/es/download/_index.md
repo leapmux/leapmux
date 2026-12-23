@@ -4,16 +4,16 @@ description: "Descargue LeapMux Desktop para macOS, Windows o Linux, o instale e
 layout: download
 # The Markdown export states what the layout renders from data/download.yaml.
 markdown_partial: download-markdown.html
-source_blob: e181d8f005d990022b333212d628369e022fc1d8
+source_blob: 78ed5ef3dc91e3152a5fe1facccd9b1e059d7369
 ---
 
 ## Instalar desde un archivo comprimido {#install-from-an-archive}
 
-Un archivo comprimido contiene el comando `leapmux` para un solo sistema. Úselo en Windows, o cuando no pueda usar el script de instalación. Descargue el archivo para su sistema de la lista anterior. En los comandos siguientes, sustituya `<version>`, `<os>` y `<arch>` por las partes del nombre del archivo.
+Un archivo comprimido contiene el comando `leapmux` para un solo sistema. Úselo en Windows, o cuando no pueda usar el script de instalación. Descargue de la lista anterior el archivo correspondiente a su sistema. En los comandos siguientes, sustituya `<version>`, `<os>` y `<arch>` por las partes del nombre del archivo.
 
 {{< tabs >}}
 {{< tab name="macOS y Linux" selected=true >}}
-1. En la carpeta de la descarga, extraiga el archivo comprimido y vaya a su carpeta:
+1. En la carpeta de la descarga, extraiga el archivo comprimido y vaya a la carpeta extraída:
 
    ```sh
    tar -xzf leapmux_<version>_<os>_<arch>.tar.gz
@@ -32,7 +32,7 @@ Un archivo comprimido contiene el comando `leapmux` para un solo sistema. Úselo
 LeapMux se inicia siempre desde esta carpeta, así que consérvela. Para detener LeapMux, ejecute `./leapmux down`.
 {{< /tab >}}
 {{< tab name="Windows" >}}
-1. En la carpeta de la descarga, extraiga el archivo comprimido y vaya a su carpeta:
+1. En la carpeta de la descarga, extraiga el archivo comprimido y vaya a la carpeta extraída:
 
    ```powershell
    Expand-Archive .\leapmux_<version>_windows_amd64.zip -DestinationPath .\leapmux
@@ -81,7 +81,7 @@ docker run -d --name leapmux \
 
 Abra `http://127.0.0.1:4327` y cree la cuenta de administrador. La primera persona que abre una instalación nueva obtiene esta cuenta, así que créela antes de permitir que se conecten otros equipos.
 
-La imagen no contiene ningún agente de programación, por lo que LeapMux muestra “No agents available” (no hay agentes disponibles) hasta que usted añada uno. La página [Ejecutar en un contenedor](/docs/self-hosting/containers/) explica cómo hacerlo y trata las actualizaciones, los usuarios y un servidor para varias personas.
+La imagen no contiene ningún agente de programación, por lo que LeapMux muestra “No agents available” (no hay agentes disponibles) hasta que usted añada uno. La página [Ejecutar en un contenedor](/docs/self-hosting/containers/) explica cómo hacerlo y trata las actualizaciones, el usuario del contenedor y un servidor para varias personas.
 
 ## Siguientes pasos {#next-steps}
 

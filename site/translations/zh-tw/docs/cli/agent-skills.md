@@ -1,12 +1,12 @@
 ---
 title: "Agent Skills"
-description: "讓您的編碼代理程式學會使用 LeapMux：將任務拆分給多個代理程式、徵求第二意見、交接工作，以及發布 artifact。說明如何安裝與更新。"
+description: "讓您的程式開發代理程式學會使用 LeapMux：將任務拆分給多個代理程式、徵求第二意見、交接工作，以及發布 artifact。說明如何安裝與更新。"
 type: docs
 weight: 7
 source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
 ---
 
-有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，編碼代理程式會在需要時讀取。LeapMux 內含七個技能。
+有了 Agent Skills，一個代理程式就能在 LeapMux 中完成您手動進行的操作：啟動其他代理程式、等待這些代理程式、回答提問，並整合工作成果。技能是包含指示的文字檔，程式開發代理程式會在需要時讀取。LeapMux 內含 7 個技能。
 
 ## 可以提出的要求 {#what-you-can-ask-for}
 
@@ -15,11 +15,11 @@ source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
 | 目的 | 訊息範例 | 結果 |
 | --- | --- | --- |
 | 更快完成大型任務 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 每個代理程式都有自己的 worktree，並在子分頁中開啟。您的代理程式會審查並測試整合後的結果。 |
-| 取得第二意見 | `/leapmux-review Review the change on this branch against main` | 由另一家公司的代理程式閱讀變更。您的代理程式會檢查回報的每個問題。 |
+| 取得第二意見 | `/leapmux-review Review the change on this branch against main` | 由另一家公司的代理程式查看變更。您的代理程式會檢查回報的每個問題。 |
 | 釐清難以判斷的問題 | `/leapmux-council Why does this test fail only on Linux?` | 多個代理程式同時研究該問題。您的代理程式會將這些答案與程式碼對照比較。 |
 | 改由另一個代理程式繼續 | `/leapmux-handoff --provider codex Finish the tests` | 新的代理程式開啟時會附上工作摘要，而您的代理程式會停止。 |
 | 保存計畫、報告或設計稿 | `/leapmux-artifacts Write a migration plan` | 結果會以 [artifact](/docs/workspace/artifacts/) 的形式開啟，並保留各個版本。 |
-| 了解或修復 LeapMux 中的項目 | `/leapmux-help Why is my machine offline?` | 您的代理程式會閱讀這份文件，並進行不會變更任何內容的檢查。 |
+| 了解 LeapMux 或排除其中的問題 | `/leapmux-help Why is my machine offline?` | 您的代理程式會閱讀這份文件，並進行不會變更任何內容的檢查。 |
 
 第七個技能 `leapmux` 說明 `leapmux` 命令。其他技能都會使用此技能。當您提出其他要求時，例如「Open a terminal and start the dev server」（開啟終端機並啟動開發伺服器），代理程式也會讀取此技能。
 
@@ -37,7 +37,7 @@ source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
 
 ### 只安裝部分技能 {#install-only-some-of-them}
 
-`leapmux skill install` 提供更多控制：
+`leapmux skill install` 可以更精確地控制安裝方式：
 
 ```sh
 # 兩個技能，適用於您的所有專案
@@ -50,7 +50,7 @@ leapmux skill install --all --scope project
 leapmux skill install --all --worker name:build-box --auto-sync
 ```
 
-在下列情況下，LeapMux 會在啟動時更新主目錄中的副本：該機器的 **Coding agents** 開關已啟用，或您是以 `--worker` 與 `--auto-sync` 安裝技能。在其他所有情況下，請在更新 LeapMux 之後再次執行命令；儲存庫中的技能則一律需要如此。`leapmux skill status` 會顯示哪些副本已過時。
+在下列情況下，LeapMux 會在啟動時更新家目錄中的副本：該機器的 **Coding agents** 開關已啟用，或您是以 `--worker` 與 `--auto-sync` 安裝技能。在其他所有情況下，請在更新 LeapMux 之後再次執行命令；儲存庫中的技能則一律需要如此。`leapmux skill status` 會顯示哪些副本已過時。
 
 ### 技能的安裝位置 {#where-the-skills-go}
 
@@ -73,20 +73,20 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 您可以編輯已安裝的檔案。LeapMux 不會取代您變更過的檔案，因此也不會更新該檔案。
 
-- 若要比較您的副本與原始版本，請執行 `leapmux skill diff leapmux-review`。在應用程式中，請在 **Developer Tools** 中開啟該機器的列，然後選取 **View Diff**。
-- 若要恢復為原始版本，請在應用程式中選取 **Reset to Bundled**，或執行 `leapmux skill install leapmux-review --force`。應用程式會先儲存您的副本的備份。
+- 若要比較您的副本與原始版本，請執行 `leapmux skill diff leapmux-review`。在應用程式中，請在 **Developer Tools** 中展開該機器的列，然後選取 **View Diff**。
+- 若要恢復為原始版本，請在應用程式中選取 **Reset to Bundled**，或執行 `leapmux skill install leapmux-review --force`。應用程式會先為您的副本建立備份。
 - 若要移除技能，請執行 `leapmux skill uninstall leapmux-review`。加上 `--dry-run`，即可先查看命令會移除的內容。
 
 ## 閱讀技能 {#read-a-skill}
 
-`leapmux skill show leapmux-review` 會在 shell 中輸出技能。`leapmux guide` 會輸出 `leapmux` 技能或其中一個章節。您也可以在這裡閱讀所有技能：
+`leapmux skill show leapmux-review` 會在 shell 中輸出技能。`leapmux guide` 會輸出 `leapmux` 技能或其中一個區段。您也可以在這裡閱讀所有技能：
 
 | 技能 | 技能的其他頁面 |
 | --- | --- |
 | [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[整合成果的檢查](/skills/leapmux/references/integration-verification.md)、[遠端命令](/skills/leapmux/references/remote-execution.md)、[瀏覽器命令](/skills/leapmux/references/browser.md)、[命令詳細資訊](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式與限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
-| [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [審查用的 schema](/skills/leapmux-review/references/review-schemas.md) |
+| [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [審查用的結構描述（schema）](/skills/leapmux-review/references/review-schemas.md) |
 | [`leapmux-council`](/skills/leapmux-council/SKILL.md) | [交叉質詢](/skills/leapmux-council/references/cross-examination.md) |
 | [`leapmux-handoff`](/skills/leapmux-handoff/SKILL.md) | |
 | [`leapmux-help`](/skills/leapmux-help/SKILL.md) | |

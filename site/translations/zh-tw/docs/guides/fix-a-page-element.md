@@ -1,6 +1,6 @@
 ---
 title: "點選頁面元素並修正"
-description: "在代理程式旁開啟您的開發伺服器，按一下有問題的按鈕或文字，並連同說明、原始碼行與圖片傳送給代理程式。"
+description: "在代理程式旁開啟您的開發伺服器，按一下有問題的按鈕或文字，並連同備註、原始碼位置與圖片傳送給代理程式。"
 type: docs
 weight: 3
 source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
@@ -18,7 +18,7 @@ source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
 1. 按一下分頁列上的 **New Terminal**，在專案的資料夾中開啟終端機，然後啟動開發伺服器。記下伺服器的連接埠，例如 `5173`。
 2. 按一下分頁列上的 **New Browser**，或按 `⇧⌘B` / `Ctrl+Shift+B`。在 **URL** 中輸入連接埠，然後按一下 **Open**。您的頁面隨即顯示。瀏覽器在代理程式所在的機器上執行，因此也適用於遠端機器。
 3. 按一下工具列中的 **Select Element** 圖示，或按 `⇧⌘E` / `Ctrl+Shift+E`。
-4. 按一下有問題的元素。**Element** 方塊會開啟，並顯示元素的名稱、原始碼行與圖片。
+4. 按一下有問題的元素。**Element** 方塊會開啟，並顯示元素的名稱、原始碼位置與圖片。
 5. 寫下問題所在，例如：
 
    ```text
@@ -27,12 +27,12 @@ source_blob: 223f1f250e527916a09b8860d0e471bd6730ff15
 
 6. 在 **To:** 選單中選取您的代理程式，然後按一下 **Send**。該代理程式的分頁會開啟，代理程式隨即開始工作。如果代理程式已在工作，選擇 **Queue** 會在該回合結束後傳送元素，選擇 **Steer** 則會將元素加入執行中的回合。
 
-{{< screenshot src="browser-pick-popover" alt="Save 按鈕上方的 Element 方塊，顯示按鈕名稱、原始碼行 src/SaveBar.tsx:8、按鈕的圖片、說明、To 選單與 Send 按鈕。" caption="代理程式會收到元素、原始碼行、圖片與您的說明。" >}}
+{{< screenshot src="browser-pick-popover" alt="Save 按鈕上方的 Element 方塊，顯示按鈕名稱、原始碼位置 src/SaveBar.tsx:8、按鈕的圖片、備註、To 選單與 Send 按鈕。" caption="代理程式會收到元素、原始碼位置、圖片與您的備註。" >}}
 
 ## 檢查修正結果 {#check-the-correction}
 
 1. 回到瀏覽器分頁。大多數開發伺服器會在檔案變更後重新載入頁面。如果您的開發伺服器不會，請按一下 **Reload**。
-2. 再次試用該元素。如果仍有問題，請再次選取該元素，並告訴代理程式您現在看到的情況。
+2. 再次操作該元素。如果仍有問題，請再次選取該元素，並告訴代理程式您現在看到的情況。
 3. 若要讓代理程式自行測試頁面，請按一下 **Hand Back**。頁面上方的列接著會顯示 **Agents control this browser**（代理程式正在控制此瀏覽器）。請要求代理程式按一下該元素並回報結果。
 
 ## 讓代理程式完成所有工作 {#let-the-agent-do-all-of-it}
@@ -59,7 +59,7 @@ leapmux browser picks --all --save-crops
 
 如需在頁面上點擊、輸入文字與檢查頁面的命令清單，請參閱[讓代理程式使用瀏覽器](/docs/cli/agent-browser/)。
 
-## 何時會顯示原始碼行 {#when-the-source-line-appears}
+## 何時會顯示原始碼位置 {#when-the-source-line-appears}
 
 LeapMux 會從頁面的開發組建讀取原始檔與行號：
 
@@ -72,11 +72,11 @@ LeapMux 會從頁面的開發組建讀取原始檔與行號：
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
-- **方塊中沒有顯示原始碼行：**\ 頁面不是開發組建，或其框架[需要外掛程式](#when-the-source-line-appears)。代理程式仍可以依據元素的名稱與 HTML 找到元素。
+- **方塊中沒有顯示原始碼位置：**\ 頁面不是開發組建，或其框架[需要外掛程式](#when-the-source-line-appears)。代理程式仍可以依據元素的名稱與 HTML 找到元素。
 - **頁面無法開啟：**\ 確認開發伺服器與瀏覽器在同一台機器上執行。將 **URL** 留白，然後按一下 **Open**，即可查看該機器上的伺服器。
 - **頁面沒有回應您的點擊：**\ 代理程式正在控制頁面。請按一下 **Take Control**。
 
 ## 後續步驟 {#next-steps}
 
-- [審查變更並傳送評論](/docs/guides/review-a-change/)：在提交之前閱讀修正內容。
+- [審查變更並傳送評論](/docs/guides/review-a-change/)：在提交之前查看修正內容。
 - [瀏覽器分頁](/docs/workspace/browser/)：登入、測試手機版面，以及錄製分頁。

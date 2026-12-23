@@ -8,7 +8,7 @@ source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 
 이 가이드에서는 아무것도 없는 상태에서 시작해 실제로 작동하는 호출 하나를 완성합니다. 사용자의 workspace를 나열하는 앱을 만듭니다. `curl`과 `openssl`만 사용하므로 모든 요청을 직접 볼 수 있습니다.
 
-혼자 쓰는 스크립트에는 앱이 필요하지 않습니다. 그런 경우에는 [`leapmux` 명령](/docs/cli/cli-guide/)을 사용하세요. 앱은 다른 사람이 자신의 LeapMux 계정을 사용하도록 프로그램에 허용하는 경우에 필요합니다.
+혼자 쓰는 스크립트에는 앱이 필요하지 않습니다. 그런 경우에는 [`leapmux` 명령](/docs/cli/cli-guide/)을 사용하세요. 앱은 내 프로그램이 다른 사람의 허락을 받아 그 사람의 LeapMux 계정을 사용할 때 필요합니다.
 
 LeapMux에는 아직 안정 릴리스가 없습니다. 새 버전에서 이 페이지의 호출이 바뀔 수 있습니다.
 
@@ -22,9 +22,9 @@ LeapMux에는 아직 안정 릴리스가 없습니다. 새 버전에서 이 페�
 
 1. LeapMux에서 **Preferences → Apps**를 열고 **Register an App**을 클릭하세요.
 2. `My first app` 같은 이름을 입력하세요.
-3. 리디렉션 주소 입력란에 `http://127.0.0.1/callback`을 입력하세요. 포트는 쓰지 마세요. `127.0.0.1`과 `localhost`에는 LeapMux가 모든 포트를 허용하므로, 앱이 시작할 때마다 비어 있는 포트를 사용할 수 있습니다. 그 밖의 모든 호스트에서는 포트를 포함한 주소 전체가 정확히 일치해야 합니다.
+3. 리디렉션 주소 입력란에 `http://127.0.0.1/callback`을 입력하세요. 포트는 빼고 입력하세요. `127.0.0.1`과 `localhost`에는 LeapMux가 모든 포트를 허용하므로, 앱이 시작할 때마다 비어 있는 포트를 사용할 수 있습니다. 그 밖의 모든 호스트에서는 포트를 포함한 주소 전체가 정확히 일치해야 합니다.
 4. 유형은 **Public**으로 두고, `workspace:read` 권한과 `worker:read` 권한을 선택하세요.
-5. **Register**를 클릭하고, LeapMux가 본인 확인을 요청하면 확인하세요.
+5. **Register**를 클릭하고, LeapMux가 요청하면 본인 확인을 하세요.
 
 앱이 목록에 나타납니다. 앱 이름 아래에 문자와 숫자로 된 긴 문자열인 클라이언트 ID가 표시됩니다. 이 ID를 복사하세요.
 
@@ -104,14 +104,14 @@ Hub는 스스로 처리할 수 있는 호출에만 응답합니다. 에이전트
 | 권한 | HTTPS로 가능한 것 | 암호화된 채널로 가능한 것 |
 | --- | --- | --- |
 | `account:read`, `account:write` | 계정의 프로필과 환경설정 | |
-| `workspace:read`, `workspace:write` | workspace, 레이아웃, 어떤 탭이 있는지 | 알림, 탭의 상태 텍스트 |
+| `workspace:read`, `workspace:write` | Workspace, 레이아웃, 어떤 탭이 있는지 | 알림, 탭의 상태 텍스트 |
 | `worker:read` | Worker 목록과 온라인 여부 | Worker의 이름과 시스템, 채널 자체 |
 | `worker:admin` | 등록 키, Worker 제거 | 이름 바꾸기, 다시 시작, SSH로 추가한 컴퓨터 |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | 해당 유형의 탭 닫기(`workspace:write`와 `worker:read`도 필요) | 나머지 모두 |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | 없음 | 모두 |
-| `admin:*` | 계정 만들기 같은 [여섯 가지 작업](/docs/security/authentication/#elevation-on-the-command-line)을 제외한 모두. 사용자가 관리자여야 하며, 대부분의 호출에 [step-up](/docs/reference/oauth-api/#step-up)(추가 본인 확인)이 필요합니다. | |
+| `admin:*` | 계정 만들기 같은 [여섯 가지 작업](/docs/security/authentication/#elevation-on-the-command-line)을 제외한 모든 작업. 사용자가 관리자여야 하며, 대부분의 호출에 [step-up](/docs/reference/oauth-api/#step-up)(추가 본인 확인)이 필요합니다. | |
 
-LeapMux에는 암호화된 채널용 클라이언트 라이브러리가 없습니다. 이런 호출이 필요하면 앱이 사용자의 토큰으로 [`leapmux` 명령](/docs/cli/cli-guide/)을 실행하게 하세요. 다음 예시는 LeapMux 밖의 셸에서 실행하세요. 첫 번째 줄은 앱에 자체 설정과 자체 로그인을 저장할 폴더를 지정합니다.
+LeapMux에는 암호화된 채널용 클라이언트 라이브러리가 없습니다. 이런 호출이 필요하면 앱이 사용자의 토큰으로 [`leapmux` 명령](/docs/cli/cli-guide/)을 실행하게 하세요. 다음 예시는 LeapMux 밖의 셸에서 실행하세요. 첫 번째 줄은 앱 전용 설정과 로그인 정보를 저장할 폴더를 지정합니다.
 
 ```bash
 export LEAPMUX_CONTROL_CONFIG_DIR="$PWD/leapmux-app"
@@ -136,5 +136,5 @@ leapmux worker list
 ## 다음 단계 {#next-steps}
 
 - [OAuth API](/docs/reference/oauth-api/): 모든 요청과, 브라우저가 없는 컴퓨터를 위한 절차를 설명합니다.
-- [앱 인증과 권한](/docs/self-hosting/app-authorization/): 각 권한과, 관리자가 앱을 모든 사용자에게 제공하는 방법을 설명합니다.
+- [앱 권한 부여](/docs/self-hosting/app-authorization/): 각 권한과, 관리자가 앱을 모든 사용자에게 제공하는 방법을 설명합니다.
 - [에이전트, 터미널, 이벤트 기다리기](/docs/cli/waits-and-events/): `leapmux` 명령으로 에이전트를 기다리는 방법을 설명합니다.

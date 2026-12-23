@@ -6,7 +6,7 @@ weight: 5
 source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 ---
 
-Dos agentes que trabajan en la misma carpeta sobrescriben mutuamente sus archivos. Esta página muestra cómo asignar a cada agente su propio worktree de Git, cómo cambiar de rama y cómo enviar el trabajo al repositorio remoto. Cuando el trabajo esté terminado, consulte [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/).
+Dos agentes que trabajan en la misma carpeta se sobrescriben los archivos entre sí. Esta página muestra cómo asignar a cada agente su propio worktree de Git, cómo cambiar de rama y cómo enviar el trabajo al repositorio remoto. Cuando el trabajo esté terminado, consulte [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/).
 
 Un **worktree** es una segunda carpeta con su propia copia de los archivos de un repositorio, en su propia rama. Todos los worktrees de un repositorio comparten un mismo historial, por lo que puede fusionar las ramas como de costumbre. La carpeta que clonó es el **checkout principal**.
 
@@ -15,7 +15,7 @@ Un **worktree** es una segunda carpeta con su propia copia de los archivos de un
 Necesita un repositorio de Git con al menos un commit.
 
 1. Haga clic en **New Agent** en la [barra de pestañas](/docs/workspace/open-a-tab/). Se abre el launcher, el formulario para una pestaña nueva.
-2. Elija la carpeta raíz del repositorio. El launcher comienza con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Para una subcarpeta, no muestra ningún botón de Git.
+2. Seleccione la carpeta raíz del repositorio. El launcher se abre con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Para una subcarpeta, no muestra ningún botón de Git.
 3. Haga clic en el botón que muestra la rama y **Use Current State**, y seleccione **Create New Worktree**.
 4. Conserve el nombre sugerido en **Branch name** o escriba uno propio. La rama nueva parte del último commit de la rama indicada en **Base branch**.
 5. Escriba su mensaje e inicie el agente.
@@ -25,7 +25,7 @@ La barra lateral izquierda muestra una fila nueva con el repositorio y la rama n
 {{< screenshot src="launcher-git-options" alt="Launcher de un agente con el botón de Git main, Use Current State, y su menú abierto, que enumera los cinco modos de Git" caption="El botón de Git del launcher muestra la rama y el modo de Git." >}}
 
 {{< callout type="warning" >}}
-El launcher comienza con **Use Current State**, que no crea ningún worktree. Dos agentes que usted inicia de este modo en una misma carpeta comparten los archivos, la rama y los cambios preparados (staged). Esto también se aplica a un segundo agente que usted inicia desde la pestaña de un agente que está en un worktree.
+El launcher se abre con **Use Current State**, que no crea ningún worktree. Dos agentes que usted inicia de este modo en una misma carpeta comparten los archivos, la rama y los cambios preparados (staged). Esto también se aplica a un segundo agente que usted inicia desde la pestaña de un agente que está en un worktree.
 {{< /callout >}}
 
 LeapMux coloca el worktree junto al repositorio, en una carpeta cuyo nombre termina en `-worktrees`:
@@ -67,9 +67,9 @@ Si asigna más de una carpeta a un agente, el modo se aplica solo a la primera.
 
 Puede cambiar la rama de una carpeta mientras sus pestañas están abiertas.
 
-1. Abra el menú **`⋯`** del checkout en la barra lateral izquierda. El nombre de la rama, debajo del cuadro de mensaje de un agente, abre el mismo menú.
+1. Abra el menú **`⋯`** del checkout en la barra lateral izquierda. El nombre de la rama, debajo del campo de mensaje de un agente, abre el mismo menú.
 2. Seleccione **Switch to Branch…**, **Create New Branch…** o **Create New Worktree…**.
-3. Elija la rama y haga clic en **Apply**.
+3. Seleccione la rama y haga clic en **Apply**.
 
 {{< screenshot src="branch-context-menu" alt="Menú de un checkout en la barra lateral con New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree y listas de agentes y shells" caption="El menú de un checkout en la barra lateral izquierda." >}}
 
@@ -77,7 +77,7 @@ Confirme sus cambios antes de cambiar a otra rama. Si no lo hace, Git rechaza el
 
 **Create New Worktree…** no cambia las pestañas abiertas. Abre un agente nuevo o una terminal nueva en el worktree. Elija cuál de los dos en **Open as**.
 
-## Confirmar los cambios y enviar el trabajo {#commit-and-push-the-work}
+## Confirmar los cambios y enviar el trabajo al repositorio remoto {#commit-and-push-the-work}
 
 Pida al agente que confirme los cambios, o ejecute `git` en una pestaña de terminal. LeapMux no tiene ningún comando para un pull request. Pida al agente que abra uno, o ejecute una herramienta como `gh` en una pestaña de terminal.
 
@@ -92,22 +92,22 @@ El cuadro de diálogo no tiene ninguno de estos botones en los casos siguientes:
 - El repositorio no tiene ningún remoto con el nombre `origin`.
 - No hay ninguna pestaña abierta en el checkout.
 
-Git se ejecuta en la máquina del checkout y no puede pedirle una contraseña. Para un remoto privado, configure allí un agente SSH o un asistente de credenciales de Git. LeapMux detiene un envío que tarda más de 60 segundos. Ejecute `git push` en una pestaña de terminal para un envío grande o un remoto lento.
+Git se ejecuta en la máquina del checkout y no puede pedirle una contraseña. Para un remoto privado, configure allí un agente SSH o un asistente de credenciales de Git. LeapMux detiene un envío al repositorio remoto que tarda más de 60 segundos. Ejecute `git push` en una pestaña de terminal para un envío grande o un remoto lento.
 
 ## Eliminar una rama del checkout principal {#delete-a-branch-of-the-main-checkout}
 
 Cuando elimina la rama del checkout principal, la carpeta se conserva y cambia a otra rama. Sus pestañas permanecen abiertas y continúan en esa rama.
 
 1. Abra el menú **`⋯`** del checkout principal en la barra lateral izquierda y seleccione **Delete Branch…**.
-2. En **Switch this working directory to:**, elija la rama que la carpeta usará después.
+2. En **Switch this working directory to:**, seleccione la rama que la carpeta usará después.
 3. Haga clic en **Delete Branch** y vuelva a hacer clic en el botón para confirmar.
 
-La eliminación puede causar la pérdida de commits que no contiene ninguna otra rama local, ninguna etiqueta y ninguna rama de seguimiento remoto. En ese caso, el cuadro de diálogo muestra cuántos son, y el botón muestra **Force Delete Branch**. Envíe primero la rama al repositorio remoto, o marque la casilla para eliminar estos commits. Para restaurar la rama más adelante, consulte [Recuperar una rama eliminada](/docs/workspace/close-and-delete-worktrees/#get-a-deleted-branch-back).
+La eliminación puede causar la pérdida de commits que no contiene ninguna otra rama local, ninguna etiqueta ni ninguna rama de seguimiento remoto. En ese caso, el cuadro de diálogo muestra cuántos son, y el botón muestra **Force Delete Branch**. Envíe primero la rama al repositorio remoto, o marque la casilla para eliminar estos commits. Para restaurar la rama más adelante, consulte [Recuperar una rama eliminada](/docs/workspace/close-and-delete-worktrees/#get-a-deleted-branch-back).
 
 ## Si LeapMux no puede crear el worktree {#if-leapmux-cannot-create-the-worktree}
 
-- **La ruta existe:** Ya hay una carpeta con ese nombre. Elija otro nombre de rama o seleccione **Use Existing Worktree**.
-- **La rama existe:** Elija otro nombre. Para usar una rama que ya tiene un worktree, seleccione **Use Existing Worktree**.
+- **La ruta ya existe:** Ya hay una carpeta con ese nombre. Elija otro nombre de rama o seleccione **Use Existing Worktree**.
+- **La rama ya existe:** Elija otro nombre. Para usar una rama que ya tiene un worktree, seleccione **Use Existing Worktree**.
 
 ## Páginas relacionadas {#related}
 

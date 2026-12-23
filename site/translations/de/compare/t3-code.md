@@ -11,9 +11,9 @@ Die Aussagen über T3 Code auf dieser Seite geben den Stand seiner Website, sein
 
 ## Der wichtigste Unterschied {#the-main-difference}
 
-T3 Code ist darauf ausgelegt, dass Sie jeweils eine Unterhaltung führen. Jede Aufgabe ist ein Thread, und ein Thread kann einen eigenen Git-Worktree, Terminals, einen Browser und den Pull Request haben, der daraus entsteht. Für den Zugriff von einem anderen Gerät bietet T3 Code den Dienst T3 Connect an. Dieser Dienst des Anbieters erfordert ein Konto und verwendet einen Cloudflare-Tunnel. Die Dokumentation des Dienstes beschreibt die Verschlüsselung jeder einzelnen Netzwerkverbindung, aber keine Verschlüsselung von Ihrem Gerät bis zu Ihrem Rechner. Ohne T3 Connect funktioniert T3 Code über ein LAN, Tailscale oder SSH.
+Bei T3 Code steht immer eine einzelne Unterhaltung im Mittelpunkt. Jede Aufgabe ist ein Thread, und ein Thread kann einen eigenen Git-Worktree, Terminals, einen Browser und den Pull Request haben, der daraus entsteht. Für den Zugriff von einem anderen Gerät bietet T3 Code den Dienst T3 Connect an. Dieser Dienst des Anbieters erfordert ein Konto und verwendet einen Cloudflare-Tunnel. Die Dokumentation des Dienstes beschreibt die Verschlüsselung jeder einzelnen Netzwerkverbindung, aber keine Verschlüsselung von Ihrem Gerät bis zu Ihrem Rechner. Ohne T3 Connect funktioniert T3 Code über ein LAN, Tailscale oder SSH.
 
-LeapMux ist auf viele Agents auf einem Bildschirm ausgelegt. Die Tabs teilen sich das Fenster, in geteilten Tiles, Rastern und schwebenden Fenstern. Auf einem einzelnen Computer benötigt LeapMux keinen separaten Server. Für den Zugriff von außen hosten Sie einen Relay-Server, und jeder Rechner baut eine ausgehende Verbindung zu ihm auf. Ihre App und der Rechner richten über das Relay einen Ende-zu-Ende-verschlüsselten Kanal ein. Was das Relay trotzdem sehen kann, beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
+LeapMux ist auf viele Agents auf einem Bildschirm ausgelegt. Die Tabs teilen sich das Fenster in aufgeteilten Tiles, Rastern und schwebenden Fenstern. Auf einem einzelnen Computer benötigt LeapMux keinen separaten Server. Für den Zugriff von außen hosten Sie einen Relay-Server, und jeder Rechner baut eine ausgehende Verbindung zu ihm auf. Ihre App und der Rechner richten über das Relay einen Ende-zu-Ende-verschlüsselten Kanal ein. Was das Relay trotzdem sehen kann, beschreibt die Seite [Vertrauensmodell](/docs/security/trust-model/).
 
 Beide Tools richten einen SSH-Host für Sie ein, und beide übertragen Browser-Tabs vom Rechner des Agents auf Ihr Gerät.
 
@@ -29,7 +29,7 @@ Beide Tools richten einen SSH-Host für Sie ein, und beide übertragen Browser-T
 - Sie möchten einen Agent, den LeapMux nicht unterstützt. T3 Code hat 9 integrierte Agents und führt auch Agents aus der ACP-Registry aus. LeapMux unterstützt {{< agent-provider-count >}} Agents.
 - Sie möchten den Agent mitten in einer Unterhaltung wechseln, zum Beispiel von Claude zu Codex. In LeapMux behält jeder Tab seinen Agent, und Sie übergeben die Arbeit an einen neuen Tab.
 - Sie möchten eine Unterhaltung zusammen mit ihren nicht committeten Änderungen auf einen anderen Rechner verschieben.
-- Sie möchten, dass ein neuer Worktree ein Setup-Skript ausführt. LeapMux erstellt den Worktree ausschließlich aus Git.
+- Sie möchten, dass in einem neuen Worktree ein Setup-Skript ausgeführt wird. LeapMux erstellt den Worktree ausschließlich aus Git.
 - Sie entwickeln mobile Apps und möchten Gerätesimulatoren neben der Unterhaltung.
 - Sie benötigen eine Open-Source-Lizenz. T3 Code verwendet die MIT-Lizenz, und LeapMux ist [quellverfügbar (source-available)](/docs/reference/legal/).
 
@@ -40,7 +40,7 @@ Beide Tools richten einen SSH-Host für Sie ein, und beide übertragen Browser-T
 - Sie möchten, dass mehrere Personen einen Server verwenden, jeweils mit eigener Anmeldung und privaten Workspaces. T3 Code kann einen einzelnen Thread für einen Gast freigeben, der kein Konto benötigt. Diese Funktion ist experimentell, und der Link funktioniert 24 Stunden lang.
 - Sie möchten, dass ein neuer Agent standardmäßig um Genehmigung bittet. Ein neuer Thread in T3 Code startet mit Vollzugriff. Das können Sie mit einer Einstellung ändern. LeapMux deaktiviert Genehmigungen nie von sich aus, aber [einige wenige Agents](/docs/agents/permissions/#what-a-new-agent-can-do), zum Beispiel Pi, fragen nie nach.
 - Sie möchten, dass keine Nutzungsberichte gesendet werden. T3 Code sendet Nutzungsereignisse, sofern Sie das nicht deaktivieren, und LeapMux sendet keine.
-- Sie möchten wissen, was mit jedem Agent funktioniert, bevor Sie beginnen. Ein bestandener End-to-End-Test sichert jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ab.
+- Sie möchten wissen, was mit jedem Agent funktioniert, bevor Sie beginnen. Jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ist durch einen bestandenen End-to-End-Test belegt.
 
 ## Von T3 Code umsteigen {#move-from-t3-code}
 

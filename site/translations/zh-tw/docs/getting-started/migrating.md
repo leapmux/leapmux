@@ -1,6 +1,6 @@
 ---
 title: "從 tmux 或其他工具移轉"
-description: "以六個步驟將代理程式、shell 與指令碼從 tmux 移至 LeapMux，查詢日常 tmux 工作的對應做法，並沿用 Orca、Herdr 或 Paseo 的 worktree。"
+description: "以 6 個步驟將代理程式、shell 與指令碼從 tmux 移至 LeapMux，查詢日常 tmux 工作的對應做法，並沿用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
 source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
@@ -93,7 +93,7 @@ tmux kill-session -t <session>
 `tmux` 的部分功能在 LeapMux 中沒有對應項目：
 
 - LeapMux 沒有前置鍵，也不會讀取 `.tmux.conf`。
-- tile 沒有縮放（zoom）功能。按 `⇧⌘O` / `Ctrl+Shift+O`，即可在 tile 上層的浮動視窗中顯示分頁。
+- tile 沒有放大（zoom）功能。按 `⇧⌘O` / `Ctrl+Shift+O`，即可在 tile 上層的浮動視窗中顯示分頁。
 - 您無法同時在多個終端機中輸入。
 
 ## 取代您的指令碼 {#replace-your-scripts}
@@ -108,7 +108,7 @@ sleep 60
 tmux capture-pane -p -t api
 ```
 
-以下是在 LeapMux 中完成相同工作的方式。第二個命令會在終端機顯示 `DONE` 時返回；如果 10 分鐘後仍未顯示，命令就會失敗：
+以下是在 LeapMux 中完成相同工作的方式。第二個命令會在終端機顯示 `DONE` 時結束；如果 10 分鐘後仍未顯示，命令就會失敗：
 
 ```bash
 T=$(leapmux terminal open -q)
@@ -143,14 +143,14 @@ Orca、Herdr、cmux、T3 Code 與 Paseo 的 worktree 都是一般的 Git worktre
 - **T3 Code：**\ 一個 thread 對應一個代理程式分頁。LeapMux 不會執行 `t3.json` 中的設定指令碼。
 - **Paseo：**\ 一個工作階段（session）對應一個代理程式分頁。LeapMux 不會執行 `paseo.json` 中的設定 hook，也不會複製 `.worktreeinclude` 中列出的檔案。
 
-如需各工具的詳細說明，以及在哪些情況下選擇該工具較為合適，請參閱[比較](/compare/)頁面。
+如需各工具的詳細說明，以及較適合選擇該工具的情況，請參閱[比較](/compare/)頁面。
 
 ## 讓代理程式代為移轉 {#let-your-agent-do-it}
 
-將下列提示詞貼到您目前使用的編碼代理程式：
+將下列提示詞貼到您目前使用的程式開發代理程式：
 
-{{< copy-prompt label="請編碼代理程式規劃移轉" >}}
-請閱讀 https://leapmux.dev/agent-guide.md。接著查看我的 Git 儲存庫、已安裝的編碼代理程式 CLI，以及我的 tmux 或 worktree 指令碼。請建議合適的 LeapMux 部署方式，協助我安裝，並說明我的每個指令碼改用 leapmux 命令後的寫法。在我同意之前，請勿變更任何內容。
+{{< copy-prompt label="請程式開發代理程式規劃移轉" >}}
+請閱讀 https://leapmux.dev/agent-guide.md。接著查看我的 Git 儲存庫、已安裝的程式開發代理程式 CLI，以及我的 tmux 或 worktree 指令碼。請建議合適的 LeapMux 部署方式，協助我安裝，並說明我的每個指令碼改用 leapmux 命令後的寫法。在我同意之前，請勿變更任何內容。
 {{< /copy-prompt >}}
 
 ## 後續步驟 {#next-steps}

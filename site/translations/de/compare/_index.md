@@ -32,9 +32,9 @@ In diesen Fällen ist ein anderes Tool die bessere Wahl:
 
 ## Die Anzahl der Agents {#the-number-of-agents}
 
-LeapMux hat eine Chat-Ansicht für {{< agent-provider-count >}} Agents, und ein automatisierter End-to-End-Test sichert jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ab. Jeder andere Agent für die Befehlszeile läuft in einem Terminal-Tab. Einige der Tools unterstützen mehr Agents:
+LeapMux hat eine Chat-Ansicht für {{< agent-provider-count >}} Agents, und jede Zelle der [Funktionsmatrix der Agents](/docs/reference/agent-feature-matrix/) ist durch einen automatisierten End-to-End-Test belegt. Jeder andere Agent für die Befehlszeile läuft in einem Terminal-Tab. Einige der Tools unterstützen mehr Agents:
 
-- Orca richtet 42 Agents ein und hat für 20 davon einen strukturierten Chat.
+- Orca kann 42 Agents einrichten und hat für 20 davon einen strukturierten Chat.
 - Paseo hat 11 integrierte Agents und einen Katalog mit 37 oder mehr Agents, die das Agent Client Protocol (ACP) verwenden.
 - T3 Code hat 9 integrierte Agents und kann jeden Agent aus der ACP-Registry ausführen.
 - Herdr, cmux und `tmux` führen beliebige Agents in einem Terminal aus. Die Terminal-App von Herdr zeigt den Status von 27 Agents an, und cmux zeigt Agents, die ACP verwenden, als Chat an.
@@ -47,6 +47,6 @@ Die Aussagen über die anderen Tools geben den Stand ihrer eigenen Websites, Dok
 
 ## Nächste Schritte {#next-steps}
 
-- [Schnellstart](/docs/getting-started/quick-start/): Führen Sie in etwa fünf Minuten zwei Agents nebeneinander aus.
+- [Schnellstart](/docs/getting-started/quick-start/): Bringen Sie in etwa fünf Minuten zwei Agents nebeneinander zum Laufen.
 - [Von tmux oder einem anderen Tool umsteigen](/docs/getting-started/migrating/): Nehmen Sie Ihre Arbeit mit.
 - [Vertrauensmodell](/docs/security/trust-model/): Lesen Sie, was das Relay sehen kann und was nicht.

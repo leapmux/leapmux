@@ -6,7 +6,7 @@ weight: 3
 source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
 ---
 
-Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie die Apps kontrollieren, die es verwenden können.
+Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie festlegen, welche Apps es verwenden dürfen.
 
 Ein Konto ist privat. Niemand sonst kann Ihre Workspaces, Agents oder Terminals öffnen, und Sie können sie nicht für ein anderes Konto freigeben.
 
@@ -27,7 +27,7 @@ Im Solo-Modus zeigt **Preferences → Account** nur **Password** und **Sessions*
 {{< screenshot src="login-page" alt="Die Anmeldeseite mit dem Feld Username, der Auswahl zwischen Password und Passkey, dem Feld Password und der Schaltfläche zum Anmelden" caption="Die Anmeldeseite eines Hubs." >}}
 
 1. Öffnen Sie die Adresse Ihres Hubs.
-2. Geben Sie Ihren Benutzernamen ein und wählen Sie **Password** oder **Passkey** aus. Wenn Ihr Hub einen Anbieter wie GitHub oder Google anbietet, können Sie stattdessen dessen Schaltfläche oben auf der Seite verwenden.
+2. Geben Sie Ihren Benutzernamen ein und wählen Sie **Password** oder **Passkey** aus. Wenn Ihr Hub einen Anbieter wie GitHub oder Google zur Auswahl stellt, können Sie stattdessen dessen Schaltfläche oben auf der Seite verwenden.
 3. Klicken Sie auf **Sign In** oder auf **Sign In with Passkey**.
 
 Klicken Sie in LeapMux Desktop auf **Sign In with Your Browser**. Ihr Webbrowser öffnet sich für die Anmeldung, und danach kehren Sie zur App zurück.
@@ -41,7 +41,7 @@ Der Link **Sign Up** erscheint nur dann auf der Anmeldeseite, wenn der Administr
 - **Username:** 1 bis 32 Zeichen. Verwenden Sie `a` bis `z`, `0` bis `9` und dazwischen einzelne Bindestriche. Die Namen `solo` und `admin` sind reserviert.
 - **Password:** 8 bis 128 Zeichen. Leerzeichen sind erlaubt, deshalb eignet sich ein Satz gut. Buchstaben außerhalb von ASCII, zum Beispiel `é`, sind nicht erlaubt.
 
-Wenn der Hub E-Mails senden kann, sendet er Ihnen einen Code aus 6 Zeichen. Geben Sie den Code ein oder klicken Sie auf den Link in der E-Mail. Bis dahin können Sie LeapMux nicht verwenden. Der Code gilt 30 Minuten lang und erlaubt 5 falsche Versuche. Um einen neuen zu erhalten, klicken Sie nach einer Minute auf **Resend Code**.
+Wenn der Hub E-Mails senden kann, sendet er Ihnen einen Code aus 6 Zeichen. Geben Sie den Code ein oder klicken Sie auf den Link in der E-Mail. Bis dahin können Sie LeapMux nicht verwenden. Der Code gilt 30 Minuten lang und erlaubt 5 Fehlversuche. Um einen neuen zu erhalten, klicken Sie nach einer Minute auf **Resend Code**.
 
 ## Einen Passkey hinzufügen {#add-a-passkey}
 
@@ -50,9 +50,9 @@ Mit einem Passkey melden Sie sich mit Ihrem Fingerabdruck, Ihrem Gesicht oder ei
 1. Öffnen Sie **Preferences → Account** in Ihrem Webbrowser.
 2. Klicken Sie unter **Passkeys** auf **Add Passkey**.
 3. Geben Sie dem Passkey einen Namen, zum Beispiel `Work laptop`, und klicken Sie auf **Continue**.
-4. Folgen Sie den Schritten Ihres Browsers. Der neue Passkey erscheint dann in der Liste.
+4. Folgen Sie den Anweisungen Ihres Browsers. Der neue Passkey erscheint dann in der Liste.
 
-Passkeys funktionieren nur in einem Webbrowser und nur, wenn die Adresse des Hubs einen Namen hat und HTTPS verwendet. Mit einer Adresse wie `https://192.168.1.20` können Sie keine Passkeys verwenden, mit `http://localhost` dagegen schon. Klicken Sie in LeapMux Desktop auf **Open in Browser**, um in Ihrem Browser fortzufahren.
+Passkeys funktionieren nur in einem Webbrowser und nur, wenn die Adresse des Hubs einen Hostnamen enthält und HTTPS verwendet. Mit einer Adresse wie `https://192.168.1.20` können Sie keine Passkeys verwenden, mit `http://localhost` dagegen schon. Klicken Sie in LeapMux Desktop auf **Open in Browser**, um in Ihrem Browser fortzufahren.
 
 **Disable Passkey Sign-In** entfernt alle Ihre Passkeys. Wenn Sie Ihren letzten Passkey entfernen und kein Passwort haben, fordert LeapMux Sie auf, zuerst ein Passwort festzulegen.
 
@@ -63,11 +63,11 @@ Passkeys funktionieren nur in einem Webbrowser und nur, wenn die Adresse des Hub
 Öffnen Sie **Preferences → Account**.
 
 - **Profile:** Ändern Sie Ihren Benutzernamen oder Ihren Anzeigenamen und klicken Sie auf **Save Profile**.
-- **Email:** Geben Sie die neue Adresse ein und klicken Sie auf **Change Email**. Wenn der Hub E-Mails senden kann, bleibt Ihre alte Adresse bestehen, bis Sie die neue bestätigen. Die Adresse eines Administrators ändert sich sofort. [Bestätigen Sie sie](#confirm-your-email-address) deshalb anschließend.
-- **Password:** Geben Sie das neue Passwort ein und klicken Sie auf **Change Password**. Wenn Ihr Konto noch kein Passwort hat, heißt die Schaltfläche **Set Password**. Dieser Browser bleibt angemeldet. Alle Ihre anderen Browser und Desktop-Apps werden abgemeldet, und jede verbundene App muss erneut um Zugriff bitten.
+- **Email:** Geben Sie die neue Adresse ein und klicken Sie auf **Change Email**. Wenn der Hub E-Mails senden kann, bleibt Ihre alte Adresse bestehen, bis Sie die neue bestätigen. Die Adresse eines Administrators ändert sich sofort. [Bestätigen Sie die neue Adresse](#confirm-your-email-address) deshalb anschließend.
+- **Password:** Geben Sie das neue Passwort ein und klicken Sie auf **Change Password**. Wenn Ihr Konto noch kein Passwort hat, heißt die Schaltfläche **Set Password**. Dieser Browser bleibt angemeldet. Alle Ihre anderen Browser und Desktop-Apps werden abgemeldet, und jede verbundene App muss erneut Zugriff anfordern.
 - **Linked accounts:** Hier sehen Sie die Anbieter, mit denen Sie sich anmelden. Klicken Sie auf **Unlink**, um einen davon zu entfernen. Ihre einzige Anmeldemöglichkeit können Sie nicht entfernen. Legen Sie deshalb zuerst ein Passwort fest. Einen Anbieter hinzufügen können Sie hier nicht.
 
-LeapMux fordert Sie vor einer sicherheitsrelevanten Änderung auf, Ihre Identität zu bestätigen. Danach fragt es {{< duration elevation-window >}} lang nicht erneut. Klicken Sie oben auf der Seite auf **End Now**, um diese Zeit vorzeitig zu beenden, zum Beispiel auf einem gemeinsam genutzten Computer. Die genauen Regeln beschreibt die Seite [Anmeldung und erhöhte Berechtigung](/docs/security/authentication/).
+LeapMux fordert Sie vor einer sicherheitsrelevanten Änderung auf, Ihre Identität zu bestätigen. Danach fragt es {{< duration elevation-window >}} lang nicht erneut. Klicken Sie oben auf der Seite auf **End Now**, um diesen Zeitraum vorzeitig zu beenden, zum Beispiel auf einem gemeinsam genutzten Computer. Die genauen Regeln beschreibt die Seite [Anmeldung und erhöhte Berechtigung](/docs/security/authentication/).
 
 ### Ihre E-Mail-Adresse bestätigen {#confirm-your-email-address}
 
@@ -92,7 +92,7 @@ Im Solo-Modus zeigt die Liste die Browser und Smartphones, die sich über das Ne
 
 ## Ihr Konto wiederherstellen {#recover-your-account}
 
-Sie können Ihr Konto wiederherstellen, wenn Sie Ihr Passwort, Ihren Passkey oder Ihren Anbieter verloren haben. Der Hub muss E-Mails senden können, und Ihr Konto benötigt eine Adresse mit der Markierung `verified` in **Preferences → Account**. Wenn die Markierung `unverified` lautet, [bestätigen Sie die Adresse](#confirm-your-email-address) jetzt.
+Sie können Ihr Konto wiederherstellen, wenn Sie Ihr Passwort, Ihren Passkey oder den Zugang zu Ihrem Anbieter verloren haben. Der Hub muss E-Mails senden können, und Ihr Konto benötigt eine Adresse mit der Markierung `verified` in **Preferences → Account**. Wenn die Markierung `unverified` lautet, [bestätigen Sie die Adresse](#confirm-your-email-address) jetzt.
 
 {{< callout type="warning" >}}
 Eine Wiederherstellung entfernt alle Ihre Passkeys, meldet alle Ihre Browser ab und beendet den Zugriff jeder verbundenen App. Wenn Sie statt eines neuen Passworts einen neuen Passkey wählen, entfernt sie auch Ihr altes Passwort. Verknüpfte Anbieter bleiben erhalten.
@@ -100,7 +100,7 @@ Eine Wiederherstellung entfernt alle Ihre Passkeys, meldet alle Ihre Browser ab 
 
 1. Klicken Sie auf der Anmeldeseite auf **Can't sign in?**.
 2. Geben Sie Ihre E-Mail-Adresse oder Ihren Benutzernamen ein und klicken Sie auf **Send Recovery Link**.
-3. Öffnen Sie den Link in der E-Mail innerhalb von einer Stunde. Der Link funktioniert nur einmal.
+3. Öffnen Sie den Link in der E-Mail innerhalb einer Stunde. Der Link funktioniert nur einmal.
 4. Legen Sie ein neues Passwort fest oder fügen Sie einen neuen Passkey hinzu.
 
 Die Seite zeigt auch dann dieselbe Meldung, wenn es kein passendes Konto gibt. Prüfen Sie daher die Schreibweise, wenn keine E-Mail ankommt. Wenn der Link **Can't sign in?** nicht vorhanden ist oder Ihre Adresse nicht bestätigt ist, bitten Sie den Administrator, Ihr Passwort zurückzusetzen.
@@ -111,9 +111,9 @@ Eine verbundene App ist ein Programm, das Ihr Konto ohne Ihr Passwort verwenden 
 
 ### Entscheiden, ob Sie einer App den Zugriff erlauben {#decide-whether-to-allow-an-app}
 
-{{< screenshot src="oauth-consent" alt="Die Seite Authorize an unverified app? für eine App mit dem Namen Deploy Bot. Sie zeigt eine rote Warnung, das Konto, die Adresse, zu der die App zurückkehrt, und eine Liste von Berechtigungen mit Häkchen. Die Schaltflächen sind Deny und Allow." caption="Die markierten Berechtigungen sind diejenigen, um die die App bittet." >}}
+{{< screenshot src="oauth-consent" alt="Die Seite Authorize an unverified app? für eine App mit dem Namen Deploy Bot. Sie zeigt eine rote Warnung, das Konto, die Adresse, zu der die App zurückkehrt, und eine Liste von Berechtigungen mit Häkchen. Die Schaltflächen sind Deny und Allow." caption="Die markierten Berechtigungen fordert die App an." >}}
 
-Wenn ein Programm um Zugriff bittet, zeigt Ihr Hub diese Seite im Browser. Prüfen Sie drei Dinge, bevor Sie auf **Allow** klicken. Wenn das Programm Ihnen einen Code zum Eingeben gibt, hat die Seite den Titel „Authorize an app“, und die Schaltfläche heißt **Authorize**.
+Wenn ein Programm Zugriff anfordert, zeigt Ihr Hub diese Seite im Browser. Prüfen Sie drei Dinge, bevor Sie auf **Allow** klicken. Wenn das Programm Ihnen einen Code zum Eingeben gibt, hat die Seite den Titel „Authorize an app“, und die Schaltfläche heißt **Authorize**.
 
 1. **Haben Sie das selbst gestartet?** Wenn nicht, klicken Sie auf **Deny**. Der Titel „Authorize an unverified app?“ bedeutet, dass kein Administrator die App geprüft hat.
 2. **Ist es Ihr Konto?** Prüfen Sie auch, ob Sie die Adresse kennen, zu der die App zurückkehrt.
@@ -130,7 +130,7 @@ Wenn ein Programm um Zugriff bittet, zeigt Ihr Hub diese Seite im Browser. Prüf
 
 Eine App mit `account:write` kann Ihr Profil und Ihre Kontoeinstellungen ändern. Sie kann auch Ihr Passwort ändern, aber nur, wenn Sie das im Browser bestätigen. Siehe [Was eine App nie tun kann](/docs/security/authentication/#what-an-app-can-never-do).
 
-Die Berechtigungen, die mit `admin:` beginnen, kontrollieren den ganzen Hub. Nur ein Administrator kann sie erlauben.
+Die Berechtigungen, die mit `admin:` beginnen, geben die Kontrolle über den ganzen Hub. Nur ein Administrator kann sie erlauben.
 
 Wenn Ihre E-Mail-Adresse bestätigt ist, sendet Ihnen der Hub jedes Mal eine E-Mail, wenn eine App Zugriff erhält.
 
@@ -153,13 +153,13 @@ Sie registrieren eine App, wenn Sie ein Programm schreiben, das andere Personen 
 
 1. Öffnen Sie **Preferences → Apps**.
 2. Klicken Sie unter **App registrations** auf **Register an App**.
-3. Geben Sie einen Namen ein, die genauen Adressen, zu denen die App zurückkehren darf, und die Berechtigungen, um die sie bitten darf. Wenn eine Berechtigung eine andere einschließt, wählt das Formular beide aus.
+3. Geben Sie einen Namen ein, die genauen Adressen, zu denen die App zurückkehren darf, und die Berechtigungen, die sie anfordern darf. Wenn eine Berechtigung eine andere einschließt, wählt das Formular beide aus.
 4. Wählen Sie den Typ der App aus. **Public** ist für ein Programm, das andere Personen installieren. **Confidential** ist für einen Server, der ein Secret sicher aufbewahren kann.
 5. Klicken Sie auf **Register**. Kopieren Sie bei einer Confidential-App jetzt das Secret. Der Hub kann es nicht noch einmal anzeigen.
 
 Nur Sie können die App sehen und verwenden. Ein Administrator kann eine App für alle Personen auf dem Hub registrieren.
 
-Die Berechtigungen können Sie später bearbeiten. LeapMux entzieht eine entfernte Berechtigung sofort und fragt jeden Benutzer erneut, bevor es eine neue erteilt. **Retire** beendet die App und jeden Zugriff, den sie hat.
+Die Berechtigungen können Sie später bearbeiten. LeapMux entzieht eine entfernte Berechtigung sofort und fragt jeden Benutzer erneut, bevor es eine neue erteilt. **Retire** nimmt die App außer Betrieb und beendet jeden Zugriff, den sie hat.
 
 Wie es mit dem ersten Aufruf des Hubs weitergeht, beschreibt die Seite [Eine App für LeapMux entwickeln](/docs/guides/build-an-app/).
 

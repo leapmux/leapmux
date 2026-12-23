@@ -6,7 +6,7 @@ weight: 1
 source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 ---
 
-Neste guia, você divide uma tarefa entre dois agentes que trabalham ao mesmo tempo. Cada agente recebe uma worktree do Git própria, que é uma pasta separada com um branch próprio. Assim, os agentes não sobrescrevem os arquivos um do outro.
+Neste guia, você divide uma tarefa entre dois agentes que trabalham ao mesmo tempo. Cada agente recebe a própria worktree do Git, que é uma pasta separada com um branch próprio. Assim, os agentes não sobrescrevem os arquivos um do outro.
 
 O exemplo adiciona um limite de taxa ao login de um serviço web. O Claude Code escreve o código, e o Codex escreve a documentação.
 
@@ -65,7 +65,7 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 Os novos agentes são abertos como abas filhas, abaixo do coordenador. Ele responde às perguntas de rotina deles, revisa as alterações e pergunta a você antes de fazer algo arriscado.
 
-{{< video-clip src="agent-team" alt="Um agente divide o próprio tile em uma grade e inicia três agentes como abas filhas, cada um em uma worktree do Git própria. As abas filhas aparecem abaixo dele na barra lateral. Cada uma delas edita um arquivo, e o primeiro agente relata os resultados." caption="Um agente inicia outros três, aguarda que eles terminem e relata os resultados." >}}
+{{< video-clip src="agent-team" alt="Um agente divide o próprio tile em uma grade e inicia três agentes como abas filhas, cada um na própria worktree do Git. As abas filhas aparecem abaixo dele na barra lateral. Cada uma delas edita um arquivo, e o primeiro agente relata os resultados." caption="Um agente inicia outros três, aguarda que eles terminem e relata os resultados." >}}
 
 ## Pela linha de comando {#from-the-command-line}
 
@@ -80,7 +80,7 @@ B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-A opção `--prefer-permissions smart` reduz o número de perguntas. A página [Permissões e aprovações](/docs/agents/permissions/) a explica.
+A opção `--prefer-permissions smart` reduz o número de perguntas. A página [Permissões e aprovações](/docs/agents/permissions/) explica essa opção.
 
 Aguarde até que cada agente termine ou precise de uma resposta:
 

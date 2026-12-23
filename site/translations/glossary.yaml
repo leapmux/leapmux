@@ -122,13 +122,13 @@ terms:
     ko: "코딩 에이전트"
     ja: "コーディングエージェント"
     zh-cn: "编程智能体"
-    zh-tw: "編碼代理程式"
+    zh-tw: "程式開發代理程式"
     es: "agente de programación"
     pt-br: "agente de programação"
     fr: "agent de programmation"
     de: "Coding-Agent"
     avoid:
-      zh-tw: ["程式開發代理程式"]
+      zh-tw: ["編碼代理程式"]
   - en: subagent
     means: "An agent that another agent starts inside its own session."
     ko: "하위 에이전트"
@@ -379,6 +379,16 @@ terms:
     pt-br: "chave de host"
     fr: "clé d’hôte"
     de: "Host-Schlüssel"
+  - en: project folder
+    means: "The folder in which an agent works. Some vendors call it a workspace, but a workspace of LeapMux is no folder."
+    ko: "프로젝트 폴더"
+    ja: "プロジェクトフォルダー"
+    zh-cn: "项目文件夹"
+    zh-tw: "專案資料夾"
+    es: "carpeta del proyecto"
+    pt-br: "pasta do projeto"
+    fr: "dossier du projet"
+    de: "Projektordner"
   - en: config file
     means: "The YAML file of a Hub or a Worker."
     ko: "설정 파일"
@@ -1139,12 +1149,13 @@ terms:
     ko: "홈 폴더"
     ja: "ホームフォルダー"
     zh-cn: "主目录"
-    zh-tw: "主目錄"
+    zh-tw: "家目錄"
     es: "carpeta personal"
     pt-br: "pasta pessoal"
     fr: "dossier personnel"
     de: "Home-Verzeichnis"
     avoid:
+      zh-tw: ["主目錄"]
       es: ["directorio personal"]
   - en: primary folder
     means: "The first of the folders of an agent. The agent starts in it."
@@ -1294,7 +1305,7 @@ terms:
     fr: "hors ligne"
     de: "offline"
   - en: pin
-    means: "To keep an item at the top or in place."
+    means: "To keep a tab, a checkout, or a folder in place."
     ko: "고정하다"
     ja: "ピン留めする"
     zh-cn: "固定"
@@ -1303,6 +1314,16 @@ terms:
     pt-br: "fixar"
     fr: "épingler"
     de: "anheften"
+  - en: pin a key
+    means: "To remember the key of a Worker on the first connection, and to warn when it changes. In German, it is another word than for a folder."
+    ko: "키를 고정하다"
+    ja: "鍵をピン留めする"
+    zh-cn: "固定密钥"
+    zh-tw: "釘選金鑰"
+    es: "fijar la clave"
+    pt-br: "fixar a chave"
+    fr: "épingler la clé"
+    de: "den Schlüssel pinnen"
   - en: archive
     means: "A compressed file to download, such as `.tar.gz`. To archive a workspace is another word."
     ko: "압축 파일"
@@ -1331,8 +1352,10 @@ terms:
     zh-tw: "適用於整個 Hub 的應用程式"
     es: "aplicación para todo el Hub"
     pt-br: "aplicativo para todo o Hub"
-    fr: "application valable pour tout le Hub"
+    fr: "application disponible sur tout le Hub"
     de: "Hub-weite App"
+    avoid:
+      fr: ["application valable pour tout le Hub"]
   - en: jump host
     means: "A machine through which SSH reaches another one."
     ko: "점프 호스트"
@@ -1372,9 +1395,11 @@ terms:
     zh-cn: "前向保密"
     zh-tw: "前向保密"
     es: "confidencialidad directa"
-    pt-br: "sigilo encaminhado"
+    pt-br: "sigilo de encaminhamento"
     fr: "confidentialité persistante"
     de: "Forward Secrecy"
+    avoid:
+      pt-br: ["sigilo encaminhado"]
   - en: setup script
     means: "A script that prepares a new worktree."
     ko: "설정 스크립트"
@@ -1426,9 +1451,11 @@ terms:
     zh-cn: "担保"
     zh-tw: "擔保"
     es: "avalar"
-    pt-br: "atestar"
+    pt-br: "avalizar"
     fr: "se porter garant"
     de: "bürgen für"
+    avoid:
+      pt-br: ["atestar"]
   - en: sandbox
     means: "The limits around an agent, which keep it away from the rest of the computer."
     ko: "샌드박스"
@@ -1804,7 +1831,7 @@ terms:
     de: "Reverse-Proxy"
   - en: permission prompt
     means: "The question of an agent whether it may use a tool, in the feature matrix. The manual says \"approval prompt\"."
-    ko: "권한 요청"
+    ko: "승인 요청"
     ja: "承認リクエスト"
     zh-cn: "权限请求"
     zh-tw: "權限要求"
@@ -1930,28 +1957,31 @@ terms:
     fr: "graphique"
     de: "Grafik"
   - en: sensitive action
-    means: "An action that needs elevation, such as a change of the password."
-    ko: "민감한 변경"
+    means: "An action that needs elevation, such as a change of the password. Some of these actions change nothing, such as reading the administration."
+    ko: "민감한 작업"
     ja: "機密性の高い操作"
-    zh-cn: "敏感更改"
+    zh-cn: "敏感操作"
     zh-tw: "敏感操作"
     es: "acción sensible"
     pt-br: "ação sensível"
     fr: "action sensible"
     de: "sicherheitsrelevante Aktion"
     avoid:
+      ko: ["민감한 변경"]
+      zh-cn: ["敏感更改"]
       de: ["sensible Aktion", "sensiblen Aktion", "sensiblen Änderung"]
   - en: confirm your identity
     means: "To prove who you are again, before a sensitive action."
     ko: "본인 확인"
     ja: "本人確認"
-    zh-cn: "确认您的身份"
+    zh-cn: "验证您的身份"
     zh-tw: "確認您的身分"
     es: "confirmar su identidad"
     pt-br: "confirmar a sua identidade"
     fr: "confirmer votre identité"
     de: "Ihre Identität bestätigen"
     avoid:
+      zh-cn: ["确认您的身份", "确认身份"]
       fr: ["vérifier votre identité", "vérifiez votre identité"]
 
 # The names that macOS and Windows show in each language. The names of macOS come from the
@@ -2285,8 +2315,8 @@ phrases:
     fr: "Remarques"
     de: "Hinweise"
 
-# The formal tone. `task test-site` rejects a text that matches a pattern of its
-# language. A pattern sees the prose only: no code, no label in bold, and no link target.
+# The formal tone, and the spaces of each language. `task test-site` rejects a text that matches a
+# pattern of its language. A pattern sees the prose only: no code, no label in bold, and no link target.
 register:
   ko:
     - not: "해요체 or a plain form that ends in 요"
@@ -2301,9 +2331,13 @@ register:
   zh-cn:
     - not: "你"
       pattern: "你"
+    - not: "a number or a Latin letter directly beside a Chinese character (put a space between them)"
+      pattern: "\\p{Script=Han}\\[?[0-9A-Za-z]|[0-9A-Za-z]\\]?\\p{Script=Han}"
   zh-tw:
     - not: "你"
       pattern: "你"
+    - not: "a number or a Latin letter directly beside a Chinese character (put a space between them)"
+      pattern: "\\p{Script=Han}\\[?[0-9A-Za-z]|[0-9A-Za-z]\\]?\\p{Script=Han}"
     - not: "a word of mainland China"
       pattern: "默認|服務器|網絡|軟件|硬件|文件夾|屏幕|鼠標|信息|登錄|命令行|文檔|智能體|線程|用戶(?!端)|(?<![營航])運行|視頻(?!率)"
   es:
@@ -2315,8 +2349,12 @@ register:
   fr:
     - not: "tu"
       pattern: "(?<![\\p{L}_])(?:(?:tu|te|toi|tes|ton|ta)(?!\\p{L})|t['’](?=\\p{L}))"
+    - not: "an ordinary space beside « or before a high mark (put a no-break space, U+00A0)"
+      pattern: " [:;?!%»](?=[\\s.,)»]|$)|« "
   de:
+    # `prompts` lets a prompt that the reader sends to an agent use this form, in a `copy-prompt` or in quotation marks.
     - not: "du"
+      prompts: true
       pattern: "(?<![\\p{L}_])(?:du|dich|dir|dein(?:e[mnrs]?)?|euch|euer|eure[mnrs]?|(?:klicke|öffne|wähle|(?<!\\d\\s)gib|starte|führe|lies|drücke|installiere|erstelle|verwende|nutze|prüfe|lösche|schließe)(?! (?:Sie|ich)(?!\\p{L})))(?!\\p{L})"
     - not: "Agenten for the agents"
       pattern: "(?<![\\p{L}_])agenten(?!\\p{L})"

@@ -16,7 +16,7 @@ Para cerrar, volver a abrir o mover una pestaña abierta, consulte [Pestañas](/
 2. Rellene el formulario.
 3. Haga clic en el botón del formulario, por ejemplo, **Open Terminal**. La pestaña nueva reemplaza al formulario.
 
-Un tile estrecho y un teléfono tienen un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el launcher.
+En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el launcher.
 
 {{< screenshot src="tab-bar-more-menu" alt="Tile estrecho con un solo botón + y un menú abierto que enumera agentes, terminales con tres shells, Browser, Reopen Closed Tab y dos opciones Advanced" caption="Un tile estrecho con el botón + y el menú de la flecha abierto." >}}
 
@@ -24,14 +24,14 @@ La flecha situada junto a los botones abre un menú. Seleccione en él un agente
 
 El atajo para un agente es `⌘N` / `Ctrl+N`, y para una terminal, `⌘T` / `Ctrl+T`. En un navegador web, use los botones, porque la mayoría de los navegadores [reservan estas teclas para sí mismos](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself).
 
-Para abrir una pestaña igual que una existente, haga clic con el botón derecho en la pestaña existente y seleccione **New Tab with Same Settings**:
+Para abrir una pestaña igual a otra que ya tiene, haga clic con el botón derecho en esta última y seleccione **New Tab with Same Settings**:
 
 - En el caso de un agente, LeapMux inicia una conversación nueva con el mismo agente, la misma carpeta, el mismo modelo, el mismo nivel de esfuerzo y los mismos permisos. Para conservar también la conversación, use [**Fork Agent…**](/docs/agents/restart-and-fork/).
 - En el caso de una terminal, LeapMux inicia el mismo shell en la misma carpeta. No vuelve a ejecutar el primer comando.
 
 ### La carpeta de una pestaña nueva {#the-folder-of-a-new-tab}
 
-El lugar desde el que abre una pestaña determina su máquina y su carpeta:
+El lugar desde el que abre una pestaña determina la máquina y la carpeta de esa pestaña:
 
 | Desde dónde abre la pestaña | Dónde se inicia |
 | --- | --- |
@@ -51,7 +51,7 @@ LeapMux recuerda una carpeta solo cuando usted la elige en el launcher. Una pest
 
 ## Abrir una pestaña hija {#open-a-child-tab}
 
-Una pestaña hija es una pestaña que la barra lateral muestra debajo de su pestaña padre. Úsela para un auxiliar de una tarea más larga, como un revisor o una ejecución de pruebas. Una pestaña hija puede usar una máquina, un repositorio o una rama distintos de los de su pestaña padre.
+Una pestaña hija es una pestaña que la barra lateral muestra debajo de su pestaña padre. Úsela como apoyo para una tarea más larga, como un revisor o una ejecución de pruebas. Una pestaña hija puede usar una máquina, un repositorio o una rama distintos de los de su pestaña padre.
 
 1. Haga clic con el botón derecho en la pestaña de un agente o de una terminal. En una pantalla táctil, manténgala presionada.
 2. Seleccione **New Child Tab…**.
@@ -71,7 +71,7 @@ Cuando cierra una pestaña padre, LeapMux también cierra todas sus pestañas hi
 
 Un borrador es una pestaña que usted todavía no ha iniciado. Cuando escribe en el launcher y pasa a otra pestaña, LeapMux conserva el borrador en la barra de pestañas. Un punto marca un borrador con cambios.
 
-- Los borradores se conservan en este navegador durante un máximo de 30 días, también después de recargar la página. Los demás dispositivos no los muestran.
+- Los borradores se conservan en este navegador durante un máximo de 30 días, incluso después de recargar la página. Los demás dispositivos no los muestran.
 - Un archivo que adjuntó a un borrador no se conserva después de recargar la página.
 - Si escribió algo para un agente y después abre una terminal, LeapMux conserva el texto sin usar como un borrador cerrado. Haga clic en **Restore** en el mensaje, o use [**Reopen Closed Tab**](/docs/workspace/tabs/#reopen-a-closed-tab).
 - `Esc` cierra el borrador. **Undo** y **Reopen Closed Tab** recuperan un borrador con cambios.

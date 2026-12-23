@@ -5,13 +5,13 @@ weight: 6
 source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
 ---
 
-O Paseo é um ambiente de desenvolvimento de código aberto para agentes de programação. Um daemon roda na máquina em que está o seu código. Um aplicativo para desktop, um aplicativo web, aplicativos para celular e uma linha de comando se conectam a ele. Entre as ferramentas destas páginas, o Paseo é a mais próxima do LeapMux: ambos mantêm os agentes em máquinas que você escolhe e têm um servidor de retransmissão que transporta tráfego com criptografia de ponta a ponta.
+O Paseo é um ambiente de desenvolvimento de código aberto para agentes de programação. Um daemon roda na máquina em que está o seu código. Um aplicativo para desktop, um aplicativo web, aplicativos para celular e uma ferramenta de linha de comando se conectam a ele. Entre as ferramentas destas páginas, o Paseo é a mais próxima do LeapMux: ambos mantêm os agentes em máquinas que você escolhe e têm um servidor de retransmissão que transporta tráfego com criptografia de ponta a ponta.
 
 As afirmações sobre o Paseo nesta página descrevem o que o site, a documentação e os repositórios dele informavam em {{< compare-checked >}}.
 
 ## A principal diferença {#the-main-difference}
 
-O Paseo conecta seus dispositivos a um ou mais daemons. Um daemon pode ter várias contas, e você pode convidar colegas de equipe com permissões limitadas. Todas as contas de um daemon compartilham os workspaces dele. Um programa separado, o Paseo Hub, inicia agentes a partir do GitHub, do Linear, do Slack, do Discord, de horários programados e de webhooks. O Paseo também tem um editor, comentários em diffs, pull requests, voz e plugins.
+O Paseo conecta seus dispositivos a um ou mais daemons. Um daemon pode ter várias contas, e você pode convidar colegas de equipe com permissões limitadas. Todas as contas de um daemon compartilham os workspaces dele. Um programa separado, o Paseo Hub, inicia agentes a partir do GitHub, do Linear, do Slack, do Discord, de horários programados e de webhooks. O Paseo também tem um editor, comentários em diffs, pull requests, recursos de voz e plugins.
 
 O LeapMux não precisa de um servidor separado em um único computador nem para máquinas que você acessa por SSH. Para máquinas atrás de NAT e para várias pessoas, você hospeda um único servidor. Seus dispositivos e as máquinas que rodam agentes se conectam a ele, e cada pessoa faz login e tem workspaces privados. O LeapMux tem um visualizador de arquivos, mas não tem editor nem plugins. Ele tem abas de navegador que também funcionam em um navegador web, relatórios salvos e janelas flutuantes.
 
@@ -28,7 +28,7 @@ Nenhuma das duas ferramentas envia relatórios de uso.
 - Você quer acesso remoto sem hospedar nada. O Paseo opera um servidor de retransmissão que não exige conta.
 - Você quer que os colegas de equipe vejam e usem os mesmos workspaces. Os workspaces do LeapMux são sempre privados.
 - Você quer um editor, comentários em diffs e pull requests na mesma janela do agente.
-- Você quer agentes que são iniciados a partir do GitHub, do Linear, do Slack, do Discord ou de um horário programado, ou quer plugins ou um SDK para TypeScript.
+- Você quer agentes que sejam iniciados a partir do GitHub, do Linear, do Slack, do Discord ou de um horário programado, ou quer plugins ou um SDK para TypeScript.
 - Você quer que uma nova worktree rode um script de preparação ou receba arquivos ignorados, como `.env`. O LeapMux cria a worktree somente a partir do Git.
 - Você precisa de uma licença de código aberto. O Paseo usa a licença Apache 2.0, e o LeapMux tem [código-fonte disponível (source-available)](/docs/reference/legal/).
 

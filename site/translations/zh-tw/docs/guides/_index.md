@@ -1,6 +1,6 @@
 ---
 title: "指南"
-description: "從頭到尾完成一項工作：平行執行代理程式、審查變更、修正頁面、檢查合併後的工作、從 CI 執行代理程式、架設 Hub，或開發應用程式。"
+description: "從頭到尾完成一項工作：平行執行代理程式、審查變更、修正頁面、檢查合併後的成果、從 CI 執行代理程式、架設 Hub，或開發應用程式。"
 type: docs
 weight: 2
 sidebar:
@@ -14,9 +14,9 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 
 {{< cards >}}
   {{< card link="/docs/guides/parallel-agents/" title="平行執行代理程式" icon="view-grid" subtitle="將一項工作分配給兩個代理程式，各自使用專屬的 worktree，再合併結果。" >}}
-  {{< card link="/docs/guides/review-a-change/" title="審查變更並傳送評論" icon="document-text" subtitle="閱讀差異，將個別程式碼行連同評論傳回給代理程式，然後提交。" >}}
+  {{< card link="/docs/guides/review-a-change/" title="審查變更並傳送評論" icon="document-text" subtitle="查看差異，將個別程式碼行連同評論傳回給代理程式，然後提交。" >}}
   {{< card link="/docs/guides/fix-a-page-element/" title="點選頁面元素並修正" icon="globe-alt" subtitle="在開發伺服器的頁面中按一下有問題的地方，並傳送給代理程式。" >}}
-  {{< card link="/docs/guides/second-opinion-review/" title="取得第二意見" icon="users" subtitle="讓其他公司的代理程式審查變更。" >}}
+  {{< card link="/docs/guides/second-opinion-review/" title="取得第二意見" icon="users" subtitle="讓另一家公司的代理程式審查變更。" >}}
   {{< card link="/docs/guides/verify-parallel-work/" title="合併前驗證平行工作" icon="check-circle" subtitle="測試多個分支合併後的變更，並讓您的分支維持原狀。" >}}
 {{< /cards >}}
 

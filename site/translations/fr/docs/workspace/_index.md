@@ -11,7 +11,7 @@ source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
 Un workspace contient les onglets d’un même travail : vos agents, vos terminaux, vos fichiers et vos pages web. Les pages de cette section décrivent la fenêtre dans laquelle vous travaillez au quotidien.
 
 {{< cards >}}
-  {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Créez un workspace, retrouvez un onglet, et archivez ou supprimez un ancien travail." >}}
+  {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Créez un workspace, retrouvez un onglet, et archivez ou supprimez vos anciens travaux." >}}
   {{< card link="/docs/workspace/open-a-tab/" title="Ouvrir un onglet" icon="document-add" subtitle="Démarrez un agent ou un terminal, ou ouvrez une page web, dans le bon dossier." >}}
   {{< card link="/docs/workspace/tabs/" title="Onglets" icon="document-duplicate" subtitle="Changez d’onglet, et fermez, rouvrez ou déplacez un onglet." >}}
   {{< card link="/docs/workspace/layout/" title="Tiles et fenêtres flottantes" icon="view-grid" subtitle="Affichez plusieurs onglets en même temps." >}}

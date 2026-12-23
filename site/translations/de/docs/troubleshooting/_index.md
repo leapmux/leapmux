@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: 27e2db61e67b48a371ca5ca1c5804d74d382fbe3
+source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 ---
 
 Suchen Sie in einer der Tabellen, was Sie auf dem Bildschirm sehen, und führen Sie die Prüfung daneben aus. Klicken Sie dann auf das Symptom, um die Lösung zu öffnen. Keine Prüfung ändert Ihr Setup.
@@ -50,7 +50,7 @@ Ein grüner Punkt im Abschnitt **Workers** der linken Seitenleiste bedeutet, das
 
 LeapMux hat drei Teile, die auf drei verschiedenen Computern laufen können. Eine Prüfung hilft nur auf dem richtigen Computer.
 
-| Teil | Wirkung | Wo der Teil läuft |
+| Teil | Aufgabe | Wo der Teil läuft |
 | --- | --- | --- |
 | Die App | Zeigt Ihre Tabs an | Auf dem Computer oder dem Smartphone vor Ihnen |
 | Der Worker | Führt Ihre Agents und Terminals aus | Auf dem Rechner, auf dem Ihr Code liegt |
@@ -64,7 +64,7 @@ Wenn Sie den [Befehl `leapmux`](/docs/cli/cli-guide/) haben, beginnen Sie mit `l
 
 ## LeapMux Desktop {#leapmux-desktop}
 
-Führen Sie diese Prüfungen auf dem Computer aus, auf dem die App läuft. Alle Lösungen enthält die Seite [Probleme mit LeapMux Desktop beheben](/docs/troubleshooting/desktop-app/).
+Führen Sie diese Prüfungen auf dem Computer aus, auf dem die App läuft. Alle Lösungen finden Sie auf der Seite [Probleme mit LeapMux Desktop beheben](/docs/troubleshooting/desktop-app/).
 
 | Was Sie sehen | Zuerst prüfen |
 | --- | --- |
@@ -78,32 +78,32 @@ Führen Sie diese Prüfungen auf dem Computer aus, auf dem die App läuft. Alle 
 
 ## Agents und Terminals {#agents-and-terminals}
 
-Alle Lösungen enthält die Seite [Probleme mit Agents und Terminals beheben](/docs/troubleshooting/agents-and-terminals/).
+Alle Lösungen finden Sie auf der Seite [Probleme mit Agents und Terminals beheben](/docs/troubleshooting/agents-and-terminals/).
 
 | Was Sie sehen | Zuerst prüfen | Wo |
 | --- | --- | --- |
-| [Ein Agent fehlt im Launcher](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | Auf einem beliebigen angemeldeten Computer |
+| [Ein Agent fehlt im Launcher](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | Auf einem beliebigen Computer, auf dem Sie angemeldet sind |
 | [Ein Agent startet nicht](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | Starten Sie denselben Agent in einem Terminal-Tab und lesen Sie die Fehlermeldung. | Auf dem Rechner des Agents |
 | [Die erste Nachricht an ZCode schlägt fehl](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | Öffnen Sie die Desktop-App von ZCode. Sind Sie dort angemeldet? | Auf dem Rechner des Agents |
 | [Ein Befehl oder ein API-Schlüssel funktioniert in Ihrem Terminal, aber nicht in einem Agent](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | Führen Sie den Befehl in einem neuen Terminal-Tab von LeapMux aus. | Auf dem Rechner des Agents |
 | [Ein Tab ist verschwunden](/docs/workspace/tabs/#a-tab-is-gone) | Öffnen Sie das Pfeilmenü der Tab-Leiste. Können Sie auf **Reopen Closed Tab** klicken? | In der App |
 | [Ein Terminal nimmt keine Eingaben an und zeigt „Press Enter to restart“](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | Die Shell wurde beendet. Lesen Sie die Zeilen über der Meldung. | In der App |
-| [Ihre Shell fehlt im Launcher](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | Auf einem beliebigen angemeldeten Computer |
+| [Ihre Shell fehlt im Launcher](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | Auf einem beliebigen Computer, auf dem Sie angemeldet sind |
 | [`leapmux` meldet „no Hub selected“](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | Im Tab oder Terminal mit dem Fehler |
 | [„This Worker cannot run a browser“](/docs/self-hosting/worker-browser/) | Lesen Sie den Grund unter dieser Meldung im Tab. | In der App |
 
 ## Rechner und Netzwerk {#machines-and-network}
 
-Alle Lösungen enthält die Seite [Probleme mit Rechnern und Netzwerk beheben](/docs/troubleshooting/workers-and-network/).
+Alle Lösungen finden Sie auf der Seite [Probleme mit Rechnern und Netzwerk beheben](/docs/troubleshooting/workers-and-network/).
 
 Wenn ein Rechner offline ist, führen Sie diese Prüfungen in der angegebenen Reihenfolge aus. Ersetzen Sie `https://hub.example.com` durch die Adresse Ihres Hubs.
 
-1. Auf einem beliebigen angemeldeten Computer zeigt `leapmux worker list`, welche Rechner der Hub sieht.
+1. Auf einem beliebigen Computer, auf dem Sie angemeldet sind, zeigt `leapmux worker list`, welche Rechner der Hub sieht.
 2. Auf dem Rechner zeigt `leapmux daemon worker status`, ob der Worker läuft und ob er registriert ist.
 3. Auf dem Rechner zeigt `leapmux daemon worker logs -n 100`, warum der Worker keine Verbindung herstellen kann.
 4. Auf dem Rechner zeigt `curl -sI https://hub.example.com/`, ob der Hub überhaupt antwortet.
 
-Wenn Sie den Rechner über SSH hinzugefügt haben, führen Sie anstelle der zweiten und der dritten Prüfung den Befehl `leapmux ssh list` aus, und zwar auf einem angemeldeten Computer. Lesen Sie dann den Abschnitt [Ein Rechner stellt keine Verbindung über SSH her](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh).
+Wenn Sie den Rechner über SSH hinzugefügt haben, führen Sie anstelle der zweiten und der dritten Prüfung den Befehl `leapmux ssh list` aus, und zwar auf einem Computer, auf dem Sie angemeldet sind. Lesen Sie dann den Abschnitt [Die SSH-Verbindung zu einem Rechner schlägt fehl](/docs/troubleshooting/workers-and-network/#a-machine-does-not-connect-over-ssh).
 
 | Was Sie sehen | Zuerst prüfen | Wo |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ Wenn Sie den Rechner über SSH hinzugefügt haben, führen Sie anstelle der zwei
 
 ## Anmeldung und Daten {#sign-in-and-data}
 
-Alle Lösungen enthält die Seite [Probleme mit Anmeldung und Daten beheben](/docs/troubleshooting/auth-and-data/).
+Alle Lösungen finden Sie auf der Seite [Probleme mit Anmeldung und Daten beheben](/docs/troubleshooting/auth-and-data/).
 
 | Was Sie sehen | Zuerst prüfen | Wo |
 | --- | --- | --- |
@@ -128,13 +128,13 @@ Alle Lösungen enthält die Seite [Probleme mit Anmeldung und Daten beheben](/do
 | [Sie können keinen Passkey verwenden](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Verwendet die Adresse des Hubs HTTPS, und enthält sie einen Namen statt einer IP-Adresse? | In der App |
 | [Ein Anmeldeanbieter funktioniert nicht, oder seine Schaltfläche fehlt](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | Auf dem Computer eines Administrators |
 | [Ein Befehl oder eine App meldet `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | Auf dem Computer, der den Befehl ausführt |
-| [Eine App meldet `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Auf einem beliebigen angemeldeten Computer |
+| [Eine App meldet `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Auf einem beliebigen Computer, auf dem Sie angemeldet sind |
 | [Ihre Workspaces sind nach einem Neustart verschwunden](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`, oder `docker inspect <container>` für die Volumes | Auf dem Server |
 | [Der Hub startet nicht, nachdem Sie eine Sicherung wiederhergestellt haben](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | Auf dem Server |
 
 ## Dienste und Container {#services-and-containers}
 
-Führen Sie diese Prüfungen auf dem Computer aus, auf dem der Dienst oder der Container läuft. `<mode>` steht für `solo`, `hub`, `worker` oder `dev`. Alle Lösungen enthält die Seite [Probleme mit Diensten und Containern beheben](/docs/troubleshooting/services-and-containers/).
+Führen Sie diese Prüfungen auf dem Computer aus, auf dem der Dienst oder der Container läuft. `<mode>` steht für `solo`, `hub`, `worker` oder `dev`. Alle Lösungen finden Sie auf der Seite [Probleme mit Diensten und Containern beheben](/docs/troubleshooting/services-and-containers/).
 
 | Was Sie sehen | Zuerst prüfen |
 | --- | --- |
@@ -149,7 +149,7 @@ Führen Sie diese Prüfungen auf dem Computer aus, auf dem der Dienst oder der C
 
 ## Artifacts {#artifacts}
 
-Alle Lösungen enthält die Seite [Probleme mit Artifacts beheben](/docs/troubleshooting/artifacts/).
+Alle Lösungen finden Sie auf der Seite [Probleme mit Artifacts beheben](/docs/troubleshooting/artifacts/).
 
 | Was Sie sehen | Zuerst prüfen | Wo |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ Alle Lösungen enthält die Seite [Probleme mit Artifacts beheben](/docs/trouble
 Ein Agent in LeapMux kann diese Prüfungen für Sie ausführen. Öffnen Sie einen Agent auf dem Rechner mit dem Problem und senden Sie diesen Prompt. Beschreiben Sie das Problem in der letzten Zeile.
 
 {{< copy-prompt label="LeapMux von Ihrem Coding-Agent untersuchen lassen" >}}
-Lesen Sie https://leapmux.dev/docs/troubleshooting/index.md und finden Sie heraus, warum LeapMux nicht wie erwartet funktioniert. Führen Sie nur Befehle aus, die lesen, und ändern Sie nichts. Nennen Sie mir die Ursache, die Belege und die Lösung. Das Problem ist:
+Lies https://leapmux.dev/docs/troubleshooting/index.md und finde heraus, warum LeapMux nicht wie erwartet funktioniert. Führe nur lesende Befehle aus und ändere nichts. Nenne mir die Ursache, die Belege und die Lösung. Das Problem ist:
 {{< /copy-prompt >}}
 
 ## Die Logs finden {#find-the-logs}
@@ -195,4 +195,4 @@ Wenn das Log eines Hintergrunddienstes das Problem nicht erklärt, lassen Sie Le
 3. Ihr Betriebssystem und die Art, wie Sie LeapMux ausführen: LeapMux Desktop, `leapmux up`, ein Container oder ein eigener Hub.
 4. Der Teil des Logs aus dem Zeitraum des Problems.
 
-Entfernen Sie vorher Passwörter, Tokens und private Pfade, denn jeder kann ein Issue lesen.
+Entfernen Sie vorher Passwörter, Token und private Pfade, denn jeder kann ein Issue lesen.

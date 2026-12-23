@@ -145,7 +145,7 @@ leapmux terminal wait "$T" --change --after-offset "$OFFSET" --timeout 30s
 
 ## Acompanhar eventos {#follow-events}
 
-`leapmux events` exibe uma linha para cada coisa que acontece: uma aba é aberta, um agente termina o turno ou faz uma pergunta, um programa em um terminal termina. Ele roda até que você pressione `Ctrl+C`.
+`leapmux events` exibe uma linha para cada coisa que acontece: uma aba é aberta, um agente termina o turno ou faz uma pergunta, um programa em um terminal termina. O comando roda até que você pressione `Ctrl+C`.
 
 ```sh
 leapmux events --kind agent.turn_end,agent.request
@@ -153,7 +153,7 @@ leapmux events --kind agent.turn_end,agent.request
 
 - `--kind` seleciona eventos pelo nome ou por uma família, como `agent` ou `terminal`. A seção [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) lista todos eles.
 - `--workspace` ou `--tab` limita os eventos a um workspace ou a uma aba.
-- `--limit 1` encerra o comando após o primeiro evento que `--kind` seleciona, e `--timeout` o encerra após um período.
+- `--limit 1` encerra o comando após o primeiro evento que `--kind` seleciona, e `--timeout` o encerra após um tempo determinado.
 - `--json` exibe uma linha de JSON para cada evento. Os campos ficam em `.data`, como `.data.kind`, `.data.tab_id` e `.data.summary`.
 - Eventos com um nome como `stream.ready` ou `stream.gap` informam sobre a própria conexão. Com `--kind`, eles vão para a saída de erro padrão, para que o seu script leia apenas os eventos que selecionou.
 
@@ -168,7 +168,7 @@ leapmux events --kind agent.request --json \
   --checkpoint "${LEAPMUX_DIR:?}/tmp/requests.json"
 ```
 
-- Adicione `--snapshot` para exibir os eventos perdidos e depois encerrar. Isso é útil para um script que roda em horários fixos.
+- Adicione `--snapshot` para exibir os eventos ocorridos desde a última execução e depois encerrar o comando. Isso é útil para um script que roda em horários fixos.
 - O LeapMux mantém os eventos de agentes e terminais por 7 dias, com no máximo 4.096 para cada aba. Se o seu script ficar parado por mais tempo, poderá perder eventos. Nesse caso, o comando informa `stream.gap`.
 - Um evento pode chegar duas vezes se o script for interrompido enquanto o comando salva a posição. Os campos `journal_id`, `tab_stream_id` e `sequence` são iguais nas duas ocorrências.
 

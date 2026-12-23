@@ -6,7 +6,7 @@ weight: 6
 source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
 ---
 
-Hub 本身不提供 HTTPS。請在 Hub 前方設置反向代理，讓使用者與 Worker 連線至 `https://hub.example.com`。本頁提供五種代理伺服器經過測試的設定檔。
+Hub 本身不提供 HTTPS。請在 Hub 前方設置反向代理，讓使用者與 Worker 連線至 `https://hub.example.com`。本頁提供 5 種代理伺服器的設定檔，皆經過測試。
 
 如果您還沒有代理伺服器，請使用 Caddy。Caddy 會自動取得並更新憑證。
 
@@ -14,7 +14,7 @@ Hub 本身不提供 HTTPS。請在 Hub 前方設置反向代理，讓使用者�
 
 - **Hub 正在執行，且已有管理員。**\ 第一個開啟新 Hub 的人會成為該 Hub 的管理員。讓其他人能夠存取 Hub 之前，請先建立您的帳號，例如使用 [`leapmux recover create-admin`](/docs/self-hosting/recover/)。
 - **Hub 有自己的主機名稱，**\ 例如 `hub.example.com`，且 DNS 記錄指向您的伺服器。無法使用 `https://example.com/leapmux` 之類的路徑。
-- **連接埠 80 與 443** 已在伺服器的防火牆中開啟。
+- **連接埠 80 與 443** 已在伺服器的防火牆中開放。
 
 對於 Solo 模式的 LeapMux，步驟也相同。請先[設定密碼](/docs/machines/phone-and-other-devices/)。如果沒有密碼，第一位造訪者就可以設定密碼。
 
@@ -65,7 +65,7 @@ sudo nginx -t && sudo systemctl reload nginx
 {{< /tab >}}
 
 {{< tab name="Traefik" >}}
-Traefik 3 或更新版本。第一個檔案會開啟連接埠：
+Traefik 3 或更新版本。第一個檔案會開放連接埠：
 
 {{< config-file file="traefik.yml" lang="yaml" >}}
 
@@ -79,7 +79,7 @@ Traefik 也可以自行取得憑證。請在 `traefik.yml` 中定義憑證解析
 {{< /tab >}}
 
 {{< tab name="HAProxy" >}}
-HAProxy 2.4 或更新版本。請先取得憑證。PEM 檔案必須先包含憑證鏈，再包含私密金鑰。
+HAProxy 2.4 或更新版本。請先取得憑證。PEM 檔案必須依序包含憑證鏈與私密金鑰。
 
 {{< config-file file="haproxy.cfg" lang="haproxy" >}}
 
@@ -107,7 +107,7 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 ### 設定公開 URL、安全 cookie 與受信任的代理伺服器 {#set-the-public-url-secure-cookies-and-trusted-proxies}
 
-開啟 `https://hub.example.com`，並以管理員身分登入。按一下左上角的 **Menu** 按鈕，然後選取 **Preferences…**。接著依照下列順序變更 **Administration** 下方的三項設定：
+開啟 `https://hub.example.com`，並以管理員身分登入。按一下左上角的 **Menu** 按鈕，然後選取 **Preferences…**。接著依照下列順序變更 **Administration** 下方的 3 項設定：
 
 1. 在 **General** 中，將 **Public base URL** 設為 `https://hub.example.com`。Hub 會在電子郵件與註冊 Worker 的命令中使用此 URL。
 2. 在 **General** 中，啟用 **Secure cookies**。這會將所有人登出，包括您自己。請重新登入，並再次開啟偏好設定。
@@ -117,7 +117,7 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 如果沒有看到這些頁面，請按一下 **Unlock Administration…**，然後驗證您的身分。
 
-{{< screenshot src="preferences-admin" alt="管理偏好設定的 Network Access 頁面，其中有 Trusted reverse proxies 區段、關於提供者範圍的警告、位址範例，以及 Add、Cancel 與 Apply 按鈕" caption="在 Trusted reverse proxies 下方新增您的代理伺服器位址。" >}}
+{{< screenshot src="preferences-admin" alt="管理偏好設定的 Network Access 頁面，其中有 Trusted reverse proxies 區段、關於提供者 IP 位址範圍的警告、位址範例，以及 Add、Cancel 與 Apply 按鈕" caption="在 Trusted reverse proxies 下方新增您的代理伺服器位址。" >}}
 
 您也可以使用 `leapmux` 命令執行相同的操作。這需要[以管理員權限登入](/docs/self-hosting/admin-cli/)：
 
@@ -157,7 +157,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ## 其他部署方式 {#other-setups}
 
 - **使用 443 以外的連接埠：**\ 在 `public_url` 中加入連接埠，例如 `https://hub.example.com:8443`。對於 nginx，還要在 `proxy_set_header Host` 這一行中，將 `$host` 替換為 `$http_host`，因為 `$host` 不包含連接埠。
-- **代理伺服器位於其他機器上：**\ 讓 Hub 在私人位址上接聽，並將此位址寫入代理伺服器的設定檔。將代理伺服器的位址加入受信任的代理伺服器。兩者之間的連線未加密，因此請使用私人網路。
+- **代理伺服器位於其他機器上：**\ 讓 Hub 在私人位址上接聽，並將此位址寫入代理伺服器的設定檔。將代理伺服器的位址加入受信任的代理伺服器清單。兩者之間的連線未加密，因此請使用私人網路。
 - **Hub 在容器中執行：**\ 請勿變更 Hub 的 `listen` 選項，並使用 `-p 127.0.0.1:4327:4327` 發布連接埠。Hub 會將 Docker 網路的閘道視為代理伺服器。請信任該位址，例如 `172.17.0.1`。命令 `docker network inspect bridge` 會將該位址顯示為 `Gateway`。使用 Compose 時，請改為檢查網路 `<project>_default`。
 - **您的代理伺服器前方有 Cloudflare 或 CloudFront：**\ 在信任提供者的位址之前，請先閱讀[受信任的代理伺服器](/docs/self-hosting/configuration/#trusted-reverse-proxies)。
 

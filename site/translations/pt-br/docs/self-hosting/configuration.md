@@ -27,7 +27,7 @@ Se você usa o LeapMux em um único computador, não precisa configurar nada.
    ~/.config/leapmux/<mode>/<mode>.yaml
    ```
 
-2. Adicione a opção, por exemplo em `~/.config/leapmux/hub/hub.yaml`:
+2. Adicione a opção, por exemplo, em `~/.config/leapmux/hub/hub.yaml`:
 
    ```yaml
    log_level: debug
@@ -83,7 +83,7 @@ Este Hub aceita conexões somente da própria máquina, porque há um [proxy rev
    chmod 600 ~/.config/leapmux/hub/hub.yaml
    ```
 
-2. Abra o arquivo em um editor e adicione estas linhas. Substitua a senha e o host do banco de dados. Se a senha tiver um caractere especial, escreva-o como em uma URL, por exemplo `%40` para `@`.
+2. Abra o arquivo em um editor e adicione estas linhas. Substitua a senha e o host do banco de dados. Se a senha tiver um caractere especial, escreva-o como em uma URL, por exemplo, `%40` para `@`.
 
    ```yaml
    listen:
@@ -118,7 +118,7 @@ agent_startup_concurrency: 1
 browser_enabled: false
 ```
 
-Após uma reinicialização, este Worker inicia seus agentes um após o outro, para que eles não ocupem a memória ao mesmo tempo. Ele não abre abas de navegador. O endereço do Hub não está neste arquivo, porque [o registro](/docs/machines/outbound-worker/) o salva.
+Após uma reinicialização, este Worker inicia os agentes dele um após o outro, para que eles não esgotem a memória ao mesmo tempo. Ele não abre abas de navegador. O endereço do Hub não está neste arquivo, porque [o registro](/docs/machines/outbound-worker/) o salva.
 
 ## Endereços de escuta {#listen-addresses}
 
@@ -157,9 +157,9 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 Com isso, o Hub usa o endereço real nos limites de taxa e na lista de sessões. Ele também sabe que o usuário se conectou por HTTPS e define cookies seguros. Se **Secure cookies** estiver desativado, todas as pessoas que usam o LeapMux por esse proxy precisarão, portanto, fazer login novamente. Por isso, ative essa configuração primeiro, conforme [a ordem indicada na página do proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
-Você pode escrever uma entrada nestas formas:
+Você pode escrever uma entrada em um destes formatos:
 
-| Forma | Exemplo |
+| Formato | Exemplo |
 | --- | --- |
 | Um endereço | `192.0.2.10`, `2001:db8::10` |
 | Uma rede | `192.168.0.0/24`, `2001:db8::/64` |
@@ -186,12 +186,12 @@ Os intervalos de endereços dos dois provedores fazem parte do LeapMux. O LeapMu
 
 | `storage.type` | Quando escolher |
 | --- | --- |
-| `sqlite` (padrão) | Você roda o Hub em um único servidor. Ele não precisa de nenhum outro programa. |
-| `postgres` | Você quer um banco de dados externo, por exemplo com backups gerenciados. Esta é a melhor opção para uma equipe. |
+| `sqlite` (padrão) | Você roda o Hub em um único servidor. O SQLite não precisa de nenhum outro programa. |
+| `postgres` | Você quer um banco de dados externo, por exemplo, com backups gerenciados. Esta é a melhor opção para uma equipe. |
 | `mysql` | A sua equipe já opera o MySQL. |
 | `cockroachdb`, `yugabytedb`, `tidb` | A sua equipe já opera esse banco de dados. O TiDB exige [uma preparação adicional](/docs/self-hosting/configuration-reference/#mysql-and-tidb). |
 
-A página [Referência de configuração](/docs/self-hosting/configuration-reference/#storage-backends) mostra a forma do endereço de cada banco de dados.
+A página [Referência de configuração](/docs/self-hosting/configuration-reference/#storage-backends) mostra o formato do endereço de cada banco de dados.
 
 {{< callout type="warning" >}}
 **Rode somente um Hub para cada banco de dados.** Um segundo Hub se recusa a iniciar, mesmo com PostgreSQL. Um banco de dados externo oferece backups melhores, mas não permite um segundo Hub para suportar mais carga.
@@ -220,5 +220,5 @@ O Hub também limita a memória que as conexões lentas podem usar. Ele escolhe 
 
 - [Referência de configuração](/docs/self-hosting/configuration-reference/): todas as chaves, opções, configurações e métricas.
 - [Proxy reverso](/docs/self-hosting/reverse-proxy/): HTTPS à frente do Hub, com arquivos testados.
-- [Rodar como serviço](/docs/self-hosting/services/): inicie, interrompa e altere um serviço em segundo plano.
+- [Rodar como serviço](/docs/self-hosting/services/): inicie, pare e altere um serviço em segundo plano.
 - [Modelo de confiança](/docs/security/trust-model/): o que o Hub pode ver.

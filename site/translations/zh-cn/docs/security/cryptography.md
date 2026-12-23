@@ -18,12 +18,12 @@ LeapMux 使用混合式后量子 `Noise_NK` 握手。`NK` 表示发起方是匿�
 ```mermaid
 sequenceDiagram
     participant C as 客户端
-    participant H as Hub（中继）
+    participant H as Hub（中继服务器）
     participant W as Worker
 
     C->>H: 1. 请求 Worker 的公钥和模式
     H-->>C: 密钥（P-521、ML-KEM-1024、SLH-DSA）和模式
-    Note over C: 将这些密钥与已保存的密钥进行比较
+    Note over C: 将这些密钥与已保存的密钥比较
     C->>H: 2. OpenChannel（模式、消息 1）
     Note over H: 验证调用方的身份
     H->>W: 调用方的用户 ID、消息 1
@@ -80,11 +80,11 @@ Worker 在单独的签名域中对该哈希进行签名。客户端在使用会�
 | 密钥的存续时间，硬限制 | 70 分钟 | 客户端会关闭通道，并开始新的握手。 |
 | 两次更换密钥之间的最短间隔 | 50 分钟 | Worker 会拒绝未满此间隔的请求，除非已达到消息数的软限制。 |
 | 无法解密的帧 | | 检测到该帧的一方会关闭通道。 |
-| 单条消息 | 默认 16 MiB，最大 64 MiB（`max_message_size_bytes`），另加 64 KiB 用于信封 | Hub 无需解密即可强制执行此大小限制。 |
+| 单条消息 | 默认 16 MiB，最大 64 MiB（`max_message_size_bytes`），另加 64 KiB 用于消息的外层封装（envelope） | Hub 无需解密即可强制执行此大小限制。 |
 
 对于每个通道的每个方向，Hub 同一时间只允许一条拆分的消息。如果通道 ID 已在使用中，Worker 会在执行任何开销较大的后量子运算之前拒绝该 ID。
 
-## 更换使用中通道的密钥 {#replacing-the-key-of-a-live-channel}
+## 在通道使用期间更换密钥 {#replacing-the-key-of-a-live-channel}
 
 客户端更换密钥时不会关闭通道，因此聊天、终端和隧道会继续运行。
 
@@ -120,7 +120,7 @@ Hub 会将公钥与 Worker ID 永久绑定，并拒绝使用其他密钥的连�
 | ML-KEM-1024 封装密钥 | 1,568 字节 |
 | SLH-DSA-SHAKE-256f 公钥 | 64 字节 |
 
-简短形式是这些字节的 SHA-256 摘要，以 64 位十六进制数字表示。`leapmux daemon worker status` 会在 `Key SHA-256` 行中显示该摘要。Worker 的日志会在 `worker initialized` 记录中以 `public_key_hex` 和 `key_sha256` 显示这两种形式。
+简短形式是这些字节的 SHA-256 摘要，以 64 个十六进制字符表示。`leapmux daemon worker status` 会在 `Key SHA-256` 行中显示该摘要。Worker 的日志会在 `worker initialized` 记录中以 `public_key_hex` 和 `key_sha256` 显示这两种形式。
 
 ### 客户端保存密钥的位置 {#where-clients-remember-the-keys}
 
@@ -128,7 +128,7 @@ Hub 会将公钥与 Worker ID 永久绑定，并拒绝使用其他密钥的连�
 
 | 客户端 | 位置 | 密钥不一致时的处理方式 |
 | --- | --- | --- |
-| 浏览器和 LeapMux Desktop | 浏览器数据库 `leapmux-trust`，每个账户相互独立。条目在一年未使用后失效。 | 应用会显示两个密钥并询问您。 |
+| 浏览器和 LeapMux Desktop | 浏览器数据库 `leapmux-trust`，每个账户相互独立。条目在 1 年未使用后失效。 | 应用会显示两个密钥并询问您。 |
 | `leapmux` 命令 | 该命令状态目录中的 `pins.json`，每个 Hub 一个 | 命令会停止并输出新的摘要。 |
 | 连接到另一个 Worker 的 Worker | 该 Worker 状态目录中的 `cross-worker-pins.json` | 连接会失败，并给出新的摘要。 |
 

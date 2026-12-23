@@ -1,14 +1,14 @@
 ---
 title: "Revisar uma alteração e enviar comentários"
-description: "Leia o diff da alteração de um agente, devolva linhas com um comentário e acompanhe a correção. Depois, faça commit e push e abra um pull request."
+description: "Leia o diff da alteração de um agente, envie linhas de volta com um comentário e acompanhe a correção. Depois, faça commit e push e abra um pull request."
 type: docs
 weight: 2
 source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
 ---
 
-Este guia mostra como revisar o trabalho de um agente da mesma forma que o trabalho de um colega: leia o diff, comente linhas, verifique a correção e faça push do resultado.
+Este guia mostra como revisar o trabalho de um agente da mesma forma que o trabalho de um colega: leia o diff, deixe comentários nas linhas, verifique a correção e faça push do resultado.
 
-{{< video-clip src="review-and-fix" alt="Diff de uma alteração ao lado do chat. O revisor arrasta o mouse sobre os números de três linhas e as cita no composer do agente com uma observação. O agente corrige a comparação, e o diff acompanha o arquivo." caption="Arraste sobre os números das linhas, cite as linhas com uma observação e veja o diff acompanhar a correção." >}}
+{{< video-clip src="review-and-fix" alt="Diff de uma alteração ao lado do chat. O revisor arrasta o mouse sobre os números de três linhas e as cita no composer do agente com uma observação. O agente corrige a comparação, e o diff acompanha o arquivo." caption="Arraste o mouse sobre os números das linhas, cite as linhas com uma observação e veja o diff acompanhar a correção." >}}
 
 ## Antes de começar {#before-you-begin}
 
@@ -20,7 +20,7 @@ Este guia mostra como revisar o trabalho de um agente da mesma forma que o traba
 1. Selecione a aba do agente. A seção **Files**, à direita, mostra a pasta desse agente. Se a barra lateral direita estiver oculta, pressione `⇧⌘]` / `Ctrl+Shift+]`.
 2. Escolha **Changed**. A lista mostra cada arquivo alterado e cada arquivo novo.
 3. Clique em um arquivo. O diff dele é aberto em uma aba. Para ver o chat ao mesmo tempo, clique em **Split Vertically** na barra de abas e arraste a aba do arquivo para a barra de abas do novo tile.
-4. Arraste sobre os números das linhas que você quer discutir e clique em **Quote**. O caminho, os números das linhas e o código são inseridos no composer, que é a caixa de mensagem do agente.
+4. Arraste o mouse sobre os números das linhas que você quer discutir e clique em **Quote**. O caminho, os números das linhas e o código são inseridos no composer, que é a caixa de mensagem do agente.
 5. Escreva o seu comentário abaixo das linhas citadas, por exemplo:
 
    ```text

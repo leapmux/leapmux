@@ -15,10 +15,10 @@ source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
 composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter` / `Ctrl+Enter` 或点击 **Send**。智能体随即开始一个轮次，即从您的消息到智能体最后一条回复之间的工作。
 
 - composer 会在您输入时即时应用 Markdown 格式，例如 `**bold**`、列表和代码块。按 `Enter` 可换行。
-- 如果只想按 `Enter` 发送，请打开 composer 的 **+** 菜单，关闭 **Send with ⌘⏎**（在 Windows 和 Linux 上为 **Send with Ctrl+⏎**）。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了 composer 的所有按键。
+- 如果希望只按 `Enter` 就能发送，请打开 composer 的 **+** 菜单，关闭 **Send with ⌘⏎**（在 Windows 和 Linux 上为 **Send with Ctrl+⏎**）。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了 composer 的所有按键。
 - 以 `/` 开头的消息会运行智能体的命令。有两个命令适用于所有智能体：`/clear` 在同一标签页中启动上下文为空的新会话，`/compact` 让智能体总结对话以释放上下文。聊天中仍会保留之前的消息。
 
-智能体工作时，也可以发送消息。[消息的排队、定时与引导](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
+智能体工作时，也可以发送消息。[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
 
 ## 附加文件 {#attach-files}
 
@@ -26,7 +26,7 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 
 - 打开 **+** 菜单，选择 **Attach File…**。
 - 将图片或文件粘贴到 composer 中。
-- 将文件拖到聊天上。
+- 将文件拖到聊天区域。
 
 一条消息中的文本和文件合计最多 10 MiB，文件最多 100 个。智能体自身的上限可能更低。如果智能体无法读取某种类型的文件，LeapMux 会告诉您。[功能矩阵](/docs/reference/agent-feature-matrix/)列出了哪些智能体可以读取文本文件、图片、PDF 和其他文件。
 
@@ -75,7 +75,7 @@ LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/pdfs/`
 
 **Goals & To-dos** 包含两项内容：
 
-- **待办事项列表：**\ 智能体为自己编写的步骤。
+- **待办事项列表：**\ 智能体为自己列出的步骤。
 - **会话目标：**\ 智能体在每个轮次后都会检查的目标，它会持续工作直到达成该目标。点击 **Set a Goal** 即可设置。如果智能体支持，目标的菜单会提供 **Pause**、**Resume**、**Replace Goal…** 和 **Clear Goal**。并非每个智能体都有目标功能。
 
 **Background tasks** 列出智能体的子智能体、后台命令和工作流，还会列出此标签页的子标签页中的其他智能体。点击某个子智能体，即可在单独的标签页中查看它的聊天。可以关闭该标签页，再从列表中重新打开。
@@ -96,7 +96,7 @@ composer 下方的状态栏显示智能体的分支、模型、推理强度和�
 
 ### 推理强度 {#effort}
 
-推理强度决定模型在回答之前思考多少。新的智能体使用自身配置中的级别。此时状态栏会显示类似 **Low (configured)** 的内容；如果智能体没有报告级别，则显示 **Configured**。更改该配置后，智能体会随之改变。
+推理强度决定模型在回答之前的思考深度。新的智能体使用自身配置中的级别。此时状态栏会显示类似 **Low (configured)** 的内容；如果智能体没有报告级别，则显示 **Configured**。更改该配置后，智能体会随之使用新配置。
 
 如果您选择了某个级别，该级别会一直保留。**Auto** 也是一个选项：它使用模型的默认推理强度，而不是您的配置中的级别。Pi 和 Oh My Pi 对 **Auto** 有各自的定义，请参阅它们的[智能体页面](/agents/)。如果更换为没有该级别的模型，则重新由智能体的配置决定。
 
@@ -112,6 +112,6 @@ leapmux agent set <agent> --model <model> --effort high
 
 ## 相关页面 {#related}
 
-- [消息的排队、定时与引导](/docs/agents/input-queue/)：在智能体工作时发送消息。
-- [权限与审批](/docs/agents/permissions/)：回答智能体的审批请求。
-- [审查更改并发送评论](/docs/guides/review-a-change/)：查看差异，并将意见发送给智能体。
+- [消息排队、定时发送与引导智能体](/docs/agents/input-queue/)：在智能体工作时发送消息。
+- [权限与审批](/docs/agents/permissions/)：处理智能体的审批请求。
+- [审查更改并发送评论](/docs/guides/review-a-change/)：查看差异，并将说明发送给智能体。

@@ -6,15 +6,15 @@ weight: 9
 source_blob: cb67998902dc594c17e8db3ac290a8987c4c4df2
 ---
 
-Diese Seite zeigt, wie Sie einen Anbieter wie GitHub oder Ihr Unternehmenskonto hinzufügen, damit sich Personen ohne LeapMux-Passwort an Ihrem Hub anmelden. Der Solo-Modus hat ein einziges Konto und keine Anbieter.
+Diese Seite zeigt, wie Sie einen Anbieter wie GitHub oder Ihr Unternehmenskonto hinzufügen, damit sich Personen ohne LeapMux-Passwort an Ihrem Hub anmelden können. Der Solo-Modus hat ein einziges Konto und keine Anbieter.
 
 ## Bevor Sie beginnen {#before-you-start}
 
 - Der Hub hat eine Adresse mit HTTPS, und die Einstellung `public_url` enthält diese Adresse. Der Anbieter leitet Personen dorthin zurück. Siehe [Reverse-Proxy](/docs/self-hosting/reverse-proxy/).
-- Sie sind Administrator, und Ihr Befehl `leapmux` ist [mit Administratorberechtigungen angemeldet](/docs/self-hosting/admin-cli/#sign-in). Sie benötigen `admin:settings`. In den Einstellungen gibt es keine Seite für Anbieter.
+- Sie sind Administrator und haben sich über den Befehl `leapmux` [mit Administratorberechtigungen angemeldet](/docs/self-hosting/admin-cli/#sign-in). Sie benötigen `admin:settings`. In den Einstellungen gibt es keine Seite für Anbieter.
 - Sie können beim Anbieter eine Anwendung registrieren.
 
-**Entscheiden Sie, wer ein Konto erstellen kann.** Standardmäßig benötigt eine Person ein Konto, das bereits vorhanden ist. Wenn jede Person beim Anbieter ein neues Konto erhalten darf, öffnen Sie die Registrierung:
+**Entscheiden Sie, wer ein Konto erstellen kann.** Standardmäßig benötigt eine Person ein Konto, das bereits vorhanden ist. Wenn jede Person, die ein Konto beim Anbieter hat, ein neues Konto auf dem Hub erhalten darf, öffnen Sie die Registrierung:
 
 ```bash
 leapmux admin settings set signup_enabled true
@@ -26,7 +26,7 @@ Bei geschlossener Registrierung funktioniert ein Anbieter nur für Personen, die
 
 Der Anbieter benötigt die Callback-Adresse von LeapMux, und diese Adresse enthält eine ID, die LeapMux erstellt. Sie erstellen die Anwendung deshalb zuerst mit einer vorläufigen Callback-Adresse und korrigieren die Adresse am Ende.
 
-1. Registrieren Sie beim Anbieter eine Anwendung. Wählen Sie eine Webanwendung. Wenn das Formular eine Callback-Adresse verlangt, geben Sie vorläufig `https://hub.example.com/` ein.
+1. Registrieren Sie beim Anbieter eine Anwendung. Wählen Sie als Typ „Webanwendung“. Wenn das Formular eine Callback-Adresse verlangt, geben Sie vorläufig `https://hub.example.com/` ein.
 2. Kopieren Sie die Client-ID und das Client-Secret vom Anbieter.
 3. Fügen Sie Ihrem Hub den Anbieter mit dem Befehl für seinen Typ hinzu. Ersetzen Sie die Werte.
 
@@ -66,7 +66,7 @@ leapmux admin idp add --type oidc --name "Example SSO" \
    https://hub.example.com/auth/idp/<provider-id>/callback
    ```
 
-6. Öffnen Sie die Anmeldeseite Ihres Hubs in einem privaten Browserfenster. Sie zeigt eine Schaltfläche für den Anbieter. Klicken Sie darauf und melden Sie sich als eine Person an, die ein Konto auf dem Hub hat, oder als neue Person, wenn die Registrierung offen ist.
+6. Öffnen Sie die Anmeldeseite Ihres Hubs in einem privaten Browserfenster. Die Seite zeigt eine Schaltfläche für den Anbieter. Klicken Sie darauf und melden Sie sich als eine Person an, die ein Konto auf dem Hub hat, oder als neue Person, wenn die Registrierung offen ist.
 
 Der Anbieter funktioniert sofort, ohne einen Neustart des Hubs.
 
@@ -107,7 +107,7 @@ Die Seite [`leapmux admin idp add`](/docs/reference/commands/admin/#leapmux-admi
 Verwenden Sie `--trust-email=true` nur für einen Anbieter, der E-Mail-Adressen tatsächlich prüft, zum Beispiel für den Ihres eigenen Unternehmens. Bei einem Anbieter, der dies nicht tut oder bei dem jeder eine Organisation erstellen kann, kann eine fremde Person die Adresse einer anderen Person eintragen und in deren Konto gelangen.
 {{< /callout >}}
 
-Eine angemeldete Person kann in den Einstellungen keinen Anbieter hinzufügen. **Preferences → Account → Linked accounts** zeigt die Verknüpfungen und kann sie nur entfernen.
+Eine angemeldete Person kann in den Einstellungen keinen Anbieter hinzufügen. Unter **Preferences → Account → Linked accounts** werden die Verknüpfungen angezeigt und lassen sich nur entfernen.
 
 ## Anbieter verwalten {#manage-providers}
 
@@ -141,7 +141,7 @@ Dies löscht jede Verknüpfung zwischen einem Konto und dem Anbieter. Ein neuer 
 leapmux admin idp remove <provider-id>
 ```
 
-Der Hub verweigert dies, wenn sich eine Person auf keinem anderen Weg anmelden kann. Geben Sie jeder dieser Personen zuerst ein Passwort, mit [`leapmux admin user reset-password`](/docs/self-hosting/admin-cli/#reset-a-password). Mit `--force` entfernt der Befehl den Anbieter trotzdem. Diese Personen sind dann ausgesperrt, bis sie den Zugriff auf ihr Konto wiederherstellen oder Sie ihr Passwort zurücksetzen.
+Der Hub verweigert dies, wenn sich eine Person auf keinem anderen Weg anmelden kann. Legen Sie zuerst mit [`leapmux admin user reset-password`](/docs/self-hosting/admin-cli/#reset-a-password) für jede dieser Personen ein Passwort fest. Mit `--force` entfernt der Befehl den Anbieter trotzdem. Diese Personen sind dann ausgesperrt, bis sie den Zugriff auf ihr Konto wiederherstellen oder Sie ihr Passwort zurücksetzen.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

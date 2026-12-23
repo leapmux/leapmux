@@ -23,7 +23,7 @@ Jede Anleitung führt Sie von Anfang bis Ende durch eine Aufgabe. Wenn Sie noch 
 ## Automatisieren und betreiben {#automate-and-host}
 
 {{< cards >}}
-  {{< card link="/docs/guides/run-in-ci/" title="Agents aus der CI heraus starten" icon="refresh" subtitle="Bauen Sie auf Ihrem eigenen Rechner und lassen Sie einen Agent in einem CI-Job die Änderung prüfen." >}}
+  {{< card link="/docs/guides/run-in-ci/" title="Agents aus der CI heraus starten" icon="refresh" subtitle="Führen Sie Builds auf Ihrem eigenen Rechner aus und lassen Sie einen Agent in einem CI-Job die Änderung prüfen." >}}
   {{< card link="/docs/guides/host-a-hub/" title="Einen Hub auf Ihrem Server betreiben" icon="server" subtitle="Von einem leeren Linux-Server zu HTTPS, einem Administrator und zwei Workern." >}}
-  {{< card link="/docs/guides/build-an-app/" title="Eine App für LeapMux entwickeln" icon="code" subtitle="Registrieren Sie eine eigene App, holen Sie ein Token und führen Sie einen ersten Aufruf aus." >}}
+  {{< card link="/docs/guides/build-an-app/" title="Eine App für LeapMux entwickeln" icon="code" subtitle="Registrieren Sie eine eigene App, rufen Sie ein Token ab und führen Sie einen ersten Aufruf aus." >}}
 {{< /cards >}}

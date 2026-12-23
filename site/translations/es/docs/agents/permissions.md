@@ -1,6 +1,6 @@
 ---
 title: "Permisos y aprobaciones"
-description: "Conozca qué hace un agente nuevo sin preguntarle, haga que pregunte más o menos, y responda a sus solicitudes de aprobación, sus preguntas y sus planes."
+description: "Conozca qué hace un agente nuevo sin preguntarle, ajuste la frecuencia con que pregunta y responda a sus solicitudes de aprobación, sus preguntas y sus planes."
 type: docs
 weight: 4
 source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
@@ -14,7 +14,7 @@ Un worktree separa archivos. No es un sandbox (entorno aislado). Un agente se ej
 
 ## Qué puede hacer un agente nuevo {#what-a-new-agent-can-do}
 
-Un agente nuevo se inicia en uno de estos modos, a menos que usted elija otro. LeapMux nunca selecciona **Bypass permissions** por sí mismo. Aun así, dos agentes trabajan sin preguntar: Pi, siempre, y OpenCode, hasta que usted cambie **Permissions** a **Ask Before Changes** o escriba reglas que obliguen a preguntar.
+Un agente nuevo se inicia en uno de estos modos, a menos que usted elija otro. LeapMux nunca selecciona **Bypass permissions** automáticamente. Aun así, dos agentes trabajan sin preguntar: Pi, siempre, y OpenCode, hasta que usted cambie **Permissions** a **Ask Before Changes** o escriba reglas que obliguen a preguntar.
 
 {{< agent-start-modes >}}
 
@@ -22,7 +22,7 @@ Si su instalación de Claude Code o de GitHub Copilot rechaza el modo de esta ta
 
 ## Elegir cuánto pregunta el agente {#choose-how-much-the-agent-asks}
 
-Cada agente da sus propios nombres a sus modos. LeapMux añade dos accesos directos con el mismo nombre para todos los agentes que tienen un modo de ese tipo: **Smart permissions** y **Bypass permissions**.
+Cada agente da sus propios nombres a sus modos. LeapMux añade dos accesos directos, que se llaman igual en todos los agentes que tienen un modo de ese tipo: **Smart permissions** y **Bypass permissions**.
 
 | Opción | Qué se ejecuta sin preguntar | Cuándo usarla |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Cada agente da sus propios nombres a sus modos. LeapMux añade dos accesos direc
 
 ### Cambiar el modo {#change-the-mode}
 
-- **Antes del inicio:** Seleccione el modo debajo del cuadro de mensaje del launcher. Si no ve ningún modo allí, abra **More Agent Options** (**…**). Este menú también contiene **Smart permissions** y **Bypass permissions**.
+- **Antes del inicio:** Seleccione el modo debajo del campo de mensaje del launcher. Si no ve ningún modo allí, abra **More Agent Options** (**…**). Este menú también contiene **Smart permissions** y **Bypass permissions**.
 - **Durante una sesión:** Seleccione el modo en la barra de estado situada debajo del composer, o abra el menú **+**.
 - **Modo Plan:** Selecciónelo como los demás modos, o presione `Shift+Tab` en el composer. La combinación no funciona con Qoder CLI, Hermes ni Pi. En Hermes, escriba `/plan` y la tarea. Pi necesita una [extensión](/agents/pi/) para su comando `/plan`.
 
@@ -82,10 +82,10 @@ En el modo Plan, el agente escribe un plan y le pide su aprobación con **Plan r
    - **Smart** ya está seleccionado cuando el agente lo ofrece. En ese caso, la sesión continúa con **Smart permissions**.
    - **Bypass** ejecuta todo sin preguntar.
    - El signo menos (**Unchanged**) selecciona el modo que usa el agente después de un plan:
-     - Claude Code vuelve al modo anterior al plan, también cuando es **Bypass permissions**. Si se inició en el modo Plan, vuelve a **Default**, que le pregunta a usted.
-     - Codex y GitHub Copilot mantienen los permisos que tienen en ese momento, también cuando son **Bypass permissions**.
+     - Claude Code vuelve al modo anterior al plan, incluso cuando es **Bypass permissions**. Si se inició en el modo Plan, vuelve a **Default**, que le pregunta a usted.
+     - Codex y GitHub Copilot mantienen los permisos que tienen en ese momento, incluso cuando son **Bypass permissions**.
      - Qoder CLI usa **Accept Edits**, que modifica archivos sin preguntar.
-   - Grok Build, DeepSeek Harness y Pi no muestran esta elección. Continúan con los permisos que tienen en ese momento.
+   - Grok Build, DeepSeek Harness y Pi no muestran estas opciones. Continúan con los permisos que tienen en ese momento.
 3. Para iniciar el trabajo con un contexto vacío que contenga solo el plan, active **Clear Context**. El número situado al lado muestra qué parte del contexto está ocupada ahora.
 4. Haga clic en **Approve**. Para cambiar el plan, escriba en el composer qué es incorrecto y haga clic en **Send Feedback**. **Reject** rechaza el plan sin indicar un motivo. En ambos casos, el agente permanece en el modo Plan.
 
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-Un agente no puede aprobar sus propias solicitudes. Para las preguntas y los secretos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Este comando pide el secreto en una entrada que lo oculta, y rechaza un secreto escrito en el propio comando.
+Un agente no puede aprobar sus propias solicitudes. Para las preguntas y los secretos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Este comando pide el secreto de forma interactiva sin mostrarlo, y rechaza un secreto escrito en el propio comando.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

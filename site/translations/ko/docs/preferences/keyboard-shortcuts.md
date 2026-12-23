@@ -15,10 +15,10 @@ source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
 | --- | --- | --- |
 | 새 에이전트 열기 | `⌘N` | `Ctrl+N` |
 | 새 터미널 열기 | `⌘T` | `Ctrl+T` |
-| 어떤 탭에서든 빠르게 쓰는 셸 열기 또는 닫기 | ``⌃` `` | ``Ctrl+` `` |
+| 어느 탭에서든 바로 쓸 수 있는 셸 열기 또는 닫기 | ``⌃` `` | ``Ctrl+` `` |
 | 응답이 필요한 다음 탭으로 이동하기 | `⇧⌘A` | `Ctrl+Shift+A` |
 | 메시지 보내기(에이전트가 작업하는 동안에도 가능) | `⌘Enter` | `Ctrl+Enter` |
-| tile을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
+| Tile을 두 열로 나누기 | `⇧⌘\` | `Ctrl+Shift+\` |
 
 macOS에서 `⌘`는 Command, `⇧`는 Shift, `⌥`은 Option, `⌃`은 Control입니다.
 
@@ -68,7 +68,7 @@ composer의 **+** 메뉴에 있는 스위치 두 개로 이 키를 바꿀 수 �
 
 composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적용됩니다. 이 키는 일시 정지된 대기열을 재개합니다. 또한 에이전트가 지금 받을 수 있는 첫 번째 메시지를 진행 중인 턴에 넣습니다. 그 메시지에 **Steer**가 아니라 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer)가 표시되면, 이 키는 그 버튼과 같은 역할을 합니다.
 
-에이전트에 다시 로그인할 때까지 대기열이 기다리고 있으면, 같은 키가 **Recover Login** 대화 상자를 엽니다. 이 키는 대화 상자를 열기만 하며, 그 안의 어떤 작업도 확인하지 않습니다.
+에이전트에 다시 로그인할 때까지 대기열이 기다리고 있으면, 같은 키가 **Recover Login** 대화 상자를 엽니다. 이 키는 대화 상자를 열기만 하며, 그 안의 내용을 승인하지는 않습니다.
 
 ## 모든 기본 단축키 {#all-default-shortcuts}
 
@@ -89,8 +89,8 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)로 launcher를 엽니다. |
-| New Terminal | `⌘T` | `Ctrl+T` | 터미널에 대해 같은 일을 합니다. |
+| New Agent | `⌘N` | `Ctrl+N` | [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)가 선택된 상태로 launcher를 엽니다. |
+| New Terminal | `⌘T` | `Ctrl+T` | 같은 방식으로 터미널용 launcher를 엽니다. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | 새 브라우저 탭을 여는 양식을 엽니다. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` 또는 `⇧⌘N` | `Ctrl+Shift+T` 또는 `Ctrl+Shift+N` | |
@@ -98,7 +98,7 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 | Previous Tab | `⌘[` 또는 `⌘PageUp` | `Ctrl+[` 또는 `Ctrl+PageUp` | |
 | Next Tab | `⌘]` 또는 `⌘PageDown` | `Ctrl+]` 또는 `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | 모든 workspace를 검색합니다. 질문과 승인 요청이 먼저 나옵니다. |
-| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | 탭을 플로팅 창으로 옮기거나 기본 창으로 되돌립니다. |
+| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | 탭을 플로팅 창으로 옮기거나 메인 창으로 되돌립니다. |
 | Locate Active Tab | Unbound | Unbound | 현재 탭을 사이드바에서 보여 줍니다. |
 
 ### Launcher {#launcher}
@@ -108,11 +108,11 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
 | 탭 열기 | `⌘Enter` | `Ctrl+Enter` | |
-| launcher를 열어 둔 채 탭 열기 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 에이전트와 터미널에서 사용할 수 있습니다. 탭은 백그라운드에서 열립니다. |
+| Launcher를 열어 둔 채 탭 열기 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 에이전트와 터미널에서 사용할 수 있습니다. 탭은 백그라운드에서 열립니다. |
 | 터미널의 첫 명령에서 줄 바꾸기 | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab | `⌘R` 또는 `F5` | `Ctrl+R` 또는 `F5` | 컴퓨터, 에이전트, 모델, 브랜치, 파일을 새로 고칩니다. |
 | Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | 작은 tile의 launcher를 크게 만듭니다. |
-| launcher 닫기 | `Esc` | `Esc` | 입력한 내용이 있으면 LeapMux가 몇 초 동안 **Undo**를 표시합니다. |
+| Launcher 닫기 | `Esc` | `Esc` | 입력한 내용이 있으면 LeapMux가 몇 초 동안 **Undo**를 표시합니다. |
 
 ### 레이아웃과 보기 {#layout-and-view}
 
@@ -133,9 +133,9 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 | --- | --- | --- |
 | 탭 | `←`, `→`, `Home`, `End` | 포커스를 다른 탭으로 옮깁니다. `Enter`를 누르면 그 탭이 열립니다. |
 | 탭 | `Delete` | 탭을 닫습니다. |
-| workspace | `Space`, `→`, `←` | 탭 목록을 펼치거나 접습니다. |
-| workspace | `F2` | workspace의 이름을 바꿉니다. |
-| workspace | `Shift+F10` | workspace의 메뉴를 엽니다. |
+| Workspace | `Space`, `→`, `←` | 탭 목록을 펼치거나 접습니다. |
+| Workspace | `F2` | Workspace의 이름을 바꿉니다. |
+| Workspace | `Shift+F10` | Workspace의 메뉴를 엽니다. |
 
 ### 파일 {#files}
 
@@ -148,7 +148,7 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
-| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | composer가 비어 있을 때만 작동합니다. |
+| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Composer가 비어 있을 때만 작동합니다. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
 | Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 응답을 기다리거나, 중단되었거나, 실패한 턴입니다. |
@@ -187,7 +187,7 @@ composer가 비어 있는 동안 `⌘Enter` / `Ctrl+Enter`는 대기열에 적�
 | Open Web Inspector | `⌥⌘I` 또는 `F12` | `Ctrl+Alt+I` 또는 `F12` | |
 | Quit Application | `⌘Q` | `Ctrl+Q` | |
 
-### composer에서 텍스트 편집하기 {#text-editing-in-the-composer}
+### Composer에서 텍스트 편집하기 {#text-editing-in-the-composer}
 
 이 키는 바꿀 수 없습니다.
 
@@ -214,7 +214,7 @@ LeapMux는 새 단축키를 바로 저장하며, 계정의 모든 기기에 적�
 - **키를 하나 더 추가하려면:** 마지막 키 뒤의 **+**\ 를 클릭하고 새 조합을 누르세요. 명령의 다른 키는 그대로 남습니다.
 - **명령에 키가 두 개 있는 경우:** 키마다 버튼이 따로 있습니다. 새 키는 클릭한 키만 대신합니다.
 - **키를 제거하려면:** 옆의 **×**\ 를 클릭하세요. 명령의 다른 키는 남습니다. 키가 없는 명령에는 "Unbound"가 표시됩니다. 다시 키를 지정하려면 그 버튼을 클릭하세요.
-- **원래대로 되돌리려면:** 행의 **Reset**을 클릭하세요. 명령의 기본 키가 모두 돌아옵니다.
+- **원래대로 되돌리려면:** 행의 **Reset**을 클릭하세요. 명령의 기본 키가 모두 복원됩니다.
 - **다른 명령이 같은 조합을 쓰는 경우:** 두 명령의 [조건](#limit-a-shortcut-to-one-situation)이 같을 때만 LeapMux가 조합을 거부하고 그 명령을 표시합니다. 조건이 다르면 LeapMux가 조합을 받아들이며, 키를 눌렀을 때 여전히 다른 명령이 실행될 수 있습니다. 이 경우에는 다른 조합을 선택하세요.
 - **조합에 `⌘`, `Ctrl`, `⌥` / `Alt`, `⇧`가 모두 없는 경우:** 커서가 텍스트 필드에 있는 동안에는 작동하지 않습니다. `F1`부터 `F12`까지의 키는 텍스트 필드에서도 항상 작동합니다.
 
@@ -255,11 +255,11 @@ leapmux settings set keybindings '[
 | `dialogOpen` | 대화 상자가 열려 있는 동안 참 |
 | `sidebarVisible` | 왼쪽 사이드바가 열려 있는 동안 참 |
 | `draftTabActive` | 현재 탭이 launcher인 동안 참 |
-| `launcherExpandable` | launcher가 더 큰 보기를 열 수 있는 동안 참 |
+| `launcherExpandable` | Launcher가 더 큰 보기를 열 수 있는 동안 참 |
 | `inputFocused` | 커서가 텍스트 필드에 있는 동안 참 |
 | `editorFocused` | 커서가 Markdown 편집기에 있는 동안 참 |
 | `chatInputFocused` | 커서가 composer에 있는 동안 참 |
-| `chatInputEmpty` | composer가 비어 있는 동안 참 |
+| `chatInputEmpty` | Composer가 비어 있는 동안 참 |
 | `terminalFocused` | 터미널에 포커스가 있는 동안 참 |
 | `browserFocused` | 브라우저 탭의 페이지에 포커스가 있는 동안 참 |
 | `browserPaneFocused` | 도구 모음 등 브라우저 탭의 어느 부분에든 포커스가 있는 동안 참 |
@@ -289,5 +289,5 @@ leapmux settings set keybindings '[
 ## 관련 문서 {#related}
 
 - [환경설정](/docs/preferences/settings/)에는 다른 모든 설정이 나와 있습니다.
-- [메시지 대기, 예약, 작업 중 지시](/docs/agents/input-queue/)에서는 에이전트가 작업하는 동안 메시지가 어떻게 처리되는지 설명합니다.
+- [메시지 대기열, 예약, 작업 중 지시](/docs/agents/input-queue/)에서는 에이전트가 작업하는 동안 메시지가 어떻게 처리되는지 설명합니다.
 - [터미널](/docs/workspace/terminals/)에서는 Quake 터미널을 설명합니다.

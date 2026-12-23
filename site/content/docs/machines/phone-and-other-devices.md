@@ -82,4 +82,4 @@ Open **Preferences → Administration → Network Access** again. Click **×** b
 
 - [What Stops and What Keeps Running](/docs/machines/keep-agents-running/): keep the agents running while you are away.
 - [Permissions and Approvals](/docs/agents/permissions/): answer the questions of an agent.
-- [Trust Model](/docs/security/trust-model/): who can control a LeapMux without a password.
+- [Trust Model](/docs/security/trust-model/): who can control LeapMux without entering a password.

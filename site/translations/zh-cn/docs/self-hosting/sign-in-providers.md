@@ -10,9 +10,9 @@ source_blob: cb67998902dc594c17e8db3ac290a8987c4c4df2
 
 ## 开始之前 {#before-you-start}
 
-- Hub 具有使用 HTTPS 的地址，并且 `public_url` 设置包含该地址。提供方会将用户重定向回该地址。请参阅[反向代理](/docs/self-hosting/reverse-proxy/)。
+- Hub 具有使用 HTTPS 的地址，并且 `public_url` 设置的值就是该地址。提供方会将用户重定向回该地址。请参阅[反向代理](/docs/self-hosting/reverse-proxy/)。
 - 您是管理员，并且您的 `leapmux` 命令已[以管理员权限登录](/docs/self-hosting/admin-cli/#sign-in)。您需要 `admin:settings` 权限。偏好设置中没有用于管理提供方的页面。
-- 您可以在提供方处注册应用程序。
+- 您能够在提供方处注册应用程序。
 
 **决定谁可以创建账户。**\ 默认情况下，用户需要一个已存在的账户。如果允许提供方的每个用户创建新账户，请开放账户注册：
 
@@ -20,7 +20,7 @@ source_blob: cb67998902dc594c17e8db3ac290a8987c4c4df2
 leapmux admin settings set signup_enabled true
 ```
 
-账户注册关闭时，只有已经拥有账户，并且该账户具有相同的已验证电子邮件地址的用户，才能通过提供方登录。请参阅[账户与电子邮件地址](#accounts-and-email-addresses)。
+账户注册关闭时，只有已有账户，且账户的已验证电子邮件地址与提供方处的地址相同的用户，才能通过提供方登录。请参阅[账户与电子邮件地址](#accounts-and-email-addresses)。
 
 ## 添加提供方 {#add-a-provider}
 
@@ -66,7 +66,7 @@ leapmux admin idp add --type oidc --name "Example SSO" \
    https://hub.example.com/auth/idp/<provider-id>/callback
    ```
 
-6. 在浏览器的隐私窗口中打开您的 Hub 的登录页面。页面会显示该提供方的按钮。点击该按钮，并以在 Hub 上拥有账户的用户身份登录。如果账户注册已开放，也可以以新用户身份登录。
+6. 在浏览器的隐私窗口中打开您的 Hub 的登录页面。页面会显示该提供方的按钮。点击该按钮，并以在 Hub 上拥有账户的用户身份登录。如果账户注册已开放，也可以作为新用户登录。
 
 提供方会立即生效，无需重启 Hub。
 
@@ -83,7 +83,7 @@ leapmux admin idp add --type oidc --name "Example SSO" \
 
 可以添加同一类型的多个提供方。每个提供方都有自己的 ID、按钮和回调地址。如果设置 `--scopes`，请保留用于电子邮件地址的作用域。
 
-如果没有已验证的电子邮件地址，Hub 会拒绝登录。因此，OpenID Connect 提供方必须发送值为 `true` 的声明 `email_verified`，即使使用 `--trust-email=false` 也是如此。并非所有公司提供方都会发送此声明，因此请先进行检查。
+如果没有已验证的电子邮件地址，Hub 会拒绝登录。因此，OpenID Connect 提供方必须发送值为 `true` 的声明 `email_verified`，即使使用 `--trust-email=false` 也是如此。并非所有公司提供方都会发送此声明，因此请先确认这一点。
 
 [`leapmux admin idp add`](/docs/reference/commands/admin/#leapmux-admin-idp-add) 列出了所有标志。
 
@@ -104,7 +104,7 @@ leapmux admin idp add --type oidc --name "Example SSO" \
 | 新用户，且账户注册已关闭 | Hub 拒绝登录。 | Hub 拒绝登录。 |
 
 {{< callout type="warning" >}}
-仅对确实会验证电子邮件地址的提供方使用 `--trust-email=true`，例如您自己公司的提供方。如果提供方不进行验证，或者任何人都可以在其中创建组织，陌生人就可以填写他人的地址并进入该账户。
+仅对确实会验证电子邮件地址的提供方使用 `--trust-email=true`，例如您自己公司的提供方。如果提供方不进行验证，或者任何人都可以在其中创建组织，陌生人就可以填写他人的地址并进入此人的账户。
 {{< /callout >}}
 
 已登录的用户无法在偏好设置中添加提供方。**Preferences → Account → Linked accounts** 会显示各项关联，并且只能移除它们。
@@ -177,9 +177,9 @@ curl https://login.example.com/.well-known/openid-configuration
 
 缺少用于电子邮件地址的作用域，或者提供方未报告该用户的已验证地址。对于 GitHub，请保留 `user:email`；对于其他类型，请保留 `openid email`。OpenID Connect 提供方还必须发送值为 `true` 的声明 `email_verified`。
 
-### “通过 Apple 登录”在几个月后停止工作 {#sign-in-with-apple-stopped-after-some-months}
+### “通过 Apple 登录”在几个月后失效 {#sign-in-with-apple-stopped-after-some-months}
 
-客户端密钥已过期。请签署新的令牌，然后[更换密钥](#replace-a-client-secret)。
+客户端密钥已过期。请签发新的令牌，然后[更换密钥](#replace-a-client-secret)。
 
 ### 更改加密密钥后，所有通过提供方进行的登录都失败 {#every-sign-in-with-a-provider-fails-after-a-change-of-the-encryption-key}
 
@@ -188,5 +188,5 @@ curl https://login.example.com/.well-known/openid-configuration
 ## 相关页面 {#related}
 
 - [账户与已连接的应用](/docs/preferences/account/)从用户的角度介绍登录。
-- [管理运行中的 Hub](/docs/self-hosting/admin-cli/)提供用于管理账户和设置的命令。
+- [管理运行中的 Hub](/docs/self-hosting/admin-cli/) 提供用于管理账户和设置的命令。
 - [应用授权](/docs/self-hosting/app-authorization/)介绍相反的方向，即由程序使用您的 Hub 上的账户。

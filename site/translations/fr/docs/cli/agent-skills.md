@@ -10,7 +10,7 @@ Avec les Agent Skills, un agent peut faire dans LeapMux ce que vous faites vous-
 
 ## Ce que vous pouvez demander {#what-you-can-ask-for}
 
-Suivez d’abord la section [Installer les skills](#install-the-skills). Envoyez ensuite un message comme ceux-ci à un agent dans LeapMux :
+Commencez par [installer les skills](#install-the-skills). Envoyez ensuite un message comme ceux-ci à un agent dans LeapMux :
 
 | Je veux | Message à envoyer | Ce qui se passe |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Suivez d’abord la section [Installer les skills](#install-the-skills). Envoyez
 | Demander un deuxième avis | `/leapmux-review Review the change on this branch against main` | Un agent d’un autre fournisseur lit la modification. Votre agent vérifie chaque problème signalé. |
 | Trancher une question difficile | `/leapmux-council Why does this test fail only on Linux?` | Plusieurs agents examinent la question en même temps. Votre agent confronte leurs réponses au code. |
 | Continuer avec un autre agent | `/leapmux-handoff --provider codex Finish the tests` | Un nouvel agent s’ouvre avec un résumé du travail, et votre agent s’arrête. |
-| Conserver un plan, un rapport ou une maquette | `/leapmux-artifacts Write a migration plan` | Le résultat s’ouvre en tant qu’[artifact](/docs/workspace/artifacts/), avec ses versions. |
+| Conserver un plan, un rapport ou une maquette | `/leapmux-artifacts Write a migration plan` | Le résultat s’ouvre en tant qu’[artifact](/docs/workspace/artifacts/) avec gestion des versions. |
 | Apprendre ou réparer quelque chose dans LeapMux | `/leapmux-help Why is my machine offline?` | Votre agent lit cette documentation et effectue des vérifications qui ne modifient rien. |
 
 Le septième skill, `leapmux`, explique la commande `leapmux`. Les autres s’appuient sur lui, et un agent le lit aussi lorsque vous demandez autre chose, par exemple « Ouvrez un terminal et démarrez le serveur de développement ».
@@ -50,7 +50,7 @@ leapmux skill install --all --scope project
 leapmux skill install --all --worker name:build-box --auto-sync
 ```
 
-À son démarrage, LeapMux met à jour les copies de votre dossier personnel lorsque l’interrupteur **Coding agents** est activé pour la machine, ou lorsque vous les avez installées avec `--worker` et `--auto-sync`. Dans tous les autres cas, et toujours pour un dépôt, exécutez de nouveau la commande après une mise à jour de LeapMux. `leapmux skill status` indique quelles copies ne sont plus à jour.
+À son démarrage, LeapMux met à jour les copies situées dans votre dossier personnel lorsque l’interrupteur **Coding agents** est activé pour la machine, ou lorsque vous les avez installées avec `--worker` et `--auto-sync`. Dans tous les autres cas, et toujours pour un dépôt, exécutez de nouveau la commande après une mise à jour de LeapMux. `leapmux skill status` indique quelles copies ne sont plus à jour.
 
 ### Emplacement des skills {#where-the-skills-go}
 
@@ -71,7 +71,7 @@ Avec `--scope project`, les dossiers se trouvent dans le dépôt, par exemple `.
 
 ## Modifier un skill {#change-a-skill}
 
-Vous pouvez modifier les fichiers installés. LeapMux ne remplace pas un fichier que vous avez modifié. Il ne le met donc pas non plus à jour.
+Vous pouvez modifier les fichiers installés. LeapMux ne remplace pas les fichiers que vous avez modifiés. Il ne les met donc pas non plus à jour.
 
 - Pour comparer votre copie avec l’original, exécutez `leapmux skill diff leapmux-review`. Dans l’application, ouvrez la ligne de la machine dans **Developer Tools**, puis choisissez **View Diff**.
 - Pour revenir à l’original, choisissez **Reset to Bundled** dans l’application, ou exécutez `leapmux skill install leapmux-review --force`. L’application enregistre d’abord une sauvegarde de votre copie.
@@ -98,5 +98,5 @@ Un agent qui ne dispose pas des skills peut lire la documentation au format Mark
 ## Pages associées {#related}
 
 - [Utiliser la ligne de commande](/docs/cli/cli-guide/) : la commande que les skills utilisent.
-- [Commandes dans un onglet](/docs/cli/inside-a-tab/) : ce qu’un agent peut faire et ne pas faire dans un onglet.
+- [Commandes dans un onglet](/docs/cli/inside-a-tab/) : ce qu’un agent peut et ne peut pas faire dans un onglet.
 - [Commandes relatives aux skills](/docs/reference/commands/devtools/) : toutes les options de `leapmux skill`.

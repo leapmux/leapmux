@@ -35,18 +35,18 @@ source_blob: 91c90e5380e0cfee897deefd32b744e56a11bb88
 | 操作 | 停止的項目 | 繼續的方式 |
 | --- | --- | --- |
 | **Interrupt** | 目前的回合。代理程式的佇列會暫停。 | 按一下 composer 上方的 **Resume** |
-| **Pause Queue** | 無。新訊息會等待。 | 按一下 **Resume Queue** |
+| **Pause Queue** | 無。新訊息會留在佇列中等待。 | 按一下 **Resume Queue** |
 | 切換至其他分頁或 workspace | 無 | |
 | 關閉代理程式分頁 | 該代理程式 | 在分頁的選單中選取 **Reopen Closed Tab** |
 | 關閉終端機分頁 | Shell 及其命令 | 重新開啟的分頁會啟動新的 shell |
 | 封存 workspace | 其中所有的代理程式與終端機 | 取消封存後，其中的代理程式會重新啟動 |
 | 刪除 workspace | 其中的所有項目，而且無法恢復。檔案會保留在磁碟上。 | 此操作無法復原 |
 | **Restart Worker…** | 該機器上的所有項目 | 代理程式會自動重新啟動 |
-| **Stop Worker…** | 該機器上的所有項目 | [重新啟動 Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
+| **Stop Worker…** | 該機器上的所有項目 | [再次啟動 Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
 
 如果在您關閉分頁，或是封存或刪除 workspace 時，機器處於離線狀態，受影響的代理程式與終端機會在機器重新連線時停止。
 
-關閉分頁時，也可能會詢問如何處理其 worktree。請參閱[關閉與刪除 worktree](/docs/workspace/close-and-delete-worktrees/)。
+關閉分頁時，LeapMux 也可能會詢問您如何處理其 worktree。請參閱[關閉與刪除 worktree](/docs/workspace/close-and-delete-worktrees/)。
 
 ## 停止後會恢復的內容 {#what-comes-back-after-a-stop}
 
@@ -54,11 +54,11 @@ LeapMux 重新啟動時，會恢復您的工作：
 
 - **Workspace 與版面配置：**\ 所有 workspace、分頁與分割都會恢復。
 - **代理程式：**\ 每個代理程式都會重新啟動，並繼續相同的對話。
-- **中斷的回合：**\ LeapMux 不會重複執行該回合，而且會暫停該代理程式的佇列。按一下 composer 上方的 **Resume**，然後傳送訊息，例如「Continue where you stopped」（從停止的地方繼續）。
+- **中斷的回合：**\ LeapMux 不會重複執行該回合，而且會暫停該代理程式的佇列。按一下 composer 上方的 **Resume**，然後傳送訊息，例如「從上次停止的地方繼續」。
 - **佇列中的訊息：**\ 訊息會保留在代理程式的佇列中。您先前暫停的佇列會維持暫停。
 - **終端機：**\ 分頁會顯示最後的畫面。按 `Enter` 即可啟動新的 shell。LeapMux 不會再次執行先前的命令。
-- **瀏覽器分頁：**\ 當您使用該分頁時，會再次開啟最後的位址。其他頁面與登入狀態都會消失。如果該機器上的瀏覽器分頁 15 分鐘都沒有人使用，也會發生相同的情況。請參閱[瀏覽器分頁](/docs/workspace/browser/)。
-- **檔案：**\ 停止不會變更任何檔案。代理程式的工作成果會保留在其資料夾或 worktree 中。
+- **瀏覽器分頁：**\ 當您使用該分頁時，會再次開啟最後的網址。其他頁面與登入狀態都會消失。如果該機器上的瀏覽器分頁 15 分鐘都沒有人使用，也會發生相同的情況。請參閱[瀏覽器分頁](/docs/workspace/browser/)。
+- **檔案：**\ LeapMux 停止時，不會變更任何檔案。代理程式的工作成果會保留在其資料夾或 worktree 中。
 
 如果代理程式上一次啟動失敗，LeapMux 就不會啟動該代理程式。代理程式的分頁會顯示錯誤。請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
 
@@ -79,7 +79,7 @@ LeapMux 重新啟動時，會恢復您的工作：
 
 ## 使用 `leapmux up` 讓代理程式持續執行 {#keep-agents-running-with-leapmux-up}
 
-如果代理程式必須在應用程式未開啟時執行，請使用此方式，例如在網頁瀏覽器、手機或命令列中工作時。`leapmux up` 會將 LeapMux 作為作業系統的背景服務執行。此方式需要 `leapmux` 命令。請參閱[安裝 LeapMux](/docs/getting-started/installation/)。
+如果代理程式必須在應用程式未開啟時執行（例如您在網頁瀏覽器、手機或命令列中工作時），請使用此方式。`leapmux up` 會將 LeapMux 作為作業系統的背景服務執行。此方式需要 `leapmux` 命令。請參閱[安裝 LeapMux](/docs/getting-started/installation/)。
 
 1. 結束 LeapMux Desktop。Solo 模式的應用程式與服務使用相同的資料，因此同一時間只能執行其中之一。如果應用程式已開啟，`leapmux up` 會失敗，並顯示「the data directory is in use by another instance」。
 2. 啟動服務：
@@ -112,7 +112,7 @@ leapmux daemon solo disable
 在下列情況下，LeapMux 會讓電腦保持喚醒：
 
 - **代理程式正在工作：**\ 在回合期間，以及代理程式的子代理程式或背景命令執行期間。長時間執行但沒有輸出任何內容的建置也適用。
-- **終端機處於作用中：**\ 終端機中的程式輸出內容時，或您輸入內容時。
+- **終端機處於作用中狀態：**\ 終端機中的程式輸出內容時，或您輸入內容時。
 
 上述工作的最後一項結束約 1 分鐘後，電腦就可以再次進入睡眠。
 
@@ -143,5 +143,5 @@ LeapMux 不設時間限制。不會自行結束的背景命令（例如開發伺
 ## 相關頁面 {#related}
 
 - [使用手機或其他電腦](/docs/machines/phone-and-other-devices/)：在代理程式執行時查看其狀況。
-- [訊息的排隊、排程與引導](/docs/agents/input-queue/)：等待中的訊息會如何處理。
+- [訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)：等待中的訊息會如何處理。
 - [疑難排解](/docs/troubleshooting/)：代理程式或分頁沒有恢復時的處理方式。

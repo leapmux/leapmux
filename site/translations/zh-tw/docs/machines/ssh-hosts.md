@@ -1,6 +1,6 @@
 ---
 title: "透過 SSH 新增機器"
-description: "在可以透過 ssh 連線的 Linux 或 Mac 機器上執行代理程式與終端機。LeapMux 會將自己的程式複製到該機器，因此不需要事先安裝任何項目。"
+description: "在可以透過 ssh 連線的 Linux 或 Mac 機器上執行代理程式與終端機。LeapMux 會將自己的程式複製到該機器，因此不需要事先安裝任何軟體。"
 type: docs
 weight: 3
 source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
@@ -10,14 +10,14 @@ source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
 
 LeapMux 會使用您自己電腦上的 `ssh` 命令、`~/.ssh/config` 檔案與 SSH 金鑰。之後，代理程式、終端機、檔案與 Git worktree 在該機器上的運作方式，就與在您自己的電腦上相同。您的電腦睡眠時，代理程式仍會在該機器上繼續執行。
 
-{{< video-clip src="remote-workers-ssh" alt="動畫示範：側邊欄中有一個現有的主動向外連線的 Worker，接著開啟 Connect SSH Host，從 SSH 設定中選取一台 Linux 機器，核對其 SHA-256 指紋，觀看 LeapMux 在該機器上傳並啟動 Worker，最後在該機器上開啟終端機，執行 uname 與 git status" caption="從 SSH 設定中選取機器、檢查其金鑰，並在該機器上開啟終端機。" >}}
+{{< video-clip src="remote-workers-ssh" alt="動畫示範：側邊欄中有一個現有的主動向外連線的 Worker，接著開啟 Connect SSH Host，從 SSH 設定中選取一台 Linux 機器，核對其 SHA-256 指紋，觀看 LeapMux 將 Worker 上傳至該機器並啟動，最後在該機器上開啟終端機，執行 uname 與 git status" caption="從 SSH 設定中選取機器、檢查其金鑰，並在該機器上開啟終端機。" >}}
 
 ## 開始之前 {#before-you-start}
 
 - LeapMux 正在您的電腦上執行，可以是 Solo 模式的 LeapMux Desktop，或 `leapmux up`。如果採用其他部署方式，請參閱[選擇執行 ssh 的機器](#choose-the-machine-that-runs-ssh)。
 - `ssh <machine>` 可以在您電腦的終端機中使用。也可以使用 `~/.ssh/config` 中的跳板主機。
-- 該機器執行 Linux（`amd64` 或 `arm64`）或 Apple 晶片 上的 macOS。如果是 Windows，或無法使用 `ssh` 連線的機器，請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/)。
-- 該機器已安裝您的編碼代理程式，例如 `claude` 或 `codex`，且您已在該機器上登入。
+- 該機器執行 Linux（`amd64` 或 `arm64`）或 Apple 晶片上的 macOS。如果是 Windows，或無法使用 `ssh` 連線的機器，請參閱[新增無法透過 SSH 存取的機器](/docs/machines/outbound-worker/)。
+- 該機器已安裝您的程式開發代理程式，例如 `claude` 或 `codex`，且您已在該機器上登入該代理程式。
 
 ## 連接機器 {#connect-the-machine}
 
@@ -33,7 +33,7 @@ LeapMux 會使用您自己電腦上的 `ssh` 命令、`~/.ssh/config` 檔案與 
 
 ### 測試連線 {#test-the-connection}
 
-按一下 **Test Connection**。LeapMux 會顯示該機器的作業系統，以及找到的編碼代理程式。
+按一下 **Test Connection**。LeapMux 會顯示該機器的作業系統，以及找到的程式開發代理程式。
 
 {{< screenshot src="ssh-host-dialog" alt="Connect SSH Host 對話方塊，包含 SSH 設定中的兩台機器、已選取的機器 ml-train，以及綠色的測試結果，其中顯示 linux amd64 與偵測到的代理程式 agy、claude 與 codex" caption="測試會顯示作業系統與 LeapMux 找到的代理程式。" >}}
 
@@ -61,15 +61,15 @@ LeapMux 會使用您自己電腦上的 `ssh` 命令、`~/.ssh/config` 檔案與 
 - 密碼片語的 **Until LeapMux quits**，或密碼的 **This session**：LeapMux 會保留在記憶體中。根據預設，LeapMux 會在 12 小時後清除，或在 4 小時未使用後清除。
 - **作業系統的密碼儲存區**，例如 macOS 鑰匙圈（Keychain）：LeapMux 會一直保留，直到您刪除為止。若要刪除密碼，請在機器的選單中選取 **Forget Saved Password**。此操作不會刪除已儲存的密碼片語。若要刪除密碼片語，請開啟密碼儲存區，並移除 `LeapMux SSH Credentials` 中帳號以 `key-v1` 開頭的項目。
 
-LeapMux 絕不會提議儲存一次性代碼或 PIN。若要變更這兩個時間，或關閉詢問，請開啟 [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)。
+LeapMux 絕不會提示您儲存一次性代碼或 PIN。若要變更這兩個時間，或停用這些詢問，請開啟 [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)。
 
-使用 `leapmux up` 或 `leapmux` 命令時，LeapMux 一律不會詢問。此時您需要一把不必詢問即可使用的金鑰，例如透過 `ssh-agent`。下列命令必須在執行 `ssh` 的電腦上成功：
+使用 `leapmux up` 或 `leapmux` 命令時，LeapMux 一律不會詢問。此時您需要一把無需互動即可使用的金鑰，例如透過 `ssh-agent`。下列命令必須在執行 `ssh` 的電腦上成功：
 
 ```bash
 ssh -o BatchMode=yes <machine> true
 ```
 
-LeapMux 也會使用您系統或密碼管理工具的 SSH agent。如需 LeapMux 如何保護這些機密資訊的說明，請參閱[信任模型](/docs/security/trust-model/)。
+LeapMux 也會使用您系統或密碼管理工具的 SSH agent。若要了解 LeapMux 如何保護這些機密資訊，請參閱[信任模型](/docs/security/trust-model/)。
 
 ## 重新連線 {#reconnect}
 
@@ -153,13 +153,13 @@ leapmux ssh disconnect gpu-box
 
 ### 機器無法執行程式 {#the-machine-cannot-run-the-program}
 
-部分機器會使用掛載選項 `noexec`，封鎖主目錄中的程式。請在[進階選項](/docs/machines/ssh-options/#advanced-options)的 **Remote dir** 中選擇其他資料夾。您也可以自行在該機器上安裝 `leapmux`，並在第一次連線之前，將[程式來源](/docs/machines/ssh-options/#binary-source)設為 **Existing**。
+部分機器會使用掛載選項 `noexec`，封鎖家目錄中的程式。請在[進階選項](/docs/machines/ssh-options/#advanced-options)的 **Remote dir** 中選擇其他資料夾。您也可以自行在該機器上安裝 `leapmux`，並在第一次連線之前，將[程式來源](/docs/machines/ssh-options/#binary-source)設為 **Existing**。
 
 ### Reset SSH Worker registration?（重設 SSH Worker 註冊？） {#reset-ssh-worker-registration}
 
 LeapMux 已連線至該機器，但 Hub 不再認得該機器。例如，從舊備份還原 Hub 之後就會發生這種情況。
 
-重設會結束該機器上的代理程式與 shell、刪除其舊的註冊，然後重新註冊。請先確認對話方塊顯示的是正確的機器，且您使用的是正確的 Hub。接著按一下 **Reset Registration** 並確認。如果您不確定，請按一下 **Cancel**。
+重設會結束該機器上的代理程式與 shell、刪除其舊的註冊資訊，然後重新註冊。請先確認對話方塊顯示的是正確的機器，且您使用的是正確的 Hub。接著按一下 **Reset Registration** 並確認。如果您不確定，請按一下 **Cancel**。
 
 如需更多錯誤的說明，請參閱[解決機器與網路問題](/docs/troubleshooting/workers-and-network/)。
 

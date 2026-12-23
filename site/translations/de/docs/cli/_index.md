@@ -12,7 +12,7 @@ Mit dem Befehl `leapmux` erledigen Sie in einer Shell, was Sie sonst in der App 
 
 {{< cards >}}
   {{< card link="/docs/cli/cli-guide/" title="Die Befehlszeile verwenden" icon="terminal" subtitle="Installieren Sie den Befehl, melden Sie sich an, führen Sie Ihre ersten Befehle aus und lesen Sie die Ausgabe." >}}
-  {{< card link="/docs/cli/developer-tools/" title="Entwicklertools einrichten" icon="adjustments" subtitle="Installieren Sie den Befehl, seine Vervollständigung und die Skills auf jedem Rechner." >}}
+  {{< card link="/docs/cli/developer-tools/" title="Entwicklertools einrichten" icon="adjustments" subtitle="Installieren Sie den Befehl, seine Shell-Vervollständigung und die Skills auf jedem Rechner." >}}
   {{< card link="/docs/cli/waits-and-events/" title="Auf Agents, Terminals und Ereignisse warten" icon="refresh" subtitle="Setzen Sie ein Skript fort, sobald ein Agent bereit ist, rufen Sie eine Antwort als JSON ab und reagieren Sie auf Ereignisse." >}}
   {{< card link="/docs/cli/remote-commands/" title="Befehle auf einem anderen Rechner ausführen" icon="server" subtitle="Führen Sie ein Programm aus, kopieren Sie Dateien und verwenden Sie einen Rechner über SSH." >}}
   {{< card link="/docs/cli/inside-a-tab/" title="Befehle in einem Tab" icon="template" subtitle="Was ein Tab einem Befehl bereitstellt und wohin temporäre Dateien gehören." >}}
