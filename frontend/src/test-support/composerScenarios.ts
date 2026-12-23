@@ -107,6 +107,8 @@ export const FORMATS: ComposerScenario[] = [
   { keys: '~~취소(x)~~는', outline: 'p(s(취소(x))는)', sent: '~~취소(x)~~는' },
   { keys: '日本**太字（ふとじ）**です', outline: 'p(日本b(太字（ふとじ）)です)', sent: '日本**太字（ふとじ）**です' },
   { keys: '**「引用」**です', outline: 'p(b(「引用」)です)', sent: '**「引用」**です' },
+  { keys: '이것은**(중요)**합니다', outline: 'p(이것은b((중요))합니다)', sent: '이것은**(중요)**합니다' },
+  { keys: '이것은~~(취소)~~합니다', outline: 'p(이것은s((취소))합니다)', sent: '이것은~~(취소)~~합니다' },
   { keys: '~~gone~~ x', outline: 'p(s(gone) x)', sent: '~~gone~~ x' },
   { keys: '`a_b` x', outline: 'p(c(a_b) x)', sent: '`a_b` x' },
   { keys: '`find -name **a**` x', outline: 'p(c(find -name **a**) x)', sent: '`find -name **a**` x' },

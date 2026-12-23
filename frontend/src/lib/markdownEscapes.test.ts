@@ -35,7 +35,7 @@ describe('writeAsTyped', () => {
     ['a dunder name', '\\_\\_init\\_\\_.py', '__init__.py'],
     ['paths after a colon', '-v \\~/a:\\~/b', '-v ~/a:~/b'],
     ['an image', '\\![a](b)', '![a](b)'],
-    ['a format before a letter', '**굵게(bold)**&#xC740; 좋다', '**굵게(bold)**은 좋다'],
+    ['a format before a letter', '**a(b)**&#x63; d', '**a(b)**c d'],
     ['a glob list', 'src/\\*.ts,\\*.js', 'src/*.ts,*.js'],
   ])('sends the delimiters around %s as typed', (_name, markdown, expected) => {
     expect(writeAsTyped(markdown)).toBe(expected)

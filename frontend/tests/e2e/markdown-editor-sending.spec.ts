@@ -3,7 +3,7 @@ import type { ModelScript } from './helpers/modelScriptFixture'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { clearComposer, composerOutline, copyFromComposer, typeKeys } from './helpers/composerScenarios'
-import { composerEditor, expectSettingsChip, focusComposer, openPlusMenu, PLATFORM_MOD, userBubbles, waitForAgentIdle, waitForSettingsIdle } from './helpers/ui'
+import { assistantBubbles, composerEditor, expectSettingsChip, focusComposer, openPlusMenu, PLATFORM_MOD, userBubbles, waitForAgentIdle, waitForSettingsIdle } from './helpers/ui'
 
 /** Send what the composer holds with `chord`, and return the request that reaches the model, as JSON. */
 async function sendToModel(page: Page, modelScript: ModelScript, chord = `${PLATFORM_MOD}+Enter`): Promise<string> {
@@ -35,6 +35,28 @@ test.describe('Composer sending', () => {
     expect(request).toContain(inJson(lines.join('\n\n')))
     await expect(userBubbles(page).first()).toContainText('cp ~/a ~/b && ls src/**/*.ts')
     await expect(userBubbles(page).first()).toContainText('arr[0] as Vec<T>')
+  })
+
+  test('shows a format beside a Korean letter in the message and in the answer', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const editor = await focusComposer(page)
+    const line = '**굵게(bold)**은 좋고 ~~취소(x)~~는 싫다'
+    await page.keyboard.type(modelScript.prompt('Read this:'))
+    await page.keyboard.press('Enter')
+    await page.keyboard.type(line)
+    await expect.poll(() => composerOutline(editor)).toContain('p(b(굵게(bold))은 좋고 s(취소(x))는 싫다)')
+
+    const step = await modelScript.queue({ text: '**"인용"**이라고 했고 **「引用」**です' })
+    await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
+    const { body } = await modelScript.requestAt(step)
+    expect(JSON.stringify(body)).toContain(inJson(line))
+
+    const message = userBubbles(page).filter({ hasText: 'Read this:' })
+    await expect(message.locator('strong')).toHaveText('굵게(bold)')
+    await expect(message.locator('del')).toHaveText('취소(x)')
+    const answer = assistantBubbles(page).filter({ hasText: '이라고 했고' })
+    await expect(answer.locator('strong')).toHaveText(['"인용"', '「引用」'])
+    await expect(answer).not.toContainText('**')
   })
 
   test('sends lists, line breaks, and code blocks in the typed form', async ({ page, authenticatedWorkspace, modelScript }) => {

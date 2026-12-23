@@ -1,9 +1,9 @@
 import type { EditorView } from '@milkdown/prose/view'
-import { editorViewCtx } from '@milkdown/core'
+import { editorViewCtx, serializerCtx } from '@milkdown/core'
 import { TextSelection } from '@milkdown/prose/state'
 import { onTestFinished } from 'vitest'
 import { buildEditor } from '~/components/chat/markdownEditor/editorSetup'
-import { exportMarkdown } from '~/lib/editor/documentMarkdown'
+import { exportMarkdown, serializeEditorDocument } from '~/lib/editor/documentMarkdown'
 import { composerOutlineOf } from './composerOutline'
 import { composerSteps } from './composerScenarios'
 
@@ -15,17 +15,19 @@ export interface TestComposer {
   outline: () => string
   /** The text that a send submits. */
   sent: () => string
+  /** The text that a draft saves. */
+  draft: () => string
   /** Replace the document with an empty paragraph. */
   clear: () => void
 }
 
-/** The composer with all of its plugins and rules. It goes away with the test. */
-export async function makeComposer(): Promise<TestComposer> {
+/** The composer with all of its plugins and rules, and `initialContent` in it. It goes away with the test. */
+export async function makeComposer(initialContent = ''): Promise<TestComposer> {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const editor = await buildEditor({
     editorRoot: host,
-    initialContent: '',
+    initialContent,
     pluginRefs: {
       getDisabled: () => false,
       getEnterMode: () => 'cmd-enter-sends',
@@ -73,6 +75,7 @@ export async function makeComposer(): Promise<TestComposer> {
     },
     outline: () => composerOutlineOf(view.dom),
     sent: () => editor.action(exportMarkdown).trim(),
+    draft: () => editor.action(ctx => serializeEditorDocument(view.state.doc, ctx.get(serializerCtx))).trim(),
     clear: () => {
       const empty = view.state.schema.nodes.paragraph!.create()
       const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, empty)

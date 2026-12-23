@@ -20,7 +20,7 @@ import {
 } from '@milkdown/preset-commonmark'
 import { gfm, strikethroughInputRule as milkdownStrikethroughInputRule } from '@milkdown/preset-gfm'
 import { Plugin, PluginKey } from '@milkdown/prose/state'
-import { $prose } from '@milkdown/utils'
+import { $prose, $remark } from '@milkdown/utils'
 import { trailingDebounce } from '~/lib/debounce'
 import { createCodeHighlightPlugin } from '~/lib/editor/codeHighlightPlugin'
 import { createAutoDetectLanguageExtractor, createCodeLangPlugin } from '~/lib/editor/codeLangPlugin'
@@ -50,6 +50,7 @@ import {
 import { createLinkClickPlugin, createLinkShortcutPlugin } from '~/lib/editor/linkPlugin'
 import { readAsTypedPlugin } from '~/lib/editor/readAsTyped'
 import { tokenizeUncached } from '~/lib/highlightWorkerClient'
+import { remarkCjkFormats } from '~/lib/remarkCjkFormats'
 import { readDraftFromEditor } from './draftManagement'
 
 /**
@@ -128,6 +129,9 @@ export function computeDocStats(doc: Node): DocStats {
  * worker.
  */
 const editorCodeTokens = createCodeTokenCache()
+
+/** Makes the composer read a format as the chat does (see `createMarkdownParser`). */
+const cjkFormatsPlugin = $remark('cjkFormats', () => remarkCjkFormats)
 
 /** Options for building the Milkdown editor. */
 export interface EditorSetupOptions {
@@ -359,6 +363,8 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
       && p !== milkdownInlineCodeInputRule,
     ))
     .use(gfm.filter(p => p !== milkdownStrikethroughInputRule))
+    // Behind the presets, whose rules it extends.
+    .use(cjkFormatsPlugin)
     // Behind the presets, whose own plugins read the tags first.
     .use(readAsTypedPlugin)
     .use(history)

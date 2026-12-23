@@ -162,6 +162,6 @@ describe('truncate preview', () => {
     // The 200th grapheme is the first `*` of the closing run, so the code-unit
     // limit lands inside it; the cut clamps back to the bold content's end
     // (keeping the surrogate-pair emoji whole) and closes with …**.
-    expect(truncatePreview(`**${'c'.repeat(196)}😀**tail`)).toBe(`**${'c'.repeat(196)}😀…**`)
+    expect(truncatePreview(`**${'c'.repeat(196)}😀** tail`)).toBe(`**${'c'.repeat(196)}😀…**`)
   })
 })

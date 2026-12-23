@@ -26,6 +26,18 @@ const PARTS = [
   'b ',
 ]
 
+/** Korean writes a letter directly after a sign, where a format of a Latin text cannot close. */
+const KOREAN_PARTS = [
+  '**',
+  '~~',
+  '`',
+  '가',
+  '(나)',
+  '"다"',
+  '은 ',
+  ' ',
+]
+
 /** Every sequence of up to `length` parts. */
 function sequences(length: number): string[] {
   let all = ['']
@@ -37,8 +49,8 @@ function sequences(length: number): string[] {
   return result
 }
 
-/** `count` sequences of `length` parts, the same ones in each run. */
-function sampledSequences(count: number, length: number): string[] {
+/** `count` sequences of `length` of the `parts`, the same ones in each run. */
+function sampledSequences(count: number, length: number, parts = PARTS): string[] {
   let state = 20261223
   // A linear congruential generator, because Math.random has no seed.
   const next = (limit: number) => {
@@ -46,7 +58,7 @@ function sampledSequences(count: number, length: number): string[] {
     return Math.floor(state / 0x80000000 * limit)
   }
   return Array.from({ length: count }, () =>
-    Array.from({ length }, () => PARTS[next(PARTS.length)]).join(''))
+    Array.from({ length }, () => parts[next(parts.length)]).join(''))
 }
 
 const parser = createMarkdownParser()
@@ -113,10 +125,16 @@ function formatsShown({ view }: TestComposer): string[] {
  * The texts whose meaning depends on characters that the user did not type yet:
  *
  * - A run of backticks. Its first one already ends the code before it.
- * - A letter after a `**` that follows a sign, as in `**a)**b`. Markdown then closes nothing.
+ * - A Latin letter after a `**` that follows a sign, as in `**a)**b`. Markdown then closes nothing.
  * - A line of tildes, which starts a code block in Markdown and not in the composer.
  */
 const UNDECIDABLE = /``|[^\w\s](?:\*\*|~~)[a-z]|^\s*~~~/
+
+/**
+ * A longer run of `*` or `~` after a text, as in `**a****`. The composer formats at the first
+ * two signs. Markdown reads the run as a whole, and then it can close nothing.
+ */
+const CLOSED_BEFORE_ITS_RUN_ENDED = /[^\s*~](?:\*{4}|~{4})/
 
 /** What is wrong with the composer after the user typed `text`, or undefined. */
 function problemWith(composer: TestComposer, text: string): string | undefined {
@@ -127,7 +145,7 @@ function problemWith(composer: TestComposer, text: string): string | undefined {
 
   // Each format that the composer shows is one that Markdown reads in the typed text.
   const inMarkdown = formatsOf(text)
-  const surprising = shown.find(format => !inMarkdown.includes(format))
+  const surprising = !CLOSED_BEFORE_ITS_RUN_ENDED.test(text) && shown.find(format => !inMarkdown.includes(format))
   if (surprising)
     return `the composer shows ${surprising}, and Markdown reads [${inMarkdown.join(', ')}]`
 
@@ -154,6 +172,10 @@ describe('overlapping pairs in the composer', () => {
     [
       'a sample of the sequences of eight parts',
       sampledSequences(2500, 8),
+    ],
+    [
+      'a sample of the sequences of six Korean parts',
+      sampledSequences(2500, 6, KOREAN_PARTS),
     ],
   ])('agrees with Markdown for %s', async (_name, texts) => {
     const composer = await makeComposer()

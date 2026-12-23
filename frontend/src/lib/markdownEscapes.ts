@@ -316,8 +316,8 @@ function needlessChoices(source: string, choices: readonly Choice[], asTyped: bo
  *
  * - A backslash. It also does the work of an escape that follows it.
  * - The `!` of an image.
- * - A letter after a format, as in `**a(b)**은`. Standard Markdown closes no format between
- *   a sign and a letter, so the serializer writes the letter as `&#xC740;`.
+ * - A Latin letter after a format, as in `**a(b)**c`. Markdown closes no format between a
+ *   sign and such a letter, so the serializer writes the letter as `&#x63;`.
  */
 function writeTypedCharacters(source: string, choices: readonly Choice[]): { text: string, others: Choice[] } {
   const others: Choice[] = []
