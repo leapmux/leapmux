@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -154,6 +155,10 @@ func TestWorkerSupervisor(t *testing.T) {
 			case "cancel after finish":
 				cancellationGate = workerCancellationGate(t, dir, nil)
 			}
+			var reconnectHold *workerReconnectHold
+			if scenario == "unrequested exit" {
+				reconnectHold = newWorkerReconnectHold(t)
+			}
 			calls, ready := 0, 0
 			args := []string{"daemon", "worker", "run", "--data-dir", dir, "--name", "one", "--name", "two words"}
 			s := workerSupervisor{executable: program, execution: lifecycle.ExecutionForeground,
@@ -168,7 +173,8 @@ func TestWorkerSupervisor(t *testing.T) {
 					cmd.Env = append(os.Environ(), "LEAPMUX_SUPERVISOR_SCENARIO="+scenario, "LEAPMUX_SUPERVISOR_CHILD="+strconv.Itoa(calls),
 						"LEAPMUX_SUPERVISOR_CWD="+cwd, "LEAPMUX_SUPERVISOR_INHERITED=two words=with punctuation", "LEAPMUX_SUPERVISOR_TEST_BINARY="+testBinary,
 						"LEAPMUX_SUPERVISOR_BUILD=direct", "LEAPMUX_SUPERVISOR_READY_GATE="+readyGate,
-						"LEAPMUX_SUPERVISOR_CANCELLATION_GATE="+cancellationGate)
+						"LEAPMUX_SUPERVISOR_CANCELLATION_GATE="+cancellationGate,
+						"LEAPMUX_SUPERVISOR_RECONNECT_HOLD="+reconnectHold.addr())
 					return cmd
 				},
 				onReady: func() {
@@ -180,6 +186,10 @@ func TestWorkerSupervisor(t *testing.T) {
 						active, err := lifecycle.Reconnect(ctx, lifecycle.RoleWorker, dir)
 						assert.NoError(t, err)
 						assert.True(t, active)
+						// The fixture exits only after Reconnect has the
+						// control response. Releasing it earlier lets Finish
+						// close the endpoint while Reconnect is still reading.
+						reconnectHold.release()
 					}
 					if scenario == "cancel" || scenario == "wrong canonical instance" {
 						cancel()
@@ -254,6 +264,62 @@ func TestWorkerSupervisor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// workerReconnectHold keeps the unrequested-exit fixture alive until the
+// supervisor has finished lifecycle.Reconnect. The child dials after it
+// observes ReconnectSignal; release closes that connection so the child can
+// exit.
+type workerReconnectHold struct {
+	t        *testing.T
+	listener *net.TCPListener
+	accepted chan net.Conn
+	once     sync.Once
+}
+
+func newWorkerReconnectHold(t *testing.T) *workerReconnectHold {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	hold := &workerReconnectHold{t: t, listener: listener, accepted: make(chan net.Conn, 1)}
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			hold.accepted <- nil
+			return
+		}
+		hold.accepted <- conn
+	}()
+	t.Cleanup(hold.release)
+	return hold
+}
+
+func (h *workerReconnectHold) addr() string {
+	if h == nil {
+		return ""
+	}
+	return h.listener.Addr().String()
+}
+
+func (h *workerReconnectHold) release() {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() {
+		// Wait for the child to dial before closing anything. Closing the
+		// listener first would refuse that dial and strand the fixture.
+		var conn net.Conn
+		select {
+		case conn = <-h.accepted:
+		case <-testutil.WallClockContext(h.t).Done():
+			_ = h.listener.Close()
+			return
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
+		_ = h.listener.Close()
+	})
 }
 
 // workerCancellationGate holds the active child until the parked child receives
@@ -421,6 +487,19 @@ func TestWorkerSupervisorFixture(t *testing.T) {
 		case <-testutil.WallClockContext(t).Done():
 			t.Fatal("missing readiness acknowledgment")
 		}
+		// Stay alive until the supervisor finishes Reconnect. The control
+		// handler signals this channel before it writes the HTTP response,
+		// and Finish closes that endpoint.
+		hold := os.Getenv("LEAPMUX_SUPERVISOR_RECONNECT_HOLD")
+		require.NotEmpty(t, hold)
+		dialer := net.Dialer{}
+		conn, err := dialer.DialContext(testutil.WallClockContext(t), "tcp", hold)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, conn.Close()) }()
+		deadline, _ := testutil.WallClockContext(t).Deadline()
+		require.NoError(t, conn.SetReadDeadline(deadline))
+		_, err = conn.Read(make([]byte, 1))
+		require.ErrorIs(t, err, io.EOF)
 		return
 	}
 	action := "restart"
