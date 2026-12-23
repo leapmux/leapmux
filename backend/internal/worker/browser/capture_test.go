@@ -747,6 +747,7 @@ type scrollbarPage struct {
 	hidden        bool
 	appliedHidden bool
 	shots         []capturedShot
+	hideErr       error
 	captureErr    error
 	onCapture     func()
 }
@@ -764,6 +765,9 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		}
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
+		if p.Hidden && sp.hideErr != nil {
+			return nil, sp.hideErr
+		}
 		sp.hidden = p.Hidden
 		return nil, nil
 	})
@@ -879,4 +883,47 @@ func TestScreenshotBeyondTheViewportMeasuresThePageWithoutScrollbars(t *testing.
 		require.ErrorIs(t, err, context.Canceled)
 		assert.True(t, sp.shownAgain(), "the restore does not depend on the request")
 	})
+
+	t.Run("scrollbars that cannot be hidden", func(t *testing.T) {
+		t.Parallel()
+		s, sp := open(t, "tab-shot-bar-hide-fail")
+		sp.hideErr = errors.New("Internal error")
+		_, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+		require.ErrorContains(t, err, "hide the scrollbars")
+		sp.mu.Lock()
+		assert.Empty(t, sp.shots, "an image with the wrong layout is never taken")
+		sp.mu.Unlock()
+		assert.True(t, sp.shownAgain())
+	})
+}
+
+// A full page of exactly the viewport's size has nothing beyond the viewport,
+// so its capture keeps the layout. One pixel more needs the other capture.
+func TestScreenshotOfAFullPageThatFitsTheViewportKeepsItsLayout(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		width, height float64
+		beyond        bool
+	}{
+		"exactly the viewport": {1000, 800, false},
+		"one pixel higher":     {1000, 801, true},
+		"one pixel wider":      {1001, 800, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSessionFixture(t, nil)
+			s := f.session("tab-shot-fits", "")
+			f.open(s)
+			f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
+				return layoutMetricsAnswer(0, 0, 1000, 800, tc.width, tc.height), nil
+			})
+			img := encodedPNG(t, 10, 10)
+			shots := hookScreenshotCaptures(f, func(int) []byte { return img })
+			_, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+			require.NoError(t, err)
+			require.Len(t, shots.all(), 1)
+			assert.Equal(t, tc.beyond, shots.all()[0].CaptureBeyondViewport)
+			assert.Equal(t, tc.beyond, f.server.called("Emulation.setScrollbarsHidden") > 0)
+		})
+	}
 }

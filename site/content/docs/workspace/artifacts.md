@@ -134,7 +134,7 @@ Publish a file from a terminal tab with `leapmux artifact publish <file>`, and a
 
 An agent uses these commands during its turn, and you can use them in a terminal tab. They do not work in the Quake terminal.
 
-1. Publish a file. LeapMux finds the kind from the name of the file. The title of a Markdown file is its first heading.
+1. Publish a file. LeapMux finds the kind from the name of the file. A Markdown file that starts with a `# ` heading gets this heading as its title.
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -156,7 +156,7 @@ An agent uses these commands during its turn, and you can use them in a terminal
 
 Three rules are useful in a script:
 
-- **Title:** An image or a binary file holds no title. Give one with `--title`, also for each new version.
+- **Title:** An HTML page, an image, or a binary file supplies no title. Give one with `--title`, also for each new version. Without it, the title is the name of the file.
 - **Author:** Only the agent or the terminal that published an artifact can add a version to it. When another one runs `revise`, LeapMux creates a new artifact with version 1.
 - **Two writers:** Pass `--base-revision` with the `revisionId` of the last answer. The command then fails when somebody else published a version after yours.
 
