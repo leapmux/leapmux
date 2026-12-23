@@ -67,6 +67,8 @@ type registrar struct {
 	// procedures.
 	lookup func(procedure string) (rpcaccess.Method, bool)
 	gates  map[string]methodGate
+	// guarded holds the procedures whose row guard applies agentRules.
+	guarded map[string]bool
 }
 
 func newRegistrar(d *channel.Dispatcher, svc *Service) registrar {
@@ -75,10 +77,11 @@ func newRegistrar(d *channel.Dispatcher, svc *Service) registrar {
 
 func newRegistrarWithLookup(d *channel.Dispatcher, svc *Service, lookup func(string) (rpcaccess.Method, bool)) registrar {
 	return registrar{
-		d:      d,
-		svc:    svc,
-		lookup: lookup,
-		gates:  make(map[string]methodGate),
+		d:       d,
+		svc:     svc,
+		lookup:  lookup,
+		gates:   make(map[string]methodGate),
+		guarded: make(map[string]bool),
 	}
 }
 
@@ -130,6 +133,13 @@ func (r registrar) register(procedure string, gate methodGate, mode dispatchMode
 		panic("duplicate method registration: " + procedure)
 	}
 	decl := r.declared(procedure)
+	rule, stated := agentRules[procedure]
+	switch {
+	case stated != needsAgentRule(decl.scope):
+		panic("worker method " + procedure + " needs an entry in agentRules exactly when its scope changes an agent or a terminal")
+	case stated && rule.callers != anyAgent && !r.guarded[procedure]:
+		panic("worker method " + procedure + " has an agent rule that its registration does not apply; use an agent guard")
+	}
 	r.gates[procedure] = gate
 
 	r.d.Handle(procedure, channel.Registration{
@@ -304,6 +314,7 @@ func refuseArchivedWrite(sender channel.ResponseWriter, scope leapmuxv1.Scope, a
 func agentGuardedHandler[T any, PT agentScopedRequest[T]](
 	svc *Service,
 	scope leapmuxv1.Scope,
+	rule agentRule,
 	fn func(ctx context.Context, caller channel.Caller, req PT, row db.Agent, sender channel.ResponseWriter),
 ) channel.HandlerFunc {
 	return decodeInto[T, PT](func(ctx context.Context, caller channel.Caller, decoded PT, sender channel.ResponseWriter) {
@@ -311,7 +322,7 @@ func agentGuardedHandler[T any, PT agentScopedRequest[T]](
 		if !ok {
 			return
 		}
-		if refuseArchivedWrite(sender, scope, row.WorkspaceArchived, "agent") {
+		if refuseArchivedWrite(sender, scope, row.WorkspaceArchived, "agent") || svc.refuseAgentCall(caller, rule, decoded, row.ID, sender) {
 			return
 		}
 		fn(ctx, caller, decoded, row, sender)
@@ -326,7 +337,7 @@ func registerAgentGuarded[T any, PT agentScopedRequest[T]](
 	fn func(ctx context.Context, caller channel.Caller, req PT, row db.Agent, sender channel.ResponseWriter),
 ) {
 	scope := o.r.declared(procedure).scope
-	o.Register(procedure, agentGuardedHandler[T, PT](o.r.svc, scope, fn))
+	o.Register(procedure, agentGuardedHandler[T, PT](o.r.svc, scope, o.r.agentRule(procedure), fn))
 }
 
 // agentGuardedByIDHandler builds the unmarshal → requireAgentID → fn wrapper
@@ -336,6 +347,7 @@ func registerAgentGuarded[T any, PT agentScopedRequest[T]](
 func agentGuardedByIDHandler[T any, PT agentScopedRequest[T]](
 	svc *Service,
 	scope leapmuxv1.Scope,
+	rule agentRule,
 	fn func(ctx context.Context, caller channel.Caller, req PT, sender channel.ResponseWriter),
 ) channel.HandlerFunc {
 	return decodeInto[T, PT](func(ctx context.Context, caller channel.Caller, decoded PT, sender channel.ResponseWriter) {
@@ -343,7 +355,7 @@ func agentGuardedByIDHandler[T any, PT agentScopedRequest[T]](
 		if !ok {
 			return
 		}
-		if refuseArchivedWrite(sender, scope, archived, "agent") {
+		if refuseArchivedWrite(sender, scope, archived, "agent") || svc.refuseAgentCall(caller, rule, decoded, decoded.GetAgentId(), sender) {
 			return
 		}
 		fn(ctx, caller, decoded, sender)
@@ -360,7 +372,7 @@ func registerAgentGuardedByID[T any, PT agentScopedRequest[T]](
 	fn func(ctx context.Context, caller channel.Caller, req PT, sender channel.ResponseWriter),
 ) {
 	scope := o.r.declared(procedure).scope
-	o.RegisterMode(procedure, mode, agentGuardedByIDHandler[T, PT](o.r.svc, scope, fn))
+	o.RegisterMode(procedure, mode, agentGuardedByIDHandler[T, PT](o.r.svc, scope, o.r.agentRule(procedure), fn))
 }
 
 // terminalGuardedHandler builds the unmarshal → requireTerminal → fn wrapper
@@ -466,4 +478,10 @@ func (r registrar) ownerOnly() ownerOnlyRegistrar {
 // ownerOnlyRegistrar (registerOwnerGuarded, or a row guard above).
 func registerUnguarded(r registrar, procedure string, handler channel.HandlerFunc) {
 	r.register(procedure, gateNone, dispatchPlain, handler)
+}
+
+// agentRule returns the rule of procedure, and records that its row guard applies it.
+func (r registrar) agentRule(procedure string) agentRule {
+	r.guarded[procedure] = true
+	return agentRules[procedure]
 }

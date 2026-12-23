@@ -194,7 +194,7 @@ The agent's input queue holds the message until the agent reads it. "agent queue
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A terminal that an agent opened, or restarted with `--command`, sends as that agent. A message from another terminal, or from outside LeapMux, reaches the agent as the user's.
 
-An agent cannot send itself a slash command of its provider, because such a command can change its permissions. It can send itself /clear and /compact.
+An agent cannot send a slash command of a provider to itself, or to an agent that opened it, because such a command can change permissions. It can send /clear and /compact.
 
 `--attach` attaches a file, once for each file. A message with an attachment needs no text. The CLI refuses a file that it cannot read, and a message whose text and attachments hold more than 10 MiB together. The Worker infers the type of each file from its name and its content, and it refuses a file that the agent's provider cannot read with invalid_argument. The error states the file.
 
@@ -355,7 +355,7 @@ Approve a pending request:
 
 When [request] is omitted and the agent has exactly one pending request, it approves that request automatically. A single globally unique request handle also resolves its owning agent automatically.
 
-An agent cannot answer its own requests.
+An agent cannot answer its own requests, or those of an agent that opened it.
 
 _Mutates state._
 
@@ -396,7 +396,7 @@ Refuse a pending request:
 
 When [request] is omitted and the agent has exactly one pending request, it refuses that request automatically. A single globally unique request handle also resolves its owning agent automatically.
 
-An agent cannot answer its own requests.
+An agent cannot answer its own requests, or those of an agent that opened it.
 
 _Mutates state._
 
@@ -429,7 +429,7 @@ Answer a pending request with any answer that it offers. "agent requests" number
 - An input or editor dialog: `--text` or a text argument.
 - A secret dialog, such as a sudo password: the command asks for the secret at a terminal prompt that does not echo it. No argument takes it, because a shell history and a process listing keep each argument.
 
-An agent cannot answer its own requests.
+An agent cannot answer its own requests, or those of an agent that opened it.
 
 _Mutates state._
 
@@ -569,7 +569,7 @@ leapmux agent compact 87a19d5f
 
 Change an agent's model, effort, permission mode or another option.
 
-An agent can change only its own model and effort. The user changes its permissions and its other options. The same limit applies to a terminal or an agent that it opened.
+An agent cannot change its own permissions or other options, or those of an agent that opened it. It can change its own model and effort, and every setting of another agent. A terminal that an agent opened has the same limits.
 
 _Mutates state._
 

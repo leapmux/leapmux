@@ -43,6 +43,8 @@ var testProcedures = map[string]rpcaccess.Method{
 	"ProbeInvalid":       testWorkerMethod("ProbeInvalid", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
 	"ProbeInvalidStream": testWorkerMethod("ProbeInvalidStream", leapmuxv1.Scope_SCOPE_WORKER_READ, true),
 	"PayloadLogProbe":    testWorkerMethod("PayloadLogProbe", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeAgentWrite":    testWorkerMethod("ProbeAgentWrite", leapmuxv1.Scope_SCOPE_AGENT_WRITE, false),
+	"ProbeTerminalWrite": testWorkerMethod("ProbeTerminalWrite", leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, false),
 }
 
 func testLookup(procedure string) (rpcaccess.Method, bool) {
@@ -564,4 +566,24 @@ func TestPrivateLocationLogs(t *testing.T) {
 		require.Contains(t, logs.String(), method)
 		require.NotContains(t, logs.String(), marker)
 	}
+}
+
+// A procedure that can change an agent or a terminal must state which agents may call it,
+// and its registration must apply that rule. A handler that forgets either one would let
+// an agent decide its own permissions, so the Worker must not start.
+func TestRegisterRequiresTheRuleForAgents(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	nothing := func(context.Context, channel.Caller, *leapmuxv1.AnswerControlRequest, channel.ResponseWriter) {}
+	for _, procedure := range []string{"ProbeAgentWrite", "ProbeTerminalWrite"} {
+		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs an entry in agentRules exactly when its scope changes an agent or a terminal", func() {
+			registerOwnerGuarded(o, procedure, dispatchPlain, nothing)
+		})
+	}
+	const restricted = leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure
+	o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
+	assert.PanicsWithValue(t, "worker method "+restricted+" has an agent rule that its registration does not apply; use an agent guard", func() {
+		registerOwnerGuarded(o, restricted, dispatchPlain, nothing)
+	})
 }

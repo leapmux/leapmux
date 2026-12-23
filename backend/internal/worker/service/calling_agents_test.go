@@ -320,16 +320,53 @@ func TestAGoalThatAnAgentSetsCarriesItsSender(t *testing.T) {
 	}
 }
 
-// A target that the Worker cannot resolve is refused, because the Worker cannot
-// tell that the agent does not decide for itself.
-func TestSelfDecisionFailsClosedWhenTheRootCannotBeRead(t *testing.T) {
+// A target that the Worker cannot resolve is refused, because the Worker cannot tell who
+// opened it.
+func TestAnAgentCallFailsClosedWhenTheOpenersCannotBeRead(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
-	w := newTestWriter()
-	orphan := db.Agent{ID: "gone", ParentAgentID: sql.NullString{String: "parent", Valid: true}}
-	assert.True(t, svc.refuseSelfDecision(agentTabCaller("agent-1"), orphan, w, msgSelfAnswer))
-	require.Len(t, w.rejections(), 1)
-	assert.False(t, svc.refuseSelfDecision(tabCaller("terminal-1"), orphan, newTestWriter(), msgSelfAnswer), "a call of the user reads nothing")
+	rule := agentRules[leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure]
+	refused := func(caller channel.Caller, targetID string) []testError {
+		w := newTestWriter()
+		assert.Equal(t, svc.refuseAgentCall(caller, rule, &leapmuxv1.AnswerControlRequest{}, targetID, w), len(w.rejections()) == 1)
+		return w.rejections()
+	}
+	assert.Len(t, refused(agentTabCaller("opener"), "gone"), 1)
+	assert.Empty(t, refused(tabCaller("terminal-1"), "gone"), "a call of the user reads nothing")
+}
+
+// Every rule that restricts agents refuses the target itself, whatever its handler does.
+func TestAgentRulesRefuseTheTargetItself(t *testing.T) {
+	t.Parallel()
+	requests := map[string]proto.Message{}
+	for _, tc := range agentHandlerCases {
+		requests[tc.method] = tc.req("agent-1")
+	}
+	for _, call := range selfDecisions("agent-1") {
+		requests[call.procedure] = call.request
+	}
+	svc, d, _ := setupTestService(t)
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	for procedure, rule := range agentRules {
+		if rule.callers == anyAgent {
+			continue
+		}
+		request := requests[procedure]
+		if !assert.NotNil(t, request, "%s needs a request in agentHandlerCases", procedure) {
+			continue
+		}
+		assert.NotEmpty(t, rule.refusal, procedure)
+		if rule.decides != nil {
+			assert.True(t, rule.decides(request), "%s needs a request in selfDecisions that decides", procedure)
+		}
+		errs := callAs(t, d, agentTabCaller("agent-1"), procedure, request)
+		if assert.Len(t, errs, 1, procedure) {
+			assert.Equal(t, codePermissionDenied, errs[0].code, procedure)
+			assert.Equal(t, rule.refusal, errs[0].message, procedure)
+		}
+	}
 }
 
 func TestIsProviderCommand(t *testing.T) {

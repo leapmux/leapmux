@@ -6,7 +6,10 @@ import (
 	"strings"
 	"unicode"
 
+	"google.golang.org/protobuf/proto"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -20,9 +23,9 @@ import (
 // agent that may run one `leapmux` command could otherwise approve every other
 // command itself. It could also open a terminal and let that terminal do it.
 // channel.Caller.Agents therefore states every agent that a call acts for, and
-// refuseSelfDecision refuses the call when the target is one of them.
+// agentRules states for each procedure which agents may call it.
 //
-// The guard lists who may NOT decide, so it stops an agent that acts alone and no
+// The rules list who may NOT decide, so they stop an agent that acts alone and no
 // other one. These ways stay open:
 //
 //   - Another agent. An agent can answer the prompts and change the permissions of
@@ -30,10 +33,10 @@ import (
 //     agents that nobody opened can decide for each other.
 //   - A new agent. An agent can open an agent with wider permissions than its own.
 //     The permission prompt for that command is the place to refuse it.
-//   - A terminal of the user. An agent can type a `leapmux` command into a terminal
-//     that the user opened. The later call carries only the token of the terminal,
-//     so the Worker cannot tell who typed the command. A command that an agent runs
-//     through a restart is different: see restartedShellAgents.
+//   - A terminal that somebody else opened. An agent can type a `leapmux` command into
+//     a terminal of the user or of another agent. The later call carries only the token
+//     of the terminal, so the Worker cannot tell who typed the command. A command that
+//     an agent runs through a restart is different: see restartedShellAgents.
 //   - A saved sign-in. `leapmux --hub` uses the sign-in that the user saved on the
 //     machine, and the Worker sees a call of the user.
 //   - The local socket of solo mode. A program of the same operating system account
@@ -71,62 +74,124 @@ func restartedShellAgents(caller channel.Caller, command string, openers []chann
 	return agents
 }
 
-// refuseSelfDecision answers with PermissionDenied and message, and returns true,
-// when the call acts for target. A virtual child has no process of its own, so a
-// decision about it belongs to its root agent.
-func (svc *Service) refuseSelfDecision(caller channel.Caller, target db.Agent, sender channel.ResponseWriter, message string) bool {
-	if len(caller.Agents) == 0 {
+// agentCallers states which agents may call a procedure for its target agent. The user
+// may always call it.
+type agentCallers int
+
+const (
+	// anyAgent leaves the procedure open, because it decides no permission.
+	anyAgent agentCallers = iota + 1
+	// notItself refuses the target, and each agent and terminal that the target opened,
+	// directly or through other agents. Every other agent may call the procedure.
+	notItself
+	// noAgent refuses each agent.
+	noAgent
+)
+
+// agentRule is the rule of one procedure for the calls that act for an agent.
+type agentRule struct {
+	callers agentCallers
+	// refusal is the message of the refusal. It tells the agent what it can do instead.
+	refusal string
+	// decides reports whether a request needs the rule. Nil means every request.
+	decides func(proto.Message) bool
+}
+
+// agentRules states the rule of every procedure that can change an agent or a terminal.
+// registrar.register panics when such a procedure has no rule, so a new one cannot
+// forget it.
+var agentRules = map[string]agentRule{
+	leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure:             {callers: notItself, refusal: msgDecision},
+	leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure:        {callers: notItself, refusal: msgDecision},
+	leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure:     {callers: notItself, refusal: msgDecision},
+	leapmuxv1connect.WorkerAgentServiceRespondAgentStartupPromptProcedure: {callers: notItself, refusal: msgDecision},
+	leapmuxv1connect.WorkerAgentServiceApproveAutoReviewDenialProcedure:   {callers: notItself, refusal: msgDecision},
+	// A raw message can hold anything that the protocol of the provider offers, a
+	// change of the permission mode included.
+	leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure: {callers: notItself, refusal: msgRaw},
+	leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure: {callers: notItself, refusal: msgSettings, decides: func(m proto.Message) bool {
+		return !changesOnlyModelOrEffort(m.(*leapmuxv1.UpdateAgentSettingsRequest).GetSettings())
+	}},
+	leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure: {callers: notItself, refusal: msgCommand, decides: func(m proto.Message) bool {
+		return isProviderCommand(m.(*leapmuxv1.EnqueueAgentInputRequest).GetText())
+	}},
+	// A runtime can read the objective as an input of its own, and then run the slash
+	// command that it holds.
+	leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure: {callers: notItself, refusal: msgCommand, decides: func(m proto.Message) bool {
+		return isProviderCommand(m.(*leapmuxv1.UpdateAgentGoalRequest).GetObjective())
+	}},
+	// The queue records no writer of an edit, so the recipient and the transcript take
+	// the edited text for the words of the user. Nothing that an agent wrote needs the
+	// edit: the queue refuses an edit of an agent message to everybody (see
+	// inputqueue.ErrAgentMessageEdit).
+	leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure: {callers: noAgent, refusal: msgEdit},
+	leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure:    {callers: noAgent, refusal: msgEdit},
+
+	leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                       {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure:                     {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure:                  {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure:             {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure:                    {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceRetryAgentTurnProcedure:                  {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceAdvanceAgentReadPositionProcedure:        {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure:    {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentServiceRemoveAgentSecretProcedure:               {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceCancelQueuedAgentInputEditProcedure: {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure:     {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceMoveQueuedAgentInputProcedure:       {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceSetAgentInputQueuePausedProcedure:   {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure:      {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure:    {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceAdvanceAgentInputQueueProcedure:     {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceRetryQueuedAgentInputProcedure:      {callers: anyAgent},
+	leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure:   {callers: anyAgent},
+	leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure:            {callers: anyAgent},
+	leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure:         {callers: anyAgent},
+	leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure:             {callers: anyAgent},
+	leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:             {callers: anyAgent},
+	leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:                 {callers: anyAgent},
+	leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:                 {callers: anyAgent},
+	leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure:              {callers: anyAgent},
+	leapmuxv1connect.WorkerTerminalServiceSendInputProcedure:                    {callers: anyAgent},
+	leapmuxv1connect.WorkerTerminalServiceResizeTerminalProcedure:               {callers: anyAgent},
+	leapmuxv1connect.WorkerTerminalServiceRenameTerminalProcedure:               {callers: anyAgent},
+}
+
+// needsAgentRule reports whether a procedure that requires scope must state a rule.
+func needsAgentRule(scope leapmuxv1.Scope) bool {
+	return scope == leapmuxv1.Scope_SCOPE_AGENT_WRITE || scope == leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
+}
+
+// refuseAgentCall applies rule to a call for the agent targetID. It answers the refusal
+// and returns true when the call acts for an agent that the rule does not admit.
+func (svc *Service) refuseAgentCall(caller channel.Caller, rule agentRule, request proto.Message, targetID string, sender channel.ResponseWriter) bool {
+	if len(caller.Agents) == 0 || rule.callers == 0 || rule.callers == anyAgent || rule.decides != nil && !rule.decides(request) {
 		return false
 	}
-	rootID := target.ID
-	if target.ParentAgentID.Valid && target.ParentAgentID.String != "" {
-		root, err := svc.Queries.GetRootAgentID(bgCtx(), target.ID)
+	if rule.callers == notItself {
+		// A virtual child has no process of its own, so a decision about it belongs to
+		// its root agent.
+		rootID, err := svc.Queries.GetRootAgentID(bgCtx(), targetID)
 		if err != nil {
-			slog.Error("failed to resolve the root agent of a decision", "agent_id", target.ID, "error", err)
+			slog.Error("failed to resolve the root agent of a decision", "agent_id", targetID, "error", err)
 			sendInternalError(sender, "failed to verify the caller")
 			return true
 		}
-		rootID = root
+		if !caller.ActsFor(rootID) && !caller.ActsFor(targetID) {
+			return false
+		}
 	}
-	if !caller.ActsFor(rootID) && !caller.ActsFor(target.ID) {
-		return false
-	}
-	sendPermissionDenied(sender, message)
+	sendPermissionDenied(sender, rule.refusal)
 	return true
 }
 
-// refuseSelfInput is refuseSelfDecision for a handler that has only the ID of the
-// target. It reads the row only for a call that acts for an agent.
-func (svc *Service) refuseSelfInput(caller channel.Caller, agentID string, sender channel.ResponseWriter, message string) bool {
-	if len(caller.Agents) == 0 {
-		return false
-	}
-	target, ok := svc.requireAgent(sender, agentID)
-	return !ok || svc.refuseSelfDecision(caller, target, sender, message)
-}
-
-// refuseAgentEdit answers with PermissionDenied, and returns true, when an agent asks to
-// edit a queued input, whichever agent holds the queue.
-//
-// The queue records no writer of an edit, so the recipient and the transcript take the
-// edited text for the words of the user. Nothing that an agent wrote needs the edit: the
-// queue refuses an edit of an agent message to everybody (see
-// inputqueue.ErrAgentMessageEdit). So every input that is still editable is a message of
-// the user, or a command such as `/clear`, whose text an edit could replace.
-func refuseAgentEdit(caller channel.Caller, sender channel.ResponseWriter) bool {
-	if len(caller.Agents) == 0 {
-		return false
-	}
-	sendPermissionDenied(sender, "an agent cannot edit a queued message, because the edited text would count as the words of the user; to change your own message, remove it from the queue and send it again with the new text or the new time")
-	return true
-}
-
-// The refusals of refuseSelfDecision.
+// The refusals of agentRules.
 const (
-	msgSelfAnswer   = "an agent cannot answer its own requests"
-	msgSelfSettings = "an agent can change only its own model and effort; ask the user to change its permissions and other settings"
-	msgSelfRaw      = "an agent cannot send a raw message to itself"
-	msgSelfCommand  = "an agent cannot send itself this slash command, because it could change its own permissions; describe the task in words, or ask the user"
+	msgDecision = "an agent cannot answer its own requests, or those of an agent that opened it; ask the user to answer this one"
+	msgRaw      = "an agent cannot send a raw message to itself, or to an agent that opened it"
+	msgSettings = "an agent cannot change its own permissions or other options, or those of an agent that opened it; ask the user to change these. It can change the model and the effort"
+	msgCommand  = "an agent cannot send this slash command to itself, or to an agent that opened it, because the command could change permissions; describe the task in words, or ask the user"
+	msgEdit     = "an agent cannot edit a queued message, because the edited text would count as the words of the user; to change your own message, remove it from the queue and send it again with the new text or the new time"
 )
 
 // changesOnlyModelOrEffort reports whether settings leaves every permission alone.

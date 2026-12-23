@@ -11,7 +11,7 @@ import (
 // the agents of the control token that made the call, or the agents that a
 // sibling Worker states for a call that it relays (see CallSource). A goal
 // that reaches its agent as text carries the sender too, and no agent edits a
-// queued input (see refuseAgentEdit), because an edit has no sender.
+// queued input (see agentRules), because an edit has no sender.
 //
 // The recipient reads the message exactly as the sender wrote it, as it reads
 // the user's own message: LeapMux adds no words, so a slash command in it runs

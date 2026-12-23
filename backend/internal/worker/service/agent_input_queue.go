@@ -757,9 +757,6 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// input. The queue turns a user message from an agent into an
 			// agent message (see inputqueue.Store.admitNewItem).
 			from := agentMessageSender(caller)
-			if isProviderCommand(r.GetText()) && svc.refuseSelfInput(caller, r.GetAgentId(), sender, msgSelfCommand) {
-				return
-			}
 			attachments, err := svc.prepareQueuedAttachments(r.GetAgentId(), r.GetAttachments())
 			if sendQueueError(sender, err) {
 				return
@@ -859,9 +856,6 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.BeginQueuedAgentInputEditRequest, sender channel.ResponseWriter) {
-			if refuseAgentEdit(caller, sender) {
-				return
-			}
 			snapshot, fullText, attachments, err := svc.InputQueue.BeginEdit(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetClientId(), r.GetTakeover())
 			if sendQueueError(sender, err) {
 				return
@@ -873,9 +867,6 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateQueuedAgentInputRequest, sender channel.ResponseWriter) {
-			if refuseAgentEdit(caller, sender) {
-				return
-			}
 			schedule := inputqueue.KeepSchedule()
 			if r.ScheduledAt != nil {
 				scheduledAt, err := parseQueueSchedule(r.GetScheduledAt())

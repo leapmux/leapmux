@@ -103,11 +103,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.SendAgentRawMessageRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
-			// A raw frame can hold anything that the protocol of the provider
-			// offers, a change of the permission mode included.
-			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfRaw) {
-				return
-			}
 			// A child agent has no process and no raw-control surface; reject.
 			if dbAgent.ParentAgentID.Valid {
 				sendFailedPrecondition(sender, "this subagent cannot be messaged")
@@ -880,9 +875,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			if !ok || refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_AGENT_WRITE, dbAgent.WorkspaceArchived, "agent") {
 				return
 			}
-			if !changesOnlyModelOrEffort(r.GetSettings()) && svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfSettings) {
-				return
-			}
 			if dbAgent.ClosedAt.Valid {
 				sendFailedPrecondition(sender, "the agent is closed")
 				return
@@ -1018,9 +1010,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// The saved delivery state distinguishes provider delivery from local recording.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.RecordControlResponseRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
-				return
-			}
 			response, err := svc.recordControlResponse(dbAgent, r)
 			if err != nil {
 				sendControlError(sender, err)
@@ -1045,9 +1034,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// recording does.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AnswerControlRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
-				return
-			}
 			response, err := svc.answerControl(dbAgent, r)
 			if err != nil {
 				sendControlError(sender, err)
@@ -1058,9 +1044,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AnswerControlGroupRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
-				return
-			}
 			response, err := svc.answerControlGroup(dbAgent, r)
 			if err != nil {
 				sendControlError(sender, err)
@@ -1194,11 +1177,6 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			objective := strings.TrimSpace(validate.StripUnreadable(r.GetObjective(), 0))
 			if action == agent.GoalActionSet && objective == "" {
 				sendInvalidArgument(sender, "a session goal needs an objective")
-				return
-			}
-			// A runtime can read the objective as an input of its own, and then run the
-			// slash command that it holds.
-			if isProviderCommand(objective) && svc.refuseSelfInput(caller, agentID, sender, msgSelfCommand) {
 				return
 			}
 			if len(objective) > contracts.GoalObjectiveByteLimit {
@@ -2752,9 +2730,6 @@ func (svc *Service) startupPromptConfirmer(agentID string, h *startupEntry, gitS
 // it emits no broadcast because the woken startup goroutine owns broadcast
 // ordering.
 func (svc *Service) handleRespondAgentStartupPrompt(_ context.Context, caller channel.Caller, r *leapmuxv1.RespondAgentStartupPromptRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-	if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
-		return
-	}
 	promptID := strings.TrimSpace(r.GetPromptId())
 	if promptID == "" {
 		sendInvalidArgument(sender, "prompt_id is required")
