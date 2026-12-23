@@ -218,11 +218,12 @@ func handMountedRoutePaths(t *testing.T) []string {
 			if !ok || (sel.Sel.Name != "Handle" && sel.Sel.Name != "HandleFunc") {
 				return true
 			}
-			// The receiver is the mux the hub builds. Named `mux` at every
-			// site, and a rename shows up as a missing route rather than as a
-			// silent pass, because the record below is bidirectional.
+			// The receiver is one of the two muxes the hub builds: `mux` at
+			// every site, and `outerMux` for the routes in front of
+			// unclaimedHostGuard. A rename shows up as a missing route rather
+			// than as a silent pass, because the record below is bidirectional.
 			recv, ok := sel.X.(*ast.Ident)
-			if !ok || recv.Name != "mux" {
+			if !ok || (recv.Name != "mux" && recv.Name != "outerMux") {
 				return true
 			}
 			switch arg := call.Args[0].(type) {

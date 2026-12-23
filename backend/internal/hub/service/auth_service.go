@@ -250,14 +250,14 @@ func (s *AuthService) checkHasAnyUser(ctx context.Context) (bool, error) {
 // HubClaimed reports whether somebody owns this Hub: the solo account holds a
 // password, or a multi-user Hub has an account.
 //
-// An unreadable state answers TRUE. The two procedures that claim a Hub read the
-// same state, so neither can succeed while it is unreadable.
-func (s *AuthService) HubClaimed(ctx context.Context) bool {
+// It returns the error of an unreadable state, so that the caller chooses the safe
+// answer. The two procedures that claim a Hub read the state again, and that later
+// read can succeed.
+func (s *AuthService) HubClaimed(ctx context.Context) (bool, error) {
 	if s.cfg.SoloMode {
-		return s.soloGate.PasswordSet(ctx)
+		return s.soloGate.ReadPasswordSet(ctx)
 	}
-	hasUser, err := s.checkHasAnyUser(ctx)
-	return err != nil || hasUser
+	return s.checkHasAnyUser(ctx)
 }
 
 // sessionCookieHeaderValues replaces the session family while preserving other
@@ -310,7 +310,7 @@ func (s *AuthService) SetInitialSoloPassword(ctx context.Context, req *leapmuxv1
 
 	user, err := s.store.Users().GetByUsername(ctx, usernames.Solo)
 	// NOT FOUND is a precondition, not an internal fault, and the gate routes
-	// a caller here in exactly that state: SoloGate.accountHasPassword treats
+	// a caller here in exactly that state: SoloGate.ReadPasswordSet treats
 	// an absent row as "no password", so a hub whose row an administrator
 	// deleted reports SOLO_ACCESS_PASSWORD_SETUP and the browser renders the
 	// setup screen. Answering Internal there gives the operator a 500 from the

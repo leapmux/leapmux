@@ -2983,3 +2983,25 @@ func testSetupStatePresenceReadFault(t *testing.T, populatedRuntime bool) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, count)
 }
+
+// The guard of an unowned Hub must learn that the state is unreadable. An answer in
+// place of the error would admit a web page, or refuse the owner.
+func TestHubClaimed_ReturnsTheErrorOfAnUnreadableState(t *testing.T) {
+	t.Parallel()
+	for name, solo := range map[string]bool{"multi-user": false, "solo": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := hubtestutil.OpenTestStore(t)
+			deps := servicetest.AuthServiceDeps(st, &config.Config{SoloMode: solo}, servicetest.NewSettingsManager(t, st), auth.NewCredentialLifecycleEffects(nil, nil, nil))
+			deps.SoloGate = auth.NewSoloGate(solo, st)
+			svc := newInitializedAuthService(t, deps)
+			claimed, err := svc.HubClaimed(t.Context())
+			require.NoError(t, err)
+			require.False(t, claimed)
+
+			require.NoError(t, st.Close())
+			_, err = svc.HubClaimed(t.Context())
+			assert.Error(t, err)
+		})
+	}
+}

@@ -1013,15 +1013,6 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// fall through to the catch-all below.
 	mountConnect(mux, connectServer)
 
-	// Unauthenticated /version endpoint. Exposes the hub's build
-	// identity so `leapmux control version` can report both CLI and
-	// hub versions without needing an authenticated session.
-	mux.HandleFunc("/version", versionHandler)
-
-	// Unauthenticated Kubernetes-style liveness and readiness probes.
-	mux.HandleFunc("/livez", livezHandler)
-	mux.HandleFunc("/readyz", readyzHandler(ready, shutdownCh, st))
-
 	// Frontend handler.
 	frontendHandler, csp, frontendErr := resolveFrontend(so.frontendHandler, cfg.DevFrontend)
 	if frontendErr != nil {
@@ -1033,6 +1024,22 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// the page every provider sign-up redirects to, and answers 400.
 	mux.Handle(service.IdPCompleteSignupPath, frontendHandler)
 	mux.Handle("/", frontendHandler)
+
+	// The routes of outerMux answer for every host name, also while nobody owns
+	// this Hub. An orchestrator can address a probe by a service name, so each
+	// route here must grant nothing. Every other route belongs to mux, behind
+	// the guard.
+	outerMux := http.NewServeMux()
+	outerMux.Handle("/", unclaimedHostGuard(cfg.SoloMode, authSvc.HubClaimed, knownHubHosts(setMgr, cfg), mux))
+
+	// Unauthenticated /version endpoint. Exposes the hub's build
+	// identity so `leapmux control version` can report both CLI and
+	// hub versions without needing an authenticated session.
+	outerMux.HandleFunc("/version", versionHandler)
+
+	// Unauthenticated Kubernetes-style liveness and readiness probes.
+	outerMux.HandleFunc("/livez", livezHandler)
+	outerMux.HandleFunc("/readyz", readyzHandler(ready, shutdownCh, st))
 
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
@@ -1062,8 +1069,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		// outside the frontend handler (the device-code and PKCE callback
 		// pages), which deserve the same treatment as the app document.
 		Handler: requestsource.Middleware(requestsource.TrustFromSettings(setMgr),
-			logging.HTTPMiddleware(httpsec.Middleware(csp,
-				unclaimedHostGuard(authSvc.HubClaimed, knownHubHosts(setMgr, cfg.Listen), mux)))),
+			logging.HTTPMiddleware(httpsec.Middleware(csp, outerMux))),
 		// Limits reading request HEADERS on HTTP/1.1 connections (the
 		// slowloris guard). It must NOT govern h2c connections, whose streams
 		// outlive any header deadline. net/http disarms this deadline itself at
