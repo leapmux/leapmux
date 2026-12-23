@@ -120,7 +120,7 @@ function heroAgentErrors(document, providers) {
     if (link.querySelector('img:not(.lm-theme-dark)')?.getAttribute('src') !== provider.icon || !sameText(link.textContent ?? '', provider.label))
       errors.push(`${label} differs from ${provider.id}`)
     const darkIcon = link.querySelector('img.lm-theme-dark')
-    if (darkIcon && darkIcon.getAttribute('src') !== `/icons/agents/dark/${provider.id}.svg`)
+    if (darkIcon && darkIcon.getAttribute('src') !== provider.icon.replace('/icons/agents/', '/icons/agents/dark/'))
       errors.push(`${label} has a mismatched dark icon`)
   }
   // The hero links to all agents, unless its logos show every agent.

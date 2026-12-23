@@ -669,6 +669,12 @@ tasks:
         -- bun scripts/generate-tips.mjs --staging {STAGING}
       - *record_artifacts
 
+  generate-provider-dark-icons:
+    desc: Write the dark version of each agent provider icon that needs one (committed under icons/agents/dark/)
+    # Run it after an icon in icons/agents/ changes. scripts/provider-dark-icons.test.mjs fails when a file is stale.
+    cmds:
+      - bun scripts/provider-dark-icons.mjs
+
   generate-frontend-icons:
     desc: Generate web icons
     deps: [install-frontend-deps]

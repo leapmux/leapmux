@@ -25,7 +25,12 @@ LeapMux gives you:
 - **Work that comes back:** After a restart, your tabs, your layout, and your conversations are still there.
 - **Agents on any machine that you own:** Use your laptop, an SSH server, or a machine behind NAT. The traffic between you and your agents is end-to-end encrypted.
 
-![LeapMux workspace showing Claude Code, Antigravity, Codex, a unified file diff viewer, and an integrated terminal across isolated git worktrees](site/static/images/docs/hero-workspace-light.png)
+<a href="https://leapmux.dev/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/static/images/docs/hero-workspace-dark.png">
+    <img src="site/static/images/docs/hero-workspace-light.png" alt="LeapMux workspace showing Claude Code, Antigravity, Codex, a unified file diff viewer, and an integrated terminal across isolated git worktrees">
+  </picture>
+</a>
 
 ## Supported Agents
 
@@ -33,17 +38,17 @@ LeapMux gives you:
   <a href="https://claude.com/product/claude-code"><img src="icons/agents/claude-code.svg" width="64" height="64" alt="Claude Code" title="Claude Code"></a>&nbsp;
   <a href="https://openai.com/codex/"><img src="icons/agents/codex.svg" width="64" height="64" alt="Codex" title="Codex"></a>&nbsp;
   <a href="https://antigravity.google/"><img src="icons/agents/antigravity-cli.svg" width="64" height="64" alt="Antigravity CLI" title="Antigravity CLI"></a>&nbsp;
-  <a href="https://opencode.ai/"><img src="icons/agents/opencode.svg" width="64" height="64" alt="OpenCode" title="OpenCode"></a>&nbsp;
-  <a href="https://github.com/features/copilot/cli"><img src="icons/agents/github-copilot.svg" width="64" height="64" alt="GitHub Copilot" title="GitHub Copilot"></a>&nbsp;
-  <a href="https://pi.dev/"><img src="icons/agents/pi.svg" width="64" height="64" alt="Pi" title="Pi"></a>&nbsp;
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="icons/agents/deepseek-harness.svg" width="64" height="64" alt="DeepSeek Harness" title="DeepSeek Harness"></a>&nbsp;
-  <a href="https://hermes-agent.nousresearch.com"><img src="icons/agents/hermes.svg" width="64" height="64" alt="Hermes" title="Hermes"></a>&nbsp;
+  <a href="https://opencode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/opencode.svg"><img src="icons/agents/opencode.svg" width="64" height="64" alt="OpenCode" title="OpenCode"></picture></a>&nbsp;
+  <a href="https://github.com/features/copilot/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/github-copilot.svg"><img src="icons/agents/github-copilot.svg" width="64" height="64" alt="GitHub Copilot" title="GitHub Copilot"></picture></a>&nbsp;
+  <a href="https://pi.dev/"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/pi.svg"><img src="icons/agents/pi.svg" width="64" height="64" alt="Pi" title="Pi"></picture></a>&nbsp;
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/deepseek-harness.svg"><img src="icons/agents/deepseek-harness.svg" width="64" height="64" alt="DeepSeek Harness" title="DeepSeek Harness"></picture></a>&nbsp;
+  <a href="https://hermes-agent.nousresearch.com"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/hermes.svg"><img src="icons/agents/hermes.svg" width="64" height="64" alt="Hermes" title="Hermes"></picture></a>&nbsp;
   <a href="https://omp.sh"><img src="icons/agents/oh-my-pi.svg" width="64" height="64" alt="Oh My Pi" title="Oh My Pi"></a>&nbsp;
-  <a href="https://x.ai/cli"><img src="icons/agents/grok-build.svg" width="64" height="64" alt="Grok Build" title="Grok Build"></a>&nbsp;
-  <a href="https://cli.devin.ai"><img src="icons/agents/devin.svg" width="64" height="64" alt="Devin" title="Devin"></a>&nbsp;
-  <a href="https://zcode.z.ai/"><img src="icons/agents/zcode.svg" width="64" height="64" alt="ZCode" title="ZCode"></a>&nbsp;
+  <a href="https://x.ai/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/grok-build.svg"><img src="icons/agents/grok-build.svg" width="64" height="64" alt="Grok Build" title="Grok Build"></picture></a>&nbsp;
+  <a href="https://cli.devin.ai"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/devin.svg"><img src="icons/agents/devin.svg" width="64" height="64" alt="Devin" title="Devin"></picture></a>&nbsp;
+  <a href="https://zcode.z.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/zcode.svg"><img src="icons/agents/zcode.svg" width="64" height="64" alt="ZCode" title="ZCode"></picture></a>&nbsp;
   <a href="https://dev.meta.ai/lp/muse-code"><img src="icons/agents/muse-code.svg" width="64" height="64" alt="Muse Code" title="Muse Code"></a>&nbsp;
-  <a href="https://commandcode.ai/"><img src="icons/agents/command-code.svg" width="64" height="64" alt="Command Code" title="Command Code"></a>&nbsp;
+  <a href="https://commandcode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/agents/dark/command-code.svg"><img src="icons/agents/command-code.svg" width="64" height="64" alt="Command Code" title="Command Code"></picture></a>&nbsp;
   <a href="https://qoder.com"><img src="icons/agents/qoder.svg" width="64" height="64" alt="Qoder CLI" title="Qoder CLI"></a>
 </p>
 
