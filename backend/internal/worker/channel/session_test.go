@@ -692,9 +692,7 @@ func TestHandleOpen_RefusesRelaysWhenTurnedOff(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			mgr, ck, _ := setupTestManager(t)
-			if tc.refuse {
-				mgr.RefuseRelays()
-			}
+			mgr.SetRefuseRelays(tc.refuse)
 			_, msg1, err := startTestHandshake(t, ck)
 			require.NoError(t, err)
 			resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{

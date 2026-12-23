@@ -267,9 +267,7 @@ func Wire(p Params) *Wiring {
 	channelMgr := channel.NewManager(
 		p.WorkerID, p.CompositeKey, p.EncryptionMode, p.Client.Send, p.Client.TrySendOrReset, p.MaxMessageSize, p.MaxIncompleteChunked,
 	)
-	if p.RefuseWorkerCalls {
-		channelMgr.RefuseRelays()
-	}
+	channelMgr.SetRefuseRelays(p.RefuseWorkerCalls)
 
 	// Raise producer ceilings with the configured payload budget so a
 	// raised max_message_size is not receive-side-only.

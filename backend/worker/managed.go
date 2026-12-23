@@ -51,6 +51,10 @@ type ManagedConfig struct {
 	EncryptionMode leapmuxv1.EncryptionMode
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// RefuseWorkerCalls refuses the calls of the agents and terminals that run on
+	// the owner's other Workers. It is the value at the start;
+	// ManagedInstance.SetRefuseWorkerCalls changes it while the Worker runs.
+	RefuseWorkerCalls bool
 	// SshAuthBroker, when non-nil, wires the Desktop sidecar's interactive SSH
 	// authentication broker into the managed Worker's SSH supervisor.
 	SshAuthBroker sshworker.InteractiveAuthBroker
@@ -78,6 +82,7 @@ type ManagedInstance struct {
 	reconnectWake    chan struct{}
 	runErr           error
 	inspector        atomic.Pointer[busywork.Inspector]
+	setRefuseCalls   atomic.Pointer[func(refuse bool)]
 }
 
 // WorkerID returns the registered Worker ID.
@@ -102,6 +107,18 @@ func (m *ManagedInstance) WakeReconnect() {
 	select {
 	case m.reconnectWake <- struct{}{}:
 	default:
+	}
+}
+
+// SetRefuseWorkerCalls changes ManagedConfig.RefuseWorkerCalls while the Worker
+// runs. It ends no agent and no terminal of this Worker. A refusal ends the
+// channels that the owner's other Workers hold open.
+func (m *ManagedInstance) SetRefuseWorkerCalls(refuse bool) {
+	if m == nil {
+		return
+	}
+	if set := m.setRefuseCalls.Load(); set != nil {
+		(*set)(refuse)
 	}
 }
 
@@ -256,21 +273,23 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 				inst.verifier.Store(&fn)
 			}
 		},
-		HubEndpoint:      cfg.HubEndpoint,
-		Directory:        lease,
-		AuthToken:        state.AuthToken,
-		HubAuthorityID:   state.HubAuthorityID,
-		CompositeKey:     compositeKey,
-		WorkerID:         state.WorkerID,
-		Name:             cfg.Name,
-		EncryptionMode:   encMode,
-		UseLoginShell:    true,
-		SshEnabled:       cfg.SshEnabled,
-		SshAuthBroker:    cfg.SshAuthBroker,
-		Browser:          browserSettings,
-		ControlCLI:       cfg.ControlCLI,
-		ShutdownDeadline: shutdownDeadline,
-		Drained:          func() {},
+		HubEndpoint:          cfg.HubEndpoint,
+		Directory:            lease,
+		AuthToken:            state.AuthToken,
+		HubAuthorityID:       state.HubAuthorityID,
+		CompositeKey:         compositeKey,
+		WorkerID:             state.WorkerID,
+		Name:                 cfg.Name,
+		EncryptionMode:       encMode,
+		UseLoginShell:        true,
+		SshEnabled:           cfg.SshEnabled,
+		RefuseWorkerCalls:    cfg.RefuseWorkerCalls,
+		OnWorkerCallsHandler: func(set func(refuse bool)) { inst.setRefuseCalls.Store(&set) },
+		SshAuthBroker:        cfg.SshAuthBroker,
+		Browser:              browserSettings,
+		ControlCLI:           cfg.ControlCLI,
+		ShutdownDeadline:     shutdownDeadline,
+		Drained:              func() {},
 		OnBusyWorkInspector: func(fn busywork.Inspector) {
 			if fn != nil {
 				inst.inspector.Store(&fn)
