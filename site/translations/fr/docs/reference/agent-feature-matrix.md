@@ -27,7 +27,7 @@ Les responsables de LeapMux indiquent la prise en charge dans chaque cellule, et
 
 ## Commandes recherchées par LeapMux {#commands-that-leapmux-looks-for}
 
-LeapMux affiche un agent dans le launcher lorsque la machine qui exécute vos agents possède l’une de ces commandes. Chaque agent renvoie à sa page.
+LeapMux affiche un agent dans le lanceur lorsque la machine qui exécute vos agents possède l’une de ces commandes. Chaque agent renvoie à sa page.
 
 {{< agent-commands >}}
 

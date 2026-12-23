@@ -12,7 +12,7 @@ Muchas comprobaciones funcionan solo en un equipo concreto, así que cada una in
 
 ## Una máquina aparece sin conexión {#a-machine-shows-offline}
 
-La máquina tiene un punto rojo en la sección **Workers**, o el launcher no la ofrece. Su Worker no tiene conexión con el Hub.
+La máquina tiene un punto rojo en la sección **Workers**, o el lanzador no la ofrece. Su Worker no tiene conexión con el Hub.
 
 El Worker vuelve a intentarlo automáticamente, al menos una vez cada cuatro minutos. No lo reinicie todavía, porque sus agentes aún pueden estar trabajando, y un reinicio los finaliza. Haga estas comprobaciones en orden:
 

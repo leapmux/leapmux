@@ -14,18 +14,18 @@ source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 
 您需要一个至少包含一个提交的 Git 仓库。
 
-1. 点击[标签栏](/docs/workspace/open-a-tab/)中的 **New Agent**。这会打开 launcher，即用于新建标签页的表单。
-2. 选择仓库的顶层文件夹。launcher 最初显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。对于子文件夹，它不会显示 Git 按钮。
+1. 点击[标签栏](/docs/workspace/open-a-tab/)中的 **New Agent**。这会打开启动器，即用于新建标签页的表单。
+2. 选择仓库的顶层文件夹。启动器最初显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。对于子文件夹，它不会显示 Git 按钮。
 3. 点击显示分支和 **Use Current State** 的按钮，然后选择 **Create New Worktree**。
 4. 保留建议的 **Branch name**，或输入自己的名称。新分支从 **Base branch** 的最后一个提交开始。
 5. 输入消息，然后启动智能体。
 
 左侧边栏会显示新的一行，其中有仓库和新分支。智能体的标签页位于该行下方。
 
-{{< screenshot src="launcher-git-options" alt="用于智能体的 launcher，其中 Git 按钮显示 main 和 Use Current State，按钮的菜单已打开，列出五种 Git 模式" caption="launcher 的 Git 按钮显示分支和 Git 模式。" >}}
+{{< screenshot src="launcher-git-options" alt="用于智能体的启动器，其中 Git 按钮显示 main 和 Use Current State，按钮的菜单已打开，列出五种 Git 模式" caption="启动器的 Git 按钮显示分支和 Git 模式。" >}}
 
 {{< callout type="warning" >}}
-launcher 最初使用 **Use Current State**，该模式不会创建 worktree。以这种方式在同一个文件夹中启动的两个智能体会共用文件、分支和已暂存的更改。从 worktree 中智能体的标签页启动第二个智能体时，也是如此。
+启动器最初使用 **Use Current State**，该模式不会创建 worktree。以这种方式在同一个文件夹中启动的两个智能体会共用文件、分支和已暂存的更改。从 worktree 中智能体的标签页启动第二个智能体时，也是如此。
 {{< /callout >}}
 
 LeapMux 会将 worktree 放在仓库旁边，位于名称以 `-worktrees` 结尾的文件夹中：
@@ -49,7 +49,7 @@ LeapMux 不会复制这些文件，也不会运行任何设置命令。运行项
 
 ## 五种 Git 模式 {#the-five-git-modes}
 
-用于智能体的 launcher 和用于终端的 launcher 具有相同的 Git 模式：
+用于智能体的启动器和用于终端的启动器具有相同的 Git 模式：
 
 | 模式 | 标签页在哪里打开 | 未提交的更改会怎样 |
 | --- | --- | --- |

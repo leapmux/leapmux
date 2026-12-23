@@ -17,7 +17,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 | tmux | LeapMux |
 | --- | --- |
-| 会话（session） | Workspace |
+| 会话（session） | 工作空间 |
 | 窗口（window） | 标签页 |
 | 窗格（pane） | Tile，包含一个或多个标签页 |
 | 服务器（server） | LeapMux 应用或服务，让智能体和 shell 持续运行 |
@@ -28,9 +28,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 {{% steps %}}
 
-### 创建 workspace {#create-a-workspace}
+### 创建工作空间 {#create-a-workspace}
 
-按 `⌥⌘N` / `Ctrl+Alt+N`，或者打开左侧边栏中 **Workspaces** 旁边的 **`⋯`** 菜单，然后选择 **New Workspace…**。输入 `tmux` 会话的名称，然后点击 **Create**。新的 workspace 随即打开，其中有一个空的 tile。该 tile 显示 launcher，即用于打开标签页的表单。
+按 `⌥⌘N` / `Ctrl+Alt+N`，或者打开左侧边栏中 **Workspaces** 旁边的 **`⋯`** 菜单，然后选择 **New Workspace…**。输入 `tmux` 会话的名称，然后点击 **Create**。新的工作空间随即打开，其中有一个空的 tile。该 tile 显示启动器，即用于打开标签页的表单。
 
 ### 在 tmux 中结束智能体 {#end-the-agent-in-tmux}
 
@@ -38,7 +38,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### 在 LeapMux 中继续对话 {#continue-the-conversation-in-leapmux}
 
-1. 在 launcher 中，保持选中 **Agent**。在消息输入框下方，选择您在 `tmux` 中使用的智能体。
+1. 在启动器中，保持选中 **Agent**。在消息输入框下方，选择您在 `tmux` 中使用的智能体。
 2. 点击消息输入框上方的文件夹按钮，选择之前运行该智能体的文件夹，然后点击 **Use Folder**。
 3. 点击 **Options**。
 4. 在 **Resume an existing session** 下，选择您的对话。
@@ -68,14 +68,14 @@ tmux kill-session -t <session>
 
 ## 日常 tmux 任务 {#your-daily-tmux-tasks}
 
-`prefix` 是 `tmux` 的前缀键，默认为 `Ctrl+B`。每个快捷键先列出 macOS 的按键，再列出 Windows 和 Linux 的按键。表中的命令在 LeapMux 的终端标签页中运行，`leapmux tree` 会输出每个 workspace、tile 和标签页的 ID。有一个命令用于 LeapMux 之外您自己的终端程序：`leapmux terminal attach` 会在该程序中显示 LeapMux 的终端。
+`prefix` 是 `tmux` 的前缀键，默认为 `Ctrl+B`。每个快捷键先列出 macOS 的按键，再列出 Windows 和 Linux 的按键。表中的命令在 LeapMux 的终端标签页中运行，`leapmux tree` 会输出每个工作空间、tile 和标签页的 ID。有一个命令用于 LeapMux 之外您自己的终端程序：`leapmux terminal attach` 会在该程序中显示 LeapMux 的终端。
 
 | 任务 | tmux | LeapMux 应用 | 命令 |
 | --- | --- | --- | --- |
 | 启动会话 | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | 列出正在运行的内容 | `tmux ls` | 左侧边栏 | `leapmux tree` |
 | 离开并让其继续运行 | `prefix d` | 先了解[哪些内容会继续运行](/docs/machines/keep-agents-running/)，再关闭窗口 | `Ctrl+]` 可以退出 `leapmux terminal attach` |
-| 返回 | `tmux attach -t api` | 打开 LeapMux，然后点击 workspace | `leapmux terminal attach <terminal>` |
+| 返回 | `tmux attach -t api` | 打开 LeapMux，然后点击工作空间 | `leapmux terminal attach <terminal>` |
 | 打开一个带有 shell 的窗口 | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | 转到下一个窗口 | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
 | 左右拆分 | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
@@ -137,8 +137,8 @@ Orca、Herdr、cmux、T3 Code 和 Paseo 的 worktree 都是普通的 Git worktre
 
 各个工具的差异如下：
 
-- **Orca：**\ 在 Orca 中，一个 workspace 就是一个 worktree。在 LeapMux 中，一个 workspace 可以包含来自多个 worktree 和仓库的标签页。LeapMux 不会运行 `orca.yaml` 中的设置脚本，因此请让智能体安装依赖项。
-- **Herdr：**\ 其 space 或 workspace 对应 LeapMux 的 workspace，窗格对应 tile，智能体对应聊天。如需保留智能体的终端界面，请在终端标签页中启动它。
+- **Orca：**\ 在 Orca 中，一个工作空间就是一个 worktree。在 LeapMux 中，一个工作空间可以包含来自多个 worktree 和仓库的标签页。LeapMux 不会运行 `orca.yaml` 中的设置脚本，因此请让智能体安装依赖项。
+- **Herdr：**\ 其 space 或工作空间（workspace）对应 LeapMux 的工作空间，窗格对应 tile，智能体对应聊天。如需保留智能体的终端界面，请在终端标签页中启动它。
 - **cmux：**\ 先在 cmux 的设置中关闭“Clean Up Agent Worktrees”。该设置会移除已完成工作的智能体的 worktree，并且默认开启。在脚本中，用 `leapmux agent send --wait` 替换 `cmux chat send`。
 - **T3 Code：**\ 一个 thread 对应一个智能体标签页。LeapMux 不会运行 `t3.json` 中的设置脚本。
 - **Paseo：**\ 一个 session 对应一个智能体标签页。LeapMux 不会运行 `paseo.json` 中的设置钩子，也不会复制 `.worktreeinclude` 中列出的文件。

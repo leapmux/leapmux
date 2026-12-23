@@ -35,7 +35,7 @@ O Hub aplica o Argon2id a uma senha e, em seguida, criptografa o hash resultante
 
 - Nomes de usuário, nomes de exibição, endereços de e-mail e identidades em provedores vinculados
 - IDs, horários, contadores e chaves públicas de Workers
-- O layout atual: o tipo, o Worker e o lugar de cada aba, a visualização das abas de arquivo e de artifact, e o tamanho dos tiles e das janelas
+- O layout atual: o tipo, o Worker e o lugar de cada aba, a visualização das abas de arquivo e de artefato, e o tamanho dos tiles e das janelas
 
 Os códigos de dispositivo e os logins não concluídos existem somente na memória, e uma reinicialização do Hub os encerra.
 
@@ -45,7 +45,7 @@ Dois segredos que funcionam uma única vez têm um digest sem o pepper (SHA-256)
 
 | Dados | Arquivo | Proteção |
 | --- | --- | --- |
-| Conversas, saída dos terminais, artifacts, registros de worktrees, uso e a lista de máquinas SSH | `worker.db` no diretório de dados | Não criptografado. Somente a conta do Worker pode ler o arquivo (modo `0600`). |
+| Conversas, saída dos terminais, artefatos, registros de worktrees, uso e a lista de máquinas SSH | `worker.db` no diretório de dados | Não criptografado. Somente a conta do Worker pode ler o arquivo (modo `0600`). |
 | A chave do Worker e a credencial dele no Hub | `credentials.json` no diretório de dados | Não criptografado, modo `0600`. Trate-o como uma senha. |
 | Os mesmos segredos, enquanto um registro não está concluído | `pending-registration.json` no diretório de estado | Não criptografado, modo `0600`. O LeapMux exclui o arquivo quando o registro é concluído ou quando o Hub recusa o registro. |
 

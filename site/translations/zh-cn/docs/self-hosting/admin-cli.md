@@ -119,7 +119,7 @@ leapmux admin user reset-password alice
 
 使用同一组中的 `list` 命令查找 ID，例如 `leapmux admin session list --user alice`。
 
-`user delete` 还会删除该用户的 workspace，并从 Hub 中移除该用户的所有 Worker。这些机器上的文件会保留。如需删除管理员，请添加 `--force`。
+`user delete` 还会删除该用户的工作空间，并从 Hub 中移除该用户的所有 Worker。这些机器上的文件会保留。如需删除管理员，请添加 `--force`。
 
 如果设备被盗，请按照[设备被盗后](/docs/security/end-access/#a-device-was-stolen)中的说明操作。
 
@@ -131,7 +131,7 @@ leapmux admin user reset-password alice
 
 请遵守以下规则：
 
-- **账户：**\ 令牌只能访问其所属账户的 Worker 和 workspace。`ci-bot` 这样的新账户没有 Worker，因此其令牌无法访问任何内容。请先使用该账户注册一个 Worker。
+- **账户：**\ 令牌只能访问其所属账户的 Worker 和工作空间。`ci-bot` 这样的新账户没有 Worker，因此其令牌无法访问任何内容。请先使用该账户注册一个 Worker。
 - **有效期：**\ 务必设置 `--ttl`，即以秒为单位的有效期。令牌不会自行续期。更改该账户的密码会使令牌失效。如果不设置 `--ttl`，令牌的有效期等于您自己的登录还能持续的最长时间，且最长不超过 {{< duration absolute-cap >}}。只有在 Solo 模式下，未设置 `--ttl` 的令牌有效期才是 {{< duration access-token >}}，并附带一个用于 [OAuth API](/docs/reference/oauth-api/#refresh-a-token) 的刷新令牌。
 - **权限：**\ 只授予脚本所需的权限。[应用授权](/docs/self-hosting/app-authorization/)说明了每项权限。如果不设置 `--scope`，令牌将获得除 `admin:` 权限和 `worker:setup` 之外的所有权限。
 - **使用：**\ 脚本通过 `leapmux auth login --hub <url> --with-token` 登录。该命令从标准输入读取令牌。

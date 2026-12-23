@@ -20,7 +20,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 エージェントのタブの隣に、ブラウザータブがバックグラウンドで開きます。そのタブをクリックすると、各操作の様子を見られます。操作の記録は、タブの**Activity**の一覧に残ります。
 
-{{< video-clip src="browser-tab-workflow" alt="エージェントがtileを分割し、チャットの横に請求ページを開いて、請求先メールアドレスを変更するアニメーション。その後、ユーザーが操作を引き継ぎ、Saveボタンを選択してメモ付きでエージェントに送り、エージェントがページのソースを読んで、Saveを押しても何も起こらない理由を説明する様子" caption="エージェントがチャットの横にページを開いて編集します。その後、ユーザーがページの要素をエージェントに送ります。" >}}
+{{< video-clip src="browser-tab-workflow" alt="エージェントがタイルを分割し、チャットの横に請求ページを開いて、請求先メールアドレスを変更するアニメーション。その後、ユーザーが操作を引き継ぎ、Saveボタンを選択してメモ付きでエージェントに送り、エージェントがページのソースを読んで、Saveを押しても何も起こらない理由を説明する様子" caption="エージェントがチャットの横にページを開いて編集します。その後、ユーザーがページの要素をエージェントに送ります。" >}}
 
 エージェントは、[LeapMuxのスキル](/docs/cli/agent-skills/)または`leapmux guide browser`コマンドで、これらのコマンドの使い方を学びます。
 
@@ -85,7 +85,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 
 - `leapmux browser screenshot`は、画像を`.leapmux/tmp/browser/`の下に保存し、そのパスを出力します。エージェントは、自分の画像ツールでその画像を開きます。
 - `leapmux browser console`と`leapmux browser network --failed`は、メッセージと失敗したリクエストのうち、まだ読み取っていないものを出力します。
-- `leapmux browser screenshot --publish --title "Settings"`は、画像を[artifact](/docs/workspace/artifacts/)として公開します。ユーザーは、その画像をチャットで見られます。
+- `leapmux browser screenshot --publish --title "Settings"`は、画像を[アーティファクト](/docs/workspace/artifacts/)として公開します。ユーザーは、その画像をチャットで見られます。
 - `leapmux browser screenshot --viewports 1440x900,390x844 --publish`は、各サイズの画像を1つのレポートにまとめて公開します。
 - `leapmux browser report --publish`は、スクリーンショット、コンソールのメッセージ、リクエスト、操作の記録を1つのレポートにまとめて公開します。
 
@@ -124,7 +124,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **デフォルト:** コマンドは、エージェントが開いたブラウザータブと、ユーザーが**To:**\ でエージェントに割り当てたブラウザータブのうち、最も新しいものを使います。そのようなタブがない場合、タブを必要とするコマンドは`4`で終了します。タブを作成するのは`open`だけです。
 - **2つ目のタブ:** `leapmux browser open --new <url>`は、別のブラウザータブを開きます。サブエージェントは、親エージェントのデフォルトのタブを共有します。専用のタブが必要な場合、サブエージェントは`--new`でタブを開きます。それ以降は、両方のエージェントが`--tab`を指定します。
 - **特定のタブ:** `--tab <tab>`を追加します。`leapmux browser list`は、そのWorkerにあるユーザーのすべてのブラウザータブのIDを出力します。
-- **別の場所:** `open --tile <tile>`は、指定したtileの中にタブを作成します。`open --after <tab>`は、指定したタブの後にタブを作成します。`open --focus`は、タブを前面に表示します。
+- **別の場所:** `open --tile <tile>`は、指定したタイルの中にタブを作成します。`open --after <tab>`は、指定したタブの後にタブを作成します。`open --focus`は、タブを前面に表示します。
 - **別のマシン:** `open --worker <worker>`は、別のWorkerでブラウザーを実行します。`open --network <worker>`は、ブラウザーを元のWorkerで実行したまま、別のWorkerのネットワークを使います。この場合、`localhost`はその別のマシンを指します。
 - **閉じる:** `leapmux browser close`は、デフォルトのタブを閉じます。エージェントを閉じても、ブラウザータブは開いたままです。
 
@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-このURLは認証情報です。ログやファイルに残さないでください。新しい接続を受け付けるのは、1時間だけです。ユーザーが操作を引き継ぐか、workspaceをアーカイブするか、タブを閉じると、URLは使えなくなります。新しいURLを取得するには、コマンドをもう一度実行してください。
+このURLは認証情報です。ログやファイルに残さないでください。新しい接続を受け付けるのは、1時間だけです。ユーザーが操作を引き継ぐか、ワークスペースをアーカイブするか、タブを閉じると、URLは使えなくなります。新しいURLを取得するには、コマンドをもう一度実行してください。
 
 ## LeapMuxのタブの外で使う {#use-it-outside-a-leapmux-tab}
 

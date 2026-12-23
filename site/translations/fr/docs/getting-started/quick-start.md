@@ -78,7 +78,7 @@ Sur un serveur, `sudo` peut demander votre mot de passe à l’étape 4. Avant l
 {{< /tab >}}
 {{< /tabs >}}
 
-Vous voyez maintenant le titre **Start a Workspace**, avec un formulaire en dessous. La documentation appelle ce formulaire le launcher.
+Vous voyez maintenant le titre **Start a Workspace**, avec un formulaire en dessous. La documentation appelle ce formulaire le lanceur.
 
 ### Démarrer le premier agent {#start-the-first-agent}
 
@@ -97,7 +97,7 @@ Dans le formulaire, laissez **Agent** sélectionné. La ligne située au-dessus 
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-Une discussion s’ouvre, et l’agent commence à lire des fichiers. La barre latérale gauche affiche un nouveau workspace, qui contient vos onglets. LeapMux choisit le nom du workspace et celui de l’agent, par exemple `Agent Gabe`.
+Une discussion s’ouvre, et l’agent commence à lire des fichiers. La barre latérale gauche affiche un nouvel espace de travail, qui contient vos onglets. LeapMux choisit le nom de l’espace de travail et celui de l’agent, par exemple `Agent Gabe`.
 
 Un worktree est un deuxième dossier du même dépôt, sur sa propre branche. LeapMux le crée à côté de votre dépôt, dans `<repository>-worktrees/explore`.
 
@@ -121,10 +121,10 @@ La barre d’onglets contient maintenant deux onglets. Les deux agents travaille
 
 ### Afficher les deux agents côte à côte {#show-both-agents-side-by-side}
 
-1. À l’extrémité droite de la barre d’onglets, cliquez sur **Split Vertically** (l’icône avec deux colonnes). Une nouvelle tile vide s’ouvre à droite. Une tile est une partie de la fenêtre avec sa propre barre d’onglets.
-2. Faites glisser l’onglet du deuxième agent sur la barre d’onglets de la nouvelle tile.
+1. À l’extrémité droite de la barre d’onglets, cliquez sur **Split Vertically** (l’icône avec deux colonnes). Une nouvelle tuile vide s’ouvre à droite. Une tuile est une partie de la fenêtre avec sa propre barre d’onglets.
+2. Faites glisser l’onglet du deuxième agent sur la barre d’onglets de la nouvelle tuile.
 
-{{< screenshot src="quick-start-split" alt="La fenêtre de LeapMux avec deux tiles : à gauche, le premier agent décrit le dépôt, et à droite, le deuxième agent montre sa modification du fichier README" caption="Deux agents sur un même dépôt, chacun avec sa propre tile, son propre dossier et sa propre branche." >}}
+{{< screenshot src="quick-start-split" alt="La fenêtre de LeapMux avec deux tuiles : à gauche, le premier agent décrit le dépôt, et à droite, le deuxième agent montre sa modification du fichier README" caption="Deux agents sur un même dépôt, chacun avec sa propre tuile, son propre dossier et sa propre branche." >}}
 
 La zone de saisie en bas de la fenêtre correspond à la dernière discussion sur laquelle vous avez cliqué. La documentation appelle cette zone de saisie le composer.
 

@@ -14,7 +14,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | 群組 | 命令 | 參考資料 |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [Workspace 與分頁](/docs/reference/commands/workspaces-and-tabs/)、[代理程式](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[終端機](/docs/reference/commands/terminals/)、[瀏覽器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/) |
+| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [工作空間與分頁](/docs/reference/commands/workspaces-and-tabs/)、[代理程式](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[終端機](/docs/reference/commands/terminals/)、[瀏覽器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 與檔案](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [版面配置與視窗](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [驗證與工作階段](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開發者工具](/docs/reference/commands/devtools/) |

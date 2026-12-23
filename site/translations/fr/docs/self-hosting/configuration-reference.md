@@ -121,7 +121,7 @@ Le Hub conserve des données en mémoire pendant qu’un client les lit lentemen
 | --- | --- | --- | --- |
 | `relay_bytes` | Application web et application de bureau | 12,5 % | Le Hub ferme le canal qui a le plus de données en attente. Le client l’ouvre à nouveau. |
 | `worker_bytes` | Workers | 6,25 % | Le Hub ferme le canal qui a le plus de données en attente. Le client l’ouvre à nouveau. |
-| `userevents_bytes` | Mises à jour en direct des workspaces et des onglets | 6,25 % | Le Hub ferme la connexion qui ne peut pas recevoir la mise à jour. Le client se connecte à nouveau et obtient l’état complet. |
+| `userevents_bytes` | Mises à jour en direct des espaces de travail et des onglets | 6,25 % | Le Hub ferme la connexion qui ne peut pas recevoir la mise à jour. Le client se connecte à nouveau et obtient l’état complet. |
 
 Chaque part est de 8 Gio au maximum. Pour déterminer sa mémoire, le Hub prend la variable `GOMEMLIMIT`, sinon la limite de son conteneur, sinon la mémoire de la machine. Il écrit ces quantités dans son journal à chaque démarrage.
 
@@ -135,7 +135,7 @@ leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
 leapmux daemon hub restart
 ```
 
-Un compte qui possède un très grand nombre de workspaces et d’onglets peut avoir un état trop volumineux pour être envoyé. La limite est de 16 Mio, et aucun paramètre ne la modifie. Le Hub refuse alors la connexion. Fermez des onglets et supprimez des workspaces de ce compte.
+Un compte qui possède un très grand nombre d’espaces de travail et d’onglets peut avoir un état trop volumineux pour être envoyé. La limite est de 16 Mio, et aucun paramètre ne la modifie. Le Hub refuse alors la connexion. Fermez des onglets et supprimez des espaces de travail de ce compte.
 
 ### Limitations de débit {#rate-limits}
 

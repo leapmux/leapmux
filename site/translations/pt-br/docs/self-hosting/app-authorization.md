@@ -66,8 +66,8 @@ Esta tabela mostra o texto que uma pessoa lê quando o aplicativo solicita acess
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (Rodar comandos arbitrários nas suas máquinas sem abrir um terminal.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (Ler as sessões dos seus agentes de programação, inclusive todas as mensagens delas.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (Enviar prompts aos seus agentes de programação e responder às solicitações de permissão deles.) | `agent:read` |
-| `artifact:read` | Read your saved artifacts and their revision history. (Ler os seus artifacts salvos e o histórico de revisões deles.) | `worker:read` |
-| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publicar, revisar, vincular, ocultar ou restaurar os seus artifacts salvos e abrir ou fechar as abas que os exibem.) | `artifact:read` |
+| `artifact:read` | Read your saved artifacts and their revision history. (Ler os seus artefatos salvos e o histórico de revisões deles.) | `worker:read` |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publicar, revisar, vincular, ocultar ou restaurar os seus artefatos salvos e abrir ou fechar as abas que os exibem.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Ler a saída das suas sessões de terminal.) | `worker:read` |
 | `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (Abrir e controlar as suas sessões de terminal, inclusive rodar comandos arbitrários.) | `terminal:read`, `worker:exec` |
 | `file:read` | Browse and read files on your machines. (Navegar pelos arquivos das suas máquinas e lê-los.) | `worker:read` |

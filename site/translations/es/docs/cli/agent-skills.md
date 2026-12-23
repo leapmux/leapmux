@@ -1,6 +1,6 @@
 ---
 title: "Agent Skills"
-description: "Enseñe a sus agentes de programación a usar LeapMux: dividir una tarea entre varios agentes, pedir una segunda opinión, traspasar trabajo y publicar artifacts."
+description: "Enseñe a sus agentes de programación a usar LeapMux: dividir una tarea entre varios agentes, pedir una segunda opinión, traspasar trabajo y publicar artefactos."
 type: docs
 weight: 7
 source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
@@ -18,7 +18,7 @@ Primero, siga los pasos de [Instalar las skills](#install-the-skills). Después,
 | Obtener una segunda opinión | `/leapmux-review Review the change on this branch against main` | Un agente de otra empresa lee el cambio. Su agente comprueba cada problema señalado. |
 | Decidir una cuestión difícil | `/leapmux-council Why does this test fail only on Linux?` | Varios agentes examinan la cuestión al mismo tiempo. Su agente contrasta las respuestas con el código. |
 | Continuar con otro agente | `/leapmux-handoff --provider codex Finish the tests` | Se abre un agente nuevo con un resumen del trabajo, y su agente se detiene. |
-| Conservar un plan, un informe o una maqueta | `/leapmux-artifacts Write a migration plan` | El resultado se abre como [artifact](/docs/workspace/artifacts/) con versiones. |
+| Conservar un plan, un informe o una maqueta | `/leapmux-artifacts Write a migration plan` | El resultado se abre como [artefacto](/docs/workspace/artifacts/) con versiones. |
 | Aprender o reparar algo en LeapMux | `/leapmux-help Why is my machine offline?` | Su agente lee esta documentación y hace comprobaciones que no cambian nada. |
 
 La séptima skill, `leapmux`, explica el comando `leapmux`. Las demás la usan, y un agente también la lee cuando usted pide otra cosa, como “Abra una terminal e inicie el servidor de desarrollo”.

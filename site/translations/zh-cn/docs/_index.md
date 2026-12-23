@@ -29,7 +29,7 @@ LeapMux 在您自己的电脑上并排运行多个编程智能体，并在桌面
 - [开始使用](/docs/getting-started/)：安装 LeapMux，运行第一批智能体，并选择部署方式。
 - [指南](/docs/guides/)：从头到尾完成一项任务，例如审查或 CI 作业。
 - [智能体](/docs/agents/)：启动智能体、聊天、回答其问题，并跟踪用量。
-- [Workspace](/docs/workspace/)：排列标签页和 tile，并使用 worktree、文件、终端和浏览器标签页。
+- [工作空间](/docs/workspace/)：排列标签页和 tile，并使用 worktree、文件、终端和浏览器标签页。
 - [机器与设备](/docs/machines/)：添加机器，并了解哪些内容会继续运行。
 - [偏好设置与账户](/docs/preferences/)：更改设置、快捷键和登录方式。
 - [命令行与技能](/docs/cli/)：使用 `leapmux` 命令，并教会您的智能体使用它。

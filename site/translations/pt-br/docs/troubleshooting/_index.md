@@ -34,7 +34,7 @@ flowchart TD
   Machine -- Não --> Network["Máquinas e rede"]
   Machine -- Sim --> What{"O que não funciona?"}
   What -- "Um agente ou um terminal" --> Agents["Agentes e terminais"]
-  What -- "Um artifact ou a pré-visualização dele" --> Artifacts["Artifacts"]
+  What -- "Um artefato ou a pré-visualização dele" --> Artifacts["Artefatos"]
 
   click Desktop "/docs/troubleshooting/desktop-app/"
   click Services "/docs/troubleshooting/services-and-containers/"
@@ -147,13 +147,13 @@ Faça estas verificações no computador em que o serviço ou o contêiner roda.
 | [Outro computador ou um celular não consegue abrir o LeapMux](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status` mostra o endereço. Um endereço com `127.0.0.1` funciona somente no mesmo computador. |
 | [Um contêiner para imediatamente ou não consegue gravar os dados](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 
-## Artifacts {#artifacts}
+## Artefatos {#artifacts}
 
-A página [Resolver problemas de artifacts](/docs/troubleshooting/artifacts/) contém todas as soluções.
+A página [Resolver problemas de artefatos](/docs/troubleshooting/artifacts/) contém todas as soluções.
 
 | O que você vê | O que verificar primeiro | Onde |
 | --- | --- | --- |
-| [Um agente não consegue publicar um artifact](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | Uma aba de terminal na mesma máquina |
+| [Um agente não consegue publicar um artefato](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | Uma aba de terminal na mesma máquina |
 | [Uma tabela CSV ou TSV mostra um erro](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | Leia o número do registro na mensagem. | O aplicativo |
 | [“Cannot open the artifact link”](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | Você fez login com a conta que criou o link? | O aplicativo |
 | [Uma pré-visualização de HTML permanece estática](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | Leia a mensagem acima da pré-visualização. | O aplicativo |

@@ -18,7 +18,7 @@ source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
   - 설치하고 로그인해 둔 Claude Code
   - `/srv/app`에 있는 저장소의 클론. 그곳에서 `git fetch`가 비밀번호 없이 작동해야 합니다.
   - LeapMux를 실행하는 계정에 쓰기 권한이 있는 `/srv/ci` 폴더
-- 제목이 `CI`인 workspace. `build-box`를 소유한 계정으로 앱에서 만드세요.
+- 제목이 `CI`인 워크스페이스. `build-box`를 소유한 계정으로 앱에서 만드세요.
 
 {{< callout type="warning" >}}
 이 작업은 사용자의 권한으로 사용자의 컴퓨터에서 명령을 실행합니다. 신뢰하는 사람의 커밋에만 사용하고, 포크에서 온 풀 리퀘스트에는 절대 사용하지 마세요.
@@ -26,7 +26,7 @@ source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
 
 ## 1. 토큰 만들기 {#1-create-a-token}
 
-토큰은 계정 하나에 속하며, 그 계정의 Worker와 workspace에만 접근할 수 있습니다. Hub의 관리자가 `build-box`를 소유한 계정의 토큰을 만듭니다. 이 예시에서는 `alice` 계정입니다.
+토큰은 계정 하나에 속하며, 그 계정의 Worker와 워크스페이스에만 접근할 수 있습니다. Hub의 관리자가 `build-box`를 소유한 계정의 토큰을 만듭니다. 이 예시에서는 `alice` 계정입니다.
 
 웹 브라우저, `leapmux` 명령, `jq`가 있는 컴퓨터에서, 관리자가 LeapMux 밖의 새 터미널 창을 열고 다음 명령을 실행합니다.
 
@@ -121,7 +121,7 @@ jobs:
           leapmux worker exec "$WORKER" --dir "$REPO" -- git worktree remove --force "$CHECKOUT"
 ```
 
-브랜치를 푸시하세요. 작업은 테스트의 출력과 JSON 형식의 검토 결과를 출력합니다. 에이전트가 작업하는 동안 workspace `CI`에서도 에이전트의 탭을 볼 수 있습니다.
+브랜치를 푸시하세요. 작업은 테스트의 출력과 JSON 형식의 검토 결과를 출력합니다. 에이전트가 작업하는 동안 워크스페이스 `CI`에서도 에이전트의 탭을 볼 수 있습니다.
 
 ## CI 작업의 작동 방식 {#how-the-job-works}
 
@@ -138,8 +138,8 @@ jobs:
 | 종료 코드 | 원인 | 조치 |
 | --- | --- | --- |
 | 3 | 토큰이 만료되었거나, 무효화되었거나, 필요한 권한이 없습니다. | 새 토큰을 만드세요. |
-| 4 | 토큰의 계정에 Worker `build-box`가 없거나 workspace `CI`가 없습니다. | 이름과 계정을 확인하세요. |
-| 6 | 에이전트가 무언가를 물었거나, 시간이 다 되었거나, 스키마에 맞는 응답이 없었습니다. | 작업이 실행되는 동안 workspace `CI`에서 탭을 열거나, 에이전트에 더 명확하게 지시하세요. |
+| 4 | 토큰의 계정에 Worker `build-box`가 없거나 워크스페이스 `CI`가 없습니다. | 이름과 계정을 확인하세요. |
+| 6 | 에이전트가 무언가를 물었거나, 시간이 다 되었거나, 스키마에 맞는 응답이 없었습니다. | 작업이 실행되는 동안 워크스페이스 `CI`에서 탭을 열거나, 에이전트에 더 명확하게 지시하세요. |
 | 7 | Worker가 오프라인입니다. | Worker를 시작하고 작업을 다시 실행하세요. |
 
 - **오류가 `version_mismatch`인 경우:** 작업은 최신 버전의 LeapMux를 설치하는데, Hub나 `build-box`의 버전이 더 오래되었습니다. [둘 다 업그레이드하세요](/docs/self-hosting/upgrade-backup-remove/). 작업에서 Hub와 같은 버전을 계속 사용하려면 설치 스크립트에 [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command)을 설정하세요. 사전 릴리스는 더 새로운 사전 릴리스가 세 개 나오면 사라지므로, 이 방법은 안정 릴리스에서만 오래 효과가 있습니다.

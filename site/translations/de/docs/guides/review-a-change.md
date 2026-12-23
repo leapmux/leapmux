@@ -19,7 +19,7 @@ Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen pr
 
 1. Wählen Sie den Tab des Agents aus. Der Abschnitt **Files** auf der rechten Seite zeigt den Ordner dieses Agents. Wenn die rechte Seitenleiste ausgeblendet ist, drücken Sie `⇧⌘]` / `Ctrl+Shift+]`.
 2. Wählen Sie **Changed** aus. Die Liste zeigt jede geänderte und jede neue Datei.
-3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically** und ziehen Sie den Tab der Datei auf die Tab-Leiste der neuen Tile.
+3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically** und ziehen Sie den Tab der Datei auf die Tab-Leiste der neuen Kachel.
 4. Ziehen Sie mit der Maus über die Zeilennummern der Zeilen, die Sie besprechen möchten, und klicken Sie auf **Quote**. Der Pfad, die Zeilennummern und der Code werden in den Composer eingefügt, das Nachrichtenfeld des Agents.
 5. Schreiben Sie Ihren Kommentar unter die zitierten Zeilen, zum Beispiel:
 

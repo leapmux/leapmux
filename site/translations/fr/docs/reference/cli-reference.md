@@ -14,7 +14,7 @@ Cette page rassemble les informations valables pour toutes les commandes `leapmu
 
 | Groupe | Commandes | Référence |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces et onglets](/docs/reference/commands/workspaces-and-tabs/), [agents](/docs/reference/commands/agents/), [artifacts](/docs/reference/commands/artifacts/), [terminaux](/docs/reference/commands/terminals/), [navigateur](/docs/reference/commands/browser/), [événements](/docs/reference/commands/workers-and-events/), [utilisation](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Espaces de travail et onglets](/docs/reference/commands/workspaces-and-tabs/), [agents](/docs/reference/commands/agents/), [artefacts](/docs/reference/commands/artifacts/), [terminaux](/docs/reference/commands/terminals/), [navigateur](/docs/reference/commands/browser/), [événements](/docs/reference/commands/workers-and-events/), [utilisation](/docs/reference/commands/usage/) |
 | Files & Git | `file`, `git`, `worktree` | [Git et fichiers](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Disposition et fenêtres](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Authentification et session](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [outils de développement](/docs/reference/commands/devtools/) |

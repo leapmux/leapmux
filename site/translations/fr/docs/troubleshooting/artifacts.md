@@ -1,14 +1,14 @@
 ---
-title: "Résoudre les problèmes d’artifacts"
-description: "Que faire si un agent ne peut pas publier d’artifact, si un tableau affiche une erreur, ou si un aperçu HTML ou un lien vers une version ne fonctionne pas."
+title: "Résoudre les problèmes d’artefacts"
+description: "Que faire si un agent ne peut pas publier d’artefact, si un tableau affiche une erreur, ou si un aperçu HTML ou un lien vers une version ne fonctionne pas."
 type: docs
 weight: 6
 source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 ---
 
-Chaque titre correspond à un problème que vous rencontrez. Pour une utilisation normale, consultez la page [Artifacts](/docs/workspace/artifacts/).
+Chaque titre correspond à un problème que vous rencontrez. Pour une utilisation normale, consultez la page [Artefacts](/docs/workspace/artifacts/).
 
-## Un agent ou un terminal ne peut pas publier d’artifact {#an-agent-or-a-terminal-cannot-publish-an-artifact}
+## Un agent ou un terminal ne peut pas publier d’artefact {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
 `leapmux artifact publish` ou `leapmux artifact revise` échoue.
 
@@ -36,7 +36,7 @@ Chaque titre correspond à un problème que vous rencontrez. Pour une utilisatio
 
 ## Un tableau affiche une erreur au lieu des lignes {#a-table-shows-an-error-instead-of-rows}
 
-Un artifact CSV ou TSV affiche une erreur avec un numéro d’enregistrement (record) et un numéro de champ (field).
+Un artefact CSV ou TSV affiche une erreur avec un numéro d’enregistrement (record) et un numéro de champ (field).
 
 **Cause :** le tableau enfreint l’une de ces règles :
 
@@ -49,13 +49,13 @@ Un artifact CSV ou TSV affiche une erreur avec un numéro d’enregistrement (re
 
 ## Un lien vers une version ne s’ouvre pas {#a-revision-link-does-not-open}
 
-LeapMux affiche **Cannot open the artifact link** (impossible d’ouvrir le lien vers l’artifact).
+LeapMux affiche **Cannot open the artifact link** (impossible d’ouvrir le lien vers l’artefact).
 
 **Cause :** l’une des conditions suivantes est remplie :
 
 - Vous n’êtes pas connecté au compte qui a créé le lien.
-- La machine qui contient l’artifact est hors ligne.
-- LeapMux a supprimé l’artifact.
+- La machine qui contient l’artefact est hors ligne.
+- LeapMux a supprimé l’artefact.
 
 **Solution :**
 
@@ -63,15 +63,15 @@ LeapMux affiche **Cannot open the artifact link** (impossible d’ouvrir le lien
 2. Regardez la section **Workers** de la barre latérale gauche, qui répertorie vos machines. Si la machine est hors ligne, démarrez-y LeapMux.
 3. Cliquez sur **Retry**.
 
-Si le lien ne s’ouvre toujours pas, recherchez le titre dans la section **Artifacts**. LeapMux peut supprimer un artifact que rien n’utilise : consultez la section [Masquer et supprimer](/docs/workspace/artifacts/#hide-and-delete).
+Si le lien ne s’ouvre toujours pas, recherchez le titre dans la section **Artifacts**. LeapMux peut supprimer un artefact que rien n’utilise : consultez la section [Masquer et supprimer](/docs/workspace/artifacts/#hide-and-delete).
 
 ## Le bouton Message ne trouve pas le message {#the-message-button-does-not-find-the-message}
 
-Vous cliquez sur **Message** dans un onglet d’artifact, et l’onglet affiche **The source message is unavailable. The saved version is still here.** (le message source n’est pas disponible, mais la version enregistrée est toujours là). Il se peut aussi que le bouton soit absent.
+Vous cliquez sur **Message** dans un onglet d’artefact, et l’onglet affiche **The source message is unavailable. The saved version is still here.** (le message source n’est pas disponible, mais la version enregistrée est toujours là). Il se peut aussi que le bouton soit absent.
 
-**Cause :** le message qui a publié l’artifact n’existe plus. Un artifact que vous avez enregistré à partir d’un fichier, ou qu’un terminal a publié, n’a jamais eu de message.
+**Cause :** le message qui a publié l’artefact n’existe plus. Un artefact que vous avez enregistré à partir d’un fichier, ou qu’un terminal a publié, n’a jamais eu de message.
 
-**Solution :** rien n’est perdu. Vous pouvez lire, citer et télécharger l’artifact.
+**Solution :** rien n’est perdu. Vous pouvez lire, citer et télécharger l’artefact.
 
 ## Un aperçu HTML reste statique ou ne s’exécute pas {#an-html-preview-stays-static-or-does-not-run}
 

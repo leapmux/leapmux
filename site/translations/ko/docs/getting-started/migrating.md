@@ -1,6 +1,6 @@
 ---
 title: "tmux나 다른 도구에서 옮겨 오기"
-description: "에이전트, 셸, 스크립트를 여섯 단계로 tmux에서 LeapMux로 옮기고, 매일 하는 tmux 작업에 해당하는 방법을 찾고, Orca, Herdr, Paseo의 worktree를 가져옵니다."
+description: "에이전트, 셸, 스크립트를 여섯 단계로 tmux에서 LeapMux로 옮기고, 매일 하는 tmux 작업에 해당하는 방법을 찾고, Orca, Herdr, Paseo의 워크트리를 가져옵니다."
 type: docs
 weight: 6
 source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
@@ -17,9 +17,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 | tmux | LeapMux |
 | --- | --- |
-| 세션(session) | Workspace |
+| 세션(session) | 워크스페이스 |
 | 윈도우(window) | 탭 |
-| Pane | Tile. 탭을 하나 이상 담습니다. |
+| Pane | 타일. 탭을 하나 이상 담습니다. |
 | 서버(server) | LeapMux 앱 또는 서비스. 에이전트와 셸을 계속 실행합니다. |
 
 가장 크게 달라지는 것은 에이전트를 보는 방식입니다. `tmux`에서는 에이전트의 터미널이 보입니다. LeapMux에서는 채팅이 보이고, 편집할 때마다 diff가 함께 표시됩니다. LeapMux는 [지원하는 에이전트](/agents/) {{< agent-provider-count >}}종에 이 채팅을 제공하며, 그 밖의 에이전트는 이전처럼 터미널 탭에서 실행됩니다.
@@ -28,9 +28,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 {{% steps %}}
 
-### Workspace 만들기 {#create-a-workspace}
+### 워크스페이스 만들기 {#create-a-workspace}
 
-`⌥⌘N` / `Ctrl+Alt+N`을 누르거나, 왼쪽 사이드바의 **Workspaces** 옆에 있는 **`⋯`** 메뉴를 열고 **New Workspace…**\ 를 선택하세요. `tmux` 세션의 이름을 입력하고 **Create**를 클릭하세요. 빈 tile 하나가 있는 workspace가 열립니다. tile에는 탭을 여는 양식인 launcher가 표시됩니다.
+`⌥⌘N` / `Ctrl+Alt+N`을 누르거나, 왼쪽 사이드바의 **Workspaces** 옆에 있는 **`⋯`** 메뉴를 열고 **New Workspace…**\ 를 선택하세요. `tmux` 세션의 이름을 입력하고 **Create**를 클릭하세요. 빈 타일 하나가 있는 워크스페이스가 열립니다. 타일에는 탭을 여는 양식인 런처가 표시됩니다.
 
 ### tmux에서 에이전트 종료하기 {#end-the-agent-in-tmux}
 
@@ -38,7 +38,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### LeapMux에서 대화 이어 가기 {#continue-the-conversation-in-leapmux}
 
-1. launcher에서 **Agent**를 선택한 상태로 두세요. 메시지 입력란 아래에서 `tmux`에서 사용하던 에이전트를 선택하세요.
+1. 런처에서 **Agent**를 선택한 상태로 두세요. 메시지 입력란 아래에서 `tmux`에서 사용하던 에이전트를 선택하세요.
 2. 메시지 입력란 위의 폴더 버튼을 클릭하고, 에이전트를 실행하던 폴더를 선택한 다음 **Use Folder**를 클릭하세요.
 3. **Options**를 클릭하세요.
 4. **Resume an existing session** 아래에서 대화를 선택하세요.
@@ -50,9 +50,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 탭 표시줄에서 **New Terminal**을 클릭하고, 폴더를 선택한 다음 **Open Terminal**을 클릭하세요. 새 탭에서 셸이 열립니다. 그곳에서 서버나 로그 뷰어를 시작하세요.
 
-### Tile 배치하기 {#arrange-the-tiles}
+### 타일 배치하기 {#arrange-the-tiles}
 
-탭 표시줄 오른쪽에서 **Split Vertically**를 클릭하면 tile 두 개가 좌우로 놓이고, **Split Horizontally**를 클릭하면 위아래로 놓입니다. 새 tile은 비어 있습니다. 새 tile의 탭 표시줄로 탭을 드래그하거나, tile을 클릭하고 그 안에서 새 탭을 여세요.
+탭 표시줄 오른쪽에서 **Split Vertically**를 클릭하면 타일 두 개가 좌우로 놓이고, **Split Horizontally**를 클릭하면 위아래로 놓입니다. 새 타일은 비어 있습니다. 새 타일의 탭 표시줄로 탭을 드래그하거나, 타일을 클릭하고 그 안에서 새 탭을 여세요.
 
 ### 이전 세션 닫기 {#close-the-old-session}
 
@@ -68,14 +68,14 @@ tmux kill-session -t <session>
 
 ## 매일 하는 tmux 작업 {#your-daily-tmux-tasks}
 
-`prefix`는 `tmux`의 접두 키이며, 기본값은 `Ctrl+B`입니다. 단축키는 macOS용을 먼저, Windows와 Linux용을 그다음에 표시합니다. 명령은 LeapMux의 터미널 탭에서 실행하며, `leapmux tree`가 각 workspace, tile, 탭의 ID를 출력합니다. LeapMux 밖에 있는 일반 터미널 프로그램에서 쓰는 명령도 하나 있습니다. `leapmux terminal attach`는 LeapMux의 터미널을 그 프로그램에 표시합니다.
+`prefix`는 `tmux`의 접두 키이며, 기본값은 `Ctrl+B`입니다. 단축키는 macOS용을 먼저, Windows와 Linux용을 그다음에 표시합니다. 명령은 LeapMux의 터미널 탭에서 실행하며, `leapmux tree`가 각 워크스페이스, 타일, 탭의 ID를 출력합니다. LeapMux 밖에 있는 일반 터미널 프로그램에서 쓰는 명령도 하나 있습니다. `leapmux terminal attach`는 LeapMux의 터미널을 그 프로그램에 표시합니다.
 
 | 작업 | tmux | LeapMux 앱 | 명령 |
 | --- | --- | --- | --- |
 | 세션 시작하기 | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | 실행 중인 것 나열하기 | `tmux ls` | 왼쪽 사이드바 | `leapmux tree` |
 | 실행해 둔 채로 나가기 | `prefix d` | [계속 실행되는 것](/docs/machines/keep-agents-running/)을 읽은 다음 창 닫기 | `Ctrl+]`로 `leapmux terminal attach`에서 나가기 |
-| 돌아오기 | `tmux attach -t api` | LeapMux를 열고 workspace 클릭 | `leapmux terminal attach <terminal>` |
+| 돌아오기 | `tmux attach -t api` | LeapMux를 열고 워크스페이스 클릭 | `leapmux terminal attach <terminal>` |
 | 셸이 있는 윈도우 열기 | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | 다음 윈도우로 이동하기 | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
 | 좌우로 나누기 | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
@@ -93,7 +93,7 @@ Windows와 Linux의 터미널 탭에서는 `Ctrl+]`가 다음 탭으로 이동�
 `tmux`의 기능 중 일부는 LeapMux에 없습니다.
 
 - LeapMux에는 접두 키가 없으며, `.tmux.conf`도 읽지 않습니다.
-- tile에는 확대(zoom) 기능이 없습니다. `⇧⌘O` / `Ctrl+Shift+O`를 누르면 탭이 tile 위에 놓인 플로팅 창에 표시됩니다.
+- 타일에는 확대(zoom) 기능이 없습니다. `⇧⌘O` / `Ctrl+Shift+O`를 누르면 탭이 타일 위에 놓인 플로팅 창에 표시됩니다.
 - 여러 터미널에 동시에 입력할 수 없습니다.
 
 ## 스크립트 바꾸기 {#replace-your-scripts}
@@ -124,22 +124,22 @@ leapmux agent send <agent> 'Run the tests and fix the first failure' --wait
 
 ## 다른 도구에서 옮겨 오기 {#move-from-another-tool}
 
-Orca, Herdr, cmux, T3 Code, Paseo의 worktree는 일반적인 Git worktree입니다. LeapMux에서는 이 worktree를 지금 있는 위치에서 그대로 열 수 있습니다.
+Orca, Herdr, cmux, T3 Code, Paseo의 워크트리는 일반적인 Git 워크트리입니다. LeapMux에서는 이 워크트리를 지금 있는 위치에서 그대로 열 수 있습니다.
 
 {{< callout type="warning" >}}
-옮기기를 마치기 전에는 이전 도구에서 작업을 삭제하거나 보관하지 마세요. 그렇게 하면 Orca와 Paseo는 작업의 worktree를 삭제하고, Orca는 브랜치까지 삭제합니다.
+옮기기를 마치기 전에는 이전 도구에서 작업을 삭제하거나 보관하지 마세요. 그렇게 하면 Orca와 Paseo는 작업의 워크트리를 삭제하고, Orca는 브랜치까지 삭제합니다.
 {{< /callout >}}
 
-1. 저장소에서 `git worktree list`를 실행하세요. 각 worktree의 폴더가 출력됩니다.
+1. 저장소에서 `git worktree list`를 실행하세요. 각 워크트리의 폴더가 출력됩니다.
 2. 이전 도구에서 에이전트를 종료하세요.
-3. LeapMux의 탭 표시줄에서 **New Agent**를 클릭하고 worktree의 폴더를 선택하세요.
+3. LeapMux의 탭 표시줄에서 **New Agent**를 클릭하고 워크트리의 폴더를 선택하세요.
 4. **Options**를 클릭하고 **Resume an existing session** 아래에서 대화를 찾으세요. 에이전트가 평소 위치에 대화를 저장했다면 그곳에 있습니다. 없다면 새 대화를 시작하세요.
 
 도구마다 다음과 같은 차이가 있습니다.
 
-- **Orca:** Orca의 workspace는 worktree 하나입니다. LeapMux의 workspace에는 여러 worktree와 저장소의 탭을 담을 수 있습니다. LeapMux는 `orca.yaml`의 설정 스크립트를 실행하지 않으므로, 에이전트에 의존성을 설치해 달라고 요청하세요.
-- **Herdr:** Herdr의 space나 workspace는 LeapMux의 workspace가 되고, pane은 tile이 됩니다. 에이전트는 채팅이 됩니다. 에이전트의 터미널 인터페이스를 계속 쓰려면 터미널 탭에서 시작하세요.
-- **cmux:** 먼저 cmux 설정에서 "Clean Up Agent Worktrees"를 끄세요. 이 설정은 작업을 마친 에이전트의 worktree를 제거하며, 기본으로 켜져 있습니다. 스크립트에서는 `cmux chat send` 대신 `leapmux agent send --wait`를 사용하세요.
+- **Orca:** Orca의 워크스페이스는 워크트리 하나입니다. LeapMux의 워크스페이스에는 여러 워크트리와 저장소의 탭을 담을 수 있습니다. LeapMux는 `orca.yaml`의 설정 스크립트를 실행하지 않으므로, 에이전트에 의존성을 설치해 달라고 요청하세요.
+- **Herdr:** Herdr의 space나 워크스페이스(workspace)는 LeapMux의 워크스페이스가 되고, pane은 타일이 됩니다. 에이전트는 채팅이 됩니다. 에이전트의 터미널 인터페이스를 계속 쓰려면 터미널 탭에서 시작하세요.
+- **cmux:** 먼저 cmux 설정에서 "Clean Up Agent Worktrees"를 끄세요. 이 설정은 작업을 마친 에이전트의 워크트리를 제거하며, 기본으로 켜져 있습니다. 스크립트에서는 `cmux chat send` 대신 `leapmux agent send --wait`를 사용하세요.
 - **T3 Code:** T3 Code의 스레드는 에이전트 탭이 됩니다. LeapMux는 `t3.json`의 설정 스크립트를 실행하지 않습니다.
 - **Paseo:** Paseo의 세션은 에이전트 탭이 됩니다. LeapMux는 `paseo.json`의 설정 훅을 실행하지 않으며, `.worktreeinclude`에 지정된 파일도 복사하지 않습니다.
 
@@ -150,11 +150,11 @@ Orca, Herdr, cmux, T3 Code, Paseo의 worktree는 일반적인 Git worktree입니
 지금 사용하는 코딩 에이전트에 다음 프롬프트를 붙여 넣으세요.
 
 {{< copy-prompt label="코딩 에이전트에 전환 계획 요청하기" >}}
-https://leapmux.dev/agent-guide.md 문서를 읽으세요. 그런 다음 내 Git 저장소, 설치된 코딩 에이전트 CLI, tmux 또는 worktree 스크립트를 살펴보세요. 알맞은 LeapMux 구성을 추천하고, 설치를 도와주고, 각 스크립트를 leapmux 명령으로 바꾸면 어떤 모습이 되는지 알려 주세요. 내가 동의하기 전에는 아무것도 변경하지 마세요.
+https://leapmux.dev/agent-guide.md 문서를 읽으세요. 그런 다음 내 Git 저장소, 설치된 코딩 에이전트 CLI, tmux 또는 워크트리 스크립트를 살펴보세요. 알맞은 LeapMux 구성을 추천하고, 설치를 도와주고, 각 스크립트를 leapmux 명령으로 바꾸면 어떤 모습이 되는지 알려 주세요. 내가 동의하기 전에는 아무것도 변경하지 마세요.
 {{< /copy-prompt >}}
 
 ## 다음 단계 {#next-steps}
 
-- [에이전트를 병렬로 실행하기](/docs/guides/parallel-agents/): 작업 하나를 여러 에이전트와 worktree로 나누어 진행합니다.
+- [에이전트를 병렬로 실행하기](/docs/guides/parallel-agents/): 작업 하나를 여러 에이전트와 워크트리로 나누어 진행합니다.
 - [SSH로 컴퓨터 추가하기](/docs/machines/ssh-hosts/): `ssh`와 원격 `tmux` 세션을 대체합니다.
 - [키보드 단축키](/docs/preferences/keyboard-shortcuts/): 먼저 익힐 단축키를 배우고, 나머지는 원하는 대로 바꿉니다.

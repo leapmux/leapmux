@@ -17,9 +17,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 | tmux | LeapMux |
 | --- | --- |
-| セッション | Workspace |
+| セッション | ワークスペース |
 | ウィンドウ | タブ |
-| ペイン | Tile。1つ以上のタブが入ります。 |
+| ペイン | タイル。1つ以上のタブが入ります。 |
 | サーバー | LeapMuxのアプリまたはサービス。エージェントとシェルを動かし続けます。 |
 
 最も大きく変わるのは、エージェントの表示方法です。`tmux`では、エージェントのターミナルが表示されます。LeapMuxでは、編集ごとの差分を含むチャットが表示されます。このチャットは、{{< agent-provider-count >}}種類の[対応エージェント](/agents/)で使えます。そのほかのエージェントは、これまでどおりターミナルタブで動作します。
@@ -28,9 +28,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 {{% steps %}}
 
-### Workspaceを作成する {#create-a-workspace}
+### ワークスペースを作成する {#create-a-workspace}
 
-`⌥⌘N` / `Ctrl+Alt+N`を押します。または、左サイドバーの**Workspaces**の横にある\ **`⋯`**\ メニューを開き、**New Workspace…**\ を選択します。`tmux`セッションの名前を入力し、**Create**をクリックします。空のtileが1つあるworkspaceが開きます。tileには、launcher（タブを開くためのフォーム）が表示されます。
+`⌥⌘N` / `Ctrl+Alt+N`を押します。または、左サイドバーの**Workspaces**の横にある\ **`⋯`**\ メニューを開き、**New Workspace…**\ を選択します。`tmux`セッションの名前を入力し、**Create**をクリックします。空のタイルが1つあるワークスペースが開きます。タイルには、ランチャー（タブを開くためのフォーム）が表示されます。
 
 ### tmuxでエージェントを終了する {#end-the-agent-in-tmux}
 
@@ -38,7 +38,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### LeapMuxで会話を続ける {#continue-the-conversation-in-leapmux}
 
-1. launcherで、**Agent**を選択したままにします。メッセージ入力欄の下で、`tmux`で使っていたエージェントを選択します。
+1. ランチャーで、**Agent**を選択したままにします。メッセージ入力欄の下で、`tmux`で使っていたエージェントを選択します。
 2. メッセージ入力欄の上にあるフォルダーボタンをクリックし、エージェントを実行していたフォルダーを選択して、**Use Folder**をクリックします。
 3. **Options**をクリックします。
 4. **Resume an existing session**で、続ける会話を選択します。
@@ -50,9 +50,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 タブバーで**New Terminal**をクリックし、フォルダーを選択して、**Open Terminal**をクリックします。新しいタブでシェルが開きます。サーバーやログビューアーは、このシェルで起動します。
 
-### Tileを配置する {#arrange-the-tiles}
+### タイルを配置する {#arrange-the-tiles}
 
-2つのtileを左右に並べるには、タブバーの右側にある**Split Vertically**をクリックします。上下に並べるには、**Split Horizontally**をクリックします。新しいtileは空です。そのtileのタブバーにタブをドラッグするか、tileをクリックして新しいタブを開きます。
+2つのタイルを左右に並べるには、タブバーの右側にある**Split Vertically**をクリックします。上下に並べるには、**Split Horizontally**をクリックします。新しいタイルは空です。そのタイルのタブバーにタブをドラッグするか、タイルをクリックして新しいタブを開きます。
 
 ### 古いセッションを閉じる {#close-the-old-session}
 
@@ -68,14 +68,14 @@ tmux kill-session -t <session>
 
 ## 日常のtmux操作 {#your-daily-tmux-tasks}
 
-`prefix`は`tmux`のプレフィックスキーで、デフォルトは`Ctrl+B`です。各ショートカットは、先にmacOS用、次にWindowsとLinux用を示しています。コマンドはLeapMuxのターミナルタブで実行します。`leapmux tree`は、各workspace、tile、タブのIDを表示します。`leapmux terminal attach`だけは、LeapMuxの外で、普段使うターミナルプログラムから実行するコマンドです。LeapMuxのターミナルをそこに表示します。
+`prefix`は`tmux`のプレフィックスキーで、デフォルトは`Ctrl+B`です。各ショートカットは、先にmacOS用、次にWindowsとLinux用を示しています。コマンドはLeapMuxのターミナルタブで実行します。`leapmux tree`は、各ワークスペース、タイル、タブのIDを表示します。`leapmux terminal attach`だけは、LeapMuxの外で、普段使うターミナルプログラムから実行するコマンドです。LeapMuxのターミナルをそこに表示します。
 
 | 作業 | tmux | LeapMuxアプリ | コマンド |
 | --- | --- | --- | --- |
 | セッションを開始する | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | 動作中のものを一覧表示する | `tmux ls` | 左サイドバー | `leapmux tree` |
 | 動かしたまま離れる | `prefix d` | [動き続けるもの](/docs/machines/keep-agents-running/)を確認してから、ウィンドウを閉じます。 | `Ctrl+]`で`leapmux terminal attach`から抜けます。 |
-| 戻る | `tmux attach -t api` | LeapMuxを開き、workspaceをクリックします。 | `leapmux terminal attach <terminal>` |
+| 戻る | `tmux attach -t api` | LeapMuxを開き、ワークスペースをクリックします。 | `leapmux terminal attach <terminal>` |
 | シェルのウィンドウを開く | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | 次のウィンドウに移動する | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
 | 左右に分割する | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
@@ -93,7 +93,7 @@ WindowsとLinuxのターミナルタブでは、`Ctrl+]`を押すと次のタブ
 `tmux`の機能の一部は、LeapMuxにはありません。
 
 - LeapMuxにはプレフィックスキーがなく、`.tmux.conf`も読み取りません。
-- tileにはズーム機能がありません。`⇧⌘O` / `Ctrl+Shift+O`を押すと、タブをtileの上のフローティングウィンドウに表示できます。
+- タイルにはズーム機能がありません。`⇧⌘O` / `Ctrl+Shift+O`を押すと、タブをタイルの上のフローティングウィンドウに表示できます。
 - 複数のターミナルに同時に入力することはできません。
 
 ## スクリプトを置き換える {#replace-your-scripts}
@@ -137,8 +137,8 @@ Orca、Herdr、cmux、T3 Code、Paseoのworktreeは、通常のGit worktreeで�
 
 次の点は、ツールごとに異なります。
 
-- **Orca:** Orcaのworkspaceは1つのworktreeです。LeapMuxのworkspaceには、複数のworktreeやリポジトリのタブを入れられます。LeapMuxは`orca.yaml`のセットアップスクリプトを実行しないため、依存関係のインストールはエージェントに依頼してください。
-- **Herdr:** スペースまたはworkspaceはLeapMuxのworkspaceになり、ペインはtileになります。エージェントはチャットになります。ターミナルの画面をそのまま使うには、ターミナルタブでエージェントを起動してください。
+- **Orca:** Orcaのワークスペースは1つのworktreeです。LeapMuxのワークスペースには、複数のworktreeやリポジトリのタブを入れられます。LeapMuxは`orca.yaml`のセットアップスクリプトを実行しないため、依存関係のインストールはエージェントに依頼してください。
+- **Herdr:** スペースまたはワークスペース（workspace）はLeapMuxのワークスペースになり、ペインはタイルになります。エージェントはチャットになります。ターミナルの画面をそのまま使うには、ターミナルタブでエージェントを起動してください。
 - **cmux:** 先に、cmuxの設定で「Clean Up Agent Worktrees」をオフにしてください。この設定は、作業を終えたエージェントのworktreeを削除するもので、デフォルトでオンになっています。スクリプトでは、`cmux chat send`を`leapmux agent send --wait`に置き換えます。
 - **T3 Code:** スレッドはエージェントタブになります。LeapMuxは`t3.json`のセットアップスクリプトを実行しません。
 - **Paseo:** セッションはエージェントタブになります。LeapMuxは`paseo.json`のセットアップフックを実行せず、`.worktreeinclude`に記載されたファイルもコピーしません。

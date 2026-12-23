@@ -256,20 +256,28 @@ function sourceOfApp() {
   return appSource
 }
 
-/** Whether the app holds a phrase, or each step of a menu path. The app adds the ellipsis of some labels at run time. */
-function isInApp(phrase) {
-  return phrase.split('→').every(part => sourceOfApp().includes(part.trim().replace(/…$/, '')))
+/** A predicate that answers once for each text. The source of the app is large, and every language asks for the same texts. */
+function once(predicate) {
+  const answers = new Map()
+  return (text) => {
+    if (!answers.has(text))
+      answers.set(text, predicate(text))
+    return answers.get(text)
+  }
 }
 
+/** Whether the app holds a phrase, or each step of a menu path. The app adds the ellipsis of some labels at run time. */
+const isInApp = once(phrase => phrase.split('→').every(part => sourceOfApp().includes(part.trim().replace(/…$/, ''))))
+
 /** Whether a text is one complete string of the app, and not a part of a longer one. */
-function isStringOfApp(text) {
-  return [
-    `'${text}'`,
-    `"${text}"`,
-    `\`${text}\``,
-    `>${text}<`,
-  ].some(literal => sourceOfApp().includes(literal))
-}
+const isStringOfApp = once((text) => {
+  const source = sourceOfApp()
+  for (let at = source.indexOf(text); at >= 0; at = source.indexOf(text, at + 1)) {
+    if ([`''`, '""', '``', '><'].includes(source[at - 1] + source[at + text.length]))
+      return true
+  }
+  return false
+})
 
 /**
  * Whether a table cell or a lead-in is a text of the app by its form: a label in title case, or a long text, such as
@@ -403,6 +411,39 @@ function avoidedForms(text, english, term, forms = []) {
   }).map(form => `write "${term}", not "${form}"`)
 }
 
+/**
+ * The error for a product term that stands in English although the language has its own form. English text of the app
+ * stays: the word beside it is then the same as in English, as in "Artifacts Library" or "Read your workspaces". A page
+ * that defines the term puts both words side by side.
+ */
+function untranslatedTerm(text, english, term, form) {
+  const sideBySide = new RegExp(`(?:${form} ?[（(]${term}s?[)）]|${term}s? ?[（(]${form}[)）])`, 'giu')
+  const rest = text.replace(sideBySide, ' ')
+  const pattern = wordPattern(term)
+  const found = [
+    ...rest.matchAll(new RegExp(pattern, `${pattern.flags}g`)),
+  ].some(({ 0: word, index }) => {
+    const isCapital = /^\p{Lu}/u.test(word)
+    // In the middle of a sentence, English writes only a label with a capital letter: "the Workspaces section".
+    if (isCapital && new RegExp(`(?:\\p{Ll}|[,&]) ${word}(?!\\p{L})`, 'u').test(english))
+      return false
+    // The words beside it are short. A search through the whole page before each hit takes minutes.
+    const before = rest.slice(Math.max(0, index - 40), index).match(/(?<!\p{Script=Latin})\p{Script=Latin}+ $/u)?.[0] ?? ''
+    const after = rest.slice(index + word.length, index + word.length + 40).match(/^ \p{Script=Latin}+/u)?.[0] ?? ''
+    if (before && after && english.includes(before + word + after))
+      return false
+    // One word beside it is enough when both have a capital letter, or when it is a longer word in lowercase. "Git
+    // worktree" is no text of the app, and two languages can share a short word.
+    const isTelling = neighbor => (isCapital
+      ? /^ ?\p{Lu}/u
+      : /^ ?\p{Ll}{3}/u).test(neighbor)
+    return !(isTelling(before) && english.includes(before + word)) && !(isTelling(after) && english.includes(word + after))
+  })
+  return found
+    ? [`write "${form}", not "${term}"`]
+    : []
+}
+
 /** A `copy-prompt` with its text, which the reader sends to an agent. */
 const PROMPT_RE = /(\{\{<\s*copy-prompt\b[^}]*>\}\})([\s\S]*?)\{\{<\s*\/copy-prompt\s*>\}\}/g
 const QUOTATION_RE = /[“„«「]([^“”„«»「」]+)[“”»」]/g
@@ -434,16 +475,18 @@ export function textErrors(english, translated, language, glossary, { isPrompt =
       ? ' '
       : whole)
   const spoken = spokenOf(target)
-  for (const { term, avoid } of glossary.keep) {
-    if (wordPattern(term).test(source) && !wordPattern(term).test(target))
+  for (const { term, avoid, [language]: form } of glossary.product_terms) {
+    if (form)
+      errors.push(...untranslatedTerm(spoken, source, term, form))
+    else if (wordPattern(term).test(source) && !wordPattern(term).test(target))
       errors.push(`the product term "${term}" must stay in English`)
-    errors.push(...avoidedForms(spoken, source, term, avoid?.[language]))
+    errors.push(...avoidedForms(spoken, source, form ?? term, avoid?.[language]))
   }
   for (const { avoid, [language]: term } of glossary.terms)
     errors.push(...avoidedForms(spoken, source, term, avoid?.[language]))
   // Korean, Japanese, and Chinese have no capital letters, so a sentence there does not change a Latin word.
   if (/^(?:ko|ja|zh)/.test(language)) {
-    for (const { term } of glossary.keep.filter(({ term }) => /^[a-z]/.test(term))) {
+    for (const { term } of glossary.product_terms.filter(({ term, [language]: form }) => !form && /^[a-z]/.test(term))) {
       const capital = term[0].toUpperCase() + term.slice(1)
       if (new RegExp(`(?:[。！？]|(?<!\\d)\\. |\\n\\n)${capital}(?![a-z])`).test(translated))
         errors.push(`"${term}" keeps its small letter at the start of a sentence`)

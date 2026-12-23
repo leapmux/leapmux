@@ -1,14 +1,14 @@
 ---
-title: "Artifacts"
+title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 10
 source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
 ---
 
-Un **artifact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
+Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
 
-## Obtenir un artifact d’un agent {#get-an-artifact-from-an-agent}
+## Obtenir un artefact d’un agent {#get-an-artifact-from-an-agent}
 
 1. Demandez un résultat que vous souhaitez conserver, par exemple :
 
@@ -17,10 +17,10 @@ Un **artifact** est un résultat que vous conservez, comme un plan, un diagramme
    ```
 
 2. Une carte portant le titre apparaît dans la discussion. Cliquez sur **Open in Tab**. Pour une page HTML, cliquez sur **Preview**.
-3. Lisez l’artifact et demandez une modification à l’agent.
+3. Lisez l’artefact et demandez une modification à l’agent.
 4. L’agent publie une nouvelle version. Un bouton comme **View Version 2** apparaît dans l’en-tête de l’onglet. Cliquez dessus pour voir la nouvelle version.
 
-{{< screenshot src="interactive-artifacts" alt="Un onglet d’artifact avec un diagramme Mermaid. L’en-tête contient le titre, le menu des versions, Preview et Source, un lien vers le message, et des icônes pour enregistrer, copier le lien, exporter et télécharger." caption="Un onglet d’artifact. Le menu des versions, à côté du titre, répertorie chaque version." >}}
+{{< screenshot src="interactive-artifacts" alt="Un onglet d’artefact avec un diagramme Mermaid. L’en-tête contient le titre, le menu des versions, Preview et Source, un lien vers le message, et des icônes pour enregistrer, copier le lien, exporter et télécharger." caption="Un onglet d’artefact. Le menu des versions, à côté du titre, répertorie chaque version." >}}
 
 Les agents apprennent à publier grâce aux [skills de LeapMux](/docs/cli/agent-skills/).
 
@@ -32,11 +32,11 @@ Un agent peut aussi dessiner directement dans sa réponse. LeapMux affiche les d
 Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report.
 ```
 
-Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une réponse ultérieure contient une meilleure version, cliquez sur **Add as Version…** sur celle-ci, et choisissez l’artifact auquel elle appartient.
+Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une réponse ultérieure contient une meilleure version, cliquez sur **Add as Version…** sur celle-ci, et choisissez l’artefact auquel elle appartient.
 
 ### Conserver un fichier ou une page web {#keep-a-file-or-a-web-page}
 
-- **Un fichier :** ouvrez-le depuis la section **Files** et cliquez sur **Save as Artifact**. Choisissez **Save as New Artifact**, ou **Add as Version…** pour l’ajouter à un artifact existant. Si vous avez déjà enregistré ce fichier, le menu propose aussi directement la version suivante. Dans un diff, cliquez d’abord sur **Working** ou sur **HEAD**.
+- **Un fichier :** ouvrez-le depuis la section **Files** et cliquez sur **Save as Artifact**. Choisissez **Save as New Artifact**, ou **Add as Version…** pour l’ajouter à un artefact existant. Si vous avez déjà enregistré ce fichier, le menu propose aussi directement la version suivante. Dans un diff, cliquez d’abord sur **Working** ou sur **HEAD**.
 - **Une page web :** dans un [onglet de navigateur](/docs/workspace/browser/), choisissez une action d’enregistrement dans le menu **More** (`⋯`). Un téléchargement, une image extraite d’un enregistrement et un élément que vous avez sélectionné ont aussi un bouton d’enregistrement.
 
 ## Lire et comparer {#read-and-compare}
@@ -47,13 +47,13 @@ Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une
 | CSV et TSV | Lisez-le sous forme de tableau. Les valeurs comme `0042` conservent leurs zéros |
 | Image et SVG | Zoomez, déplacez l’image et comparez deux versions avec **Compare** |
 | PDF | Tournez les pages et zoomez |
-| HTML | Affichez la page et exécutez son script. Consultez la section [Artifacts HTML](#html-artifacts) |
+| HTML | Affichez la page et exécutez son script. Consultez la section [Artefacts HTML](#html-artifacts) |
 | Tout autre fichier | Consultez son nom et sa taille, et téléchargez-le |
 
 - **Changer de version :** ouvrez le menu à côté du titre, par exemple **Version 1**. L’onglet conserve votre version jusqu’à ce que vous en choisissiez une autre.
 - **Comparer deux images :** cliquez sur **Compare**, choisissez l’autre version, puis **Swipe**, **Overlay** ou **Split**. Ce bouton apparaît lorsqu’une image ou un SVG a deux versions.
 - **Zoomer sur une image :** maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez l’image. Faites-la glisser pour la déplacer.
-- **Revenir à la discussion :** cliquez sur **Message** pour voir le message qui a publié l’artifact.
+- **Revenir à la discussion :** cliquez sur **Message** pour voir le message qui a publié l’artefact.
 
 Une image animée est d’abord fixe. Cliquez sur **Play** pour lancer l’animation. Lorsque votre système demande de réduire les animations, le bouton est désactivé.
 
@@ -75,37 +75,37 @@ Une citation extraite d’une page web indique aussi à l’agent que le texte e
 
 ## Exporter et créer un lien {#export-and-link}
 
-- **Envoyer l’artifact à quelqu’un :** cliquez sur **Export as HTML**. Vous obtenez un fichier unique qui s’ouvre dans n’importe quel navigateur web sans connexion réseau. Les fichiers PDF, les fichiers HTML et les autres fichiers n’ont qu’un bouton de téléchargement.
+- **Envoyer l’artefact à quelqu’un :** cliquez sur **Export as HTML**. Vous obtenez un fichier unique qui s’ouvre dans n’importe quel navigateur web sans connexion réseau. Les fichiers PDF, les fichiers HTML et les autres fichiers n’ont qu’un bouton de téléchargement.
 - **Obtenir le fichier d’origine :** cliquez sur **Download Original**, ou sur **Download HTML Source** pour une page HTML.
 - **Obtenir un tableau pour un document :** cliquez sur **Copy as Markdown** sur un tableau CSV ou TSV.
-- **Créer un lien vers une version :** cliquez sur **Copy Version Link**. Le lien ne s’ouvre qu’avec votre propre compte : il ne permet donc pas de partager l’artifact. Dans LeapMux Desktop en mode Solo, ce bouton n’apparaît qu’après l’ajout d’une adresse dans **Preferences → Administration → Network Access**.
+- **Créer un lien vers une version :** cliquez sur **Copy Version Link**. Le lien ne s’ouvre qu’avec votre propre compte : il ne permet donc pas de partager l’artefact. Dans LeapMux Desktop en mode Solo, ce bouton n’apparaît qu’après l’ajout d’une adresse dans **Preferences → Administration → Network Access**.
 
 Sur un téléphone, ces actions se trouvent dans le menu **More** (`⋯`).
 
-## Retrouver un artifact {#find-an-artifact-again}
+## Retrouver un artefact {#find-an-artifact-again}
 
-La section **Artifacts** de la barre latérale droite répertorie ce que vous avez conservé dans ce workspace. Choisissez **All** pour voir les artifacts de tous les workspaces. Vous pouvez effectuer une recherche et filtrer par type et par machine.
+La section **Artifacts** de la barre latérale droite répertorie ce que vous avez conservé dans cet espace de travail. Choisissez **All** pour voir les artefacts de tous les espaces de travail. Vous pouvez effectuer une recherche et filtrer par type et par machine.
 
-Cliquez sur **Expand to Tab** pour ouvrir **Artifacts Library**, qui contient un tableau que vous pouvez trier. Sélectionnez des lignes dans ce tableau pour masquer plusieurs artifacts à la fois.
+Cliquez sur **Expand to Tab** pour ouvrir **Artifacts Library**, qui contient un tableau que vous pouvez trier. Sélectionnez des lignes dans ce tableau pour masquer plusieurs artefacts à la fois.
 
 ### Masquer et supprimer {#hide-and-delete}
 
-Lorsque vous fermez l’onglet d’un artifact, l’artifact reste dans la liste. **Hide** le retire de la liste, et **Undo** dans le message l’y remet. Par la suite, activez **Show hidden** dans la bibliothèque et cliquez sur **Restore**. Les liens dans la discussion continuent de fonctionner.
+Lorsque vous fermez l’onglet d’un artefact, l’artefact reste dans la liste. **Hide** le retire de la liste, et **Undo** dans le message l’y remet. Par la suite, activez **Show hidden** dans la bibliothèque et cliquez sur **Restore**. Les liens dans la discussion continuent de fonctionner.
 
-LeapMux supprime les anciens artifacts pour libérer de l’espace. Il ne supprime jamais un artifact qu’un message ou un onglet ouvert utilise encore : un artifact présent dans une discussion est donc conservé aussi longtemps que son message. Deux règles s’appliquent aux autres :
+LeapMux supprime les anciens artefacts pour libérer de l’espace. Il ne supprime jamais un artefact qu’un message ou un onglet ouvert utilise encore : un artefact présent dans une discussion est donc conservé aussi longtemps que son message. Deux règles s’appliquent aux autres :
 
-- **Un artifact publié par un agent :** LeapMux peut le supprimer 7 jours après sa dernière version.
-- **Un artifact que vous avez enregistré ou qu’un terminal a publié :** il est conservé jusqu’à ce que vous le masquiez. LeapMux peut le supprimer 7 jours après que vous l’avez masqué.
+- **Un artefact publié par un agent :** LeapMux peut le supprimer 7 jours après sa dernière version.
+- **Un artefact que vous avez enregistré ou qu’un terminal a publié :** il est conservé jusqu’à ce que vous le masquiez. LeapMux peut le supprimer 7 jours après que vous l’avez masqué.
 
-## Artifacts HTML {#html-artifacts}
+## Artefacts HTML {#html-artifacts}
 
-Un artifact HTML s’ouvre comme une page sans scripts. Cliquez sur **Run Preview** pour exécuter son script, et sur **Stop Preview** pour l’arrêter. Le script s’exécute de manière isolée : il ne peut accéder ni au réseau, ni à vos fichiers, ni à LeapMux.
+Un artefact HTML s’ouvre comme une page sans scripts. Cliquez sur **Run Preview** pour exécuter son script, et sur **Stop Preview** pour l’arrêter. Le script s’exécute de manière isolée : il ne peut accéder ni au réseau, ni à vos fichiers, ni à LeapMux.
 
 L’aperçu prend en charge une partie du HTML, du CSS et de JavaScript. Lorsque la page en nécessite davantage, par exemple un canvas, WebGL ou un fichier externe, un message indique pourquoi l’aperçu a une apparence différente ou ne peut pas exécuter le script.
 
 Dans les deux cas, cliquez sur **Open in Offline Browser Tab** dans le message. La page s’exécute alors dans un véritable navigateur, et un badge **Offline preview** indique que l’onglet n’a pas de connexion réseau. Vous pouvez aussi y [désigner un élément](/docs/workspace/browser/#ask-about-an-element) et l’envoyer à un agent.
 
-La référence du skill [Publier un artifact](/skills/leapmux-artifacts/references/artifact-authoring.md) répertorie toutes les fonctionnalités de HTML, de CSS et de script prises en charge.
+La référence du skill [Publier un artefact](/skills/leapmux-artifacts/references/artifact-authoring.md) répertorie toutes les fonctionnalités de HTML, de CSS et de script prises en charge.
 
 ## Publier depuis une commande {#publish-from-a-command}
 
@@ -117,7 +117,7 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
    leapmux artifact publish plan.md --json
    ```
 
-   La réponse contient l’identifiant `artifactId`. L’artifact d’un agent s’affiche sous forme de carte dans la discussion. Un artifact issu d’un terminal apparaît dans la section **Artifacts**.
+   La réponse contient l’identifiant `artifactId`. L’artefact d’un agent s’affiche sous forme de carte dans la discussion. Un artefact issu d’un terminal apparaît dans la section **Artifacts**.
 
 2. Ajoutez une version après avoir modifié le fichier. Remplacez `<artifact>` par l’identifiant `artifactId`.
 
@@ -125,7 +125,7 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
    leapmux artifact revise <artifact> plan.md --json
    ```
 
-3. Vérifiez le résultat. La liste affiche la dernière version de chaque artifact.
+3. Vérifiez le résultat. La liste affiche la dernière version de chaque artefact.
 
    ```sh
    leapmux artifact list --json
@@ -134,21 +134,21 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
 Trois règles sont utiles dans un script :
 
 - **Titre :** une image ou un fichier binaire ne contient pas de titre. Indiquez-en un avec `--title`, y compris pour chaque nouvelle version.
-- **Auteur :** seul l’agent ou le terminal qui a publié un artifact peut lui ajouter une version. Lorsqu’un autre exécute `revise`, LeapMux crée un nouvel artifact avec la version 1.
+- **Auteur :** seul l’agent ou le terminal qui a publié un artefact peut lui ajouter une version. Lorsqu’un autre exécute `revise`, LeapMux crée un nouvel artefact avec la version 1.
 - **Deux auteurs simultanés :** transmettez `--base-revision` avec le `revisionId` de la dernière réponse. La commande échoue alors si quelqu’un d’autre a publié une version après la vôtre.
 
-Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `--kind`. Pour obtenir les octets d’un artifact, exécutez `leapmux artifact get <artifact> --output <file>`. La [référence des commandes d’artifact](/docs/reference/commands/artifacts/) répertorie toutes les options.
+Pour lire l’entrée standard, utilisez `--input -` et indiquez le type avec `--kind`. Pour obtenir les octets d’un artefact, exécutez `leapmux artifact get <artifact> --output <file>`. La [référence des commandes d’artefact](/docs/reference/commands/artifacts/) répertorie toutes les options.
 
 ## Limites {#limits}
 
 | Élément | Limite |
 | --- | --- |
-| Taille d’un artifact | 10 Mio |
+| Taille d’un artefact | 10 Mio |
 | Tableau CSV ou TSV | 2 000 lignes, 128 colonnes et 20 000 cellules |
 | Image PNG, JPEG, GIF ou WebP | 8 192 pixels par côté et 16 777 216 pixels au total |
 
 ## Pages associées {#related}
 
-- [Résoudre les problèmes d’artifacts](/docs/troubleshooting/artifacts/) : l’échec d’une publication, d’un tableau, d’un lien ou d’un aperçu HTML.
+- [Résoudre les problèmes d’artefacts](/docs/troubleshooting/artifacts/) : l’échec d’une publication, d’un tableau, d’un lien ou d’un aperçu HTML.
 - [Fichiers et diffs](/docs/workspace/files-and-diffs/) : ouvrez et enregistrez un fichier.
 - [Modèle de confiance](/docs/security/trust-model/) : l’emplacement du contenu et les personnes qui peuvent le lire.

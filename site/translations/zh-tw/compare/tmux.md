@@ -1,11 +1,11 @@
 ---
 title: "LeapMux 與 tmux"
-description: "從使用程式開發代理程式的角度，比較 LeapMux 與 tmux：具有聊天、差異與 worktree 的 workspace，或單純的終端機，以及各自更適合的使用情境。"
+description: "從使用程式開發代理程式的角度，比較 LeapMux 與 tmux：具有聊天、差異與 worktree 的工作空間，或單純的終端機，以及各自更適合的使用情境。"
 weight: 1
 source_blob: f1944155640dbb3441fe8fbc8124641e67c80365
 ---
 
-`tmux` 是終端機多工器，能讓機器上的 shell 持續執行，許多人會在各個窗格中分別執行程式開發代理程式。LeapMux 則是專為程式開發代理程式設計的 workspace，提供各代理程式專屬的聊天、差異檢視與 Git worktree。
+`tmux` 是終端機多工器，能讓機器上的 shell 持續執行，許多人會在各個窗格中分別執行程式開發代理程式。LeapMux 則是專為程式開發代理程式設計的工作空間，提供各代理程式專屬的聊天、差異檢視與 Git worktree。
 
 本頁關於 `tmux` 的說明，均依據其手冊與儲存庫在 {{< compare-checked >}}的內容。
 

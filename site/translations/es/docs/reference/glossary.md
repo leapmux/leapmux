@@ -12,7 +12,7 @@ Esta página define los términos que usan LeapMux y su documentación. Cada ent
 
 ### Active client (cliente activo) {#active-client}
 
-La ventana o la pestaña del navegador que usó por última vez, una sola entre todos sus dispositivos. Solo el cliente activo reproduce el sonido cuando un agente termina un turno. Consulte [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+La ventana o la pestaña del navegador que usó por última vez, una sola entre todos sus dispositivos. Solo el cliente activo reproduce el sonido cuando un agente termina un turno. Consulte [Espacios de trabajo](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
 
 ### Agent (agente) {#agent}
 
@@ -34,9 +34,9 @@ La entrada de un Hub que describe una [aplicación](#app): su nombre, las direcc
 
 El mensaje situado encima del composer en el que un agente pregunta si puede hacer algo, como ejecutar un comando. El agente espera hasta que usted responda. Consulte [Permisos y aprobaciones](/docs/agents/permissions/#answer-an-approval-prompt).
 
-### Artifact {#artifact}
+### Artifact (artefacto) {#artifact}
 
-Un documento que un agente o un script guarda en LeapMux, como un informe, un diagrama, una tabla, una imagen o una página web. Cada cambio crea una versión nueva. Consulte [Artifacts](/docs/workspace/artifacts/).
+Un documento que un agente o un script guarda en LeapMux, como un informe, un diagrama, una tabla, una imagen o una página web. Cada cambio crea una versión nueva. Consulte [Artefactos](/docs/workspace/artifacts/).
 
 ## B {#b}
 
@@ -74,7 +74,7 @@ La página en la que su Hub muestra lo que solicita una [aplicación](#app), con
 
 ### Delegation token (token de delegación) {#delegation-token}
 
-La credencial con la que el comando `leapmux` funciona en las pestañas de un Worker sin iniciar sesión. El Worker tiene una para todos sus agentes y terminales. Esta credencial actúa en nombre de usted en todos sus Workers y workspaces, pero no puede cambiar su cuenta ni administrar el Hub o un Worker. Deja de ser válida cuando se cierra la última pestaña de agente o de terminal del Worker. Consulte [Inicio de sesión y elevación de privilegios](/docs/security/authentication/).
+La credencial con la que el comando `leapmux` funciona en las pestañas de un Worker sin iniciar sesión. El Worker tiene una para todos sus agentes y terminales. Esta credencial actúa en nombre de usted en todos sus Workers y espacios de trabajo, pero no puede cambiar su cuenta ni administrar el Hub o un Worker. Deja de ser válida cuando se cierra la última pestaña de agente o de terminal del Worker. Consulte [Inicio de sesión y elevación de privilegios](/docs/security/authentication/).
 
 ### Distributed mode (modo Distributed) {#distributed-mode}
 
@@ -116,7 +116,7 @@ El Worker que abre la conexión SSH con otra máquina. Usa las claves SSH y la c
 
 ### Git mode (modo de Git) {#git-mode}
 
-La opción del launcher que decide dónde trabaja una pestaña nueva: en la carpeta que seleccionó, en otra rama o en un [worktree](#worktree). **Use Current State** es la opción predeterminada. Consulte [Worktrees y ramas](/docs/workspace/worktrees-and-branches/#the-five-git-modes).
+La opción del lanzador que decide dónde trabaja una pestaña nueva: en la carpeta que seleccionó, en otra rama o en un [worktree](#worktree). **Use Current State** es la opción predeterminada. Consulte [Worktrees y ramas](/docs/workspace/worktrees-and-branches/#the-five-git-modes).
 
 ### Grid (cuadrícula) {#grid}
 
@@ -126,7 +126,7 @@ Un tile dividido en filas y columnas, hasta un máximo de 20 por 20. Consulte [T
 
 ### Hub {#hub}
 
-El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los workspaces y la disposición, pero no sus chats ni sus archivos. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
+El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición, pero no sus chats ni sus archivos. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -140,7 +140,7 @@ La lista de mensajes que esperan a un agente. Puede cambiar su orden, editarlos,
 
 Un lugar de un chat al que puede saltar, como uno de sus mensajes, un error o el final de un turno. Consulte [Encontrar un punto en un chat largo](/docs/agents/transcript-navigation/).
 
-### Launcher {#launcher}
+### Launcher (lanzador) {#launcher}
 
 El formulario que abre un agente, una terminal o una pestaña de navegador. En él se eligen la máquina, la carpeta y las opciones. Consulte [Iniciar un agente](/docs/agents/start-an-agent/).
 
@@ -178,7 +178,7 @@ Una opción que define todos los ajustes de permisos de un agente en un solo pas
 
 ### Pin (anclaje) {#pin}
 
-Una marca que mantiene algo en su sitio. Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave anclada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
+Una marca que mantiene algo en su sitio. Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave anclada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
 ### Primary folder (carpeta principal) {#primary-folder}
 
@@ -280,9 +280,9 @@ El trabajo de un agente, desde el mensaje de usted hasta la última respuesta de
 
 El programa que ejecuta sus agentes y terminales en una máquina. Guarda los chats y lee los archivos de esa máquina. Consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
-### Workspace {#workspace}
+### Workspace (espacio de trabajo) {#workspace}
 
-Un conjunto de pestañas que tiene un nombre y su propia disposición. Sus workspaces tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Workspaces](/docs/workspace/workspaces/).
+Un conjunto de pestañas que tiene un nombre y su propia disposición. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

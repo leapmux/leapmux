@@ -14,18 +14,18 @@ Un **worktree** es una segunda carpeta con su propia copia de los archivos de un
 
 Necesita un repositorio de Git con al menos un commit.
 
-1. Haga clic en **New Agent** en la [barra de pestañas](/docs/workspace/open-a-tab/). Se abre el launcher, el formulario para una pestaña nueva.
-2. Seleccione la carpeta raíz del repositorio. El launcher se abre con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Para una subcarpeta, no muestra ningún botón de Git.
+1. Haga clic en **New Agent** en la [barra de pestañas](/docs/workspace/open-a-tab/). Se abre el lanzador, el formulario para una pestaña nueva.
+2. Seleccione la carpeta raíz del repositorio. El lanzador se abre con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Para una subcarpeta, no muestra ningún botón de Git.
 3. Haga clic en el botón que muestra la rama y **Use Current State**, y seleccione **Create New Worktree**.
 4. Conserve el nombre sugerido en **Branch name** o escriba uno propio. La rama nueva parte del último commit de la rama indicada en **Base branch**.
 5. Escriba su mensaje e inicie el agente.
 
 La barra lateral izquierda muestra una fila nueva con el repositorio y la rama nueva. La pestaña del agente está debajo de ella.
 
-{{< screenshot src="launcher-git-options" alt="Launcher de un agente con el botón de Git main, Use Current State, y su menú abierto, que enumera los cinco modos de Git" caption="El botón de Git del launcher muestra la rama y el modo de Git." >}}
+{{< screenshot src="launcher-git-options" alt="Lanzador de un agente con el botón de Git main, Use Current State, y su menú abierto, que enumera los cinco modos de Git" caption="El botón de Git del lanzador muestra la rama y el modo de Git." >}}
 
 {{< callout type="warning" >}}
-El launcher se abre con **Use Current State**, que no crea ningún worktree. Dos agentes que usted inicia de este modo en una misma carpeta comparten los archivos, la rama y los cambios preparados (staged). Esto también se aplica a un segundo agente que usted inicia desde la pestaña de un agente que está en un worktree.
+El lanzador se abre con **Use Current State**, que no crea ningún worktree. Dos agentes que usted inicia de este modo en una misma carpeta comparten los archivos, la rama y los cambios preparados (staged). Esto también se aplica a un segundo agente que usted inicia desde la pestaña de un agente que está en un worktree.
 {{< /callout >}}
 
 LeapMux coloca el worktree junto al repositorio, en una carpeta cuyo nombre termina en `-worktrees`:
@@ -49,7 +49,7 @@ Esta carpeta es un worktree de Git nuevo. Copie el archivo .env desde el checkou
 
 ## Los cinco modos de Git {#the-five-git-modes}
 
-El launcher de un agente y el launcher de una terminal tienen los mismos modos de Git:
+El lanzador de un agente y el lanzador de una terminal tienen los mismos modos de Git:
 
 | Modo | Dónde se abre la pestaña | Qué ocurre con sus cambios sin confirmar |
 | --- | --- | --- |

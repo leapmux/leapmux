@@ -119,7 +119,7 @@ El comando solicita la contraseña nueva. Los Workers del usuario siguen conecta
 
 Busque el ID con el comando `list` del mismo grupo, por ejemplo `leapmux admin session list --user alice`.
 
-`user delete` también elimina los workspaces del usuario y quita del Hub todos los Workers de ese usuario. Los archivos de esas máquinas se conservan. Para eliminar a un administrador, añada `--force`.
+`user delete` también elimina los espacios de trabajo del usuario y quita del Hub todos los Workers de ese usuario. Los archivos de esas máquinas se conservan. Para eliminar a un administrador, añada `--force`.
 
 En caso de robo, siga las instrucciones de [Robo de un dispositivo](/docs/security/end-access/#a-device-was-stolen).
 
@@ -131,7 +131,7 @@ La sección [Crear un token](/docs/guides/run-in-ci/#1-create-a-token) de la pá
 
 Se aplican estas reglas:
 
-- **Cuenta:** Un token da acceso solo a los Workers y workspaces de su propia cuenta. Una cuenta nueva como `ci-bot` no tiene ningún Worker, por lo que su token no da acceso a nada. Primero, registre un Worker con esa cuenta.
+- **Cuenta:** Un token da acceso solo a los Workers y espacios de trabajo de su propia cuenta. Una cuenta nueva como `ci-bot` no tiene ningún Worker, por lo que su token no da acceso a nada. Primero, registre un Worker con esa cuenta.
 - **Duración:** Indique siempre `--ttl`, la duración en segundos. El token no se renueva automáticamente. Una contraseña nueva para la cuenta lo invalida. Sin `--ttl`, dura lo que todavía pueda durar el inicio de sesión de usted, con un máximo de {{< duration absolute-cap >}}. Únicamente en modo Solo, un token sin `--ttl` funciona durante {{< duration access-token >}} y tiene un token de actualización para la [API de OAuth](/docs/reference/oauth-api/#refresh-a-token).
 - **Permisos:** Permita solo lo que el script necesita. [Autorización de aplicaciones](/docs/self-hosting/app-authorization/) explica cada permiso. Sin `--scope`, el token recibe todos los permisos excepto los permisos `admin:` y `worker:setup`.
 - **Uso:** El script inicia sesión con `leapmux auth login --hub <url> --with-token`. Este comando lee el token de la entrada estándar.

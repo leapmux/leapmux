@@ -1,6 +1,6 @@
 ---
 title: "等待代理程式、終端機與事件"
-description: "當代理程式回覆、提問或完成工作，終端機命令結束，或 workspace 中發生任何事件時，繼續執行指令碼。"
+description: "當代理程式回覆、提問或完成工作，終端機命令結束，或工作空間中發生任何事件時，繼續執行指令碼。"
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
@@ -14,7 +14,7 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 | 同時工作的多個代理程式 | [`leapmux agent wait`](#wait-for-several-agents) |
 | 終端機分頁中的程式 | [`leapmux terminal wait`](#wait-for-a-terminal) |
 | 不使用終端機的程式及其結束代碼 | [`leapmux worker exec`](/docs/cli/remote-commands/) |
-| 您的 workspace 中的任何事件 | [`leapmux events`](#follow-events) |
+| 您的工作空間中的任何事件 | [`leapmux events`](#follow-events) |
 
 範例都是在 LeapMux 的分頁中執行。在您自己的終端機中，請先[選擇新分頁的開啟位置](/docs/cli/cli-guide/#where-a-new-tab-opens)。請將 `npm test` 替換為您專案的命令。
 
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` 會依名稱或類別（例如 `agent` 或 `terminal`）選取事件。如需所有事件的清單，請參閱 [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events)。
-- `--workspace` 或 `--tab` 會將事件限制為單一 workspace 或單一分頁。
+- `--workspace` 或 `--tab` 會將事件限制為單一工作空間或單一分頁。
 - `--limit 1` 會在 `--kind` 選取的第一個事件之後結束命令，`--timeout` 則會在經過一段時間後結束命令。
 - `--json` 會為每個事件輸出一行 JSON。欄位位於 `.data` 中，例如 `.data.kind`、`.data.tab_id` 與 `.data.summary`。
 - 名稱類似 `stream.ready` 或 `stream.gap` 的事件會回報連線本身的狀況。使用 `--kind` 時，這些事件會傳送至標準錯誤輸出，讓您的指令碼只讀取所選取的事件。

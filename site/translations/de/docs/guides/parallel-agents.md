@@ -65,7 +65,7 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 Die neuen Agents erscheinen als untergeordnete Tabs unter dem Koordinator. Er beantwortet ihre Routinefragen, prüft ihre Änderungen und fragt Sie, bevor er etwas Riskantes tut.
 
-{{< video-clip src="agent-team" alt="Ein Agent teilt seine Tile in ein Raster und startet drei Agents als untergeordnete Tabs, jeden in einem eigenen Git-Worktree. Die untergeordneten Tabs erscheinen in der Seitenleiste unter ihm. Jeder dieser Agents bearbeitet eine Datei, und der erste Agent meldet ihre Ergebnisse." caption="Ein Agent startet drei andere, wartet auf sie und meldet die Ergebnisse." >}}
+{{< video-clip src="agent-team" alt="Ein Agent teilt seine Kachel in ein Raster und startet drei Agents als untergeordnete Tabs, jeden in einem eigenen Git-Worktree. Die untergeordneten Tabs erscheinen in der Seitenleiste unter ihm. Jeder dieser Agents bearbeitet eine Datei, und der erste Agent meldet ihre Ergebnisse." caption="Ein Agent startet drei andere, wartet auf sie und meldet die Ergebnisse." >}}
 
 ## Über die Befehlszeile {#from-the-command-line}
 

@@ -36,11 +36,11 @@ Klicken Sie auf die Kopfzeile oder drücken Sie `⌥⌘O` / `Ctrl+Alt+O`, um die
 
 Eine Komprimierung des Kontexts erscheint unter **All**, unterhalb des Prompts, auf den sie folgte.
 
-Auf einem Smartphone und in einer schmalen Tile öffnet sich die Gliederung über die ganze Breite des Chats. Tippen Sie außerhalb der Gliederung, um sie zu schließen.
+Auf einem Smartphone und in einer schmalen Kachel öffnet sich die Gliederung über die ganze Breite des Chats. Tippen Sie außerhalb der Gliederung, um sie zu schließen.
 
 ## Mit der Scroll-Leiste springen {#jump-with-the-scroll-rail}
 
-Die Scroll-Leiste ist der rechte Rand eines Chats, der länger als die Tile ist. Solange sich der Chat nicht bewegt, blendet LeapMux die Leiste aus. Sie erscheint, wenn Sie im Chat scrollen oder den Mauszeiger auf den rechten Rand bewegen. Die Leiste zeigt den ganzen Chat mit kleinen Markierungen:
+Die Scroll-Leiste ist der rechte Rand eines Chats, der länger als die Kachel ist. Solange sich der Chat nicht bewegt, blendet LeapMux die Leiste aus. Sie erscheint, wenn Sie im Chat scrollen oder den Mauszeiger auf den rechten Rand bewegen. Die Leiste zeigt den ganzen Chat mit kleinen Markierungen:
 
 | Markierung | Was sie zeigt |
 | --- | --- |
@@ -82,5 +82,5 @@ Eine Linie mit demselben Text trennt im Chat und in der Gliederung die alten Nac
 ## Verwandte Seiten {#related}
 
 - [Mit einem Agent chatten](/docs/agents/chat/): Tool-Aufrufe, Bilder und Subagents im Chat.
-- [Artifacts](/docs/workspace/artifacts/): Gehen Sie von einem gespeicherten Artifact zurück zu seiner Nachricht.
+- [Artefakte](/docs/workspace/artifacts/): Gehen Sie von einem gespeicherten Artefakt zurück zu seiner Nachricht.
 - [Workspaces](/docs/workspace/workspaces/): Finden Sie den Tab, der auf Sie wartet.

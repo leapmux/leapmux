@@ -1,14 +1,14 @@
 ---
-title: "Probleme mit Artifacts beheben"
-description: "Was zu tun ist, wenn ein Agent kein Artifact veröffentlichen kann, eine Tabelle einen Fehler zeigt oder ein Link oder eine HTML-Vorschau nicht funktioniert."
+title: "Probleme mit Artefakten beheben"
+description: "Was zu tun ist, wenn ein Agent kein Artefakt veröffentlichen kann, eine Tabelle einen Fehler zeigt oder ein Link oder eine HTML-Vorschau nicht funktioniert."
 type: docs
 weight: 6
 source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 ---
 
-Jede Überschrift nennt ein Problem, das Sie sehen. Die normale Verwendung beschreibt die Seite [Artifacts](/docs/workspace/artifacts/).
+Jede Überschrift nennt ein Problem, das Sie sehen. Die normale Verwendung beschreibt die Seite [Artefakte](/docs/workspace/artifacts/).
 
-## Ein Agent oder ein Terminal kann kein Artifact veröffentlichen {#an-agent-or-a-terminal-cannot-publish-an-artifact}
+## Ein Agent oder ein Terminal kann kein Artefakt veröffentlichen {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
 `leapmux artifact publish` oder `leapmux artifact revise` schlägt fehl.
 
@@ -36,7 +36,7 @@ Jede Überschrift nennt ein Problem, das Sie sehen. Die normale Verwendung besch
 
 ## Eine Tabelle zeigt einen Fehler statt Zeilen {#a-table-shows-an-error-instead-of-rows}
 
-Ein CSV- oder TSV-Artifact zeigt einen Fehler mit der Nummer eines Datensatzes und der Nummer eines Feldes.
+Ein CSV- oder TSV-Artefakt zeigt einen Fehler mit der Nummer eines Datensatzes und der Nummer eines Feldes.
 
 **Ursache:** Die Tabelle verletzt eine dieser Regeln:
 
@@ -49,13 +49,13 @@ Ein CSV- oder TSV-Artifact zeigt einen Fehler mit der Nummer eines Datensatzes u
 
 ## Ein Link zu einer Version lässt sich nicht öffnen {#a-revision-link-does-not-open}
 
-LeapMux zeigt **Cannot open the artifact link** (Der Link zum Artifact kann nicht geöffnet werden).
+LeapMux zeigt **Cannot open the artifact link** (Der Link zum Artefakt kann nicht geöffnet werden).
 
 **Ursache:** Eine dieser Bedingungen trifft zu:
 
 - Sie sind nicht mit dem Konto angemeldet, das den Link erstellt hat.
-- Der Rechner, auf dem das Artifact liegt, ist offline.
-- LeapMux hat das Artifact gelöscht.
+- Der Rechner, auf dem das Artefakt liegt, ist offline.
+- LeapMux hat das Artefakt gelöscht.
 
 **Lösung:**
 
@@ -63,15 +63,15 @@ LeapMux zeigt **Cannot open the artifact link** (Der Link zum Artifact kann nich
 2. Sehen Sie im Abschnitt **Workers** der linken Seitenleiste nach, der Ihre Rechner auflistet. Wenn der Rechner offline ist, starten Sie LeapMux dort.
 3. Klicken Sie auf **Retry**.
 
-Wenn der Link weiterhin nicht funktioniert, suchen Sie im Abschnitt **Artifacts** nach dem Titel. LeapMux kann ein Artifact löschen, das nirgends verwendet wird, siehe [Ausblenden und löschen](/docs/workspace/artifacts/#hide-and-delete).
+Wenn der Link weiterhin nicht funktioniert, suchen Sie im Abschnitt **Artifacts** nach dem Titel. LeapMux kann ein Artefakt löschen, das nirgends verwendet wird, siehe [Ausblenden und löschen](/docs/workspace/artifacts/#hide-and-delete).
 
 ## Die Schaltfläche „Message“ findet die Nachricht nicht {#the-message-button-does-not-find-the-message}
 
-Sie klicken in einem Artifact-Tab auf **Message**, und der Tab meldet **The source message is unavailable. The saved version is still here.** (Die ursprüngliche Nachricht ist nicht verfügbar. Die gespeicherte Version ist weiterhin vorhanden.) Oder die Schaltfläche fehlt.
+Sie klicken in einem Artefakt-Tab auf **Message**, und der Tab meldet **The source message is unavailable. The saved version is still here.** (Die ursprüngliche Nachricht ist nicht verfügbar. Die gespeicherte Version ist weiterhin vorhanden.) Oder die Schaltfläche fehlt.
 
-**Ursache:** Die Nachricht, mit der das Artifact veröffentlicht wurde, existiert nicht mehr. Ein Artifact, das Sie aus einer Datei gespeichert haben oder das ein Terminal veröffentlicht hat, hatte nie eine Nachricht.
+**Ursache:** Die Nachricht, mit der das Artefakt veröffentlicht wurde, existiert nicht mehr. Ein Artefakt, das Sie aus einer Datei gespeichert haben oder das ein Terminal veröffentlicht hat, hatte nie eine Nachricht.
 
-**Lösung:** Es ist nichts verloren. Sie können das Artifact lesen, zitieren und herunterladen.
+**Lösung:** Es ist nichts verloren. Sie können das Artefakt lesen, zitieren und herunterladen.
 
 ## Eine HTML-Vorschau bleibt statisch oder läuft nicht {#an-html-preview-stays-static-or-does-not-run}
 

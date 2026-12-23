@@ -12,7 +12,7 @@ source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
 
 ### Active client（活跃客户端） {#active-client}
 
-在您的所有设备中，您最后使用的那一个窗口或浏览器标签页。智能体完成轮次时，只有活跃客户端会播放提示音。请参阅[管理 workspace](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
+在您的所有设备中，您最后使用的那一个窗口或浏览器标签页。智能体完成轮次时，只有活跃客户端会播放提示音。请参阅[管理工作空间](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
 
 ### Agent（智能体） {#agent}
 
@@ -74,7 +74,7 @@ Hub 用来显示[应用](#app)所请求内容的页面，带有 **Deny** 和 **A
 
 ### Delegation token（委派令牌） {#delegation-token}
 
-`leapmux` 命令使用的凭据，使其无需登录即可在 Worker 的标签页中工作。Worker 为其所有智能体和终端持有一个委派令牌。该令牌在您的所有 Worker 和 workspace 上以您的身份执行操作，但不能更改您的账户，也不能管理 Hub 或 Worker。当 Worker 上最后一个智能体或终端关闭时，令牌失效。请参阅[登录与权限提升](/docs/security/authentication/)。
+`leapmux` 命令使用的凭据，使其无需登录即可在 Worker 的标签页中工作。Worker 为其所有智能体和终端持有一个委派令牌。该令牌在您的所有 Worker 和工作空间上以您的身份执行操作，但不能更改您的账户，也不能管理 Hub 或 Worker。当 Worker 上最后一个智能体或终端关闭时，令牌失效。请参阅[登录与权限提升](/docs/security/authentication/)。
 
 ### Distributed mode（Distributed 模式） {#distributed-mode}
 
@@ -116,7 +116,7 @@ LeapMux 中您所看到的部分：浏览器中的网页，或者 LeapMux Deskto
 
 ### Git mode（Git 模式） {#git-mode}
 
-launcher 中的选项，决定新标签页在哪里工作：在您选择的文件夹中、在另一个分支上，或者在 [worktree](#worktree) 中。默认选项为 **Use Current State**。请参阅 [Worktree 与分支](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。
+启动器中的选项，决定新标签页在哪里工作：在您选择的文件夹中、在另一个分支上，或者在 [worktree](#worktree) 中。默认选项为 **Use Current State**。请参阅 [Worktree 与分支](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。
 
 ### Grid（网格） {#grid}
 
@@ -126,7 +126,7 @@ launcher 中的选项，决定新标签页在哪里工作：在您选择的文�
 
 ### Hub {#hub}
 
-将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、workspace 和布局，但不保存您的聊天和文件。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
+将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局，但不保存您的聊天和文件。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -140,7 +140,7 @@ launcher 中的选项，决定新标签页在哪里工作：在您选择的文�
 
 聊天中可以跳转到的位置，例如您的某条消息、某个错误或某个轮次的结尾。请参阅[在长聊天中定位](/docs/agents/transcript-navigation/)。
 
-### Launcher {#launcher}
+### Launcher（启动器） {#launcher}
 
 用于打开智能体、终端或浏览器标签页的表单。可以在其中选择机器、文件夹和各种选项。请参阅[启动智能体](/docs/agents/start-an-agent/)。
 
@@ -178,7 +178,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Pin（固定） {#pin}
 
-将某个对象固定在原位的标记。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理 workspace](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
+将某个对象固定在原位的标记。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理工作空间](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主文件夹） {#primary-folder}
 
@@ -280,9 +280,9 @@ tile 中的一项内容，共有八种类型：Agent、Terminal、Browser、File
 
 在机器上运行您的智能体和终端的程序。它保存聊天，并读取该机器上的文件。请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
-### Workspace {#workspace}
+### Workspace（工作空间） {#workspace}
 
-一组有名称的标签页，并有自己的布局。在您登录的每台设备上，您的 workspace 看起来都一样。请参阅[管理 workspace](/docs/workspace/workspaces/)。
+一组有名称的标签页，并有自己的布局。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

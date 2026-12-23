@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-本指南带您从零开始完成一次成功的调用：构建一个列出用户 workspace 的应用。整个过程只使用 `curl` 和 `openssl`，因此您可以看到每一个请求。
+本指南带您从零开始完成一次成功的调用：构建一个列出用户工作空间的应用。整个过程只使用 `curl` 和 `openssl`，因此您可以看到每一个请求。
 
 您自己的脚本不需要应用。请在脚本中使用 [`leapmux` 命令](/docs/cli/cli-guide/)。如果您的程序要在他人允许后使用他们的 LeapMux 账户，则需要应用。
 
@@ -82,7 +82,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-您会看到自己的 workspace：
+您会看到自己的工作空间：
 
 ```json
 {"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
@@ -93,7 +93,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 - **方法：**\ 始终为 `POST`。
 - **路径：**\ `/leapmux.v1.<Service>/<Method>`。[`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1) 中的文件列出了所有服务、方法和字段。
 - **正文：**\ 包含请求字段的 JSON 对象。不需要任何字段时，发送 `{}`。正文为空会导致错误。
-- **响应：**\ JSON 对象，字段名采用 `createdAt` 这样的形式。空字段会被省略，因此没有 workspace 的账户返回 `{}`。64 位数字以字符串形式表示。
+- **响应：**\ JSON 对象，字段名采用 `createdAt` 这样的形式。空字段会被省略，因此没有工作空间的账户返回 `{}`。64 位数字以字符串形式表示。
 
 您还可以使用适用于您的编程语言的 Connect 库，根据这些文件生成带类型的客户端。
 
@@ -104,7 +104,7 @@ Hub 只响应它自己能够处理的调用。智能体、终端和文件都在 
 | 权限 | 通过 HTTPS | 通过加密通道 |
 | --- | --- | --- |
 | `account:read`、`account:write` | 账户的个人资料和偏好设置 | |
-| `workspace:read`、`workspace:write` | Workspace、布局，以及存在哪些标签页 | 通知，以及标签页的状态文本 |
+| `workspace:read`、`workspace:write` | 工作空间、布局，以及存在哪些标签页 | 通知，以及标签页的状态文本 |
 | `worker:read` | Worker 列表，以及哪些 Worker 在线 | Worker 的名称和系统，以及通道本身 |
 | `worker:admin` | 注册密钥，以及移除 Worker | 重命名、重启，以及通过 SSH 连接的机器 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 关闭此类型的标签页，同时需要 `workspace:write` 和 `worker:read` | 其他所有操作 |

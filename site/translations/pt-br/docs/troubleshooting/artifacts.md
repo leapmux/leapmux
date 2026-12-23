@@ -1,14 +1,14 @@
 ---
-title: "Resolver problemas de artifacts"
-description: "O que fazer quando um agente não consegue publicar um artifact, uma tabela mostra um erro, um link para uma versão não abre ou a pré-visualização de HTML falha."
+title: "Resolver problemas de artefatos"
+description: "O que fazer quando um agente não consegue publicar um artefato, uma tabela mostra um erro, um link para uma versão não abre ou a pré-visualização de HTML falha."
 type: docs
 weight: 6
 source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 ---
 
-Cada título descreve um problema que você vê. Para o uso normal, consulte [Artifacts](/docs/workspace/artifacts/).
+Cada título descreve um problema que você vê. Para o uso normal, consulte [Artefatos](/docs/workspace/artifacts/).
 
-## Um agente ou um terminal não consegue publicar um artifact {#an-agent-or-a-terminal-cannot-publish-an-artifact}
+## Um agente ou um terminal não consegue publicar um artefato {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
 O comando `leapmux artifact publish` ou `leapmux artifact revise` falha.
 
@@ -36,7 +36,7 @@ O comando `leapmux artifact publish` ou `leapmux artifact revise` falha.
 
 ## Uma tabela mostra um erro em vez de linhas {#a-table-shows-an-error-instead-of-rows}
 
-Um artifact CSV ou TSV mostra um erro com um número de registro e um número de campo.
+Um artefato CSV ou TSV mostra um erro com um número de registro e um número de campo.
 
 **Causa:** A tabela viola uma destas regras:
 
@@ -54,8 +54,8 @@ O LeapMux mostra **Cannot open the artifact link**.
 **Causa:** Ocorre uma destas condições:
 
 - Você não fez login na conta que criou o link.
-- A máquina que contém o artifact está offline.
-- O LeapMux excluiu o artifact.
+- A máquina que contém o artefato está offline.
+- O LeapMux excluiu o artefato.
 
 **Solução:**
 
@@ -63,15 +63,15 @@ O LeapMux mostra **Cannot open the artifact link**.
 2. Observe a seção **Workers** da barra lateral esquerda, que lista suas máquinas. Se a máquina estiver offline, inicie o LeapMux nela.
 3. Clique em **Retry**.
 
-Se o link continuar falhando, procure o título na seção **Artifacts**. O LeapMux pode excluir um artifact que não está em uso; consulte [Ocultar e excluir](/docs/workspace/artifacts/#hide-and-delete).
+Se o link continuar falhando, procure o título na seção **Artifacts**. O LeapMux pode excluir um artefato que não está em uso; consulte [Ocultar e excluir](/docs/workspace/artifacts/#hide-and-delete).
 
 ## O botão Message não encontra a mensagem {#the-message-button-does-not-find-the-message}
 
-Você clica em **Message** em uma aba de artifact, e a aba informa **The source message is unavailable. The saved version is still here.** (A mensagem de origem não está disponível. A versão salva continua aqui.) Ou o botão não aparece.
+Você clica em **Message** em uma aba de artefato, e a aba informa **The source message is unavailable. The saved version is still here.** (A mensagem de origem não está disponível. A versão salva continua aqui.) Ou o botão não aparece.
 
-**Causa:** A mensagem que publicou o artifact não existe mais. Um artifact que você salvou a partir de um arquivo ou que um terminal publicou nunca teve uma mensagem.
+**Causa:** A mensagem que publicou o artefato não existe mais. Um artefato que você salvou a partir de um arquivo ou que um terminal publicou nunca teve uma mensagem.
 
-**Solução:** Nada foi perdido. Você pode ler, citar e baixar o artifact.
+**Solução:** Nada foi perdido. Você pode ler, citar e baixar o artefato.
 
 ## Uma pré-visualização de HTML permanece estática ou não roda {#an-html-preview-stays-static-or-does-not-run}
 

@@ -54,7 +54,7 @@ LeapMuxには、{{< agent-provider-count >}}種類のエージェントに対応
 
 エージェントを実行するマシンに、そのエージェントのプログラムをインストールしてください。ターミナルで一度起動し、そこでサインインすると、LeapMuxはそのサインイン情報を使用します。「[対応エージェント](/agents/)」に、エージェントごとのページがあります。
 
-### エージェントがlauncherに表示されないのはなぜですか？ {#why-does-my-agent-not-appear-in-the-launcher}
+### エージェントがランチャーに表示されないのはなぜですか？ {#why-does-my-agent-not-appear-in-the-launcher}
 
 選択したマシンで、LeapMuxがエージェントのプログラムを見つけられなかったためです。そのマシンで新しいターミナルを開き（Windowsの場合は、WSLではなくPowerShell）、`claude`などのエージェントのコマンドが動作することを確認してください。その後、エージェントの一覧の検索フィールドの横にある更新ボタンをクリックしてください。そのほかの原因は、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher)」で説明しています。
 
@@ -74,11 +74,11 @@ LeapMux Desktopは、自動では更新されません。古いバージョン�
 
 ### エージェントは、確認なしで何を実行できますか？ {#what-can-an-agent-do-without-asking-me}
 
-エージェントとそのモードによって異なります。モードは、起動する前にlauncherに表示されます。LeapMuxが承認を勝手に無効にすることはありません。ただし、Piなど、承認の仕組みがないエージェントもあります。各モードについては、「[権限と承認](/docs/agents/permissions/)」で説明しています。
+エージェントとそのモードによって異なります。モードは、起動する前にランチャーに表示されます。LeapMuxが承認を勝手に無効にすることはありません。ただし、Piなど、承認の仕組みがないエージェントもあります。各モードについては、「[権限と承認](/docs/agents/permissions/)」で説明しています。
 
 ### エージェントが互いのファイルを上書きすることはありますか？ {#do-my-agents-overwrite-each-others-files}
 
-同じフォルダーで作業している場合は、上書きする可能性があります。エージェントに専用のファイルと専用のブランチを用意するには、launcherで**Create New Worktree**を選択してください。方法は、「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」で説明しています。
+同じフォルダーで作業している場合は、上書きする可能性があります。エージェントに専用のファイルと専用のブランチを用意するには、ランチャーで**Create New Worktree**を選択してください。方法は、「[Worktreeとブランチ](/docs/workspace/worktrees-and-branches/)」で説明しています。
 
 ### 新しいworktreeに`.env`と`node_modules`がないのはなぜですか？ {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
@@ -98,7 +98,7 @@ LeapMuxには、プルリクエストの機能がありません。エージェ�
 
 ### エージェントが対応を待っていることは、どうすればわかりますか？ {#how-do-i-know-that-an-agent-needs-me}
 
-左サイドバーに、対応を待っているタブがすべて表示されます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、対応を待っている次のタブに移動します。また、エージェントが作業を終えたときや質問をしたときに、LeapMuxは音を鳴らします。スマートフォンにプッシュ通知を送ることはありません。「[Workspaceを管理する](/docs/workspace/workspaces/#see-which-tabs-need-you)」を参照してください。
+左サイドバーに、対応を待っているタブがすべて表示されます。`⇧⌘A` / `Ctrl+Shift+A`を押すと、対応を待っている次のタブに移動します。また、エージェントが作業を終えたときや質問をしたときに、LeapMuxは音を鳴らします。スマートフォンにプッシュ通知を送ることはありません。「[ワークスペースを管理する](/docs/workspace/workspaces/#see-which-tabs-need-you)」を参照してください。
 
 ### ディスクを圧迫している古いworktreeを削除するには、どうすればよいですか？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -112,7 +112,7 @@ LeapMux Desktopのウィンドウを閉じると、エージェントは停止�
 
 ### コンピューターを再起動した後、何が復元されますか？ {#what-comes-back-after-i-restart-the-computer}
 
-workspace、タブ、チャットが復元され、各エージェントは会話を続けます。シェルとその中のプログラムは再起動によって終了しますが、タブには最後の画面が残ります。詳しくは、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
+ワークスペース、タブ、チャットが復元され、各エージェントは会話を続けます。シェルとその中のプログラムは再起動によって終了しますが、タブには最後の画面が残ります。詳しくは、「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
 
 ### スマートフォンからLeapMuxを使えますか？ {#can-i-use-leapmux-from-my-phone}
 
@@ -124,7 +124,7 @@ workspace、タブ、チャットが復元され、各エージェントは会�
 
 ### 自分が使っているLeapMuxを、ほかの人も使えますか？ {#can-other-people-use-my-leapmux}
 
-LeapMux Desktopと`leapmux up`のアカウントは1つだけで、1人で使うものです。複数の人で使うには、Hubを運用し、1人ずつアカウントを作成してください。互いのworkspaceは見えません。「[自分のサーバーでHubを運用する](/docs/guides/host-a-hub/)」を参照してください。
+LeapMux Desktopと`leapmux up`のアカウントは1つだけで、1人で使うものです。複数の人で使うには、Hubを運用し、1人ずつアカウントを作成してください。互いのワークスペースは見えません。「[自分のサーバーでHubを運用する](/docs/guides/host-a-hub/)」を参照してください。
 
 ## データと問題 {#data-and-problems}
 

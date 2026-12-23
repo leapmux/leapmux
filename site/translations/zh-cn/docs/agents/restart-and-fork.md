@@ -38,7 +38,7 @@ Hermes 标签页改为显示 **Restart Hermes Gateway…**，因为所有 Hermes
 2. 点击显示标签页数量的按钮，例如 **Restart 3 Tabs**，或点击 **Stop Work and Restart**。
 3. 当消息中出现 **View Results** 时，点击它即可查看每个标签页的结果。
 
-该对话框只列出同一种类的智能体，不包括已归档的 workspace 和离线的机器，也不包括子智能体，因为子智能体在其主智能体的程序中运行。
+该对话框只列出同一种类的智能体，不包括已归档的工作空间和离线的机器，也不包括子智能体，因为子智能体在其主智能体的程序中运行。
 
 从命令行操作时，请在命令中列出要重启的智能体：
 
@@ -52,7 +52,7 @@ leapmux agent restart <agent> <agent>
 
 会话是保存在智能体文件中的一段对话。可以继续您在 LeapMux 中关闭的会话，也可以继续您在终端中启动的会话。
 
-1. [打开 launcher](/docs/agents/start-an-agent/)，然后选择旧会话所在的机器、文件夹和智能体。
+1. [打开启动器](/docs/agents/start-an-agent/)，然后选择旧会话所在的机器、文件夹和智能体。
 2. 点击消息输入框上方的 **Options**。
 3. 在 **Resume an existing session** 下选择会话。列表会显示此文件夹中最近会话的标题和距今时间。
 4. 输入消息并点击 **Send**，或点击 **Open Without Sending**。
@@ -68,16 +68,16 @@ leapmux agent restart <agent> <agent>
 分叉会打开第二个智能体，它继承同一段对话。此后，两个智能体相互独立。
 
 1. 等待智能体完成当前轮次。
-2. 右键点击其标签页，然后选择 **Fork Agent…**。launcher 会以该智能体的设置打开。
+2. 右键点击其标签页，然后选择 **Fork Agent…**。启动器会以该智能体的设置打开。
 3. 选择要复制的内容：
    - **Conversation history** 复制对话和设置。分叉在同一台机器上运行。
    - **Settings only** 复制智能体、模型、选项和文件夹，并开始一段空的对话。即使智能体正忙，或者要使用另一台机器，也可以选择此选项。
 4. 如需为分叉提供单独的文件，请点击显示 Git 模式的按钮，然后选择 **Create New Worktree**。
 5. 输入第一条消息并发送。
 
-分叉会保留智能体的上下文，并且可以使用其模型服务的提示词缓存。它不会沿用您为第一个智能体添加的文件夹。请在 launcher 中重新添加这些文件夹。
+分叉会保留智能体的上下文，并且可以使用其模型服务的提示词缓存。它不会沿用您为第一个智能体添加的文件夹。请在启动器中重新添加这些文件夹。
 
-某些智能体只能将对话复制到同一文件夹中。当您选择其他文件夹或新的 worktree 时，launcher 会说明这一点。如需在那里启动，请选择 **Settings only**。
+某些智能体只能将对话复制到同一文件夹中。当您选择其他文件夹或新的 worktree 时，启动器会说明这一点。如需在那里启动，请选择 **Settings only**。
 
 从命令行操作：
 
@@ -120,6 +120,6 @@ leapmux agent fork <agent> --fresh --title reviewer
 
 ## 相关页面 {#related}
 
-- [启动智能体](/docs/agents/start-an-agent/)：launcher 及其选项。
+- [启动智能体](/docs/agents/start-an-agent/)：启动器及其选项。
 - [消息排队、定时发送与引导智能体](/docs/agents/input-queue/)：等待中的消息会如何处理。
 - [您的机器（Worker）](/docs/machines/workers/)：重启一台机器上的所有内容，而不只是一个智能体。

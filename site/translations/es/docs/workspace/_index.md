@@ -1,6 +1,6 @@
 ---
-title: "Workspace"
-description: "Guías de la ventana de LeapMux: workspaces, pestañas, tiles, worktrees de Git, archivos y diffs, terminales, pestañas de navegador y artifacts."
+title: "Espacio de trabajo"
+description: "Guías de la ventana de LeapMux: espacios de trabajo, pestañas, tiles, worktrees de Git, archivos y diffs, terminales, pestañas de navegador y artefactos."
 type: docs
 weight: 4
 sidebar:
@@ -8,10 +8,10 @@ sidebar:
 source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
 ---
 
-Un workspace contiene las pestañas de un trabajo concreto: sus agentes, terminales, archivos y páginas web. Las páginas de esta sección describen la ventana en la que trabaja cada día.
+Un espacio de trabajo contiene las pestañas de un trabajo concreto: sus agentes, terminales, archivos y páginas web. Las páginas de esta sección describen la ventana en la que trabaja cada día.
 
 {{< cards >}}
-  {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Cree un workspace, encuentre una pestaña y archive o elimine el trabajo antiguo." >}}
+  {{< card link="/docs/workspace/workspaces/" title="Espacios de trabajo" icon="collection" subtitle="Cree un espacio de trabajo, encuentre una pestaña y archive o elimine el trabajo antiguo." >}}
   {{< card link="/docs/workspace/open-a-tab/" title="Abrir una pestaña" icon="document-add" subtitle="Abra un agente, una terminal o una página web en la carpeta correcta." >}}
   {{< card link="/docs/workspace/tabs/" title="Pestañas" icon="document-duplicate" subtitle="Cambie de pestaña, ciérrela, vuelva a abrirla y muévala." >}}
   {{< card link="/docs/workspace/layout/" title="Tiles y ventanas flotantes" icon="view-grid" subtitle="Muestre varias pestañas al mismo tiempo." >}}
@@ -20,7 +20,7 @@ Un workspace contiene las pestañas de un trabajo concreto: sus agentes, termina
   {{< card link="/docs/workspace/files-and-diffs/" title="Archivos y diffs" icon="folder" subtitle="Explore archivos, lea un diff y cite líneas a un agente." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminales" icon="terminal" subtitle="Abra un shell en una pestaña o en un panel sobre sus pestañas." >}}
   {{< card link="/docs/workspace/browser/" title="Pestañas de navegador" icon="globe-alt" subtitle="Use una página web en vivo junto con sus agentes." >}}
-  {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Vea, cite y conserve los informes y diagramas de sus agentes." >}}
+  {{< card link="/docs/workspace/artifacts/" title="Artefactos" icon="chart-bar" subtitle="Vea, cite y conserve los informes y diagramas de sus agentes." >}}
 {{< /cards >}}
 
 Para iniciar y dirigir un agente, consulte [Agentes](/docs/agents/).

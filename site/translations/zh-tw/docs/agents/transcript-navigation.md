@@ -73,7 +73,7 @@ LeapMux 會記住您在每個代理程式分頁中讀到的位置。如果您在
 
 {{< screenshot src="transcript-read-position" alt="聊天的標題列中有 New since 17:55 按鈕，捲動軌道上有藍綠色線，第一則新提示詞上方有帶有 New since 17:55 文字的分隔線" caption="標題列、聊天與捲動軌道上都有相同的標記。" >}}
 
-在聊天與大綱中，帶有相同文字的線會將舊訊息與新訊息分開。已封存的 workspace 不會顯示這些標記。
+在聊天與大綱中，帶有相同文字的線會將舊訊息與新訊息分開。已封存的工作空間不會顯示這些標記。
 
 ## 使用命令列 {#use-the-command-line}
 
@@ -83,4 +83,4 @@ LeapMux 會記住您在每個代理程式分頁中讀到的位置。如果您在
 
 - [與代理程式聊天](/docs/agents/chat/)：聊天中的工具呼叫、圖片與子代理程式。
 - [Artifact](/docs/workspace/artifacts/)：從已儲存的 artifact 回到其訊息。
-- [管理 workspace](/docs/workspace/workspaces/)：尋找需要您處理的分頁。
+- [管理工作空間](/docs/workspace/workspaces/)：尋找需要您處理的分頁。

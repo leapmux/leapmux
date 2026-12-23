@@ -16,9 +16,9 @@ source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
 
 | 증상 | 먼저 확인할 것 |
 | --- | --- |
-| [Launcher에 "No agents available"이 표시되거나, 사용하려는 에이전트가 없음](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | LeapMux에서 터미널 탭을 열고 그곳에서 에이전트를 시작해 보세요. 예를 들어 `claude`를 실행합니다. |
+| [런처에 "No agents available"이 표시되거나, 사용하려는 에이전트가 없음](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | LeapMux에서 터미널 탭을 열고 그곳에서 에이전트를 시작해 보세요. 예를 들어 `claude`를 실행합니다. |
 | [창을 닫았더니 에이전트가 종료됨](/docs/troubleshooting/desktop-app/#my-agents-stopped-when-i-closed-the-window) | **Preferences → Desktop**에서 **Menu bar icon**(macOS) 또는 **Tray icon**이 켜져 있는지 확인하세요. |
-| [메시지를 보내도 에이전트가 아무 일도 하지 않음](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | 채팅의 메시지 입력란인 composer 위를 보세요. 에이전트가 무언가를 묻고 있는지, 대기열이 일시 정지되어 있는지 확인하세요. |
+| [메시지를 보내도 에이전트가 아무 일도 하지 않음](/docs/troubleshooting/agents-and-terminals/#my-message-waits-and-the-agent-does-nothing) | 채팅의 메시지 입력란인 컴포저 위를 보세요. 에이전트가 무언가를 묻고 있는지, 대기열이 일시 정지되어 있는지 확인하세요. |
 | [**Workers** 섹션에서 컴퓨터에 빨간색 점이 표시됨](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline) | 컴퓨터가 켜져 있고, 절전 모드가 아니며, 네트워크에 연결되어 있는지 확인하세요. |
 | [LeapMux Desktop이 연결되지 않음](/docs/troubleshooting/desktop-app/) | **Connect** 버튼 아래의 메시지를 읽으세요. |
 
@@ -34,7 +34,7 @@ flowchart TD
   Machine -- "아니요" --> Network["컴퓨터와 네트워크"]
   Machine -- "예" --> What{"무엇이 작동하지 않습니까?"}
   What -- "에이전트 또는 터미널" --> Agents["에이전트와 터미널"]
-  What -- "artifact 또는 artifact 미리 보기" --> Artifacts["Artifact"]
+  What -- "아티팩트 또는 아티팩트 미리 보기" --> Artifacts["아티팩트"]
 
   click Desktop "/docs/troubleshooting/desktop-app/"
   click Services "/docs/troubleshooting/services-and-containers/"
@@ -82,13 +82,13 @@ LeapMux Desktop을 Solo 모드로 사용하거나 `leapmux up`을 사용하면 �
 
 | 증상 | 먼저 확인할 것 | 확인할 위치 |
 | --- | --- | --- |
-| [Launcher에 에이전트가 없음](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 로그인한 컴퓨터 중 하나 |
+| [런처에 에이전트가 없음](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) | `leapmux agent providers --worker name:<worker>` | 로그인한 컴퓨터 중 하나 |
 | [에이전트가 시작되지 않음](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | 터미널 탭에서 같은 에이전트를 시작하고 오류를 읽으세요. | 에이전트를 실행하는 컴퓨터 |
 | [ZCode에 보내는 첫 메시지가 실패할 때](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | ZCode 데스크톱 앱을 열고, 로그인되어 있는지 확인하세요. | 에이전트를 실행하는 컴퓨터 |
 | [명령이나 API 키가 터미널에서는 작동하지만 에이전트에서는 작동하지 않음](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | LeapMux에서 새 터미널 탭을 열고 그 명령을 실행하세요. | 에이전트를 실행하는 컴퓨터 |
 | [탭이 사라진 경우](/docs/workspace/tabs/#a-tab-is-gone) | 탭 표시줄의 화살표 메뉴를 열고, **Reopen Closed Tab**을 클릭할 수 있는지 확인하세요. | 앱 |
 | [터미널에 입력할 수 없고 "Press Enter to restart"가 표시될 때](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | 셸이 종료된 상태입니다. 메시지 위에 있는 줄을 읽으세요. | 앱 |
-| [Launcher에 사용하려는 셸이 없음](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 로그인한 컴퓨터 중 하나 |
+| [런처에 사용하려는 셸이 없음](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | 로그인한 컴퓨터 중 하나 |
 | [`leapmux`가 "no Hub selected"를 출력할 때](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | 오류가 난 탭이나 터미널 |
 | ["This Worker cannot run a browser"](/docs/self-hosting/worker-browser/) | 탭에서 이 메시지 아래에 표시된 이유를 확인하세요. | 앱 |
 
@@ -129,7 +129,7 @@ SSH로 추가한 컴퓨터라면 두 번째와 세 번째 확인 대신, 로그�
 | [로그인 제공자로 로그인할 수 없거나, 제공자의 버튼이 없음](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 관리자의 컴퓨터 |
 | [명령이나 앱에서 `permission_denied` 오류가 발생함](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | 명령을 실행하는 컴퓨터 |
 | [앱에서 `invalid_grant` 오류가 발생함](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 로그인한 컴퓨터 중 하나 |
-| [다시 시작한 뒤 workspace가 사라짐](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`를 실행하거나, `docker inspect <container>`로 볼륨을 확인하세요. | 서버 |
+| [다시 시작한 뒤 워크스페이스가 사라짐](/docs/troubleshooting/auth-and-data/#my-workspaces-and-accounts-are-gone-after-a-restart) | `leapmux daemon hub status`를 실행하거나, `docker inspect <container>`로 볼륨을 확인하세요. | 서버 |
 | [백업을 복원한 뒤 Hub가 시작되지 않음](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) | `leapmux daemon hub logs -n 100` | 서버 |
 
 ## 서비스와 컨테이너 {#services-and-containers}
@@ -147,13 +147,13 @@ SSH로 추가한 컴퓨터라면 두 번째와 세 번째 확인 대신, 로그�
 | [다른 컴퓨터나 휴대폰에서 LeapMux를 열 수 없음](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status`가 주소를 표시합니다. `127.0.0.1`이 들어간 주소는 같은 컴퓨터에서만 작동합니다. |
 | [컨테이너가 바로 종료되거나 데이터를 쓰지 못함](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 
-## Artifact {#artifacts}
+## 아티팩트 {#artifacts}
 
-모든 해결 방법은 [Artifact 문제 해결하기](/docs/troubleshooting/artifacts/)에 있습니다.
+모든 해결 방법은 [아티팩트 문제 해결하기](/docs/troubleshooting/artifacts/)에 있습니다.
 
 | 증상 | 먼저 확인할 것 | 확인할 위치 |
 | --- | --- | --- |
-| [에이전트가 artifact를 게시하지 못함](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | 같은 컴퓨터의 터미널 탭 |
+| [에이전트가 아티팩트를 게시하지 못함](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | 같은 컴퓨터의 터미널 탭 |
 | [CSV 또는 TSV 표에 오류가 표시됨](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | 메시지에 표시된 레코드 번호를 확인하세요. | 앱 |
 | ["Cannot open the artifact link"](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | 링크를 만든 계정으로 로그인되어 있는지 확인하세요. | 앱 |
 | [HTML 미리 보기가 정적인 페이지로만 표시됨](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | 미리 보기 위의 메시지를 읽으세요. | 앱 |

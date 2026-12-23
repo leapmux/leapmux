@@ -82,5 +82,5 @@ Uma linha com o mesmo texto separa as mensagens antigas das novas no chat e na e
 ## Páginas relacionadas {#related}
 
 - [Conversar com um agente](/docs/agents/chat/): chamadas de ferramentas, imagens e subagentes no chat.
-- [Artifacts](/docs/workspace/artifacts/): volte de um artifact salvo para a mensagem dele.
+- [Artefatos](/docs/workspace/artifacts/): volte de um artefato salvo para a mensagem dele.
 - [Workspaces](/docs/workspace/workspaces/): encontre a aba que precisa de você.

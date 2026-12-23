@@ -34,8 +34,8 @@ Ambas herramientas configuran un host SSH por usted, y en ambas los agentes sigu
 - Quiere una sola interfaz de chat para {{< agent-provider-count >}} agentes, con diffs que puede citar en sus mensajes al agente.
 - Sus agentes se ejecutan en una máquina detrás de NAT y no quiere abrir un puerto SSH en ella.
 - Quiere la interfaz completa en un navegador, sin instalar nada en el equipo que tiene delante.
-- Quiere que varias personas usen un mismo servidor, cada una con su propio inicio de sesión y sus workspaces privados.
-- Quiere pestañas de navegador que usted y un agente controlen de forma conjunta, e informes que se conserven como [artifacts](/docs/workspace/artifacts/).
+- Quiere que varias personas usen un mismo servidor, cada una con su propio inicio de sesión y sus espacios de trabajo privados.
+- Quiere pestañas de navegador que usted y un agente controlen de forma conjunta, e informes que se conserven como [artefactos](/docs/workspace/artifacts/).
 - Quiere un script que exija un esquema JSON para la respuesta de un agente. Ambas herramientas tienen comandos que esperan a un agente e imprimen JSON.
 - No quiere informes de uso. La aplicación Herdr envía un informe anónimo al día a menos que lo desactive, y LeapMux no envía ninguno.
 

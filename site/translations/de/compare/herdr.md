@@ -35,7 +35,7 @@ Beide Tools richten einen SSH-Host für Sie ein, und bei beiden laufen die Agent
 - Ihre Agents laufen auf einem Rechner hinter NAT, und Sie möchten darauf keinen SSH-Port öffnen.
 - Sie möchten die vollständige Oberfläche in einem Browser, ohne etwas auf dem Computer zu installieren, vor dem Sie sitzen.
 - Sie möchten, dass mehrere Personen einen Server verwenden, jeweils mit eigener Anmeldung und privaten Workspaces.
-- Sie möchten Browser-Tabs, die Sie und ein Agent gemeinsam steuern, und Berichte, die als [Artifacts](/docs/workspace/artifacts/) erhalten bleiben.
+- Sie möchten Browser-Tabs, die Sie und ein Agent gemeinsam steuern, und Berichte, die als [Artefakte](/docs/workspace/artifacts/) erhalten bleiben.
 - Sie möchten ein Skript, das für die Antwort eines Agents ein JSON-Schema vorschreibt. Beide Tools haben Befehle, die auf einen Agent warten und JSON ausgeben.
 - Sie möchten, dass keine Nutzungsberichte gesendet werden. Die Herdr-App sendet einen anonymen Bericht pro Tag, sofern Sie das nicht deaktivieren, und LeapMux sendet keinen.
 

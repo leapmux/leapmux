@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-本指南會帶您從零開始，做出一個能成功發出呼叫的應用程式：列出使用者的 workspace。過程只使用 `curl` 與 `openssl`，因此您可以看到每個請求。
+本指南會帶您從零開始，做出一個能成功發出呼叫的應用程式：列出使用者的工作空間。過程只使用 `curl` 與 `openssl`，因此您可以看到每個請求。
 
 如果只是您自己使用的指令碼，則不需要應用程式。請在指令碼中使用 [`leapmux` 命令](/docs/cli/cli-guide/)。只有當其他人要允許您的程式使用其 LeapMux 帳號時，才需要應用程式。
 
@@ -82,7 +82,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-您會看到自己的 workspace：
+您會看到自己的工作空間：
 
 ```json
 {"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
@@ -93,7 +93,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 - **方法：**\ 一律為 `POST`。
 - **路徑：**\ `/leapmux.v1.<Service>/<Method>`。[`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1) 中的檔案列出所有服務、方法與欄位。
 - **主體：**\ 包含請求欄位的 JSON 物件。不需要任何欄位時，請傳送 `{}`。空白的主體會造成錯誤。
-- **回應：**\ 使用 `createdAt` 這類名稱的 JSON 物件。空的欄位不會出現，因此沒有 workspace 的帳號會傳回 `{}`。64 位元的數字以字串表示。
+- **回應：**\ 使用 `createdAt` 這類名稱的 JSON 物件。空的欄位不會出現，因此沒有工作空間的帳號會傳回 `{}`。64 位元的數字以字串表示。
 
 您也可以使用適合您程式語言的 Connect 程式庫，從這些檔案產生具型別的用戶端。
 
@@ -104,7 +104,7 @@ Hub 只會回應可以自行處理的呼叫。代理程式、終端機與檔案�
 | 權限 | 透過 HTTPS | 透過加密連線 |
 | --- | --- | --- |
 | `account:read`、`account:write` | 帳號的個人資料與偏好設定 | |
-| `workspace:read`、`workspace:write` | Workspace、版面配置，以及現有的分頁 | 通知，以及分頁的狀態文字 |
+| `workspace:read`、`workspace:write` | 工作空間、版面配置，以及現有的分頁 | 通知，以及分頁的狀態文字 |
 | `worker:read` | Worker 清單，以及哪些 Worker 在線上 | Worker 的名稱與系統，以及加密連線本身 |
 | `worker:admin` | 註冊金鑰，以及移除 Worker | 重新命名、重新啟動，以及透過 SSH 連線的機器 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 關閉該類型的分頁，須同時具備 `workspace:write` 與 `worker:read` | 其他所有功能 |

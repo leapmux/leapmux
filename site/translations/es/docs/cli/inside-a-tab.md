@@ -11,7 +11,7 @@ Un agente o un script que se ejecuta en una pestaña de LeapMux puede usar el co
 ## Qué ofrece una pestaña a un comando {#what-a-tab-gives-to-a-command}
 
 - **El comando:** `leapmux` y `lmx` están en el `PATH`, en la versión que corresponde a la máquina. Solo el `.AppImage` de LeapMux Desktop no los contiene.
-- **Un inicio de sesión:** El Worker tiene una sola credencial de la cuenta de usted para todas las pestañas de ese Worker. Da acceso a todos los workspaces y a todas las máquinas de esa cuenta, y no solo a esta pestaña. Deja de ser válida cuando se cierra el último agente o la última terminal del Worker.
+- **Un inicio de sesión:** El Worker tiene una sola credencial de la cuenta de usted para todas las pestañas de ese Worker. Da acceso a todos los espacios de trabajo y a todas las máquinas de esa cuenta, y no solo a esta pestaña. Deja de ser válida cuando se cierra el último agente o la última terminal del Worker.
 - **Valores predeterminados:** `self` es la propia pestaña. Un agente o una terminal nuevos se abren junto a ella, en la misma máquina y en la misma carpeta.
 - **Una carpeta para archivos temporales:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contiene su ruta.
 
@@ -30,7 +30,7 @@ Una [terminal Quake](/docs/workspace/terminals/#quake-terminal) pertenece a una 
 La credencial de las pestañas permite menos que el inicio de sesión de usted:
 
 - **Administración:** `leapmux admin` no se ejecuta en una pestaña.
-- **Workspaces:** Una pestaña no puede crear, renombrar, archivar ni eliminar un workspace.
+- **Espacios de trabajo:** Una pestaña no puede crear, renombrar, archivar ni eliminar un espacio de trabajo.
 - **Su cuenta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` y `leapmux worker key` no usan la credencial de las pestañas. Funcionan donde LeapMux se ejecuta en modo Solo. En otra máquina, necesitan que ejecute en ella `leapmux auth login`. Después, los agentes de esa máquina también pueden usar este inicio de sesión.
 - **Otro Hub:** `leapmux browser`, `leapmux artifact publish` y `leapmux artifact revise` rechazan `--hub`, porque actúan en nombre de esta pestaña. Otros comandos con `--hub` usan el inicio de sesión de usted.
 - **Máquinas SSH:** Solo funcionan `leapmux ssh list` y `leapmux ssh get`. Un comando con `--ssh` puede usar las máquinas que ya están conectadas.
@@ -83,7 +83,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - Sin `--child`, una pestaña nueva no tiene pestaña padre. Esto también se aplica a una pestaña que abre un agente.
 - `--parent <tab>` selecciona otra pestaña padre. También funciona en un shell fuera de LeapMux. Solo un agente o una terminal puede ser la pestaña padre.
-- `leapmux tab set-parent <tab> <parent>` coloca una pestaña abierta debajo de otra, y `leapmux tab set-parent <tab> --top-level` la devuelve al nivel superior. Ambas pestañas deben estar en el mismo workspace.
+- `leapmux tab set-parent <tab> <parent>` coloca una pestaña abierta debajo de otra, y `leapmux tab set-parent <tab> --top-level` la devuelve al nivel superior. Ambas pestañas deben estar en el mismo espacio de trabajo.
 
 Una pestaña hija puede usar otra carpeta, otro worktree u otra máquina.
 
@@ -107,7 +107,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 
 Ponga una pestaña en primer plano en cada ventana abierta con `leapmux tab reveal <tab>`.
 
-Para entregar al usuario un informe o un archivo, publique un [artifact](/docs/workspace/artifacts/).
+Para entregar al usuario un informe o un archivo, publique un [artefacto](/docs/workspace/artifacts/).
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

@@ -18,7 +18,7 @@ El Hub almacena sus datos en una sola base de datos. De forma predeterminada, es
 
 - Hashes de contraseñas, claves públicas de las llaves de acceso y preferencias de las cuentas
 - La dirección IP y el navegador de cada sesión
-- Los títulos de los workspaces y el historial de cambios de la disposición
+- Los títulos de los espacios de trabajo y el historial de cambios de la disposición
 - Los proveedores de inicio de sesión con sus secretos de cliente, y las aplicaciones registradas
 - Los nombres y los permisos de las credenciales de aplicación
 - Todos los ajustes del Hub
@@ -35,7 +35,7 @@ El Hub calcula el hash de una contraseña con Argon2id antes de cifrar ese hash.
 
 - Nombres de usuario, nombres para mostrar, direcciones de correo electrónico e identidades en los proveedores vinculados
 - ID, fechas y horas, contadores y claves públicas de los Workers
-- La disposición actual: el tipo, el Worker y el lugar de cada pestaña, la vista de las pestañas de archivo y de artifact, y el tamaño de los tiles y las ventanas
+- La disposición actual: el tipo, el Worker y el lugar de cada pestaña, la vista de las pestañas de archivo y de artefacto, y el tamaño de los tiles y las ventanas
 
 Los códigos de dispositivo y los inicios de sesión sin terminar existen solo en la memoria, y un reinicio del Hub los invalida.
 
@@ -45,7 +45,7 @@ Dos secretos de un solo uso tienen un resumen criptográfico sin el pepper (SHA-
 
 | Datos | Archivo | Protección |
 | --- | --- | --- |
-| Conversaciones, salida de las terminales, artifacts, datos de los worktrees, uso y la lista de máquinas SSH | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
+| Conversaciones, salida de las terminales, artefactos, datos de los worktrees, uso y la lista de máquinas SSH | `worker.db` en el directorio de datos | Sin cifrar. Solo la cuenta del Worker puede leer el archivo (modo `0600`). |
 | La clave del Worker y su credencial del Hub | `credentials.json` en el directorio de datos | Sin cifrar, modo `0600`. Trátelo como una contraseña. |
 | Los mismos secretos, mientras un registro no se ha completado | `pending-registration.json` en el directorio de estado | Sin cifrar, modo `0600`. LeapMux elimina el archivo cuando se completa el registro o cuando el Hub rechaza el registro. |
 

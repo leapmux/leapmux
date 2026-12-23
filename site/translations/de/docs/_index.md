@@ -29,7 +29,7 @@ LeapMux führt mehrere Coding-Agents nebeneinander auf Computern aus, die Ihnen 
 - [Erste Schritte](/docs/getting-started/): Installieren Sie LeapMux, führen Sie Ihre ersten Agents aus und wählen Sie ein Setup.
 - [Anleitungen](/docs/guides/): Erledigen Sie eine Aufgabe von Anfang bis Ende, zum Beispiel die Prüfung einer Änderung oder einen CI-Job.
 - [Agents](/docs/agents/): Starten Sie einen Agent, chatten Sie, beantworten Sie seine Fragen und behalten Sie Ihre Nutzung im Blick.
-- [Workspace](/docs/workspace/): Ordnen Sie Tabs und Tiles an und verwenden Sie Worktrees, Dateien, Terminals und Browser-Tabs.
+- [Workspace](/docs/workspace/): Ordnen Sie Tabs und Kacheln an und verwenden Sie Worktrees, Dateien, Terminals und Browser-Tabs.
 - [Rechner und Geräte](/docs/machines/): Fügen Sie Rechner hinzu und erfahren Sie, was weiterläuft.
 - [Einstellungen und Konto](/docs/preferences/): Ändern Sie Einstellungen, Tastenkürzel und die Anmeldung.
 - [Befehlszeile und Skills](/docs/cli/): Verwenden Sie den Befehl `leapmux` und bringen Sie Ihren Agents bei, ihn zu verwenden.

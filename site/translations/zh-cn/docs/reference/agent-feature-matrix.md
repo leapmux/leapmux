@@ -27,7 +27,7 @@ source_blob: 105dbbc500b5620ce576660348150ee8dfc22b0e
 
 ## LeapMux 查找的命令 {#commands-that-leapmux-looks-for}
 
-如果运行智能体的机器上有以下某个命令，LeapMux 就会在 launcher 中列出对应的智能体。每个智能体都链接到各自的页面。
+如果运行智能体的机器上有以下某个命令，LeapMux 就会在启动器中列出对应的智能体。每个智能体都链接到各自的页面。
 
 {{< agent-commands >}}
 

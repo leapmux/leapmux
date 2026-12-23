@@ -85,7 +85,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 
 - `leapmux browser screenshot` salva uma imagem dentro de `.leapmux/tmp/browser/` e exibe o caminho dela. Um agente abre a imagem com a própria ferramenta de imagens.
 - `leapmux browser console` e `leapmux browser network --failed` exibem as mensagens e as solicitações com falha que você ainda não leu.
-- `leapmux browser screenshot --publish --title "Settings"` publica a imagem como um [artifact](/docs/workspace/artifacts/), para que o usuário a veja no chat.
+- `leapmux browser screenshot --publish --title "Settings"` publica a imagem como um [artefato](/docs/workspace/artifacts/), para que o usuário a veja no chat.
 - `leapmux browser screenshot --viewports 1440x900,390x844 --publish` publica um único relatório com uma imagem em cada tamanho.
 - `leapmux browser report --publish` publica uma captura de tela, as mensagens do console, as solicitações e a atividade em um único relatório.
 

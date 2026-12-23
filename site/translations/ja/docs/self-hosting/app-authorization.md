@@ -58,16 +58,16 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator.（ユーザー名、メールアドレス、管理者かどうかを含むプロフィールを読み取ります） | |
 | `account:write` | Change your profile and your account settings, including your password.（プロフィールとアカウントの設定を変更します。パスワードの変更も含まれます） | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout.（workspace、タブ、レイアウトを読み取ります） | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（workspaceとタブを作成したり、名前を変更したり、移動したり、閉じたりします。タブを閉じると、そのエージェントまたはターミナルが停止します） | `workspace:read` |
+| `workspace:read` | Read your workspaces, your tabs and your layout.（ワークスペース、タブ、レイアウトを読み取ります） | |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal.（ワークスペースとタブを作成したり、名前を変更したり、移動したり、閉じたりします。タブを閉じると、そのエージェントまたはターミナルが停止します） | `workspace:read` |
 | `worker:read` | List your workers and connect to one.（Workerの一覧を表示し、Workerに接続します） | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join.（Workerの名前の変更と登録の解除、マシンの参加に使うキーの管理を行います） | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers.（Workerのコマンドラインツール、シェルの起動ファイル、エージェントのスキルを調べ、更新します） | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal.（ターミナルを開かずに、マシンで任意のコマンドを実行します） | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them.（コーディングエージェントのセッションを、すべてのメッセージも含めて読み取ります） | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests.（コーディングエージェントにプロンプトを送り、承認リクエストに回答します） | `agent:read` |
-| `artifact:read` | Read your saved artifacts and their revision history.（保存されたartifactと、その改訂履歴を読み取ります） | `worker:read` |
-| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（保存されたartifactの公開、改訂、リンク、非表示、復元を行い、artifactを表示するタブを開閉します） | `artifact:read` |
+| `artifact:read` | Read your saved artifacts and their revision history.（保存されたアーティファクトと、その改訂履歴を読み取ります） | `worker:read` |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs.（保存されたアーティファクトの公開、改訂、リンク、非表示、復元を行い、アーティファクトを表示するタブを開閉します） | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions.（ターミナルセッションの出力を読み取ります） | `worker:read` |
 | `terminal:write` | Open and control your terminal sessions, including running arbitrary commands.（ターミナルセッションを開き、制御します。任意のコマンドの実行も含まれます） | `terminal:read`、`worker:exec` |
 | `file:read` | Browse and read files on your machines.（マシンのファイルを参照し、読み取ります） | `worker:read` |

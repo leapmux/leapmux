@@ -41,11 +41,11 @@ worktree 可以將檔案分開，但不是沙盒。代理程式以您的作業�
 
 ### 變更模式 {#change-the-mode}
 
-- **啟動之前：**\ 在 launcher 的訊息輸入框下方選取模式。如果該處沒有顯示模式，請開啟 **More Agent Options**（**…**）。此選單也包含 **Smart permissions** 與 **Bypass permissions**。
+- **啟動之前：**\ 在啟動器的訊息輸入框下方選取模式。如果該處沒有顯示模式，請開啟 **More Agent Options**（**…**）。此選單也包含 **Smart permissions** 與 **Bypass permissions**。
 - **工作階段進行中：**\ 在 composer 下方的狀態列中選取模式，或開啟 **+** 選單。
 - **Plan 模式：**\ 與其他模式的選取方式相同，也可以在 composer 中按 `Shift+Tab`。此按鍵不適用於 Qoder CLI、Hermes 與 Pi。若使用 Hermes，請輸入 `/plan` 與工作內容。Pi 需要安裝[擴充功能](/agents/pi/)才能使用其 `/plan` 命令。
 
-對於部分代理程式，模式只說明代理程式的工作方式，何時詢問則由第二項設定決定。[啟動模式表格](#what-a-new-agent-can-do)會在模式之後列出這項設定，例如 Grok Build 的 **Approvals**。您可以在 launcher 的 **…** 中找到這項設定，在工作階段進行中則可在 **+** 選單中找到。狀態列只會顯示模式，因此對於這類代理程式，狀態列不會告訴您 **Bypass permissions** 是否已啟用。
+對於部分代理程式，模式只說明代理程式的工作方式，何時詢問則由第二項設定決定。[啟動模式表格](#what-a-new-agent-can-do)會在模式之後列出這項設定，例如 Grok Build 的 **Approvals**。您可以在啟動器的 **…** 中找到這項設定，在工作階段進行中則可在 **+** 選單中找到。狀態列只會顯示模式，因此對於這類代理程式，狀態列不會告訴您 **Bypass permissions** 是否已啟用。
 
 若要離開 **Bypass permissions**，請變更決定代理程式何時詢問的設定。對於大多數代理程式，這項設定就是模式。對於具有第二項設定的代理程式，只變更模式並不足夠，必須變更第二項設定。在 Codex 中，請變更 **Approval Policy**，並一併變更 **Permissions**。
 
@@ -128,7 +128,7 @@ leapmux agent deny <agent> --message "Run the unit tests only"
 
 - **啟用 Clear Context 後，LeapMux 沒有傳送您的核准：**\ LeapMux 無法讀取代理程式的計畫。如果以新的脈絡開始工作，其中不會包含該計畫。請停用 **Clear Context**，然後再次核准計畫。
 - **沒有 Smart permissions：**\ 您的代理程式未提供此功能，或是您的帳號或其管理員不允許使用。
-- **代理程式沒有繼續，也沒有顯示核准要求：**\ 可能有其他代理程式或子代理程式正在等待您。側邊欄會顯示哪個分頁需要您處理。請參閱[管理 workspace](/docs/workspace/workspaces/)。
+- **代理程式沒有繼續，也沒有顯示核准要求：**\ 可能有其他代理程式或子代理程式正在等待您。側邊欄會顯示哪個分頁需要您處理。請參閱[管理工作空間](/docs/workspace/workspaces/)。
 - **macOS 要求存取資料夾：**\ 這項詢問來自 macOS，而不是代理程式。如需一次處理完畢的方法，請參閱[安裝 LeapMux](/docs/getting-started/installation/)。
 
 ## 相關頁面 {#related}

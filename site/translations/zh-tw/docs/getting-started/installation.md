@@ -121,7 +121,7 @@ leapmux up
 
 ## 更新 {#update}
 
-LeapMux 不會自動更新。更新會停止當時正在工作的代理程式。workspace 與對話通常會保留。
+LeapMux 不會自動更新。更新會停止當時正在工作的代理程式。工作空間與對話通常會保留。
 
 {{< callout type="warning" >}}
 LeapMux 目前仍為預先發行版，新版本可能無法讀取舊版本的資料庫。如果您需要保留對話，請在更新之前結束 LeapMux 或執行 `leapmux down`，並複製 `~/.local/share/leapmux/solo` 資料夾。在 Windows 上，此資料夾為 `%LOCALAPPDATA%\leapmux\data\solo`。
@@ -159,7 +159,7 @@ LeapMux 目前仍為預先發行版，新版本可能無法讀取舊版本的資
    - **`.AppImage`：**\ 刪除檔案。
    - **安裝指令碼：**\ 從 `~/.local/bin` 刪除 `leapmux` 與 `lmx`。
    - **Homebrew：**\ 執行 `brew uninstall`，並加上套件名稱。
-4. 若要同時刪除 workspace、對話與記錄檔，請刪除資料所在的資料夾。此步驟無法復原。
+4. 若要同時刪除工作空間、對話與記錄檔，請刪除資料所在的資料夾。此步驟無法復原。
    - **macOS 與 Linux：**\ `~/.config/leapmux`、`~/.local/share/leapmux`、`~/.local/state/leapmux` 與 `~/.cache/leapmux`
    - **Windows：**\ `%APPDATA%\leapmux` 與 `%LOCALAPPDATA%\leapmux`
 

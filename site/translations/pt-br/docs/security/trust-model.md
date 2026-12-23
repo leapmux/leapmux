@@ -40,7 +40,7 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória d
 | Suas chaves de acesso (parte pública), os provedores de login vinculados, os aplicativos conectados e as permissões deles | O conteúdo de arquivos e diffs |
 | Os títulos dos seus workspaces | Os títulos das abas e os nomes, caminhos e branches dos seus repositórios |
 | Seu layout: o tipo, o lugar e o Worker de cada aba, e o tamanho dos tiles e das janelas | As páginas nas suas abas de navegador |
-| Qual visualização uma aba de arquivo ou de artifact mostra, como um diff | Seus artifacts e os títulos deles |
+| Qual visualização uma aba de arquivo ou de artefato mostra, como um diff | Seus artefatos e os títulos deles |
 | Seus Workers: ID, chaves públicas, endereço IP, estado online e horário da última conexão | O nome, o nome de host e o sistema operacional de um Worker |
 | Que um workspace tem uma pasta fixada e em qual Worker | O caminho dessa pasta |
 | As preferências da sua conta e qual dos seus clientes está ativo | Seu uso de tokens e seus custos |
@@ -135,7 +135,7 @@ Em um Worker que não se conecta a nenhuma outra máquina, desative o gateway co
 ## Conteúdo que você não escreveu {#content-that-you-did-not-write}
 
 - **Repositórios Git.** O Git pode rodar programas que o arquivo `.git/config` de um repositório especifica. Quando o LeapMux lê um repositório, ele desativa o monitor do sistema de arquivos e os programas externos de diff. Ele não desativa os filtros, e os agentes e os terminais rodam o Git sem essa proteção. Portanto, não abra uma pasta de repositório que você recebeu como arquivo compactado de alguém em quem não confia. Um `git clone` normal não copia esse arquivo.
-- **Artifacts HTML.** O LeapMux mostra um artifact HTML sem os scripts dele. Quando você clica em **Run Preview**, o script roda de forma isolada, sem acesso à rede, aos seus arquivos ou ao LeapMux. A página [Artifacts](/docs/workspace/artifacts/) descreve a pré-visualização.
+- **Artefatos HTML.** O LeapMux mostra um artefato HTML sem os scripts dele. Quando você clica em **Run Preview**, o script roda de forma isolada, sem acesso à rede, aos seus arquivos ou ao LeapMux. A página [Artefatos](/docs/workspace/artifacts/) descreve a pré-visualização.
 - **Páginas da web.** Uma aba de navegador roda na máquina do Worker e acessa a rede dessa máquina. Quando você faz login em uma página nessa aba, um agente pode ler o que você envia, inclusive [a senha](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Páginas relacionadas {#related}

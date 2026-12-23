@@ -1,11 +1,11 @@
 ---
 title: "LeapMux 与 tmux"
-description: "从运行编程智能体的角度比较 LeapMux 与 tmux：带有聊天界面、差异视图和 worktree 的 workspace，还是纯终端，以及各自更适合的情况。"
+description: "从运行编程智能体的角度比较 LeapMux 与 tmux：带有聊天界面、差异视图和 worktree 的工作空间，还是纯终端，以及各自更适合的情况。"
 weight: 1
 source_blob: f1944155640dbb3441fe8fbc8124641e67c80365
 ---
 
-`tmux` 是一款终端复用器。它让 shell 在机器上持续运行，许多人会在它的窗格中分别运行各个编程智能体。LeapMux 是面向编程智能体的 workspace，为每个智能体提供聊天界面，并支持差异查看和 Git worktree。
+`tmux` 是一款终端复用器。它让 shell 在机器上持续运行，许多人会在它的窗格中分别运行各个编程智能体。LeapMux 是面向编程智能体的工作空间，为每个智能体提供聊天界面，并支持差异查看和 Git worktree。
 
 本页关于 `tmux` 的说明，均依据其手册和仓库截至 {{< compare-checked >}} 的内容。
 

@@ -19,7 +19,7 @@ Ce guide montre comment relire le travail d’un agent comme celui d’un collè
 
 1. Sélectionnez l’onglet de l’agent. À droite, la section **Files** affiche le dossier de cet agent. Si la barre latérale droite est masquée, appuyez sur `⇧⌘]` / `Ctrl+Shift+]`.
 2. Choisissez **Changed**. La liste affiche chaque fichier modifié et chaque nouveau fichier.
-3. Cliquez sur un fichier. Son diff s’ouvre dans un onglet. Pour voir la discussion en même temps, cliquez sur **Split Vertically** dans la barre d’onglets, puis faites glisser l’onglet du fichier sur la barre d’onglets de la nouvelle tile.
+3. Cliquez sur un fichier. Son diff s’ouvre dans un onglet. Pour voir la discussion en même temps, cliquez sur **Split Vertically** dans la barre d’onglets, puis faites glisser l’onglet du fichier sur la barre d’onglets de la nouvelle tuile.
 4. Faites glisser le pointeur vers le bas sur les numéros des lignes à commenter, puis cliquez sur **Quote**. Le chemin, les numéros de ligne et le code sont insérés dans le composer, c’est-à-dire la zone de saisie de l’agent.
 5. Écrivez votre commentaire sous les lignes citées, par exemple :
 

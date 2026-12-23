@@ -35,7 +35,7 @@ As duas ferramentas preparam um host SSH para você e mantêm os agentes em exec
 - Seus agentes rodam em uma máquina atrás de NAT, e você não quer abrir uma porta SSH nela.
 - Você quer a interface completa em um navegador, sem instalar nada no computador que está à sua frente.
 - Você quer várias pessoas em um único servidor, cada uma com login próprio e workspaces privados.
-- Você quer abas de navegador que você e um agente controlem em conjunto, e relatórios que fiquem salvos como [artifacts](/docs/workspace/artifacts/).
+- Você quer abas de navegador que você e um agente controlem em conjunto, e relatórios que fiquem salvos como [artefatos](/docs/workspace/artifacts/).
 - Você quer um script que exija um esquema JSON para a resposta de um agente. As duas ferramentas têm comandos que aguardam um agente e exibem JSON.
 - Você não quer relatórios de uso. O aplicativo Herdr envia um relatório anônimo por dia, a menos que você desative o envio, e o LeapMux não envia nenhum.
 

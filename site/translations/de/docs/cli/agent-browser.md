@@ -20,7 +20,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 Neben dem Tab des Agents öffnet sich im Hintergrund ein Browser-Tab. Klicken Sie darauf, um jede Aktion zu verfolgen. Die Liste **Activity** des Tabs zeichnet alles auf.
 
-{{< video-clip src="browser-tab-workflow" alt="Ein Agent teilt seine Tile, öffnet neben seinem Chat eine Abrechnungsseite und ändert die E-Mail-Adresse für Rechnungen. Der Benutzer übernimmt die Steuerung, wählt die Schaltfläche Save aus und sendet sie mit einer Notiz an den Agent. Der Agent liest den Quellcode der Seite und erklärt, warum Save nichts bewirkt." caption="Ein Agent öffnet eine Seite neben seinem Chat und bearbeitet sie. Anschließend sendet ihm der Benutzer ein Element der Seite." >}}
+{{< video-clip src="browser-tab-workflow" alt="Ein Agent teilt seine Kachel, öffnet neben seinem Chat eine Abrechnungsseite und ändert die E-Mail-Adresse für Rechnungen. Der Benutzer übernimmt die Steuerung, wählt die Schaltfläche Save aus und sendet sie mit einer Notiz an den Agent. Der Agent liest den Quellcode der Seite und erklärt, warum Save nichts bewirkt." caption="Ein Agent öffnet eine Seite neben seinem Chat und bearbeitet sie. Anschließend sendet ihm der Benutzer ein Element der Seite." >}}
 
 Agents lernen die Befehle aus den [Skills von LeapMux](/docs/cli/agent-skills/) oder mit dem Befehl `leapmux guide browser`.
 
@@ -85,7 +85,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 
 - `leapmux browser screenshot` speichert ein Bild unter `.leapmux/tmp/browser/` und gibt dessen Pfad aus. Ein Agent öffnet das Bild mit seinem eigenen Bild-Tool.
 - `leapmux browser console` und `leapmux browser network --failed` geben die Meldungen und die fehlgeschlagenen Anfragen aus, die Sie noch nicht gelesen haben.
-- `leapmux browser screenshot --publish --title "Settings"` veröffentlicht das Bild als [Artifact](/docs/workspace/artifacts/), sodass der Benutzer es im Chat sieht.
+- `leapmux browser screenshot --publish --title "Settings"` veröffentlicht das Bild als [Artefakt](/docs/workspace/artifacts/), sodass der Benutzer es im Chat sieht.
 - `leapmux browser screenshot --viewports 1440x900,390x844 --publish` veröffentlicht einen einzigen Bericht mit einem Bild in jeder Größe.
 - `leapmux browser report --publish` veröffentlicht einen Screenshot, die Konsolenmeldungen, die Anfragen und die Aktivität in einem einzigen Bericht.
 
@@ -124,7 +124,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Standard:** Ein Befehl verwendet den neuesten Browser-Tab, den der Agent geöffnet hat oder den der Benutzer ihm unter **To:** zugewiesen hat. Ohne einen solchen Tab endet ein Befehl, der einen Tab benötigt, mit Exit-Code `4`. Nur `open` erstellt einen Tab.
 - **Ein zweiter Tab:** `leapmux browser open --new <url>` öffnet einen weiteren Tab. Ein Subagent verwendet denselben Standard-Tab wie der Agent, der ihn gestartet hat. Wenn der Subagent einen eigenen Tab benötigt, öffnet er ihn mit `--new`, und ab dann geben beide `--tab` an.
 - **Ein bestimmter Tab:** Fügen Sie `--tab <tab>` hinzu. `leapmux browser list` gibt die IDs aller Ihrer Browser-Tabs auf dem Worker aus.
-- **Ein anderer Ort:** `open --tile <tile>` erstellt den Tab in einer Tile, `open --after <tab>` erstellt ihn hinter einem Tab, und `open --focus` holt ihn in den Vordergrund.
+- **Ein anderer Ort:** `open --tile <tile>` erstellt den Tab in einer Kachel, `open --after <tab>` erstellt ihn hinter einem Tab, und `open --focus` holt ihn in den Vordergrund.
 - **Ein anderer Rechner:** `open --worker <worker>` führt den Browser auf einem anderen Worker aus. `open --network <worker>` belässt den Browser auf seinem Worker und nutzt das Netzwerk eines anderen Workers. `localhost` ist dann dieser andere Rechner.
 - **Schließen:** `leapmux browser close` schließt den Standard-Tab. Ein Tab bleibt geöffnet, wenn sein Agent geschlossen wird.
 

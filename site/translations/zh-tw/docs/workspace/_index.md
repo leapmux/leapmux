@@ -1,6 +1,6 @@
 ---
-title: "Workspace"
-description: "LeapMux 視窗的使用指南：workspace、分頁、tile、Git worktree、檔案與差異、終端機、瀏覽器分頁，以及 artifact。"
+title: "工作空間"
+description: "LeapMux 視窗的使用指南：工作空間、分頁、tile、Git worktree、檔案與差異、終端機、瀏覽器分頁，以及 artifact。"
 type: docs
 weight: 4
 sidebar:
@@ -8,10 +8,10 @@ sidebar:
 source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
 ---
 
-一個 workspace 包含一項工作的所有分頁：您的代理程式、終端機、檔案與網頁。本區段的頁面說明您每天工作時使用的視窗。
+一個工作空間包含一項工作的所有分頁：您的代理程式、終端機、檔案與網頁。本區段的頁面說明您每天工作時使用的視窗。
 
 {{< cards >}}
-  {{< card link="/docs/workspace/workspaces/" title="管理 workspace" icon="collection" subtitle="建立 workspace、尋找分頁，以及封存或刪除舊的工作。" >}}
+  {{< card link="/docs/workspace/workspaces/" title="管理工作空間" icon="collection" subtitle="建立工作空間、尋找分頁，以及封存或刪除舊的工作。" >}}
   {{< card link="/docs/workspace/open-a-tab/" title="開啟分頁" icon="document-add" subtitle="在正確的資料夾中開啟代理程式、終端機或網頁。" >}}
   {{< card link="/docs/workspace/tabs/" title="分頁" icon="document-duplicate" subtitle="切換、關閉、重新開啟與移動分頁。" >}}
   {{< card link="/docs/workspace/layout/" title="Tile 與浮動視窗" icon="view-grid" subtitle="同時顯示多個分頁。" >}}

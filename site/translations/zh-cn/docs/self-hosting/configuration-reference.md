@@ -121,7 +121,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | --- | --- | --- | --- |
 | `relay_bytes` | Web 应用和桌面应用 | 12.5% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
 | `worker_bytes` | Worker | 6.25% | Hub 关闭待发送数据最多的通道。客户端会重新打开该通道。 |
-| `userevents_bytes` | Workspace 和标签页的实时更新 | 6.25% | Hub 关闭无法接收更新的连接。客户端会重新连接并获取完整状态。 |
+| `userevents_bytes` | 工作空间和标签页的实时更新 | 6.25% | Hub 关闭无法接收更新的连接。客户端会重新连接并获取完整状态。 |
 
 每份额度最多为 8 GiB。在确定可用内存时，Hub 首先采用变量 `GOMEMLIMIT` 的值；如果没有该变量，则采用所在容器的内存限制；如果也没有容器限制，则采用机器的内存。Hub 每次启动时都会将各项额度写入日志。
 
@@ -135,7 +135,7 @@ leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
 leapmux daemon hub restart
 ```
 
-如果一个账户的 workspace 和标签页非常多，其状态可能会过大而无法发送。上限为 16 MiB，没有任何设置可以更改。此时 Hub 会拒绝连接。请关闭该账户的一些标签页，并删除一些 workspace。
+如果一个账户的工作空间和标签页非常多，其状态可能会过大而无法发送。上限为 16 MiB，没有任何设置可以更改。此时 Hub 会拒绝连接。请关闭该账户的一些标签页，并删除一些工作空间。
 
 ### 速率限制 {#rate-limits}
 

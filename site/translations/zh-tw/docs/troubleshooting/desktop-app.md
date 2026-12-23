@@ -34,7 +34,7 @@ leapmux daemon solo status
 
 接著選擇下列其中一種做法：
 
-- **保留執行中的執行個體。**\ 在啟動畫面上選取 **Distributed**，輸入 `http://127.0.0.1:4327`，按一下 **Connect**，然後登入。您也可以在網頁瀏覽器中開啟此位址。您會看到相同的 workspace。
+- **保留執行中的執行個體。**\ 在啟動畫面上選取 **Distributed**，輸入 `http://127.0.0.1:4327`，按一下 **Connect**，然後登入。您也可以在網頁瀏覽器中開啟此位址。您會看到相同的工作空間。
 - **使用 LeapMux Desktop。**\ 這會停止執行中執行個體的代理程式與終端機。請執行下列兩個命令，然後再次按一下 **Connect**：
 
   ```sh
@@ -80,11 +80,11 @@ LeapMux Desktop 啟動時，會使用您上次的選擇進行連線。若要重�
 
 在圖示出現之前，關閉視窗會結束 LeapMux Desktop。
 
-## Launcher 顯示「No agents available」 {#the-launcher-shows-no-agents-available}
+## 啟動器顯示「No agents available」 {#the-launcher-shows-no-agents-available}
 
-launcher 是用來開啟分頁的表單。LeapMux Desktop 不會安裝代理程式，而是尋找能在您這台電腦的 shell 中運作的代理程式。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到只安裝在 WSL 中的代理程式。
+啟動器是用來開啟分頁的表單。LeapMux Desktop 不會安裝代理程式，而是尋找能在您這台電腦的 shell 中運作的代理程式。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到只安裝在 WSL 中的代理程式。
 
-請在 LeapMux 中開啟終端機分頁，並在其中啟動您的代理程式，例如執行 `claude`。如果可以啟動，請在 launcher 的代理程式選單中按一下 **Refresh Available Agents**。如果 shell 找不到該命令，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
+請在 LeapMux 中開啟終端機分頁，並在其中啟動您的代理程式，例如執行 `claude`。如果可以啟動，請在啟動器的代理程式選單中按一下 **Refresh Available Agents**。如果 shell 找不到該命令，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
 
 ## 終端機顯示找不到 `leapmux` {#a-terminal-says-that-leapmux-is-not-found}
 

@@ -53,8 +53,8 @@ Auf einem zweiten Computer verwenden Sie dieselbe Adresse in einem Webbrowser. S
 
 LeapMux verwendet das Layout für Smartphones, wenn das Fenster schmaler als 768 Pixel ist. Die meisten Tablets zeigen das normale Layout.
 
-- **Immer nur eine Tile:** Teilungen, Raster und schwebende Fenster bleiben auf dem Computer. Tippen Sie oben auf den Namen des aktuellen Tabs, um einen anderen Tab derselben Tile auszuwählen.
-- **Seitenleisten:** Wischen Sie nach rechts, um die Workspaces zu öffnen. Dort finden Sie die Tabs der anderen Tiles. Wischen Sie nach links, um die Dateien zu öffnen. Die Schaltflächen oben tun dasselbe.
+- **Immer nur eine Kachel:** Teilungen, Raster und schwebende Fenster bleiben auf dem Computer. Tippen Sie oben auf den Namen des aktuellen Tabs, um einen anderen Tab derselben Kachel auszuwählen.
+- **Seitenleisten:** Wischen Sie nach rechts, um die Workspaces zu öffnen. Dort finden Sie die Tabs der anderen Kacheln. Wischen Sie nach links, um die Dateien zu öffnen. Die Schaltflächen oben tun dasselbe.
 - **Menüs:** Halten Sie einen Tab oder eine Zeile gedrückt, um das Menü zu öffnen.
 - **Benachrichtigungen:** LeapMux sendet keine Push-Benachrichtigungen. Öffnen Sie die Seite, um zu sehen, welche Agents auf Sie warten.
 

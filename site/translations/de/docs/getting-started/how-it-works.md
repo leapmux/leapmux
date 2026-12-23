@@ -1,6 +1,6 @@
 ---
 title: "So funktioniert LeapMux"
-description: "Erfahren Sie, aus welchen drei Teilen LeapMux besteht, was Hub, Worker, Frontend, Workspace, Tile, Tab und Checkout bedeuten und wo Ihre Daten liegen."
+description: "Erfahren Sie, aus welchen drei Teilen LeapMux besteht, was Hub, Worker, Frontend, Workspace, Kachel, Tab und Checkout bedeuten und wo Ihre Daten liegen."
 type: docs
 weight: 4
 source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
@@ -40,7 +40,7 @@ Auch ein Solo-Setup können Sie um weitere Computer erweitern. Die Seite [Ein Se
 Das Fenster hat drei Spalten:
 
 - **Linke Seitenleiste:** die Abschnitte **Workspaces**, **Archived**, **Workers** und **Usage**.
-- **Mitte:** die Tabs eines Workspaces, angeordnet in Tiles.
+- **Mitte:** die Tabs eines Workspaces, angeordnet in Kacheln.
 - **Rechte Seitenleiste:** die Abschnitte **Files**, **Artifacts**, **Goals & To-dos** und **Background tasks** für den Tab, den Sie gerade verwenden.
 
 Vier Begriffe beschreiben, wie Ihre Arbeit organisiert ist:
@@ -48,8 +48,8 @@ Vier Begriffe beschreiben, wie Ihre Arbeit organisiert ist:
 | Begriff | Bedeutung | Wann es endet |
 | --- | --- | --- |
 | Workspace | Der Rahmen für eine Aufgabe, mit eigenen Tabs und eigenem Layout. | Wenn Sie den Workspace archivieren oder löschen. |
-| Tile | Ein Bereich der mittleren Spalte mit eigener Tab-Leiste. Wenn Sie Tiles teilen, sehen Sie mehrere Tabs gleichzeitig. | Wenn Sie die Tile schließen. Dabei können Sie die Tabs in eine andere Tile verschieben. |
-| Tab | Ein Agent, ein Terminal, eine Browserseite, eine Datei, ein Bild oder ein Artifact. Auch das Nutzungs-Dashboard und die Liste der Artifacts sind Tabs. | Wenn Sie den Tab schließen. |
+| Kachel (tile) | Ein Bereich der mittleren Spalte mit eigener Tab-Leiste. Wenn Sie Kacheln teilen, sehen Sie mehrere Tabs gleichzeitig. | Wenn Sie die Kachel schließen. Dabei können Sie die Tabs in eine andere Kachel verschieben. |
+| Tab | Ein Agent, ein Terminal, eine Browserseite, eine Datei, ein Bild oder ein Artefakt (artifact). Auch das Nutzungs-Dashboard und die Liste der Artefakte sind Tabs. | Wenn Sie den Tab schließen. |
 | Checkout | Ein Ordner mit einer Arbeitskopie eines Repositorys: Ihr eigener Ordner oder ein Git-Worktree. Jeder Agent arbeitet in einem Checkout. | Wenn Sie den Ordner löschen. Beim Schließen eines Tabs bleibt der Ordner erhalten, es sei denn, Sie entscheiden sich dafür, den Worktree zu löschen. |
 
 Zwei weitere Begriffe bezeichnen Teile des Fensters. Der **Launcher** ist das Formular, mit dem Sie einen Tab öffnen. Der **Composer** ist das Nachrichtenfeld unter einem Chat.
@@ -60,7 +60,7 @@ Ein Workspace gehört zu genau einem Konto. Andere Personen auf demselben Hub k�
 
 ## Wo Ihre Daten liegen {#where-your-data-lives}
 
-- **Auf dem Worker:** Ihre Repositorys, die Unterhaltungen mit Ihren Agents, die Ausgabe Ihrer Terminals und Ihre Artifacts.
+- **Auf dem Worker:** Ihre Repositorys, die Unterhaltungen mit Ihren Agents, die Ausgabe Ihrer Terminals und Ihre Artefakte.
 - **Auf dem Hub:** Konten, Titel der Workspaces, Layouts und Einstellungen.
 - **In Ihrem Browser oder in der Desktop-App:** eine Kopie der Nachrichten, die Sie bereits angesehen haben, damit sie schnell angezeigt werden.
 

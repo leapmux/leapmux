@@ -193,7 +193,7 @@ LeapMux 未在 3 分鐘內停止。停止作業可能仍在繼續。
 
 `solo` 模式只在容器內部接聽。若要在一個容器中使用 Hub 與 Worker，請使用 `LEAPMUX_MODE=dev`。如果模式是 `hub` 或 `dev`，請使用 `docker ps` 確認已發布該連接埠，例如 `127.0.0.1:4327->4327/tcp`。此範例只回應來自同一台機器的連線。
 
-### Launcher 顯示「No agents available」 {#the-launcher-shows-no-agents-available}
+### 啟動器顯示「No agents available」 {#the-launcher-shows-no-agents-available}
 
 官方映像檔不包含程式開發代理程式。請[建置加入代理程式的映像檔](/docs/self-hosting/containers/#add-a-coding-agent)。
 
@@ -216,7 +216,7 @@ storage:
 docker exec --user leapmux <container> leapmux daemon worker status
 ```
 
-### 新容器中的帳號與 workspace 消失 {#the-accounts-and-workspaces-are-gone-in-the-new-container}
+### 新容器中的帳號與工作空間消失 {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
 新容器使用了其他磁碟區，或沒有使用磁碟區。`docker inspect <container>` 會在 `Mounts` 下方顯示磁碟區。請將舊的磁碟區掛載於 `/home/leapmux`，然後再次啟動容器。
 

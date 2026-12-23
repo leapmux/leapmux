@@ -121,7 +121,7 @@ La page [Démarrage rapide](/docs/getting-started/quick-start/#install-and-open-
 
 ## Mettre à jour {#update}
 
-LeapMux ne se met pas à jour automatiquement. Une mise à jour arrête les agents qui travaillent à ce moment-là. Vos workspaces et vos conversations sont normalement conservés.
+LeapMux ne se met pas à jour automatiquement. Une mise à jour arrête les agents qui travaillent à ce moment-là. Vos espaces de travail et vos conversations sont normalement conservés.
 
 {{< callout type="warning" >}}
 LeapMux est un logiciel en préversion, et une nouvelle version peut ne pas réussir à lire la base de données de l’ancienne. Si vous avez besoin de vos conversations, quittez LeapMux ou exécutez `leapmux down`, puis copiez le dossier `~/.local/share/leapmux/solo` avant la mise à jour. Sous Windows, il s’agit du dossier `%LOCALAPPDATA%\leapmux\data\solo`.
@@ -159,7 +159,7 @@ Un paquet Homebrew appartient à un seul canal de publication. Un paquet dont le
    - **`.AppImage` :** supprimez le fichier.
    - **Script d’installation :** supprimez `leapmux` et `lmx` de `~/.local/bin`.
    - **Homebrew :** exécutez `brew uninstall` avec le nom du paquet.
-4. Pour supprimer aussi vos workspaces, vos conversations et vos journaux, supprimez les dossiers de données. Vous ne pouvez pas annuler cette étape.
+4. Pour supprimer aussi vos espaces de travail, vos conversations et vos journaux, supprimez les dossiers de données. Vous ne pouvez pas annuler cette étape.
    - **macOS et Linux :** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux` et `~/.cache/leapmux`
    - **Windows :** `%APPDATA%\leapmux` et `%LOCALAPPDATA%\leapmux`
 

@@ -107,7 +107,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 
 Mit `leapmux tab reveal <tab>` holen Sie einen Tab in jedem geöffneten Fenster in den Vordergrund.
 
-Um dem Benutzer einen Bericht oder eine Datei zu geben, veröffentlichen Sie ein [Artifact](/docs/workspace/artifacts/).
+Um dem Benutzer einen Bericht oder eine Datei zu geben, veröffentlichen Sie ein [Artefakt](/docs/workspace/artifacts/).
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

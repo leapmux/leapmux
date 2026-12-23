@@ -19,8 +19,8 @@ As abas ficam em tiles. Um tile é uma área retangular da janela com a própria
 | Navegador | [Uma página da web interativa que você e seus agentes usam](/docs/workspace/browser/) |
 | Arquivo | [Um arquivo ou o diff dele no Git, somente leitura](/docs/workspace/files-and-diffs/) |
 | Imagem | Uma imagem da resposta de um agente |
-| Artifact | [Uma versão de um relatório, de um diagrama ou de um arquivo](/docs/workspace/artifacts/) |
-| Artifacts Library | [Todos os seus artifacts](/docs/workspace/artifacts/) |
+| Artefato | [Uma versão de um relatório, de um diagrama ou de um arquivo](/docs/workspace/artifacts/) |
+| Artifacts Library | [Todos os seus artefatos](/docs/workspace/artifacts/) |
 | Uso (Usage) | [Tokens, custos e limites](/docs/agents/usage/). Um workspace tem no máximo uma dessas abas. |
 
 ## Alternar entre abas {#switch-between-tabs}
@@ -76,7 +76,7 @@ Repita a ação para reabrir a aba que você fechou antes dessa. Cada navegador 
 | Agente sem uma conversa | Um rascunho com as mesmas configurações |
 | Terminal | Um novo shell na mesma pasta, sem a saída antiga |
 | Navegador | O mesmo endereço |
-| Arquivo, imagem ou artifact | A mesma visualização |
+| Arquivo, imagem ou artefato | A mesma visualização |
 | Aba pai com as abas filhas | Todas elas, no mesmo grupo |
 
 O LeapMux não pode reabrir uma aba enquanto a máquina dela está offline. A lista não contém uma aba cuja worktree você excluiu junto com ela.

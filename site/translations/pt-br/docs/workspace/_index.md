@@ -1,6 +1,6 @@
 ---
 title: "Workspace"
-description: "Guias da janela do LeapMux: workspaces, abas, tiles, worktrees do Git, arquivos e diffs, terminais, abas de navegador e artifacts."
+description: "Guias da janela do LeapMux: workspaces, abas, tiles, worktrees do Git, arquivos e diffs, terminais, abas de navegador e artefatos."
 type: docs
 weight: 4
 sidebar:
@@ -20,7 +20,7 @@ Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arqui
   {{< card link="/docs/workspace/files-and-diffs/" title="Arquivos e diffs" icon="folder" subtitle="Navegue pelos arquivos, leia um diff e cite linhas para um agente." >}}
   {{< card link="/docs/workspace/terminals/" title="Terminais" icon="terminal" subtitle="Abra um shell em uma aba ou em um painel acima das suas abas." >}}
   {{< card link="/docs/workspace/browser/" title="Abas de navegador" icon="globe-alt" subtitle="Use uma página da web interativa em conjunto com seus agentes." >}}
-  {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Veja, cite e guarde os relatórios e diagramas dos seus agentes." >}}
+  {{< card link="/docs/workspace/artifacts/" title="Artefatos" icon="chart-bar" subtitle="Veja, cite e guarde os relatórios e diagramas dos seus agentes." >}}
 {{< /cards >}}
 
 Para iniciar e orientar um agente, consulte [Agentes](/docs/agents/).

@@ -1,6 +1,6 @@
 ---
 title: "자주 묻는 질문"
-description: "LeapMux에 대해 자주 묻는 질문에 짧게 답합니다. 비용, 구독, 텔레메트리, 지원하는 컴퓨터와 에이전트, worktree, 휴대폰, 다른 컴퓨터, 데이터를 다룹니다."
+description: "LeapMux에 대해 자주 묻는 질문에 짧게 답합니다. 비용, 구독, 텔레메트리, 지원하는 컴퓨터와 에이전트, 워크트리, 휴대폰, 다른 컴퓨터, 데이터를 다룹니다."
 type: docs
 weight: 5
 source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
@@ -42,7 +42,7 @@ LeapMux는 Apple Silicon이 탑재된 Mac, Windows, Linux에서 실행됩니다.
 
 ### LeapMux는 tmux나 다른 도구와 어떻게 다릅니까? {#how-does-leapmux-compare-with-tmux-and-other-tools}
 
-`tmux`는 각 에이전트의 터미널을 보여 줍니다. LeapMux는 각 편집의 diff가 포함된 채팅을 보여 주며, 에이전트마다 Git worktree를 따로 줄 수 있습니다. [비교](/compare/)에서는 도구 여섯 가지를 다루고, 각 도구가 더 나은 선택인 경우를 알려 줍니다.
+`tmux`는 각 에이전트의 터미널을 보여 줍니다. LeapMux는 각 편집의 diff가 포함된 채팅을 보여 주며, 에이전트마다 Git 워크트리를 따로 줄 수 있습니다. [비교](/compare/)에서는 도구 여섯 가지를 다루고, 각 도구가 더 나은 선택인 경우를 알려 줍니다.
 
 ### 어떤 코딩 에이전트를 LeapMux에서 쓸 수 있습니까? {#which-coding-agents-work-with-leapmux}
 
@@ -54,7 +54,7 @@ LeapMux는 에이전트 {{< agent-provider-count >}}종을 채팅 화면으로 �
 
 에이전트를 실행할 컴퓨터에 그 에이전트의 프로그램을 설치하세요. 터미널에서 한 번 실행하고, 그곳에서 로그인하세요. LeapMux는 그 로그인 정보를 사용합니다. [지원하는 에이전트](/agents/)에 에이전트별 페이지가 있습니다.
 
-### launcher에 에이전트가 나타나지 않는 이유는 무엇입니까? {#why-does-my-agent-not-appear-in-the-launcher}
+### 런처에 에이전트가 나타나지 않는 이유는 무엇입니까? {#why-does-my-agent-not-appear-in-the-launcher}
 
 선택한 컴퓨터에서 LeapMux가 그 에이전트의 프로그램을 찾지 못한 것입니다. 그 컴퓨터에서 새 터미널을 열고(Windows에서는 WSL이 아닌 PowerShell) `claude` 같은 에이전트의 명령이 작동하는지 확인하세요. 그런 다음 에이전트 목록의 검색 필드 옆에 있는 새로 고침 버튼을 클릭하세요. 다른 원인은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher)에서 설명합니다.
 
@@ -74,15 +74,15 @@ LeapMux Desktop은 스스로 업데이트하지 않습니다. 기존 버전 위�
 
 ### 에이전트가 묻지 않고 할 수 있는 일은 무엇입니까? {#what-can-an-agent-do-without-asking-me}
 
-에이전트와 그 에이전트의 모드에 따라 다릅니다. 모드는 시작하기 전에 launcher에 표시됩니다. LeapMux가 스스로 승인을 끄는 경우는 없지만, Pi처럼 승인 기능이 없는 에이전트도 있습니다. 모드는 [권한과 승인](/docs/agents/permissions/)에서 설명합니다.
+에이전트와 그 에이전트의 모드에 따라 다릅니다. 모드는 시작하기 전에 런처에 표시됩니다. LeapMux가 스스로 승인을 끄는 경우는 없지만, Pi처럼 승인 기능이 없는 에이전트도 있습니다. 모드는 [권한과 승인](/docs/agents/permissions/)에서 설명합니다.
 
 ### 에이전트가 서로의 파일을 덮어쓰기도 합니까? {#do-my-agents-overwrite-each-others-files}
 
-같은 폴더에서 작업하면 그럴 수 있습니다. 에이전트마다 파일과 브랜치를 따로 쓰려면 launcher에서 **Create New Worktree**를 선택하세요. 방법은 [Worktree와 브랜치](/docs/workspace/worktrees-and-branches/)에서 설명합니다.
+같은 폴더에서 작업하면 그럴 수 있습니다. 에이전트마다 파일과 브랜치를 따로 쓰려면 런처에서 **Create New Worktree**를 선택하세요. 방법은 [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/)에서 설명합니다.
 
-### 새 worktree에 `.env`와 `node_modules`가 없는 이유는 무엇입니까? {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
+### 새 워크트리에 `.env`와 `node_modules`가 없는 이유는 무엇입니까? {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
-새 worktree에는 커밋한 파일만 있으며, LeapMux는 Git이 무시하는 파일을 복사하지 않습니다. 에이전트에 먼저 `.env`를 복사하고 의존성을 설치해 달라고 요청하세요. 붙여 넣어 쓸 수 있는 메시지가 [새 worktree 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에 있습니다.
+새 워크트리에는 커밋한 파일만 있으며, LeapMux는 Git이 무시하는 파일을 복사하지 않습니다. 에이전트에 먼저 `.env`를 복사하고 의존성을 설치해 달라고 요청하세요. 붙여 넣어 쓸 수 있는 메시지가 [새 워크트리 준비하기](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree)에 있습니다.
 
 ### 변경 사항에 대한 의견은 에이전트에 어떻게 보냅니까? {#how-do-i-send-comments-on-a-change-to-the-agent}
 
@@ -98,11 +98,11 @@ LeapMux에는 풀 리퀘스트 기능이 없습니다. 에이전트에 풀 리�
 
 ### 에이전트가 응답을 기다리는지 어떻게 알 수 있습니까? {#how-do-i-know-that-an-agent-needs-me}
 
-왼쪽 사이드바에 사용자를 기다리는 탭이 모두 표시되며, `⇧⌘A` / `Ctrl+Shift+A`를 누르면 사용자를 기다리는 다음 탭으로 이동합니다. 에이전트가 작업을 마치거나 무언가를 물으면 LeapMux가 소리도 재생합니다. 휴대폰으로 푸시 메시지를 보내지는 않습니다. [Workspace 관리하기](/docs/workspace/workspaces/#see-which-tabs-need-you)를 참고하세요.
+왼쪽 사이드바에 사용자를 기다리는 탭이 모두 표시되며, `⇧⌘A` / `Ctrl+Shift+A`를 누르면 사용자를 기다리는 다음 탭으로 이동합니다. 에이전트가 작업을 마치거나 무언가를 물으면 LeapMux가 소리도 재생합니다. 휴대폰으로 푸시 메시지를 보내지는 않습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#see-which-tabs-need-you)를 참고하세요.
 
-### 디스크를 차지하는 오래된 worktree는 어떻게 제거합니까? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
+### 디스크를 차지하는 오래된 워크트리는 어떻게 제거합니까? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
-LeapMux 터미널에서 `leapmux worktree list`는 저장소의 worktree를 출력하고, `leapmux worktree remove <path>`는 worktree 하나를 그 브랜치와 함께 삭제합니다. 커밋하지 않은 변경 사항이나 다른 곳에 없는 커밋이 있으면 이 명령은 삭제를 거부합니다. 앱에서 하는 방법은 [오래된 worktree 정리하기](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)에서 설명합니다.
+LeapMux 터미널에서 `leapmux worktree list`는 저장소의 워크트리를 출력하고, `leapmux worktree remove <path>`는 워크트리 하나를 그 브랜치와 함께 삭제합니다. 커밋하지 않은 변경 사항이나 다른 곳에 없는 커밋이 있으면 이 명령은 삭제를 거부합니다. 앱에서 하는 방법은 [오래된 워크트리 정리하기](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees)에서 설명합니다.
 
 ## 다른 기기, 컴퓨터, 사람 {#other-devices-machines-and-people}
 
@@ -112,7 +112,7 @@ LeapMux Desktop의 창을 닫으면 이 앱이 실행하는 에이전트가 중�
 
 ### 컴퓨터를 다시 시작하면 무엇이 복원됩니까? {#what-comes-back-after-i-restart-the-computer}
 
-workspace, 탭, 채팅이 복원되고, 각 에이전트는 대화를 이어 갑니다. 셸과 그 안에서 실행되던 프로그램은 다시 시작할 때 종료되지만, 탭에는 마지막 화면이 남아 있습니다. 자세한 내용은 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 있습니다.
+워크스페이스, 탭, 채팅이 복원되고, 각 에이전트는 대화를 이어 갑니다. 셸과 그 안에서 실행되던 프로그램은 다시 시작할 때 종료되지만, 탭에는 마지막 화면이 남아 있습니다. 자세한 내용은 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 있습니다.
 
 ### 휴대폰에서 LeapMux를 쓸 수 있습니까? {#can-i-use-leapmux-from-my-phone}
 
@@ -124,7 +124,7 @@ workspace, 탭, 채팅이 복원되고, 각 에이전트는 대화를 이어 갑
 
 ### 다른 사람이 내 LeapMux를 쓸 수 있습니까? {#can-other-people-use-my-leapmux}
 
-LeapMux Desktop과 `leapmux up`에는 계정이 하나뿐이며, 한 사람이 사용합니다. 여러 사람이 쓰려면 Hub를 운영하고 사람마다 계정을 만드세요. 서로의 workspace는 볼 수 없습니다. [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/)를 참고하세요.
+LeapMux Desktop과 `leapmux up`에는 계정이 하나뿐이며, 한 사람이 사용합니다. 여러 사람이 쓰려면 Hub를 운영하고 사람마다 계정을 만드세요. 서로의 워크스페이스는 볼 수 없습니다. [내 서버에서 Hub 운영하기](/docs/guides/host-a-hub/)를 참고하세요.
 
 ## 데이터와 문제 해결 {#data-and-problems}
 

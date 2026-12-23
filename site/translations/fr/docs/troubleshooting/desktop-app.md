@@ -34,7 +34,7 @@ leapmux daemon solo status
 
 Choisissez ensuite l’une de ces options :
 
-- **Conserver l’instance en cours d’exécution.** Sélectionnez **Distributed** sur l’écran de démarrage, saisissez `http://127.0.0.1:4327`, cliquez sur **Connect** et connectez-vous à votre compte. Vous pouvez aussi ouvrir cette adresse dans un navigateur web. Vous voyez les mêmes workspaces.
+- **Conserver l’instance en cours d’exécution.** Sélectionnez **Distributed** sur l’écran de démarrage, saisissez `http://127.0.0.1:4327`, cliquez sur **Connect** et connectez-vous à votre compte. Vous pouvez aussi ouvrir cette adresse dans un navigateur web. Vous voyez les mêmes espaces de travail.
 - **Utiliser LeapMux Desktop.** Cette option arrête les agents et les terminaux de l’instance en cours d’exécution. Exécutez ces deux commandes, puis cliquez de nouveau sur **Connect** :
 
   ```sh
@@ -80,11 +80,11 @@ Vos conversations ne sont pas perdues. Ouvrez LeapMux Desktop et sélectionnez l
 
 Tant que l’icône n’apparaît pas, LeapMux Desktop se ferme lorsque vous fermez la fenêtre.
 
-## Le launcher affiche « No agents available » {#the-launcher-shows-no-agents-available}
+## Le lanceur affiche « No agents available » {#the-launcher-shows-no-agents-available}
 
-Le launcher est le formulaire qui permet d’ouvrir un onglet. LeapMux Desktop n’installe pas d’agents. Il trouve les agents qui fonctionnent dans votre propre shell sur cet ordinateur. Sous Windows, ce shell est PowerShell : LeapMux ne trouve donc pas un agent que vous avez installé uniquement dans WSL.
+Le lanceur est le formulaire qui permet d’ouvrir un onglet. LeapMux Desktop n’installe pas d’agents. Il trouve les agents qui fonctionnent dans votre propre shell sur cet ordinateur. Sous Windows, ce shell est PowerShell : LeapMux ne trouve donc pas un agent que vous avez installé uniquement dans WSL.
 
-Ouvrez un onglet de terminal dans LeapMux et démarrez-y votre agent, par exemple avec `claude`. Si l’agent démarre, cliquez sur **Refresh Available Agents** dans le menu des agents du launcher. Si le shell ne trouve pas la commande, consultez la page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/).
+Ouvrez un onglet de terminal dans LeapMux et démarrez-y votre agent, par exemple avec `claude`. Si l’agent démarre, cliquez sur **Refresh Available Agents** dans le menu des agents du lanceur. Si le shell ne trouve pas la commande, consultez la page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/).
 
 ## Un terminal indique que `leapmux` est introuvable {#a-terminal-says-that-leapmux-is-not-found}
 

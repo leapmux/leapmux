@@ -77,7 +77,7 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 ## 加入程式開發代理程式 {#add-a-coding-agent}
 
-Worker 會啟動在其所在容器中找到的代理程式。因此，在官方映像檔中，launcher 會顯示「No agents available」（沒有可用的代理程式）。請建置一個加入您的代理程式的映像檔。下列 `Dockerfile` 會加入 Codex：
+Worker 會啟動在其所在容器中找到的代理程式。因此，在官方映像檔中，啟動器會顯示「No agents available」（沒有可用的代理程式）。請建置一個加入您的代理程式的映像檔。下列 `Dockerfile` 會加入 Codex：
 
 ```dockerfile
 FROM {{< container-image >}}

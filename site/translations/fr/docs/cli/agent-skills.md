@@ -1,6 +1,6 @@
 ---
 title: "Agent Skills"
-description: "Apprenez à vos agents à répartir une tâche, à demander un deuxième avis, à transmettre un travail et à publier des artifacts. Installation et mises à jour."
+description: "Apprenez à vos agents à répartir une tâche, à demander un deuxième avis, à transmettre un travail et à publier des artefacts. Installation et mises à jour."
 type: docs
 weight: 7
 source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
@@ -18,7 +18,7 @@ Commencez par [installer les skills](#install-the-skills). Envoyez ensuite un me
 | Demander un deuxième avis | `/leapmux-review Review the change on this branch against main` | Un agent d’un autre fournisseur lit la modification. Votre agent vérifie chaque problème signalé. |
 | Trancher une question difficile | `/leapmux-council Why does this test fail only on Linux?` | Plusieurs agents examinent la question en même temps. Votre agent confronte leurs réponses au code. |
 | Continuer avec un autre agent | `/leapmux-handoff --provider codex Finish the tests` | Un nouvel agent s’ouvre avec un résumé du travail, et votre agent s’arrête. |
-| Conserver un plan, un rapport ou une maquette | `/leapmux-artifacts Write a migration plan` | Le résultat s’ouvre en tant qu’[artifact](/docs/workspace/artifacts/) avec gestion des versions. |
+| Conserver un plan, un rapport ou une maquette | `/leapmux-artifacts Write a migration plan` | Le résultat s’ouvre en tant qu’[artefact](/docs/workspace/artifacts/) avec gestion des versions. |
 | Apprendre ou réparer quelque chose dans LeapMux | `/leapmux-help Why is my machine offline?` | Votre agent lit cette documentation et effectue des vérifications qui ne modifient rien. |
 
 Le septième skill, `leapmux`, explique la commande `leapmux`. Les autres s’appuient sur lui, et un agent le lit aussi lorsque vous demandez autre chose, par exemple « Ouvrez un terminal et démarrez le serveur de développement ».

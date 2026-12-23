@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-該 URL 屬於認證資訊，請勿寫入記錄檔或其他檔案。該 URL 會在 1 小時內接受新連線。使用者取得控制權、封存 workspace 或關閉分頁時，URL 就會失效。若要取得新的 URL，請再次執行此命令。
+該 URL 屬於認證資訊，請勿寫入記錄檔或其他檔案。該 URL 會在 1 小時內接受新連線。使用者取得控制權、封存工作空間或關閉分頁時，URL 就會失效。若要取得新的 URL，請再次執行此命令。
 
 ## 在 LeapMux 分頁以外使用 {#use-it-outside-a-leapmux-tab}
 

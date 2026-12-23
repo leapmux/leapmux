@@ -54,7 +54,7 @@ LeapMux tiene una vista de chat para {{< agent-provider-count >}} agentes. Cualq
 
 Instale el programa del agente en la máquina que lo ejecuta. Inícielo una vez en una terminal e inicie sesión allí; LeapMux usa ese inicio de sesión. La sección [Agentes compatibles](/agents/) tiene una página para cada agente.
 
-### ¿Por qué no aparece mi agente en el launcher? {#why-does-my-agent-not-appear-in-the-launcher}
+### ¿Por qué no aparece mi agente en el lanzador? {#why-does-my-agent-not-appear-in-the-launcher}
 
 LeapMux no encontró el programa del agente en la máquina que seleccionó. Compruebe que su comando, como `claude`, funciona allí en una terminal nueva (en Windows, en PowerShell y no en WSL) y, después, haga clic en el botón de actualizar situado junto al campo de búsqueda de la lista de agentes. La página [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) explica las demás causas.
 
@@ -74,11 +74,11 @@ LeapMux Desktop no se actualiza solo. Instale la versión nueva sobre la anterio
 
 ### ¿Qué puede hacer un agente sin preguntarme? {#what-can-an-agent-do-without-asking-me}
 
-Depende del agente y de su modo, que el launcher muestra antes de que usted lo inicie. LeapMux nunca desactiva las aprobaciones por sí solo, pero algunos agentes, como Pi, no tienen aprobaciones. La página [Permisos y aprobaciones](/docs/agents/permissions/) explica los modos.
+Depende del agente y de su modo, que el lanzador muestra antes de que usted lo inicie. LeapMux nunca desactiva las aprobaciones por sí solo, pero algunos agentes, como Pi, no tienen aprobaciones. La página [Permisos y aprobaciones](/docs/agents/permissions/) explica los modos.
 
 ### ¿Se sobrescriben mis agentes los archivos unos a otros? {#do-my-agents-overwrite-each-others-files}
 
-Pueden hacerlo cuando trabajan en la misma carpeta. Seleccione **Create New Worktree** en el launcher para dar a un agente sus propios archivos y su propia rama. La página [Worktrees y ramas](/docs/workspace/worktrees-and-branches/) muestra cómo hacerlo.
+Pueden hacerlo cuando trabajan en la misma carpeta. Seleccione **Create New Worktree** en el lanzador para dar a un agente sus propios archivos y su propia rama. La página [Worktrees y ramas](/docs/workspace/worktrees-and-branches/) muestra cómo hacerlo.
 
 ### ¿Por qué mi worktree nuevo no tiene `.env` ni `node_modules`? {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
@@ -98,7 +98,7 @@ LeapMux no tiene ninguna función para los pull requests. Pida al agente que abr
 
 ### ¿Cómo sé si un agente me necesita? {#how-do-i-know-that-an-agent-needs-me}
 
-La barra lateral izquierda enumera cada pestaña que espera una respuesta de usted, y `⇧⌘A` / `Ctrl+Shift+A` le lleva a la siguiente. LeapMux también reproduce un sonido cuando un agente termina o le pregunta algo. No envía notificaciones push a un teléfono. Consulte [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+La barra lateral izquierda enumera cada pestaña que espera una respuesta de usted, y `⇧⌘A` / `Ctrl+Shift+A` le lleva a la siguiente. LeapMux también reproduce un sonido cuando un agente termina o le pregunta algo. No envía notificaciones push a un teléfono. Consulte [Espacios de trabajo](/docs/workspace/workspaces/#see-which-tabs-need-you).
 
 ### ¿Cómo elimino los worktrees antiguos que llenan mi disco? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -112,7 +112,7 @@ Cuando cierra la ventana de LeapMux Desktop, sus agentes se detienen, a menos qu
 
 ### ¿Qué se recupera después de reiniciar el equipo? {#what-comes-back-after-i-restart-the-computer}
 
-Sus workspaces, pestañas y chats vuelven a aparecer, y cada agente continúa su conversación. Un shell y los programas que se ejecutan en él terminan con el reinicio, pero la pestaña conserva la última pantalla. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) contiene los detalles.
+Sus espacios de trabajo, pestañas y chats vuelven a aparecer, y cada agente continúa su conversación. Un shell y los programas que se ejecutan en él terminan con el reinicio, pero la pestaña conserva la última pantalla. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) contiene los detalles.
 
 ### ¿Puedo usar LeapMux desde mi teléfono? {#can-i-use-leapmux-from-my-phone}
 
@@ -124,7 +124,7 @@ Sí. La máquina establece una conexión saliente con un Hub que aloja usted, po
 
 ### ¿Pueden otras personas usar mi LeapMux? {#can-other-people-use-my-leapmux}
 
-LeapMux Desktop y `leapmux up` tienen una sola cuenta, para una sola persona. Para varias personas, ejecute un Hub y cree una cuenta para cada una de ellas. Ninguna puede ver los workspaces de las demás: consulte [Alojar un Hub en su servidor](/docs/guides/host-a-hub/).
+LeapMux Desktop y `leapmux up` tienen una sola cuenta, para una sola persona. Para varias personas, ejecute un Hub y cree una cuenta para cada una de ellas. Ninguna puede ver los espacios de trabajo de las demás: consulte [Alojar un Hub en su servidor](/docs/guides/host-a-hub/).
 
 ## Datos y problemas {#data-and-problems}
 

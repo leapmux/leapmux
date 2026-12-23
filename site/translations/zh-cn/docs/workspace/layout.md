@@ -8,14 +8,14 @@ source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
 
 tile 是窗口中的一个区域，有自己的标签栏，一次显示一个标签页。本页介绍如何将窗口划分为多个 tile，以及如何让标签页浮动在它们上方，以便同时查看多个标签页。
 
-LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)上显示相同的布局。手机除外，手机一次显示一个 tile。
+LeapMux 会保留每个工作空间的布局，并在[您的所有设备](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)上显示相同的布局。手机除外，手机一次显示一个 tile。
 
-{{< screenshot src="tabs-tiling-layout" alt="包含三个 tile 的 workspace：左侧是编程智能体，右上方是文件差异，右下方是终端" caption="智能体、其更改的差异和终端分别位于三个 tile 中。" >}}
+{{< screenshot src="tabs-tiling-layout" alt="包含三个 tile 的工作空间：左侧是编程智能体，右上方是文件差异，右下方是终端" caption="智能体、其更改的差异和终端分别位于三个 tile 中。" >}}
 
 ## 并排显示两个标签页 {#put-two-tabs-side-by-side}
 
 1. 点击标签栏右端的 **Split Vertically**。右侧会打开一个新的 tile，其中显示“No tabs in this tile.”。
-2. 将标签页拖到新 tile 的标签栏上。如需在其中打开新标签页，请点击该 tile。它随即显示 launcher，即用于打开标签页的表单。
+2. 将标签页拖到新 tile 的标签栏上。如需在其中打开新标签页，请点击该 tile。它随即显示启动器，即用于打开标签页的表单。
 
 拆分的名称描述的是分隔线的方向：
 
@@ -52,13 +52,13 @@ LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/w
    - **Move Tabs** 会保留标签页。它们会移到旁边的 tile，或者移到取代网格的单个 tile。
    - **Close N Tabs** 会关闭标签页。这会停止其中的智能体和 shell。
 
-无法关闭 workspace 的最后一个 tile。
+无法关闭工作空间的最后一个 tile。
 
 ## 让标签页浮动在 tile 上方 {#float-a-tab-above-the-tiles}
 
 浮动窗口在 LeapMux 窗口内显示标签页，位于各个 tile 的上方。
 
-{{< screenshot src="floating-window" alt="包含三个 tile 的 workspace，右下角上方有一个透明的浮动终端窗口" caption="浮动在 tile 上方的终端。可以看到它后面的文字。" >}}
+{{< screenshot src="floating-window" alt="包含三个 tile 的工作空间，右下角上方有一个透明的浮动终端窗口" caption="浮动在 tile 上方的终端。可以看到它后面的文字。" >}}
 
 1. 选择标签页。
 2. 点击标签栏右端的 **Pop Out to Floating Window**，或按 `⇧⌘O` / `Ctrl+Shift+O`。
@@ -75,15 +75,15 @@ LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/w
 
 将最后一个标签页移出浮动窗口后，该窗口会关闭。
 
-## 在小 tile 中使用 launcher {#use-the-launcher-in-a-small-tile}
+## 在小 tile 中使用启动器 {#use-the-launcher-in-a-small-tile}
 
-点击空的 tile 时，其中会显示 launcher。较小的 tile 没有足够的空间显示表单，因此只显示 **Agent**、**Terminal** 和 **Browser** 按钮。非常小的 tile，或者已经开始填写表单的 tile，只显示一个按钮：**New Tab** 或 **Resume Draft**。点击按钮后，LeapMux 会在所有 tile 上方打开表单。按 `Esc` 或点击 **Exit Full View** 可以返回该 tile。
+点击空的 tile 时，其中会显示启动器。较小的 tile 没有足够的空间显示表单，因此只显示 **Agent**、**Terminal** 和 **Browser** 按钮。非常小的 tile，或者已经开始填写表单的 tile，只显示一个按钮：**New Tab** 或 **Resume Draft**。点击按钮后，LeapMux 会在所有 tile 上方打开表单。按 `Esc` 或点击 **Exit Full View** 可以返回该 tile。
 
 如需在任意 tile 中使用大表单，请按 `⇧⌘F` / `Ctrl+Shift+F`。
 
 ## 显示或隐藏侧边栏 {#show-or-hide-the-sidebars}
 
-左侧边栏包含您的 workspace 和 Worker。右侧边栏包含当前标签页的文件、artifact 和后台任务。
+左侧边栏包含您的工作空间和 Worker。右侧边栏包含当前标签页的文件、artifact 和后台任务。
 
 - **隐藏或显示：**\ 按 `⇧⌘[` / `Ctrl+Shift+[` 切换左侧边栏，按 `⇧⌘]` / `Ctrl+Shift+]` 切换右侧边栏。标题栏中的两个侧边栏按钮具有相同的作用。
 - **调整宽度：**\ 拖动侧边栏的边框。
@@ -92,7 +92,7 @@ LeapMux 会保留每个 workspace 的布局，并在[您的所有设备](/docs/w
 
 ## 手机上的布局 {#layout-on-a-phone}
 
-宽度小于 768 像素的窗口一次显示一个 tile，没有拆分、网格和浮动窗口。workspace 的布局不会改变，因此在较大的窗口中仍会显示所有 tile。
+宽度小于 768 像素的窗口一次显示一个 tile，没有拆分、网格和浮动窗口。工作空间的布局不会改变，因此在较大的窗口中仍会显示所有 tile。
 
 向右滑动可以打开左侧边栏，向左滑动可以打开右侧边栏。请参阅[使用手机或其他电脑](/docs/machines/phone-and-other-devices/)。
 

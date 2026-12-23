@@ -86,7 +86,7 @@ LeapMux 中的对话框现在会显示“gpu-box is online”。点击 **Close**
 
 ### 在该机器上打开智能体 {#open-an-agent-there}
 
-启动一个新的智能体。在 launcher 中，点击显示机器名称的按钮，然后在 **Worker** 菜单中选择新机器。接着选择该机器上的文件夹，输入消息，然后点击 **Send**。
+启动一个新的智能体。在启动器中，点击显示机器名称的按钮，然后在 **Worker** 菜单中选择新机器。接着选择该机器上的文件夹，输入消息，然后点击 **Send**。
 
 {{% /steps %}}
 
@@ -101,7 +101,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker key create
 ```
 
-使用该密钥，在新机器上运行上述步骤中的两条命令。然后检查连接，并启动一个智能体。将文件夹替换为新机器上的仓库。如果有多个 workspace，请添加 `--workspace <title>`：
+使用该密钥，在新机器上运行上述步骤中的两条命令。然后检查连接，并启动一个智能体。将文件夹替换为新机器上的仓库。如果有多个工作空间，请添加 `--workspace <title>`：
 
 ```bash
 leapmux worker ping name:gpu-box

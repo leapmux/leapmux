@@ -77,7 +77,7 @@ La opción `--stop-timeout 180` da a LeapMux tres minutos para guardar sus datos
 
 ## Añadir un agente de programación {#add-a-coding-agent}
 
-Un Worker inicia los agentes que encuentra en su propio contenedor. Por eso, con las imágenes oficiales, el launcher muestra “No agents available” (no hay agentes disponibles). Cree una imagen que añada su agente. Este `Dockerfile` añade Codex:
+Un Worker inicia los agentes que encuentra en su propio contenedor. Por eso, con las imágenes oficiales, el lanzador muestra “No agents available” (no hay agentes disponibles). Cree una imagen que añada su agente. Este `Dockerfile` añade Codex:
 
 ```dockerfile
 FROM {{< container-image >}}

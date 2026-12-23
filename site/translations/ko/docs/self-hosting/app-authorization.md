@@ -58,16 +58,16 @@ leapmux admin app register "Release board" \
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (프로필을 읽습니다: 사용자 이름, 이메일 주소, 관리자 여부.) | |
 | `account:write` | Change your profile and your account settings, including your password. (프로필과 계정 설정을 변경합니다. 비밀번호도 포함됩니다.) | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout. (workspace, 탭, 레이아웃을 읽습니다.) | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (workspace와 탭을 만들고, 이름을 바꾸고, 옮기고, 닫습니다. 탭을 닫으면 그 탭의 에이전트나 터미널이 중지됩니다.) | `workspace:read` |
+| `workspace:read` | Read your workspaces, your tabs and your layout. (워크스페이스, 탭, 레이아웃을 읽습니다.) | |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (워크스페이스와 탭을 만들고, 이름을 바꾸고, 옮기고, 닫습니다. 탭을 닫으면 그 탭의 에이전트나 터미널이 중지됩니다.) | `workspace:read` |
 | `worker:read` | List your workers and connect to one. (Worker 목록을 보고 Worker에 연결합니다.) | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Worker의 이름을 바꾸고 등록을 해제하며, 컴퓨터를 추가할 수 있게 하는 키를 관리합니다.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Worker의 명령줄 도구, 셸 시작 파일, 에이전트 스킬을 검사하고 업데이트합니다.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (터미널을 열지 않고 컴퓨터에서 임의의 명령을 실행합니다.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (코딩 에이전트 세션을 읽습니다. 세션의 모든 메시지가 포함됩니다.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (코딩 에이전트에 프롬프트를 보내고, 에이전트의 승인 요청에 응답합니다.) | `agent:read` |
-| `artifact:read` | Read your saved artifacts and their revision history. (저장된 artifact와 그 버전 기록을 읽습니다.) | `worker:read` |
-| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (저장된 artifact를 게시, 수정, 연결하거나, 숨기거나 복원하고, artifact를 보는 탭을 열거나 닫습니다.) | `artifact:read` |
+| `artifact:read` | Read your saved artifacts and their revision history. (저장된 아티팩트와 그 버전 기록을 읽습니다.) | `worker:read` |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (저장된 아티팩트를 게시, 수정, 연결하거나, 숨기거나 복원하고, 아티팩트를 보는 탭을 열거나 닫습니다.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (터미널 세션의 출력을 읽습니다.) | `worker:read` |
 | `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (터미널 세션을 열고 제어합니다. 임의의 명령 실행도 포함됩니다.) | `terminal:read`, `worker:exec` |
 | `file:read` | Browse and read files on your machines. (컴퓨터의 파일을 탐색하고 읽습니다.) | `worker:read` |

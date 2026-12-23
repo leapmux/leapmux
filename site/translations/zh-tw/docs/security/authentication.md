@@ -83,7 +83,7 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 | 工作階段 | 您的瀏覽器或 LeapMux Desktop。[**Sessions**](/docs/preferences/account/#sign-out-another-device) 會顯示每一個工作階段。 | 您帳號中的所有內容 | 連續 7 天未使用即失效 |
 | 應用程式認證資訊 | 登入後的 `leapmux` 命令，或[已連結的應用程式](/docs/preferences/account/#connected-apps) | 您允許的[權限](/docs/self-hosting/app-authorization/) | 連續 {{< duration refresh-token digits >}}未使用即失效，且最長為 {{< duration absolute-cap digits >}} |
 | 服務權杖 | 指令碼。由管理員[核發](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) | 管理員選擇的權限 | `--ttl` 指定的時間，最多 {{< duration absolute-cap digits >}}。帳號設定新密碼時會提前失效。 |
-| 委派權杖 | Worker，供其代理程式與終端機分頁中的 `leapmux` 命令使用 | [擁有者的所有 Worker 與 workspace](/docs/security/trust-model/#what-an-agent-can-reach)，不含管理權限 | {{< duration access-token digits >}}。只要其中任一分頁仍開啟，Worker 就會為此權杖續期。 |
+| 委派權杖 | Worker，供其代理程式與終端機分頁中的 `leapmux` 命令使用 | [擁有者的所有 Worker 與工作空間](/docs/security/trust-model/#what-an-agent-can-reach)，不含管理權限 | {{< duration access-token digits >}}。只要其中任一分頁仍開啟，Worker 就會為此權杖續期。 |
 | Worker 認證資訊 | Worker，存放於 `credentials.json` | 該 Worker 的連線，以及為其擁有者取得新的委派權杖 | 直到您取消註冊該 Worker 為止 |
 
 應用程式認證資訊包含兩項機密資訊。存取權杖（access token）的有效期間為 {{< duration access-token >}}。重新整理權杖（refresh token）則用來取得新的存取權杖。如果有人在重新整理權杖被取代超過 60 秒後，仍使用舊的重新整理權杖，Hub 會視為遭竊，並讓該認證資訊失效。
@@ -122,7 +122,7 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 5. 將註冊金鑰與 Worker 的 `credentials.json` 檔案視同密碼保管。
 6. 使用非 `root` 且不能免密碼使用 `sudo` 的帳號執行每個 Worker。請參閱[代理程式可存取的範圍](/docs/security/trust-model/#what-an-agent-can-reach)。
 7. 向使用者說明如何[檢查已變更的 Worker 金鑰](/docs/machines/workers/)。
-8. 有成員離開團隊時，執行 `leapmux admin user delete <user>`。此命令會讓該使用者的所有認證資訊失效、取消註冊所有 Worker，並刪除其 workspace。
+8. 有成員離開團隊時，執行 `leapmux admin user delete <user>`。此命令會讓該使用者的所有認證資訊失效、取消註冊所有 Worker，並刪除其工作空間。
 
 ## 相關頁面 {#related}
 

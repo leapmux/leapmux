@@ -1,6 +1,6 @@
 ---
 title: "Agent Skills"
-description: "コーディングエージェントがLeapMuxを使えるようにします。タスクの分割、セカンドオピニオン、作業の引き継ぎ、artifactの公開を依頼する方法と、スキルのインストールと更新の方法を説明します。"
+description: "コーディングエージェントがLeapMuxを使えるようにします。タスクの分割、セカンドオピニオン、作業の引き継ぎ、アーティファクトの公開を依頼する方法と、スキルのインストールと更新の方法を説明します。"
 type: docs
 weight: 7
 source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
@@ -18,7 +18,7 @@ Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージ
 | セカンドオピニオンを得る | `/leapmux-review Review the change on this branch against main` | 別の会社のエージェントが変更をレビューします。依頼したエージェントが、報告された問題を1つずつ確認します。 |
 | 難しい問題について判断する | `/leapmux-council Why does this test fail only on Linux?` | 複数のエージェントが、同じ問題を同時に検討します。依頼したエージェントが、それぞれの回答をコードと照らし合わせます。 |
 | 別のエージェントで続ける | `/leapmux-handoff --provider codex Finish the tests` | 作業の要約を受け取った新しいエージェントが起動し、依頼したエージェントは停止します。 |
-| 計画、レポート、モックアップを残す | `/leapmux-artifacts Write a migration plan` | 結果が、バージョンを持つ[artifact](/docs/workspace/artifacts/)として開きます。 |
+| 計画、レポート、モックアップを残す | `/leapmux-artifacts Write a migration plan` | 結果が、バージョンを持つ[アーティファクト](/docs/workspace/artifacts/)として開きます。 |
 | LeapMuxについて調べる、または問題を解決する | `/leapmux-help Why is my machine offline?` | 依頼したエージェントがこのドキュメントを読み、何も変更せずに状況を確認します。 |
 
 7つ目のスキル`leapmux`は、`leapmux`コマンドの使い方を説明します。ほかのスキルは、このスキルを使います。「ターミナルを開いて開発サーバーを起動してください」のように別のことを依頼した場合も、エージェントはこのスキルを読みます。

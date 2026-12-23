@@ -78,7 +78,7 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
 {{< /tab >}}
 {{< /tabs >}}
 
-現在您會看到標題 **Start a Workspace**，下方有一個表單。文件將此表單稱為 launcher。
+現在您會看到標題 **Start a Workspace**，下方有一個表單。文件將此表單稱為啟動器。
 
 ### 啟動第一個代理程式 {#start-the-first-agent}
 
@@ -97,7 +97,7 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
    Read this repository, and tell me in five sentences what it does. Do not change any file.
    ```
 
-聊天隨即開啟，代理程式會開始讀取檔案。左側邊欄會顯示新的 workspace，其中包含您的分頁。workspace 與代理程式的名稱由 LeapMux 決定，例如 `Agent Gabe`。
+聊天隨即開啟，代理程式會開始讀取檔案。左側邊欄會顯示新的工作空間，其中包含您的分頁。工作空間與代理程式的名稱由 LeapMux 決定，例如 `Agent Gabe`。
 
 worktree 是同一個儲存庫的第二個資料夾，並有自己的分支。LeapMux 會在您的儲存庫旁建立 worktree，位置為 `<repository>-worktrees/explore`。
 

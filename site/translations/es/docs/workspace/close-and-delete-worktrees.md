@@ -78,7 +78,7 @@ Esto funciona hasta que Git elimine los commits, algún tiempo después de la el
 
 ## Limpiar los worktrees antiguos {#clean-up-old-worktrees}
 
-LeapMux no elimina los worktrees antiguos automáticamente. Un worktree permanece en el disco después de que usted cierra sus pestañas con **Close Anyway**, y después de que elimina su workspace. La barra lateral muestra solo los worktrees que tienen una pestaña o que están anclados.
+LeapMux no elimina los worktrees antiguos automáticamente. Un worktree permanece en el disco después de que usted cierra sus pestañas con **Close Anyway**, y después de que elimina su espacio de trabajo. La barra lateral muestra solo los worktrees que tienen una pestaña o que están anclados.
 
 Para eliminar un worktree antiguo en la aplicación:
 
@@ -102,7 +102,7 @@ leapmux worktree remove ~/code/shop-worktrees/fix-login
 
 `inspect` muestra los cambios sin confirmar, los commits que no se han enviado al repositorio remoto y los commits que se pierden con la eliminación. `remove` elimina la carpeta y su rama. Se niega a hacerlo, y no cambia nada, en estos casos:
 
-- Una pestaña usa el worktree. Una pestaña de un workspace archivado también cuenta.
+- Una pestaña usa el worktree. Una pestaña de un espacio de trabajo archivado también cuenta.
 - El worktree tiene cambios sin confirmar.
 - La rama tiene commits que no están en ninguna otra rama local, ni en ninguna etiqueta, ni en ninguna rama de seguimiento remoto. Una fusión con squash crea un commit nuevo, por lo que no conserva los commits de la rama.
 
@@ -133,5 +133,5 @@ LeapMux no puede saber si Git completó el trabajo. Compruebe la rama remota o l
 ## Páginas relacionadas {#related}
 
 - [Worktrees y ramas](/docs/workspace/worktrees-and-branches/): cree un worktree, confirme los cambios y envíe el trabajo al repositorio remoto.
-- [Archivar o eliminar un workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace): qué conserva un workspace en el disco.
+- [Archivar o eliminar un espacio de trabajo](/docs/workspace/workspaces/#archive-or-delete-a-workspace): qué conserva un espacio de trabajo en el disco.
 - [Comandos de Git y de archivos](/docs/reference/commands/git-and-files/): inspeccione y elimine worktrees desde un script.

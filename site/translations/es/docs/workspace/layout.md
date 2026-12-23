@@ -8,14 +8,14 @@ source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
 
 Un tile es un área de la ventana con su propia barra de pestañas, y muestra una pestaña a la vez. Esta página muestra cómo dividir la ventana en varios tiles y cómo mostrar una pestaña en una ventana flotante sobre ellos, para ver varias pestañas a la vez.
 
-LeapMux conserva la disposición de cada workspace. Muestra la misma disposición en [todos sus dispositivos](/docs/workspace/workspaces/#use-a-workspace-on-several-devices), excepto en un teléfono, que muestra un tile a la vez.
+LeapMux conserva la disposición de cada espacio de trabajo. Muestra la misma disposición en [todos sus dispositivos](/docs/workspace/workspaces/#use-a-workspace-on-several-devices), excepto en un teléfono, que muestra un tile a la vez.
 
-{{< screenshot src="tabs-tiling-layout" alt="Workspace con tres tiles: un agente de programación a la izquierda, el diff de un archivo en la parte superior derecha y una terminal en la parte inferior derecha" caption="Un agente, el diff de su cambio y una terminal en tres tiles." >}}
+{{< screenshot src="tabs-tiling-layout" alt="Espacio de trabajo con tres tiles: un agente de programación a la izquierda, el diff de un archivo en la parte superior derecha y una terminal en la parte inferior derecha" caption="Un agente, el diff de su cambio y una terminal en tres tiles." >}}
 
 ## Colocar dos pestañas una junto a otra {#put-two-tabs-side-by-side}
 
 1. Haga clic en **Split Vertically**, en el extremo derecho de la barra de pestañas. A la derecha se abre un tile nuevo con el texto “No tabs in this tile.” (no hay pestañas en este tile).
-2. Arrastre una pestaña a la barra de pestañas del tile nuevo. Si prefiere abrir allí una pestaña nueva, haga clic en el tile. En él aparece el launcher, que es el formulario para abrir una pestaña.
+2. Arrastre una pestaña a la barra de pestañas del tile nuevo. Si prefiere abrir allí una pestaña nueva, haga clic en el tile. En él aparece el lanzador, que es el formulario para abrir una pestaña.
 
 El nombre de una división describe la línea divisoria:
 
@@ -52,13 +52,13 @@ Las pestañas del tile original pasan a la celda superior izquierda. Las demás 
    - **Move Tabs** conserva las pestañas. Pasan al tile contiguo o al único tile que reemplaza a la cuadrícula.
    - **Close N Tabs** cierra las pestañas. Esto detiene sus agentes y shells.
 
-No puede cerrar el último tile de un workspace.
+No puede cerrar el último tile de un espacio de trabajo.
 
 ## Mostrar una pestaña sobre los tiles {#float-a-tab-above-the-tiles}
 
 Una ventana flotante muestra una pestaña sobre los tiles, dentro de la ventana de LeapMux.
 
-{{< screenshot src="floating-window" alt="Workspace con tres tiles y una ventana flotante de terminal, transparente, sobre la esquina inferior derecha" caption="Una terminal flotante sobre los tiles. Puede leer el texto situado detrás." >}}
+{{< screenshot src="floating-window" alt="Espacio de trabajo con tres tiles y una ventana flotante de terminal, transparente, sobre la esquina inferior derecha" caption="Una terminal flotante sobre los tiles. Puede leer el texto situado detrás." >}}
 
 1. Seleccione la pestaña.
 2. Haga clic en **Pop Out to Floating Window**, en el extremo derecho de la barra de pestañas, o presione `⇧⌘O` / `Ctrl+Shift+O`.
@@ -75,15 +75,15 @@ Para devolver la pestaña a la ventana principal, haga clic en **Pop In to Main 
 
 Cuando saca la última pestaña de una ventana flotante, la ventana se cierra.
 
-## Usar el launcher en un tile pequeño {#use-the-launcher-in-a-small-tile}
+## Usar el lanzador en un tile pequeño {#use-the-launcher-in-a-small-tile}
 
-Al hacer clic en un tile vacío, aparece el launcher. Un tile pequeño no tiene espacio para el formulario, así que muestra solo los botones **Agent**, **Terminal** y **Browser**. Un tile muy pequeño, o un tile cuyo formulario usted ya empezó a rellenar, muestra un solo botón: **New Tab** o **Resume Draft**. Haga clic en un botón, y LeapMux abre el formulario sobre todos los tiles. Presione `Esc` o haga clic en **Exit Full View** para volver al tile.
+Al hacer clic en un tile vacío, aparece el lanzador. Un tile pequeño no tiene espacio para el formulario, así que muestra solo los botones **Agent**, **Terminal** y **Browser**. Un tile muy pequeño, o un tile cuyo formulario usted ya empezó a rellenar, muestra un solo botón: **New Tab** o **Resume Draft**. Haga clic en un botón, y LeapMux abre el formulario sobre todos los tiles. Presione `Esc` o haga clic en **Exit Full View** para volver al tile.
 
 Para usar el formulario grande en cualquier tile, presione `⇧⌘F` / `Ctrl+Shift+F`.
 
 ## Mostrar u ocultar las barras laterales {#show-or-hide-the-sidebars}
 
-La barra lateral izquierda contiene sus workspaces y sus Workers. La barra lateral derecha contiene los archivos, los artifacts y las tareas en segundo plano de la pestaña actual.
+La barra lateral izquierda contiene sus espacios de trabajo y sus Workers. La barra lateral derecha contiene los archivos, los artefactos y las tareas en segundo plano de la pestaña actual.
 
 - **Ocultar o mostrar:** Presione `⇧⌘[` / `Ctrl+Shift+[` para la barra lateral izquierda y `⇧⌘]` / `Ctrl+Shift+]` para la derecha. Los dos botones de barra lateral de la barra de título hacen lo mismo.
 - **Cambiar el ancho:** Arrastre el borde de la barra lateral.
@@ -92,7 +92,7 @@ LeapMux también oculta las barras laterales cuando necesitan más de la mitad d
 
 ## Disposición en un teléfono {#layout-on-a-phone}
 
-Una ventana de menos de 768 píxeles de ancho muestra un tile a la vez. No tiene divisiones, cuadrículas ni ventanas flotantes. La disposición del workspace no cambia, por lo que una ventana mayor sigue mostrando todos los tiles.
+Una ventana de menos de 768 píxeles de ancho muestra un tile a la vez. No tiene divisiones, cuadrículas ni ventanas flotantes. La disposición del espacio de trabajo no cambia, por lo que una ventana mayor sigue mostrando todos los tiles.
 
 Deslice el dedo hacia la derecha para abrir la barra lateral izquierda, y hacia la izquierda para abrir la derecha. Consulte [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/).
 

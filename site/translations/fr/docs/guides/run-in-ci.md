@@ -18,7 +18,7 @@ Vous pouvez utiliser les mêmes commandes dans tout autre système de CI.
   - Claude Code, installé et connecté à votre compte
   - Un clone du dépôt dans `/srv/app`, où `git fetch` fonctionne sans mot de passe
   - Un dossier `/srv/ci`, dans lequel le compte qui exécute LeapMux peut écrire
-- Un workspace intitulé `CI`, que vous créez dans l’application avec le compte auquel appartient `build-box`.
+- Un espace de travail intitulé `CI`, que vous créez dans l’application avec le compte auquel appartient `build-box`.
 
 {{< callout type="warning" >}}
 Le job exécute des commandes sur votre machine avec vos droits. Utilisez-le uniquement pour les commits de personnes en qui vous avez confiance, et jamais pour des pull requests qui proviennent de forks.
@@ -26,7 +26,7 @@ Le job exécute des commandes sur votre machine avec vos droits. Utilisez-le uni
 
 ## 1. Créer un jeton {#1-create-a-token}
 
-Un jeton appartient à un seul compte et n’accède qu’aux Workers et aux workspaces de ce compte. Un administrateur du Hub le crée pour le compte auquel appartient `build-box`. Dans cet exemple, il s’agit d’`alice`.
+Un jeton appartient à un seul compte et n’accède qu’aux Workers et aux espaces de travail de ce compte. Un administrateur du Hub le crée pour le compte auquel appartient `build-box`. Dans cet exemple, il s’agit d’`alice`.
 
 Sur un ordinateur doté d’un navigateur web, de la commande `leapmux` et de `jq`, l’administrateur exécute ces commandes dans une nouvelle fenêtre de terminal, en dehors de LeapMux :
 
@@ -121,7 +121,7 @@ jobs:
           leapmux worker exec "$WORKER" --dir "$REPO" -- git worktree remove --force "$CHECKOUT"
 ```
 
-Poussez une branche. Le job affiche la sortie des tests, puis la relecture au format JSON. Pendant que l’agent travaille, vous le voyez aussi dans un onglet du workspace `CI`.
+Poussez une branche. Le job affiche la sortie des tests, puis la relecture au format JSON. Pendant que l’agent travaille, vous le voyez aussi dans un onglet de l’espace de travail `CI`.
 
 ## Fonctionnement du job {#how-the-job-works}
 
@@ -138,8 +138,8 @@ Toute personne qui possède le jeton peut exécuter des programmes sur tous les 
 | Code de sortie | Cause | Que faire |
 | --- | --- | --- |
 | 3 | Le jeton a expiré ou a été révoqué, ou il lui manque une autorisation. | Créez un nouveau jeton. |
-| 4 | Le compte du jeton n’a pas de Worker `build-box` ou pas de workspace `CI`. | Vérifiez les noms et le compte. |
-| 6 | L’agent a posé une question, le délai est écoulé ou aucune réponse n’est conforme au schéma. | Ouvrez l’onglet dans le workspace `CI` pendant l’exécution du job, ou confiez une tâche plus claire à l’agent. |
+| 4 | Le compte du jeton n’a pas de Worker `build-box` ou pas d’espace de travail `CI`. | Vérifiez les noms et le compte. |
+| 6 | L’agent a posé une question, le délai est écoulé ou aucune réponse n’est conforme au schéma. | Ouvrez l’onglet dans l’espace de travail `CI` pendant l’exécution du job, ou confiez une tâche plus claire à l’agent. |
 | 7 | Le Worker est hors ligne. | Démarrez-le et exécutez de nouveau le job. |
 
 - **L’erreur est `version_mismatch` :** le job installe la version la plus récente de LeapMux, et votre Hub ou `build-box` utilise une version plus ancienne. [Mettez les deux à niveau](/docs/self-hosting/upgrade-backup-remove/). Pour que le job utilise la même version que votre Hub, définissez [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) pour le script d’installation. Une préversion disparaît après la publication de trois préversions plus récentes : cette solution n’est donc durable qu’avec une version stable.

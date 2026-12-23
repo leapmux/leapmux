@@ -12,7 +12,7 @@ De nombreuses vérifications ne sont possibles que sur un ordinateur précis : 
 
 ## Une machine apparaît hors ligne {#a-machine-shows-offline}
 
-La machine est signalée par un point rouge dans la section **Workers**, ou le launcher ne la propose pas. Son Worker n’est pas connecté au Hub.
+La machine est signalée par un point rouge dans la section **Workers**, ou le lanceur ne la propose pas. Son Worker n’est pas connecté au Hub.
 
 Le Worker réessaie de lui-même, au moins toutes les quatre minutes. Ne le redémarrez pas maintenant, car ses agents travaillent peut-être encore, et un redémarrage les arrête. Effectuez ces vérifications dans l’ordre :
 

@@ -76,20 +76,20 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 
 {{< table-filter placeholder="依動作、按鍵或區段篩選快速鍵…" class="lm-table-filter--shortcuts" >}}
 
-### 應用程式與 workspace {#app-and-workspaces}
+### 應用程式與工作空間 {#app-and-workspaces}
 
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
 | Open Preferences（開啟偏好設定） | `⌘,` | `Ctrl+,` | |
 | Open Usage（開啟用量） | `⌘U` | `Ctrl+U` | 在 Windows 與 Linux 上，如果終端機已取得焦點，則由終端機接收此按鍵。 |
-| New Workspace Dialog（新增 workspace 對話方塊） | `⌥⌘N` | `Ctrl+Alt+N` | |
+| New Workspace Dialog（新增工作空間對話方塊） | `⌥⌘N` | `Ctrl+Alt+N` | |
 | 關閉選單、搜尋或對話方塊 | `Esc` | `Esc` | 一次關閉其中一個。您無法變更此按鍵。 |
 
 ### 分頁 {#tabs}
 
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
-| New Agent（新增代理程式） | `⌘N` | `Ctrl+N` | 開啟 launcher，並帶入[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。 |
+| New Agent（新增代理程式） | `⌘N` | `Ctrl+N` | 開啟啟動器，並帶入[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。 |
 | New Terminal（新增終端機） | `⌘T` | `Ctrl+T` | 作用相同，但用於終端機。 |
 | Configure Browser Tab（設定瀏覽器分頁） | `⇧⌘B` | `Ctrl+Shift+B` | 開啟新瀏覽器分頁的表單。 |
 | Close Active Tab（關閉目前分頁） | `⌘W` | `Ctrl+W` | |
@@ -97,22 +97,22 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Switch to Tab 1 至 9（切換到第 1 至 9 個分頁） | `⌘1` 至 `⌘9` | `Ctrl+1` 至 `Ctrl+9`，或 `Alt+1` 至 `Alt+9` | 依取得焦點的 tile 中的分頁順序計算。數字鍵台的數字鍵在此處無效。 |
 | Previous Tab（上一個分頁） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
 | Next Tab（下一個分頁） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
-| Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⇧⌘A` | `Ctrl+Shift+A` | 搜尋所有 workspace。提問與核准要求優先。 |
+| Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⇧⌘A` | `Ctrl+Shift+A` | 搜尋所有工作空間。提問與核准要求優先。 |
 | Toggle Floating Tab（切換浮動分頁） | `⇧⌘O` | `Ctrl+Shift+O` | 將分頁移到浮動視窗，或移回主視窗。 |
 | Locate Active Tab（尋找目前分頁的位置） | Unbound | Unbound | 在側邊欄中顯示目前的分頁。 |
 
-### Launcher {#launcher}
+### 啟動器 {#launcher}
 
-下列按鍵適用於 launcher，也就是用來開啟代理程式、終端機或瀏覽器分頁的表單。
+下列按鍵適用於啟動器，也就是用來開啟代理程式、終端機或瀏覽器分頁的表單。
 
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
 | 開啟分頁 | `⌘Enter` | `Ctrl+Enter` | |
-| 開啟分頁，並讓 launcher 保持開啟 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 適用於代理程式與終端機。分頁會在背景開啟。 |
+| 開啟分頁，並讓啟動器保持開啟 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 適用於代理程式與終端機。分頁會在背景開啟。 |
 | 在終端機的第一個命令中換行 | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab（重新整理新分頁） | `⌘R` 或 `F5` | `Ctrl+R` 或 `F5` | 更新機器、代理程式、模型、分支與檔案。 |
-| Toggle Launcher Full View（切換 launcher 完整檢視） | `⇧⌘F` | `Ctrl+Shift+F` | 將小型 tile 中的 launcher 放大。 |
-| 關閉 launcher | `Esc` | `Esc` | 如果您已輸入內容，LeapMux 會顯示 **Undo** 幾秒鐘。 |
+| Toggle Launcher Full View（切換啟動器完整檢視） | `⇧⌘F` | `Ctrl+Shift+F` | 將小型 tile 中的啟動器放大。 |
+| 關閉啟動器 | `Esc` | `Esc` | 如果您已輸入內容，LeapMux 會顯示 **Undo** 幾秒鐘。 |
 
 ### 版面配置與檢視 {#layout-and-view}
 
@@ -125,17 +125,17 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Scroll Active Tab Up One Page（將目前分頁向上捲動一頁） | `⌥PageUp` | `Alt+PageUp` | 適用於代理程式與終端機分頁。 |
 | Scroll Active Tab Down One Page（將目前分頁向下捲動一頁） | `⌥PageDown` | `Alt+PageDown` | 適用於代理程式與終端機分頁。 |
 
-### 分頁列與 workspace 清單 {#tab-bar-and-workspace-list}
+### 分頁列與工作空間清單 {#tab-bar-and-workspace-list}
 
-當分頁列中的分頁或左側邊欄中的 workspace 取得焦點時，可以使用下列按鍵。您無法變更這些按鍵。
+當分頁列中的分頁或左側邊欄中的工作空間取得焦點時，可以使用下列按鍵。您無法變更這些按鍵。
 
 | 焦點所在位置 | 按鍵 | 作用 |
 | --- | --- | --- |
 | 分頁 | `←`、`→`、`Home`、`End` | 將焦點移到其他分頁。`Enter` 會開啟該分頁。 |
 | 分頁 | `Delete` | 關閉分頁。 |
-| Workspace | `Space`、`→`、`←` | 展開或收合其分頁清單。 |
-| Workspace | `F2` | 重新命名 workspace。 |
-| Workspace | `Shift+F10` | 開啟 workspace 的選單。 |
+| 工作空間 | `Space`、`→`、`←` | 展開或收合其分頁清單。 |
+| 工作空間 | `F2` | 重新命名工作空間。 |
+| 工作空間 | `Shift+F10` | 開啟工作空間的選單。 |
 
 ### 檔案 {#files}
 
@@ -254,8 +254,8 @@ leapmux settings set keybindings '[
 | `isDesktop` | 在 LeapMux Desktop 中為 true |
 | `dialogOpen` | 對話方塊開啟時為 true |
 | `sidebarVisible` | 左側邊欄開啟時為 true |
-| `draftTabActive` | 目前分頁是 launcher 時為 true |
-| `launcherExpandable` | launcher 可以開啟較大的檢視時為 true |
+| `draftTabActive` | 目前分頁是啟動器時為 true |
+| `launcherExpandable` | 啟動器可以開啟較大的檢視時為 true |
 | `inputFocused` | 游標位於任何文字欄位時為 true |
 | `editorFocused` | 游標位於 Markdown 編輯器時為 true |
 | `chatInputFocused` | 游標位於 composer 時為 true |
@@ -268,9 +268,9 @@ leapmux settings set keybindings '[
 
 | 群組 | ID |
 | --- | --- |
-| 應用程式與 workspace | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| 應用程式與工作空間 | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
 | 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
-| Launcher | `app.refreshNewTab`、`app.toggleLauncherFullView` |
+| 啟動器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 檔案 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | 聊天 | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |

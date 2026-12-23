@@ -54,7 +54,7 @@ LeapMux 為 {{< agent-provider-count >}} 種代理程式提供聊天檢視。其
 
 在要執行代理程式的機器上，安裝該代理程式。在終端機中啟動一次，並在其中登入，LeapMux 就會使用該登入資訊。[支援的代理程式](/agents/)提供每種代理程式的專屬頁面。
 
-### 為什麼我的代理程式沒有出現在 launcher 中？ {#why-does-my-agent-not-appear-in-the-launcher}
+### 為什麼我的代理程式沒有出現在啟動器中？ {#why-does-my-agent-not-appear-in-the-launcher}
 
 LeapMux 在您選取的機器上找不到該代理程式。請確認其命令（例如 `claude`）可以在該機器的新終端機中執行（在 Windows 上，請使用 PowerShell，而非 WSL），然後按一下代理程式清單搜尋欄位旁的重新整理按鈕。如需其他原因的說明，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher)。
 
@@ -74,11 +74,11 @@ LeapMux Desktop 不會自行更新。請直接安裝新版本以覆蓋舊版本�
 
 ### 代理程式不必詢問我就可以做哪些事？ {#what-can-an-agent-do-without-asking-me}
 
-取決於代理程式及其模式。啟動之前，launcher 會顯示該模式。LeapMux 絕不會自行停用核准機制，但有些代理程式（例如 Pi）沒有核准機制。如需各種模式的說明，請參閱[權限與核准](/docs/agents/permissions/)。
+取決於代理程式及其模式。啟動之前，啟動器會顯示該模式。LeapMux 絕不會自行停用核准機制，但有些代理程式（例如 Pi）沒有核准機制。如需各種模式的說明，請參閱[權限與核准](/docs/agents/permissions/)。
 
 ### 我的代理程式會覆寫彼此的檔案嗎？ {#do-my-agents-overwrite-each-others-files}
 
-代理程式在同一個資料夾中工作時，可能會覆寫彼此的檔案。在 launcher 中選取 **Create New Worktree**，即可為代理程式提供專屬的檔案與分支。如需操作方式，請參閱 [Worktree 與分支](/docs/workspace/worktrees-and-branches/)。
+代理程式在同一個資料夾中工作時，可能會覆寫彼此的檔案。在啟動器中選取 **Create New Worktree**，即可為代理程式提供專屬的檔案與分支。如需操作方式，請參閱 [Worktree 與分支](/docs/workspace/worktrees-and-branches/)。
 
 ### 為什麼新的 worktree 中沒有 `.env` 與 `node_modules`？ {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
@@ -98,7 +98,7 @@ LeapMux 沒有 pull request 功能。請要求代理程式建立，或在終端�
 
 ### 如何知道代理程式需要我處理？ {#how-do-i-know-that-an-agent-needs-me}
 
-左側邊欄會列出每個等待您處理的分頁，按 `⇧⌘A` / `Ctrl+Shift+A` 即可前往下一個。代理程式完成工作或向您提問時，LeapMux 也會播放音效，但不會傳送推播通知至手機。請參閱[管理 workspace](/docs/workspace/workspaces/#see-which-tabs-need-you)。
+左側邊欄會列出每個等待您處理的分頁，按 `⇧⌘A` / `Ctrl+Shift+A` 即可前往下一個。代理程式完成工作或向您提問時，LeapMux 也會播放音效，但不會傳送推播通知至手機。請參閱[管理工作空間](/docs/workspace/workspaces/#see-which-tabs-need-you)。
 
 ### 如何移除占滿磁碟的舊 worktree？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -112,7 +112,7 @@ LeapMux 沒有 pull request 功能。請要求代理程式建立，或在終端�
 
 ### 重新啟動電腦後，哪些內容會恢復？ {#what-comes-back-after-i-restart-the-computer}
 
-您的 workspace、分頁與聊天內容都會恢復，每個代理程式也會繼續其對話。shell 及其中的程式會因重新啟動而結束，但分頁會保留最後的畫面。如需詳細資訊，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
+您的工作空間、分頁與聊天內容都會恢復，每個代理程式也會繼續其對話。shell 及其中的程式會因重新啟動而結束，但分頁會保留最後的畫面。如需詳細資訊，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
 
 ### 可以從手機使用 LeapMux 嗎？ {#can-i-use-leapmux-from-my-phone}
 
@@ -124,7 +124,7 @@ LeapMux 沒有 pull request 功能。請要求代理程式建立，或在終端�
 
 ### 其他人可以使用我的 LeapMux 嗎？ {#can-other-people-use-my-leapmux}
 
-LeapMux Desktop 與 `leapmux up` 只有一個帳號，供一個人使用。若要供多人使用，請執行 Hub，並為每個人建立帳號。使用者無法看到彼此的 workspace。請參閱[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/)。
+LeapMux Desktop 與 `leapmux up` 只有一個帳號，供一個人使用。若要供多人使用，請執行 Hub，並為每個人建立帳號。使用者無法看到彼此的工作空間。請參閱[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/)。
 
 ## 資料與問題 {#data-and-problems}
 

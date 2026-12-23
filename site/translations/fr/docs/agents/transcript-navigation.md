@@ -36,11 +36,11 @@ Cliquez sur l’en-tête, ou appuyez sur `⌥⌘O` / `Ctrl+Alt+O`, pour ouvrir l
 
 Un compactage du contexte apparaît sous **All**, en dessous du prompt qui le précède.
 
-Sur un téléphone et dans une tile étroite, le plan s’ouvre sur toute la largeur de la discussion. Appuyez en dehors du plan pour le fermer.
+Sur un téléphone et dans une tuile étroite, le plan s’ouvre sur toute la largeur de la discussion. Appuyez en dehors du plan pour le fermer.
 
 ## Se déplacer avec le rail de défilement {#jump-with-the-scroll-rail}
 
-Le rail de défilement est le bord droit d’une discussion plus longue que la tile. LeapMux masque le rail tant que la discussion ne bouge pas. Il apparaît lorsque vous faites défiler la discussion, ou lorsque vous placez le pointeur sur le bord droit. Le rail représente toute la discussion par de petites marques :
+Le rail de défilement est le bord droit d’une discussion plus longue que la tuile. LeapMux masque le rail tant que la discussion ne bouge pas. Il apparaît lorsque vous faites défiler la discussion, ou lorsque vous placez le pointeur sur le bord droit. Le rail représente toute la discussion par de petites marques :
 
 | Marque | Ce qu’elle indique |
 | --- | --- |
@@ -73,7 +73,7 @@ LeapMux mémorise jusqu’où vous avez lu dans chaque onglet d’agent. Lorsque
 
 {{< screenshot src="transcript-read-position" alt="Une discussion avec le bouton New since 17:55 dans l’en-tête, un trait bleu-vert sur le rail de défilement et un séparateur avec le texte New since 17:55 au-dessus du premier nouveau prompt" caption="La même marque dans l’en-tête, dans la discussion et sur le rail de défilement." >}}
 
-Une ligne avec le même texte sépare les anciens messages des nouveaux, dans la discussion et dans le plan. Un workspace archivé n’affiche pas ces marques.
+Une ligne avec le même texte sépare les anciens messages des nouveaux, dans la discussion et dans le plan. Un espace de travail archivé n’affiche pas ces marques.
 
 ## Utiliser la ligne de commande {#use-the-command-line}
 
@@ -82,5 +82,5 @@ Une ligne avec le même texte sépare les anciens messages des nouveaux, dans la
 ## Pages associées {#related}
 
 - [Discuter avec un agent](/docs/agents/chat/) : les appels d’outils, les images et les sous-agents dans la discussion.
-- [Artifacts](/docs/workspace/artifacts/) : revenez d’un artifact enregistré au message correspondant.
-- [Workspaces](/docs/workspace/workspaces/) : trouvez l’onglet qui a besoin de vous.
+- [Artefacts](/docs/workspace/artifacts/) : revenez d’un artefact enregistré au message correspondant.
+- [Espaces de travail](/docs/workspace/workspaces/) : trouvez l’onglet qui a besoin de vous.

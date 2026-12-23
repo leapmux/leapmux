@@ -193,7 +193,7 @@ LeapMuxが、3分以内に停止しませんでした。終了処理がまだ続
 
 `solo`モードは、コンテナーの内部でだけ待ち受けます。1つのコンテナーでHubとWorkerを使うには、`LEAPMUX_MODE=dev`を使用してください。モードが`hub`または`dev`の場合は、`127.0.0.1:4327->4327/tcp`のようにポートが公開されていることを、`docker ps`で確認してください。この例のポートは、同じマシンからの接続にだけ応答します。
 
-### launcherに「No agents available」と表示される {#the-launcher-shows-no-agents-available}
+### ランチャーに「No agents available」と表示される {#the-launcher-shows-no-agents-available}
 
 公式イメージには、コーディングエージェントが含まれていません。[エージェントを追加したイメージをビルド](/docs/self-hosting/containers/#add-a-coding-agent)してください。
 
@@ -216,7 +216,7 @@ storage:
 docker exec --user leapmux <container> leapmux daemon worker status
 ```
 
-### 新しいコンテナーで、アカウントとworkspaceがなくなった {#the-accounts-and-workspaces-are-gone-in-the-new-container}
+### 新しいコンテナーで、アカウントとワークスペースがなくなった {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
 新しいコンテナーが、別のボリュームを使用しているか、ボリュームを使用していません。`docker inspect <container>`を実行すると、`Mounts`の下にボリュームが表示されます。以前のボリュームを`/home/leapmux`にマウントして、コンテナーをもう一度起動してください。
 

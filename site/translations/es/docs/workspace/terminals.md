@@ -12,14 +12,14 @@ El shell lee sus archivos de perfil, por lo que tiene el indicador (prompt), los
 
 ## Abrir una terminal {#open-a-terminal}
 
-1. Haga clic en **New Terminal** en la [barra de pestañas](/docs/workspace/open-a-tab/), o presione `⌘T` / `Ctrl+T`. Se abre el launcher.
-2. Compruebe la carpeta y cámbiela si es necesario. El launcher se abre con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+1. Haga clic en **New Terminal** en la [barra de pestañas](/docs/workspace/open-a-tab/), o presione `⌘T` / `Ctrl+T`. Se abre el lanzador.
+2. Compruebe la carpeta y cámbiela si es necesario. El lanzador se abre con [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
 3. Escriba un primer comando o deje el campo vacío.
 4. Presione `Enter`, o haga clic en **Open Terminal** o **Run in Terminal**.
 
-La terminal se abre en el lugar del launcher. Si escribió un comando, el shell lo ejecuta después de leer sus archivos de perfil. El shell permanece abierto cuando el comando termina.
+La terminal se abre en el lugar del lanzador. Si escribió un comando, el shell lo ejecuta después de leer sus archivos de perfil. El shell permanece abierto cuando el comando termina.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher de una terminal con botones para el Worker, el shell, la carpeta, el modo de Git y Options, el comando git status -sb, la casilla Keep Draft y el botón Run in Terminal" caption="Compruebe el shell y la carpeta encima del campo del primer comando." >}}
+{{< screenshot src="new-terminal-dialog" alt="Lanzador de una terminal con botones para el Worker, el shell, la carpeta, el modo de Git y Options, el comando git status -sb, la casilla Keep Draft y el botón Run in Terminal" caption="Compruebe el shell y la carpeta encima del campo del primer comando." >}}
 
 Los botones situados encima del campo tienen estos usos:
 
@@ -69,7 +69,7 @@ Un punto en una pestaña de terminal le indica que ocurrió algo mientras miraba
 
 ## Qué ocurre cuando termina el shell {#when-the-shell-ends}
 
-Un shell sigue en ejecución aunque usted cierre el navegador, cambie a otro workspace o pierda la conexión. LeapMux muestra la pantalla actual cuando usted vuelve. Para conocer los eventos que ponen fin a un shell, como un reinicio del Worker, consulte [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/).
+Un shell sigue en ejecución aunque usted cierre el navegador, cambie a otro espacio de trabajo o pierda la conexión. LeapMux muestra la pantalla actual cuando usted vuelve. Para conocer los eventos que ponen fin a un shell, como un reinicio del Worker, consulte [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/).
 
 Después de que el shell termina, la pestaña permanece abierta y muestra la última salida con el código de salida. El nombre de la pestaña aparece tachado.
 
@@ -80,7 +80,7 @@ Cuando cierra una pestaña de terminal, LeapMux detiene el shell y todos los pro
 
 ## Usar el comando leapmux en una terminal {#use-the-leapmux-command-in-a-terminal}
 
-Con el comando `leapmux`, usted controla sus workspaces desde el shell. Todas las terminales lo tienen, con su propio inicio de sesión, excepto en la versión `.AppImage` de LeapMux Desktop. En ella, [instale primero el comando](/docs/getting-started/installation/#install-the-leapmux-command). Por ejemplo, este comando muestra el estado de la pestaña:
+Con el comando `leapmux`, usted controla sus espacios de trabajo desde el shell. Todas las terminales lo tienen, con su propio inicio de sesión, excepto en la versión `.AppImage` de LeapMux Desktop. En ella, [instale primero el comando](/docs/getting-started/installation/#install-the-leapmux-command). Por ejemplo, este comando muestra el estado de la pestaña:
 
 ```sh
 leapmux tab get
@@ -120,6 +120,6 @@ La máquina está sin conexión, o su dispositivo perdió la conexión. El shell
 
 ## Páginas relacionadas {#related}
 
-- [Iniciar un agente](/docs/agents/start-an-agent/): cómo elegir una carpeta y los demás campos del launcher.
+- [Iniciar un agente](/docs/agents/start-an-agent/): cómo elegir una carpeta y los demás campos del lanzador.
 - [Atajos de teclado](/docs/preferences/keyboard-shortcuts/): todas las teclas que funcionan en una terminal.
 - [Preferencias](/docs/preferences/settings/): las fuentes, los colores y la terminal Quake.

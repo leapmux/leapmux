@@ -34,7 +34,7 @@ flowchart TD
   Machine -- Nein --> Network["Rechner und Netzwerk"]
   Machine -- Ja --> What{"Was funktioniert nicht?"}
   What -- "Ein Agent oder ein Terminal" --> Agents["Agents und Terminals"]
-  What -- "Ein Artifact oder seine Vorschau" --> Artifacts["Artifacts"]
+  What -- "Ein Artefakt oder seine Vorschau" --> Artifacts["Artefakte"]
 
   click Desktop "/docs/troubleshooting/desktop-app/"
   click Services "/docs/troubleshooting/services-and-containers/"
@@ -147,13 +147,13 @@ Führen Sie diese Prüfungen auf dem Computer aus, auf dem der Dienst oder der C
 | [Ein anderer Computer oder ein Smartphone kann LeapMux nicht öffnen](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status` zeigt die Adresse. Eine Adresse mit `127.0.0.1` funktioniert nur auf demselben Computer. |
 | [Ein Container stoppt sofort oder kann seine Daten nicht schreiben](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 
-## Artifacts {#artifacts}
+## Artefakte {#artifacts}
 
-Alle Lösungen finden Sie auf der Seite [Probleme mit Artifacts beheben](/docs/troubleshooting/artifacts/).
+Alle Lösungen finden Sie auf der Seite [Probleme mit Artefakten beheben](/docs/troubleshooting/artifacts/).
 
 | Was Sie sehen | Zuerst prüfen | Wo |
 | --- | --- | --- |
-| [Ein Agent kann kein Artifact veröffentlichen](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | In einem Terminal-Tab auf demselben Rechner |
+| [Ein Agent kann kein Artefakt veröffentlichen](/docs/troubleshooting/artifacts/#an-agent-or-a-terminal-cannot-publish-an-artifact) | `leapmux whoami` | In einem Terminal-Tab auf demselben Rechner |
 | [Eine CSV- oder TSV-Tabelle zeigt einen Fehler](/docs/troubleshooting/artifacts/#a-table-shows-an-error-instead-of-rows) | Lesen Sie die Nummer des Datensatzes in der Meldung. | In der App |
 | [„Cannot open the artifact link“](/docs/troubleshooting/artifacts/#a-revision-link-does-not-open) | Sind Sie mit dem Konto angemeldet, das den Link erstellt hat? | In der App |
 | [Eine HTML-Vorschau bleibt statisch](/docs/troubleshooting/artifacts/#an-html-preview-stays-static-or-does-not-run) | Lesen Sie die Meldung über der Vorschau. | In der App |

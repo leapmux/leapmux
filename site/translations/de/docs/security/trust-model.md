@@ -39,8 +39,8 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Ihre Anmeldungen: den Zeitpunkt, die IP-Adresse und den Browser oder die App | Was Sie in ein Terminal eingeben, und dessen Ausgabe |
 | Ihre Passkeys (öffentlicher Teil), verknüpfte Anmeldeanbieter, verbundene Apps und deren Berechtigungen | Den Inhalt von Dateien und Diffs |
 | Die Titel Ihrer Workspaces | Die Titel von Tabs sowie die Namen, Pfade und Branches Ihrer Repositorys |
-| Ihr Layout: den Typ, die Position und den Worker jedes Tabs sowie die Größe von Tiles und Fenstern | Die Seiten in Ihren Browser-Tabs |
-| Welche Ansicht ein Datei-Tab oder ein Artifact-Tab zeigt, zum Beispiel einen Diff | Ihre Artifacts und deren Titel |
+| Ihr Layout: den Typ, die Position und den Worker jedes Tabs sowie die Größe von Kacheln und Fenstern | Die Seiten in Ihren Browser-Tabs |
+| Welche Ansicht ein Datei-Tab oder ein Artefakt-Tab zeigt, zum Beispiel einen Diff | Ihre Artefakte und deren Titel |
 | Ihre Worker: ID, öffentliche Schlüssel, IP-Adresse, Online-Status und Zeitpunkt der letzten Verbindung | Den Namen, den Hostnamen und das Betriebssystem eines Workers |
 | Dass ein Workspace einen angehefteten Ordner hat und auf welchem Worker | Den Pfad dieses Ordners |
 | Ihre Kontoeinstellungen und welcher Ihrer Clients aktiv ist | Ihren Tokenverbrauch und Ihre Kosten |
@@ -135,7 +135,7 @@ Schalten Sie das Gateway auf einem Worker, der sich mit keinem anderen Rechner v
 ## Inhalte, die nicht von Ihnen stammen {#content-that-you-did-not-write}
 
 - **Git-Repositorys.** Git kann Programme ausführen, die in der Datei `.git/config` eines Repositorys festgelegt sind. Wenn LeapMux ein Repository liest, schaltet es den Dateisystemmonitor und die externen Diff-Programme aus. Filter schaltet es nicht aus, und Agents und Terminals führen Git ohne diesen Schutz aus. Öffnen Sie daher keinen Repository-Ordner, den Sie als Archivdatei von jemandem erhalten haben, dem Sie nicht vertrauen. Ein normales `git clone` kopiert diese Datei nicht.
-- **HTML-Artifacts.** LeapMux zeigt ein HTML-Artifact ohne dessen Skripte an. Wenn Sie auf **Run Preview** klicken, läuft das Skript isoliert, ohne Zugriff auf das Netzwerk, Ihre Dateien oder LeapMux. Die Seite [Artifacts](/docs/workspace/artifacts/) beschreibt die Vorschau.
+- **HTML-Artefakte.** LeapMux zeigt ein HTML-Artefakt ohne dessen Skripte an. Wenn Sie auf **Run Preview** klicken, läuft das Skript isoliert, ohne Zugriff auf das Netzwerk, Ihre Dateien oder LeapMux. Die Seite [Artefakte](/docs/workspace/artifacts/) beschreibt die Vorschau.
 - **Webseiten.** Ein Browser-Tab läuft auf dem Rechner des Workers und erreicht das Netzwerk dieses Rechners. Wenn Sie sich dort anmelden, kann ein Agent lesen, was Sie senden, auch [das Passwort](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Verwandte Seiten {#related}

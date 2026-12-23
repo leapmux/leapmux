@@ -34,7 +34,7 @@ leapmux daemon solo status
 
 그다음 아래 두 방법 중 하나를 선택하세요.
 
-- **실행 중인 인스턴스를 계속 사용하기:** 시작 화면에서 **Distributed**를 선택하고 `http://127.0.0.1:4327`을 입력한 다음, **Connect**를 클릭하고 로그인하세요. 이 주소를 웹 브라우저에서 열어도 됩니다. 어느 쪽에서든 같은 workspace가 보입니다.
+- **실행 중인 인스턴스를 계속 사용하기:** 시작 화면에서 **Distributed**를 선택하고 `http://127.0.0.1:4327`을 입력한 다음, **Connect**를 클릭하고 로그인하세요. 이 주소를 웹 브라우저에서 열어도 됩니다. 어느 쪽에서든 같은 워크스페이스가 보입니다.
 - **LeapMux Desktop 사용하기:** 이 방법은 실행 중인 인스턴스의 에이전트와 터미널을 종료시킵니다. 다음 두 명령을 실행한 뒤 **Connect**를 다시 클릭하세요.
 
   ```sh
@@ -69,7 +69,7 @@ LeapMux Desktop은 시작할 때 마지막으로 선택한 곳에 연결합니�
 
 이제부터는 창을 닫아도 창이 숨겨지기만 합니다. 창을 다시 보려면 아이콘의 메뉴에서 **Show LeapMux**를 선택하세요.
 
-대화는 사라지지 않았습니다. LeapMux Desktop을 열고 에이전트의 탭을 선택하세요. 중단된 턴은 LeapMux가 다시 실행하지 않습니다. 채팅의 메시지 입력란인 composer 위에 **Resume**이 보이면 클릭하세요. 그다음 "중단된 부분부터 계속해 주세요" 같은 메시지를 보내세요. 절전 모드나 로그아웃 같은 다른 경우는 모두 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
+대화는 사라지지 않았습니다. LeapMux Desktop을 열고 에이전트의 탭을 선택하세요. 중단된 턴은 LeapMux가 다시 실행하지 않습니다. 채팅의 메시지 입력란인 컴포저 위에 **Resume**이 보이면 클릭하세요. 그다음 "중단된 부분부터 계속해 주세요" 같은 메시지를 보내세요. 절전 모드나 로그아웃 같은 다른 경우는 모두 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)에 나와 있습니다.
 
 ## Linux에서 트레이 아이콘이 표시되지 않을 때 {#the-tray-icon-does-not-appear-on-linux}
 
@@ -80,11 +80,11 @@ LeapMux Desktop은 시작할 때 마지막으로 선택한 곳에 연결합니�
 
 아이콘이 나타나기 전까지는 창을 닫으면 LeapMux Desktop이 종료됩니다.
 
-## Launcher에 "No agents available"이 표시될 때 {#the-launcher-shows-no-agents-available}
+## 런처에 "No agents available"이 표시될 때 {#the-launcher-shows-no-agents-available}
 
-launcher는 탭을 여는 양식입니다. LeapMux Desktop은 에이전트를 설치하지 않습니다. 이 컴퓨터에서 사용하는 셸에서 작동하는 에이전트를 찾을 뿐입니다. Windows에서는 이 셸이 PowerShell이므로, WSL에만 설치한 에이전트는 찾지 못합니다.
+런처는 탭을 여는 양식입니다. LeapMux Desktop은 에이전트를 설치하지 않습니다. 이 컴퓨터에서 사용하는 셸에서 작동하는 에이전트를 찾을 뿐입니다. Windows에서는 이 셸이 PowerShell이므로, WSL에만 설치한 에이전트는 찾지 못합니다.
 
-LeapMux에서 터미널 탭을 열고 그곳에서 에이전트를 시작하세요. 예를 들어 `claude`를 실행합니다. 에이전트가 작동하면 launcher의 에이전트 메뉴에서 **Refresh Available Agents**를 클릭하세요. 셸이 명령을 찾지 못하면 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)를 참고하세요.
+LeapMux에서 터미널 탭을 열고 그곳에서 에이전트를 시작하세요. 예를 들어 `claude`를 실행합니다. 에이전트가 작동하면 런처의 에이전트 메뉴에서 **Refresh Available Agents**를 클릭하세요. 셸이 명령을 찾지 못하면 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)를 참고하세요.
 
 ## 터미널에서 `leapmux`를 찾을 수 없다고 나올 때 {#a-terminal-says-that-leapmux-is-not-found}
 

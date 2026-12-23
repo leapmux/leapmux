@@ -12,14 +12,14 @@ source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
 
 ## 터미널 열기 {#open-a-terminal}
 
-1. [탭 표시줄](/docs/workspace/open-a-tab/)에서 **New Terminal**을 클릭하거나 `⌘T` / `Ctrl+T`를 누르세요. launcher가 열립니다.
+1. [탭 표시줄](/docs/workspace/open-a-tab/)에서 **New Terminal**을 클릭하거나 `⌘T` / `Ctrl+T`를 누르세요. 런처가 열립니다.
 2. 폴더를 확인하고, 필요하면 바꾸세요. 처음에는 [현재 탭의 폴더](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)가 선택되어 있습니다.
 3. 첫 명령을 입력하거나 입력란을 비워 두세요.
 4. `Enter`를 누르거나, **Open Terminal** 또는 **Run in Terminal**을 클릭하세요.
 
-launcher가 있던 자리에 터미널이 열립니다. 명령을 입력했으면, 셸이 프로필 파일을 읽은 뒤에 그 명령을 실행합니다. 명령이 끝나도 셸은 열려 있습니다.
+런처가 있던 자리에 터미널이 열립니다. 명령을 입력했으면, 셸이 프로필 파일을 읽은 뒤에 그 명령을 실행합니다. 명령이 끝나도 셸은 열려 있습니다.
 
-{{< screenshot src="new-terminal-dialog" alt="터미널용 launcher. Worker, 셸, 폴더, Git 모드, Options 버튼과 git status -sb 명령, Keep Draft 확인란, Run in Terminal 버튼이 있습니다." caption="첫 명령 입력란 위에서 셸과 폴더를 확인하세요." >}}
+{{< screenshot src="new-terminal-dialog" alt="터미널용 런처. Worker, 셸, 폴더, Git 모드, Options 버튼과 git status -sb 명령, Keep Draft 확인란, Run in Terminal 버튼이 있습니다." caption="첫 명령 입력란 위에서 셸과 폴더를 확인하세요." >}}
 
 입력란 위의 버튼은 다음과 같이 사용합니다.
 
@@ -28,7 +28,7 @@ launcher가 있던 자리에 터미널이 열립니다. 명령을 입력했으�
 | Worker | 셸을 실행할 컴퓨터 |
 | 셸 | `bash` 같은 다른 셸 |
 | 폴더 | 셸이 시작되는 폴더 |
-| Git 모드 | 다른 브랜치 또는 [worktree](/docs/workspace/worktrees-and-branches/) |
+| Git 모드 | 다른 브랜치 또는 [워크트리](/docs/workspace/worktrees-and-branches/) |
 | **Options** | 제목, 또는 [하위 탭](/docs/workspace/open-a-tab/#open-a-child-tab)의 상위 탭 |
 
 여러 줄로 된 명령을 쓰려면 `Shift+Enter`를 누르세요. 터미널을 백그라운드에서 열고 다음 터미널을 위해 양식을 열어 두려면 **Keep Draft**를 선택하세요.
@@ -43,7 +43,7 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 2. ``⌃` `` / ``Ctrl+` ``를 누르세요. `Esc` 아래에 있는 키를 사용하고, Mac에서는 Command 키가 아니라 Control 키를 사용하세요. 패널이 열립니다.
 3. 패널을 숨기려면 같은 키를 다시 누르세요.
 
-{{< screenshot src="quake-terminal" alt="tile 세 개의 위쪽을 덮고 git diff --stat의 출력을 보여 주는 투명한 터미널 패널" caption="Quake 터미널은 사용하는 동안 tile의 일부를 덮습니다." >}}
+{{< screenshot src="quake-terminal" alt="타일 세 개의 위쪽을 덮고 git diff --stat의 출력을 보여 주는 투명한 터미널 패널" caption="Quake 터미널은 사용하는 동안 타일의 일부를 덮습니다." >}}
 
 폴더마다 Quake 터미널이 하나씩 있습니다. 한 폴더에서 작업하는 모든 탭은 모든 기기에서 같은 셸을 보여 줍니다. 키를 누르면 지금 사용하는 기기에서만 패널이 표시되거나 숨겨집니다. `leapmux terminal quake open`, `close`, `toggle` 명령은 열려 있는 LeapMux 창 중 그 폴더의 탭이 있는 모든 창에 적용됩니다.
 
@@ -69,7 +69,7 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 
 ## 셸이 종료되었을 때 {#when-the-shell-ends}
 
-브라우저를 닫거나, 다른 workspace로 전환하거나, 연결이 끊어져도 셸은 계속 실행됩니다. 돌아오면 LeapMux가 현재 화면을 보여 줍니다. Worker 재시작처럼 셸이 종료되는 경우는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
+브라우저를 닫거나, 다른 워크스페이스로 전환하거나, 연결이 끊어져도 셸은 계속 실행됩니다. 돌아오면 LeapMux가 현재 화면을 보여 줍니다. Worker 재시작처럼 셸이 종료되는 경우는 [중지되는 것과 계속 실행되는 것](/docs/machines/keep-agents-running/)을 참고하세요.
 
 셸이 종료된 뒤에도 탭은 열려 있으며, 마지막 출력과 종료 코드를 보여 줍니다. 탭 이름에는 취소선이 표시됩니다.
 
@@ -80,7 +80,7 @@ Quake 터미널은 탭 위로 미끄러져 나오는 패널에 표시되는 셸�
 
 ## 터미널에서 leapmux 명령 사용하기 {#use-the-leapmux-command-in-a-terminal}
 
-`leapmux` 명령을 사용하면 셸에서 workspace를 제어할 수 있습니다. 이 명령은 모든 터미널에 이미 있고, 터미널마다 따로 로그인되어 있습니다. LeapMux Desktop의 `.AppImage` 버전만 예외입니다. 이 버전에서는 먼저 [명령을 설치하세요](/docs/getting-started/installation/#install-the-leapmux-command). 예를 들어 다음 명령은 탭의 상태를 보여 줍니다.
+`leapmux` 명령을 사용하면 셸에서 워크스페이스를 제어할 수 있습니다. 이 명령은 모든 터미널에 이미 있고, 터미널마다 따로 로그인되어 있습니다. LeapMux Desktop의 `.AppImage` 버전만 예외입니다. 이 버전에서는 먼저 [명령을 설치하세요](/docs/getting-started/installation/#install-the-leapmux-command). 예를 들어 다음 명령은 탭의 상태를 보여 줍니다.
 
 ```sh
 leapmux tab get
@@ -120,6 +120,6 @@ Worker는 시작할 때만, 그리고 자체 `PATH`에서만 셸을 찾습니다
 
 ## 관련 문서 {#related}
 
-- [에이전트 시작하기](/docs/agents/start-an-agent/): 폴더와 launcher의 다른 항목을 선택하는 방법을 설명합니다.
+- [에이전트 시작하기](/docs/agents/start-an-agent/): 폴더와 런처의 다른 항목을 선택하는 방법을 설명합니다.
 - [키보드 단축키](/docs/preferences/keyboard-shortcuts/): 터미널에서 쓸 수 있는 모든 키를 확인합니다.
 - [환경설정](/docs/preferences/settings/): 글꼴, 색, Quake 터미널을 설정합니다.

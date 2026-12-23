@@ -85,7 +85,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 
 - `leapmux browser screenshot` guarda una imagen dentro de `.leapmux/tmp/browser/` y muestra su ruta. Un agente abre la imagen con su propia herramienta para imágenes.
 - `leapmux browser console` y `leapmux browser network --failed` muestran los mensajes y las solicitudes fallidas que usted aún no ha leído.
-- `leapmux browser screenshot --publish --title "Settings"` publica la imagen como [artifact](/docs/workspace/artifacts/), para que el usuario la vea en el chat.
+- `leapmux browser screenshot --publish --title "Settings"` publica la imagen como [artefacto](/docs/workspace/artifacts/), para que el usuario la vea en el chat.
 - `leapmux browser screenshot --viewports 1440x900,390x844 --publish` publica un informe con una imagen en cada tamaño.
 - `leapmux browser report --publish` publica en un solo informe una captura de pantalla, los mensajes de la consola, las solicitudes y la actividad.
 
@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-La URL es una credencial, así que no debe aparecer en logs ni en archivos. Acepta conexiones nuevas durante una hora. Deja de funcionar cuando el usuario toma el control, archiva el workspace o cierra la pestaña. Vuelva a ejecutar el comando para obtener otra URL.
+La URL es una credencial, así que no debe aparecer en logs ni en archivos. Acepta conexiones nuevas durante una hora. Deja de funcionar cuando el usuario toma el control, archiva el espacio de trabajo o cierra la pestaña. Vuelva a ejecutar el comando para obtener otra URL.
 
 ## Usarlo fuera de una pestaña de LeapMux {#use-it-outside-a-leapmux-tab}
 
