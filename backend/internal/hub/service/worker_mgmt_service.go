@@ -210,12 +210,11 @@ func (s *WorkerManagementService) ExtendRegistrationKey(
 	}
 
 	now := time.Now().UTC()
-	// Anti-spam: refuse extensions while plenty of time still remains.
-	// The frontend dialog only attempts an extension within the last ~2
-	// minutes anyway; this guard makes it safe even if a bug or hostile
-	// caller calls Extend in a tight loop. A dead row trivially passes
-	// this check (negative remaining < buffer), and the UPDATE's
-	// expires_at > now guard below rejects it.
+	// Anti-spam: refuse extensions while plenty of time still remains. An SSH
+	// connection of the app or of the CLI extends its key only within the last two
+	// minutes; this guard also stops a caller that repeats Extend in a tight loop.
+	// A dead row trivially passes this check (negative remaining < buffer), and the
+	// UPDATE's expires_at > now guard below rejects it.
 	if row.ExpiresAt.Sub(now) >= RegistrationKeyExtendBuffer {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "extension not allowed yet")
 	}
@@ -262,9 +261,9 @@ func (s *WorkerManagementService) RevokeRegistrationKey(
 	}
 	// GetOwned refuses a missing key or another owner's key. The conditional
 	// UPDATE retains ownership and liveness checks, so an expired, consumed or
-	// revoked key affects zero rows and returns NotFound too. The register dialog's
-	// onCleanup revokes its key even after a successful registration
-	// consumed it, and ignores this NotFound.
+	// revoked key affects zero rows and returns NotFound too. A caller that cleans
+	// up revokes its key also after a registration consumed it, and ignores this
+	// NotFound.
 	rows, err := s.store.RegistrationKeys().SoftDelete(ctx, store.SoftDeleteRegistrationKeyParams{
 		ID:        row.ID,
 		CreatedBy: user.ID,

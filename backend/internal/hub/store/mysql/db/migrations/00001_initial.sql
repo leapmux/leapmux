@@ -241,8 +241,8 @@ CREATE INDEX idx_workers_deleted_at ON workers(deleted_at);
 
 -- Active worker registration keys.
 --
--- Created by an authenticated user via the frontend. The worker presents
--- the registration key as a bearer credential (Authorization: Bearer <key>)
+-- A user creates one, or approves one that the machine generated. The worker
+-- presents the registration key as a bearer credential (Authorization: Bearer <key>)
 -- on the WorkerConnectorService.Register RPC. The public row id is generated
 -- independently. key_hash stores HMAC-SHA256 of the key, keyed by the token
 -- pepper. The hub finds the row by key_hash, then atomically consumes the row
