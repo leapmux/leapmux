@@ -3,7 +3,7 @@ title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
 weight: 7
-source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。
@@ -101,6 +101,7 @@ LeapMux 对这些文件只读取，不更改。如需更改您的答案，请打
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

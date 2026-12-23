@@ -59,8 +59,10 @@ describe('unpackModelCatalog', () => {
   })
 
   it('refuses bytes that are no catalog', async () => {
-    await expect(unpackModelCatalog(new Uint8Array())).rejects.toThrow()
-    await expect(unpackModelCatalog(new TextEncoder().encode('<html>'))).rejects.toThrow()
+    const damaged = 'Failed to read response body'
+    await expect(unpackModelCatalog(new Uint8Array())).rejects.toThrow(damaged)
+    await expect(unpackModelCatalog(new TextEncoder().encode('<html>'))).rejects.toThrow(damaged)
+    await expect(unpackModelCatalog(gzipSync('<html>'))).rejects.toThrow('is not valid JSON')
   })
 })
 

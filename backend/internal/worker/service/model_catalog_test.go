@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -81,6 +82,25 @@ func TestModelCatalogRPCs(t *testing.T) {
 	call(writer, leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure, &leapmuxv1.RefreshModelCatalogRequest{}, &refreshed)
 	assert.Equal(t, int32(1), requests.Load())
 	assert.Empty(t, refreshed.Status.LastError)
+}
+
+// A process in a tab acts on prompts that it does not control, so it reads the prices and cannot make the Worker contact
+// a server. A sign-in without agent:write cannot either.
+func TestModelCatalogRefreshNeedsTheSignInOfTheUser(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher := setupUsageTestService(t)
+	inTab := channel.LocalIPCCaller(svc.RegisteredBy())
+	for name, caller := range map[string]channel.Caller{"a tab": inTab, "agent:read alone": directOwnerCaller(t, "agent:read")} {
+		w := newTestWriter()
+		dispatchWithCaller(dispatcher, caller, leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure, &leapmuxv1.RefreshModelCatalogRequest{}, w)
+		require.Len(t, w.errors, 1, name)
+		assert.Equal(t, int32(codes.PermissionDenied), w.errors[0].code, name)
+	}
+	w := newTestWriter()
+	dispatchWithCaller(dispatcher, inTab, leapmuxv1connect.WorkerPrivateServiceGetModelCatalogProcedure, &leapmuxv1.GetModelCatalogRequest{}, w)
+	require.Empty(t, w.errors)
+	assert.Len(t, w.responses, 1)
 }
 
 func TestModelCatalogRefreshReportsAFailedCheckInItsStatus(t *testing.T) {

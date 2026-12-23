@@ -3,7 +3,7 @@ title: "用量與限額"
 description: "在單一檢視中查看所有機器的用量：代理程式訂閱的剩餘額度、代理程式使用的 token 數量，以及依 API 價格計算的費用。"
 type: docs
 weight: 7
-source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage** 檢視回答兩個問題：您的訂閱限額還剩多少，以及您的代理程式使用了多少 token。此檢視涵蓋與 LeapMux 連線的每台機器上的每個代理程式。
@@ -101,6 +101,7 @@ LeapMux 只會讀取這些檔案，不會變更。若要變更您的答案，請
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

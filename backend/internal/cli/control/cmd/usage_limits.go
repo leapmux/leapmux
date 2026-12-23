@@ -36,24 +36,22 @@ type usageQuotaRow struct {
 	BankedResets          int32    `json:"banked_resets,omitempty"`
 	Provenance            string   `json:"provenance,omitempty"`
 	ObservedAt            string   `json:"observed_at,omitempty" table:"OBSERVED,dim"`
-	WorkersDisplay        string   `json:"-" table:"WORKERS,dim"`
-	Workers               []string `json:"workers"`
+	Workers               []string `json:"workers" table:"WORKERS,short,dim"`
 }
 
 type usageBurningTabRow struct {
-	AgentID        string   `json:"agent_id" table:"AGENT,short"`
-	WorkerID       string   `json:"worker_id" table:"WORKER,short"`
-	Provider       string   `json:"provider" table:"PROVIDER"`
-	Title          string   `json:"title,omitempty" table:"TITLE"`
-	Model          string   `json:"model,omitempty" table:"MODEL"`
-	TokensPerMin   int64    `json:"tokens_per_min" table:"TOK/MIN"`
-	ContextDisplay string   `json:"-" table:"CTX%"`
-	ContextPct     *float64 `json:"context_percent,omitempty"`
-	ContextTokens  int64    `json:"context_tokens,omitempty"`
-	ContextWindow  int64    `json:"context_window,omitempty"`
-	CacheHitPct    float64  `json:"cache_hit_percent"`
-	ActiveTurn     bool     `json:"active_turn"`
-	WorkspaceHint  string   `json:"workspace_hint,omitempty"`
+	AgentID       string   `json:"agent_id" table:"AGENT,short"`
+	WorkerID      string   `json:"worker_id" table:"WORKER,short"`
+	Provider      string   `json:"provider" table:"PROVIDER"`
+	Title         string   `json:"title,omitempty" table:"TITLE"`
+	Model         string   `json:"model,omitempty" table:"MODEL"`
+	TokensPerMin  int64    `json:"tokens_per_min" table:"TOK/MIN"`
+	ContextPct    *float64 `json:"context_percent,omitempty" table:"CTX%"`
+	ContextTokens int64    `json:"context_tokens,omitempty"`
+	ContextWindow int64    `json:"context_window,omitempty"`
+	CacheHitPct   float64  `json:"cache_hit_percent"`
+	ActiveTurn    bool     `json:"active_turn"`
+	WorkspaceHint string   `json:"workspace_hint,omitempty"`
 }
 
 type usageScheduledRetryRow struct {
@@ -229,27 +227,24 @@ func deduplicateAndFormatLimits(payloads []workerLimitsPayload, warnings []usage
 		}
 
 		for _, bt := range p.burningTabs {
-			ctxDisplay := "-"
 			var ctxPctPtr *float64
 			if bt.ContextPercent != nil {
 				v := roundTo1(*bt.ContextPercent)
 				ctxPctPtr = &v
-				ctxDisplay = fmt.Sprintf("%.1f%%", v)
 			}
 			burningTabs = append(burningTabs, usageBurningTabRow{
-				AgentID:        bt.GetAgentId(),
-				WorkerID:       p.workerID,
-				Provider:       usageProviderLabel(bt.GetAgentProvider()),
-				Title:          bt.GetTitle(),
-				Model:          bt.GetModelId(),
-				TokensPerMin:   bt.GetTokensPerMin(),
-				ContextDisplay: ctxDisplay,
-				ContextPct:     ctxPctPtr,
-				ContextTokens:  bt.GetContextTokens(),
-				ContextWindow:  bt.GetContextWindow(),
-				CacheHitPct:    roundTo1(bt.GetCacheHitPercent()),
-				ActiveTurn:     bt.GetActiveTurn(),
-				WorkspaceHint:  bt.GetWorkspaceHint(),
+				AgentID:       bt.GetAgentId(),
+				WorkerID:      p.workerID,
+				Provider:      usageProviderLabel(bt.GetAgentProvider()),
+				Title:         bt.GetTitle(),
+				Model:         bt.GetModelId(),
+				TokensPerMin:  bt.GetTokensPerMin(),
+				ContextPct:    ctxPctPtr,
+				ContextTokens: bt.GetContextTokens(),
+				ContextWindow: bt.GetContextWindow(),
+				CacheHitPct:   roundTo1(bt.GetCacheHitPercent()),
+				ActiveTurn:    bt.GetActiveTurn(),
+				WorkspaceHint: bt.GetWorkspaceHint(),
 			})
 		}
 		for _, sr := range p.scheduledRetries {
@@ -288,10 +283,6 @@ func deduplicateAndFormatLimits(payloads []workerLimitsPayload, warnings []usage
 		bucketLabel := strings.TrimSpace(snap.GetLabel())
 		if bucketLabel == "" {
 			bucketLabel = snap.GetBucketKey()
-		}
-		shortWorkers := make([]string, len(e.workers))
-		for i, wid := range e.workers {
-			shortWorkers[i] = cli.ShortID(wid)
 		}
 		resets := strings.TrimSpace(snap.GetResetsAt())
 		if resets == "" {
@@ -333,7 +324,6 @@ func deduplicateAndFormatLimits(payloads []workerLimitsPayload, warnings []usage
 			BankedResets:          snap.GetBankedResets(),
 			Provenance:            usageQuotaProvenanceLabel(snap.GetSourceProvenance()),
 			ObservedAt:            snap.GetObservedAt(),
-			WorkersDisplay:        strings.Join(shortWorkers, ","),
 			Workers:               e.workers,
 		})
 	}

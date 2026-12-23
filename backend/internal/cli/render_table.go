@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -299,11 +300,18 @@ func derivedColumns(n node) []column {
 }
 
 func formatCellValue(v node, c column, wide bool) string {
+	if c.short && v.kind == nodeList {
+		items := slices.Clone(v.items)
+		for i := range items {
+			items[i].scalar = ShortID(items[i].scalar)
+		}
+		v.items = items
+	}
 	value := termsanitize.SingleLine(inlineValue(v))
 	if value == "" {
 		value = "-"
 	}
-	if c.short {
+	if c.short && v.kind != nodeList {
 		value = ShortID(value)
 	}
 	if wide {

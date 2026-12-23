@@ -4,6 +4,7 @@ import type { DevServerHandle } from './helpers/devServer'
 import { createServer } from 'node:http'
 import { gzipSync } from 'node:zlib'
 import { test as base, expect } from '@playwright/test'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { startDevServer, stopDevServer } from './helpers/devServer'
 import { openAppAs, openMenu, openPreferencesDialog } from './helpers/ui'
 
@@ -41,6 +42,12 @@ function catalogFile(updatedAt: string, input: number): Uint8Array {
     },
     names: { 'claude-opus-4-6': 'anthropic/claude-opus-4-6' },
   }))
+}
+
+/** The result of `leapmux usage prices --json`. */
+interface UsagePricesCLI {
+  models: { model: string, price: { input_usd_per_mtok: number, output_usd_per_mtok: number } }[]
+  price_lists: { updated_at: string, retry_after?: string }[]
 }
 
 const test = base.extend<{ catalogServer: CatalogServer, server: DevServerHandle }>({
@@ -106,6 +113,39 @@ test.describe('model catalog', () => {
     await dialog.getByTestId('usage-check-prices-btn').click()
     await expect(page.getByText('The prices are up to date.')).toBeVisible()
     await expect(price).toContainText('$1,234')
+    expect(catalogServer.requests()).toBe(1)
+  })
+
+  test('the command line shows the prices, and --refresh downloads new ones', async ({ server, catalogServer }) => {
+    catalogServer.publish('2098-01-02T00:00:00Z', 1234)
+    const cli = await mintCLITokenForAdmin(server)
+
+    // An agent can report the model in this form. A read contacts no server.
+    const built = await runCLI(cli, ['usage', 'prices', 'claude-opus-4.6-high']) as UsagePricesCLI
+    expect(built.models.map(({ model }) => model)).toEqual(['anthropic/claude-opus-4-6'])
+    expect(built.models[0]!.price.input_usd_per_mtok).toBeLessThan(1234)
+    expect(catalogServer.requests()).toBe(0)
+
+    const refreshed = await runCLI(cli, [
+      'usage',
+      'prices',
+      'opus claude',
+      '--refresh',
+    ]) as UsagePricesCLI
+    expect(refreshed.models).toMatchObject([
+      {
+        model: 'anthropic/claude-opus-4-6',
+        price: { input_usd_per_mtok: 1234, output_usd_per_mtok: 25 },
+      },
+    ])
+    expect(refreshed.price_lists[0]!.updated_at).toContain('2098-01-02')
+    expect(catalogServer.requests()).toBe(1)
+
+    // A second check within a minute does not reach the server.
+    catalogServer.publish('2098-01-03T00:00:00Z', 5678)
+    const again = await runCLI(cli, ['usage', 'prices', '--refresh']) as UsagePricesCLI
+    expect(again.models[0]!.price.input_usd_per_mtok).toBe(1234)
+    expect(again.price_lists[0]!.retry_after).toBeTruthy()
     expect(catalogServer.requests()).toBe(1)
   })
 })

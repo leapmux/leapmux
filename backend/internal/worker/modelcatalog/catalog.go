@@ -50,12 +50,13 @@ func DayOf(t time.Time) Day {
 
 type model struct {
 	contextWindow int64
-	prices        []price
+	prices        []Price
 }
 
-type price struct {
-	from  Day // Empty for a price without a known start.
-	rates Rates
+// Price is the price of a model from one day on.
+type Price struct {
+	From  Day // Empty for a price without a known start.
+	Rates Rates
 }
 
 // Catalog is one version of the catalog. It never changes, so any goroutine can read it.
@@ -69,6 +70,9 @@ type Catalog struct {
 	// The build derives nothing from the spelling of a name. See vendorSpellings and commonWindows.
 	vendorSpellings map[string]string
 	commonWindows   map[string]int64
+	// vendorModels and providerNames serve a person who reads the prices. See Search.
+	vendorModels  []vendorModel
+	providerNames map[string]string
 	// windows holds each answer of ContextWindow. The option groups of an agent ask for the same models again and again.
 	windows sync.Map
 }
@@ -81,19 +85,15 @@ func Parse(data []byte) (*Catalog, error) {
 // parseWithin is Parse with the limit of the unpacked size.
 func parseWithin(data []byte, limit int64) (*Catalog, error) {
 	var doc struct {
-		SchemaVersion int    `json:"schemaVersion"`
-		Version       string `json:"version"`
-		UpdatedAt     string `json:"updatedAt"`
-		Models        map[string]struct {
-			Limits struct {
-				Context float64 `json:"context"`
-			} `json:"limits"`
-			Prices []struct {
-				From       Day         `json:"from"`
-				USDPerMtok rateDollars `json:"usdPerMtok"`
-			} `json:"prices"`
-		} `json:"models"`
-		Names map[string]string `json:"names"`
+		SchemaVersion int      `json:"schemaVersion"`
+		Version       string   `json:"version"`
+		UpdatedAt     string   `json:"updatedAt"`
+		Vendors       []string `json:"vendors"`
+		Providers     map[string]struct {
+			Name string `json:"name"`
+		} `json:"providers"`
+		Models map[string]modelEntry `json:"models"`
+		Names  map[string]string     `json:"names"`
 	}
 	body, err := open(data, limit)
 	if err != nil {
@@ -122,7 +122,7 @@ func parseWithin(data []byte, limit int64) (*Catalog, error) {
 	for key, entry := range doc.Models {
 		m := model{contextWindow: tokenCount(entry.Limits.Context)}
 		for _, p := range entry.Prices {
-			m.prices = append(m.prices, price{from: p.From, rates: p.USDPerMtok.rates()})
+			m.prices = append(m.prices, Price{From: p.From, Rates: p.USDPerMtok.rates()})
 		}
 		catalog.models[NormalizeKey(key)] = m
 	}
@@ -131,7 +131,29 @@ func parseWithin(data []byte, limit int64) (*Catalog, error) {
 	}
 	catalog.vendorSpellings = vendorSpellings(catalog.names)
 	catalog.commonWindows = commonWindows(catalog.models)
+	catalog.vendorModels = vendorModels(doc.Vendors, doc.Models, doc.Names)
+	catalog.providerNames = make(map[string]string, len(doc.Providers))
+	for id, provider := range doc.Providers {
+		catalog.providerNames[NormalizeKey(id)] = provider.Name
+	}
 	return catalog, nil
+}
+
+// modelEntry is one model as the catalog writes it. scripts/model-catalog.schema.json lists the fields that this package
+// does not read.
+type modelEntry struct {
+	Provider    string `json:"provider"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Mode        string `json:"mode"`
+	ReleaseDate string `json:"releaseDate"`
+	Limits      struct {
+		Context float64 `json:"context"`
+	} `json:"limits"`
+	Prices []struct {
+		From       Day         `json:"from"`
+		USDPerMtok rateDollars `json:"usdPerMtok"`
+	} `json:"prices"`
 }
 
 // open returns a reader of the unpacked catalog. It ends after limit bytes, and the JSON of a larger catalog is then
@@ -224,8 +246,8 @@ func (c *Catalog) Data() []byte { return c.data }
 func (c *Catalog) Rates(key string, day Day) (Rates, bool) {
 	prices := c.models[key].prices
 	for i := len(prices) - 1; i >= 0; i-- {
-		if prices[i].from <= day {
-			return prices[i].rates, true
+		if prices[i].From <= day {
+			return prices[i].Rates, true
 		}
 	}
 	return Rates{}, false

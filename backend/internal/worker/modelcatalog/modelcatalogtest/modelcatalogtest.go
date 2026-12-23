@@ -33,9 +33,15 @@ func New(t testing.TB, models, names string) Source {
 // File returns the compressed file of such a catalog, as leapmux.dev publishes it.
 func File(t testing.TB, updatedAt, models, names string) []byte {
 	t.Helper()
+	return Compress(t, fmt.Sprintf(`{"schemaVersion":1,"version":%q,"updatedAt":%q,"models":%s,"names":%s}`, Version, updatedAt, models, names))
+}
+
+// Compress returns the compressed file of a whole catalog document.
+func Compress(t testing.TB, document string) []byte {
+	t.Helper()
 	var data bytes.Buffer
 	writer := gzip.NewWriter(&data)
-	_, err := fmt.Fprintf(writer, `{"schemaVersion":1,"version":%q,"updatedAt":%q,"models":%s,"names":%s}`, Version, updatedAt, models, names)
+	_, err := writer.Write([]byte(document))
 	require.NoError(t, err)
 	require.NoError(t, writer.Close())
 	return data.Bytes()

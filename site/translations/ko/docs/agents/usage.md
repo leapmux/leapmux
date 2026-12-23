@@ -3,7 +3,7 @@ title: "사용량과 한도"
 description: "에이전트 구독 한도가 얼마나 남았는지, 에이전트가 토큰을 얼마나 사용했는지, API 가격으로 비용이 얼마인지 모든 컴퓨터에 걸쳐 한 화면에서 확인하는 방법을 설명합니다."
 type: docs
 weight: 7
-source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage** 화면에서는 두 가지를 확인할 수 있습니다. 구독 한도가 얼마나 남았는지, 그리고 에이전트가 토큰을 얼마나 사용했는지 보여 줍니다. LeapMux에 연결된 모든 컴퓨터의 모든 에이전트가 포함됩니다.
@@ -101,6 +101,7 @@ LeapMux는 이 파일을 읽기만 합니다. 답을 바꾸려면 **Preferences 
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

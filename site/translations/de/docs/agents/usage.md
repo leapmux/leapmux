@@ -3,7 +3,7 @@ title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
 weight: 7
-source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.
@@ -101,6 +101,7 @@ Jeder Rechner bewahrt seinen eigenen Nutzungsverlauf 92 Tage lang auf, und der H
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

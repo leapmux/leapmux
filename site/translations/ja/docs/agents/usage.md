@@ -3,7 +3,7 @@ title: "使用量と上限"
 description: "エージェントのサブスクリプションの残り、エージェントが使用したトークン数、API料金に基づくコストを、すべてのマシンについて1つのビューで確認する方法を説明します。"
 type: docs
 weight: 7
-source_blob: ebcc87c59f71aeae4720cb91ae01f17f40b830f1
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage**ビューでは、サブスクリプションの上限までの残りと、エージェントが使用したトークン数の2つがわかります。LeapMuxに接続しているすべてのマシンの、すべてのエージェントが対象です。
@@ -101,6 +101,7 @@ LeapMuxは、これらのファイルを読み取るだけです。選択した�
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 
