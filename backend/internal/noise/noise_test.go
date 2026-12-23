@@ -247,12 +247,12 @@ func TestPlaintextSizeLimit(t *testing.T) {
 	require.NoError(t, err)
 
 	// Exactly at limit should succeed.
-	atLimit := make([]byte, contracts.MaxPlaintextPerChunk)
+	atLimit := make([]byte, contracts.MaxFramePlaintext)
 	_, err = session.Encrypt(nil, atLimit)
 	require.NoError(t, err)
 
 	// One byte over limit should fail.
-	overLimit := make([]byte, contracts.MaxPlaintextPerChunk+1)
+	overLimit := make([]byte, contracts.MaxFramePlaintext+1)
 	_, err = session.Encrypt(nil, overLimit)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "plaintext too large")
@@ -596,7 +596,8 @@ func TestNonceLimitsConst(t *testing.T) {
 	assert.Equal(t, uint64(4294967295), contracts.HardNonceLimit, "HardNonceLimit should be 2^32-1")
 	// The pin keeps the frozen derivation (65535 ciphertext cap - 16 tag bytes) red if
 	// wire.json retunes either primitive without this suite noticing.
-	assert.Equal(t, 65519, contracts.MaxPlaintextPerChunk, "MaxPlaintextPerChunk should be 65535-16")
+	assert.Equal(t, 65519, contracts.MaxFramePlaintext, "MaxFramePlaintext should be 65535-16")
+	assert.Equal(t, 65511, contracts.MaxPlaintextPerChunk, "MaxPlaintextPerChunk should be 8 less, for the correlation ID")
 }
 
 func TestMessageSizes(t *testing.T) {
@@ -1325,7 +1326,7 @@ func sourceHandshakeVectors(t *testing.T) noiseHandshakeFixture {
 			},
 			InitiatorFrames: []noiseFrameVector{
 				{CorrelationID: "9007199254740993", Flags: 1, Plaintext: "from the initiator"},
-				{CorrelationID: "9007199254740993"},
+				{CorrelationID: "9007199254740993", Flags: 2},
 			},
 			ResponderFrames: []noiseFrameVector{
 				{CorrelationID: "5", Plaintext: "from the responder"},
@@ -1372,15 +1373,16 @@ func vectorEntropy(t *testing.T, v noiseEntropyVector) entropy {
 	}
 }
 
-func vectorFrameAssociatedData(t *testing.T, channelID string, frame noiseFrameVector) []byte {
+// sealVectorFrame encrypts a frame as channelwire.SealChannelMessage does, which
+// this package cannot import.
+func sealVectorFrame(t *testing.T, sender *Session, channelID string, frame noiseFrameVector) []byte {
 	t.Helper()
 	correlationID, err := strconv.ParseUint(frame.CorrelationID, 10, 64)
 	require.NoError(t, err)
-	ad := make([]byte, 12+len(channelID))
-	binary.BigEndian.PutUint64(ad[:8], correlationID)
-	binary.BigEndian.PutUint32(ad[8:12], frame.Flags)
-	copy(ad[12:], channelID)
-	return ad
+	ad := append(binary.BigEndian.AppendUint32(nil, frame.Flags), channelID...)
+	ciphertext, err := sender.Encrypt(ad, append(binary.BigEndian.AppendUint64(nil, correlationID), frame.Plaintext...))
+	require.NoError(t, err)
+	return ciphertext
 }
 
 func replayHandshakeVector(t *testing.T, v noiseHandshakeVector) noiseHandshakeVector {
@@ -1412,9 +1414,7 @@ func replayHandshakeVector(t *testing.T, v noiseHandshakeVector) noiseHandshakeV
 		frames = slices.Clone(frames)
 		for i := range frames {
 			frame := &frames[i]
-			ciphertext, err := sender.Encrypt(vectorFrameAssociatedData(t, v.ChannelID, *frame), []byte(frame.Plaintext))
-			require.NoError(t, err)
-			frame.CiphertextHex = hex.EncodeToString(ciphertext)
+			frame.CiphertextHex = hex.EncodeToString(sealVectorFrame(t, sender, v.ChannelID, *frame))
 		}
 		return frames
 	}

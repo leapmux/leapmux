@@ -302,7 +302,6 @@ export class ChannelSessionClient {
     this.post(worker, {
       type: 'inbound',
       channelId,
-      correlationId: msg.correlationId,
       flags: msg.flags,
       ciphertext,
     }, [ciphertext.buffer])

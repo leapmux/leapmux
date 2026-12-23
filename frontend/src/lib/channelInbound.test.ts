@@ -56,7 +56,6 @@ function frame(flags: ChannelMessageFlags, channelId = 'ch-1') {
   return create(ChannelMessageSchema, {
     channelId,
     ciphertext: new Uint8Array([1, 2, 3]),
-    correlationId: 4n,
     flags,
   })
 }

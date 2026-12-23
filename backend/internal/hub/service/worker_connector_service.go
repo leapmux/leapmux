@@ -1014,7 +1014,6 @@ func (s *WorkerConnectorService) processWorkerMessage(
 				slog.Warn("channel relay: terminal worker-to-frontend failure",
 					"worker_id", workerID,
 					"channel_id", chMsg.GetChannelId(),
-					"correlation_id", chMsg.GetCorrelationId(),
 					"error", err,
 				)
 				s.closeWorkerChannel(conn, workerID, connID, chMsg.GetChannelId())
@@ -1024,7 +1023,6 @@ func (s *WorkerConnectorService) processWorkerMessage(
 			slog.Debug("relaying channel message from worker",
 				"worker_id", workerID,
 				"channel_id", chMsg.GetChannelId(),
-				"correlation_id", chMsg.GetCorrelationId(),
 			)
 		}
 		return nil

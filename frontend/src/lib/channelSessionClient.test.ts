@@ -440,7 +440,6 @@ describe('ChannelSessionClient transfers', () => {
     const framed = frameBytes(toBinary(ChannelMessageSchema, create(ChannelMessageSchema, {
       channelId: 'ch-1',
       ciphertext: new Uint8Array([9, 9, 9]),
-      correlationId: 4n,
       flags: ChannelMessageFlags.MORE,
     })))
     const unframed = unframeBytes(framed)
@@ -454,7 +453,6 @@ describe('ChannelSessionClient transfers', () => {
     expect(command).toMatchObject({
       type: 'inbound',
       channelId: 'ch-1',
-      correlationId: 4n,
       flags: ChannelMessageFlags.MORE,
     })
     expect(transfer).toEqual([framed.buffer])
@@ -466,7 +464,7 @@ describe('ChannelSessionClient transfers', () => {
     const shared = new Uint8Array(new SharedArrayBuffer(3))
     shared.set([7, 8, 9])
 
-    h.client.forwardInbound('ch-1', create(ChannelMessageSchema, { channelId: 'ch-1', ciphertext: shared, correlationId: 4n }))
+    h.client.forwardInbound('ch-1', create(ChannelMessageSchema, { channelId: 'ch-1', ciphertext: shared }))
 
     const { command, transfer } = h.ports[0]!.posted.at(-1)!
     const ciphertext = (command as Extract<SessionCommand, { type: 'inbound' }>).ciphertext

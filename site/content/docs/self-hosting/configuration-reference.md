@@ -107,7 +107,7 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
 | `timeouts` | `agent_startup_seconds` | `300` | From `1` to `86400`. The longest start of an agent. |
 | `limits` | `max_connections_per_user` | `32` | `0` for no limit, or at least `4`. |
 | `limits` | `max_workers_per_user` | `64` | `0` for no limit. |
-| `max_message_size_bytes` | | `16777216` (16 MiB) | From `65519` to `67108864` (64 MiB). Applies after a restart. |
+| `max_message_size_bytes` | | `16777216` (16 MiB) | From `65511` to `67108864` (64 MiB). Applies after a restart. |
 | `queue_budget` | `relay_bytes` | `0` | `0` for automatic, or from 4 MiB to 8 GiB. Applies after a restart. |
 | `queue_budget` | `worker_bytes` | `0` | `0` for automatic, or from 4 MiB to 8 GiB. Applies after a restart. |
 | `queue_budget` | `userevents_bytes` | `0` | `0` for automatic, or from about 32 MiB to 8 GiB. Applies after a restart. |
@@ -221,7 +221,7 @@ These options control the browser of the browser tabs. [Browser Support on a Wor
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Hub setting `timeouts` | The longest start of an agent. `0` means the default. |
 | `api_timeout` | `--api-timeout` | `10s` | Hub setting `timeouts` | The longest wait for the answer of an agent to one request. `0` means the default. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Yes | How many agents start at the same time after a restart of the Worker. `0` means 4, or the number of CPUs when that is lower. |
-| `max_message_size` | `--max-message-size` | `0` | Hub setting `max_message_size_bytes` | The largest message in bytes, from `65519` to `67108864`. `0` means 16 MiB. The lower value of the Hub and the Worker applies. |
+| `max_message_size` | `--max-message-size` | `0` | Hub setting `max_message_size_bytes` | The largest message in bytes, from `65511` to `67108864`. `0` means 16 MiB. The lower value of the Hub and the Worker applies. |
 | `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Yes | How many large messages one channel can receive in parts at the same time. `0` means 4. The Hub sends only one at a time, so you do not need to change it. |
 
 ### Worker SQLite options

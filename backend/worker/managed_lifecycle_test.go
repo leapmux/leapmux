@@ -269,12 +269,12 @@ func callManagedTestRPC(ctx context.Context, stream *fakehubtest.Stream, session
 		if frame == nil {
 			continue
 		}
-		if frame.GetChannelId() != channelID || frame.GetCorrelationId() != seq {
-			return fmt.Errorf("unexpected test channel reply")
-		}
-		plaintext, err := channelwire.OpenChannelMessage(session, frame)
+		correlationID, plaintext, err := channelwire.OpenChannelMessage(session, frame)
 		if err != nil {
 			return err
+		}
+		if frame.GetChannelId() != channelID || correlationID != seq {
+			return fmt.Errorf("unexpected test channel reply")
 		}
 		var message v1.InnerMessage
 		if err := proto.Unmarshal(plaintext, &message); err != nil {

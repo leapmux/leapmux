@@ -1392,8 +1392,7 @@ func (ch *Channel) recvLoop() {
 			logging.FromContext(ch.ctx).Debug("tunnel channel received close frame", "channel_id", ch.channelID)
 			return
 		}
-		correlationID := chMsg.GetCorrelationId()
-		plaintext, decErr := channelwire.OpenChannelMessage(ch.session, chMsg)
+		correlationID, plaintext, decErr := channelwire.OpenChannelMessage(ch.session, chMsg)
 		if decErr != nil {
 			logging.FromContext(ch.ctx).Error("tunnel channel decrypt error", "channel_id", ch.channelID, "error", decErr)
 			return

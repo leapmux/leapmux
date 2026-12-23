@@ -143,7 +143,6 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	h.channelMgr.BindUser(user.ID.String(), connID, func(msg *leapmuxv1.ChannelMessage) error {
 		slog.Debug("relaying channel message to frontend",
 			"channel_id", msg.GetChannelId(),
-			"correlation_id", msg.GetCorrelationId(),
 		)
 		return writer.enqueue(msg)
 	}, cancel)
@@ -295,31 +294,12 @@ func (h *ChannelRelayHandler) relayFrontendMessageToWorker(info channelmgr.Chann
 	slog.Debug("relaying channel message from frontend",
 		"worker_id", workerID,
 		"channel_id", channelID,
-		"correlation_id", msg.GetCorrelationId(),
 		"ciphertext_len", len(msg.GetCiphertext()),
 	)
 
-	// An out-of-spec flags value is a protocol violation treated like any
-	// other chunk-tracking failure, not misread as a final chunk (see
-	// channelwire.ChunkContinuation).
-	more, validFlags := channelwire.ChunkContinuation(msg.GetFlags())
-	if !validFlags {
-		slog.Warn("channel relay: out-of-spec channel message flags",
-			"channel_id", channelID,
-			"correlation_id", msg.GetCorrelationId(),
-			"flags", msg.GetFlags(),
-		)
-		return errTerminalChannelRelay
-	}
-	if err := h.channelMgr.ChunkTracker.Track(
-		channelID, "fe2w",
-		msg.GetCorrelationId(),
-		len(msg.GetCiphertext()),
-		more,
-	); err != nil {
+	if err := h.channelMgr.ChunkTracker.Track(channelID, "fe2w", msg.GetFlags(), len(msg.GetCiphertext())); err != nil {
 		slog.Warn("channel relay: chunk validation failed",
 			"channel_id", channelID,
-			"correlation_id", msg.GetCorrelationId(),
 			"error", err,
 		)
 		return errTerminalChannelRelay

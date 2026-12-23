@@ -431,12 +431,11 @@ for (const scenario of ['accepted', 'refused'] as const) {
         await confirm.click()
         const applies = () => requests(output, mark, 'ApplyWorkerLifecycle')
         await expect.poll(applies).toHaveLength(1)
-        const { channel, correlation } = applies()[0]!
-        await expect.poll(() => replies.hasHeldReply(channel, correlation)).toBe(true)
-        expect(replies.hasHeldReply(`${channel}-other`, correlation)).toBe(false)
-        expect(replies.hasHeldReply(channel, correlation + 1n)).toBe(false)
-        await replies.disconnect({ channel, correlation })
-        expect(replies.hasHeldReply(channel, correlation)).toBe(false)
+        const { channel } = applies()[0]!
+        await expect.poll(() => replies.hasHeldReply(channel)).toBe(true)
+        expect(replies.hasHeldReply(`${channel}-other`)).toBe(false)
+        await replies.disconnect({ channel })
+        expect(replies.hasHeldReply(channel)).toBe(false)
         await expect.poll(() => requests(output, mark, 'GetWorkerSystemInfo').some(r => r.channel !== channel)).toBe(true)
         if (scenario === 'refused') {
           expect(worker.status()).toEqual(before)

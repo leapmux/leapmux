@@ -336,7 +336,7 @@ export function createChannelSessionEndpoint(
       case 'inbound': {
         const ch = sessions.get(command.channelId)
         if (ch !== undefined)
-          inbound.handleInbound(ch, command.correlationId, command.flags, command.ciphertext)
+          inbound.handleInbound(ch, command.flags, command.ciphertext)
         return
       }
       case 'ensureReady':

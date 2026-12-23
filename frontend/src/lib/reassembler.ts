@@ -9,7 +9,7 @@
 // The wire-protocol limits both ends agree on live in contracts/wire.json,
 // generated into ~/generated/contracts/wire (this side) and
 // backend/generated/contracts (Go); consumers import them there. The
-// derivations (MAX_CHUNK_SIZE = ciphertext - auth tag;
+// derivations (MAX_CHUNK_SIZE = ciphertext - auth tag - correlation id;
 // DEFAULT_MAX_REASSEMBLED_MESSAGE_SIZE = payload + headroom) are computed by
 // the GENERATOR, so neither language re-derives them and they cannot drift
 // per side.

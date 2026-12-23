@@ -83,11 +83,8 @@ export interface SendCommand { type: 'send', channelId: string, correlationId: n
 /** The request or the stream of `correlationId` ended on the main thread. */
 export interface ReleaseCommand { type: 'release', channelId: string, correlationId: number }
 
-/**
- * One inbound frame to decrypt. `correlationId` keeps the wire's uint64, because
- * the worker checks its range after the decrypt.
- */
-export interface InboundCommand { type: 'inbound', channelId: string, correlationId: bigint, flags: ChannelMessageFlags, ciphertext: Uint8Array }
+/** One inbound frame to decrypt. */
+export interface InboundCommand { type: 'inbound', channelId: string, flags: ChannelMessageFlags, ciphertext: Uint8Array }
 
 /**
  * Close the session past its hard ceiling, or rekey it when a rekey is due, then

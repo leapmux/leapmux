@@ -131,7 +131,7 @@ func TestStreamOverflowReportsAnErrorBeforeCancellationEndsTheStream(t *testing.
 // envelope, whichever kind it is.
 func decryptInnerMessage(t *testing.T, session *noiseutil.Session, message *leapmuxv1.ConnectRequest) *leapmuxv1.InnerMessage {
 	t.Helper()
-	plaintext, _ := decryptChannelMessage(t, session, message)
+	_, plaintext := decryptChannelMessage(t, session, message)
 	var envelope leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plaintext, &envelope))
 	return &envelope
@@ -170,8 +170,10 @@ func TestDispatchAsync_RefusesAStreamItCannotPrepareWithAStreamErrorFrame(t *tes
 
 	messages := sender.waitForMessages(1)
 	require.Len(t, messages, 1)
-	assert.Equal(t, uint64(7), messages[0].GetChannelMessageResp().GetCorrelationId())
-	envelope := decryptInnerMessage(t, session, messages[0])
+	correlationID, plaintext := decryptChannelMessage(t, session, messages[0])
+	assert.Equal(t, uint64(7), correlationID)
+	envelope := &leapmuxv1.InnerMessage{}
+	require.NoError(t, proto.Unmarshal(plaintext, envelope))
 	require.Nil(t, envelope.GetResponse(), "a unary error on a stream id carries no End frame")
 	frame := envelope.GetStream()
 	require.NotNil(t, frame, "the refusal must be a stream frame, got %T", envelope.GetKind())

@@ -579,7 +579,7 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 
 	// Decrypt. This must remain sequential in the receive loop because
 	// the receive cipher state tracks a nonce counter.
-	decrypted, err := channelwire.OpenChannelMessage(sess.Session, msg)
+	requestID, decrypted, err := channelwire.OpenChannelMessage(sess.Session, msg)
 	if err != nil {
 		if sess.ctx.Err() != nil {
 			return
@@ -594,9 +594,8 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 		return
 	}
 
-	requestID := msg.GetCorrelationId()
 	// The flags read runs AFTER the decrypt so a dropped frame still advances
-	// the receive nonce; an out-of-spec value (e.g. MORE|CLOSE combined) is a
+	// the receive nonce; an out-of-spec value is a
 	// protocol violation dropped here rather than misread as a chunk boundary
 	// (see channelwire.ChunkContinuation).
 	more, validFlags := channelwire.ChunkContinuation(msg.GetFlags())

@@ -275,13 +275,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "lengthPrefixBytes"
+        "lengthPrefixBytes",
+        "correlationIdBytes"
       ],
       "properties": {
         "lengthPrefixBytes": {
           "type": "integer",
           "const": 4,
           "description": "Pinned to 4: both framers (Go WriteFramedBytes/ReadFramedBytes, TS frameBytes/unframeBytes) write a big-endian uint32. The constant documents the width; it does not parameterize it."
+        },
+        "correlationIdBytes": {
+          "type": "integer",
+          "const": 8,
+          "description": "Pinned to 8: the plaintext of each channel frame starts with the correlation id as a big-endian uint64. It is inside the ciphertext, so the Hub cannot read it, and a chunk is shorter by this much."
         }
       }
     }

@@ -1,5 +1,5 @@
 {
-  "_readme": "Single source of truth for the channel-wire transport limits and the Noise key and signature sizes, which the Go hub/worker/CLI (backend/channelwire, backend/internal/noise) and the TypeScript browser client (frontend/src/lib) both compile in. task generate-contracts emits true constants into backend/generated/contracts/wire.go and frontend/src/generated/contracts/wire.ts; the derived values (maxPlaintextPerChunkBytes, maxReassembledMessageSizeBytes, sessionKeyHardCeilingMs) are computed by the generator, not re-derived per language. Retuning any number here is a one-file change that reddens neither side's build -- there is nothing left to drift.",
+  "_readme": "Single source of truth for the channel-wire transport limits and the Noise key and signature sizes, which the Go hub/worker/CLI (backend/channelwire, backend/internal/noise) and the TypeScript browser client (frontend/src/lib) both compile in. task generate-contracts emits true constants into backend/generated/contracts/wire.go and frontend/src/generated/contracts/wire.ts; the derived values (maxFramePlaintextBytes, maxPlaintextPerChunkBytes, maxReassembledMessageSizeBytes, sessionKeyHardCeilingMs) are computed by the generator, not re-derived per language. Retuning any number here is a one-file change that reddens neither side's build -- there is nothing left to drift.",
   "noiseAeadTagSizeBytes": 16,
   "maxCiphertextForChunkBytes": 65535,
   "maxMessageSizeBytes": 16777216,
@@ -50,6 +50,7 @@
     "handshakeSignatureLabel": "leapmux.channel.handshake.signature.v2"
   },
   "framing": {
-    "lengthPrefixBytes": 4
+    "lengthPrefixBytes": 4,
+    "correlationIdBytes": 8
   }
 }

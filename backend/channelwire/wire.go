@@ -243,39 +243,41 @@ type FrameOpener interface {
 
 // FrameAssociatedData binds every ChannelMessage field except the ciphertext
 // to the frame's AEAD tag.
-func FrameAssociatedData(channelID string, correlationID uint64, flags leapmuxv1.ChannelMessageFlags) []byte {
-	ad := make([]byte, 12+len(channelID))
-	binary.BigEndian.PutUint64(ad[:8], correlationID)
-	binary.BigEndian.PutUint32(ad[8:12], uint32(flags))
-	copy(ad[12:], channelID)
+func FrameAssociatedData(channelID string, flags leapmuxv1.ChannelMessageFlags) []byte {
+	ad := make([]byte, 4+len(channelID))
+	binary.BigEndian.PutUint32(ad[:4], uint32(flags))
+	copy(ad[4:], channelID)
 	return ad
 }
 
-// SealChannelMessage encrypts one chunk and builds its envelope from the same
-// values that form the associated data.
-func SealChannelMessage(session FrameSealer, channelID string, correlationID uint64, flags leapmuxv1.ChannelMessageFlags, plaintext []byte) (*leapmuxv1.ChannelMessage, error) {
-	ciphertext, err := session.Encrypt(FrameAssociatedData(channelID, correlationID, flags), plaintext)
+// SealChannelMessage encrypts the correlation ID with one chunk, and builds the
+// envelope from the same values that form the associated data.
+func SealChannelMessage(session FrameSealer, channelID string, correlationID uint64, flags leapmuxv1.ChannelMessageFlags, chunk []byte) (*leapmuxv1.ChannelMessage, error) {
+	plaintext := make([]byte, contracts.CorrelationIDBytes, contracts.CorrelationIDBytes+len(chunk))
+	binary.BigEndian.PutUint64(plaintext, correlationID)
+	ciphertext, err := session.Encrypt(FrameAssociatedData(channelID, flags), append(plaintext, chunk...))
 	if err != nil {
 		return nil, err
 	}
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:     channelID,
-		CorrelationId: correlationID,
-		Flags:         flags,
-		Ciphertext:    ciphertext,
-	}, nil
+	return &leapmuxv1.ChannelMessage{ChannelId: channelID, Flags: flags, Ciphertext: ciphertext}, nil
 }
 
-// OpenChannelMessage authenticates and decrypts one received frame.
-func OpenChannelMessage(session FrameOpener, msg *leapmuxv1.ChannelMessage) ([]byte, error) {
-	ad := FrameAssociatedData(msg.GetChannelId(), msg.GetCorrelationId(), msg.GetFlags())
-	return session.Decrypt(ad, msg.GetCiphertext())
+// OpenChannelMessage authenticates and decrypts one received frame, and returns
+// its correlation ID and its chunk.
+func OpenChannelMessage(session FrameOpener, msg *leapmuxv1.ChannelMessage) (correlationID uint64, chunk []byte, err error) {
+	plaintext, err := session.Decrypt(FrameAssociatedData(msg.GetChannelId(), msg.GetFlags()), msg.GetCiphertext())
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(plaintext) < contracts.CorrelationIDBytes {
+		return 0, nil, fmt.Errorf("the frame holds %d bytes and no complete correlation ID", len(plaintext))
+	}
+	return binary.BigEndian.Uint64(plaintext), plaintext[contracts.CorrelationIDBytes:], nil
 }
 
 // IsCloseNotification reports whether a frame has the complete close sentinel shape.
 func IsCloseNotification(msg *leapmuxv1.ChannelMessage) bool {
-	return msg.GetFlags() == leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_CLOSE &&
-		msg.GetCorrelationId() == 0 && len(msg.GetCiphertext()) == 0
+	return msg.GetFlags() == leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_CLOSE && len(msg.GetCiphertext()) == 0
 }
 
 // CloseNotification builds the unauthenticated close sentinel. It carries no
@@ -533,14 +535,16 @@ func ReadProtoFrame(ctx context.Context, ws *websocket.Conn, msg proto.Message) 
 	return nil
 }
 
-// ChunkContinuation classifies flags on an encrypted data frame. MORE starts
-// or continues a chunked message. UNSPECIFIED finishes it. Callers handle the
+// ChunkContinuation classifies flags on an encrypted data frame for a receiver
+// that knows its correlation ID. MORE starts or continues a chunked message.
+// LAST finishes it, and UNSPECIFIED is a complete message. Callers handle the
 // separate close sentinel before classifying data flags.
 func ChunkContinuation(flags leapmuxv1.ChannelMessageFlags) (more, valid bool) {
 	switch flags {
 	case leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE:
 		return true, true
-	case leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED:
+	case leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED,
+		leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST:
 		return false, true
 	default:
 		return false, false
@@ -554,8 +558,8 @@ func WriteChannelMessage(ctx context.Context, ws *websocket.Conn, msg *leapmuxv1
 }
 
 // SendChannelFrames splits plaintext into contracts.MaxPlaintextPerChunk-sized chunks and
-// hands each to sendChunk in order, with the MORE flag set on every chunk but
-// the last.
+// hands each to sendChunk in order. A message of one chunk has no flag. In a
+// longer message, every chunk has MORE, and the last one has LAST.
 //
 // sendChunk owns the per-chunk encrypt + ChannelMessage build + write as ONE
 // step. That pairing is not a convenience: noiseutil.CipherState.Encrypt uses an
@@ -579,8 +583,11 @@ func SendChannelFrames(plaintext []byte, sendChunk func(chunk []byte, flags leap
 			end, more = len(plaintext), false
 		}
 		flags := leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED
-		if more {
+		switch {
+		case more:
 			flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE
+		case offset > 0:
+			flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
 		}
 		if err := sendChunk(plaintext[offset:end], flags); err != nil {
 			return err

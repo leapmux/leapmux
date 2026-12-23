@@ -54,13 +54,14 @@ export class ChannelSessionInbound {
   constructor(private readonly deps: ChannelSessionInboundDeps) {}
 
   /** Decrypt one inbound frame of `ch`, and act on the message that it completes. */
-  handleInbound(ch: SessionChannel, correlationId: bigint, flags: ChannelMessageFlags, ciphertext: Uint8Array): void {
+  handleInbound(ch: SessionChannel, flags: ChannelMessageFlags, ciphertext: Uint8Array): void {
     if (ch.ended)
       return
 
+    let correlationId: bigint
     let decrypted: Uint8Array
     try {
-      decrypted = this.deps.session.decrypt(ch, correlationId, flags, ciphertext)
+      ({ correlationId, chunk: decrypted } = this.deps.session.decrypt(ch, flags, ciphertext))
     }
     catch (err) {
       log.error('Failed to decrypt channel message, closing channel', { channel_id: ch.channelId, error: err })
@@ -68,8 +69,8 @@ export class ChannelSessionInbound {
       return
     }
 
-    // correlation_id is uint64 on the wire so the id space cannot wrap (see
-    // channel.proto), which protobuf-es surfaces as a bigint. Convert once here
+    // The correlation id is uint64 on the wire so the id space cannot wrap (see
+    // channel.proto), and a bigint here. Convert once here
     // rather than making every request registry, stream listener, and reassembly key
     // a bigint: request ids are allocated as a plain counter and never approach
     // 2^53, where a JS number stops being exact -- at the ~640 ids/sec a saturated
@@ -94,14 +95,13 @@ export class ChannelSessionInbound {
     }
     const id = Number(correlationId)
 
-    // An out-of-spec flags value (e.g. MORE|CLOSE combined, which no
-    // conformant sender emits) is a protocol violation dropped here rather
+    // An out-of-spec flags value, which no conformant sender emits, is a protocol violation dropped here rather
     // than misread as "final chunk" -- which would hand a truncated assembly
     // to the InnerMessage decoder. Mirrors the Go receivers
     // (channelwire.ChunkContinuation); the main thread handles CLOSE and never
     // forwards it. Runs after the decrypt so the drop does not desync the
     // receive nonce.
-    if (flags !== ChannelMessageFlags.UNSPECIFIED && flags !== ChannelMessageFlags.MORE) {
+    if (flags !== ChannelMessageFlags.UNSPECIFIED && flags !== ChannelMessageFlags.MORE && flags !== ChannelMessageFlags.LAST) {
       log.warn('dropping channel message with out-of-spec flags', {
         channel_id: ch.channelId,
         correlation_id: id,

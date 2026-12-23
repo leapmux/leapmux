@@ -172,26 +172,35 @@ message ChannelCloseNotification {
 
 // ChannelMessageFlags controls chunking and close semantics for channel messages.
 enum ChannelMessageFlags {
-  CHANNEL_MESSAGE_FLAGS_UNSPECIFIED = 0; // Final chunk (or single non-chunked message)
-  CHANNEL_MESSAGE_FLAGS_MORE = 1;        // More chunks follow for this logical message
-  CHANNEL_MESSAGE_FLAGS_CLOSE = 2;       // Channel close sentinel
+  CHANNEL_MESSAGE_FLAGS_UNSPECIFIED = 0; // A complete message in one frame
+  CHANNEL_MESSAGE_FLAGS_MORE = 1;        // A chunk of a message; more chunks follow
+  CHANNEL_MESSAGE_FLAGS_LAST = 2;        // The last chunk of a message that MORE started
+  CHANNEL_MESSAGE_FLAGS_CLOSE = 3;       // Channel close sentinel
 }
 
-// ChannelMessage is the outer envelope for all encrypted channel traffic.
-// Hub reads only the channel_id for routing; ciphertext is opaque.
+// ChannelMessage is the outer envelope for all encrypted channel traffic. The
+// Hub reads channel_id to route the frame, and flags to limit the size of a
+// chunked message. The ciphertext is opaque to it.
+//
+// The plaintext of a frame starts with its correlation id, in 8 bytes, big
+// endian. The rest is one chunk of an InnerMessage. The id is inside the
+// ciphertext, so the Hub cannot tell which response answers which request.
+//
+// LAST exists for the Hub: a complete message of another id can go out between
+// two chunks, and without the id the Hub could not tell it from the last chunk.
+//
+// The id has 64 bits so that the id space cannot wrap. A correct client never
+// reuses a live id, but a 32-bit counter WOULD eventually wrap onto one: a tunnel
+// burns an id per 32 KiB write and per credit grant, and a desktop channel (whose
+// cookie session slides, unlike the 1h bearer-scoped ones) is long-lived and
+// multiplexes every tunnel to a worker. On wrap, a late response for a RETIRED id
+// -- one whose caller timed out and unregistered -- is delivered to whatever
+// request now holds that id, misrouted in a way the duplicate-response guard
+// cannot detect. At 2^64 the wrap is unreachable rather than merely improbable.
 message ChannelMessage {
   string channel_id = 1;
-  // 64-bit so the id space cannot wrap. A correct client never reuses a live id,
-  // but a 32-bit counter WOULD eventually wrap onto one: a tunnel burns an id per
-  // 32 KiB write and per credit grant, and a desktop channel (whose cookie session
-  // slides, unlike the 1h bearer-scoped ones) is long-lived and multiplexes every
-  // tunnel to a worker. On wrap, a late response for a RETIRED id -- one whose
-  // caller timed out and unregistered -- is delivered to whatever request now holds
-  // that id, misrouted in a way the duplicate-response guard cannot detect. At 2^64
-  // the wrap is unreachable rather than merely improbable.
-  uint64 correlation_id = 2;
-  ChannelMessageFlags flags = 3;
-  bytes ciphertext = 4;
+  ChannelMessageFlags flags = 2;
+  bytes ciphertext = 3;
 }
 
 // --- Inner RPC protocol (serialized inside encrypted channel) ---

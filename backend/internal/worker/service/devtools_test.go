@@ -218,9 +218,9 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 		manager.HandleMessage(request)
 		select {
 		case frame := <-frames:
-			require.Equal(t, id, frame.GetCorrelationId())
-			plain, err := channelwire.OpenChannelMessage(initiator, frame)
+			replyID, plain, err := channelwire.OpenChannelMessage(initiator, frame)
 			require.NoError(t, err)
+			require.Equal(t, id, replyID)
 			var envelope pb.InnerMessage
 			require.NoError(t, proto.Unmarshal(plain, &envelope))
 			require.NotNil(t, envelope.GetResponse())

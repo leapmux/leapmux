@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -21,19 +22,29 @@ import (
 	"github.com/leapmux/leapmux/internal/util/memlimit"
 )
 
-func relayTestFrame(correlationID uint64) *leapmuxv1.ChannelMessage {
+// markedCiphertext returns n bytes that start with id, or 8 bytes for a smaller n.
+// Nobody can read the correlation id of a frame without its key, so a test tells
+// the frames apart with this mark.
+func markedCiphertext(id uint64, n int) []byte {
+	return append(binary.BigEndian.AppendUint64(nil, id), make([]byte, max(n-8, 0))...)
+}
+
+// markOf returns the id that markedCiphertext wrote.
+func markOf(msg *leapmuxv1.ChannelMessage) uint64 {
+	return binary.BigEndian.Uint64(msg.GetCiphertext())
+}
+
+func relayTestFrame(id uint64) *leapmuxv1.ChannelMessage {
 	return &leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-1",
-		CorrelationId: correlationID,
-		Ciphertext:    []byte("payload"),
+		ChannelId:  "ch-1",
+		Ciphertext: markedCiphertext(id, 0),
 	}
 }
 
-func relayFrameOfSize(correlationID uint64, n int) *leapmuxv1.ChannelMessage {
+func relayFrameOfSize(id uint64, n int) *leapmuxv1.ChannelMessage {
 	return &leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-1",
-		CorrelationId: correlationID,
-		Ciphertext:    make([]byte, n),
+		ChannelId:  "ch-1",
+		Ciphertext: markedCiphertext(id, n),
 	}
 }
 
@@ -275,7 +286,7 @@ func TestRelayWriter_ShedsTheOverflowingChannelAndKeepsTheConnection(t *testing.
 	default:
 	}
 
-	require.NoError(t, w.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-2", CorrelationId: 1, Ciphertext: []byte("reply")}),
+	require.NoError(t, w.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-2", Ciphertext: []byte("reply")}),
 		"another channel of the connection must still be served")
 	assert.Equal(t, []string{"ch-1"}, sheds.waitFor(t, 1), "the owner is told to close the shed channel")
 
@@ -299,7 +310,7 @@ func TestRelayWriter_DisconnectsAClientWhoseBacklogHasNoChannel(t *testing.T) {
 	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", "conn-1")
 	var err error
 	for i := 0; err == nil && i < 64; i++ {
-		err = w.enqueue(&leapmuxv1.ChannelMessage{CorrelationId: uint64(i), Ciphertext: make([]byte, 1<<20)})
+		err = w.enqueue(&leapmuxv1.ChannelMessage{Ciphertext: make([]byte, 1<<20)})
 	}
 
 	require.ErrorIs(t, err, errRelayWriterClosed)
@@ -455,7 +466,7 @@ func TestRelayWriter_PreservesFrameOrder(t *testing.T) {
 	for i := 0; i < frames; i++ {
 		select {
 		case got := <-received:
-			require.Equal(t, uint64(i), got.GetCorrelationId(), "frames must arrive in enqueue order")
+			require.Equal(t, uint64(i), markOf(got), "frames must arrive in enqueue order")
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d of %d frames arrived", i, frames)
 		}
@@ -595,7 +606,7 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 		gate:             gate,
 	})
 	reply := func(id uint64) *leapmuxv1.ChannelMessage {
-		return &leapmuxv1.ChannelMessage{ChannelId: "ch-2", CorrelationId: id, Ciphertext: []byte("reply")}
+		return &leapmuxv1.ChannelMessage{ChannelId: "ch-2", Ciphertext: markedCiphertext(id, 0)}
 	}
 
 	// The drain takes the first frame and waits at the gate, so every later
@@ -612,7 +623,7 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 	for i := uint64(1); err == nil && i < 1000; i++ {
 		require.NoError(t, writer.enqueue(reply(i)))
 		last = i
-		err = writer.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: i, Ciphertext: make([]byte, 60<<10)})
+		err = writer.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", Ciphertext: make([]byte, 60<<10)})
 	}
 	require.ErrorIs(t, err, errRelayChannelShed)
 	select {
@@ -634,8 +645,8 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 		case msg := <-received:
 			switch msg.GetChannelId() {
 			case "ch-2":
-				replies = append(replies, msg.GetCorrelationId())
-				done = msg.GetCorrelationId() == after
+				replies = append(replies, markOf(msg))
+				done = markOf(msg) == after
 			case "ch-1":
 				require.True(t, channelwire.IsCloseNotification(msg),
 					"no data frame of the shed channel may reach the frontend")

@@ -27,13 +27,13 @@ const (
 )
 
 // laneFrame builds a frame of lane whose charge is laneFrameCharge. The
-// correlation id tells frames apart when a test checks the order.
+// id tells frames apart when a test checks the order.
 func laneFrame(lane string, id uint64) *leapmuxv1.ChannelMessage {
 	return laneFrameOfSize(lane, id, laneFrameCiphertext)
 }
 
 func laneFrameOfSize(lane string, id uint64, ciphertext int) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{ChannelId: lane, CorrelationId: id, Ciphertext: make([]byte, ciphertext)}
+	return &leapmuxv1.ChannelMessage{ChannelId: lane, Ciphertext: markedCiphertext(id, ciphertext)}
 }
 
 // laneShed is one OnLaneShed call.
@@ -107,7 +107,7 @@ func enqueueN(t *testing.T, w *Writer[*leapmuxv1.ChannelMessage], lane string, n
 	}
 }
 
-// drainLanes pops every queued frame and returns its lane and correlation id,
+// drainLanes pops every queued frame and returns its lane and id,
 // in the order the drain would write them.
 func drainLanes(w *Writer[*leapmuxv1.ChannelMessage]) []string {
 	var order []string
@@ -116,7 +116,7 @@ func drainLanes(w *Writer[*leapmuxv1.ChannelMessage]) []string {
 		if !ok {
 			return order
 		}
-		order = append(order, fmt.Sprintf("%s/%d", msg.GetChannelId(), msg.GetCorrelationId()))
+		order = append(order, fmt.Sprintf("%s/%d", msg.GetChannelId(), markOf(msg)))
 	}
 }
 
@@ -333,7 +333,7 @@ func TestWriterLaneShedNeverRemovesControlFrames(t *testing.T) {
 	cfg.Write = func(_ context.Context, msg *leapmuxv1.ChannelMessage) error {
 		mu.Lock()
 		defer mu.Unlock()
-		written = append(written, fmt.Sprintf("%s/%d", msg.GetChannelId(), msg.GetCorrelationId()))
+		written = append(written, fmt.Sprintf("%s/%d", msg.GetChannelId(), markOf(msg)))
 		return nil
 	}
 	w := newWriter(context.Background(), cfg)

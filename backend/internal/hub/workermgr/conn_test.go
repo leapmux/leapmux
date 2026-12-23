@@ -2,6 +2,7 @@ package workermgr
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync"
@@ -117,11 +118,23 @@ func TestConnOverBudgetWithoutAChannelFencesAndCancels(t *testing.T) {
 // channel.
 func ignoreChannelShed(string) {}
 
+// markedCiphertext returns n bytes that start with id, or 8 bytes for a smaller n.
+// Nobody can read the correlation id of a frame without its key, so a test tells
+// the frames apart with this mark.
+func markedCiphertext(id uint64, n int) []byte {
+	return append(binary.BigEndian.AppendUint64(nil, id), make([]byte, max(n-8, 0))...)
+}
+
+// markOf returns the id that markedCiphertext wrote.
+func markOf(msg *leapmuxv1.ChannelMessage) uint64 {
+	return binary.BigEndian.Uint64(msg.GetCiphertext())
+}
+
 // channelFrame is a data frame of channelID with n bytes of ciphertext.
 func channelFrame(channelID string, id uint64, n int) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: channelID, CorrelationId: id, Ciphertext: make([]byte, n)},
+			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: channelID, Ciphertext: markedCiphertext(id, n)},
 		},
 	}
 }
@@ -492,7 +505,7 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 		Write: func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
 			<-gate
 			mu.Lock()
-			wrote = append(wrote, int(msg.GetChannelMessage().GetCorrelationId()))
+			wrote = append(wrote, int(markOf(msg.GetChannelMessage())))
 			mu.Unlock()
 			return nil
 		},
@@ -914,7 +927,7 @@ func TestSendPumpRePanicsConcurrentDrain(t *testing.T) {
 func channelMsg(id uint64) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{CorrelationId: id},
+			ChannelMessage: &leapmuxv1.ChannelMessage{Ciphertext: markedCiphertext(id, 0)},
 		},
 	}
 }

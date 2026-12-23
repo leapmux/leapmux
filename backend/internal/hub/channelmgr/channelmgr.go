@@ -1108,16 +1108,7 @@ func (m *Manager) RelayWorkerMessage(msg *leapmuxv1.ChannelMessage, workerID str
 	sender := m.getConnSender(ch.UserID, connID)
 	m.mu.RUnlock()
 
-	// An out-of-spec flags value is a protocol violation refused like any
-	// other chunk-tracking failure, not misread as a final chunk (see
-	// channelwire.ChunkContinuation).
-	more, validFlags := channelwire.ChunkContinuation(msg.GetFlags())
-	if !validFlags {
-		return true, connID, fmt.Errorf("out-of-spec channel message flags: %d", msg.GetFlags())
-	}
-	if err := m.ChunkTracker.Track(
-		msg.GetChannelId(), "w2fe", msg.GetCorrelationId(), len(msg.GetCiphertext()), more,
-	); err != nil {
+	if err := m.ChunkTracker.Track(msg.GetChannelId(), "w2fe", msg.GetFlags(), len(msg.GetCiphertext())); err != nil {
 		return true, connID, err
 	}
 	if sender == nil {

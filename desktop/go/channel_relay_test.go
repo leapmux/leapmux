@@ -118,7 +118,7 @@ func TestChannelRelayPreservesAbnormalCloseDetails(t *testing.T) {
 // cannot read is still relayed, with no id, so the shell treats it as a frame
 // of no channel rather than as a frame of a wrong one.
 func TestChannelRelayReadLoopReadsEachFrameChannel(t *testing.T) {
-	payload, err := proto.Marshal(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: 1, Ciphertext: []byte("ciphertext")})
+	payload, err := proto.Marshal(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", Ciphertext: []byte("ciphertext")})
 	require.NoError(t, err)
 	framed := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
 	framed = append(framed, payload...)

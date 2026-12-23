@@ -54,7 +54,7 @@ func newEncryptedNotificationTransport(t *testing.T) *encryptedNotificationTrans
 		if initiator == nil {
 			return fmt.Errorf("the encrypted channel has no initiator session")
 		}
-		plain, err := channelwire.OpenChannelMessage(initiator, frame)
+		_, plain, err := channelwire.OpenChannelMessage(initiator, frame)
 		if err != nil {
 			return err
 		}

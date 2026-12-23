@@ -6,7 +6,7 @@
  * Encode lives next to decode so a framing change cannot desync send vs receive.
  */
 
-import { LENGTH_PREFIX_BYTES } from '~/generated/contracts/wire'
+import { CORRELATION_ID_BYTES, LENGTH_PREFIX_BYTES } from '~/generated/contracts/wire'
 
 const textEncoder = new TextEncoder()
 
@@ -19,14 +19,33 @@ export function frameBytes(payload: Uint8Array): Uint8Array {
 }
 
 /** Bind the complete ChannelMessage envelope except its ciphertext. */
-export function frameAssociatedData(channelId: string, correlationId: bigint, flags: number): Uint8Array {
+export function frameAssociatedData(channelId: string, flags: number): Uint8Array {
   const channel = textEncoder.encode(channelId)
-  const out = new Uint8Array(12 + channel.length)
-  const view = new DataView(out.buffer)
-  view.setBigUint64(0, correlationId)
-  view.setUint32(8, flags)
-  out.set(channel, 12)
+  const out = new Uint8Array(4 + channel.length)
+  new DataView(out.buffer).setUint32(0, flags)
+  out.set(channel, 4)
   return out
+}
+
+/**
+ * The plaintext of one channel frame: the correlation id, and then the chunk. The
+ * id is inside the ciphertext, so the Hub cannot pair a request with its response.
+ */
+export function framePlaintext(correlationId: bigint, chunk: Uint8Array): Uint8Array {
+  const out = new Uint8Array(CORRELATION_ID_BYTES + chunk.length)
+  new DataView(out.buffer).setBigUint64(0, correlationId)
+  out.set(chunk, CORRELATION_ID_BYTES)
+  return out
+}
+
+/** The reverse of framePlaintext. Throws when the plaintext holds no complete id. */
+export function splitFramePlaintext(plaintext: Uint8Array): { correlationId: bigint, chunk: Uint8Array } {
+  if (plaintext.length < CORRELATION_ID_BYTES)
+    throw new Error(`the frame holds ${plaintext.length} bytes and no complete correlation id`)
+  return {
+    correlationId: new DataView(plaintext.buffer, plaintext.byteOffset).getBigUint64(0),
+    chunk: plaintext.subarray(CORRELATION_ID_BYTES),
+  }
 }
 
 export type UnframeFailure

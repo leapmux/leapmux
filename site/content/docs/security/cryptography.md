@@ -56,7 +56,13 @@ The handshake hash covers these values, so a change to one of them makes the han
 - The three static public keys of the Worker
 - Every handshake message
 
-The Worker signs this hash in a separate signature domain. The client verifies the signature before it uses the session. Every later frame authenticates its channel ID, its correlation ID, and its flags.
+The Worker signs this hash in a separate signature domain. The client verifies the signature before it uses the session. Every later frame authenticates its channel ID and its flags.
+
+### What a frame shows
+
+The Hub reads two parts of each frame: the channel ID, and a flag that marks the parts of a split message. It needs them to forward the frame and to limit the size of a message.
+
+The correlation ID, which connects a request with its response, is inside the encrypted part. The Hub therefore cannot see which response belongs to which request. It still sees the size and the time of each frame.
 
 ### Mode
 
@@ -72,7 +78,7 @@ The handshake does not authenticate the client. The Hub authenticates the caller
 
 | Property | Value | Effect |
 | --- | --- | --- |
-| Plaintext in one frame | 65,519 bytes | LeapMux splits a larger message into several frames. |
+| Message bytes in one frame | 65,511 bytes | LeapMux splits a larger message into several frames. |
 | Messages with one key, soft limit | 2³¹ − 1 | The client replaces the key. |
 | Messages with one key, hard limit | 2³² − 1 | Encryption and decryption fail. |
 | Age of a key | 1 hour | The client replaces the key. |

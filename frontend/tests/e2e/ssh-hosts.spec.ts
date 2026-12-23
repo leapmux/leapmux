@@ -428,7 +428,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
         const submissions = () => requests(options.output, mark, 'ApplySshWorkerLifecycle')
         await expect.poll(submissions).toHaveLength(1)
         const selected = submissions()[0]!
-        await expect.poll(() => replies.hasHeldReply(selected.channel, selected.correlation)).toBe(true)
+        await expect.poll(() => replies.hasHeldReply(selected.channel)).toBe(true)
         await replies.disconnect(selected)
         await expect(dialog).toContainText('Worker restarted.')
         expect(submissions()).toHaveLength(1)

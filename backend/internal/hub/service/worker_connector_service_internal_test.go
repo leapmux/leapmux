@@ -315,7 +315,7 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 	var sendErr error
 	for i := uint64(1); sendErr == nil && i < 64; i++ {
 		sendErr = conn.Send(&leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: i, Ciphertext: make([]byte, 1<<20)},
+			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: "ch-1", Ciphertext: make([]byte, 1<<20)},
 		}})
 	}
 	require.ErrorIs(t, sendErr, workermgr.ErrChannelShed)

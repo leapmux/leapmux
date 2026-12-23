@@ -3349,15 +3349,15 @@ func TestRecvLoopClosesOnAChangedEnvelope(t *testing.T) {
 	}()
 	requestFrame, err := channelwire.ReadChannelMessage(ctx, peerWS)
 	require.NoError(t, err)
-	_, err = channelwire.OpenChannelMessage(peer, requestFrame)
+	correlationID, _, err := channelwire.OpenChannelMessage(peer, requestFrame)
 	require.NoError(t, err)
 	plaintext, err := proto.Marshal(&leapmuxv1.InnerMessage{Kind: &leapmuxv1.InnerMessage_Response{
 		Response: channelwire.NewPayloadResponse([]byte("response")),
 	}})
 	require.NoError(t, err)
-	responseFrame, err := channelwire.SealChannelMessage(peer, ch.channelID, requestFrame.GetCorrelationId(), leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, plaintext)
+	responseFrame, err := channelwire.SealChannelMessage(peer, ch.channelID, correlationID, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, plaintext)
 	require.NoError(t, err)
-	responseFrame.CorrelationId++
+	responseFrame.Flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
 	require.NoError(t, channelwire.WriteChannelMessage(context.Background(), peerWS, responseFrame))
 	select {
 	case err := <-callResult:

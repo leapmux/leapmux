@@ -311,8 +311,8 @@ func (cs *CipherState) Encrypt(ad, plaintext []byte) ([]byte, error) {
 	if cs.destroyed {
 		return nil, ErrCipherDestroyed
 	}
-	if len(plaintext) > contracts.MaxPlaintextPerChunk {
-		return nil, fmt.Errorf("noise: plaintext too large (%d > %d)", len(plaintext), contracts.MaxPlaintextPerChunk)
+	if len(plaintext) > contracts.MaxFramePlaintext {
+		return nil, fmt.Errorf("noise: plaintext too large (%d > %d)", len(plaintext), contracts.MaxFramePlaintext)
 	}
 	n := cs.n.Load()
 	if n > contracts.HardNonceLimit {

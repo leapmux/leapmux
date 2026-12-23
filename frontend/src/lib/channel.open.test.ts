@@ -18,6 +18,7 @@ import {
 import { WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { deferred, settle } from '~/test-support/async'
+import { openFrame } from '~/test-support/channelFrames'
 import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { seedKeyPin, testKeyPinHex, testWorkerKeyBundle } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -47,7 +48,6 @@ import {
   waitForPendingChannel,
 } from './channel.test-support'
 import { isKeyPinRejectedError } from './channelError'
-import { frameAssociatedData } from './channelFraming'
 import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejectedError, KeyPinStore, readWorkerKeyPin } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
 import { procedureOf } from './rpcProcedure'
@@ -243,7 +243,7 @@ describe('ChannelManager openChannel', () => {
     await h.settle()
 
     const sentMsg = decodeWireMessage(h.mockWs.sent.at(-1)!)
-    const envelope = fromBinary(InnerMessageSchema, sessions.get(sentMsg.channelId)!.responder.receive.decrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), sentMsg.ciphertext))
+    const envelope = fromBinary(InnerMessageSchema, openFrame(sessions.get(sentMsg.channelId)!.responder.receive, sentMsg).chunk)
     if (envelope.kind.case !== 'request')
       throw new Error('the open must send the ping as an inner request')
     expect(envelope.kind.value.method).toBe('/leapmux.v1.WorkerSystemService/Ping')
@@ -349,9 +349,8 @@ describe('ChannelManager openChannel', () => {
       h.mockWs.simulateOpen()
 
       const frame = await ping.promise
-      const associatedData = frameAssociatedData(frame.channelId, frame.correlationId, frame.flags)
       const responder = sessions.get(frame.channelId)!.responder
-      const request = fromBinary(InnerMessageSchema, responder.receive.decrypt(associatedData, frame.ciphertext))
+      const request = fromBinary(InnerMessageSchema, openFrame(responder.receive, frame).chunk)
       expect(request.kind).toMatchObject({
         case: 'request',
         value: {

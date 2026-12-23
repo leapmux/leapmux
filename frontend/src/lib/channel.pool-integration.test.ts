@@ -5,6 +5,7 @@ import { DEFAULT_MAX_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { InnerMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WatchEventsRequestSchema } from '~/generated/proto/leapmux/v1/watch_pb'
 import { deferred } from '~/test-support/async'
+import { openFrame } from '~/test-support/channelFrames'
 import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { makeIdentitySession } from '~/test-support/identitySession'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -30,7 +31,6 @@ import {
   simulatePingAcceptOnWs,
   waitForPendingChannel,
 } from './channel.test-support'
-import { frameAssociatedData } from './channelFraming'
 
 // The pin decisions these opens make commit through the pin gateway, which
 // needs somewhere to persist them.
@@ -263,7 +263,7 @@ describe('ChannelManager getOrOpenChannel', () => {
     // responder so simulateRekeyAck can decrypt the subsequent RekeyRequest.
     const pair = sessions.get(ch1)!
     const openingFrame = decodeWireMessage(h.mockWs.sent.at(-1)!)
-    pair.responder.receive.decrypt(frameAssociatedData(openingFrame.channelId, openingFrame.correlationId, openingFrame.flags), openingFrame.ciphertext)
+    openFrame(pair.responder.receive, openingFrame)
     agePastMaxAge(sessionStateOf(ch1))
     const sentBefore = h.mockWs.sent.length
     handle.send({ updateId: 9n })
@@ -275,7 +275,7 @@ describe('ChannelManager getOrOpenChannel', () => {
     expect(h.mockWs.sent.length).toBe(sentBefore + 2)
     const sentMsg = decodeWireMessage(h.mockWs.sent.at(-1)!)
     expect(Number(sentMsg.correlationId)).toBe(handle.requestId)
-    const update = fromBinary(InnerMessageSchema, pair.responder.receive.decrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), sentMsg.ciphertext))
+    const update = fromBinary(InnerMessageSchema, openFrame(pair.responder.receive, sentMsg).chunk)
     if (update.kind.case !== 'streamRequest' || update.kind.value.action.case !== 'payload')
       throw new Error('the update must reach the wire as a stream revision')
     expect(fromBinary(WatchEventsRequestSchema, update.kind.value.action.value).updateId).toBe(9n)

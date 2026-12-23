@@ -1,8 +1,9 @@
 import type { Session } from '~/lib/noise'
 import type { HybridHandshakeState } from '~/lib/noise-hybrid'
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
-import { P521_PRIVATE_KEY_SIZE, P521_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
+import { CORRELATION_ID_BYTES, P521_PRIVATE_KEY_SIZE, P521_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
 import { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
+import { splitFramePlaintext } from '~/lib/channelFraming'
 import { SymmetricState } from '~/lib/noise'
 
 // Test doubles of the channel session's Noise state: a cipher-state pair with the
@@ -11,6 +12,24 @@ import { SymmetricState } from '~/lib/noise'
 // This module has no side effect, so a node test can load it. The channel
 // manager harness (~/lib/channel.test-support) clears the key pins of browser
 // storage before every test, which only the dom project can run.
+
+/**
+ * The correlation id of each frame that a test cipher sealed, by its ciphertext.
+ *
+ * The id is inside the ciphertext, and a decrypt advances the receive nonce. So a
+ * test that only wants to know which request a frame belongs to reads it here.
+ */
+const sealedIds = new Map<string, bigint>()
+
+function ciphertextKey(ciphertext: Uint8Array): string {
+  // The tag, which depends on every byte of the frame, its key and its nonce.
+  return ciphertext.subarray(-16).join()
+}
+
+/** The correlation id of a frame that a test cipher sealed, or undefined for any other ciphertext. */
+export function sealedCorrelationId(ciphertext: Uint8Array): bigint | undefined {
+  return sealedIds.get(ciphertextKey(ciphertext))
+}
 
 /** Minimal CipherState for testing (same crypto as the real one). */
 class TestCipherState {
@@ -35,6 +54,8 @@ class TestCipherState {
     const cipher = chacha20poly1305(this.k, nonceBytes, ad)
     const ct = cipher.encrypt(plaintext)
     this.n++
+    if (plaintext.length >= CORRELATION_ID_BYTES)
+      sealedIds.set(ciphertextKey(ct), splitFramePlaintext(plaintext).correlationId)
     return ct
   }
 

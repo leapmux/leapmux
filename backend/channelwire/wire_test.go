@@ -70,11 +70,11 @@ func TestSendChannelFrames(t *testing.T) {
 		return frames
 	}
 
-	more := func(i, n int) leapmuxv1.ChannelMessageFlags {
+	chunkFlags := func(i, n int) leapmuxv1.ChannelMessageFlags {
 		if i < n-1 {
 			return leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE
 		}
-		return leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED
+		return leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
 	}
 
 	t.Run("empty payload emits one terminating zero-byte frame", func(t *testing.T) {
@@ -92,7 +92,7 @@ func TestSendChannelFrames(t *testing.T) {
 		assert.Equal(t, []byte("abc"), frames[0].chunk)
 	})
 
-	t.Run("a multi-chunk payload splits at contracts.MaxPlaintextPerChunk with MORE on all but the last", func(t *testing.T) {
+	t.Run("a multi-chunk payload splits at contracts.MaxPlaintextPerChunk with MORE on all but the last, which has LAST", func(t *testing.T) {
 		// Two full chunks plus a ragged tail.
 		plaintext := make([]byte, 2*contracts.MaxPlaintextPerChunk+contracts.MaxPlaintextPerChunk/2)
 		for i := range plaintext {
@@ -101,7 +101,7 @@ func TestSendChannelFrames(t *testing.T) {
 		frames := run(t, plaintext)
 		require.Len(t, frames, 3)
 		for i, f := range frames {
-			assert.Equal(t, more(i, 3), f.flags, "frame %d MORE flag", i)
+			assert.Equal(t, chunkFlags(i, 3), f.flags, "flags of frame %d", i)
 		}
 		reassembled := make([]byte, 0, len(plaintext))
 		for _, f := range frames {
@@ -115,7 +115,7 @@ func TestSendChannelFrames(t *testing.T) {
 		frames := run(t, plaintext)
 		require.Len(t, frames, 2, "an exact two-chunk payload is exactly two frames")
 		assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, frames[0].flags)
-		assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, frames[1].flags)
+		assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST, frames[1].flags)
 	})
 
 	t.Run("a sendChunk error aborts and surfaces the caller's error", func(t *testing.T) {
@@ -298,23 +298,47 @@ func TestErrorConstructorsKeepAZeroErrorPresentOnTheWire(t *testing.T) {
 
 func TestFrameAssociatedData(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		channelID     string
-		correlationID uint64
-		flags         leapmuxv1.ChannelMessageFlags
-		wantHex       string
+		name      string
+		channelID string
+		flags     leapmuxv1.ChannelMessageFlags
+		wantHex   string
 	}{
-		{name: "channel and MORE", channelID: "abc", correlationID: 5, flags: leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, wantHex: "000000000000000500000001616263"},
-		{name: "largest uint64", channelID: "abc", correlationID: ^uint64(0), wantHex: "ffffffffffffffff00000000616263"},
-		{name: "out-of-spec flags", correlationID: 5, flags: leapmuxv1.ChannelMessageFlags(3), wantHex: "000000000000000500000003"},
-		{name: "empty channel id", wantHex: "000000000000000000000000"},
+		{name: "channel and MORE", channelID: "abc", flags: leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, wantHex: "00000001616263"},
+		{name: "channel and LAST", channelID: "abc", flags: leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST, wantHex: "00000002616263"},
+		{name: "out-of-spec flags", flags: leapmuxv1.ChannelMessageFlags(9), wantHex: "00000009"},
+		{name: "empty channel id", wantHex: "00000000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want, err := hex.DecodeString(tc.wantHex)
-			require.NoError(t, err)
-			assert.Equal(t, want, FrameAssociatedData(tc.channelID, tc.correlationID, tc.flags))
+			assert.Equal(t, tc.wantHex, hex.EncodeToString(FrameAssociatedData(tc.channelID, tc.flags)))
 		})
 	}
+}
+
+// identityCipher leaves the plaintext readable, so a test sees what a frame seals.
+type identityCipher struct{}
+
+func (identityCipher) Encrypt(_, plaintext []byte) ([]byte, error)  { return plaintext, nil }
+func (identityCipher) Decrypt(_, ciphertext []byte) ([]byte, error) { return ciphertext, nil }
+
+func TestChannelMessagePlaintextStartsWithTheCorrelationID(t *testing.T) {
+	for _, tc := range []struct {
+		id      uint64
+		chunk   string
+		wantHex string
+	}{
+		{id: 5, chunk: "\x01\x02", wantHex: "00000000000000050102"},
+		{id: ^uint64(0), wantHex: "ffffffffffffffff"},
+	} {
+		frame, err := SealChannelMessage(identityCipher{}, "ch", tc.id, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, []byte(tc.chunk))
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantHex, hex.EncodeToString(frame.GetCiphertext()))
+		id, chunk, err := OpenChannelMessage(identityCipher{}, frame)
+		require.NoError(t, err)
+		assert.Equal(t, tc.id, id)
+		assert.Equal(t, tc.chunk, string(chunk))
+	}
+	_, _, err := OpenChannelMessage(identityCipher{}, &leapmuxv1.ChannelMessage{Ciphertext: make([]byte, 7)})
+	assert.ErrorContains(t, err, "no complete correlation ID")
 }
 
 func TestFrameAssociatedDataCoversEveryEnvelopeField(t *testing.T) {
@@ -323,8 +347,8 @@ func TestFrameAssociatedDataCoversEveryEnvelopeField(t *testing.T) {
 	for i := 0; i < fields.Len(); i++ {
 		names = append(names, string(fields.Get(i).Name()))
 	}
-	assert.Equal(t, []string{"channel_id", "correlation_id", "flags", "ciphertext"}, names,
-		"add a new envelope field to FrameAssociatedData, frameAssociatedData in channelFraming.ts, and the handshake vector frames")
+	assert.Equal(t, []string{"channel_id", "flags", "ciphertext"}, names,
+		"the Hub reads every envelope field; add a new one to FrameAssociatedData, frameAssociatedData in channelFraming.ts, and the handshake vector frames")
 }
 
 func TestSealAndOpenChannelMessage(t *testing.T) {
@@ -345,14 +369,13 @@ func TestSealAndOpenChannelMessage(t *testing.T) {
 	frame, err := SealChannelMessage(initiator, "ch-1", 7, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, plaintext)
 	require.NoError(t, err)
 	assert.Equal(t, "ch-1", frame.GetChannelId())
-	assert.Equal(t, uint64(7), frame.GetCorrelationId())
+	assert.Len(t, frame.GetCiphertext(), contracts.CorrelationIDBytes+len(plaintext)+contracts.NoiseAEADAuthTagSize)
 	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, frame.GetFlags())
 
 	for _, tc := range []struct {
 		name   string
 		change func(*leapmuxv1.ChannelMessage)
 	}{
-		{name: "correlation id", change: func(msg *leapmuxv1.ChannelMessage) { msg.CorrelationId++ }},
 		{name: "flags", change: func(msg *leapmuxv1.ChannelMessage) {
 			msg.Flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED
 		}},
@@ -362,13 +385,14 @@ func TestSealAndOpenChannelMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			changed := proto.Clone(frame).(*leapmuxv1.ChannelMessage)
 			tc.change(changed)
-			_, err := OpenChannelMessage(responder, changed)
+			_, _, err := OpenChannelMessage(responder, changed)
 			require.Error(t, err)
 		})
 	}
 
-	opened, err := OpenChannelMessage(responder, frame)
+	correlationID, opened, err := OpenChannelMessage(responder, frame)
 	require.NoError(t, err)
+	assert.Equal(t, uint64(7), correlationID)
 	assert.Equal(t, plaintext, opened)
 }
 
@@ -382,7 +406,6 @@ func TestCloseNotification(t *testing.T) {
 	assert.True(t, proto.Equal(want, got), "got %v", got)
 	assert.True(t, IsCloseNotification(got))
 	assert.False(t, IsCloseNotification(nil))
-	assert.False(t, IsCloseNotification(&leapmuxv1.ChannelMessage{Flags: got.GetFlags(), CorrelationId: 1}))
 	assert.False(t, IsCloseNotification(&leapmuxv1.ChannelMessage{Flags: got.GetFlags(), Ciphertext: []byte{1}}))
 	assert.NotSame(t, got, CloseNotification("ch1"), "each call builds its own message")
 }
@@ -409,12 +432,10 @@ func TestPeekChannelID(t *testing.T) {
 	t.Parallel()
 
 	ciphertext := make([]byte, 1000)
-	reversed := protowire.AppendTag(nil, 4, protowire.BytesType)
+	reversed := protowire.AppendTag(nil, 3, protowire.BytesType)
 	reversed = protowire.AppendBytes(reversed, ciphertext)
-	reversed = protowire.AppendTag(reversed, 3, protowire.VarintType)
-	reversed = protowire.AppendVarint(reversed, uint64(leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE))
 	reversed = protowire.AppendTag(reversed, 2, protowire.VarintType)
-	reversed = protowire.AppendVarint(reversed, 7)
+	reversed = protowire.AppendVarint(reversed, uint64(leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE))
 	reversed = protowire.AppendTag(reversed, 1, protowire.BytesType)
 	reversed = protowire.AppendString(reversed, "ch-reversed")
 
@@ -464,7 +485,7 @@ func TestPeekChannelID(t *testing.T) {
 	unknownFields = protowire.AppendTag(unknownFields, 1, protowire.BytesType)
 	unknownFields = protowire.AppendString(unknownFields, "ch-unknown")
 
-	normal := marshaledFrame(t, &leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: 7, Ciphertext: ciphertext})
+	normal := marshaledFrame(t, &leapmuxv1.ChannelMessage{ChannelId: "ch-1", Ciphertext: ciphertext})
 	mismatched := append([]byte(nil), normal...)
 	binary.BigEndian.PutUint32(mismatched, uint32(len(normal)-contracts.LengthPrefixBytes+1))
 
@@ -478,7 +499,7 @@ func TestPeekChannelID(t *testing.T) {
 		{name: "a close sentinel", frame: marshaledFrame(t, CloseNotification("ch-2")), wantID: "ch-2", wantOK: true},
 		{name: "fields in reverse order", frame: lengthPrefixed(reversed), wantID: "ch-reversed", wantOK: true},
 		{name: "a repeated id, whose last value wins as in a full decode", frame: lengthPrefixed(repeated), wantID: "ch-last", wantOK: true},
-		{name: "a missing id", frame: marshaledFrame(t, &leapmuxv1.ChannelMessage{CorrelationId: 1, Ciphertext: ciphertext})},
+		{name: "a missing id", frame: marshaledFrame(t, &leapmuxv1.ChannelMessage{Ciphertext: ciphertext})},
 		{name: "an empty payload", frame: lengthPrefixed(nil)},
 		{name: "fewer than 4 bytes", frame: []byte{0, 0, 1}},
 		{name: "no bytes", frame: nil},
@@ -529,13 +550,13 @@ func TestChunkContinuation(t *testing.T) {
 		more  bool
 		valid bool
 	}{
-		{"unspecified is a valid final chunk", leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, false, true},
+		{"unspecified is a complete message", leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, false, true},
 		{"more is a valid non-final chunk", leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, true, true},
+		{"last is a valid final chunk", leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST, false, true},
 		{"close is not a data flag", leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_CLOSE, false, false},
 		// proto3 enums are open: a hostile peer can put any integer on the
-		// wire. A combined value must NOT be read as "final chunk" -- that
+		// wire. An unknown value must NOT be read as "final chunk" -- that
 		// delivers a truncated assembly -- so it is invalid, full stop.
-		{"combined MORE|CLOSE is invalid", leapmuxv1.ChannelMessageFlags(3), false, false},
 		{"an unknown high value is invalid", leapmuxv1.ChannelMessageFlags(255), false, false},
 		{"a negative value is invalid", leapmuxv1.ChannelMessageFlags(-1), false, false},
 	}

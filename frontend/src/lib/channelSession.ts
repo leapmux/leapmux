@@ -29,7 +29,7 @@ import {
   RekeyRequestSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
-import { frameAssociatedData, frameBytes } from './channelFraming'
+import { frameAssociatedData, frameBytes, framePlaintext, splitFramePlaintext } from './channelFraming'
 import { formatErrorMessage } from './errors'
 import { createLogger } from './logger'
 import { monotonicNow } from './monotonicNow'
@@ -264,6 +264,15 @@ function pendingHandshake(
   }
 }
 
+/** The flags of the chunk from `start` to `end` of a message of `length` bytes. */
+function chunkFlags(start: number, end: number, length: number): ChannelMessageFlags {
+  if (end < length)
+    return ChannelMessageFlags.MORE
+  return start > 0
+    ? ChannelMessageFlags.LAST
+    : ChannelMessageFlags.UNSPECIFIED
+}
+
 /**
  * Owns the Noise handshake, encrypt/chunk send, decrypt, and in-band rekey
  * policy for every channel of the session worker.
@@ -303,14 +312,14 @@ export class ChannelSession {
   }
 
   /**
-   * Decrypt one inbound ciphertext under the channel's receive cipher.
+   * Decrypt one inbound ciphertext under the channel's receive cipher, and split
+   * it into its correlation id and its chunk.
    * Callers MUST decrypt before dropping a frame for a bad correlation id or
    * out-of-spec flags: Noise nonces are implicit and sequential, so skipping a
    * ciphertext desyncs the receive nonce and poisons the rest of the channel.
    */
-  decrypt(ch: SessionChannel, correlationId: bigint, flags: ChannelMessageFlags, ciphertext: Uint8Array): Uint8Array {
-    const ad = frameAssociatedData(ch.channelId, correlationId, flags)
-    return ch.session.receive.decrypt(ad, ciphertext)
+  decrypt(ch: SessionChannel, flags: ChannelMessageFlags, ciphertext: Uint8Array): { correlationId: bigint, chunk: Uint8Array } {
+    return splitFramePlaintext(ch.session.receive.decrypt(frameAssociatedData(ch.channelId, flags), ciphertext))
   }
 
   /** Whether initiator policy says we should start an in-band rekey. */
@@ -335,8 +344,9 @@ export class ChannelSession {
 
   /**
    * Encrypt one message and post its frames, splitting it into chunks if needed.
-   * All chunks share the same correlationId. Intermediate chunks have
-   * flags=MORE; the final chunk has flags=UNSPECIFIED.
+   * All chunks share the same correlationId. A message of one chunk has
+   * flags=UNSPECIFIED. In a longer message, every chunk has flags=MORE, and the
+   * last one has flags=LAST.
    *
    * The frames of a channel leave in call order. A stream sends its follow-ups
    * and its cancel under its own correlation ID, and the Worker joins every frame
@@ -513,17 +523,14 @@ export class ChannelSession {
     do {
       const end = Math.min(offset + MAX_CHUNK_SIZE, plaintext.length)
       const chunk = plaintext.subarray(offset, end)
+      const flags = chunkFlags(offset, end, plaintext.length)
       offset = end
-      const flags = offset < plaintext.length
-        ? ChannelMessageFlags.MORE
-        : ChannelMessageFlags.UNSPECIFIED
       const msg = create(ChannelMessageSchema, {
         channelId: ch.channelId,
-        ciphertext: ch.session.send.encrypt(frameAssociatedData(ch.channelId, wireCorrelationId, flags), chunk),
+        flags,
         // uint64 on the wire; see the decode boundary in channelSessionInbound.ts
         // for why ids stay plain numbers on this side.
-        correlationId: wireCorrelationId,
-        flags,
+        ciphertext: ch.session.send.encrypt(frameAssociatedData(ch.channelId, flags), framePlaintext(wireCorrelationId, chunk)),
       })
       // Guarded like the receive-side sites: this runs for every outbound frame,
       // and Logger.debug evaluates its args (a fresh object literal) before
