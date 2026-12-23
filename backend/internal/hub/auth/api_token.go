@@ -298,9 +298,12 @@ func (v *TokenValidator) MintBearerPair(kind BearerKind, tokenID string, now tim
 // refresh-derivation (pepper-derived secrets) paths funnel through here so the
 // bearer wire format, secret hashing, and TTL derivation live in one place and
 // cannot drift between them.
+//
+// It seals the refresh secret, so every refresh token that the hub issues proves its
+// origin. See sealRefreshSecret.
 func (v *TokenValidator) newBearerPair(kind BearerKind, tokenID, access, refresh string, now time.Time, accessTTL, refreshTTL time.Duration) MintedBearerPair {
 	accessHalf := v.newAccessBearer(kind, tokenID, access, now, accessTTL)
-	refreshHalf := v.newAccessBearer(kind, tokenID, refresh, now, refreshTTL)
+	refreshHalf := v.newAccessBearer(kind, tokenID, v.sealRefreshSecret(kind, tokenID, refresh), now, refreshTTL)
 	return MintedBearerPair{
 		AccessBearer:     accessHalf.AccessBearer,
 		RefreshBearer:    refreshHalf.AccessBearer,
@@ -327,7 +330,32 @@ func (v *TokenValidator) DeriveRefreshBearerPair(
 	return v.newBearerPair(kind, tokenID, access, refresh, now, accessTTL, refreshTTL)
 }
 
-func (v *TokenValidator) deriveRefreshSecret(purpose string, kind BearerKind, tokenID string, refreshHash []byte) string {
+// refreshSealLength is the length of the seal at the end of a refresh secret.
+var refreshSealLength = base64.RawURLEncoding.EncodedLen(sha256.Size)
+
+// sealRefreshSecret returns secret with a seal at its end: a MAC that only a holder of
+// the server pepper can calculate, for this secret and this credential.
+//
+// The seal lets issuedRefreshSecret recognize every refresh token that the hub ever
+// issued for a credential, so the row needs no history of old digests. The seal depends
+// on nothing else, so each hub derives the same token for a retry.
+func (v *TokenValidator) sealRefreshSecret(kind BearerKind, tokenID, secret string) string {
+	return secret + v.deriveRefreshSecret("seal", kind, tokenID, []byte(secret))
+}
+
+// issuedRefreshSecret reports whether the hub issued sealed as a refresh secret of the
+// credential tokenID, now or at any time before.
+func (v *TokenValidator) issuedRefreshSecret(kind BearerKind, tokenID, sealed string) bool {
+	if len(sealed) <= refreshSealLength {
+		return false
+	}
+	secret := sealed[:len(sealed)-refreshSealLength]
+	return hmac.Equal([]byte(sealed), []byte(v.sealRefreshSecret(kind, tokenID, secret)))
+}
+
+// deriveRefreshSecret returns the MAC of input under the server pepper, for one purpose
+// and one credential. Two purposes, or two credentials, never share a value.
+func (v *TokenValidator) deriveRefreshSecret(purpose string, kind BearerKind, tokenID string, input []byte) string {
 	mac := hmac.New(sha256.New, v.hasher.pepper)
 	mac.Write([]byte("leapmux-refresh-pair-v1"))
 	mac.Write([]byte{0, byte(kind), 0})
@@ -335,7 +363,7 @@ func (v *TokenValidator) deriveRefreshSecret(purpose string, kind BearerKind, to
 	mac.Write([]byte{0})
 	mac.Write([]byte(purpose))
 	mac.Write([]byte{0})
-	mac.Write(refreshHash)
+	mac.Write(input)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -739,35 +767,18 @@ func (v *TokenValidator) loadUser(ctx context.Context, userID string) (*UserInfo
 	}, nil
 }
 
-// maxTracedRotations limits how many rotations rotatedInto follows. A client
-// rotates its refresh token about once for each access token, so twice the number
-// of access tokens in the longest life of a credential covers every rotation. A
-// trace of this length takes about 20 milliseconds.
-const maxTracedRotations = 2 * int(AbsoluteTokenLifetime/AccessTokenTTL)
-
-// rotatedInto reports whether rotations of the refresh token with the digest
-// refreshHash lead to the token with the digest current: whether it is an older
-// token of the same credential.
-//
-// It needs no history of old digests, because DeriveRefreshBearerPair derives each
-// token from the digest of the one before it.
-func (v *TokenValidator) rotatedInto(kind BearerKind, tokenID string, refreshHash, current []byte) bool {
-	if len(current) == 0 {
-		return false
-	}
-	for range maxTracedRotations {
-		refreshHash = v.HashSecret(v.deriveRefreshSecret("refresh", kind, tokenID, refreshHash))
-		if hmac.Equal(refreshHash, current) {
-			return true
-		}
-	}
-	return false
-}
-
 // ValidateAPIRefresh validates a presented refresh token against an
 // api_tokens row. It distinguishes retries within the grace window from
 // reuse after that window, however many rotations ago the token was current.
 // On detected reuse, it revokes the row and returns ErrRefreshReused.
+//
+// A token that carries the seal of this credential, and that is neither the
+// current nor the previous one, is an older one. After an operator restores an
+// old backup, it can also be a newer one. Both end the credential, and the client
+// must ask for access again in either case.
+//
+// The seal costs one MAC, so a wrong secret stays cheap. That matters because this
+// function runs before the client authenticates, and a token ID is not a secret.
 //
 // It returns the matched row and whether the previous refresh hash matched
 // within the grace window. The caller derives and re-emits the rotated
@@ -795,7 +806,7 @@ func (v *TokenValidator) ValidateAPIRefresh(ctx context.Context, refresh string)
 	if !currentMatches && !previousMatches {
 		// An OLDER token of this credential is proof that somebody copied it: the
 		// client replaced it long ago.
-		if row.RevokedAt == nil && v.rotatedInto(kind, row.ID, hashed, row.RefreshHash) {
+		if row.RevokedAt == nil && len(row.RefreshHash) > 0 && v.issuedRefreshSecret(kind, row.ID, secret) {
 			return nil, false, v.revokeReused(ctx, row.ID)
 		}
 		return nil, false, ErrInvalidToken
