@@ -111,6 +111,11 @@ func transportHost(ctx context.Context) string {
 
 // AddressBudgetKey renders one anonymous caller's budget key from its host.
 //
+// An IPv6 caller is its /64 network, not its address. A provider assigns at least a /64
+// to each line, and every device in it can choose a new address for each request, so a
+// budget for each address would limit nobody. The devices of one IPv6 network therefore
+// share a budget, as the devices behind one IPv4 address do.
+//
 // It is exported because `AllowHTTP`'s callers outside this package name the
 // unknown bucket in their own tests. Inside the package every budget goes
 // through anonymousBudgetKey, which is the one place that decides what a host
@@ -122,5 +127,15 @@ func AddressBudgetKey(host string) string {
 		// with, rather than each getting an unlimited one.
 		return "anonymous:unknown"
 	}
-	return "anonymous:" + host
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return "anonymous:" + host
+	}
+	addr = addr.Unmap()
+	// Every link-local address is in fe80::/64, and Prefix drops the zone, so a prefix
+	// would put the devices of every link into one budget.
+	if addr.Is4() || addr.IsLinkLocalUnicast() {
+		return "anonymous:" + addr.String()
+	}
+	return "anonymous:" + netip.PrefixFrom(addr, 64).Masked().String()
 }

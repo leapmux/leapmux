@@ -113,7 +113,7 @@ When the Hub can send email and your address is verified, it writes to you each 
 
 ## Protection against guessing
 
-- **Rate limits:** The Hub limits wrong passwords, captchas that reCAPTCHA v3 or Turnstile refuses, failed proofs of identity, changes of the email address, wrong codes of new Workers, and requests without a sign-in. Some limits count by IP address. Behind a reverse proxy, set `trusted_proxy_ranges`. Otherwise, the Hub sees one address for all users, and the wrong passwords of one person can lock out everybody.
+- **Rate limits:** The Hub limits wrong passwords, captchas that reCAPTCHA v3 or Turnstile refuses, failed proofs of identity, changes of the email address, wrong codes of new Workers, and requests without a sign-in. Some limits count by IP address. For IPv6, a limit counts each /64 network as one address. Behind a reverse proxy, set `trusted_proxy_ranges`. Otherwise, the Hub sees one address for all users, and the wrong passwords of one person can lock out everybody.
 - **Usernames and email addresses:** A refused sign-in takes the same time, whether or not the username exists. When the Hub can send email, a sign-up with an address that already has an account gives the same answer as a new one, and the Hub writes to the owner of the address. A sign-up still says when a username is taken.
 - **Captcha:** A captcha protects sign-in, sign-up, and account recovery. The built-in one needs HTTPS, so set `public_url` to the HTTPS address. Without it, the Hub accepts a sign-in without a captcha and writes a warning to its log.
 

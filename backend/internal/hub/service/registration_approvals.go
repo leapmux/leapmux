@@ -22,7 +22,8 @@ const (
 	// RegistrationApprovalPollInterval is the pause between two polls of a machine.
 	RegistrationApprovalPollInterval = 3 * time.Second
 	// maxRegistrationApprovals limits the memory that anonymous callers can take. The
-	// budget ratelimit.OpWorkerRegistration limits each address far below it.
+	// budget ratelimit.OpWorkerRegistration limits each IPv4 address and each IPv6 /64
+	// network far below it. A caller with many networks can still fill the list.
 	maxRegistrationApprovals = 4096
 )
 
