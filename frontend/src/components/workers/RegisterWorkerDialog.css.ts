@@ -66,20 +66,6 @@ export const stepTitle = style({
   color: 'var(--foreground)',
 })
 
-export const copyButton = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: 'var(--space-1) var(--space-2)',
-  fontSize: 'var(--text-8)',
-  flexShrink: 0,
-})
-
-export const copyButtonCopied = style({
-  color: 'var(--success-text)',
-  borderColor: 'var(--success)',
-})
-
 export const command = style({
   margin: 0,
   backgroundColor: 'var(--muted)',

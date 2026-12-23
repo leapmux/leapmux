@@ -3,10 +3,8 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker, WorkerSetupPurpose, WorkerSetupRegisterVariant } from '~/lib/sshGateways'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import Copy from 'lucide-solid/icons/copy'
 import Laptop from 'lucide-solid/icons/laptop'
 import Server from 'lucide-solid/icons/server'
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
@@ -15,10 +13,8 @@ import { Alert } from '~/components/common/Alert'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
-import { Tooltip } from '~/components/common/Tooltip'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { createLocalWorkerController } from '~/hooks/createLocalWorkerController'
-import { useCopyButton } from '~/hooks/useCopyButton'
 import { hubOrigin } from '~/lib/hubSite'
 import { deriveWorkerSetupState } from '~/lib/sshGateways'
 import { isSoloMode } from '~/lib/systemInfo'
@@ -26,6 +22,7 @@ import { extractUrlHost } from '~/lib/url'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
+import { CopyCommandButton } from './CopyCommandButton'
 import { cliAuthLoginCommand } from './workerRegistrationCommands'
 import * as styles from './WorkerSetupPanel.css'
 
@@ -41,39 +38,15 @@ export interface CopyableCliLineProps {
   class?: string
 }
 
-export const CopyableCliLine: Component<CopyableCliLineProps> = (props) => {
-  const { copied, copy } = useCopyButton(() => props.command)
-  return (
-    <div class={props.class
-      ? `${styles.cliRow} ${props.class}`
-      : styles.cliRow}
-    >
-      <pre class={styles.command} data-testid={props.testId}>{props.command}</pre>
-      <Tooltip text={props.tooltip} ariaLabel>
-        <button
-          type="button"
-          class={`outline ${styles.compactButton}${copied()
-            ? ` ${styles.copyButtonCopied}`
-            : ''}`}
-          data-testid={props.copyTestId}
-          onClick={() => void copy()}
-        >
-          <Icon
-            icon={copied()
-              ? Check
-              : Copy}
-            size="xs"
-          />
-          <span>
-            {copied()
-              ? 'Copied'
-              : 'Copy'}
-          </span>
-        </button>
-      </Tooltip>
-    </div>
-  )
-}
+export const CopyableCliLine: Component<CopyableCliLineProps> = props => (
+  <div class={props.class
+    ? `${styles.cliRow} ${props.class}`
+    : styles.cliRow}
+  >
+    <pre class={styles.command} data-testid={props.testId}>{props.command}</pre>
+    <CopyCommandButton command={props.command} tooltip={props.tooltip} testId={props.copyTestId} />
+  </div>
+)
 
 export interface WorkerSetupPanelProps {
   purpose: WorkerSetupPurpose
