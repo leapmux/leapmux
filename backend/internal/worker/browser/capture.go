@@ -488,15 +488,15 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 	show = func() {
 		showCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
 		defer cancel()
-		err := p.restoreScrollbars(showCtx, p.call)
+		err := p.setScrollbarsHidden(showCtx, p.call, false)
 		if errors.Is(err, errDialogOpen) {
-			// Chromium runs the commands when the dialog closes.
-			go func() { _ = p.restoreScrollbars(p.ctx, p.callDirect) }()
+			// Chromium runs the command when the dialog closes.
+			go func() { _ = p.setScrollbarsHidden(p.ctx, p.callDirect, false) }()
 		} else if err != nil {
 			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
 		}
 	}
-	if err := hideScrollbarsNow(ctx, p.call); err != nil {
+	if err := p.setScrollbarsHidden(ctx, p.call, true); err != nil {
 		// Chromium can run a command whose answer the caller did not wait for.
 		show()
 		return nil, err
@@ -504,39 +504,21 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 	return show, nil
 }
 
-// hideScrollbarsNow hides the scrollbars and lays the page out again.
-// Emulation.setScrollbarsHidden alone changes no layout: Chromium applies it
-// with the next capture beyond the viewport.
-func hideScrollbarsNow(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) error {
-	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: true}, nil); err != nil {
-		return err
-	}
-	return call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
-		Format:                cdppage.CaptureScreenshotFormatJpeg,
-		Quality:               ptrconv.Ptr(int64(1)),
-		Clip:                  &cdppage.Viewport{Width: 1, Height: 1, Scale: 1},
-		CaptureBeyondViewport: ptrconv.Ptr(true),
-	}, nil)
-}
-
-// restoreScrollbars shows the scrollbars and lays the page out with them.
-// Page.captureScreenshot with captureBeyondViewport sets Chromium's
-// hide_scrollbars preference and leaves it set, so a further capture cannot
-// show the scrollbars again. Clearing the device metrics override drops that
-// preference; the page's own override is applied again so the viewport stays.
-func (p *Page) restoreScrollbars(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) error {
-	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: false}, nil); err != nil {
-		return err
-	}
-	if err := call(ctx, emulation.CommandClearDeviceMetricsOverride, nil, nil); err != nil {
-		return err
-	}
+// setScrollbarsHidden hides or shows the scrollbars of the page and of its
+// elements through call. It applies the page's metrics override again with
+// another scrollbar type: overlay scrollbars take no space, and Chromium lays
+// the page out again for each change of the type.
+//
+// Emulation.setScrollbarsHidden cannot replace the type. It changes a setting
+// of the page but causes no layout, so the page keeps its present scrollbars
+// until something else lays it out. A capture beyond the viewport changes the
+// same setting and also causes no layout when it changes the setting back.
+func (p *Page) setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, hidden bool) error {
 	params := p.currentMetricsOverride()
-	if err := call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
-		return err
+	if hidden {
+		params.ScrollbarType = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
 	}
-	p.rememberMetricsOverride(params)
-	return nil
+	return call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
 }
 
 // measureClip is the region of a screenshot in document coordinates, in the
