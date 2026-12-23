@@ -17,14 +17,10 @@ import (
 func TestDropLabelVocabularyIsStable(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "bootstrap", dropPhaseBootstrap.Label())
-	assert.Equal(t, "live", dropPhaseLive.Label())
-
 	assert.Equal(t, "frames", dropBoundFrames.Label())
 	assert.Equal(t, "bytes", dropBoundBytes.Label())
 	assert.Equal(t, "capacity", dropBoundCapacity.Label())
 
-	assert.Equal(t, "unknown", dropPhase(99).Label())
 	assert.Equal(t, "unknown", dropBound(99).Label())
 }
 
@@ -150,7 +146,6 @@ func TestSubscriberQueue(t *testing.T) {
 		require.ErrorIs(t, err, errSubscriberSlow)
 		var refusal queueRefusal
 		require.ErrorAs(t, err, &refusal)
-		assert.Equal(t, dropPhaseLive, refusal.phase)
 		assert.Equal(t, dropBoundFrames, refusal.bound)
 	})
 
@@ -229,7 +224,8 @@ func TestSubscriberQueue(t *testing.T) {
 	})
 }
 
-func TestSubscriberQueue_RefusalStatesItsPhaseAndBound(t *testing.T) {
+func TestSubscriberQueue_RefusalStatesItsLimit(t *testing.T) {
+	t.Parallel()
 	pool := newTestPool(t, 1024, 1024)
 	q := newTestQueue(t, pool)
 
@@ -237,6 +233,6 @@ func TestSubscriberQueue_RefusalStatesItsPhaseAndBound(t *testing.T) {
 	require.Error(t, err)
 	var refusal queueRefusal
 	require.True(t, errors.As(err, &refusal))
-	assert.Equal(t, dropPhaseLive, refusal.phase)
 	assert.Equal(t, dropBoundCapacity, refusal.bound)
+	assert.ErrorContains(t, err, "limit=capacity")
 }

@@ -232,16 +232,11 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.addCloseHook(releaseSync)
 
-	var evictOnce sync.Once
-	queue := newSubscriberQueue(h.queuePool, func(err error) bool {
-		started := false
-		evictOnce.Do(func() {
-			started = true
-			slog.Warn("userevents: subscriber reclaimed to free shared queue memory",
-				"user_id", user.ID, "error", err)
-			conn.cancel()
-		})
-		return started
+	// The pool of the user events never evicts a member: it refuses the frame that
+	// does not fit (see config.userEventsQueueClass). sendq requires a callback.
+	queue := newSubscriberQueue(h.queuePool, func(error) bool {
+		conn.cancel()
+		return true
 	})
 	conn.addCloseHook(queue.Close)
 
@@ -283,7 +278,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case bootstrapNotAdmissible:
 		return
 	case bootstrapUnfittable:
-		slog.Error("userevents: opening snapshot exceeds the entire user-events queue budget; raise userevents_queue_memory_budget",
+		slog.Error("userevents: opening snapshot exceeds the entire user-events queue budget; raise queue_budget.userevents_bytes",
 			"user_id", user.ID,
 			"frame_charged_bytes", bootstrapEvt.Size(),
 			"frame_wire_bytes", bootstrapEvt.WireSize(),
@@ -814,7 +809,7 @@ func (h *UserEventsHandler) enqueueUserEvent(
 	var refusal queueRefusal
 	if errors.As(err, &refusal) {
 		slog.Warn("userevents: subscriber buffer full, dropping connection",
-			"user_id", user.ID, "bound", refusal.bound)
+			"user_id", user.ID, "limit", refusal.bound.Label())
 		conn.cancel()
 		return err
 	}

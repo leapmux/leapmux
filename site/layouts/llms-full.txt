@@ -12,7 +12,7 @@
 This file holds the guides of the LeapMux documentation in one plain Markdown document. It leaves out the long reference tables. Open these pages when you need one of them:
 
 - Commands: [`/docs/reference/commands/`]({{ "docs/reference/commands/index.md" | absURL }}), or run `leapmux <command> --help`.
-- Options of the Hub and the Worker, and metrics: [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
+- Options of the Hub and the Worker: [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
 - Features of each agent: [Agent Feature Matrix]({{ "docs/reference/agent-feature-matrix/index.md" | absURL }}).
 - The API for apps: [OAuth API]({{ "docs/reference/oauth-api/index.md" | absURL }}).
 - The handshake and the keys: [Cryptography]({{ "docs/security/cryptography/index.md" | absURL }}).

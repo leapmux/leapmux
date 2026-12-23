@@ -740,7 +740,7 @@ func TestPoolDetachRefundsOnlyWhatAMemberOwnsOutright(t *testing.T) {
 	// Detaching a shared member that still holds bytes cannot be repaired: the
 	// holding is not its share of residency, so there is nothing to refund, and
 	// absorbing it silently would leave the pool short by exactly the leaked
-	// frames with no symptom but an unexplained drift in used_bytes. Loud, for
+	// frames with no symptom but an unexplained drift in Used. Loud, for
 	// the same reason MarshaledEvent.Release panics on an unbalanced refcount.
 	t.Run("a shared member still holding bytes is a caller bug, not a rounding error", func(t *testing.T) {
 		t.Parallel()
@@ -797,8 +797,8 @@ func TestPoolDetachStaysConsistentWhenItsPanicIsRecovered(t *testing.T) {
 		"a departure must raise the survivors' floor, panic or no panic")
 
 	// And the evidence is intact: the leaked bytes are still on the member's
-	// ledger and still counted resident, so an operator reading used_bytes sees
-	// the leak rather than an unexplained drift.
+	// ledger and still counted resident, so a reader of Used sees the leak rather
+	// than an unexplained drift.
 	assert.Equal(t, int64(size), leaker.Charged(),
 		"zeroing the ledger on the way out is what the panic exists to prevent")
 	assert.Equal(t, int64(size), p.Used())

@@ -1321,15 +1321,14 @@ func TestWriterFlushStaysParkedAcrossMultiFrameDrain(t *testing.T) {
 // A panicking Write must leave the write watchdog DISARMED.
 //
 // GiveUpReason is documented as a complete partition of the give-up paths, so a
-// counter labelled by it accounts for every disconnect rather than leaving an
+// log line that states it accounts for every disconnect rather than leaving an
 // unexplained remainder. A timer that survives the unwind breaks that promise.
 // On the goroutine-drained path it was harmless only by defer ordering -- run's
 // recover reaches giveUp first, so the late fire no-ops on the gaveUp guard --
 // but the handler-drained path recovers by calling workermgr's Fence, which
 // Closes the queue WITHOUT setting gaveUp and never calls giveUp. Nothing then
 // stood between the armed timer and a give-up labelled write_timeout, up to
-// WriteTimeout after a connection had already died of a panic -- while the panic
-// itself was counted as nothing.
+// WriteTimeout after a connection had already died of a panic.
 //
 // watchdogArmed is the whole guarantee rather than a proxy for it: the AfterFunc
 // gives up only if it wins CompareAndSwap(true, false), so a disarmed flag makes

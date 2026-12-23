@@ -26,7 +26,7 @@ import (
 )
 
 func TestUserEventsHandler_LogsBootstrapFailureWithoutDisclosingItsCause(t *testing.T) {
-	// The default logger and the metric are process-global.
+	// The default logger is process-global.
 	logs := utiltest.CaptureDefaultLogger(t)
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "bootstrap-failure")

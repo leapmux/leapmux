@@ -14,9 +14,8 @@ import (
 )
 
 // A give-up that a call reaches after Close closed the writer is not one: the
-// sender never abandoned the connection, so OnGiveUp must not fire, GaveUp
-// must stay false, and the give-up metric that an owner counts in OnGiveUp
-// must not count it.
+// sender never abandoned the connection, so OnGiveUp must not fire, and GaveUp
+// must stay false.
 //
 // Each case is one caller of giveUp that reaches it with the writer already
 // closed:

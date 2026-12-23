@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -9,7 +10,53 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/channelwire"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/sendq"
+	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
+
+// The log line of a dropped connection states the limit that refused the update.
+// "frames" means a slow client, and "bytes" means that the shared memory is full.
+func TestEnqueueUserEvent_LogsTheLimitThatRefusedTheUpdate(t *testing.T) {
+	// Not parallel: the default logger is process-global.
+	const frameBytes = 1500
+	for _, tc := range []struct {
+		limit string
+		pool  func(t *testing.T) *sendq.Pool
+	}{
+		{"frames", roomyPool},
+		{"bytes", func(t *testing.T) *sendq.Pool {
+			pool := newTestPool(t, 4096, 2048)
+			other := newTestQueue(t, pool)
+			require.NoError(t, other.Send(t.Context(), frameOfSize(t, frameBytes)))
+			return pool
+		}},
+		{"capacity", func(t *testing.T) *sendq.Pool { return newTestPool(t, 1024, 1024) }},
+	} {
+		t.Run(tc.limit, func(t *testing.T) {
+			queue := newTestQueue(t, tc.pool(t))
+			logs := utiltest.CaptureDefaultLogger(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			conn := &userEventsConn{ctx: ctx, cancel: cancel}
+			update := &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+				Delta: &leapmuxv1.UserSyncDelta{AckedClientSeqs: map[string]uint64{strings.Repeat("x", frameBytes): 1}},
+			}}
+
+			var err error
+			for i := 0; err == nil && i <= liveQueueDepth; i++ {
+				err = (&UserEventsHandler{}).enqueueUserEvent(conn, &auth.UserInfo{ID: userid.MustNew("user-1")}, queue, update)
+			}
+
+			require.ErrorIs(t, err, errSubscriberSlow)
+			require.ErrorIs(t, ctx.Err(), context.Canceled, "the refusal must drop the connection")
+			assert.Contains(t, logs.String(), "subscriber buffer full, dropping connection")
+			assert.Contains(t, logs.String(), "limit="+tc.limit)
+		})
+	}
+}
 
 func TestParseUserEventsRequest(t *testing.T) {
 	t.Parallel()

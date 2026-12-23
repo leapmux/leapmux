@@ -12,10 +12,10 @@ import (
 
 // The close reason is the ONLY thing that tells a refused client which of the
 // two policy-violation closes it got, and they call for opposite actions:
-// re-authenticate, or close a tab. It is now the outcome's own Label() -- the
-// same token the refusal is counted under -- rather than a mapping beside it,
-// so this asserts against Label() from the caller's side: every outcome must be
-// sendable as a close reason, and only the cap may claim the cap's token.
+// re-authenticate, or close a tab. It is the outcome's own Label() rather than a
+// mapping beside it, so this asserts against Label() from the caller's side: every
+// outcome must be sendable as a close reason, and only the cap may claim the cap's
+// token.
 //
 // The mapping this replaced was an `if` over ONE outcome that defaulted every
 // other to credential prose, so a third refusal would have reached the wire

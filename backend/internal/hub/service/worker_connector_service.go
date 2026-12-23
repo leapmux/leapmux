@@ -233,8 +233,8 @@ func (s *WorkerConnectorService) refuseIfAtWorkerCap(
 	if int64(len(page.Rows)) < limit {
 		return nil
 	}
-	// The typed cause is what Register's errors.As matches to count the
-	// refusal; sending its text alone would drop that.
+	// The typed cause is what Register's errors.As matches to log the refusal;
+	// sending its text alone would drop that.
 	limitErr := &workerRegistrationLimitError{limit: limit}
 	return connect.NewError(connect.CodeResourceExhausted, limitErr.Error()).
 		WithCause(errors.Join(limitErr, errNothingToRecover))

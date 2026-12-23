@@ -381,7 +381,7 @@ const (
 // auto-sizes to, and the largest frame it must be able to carry.
 //
 // One value per class rather than three parallel lists (shares, frame bounds,
-// validation table). The metric label, the config key, the share and the frame
+// validation table). The pool name, the config key, the share and the frame
 // bound cannot disagree when they are fields of the same struct, and adding a
 // fourth pool is one constructor instead of edits in four places that a reader
 // has to diff against each other.

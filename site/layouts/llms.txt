@@ -16,7 +16,7 @@
 - To set up LeapMux for a person, follow [`/agent-guide.md`]({{ "agent-guide.md" | absURL }}).
 - For a short index, read [`/llms-small.txt`]({{ "llms-small.txt" | absURL }}).
 - For the manual in one file, read [`/llms-full.txt`]({{ "llms-full.txt" | absURL }}). It leaves out the long lookup pages and is still about 600 KB, so open single pages when your context is small.
-- For the options of the Hub and the Worker and all metrics as JSON, read [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
+- For the options of the Hub and the Worker as JSON, read [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
 {{- range where site.Sections "Params.llms" "ne" false }}
 {{- template "llms-section-tree" dict "context" . "level" 2 }}
 {{- end }}

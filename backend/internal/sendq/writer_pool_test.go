@@ -1031,15 +1031,15 @@ func TestGiveUpReasonLabelsPartitionTheCauses(t *testing.T) {
 	}
 	assert.Len(t, seen, len(all))
 
-	// The default arm exists so an unhandled value cannot panic a scrape; it
+	// The default case exists so an unhandled value cannot panic a log call; it
 	// must stay reachable and distinguishable.
 	assert.Equal(t, "unknown", GiveUpReason(-1).Label())
 }
 
 // TestWriterControlWithoutAReserveSharesTheDataBudget pins the documented
 // zero-ControlReserve behaviour: with no separate ledger, TryEnqueueControl is
-// TryEnqueue. The frontend relay configures exactly this, so a control path
-// that quietly admitted against an unbounded allowance would escape the pool.
+// TryEnqueue. A control path that quietly admitted against an unbounded allowance
+// would escape the pool.
 func TestWriterControlWithoutAReserveSharesTheDataBudget(t *testing.T) {
 	t.Parallel()
 

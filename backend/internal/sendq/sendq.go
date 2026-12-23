@@ -113,7 +113,7 @@ type Config[T any] struct {
 	// up. A caller may end it by cancelling it, or, when the write failed because
 	// the peer already ended the stream, by leaving that stream to its reader,
 	// which reports the peer's status. The reason is separate from the error so a
-	// caller can count give-ups by cause without parsing a message: "this client
+	// caller can log or act on the cause without parsing a message: "this client
 	// was slow" and "the Hub was out of shared queue memory" look alike in a log
 	// line and have completely different fixes.
 	OnGiveUp func(GiveUpReason, error)
@@ -172,7 +172,7 @@ func IsConcurrentDrainPanic(r any) bool {
 }
 
 // GiveUpReason classifies why a writer tore its connection down. The set is a
-// complete partition of the give-up paths, so a counter labelled by it accounts
+// complete partition of the give-up paths, so a log line that states it accounts
 // for every disconnect rather than leaving an unexplained remainder.
 type GiveUpReason int
 
@@ -191,8 +191,9 @@ const (
 	GiveUpWriteError
 )
 
-// Label returns the stable metric-label form. Callers must use this rather than
-// a literal so a renamed reason cannot silently split a time series.
+// Label returns the stable text of the reason in a log line. Callers must use this
+// rather than a literal, so that one search finds every line that states the
+// reason.
 func (r GiveUpReason) Label() string {
 	switch r {
 	case GiveUpOverBudget:
@@ -1021,6 +1022,15 @@ func (w *Writer[T]) isClosed() bool {
 	return w.closed
 }
 
+// GiveUp tears down an open writer for reason and reports whether this call
+// gave it up. A writer that is already closed or has already given up is left
+// alone and returns false, so OnGiveUp fires at most once and never after
+// Close.
+func (w *Writer[T]) GiveUp(reason GiveUpReason, err error) bool {
+	gaveUp, _ := w.abandon(reason, err, false)
+	return gaveUp
+}
+
 // giveUp tears the writer down and reports whether it actually reclaimed pool
 // bytes. The pool counts an eviction only when this says true: a writer that had
 // already given up, closed, or drained to nothing frees no memory, and counting
@@ -1031,18 +1041,9 @@ func (w *Writer[T]) isClosed() bool {
 // read the writer open -- Enqueue while it reclaims or sheds, the pool between
 // its nomination and its eviction, a Write that a Close interrupted, a
 // watchdog that fired after a Close -- so a Close in between already closed
-// the writer for a reason of its own. A give-up reported then counted a
-// connection that the sender never abandoned. The test of closed is under the
-// same lock as the teardown, so no Close can come between the two.
-// GiveUp tears down an open writer for reason and reports whether this call
-// gave it up. A writer that is already closed or has already given up is left
-// alone and returns false, so OnGiveUp fires at most once and never after
-// Close.
-func (w *Writer[T]) GiveUp(reason GiveUpReason, err error) bool {
-	gaveUp, _ := w.abandon(reason, err, false)
-	return gaveUp
-}
-
+// the writer for a reason of its own. A give-up reported then would state a
+// cause that did not end the connection. The test of closed is under the same
+// lock as the teardown, so no Close can come between the two.
 func (w *Writer[T]) giveUp(reason GiveUpReason, err error) bool {
 	_, reclaimed := w.abandon(reason, err, false)
 	return reclaimed
@@ -1386,9 +1387,9 @@ func (w *Writer[T]) writeItem(item T) error {
 // on the gaveUp guard -- but the handler-drained path recovers by calling
 // workermgr's Fence, which closes the queue WITHOUT setting gaveUp and never
 // calls giveUp. Up to WriteTimeout later the watchdog then fired a give-up
-// labelled write_timeout for a connection that had died of a panic, while the
-// panic itself was counted as nothing. GiveUpReason promises to partition the
-// give-up paths; a timer surviving an unwind breaks that promise.
+// labelled write_timeout for a connection that had died of a panic. GiveUpReason
+// promises to partition the give-up paths; a timer surviving an unwind breaks
+// that promise.
 func (w *Writer[T]) writeUnderWatchdog(item T) (err error, disarmed bool) {
 	w.watchdogArmed.Store(true)
 	w.watchdog.Reset(w.cfg.WriteTimeout)

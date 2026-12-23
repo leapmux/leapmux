@@ -62,8 +62,8 @@ var ErrPoolPressure = errors.New("sendq: evicted to reclaim shared queue memory"
 // it is newly resident.
 //
 // So admission tests the holding (whoever is furthest behind is refused first,
-// which is the right question) while the total tracks residency (so the metric
-// an operator sizes from is not inflated by fan-out). See Admit.
+// which is the right question) while the total tracks residency (so the total
+// that the budget limits is not inflated by fan-out). See Admit.
 //
 // # The admission rule
 //
@@ -575,7 +575,7 @@ func (m *PoolMember) Detach() {
 //
 // A non-zero holding here is therefore a bug in the member, not a number to
 // absorb: silently zeroing it would leave the pool short by exactly the leaked
-// frames and the only symptom would be an unexplained drift in used_bytes.
+// frames and the only symptom would be an unexplained drift in Used.
 // Loud, for the same reason MarshaledEvent.Release panics on an unbalanced
 // refcount -- and loud without collateral, because the pool has already let this
 // member go by the time the panic fires. See member.detach.
@@ -1002,7 +1002,7 @@ func (m *PoolMember) relieve(size, reserve int64, history *reclaimHistory) relie
 	if evicted.Survived {
 		// Its queue can refill while the shed callback runs. Keep it out of
 		// this admission's later scans and restore its eligibility for other
-		// admissions. The owner counts its lane sheds separately.
+		// admissions. The owner logs each lane that the writer sheds.
 		if history.survivors == nil {
 			history.survivors = make(map[*member]struct{})
 		}
