@@ -234,7 +234,7 @@ func (r *spawnRecorder) AgentSpawning(info AgentSpawnInfo) ([]string, func(), er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.agents[info.TabID] = info.Agents
-	return nil, func() {}, nil
+	return []string{"LEAPMUX_CONTROL_TAB_ID=" + info.TabID}, func() {}, nil
 }
 
 func (r *spawnRecorder) TerminalSpawning(info TerminalSpawnInfo) ([]string, func(), error) {
@@ -300,4 +300,36 @@ func TestTheControlTokenStatesTheAgentsThatOpenedTheTab(t *testing.T) {
 		require.NoError(t, err)
 		assert.ElementsMatch(t, want, stored)
 	}
+}
+
+// A relaunched agent gets a new control token. The token states the agent and the agents
+// that opened it, as the first one did, and never less: a token that states no agent would
+// let the agent decide its own permissions as the user. So the relaunch gets no token at all
+// when the Worker cannot read who opened the agent.
+func TestARelaunchedAgentKeepsTheAgentsOfItsToken(t *testing.T) {
+	t.Parallel()
+	ipc := newSpawnRecorder()
+	option, faulted := faultAgentReads()
+	svc, _, _ := setupTestService(t, option, withRemoteIPC(ipc))
+	openers := []channel.CallingAgent{codexAgent("nearest"), claudeAgent("farther")}
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, WorkingDir: t.TempDir(),
+		OpenedByAgents: encodeCallingAgents(openers),
+	}))
+	relaunch := func() []string {
+		t.Helper()
+		envs, err := svc.remintAgentControlIPC(agent.Options{
+			AgentID: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, WorkingDir: t.TempDir(),
+		}, "resume")
+		require.NoError(t, err, "an agent without a control token still runs")
+		return envs
+	}
+
+	faulted.Store(true)
+	assert.Empty(t, relaunch())
+	assert.NotContains(t, ipc.agents, "agent-1", "no token without the agents that it acts for")
+
+	faulted.Store(false)
+	assert.Equal(t, []string{"LEAPMUX_CONTROL_TAB_ID=agent-1"}, relaunch())
+	assert.Equal(t, append([]channel.CallingAgent{claudeAgent("agent-1")}, openers...), ipc.agents["agent-1"])
 }
