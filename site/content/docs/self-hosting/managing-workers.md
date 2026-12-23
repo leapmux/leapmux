@@ -117,9 +117,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 You can also put `accept_worker_calls: false` into the config file of the Worker, or into `solo.yaml` for [the Worker of `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev).
 
-This Worker then refuses every command and every tunnel from an agent or a terminal on another Worker. You can still use it in the app, and with the `leapmux` command outside LeapMux. The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
+This Worker then refuses every command and every tunnel from an agent or a terminal on another Worker. The option does not prevent the following:
 
-A Worker that LeapMux started over SSH does not have this option.
+- **Your own use:** You can still use this Worker in the app, and with the `leapmux` command outside LeapMux.
+- **A program that uses your own sign-in:** This Worker cannot tell such a program from you. So do not run `leapmux auth login` on a machine whose agents must stay away from this Worker.
+- **The end of a tab:** The Hub closes tabs, so an agent or a terminal on another Worker can still close a tab of this Worker. The agent or the shell in that tab then ends.
+- **The other direction:** The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
+
+A Worker that LeapMux started over SSH does not have this option. The Worker that LeapMux Desktop [runs on your computer for a remote Hub](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub) does not have it either.
 
 ## How a Worker keeps its connection
 

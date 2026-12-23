@@ -50,7 +50,7 @@ If your computer never connected to this machine, **Verify SSH Host Key** opens.
 
 ### Connect
 
-Click **Save & Connect**. LeapMux copies its program to the machine and starts it. The machine appears in **Workers** with a green dot and an **SSH** badge.
+Click **Save & Connect**. LeapMux can ask you to [prove your identity](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) first. It then copies its program to the machine and starts it. The machine appears in **Workers** with a green dot and an **SSH** badge.
 
 ### Open an agent there
 

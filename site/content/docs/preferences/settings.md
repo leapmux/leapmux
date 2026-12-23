@@ -176,7 +176,7 @@ While the icon is off, closing the window quits LeapMux. The agents and terminal
 A Worker is the program that runs your agents and terminals on a machine. In distributed mode, LeapMux Desktop connects to a Hub on another machine and runs no agents by itself. To use this computer too:
 
 1. Open **Preferences → Desktop**.
-2. Turn on **Run local Worker on this device**.
+2. Turn on **Run local Worker on this device**. LeapMux can ask you to [prove your identity](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) first.
 3. On macOS, click **Open Settings** if LeapMux asks for Full Disk Access, and grant it. LeapMux needs it to read protected folders. Then quit LeapMux Desktop, and open it again.
 
 The status beside the switch shows when the Worker is connected. This computer then appears in the **Workers** section of the sidebar.

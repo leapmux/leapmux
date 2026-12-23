@@ -41,7 +41,7 @@ One proof is valid for **{{< duration elevation-window >}}**. Each sensitive act
 - Changing or setting a password, changing the email address, and unlinking a sign-in provider
 - Adding, renaming, and removing a passkey
 - Allowing an app to use your account
-- Registering a Worker: approving its code, or creating a registration key
+- Registering a Worker: approving its code, creating a registration key, connecting an SSH machine for the first time, or turning on **Run local Worker on this device**
 - Registering an app, editing it, vouching for it, and changing whether it can ask for elevation
 - The administration of the Hub, also reading it
 
