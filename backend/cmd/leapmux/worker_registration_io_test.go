@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/config"
@@ -65,6 +66,22 @@ type pendingRemovalRefusal struct {
 }
 
 func (f pendingRemovalRefusal) RemovePendingRegistration() error { return f.failure }
+
+// secondPendingRemovalRefusal removes the first pending record, and fails for each
+// later one.
+type secondPendingRemovalRefusal struct {
+	*config.Config
+	failure error
+	removed bool
+}
+
+func (f *secondPendingRemovalRefusal) RemovePendingRegistration() error {
+	if f.removed {
+		return f.failure
+	}
+	f.removed = true
+	return f.Config.RemovePendingRegistration()
+}
 
 func TestDeregisterRetainsCredentialsUntilPendingCleanupCompletes(t *testing.T) {
 	t.Parallel()
@@ -350,6 +367,65 @@ func TestRegisterPendingRemovalFailureInstructsCleanupRerun(t *testing.T) {
 	require.NoError(t, runWorkerRegister(env.key, args))
 	assert.NoFileExists(t, cfg.PendingPath())
 	assert.EqualValues(t, 1, env.registerCalls.Load())
+}
+
+// An earlier attempt with another key never reached the Hub, so the Hub refuses to
+// recover it, and the command registers with its own key. A later failure of that run
+// must not carry the next step of the refusal.
+func TestRegisterReportsTheFailureThatFollowsASupersededAttempt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		files      func(cfg *config.Config, failure error) workerRegistrationFiles
+		want       string
+		registered bool
+	}{
+		"the record of the registration stays": {
+			files: func(cfg *config.Config, failure error) workerRegistrationFiles {
+				return &secondPendingRemovalRefusal{Config: cfg, failure: failure}
+			},
+			want:       "the Worker registered and its credentials were saved",
+			registered: true,
+		},
+		"the new record is not saved": {
+			files: func(cfg *config.Config, failure error) workerRegistrationFiles {
+				return pendingPublicationFailure{cfg, failure}
+			},
+			want: "publish pending registration",
+		},
+		"the record of the earlier attempt stays": {
+			files: func(cfg *config.Config, failure error) workerRegistrationFiles {
+				return pendingRemovalRefusal{cfg, failure}
+			},
+			want: "remove obsolete pending registration",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := startRegisterEnv(t)
+			dataDir := t.TempDir()
+			cfg := workerConfigOf(t, dataDir)
+			require.NoError(t, cfg.Validate())
+			earlier := &config.PendingRegistration{
+				AttemptID: "c9a0425886d148f68a8f94716ed47a78",
+				HubURL:    env.url,
+				RegKey:    "the key of an earlier run",
+			}
+			_, err := earlier.GenerateKeypair()
+			require.NoError(t, err)
+			require.NoError(t, cfg.SavePendingRegistration(earlier))
+
+			failure := errors.New("the disk is full")
+			err = runWorkerRegisterWithFiles(t.Context(), env.key, registerArgs(env, dataDir), func(cfg *config.Config) workerRegistrationFiles {
+				return tc.files(cfg, failure)
+			})
+			require.ErrorIs(t, err, failure)
+			assert.ErrorContains(t, err, tc.want)
+			assert.Empty(t, cli.FromError(err).Hints, "no hint fits: the Hub refused only the earlier attempt")
+			state, err := cfg.LoadState()
+			require.NoError(t, err)
+			assert.Equal(t, tc.registered, state != nil && state.Registered())
+		})
+	}
 }
 
 func TestRegisterRecoversPendingWithCanonicalHubURL(t *testing.T) {

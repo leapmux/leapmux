@@ -188,7 +188,7 @@ func IsReplaceablePendingRefusal(err error) bool {
 //  2. Recover an interrupted pending-registration.json before acquiring a new
 //     key.
 //  3. Acquire a registration key, durably publish pending-registration.json
-//     before any network call, register with the Hub, durably save state.json,
+//     before the key is used, register with the Hub, durably save state.json,
 //     and remove pending-registration.json.
 func EnsureDurableRegistration(ctx context.Context, opts DurableRegistrationOptions) (*DurableRegistrationResult, error) {
 	if ctx == nil {
@@ -261,7 +261,7 @@ func EnsureDurableRegistration(ctx context.Context, opts DurableRegistrationOpti
 	}
 
 	// Step 3: Acquire a key, publish pending-registration.json durably before
-	// calling the Hub, register, save state.json, and remove pending.
+	// the key is used, register, save state.json, and remove pending.
 	return registerFresh(ctx, opts, store, targetHubURL, registerFn)
 }
 
@@ -496,8 +496,8 @@ func registerFresh(
 		notifyKeyAbandoned(err)
 		return nil, fmt.Errorf("generate worker keypair: %w", err)
 	}
-	// Durable publication before the first network request. A failure here
-	// sends zero network requests.
+	// Durable publication before the first request that uses the key. A failure
+	// here leaves the key unused.
 	if err := store.SavePendingRegistration(newPending); err != nil {
 		notifyKeyAbandoned(err)
 		return nil, fmt.Errorf("publish pending registration: %w", err)

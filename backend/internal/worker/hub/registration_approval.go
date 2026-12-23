@@ -87,7 +87,7 @@ func awaitApprovalWithClient(
 		if !waitOrCancel(ctx, clock, interval, approvalPollTimerTag) {
 			return ApprovedRegistration{}, withLastFailure(ctx.Err(), lastFailure)
 		}
-		polled, err := client.PollRegistrationApproval(bearerCall(ctx, key), &leapmuxv1.PollRegistrationApprovalRequest{})
+		polled, err := client.PollRegistrationApproval(withBearerHeader(ctx, key), &leapmuxv1.PollRegistrationApprovalRequest{})
 		switch {
 		case err == nil:
 			lastFailure = nil
@@ -129,7 +129,7 @@ func requestApproval(
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	for {
-		asked, err := client.RequestRegistrationApproval(bearerCall(ctx, key), &leapmuxv1.RequestRegistrationApprovalRequest{})
+		asked, err := client.RequestRegistrationApproval(withBearerHeader(ctx, key), &leapmuxv1.RequestRegistrationApprovalRequest{})
 		if err == nil {
 			return asked, nil
 		}
@@ -142,13 +142,6 @@ func requestApproval(
 			return nil, fmt.Errorf("ask the Hub for a registration code: %w", withLastFailure(ctx.Err(), err))
 		}
 	}
-}
-
-// bearerCall returns the context of a call that presents the registration key.
-func bearerCall(ctx context.Context, key string) context.Context {
-	callCtx, info := connect.NewClientContext(ctx)
-	info.RequestHeader().Set("Authorization", "Bearer "+key)
-	return callCtx
 }
 
 // isApprovalRefusal reports an answer that a retry cannot change soon.

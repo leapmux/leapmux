@@ -181,6 +181,23 @@ func TestPrintApprovalPromptRemovesTerminalControls(t *testing.T) {
 	assert.Contains(t, out.String(), "The code expires in 1 minute…\n")
 }
 
+// An address with a loopback host leads to the Hub only on the computer of the command.
+func TestPrintApprovalPromptStatesWhereTheAddressWorks(t *testing.T) {
+	t.Parallel()
+	for address, want := range map[string]string{
+		"http://127.0.0.1:4327/?registerWorker=ABC-234": "on this computer",
+		"http://[::1]:4327/?registerWorker=ABC-234":     "on this computer",
+		"http://localhost:4327/?registerWorker=ABC-234": "on this computer",
+		"https://hub.example/?registerWorker=ABC-234":   "on any device",
+		"http://192.168.1.20:4327/":                     "on any device",
+		"https://localhost.example/":                    "on any device",
+	} {
+		var out bytes.Buffer
+		printApprovalPrompt(&out, hub.RegistrationApprovalPrompt{UserCode: "ABC-234", URL: address, ExpiresIn: 10 * time.Minute})
+		assert.Contains(t, out.String(), "Open this address in a browser "+want+", and approve this machine:\n\n    "+address+"\n")
+	}
+}
+
 func TestPrintApprovalPromptWithoutAnAddress(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer

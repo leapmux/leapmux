@@ -24,7 +24,15 @@ func (e *registerEnv) answerFrom(front func(w http.ResponseWriter, r *http.Reque
 	return func() { e.front.Store(nil) }
 }
 
+// registerArgs are the arguments of a run that the Hub answers. A loaded machine must
+// not reach the limit.
 func registerArgs(env *registerEnv, dataDir string) []string {
+	return []string{"--hub", env.url, "--data-dir", dataDir, "--timeout", "1m"}
+}
+
+// timeoutRegisterArgs are the arguments of a run that gets no usable answer, and so
+// ends at its limit.
+func timeoutRegisterArgs(env *registerEnv, dataDir string) []string {
 	return []string{"--hub", env.url, "--data-dir", dataDir, "--timeout", "2s"}
 }
 
@@ -110,7 +118,7 @@ func TestWorkerRegisterRecoversALostAnswerWithANewKey(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusBadGateway)
 	})
-	err := runWorkerRegister(env.key, registerArgs(env, dataDir))
+	err := runWorkerRegister(env.key, timeoutRegisterArgs(env, dataDir))
 	require.Error(t, err)
 	require.NotErrorIs(t, err, hub.ErrRegistrationRefused)
 	assert.Contains(t, cli.FromError(err).Hints, "run the same command again; LeapMux first finishes a registration that the Hub already accepted")
@@ -142,7 +150,7 @@ func TestWorkerRegisterUsesTheNewKeyWhenTheHubKnowsNoEarlierAttempt(t *testing.T
 	restore := env.answerFrom(func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	})
-	require.Error(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
+	require.Error(t, runWorkerRegister(env.key, timeoutRegisterArgs(env, dataDir)))
 	abandoned := requirePending(t, cfg)
 
 	restore()
@@ -216,7 +224,7 @@ func TestWorkerRegisterSucceedsAfterTheWorkerOfTheAttemptWasRemoved(t *testing.T
 				}
 				w.WriteHeader(http.StatusBadGateway)
 			})
-			require.Error(t, runWorkerRegister(env.key, registerArgs(env, dataDir)))
+			require.Error(t, runWorkerRegister(env.key, timeoutRegisterArgs(env, dataDir)))
 			restore()
 			attempt := requirePending(t, cfg).AttemptID
 			worker, err := env.store.Workers().GetByRegistrationAttemptID(t.Context(), attempt)
@@ -246,7 +254,7 @@ func TestWorkerRegisterStatesTheStepsForAnAttemptAtAnotherHub(t *testing.T) {
 	restore := other.answerFrom(func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
-	require.Error(t, runWorkerRegister(other.key, registerArgs(other, dataDir)))
+	require.Error(t, runWorkerRegister(other.key, timeoutRegisterArgs(other, dataDir)))
 	restore()
 
 	err := runWorkerRegister(env.key, registerArgs(env, dataDir))

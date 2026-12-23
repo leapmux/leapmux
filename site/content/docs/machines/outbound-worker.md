@@ -116,7 +116,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-To prepare many machines without a browser, see [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
+To prepare many machines without an approval for each one, see [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## If something goes wrong
 

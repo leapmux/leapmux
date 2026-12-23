@@ -61,16 +61,18 @@ func newWorkerRegisterCommand(deps modeDependencies) *cobra.Command {
 		Short: workerRegisterSummary,
 		Long: workerRegisterSummary + `.
 
-The command prints an address and a code. Open the address in a browser on any
-device, and approve the code. The Worker then belongs to the account that
-approved it. The command waits until you decide, for at most ten minutes.
+The command prints an address and a code. Open the address in a browser, and
+approve the code. The Worker then belongs to the account that approved it. The
+command waits until you decide, for at most ten minutes.
 
-A script can register without a browser: create a key with
-"leapmux worker key create", and pass it with --registration-key-stdin.
+A script can register without an approval: create a key with
+"leapmux worker key create", and pass it with --registration-key-stdin. The Hub
+can ask you to prove your identity in a browser before it creates a key.
 
-The command saves an attempt record before it sends the first request. When
-the command fails or stops after the Hub accepted the key, run the same command
-again: it finishes that registration instead of using a second key.`,
+The command saves an attempt record before it uses the key. When the command
+fails or stops after that, run the same command again: it finishes a
+registration that the Hub accepted. When the command stops before the approval,
+the next run shows a new code.`,
 		Mutates:          true,
 		QuietUnsupported: true,
 		Examples: []cli.Example{

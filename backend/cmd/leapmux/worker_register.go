@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/hub/httpsec"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
@@ -33,8 +36,8 @@ import (
 //  3. Without a key on standard input, the machine shows a code and waits until
 //     a user approves it. The approval makes the key of this run valid.
 //  4. A pending attempt record -- the identity, the endpoint, the key,
-//     and the complete keypair -- is durably published BEFORE any
-//     network request.
+//     and the complete keypair -- is durably published BEFORE the key is
+//     used.
 //  5. The registration protocol runs, recovering a committed attempt
 //     whose response was lost.
 //  6. The registered state is durably published, and only then is the
@@ -101,7 +104,10 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	defer func() { _ = lease.Close() }()
 
 	var (
-		registerFailed    bool
+		// registerErr is the error of the last registration request. The run can
+		// continue after the refusal of an earlier attempt, and then end with
+		// another error.
+		registerErr       error
 		registerSucceeded bool
 		// supersededKey reports that the run recovered an attempt that used
 		// another registration key.
@@ -143,7 +149,6 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 			if !needsApproval {
 				return suppliedKey, nil
 			}
-			registerFailed = false // The refusal of an earlier attempt led here.
 			approved, err := hub.AwaitRegistrationApproval(acquireCtx, endpoint, hub.RegistrationApprovalOptions{
 				RequestDeadline: commandOptions.timeout,
 				Prompt:          func(prompt hub.RegistrationApprovalPrompt) { printApprovalPrompt(approvalOut(printer), prompt) },
@@ -158,8 +163,8 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 		RegistrationDeadline: commandOptions.timeout,
 		Register: func(regCtx context.Context, ep *hubtransport.Endpoint, opts hub.RegistrationOptions) (*hub.RegistrationResult, error) {
 			regRes, regErr := hub.Register(regCtx, ep, opts)
+			registerErr = regErr
 			if regErr != nil {
-				registerFailed = true
 				return nil, regErr
 			}
 			registerSucceeded = true
@@ -176,7 +181,7 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 		},
 	})
 	if err != nil {
-		if registerFailed {
+		if registerErr != nil && errors.Is(err, registerErr) {
 			return nil, registrationFailure(cfg, commandOptions.hubURL, needsApproval, err)
 		}
 		if registerSucceeded && errors.Is(err, hub.ErrPendingCleanupFailed) {
@@ -266,16 +271,29 @@ func printApprovalPrompt(w io.Writer, prompt hub.RegistrationApprovalPrompt) {
 	if address == "" {
 		_, _ = fmt.Fprintf(w, "To approve this machine, open Register Worker in LeapMux, and enter the code:\n\n    Code: %s\n\n", code)
 	} else {
-		_, _ = fmt.Fprintf(w, `Open this address in a browser on any device, and approve this machine:
+		_, _ = fmt.Fprintf(w, `Open this address in a browser %s, and approve this machine:
 
     %s
 
     Code: %s
 
 You can also open Register Worker in LeapMux, and enter the code.
-`, address, code)
+`, whereAddressWorks(address), address, code)
 	}
 	_, _ = fmt.Fprintf(w, "Waiting for the approval. The code expires in %s…\n", validity)
+}
+
+// whereAddressWorks states which browser can open the address of an approval. The Hub
+// can build the address from the host that this command used, and a loopback host leads
+// to the Hub only from this computer.
+func whereAddressWorks(address string) string {
+	if parsed, err := url.Parse(address); err == nil {
+		host := parsed.Hostname()
+		if httpsec.IsLocalhostName(host) || net.ParseIP(host).IsLoopback() {
+			return "on this computer"
+		}
+	}
+	return "on any device"
 }
 
 // approvalFailure adds the next step to an approval that did not happen. Nothing was

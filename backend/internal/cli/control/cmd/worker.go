@@ -110,6 +110,10 @@ func newWorkerCommand() *cobra.Command {
 and it expires after five minutes. On the new machine, pass it on the standard
 input of "leapmux daemon worker register --registration-key-stdin".
 
+The Hub can ask you to prove your identity in a browser before it creates a key.
+A script cannot give this proof, so run this command once yourself before the
+script runs.
+
 A key is for a script. When a person registers the machine, run
 "leapmux daemon worker register" without a key, and approve its code in the app.`,
 				Next: []string{

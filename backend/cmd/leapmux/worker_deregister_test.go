@@ -164,15 +164,17 @@ func TestDeregisterPreservesUnresolvedCommittedAttempt(t *testing.T) {
 // A deregistered Worker cannot start, so the command tells how to register it
 // again, and gives the command that removes its service when one exists.
 func TestWorkerDeregisterPrintsTheNextSteps(t *testing.T) {
-	const registerAgain = "To register this Worker again, run `leapmux daemon worker register` with a new registration key.\n"
+	registerAgain := func(env *registerEnv) string {
+		return "To register this Worker again, run `leapmux daemon worker register --hub " + env.url + "`.\n"
+	}
 	t.Run("without a service", func(t *testing.T) {
-		_, cfg := registerThroughEnv(t)
+		env, cfg := registerThroughEnv(t)
 		output, err := captureStdout(t, func() error { return runWorkerDeregister([]string{"--data-dir", cfg.DataDir}) })
 		require.NoError(t, err)
-		assert.True(t, strings.HasSuffix(output, registerAgain), output)
+		assert.True(t, strings.HasSuffix(output, registerAgain(env)), output)
 	})
 	t.Run("with a service", func(t *testing.T) {
-		_, cfg := registerThroughEnv(t)
+		env, cfg := registerThroughEnv(t)
 		spec := managedTestSpec(t)
 		spec.Mode = lifecycle.RoleWorker
 		spec.DataDirectory = mustCanonicalDir(t, cfg.DataDir)
@@ -181,7 +183,7 @@ func TestWorkerDeregisterPrintsTheNextSteps(t *testing.T) {
 		saveManagedTestSpec(t, spec)
 		output, err := captureStdout(t, func() error { return runWorkerDeregister([]string{"--data-dir", cfg.DataDir}) })
 		require.NoError(t, err)
-		assert.Contains(t, output, registerAgain)
+		assert.Contains(t, output, registerAgain(env))
 		assertNextCommands(t, output, serviceSelection(spec), "disable")
 	})
 }

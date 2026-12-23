@@ -247,7 +247,8 @@ func TestReregistrationStepsDeleteNoFileByHand(t *testing.T) {
 	t.Parallel()
 
 	assert.Contains(t, reregistrationSteps, "leapmux daemon worker deregister")
-	assert.Contains(t, reregistrationSteps, "leapmux daemon worker register")
+	assert.Contains(t, reregistrationSteps, "leapmux daemon worker register --hub")
+	assert.NotContains(t, reregistrationSteps, "registration key", "the user approves the Worker in the browser")
 	assert.NotContains(t, reregistrationSteps, "credentials.json")
 	assert.NotContains(t, reregistrationSteps, "delete")
 }
