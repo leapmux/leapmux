@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 )
 
 const (
@@ -38,15 +39,11 @@ type sessionCost struct {
 // read adds the replies that the file at path gained after the former read. The
 // file only grows, so a file that is shorter than before is another file.
 func (c *sessionCost) read(path string) error {
-	file, err := os.Open(path)
+	file, info, err := regularfile.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
 	if path != c.path || info.Size() < c.offset {
 		*c = sessionCost{path: path}
 	}

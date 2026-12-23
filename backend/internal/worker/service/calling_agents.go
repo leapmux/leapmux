@@ -146,6 +146,7 @@ var agentRules = map[string]agentRule{
 	leapmuxv1connect.WorkerAgentInputServiceRetryQueuedAgentInputProcedure:      {callers: anyAgent},
 	leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure:   {callers: anyAgent},
 	leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure:            {callers: anyAgent},
+	leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure:           {callers: anyAgent},
 	leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure:         {callers: anyAgent},
 	leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure:             {callers: anyAgent},
 	leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:             {callers: anyAgent},
