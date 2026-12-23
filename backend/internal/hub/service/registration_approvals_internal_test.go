@@ -34,13 +34,13 @@ func TestRegistrationApprovals_OneKeyKeepsOneCode(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
 
-	first, err := approvals.request([]byte("a"), "203.0.113.7")
+	first, err := approvals.request([]byte("a"), registrationOrigin{ipAddress: "203.0.113.7"})
 	require.NoError(t, err)
 	clock.Advance(time.Minute)
-	again, err := approvals.request([]byte("a"), "203.0.113.8")
+	again, err := approvals.request([]byte("a"), registrationOrigin{ipAddress: "203.0.113.8"})
 	require.NoError(t, err)
 	assert.Equal(t, first, again, "a repeated request after a lost response must return the same code")
-	other, err := approvals.request([]byte("b"), "203.0.113.7")
+	other, err := approvals.request([]byte("b"), registrationOrigin{ipAddress: "203.0.113.7"})
 	require.NoError(t, err)
 	assert.NotEqual(t, first.userCode, other.userCode)
 }
@@ -48,7 +48,7 @@ func TestRegistrationApprovals_OneKeyKeepsOneCode(t *testing.T) {
 func TestRegistrationApprovals_ApproveAcceptsTheCodeAsAPersonTypesIt(t *testing.T) {
 	t.Parallel()
 	approvals, _ := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("digest"), "")
+	entry, err := approvals.request([]byte("digest"), registrationOrigin{})
 	require.NoError(t, err)
 
 	var written []byte
@@ -73,7 +73,7 @@ func TestRegistrationApprovals_ApproveAcceptsTheCodeAsAPersonTypesIt(t *testing.
 func TestRegistrationApprovals_AFailedWriteLeavesTheMachineWaiting(t *testing.T) {
 	t.Parallel()
 	approvals, _ := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), "")
+	entry, err := approvals.request([]byte("a"), registrationOrigin{})
 	require.NoError(t, err)
 
 	refused := errors.New("refused")
@@ -87,7 +87,7 @@ func TestRegistrationApprovals_AFailedWriteLeavesTheMachineWaiting(t *testing.T)
 func TestRegistrationApprovals_ConcurrentApprovalsWriteOneKey(t *testing.T) {
 	t.Parallel()
 	approvals, _ := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), "")
+	entry, err := approvals.request([]byte("a"), registrationOrigin{})
 	require.NoError(t, err)
 
 	var writes, approved atomic.Int32
@@ -107,7 +107,7 @@ func TestRegistrationApprovals_ConcurrentApprovalsWriteOneKey(t *testing.T) {
 func TestRegistrationApprovals_Expiry(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), "")
+	entry, err := approvals.request([]byte("a"), registrationOrigin{})
 	require.NoError(t, err)
 
 	clock.Advance(RegistrationApprovalTTL - time.Nanosecond)
@@ -121,7 +121,7 @@ func TestRegistrationApprovals_Expiry(t *testing.T) {
 	assert.ErrorIs(t, approvals.approve(entry.userCode, "alice", writeNothing), auth.ErrNoSuchRegistrationCode)
 	assert.ErrorIs(t, approvals.deny(entry.userCode), auth.ErrNoSuchRegistrationCode)
 
-	_, err = approvals.request([]byte("b"), "")
+	_, err = approvals.request([]byte("b"), registrationOrigin{})
 	require.NoError(t, err)
 	assert.Len(t, approvals.byKey, 1, "a request must remove the expired machines")
 	assert.Len(t, approvals.byCode, 1)
@@ -138,7 +138,7 @@ func TestRegistrationApprovals_ALateDecisionStaysReadable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			approvals, clock := mockRegistrationApprovals(t)
-			entry, err := approvals.request([]byte("a"), "")
+			entry, err := approvals.request([]byte("a"), registrationOrigin{})
 			require.NoError(t, err)
 			clock.Advance(RegistrationApprovalTTL - time.Second)
 			require.NoError(t, decide(approvals, entry.userCode))
@@ -153,11 +153,11 @@ func TestRegistrationApprovals_ALateDecisionStaysReadable(t *testing.T) {
 func TestRegistrationApprovals_AnExpiryDuringTheWriteStillApproves(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), "")
+	entry, err := approvals.request([]byte("a"), registrationOrigin{})
 	require.NoError(t, err)
 	require.NoError(t, approvals.approve(entry.userCode, "alice", func([]byte) error {
 		clock.Advance(RegistrationApprovalTTL)
-		_, err := approvals.request([]byte("b"), "") // The sweep must keep the entry.
+		_, err := approvals.request([]byte("b"), registrationOrigin{}) // The sweep must keep the entry.
 		return err
 	}))
 	polled, known := approvals.poll([]byte("a"))
@@ -169,15 +169,15 @@ func TestRegistrationApprovals_AFullListRefusesNewMachinesOnly(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
 	for i := range maxRegistrationApprovals {
-		_, err := approvals.request(fmt.Append(nil, i), "")
+		_, err := approvals.request(fmt.Append(nil, i), registrationOrigin{})
 		require.NoError(t, err)
 	}
-	_, err := approvals.request([]byte("new"), "")
+	_, err := approvals.request([]byte("new"), registrationOrigin{})
 	require.ErrorIs(t, err, errRegistrationApprovalsFull)
-	_, err = approvals.request([]byte("0"), "")
+	_, err = approvals.request([]byte("0"), registrationOrigin{})
 	require.NoError(t, err, "a machine in the list must keep its code")
 	clock.Advance(RegistrationApprovalTTL)
-	_, err = approvals.request([]byte("new"), "")
+	_, err = approvals.request([]byte("new"), registrationOrigin{})
 	assert.NoError(t, err)
 }
 

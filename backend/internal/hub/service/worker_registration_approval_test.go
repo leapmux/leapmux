@@ -2,6 +2,8 @@ package service_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -11,11 +13,15 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/peer"
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
+	"github.com/leapmux/leapmux/internal/hub/requestsource"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
@@ -68,6 +74,45 @@ func TestRegistrationApproval_AnApprovedMachineRegisters(t *testing.T) {
 
 	_, err = env.mgmtClient.ApproveRegistration(authedReq(context.Background(), approve, token))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+}
+
+// The user compares the origin with their own machine, so the Hub must not present a
+// machine whose address it cannot read as its own computer. A client behind a proxy that
+// appends to X-Forwarded-For can make its address unreadable.
+func TestRegistrationApproval_ShowsWhereTheMachineAskedFrom(t *testing.T) {
+	t.Parallel()
+	env := newRegKeyEnv(t, testConfig(), func(t *testing.T, set *settings.Manager) {
+		require.NoError(t, set.Update(context.Background(), requestsource.KeyTrustedProxyRanges, []byte(`["127.0.0.1"]`)))
+	}, regKeyEnvOptions{})
+	token := env.login(t, "admin", "admin123")
+	localSocket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		env.mux.ServeHTTP(w, r.WithContext(peer.WithLocalIPC(r.Context())))
+	}))
+	t.Cleanup(localSocket.Close)
+
+	for name, tc := range map[string]struct {
+		server          *httptest.Server
+		forwardedFor    string
+		ipAddress       string
+		fromHubComputer bool
+	}{
+		"a proxy that forwards the address":          {env.server, "203.0.113.9", "203.0.113.9", false},
+		"a proxy that forwards an unreadable header": {env.server, "garbage, 203.0.113.9", "", false},
+		"the local socket":                           {localSocket, "", "", true},
+	} {
+		ctx, info := connect.NewClientContext(context.Background())
+		info.RequestHeader().Set("Authorization", "Bearer "+id.Generate())
+		if tc.forwardedFor != "" {
+			info.RequestHeader().Set("X-Forwarded-For", tc.forwardedFor)
+		}
+		asked, err := workerhub.NewConnectorClient(tc.server.Client(), tc.server.URL).
+			RequestRegistrationApproval(ctx, &leapmuxv1.RequestRegistrationApprovalRequest{})
+		require.NoError(t, err, name)
+		shown, err := env.mgmtClient.GetRegistrationApproval(authedReq(context.Background(), &leapmuxv1.GetRegistrationApprovalRequest{UserCode: asked.GetUserCode()}, token))
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.ipAddress, shown.GetIpAddress(), name)
+		assert.Equal(t, tc.fromHubComputer, shown.GetFromHubComputer(), name)
+	}
 }
 
 func TestRegistrationApproval_ADeniedMachineCannotRegister(t *testing.T) {

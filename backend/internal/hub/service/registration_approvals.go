@@ -41,13 +41,23 @@ const (
 	registrationDenied
 )
 
+// registrationOrigin is where a machine asked from.
+type registrationOrigin struct {
+	// ipAddress is the address that peer.ClientIP reports. It is empty for the local
+	// socket, and also when a trusted proxy forwarded no readable address.
+	ipAddress string
+	// hubComputer reports a request over the local socket, which only the computer of
+	// the Hub can open.
+	hubComputer bool
+}
+
 // registrationApproval is one machine that asks to register as a Worker.
 type registrationApproval struct {
 	// keyHash is the digest of the registration key that the machine generated. The
 	// Hub never stores the key.
 	keyHash     string
 	userCode    string
-	ipAddress   string
+	origin      registrationOrigin
 	requestedAt time.Time
 	expiresAt   time.Time
 	state       registrationApprovalState
@@ -103,7 +113,7 @@ func NewRegistrationApprovalURL(set *settings.Manager, listenAddr func() string)
 }
 
 // request adds a machine, or returns the entry that its key already has.
-func (a *RegistrationApprovals) request(keyHash []byte, ipAddress string) (registrationApproval, error) {
+func (a *RegistrationApprovals) request(keyHash []byte, origin registrationOrigin) (registrationApproval, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.clock.Now().UTC()
@@ -121,7 +131,7 @@ func (a *RegistrationApprovals) request(keyHash []byte, ipAddress string) (regis
 		code = verifycode.Generate()
 	}
 	entry := &registrationApproval{
-		keyHash: key, userCode: code, ipAddress: ipAddress,
+		keyHash: key, userCode: code, origin: origin,
 		requestedAt: now, expiresAt: now.Add(RegistrationApprovalTTL),
 	}
 	a.byKey[key], a.byCode[code] = entry, entry

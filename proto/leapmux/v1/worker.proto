@@ -429,10 +429,12 @@ message GetRegistrationApprovalRequest {
 
 message GetRegistrationApprovalResponse {
   // The address that the machine asked from, as the hub sees it. Empty when the hub
-  // does not know the address.
+  // does not know it: for a request over the local socket, and for one that a
+  // trusted proxy forwarded without a readable address.
   string ip_address = 1;
   google.protobuf.Timestamp requested_at = 2;
-  // The machine asked over the local socket of the hub, so it is the hub's own computer.
+  // The machine asked over the local socket of the hub, so it is the computer that
+  // runs the hub.
   bool from_hub_computer = 3;
 }
 

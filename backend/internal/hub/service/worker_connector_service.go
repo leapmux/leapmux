@@ -290,7 +290,7 @@ func (s *WorkerConnectorService) RequestRegistrationApproval(ctx context.Context
 	if s.approvals == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, "this hub approves no registrations")
 	}
-	entry, err := s.approvals.request(s.hasher.Hash(regKey), peer.ClientIP(ctx))
+	entry, err := s.approvals.request(s.hasher.Hash(regKey), registrationOrigin{ipAddress: peer.ClientIP(ctx), hubComputer: peer.IsLocalIPC(ctx)})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeResourceExhausted, err.Error()+"; try again in a few minutes")
 	}

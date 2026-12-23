@@ -147,8 +147,9 @@ func (s *WorkerManagementService) GetRegistrationApproval(ctx context.Context, r
 		return nil, noSuchRegistration()
 	}
 	return &leapmuxv1.GetRegistrationApprovalResponse{
-		IpAddress:   entry.ipAddress,
-		RequestedAt: timestamppb.New(entry.requestedAt),
+		IpAddress:       entry.origin.ipAddress,
+		RequestedAt:     timestamppb.New(entry.requestedAt),
+		FromHubComputer: entry.origin.hubComputer,
 	}, nil
 }
 
