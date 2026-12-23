@@ -1,6 +1,7 @@
 package authintegration_test
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -15,11 +16,21 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 )
 
+// allocatedBy returns how many bytes f allocated. The test that calls it must not run in
+// parallel with another one.
+func allocatedBy(f func()) float64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return float64(after.TotalAlloc - before.TotalAlloc)
+}
+
 // The time of a refused sign-in must not tell a stranger which usernames exist.
 //
-// The test compares the FASTEST of several attempts, which load on the machine can
-// only slow down. Without the equal work, an unknown username answers about a
-// hundred times sooner, so half is a wide margin.
+// The password hash takes almost all of that time, so each refused sign-in must run
+// exactly one. The test counts the hashes by the memory that they allocate, tens of
+// megabytes each. A comparison of the times themselves fails on a busy machine.
 func TestLogin_AnUnknownUsernameTakesTheTimeOfAWrongPassword(t *testing.T) {
 	st := newTestStore(t)
 	create := func(username, hash string, hasPassword bool) {
@@ -27,25 +38,23 @@ func TestLogin_AnUnknownUsernameTakesTheTimeOfAWrongPassword(t *testing.T) {
 			ID: id.Generate(), Username: username, PasswordHash: hash, FirstCredentialExempt: hasPassword,
 		}))
 	}
-	hash, err := password.Hash("correct-horse")
-	require.NoError(t, err)
+	var hash string
+	oneHash := allocatedBy(func() {
+		var err error
+		hash, err = password.Hash("correct-horse")
+		require.NoError(t, err)
+	})
+	require.Greater(t, oneHash, float64(8<<20), "a hash must allocate far more than the rest of a sign-in")
 	create("alice", hash, true)
 	create("passkey-only", password.PlaceholderHash, false)
 	create("no-hash", password.PlaceholderHash, true)
 
-	fastest := func(username string) time.Duration {
-		best := time.Hour
-		for range 5 {
-			start := time.Now()
+	for _, username := range []string{"alice", "nobody", "passkey-only", "no-hash"} {
+		allocated := allocatedBy(func() {
 			_, _, err := auth.Login(t.Context(), st, hubtestutil.TestSecretHasher(), username, "wrong-password", time.Hour)
-			best = min(best, time.Since(start))
 			require.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 			require.ErrorContains(t, err, "invalid credentials")
-		}
-		return best
-	}
-	known := fastest("alice")
-	for _, username := range []string{"nobody", "passkey-only", "no-hash"} {
-		assert.Greater(t, fastest(username), known/2, username)
+		})
+		assert.InDelta(t, 1, allocated/oneHash, 0.2, "the number of hashes for %s", username)
 	}
 }
