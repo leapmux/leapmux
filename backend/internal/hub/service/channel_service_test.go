@@ -110,6 +110,8 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             clock,
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           servicetest.CredentialNotices(),
+		Approvals:         servicetest.RegistrationApprovals(),
 	})
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(connectServer, connector)
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connector).WithForcedKeepaliveProbesForTest(make(chan time.Time), time.Second))

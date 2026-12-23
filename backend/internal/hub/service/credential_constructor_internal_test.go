@@ -37,7 +37,7 @@ func TestCredentialConstructors_RequireHashersOnlyForCredentialCapableStores(t *
 			NewOAuthServerHandler(OAuthServerDeps{Store: st, SessionHasher: hasher, Lifecycle: lifecycle, ServingCtx: context.Background(), Notices: NewCredentialNotices(nil, mail.Renderer{})})
 		}},
 		{"worker connector", "service: NewWorkerConnectorService requires a secret hasher when a store is configured", func(st store.Store, hasher auth.SecretHasher) {
-			NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: st, Hasher: hasher, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+			NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: st, Hasher: hasher, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 		}},
 	} {
 		t.Run(constructor.name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestWorkerConnector_StorelessChannelCleanupNeedsNoHasher(t *testing.T) {
 	channels := channelmgr.New(0)
 	channels.RegisterForWorkerConn("owned", "worker", 0, "user", channelmgr.AuthInfo{}, nil)
 	channels.RegisterForWorkerConn("other", "another-worker", 0, "user", channelmgr.AuthInfo{}, nil)
-	connector := NewWorkerConnectorService(WorkerConnectorServiceDeps{ChannelManager: channels, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+	connector := NewWorkerConnectorService(WorkerConnectorServiceDeps{ChannelManager: channels, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 	connector.closeWorkerConnChannels("worker", 0)
 	assert.False(t, channels.Exists("owned"))
 	assert.True(t, channels.Exists("other"))

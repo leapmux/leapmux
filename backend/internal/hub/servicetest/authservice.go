@@ -37,6 +37,11 @@ func NewSettingsManager(t *testing.T, st store.Store) *settings.Manager {
 	return m
 }
 
+// CredentialNotices returns notices that send nothing.
+func CredentialNotices() *service.CredentialNotices {
+	return service.NewCredentialNotices(nil, mail.Renderer{})
+}
+
 // RegistrationApprovals returns an empty list of machines that wait for an approval.
 func RegistrationApprovals() *service.RegistrationApprovals {
 	return service.NewRegistrationApprovals(quartz.NewReal(), func(_ context.Context, userCode string) string {

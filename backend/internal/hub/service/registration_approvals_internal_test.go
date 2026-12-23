@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,8 +26,6 @@ func mockRegistrationApprovals(t *testing.T) (*RegistrationApprovals, *quartz.Mo
 	return NewRegistrationApprovals(clock, func(context.Context, string) string { return "" }), clock
 }
 
-func writeNothing([]byte) error { return nil }
-
 func TestRegistrationApprovals_OneKeyKeepsOneCode(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
@@ -45,124 +41,70 @@ func TestRegistrationApprovals_OneKeyKeepsOneCode(t *testing.T) {
 	assert.NotEqual(t, first.userCode, other.userCode)
 }
 
-func TestRegistrationApprovals_ApproveAcceptsTheCodeAsAPersonTypesIt(t *testing.T) {
-	t.Parallel()
-	approvals, _ := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("digest"), registrationOrigin{})
-	require.NoError(t, err)
-
-	var written []byte
-	typed := " " + entry.userCode[:3] + "-" + entry.userCode[3:] + " "
-	require.NoError(t, approvals.approve(typed, "alice", func(keyHash []byte) error {
-		written = keyHash
-		return nil
-	}))
-	assert.Equal(t, []byte("digest"), written, "the approval must admit the key of the machine that shows the code")
-	polled, ok := approvals.poll([]byte("digest"))
-	require.True(t, ok)
-	assert.Equal(t, registrationApproved, polled.state)
-	assert.Equal(t, "alice", polled.approvedBy)
-
-	assert.ErrorIs(t, approvals.approve(entry.userCode, "alice", writeNothing), auth.ErrNoSuchRegistrationCode, "one code admits one machine")
-	assert.ErrorIs(t, approvals.deny(entry.userCode), auth.ErrNoSuchRegistrationCode)
-	_, pending := approvals.pending(entry.userCode)
-	assert.False(t, pending)
-}
-
-// The usual failure is a refused step-up. The user then proves a factor and approves again.
-func TestRegistrationApprovals_AFailedWriteLeavesTheMachineWaiting(t *testing.T) {
-	t.Parallel()
-	approvals, _ := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), registrationOrigin{})
-	require.NoError(t, err)
-
-	refused := errors.New("refused")
-	require.ErrorIs(t, approvals.approve(entry.userCode, "alice", func([]byte) error { return refused }), refused)
-	_, pending := approvals.pending(entry.userCode)
-	require.True(t, pending)
-	assert.Panics(t, func() { _ = approvals.approve(entry.userCode, "alice", func([]byte) error { panic("store") }) })
-	assert.NoError(t, approvals.approve(entry.userCode, "alice", writeNothing))
-}
-
-func TestRegistrationApprovals_ConcurrentApprovalsWriteOneKey(t *testing.T) {
-	t.Parallel()
-	approvals, _ := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), registrationOrigin{})
-	require.NoError(t, err)
-
-	var writes, approved atomic.Int32
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			if approvals.approve(entry.userCode, "alice", func([]byte) error { writes.Add(1); return nil }) == nil {
-				approved.Add(1)
-			}
-		})
-	}
-	wg.Wait()
-	assert.EqualValues(t, 1, writes.Load())
-	assert.EqualValues(t, 1, approved.Load())
-}
-
+// A user can decide until the code expires. The machine polls every few seconds, and the
+// write of an approval takes time, so the machine stays known for longer.
 func TestRegistrationApprovals_Expiry(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), registrationOrigin{})
+	machine, err := approvals.request([]byte("a"), registrationOrigin{})
 	require.NoError(t, err)
+	known := func() (byCode, byKey bool) {
+		_, byCode = approvals.withCode(machine.userCode)
+		_, byKey = approvals.withKey([]byte("a"))
+		return byCode, byKey
+	}
 
 	clock.Advance(RegistrationApprovalTTL - time.Nanosecond)
-	_, pending := approvals.pending(entry.userCode)
-	require.True(t, pending)
+	byCode, byKey := known()
+	assert.True(t, byCode)
+	assert.True(t, byKey)
 	clock.Advance(time.Nanosecond)
-	_, pending = approvals.pending(entry.userCode)
-	assert.False(t, pending)
-	_, known := approvals.poll([]byte("a"))
-	assert.False(t, known)
-	assert.ErrorIs(t, approvals.approve(entry.userCode, "alice", writeNothing), auth.ErrNoSuchRegistrationCode)
-	assert.ErrorIs(t, approvals.deny(entry.userCode), auth.ErrNoSuchRegistrationCode)
+	byCode, byKey = known()
+	assert.False(t, byCode)
+	assert.True(t, byKey)
+	require.ErrorIs(t, approvals.decide(machine.userCode, func(waitingMachine) error {
+		t.Error("an expired code must reach no decision")
+		return nil
+	}), auth.ErrNoSuchRegistrationCode)
+	clock.Advance(registrationDecisionGrace)
+	_, byKey = known()
+	assert.False(t, byKey)
 
 	_, err = approvals.request([]byte("b"), registrationOrigin{})
 	require.NoError(t, err)
-	assert.Len(t, approvals.byKey, 1, "a request must remove the expired machines")
+	assert.Len(t, approvals.byKey, 1, "a request must remove the forgotten machines")
 	assert.Len(t, approvals.byCode, 1)
 }
 
-// The machine polls every few seconds, so it must still find a decision that a person
-// made at the last moment.
-func TestRegistrationApprovals_ALateDecisionStaysReadable(t *testing.T) {
-	t.Parallel()
-	for name, decide := range map[string]func(*RegistrationApprovals, string) error{
-		"approve": func(a *RegistrationApprovals, code string) error { return a.approve(code, "alice", writeNothing) },
-		"deny":    (*RegistrationApprovals).deny,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			approvals, clock := mockRegistrationApprovals(t)
-			entry, err := approvals.request([]byte("a"), registrationOrigin{})
-			require.NoError(t, err)
-			clock.Advance(RegistrationApprovalTTL - time.Second)
-			require.NoError(t, decide(approvals, entry.userCode))
-			clock.Advance(RegistrationKeyTTL - time.Second)
-			_, known := approvals.poll([]byte("a"))
-			assert.True(t, known)
-		})
-	}
-}
-
-// The code can expire while the store writes the key.
-func TestRegistrationApprovals_AnExpiryDuringTheWriteStillApproves(t *testing.T) {
+func TestRegistrationApprovals_ADenialAtTheLastMomentStaysReadable(t *testing.T) {
 	t.Parallel()
 	approvals, clock := mockRegistrationApprovals(t)
-	entry, err := approvals.request([]byte("a"), registrationOrigin{})
+	machine, err := approvals.request([]byte("a"), registrationOrigin{})
 	require.NoError(t, err)
-	require.NoError(t, approvals.approve(entry.userCode, "alice", func([]byte) error {
-		clock.Advance(RegistrationApprovalTTL)
-		_, err := approvals.request([]byte("b"), registrationOrigin{}) // The sweep must keep the entry.
-		return err
-	}))
-	polled, known := approvals.poll([]byte("a"))
+	clock.Advance(RegistrationApprovalTTL - time.Nanosecond)
+	approvals.deny(machine.keyHash)
+	_, waits := approvals.withCode(machine.userCode)
+	assert.False(t, waits, "nobody can decide about a denied machine")
+	clock.Advance(2 * RegistrationApprovalPollInterval)
+	polled, known := approvals.withKey([]byte("a"))
 	require.True(t, known)
-	assert.Equal(t, registrationApproved, polled.state)
+	assert.True(t, polled.denied)
+}
+
+// The usual failure is a refused step-up. The user then proves a factor and decides again.
+func TestRegistrationApprovals_AFailedDecisionLeavesTheMachineWaiting(t *testing.T) {
+	t.Parallel()
+	approvals, _ := mockRegistrationApprovals(t)
+	machine, err := approvals.request([]byte("a"), registrationOrigin{})
+	require.NoError(t, err)
+
+	refused := errors.New("refused")
+	require.ErrorIs(t, approvals.decide(machine.userCode, func(waitingMachine) error { return refused }), refused)
+	assert.Panics(t, func() { _ = approvals.decide(machine.userCode, func(waitingMachine) error { panic("store") }) })
+	assert.NoError(t, approvals.decide(machine.userCode, func(decided waitingMachine) error {
+		assert.Equal(t, machine, decided)
+		return nil
+	}))
 }
 
 func TestRegistrationApprovals_AFullListRefusesNewMachinesOnly(t *testing.T) {
@@ -176,7 +118,7 @@ func TestRegistrationApprovals_AFullListRefusesNewMachinesOnly(t *testing.T) {
 	require.ErrorIs(t, err, errRegistrationApprovalsFull)
 	_, err = approvals.request([]byte("0"), registrationOrigin{})
 	require.NoError(t, err, "a machine in the list must keep its code")
-	clock.Advance(RegistrationApprovalTTL)
+	clock.Advance(RegistrationApprovalTTL + registrationDecisionGrace)
 	_, err = approvals.request([]byte("new"), registrationOrigin{})
 	assert.NoError(t, err)
 }

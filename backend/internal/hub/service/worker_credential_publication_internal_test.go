@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -67,7 +68,7 @@ func TestWorkerCredentialReadPublicationAndRotationHoldTheSameLock(t *testing.T)
 	worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
 	wrapped := &credentialLockStore{Store: st}
 	manager := workermgr.New(workermgr.DenyAllReach())
-	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: wrapped, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: manager, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: wrapped, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: manager, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 	wrapped.check = func() {
 		mu := svc.credentialPublications.forKey(worker.ID)
 		if mu.TryLock() {
@@ -115,7 +116,7 @@ func TestWorkerCredentialReadReleasesItsLockWhenTheDeadlineExpires(t *testing.T)
 	newTimer := clock.Trap().AfterFunc(workerCredentialReadTimerTag)
 	stopTimer := clock.Trap().TimerStop(workerCredentialReadTimerTag)
 	t.Cleanup(func() { newTimer.Close(); stopTimer.Close() })
-	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: waitingCredentialStore{}, Hasher: hubtestutil.TestSecretHasher(), Clock: clock, QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: waitingCredentialStore{}, Hasher: hubtestutil.TestSecretHasher(), Clock: clock, QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 	ctx := testutil.DeadlineContext(t)
 	result := make(chan error, 1)
 	go func() {
@@ -145,7 +146,7 @@ func TestWorkerCredentialFailedRotationKeepsTheEstablishedStream(t *testing.T) {
 			worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
 			wrapped := &credentialLockStore{Store: st, check: func() {}}
 			manager := workermgr.New(workermgr.DenyAllReach())
-			svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: wrapped, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: manager, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+			svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: wrapped, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: manager, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			conn, pump, _, err := svc.registerGreetedConn(ctx, cancel, worker, &leapmuxv1.WorkerHello{Keys: worker.PublicKeys.Proto(), EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}, func(context.Context, *leapmuxv1.ConnectResponse) error { return nil })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,8 +60,9 @@ func TestRegistrationApproval_AnApprovedMachineRegisters(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", shown.GetIpAddress())
 	assert.WithinDuration(t, time.Now(), shown.GetRequestedAt().AsTime(), time.Minute)
 
-	approve := &leapmuxv1.ApproveRegistrationRequest{UserCode: asked.GetUserCode()}
-	_, err = env.mgmtClient.ApproveRegistration(authedReq(context.Background(), approve, token))
+	// A person can type the code in lower case, with spaces, and without the hyphen.
+	typed := " " + strings.ToLower(strings.ReplaceAll(asked.GetUserCode(), "-", " ")) + " "
+	_, err = env.mgmtClient.ApproveRegistration(authedReq(context.Background(), &leapmuxv1.ApproveRegistrationRequest{UserCode: typed}, token))
 	require.NoError(t, err)
 	polled, err := env.connectorClient.PollRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{}, key))
 	require.NoError(t, err)
@@ -71,9 +73,6 @@ func TestRegistrationApproval_AnApprovedMachineRegisters(t *testing.T) {
 	worker, err := env.store.Workers().GetByID(context.Background(), registered.GetWorkerId())
 	require.NoError(t, err)
 	assert.Equal(t, env.adminID(t), worker.RegisteredBy)
-
-	_, err = env.mgmtClient.ApproveRegistration(authedReq(context.Background(), approve, token))
-	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
 // The user compares the origin with their own machine, so the Hub must not present a
@@ -276,16 +275,6 @@ func TestRegister_EmailsTheOwnerAlsoWhenTheClientDrops(t *testing.T) {
 	sent := env.mailer.snapshot()
 	require.Len(t, sent, 1)
 	assert.Equal(t, "admin@example.com", sent[0].To)
-}
-
-// A connector without the list, as in a test Hub, says so instead of a panic.
-func TestRegistrationApproval_AConnectorWithoutTheList(t *testing.T) {
-	t.Parallel()
-	env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{withoutApprovals: true})
-	_, err := env.connectorClient.RequestRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.RequestRegistrationApprovalRequest{}, id.Generate()))
-	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
-	_, err = env.connectorClient.PollRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{}, id.Generate()))
-	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
 }
 
 // Whoever approves a code gets a Worker on the machine that shows it. So a user must not

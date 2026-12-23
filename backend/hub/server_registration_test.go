@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
@@ -446,5 +447,6 @@ func localTokenConnectorForTest(st store.Store) *service.WorkerConnectorService 
 	return service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{
 		Store: st, Hasher: hubtestutil.TestSecretHasher(), Clock: quartz.NewReal(),
 		QueuePool: sendq.NewMaxBytesPoolForTest(), DeregisterEffects: service.NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices: servicetest.CredentialNotices(), Approvals: servicetest.RegistrationApprovals(),
 	})
 }

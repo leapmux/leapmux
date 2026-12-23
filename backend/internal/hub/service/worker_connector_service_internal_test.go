@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -308,6 +309,8 @@ func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 
 	cMgr.RegisterForWorkerConn("ch1", "w1", 0, "u1", channelmgr.AuthInfo{}, nil)
@@ -337,6 +340,8 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 		Store: st, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: workermgr.New(workermgr.DenyAllReach()),
 		ChannelManager: cm, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 
 	var (
@@ -466,6 +471,8 @@ func TestCloseWorkerChannels_IsSilentWhenThereIsNothingToClose(t *testing.T) {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 	buf := testutil.CaptureDefaultLogger(t)
 
@@ -809,6 +816,8 @@ func TestOwnerUsername_LogsWhyTheReadEnded(t *testing.T) {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(context.DeadlineExceeded)
@@ -820,21 +829,28 @@ func TestOwnerUsername_LogsWhyTheReadEnded(t *testing.T) {
 	assert.Contains(t, logs.String(), "cause=\"context deadline exceeded\"")
 }
 
-func TestNewWorkerConnectorServiceRequiresDeregisterEffects(t *testing.T) {
+func TestNewWorkerConnectorServiceRequiresItsEffects(t *testing.T) {
 	t.Parallel()
-	assert.PanicsWithValue(t, "service: NewWorkerConnectorService requires deregistration effects", func() {
-		NewWorkerConnectorService(WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
-			Store:             nil,
-			WorkerManager:     nil,
-			ChannelManager:    nil,
-			PendingRequests:   nil,
-			Notifier:          nil,
-			LayoutEngine:      nil,
-			QueuePool:         sendq.NewMaxBytesPoolForTest(),
-			Clock:             quartz.NewReal(),
-			DeregisterEffects: nil,
+	deps := func(change func(*WorkerConnectorServiceDeps)) WorkerConnectorServiceDeps {
+		d := WorkerConnectorServiceDeps{
+			QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(),
+			DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+			Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+			Approvals:         testRegistrationApprovals(),
+		}
+		change(&d)
+		return d
+	}
+	require.NotPanics(t, func() { NewWorkerConnectorService(deps(func(*WorkerConnectorServiceDeps) {})) })
+	for missing, change := range map[string]func(*WorkerConnectorServiceDeps){
+		"deregistration effects":     func(d *WorkerConnectorServiceDeps) { d.DeregisterEffects = nil },
+		"the credential notices":     func(d *WorkerConnectorServiceDeps) { d.Notices = nil },
+		"the registration approvals": func(d *WorkerConnectorServiceDeps) { d.Approvals = nil },
+	} {
+		assert.PanicsWithValue(t, "service: NewWorkerConnectorService requires "+missing, func() {
+			NewWorkerConnectorService(deps(change))
 		})
-	})
+	}
 }
 
 func requireStreamRefusal(t *testing.T, err error, status websocket.StatusCode, reason string) {
@@ -954,6 +970,8 @@ func TestServeWorkerStream_ReplacementConnIsolatesChannels(t *testing.T) {
 		Clock:             quartz.NewReal(),
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 	chSvc := NewChannelService(st, wMgr, cMgr, pending, noopAuthFreshness{})
 	helloReq := &leapmuxv1.ConnectRequest{

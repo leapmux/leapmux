@@ -113,6 +113,7 @@ func serveRegisterEnv(t *testing.T, st store.Store, address string) *registerEnv
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, notif, nil),
+		Notices:           servicetest.CredentialNotices(),
 		Approvals:         approvals,
 	})
 	management := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, nil, mail.NewStubSender(), mail.Renderer{}, servicetest.NewSettingsManager(t, st), approvals)

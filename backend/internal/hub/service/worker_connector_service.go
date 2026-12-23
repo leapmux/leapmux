@@ -119,10 +119,9 @@ type WorkerConnectorServiceDeps struct {
 	QueuePool         *sendq.Pool
 	Clock             quartz.Clock
 	DeregisterEffects *WorkerDeregisterEffects
-	// Notices emails the owner of a new Worker. Nil for a test that checks no email.
+	// Notices emails the owner of a new Worker.
 	Notices *CredentialNotices
-	// Approvals holds the machines that wait for a person to approve them. Nil refuses
-	// RequestRegistrationApproval, for a test that asks for no approval.
+	// Approvals holds the machines that wait for a person to approve them.
 	Approvals *RegistrationApprovals
 }
 
@@ -136,6 +135,13 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 	}
 	if d.DeregisterEffects == nil {
 		panic("service: NewWorkerConnectorService requires deregistration effects")
+	}
+	// Without the notices, a Hub would add Workers and tell nobody.
+	if d.Notices == nil {
+		panic("service: NewWorkerConnectorService requires the credential notices")
+	}
+	if d.Approvals == nil {
+		panic("service: NewWorkerConnectorService requires the registration approvals")
 	}
 	if d.Store != nil && d.Hasher.IsZero() {
 		panic("service: NewWorkerConnectorService requires a secret hasher when a store is configured")
@@ -287,9 +293,6 @@ func (s *WorkerConnectorService) RequestRegistrationApproval(ctx context.Context
 	if len(regKey) < minRegistrationKeyLength {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "the registration key must have at least %d characters", minRegistrationKeyLength)
 	}
-	if s.approvals == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, "this hub approves no registrations")
-	}
 	entry, err := s.approvals.request(s.hasher.Hash(regKey), registrationOrigin{ipAddress: peer.ClientIP(ctx), hubComputer: peer.IsLocalIPC(ctx)})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeResourceExhausted, err.Error()+"; try again in a few minutes")
@@ -309,23 +312,36 @@ func (s *WorkerConnectorService) PollRegistrationApproval(ctx context.Context, _
 	if err != nil {
 		return nil, err
 	}
-	if s.approvals == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, "this hub approves no registrations")
+	keyHash := s.hasher.Hash(regKey)
+	machine, listed := s.approvals.withKey(keyHash)
+	if listed && machine.denied {
+		return &leapmuxv1.PollRegistrationApprovalResponse{
+			State: leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_DENIED,
+		}, nil
 	}
-	entry, ok := s.approvals.poll(s.hasher.Hash(regKey))
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "this registration waits for no approval; its code expired, or the hub restarted")
+	// The row of the key is the approval, so the answer is right also after a restart of
+	// the Hub, which forgets the list.
+	key, err := s.store.RegistrationKeys().GetByKeyHash(ctx, keyHash)
+	if errors.Is(err, store.ErrNotFound) && listed {
+		return &leapmuxv1.PollRegistrationApprovalResponse{
+			State: leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_PENDING,
+		}, nil
 	}
-	var state leapmuxv1.RegistrationApprovalState
-	switch entry.state {
-	case registrationPending, registrationApproving:
-		state = leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_PENDING
-	case registrationApproved:
-		state = leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_APPROVED
-	case registrationDenied:
-		state = leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_DENIED
+	// The store compares the expiry of a key with the system clock, also when s.clock is a
+	// test clock.
+	if err == nil && time.Now().Before(key.ExpiresAt) {
+		var approver *store.User
+		if approver, err = s.store.Users().GetByID(ctx, key.CreatedBy); err == nil {
+			return &leapmuxv1.PollRegistrationApprovalResponse{
+				State:      leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_APPROVED,
+				ApprovedBy: approver.Username,
+			}, nil
+		}
 	}
-	return &leapmuxv1.PollRegistrationApprovalResponse{State: state, ApprovedBy: entry.approvedBy}, nil
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("read the approval of a registration: %w", err))
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "this registration waits for no approval; its code or its approval ended, or the hub restarted")
 }
 
 // Register handles the worker → hub registration RPC.
@@ -448,6 +464,9 @@ func (s *WorkerConnectorService) Register(
 			return nil
 		})
 	})
+	if store.CommitOutcomeUnknown(err) && s.registrationCommitted(ctx, registrantUID, workerID) {
+		err = nil
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nothingToRecover(connect.CodeUnauthenticated, "registration key creator no longer exists")
@@ -470,9 +489,7 @@ func (s *WorkerConnectorService) Register(
 	s.announceWorkersChanged(registeredBy, rev)
 	// A Worker outlives the session that added it, so the owner must learn about one
 	// that they did not add.
-	if s.notices != nil {
-		s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))
-	}
+	s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))
 
 	// registered_by is deliberately NOT returned here. The worker learns its owner
 	// from WorkerIdentity on every connection instead: handing it over once at
@@ -482,6 +499,31 @@ func (s *WorkerConnectorService) Register(
 	return &leapmuxv1.RegisterResponse{
 		WorkerId: workerID, AuthToken: authToken, HubAuthorityId: s.hubAuthorityID,
 	}, nil
+}
+
+// registrationCommitTimeout limits the read of registrationCommitted.
+const registrationCommitTimeout = 10 * time.Second
+
+// registrationCommitTimerTag identifies the timer of registrationCommitTimeout in a test.
+const registrationCommitTimerTag = "worker-registration-commit"
+
+// registrationCommitted reports whether the Worker exists although the store could not
+// confirm the commit of its registration. A client that ends its request during the commit
+// causes this on PostgreSQL. It must not suppress the notice about its Worker that way.
+//
+// The transaction takes the lock of the owner, which the registration also held. So the
+// read waits until the database ended the registration, and its answer is final.
+func (s *WorkerConnectorService) registrationCommitted(ctx context.Context, owner userid.UserID, workerID string) bool {
+	ctx, release := s.workerStoreContext(context.WithoutCancel(ctx), registrationCommitTimeout, registrationCommitTimerTag)
+	defer release()
+	err := s.store.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
+		_, err := tx.Workers().GetByID(ctx, workerID)
+		return err
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.Warn("could not read whether a worker registration was committed", "worker_id", workerID, "error", err)
+	}
+	return err == nil
 }
 
 func registeredAttemptRefusal(ctx context.Context, workers store.WorkerStore, req *leapmuxv1.RegisterRequest, keyDigest []byte) error {

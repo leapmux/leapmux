@@ -115,9 +115,7 @@ type regKeyEnvOptions struct {
 	workerProbeTimeout time.Duration
 	connectorStore     func(store.Store) store.Store
 	// rateLimits adds the rate limits of the Hub.
-	rateLimits bool
-	// withoutApprovals leaves the connector without its list of waiting machines.
-	withoutApprovals  bool
+	rateLimits        bool
 	deregisterEffects func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects
 }
 
@@ -182,10 +180,6 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	}
 	notices := service.NewCredentialNotices(mailer, mail.Renderer{})
 	approvals := service.NewRegistrationApprovals(clock, service.NewRegistrationApprovalURL(set, func() string { return "listen.test:4327" }))
-	connectorApprovals := approvals
-	if options.withoutApprovals {
-		connectorApprovals = nil
-	}
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 		Store:             connectorSt,
 		WorkerManager:     wMgr,
@@ -198,7 +192,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		Clock:             clock,
 		DeregisterEffects: effects,
 		Notices:           notices,
-		Approvals:         connectorApprovals,
+		Approvals:         approvals,
 	})
 	// Both halves of max_workers_per_user, wired from one value exactly as
 	// hub/server.go does: the service caps registered ROWS, the registry caps

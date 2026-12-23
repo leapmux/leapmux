@@ -142,29 +142,44 @@ func (s *WorkerManagementService) GetRegistrationApproval(ctx context.Context, r
 	if _, err := auth.MustGetUser(ctx); err != nil {
 		return nil, err
 	}
-	entry, ok := s.approvals.pending(req.GetUserCode())
+	machine, ok := s.approvals.withCode(req.GetUserCode())
 	if !ok {
 		return nil, noSuchRegistration()
 	}
+	if err := s.refuseApprovedRegistration(ctx, machine); err != nil {
+		return nil, err
+	}
 	return &leapmuxv1.GetRegistrationApprovalResponse{
-		IpAddress:       entry.origin.ipAddress,
-		RequestedAt:     timestamppb.New(entry.requestedAt),
-		FromHubComputer: entry.origin.hubComputer,
+		IpAddress:       machine.origin.ipAddress,
+		RequestedAt:     timestamppb.New(machine.requestedAt),
+		FromHubComputer: machine.origin.hubComputer,
 	}, nil
 }
 
+// ApproveRegistration writes the row of the key that the machine generated. That row is
+// the approval, and its unique digest lets one account approve a code.
 func (s *WorkerManagementService) ApproveRegistration(ctx context.Context, req *leapmuxv1.ApproveRegistrationRequest) (*leapmuxv1.ApproveRegistrationResponse, error) {
 	user, err := auth.MustGetUser(ctx)
 	if err != nil {
 		return nil, err
 	}
-	err = s.approvals.approve(req.GetUserCode(), user.Username, func(keyHash []byte) error {
-		_, err := s.admitRegistrationKey(ctx, keyHash)
-		return err
+	err = s.approvals.decide(req.GetUserCode(), func(machine waitingMachine) error {
+		_, err := s.admitRegistrationKey(ctx, machine.keyHash)
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		// The code is already approved. The same user approves it again when the answer
+		// to the first approval was lost, so that repeat succeeds, also after the machine
+		// used the key.
+		_, err = s.store.RegistrationKeys().GetOwned(ctx, store.GetOwnedRegistrationKeyParams{KeyHash: machine.keyHash, CreatedBy: user.ID})
+		if errors.Is(err, store.ErrNotFound) {
+			return noSuchRegistration()
+		}
+		if err != nil {
+			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("read registration key: %w", err))
+		}
+		return nil
 	})
-	if errors.Is(err, auth.ErrNoSuchRegistrationCode) {
-		return nil, noSuchRegistration()
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -176,10 +191,30 @@ func (s *WorkerManagementService) DenyRegistration(ctx context.Context, req *lea
 	if _, err := auth.MustGetUser(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.approvals.deny(req.GetUserCode()); err != nil {
-		return nil, noSuchRegistration()
+	err := s.approvals.decide(req.GetUserCode(), func(machine waitingMachine) error {
+		if err := s.refuseApprovedRegistration(ctx, machine); err != nil {
+			return err
+		}
+		s.approvals.deny(machine.keyHash)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return &leapmuxv1.DenyRegistrationResponse{}, nil
+}
+
+// refuseApprovedRegistration fails when a user already approved the machine.
+func (s *WorkerManagementService) refuseApprovedRegistration(ctx context.Context, machine waitingMachine) error {
+	_, err := s.store.RegistrationKeys().GetByKeyHash(ctx, machine.keyHash)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
+		return wrappedConnectError(connect.CodeInternal, fmt.Errorf("read registration key: %w", err))
+	default:
+		return noSuchRegistration()
+	}
 }
 
 // noSuchRegistration wraps the sentinel that ratelimit.OpWorkerApproval counts.

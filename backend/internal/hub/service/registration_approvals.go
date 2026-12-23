@@ -10,7 +10,6 @@ import (
 
 	"github.com/coder/quartz"
 
-	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
 )
@@ -19,6 +18,11 @@ const (
 	// RegistrationApprovalTTL is how long a machine waits for a person to approve its
 	// code. A person must find the app and prove a factor in that time.
 	RegistrationApprovalTTL = 10 * time.Minute
+	// registrationDecisionGrace is how much longer than its code a machine can poll. A
+	// user can decide in the last second, and the write of an approval takes time. The
+	// Worker polls for one minute longer than the code (approvalGrace in
+	// internal/worker/hub).
+	registrationDecisionGrace = 30 * time.Second
 	// RegistrationApprovalPollInterval is the pause between two polls of a machine.
 	RegistrationApprovalPollInterval = 3 * time.Second
 	// maxRegistrationApprovals limits the memory that anonymous callers can take. The
@@ -31,17 +35,6 @@ var (
 	errRegistrationApprovalsFull = errors.New("too many machines wait for an approval")
 )
 
-type registrationApprovalState int
-
-const (
-	registrationPending registrationApprovalState = iota
-	// registrationApproving holds the entry while its key is written, so that two
-	// people cannot approve one code.
-	registrationApproving
-	registrationApproved
-	registrationDenied
-)
-
 // registrationOrigin is where a machine asked from.
 type registrationOrigin struct {
 	// ipAddress is the address that peer.ClientIP reports. It is empty for the local
@@ -52,31 +45,36 @@ type registrationOrigin struct {
 	hubComputer bool
 }
 
-// registrationApproval is one machine that asks to register as a Worker.
-type registrationApproval struct {
+// waitingMachine is one machine that asks to register as a Worker.
+//
+// It holds no approval. The row of the registration key in the store IS the approval, so
+// a restart of the Hub, a revoked key, or a lost answer cannot make the two disagree.
+type waitingMachine struct {
 	// keyHash is the digest of the registration key that the machine generated. The
 	// Hub never stores the key.
-	keyHash     string
+	keyHash     []byte
 	userCode    string
 	origin      registrationOrigin
 	requestedAt time.Time
-	expiresAt   time.Time
-	state       registrationApprovalState
-	// approvedBy is the username of the account that approved the code.
-	approvedBy string
+	// expiresAt is when a user can no longer decide about the machine.
+	expiresAt time.Time
+	denied    bool
 }
 
 // RegistrationApprovals holds the machines that wait for a person to approve them.
-// It keeps them in memory only. A restart of the Hub ends each wait: the command on the
-// machine then fails, and its user must run it again to get a new code.
+// It keeps them in memory only. A restart of the Hub ends each wait that has no approval:
+// the command on the machine then fails, and its user must run it again to get a new code.
 type RegistrationApprovals struct {
 	clock quartz.Clock
 	// url returns the address of the app that opens the approval of a code.
 	url func(ctx context.Context, userCode string) string
+	// decisions admits one decision about a code at a time. An approval writes to the
+	// store, and without the lock a denial could succeed during that write.
+	decisions keyedMutexes
 
 	mu     sync.Mutex
-	byKey  map[string]*registrationApproval
-	byCode map[string]*registrationApproval
+	byKey  map[string]*waitingMachine
+	byCode map[string]*waitingMachine
 }
 
 // NewRegistrationApprovals creates the list. The connector service, where a machine
@@ -87,8 +85,8 @@ func NewRegistrationApprovals(clock quartz.Clock, url func(ctx context.Context, 
 	}
 	return &RegistrationApprovals{
 		clock: clock, url: url,
-		byKey:  make(map[string]*registrationApproval),
-		byCode: make(map[string]*registrationApproval),
+		byKey:  make(map[string]*waitingMachine),
+		byCode: make(map[string]*waitingMachine),
 	}
 }
 
@@ -114,120 +112,79 @@ func NewRegistrationApprovalURL(set *settings.Manager, listenAddr func() string)
 }
 
 // request adds a machine, or returns the entry that its key already has.
-func (a *RegistrationApprovals) request(keyHash []byte, origin registrationOrigin) (registrationApproval, error) {
+func (a *RegistrationApprovals) request(keyHash []byte, origin registrationOrigin) (waitingMachine, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.clock.Now().UTC()
-	a.sweepLocked(now)
-	key := string(keyHash)
-	if existing := a.byKey[key]; existing != nil {
+	for key, machine := range a.byKey {
+		if !now.Before(machine.forgottenAt()) {
+			delete(a.byKey, key)
+			delete(a.byCode, machine.userCode)
+		}
+	}
+	if existing := a.byKey[string(keyHash)]; existing != nil {
 		return *existing, nil
 	}
 	if len(a.byKey) >= maxRegistrationApprovals {
-		return registrationApproval{}, errRegistrationApprovalsFull
+		return waitingMachine{}, errRegistrationApprovalsFull
 	}
 	// The cap keeps the live codes a tiny part of all codes, so this ends at once.
 	code := verifycode.Generate()
 	for a.byCode[code] != nil {
 		code = verifycode.Generate()
 	}
-	entry := &registrationApproval{
-		keyHash: key, userCode: code, origin: origin,
+	machine := &waitingMachine{
+		keyHash: keyHash, userCode: code, origin: origin,
 		requestedAt: now, expiresAt: now.Add(RegistrationApprovalTTL),
 	}
-	a.byKey[key], a.byCode[code] = entry, entry
-	return *entry, nil
+	a.byKey[string(keyHash)], a.byCode[code] = machine, machine
+	return *machine, nil
 }
 
-// poll returns the entry of the machine with the key.
-func (a *RegistrationApprovals) poll(keyHash []byte) (registrationApproval, bool) {
+// withKey returns the machine that generated the key with the digest keyHash.
+func (a *RegistrationApprovals) withKey(keyHash []byte) (waitingMachine, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.liveLocked(a.byKey[string(keyHash)])
+	machine := a.byKey[string(keyHash)]
+	if machine == nil || !a.clock.Now().Before(machine.forgottenAt()) {
+		return waitingMachine{}, false
+	}
+	return *machine, true
 }
 
-// pending returns the machine that shows userCode and waits for a decision.
-func (a *RegistrationApprovals) pending(userCode string) (registrationApproval, bool) {
+// withCode returns the machine that shows userCode, unless its code expired or a user
+// denied it.
+func (a *RegistrationApprovals) withCode(userCode string) (waitingMachine, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	entry, ok := a.liveLocked(a.byCode[verifycode.Normalize(userCode)])
-	return entry, ok && entry.state == registrationPending
+	machine := a.byCode[verifycode.Normalize(userCode)]
+	if machine == nil || machine.denied || !a.clock.Now().Before(machine.expiresAt) {
+		return waitingMachine{}, false
+	}
+	return *machine, true
 }
 
-// deny refuses the machine that shows userCode.
-func (a *RegistrationApprovals) deny(userCode string) error {
-	_, ok := a.decide(userCode, registrationDenied)
+// decide runs one decision of a user about the machine that shows userCode. A failed
+// decision leaves the machine waiting.
+func (a *RegistrationApprovals) decide(userCode string, decision func(machine waitingMachine) error) error {
+	defer a.decisions.lock(verifycode.Normalize(userCode))()
+	machine, ok := a.withCode(userCode)
 	if !ok {
-		return auth.ErrNoSuchRegistrationCode
+		return noSuchRegistration()
 	}
-	return nil
+	return decision(machine)
 }
 
-// approve runs write for the machine that shows userCode, and approves the machine
-// for the account approvedBy when write succeeds. A failed write leaves the machine
-// waiting.
-func (a *RegistrationApprovals) approve(userCode, approvedBy string, write func(keyHash []byte) error) error {
-	entry, ok := a.decide(userCode, registrationApproving)
-	if !ok {
-		return auth.ErrNoSuchRegistrationCode
-	}
-	next := registrationPending // A panic in write also leaves the machine waiting.
-	defer func() { a.finish(userCode, next, approvedBy) }()
-	if err := write([]byte(entry.keyHash)); err != nil {
-		return err
-	}
-	next = registrationApproved
-	return nil
-}
-
-// decide moves a waiting machine to the state to.
-func (a *RegistrationApprovals) decide(userCode string, to registrationApprovalState) (registrationApproval, bool) {
+// deny refuses the machine that generated the key with the digest keyHash.
+func (a *RegistrationApprovals) deny(keyHash []byte) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	stored := a.byCode[verifycode.Normalize(userCode)]
-	if _, live := a.liveLocked(stored); !live || stored.state != registrationPending {
-		return registrationApproval{}, false
-	}
-	a.setLocked(stored, to)
-	return *stored, true
-}
-
-// finish ends the approval that decide started. It counts although the code expired
-// during the write.
-func (a *RegistrationApprovals) finish(userCode string, to registrationApprovalState, approvedBy string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	stored := a.byCode[verifycode.Normalize(userCode)]
-	a.setLocked(stored, to)
-	if to == registrationApproved {
-		stored.approvedBy = approvedBy
+	if machine := a.byKey[string(keyHash)]; machine != nil {
+		machine.denied = true
 	}
 }
 
-func (a *RegistrationApprovals) setLocked(stored *registrationApproval, to registrationApprovalState) {
-	stored.state = to
-	if to != registrationApproved && to != registrationDenied {
-		return
-	}
-	// The machine must be able to read the decision for as long as an approved key is
-	// valid, also when the decision came in the last second.
-	if end := a.clock.Now().UTC().Add(RegistrationKeyTTL); end.After(stored.expiresAt) {
-		stored.expiresAt = end
-	}
-}
-
-func (a *RegistrationApprovals) liveLocked(entry *registrationApproval) (registrationApproval, bool) {
-	if entry == nil || !a.clock.Now().Before(entry.expiresAt) {
-		return registrationApproval{}, false
-	}
-	return *entry, true
-}
-
-func (a *RegistrationApprovals) sweepLocked(now time.Time) {
-	for key, entry := range a.byKey {
-		if !now.Before(entry.expiresAt) && entry.state != registrationApproving {
-			delete(a.byKey, key)
-			delete(a.byCode, entry.userCode)
-		}
-	}
+// forgottenAt is when the Hub removes the machine from its list.
+func (m *waitingMachine) forgottenAt() time.Time {
+	return m.expiresAt.Add(registrationDecisionGrace)
 }
