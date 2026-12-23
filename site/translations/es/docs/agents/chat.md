@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+source_blob: 835f530f07a065c0965707201579176dea8e8bcb
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -14,7 +14,7 @@ Esta página explica cómo enviar mensajes y archivos a un agente, cómo detener
 
 El composer es el campo de mensaje situado debajo del chat. Escriba su mensaje y presione `⌘Enter` / `Ctrl+Enter`, o haga clic en **Send**. El agente inicia un turno: el trabajo que va desde el mensaje de usted hasta la última respuesta del agente.
 
-- El composer da formato al texto Markdown mientras usted escribe, como `**bold**`, listas y bloques de código. `Enter` inicia una línea nueva.
+- El composer da formato al texto Markdown mientras usted escribe, como `**bold**`, listas y bloques de código. `Enter` inicia una línea nueva. Los comandos y el código, como `cp ~/a ~/b` o `*.ts`, se mantienen tal como usted los escribe, y el agente recibe exactamente esos caracteres.
 - Para enviar solo con `Enter`, abra el menú **+** del composer y desactive **Send with ⌘⏎** (**Send with Ctrl+⏎** en Windows y Linux). La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) enumera todas las teclas del composer.
 - Un mensaje que empieza por `/` ejecuta un comando del agente. Dos comandos funcionan en todos los agentes: `/clear` inicia una sesión nueva en la misma pestaña con un contexto vacío, y `/compact` pide al agente que resuma la conversación para liberar contexto. El chat conserva los mensajes anteriores.
 

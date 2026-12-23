@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+source_blob: 835f530f07a065c0965707201579176dea8e8bcb
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -14,7 +14,7 @@ source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
 
 composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter` / `Ctrl+Enter` 或点击 **Send**。智能体随即开始一个轮次，即从您的消息到智能体最后一条回复之间的工作。
 
-- composer 会在您输入时即时应用 Markdown 格式，例如 `**bold**`、列表和代码块。按 `Enter` 可换行。
+- composer 会在您输入时即时应用 Markdown 格式，例如 `**bold**`、列表和代码块。按 `Enter` 可换行。`cp ~/a ~/b` 或 `*.ts` 等命令和代码会保持您输入时的原样，智能体收到的字符也完全相同。
 - 如果希望只按 `Enter` 就能发送，请打开 composer 的 **+** 菜单，关闭 **Send with ⌘⏎**（在 Windows 和 Linux 上为 **Send with Ctrl+⏎**）。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了 composer 的所有按键。
 - 以 `/` 开头的消息会运行智能体的命令。有两个命令适用于所有智能体：`/clear` 在同一标签页中启动上下文为空的新会话，`/compact` 让智能体总结对话以释放上下文。聊天中仍会保留之前的消息。
 

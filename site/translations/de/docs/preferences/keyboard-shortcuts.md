@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
+source_blob: 13437fa780b297a198219b80723246be3756f94d
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -194,11 +194,16 @@ Diese Tasten können Sie nicht ändern.
 | Wo der Cursor ist | Taste | Wirkung |
 | --- | --- | --- |
 | Beliebiger Text | `⌘E` / `Ctrl+E` | Schaltet Inline-Code ein oder aus. |
-| Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab`, `Shift+Tab` | Erhöht oder verringert die Einrückung um eine Ebene. |
-| Eine Überschrift | `Tab`, `Shift+Tab` | Stuft die Überschrift um eine Ebene herab oder herauf. |
-| Ein normaler Absatz | `Tab` | Macht aus dem Absatz eine Überschrift. |
-| Ein normaler Absatz | `Shift+Tab` | Schaltet den Plan-Modus ein oder aus, wenn der Agent ihn unterstützt. |
-| Der Anfang eines Zitats | `Backspace` | Entfernt das Zitat und behält den Text. |
+| Der Rand von Inline-Code | `←`, `→` | Bewegt den Cursor in den Code hinein oder aus ihm heraus. Die Position des Cursors zeigt, ob Sie innerhalb oder außerhalb des Codes schreiben. |
+| Beliebiger Text | `Shift+Tab` | Schaltet den Plan-Modus ein oder aus, wenn der Agent ihn unterstützt. |
+| Das Ende einer gerade eingegebenen Formatierung, zum Beispiel von fettem Text oder einem Link | `Backspace` oder `⌘Z` / `Ctrl+Z` | Stellt die Zeichen wieder her, die Sie eingegeben haben. |
+| Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab` | Erhöht die Einrückung um eine Ebene. |
+| Der Anfang eines Listeneintrags oder eines Zitats | `Backspace` | Verringert die Einrückung um eine Ebene. |
+| Eine Überschrift | `Tab` | Stuft die Überschrift um eine Ebene herab. |
+| Der Anfang einer Überschrift | `Backspace` | Stuft die Überschrift um eine Ebene herauf. Eine Überschrift der Ebene 1 wird zu einem normalen Absatz. |
+| Eine Tabelle | `Tab` | Geht zur nächsten Zelle. In der letzten Zelle fügt die Taste eine Zeile hinzu. |
+| Ein leerer Listeneintrag | `Enter` | Rückt den Eintrag um eine Ebene aus der Liste heraus. In der Mitte einer Liste wird die Liste dadurch geteilt. |
+| Die erste oder letzte Zeile eines Codeblocks oder einer Tabelle | `↑`, `↓` | Bewegt den Cursor zum Text darüber oder darunter. Wenn dort keine Zeile für Text ist, fügt die Taste eine Zeile hinzu, die wieder verschwindet, wenn Sie sie leer lassen. |
 | Ein leerer Codeblock | `Backspace` | Macht aus dem Block einen normalen Absatz. |
 
 ## Ein Tastenkürzel ändern {#change-a-shortcut}
