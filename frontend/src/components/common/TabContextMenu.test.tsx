@@ -17,9 +17,9 @@ const captured: {
 // Mock DropdownMenu to render children directly (jsdom lacks the popover API).
 vi.mock('~/components/common/DropdownMenu', () => ({
   DropdownMenu(props: any) {
-    // eslint-disable-next-line solid/reactivity -- capturing the accessor itself for the assertion, not reading it
+    // oxlint-disable-next-line solid/reactivity -- capturing the accessor itself for the assertion, not reading it
     captured.contextMenuFor = props.contextMenuFor
-    // eslint-disable-next-line solid/reactivity -- keep the event callback to simulate opening the menu
+    // oxlint-disable-next-line solid/reactivity -- keep the event callback to simulate opening the menu
     captured.onBeforeToggle = props.onBeforeToggle
     return <>{props.children}</>
   },

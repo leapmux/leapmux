@@ -5,17 +5,21 @@
 // sign that anything happened. This script then reveals the hint that the same
 // download block holds: the file name, and the link to the next step.
 (function () {
-  if (window.__lmDownloadWired) return;
-  window.__lmDownloadWired = true;
+  if (window.__lmDownloadWired)
+    return
+  window.__lmDownloadWired = true
 
   document.addEventListener('click', (event) => {
-    const link = event.target && event.target.closest ? event.target.closest('a[data-lm-download-file]') : null;
-    if (!link) return;
-    const block = link.closest('[data-lm-download]');
-    const hint = block && block.querySelector('[data-lm-download-hint]');
-    if (!hint) return;
-    const file = hint.querySelector('[data-lm-download-hint-file]');
-    if (file) file.textContent = link.dataset.lmDownloadFile;
-    hint.hidden = false;
-  });
-})();
+    const link = event.target && event.target.closest ? event.target.closest('a[data-lm-download-file]') : null
+    if (!link)
+      return
+    const block = link.closest('[data-lm-download]')
+    const hint = block && block.querySelector('[data-lm-download-hint]')
+    if (!hint)
+      return
+    const file = hint.querySelector('[data-lm-download-hint-file]')
+    if (file)
+      file.textContent = link.dataset.lmDownloadFile
+    hint.hidden = false
+  })
+})()

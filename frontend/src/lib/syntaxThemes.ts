@@ -217,7 +217,7 @@ export function loadSyntaxTheme(name: string): Promise<Theme> {
       loadedSync.set(name, theme)
       return theme
     })
-    .catch((err) => {
+    .catch((err: unknown) => {
       // Evict rejected loads before rethrowing so an immediate retry recovers.
       if (loaded.get(name) === promise)
         loaded.delete(name)

@@ -114,7 +114,7 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
       succeeded = true
       if (!active && ownedPicker?.activationId === activationId)
         ownedPicker = undefined
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (active && ownedPicker?.activationId === activationId)
         ownedPicker = undefined
       showWarnToast(active
@@ -174,7 +174,7 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
       const { workerId, tabId, activationId, start } = picker
       const release = () => workerBrowser.setBrowserPicker(workerId, { tabId, active: false, activationId })
       void start.then(release, () => {})
-        .catch(err => showWarnToast('Cannot stop selecting an element', err))
+        .catch((err: unknown) => showWarnToast('Cannot stop selecting an element', err))
     })
   }))
 

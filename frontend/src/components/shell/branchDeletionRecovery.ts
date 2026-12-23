@@ -30,7 +30,7 @@ export function createBranchDeletionRecovery(
   const finish = (job: PendingDeletion) => {
     stop(job)
     setPending(jobs => jobs.filter(other => other !== job))
-    void refresh(job.workerId, job.gitToplevel).catch(err => showWarnToast('Failed to refresh Git status', err))
+    void refresh(job.workerId, job.gitToplevel).catch((err: unknown) => showWarnToast('Failed to refresh Git status', err))
   }
 
   const check = async (job: PendingDeletion) => {

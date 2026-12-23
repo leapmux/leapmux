@@ -288,7 +288,7 @@ for (const active of [true, false]) {
         if (!parentSessionId)
           throw new Error('The native refusal requires its exact owning parent session.')
         const records = await readMuseNativeControlRecords(parentSessionId, native.leapmuxServer.agentEnv?.XDG_DATA_HOME)
-        const received = records.map(record => pickObject(record, 'payload')).filter(payload => payload?.kind === MUSE_PARENT_INPUT.CommandIntake).map(payload => pickObject(payload, 'record')).filter(record => record?.kind === 'received' && pickObject(record, 'command')?.verb === 'followup_task' && pickObject(record, 'command')?.body === note).at(-1)
+        const received = records.map(record => pickObject(record, 'payload')).filter(payload => payload?.kind === MUSE_PARENT_INPUT.CommandIntake).map(payload => pickObject(payload, 'record')).findLast(record => record?.kind === 'received' && pickObject(record, 'command')?.verb === 'followup_task' && pickObject(record, 'command')?.body === note)
         expect(pickObject(received, 'command')?.subagent_id).toBe(subagentId)
         expect(pickObject(received, 'session_stream')?.id).toBe(parentSessionId)
         const commandId = pickString(received, 'command_id')

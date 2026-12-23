@@ -41,7 +41,7 @@ export const RecaptchaV3Field: Component<RecaptchaV3FieldProps> = (props) => {
   let refreshTimer: ReturnType<typeof setInterval> | undefined
   // props.onPayload is a stable callback the base only invokes from
   // user-driven callbacks and cleanup; it is not a tracked read.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   const base = createCaptchaFieldBase(props.onPayload, () => {
     epoch++
     if (refreshTimer !== undefined)
@@ -96,7 +96,7 @@ export const RecaptchaV3Field: Component<RecaptchaV3FieldProps> = (props) => {
   // guard makes the overlapping execute safe. onSiteKeyChange runs the
   // callback inside its own createEffect, so the reactive reads in
   // execute() are tracked.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   base.onSiteKeyChange(() => void execute())
 
   onMount(() => {

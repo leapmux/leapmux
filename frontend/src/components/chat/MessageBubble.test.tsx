@@ -3121,7 +3121,7 @@ describe('the request of a tool call in a hidden copy', () => {
     const lookup = deferred<void>()
     const loadResult = vi.fn(() => lookup.promise)
     const [expanded, setExpanded] = createSignal(false)
-    // eslint-disable-next-line solid/reactivity -- The helper reads this accessor in the mounted bubble.
+    // oxlint-disable-next-line solid/reactivity -- The helper reads this accessor in the mounted bubble.
     const scope = mountRequestCopy(toolRequest('toolu_b'), () => expanded(), loadResult, false)
     expect(scope.measurable()).toBe(true)
 

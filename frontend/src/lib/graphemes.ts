@@ -13,12 +13,10 @@ interface GraphemeSegmenter {
   segment: (input: string) => GraphemeSegments
 }
 
-interface GraphemeSegmenterConstructor {
-  new (
-    locales?: string | string[],
-    options?: { granularity: 'grapheme' },
-  ): GraphemeSegmenter
-}
+type GraphemeSegmenterConstructor = new (
+  locales?: string | string[],
+  options?: { granularity: 'grapheme' },
+) => GraphemeSegmenter
 
 // A single grapheme segmenter reused across calls: constructing an Intl.Segmenter is not
 // free, and `segment()` is stateless per call, so one instance serves every caller.

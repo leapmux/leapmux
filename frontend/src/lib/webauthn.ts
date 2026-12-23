@@ -215,7 +215,7 @@ export function signalPasskeyRemoved(rpId: string, credentialId: string): void {
   // The Signal API can reject (unknown RP, malformed credential id); it is
   // a best-effort hint, so this handler logs a rejection and discards it --
   // an unhandled rejection would fire right after the success toast.
-  publicKeyCredentialSignal()?.signalUnknownCredential?.({ rpId, credentialId }).catch((err) => {
+  publicKeyCredentialSignal()?.signalUnknownCredential?.({ rpId, credentialId }).catch((err: unknown) => {
     log.warn('signalUnknownCredential rejected', {
       error: String(err),
     })
@@ -230,7 +230,7 @@ export function signalAcceptedPasskeys(rpId: string, userId: string, allAccepted
     rpId,
     userId: encodeWebAuthnUserId(userId),
     allAcceptedCredentialIds,
-  }).catch((err) => {
+  }).catch((err: unknown) => {
     log.warn('signalAllAcceptedCredentials rejected', {
       error: String(err),
     })

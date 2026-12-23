@@ -1,3 +1,4 @@
+import type { DragEvent } from '@thisbeyond/solid-dnd'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { createSectionStore } from '~/stores/section.store'
@@ -218,7 +219,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         clientSeq: nextLaneClientSeq('workspaces'),
       })
       if (!props.isSyncConnected?.())
-        props.onRefreshWorkspaces()
+        void props.onRefreshWorkspaces()
     }
     catch (err) {
       showWarnToast('Failed to rename workspace', err)
@@ -542,7 +543,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // Workspace DnD helpers
   // ---------------------------------------------------------------------------
 
-  const handleWorkspaceDragEnd = ({ draggable, droppable }: { draggable: any, droppable?: any }) => {
+  const handleWorkspaceDragEnd = ({ draggable, droppable }: DragEvent) => {
     if (!draggable || !droppable || draggable.id === droppable.id)
       return
 
@@ -607,7 +608,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         if (current() && !props.isSyncConnected?.())
           void props.loadSections()
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         props.onDropPendingWorkspaceMove?.(clientSeq)
         if (!current())
           return

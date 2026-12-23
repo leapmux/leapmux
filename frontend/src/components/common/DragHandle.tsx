@@ -39,7 +39,7 @@ export function DragHandle(props: DragHandleProps): JSX.Element {
   // untracked-looking accessor below is the whole point.
   attachDragActivators(
     () => ref,
-    // eslint-disable-next-line solid/reactivity
+    // oxlint-disable-next-line solid/reactivity
     () => props.activators(),
     { touch: 'allow' },
   )

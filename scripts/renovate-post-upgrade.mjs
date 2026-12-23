@@ -78,7 +78,7 @@ export async function postUpgrade(upgrades, { root = process.cwd(), trusted = pr
       input: options.input,
       env: {
         ...process.env,
-        ...(options.env ?? {}),
+        ...options.env,
         // A Go requirement that the installed toolchain cannot meet fails. Go never
         // downloads a different toolchain here.
         GOTOOLCHAIN: 'local',

@@ -42,7 +42,7 @@ own `tools/<kind>.tsx`.
 ## What layer 3 may know
 
 It reads the model and the design tokens. It never imports `../providers/`, and
-the `chat-pipeline/layer-imports` ESLint rule enforces both directions. A plugin
+the `chat-pipeline/layer-imports` lint rule enforces both directions. A plugin
 that imports this layer puts a parser behind a module that exists to draw.
 Seven providers reached into `readFileResult.tsx` for its content parser before that
 rule existed, so the content parse now lives in `model/readFileResult.ts` and both layers

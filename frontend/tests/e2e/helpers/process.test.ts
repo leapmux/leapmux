@@ -49,7 +49,7 @@ describe('process shutdown', () => {
 
   it('releases listeners and timers after an asynchronous process error', async () => {
     const { emitter, proc } = createProcessStub()
-    const result = stopProcess(proc).then(() => null, error => error)
+    const result = stopProcess(proc).then(() => null, (error: unknown) => error)
     const error = new Error('Asynchronous signal failure')
     emitter.emit('error', error)
     expect(await result).toBe(error)
@@ -93,7 +93,7 @@ describe('process shutdown', () => {
   it('reports a process that survives SIGKILL and releases its listeners', async () => {
     const { emitter, proc } = createProcessStub()
     const stopped = stopProcess(proc, 50)
-    const result = stopped.then(() => null, error => error)
+    const result = stopped.then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(100)
     expect(await result).toBeInstanceOf(Error)
     expect(String(await result)).toContain('123')
@@ -119,7 +119,7 @@ describe('process shutdown', () => {
     emitter.kill.mockImplementation(() => {
       throw error
     })
-    const result = stopProcess(proc, 50).then(() => null, reason => reason)
+    const result = stopProcess(proc, 50).then(() => null, (reason: unknown) => reason)
     await vi.advanceTimersByTimeAsync(100)
     expect(await result).toBe(error)
     expect(emitter.listenerCount('exit')).toBe(0)
@@ -134,7 +134,7 @@ describe('process shutdown', () => {
     })
     let finished = false
     const result = stopProcesses([first.proc, second.proc], 50)
-      .then(() => null, error => error)
+      .then(() => null, (error: unknown) => error)
       .finally(() => { finished = true })
     await vi.advanceTimersByTimeAsync(1)
     expect(finished).toBe(false)

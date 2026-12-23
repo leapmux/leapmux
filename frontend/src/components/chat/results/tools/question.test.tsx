@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
-import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
+import { diagramsAfterFirstShowsSource } from '~/test-support/markdownTestHelpers'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ToolMessage } from '../ToolMessage'
 import { questionRenderer } from './question'
@@ -196,6 +196,6 @@ describe('question renderer', () => {
     ))
     await settleWorkerReplies()
 
-    assertIsolatedMermaidCards(container)
+    expect(diagramsAfterFirstShowsSource(container)).toEqual([false, true])
   })
 })

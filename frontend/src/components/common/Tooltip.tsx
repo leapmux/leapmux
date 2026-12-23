@@ -403,7 +403,7 @@ function isTargetClipped(target: Element): boolean {
  * ## A DISABLED child
  *
  * It works on one, and that is the whole reason `title` is banned on a DOM
- * element (see `no-restricted-syntax` in `eslint.config.ts`). A `title` long
+ * element (see the lint rule `leapmux/no-dom-title`). A `title` long
  * enough to state a reason BECOMES the control's accessible name, so a screen
  * reader announces the remedy where the label belongs and every by-name lookup
  * stops matching. Two mechanics carry the disabled case:
@@ -588,7 +588,7 @@ export function Tooltip(props: TooltipProps) {
     timers.clear()
     if (activeHide === dismiss)
       activeHide = undefined
-    // eslint-disable-next-line ts/no-use-before-define -- mutual recursion between dismiss and onPointerMove
+    // oxlint-disable-next-line no-use-before-define -- mutual recursion between dismiss and onPointerMove
     document.removeEventListener('pointermove', onPointerMove)
     setVisible(false)
   }
@@ -967,10 +967,10 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
     detachDescribedBy()
     if (pointerMoveListening) {
       pointerMoveListening = false
-      // eslint-disable-next-line ts/no-use-before-define -- mutual recursion between hideNow and onPointerMove
+      // oxlint-disable-next-line no-use-before-define -- mutual recursion between hideNow and onPointerMove
       document.removeEventListener('pointermove', onPointerMove)
     }
-    // eslint-disable-next-line ts/no-use-before-define -- activeHide points at dismissFromSingleton
+    // oxlint-disable-next-line no-use-before-define -- activeHide points at dismissFromSingleton
     if (activeHide === dismissFromSingleton)
       activeHide = undefined
     setVisible(false)

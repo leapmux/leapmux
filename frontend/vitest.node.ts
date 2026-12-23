@@ -1,8 +1,9 @@
 // Stateless Node tests that run without a browser and without per-file
 // module isolation so shared modules are evaluated once per worker thread.
 export const NODE_SHARED_TEST_FILES = [
-  'eslint/chatPipelinePlugin.test.ts',
-  'eslint/providerWireTokens.test.ts',
+  'oxlint/chatPipelinePlugin.test.ts',
+  'oxlint/providerWireTokens.test.ts',
+  'oxlint/typeProgram.test.ts',
   'scripts/cliCastWriter.test.ts',
   'scripts/e2eReports.test.ts',
   'scripts/e2eShardPlan.test.ts',
@@ -452,7 +453,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/test-support/noiseEntropyIsTestOnly.test.ts',
   'src/test-support/paletteColorsAreTokens.test.ts',
   'src/test-support/platformModifierKeys.test.ts',
-  'src/test-support/restrictedSyntaxKeepsBaseRules.test.ts',
+  'src/test-support/lintRulesCoverTheirTrees.test.ts',
   'src/test-support/sameBytes.test.ts',
   'src/test-support/setupGateIsSingleSource.test.ts',
   'src/test-support/singletonInstalls.test.ts',
@@ -1081,7 +1082,7 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/chat/providers/webSearchRendering.test.tsx',
   'src/components/chat/providers/writeEditRendering.test.tsx',
   'src/components/chat/providers/zcode/displayRendering.test.tsx',
-  'src/components/chat/providers/zcode/extractors/notification.test.tsx',
+  'src/components/chat/providers/zcode/extractors/notificationRendering.test.tsx',
   'src/components/chat/providers/zcode/extractors/outputFilePaths.test.ts',
   'src/components/chat/providers/zcode/extractors/plan.test.ts',
   'src/components/chat/providers/zcode/extractors/toolCall.test.ts',

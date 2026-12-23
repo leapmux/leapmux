@@ -7,6 +7,7 @@ import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { createRevealed } from '~/hooks/createRevealed'
+import { scalarText } from '~/lib/jsonPick'
 import { createKeyedSeq } from '~/lib/keyedSeq'
 import { errorText } from '~/styles/shared.css'
 import { CUSTOM_EDITORS } from './controls/customEditors'
@@ -197,7 +198,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
           <EnumControl
             ariaLabel={d().label}
             options={c.options}
-            value={String(props.binding.value() ?? '')}
+            value={scalarText(props.binding.value())}
             onChange={commit}
           />
         )

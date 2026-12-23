@@ -5,7 +5,7 @@ import type { ImageResultSource } from '~/lib/imageBlocks'
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import type { TodoItem } from '~/models/todo'
 import { splitToolResultContent } from '~/lib/contentBlocks'
-import { isObject, pickObject, pickString } from '~/lib/jsonPick'
+import { isObject, pickObject, pickString, scalarText } from '~/lib/jsonPick'
 import { canonicalClaudeToolName } from '../toolKinds'
 import { extractToolUseInfo, getMessageContentArray } from './assistantContent'
 import { claudeImagesFromToolResult } from './image'
@@ -139,7 +139,9 @@ export function claudeToolRow(
   const split = Array.isArray(rawResultContent)
     ? splitToolResultContent(rawResultContent, { text: 'text' })
     : {
-        text: String(rawResultContent ?? ''),
+        text: typeof rawResultContent === 'object' && rawResultContent !== null
+          ? JSON.stringify(rawResultContent)
+          : scalarText(rawResultContent),
         images: [],
       }
   const input = paired?.input ?? {}

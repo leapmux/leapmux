@@ -62,7 +62,7 @@ export function setPageTitle(part: string): void {
  */
 export function setWorkspaceTitle(
   workspaceTitle: string | undefined | null,
-  tabTitle?: string | undefined | null,
+  tabTitle?: string | null,
 ): void {
   const workspaceName = normalizeTitleSegment(workspaceTitle) || 'Untitled'
   const activeTabTitle = normalizeTitleSegment(tabTitle)

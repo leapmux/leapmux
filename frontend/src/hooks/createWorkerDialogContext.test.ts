@@ -10,7 +10,7 @@ import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import { localStorageGet, PREFIX_LAUNCH_DIRECTORY, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
-import { settle } from '~/test-support/async'
+import { inRoot, settle } from '~/test-support/async'
 
 vi.mock('~/api/clients', () => ({
   workerClient: {
@@ -892,26 +892,23 @@ describe('createWorkerDialogContext getHomeDir accessor', () => {
     )
     let workerIdAfter: string | null = null
     let didThrow = false
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1' })
-        // Dispose BEFORE the listWorkers promise resolves.
-        dispose()
-        try {
-          resolveList({
-            workers: [
-              { id: 'w-1', online: true },
-            ],
-          })
-          // Drain microtasks so the post-await writes (would) run.
-          await settle()
-          workerIdAfter = state.workerId()
-        }
-        catch {
-          didThrow = true
-        }
-        done()
-      })
+    await inRoot(async (dispose) => {
+      const state = createWorkerDialogContext({ preselectedWorkerId: 'w-1' })
+      // Dispose BEFORE the listWorkers promise resolves.
+      dispose()
+      try {
+        resolveList({
+          workers: [
+            { id: 'w-1', online: true },
+          ],
+        })
+        // Drain microtasks so the post-await writes (would) run.
+        await settle()
+        workerIdAfter = state.workerId()
+      }
+      catch {
+        didThrow = true
+      }
     })
     expect(didThrow).toBe(false)
     // workerId stays at its seed ('') — the disposed-scope guard skipped

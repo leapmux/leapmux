@@ -98,7 +98,7 @@ export function museNativeParentInput(payload: unknown, supplemental: unknown, c
   if (spawned?.subagent_id !== subagentId || spawned.parent_session_id !== parentId
     || bound?.subagent_id !== subagentId || !nativeChildId
     || attested?.subagent_id !== subagentId || attested.subagent_session_id !== nativeChildId
-    || attested.run_stream !== `${MUSE_PARENT_INPUT.Run}/${target.id}`
+    || attested.run_stream !== `${MUSE_PARENT_INPUT.Run}/${pickString(target, 'id')}`
     || (childSessionId !== undefined && childSessionId !== nativeChildId)) {
     return undefined
   }

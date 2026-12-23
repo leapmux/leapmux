@@ -3,7 +3,7 @@ import type { DirectoryTreeHandle } from '~/components/tree/DirectoryTree'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
-import { flush } from '~/test-support/async'
+import { flush, inRoot } from '~/test-support/async'
 
 function makeHandle(): DirectoryTreeHandle & {
   refresh: Mock<() => void>
@@ -66,16 +66,12 @@ describe('createDirectoryTreeState', () => {
     // no-op in every real consumer. DirectoryTree's own createEffect
     // performs the initial fetch on mount; double-driving it from here
     // would duplicate the first round trip.
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const state = createDirectoryTreeState()
-        const handle = makeHandle()
-        state.setTreeRef(handle)
-        await flush()
-        expect(handle.refresh).not.toHaveBeenCalled()
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const state = createDirectoryTreeState()
+      const handle = makeHandle()
+      state.setTreeRef(handle)
+      await flush()
+      expect(handle.refresh).not.toHaveBeenCalled()
     })
   })
 

@@ -171,7 +171,7 @@ export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): Artifac
     if (!id)
       return
     const unsubscribe = onArtifactHistoryChange(workerId, id, refresh)
-    untrack(() => load(0n, false))
+    void untrack(() => load(0n, false))
     onCleanup(() => {
       unsubscribe()
       current?.abort()
@@ -192,7 +192,7 @@ export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): Artifac
     const loaded = untrack(versions)
     const alreadyKnown = !untrack(failed) && loaded.some(item => item.revision?.ref?.revisionId === revId)
     if (!alreadyKnown && !current)
-      untrack(() => load(0n, false))
+      void untrack(() => load(0n, false))
   })
 
   return {

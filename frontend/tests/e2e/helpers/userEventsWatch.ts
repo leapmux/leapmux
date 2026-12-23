@@ -61,9 +61,10 @@ export function applyUserEvent(state: UserEventsState, event: WatchUserEvent): v
       if (event.event.value.workers !== undefined)
         state.workersChanged++
       return
-    case 'presence': {
+    case 'presence':
       state.activeClientId = event.event.value.activeClientId
-    }
+      break
+    default:
   }
 }
 

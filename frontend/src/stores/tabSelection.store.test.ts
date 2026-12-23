@@ -53,15 +53,15 @@ describe('tabSelection', () => {
   it('distinguishes explicit same-key selection from healing', () => {
     withStores(({ view, metadata, rootTileId }) => {
       add('real', rootTileId)
-      let active = ''
+      let active: string | undefined
       const selection = createTabSelectionStore(view, metadata, (tile) => {
         active = tile
       })
       const tab = view.getAgentTab('real')!
       selection.setActive(tab)
-      active = ''
+      active = undefined
       expect(selection.activeKeyForTile(rootTileId)).toBe(key('real'))
-      expect(active).toBe('')
+      expect(active).toBeUndefined()
       selection.setActive(tab)
       expect(active).toBe(rootTileId)
     })

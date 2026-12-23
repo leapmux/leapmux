@@ -13,9 +13,9 @@ export const captchaFieldMock = {
   CaptchaField: (props: { action: string, onPayload: (p: string | null) => void, onUnavailable: () => void }) => {
     // Captured for the stand-down test; the primitive's callback is a stable
     // closure, so an untracked read is fine.
-    /* eslint-disable solid/reactivity -- stable callback captured for tests */
+    /* oxlint-disable solid/reactivity -- stable callback captured for tests */
     captchaUnavailable = props.onUnavailable
-    /* eslint-enable solid/reactivity */
+    /* oxlint-enable solid/reactivity */
     createEffect(() => props.onPayload(mockCaptchaPayload()))
     return <div data-testid="captcha-field" data-action={props.action} />
   },

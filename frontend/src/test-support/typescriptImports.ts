@@ -65,7 +65,7 @@ export function moduleImportEdges(source: string, fileName = 'module.ts'): Impor
         kind: 'static',
         // `import type` states the whole clause; `import { type X }` states one
         // binding and leaves a runtime statement -- only the first erases the edge.
-        typeOnly: clause?.isTypeOnly === true,
+        typeOnly: clause?.phaseModifier === SyntaxKind.TypeKeyword,
         line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
         doubleQuoted,
       })

@@ -22,7 +22,7 @@ describe('cleanup completion', () => {
       Promise.reject(first),
       pending,
     ])
-      .then(() => null, error => error)
+      .then(() => null, (error: unknown) => error)
       .finally(() => { finished = true })
     await Promise.resolve()
     await Promise.resolve()
@@ -140,7 +140,7 @@ describe('resource lifetime', () => {
     }, async () => {
       throw cleanup
     })
-      .then(() => null, error => error)
+      .then(() => null, (error: unknown) => error)
     expect((result as AggregateError).errors).toEqual([operation, cleanup])
   })
 })

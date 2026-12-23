@@ -1742,7 +1742,7 @@ describe('MarkdownText rich segments (mermaid and carousel)', () => {
     expect(scope.measurable()).toBe(false)
     expect(container.textContent).toContain('Chunk 1')
 
-    hold.release()
+    void hold.release()
     await settleWorkerReplies()
     expect(scope.pending()).toBe(false)
     expect(scope.replacing()).toBe(false)
@@ -1779,7 +1779,7 @@ describe('MarkdownText rich segments (mermaid and carousel)', () => {
     expect(scope.replacing()).toBe(true)
     expect(scope.measurable()).toBe(false)
 
-    hold.release()
+    void hold.release()
     await settleWorkerReplies()
     expect(container.textContent).toContain('Completely rewritten body.')
     expect(scope.replacing()).toBe(false)
@@ -1798,7 +1798,7 @@ describe('MarkdownText rich segments (mermaid and carousel)', () => {
     expect(defaultView.container.querySelector('[data-testid="markdown-pending"]')).not.toBeNull()
     expect(defaultScope.pending()).toBe(true)
     expect(defaultScope.replacing()).toBe(false)
-    defaultHold.release()
+    void defaultHold.release()
     await settleWorkerReplies()
     defaultView.unmount()
   })

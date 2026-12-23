@@ -177,7 +177,7 @@ export function ohMyPiReadResult(text: string, details: Record<string, unknown>)
     ? rowsOf(displayText)
     : []
   // The display text holds no notice, so a last row that it holds too is the file's own line.
-  const lastDisplayRow = displayRows.filter(row => row.trim() !== '').at(-1)?.trim()
+  const lastDisplayRow = displayRows.findLast(row => row.trim() !== '')?.trim()
   const notice = printed.notice !== undefined && lastDisplayRow !== `[${printed.notice}]`
     ? printed.notice
     : undefined

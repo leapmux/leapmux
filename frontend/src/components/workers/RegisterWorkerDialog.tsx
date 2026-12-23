@@ -16,6 +16,7 @@ import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useAuth } from '~/context/AuthContext'
+import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { getWorkerHubUrl, isEmailEnabled, isSoloMode } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
@@ -107,7 +108,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
     }
     catch (e) {
       if (!disposed)
-        setError(`Failed to send email: ${e}`)
+        setError(`Failed to send email: ${formatErrorMessage(e)}`)
     }
     finally {
       if (!disposed)

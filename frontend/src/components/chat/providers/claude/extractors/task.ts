@@ -2,7 +2,7 @@ import type { ToolCallSpecVariant } from '../../../model/toolCall'
 import type { ToolMetadataEntry } from '../../../model/toolMetadata'
 import type { TaskRequest, TaskStatus } from '../../../model/tools/task'
 import type { ClaudeToolRow } from './toolCommon'
-import { isObject, pickNumber, pickObject, pickString } from '~/lib/jsonPick'
+import { isObject, pickNumber, pickObject, pickString, scalarText } from '~/lib/jsonPick'
 import { unparsedResult } from '../../../model/toolCall'
 import { formatTaskStatus, joinMetaParts } from '../../../rendererUtils'
 import { CLAUDE_TOOL_NAMES } from '../toolNames'
@@ -132,7 +132,7 @@ function claudeTaskTitle(args: ClaudeToolRow, request: TaskRequest): string {
         ? `${timeout / 1000}s`
         : `${timeout}ms`}`,
       args.input.block !== undefined
-        ? `block: ${String(args.input.block)}`
+        ? `block: ${scalarText(args.input.block)}`
         : '',
     ])
     return inner

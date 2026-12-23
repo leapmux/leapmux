@@ -1,46 +1,24 @@
 import { execFileSync } from 'node:child_process'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import process from 'node:process'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PROVIDER_FRAME_KINDS } from '~/generated/contracts/provider-frame-kinds'
-import { PROVIDER_WIRE_TOKENS, wireTokenSources } from '../../eslint/providerWireTokens'
+import { frontendRoot } from '~/test-support/sourceTree'
+import { PROVIDER_WIRE_TOKENS, wireTokenSources } from '../../oxlint/providerWireTokens'
 
-// ESLint REPLACES the options of a rule. It never merges them.
+// A rule guards nothing when the pattern of its override stops matching the tree: a typo in
+// a path, or a directory that a refactor moved. The lint then passes, and no message says
+// that the rule never ran. That already happened once with a rule that shared its options
+// with another one.
 //
-// So a config block that sets `no-restricted-syntax` for a subset of the tree
-// deletes every selector that an earlier block put there. The deletion is
-// silent: the new selector works, `eslint .` passes, and the lost selectors
-// leave no message anywhere. That already happened once. The block that bans
-// `title` on a DOM element scoped itself to `src/**` and `tests/**` -- the only
-// two trees that ship -- and dropped antfu's `const enum` and `export =` bans
-// in exactly those trees, while a root-level file such as `vitest.config.ts`
-// kept them.
-//
-// The guard resolves the REAL config through ESLint, for one file in each
-// scoped tree, and requires the selector set to stay a superset of the
-// baseline. A file at the repo root is the baseline, because no block below
-// antfu's own configuration matches it. Thus the guard covers a selector that
-// antfu adds later too, with no edit here.
+// So this suite lints probes through the REAL configuration, `oxlint.config.ts` at the
+// repository root. Each probe is a small file at a path of the guarded tree, and it breaks
+// one rule there. A second group holds the exceptions, which the rules must leave alone.
 
-const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const repositoryRoot = dirname(frontendRoot)
 
-/** A file that no scoped block matches. It carries antfu's options alone. */
-const BASELINE_FILE = 'vitest.config.ts'
-
-/**
- * One file inside each tree that a scoped `no-restricted-syntax` block matches: the
- * block for `src/` and `tests/`, the block that bans JSX in a provider plugin, and the
- * block for the E2E files. The provider probe needs no file on disk, because the
- * resolved configuration reads the path alone.
- */
-const SCOPED_FILES = ['src/app.tsx', 'src/components/chat/providers/auditProbe.tsx', 'tests/e2e/helpers/mail.ts']
-
-/**
- * One file inside each chat tree the blocks in `eslint.config.ts` scope, with a
- * selector that must be present for it. A scoped block that stops matching its
- * tree -- a path typo, a files pattern the real tree does not spell -- leaves
- * the architecture rules reading green while guarding nothing.
- */
+/** One probe: a source text, and the file of `frontend/` that holds it. */
 interface LintSample {
   file: string
   label: string
@@ -50,11 +28,8 @@ interface LintSample {
 /**
  * Imports across a layer boundary. Each probe imports a small module of the other layer.
  * The layer probes take a leaf module, a module with no imports of its own.
- * `chat-pipeline/layer-imports` and the import patterns read the path alone, so any
- * module of the layer proves the rule. The parser builds the type information of each
- * probe edit from every module that the probe imports. A probe of `providers/registry`
- * thus put the whole provider tree into each update, which cost about ten seconds of the
- * setup.
+ * `chat-pipeline/layer-imports` reads the path alone, so any module of the layer proves
+ * the rule.
  *
  * The model may import three modules of `../diff/`, and no other: `diffBuilder`,
  * `diffTypes` and `unifiedDiffParser`. No module of `../diff/` outside those three is a
@@ -100,13 +75,16 @@ const RESTRICTED_ASSERTION_SAMPLES: LintSample[] = [
   { label: 'qualified resolved content assertion', file: 'src/components/chat/providers/auditProbe.ts', source: 'value as Pipeline.ResolvedMessageContent' },
   { label: 'wrapped resolved content assertion', file: 'src/components/chat/providers/auditProbe.ts', source: 'value as Readonly<ResolvedMessageContent>' },
   { label: 'imported resolved content assertion', file: 'src/components/chat/providers/auditProbe.ts', source: 'value as import(\'../rowExtractionTypes\').ResolvedMessageContent' },
+  // The text of these two spells no forbidden name, so only the type decides.
+  { label: 'tool call through an alias', file: 'src/components/chat/results/auditProbe.ts', source: 'import type { ToolCall } from \'~/components/chat/model/toolCall\'\ntype Row = ToolCall\nexport const row = {} as Row' },
+  { label: 'resolved content through an alias', file: 'src/components/chat/results/auditProbe.ts', source: 'import type { ResolvedMessageContent } from \'~/components/chat/rowExtractionTypes\'\ntype Body = Readonly<ResolvedMessageContent>\nexport const body = {} as Body' },
   { label: 'tool call assertion outside components/chat', file: 'src/app.tsx', source: 'value as ToolCall' },
 ]
 
 /**
- * A working directory of a native agent that a file opening real agents makes by hand. The `tests/e2e` block of
- * `eslint.config.ts` refuses a cast to the brand in every spelling, and the import of the brand for unit tests. A block
- * that stops matching its tree leaves the type check as the only guard, and a cast passes it.
+ * A working directory of a native agent that a file opening real agents makes by hand. `leapmux/no-handmade-working-dir`
+ * refuses a cast to the brand in every spelling, and the import of the brand for unit tests. A pattern that stops
+ * matching the tree leaves the type check as the only guard, and a cast passes it.
  */
 const WORKING_DIR_BRAND_SAMPLES: LintSample[] = [
   { label: 'as assertion in a spec', file: 'tests/e2e/auditProbe.spec.ts', source: 'const dir = \'/run\' as ProviderWorkingDir\nvoid dir' },
@@ -121,8 +99,8 @@ const WORKING_DIR_BRAND_SAMPLES: LintSample[] = [
 
 /**
  * A regex literal under the `m` flag that opens with `^\s*` or `^\s+`. `\s` also matches a
- * line terminator, so the scan takes time quadratic in a run of blank lines, and the base
- * selectors refuse it in `src/` and `tests/`. `afterLineIndent` from `~/lib/regexp` is the
+ * line terminator, so the scan takes time quadratic in a run of blank lines, and the rule
+ * refuses it in every file. `afterLineIndent` from `~/lib/regexp` is the
  * linear form.
  */
 const LINE_START_WHITESPACE_SAMPLES: LintSample[] = [
@@ -235,234 +213,211 @@ const REGISTRATION_SAMPLES: LintSample[] = [
   { label: 'registration factory inline role hook', file: 'src/components/chat/providers/probe/registerProbeProvider.ts', source: 'const plugin = { transcript: { spanRole() { return \'other\' } } }' },
 ]
 
-const ARCHITECTURE_RULE_IDS = new Set([
-  'no-restricted-syntax',
-  'ts/no-restricted-imports',
-  'chat-pipeline/layer-imports',
-  'chat-pipeline/no-provider-decision',
-  'chat-pipeline/no-forbidden-assertion',
-  'chat-pipeline/plugin-registration-only',
-])
+/** The rules that the probes break. A probe can break another rule also, such as one about its layout. */
+const PROBED_PLUGINS = ['chat-pipeline', 'leapmux']
 
-/** The DOM-`title` ban, which must survive beside the base selectors. */
-const TITLE_SELECTOR = 'JSXOpeningElement[name.type="JSXIdentifier"][name.name=/^[a-z]/] > JSXAttribute[name.name="title"]'
-
-/** The ban on `^\s*` and `^\s+` under the `m` flag, which must survive beside the base selectors. */
-const LINE_START_WHITESPACE_SELECTOR = String.raw`Literal[regex.flags=/m/][regex.pattern=/^\^(\(\?:)?\\s[*+]/]`
-
-/**
- * Resolve `no-restricted-syntax` for each file, and lint each sample, in one
- * SUBPROCESS, so the configuration loads once for every probe.
- *
- * The obvious shape -- import `ESLint` here and call it -- is not available.
- * ESLint loads `eslint.config.ts` through jiti, entirely outside Vite's module
- * graph, so vitest's module runner resolves antfu's plugin tree by rules that
- * are neither Node's nor bun's: eslint-plugin-jsdoc reaches a
- * `jsdoc-type-pratt-parser` build with no ESM named exports and the whole
- * config dies at import with "does not provide an export named 'parse'".
- * Neither `server.deps.external` nor a `resolve.alias` reaches it, for the
- * same reason -- the import never passes through Vite.
- *
- * A subprocess is also the more faithful probe. What this guard asserts is
- * what the LINTER sees, and the linter is a Node process with no jsdom and no
- * Vite. `process.execPath` is the node binary already running vitest.
- */
-function inspectEslint(files: readonly string[], samples: readonly LintSample[], ruleIds: ReadonlySet<string>): Inspection {
-  // The lint runs only the rules that the assertions read. The rest of antfu's rules
-  // cost about half of the lint time and produce messages that no assertion reads.
-  // `calculateConfigForFile` ignores the filter, so the selector check still reads
-  // the whole resolved rule.
-  const script = `
-    import { ESLint } from 'eslint'
-    import { readFileSync } from 'node:fs'
-    const input = JSON.parse(readFileSync(0, 'utf8'))
-    const read = new Set(input.ruleIds)
-    const eslint = new ESLint({ cwd: process.cwd(), ruleFilter: ({ ruleId }) => read.has(ruleId) })
-    const restrictedSyntax = {}
-    for (const file of process.argv.slice(1))
-      restrictedSyntax[file] = (await eslint.calculateConfigForFile(file)).rules?.['no-restricted-syntax'] ?? null
-    const ruleIds = {}
-    const parseErrors = {}
-    for (const sample of input.samples) {
-      const [result] = await eslint.lintText(sample.source, { filePath: sample.file })
-      ruleIds[sample.label] = result.messages.map(message => message.ruleId)
-      const fatal = result.messages.filter(message => message.fatal || message.ruleId === null).map(message => message.message)
-      if (fatal.length > 0)
-        parseErrors[sample.label] = fatal
-    }
-    process.stdout.write(JSON.stringify({ restrictedSyntax, ruleIds, parseErrors }))
-  `
-  const stdout = execFileSync(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      script,
-      ...files,
-    ],
-    {
-      cwd: frontendRoot,
-      encoding: 'utf8',
-      input: JSON.stringify({
-        samples,
-        ruleIds: [...ruleIds],
-      }),
-      maxBuffer: 32 * 1024 * 1024,
-    },
-  )
-  return JSON.parse(stdout) as Inspection
-}
-
-/** What `inspectEslint` reads from the linter. */
+/** What the linter reported for the probes. */
 interface Inspection {
-  /** The resolved `no-restricted-syntax` entry of each file. */
-  restrictedSyntax: Record<string, unknown>
-  /** The rule ID of each message, by sample label. */
-  ruleIds: Record<string, Array<string | null>>
-  /** The messages of each sample that the linter could not parse, by sample label. */
-  parseErrors: Record<string, string[]>
+  /** The project rules that each probe breaks, by its label. */
+  ruleIds: Map<string, string[]>
+  /** The files that the linter could not read, with its message. */
+  parseErrors: string[]
+}
+
+interface OxlintDiagnostic {
+  code?: string
+  filename: string
+  message: string
 }
 
 /**
- * Every selector that `no-restricted-syntax` holds for one file.
+ * Lint each sample in one SUBPROCESS, through the real configuration.
  *
- * The rule takes each entry either as a bare selector string or as an object
- * with a `selector` field. Both forms appear in this config, so read both.
+ * oxlint reads files and takes no source text, so each probe is a file in a copy of the
+ * directory layout. The patterns of a configuration resolve against the directory that
+ * holds it, so the root of the copy re-exports the real configuration.
+ *
+ * Several samples share one path. `auditProbe` in a file name and `/probe/` in a directory
+ * therefore get the number of the sample, which no rule reads.
  */
-function selectorsFor(entry: unknown): string[] {
-  if (!Array.isArray(entry))
-    return []
-  return entry
-    .slice(1)
-    .map(option => (typeof option === 'string'
-      ? option
-      : (option as { selector?: string }).selector))
-    .filter((selector): selector is string => typeof selector === 'string')
+function inspectProbes(root: string, samples: readonly LintSample[]): Inspection {
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  const real = (path: string): string => relative(root, join(repositoryRoot, path)).replaceAll('\\', '/')
+  // Plain JavaScript, because Node strips no types from a file below node_modules.
+  // The rules of the project run in the plugins, so the separate type-aware linter stays off.
+  write('oxlint.config.mjs', `import config from '${real('oxlint.config.ts')}'\nexport default { ...config, options: { ...config.options, typeAware: false } }\n`)
+  // The typed rules read the types of a probe. `~` reaches the real sources, so a probe sees
+  // the real `AgentProvider`.
+  write('frontend/tsconfig.json', JSON.stringify({
+    extends: `../${real('frontend/tsconfig.json')}`,
+    compilerOptions: {
+      paths: { '~/*': [`../${real('frontend/src')}/*`] },
+      types: [],
+    },
+    include: ['src', 'tests'],
+  }))
+
+  const labels = new Map<string, string>()
+  for (const [index, { file, label, source }] of samples.entries()) {
+    const path = `frontend/${file.replace('auditProbe', `auditProbe${index}`).replace('/probe/', `/probe${index}/`)}`
+    if (labels.has(path))
+      throw new Error(`Two samples write ${path}: ${labels.get(path)} and ${label}.`)
+    labels.set(path, label)
+    write(path, `${source}\n`)
+  }
+
+  let stdout: string
+  try {
+    stdout = execFileSync(process.execPath, [
+      join(frontendRoot, 'node_modules/oxlint/bin/oxlint'),
+      '--config=oxlint.config.mjs',
+      '--format=json',
+      // Git ignores the directory of the probes.
+      '--no-ignore=vcs',
+      'frontend',
+    ], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
+  }
+  catch (error) {
+    // The linter exits with 1 when it reports a finding, which every run here does.
+    const failed = error as { stdout?: string, stderr?: string }
+    stdout = failed.stdout ?? ''
+    if (!stdout.startsWith('{'))
+      throw new Error(`oxlint reported no result:\n${stdout}${failed.stderr ?? ''}`, { cause: error })
+  }
+
+  const ruleIds = new Map<string, string[]>(samples.map(({ label }) => [label, []]))
+  const parseErrors: string[] = []
+  for (const { code, filename, message } of (JSON.parse(stdout) as { diagnostics: OxlintDiagnostic[] }).diagnostics) {
+    const label = labels.get(filename.replaceAll('\\', '/'))
+    const [, plugin, rule] = /^([\w@/-]+)\(([\w-]+)\)$/.exec(code ?? '') ?? []
+    if (label === undefined || plugin === undefined || rule === undefined)
+      parseErrors.push(`${filename}: ${message}`)
+    else if (PROBED_PLUGINS.includes(plugin) || rule.startsWith('no-restricted-') || rule === 'no-const-enum')
+      ruleIds.get(label)!.push(`${plugin}/${rule}`)
+  }
+  return { ruleIds, parseErrors }
 }
+
+/** A probe in each tree that ships or that opens a browser, for the rules that hold in every file. */
+const EVERYWHERE = [
+  { tree: 'the app', file: 'src/auditProbe.tsx' },
+  { tree: 'a chat provider', file: 'src/components/chat/providers/acp/auditProbe.tsx' },
+  { tree: 'an E2E helper', file: 'tests/e2e/helpers/auditProbe.tsx' },
+]
+
+const DOM_TITLE_SAMPLES: LintSample[] = EVERYWHERE.map(({ tree, file }) => (
+  { label: `DOM title in ${tree}`, file, source: 'export const row = <button type="button" title="Close">x</button>' }))
+
+const CONST_ENUM_SAMPLES: LintSample[] = EVERYWHERE.map(({ tree, file }) => (
+  { label: `const enum in ${tree}`, file, source: 'export const enum Side { Left }' }))
+
+const PROVIDER_MARKUP_SAMPLES: LintSample[] = [
+  { label: 'element in a provider', file: 'src/components/chat/providers/auditProbe.tsx', source: 'export const row = <div />' },
+  { label: 'fragment in a provider', file: 'src/components/chat/providers/auditProbe.tsx', source: 'export const row = <></>' },
+]
 
 const SUSPENDING_IMPORT_SAMPLES: LintSample[] = [
-  { label: 'resource in the app', file: 'src/app.tsx', source: 'import { createResource as fetchData } from \'solid-js\'' },
-  { label: 'resource through the Solid namespace', file: 'src/hooks/useAvailableShells.ts', source: 'import * as solid from \'solid-js\'' },
-  { label: 'route data in a hook', file: 'src/hooks/useAvailableShells.ts', source: 'import { createAsync } from \'@solidjs/router\'' },
-  { label: 'workspace suspense boundary', file: 'src/app.tsx', source: 'import { Suspense } from \'solid-js\'' },
-  { label: 'resource in the storage gateway', file: 'src/lib/idb.ts', source: 'import { createResource } from \'solid-js\'' },
-  { label: 'workspace suspense from solid web', file: 'src/app.tsx', source: 'import { Suspense as Load } from \'solid-js/web\'' },
-  { label: 'dynamic solid import', file: 'src/app.tsx', source: 'void import(\'solid-js\')' },
-  { label: 'dynamic router import', file: 'src/app.tsx', source: 'void import(\'@solidjs/router\')' },
-  { label: 'dynamic solid web in provider', file: 'src/components/chat/providers/auditProbe.tsx', source: 'void import(`solid-js/web`)' },
+  { label: 'resource in the app', file: 'src/auditProbe.tsx', source: 'import { createResource as fetchData } from \'solid-js\'' },
+  { label: 'resource through the Solid namespace', file: 'src/hooks/auditProbe.ts', source: 'import * as solid from \'solid-js\'' },
+  { label: 'route data in a hook', file: 'src/hooks/auditProbe.ts', source: 'import { createAsync } from \'@solidjs/router\'' },
+  { label: 'suspense boundary', file: 'src/auditProbe.tsx', source: 'import { Suspense } from \'solid-js\'' },
+  { label: 'suspense from solid web', file: 'src/auditProbe.tsx', source: 'import { Suspense as Load } from \'solid-js/web\'' },
+  { label: 'suspense re-export', file: 'src/auditProbe.tsx', source: 'export { Suspense } from \'solid-js\'' },
+  { label: 're-export of all of Solid', file: 'src/auditProbe.tsx', source: 'export * from \'solid-js\'' },
+  { label: 'dynamic solid import', file: 'src/auditProbe.tsx', source: 'void import(\'solid-js\')' },
+  { label: 'dynamic router import', file: 'src/auditProbe.tsx', source: 'void import(\'@solidjs/router\')' },
+  { label: 'dynamic solid web in a provider', file: 'src/components/chat/providers/auditProbe.tsx', source: 'void import(`solid-js/web`)' },
+  // The one module that may import Dexie still may not suspend a view.
+  { label: 'resource in the storage scaffold', file: 'src/lib/idb.ts', source: 'import { createResource } from \'solid-js\'' },
 ]
 
-const SAMPLES: LintSample[] = [
-  ...SUSPENDING_IMPORT_SAMPLES,
-  ...RESTRICTED_IMPORT_SAMPLES,
-  ...RESTRICTED_ASSERTION_SAMPLES,
-  ...PROVIDER_DECISION_SAMPLES,
-  ...WIRE_TOKEN_SAMPLES,
-  ...CONTRACT_TABLE_SAMPLES,
-  ...REGISTRATION_SAMPLES,
-  ...WORKING_DIR_BRAND_SAMPLES,
-  ...LINE_START_WHITESPACE_SAMPLES,
-  ...ALLOWED_ARCHITECTURE_SAMPLES,
+const DEXIE_SAMPLES: LintSample[] = [
+  { label: 'Dexie in a store', file: 'src/lib/auditProbe.ts', source: 'import Dexie from \'dexie\'' },
 ]
 
-describe('no-restricted-syntax keeps the base selectors', () => {
-  let resolved: Record<string, unknown>
-  let ruleIds: Record<string, Array<string | null>>
-  let parseErrors: Record<string, string[]>
-  let baseline: string[]
+// `no-restricted-globals` still takes its list as options, so an override replaces the
+// whole list. These probes read one entry of each part in each tree.
+const RESTRICTED_GLOBAL_SAMPLES: LintSample[] = [
+  { label: 'local storage in the app', file: 'src/lib/auditProbe.ts', source: 'localStorage.clear()' },
+  { label: 'session storage by index in the app', file: 'src/lib/auditProbe.ts', source: 'sessionStorage[\'draft\'] = \'x\'' },
+  { label: 'IndexedDB in the app', file: 'src/lib/auditProbe.ts', source: 'indexedDB.open(\'leapmux\')' },
+  { label: 'process in the app', file: 'src/lib/auditProbe.ts', source: 'export const mode = process.env.MODE' },
+  { label: 'process in the storage scaffold', file: 'src/lib/browserStorageDb.ts', source: 'export const mode = process.env.MODE' },
+  { label: 'self in an E2E helper', file: 'tests/e2e/helpers/auditProbe.ts', source: 'export const scope = self' },
+]
 
-  // The limit is explicit because the default one does not fit the work.
-  //
-  // This hook boots one Node subprocess. The subprocess loads `eslint.config.ts`
-  // through jiti, resolves four files, and lints each probe with the rules
-  // that the assertions read. Two costs remain, and neither can shrink:
-  //
-  // - The load of the real configuration, which is the subject of the guard.
-  // - The first type-aware lint. The project service of typescript-eslint
-  //   loads the TypeScript project of `src/` before it can place a probe, and
-  //   two probes are real files of that project, because their exception is
-  //   their path.
-  //
-  // The hook takes about twenty seconds alone at a load average near 12. A full
-  // vitest run starves it: it took 29 seconds at a load average near 25, and it
-  // passed 60 seconds at a load average near 40. The limit is sized so that only
-  // a hang trips it, not the load of the machine.
+const RESTRICTED_PROPERTY_SAMPLES: LintSample[] = [
+  { label: 'local storage of the window', file: 'src/lib/auditProbe.ts', source: 'window.localStorage.clear()' },
+  { label: 'IndexedDB of globalThis', file: 'src/lib/auditProbe.ts', source: 'globalThis.indexedDB.open(\'leapmux\')' },
+]
+
+const BARE_EXPECT_SAMPLES: LintSample[] = [
+  { label: 'expect without a matcher in a unit test', file: 'src/lib/auditProbe.test.ts', source: 'expect(1)' },
+  { label: 'awaited expect without a matcher in a spec', file: 'tests/e2e/auditProbe.spec.ts', source: 'await expect(1)' },
+  { label: 'soft expect without a matcher in a spec', file: 'tests/e2e/auditProbe.spec.ts', source: 'expect.soft(1)' },
+]
+
+const ALLOWED_IMPORT_SAMPLES: LintSample[] = [
+  { label: 'other exports of Solid', file: 'src/auditProbe.tsx', source: 'import { createSignal, Show } from \'solid-js\'' },
+  { label: 'type of a resource', file: 'src/auditProbe.tsx', source: 'import type { Suspense } from \'solid-js\'' },
+  { label: 'suspense in a test', file: 'src/auditProbe.test.tsx', source: 'import { Suspense } from \'solid-js\'' },
+  { label: 'raw storage in the storage gateway', file: 'src/lib/browserStorage.ts', source: 'localStorage.clear()' },
+  { label: 'raw storage in a test', file: 'src/lib/auditProbe.test.ts', source: 'localStorage.clear()' },
+  { label: 'Dexie type in a store', file: 'src/lib/auditProbe.ts', source: 'import type { Table } from \'dexie\'' },
+  { label: 'title of a component', file: 'src/auditProbe.tsx', source: 'export const dialog = <Dialog title="Rename" />' },
+  { label: 'markup in a provider test', file: 'src/components/chat/providers/auditProbe.test.tsx', source: 'export const row = <div />' },
+  { label: 'markup in a provider test helper', file: 'src/components/chat/providers/acp/testUtils.tsx', source: 'export const row = <div />' },
+  { label: 'expect with a matcher', file: 'src/lib/auditProbe.test.ts', source: 'expect(1).toBe(1)' },
+  { label: 'expect that a helper returns', file: 'src/lib/auditProbe.test.ts', source: 'export const check = (value: number) => expect(value)' },
+]
+
+/** Each group of samples, with the rule that must reject every one of them. */
+const REJECTED: Array<{ rule: string, samples: LintSample[] }> = [
+  { rule: 'leapmux/no-dom-title', samples: DOM_TITLE_SAMPLES },
+  { rule: 'oxc/no-const-enum', samples: CONST_ENUM_SAMPLES },
+  { rule: 'leapmux/no-provider-markup', samples: PROVIDER_MARKUP_SAMPLES },
+  { rule: 'leapmux/no-suspending-import', samples: SUSPENDING_IMPORT_SAMPLES },
+  { rule: 'eslint/no-restricted-imports', samples: DEXIE_SAMPLES },
+  { rule: 'eslint/no-restricted-globals', samples: RESTRICTED_GLOBAL_SAMPLES },
+  { rule: 'eslint/no-restricted-properties', samples: RESTRICTED_PROPERTY_SAMPLES },
+  { rule: 'leapmux/no-bare-expect', samples: BARE_EXPECT_SAMPLES },
+  { rule: 'leapmux/no-handmade-working-dir', samples: WORKING_DIR_BRAND_SAMPLES },
+  { rule: 'leapmux/no-line-start-whitespace-run', samples: LINE_START_WHITESPACE_SAMPLES },
+  { rule: 'chat-pipeline/layer-imports', samples: RESTRICTED_IMPORT_SAMPLES },
+  { rule: 'chat-pipeline/no-forbidden-assertion', samples: RESTRICTED_ASSERTION_SAMPLES },
+  { rule: 'chat-pipeline/no-provider-decision', samples: [...PROVIDER_DECISION_SAMPLES, ...WIRE_TOKEN_SAMPLES, ...CONTRACT_TABLE_SAMPLES] },
+  { rule: 'chat-pipeline/plugin-registration-only', samples: REGISTRATION_SAMPLES },
+]
+
+const ALLOWED = [...ALLOWED_ARCHITECTURE_SAMPLES, ...ALLOWED_IMPORT_SAMPLES]
+
+describe('the lint rules of the project reach the trees that they guard', () => {
+  let root: string
+  let inspection: Inspection
+
+  // The hook boots one subprocess, which loads the whole configuration and builds a
+  // TypeScript program for the typed rules. It takes about ten seconds alone. The limit is
+  // sized so that only a hang trips it, not the load of the machine.
   beforeAll(() => {
-    const inspection = inspectEslint([BASELINE_FILE, ...SCOPED_FILES], SAMPLES, ARCHITECTURE_RULE_IDS)
-    resolved = inspection.restrictedSyntax
-    ruleIds = inspection.ruleIds
-    parseErrors = inspection.parseErrors
-    baseline = selectorsFor(resolved[BASELINE_FILE])
+    // Inside node_modules, so that Node resolves the packages of the configuration, and so
+    // that Git, Vite and the lint itself ignore the probes.
+    root = mkdtempSync(join(frontendRoot, 'node_modules/.cache/lint-probes-'))
+    inspection = inspectProbes(root, [...REJECTED.flatMap(({ samples }) => samples), ...ALLOWED])
   }, 180_000)
 
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
   it('parses every probe', () => {
-    // A probe that the linter cannot parse yields no rule message at all, so an
-    // "intentional exception" sample passes its check with no rule run on it. A
-    // probe path that the type-aware block covers must exist in the project, or
-    // be listed in its `allowDefaultProject`.
-    expect(parseErrors).toEqual({})
-  })
-
-  it('reads a baseline that actually holds selectors', () => {
-    // An empty baseline would make the superset check below pass for every
-    // tree, including a tree that lost every selector.
-    expect(
-      baseline.length,
-      `${BASELINE_FILE} must resolve to a config with no-restricted-syntax selectors. `
-      + 'An empty list means the probe found the wrong file, not that the rule is off.',
-    ).toBeGreaterThan(0)
-    expect(baseline).toContain('TSEnumDeclaration[const=true]')
-    expect(baseline).toContain('TSExportAssignment')
-  })
-
-  it.each(SCOPED_FILES)('keeps every baseline selector for %s', (file) => {
-    const scoped = selectorsFor(resolved[file])
-    const lost = baseline.filter(selector => !scoped.includes(selector))
-    expect(
-      lost,
-      `The config block that sets no-restricted-syntax for ${file} dropped these `
-      + 'selectors, because ESLint replaces rule options rather than merging them. '
-      + `Spread ANTFU_RESTRICTED_SYNTAX into that block's options:\n  ${lost.join('\n  ')}`,
-    ).toEqual([])
-  })
-
-  it.each(SCOPED_FILES)('still bans a DOM title for %s', (file) => {
-    const scoped = selectorsFor(resolved[file])
-    expect(
-      scoped.some(selector => selector.includes(TITLE_SELECTOR)),
-      `${file} must keep the DOM-\`title\` ban. Without it a bare \`title\` attribute `
-      + 'renders the OS tooltip and becomes the accessible name of the element.',
-    ).toBe(true)
-  })
-
-  // The lint samples below prove the ban in two of the scoped trees. This check reads
-  // every scoped tree, the provider plugins included.
-  it.each(SCOPED_FILES)('still bans a line-start whitespace run under the m flag for %s', (file) => {
-    expect(
-      selectorsFor(resolved[file]),
-      `${file} must keep the ban on \`^\\s*\` under the m flag. Without it such a pattern `
-      + 'takes time quadratic in a run of blank lines.',
-    ).toContain(LINE_START_WHITESPACE_SELECTOR)
-  })
-
-  it.each(RESTRICTED_IMPORT_SAMPLES)('rejects every layer import form: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContainEqual(expect.stringMatching(/^(?:chat-pipeline\/layer-imports|no-restricted-syntax|ts\/no-restricted-imports)$/))
-  })
-
-  it.each(SUSPENDING_IMPORT_SAMPLES)('rejects a suspending production import: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContainEqual(expect.stringMatching(/^(?:ts\/no-restricted-imports|no-restricted-syntax)$/))
-  })
-
-  it.each(RESTRICTED_ASSERTION_SAMPLES)('rejects an unsafe assertion: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContainEqual(expect.stringMatching(/^(?:chat-pipeline\/no-forbidden-assertion|no-restricted-syntax)$/))
-  })
-
-  it.each(PROVIDER_DECISION_SAMPLES)('rejects a provider decision: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('chat-pipeline/no-provider-decision')
-  })
-
-  it.each(WIRE_TOKEN_SAMPLES)('rejects a bare wire token: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('chat-pipeline/no-provider-decision')
+    // The linter reports no rule for a file that it cannot parse, so an exception would pass
+    // its check with no rule run on it.
+    expect(inspection.parseErrors).toEqual([])
   })
 
   it('draws a sample from each contract table that the lint guards', () => {
@@ -471,23 +426,13 @@ describe('no-restricted-syntax keeps the base selectors', () => {
     expect(CONTRACT_TABLE_SAMPLES.length).toBeGreaterThanOrEqual(30)
   })
 
-  it.each(CONTRACT_TABLE_SAMPLES)('rejects a wire token of each contract table: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('chat-pipeline/no-provider-decision')
+  describe.each(REJECTED)('$rule', ({ rule, samples }) => {
+    it.each(samples)('rejects $label', ({ label }) => {
+      expect(inspection.ruleIds.get(label)).toContain(rule)
+    })
   })
 
-  it.each(REGISTRATION_SAMPLES)('rejects an inline plugin hook: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('chat-pipeline/plugin-registration-only')
-  })
-
-  it.each(WORKING_DIR_BRAND_SAMPLES)('rejects a working directory of a native agent that is not made by its rule: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('no-restricted-syntax')
-  })
-
-  it.each(LINE_START_WHITESPACE_SAMPLES)('rejects a line-start whitespace run under the m flag: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('no-restricted-syntax')
-  })
-
-  it.each(ALLOWED_ARCHITECTURE_SAMPLES)('keeps the intentional exception: $label', ({ label }) => {
-    expect((ruleIds[label] ?? []).filter(ruleId => ruleId !== null && ARCHITECTURE_RULE_IDS.has(ruleId))).toEqual([])
+  it.each(ALLOWED)('leaves the exception alone: $label', ({ label }) => {
+    expect(inspection.ruleIds.get(label)).toEqual([])
   })
 })

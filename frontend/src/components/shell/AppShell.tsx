@@ -2915,7 +2915,7 @@ export const AppShell: Component = () => {
       isLocalWorker: workerId => isLocalWorker(workerSection.workers(), workerId, localSolo(), distributedLocalWorkerId()),
       tunnels: workerSection.tunnelStore,
       scope: auth.workerTrustScope,
-    }).catch(err => showWarnToast('Could not open the page in your browser.', err))
+    }).catch((err: unknown) => showWarnToast('Could not open the page in your browser.', err))
   }
 
   const browserTab = createBrowserTabIdentity()

@@ -1,0 +1,28 @@
+{
+  // The types that the type-aware lint reads for the JavaScript outside frontend/, such as a
+  // promise that a script does not await. Nothing compiles or type-checks these files.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "skipLibCheck": true,
+    // The JavaScript toolchain of the repository belongs to frontend/.
+    "typeRoots": ["./frontend/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": [
+    ".github/*.cjs",
+    "scripts/**/*",
+    "desktop/go/testdata/*.mjs",
+    "desktop/rust/scripts/**/*",
+    "site/assets/**/*",
+    "backend/internal/**/*.js",
+    "backend/internal/**/*.mjs"
+  ],
+  "exclude": ["backend/internal/hub/generated", "**/testdata/pick"]
+}

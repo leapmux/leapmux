@@ -45,20 +45,20 @@ export interface Droppable {
  * If the ref is inside a section's bounding box, that section wins immediately.
  * Falls back to distance comparison, preferring sections over zones.
  */
-export function findClosestSectionDroppable(
+export function findClosestSectionDroppable<Drop extends Droppable>(
   dragId: string,
-  droppables: Droppable[],
+  droppables: readonly Drop[],
   ref: { x: number, y: number },
-): Droppable | null {
+): Drop | null {
   // Section whose edge is closest when the cursor is in the inter-section gap
   // (e.g., pane resize handle). Preferred over zones to avoid the sidebar zone
   // winning the distance comparison when its center is closer.
-  let gapSection: Droppable | null = null
+  let gapSection: Drop | null = null
   let gapEdgeDist = Infinity
 
-  let bestSection: Droppable | null = null
+  let bestSection: Drop | null = null
   let bestSectionDist = Infinity
-  let bestZone: Droppable | null = null
+  let bestZone: Drop | null = null
   let bestZoneDist = Infinity
 
   for (const d of droppables) {

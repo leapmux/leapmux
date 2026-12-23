@@ -179,7 +179,7 @@ describe('ArtifactsLibraryTabView', () => {
 
   it('identifies only retained selections on mobile and removes their indicators on Clear', async () => {
     const [mobile, narrow] = createSignal(false)
-    // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
+    // oxlint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
     vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
     const selected = item('shared')
     const second = item('second')
@@ -237,7 +237,7 @@ describe('ArtifactsLibraryTabView', () => {
 
   it('restores the same row action after the layout and available actions change', async () => {
     const [mobile, narrow] = createSignal(false)
-    // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
+    // oxlint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
     vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
     vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
       artifacts: [

@@ -330,7 +330,7 @@ export type ToolRequestOverrides<F> = { [P in ToolKind]?: (args: Record<string, 
  *
  * GENERIC over the kind, so `kind` and the request it answers stay one correlated pair.
  * An assertion back to `ToolRequestByKind[K]` is what a `switch` needed here, and that is the
- * one cast the assertion ban in `eslint.config.ts` refuses.
+ * one cast `chat-pipeline/no-forbidden-assertion` refuses.
  */
 export function toolRequestFor<K extends ToolKind, F>(
   kind: K,

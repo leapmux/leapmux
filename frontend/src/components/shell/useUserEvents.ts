@@ -188,6 +188,8 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
       case 'layoutEvents':
         // Consumed by the Control CLI layout watch stream, not the browser shell.
         return 'ok'
+      case undefined:
+        break
     }
     return 'ok'
   }

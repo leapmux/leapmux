@@ -152,7 +152,7 @@ export const UsageWorkerConfigEditor: Component<UsageSettingsEditorProps> = (pro
       setAvailableProviders(providers.length > 0
         ? providers
         : [...PROVIDER_DISPLAY_ORDER])
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (!controller.signal.aborted)
         setError(formatErrorMessage(err, 'Failed to load Worker usage configuration.'))
     }).finally(() => {
@@ -422,7 +422,7 @@ export const UsagePriceOverridesEditor: Component<UsageSettingsEditorProps> = (p
     void store().listPriceOverrides(workerId, controller.signal).then((resp) => {
       if (!controller.signal.aborted)
         setOverrides([...resp.overrides])
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (!controller.signal.aborted)
         setError(formatErrorMessage(err, 'Failed to load model pricing overrides.'))
     }).finally(() => {

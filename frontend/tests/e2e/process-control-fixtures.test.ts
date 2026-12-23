@@ -175,10 +175,10 @@ describe('process restart cleanup', () => {
       const restart = stage.startsWith('hub')
         ? restartHub
         : restartWorker
-      const result = await restart(server).then(() => null, error => error)
+      const result = await restart(server).then(() => null, (error: unknown) => error)
       if (cleanupFails) {
         expect(result).toBeInstanceOf(AggregateError)
-        expect(result.errors).toEqual([startupError, cleanupError])
+        expect((result as AggregateError).errors).toEqual([startupError, cleanupError])
       }
       else {
         expect(result).toBe(startupError)

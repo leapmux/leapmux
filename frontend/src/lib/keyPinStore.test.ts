@@ -302,7 +302,7 @@ describe('keyPinStore', () => {
     await (await store.resolve('w1', bundle(1))).commit()
 
     const pending = store.resolve('w1', bundle(2))
-    const settled = pending.then(() => 'accepted', err => err instanceof Error && err.name)
+    const settled = pending.then(() => 'accepted', (err: unknown) => err instanceof Error && err.name)
     await displayed.promise
     store.setConfirmKeyPin(confirmKeyPin)
     disposeOld()

@@ -87,7 +87,7 @@ export function createTabParentDraft(options: Accessor<TabParentOptions | undefi
   const isValidParent = (id: string | undefined) => Boolean(
     id && initial?.tabs().some(tab => tab.id === id && canParentTab(tab)),
   )
-  let initPlacement: TabPlacement = 'top-level'
+  let initPlacement: TabPlacement
   let initSelected = ''
   let initUnavailable = false
   if (initial?.initialChoice) {

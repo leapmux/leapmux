@@ -632,7 +632,7 @@ describe('platformBridge tunnel operations', () => {
     const retryStarted = deferred<void>()
     const calls: Array<[string, unknown]> = []
     let resets = 0
-    const resetStatuses: Array<unknown | null> = []
+    const resetStatuses: unknown[] = []
     const stopThrowingStatus = platformBridge.onDesktopResetStatusChange((status) => {
       if (status === null)
         throw new Error('observer failed on reset success')
@@ -3254,7 +3254,7 @@ describe('desktop local worker', () => {
       try {
         const result = await platformBridge.setLocalWorkerEnabled(scope, true).then(
           status => ({ status }),
-          (err: Error) => ({ error: err.message }),
+          (err: unknown) => ({ error: (err as Error).message }),
         )
         return { ...result, prompts: prompt.mock.calls.length, requests }
       }
@@ -3395,7 +3395,7 @@ describe('desktop local worker', () => {
   it('surfaces failed reset_local_worker via desktop reset listeners and clears on retryDesktopReset', async () => {
     let resetAttempts = 0
     let epoch = 1
-    const statuses: Array<unknown | null> = []
+    const statuses: unknown[] = []
     const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
       if (cmd === 'get_runtime_state')
@@ -3488,7 +3488,7 @@ describe('desktop local worker', () => {
     let tunnelResets = 0
     let localWorkerResets = 0
     let localWorkerEpoch = 1
-    const statuses: Array<unknown | null> = []
+    const statuses: unknown[] = []
     const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
       if (cmd === 'get_runtime_state')
@@ -3774,7 +3774,7 @@ describe('desktop local worker', () => {
   it('runs resetLocalWorker when runtimeStateCache is cold in Distributed mode and clears failed reset on switchMode', async () => {
     const invoked: string[] = []
     let failReset = true
-    const statuses: Array<unknown | null> = []
+    const statuses: unknown[] = []
     const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
       invoked.push(cmd)
@@ -3831,7 +3831,7 @@ describe('desktop local worker', () => {
 
   it('ignores a stale in-flight reset_local_worker rejection after resetPlatformRuntimeState clears the reset', async () => {
     const resetGate = deferred<unknown>()
-    const statuses: Array<unknown | null> = []
+    const statuses: unknown[] = []
     const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
       if (cmd === 'get_runtime_state')

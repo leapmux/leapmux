@@ -33,6 +33,8 @@ import { formatFailureLines, validateSchemalessDir } from './validate-json.mjs'
 
 /** A failed semantic check, reported with the contract file it came from. */
 export class ContractError extends Error {
+  name = 'ContractError'
+
   constructor(file, message) {
     super(`${file}: ${message}`)
     this.file = file
@@ -3373,7 +3375,7 @@ const WORKER_OPTION_READERS_WHY = 'The Worker reads these option identifiers and
  * literal starts a family of kinds. A frame kind is the key that a reader dispatches
  * on, so shared browser code that spells one decides by the provider.
  * `emitTsProviderFrameKinds` collects every marked literal, and the `no-provider-decision`
- * rule in `frontend/eslint/chatPipelinePlugin.ts` rejects each one in shared chat code,
+ * rule in `frontend/oxlint/chatPipelinePlugin.ts` rejects each one in shared chat code,
  * which is every file under `components/chat/` outside `providers/`. A field name or a
  * status word is not a frame kind, so its table stays unmarked.
  */
@@ -6299,7 +6301,7 @@ export function emitTsProviderFrameKinds(protocols) {
 // Every literal that identifies the kind of a frame in one provider protocol: each value
 // of a table that states \`frameKind\` in PROVIDER_PROTOCOLS. A reader dispatches on a
 // frame kind, so shared browser code that spells one decides by the provider. The
-// \`no-provider-decision\` rule in frontend/eslint/chatPipelinePlugin.ts rejects it.
+// \`no-provider-decision\` rule in frontend/oxlint/chatPipelinePlugin.ts rejects it.
 
 /** One frame kind, and the table that holds it. */
 export interface ProviderFrameKind {

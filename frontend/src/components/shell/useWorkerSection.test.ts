@@ -458,7 +458,7 @@ describe('useWorkerSection', () => {
       await flush()
       const first = s.workers()[0]
 
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
 
       expect(mockListWorkers).toHaveBeenCalledTimes(2)
@@ -488,7 +488,7 @@ describe('useWorkerSection', () => {
       const first = s.workers()[0]
       expect(first?.createdAt, 'the reply carries a created time').toBeDefined()
 
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
 
       expect(mockListWorkers).toHaveBeenCalledTimes(2)
@@ -515,7 +515,7 @@ describe('useWorkerSection', () => {
       const first = s.workers()[0]
 
       lastSeen.ms += 60_000
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
 
       expect(s.workers()[0]).not.toBe(first)
@@ -539,14 +539,14 @@ describe('useWorkerSection', () => {
           ],
         })
       }))
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
       expect(mockListWorkers).toHaveBeenCalledTimes(2)
 
       // Three events arrive while that fetch is in flight.
-      s.refetchWorkers()
-      s.refetchWorkers()
-      s.refetchWorkers()
+      void s.refetchWorkers()
+      void s.refetchWorkers()
+      void s.refetchWorkers()
       expect(mockListWorkers, 'nothing starts while a fetch runs').toHaveBeenCalledTimes(2)
 
       release()
@@ -562,9 +562,9 @@ describe('useWorkerSection', () => {
     await createRoot(async (dispose) => {
       const s = mount()
       await flush()
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
       expect(mockListWorkers).toHaveBeenCalledTimes(3)
       dispose()
@@ -635,9 +635,9 @@ describe('useWorkerSection', () => {
       const s = mount()
       await flush()
       mockListWorkers.mockRejectedValueOnce(new Error('offline'))
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
       expect(mockListWorkers).toHaveBeenCalledTimes(3)
       expect(s.workers().map(w => w.id)).toEqual(['w1'])
@@ -744,9 +744,9 @@ describe('useWorkerSection', () => {
           worker('w3'),
         ],
       })
-      s.refetchWorkers()
+      void s.refetchWorkers()
       await flush()
-      s.refetchWorkers()
+      void s.refetchWorkers()
       expect(mockListWorkers).toHaveBeenCalledTimes(2)
 
       fail()
@@ -851,7 +851,7 @@ describe('useWorkerSection', () => {
         expect(logs.messages('warn', 'workerSection')).toEqual([])
 
         mockListWorkers.mockRejectedValueOnce(new Error('page 2 unavailable'))
-        s.refetchWorkers()
+        void s.refetchWorkers()
         await flush()
 
         expect(logs.messages('warn', 'workerSection')).toEqual(['Failed to list the workers; keeping the last list'])

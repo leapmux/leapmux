@@ -39,10 +39,10 @@ export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props
         <div class={errorText}>{deregisterError()}</div>
       </Show>
       <footer class={actionsFooter}>
-        <button class="outline" disabled={submitting.loading()} onClick={() => props.onClose()} data-testid="deregister-cancel">
+        <button type="button" class="outline" disabled={submitting.loading()} onClick={() => props.onClose()} data-testid="deregister-cancel">
           Cancel
         </button>
-        <button data-variant="danger" onClick={() => handleDeregister()} disabled={submitting.loading()} data-testid="deregister-confirm">
+        <button type="button" data-variant="danger" onClick={() => handleDeregister()} disabled={submitting.loading()} data-testid="deregister-confirm">
           <Show when={submitting.loading()}><Spinner /></Show>
           {submitting.loading()
             ? 'Deregistering…'

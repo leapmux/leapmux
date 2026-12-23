@@ -112,7 +112,7 @@ function passwordStrength(pw: string): StrengthResult {
   return { label: 'Strong', percent: 100, color: '--success' }
 }
 
-/* eslint-disable solid/reactivity -- These helpers read reactive accessors and are designed to be called within tracked scopes (JSX, createMemo, createEffect). */
+/* oxlint-disable solid/reactivity -- These helpers read reactive accessors and are designed to be called within tracked scopes (JSX, createMemo, createEffect). */
 
 /** Reactive validation error for password fields. */
 export function passwordError(props: Pick<PasswordFieldsProps, 'password' | 'confirmPassword'>): string | null {
@@ -132,4 +132,4 @@ export function passwordCanSubmit(props: Pick<PasswordFieldsProps, 'password' | 
   return props.password() !== '' && props.confirmPassword() !== '' && !passwordError(props)
 }
 
-/* eslint-enable solid/reactivity */
+/* oxlint-enable solid/reactivity */

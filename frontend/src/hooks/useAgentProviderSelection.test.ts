@@ -1,7 +1,7 @@
 import { createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { flush } from '~/test-support/async'
+import { flush, inRoot } from '~/test-support/async'
 
 const CC = AgentProvider.CLAUDE_CODE
 const CODEX = AgentProvider.CODEX
@@ -72,61 +72,49 @@ describe('useAgentProviderSelection', () => {
 
   it('re-seeds when the current choice drops out of availability', async () => {
     mockStored = [CC]
-    await new Promise<void>((resolve) => {
-      createRoot(async (dispose) => {
-        const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX])
-        const sel = useAgentProviderSelection(available)
-        expect(sel.agentProvider()).toBe(CC)
+    await inRoot(async () => {
+      const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX])
+      const sel = useAgentProviderSelection(available)
+      expect(sel.agentProvider()).toBe(CC)
 
-        // Worker stops offering CLAUDE_CODE. Hook must re-seed to a
-        // still-available choice instead of holding a stale value the
-        // submit path would later send to the worker.
-        setAvailable([CODEX, GROK_BUILD])
-        await flush()
-        expect(sel.agentProvider()).toBe(CODEX)
-        dispose()
-        resolve()
-      })
+      // Worker stops offering CLAUDE_CODE. Hook must re-seed to a
+      // still-available choice instead of holding a stale value the
+      // submit path would later send to the worker.
+      setAvailable([CODEX, GROK_BUILD])
+      await flush()
+      expect(sel.agentProvider()).toBe(CODEX)
     })
   })
 
   it('does not re-seed when the current choice is still available', async () => {
     mockStored = [CC, CODEX]
-    await new Promise<void>((resolve) => {
-      createRoot(async (dispose) => {
-        const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX])
-        const sel = useAgentProviderSelection(available)
-        expect(sel.agentProvider()).toBe(CC)
+    await inRoot(async () => {
+      const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX])
+      const sel = useAgentProviderSelection(available)
+      expect(sel.agentProvider()).toBe(CC)
 
-        // Availability list shrinks but still contains the current choice.
-        setAvailable([CC])
-        await flush()
-        expect(sel.agentProvider()).toBe(CC)
-        dispose()
-        resolve()
-      })
+      // Availability list shrinks but still contains the current choice.
+      setAvailable([CC])
+      await flush()
+      expect(sel.agentProvider()).toBe(CC)
     })
   })
 
   it('honors an explicit setAgentProvider override and keeps it through compatible availability changes', async () => {
     mockStored = [CC, CODEX]
-    await new Promise<void>((resolve) => {
-      createRoot(async (dispose) => {
-        const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX, GROK_BUILD])
-        const sel = useAgentProviderSelection(available)
-        expect(sel.agentProvider()).toBe(CC)
+    await inRoot(async () => {
+      const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX, GROK_BUILD])
+      const sel = useAgentProviderSelection(available)
+      expect(sel.agentProvider()).toBe(CC)
 
-        sel.setAgentProvider(GROK_BUILD)
-        expect(sel.agentProvider()).toBe(GROK_BUILD)
+      sel.setAgentProvider(GROK_BUILD)
+      expect(sel.agentProvider()).toBe(GROK_BUILD)
 
-        // Availability changes but GROK_BUILD is still in the list -- hook
-        // must not stomp the user's explicit pick.
-        setAvailable([CC, GROK_BUILD])
-        await flush()
-        expect(sel.agentProvider()).toBe(GROK_BUILD)
-        dispose()
-        resolve()
-      })
+      // Availability changes but GROK_BUILD is still in the list -- hook
+      // must not stomp the user's explicit pick.
+      setAvailable([CC, GROK_BUILD])
+      await flush()
+      expect(sel.agentProvider()).toBe(GROK_BUILD)
     })
   })
 

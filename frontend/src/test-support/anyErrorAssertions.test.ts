@@ -9,7 +9,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 // states the reason, the error class, or the fields of the error. `anyErrorAssertions.ts` holds the analysis.
 //
 // The scan covers each script source of the package, so it reaches each test that vitest or Playwright runs: `src/`,
-// `tests/e2e/`, `scripts/`, `eslint/`, and the configuration tests at the root.
+// `tests/e2e/`, `scripts/`, `oxlint/`, and the configuration tests at the root.
 
 /** The extensions of a script source: TypeScript and JavaScript, with JSX and the module variants. */
 const SCRIPT_SOURCE = /\.[cm]?[jt]sx?$/
@@ -202,7 +202,7 @@ describe('frontend any-error assertions', () => {
       'src/',
       'tests/e2e/',
       'scripts/',
-      'eslint/',
+      'oxlint/',
     ])
       expect(scanned.filter(path => path.startsWith(tree)).length, tree).toBeGreaterThan(0)
     expect(scanned).toContain('playwright.config.test.ts')

@@ -1,4 +1,4 @@
-import type { Content, Nodes, PhrasingContent } from 'mdast'
+import type { Nodes, PhrasingContent, RootContent } from 'mdast'
 import { createMarkdownParser } from './markdownParse'
 
 export type InlinePreviewNode
@@ -136,7 +136,7 @@ function collectPhrasingFirstLine(
   return out
 }
 
-function hasVisibleBlock(nodes: readonly Content[], fromIndex: number): boolean {
+function hasVisibleBlock(nodes: readonly RootContent[], fromIndex: number): boolean {
   for (let i = fromIndex; i < nodes.length; i++) {
     const node = nodes[i]!
     if (node.type === 'thematicBreak' || node.type === 'definition' || node.type === 'footnoteDefinition')
@@ -186,7 +186,7 @@ function trimInlineNodes(nodes: InlinePreviewNode[]): InlinePreviewNode[] {
   return trimEdgeWhitespace(trimEdgeWhitespace(nodes, 'start'), 'end')
 }
 
-function extractFromBlocks(blocks: readonly Content[], depth: number): InlineMarkdownFirstLine | null {
+function extractFromBlocks(blocks: readonly RootContent[], depth: number): InlineMarkdownFirstLine | null {
   for (let i = 0; i < blocks.length; i++) {
     const node = blocks[i]!
     const hasTrailingBlocks = hasVisibleBlock(blocks, i + 1)

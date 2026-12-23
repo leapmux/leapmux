@@ -198,7 +198,7 @@ describe('highlightWorkerClient', () => {
 
     const second = tokenizeAsync('bash', 'echo second')
     let settled = false
-    second.then(() => {
+    void second.then(() => {
       settled = true
     })
     captured(workers, 0).onerror?.()

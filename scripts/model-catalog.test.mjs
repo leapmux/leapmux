@@ -793,7 +793,7 @@ describe('the daily run of the site workflow', () => {
 
   it('publishes the files at the address that the Worker downloads', () => {
     const taskfile = Bun.YAML.parse(readFileSync(join(ROOT, 'Taskfile.yaml'), 'utf8'))
-    expect(taskfile.tasks['publish-model-catalog'].cmds.join()).toContain('--out-dir site/public/models')
+    expect(taskfile.tasks['publish-model-catalog'].cmds.join(',')).toContain('--out-dir site/public/models')
     const service = readFileSync(join(ROOT, 'backend/internal/worker/modelcatalog/service.go'), 'utf8')
     expect(service).toContain(`DefaultURL = "${PUBLISHED_CATALOG_URL}/model-catalog.json.gz"`)
     expect(PUBLISHED_CATALOG_URL).toBe('https://leapmux.dev/models')

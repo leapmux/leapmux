@@ -26,7 +26,7 @@ import { sleep } from '../../../src/lib/sleep'
 import { solveCaptchaViaAPI } from './altcha'
 import { finishCleanup } from './cleanup'
 import { createTestChannelManager } from './e2e-channel'
-import { fetchHub } from './hubTransport'
+import { authedHeaders, fetchHub } from './hubTransport'
 
 /**
  * Poll interval for API readiness checks.
@@ -45,7 +45,7 @@ export async function getTestChannel(hubUrl: string, cookie: string): Promise<Ch
   const key = JSON.stringify([hubUrl, cookie])
   let pending = channelManagers.get(key)
   if (!pending) {
-    pending = createTestChannelManager(hubUrl, cookie).catch((error) => {
+    pending = createTestChannelManager(hubUrl, cookie, () => getUserId(hubUrl, cookie)).catch((error: unknown) => {
       if (channelManagers.get(key) === pending)
         channelManagers.delete(key)
       throw error
@@ -89,16 +89,6 @@ function extractSessionCookie(setCookieHeader: string | null): string {
     }
   }
   throw new Error(`Session cookie ${SESSION_COOKIE_NAME} not found in Set-Cookie: ${setCookieHeader}`)
-}
-
-/**
- * Build authed fetch headers with the session cookie.
- */
-export function authedHeaders(cookie: string): Record<string, string> {
-  return {
-    'Content-Type': 'application/json',
-    'Cookie': cookie,
-  }
 }
 
 // ---- Hub requests ----
@@ -181,6 +171,8 @@ function describeTransportFailure(error: unknown): string {
  * A caller that polls tells it apart from a request that never reached the hub.
  */
 class HubCallRefusedError extends Error {
+  override readonly name = 'HubCallRefusedError'
+
   responseHeaders: Headers
   constructor(message: string, responseHeaders: Headers) {
     super(message)

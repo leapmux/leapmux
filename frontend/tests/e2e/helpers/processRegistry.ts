@@ -25,7 +25,7 @@ export function spawnTestProcess(
       child.kill('SIGKILL')
     }
     catch (signalError) {
-      throw new AggregateError([error, signalError], 'Process registration and termination failed')
+      throw new AggregateError([error, signalError], 'Process registration and termination failed', { cause: signalError })
     }
     throw error
   }

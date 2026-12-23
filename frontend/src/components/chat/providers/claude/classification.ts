@@ -131,7 +131,7 @@ const CLAUDE_CONTENT_CLASSIFIERS: Record<string, ClaudeTypeClassifier> = {
     // no `tool_result` block at all, and its row is hidden all the same.
     // `||`, not `??`: `spanType` is a protobuf string, so an unset column is `''`
     // and never undefined -- `??` would make the payload fallback unreachable.
-    const spanTool = canonicalClaudeToolName(String(input.spanType || parent.span_type || ''))
+    const spanTool = canonicalClaudeToolName(input.spanType || pickString(parent, 'span_type'))
     if (spanTool && claudeToolRowHidden(spanTool, 'result'))
       return { kind: 'hidden' }
 

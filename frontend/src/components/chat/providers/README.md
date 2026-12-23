@@ -128,7 +128,7 @@ pictures stay the pictures of the original `rawInput`.
 
 ## The guards
 
-- The `chat-pipeline` ESLint plugin checks layer imports, shared provider decisions,
+- The `chat-pipeline` plugin of oxlint checks layer imports, shared provider decisions,
   forbidden correlated assertions, and plugin hook registration.
 - `src/test-support/chatLayerStructure.test.ts` — the structure those lint rules
   assume: the module-name rules above (a PascalCase `.tsx` carries its

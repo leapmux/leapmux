@@ -235,10 +235,10 @@ vi.mock('./MessageBubble', async () => {
   markdownPendingState.setPendingIds = setPendingIds
   const StubBubble = (props: Parameters<typeof actual.MessageBubble>[0]) => {
     // A stand-in Markdown body, pending while the test lists this message.
-    // eslint-disable-next-line solid/reactivity -- the scope reads the accessor inside its own memo
+    // oxlint-disable-next-line solid/reactivity -- the scope reads the accessor inside its own memo
     props.readiness?.track(() => pendingIds().has(props.message.id))
     // ChatView gives each mounted bubble one host, so the stub records it once, at creation.
-    // eslint-disable-next-line solid/reactivity -- a read at creation, as the line above states
+    // oxlint-disable-next-line solid/reactivity -- a read at creation, as the line above states
     const { host, premeasureMode, message } = props
     if (host !== undefined) {
       const hosts = premeasureMode
@@ -282,7 +282,7 @@ vi.mock('./widgets/ChatRowSkeleton', async () => {
   return {
     ...actual,
     ChatRowSkeleton: (props: Parameters<typeof actual.ChatRowSkeleton>[0]) => {
-      // eslint-disable-next-line solid/reactivity -- records the seed the skeleton was built with
+      // oxlint-disable-next-line solid/reactivity -- records the seed the skeleton was built with
       rowSkeletonState.builtSeeds.push(props.seed)
       return actual.ChatRowSkeleton(props)
     },

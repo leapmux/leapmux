@@ -1,0 +1,15 @@
+{
+  // Playwright specs require Playwright and Node types.
+  // Keep this project separate from the Vitest types in the main configuration.
+  // The file has the default name in the directory of the specs, because the type-aware lint
+  // and an editor look for the nearest tsconfig.json. A spec that no project includes gets
+  // no `~` alias and no strict mode there, and each import through the alias is `any`.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/e2e.tsbuildinfo",
+    "types": ["@playwright/test", "node", "@solidjs/start/env"]
+  },
+  "include": [".", "../../src/types/**/*.d.ts", "../../src/lib/oat.ts"],
+  // The main configuration owns co-located unit tests. This follows the runner split by file extension.
+  "exclude": ["**/*.test.ts"]
+}

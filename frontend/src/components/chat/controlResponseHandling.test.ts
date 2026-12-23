@@ -15,6 +15,7 @@ import { AgentActivityState, AgentControlRequestSchema, AgentProvider, ControlRe
 import * as browserStorage from '~/lib/browserStorage'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
 import { createControlStore } from '~/stores/control.store'
+import { inRoot } from '~/test-support/async'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { useControlResponseHandling } from './controlResponseHandling'
@@ -347,56 +348,45 @@ describe('handleSend', () => {
   })
 
   it('does not reset hasContent when the active control request changes on a tab switch', () =>
-    new Promise<void>((resolve, reject) => {
-      createRoot(async (dispose) => {
-        try {
-          const reqA = makeControlRequest('req-A', 'agent-A')
-          const [controlRequests, setControlRequests] = createSignal<ControlRequest[]>([reqA])
-          const [hasContent, setHasContent] = createSignal(false)
+    inRoot(async () => {
+      const reqA = makeControlRequest('req-A', 'agent-A')
+      const [controlRequests, setControlRequests] = createSignal<ControlRequest[]>([reqA])
+      const [hasContent, setHasContent] = createSignal(false)
 
-          const props: ControlResponseHandlingProps = {
-            agentId: 'agent-A',
-            get controlRequests() { return controlRequests() },
-            onSendMessage: vi.fn(),
-          }
+      const props: ControlResponseHandlingProps = {
+        agentId: 'agent-A',
+        get controlRequests() { return controlRequests() },
+        onSendMessage: vi.fn(),
+      }
 
-          useControlResponseHandling(
-            props,
-            createControlAnswerState(),
-            () => undefined,
-            vi.fn(),
-          )
+      useControlResponseHandling(
+        props,
+        createControlAnswerState(),
+        () => undefined,
+        vi.fn(),
+      )
 
-          // Let the initial createEffect run (deferred in SolidJS 1.9+).
-          await Promise.resolve()
+      // Let the initial createEffect run (deferred in SolidJS 1.9+).
+      await Promise.resolve()
 
-          // Simulate user typing feedback — editor has content.
-          setHasContent(true)
-          expect(hasContent()).toBe(true)
+      // Simulate user typing feedback — editor has content.
+      setHasContent(true)
+      expect(hasContent()).toBe(true)
 
-          // Simulate switching to tab B (no control requests).
-          setControlRequests([])
-          // Let the active-request effect run.
-          await Promise.resolve()
+      // Simulate switching to tab B (no control requests).
+      setControlRequests([])
+      // Let the active-request effect run.
+      await Promise.resolve()
 
-          // Simulate switching back to tab A (control request reappears).
-          setControlRequests([reqA])
-          // Let the active-request effect run.
-          await Promise.resolve()
+      // Simulate switching back to tab A (control request reappears).
+      setControlRequests([reqA])
+      // Let the active-request effect run.
+      await Promise.resolve()
 
-          // hasContent must NOT have been reset to false by the effect.
-          // The MarkdownEditor's own content change listener is the
-          // authoritative source for hasContent.
-          expect(hasContent()).toBe(true)
-
-          dispose()
-          resolve()
-        }
-        catch (e) {
-          dispose()
-          reject(e)
-        }
-      })
+      // hasContent must NOT have been reset to false by the effect.
+      // The MarkdownEditor's own content change listener is the
+      // authoritative source for hasContent.
+      expect(hasContent()).toBe(true)
     }))
 
   it.each([
@@ -408,7 +398,7 @@ describe('handleSend', () => {
     ['multi-byte characters', '你好'],
   ])('calls onSendMessage for %s', (_, content) => {
     const { result, onSendMessage, resetEditorHeight } = setup()
-    result.handleSend(content)
+    void result.handleSend(content)
     expect(onSendMessage).toHaveBeenCalledWith(content, undefined)
     expect(resetEditorHeight).toHaveBeenCalled()
   })
@@ -427,7 +417,7 @@ describe('handleSend', () => {
 
     finish()
     await first
-    result.handleSend('third')
+    void result.handleSend('third')
     expect(onSendMessage).toHaveBeenCalledTimes(2)
   })
 
@@ -436,13 +426,13 @@ describe('handleSend', () => {
       makeAttachment(),
     ]
     const { result, onSendMessage } = setupWithAttachments(attachments)
-    result.handleSend('look at this')
+    void result.handleSend('look at this')
     expect(onSendMessage).toHaveBeenCalledWith('look at this', attachments)
   })
 
   it('passes undefined attachments when array is empty', async () => {
     const { result, onSendMessage } = setupWithAttachments([])
-    result.handleSend('hello')
+    void result.handleSend('hello')
     expect(onSendMessage).toHaveBeenCalledWith('hello', undefined)
   })
 
@@ -978,7 +968,7 @@ describe('handleControlSend', () => {
       }
       const result = useControlResponseHandling(props, answerState, () => undefined, vi.fn())
 
-      result.handleControlSend('')
+      void result.handleControlSend('')
 
       expect(onControlAnswer).toHaveBeenCalledOnce()
       const decision = decisionOf(onControlAnswer)
@@ -1062,7 +1052,7 @@ describe('handleControlSend', () => {
       }
       const result = useControlResponseHandling(props, createControlAnswerState(), () => undefined, vi.fn())
 
-      result.handleControlSend('please stop')
+      void result.handleControlSend('please stop')
 
       // The answer carries the whole request, so its claim token is the answered
       // instance's own. The worker's idempotency claim then keys on THIS instance,
@@ -1241,7 +1231,7 @@ describe('handleControlSend', () => {
     )
     await vi.waitFor(() => expect(answerState.ready()).toBe(true))
     // handleControlSend builds a control response — it should NOT include attachments.
-    result.handleControlSend('')
+    void result.handleControlSend('')
     // onSendMessage should NOT have been called (it's a control response, not a user message).
     expect(onSendMessage).not.toHaveBeenCalled()
     // onControlAnswer should have been called (the allow decision).
@@ -1352,7 +1342,7 @@ describe('handleControlSend', () => {
       const result = useControlResponseHandling(props, answerState, () => undefined, vi.fn())
 
       expect(result.editorPurpose()).toBe('answer')
-      result.handleControlSend('')
+      void result.handleControlSend('')
 
       expect(onControlAnswer).toHaveBeenCalledOnce()
       const decision = decisionOf(onControlAnswer)

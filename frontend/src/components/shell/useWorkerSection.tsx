@@ -220,7 +220,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     setWorkersLoaded(true)
     for (const w of stable) {
       if (w.online)
-        workerInfoStore.fetchWorkerInfo(w.id)
+        void workerInfoStore.fetchWorkerInfo(w.id)
     }
   }
 
@@ -334,7 +334,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     }
     if (previous?.state !== 'connected' || previous.workerId !== id || !workers().some(w => w.id === id && w.online)) {
       void refetchWorkers()
-      workerInfoStore.fetchWorkerInfo(id)
+      void workerInfoStore.fetchWorkerInfo(id)
     }
   }))
   onCleanup(() => {

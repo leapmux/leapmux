@@ -187,7 +187,7 @@ export default function App() {
   // Expose so "Switch Mode..." in the menu can reset without page reload.
   window.__leapmux_disconnectDesktop = () => {
     channelManager.closeAll()
-    refreshRuntimeState()
+    refreshRuntimeState().catch((err: unknown) => log.warn('Failed to refresh the desktop state', err))
     setDesktopState('launcher')
   }
 
@@ -220,7 +220,7 @@ export default function App() {
             else
               runWithOwner(owner, () => onCleanup(unlisten))
           })
-          .catch(err => log.warn(`onEvent(${event}) failed`, err))
+          .catch((err: unknown) => log.warn(`onEvent(${event}) failed`, err))
       }
       registerListener(TAURI_EVENT_MENU_SHOW_ABOUT, () => setShowAboutDialog(true))
       registerListener(TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, openDevtoolsFromNativeMenu)

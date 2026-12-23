@@ -1049,6 +1049,7 @@ describe('MarkdownEditor surface', () => {
     [
       'a fragment of falsy entries',
       <>
+        {/* oxlint-disable-next-line no-constant-binary-expression -- the case under test is a child that renders nothing */}
         {false && <button type="button">a</button>}
         {null}
       </>,

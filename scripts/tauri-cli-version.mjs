@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 
 // The package entry of bun.lock: `"@tauri-apps/cli": ["@tauri-apps/cli@<version>", …`.
-const CLI_ENTRY = /^\s*"@tauri-apps\/cli": \["@tauri-apps\/cli@([^"]+)"/m
+const CLI_ENTRY = /^[ \t]*"@tauri-apps\/cli": \["@tauri-apps\/cli@([^"]+)"/m
 
 /** The Tauri CLI version that a bun.lock text resolves. */
 export function tauriCliVersion(lockText) {

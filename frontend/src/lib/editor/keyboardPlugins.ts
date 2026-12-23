@@ -11,6 +11,7 @@ import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
 import { resolveBundledLang } from '~/lib/bundledLanguage'
 import { firstGrapheme, lastGrapheme } from '~/lib/graphemes'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { typedCodeBlockKey } from './inputRules'
 import { joinParagraphToListAbove, liftListItemAtCaret } from './listCommands'
 
@@ -82,7 +83,7 @@ export function createSendOnEnterPlugin(refs: Pick<PluginRefs, 'getDisabled' | '
       key: new PluginKey('send-on-enter'),
       props: {
         handleKeyDown: (view, event) => {
-          if (refs.getDisabled() || view.composing || event.isComposing || event.keyCode === 229)
+          if (refs.getDisabled() || view.composing || isImeKeyEvent(event))
             return false
 
           if (refs.getEnterMode() === 'enter-sends') {

@@ -17,12 +17,12 @@ function attachInputIdentity() {
   function tag(session, message) {
     const active = owner.getStore()
     if (
-      active?.session !== session ||
-      !active.input ||
-      active.input.used ||
-      !message ||
-      typeof message !== 'object' ||
-      message.role !== 'user'
+      active?.session !== session
+      || !active.input
+      || active.input.used
+      || !message
+      || typeof message !== 'object'
+      || message.role !== 'user'
     ) {
       return message
     }
@@ -34,11 +34,11 @@ function attachInputIdentity() {
     const config = state.config
     let input = options?.[marker]
     if (
-      !input &&
-      typeof text === 'string' &&
-      options?.source === 'rpc' &&
-      options.streamingBehavior === 'steer' &&
-      text.startsWith(config.prefix)
+      !input
+      && typeof text === 'string'
+      && options?.source === 'rpc'
+      && options.streamingBehavior === 'steer'
+      && text.startsWith(config.prefix)
     ) {
       const boundary = text.indexOf('\n', config.prefix.length)
       const id = boundary < 0 ? '' : text.slice(config.prefix.length, boundary)

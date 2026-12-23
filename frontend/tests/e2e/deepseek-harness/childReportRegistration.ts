@@ -11,7 +11,7 @@ export async function registerDeepseekHarnessChildReport(script: Pick<ModelScrip
   const existing = registered.get(rule.name)
   if (existing)
     return existing
-  const pending = Promise.resolve().then(() => script.rule(rule)).then(() => rule.name).catch((cause) => {
+  const pending = Promise.resolve().then(() => script.rule(rule)).then(() => rule.name).catch((cause: unknown) => {
     if (registered.get(rule.name) === pending)
       registered.delete(rule.name)
     throw cause

@@ -73,7 +73,7 @@ describe('captureClipboardText', () => {
       pendingWrite = f.copy('delayed native write')
       clicked.resolve()
     })
-    const outcome = captured.then(value => ({ value }), error => ({ error }))
+    const outcome = captured.then(value => ({ value }), (error: unknown) => ({ error }))
     void outcome.then(() => {
       settled = true
     })

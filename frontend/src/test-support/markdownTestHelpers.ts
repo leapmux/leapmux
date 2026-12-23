@@ -37,17 +37,15 @@ export function expectHtmlDoc(input: RenderedMarkdown | MarkdownRenderOutput | u
 }
 
 /**
- * Assert that `container` holds two sibling Mermaid cards whose Diagram/Source
- * UI state keys are isolated: switching card 0 to Source leaves card 1 on Diagram.
+ * Switch the first Mermaid card of `container` to its source, and report for each card
+ * whether it still shows its diagram. Two cards with isolated UI state give `[false, true]`.
  */
-export function assertIsolatedMermaidCards(container: HTMLElement): void {
-  const cards = container.querySelectorAll('[data-mermaid-card]')
-  expect(cards).toHaveLength(2)
-  const firstSource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
-    .find(el => el.textContent === 'Source') as HTMLElement | undefined
-  expect(firstSource).toBeDefined()
-  fireEvent.click(firstSource!)
-
-  expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
-  expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+export function diagramsAfterFirstShowsSource(container: HTMLElement): boolean[] {
+  const cards = Array.from(container.querySelectorAll('[data-mermaid-card]'))
+  const source = Array.from(cards[0]?.querySelectorAll<HTMLElement>('[role="radio"]') ?? [])
+    .find(el => el.textContent === 'Source')
+  if (source === undefined)
+    throw new Error('The container holds no Mermaid card with a Source button.')
+  fireEvent.click(source)
+  return cards.map(card => card.querySelector('[data-mermaid-block] svg') !== null)
 }

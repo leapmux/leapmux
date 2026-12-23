@@ -2081,7 +2081,7 @@ describe('the native Muse workflow code builder', () => {
     { label: 'a calculation', source: 'export default async function workflow(host) { await host.agent({ input: "Check the native calculation." }); return { marker: 40 + 2 }; }' },
     { label: 'an exception', source: 'export default async function workflow(host) { await host.agent({ input: "Check the native failure." }); throw new Error("MUSE_ERROR_" + (40 + 2)); }' },
     { label: 'zero and negative values', source: 'export default async function workflow(host) { await host.agent({ input: "Check numeric values." }); return { zero: 0, negative: -1 }; }' },
-    { label: 'Unicode and quoted text', source: 'export default async function workflow(host) { await host.agent({ input: "Check the native text." }); return { text: "界\\n\\\"quoted\\\"" }; }' },
+    { label: 'Unicode and quoted text', source: 'export default async function workflow(host) { await host.agent({ input: "Check the native text." }); return { text: "界\\n\\"quoted\\"" }; }' },
     { label: 'a large source', source: `export default async function workflow(host) { await host.agent({ input: "Check the native source." }); return 42; }\n// ${'x'.repeat(65_536)}` },
   ])('keeps $label in the exact native source field', ({ source }) => {
     expect(codeExecutionToolCall(AgentProvider.MUSE_CODE, 'muse-native-code', source)).toEqual({

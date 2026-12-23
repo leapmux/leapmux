@@ -74,7 +74,7 @@
  */
 import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
-import { browserPrefBatchOpen } from './browserPreferences'
+import { browserPrefBatchOpen } from './browserPrefBatch'
 import {
   applyKvPendingTransforms,
   dropPendingKvWrites,
@@ -1356,7 +1356,7 @@ export function shouldRefreshExpiration(e: number, ttlMs: number, now = Date.now
  * Read and unwrap a dynamic key's value, handling expiration and refresh.
  * Returns the unwrapped value, or undefined if missing/expired/malformed.
  */
-function readDynamic(storage: Storage, key: string, ttl: number, refreshExpiration = true): unknown | undefined {
+function readDynamic(storage: Storage, key: string, ttl: number, refreshExpiration = true): unknown {
   const raw = storage.getItem(key)
   if (raw === null)
     return undefined
@@ -1782,7 +1782,7 @@ function installMirror(
  * refused FLUSH settles that write's durability false without touching the
  * value, which is the property the old inner `try` existed to guarantee.
  */
-function readMirror(key: string, spec: LocalKeySpec): unknown | undefined {
+function readMirror(key: string, spec: LocalKeySpec): unknown {
   if (spec === LOCAL_KEY_SPECS[KEY_BROWSER_PREFS])
     return readBrowserPreferences(key, spec.ttlMs)
   const entry = mirror.get(key)
@@ -3483,7 +3483,7 @@ export function initStorageCleanup(): () => void {
     const withRegistrations = checkRegistrations
     checkRegistrations = false
     void runCleanup({ checkRegistrations: withRegistrations })
-      .catch(err => log.warn('browser storage cleanup failed; the next scheduled sweep will retry', err))
+      .catch((err: unknown) => log.warn('browser storage cleanup failed; the next scheduled sweep will retry', err))
       .finally(() => {
         sweeping = false
       })

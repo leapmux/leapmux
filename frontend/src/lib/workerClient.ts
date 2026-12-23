@@ -92,6 +92,7 @@ export interface WorkerClientOptions<Res> {
   /** Spawn a fresh worker. Called lazily on first request; may throw (caught -> failureValue). */
   spawn: () => Worker
   /** Extract the reply id and its resolved value from a worker message's `data`. */
+  // oxlint-disable-next-line typescript/no-explicit-any -- each client states the message type of its own worker, and `unknown` would refuse every one
   extract: (data: any) => { id: number, value: Res }
   /** The value that a failed request resolves to (see WorkerClient.request). */
   failureValue: Res

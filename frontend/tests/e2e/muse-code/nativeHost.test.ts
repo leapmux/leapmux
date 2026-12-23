@@ -127,10 +127,10 @@ createInterface({ input: process.stdin }).once('line', () => process.exit(7));`]
     }
     const result = await MuseNativeHost.start(launch, {
       start: () => ({ child: child as unknown as ChildProcess, stop }),
-    }).catch(error => error)
+    }).catch((error: unknown) => error)
     expect(result).toBeInstanceOf(AggregateError)
-    expect(result.errors[0].message).toContain('three owned pipe streams')
-    expect(result.errors[1]).toBe(failure)
+    expect((result as AggregateError).errors[0].message).toContain('three owned pipe streams')
+    expect((result as AggregateError).errors[1]).toBe(failure)
     expect(stop).toHaveBeenCalledOnce()
   })
 
@@ -138,10 +138,10 @@ createInterface({ input: process.stdin }).once('line', () => process.exit(7));`]
     const { host, child, cancellations } = await controlledHost()
     let requestFailure: unknown
     let notificationFailure: unknown
-    const request = host.request('initialize', {}).catch((error) => {
+    const request = host.request('initialize', {}).catch((error: unknown) => {
       requestFailure = error
     })
-    const notification = host.waitForNotification(() => false).catch((error) => {
+    const notification = host.waitForNotification(() => false).catch((error: unknown) => {
       notificationFailure = error
     })
     child.exitCode = 2
@@ -161,7 +161,7 @@ createInterface({ input: process.stdin }).once('line', () => process.exit(7));`]
 
   it('cancels the request deadline after a native exit and closes the owned process once', async () => {
     const { host, child, stop, deadlines, cancellations } = await controlledHost()
-    const request = host.request('initialize', {}).catch(error => error)
+    const request = host.request('initialize', {}).catch((error: unknown) => error)
     child.exitCode = 0
     child.emit('close', 0, null)
     try {

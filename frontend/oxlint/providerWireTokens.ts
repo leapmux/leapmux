@@ -1,5 +1,5 @@
-import type { ProviderFrameKind } from '../src/generated/contracts/provider-frame-kinds'
-import { PROVIDER_FRAME_KINDS } from '../src/generated/contracts/provider-frame-kinds'
+import type { ProviderFrameKind } from '../src/generated/contracts/provider-frame-kinds.ts'
+import { PROVIDER_FRAME_KINDS } from '../src/generated/contracts/provider-frame-kinds.ts'
 
 /**
  * The wire tokens that shared chat code must not spell, from the provider contracts.

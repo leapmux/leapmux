@@ -234,7 +234,7 @@ function isGradientValue(value: string, allowVars: boolean): boolean {
   if (lower.includes('url('))
     return false
   let kind: 'linear' | 'radial' | 'conic'
-  let prefixLength = 0
+  let prefixLength: number
   if (lower.startsWith('linear-gradient(')) {
     kind = 'linear'
     prefixLength = 'linear-gradient('.length

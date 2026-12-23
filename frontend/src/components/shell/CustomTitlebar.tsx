@@ -111,19 +111,19 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
         </Show>
         <Show when={desktop}>
           <hr />
-          <button role="menuitem" onClick={() => void windowMinimize()}>
+          <button type="button" role="menuitem" onClick={() => void windowMinimize()}>
             <DropdownMenuItemContent label="Minimize" />
           </button>
-          <button role="menuitem" onClick={onMaximizeControl}>
+          <button type="button" role="menuitem" onClick={onMaximizeControl}>
             <DropdownMenuItemContent label={maximizeLabel()} />
           </button>
-          <button role="menuitem" onClick={() => openWebInspector()}>
+          <button type="button" role="menuitem" onClick={() => openWebInspector()}>
             <DropdownMenuItemContent
               label="Open Web Inspector"
               {...optionalProp('detail', getShortcutHintsText('app.openWebInspector'))}
             />
           </button>
-          <button role="menuitem" onClick={() => quitApp()}>
+          <button type="button" role="menuitem" onClick={() => quitApp()}>
             <DropdownMenuItemContent
               label="Quit"
               {...optionalProp('detail', getShortcutHintsText('app.quit'))}

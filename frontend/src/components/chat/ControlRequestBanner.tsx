@@ -308,6 +308,7 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
               fallback={(
                 <ControlActionRow primary={(
                   <button
+                    type="button"
                     class={actionButtonClass()}
                     data-testid="control-recover-response"
                     onClick={() => invokeControlAction(() => {

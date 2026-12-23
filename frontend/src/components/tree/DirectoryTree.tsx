@@ -611,7 +611,7 @@ const TreeNode: Component<{
         return
 
       if (!loaded()) {
-        doLoad().then((ok) => {
+        void doLoad().then((ok) => {
           // A listing that failed leaves the node collapsed. Expanding it
           // would arm the re-fetch effect below against a request that fails
           // every time -- see `doLoad`.

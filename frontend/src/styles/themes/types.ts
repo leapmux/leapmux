@@ -59,7 +59,7 @@ export const MATCH_UI = 'match-ui'
 export type MatchUi = typeof MATCH_UI
 
 /** The terminal's palette: a theme id, or "follow the UI theme". */
-export type TerminalThemeName = string | MatchUi
+export type TerminalThemeName = (string & {}) | MatchUi
 /** The terminal's mode: a mode, or "follow the UI's RESOLVED mode". */
 export type TerminalThemeMode = ThemeMode | MatchUi
 

@@ -23,7 +23,7 @@ const sealedIds = new Map<string, bigint>()
 
 function ciphertextKey(ciphertext: Uint8Array): string {
   // The tag, which depends on every byte of the frame, its key and its nonce.
-  return ciphertext.subarray(-16).join()
+  return ciphertext.subarray(-16).join(',')
 }
 
 /** The correlation id of a frame that a test cipher sealed, or undefined for any other ciphertext. */

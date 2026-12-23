@@ -117,8 +117,8 @@ const mockResetTunnels = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().
 const mockResetLocalWorker = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
 const mockRetryDesktopReset = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
 const mockDesktopResetStatus = vi.hoisted(() => ({
-  failure: null as unknown | null,
-  listener: undefined as undefined | ((failure: unknown | null) => void),
+  failure: null as unknown,
+  listener: undefined as undefined | ((failure: unknown) => void),
 }))
 // The connected Hub's identity, which `hubOrigin` derives the storage account
 // from. Null is the browser (and solo) case; a remote-Hub-mode test replaces it.
@@ -144,7 +144,7 @@ vi.mock('~/api/platformBridge', () => ({
     adoptSetupSession: nativeAuth.adopt,
     endDesktopSession: nativeAuth.end,
     setWorkerTrustScope: (read: () => WorkerTrustScope) => mockSetWorkerTrustScope(read),
-    onDesktopResetStatusChange: (listener: (failure: unknown | null) => void) => {
+    onDesktopResetStatusChange: (listener: (failure: unknown) => void) => {
       mockDesktopResetStatus.listener = listener
       listener(mockDesktopResetStatus.failure)
       return () => {

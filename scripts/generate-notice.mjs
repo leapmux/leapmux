@@ -779,7 +779,7 @@ function collectRustDeps() {
       licenseFiles = findLicenseFiles(overrideDir, overrideDir)
     }
 
-    let licenseText = null
+    let licenseText
     if (licenseFiles.length > 0) {
       licenseText = licenseFiles.map(path => normalizeLicenseText(readFileSync(path, 'utf-8'))).join('\n\n-----\n\n')
     }

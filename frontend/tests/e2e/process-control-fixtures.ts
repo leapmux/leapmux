@@ -1,5 +1,4 @@
 import type { ChildProcess } from 'node:child_process'
-/* eslint-disable no-console */
 import type { ModelScriptFixtures } from './helpers/modelScriptFixture'
 import type { ServerOutput } from './helpers/serverOutput'
 import type { TranscriptGuardState } from './helpers/transcriptGuard'
@@ -117,7 +116,7 @@ export async function restartWorker(serverInfo: SeparateServerInfo): Promise<voi
   await cleanupOnFailure(async () => {
     await waitForWorkerState(serverInfo, true)
   }, () => stopProcess(workerProc))
-    .catch(error => reportStartupFailure(serverInfo.output, 'worker restart', error))
+    .catch((error: unknown) => reportStartupFailure(serverInfo.output, 'worker restart', error))
 }
 
 /** Stop the hub and wait for its process to exit. */
@@ -158,7 +157,7 @@ export async function restartHub(serverInfo: SeparateServerInfo): Promise<void> 
     await waitForServer(serverInfo.hubUrl)
     await loginViaAPI(serverInfo.hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD)
   }, () => stopProcess(hubProc))
-    .catch(error => reportStartupFailure(serverInfo.output, 'hub restart', error))
+    .catch((error: unknown) => reportStartupFailure(serverInfo.output, 'hub restart', error))
 }
 
 export const processTest = base.extend<
@@ -179,7 +178,6 @@ export const processTest = base.extend<
   // Every agent reaches the run's mock endpoint. Teardown verifies each test's model script.
   ...modelScriptFixtures,
 
-  // eslint-disable-next-line no-empty-pattern
   transcriptGuard: async ({}, use) => { await use(createTranscriptGuard()) },
 
   debugLogging: [
@@ -189,7 +187,6 @@ export const processTest = base.extend<
 
   // One Playwright worker owns this separate Hub and Worker.
   separateHubWorker: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       const dataDir = createTestDirectory('leapmux-e2e-separate-')
       const workerDataDir = join(dataDir, 'worker')
@@ -206,7 +203,7 @@ export const processTest = base.extend<
 
         // Startup waits run outside a test. Print recent server output on failure because no test attachment exists yet.
         const hub = await waitForHubStart(hubEndpointsFilePath(join(dataDir, 'hub'), hubSpawnEnv(agentDefaultsEnv())), hubProc)
-          .catch(error => reportStartupFailure(output, 'Hub startup', error))
+          .catch((error: unknown) => reportStartupFailure(output, 'Hub startup', error))
         hubUrl = hub.hubUrl
         const hubPort = Number(new URL(hubUrl).port)
         console.log(`[e2e] The separate Hub is ready on port ${hubPort}.`)
@@ -230,7 +227,7 @@ export const processTest = base.extend<
           output,
           detached: true,
           onSpawn: proc => started.push(proc),
-        }).catch(error => reportStartupFailure(output, 'worker registration', error))
+        }).catch((error: unknown) => reportStartupFailure(output, 'worker registration', error))
         console.log(`[e2e] The separate Worker is connected: ${workerId}.`)
 
         // Register the second test user.

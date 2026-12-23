@@ -1,4 +1,4 @@
-import type { Content, Nodes, PhrasingContent } from 'mdast'
+import type { Nodes, PhrasingContent, RootContent } from 'mdast'
 import { createMarkdownParser } from './markdownParse'
 
 /**
@@ -243,7 +243,7 @@ interface BlockTagHit {
   isInline: boolean
 }
 
-function stripMatchedBlockHtml(children: readonly Content[]): Map<number, string> | undefined {
+function stripMatchedBlockHtml(children: readonly RootContent[]): Map<number, string> | undefined {
   const hits: BlockTagHit[] = []
   for (let i = 0; i < children.length; i++) {
     const child = children[i]!
@@ -502,7 +502,7 @@ function collect(node: Nodes, out: string[], depth = 0): void {
     else {
       const isBlockContainer = BLOCK_CONTAINERS.has(node.type)
       const stripped = depth < MAX_PLAIN_TEXT_REPARSE_DEPTH && isBlockContainer
-        ? stripMatchedBlockHtml(node.children as Content[])
+        ? stripMatchedBlockHtml(node.children as RootContent[])
         : undefined
       for (let i = 0; i < node.children.length; i++) {
         const child = node.children[i] as Nodes

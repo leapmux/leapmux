@@ -96,7 +96,7 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
         : undefined
       const hasCustomGit = Boolean(previousGit && previousGit.mode !== GitMode.Current)
       let restored = false
-      let nextWorkingDir = ''
+      let nextWorkingDir: string
       if (binding.mode === 'agent') {
         const agentForm = binding.form
         const shouldCachePrevious = Boolean(

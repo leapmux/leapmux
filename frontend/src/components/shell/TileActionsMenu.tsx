@@ -98,6 +98,7 @@ export const TileActionsMenu: Component<TileActionsMenuProps> = (props) => {
       <Show when={props.pop}>
         {pop => (
           <button
+            type="button"
             role="menuitem"
             onClick={() => pop().onClick()}
           >
@@ -112,6 +113,7 @@ export const TileActionsMenu: Component<TileActionsMenuProps> = (props) => {
         <For each={SPLIT_ACTIONS}>
           {action => (
             <button
+              type="button"
               role="menuitem"
               onClick={() => props.actions.onSplit(action.direction)}
             >
@@ -126,6 +128,7 @@ export const TileActionsMenu: Component<TileActionsMenuProps> = (props) => {
       </Show>
       <Show when={props.actions.canMakeGrid}>
         <button
+          type="button"
           role="menuitem"
           data-testid="make-grid-menu-item"
           onClick={() => props.onMakeGridClick()}
@@ -136,6 +139,7 @@ export const TileActionsMenu: Component<TileActionsMenuProps> = (props) => {
       </Show>
       <Show when={props.actions.closeMode.kind !== 'none'}>
         <button
+          type="button"
           role="menuitem"
           data-testid={close().testId}
           onClick={() => props.actions.onClose()}

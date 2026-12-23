@@ -22,7 +22,7 @@ const mockLogOut = {
   run: vi.fn<() => Promise<boolean>>(),
   asks: vi.fn<() => boolean>(),
 }
-/* eslint-disable solid/reactivity -- these ARE the reactive reads the mocked
+/* oxlint-disable solid/reactivity -- these ARE the reactive reads the mocked
    context hands the component; the component under test is what tracks them,
    and the rule cannot see across the vi.mock factory below. */
 const mockUser = Object.assign(() => userSignal(), {
@@ -31,7 +31,7 @@ const mockUser = Object.assign(() => userSignal(), {
 const mockLoading = Object.assign(() => loadingSignal(), {
   mockReturnValue: (v: boolean) => setLoadingSignal(v),
 })
-/* eslint-enable solid/reactivity */
+/* oxlint-enable solid/reactivity */
 
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({

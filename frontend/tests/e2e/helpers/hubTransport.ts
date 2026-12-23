@@ -26,3 +26,13 @@ export function hubTransportUrl(url: string): string {
 export async function fetchHub(url: string, init?: RequestInit): Promise<Response> {
   return fetch(hubTransportUrl(url), init)
 }
+
+/**
+ * Build authed fetch headers with the session cookie.
+ */
+export function authedHeaders(cookie: string): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    'Cookie': cookie,
+  }
+}

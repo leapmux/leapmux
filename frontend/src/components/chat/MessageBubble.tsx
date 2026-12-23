@@ -964,7 +964,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
 
   return (
     <div style={{ display: 'contents' }}>
-      {/* eslint-disable-next-line solid/reactivity -- a ref callback, not a signal to read */}
+      {/* oxlint-disable-next-line solid/reactivity -- a ref callback, not a signal to read */}
       <div class={rowClass()} ref={attachRowMenu}>
         <div
           class={bubbleClass()}

@@ -15,8 +15,7 @@ import { hydrateStorageAccount, setStorageAccount, storageAccountFor } from '../
 import { ChannelManager, KeyPinStore } from '../../../src/lib/channel'
 import { createInProcessSessionHost } from '../../../src/lib/channelSessionInProcess'
 import { isIndexedDbAvailable } from '../../../src/lib/idb'
-import { authedHeaders, getUserId } from './api'
-import { fetchHub, hubTransportUrl } from './hubTransport'
+import { authedHeaders, fetchHub, hubTransportUrl } from './hubTransport'
 
 // ---- Base64 helpers for JSON ↔ bytes conversion ----
 
@@ -102,9 +101,14 @@ class FetchChannelTransport implements ChannelTransport {
   }
 }
 
-/** Create a ChannelManager with a fetch-based transport for e2e tests. */
-export async function createTestChannelManager(hubUrl: string, cookie: string): Promise<ChannelManager> {
-  const userId = await getUserId(hubUrl, cookie)
+/**
+ * Create a ChannelManager with a fetch-based transport for e2e tests.
+ *
+ * `readUserId` reads the user of `cookie` from the hub. The caller supplies it, because the
+ * hub calls live in `./api`, which imports this module.
+ */
+export async function createTestChannelManager(hubUrl: string, cookie: string, readUserId: () => Promise<string>): Promise<ChannelManager> {
+  const userId = await readUserId()
   // The Node test process needs IndexedDB to run the same strict pin
   // transactions as the browser.
   if (!isIndexedDbAvailable()) {

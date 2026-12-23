@@ -13,7 +13,7 @@ import { createPersistedSeq } from './persistedSeq'
 // A deterministic CSPRNG mock: each call to getRandomValues advances a counter
 // so two allocator instances constructed in the same test get DISTINCT low
 // bits (which is what the uniqueness property turns on). Restored in afterEach.
-let cryptoSpy: ReturnType<typeof vi.spyOn> | null = null
+let cryptoSpy: { mockRestore: () => void } | null = null
 let cryptoCounter = 0
 
 function installCryptoMock(): void {

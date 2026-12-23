@@ -148,7 +148,7 @@ export function useWorkerLaunchFieldState(opts: WorkerLaunchFieldStateOptions) {
       const isBackground = Boolean((backgroundOverride ?? keepDraft()) && canBackgroundLaunch())
       if (isBackground) {
         setError(null)
-        void runSubmit(true).catch(err => setError(formatErrorMessage(err, opts.submitFallback)))
+        void runSubmit(true).catch((err: unknown) => setError(formatErrorMessage(err, opts.submitFallback)))
         return
       }
       void run(() => runSubmit(false))

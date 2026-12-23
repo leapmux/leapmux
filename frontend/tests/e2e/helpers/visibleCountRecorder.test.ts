@@ -118,7 +118,7 @@ describe('installVisibleCountRecorder', () => {
   })
 
   it('runs from its own source text, as the init script runs it', async () => {
-    // eslint-disable-next-line no-new-func -- the page runs exactly this text, so the test runs it the same way
+    // oxlint-disable-next-line typescript/no-implied-eval -- the page runs exactly this text, so the test runs it the same way
     new Function(`(${installVisibleCountRecorder.toString()})(${JSON.stringify(SCOPE)}, "__visible_source")`)()
     add(add(document.body, 'list'), 'leaf')
     await observed()

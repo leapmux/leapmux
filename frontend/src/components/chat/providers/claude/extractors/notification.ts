@@ -2,7 +2,7 @@ import type { CompactionDetails, NotificationEntry } from '../../../model/notifi
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { CLAUDE_COMPACT_RESULT, CLAUDE_FRAME_KIND, CLAUDE_HIDDEN_SYSTEM_SUBTYPE, CLAUDE_HOOK_OUTCOME, CLAUDE_STATUS, CLAUDE_SYSTEM_SUBTYPE } from '~/generated/contracts/claude-protocol'
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
-import { isObject, pickNumber, pickString } from '~/lib/jsonPick'
+import { isObject, pickNumber, pickString, scalarText } from '~/lib/jsonPick'
 import { getInnerMessage } from '~/lib/messageParser'
 import { compactionMetaFromBoundary, retryEntry } from '../../../model/notification'
 import { claudeRateLimitInfo } from '../rateLimits'
@@ -94,9 +94,7 @@ function pluginLine(m: Record<string, unknown>): NotificationEntry[] {
 
 /** Claude's API-retry status. Each optional field appears only when the frame states it. */
 function apiRetryEntries(m: Record<string, unknown>): NotificationEntry[] {
-  const errorStatus = m.error_status != null
-    ? String(m.error_status)
-    : ''
+  const errorStatus = scalarText(m.error_status)
   const attempt = pickNumber(m, 'attempt', undefined)
   const maxAttempts = pickNumber(m, 'max_retries', undefined)
   const delayMs = pickNumber(m, 'retry_delay_ms', undefined)

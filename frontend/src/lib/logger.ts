@@ -64,10 +64,10 @@ export function createLogger(name: string): Logger {
     logger = {
       debug: (...args: unknown[]) => {
         if (debugEnabled)
-          // eslint-disable-next-line no-console
+          // oxlint-disable-next-line no-console -- this module is the logger
           console.debug(prefix, ...args)
       },
-      // eslint-disable-next-line no-console
+      // oxlint-disable-next-line no-console -- this module is the logger
       info: (...args: unknown[]) => console.info(prefix, ...args),
       warn: (...args: unknown[]) => console.warn(prefix, ...args),
       error: (...args: unknown[]) => console.error(prefix, ...args),

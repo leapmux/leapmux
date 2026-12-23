@@ -139,7 +139,7 @@ function defaultWaitForFonts(stacks: {
   const fonts = (document as Document & {
     fonts?: {
       ready?: Promise<unknown>
-      load?: (font: string) => Promise<unknown>
+      load?: (font: string) => Promise<unknown> | undefined
     }
   }).fonts
   if (!fonts)
@@ -151,7 +151,7 @@ function defaultWaitForFonts(stacks: {
         continue
       try {
         const loaded = fonts.load(`14px ${family}`)
-        if (loaded && typeof loaded.then === 'function')
+        if (typeof loaded?.then === 'function')
           pending.push(loaded.then(() => undefined, () => undefined))
       }
       catch {

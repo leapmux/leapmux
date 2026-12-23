@@ -326,7 +326,7 @@ tasks:
     cmds:
       - &forget_artifacts bun scripts/task-state.mjs forget {{.TASK | shellQuote}}
       # Old checkouts can retain generated/leapmux beside generated/proto.
-      # sync-generated prunes only its output roots, so remove the old tree before TypeScript and ESLint scan it.
+      # sync-generated prunes only its output roots, so remove the old tree before TypeScript and oxlint scan it.
       - rm -rf frontend/src/generated/leapmux
       # Generate into a private staging directory and publish through scripts/sync-generated.mjs.
       # Identical files retain their modification times, so Vite does not reload unchanged frontend sources.
@@ -1840,11 +1840,13 @@ tasks:
       - *record_artifacts
 
   lint-scripts:
-    desc: Lint the repository build scripts
-    # The root ESLint configuration includes scripts outside frontend/.
-    # It resolves the shared configuration from frontend/node_modules, so no second root package.json is necessary.
-    # Running ESLint only from frontend/ would exclude these scripts as outside its base path.
-    deps: [install-frontend-deps]
+    desc: Lint the JavaScript outside frontend/ (build scripts, site scripts, embedded Worker scripts)
+    # oxlint.config.ts at the repository root resolves its plugins from frontend/node_modules,
+    # so no second package.json at the root is necessary. One of its plugins reads a contract.
+    deps: [install-frontend-deps, generate-contracts]
+    env: &oxlint_env
+      # oxlint looks for the type-aware linter beside its working directory only.
+      OXLINT_TSGOLINT_PATH: '{{.ROOT_DIR}}/frontend/node_modules/.bin/tsgolint{{exeExt}}'
     sources:
       - frontend/bunfig.toml
       - frontend/.npmrc
@@ -1853,12 +1855,20 @@ tasks:
       - scripts/task-state.mjs
       - frontend/package.json
       - frontend/bun.lock
+      - oxlint.config.ts
+      - tsconfig.json
+      - frontend/oxlint/**/*.ts
+      - contracts/*-protocol.json
       - scripts/**/*.mjs
+      - scripts/**/*.d.mts
+      - desktop/go/testdata/*.mjs
       - desktop/rust/scripts/*.mjs
-      - site/assets/**/*.test.mjs
-      - eslint.config.mjs
+      - site/assets/**/*.js
+      - site/assets/**/*.mjs
+      - backend/internal/**/*.js
+      - backend/internal/**/*.mjs
+      - exclude: backend/internal/hub/generated/**/*
       - .github/renovate-config.cjs
-      - frontend/eslint.config.ts
     vars:
       JS_CONTEXT:
         sh: *js_context_command
@@ -1867,7 +1877,7 @@ tasks:
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      - ./frontend/node_modules/.bin/eslint --cache --cache-strategy content --cache-location frontend/node_modules/.cache/eslint/scripts scripts/ desktop/rust/scripts/ site/assets/ .github/renovate-config.cjs {{.CLI_ARGS}}
+      - ./frontend/node_modules/.bin/oxlint {{.CLI_ARGS}} .github backend desktop scripts site
       - *record_artifacts
 
   lint-versions:
@@ -1929,10 +1939,11 @@ tasks:
       - scripts/test-results-path.mjs
       - frontend/package.json
       - frontend/bun.lock
-      - frontend/*config*
-      # The rules of the chat-pipeline plugin. A rule change must lint every file again.
-      - frontend/eslint/**/*
-      - frontend/vitest*.ts
+      - frontend/tsconfig.json
+      - frontend/*.ts
+      # The lint configuration. A change of a rule must lint every file again.
+      - oxlint.config.ts
+      - frontend/oxlint/**/*
       - frontend/scripts/**/*
       - frontend/src/**/*
       - frontend/tests/**/*
@@ -1947,6 +1958,9 @@ tasks:
     cmds:
       - *forget_artifacts
       - cd frontend && bun run typecheck
+      # Node runs oxlint here, although `bun --bun oxlint` is about 5 seconds faster. Bun frees the
+      # memory of the JavaScript plugins late, and the process then takes up to 9 GiB instead of 4.
+      # A CI runner has 16 GB, and the Go and Rust linters run at the same time.
       - cd frontend && bun run lint
       - *record_artifacts
 
@@ -2122,6 +2136,7 @@ tasks:
     desc: Auto-fix lint violations
     cmds:
       - task: lint-fix-frontend
+      - task: lint-fix-scripts
       - task: lint-fix-backend
       - task: lint-fix-desktop
 
@@ -2130,6 +2145,13 @@ tasks:
     cmds:
       - task: prepare-frontend
       - cd frontend && bun run lint:fix
+
+  lint-fix-scripts:
+    desc: Auto-fix lint violations of the JavaScript outside frontend/
+    deps: [install-frontend-deps, generate-contracts]
+    env: *oxlint_env
+    cmds:
+      - ./frontend/node_modules/.bin/oxlint --fix .github backend desktop scripts site
 
   lint-fix-backend:
     desc: Auto-fix backend lint violations

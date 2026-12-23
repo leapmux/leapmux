@@ -40,7 +40,7 @@ export async function runCommand(cmd: string, args: string[], options: SpawnOpti
         closeSync(log)
       }
       catch (closeError) {
-        throw new AggregateError([error, closeError], 'The E2E command start and its log close failed.')
+        throw new AggregateError([error, closeError], 'The E2E command start and its log close failed.', { cause: closeError })
       }
     }
     throw error
@@ -109,7 +109,7 @@ export async function runCommand(cmd: string, args: string[], options: SpawnOpti
     const abort = (error: unknown) => {
       recordFailure(error)
       stopping ??= command.stop()
-      void stopping.catch((stopError) => {
+      void stopping.catch((stopError: unknown) => {
         recordFailure(stopError)
         finish(1)
       })

@@ -39,8 +39,8 @@ export const LeftSidebar: Component<LeftSidebarProps> = (props) => {
   // rendered the right sidebar alone would leave every workspace drag with no
   // handler and no error.
   const disposeWsDragHandler = addExternalDragHandler(wsOps.handleWorkspaceDragEnd)
-  // eslint-disable-next-line solid/reactivity -- overlay renderer is called from DragOverlay, not a tracked scope
-  const disposeWsOverlayRenderer = addExternalOverlayRenderer((draggable: any) => {
+  // oxlint-disable-next-line solid/reactivity -- overlay renderer is called from DragOverlay, not a tracked scope
+  const disposeWsOverlayRenderer = addExternalOverlayRenderer((draggable) => {
     if (!draggable)
       return null
     const id = String(draggable.id)

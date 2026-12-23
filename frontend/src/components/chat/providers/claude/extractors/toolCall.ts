@@ -119,7 +119,7 @@ function claudeCallKind(toolName: string): ToolKind {
  * the keys of `CLAUDE_TOOL_REQUEST_OVERRIDES`. Each reader below asks for its OWN
  * kind's request, so the kind and the request it answers stay one checked pair.
  *
- * A function DECLARATION rather than a generic arrow. The JSX ban in `eslint.config.ts`
+ * A function DECLARATION rather than a generic arrow. The lint rule `leapmux/no-provider-markup`
  * reads a `.tsx` module's markup, and a `.ts` file cannot hold JSX at all; the
  * declaration form predates that and reads just as well. {@link claudeReaderFor} takes
  * the same form.
@@ -224,7 +224,7 @@ export const CLAUDE_TOOL_READERS: ToolCallSpecReaderTable<ClaudeCallFacts> = {
  * Generic over the kind, which keeps `kind` and the specification one
  * correlated pair. The caller's `ToolKind` satisfies the parameter member by member, so
  * no assertion stands between the table and the result --
- * the assertion ban in `eslint.config.ts` refuses exactly that assertion.
+ * `chat-pipeline/no-forbidden-assertion` refuses exactly that assertion.
  */
 function claudeReaderFor<K extends ToolKind>(facts: ClaudeCallFacts, kind: K): { [P in K]: ToolCallSpecVariant<P> }[K] {
   return readToolCallSpec(CLAUDE_TOOL_READERS, kind, facts)

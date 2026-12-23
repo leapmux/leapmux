@@ -20,7 +20,7 @@ const source = readFileSync(
 
 /** Body of the dialog standard :modal globalStyle object literal. */
 function standardModalBlock(): string {
-  // Assemble without a literal `${` so eslint's no-template-curly-in-string
+  // Assemble without a literal `${` so the lint rule no-template-curly-in-string
   // stays quiet; indexOf('{') must start AFTER that template brace.
   const marker = `globalStyle(\`dialog.$${''}{standard}:modal\``
   const start = source.indexOf(marker)

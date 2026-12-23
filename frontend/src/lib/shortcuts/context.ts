@@ -61,7 +61,7 @@ const parseCache = new Map<string, WhenNode>()
 
 // Pre-compiled regexes for tokenizer
 const IDENT_START_RE = /[a-z_]/i
-const IDENT_CHAR_RE = /[\w.\-]/
+const IDENT_CHAR_RE = /[\w.-]/
 
 // Tokenizer
 type Token

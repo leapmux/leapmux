@@ -754,9 +754,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
             drafts.closeDraft(draft.id)
           }
           else if (discard && edited.includes(draft)) {
-            launcher
-              ? launcher.close(draft, undefined, { showUndoToast: false, selectSibling: false })
-              : drafts.remove(draft.id)
+            if (launcher)
+              launcher.close(draft, undefined, { showUndoToast: false, selectSibling: false })
+            else
+              drafts.remove(draft.id)
           }
         }
         if (survivingTileId) {
@@ -2481,7 +2482,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const buildRef = () => branchAction().buildRef?.()
       return {
         ...bindBranchActions(actions, buildRef),
-        // eslint-disable-next-line solid/reactivity -- the click must read the current ref
+        // oxlint-disable-next-line solid/reactivity -- the click must read the current ref
         ...bindNewTabActions(startActions, () => {
           const ref = buildRef()
           return ref

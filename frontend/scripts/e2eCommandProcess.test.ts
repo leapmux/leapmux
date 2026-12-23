@@ -312,7 +312,7 @@ describe('spawnCommandProcess', () => {
 
   it('reports a group that survives forced termination and releases its listeners', async () => {
     const { emitter, resource } = treeProcess()
-    const result = resource.stop().then(() => null, error => error)
+    const result = resource.stop().then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(100)
     expect(await result).toMatchObject({
       message: expect.stringContaining('process group 123'),
@@ -329,7 +329,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -375,7 +375,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -403,7 +403,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -443,7 +443,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -483,7 +483,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -517,7 +517,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -584,7 +584,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -619,7 +619,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -662,7 +662,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     await vi.advanceTimersByTimeAsync(0)
@@ -708,7 +708,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -738,7 +738,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     await vi.advanceTimersByTimeAsync(0)
@@ -770,7 +770,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -810,7 +810,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -850,7 +850,7 @@ describe('spawnCommandProcess', () => {
     let result: unknown
     const stopped = resource.stop().then(() => {
       result = 'finished'
-    }, (error) => {
+    }, (error: unknown) => {
       result = error
     })
     try {
@@ -895,7 +895,7 @@ describe('spawnCommandProcess', () => {
     const { emitter, resource } = await treeProcessAfterPipeEnd()
     kernel.failure = Object.assign(new Error('The owned group awaits native exit.'), { code: 'EPERM' })
     const failure = new Error('The controlled child failed before its signal.')
-    const result = resource.stop().then(() => undefined, error => error)
+    const result = resource.stop().then(() => undefined, (error: unknown) => error)
     emitter.emit('error', failure)
     await vi.advanceTimersByTimeAsync(0)
     expect(await result).toBe(failure)
@@ -909,7 +909,7 @@ describe('spawnCommandProcess', () => {
     const { emitter, resource } = treeProcess()
     const unrelated = () => {}
     emitter.on('exit', unrelated)
-    const result = resource.stop().then(() => null, error => error)
+    const result = resource.stop().then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(0)
     const failure = new Error('The controlled child failed.')
     emitter.emit('error', failure)

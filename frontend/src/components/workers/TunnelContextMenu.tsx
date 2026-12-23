@@ -22,7 +22,7 @@ export const TunnelContextMenu: Component<TunnelContextMenuProps> = (props) => {
         ? { contextMenuFor: props.contextMenuFor }
         : {})}
     >
-      <button role="menuitem" class={dangerMenuItem} onClick={() => props.onSelect()}>
+      <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onSelect()}>
         {props.label}
       </button>
     </DropdownMenu>

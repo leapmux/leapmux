@@ -55,7 +55,7 @@ test.describe('Preferences scope overrides', () => {
     // its carrier element before reading the resolved value.
     await page.waitForSelector('[style*="--mono-font-family"]')
     const before = await resolvedMonoFamily(page)
-    await expect(before).toBeTruthy()
+    expect(before).toBeTruthy()
 
     const dialog = await openSettingsAt(page, 'appearance')
 

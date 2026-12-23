@@ -1078,7 +1078,7 @@ describe('useAgentOperations', () => {
           // Never-resolving RPC to prove the UI mutation is synchronous.
           mockCloseTab.mockReturnValueOnce(new Promise(() => {}))
 
-          ops.handleAgentClose('a-1')
+          void ops.handleAgentClose('a-1')
 
           // Store mutations happened synchronously.
           expect(view.getAgentTab('a-1')).toBeUndefined()
@@ -1113,7 +1113,7 @@ describe('useAgentOperations', () => {
           setScheduleDraft('a-other', '2030-01-02T18:45')
           mockCloseTab.mockReturnValueOnce(new Promise(() => {}))
 
-          ops.handleAgentClose('a-sched')
+          void ops.handleAgentClose('a-sched')
 
           expect(getScheduleDraft('a-sched')).toBeUndefined()
           expect(getScheduleDraft(queueEditDraftKey('a-sched', 'input-1'))).toBeUndefined()
@@ -1138,7 +1138,7 @@ describe('useAgentOperations', () => {
           agentActivityStore.apply('a-busy', AgentActivityState.WORKING)
           mockCloseTab.mockReturnValueOnce(new Promise(() => {}))
 
-          ops.handleAgentClose('a-busy')
+          void ops.handleAgentClose('a-busy')
 
           // A subagent close is UI-only, so its run continues and the flag stays
           // true. Reviving that tab -- the same agent id -- would otherwise paint
@@ -1176,7 +1176,7 @@ describe('useAgentOperations', () => {
             failureDetail: '',
           }))
 
-          ops.handleAgentClose('a-remove', REMOVE_REVIEWED)
+          void ops.handleAgentClose('a-remove', REMOVE_REVIEWED)
           await flush()
 
           expect(mockCloseTab).toHaveBeenCalledWith('w-1', {
@@ -1210,7 +1210,7 @@ describe('useAgentOperations', () => {
             failureDetail: '',
           }))
 
-          ops.handleAgentClose('a-force-remove', {
+          void ops.handleAgentClose('a-force-remove', {
             action: WorktreeAction.REMOVE,
             expectedHeadCommit: REVIEWED_HEAD,
             force: true,
@@ -1256,7 +1256,7 @@ describe('useAgentOperations', () => {
             failureDetail: 'git worktree remove /some/wt: exit 128',
           }))
 
-          ops.handleAgentClose('a-fail', REMOVE_REVIEWED)
+          void ops.handleAgentClose('a-fail', REMOVE_REVIEWED)
           await flush()
 
           expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to remove worktree: git worktree remove /some/wt: exit 128')
@@ -1288,7 +1288,7 @@ describe('useAgentOperations', () => {
           const err = new Error('network down')
           mockCloseTab.mockRejectedValueOnce(err)
 
-          ops.handleAgentClose('a-reject')
+          void ops.handleAgentClose('a-reject')
           await flush()
 
           expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to close agent', err)
@@ -1318,7 +1318,7 @@ describe('useAgentOperations', () => {
 
           mockCloseTab.mockClear()
 
-          ops.handleAgentClose('a-2')
+          void ops.handleAgentClose('a-2')
 
           expect(mockCloseTab).not.toHaveBeenCalled()
           expect(view.getAgentTab('a-2')).toBeUndefined()
@@ -1337,7 +1337,7 @@ describe('useAgentOperations', () => {
 
           mockCloseTab.mockClear()
 
-          ops.handleAgentClose('nonexistent')
+          void ops.handleAgentClose('nonexistent')
 
           expect(mockCloseTab).not.toHaveBeenCalled()
         }
@@ -1386,7 +1386,7 @@ describe('useAgentOperations', () => {
             descendantAgentIds: ['a-grandchild', 'a-child'],
           }))
 
-          ops.handleAgentClose('a-root')
+          void ops.handleAgentClose('a-root')
           // The parent goes synchronously; the children wait on the worker.
           expect(view.getAgentTab('a-root')).toBeUndefined()
           expect(view.getAgentTab('a-child')).toBeDefined()
@@ -1439,7 +1439,7 @@ describe('useAgentOperations', () => {
             descendantAgentIds: ['a-never-opened', 'a-real'],
           }))
 
-          ops.handleAgentClose('a-root3')
+          void ops.handleAgentClose('a-root3')
           await flush()
 
           expect(view.getAgentTab('a-real'), 'the tab that exists is retired').toBeUndefined()
@@ -1495,7 +1495,7 @@ describe('useAgentOperations', () => {
             descendantAgentIds: ['a-kid'],
           }))
 
-          ops.handleAgentClose('a-root4')
+          void ops.handleAgentClose('a-root4')
           await flush()
 
           expect(chatStore.forgetAgent).toHaveBeenCalledWith('a-kid')
@@ -1530,7 +1530,7 @@ describe('useAgentOperations', () => {
           }
           mockCloseTab.mockRejectedValueOnce(new Error('worker unreachable'))
 
-          ops.handleAgentClose('a-root2')
+          void ops.handleAgentClose('a-root2')
           await flush()
 
           expect(view.getAgentTab('a-child2'), 'nothing said this tab should go').toBeDefined()

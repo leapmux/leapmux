@@ -236,6 +236,9 @@ export async function restartGateway(group: GatewayGroup, signal: AbortSignal): 
           ? Refusal.UNSUPPORTED
           : Refusal.UNVERIFIED),
       }
+      case Outcome.UNCONFIRMED:
+      case Outcome.UNSPECIFIED:
+        break
     }
   }
   catch (error) {

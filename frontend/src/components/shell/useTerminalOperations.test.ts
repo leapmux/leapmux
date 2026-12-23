@@ -170,7 +170,7 @@ function addTerminal(
   stores.metadata.patch(id, meta)
 }
 
-function setup(status: TerminalStatus | undefined = undefined, tabOverrides: TabOverrides = {}, isMutatable = true, isQuakeTerminal: (id: string) => boolean = () => false) {
+function setup(status?: TerminalStatus, tabOverrides: TabOverrides = {}, isMutatable = true, isQuakeTerminal: (id: string) => boolean = () => false) {
   const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
   publisher = createCanonicalTabPublisher(harness)
   let stores!: ReturnType<typeof createTestTabStores>
@@ -991,7 +991,7 @@ describe('useTerminalOperations.handleterminalinput', () => {
       const { ops, workerOnline } = setup(TerminalStatus.READY)
       workerOnline.setOnline('worker-1', false)
       await ops.handleTerminalResize('tid-1', 132, 50)
-      ops.handleTerminalClose('tid-1')
+      void ops.handleTerminalClose('tid-1')
 
       workerOnline.setOnline('worker-1', true)
       ops.resendUnsentSizes('worker-1')
@@ -1304,7 +1304,7 @@ describe('useTerminalOperations.handleterminalclose', () => {
     // Never resolves so the test stays in the synchronous-effects window.
     closeTabMock.mockReturnValueOnce(new Promise(() => {}))
 
-    ops.handleTerminalClose('term-close')
+    void ops.handleTerminalClose('term-close')
 
     expect(view.getTerminalTab('term-close')).toBeUndefined()
     expect(closeTabMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
@@ -1330,7 +1330,7 @@ describe('useTerminalOperations.handleterminalclose', () => {
     vi.mocked(disposeTerminalInstance).mockClear()
     closeTabMock.mockReturnValueOnce(new Promise(() => {}))
 
-    ops.handleTerminalClose('term-order')
+    void ops.handleTerminalClose('term-order')
 
     expect(disposeTerminalInstance).toHaveBeenCalledWith('term-order', { captureScreen: false })
   })
@@ -1341,7 +1341,7 @@ describe('useTerminalOperations.handleterminalclose', () => {
 
     closeTabMock.mockImplementationOnce(answerCloseTab())
 
-    ops.handleTerminalClose('term-remove', REMOVE_REVIEWED)
+    void ops.handleTerminalClose('term-remove', REMOVE_REVIEWED)
     await flush()
 
     expect(closeTabMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
@@ -1362,7 +1362,7 @@ describe('useTerminalOperations.handleterminalclose', () => {
       failureDetail: 'git worktree remove exit 128',
     }))
 
-    ops.handleTerminalClose('term-fail', REMOVE_REVIEWED)
+    void ops.handleTerminalClose('term-fail', REMOVE_REVIEWED)
     await flush()
 
     expect(showWarnToastMock).toHaveBeenCalledWith('Failed to remove worktree: git worktree remove exit 128')
@@ -1375,7 +1375,7 @@ describe('useTerminalOperations.handleterminalclose', () => {
     const err = new Error('offline')
     closeTabMock.mockRejectedValueOnce(err)
 
-    ops.handleTerminalClose('term-reject')
+    void ops.handleTerminalClose('term-reject')
     await flush()
 
     expect(showWarnToastMock).toHaveBeenCalledWith('Failed to close terminal', err)

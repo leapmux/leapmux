@@ -182,7 +182,7 @@ export function installIgnorableErrorSuppressor(
     const now = monotonicNow()
     if (now - tally.lastLoggedAt >= SUPPRESSED_DEBUG_LOG_INTERVAL_MS) {
       tally.lastLoggedAt = now
-      // eslint-disable-next-line no-console -- deliberate dev-only diagnostic; the logger would re-enter the error path this suppressor guards
+      // oxlint-disable-next-line no-console -- deliberate dev-only diagnostic; the logger would re-enter the error path this suppressor guards
       console.debug(`[leapmux] suppressed ignorable window error: ${reason} (x${tally.count} this session)`)
     }
   }

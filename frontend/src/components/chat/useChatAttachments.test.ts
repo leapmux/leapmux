@@ -301,7 +301,7 @@ describe('useChatAttachments', () => {
       new File(['b'], 'broken.txt'),
       new File(['c'], 'last.txt'),
     ])
-    const outcome = pending.then(count => ({ count }), error => ({ error }))
+    const outcome = pending.then(count => ({ count }), (error: unknown) => ({ error }))
     reads.finish(0)
     await Promise.resolve()
     reads.fail(1)

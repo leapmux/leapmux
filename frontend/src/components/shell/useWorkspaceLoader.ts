@@ -165,7 +165,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
       if (!isCurrent())
         return
       if (seq !== sectionSeq)
-        return latestSectionLoad
+        return await latestSectionLoad
       sectionStore.setError(null)
       sectionStore.setSections(sectionIdentity.stabilize(resp.sections))
       sectionStore.setItems(sectionItemIdentity.stabilize(resp.items))
@@ -174,7 +174,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
       if (!isCurrent())
         return
       if (seq !== sectionSeq)
-        return latestSectionLoad
+        return await latestSectionLoad
       sectionStore.setError(formatErrorMessage(err, 'Failed to load sections'))
       showWarnToastUnlessDisconnected('Failed to load sections', err)
     }
@@ -237,23 +237,20 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     const displaySections = pendingSectionMoves.length === 0
       ? stableSections
       : stableSections.map((sec) => {
-          let next = sec
-          for (const move of pendingSectionMoves) {
-            if (move.sectionId === sec.id)
-              next = { ...next, sidebar: move.sidebar, position: move.position }
-          }
-          return next
+          // Each move states the whole place, so the last one wins.
+          const move = pendingSectionMoves.findLast(pending => pending.sectionId === sec.id)
+          return move === undefined
+            ? sec
+            : { ...sec, sidebar: move.sidebar, position: move.position }
         })
     const stableItems = sectionItemIdentity.stabilize(items)
     const displayItems = pendingWorkspaceMoves.length === 0
       ? stableItems
       : stableItems.map((item) => {
-          let next = item
-          for (const move of pendingWorkspaceMoves) {
-            if (move.workspaceId === item.workspaceId)
-              next = { ...next, sectionId: move.sectionId, position: move.position }
-          }
-          return next
+          const move = pendingWorkspaceMoves.findLast(pending => pending.workspaceId === item.workspaceId)
+          return move === undefined
+            ? item
+            : { ...item, sectionId: move.sectionId, position: move.position }
         })
     batch(() => {
       sectionStore.setError(null)
@@ -310,7 +307,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
         clientSeq,
       })
     })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (assignedSeq !== undefined) {
           const idx = pendingSectionMoves.findIndex(m => m.clientSeq === assignedSeq)
           if (idx >= 0)
@@ -319,7 +316,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
         if (!isCurrent())
           return
         showWarnToast('Failed to move section', err)
-        loadSections()
+        void loadSections()
       })
   }
 

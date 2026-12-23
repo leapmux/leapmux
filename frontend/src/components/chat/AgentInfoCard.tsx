@@ -64,6 +64,7 @@ function CopyButton(props: { getText: () => string | undefined, title: string, t
   return (
     <Tooltip text={props.title} ariaLabel>
       <button
+        type="button"
         class={styles.infoCopyButton}
         onClick={handleCopy}
         data-testid={props.testId}

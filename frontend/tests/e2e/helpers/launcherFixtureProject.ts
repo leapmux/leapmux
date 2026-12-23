@@ -476,7 +476,7 @@ finally {
       closeSync(descriptor)
     }
     catch (closeError) {
-      throw new AggregateError([error, closeError], 'The launcher start and its log close failed.')
+      throw new AggregateError([error, closeError], 'The launcher start and its log close failed.', { cause: closeError })
     }
     throw error
   }

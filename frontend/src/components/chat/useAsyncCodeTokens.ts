@@ -173,7 +173,7 @@ export function useAsyncCodeTokens(opts: AsyncCodeTokensOptions): Accessor<Cache
       if (inFlightKey === key)
         return
       inFlightKey = key
-      tokenizeAsync(resolvedLang, code, opts.rowOffscreen).then((next) => {
+      void tokenizeAsync(resolvedLang, code, opts.rowOffscreen).then((next) => {
         if (inFlightKey === key)
           inFlightKey = undefined
         if (disposed || currentKey() !== key)

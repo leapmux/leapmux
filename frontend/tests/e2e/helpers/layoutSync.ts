@@ -142,6 +142,8 @@ async function openUserEventsSubscription(
           }
           break
         }
+        default:
+          break
       }
     })
   })
@@ -221,7 +223,7 @@ export function getUserEventsSubscription(
       return getUserEventsSubscription(hubUrl, cookie)
     })
   }
-  const p = openUserEventsSubscription(hubUrl, cookie).catch((err) => {
+  const p = openUserEventsSubscription(hubUrl, cookie).catch((err: unknown) => {
     userEventsSubs.delete(key)
     throw err
   })

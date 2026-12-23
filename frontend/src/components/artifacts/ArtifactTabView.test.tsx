@@ -249,7 +249,7 @@ describe('ArtifactTabView', () => {
     })
     const [origin, setOrigin] = createSignal<string | undefined>(undefined)
     vi.spyOn(platformBridge, 'desktopHub').mockReturnValue({ kind: 'solo' })
-    // eslint-disable-next-line solid/reactivity -- ArtifactTabView reads browserLinkOrigin inside its JSX
+    // oxlint-disable-next-line solid/reactivity -- ArtifactTabView reads browserLinkOrigin inside its JSX
     vi.spyOn(systemInfo, 'browserLinkOrigin').mockImplementation(() => origin())
     vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('Test Worker is unavailable'))
     render(() => (
@@ -2364,11 +2364,11 @@ describe('ArtifactTabView', () => {
       expect(screen.getByRole('button', { name: 'Download Original' })).toBeEnabled()
       expect(screen.getByRole('button', { name: 'Save as Version…' })).toBeEnabled()
 
-      holdMd.release()
+      void holdMd.release()
       await settleWorkerReplies()
     }
     finally {
-      holdMd.release()
+      void holdMd.release()
     }
 
     await waitFor(() => expect(content).toHaveTextContent('Rewritten section content.'))

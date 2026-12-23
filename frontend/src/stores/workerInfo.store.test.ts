@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
 import { KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createWorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
-import { deferred, flush } from '~/test-support/async'
+import { deferred, flush, inRoot } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 
 // Worker info is on the ASYNCHRONOUS storage tier -- one row per worker the
@@ -483,45 +483,41 @@ describe('workerInfoStore', () => {
     //   2. The reactive subscription is still live — when fetchWorkerInfo
     //      lands a fresh payload, the subscriber re-runs and sees the new
     //      value from `infoMap`, not the cached one.
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const id = uniqueWorkerId()
-        setWorkerInfo(id, {
-          name: 'stale-cached',
-          os: 'linux',
-          arch: 'x64',
-          homeDir: '/home/stale',
-          version: '1.0',
-          commitHash: 'old',
-          buildTime: '2025-01-01',
-          // Past the freshness TTL so fetchWorkerInfo will fire an RPC.
-          updatedAt: Date.now() - 5 * 60 * 1000,
-        })
-
-        const store = createWorkerInfoStore()
-        const observed: (string | null | undefined)[] = []
-        createEffect(() => {
-          observed.push(store.workerInfo(id)?.homeDir)
-        })
-        // TWO observations, and the first is the cold answer. `workerInfo` is
-        // synchronous, so the effect runs once before the persisted row has
-        // been read and once after this worker's revision signal announces it
-        // -- which is precisely the reactive notification this test exists to
-        // prove is still live.
-        await vi.waitFor(() => expect(observed).toEqual([undefined, '/home/stale']))
-
-        mockGetWorkerSystemInfo.mockResolvedValueOnce(
-          makeRespFor(id, { homeDir: '/home/fresh' }),
-        )
-        await store.fetchWorkerInfo(id)
-        await flush()
-
-        // Subscriber observed the post-fetch value: the non-reactive
-        // hydration cache did not block the reactive `infoMap` write.
-        expect(observed).toEqual([undefined, '/home/stale', '/home/fresh'])
-        dispose()
-        done()
+    await inRoot(async () => {
+      const id = uniqueWorkerId()
+      setWorkerInfo(id, {
+        name: 'stale-cached',
+        os: 'linux',
+        arch: 'x64',
+        homeDir: '/home/stale',
+        version: '1.0',
+        commitHash: 'old',
+        buildTime: '2025-01-01',
+        // Past the freshness TTL so fetchWorkerInfo will fire an RPC.
+        updatedAt: Date.now() - 5 * 60 * 1000,
       })
+
+      const store = createWorkerInfoStore()
+      const observed: (string | null | undefined)[] = []
+      createEffect(() => {
+        observed.push(store.workerInfo(id)?.homeDir)
+      })
+      // TWO observations, and the first is the cold answer. `workerInfo` is
+      // synchronous, so the effect runs once before the persisted row has
+      // been read and once after this worker's revision signal announces it
+      // -- which is precisely the reactive notification this test exists to
+      // prove is still live.
+      await vi.waitFor(() => expect(observed).toEqual([undefined, '/home/stale']))
+
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(
+        makeRespFor(id, { homeDir: '/home/fresh' }),
+      )
+      await store.fetchWorkerInfo(id)
+      await flush()
+
+      // Subscriber observed the post-fetch value: the non-reactive
+      // hydration cache did not block the reactive `infoMap` write.
+      expect(observed).toEqual([undefined, '/home/stale', '/home/fresh'])
     })
   })
 
@@ -582,36 +578,32 @@ describe('workerInfoStore', () => {
     // subsequent infoMap mutation (including writes for unrelated ids)
     // would re-run the effect. The `untrack(infoMap)` read inside
     // fetchWorkerInfo prevents that.
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const id = uniqueWorkerId()
-        const other = uniqueWorkerId()
-        clearWorkerInfo(id)
-        clearWorkerInfo(other)
-        mockGetWorkerSystemInfo
-          .mockResolvedValueOnce(makeRespFor(id))
-          .mockResolvedValueOnce(makeRespFor(other))
+    await inRoot(async () => {
+      const id = uniqueWorkerId()
+      const other = uniqueWorkerId()
+      clearWorkerInfo(id)
+      clearWorkerInfo(other)
+      mockGetWorkerSystemInfo
+        .mockResolvedValueOnce(makeRespFor(id))
+        .mockResolvedValueOnce(makeRespFor(other))
 
-        const store = createWorkerInfoStore()
-        let runs = 0
-        createEffect(() => {
-          runs++
-          void store.fetchWorkerInfo(id)
-        })
-        await flush()
-        // Effect ran once (mount). The first fetchWorkerInfo wrote to
-        // infoMap; if that read subscribed via tracked-infoMap, the
-        // effect would re-fire.
-        expect(runs).toBe(1)
-
-        // A second fetch for an unrelated id also writes to infoMap.
-        await store.fetchWorkerInfo(other)
-        await flush()
-        // Untracked: the effect must NOT re-fire.
-        expect(runs).toBe(1)
-        dispose()
-        done()
+      const store = createWorkerInfoStore()
+      let runs = 0
+      createEffect(() => {
+        runs++
+        void store.fetchWorkerInfo(id)
       })
+      await flush()
+      // Effect ran once (mount). The first fetchWorkerInfo wrote to
+      // infoMap; if that read subscribed via tracked-infoMap, the
+      // effect would re-fire.
+      expect(runs).toBe(1)
+
+      // A second fetch for an unrelated id also writes to infoMap.
+      await store.fetchWorkerInfo(other)
+      await flush()
+      // Untracked: the effect must NOT re-fire.
+      expect(runs).toBe(1)
     })
   })
 
@@ -624,36 +616,32 @@ describe('workerInfoStore', () => {
     // pinned `workerInfo(id) === null` for the lifetime of the store.
     // The fix caches only positive hits; negative reads re-check
     // storage on every call.
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const id = uniqueWorkerId()
-        clearWorkerInfo(id)
-        const storeA = createWorkerInfoStore()
-        // First read sees nothing — the poisoned-null bug would cache
-        // this verdict forever.
-        expect(storeA.workerInfo(id)).toBeNull()
+    await inRoot(async () => {
+      const id = uniqueWorkerId()
+      clearWorkerInfo(id)
+      const storeA = createWorkerInfoStore()
+      // First read sees nothing — the poisoned-null bug would cache
+      // this verdict forever.
+      expect(storeA.workerInfo(id)).toBeNull()
 
-        // Sibling write to storage (simulating storeB.fetchWorkerInfo
-        // landing while storeA was idle).
-        const fresh = {
-          name: 'sibling-write',
-          os: 'linux' as const,
-          arch: 'x64',
-          homeDir: '/home/sibling',
-          version: '1.0',
-          commitHash: 'feed',
-          buildTime: '2026-05-01',
-          updatedAt: Date.now(),
-        }
-        setWorkerInfo(id, fresh)
+      // Sibling write to storage (simulating storeB.fetchWorkerInfo
+      // landing while storeA was idle).
+      const fresh = {
+        name: 'sibling-write',
+        os: 'linux' as const,
+        arch: 'x64',
+        homeDir: '/home/sibling',
+        version: '1.0',
+        commitHash: 'feed',
+        buildTime: '2026-05-01',
+        updatedAt: Date.now(),
+      }
+      setWorkerInfo(id, fresh)
 
-        // storeA must now see the sibling-written value. Polled, because the
-        // re-read is asynchronous; the invariant is that it happens AT ALL --
-        // a cached null would pin `workerInfo(id)` at null forever.
-        await vi.waitFor(() => expect(storeA.workerInfo(id)?.homeDir).toBe('/home/sibling'))
-        dispose()
-        done()
-      })
+      // storeA must now see the sibling-written value. Polled, because the
+      // re-read is asynchronous; the invariant is that it happens AT ALL --
+      // a cached null would pin `workerInfo(id)` at null forever.
+      await vi.waitFor(() => expect(storeA.workerInfo(id)?.homeDir).toBe('/home/sibling'))
     })
   })
 
@@ -672,47 +660,43 @@ describe('workerInfoStore', () => {
   // of the two -- it reads the same row before it decides to spend an RPC -- so
   // this ordering would never occur here.
   it('drops a persisted read that lands after a fresher fetch', async () => {
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const id = uniqueWorkerId()
-        const held = deferred<WorkerInfo | null>()
-        const read = vi.spyOn(workerInfoCache, 'getWorkerInfo').mockReturnValueOnce(held.promise)
+    await inRoot(async () => {
+      const id = uniqueWorkerId()
+      const held = deferred<WorkerInfo | null>()
+      const read = vi.spyOn(workerInfoCache, 'getWorkerInfo').mockReturnValueOnce(held.promise)
 
-        const store = createWorkerInfoStore()
-        const observed: (string | null | undefined)[] = []
-        createEffect(() => observed.push(store.workerInfo(id)?.homeDir ?? null))
-        await flush()
-        expect(observed).toEqual([null])
+      const store = createWorkerInfoStore()
+      const observed: (string | null | undefined)[] = []
+      createEffect(() => observed.push(store.workerInfo(id)?.homeDir ?? null))
+      await flush()
+      expect(observed).toEqual([null])
 
-        // The fetch overtakes the held read. Only this call reaches the real
-        // reader, which is what `mockReturnValueOnce` leaves behind.
-        read.mockRestore()
-        mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { homeDir: '/home/fresh' }))
-        await store.fetchWorkerInfo(id)
-        await flush()
-        expect(observed).toEqual([null, '/home/fresh'])
+      // The fetch overtakes the held read. Only this call reaches the real
+      // reader, which is what `mockReturnValueOnce` leaves behind.
+      read.mockRestore()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { homeDir: '/home/fresh' }))
+      await store.fetchWorkerInfo(id)
+      await flush()
+      expect(observed).toEqual([null, '/home/fresh'])
 
-        // The read finally answers, with what was on disk BEFORE the fetch.
-        held.resolve({
-          name: 'stale-on-disk',
-          os: 'linux',
-          arch: 'x64',
-          homeDir: '/home/stale',
-          version: '1.0',
-          commitHash: 'old',
-          buildTime: '2025-01-01',
-          updatedAt: Date.now() - 5 * 60 * 1000,
-        })
-        await flush()
-        await flush()
-
-        // Unchanged, and NOT re-notified: a third entry here would be a
-        // re-render of every row showing this worker, for the same value.
-        expect(observed).toEqual([null, '/home/fresh'])
-        expect(store.workerInfo(id)?.homeDir).toBe('/home/fresh')
-        dispose()
-        done()
+      // The read finally answers, with what was on disk BEFORE the fetch.
+      held.resolve({
+        name: 'stale-on-disk',
+        os: 'linux',
+        arch: 'x64',
+        homeDir: '/home/stale',
+        version: '1.0',
+        commitHash: 'old',
+        buildTime: '2025-01-01',
+        updatedAt: Date.now() - 5 * 60 * 1000,
       })
+      await flush()
+      await flush()
+
+      // Unchanged, and NOT re-notified: a third entry here would be a
+      // re-render of every row showing this worker, for the same value.
+      expect(observed).toEqual([null, '/home/fresh'])
+      expect(store.workerInfo(id)?.homeDir).toBe('/home/fresh')
     })
   })
 
@@ -722,42 +706,38 @@ describe('workerInfoStore', () => {
     // never touches) must not re-fire when an unrelated worker is hydrated
     // — otherwise a workspace full of tabs reading per-id `workerInfo`
     // cascade-notifies every other consumer on initial render.
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const id = uniqueWorkerId()
-        const unrelated = uniqueWorkerId()
-        setWorkerInfo(id, {
-          name: 'persisted',
-          os: 'linux',
-          arch: 'x64',
-          homeDir: '/home/persisted',
-          version: '1.2',
-          commitHash: 'abc',
-          buildTime: '2026-02-01',
-          updatedAt: Date.now(),
-        })
-
-        const store = createWorkerInfoStore()
-        let unrelatedRuns = 0
-        createEffect(() => {
-          void store.getHomeDir(unrelated)
-          unrelatedRuns++
-        })
-        await flush()
-        expect(unrelatedRuns).toBe(1)
-
-        // Hydrating THIS worker must not re-fire the unrelated subscriber, and
-        // repeated reads must not either: the persisted row lands in a
-        // non-reactive cache plus a revision signal scoped to its own id, never
-        // in `infoMap`, whose identity every consumer shares.
-        await vi.waitFor(() => expect(store.workerInfo(id)?.homeDir).toBe('/home/persisted'))
-        expect(store.workerInfo(id)?.homeDir).toBe('/home/persisted')
-        expect(store.workerInfo(id)?.homeDir).toBe('/home/persisted')
-        await flush()
-        expect(unrelatedRuns).toBe(1)
-        dispose()
-        done()
+    await inRoot(async () => {
+      const id = uniqueWorkerId()
+      const unrelated = uniqueWorkerId()
+      setWorkerInfo(id, {
+        name: 'persisted',
+        os: 'linux',
+        arch: 'x64',
+        homeDir: '/home/persisted',
+        version: '1.2',
+        commitHash: 'abc',
+        buildTime: '2026-02-01',
+        updatedAt: Date.now(),
       })
+
+      const store = createWorkerInfoStore()
+      let unrelatedRuns = 0
+      createEffect(() => {
+        void store.getHomeDir(unrelated)
+        unrelatedRuns++
+      })
+      await flush()
+      expect(unrelatedRuns).toBe(1)
+
+      // Hydrating THIS worker must not re-fire the unrelated subscriber, and
+      // repeated reads must not either: the persisted row lands in a
+      // non-reactive cache plus a revision signal scoped to its own id, never
+      // in `infoMap`, whose identity every consumer shares.
+      await vi.waitFor(() => expect(store.workerInfo(id)?.homeDir).toBe('/home/persisted'))
+      expect(store.workerInfo(id)?.homeDir).toBe('/home/persisted')
+      expect(store.workerInfo(id)?.homeDir).toBe('/home/persisted')
+      await flush()
+      expect(unrelatedRuns).toBe(1)
     })
   })
 })

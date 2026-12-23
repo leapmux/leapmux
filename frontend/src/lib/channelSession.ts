@@ -607,7 +607,7 @@ export class ChannelSession {
 
     const requestId = ch.nextRekeyId++
     const outcome = new Promise<{ accepted: boolean, retryAfterMs: number }>((resolve, reject) => {
-      /* eslint-disable ts/no-use-before-define -- clearRekeySlot / timer mutually reference */
+      /* oxlint-disable no-use-before-define -- clearRekeySlot / timer mutually reference */
       const timer = setTimeout(() => {
         if (ch.rekeyWait) {
           // Clear the slot first, so that the dispose inside endSession finds
@@ -632,7 +632,7 @@ export class ChannelSession {
         ch.rekeyMaterial = null
         clearRekeyMaterial(pending)
       }
-      /* eslint-enable ts/no-use-before-define */
+      /* oxlint-enable no-use-before-define */
       ch.rekeyClear = clearRekeySlot
       ch.rekeyAbort = () => {
         clearRekeySlot()

@@ -159,7 +159,7 @@ export function verifyReverseProxySamples(reverseProxyDir) {
   const haproxy = readSample('haproxy.cfg')
   if (!/http-request\s+del-header\s+Forwarded\b/.test(haproxy))
     errors.push('reverse-proxy/haproxy.cfg: must strip client-supplied Forwarded header')
-  if (/^\s*option\s+forwardfor\b/m.test(haproxy) || !/http-request\s+set-header\s+X-Forwarded-For\s+%\[src\]/.test(haproxy))
+  if (/^[ \t]*option\s+forwardfor\b/m.test(haproxy) || !/http-request\s+set-header\s+X-Forwarded-For\s+%\[src\]/.test(haproxy))
     errors.push('reverse-proxy/haproxy.cfg: must set X-Forwarded-For from %[src] instead of appending with option forwardfor')
 
   const apache = readSample('apache.conf')
@@ -748,7 +748,7 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
       errors.push('_headers: must define disjoint /*.txt and /*.md rules')
     if (/^\/skills\/\*$/m.test(headers) || /^\/agent-guide\.md$/m.test(headers))
       errors.push('_headers: contains overlapping /skills/* or /agent-guide.md rule that duplicates Content-Type on Cloudflare')
-    if (/^\s*Vary:\s*Accept\b/im.test(headers))
+    if (/^[ \t]*Vary:\s*Accept\b/im.test(headers))
       errors.push('_headers: must not emit Vary: Accept for static assets without content negotiation')
     // A browser must show the installer as text, so that a reader can inspect it before running it.
     if (existsSync(resolve(publicDir, 'install.sh')) && !/^\/install\.sh\n\s+Content-Type:\s*text\/plain\b/m.test(headers))

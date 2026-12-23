@@ -2508,7 +2508,7 @@ async function main(runDir: string): Promise<void> {
   }
   catch (error) {
     if (mockModelUrl)
-      await printModelRequests(mockModelUrl).catch(reason => console.error(`Could not read the model requests: ${reason}`))
+      await printModelRequests(mockModelUrl).catch((reason: unknown) => console.error(`Could not read the model requests: ${String(reason)}`))
     throw error
   }
   finally {

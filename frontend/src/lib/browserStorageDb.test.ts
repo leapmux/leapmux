@@ -650,9 +650,9 @@ describe('hydrateStorageAccount', () => {
   })
 })
 
-// The tier is a COMPILE error before it is a runtime one, and `tsc --noEmit`
-// runs in `bun run typecheck`, so a `@ts-expect-error` that stops erroring
-// fails the build. That makes this block a real guard rather than a comment.
+// The tier is a COMPILE error before it is a runtime one, and
+// `bun run typecheck` compiles this file, so a `@ts-expect-error` that stops erroring
+// fails the lint. That makes this block a real guard rather than a comment.
 describe('the tier is enforced by the types', () => {
   it('refuses an asynchronous key to a synchronous accessor', () => {
     // @ts-expect-error `editor-draft:` is registered as access: 'async'.

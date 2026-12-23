@@ -379,7 +379,7 @@ setImmediate(() => { process.stdout.write(reply.subarray(7, split)); setImmediat
         throw failure
       },
     })
-    const rejected = await fixture.query.catch(error => error)
+    const rejected = await fixture.query.catch((error: unknown) => error)
     expect(rejected).toBeInstanceOf(AggregateError)
     if (!(rejected instanceof AggregateError))
       throw new Error('The catalog query lost its aggregate failure.')

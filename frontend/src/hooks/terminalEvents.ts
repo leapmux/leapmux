@@ -111,6 +111,8 @@ export function applyTerminalStatusChange(
       // transition as a live exit, from any earlier status.
       onExited(terminalId)
       break
+    case TerminalStatus.UNSPECIFIED:
+      break
   }
 }
 

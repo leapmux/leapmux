@@ -31,7 +31,7 @@ export interface WorkerRegistry {
 const WorkerRegistryContext = createStableContext<WorkerRegistry>('context/WorkerRegistryContext')
 
 export const WorkerRegistryProvider: ParentComponent<{ registry: WorkerRegistry }> = (props) => {
-  // eslint-disable-next-line solid/reactivity -- registry is a stable handle object, not a reactive primitive
+  // oxlint-disable-next-line solid/reactivity -- registry is a stable handle object, not a reactive primitive
   const registry = props.registry
   return (
     <WorkerRegistryContext.Provider value={registry}>

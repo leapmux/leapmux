@@ -8,7 +8,7 @@
 // `<details>` blocks without blank lines re-parse their inner Markdown body
 // through `createMarkdownParser`.
 
-import type { Content, Html, Root as MdastRoot, PhrasingContent } from 'mdast'
+import type { Html, Root as MdastRoot, PhrasingContent, RootContent } from 'mdast'
 import type { Position } from 'unist'
 import { createMarkdownParser } from './markdownParse'
 
@@ -45,7 +45,7 @@ interface ChunkToken {
 
 interface NodeToken {
   kind: 'node'
-  node: Content
+  node: RootContent
   sourceIndex?: number
 }
 
@@ -450,7 +450,7 @@ function positionForSlice(
   return { start, end }
 }
 
-function shiftNodePositions(node: Content | MdastRoot, base: SourceSlicePosition | undefined): void {
+function shiftNodePositions(node: RootContent | MdastRoot, base: SourceSlicePosition | undefined): void {
   if (node.position) {
     if (base === undefined) {
       delete node.position
@@ -482,7 +482,7 @@ function shiftNodePositions(node: Content | MdastRoot, base: SourceSlicePosition
   }
   if ('children' in node && Array.isArray(node.children)) {
     for (const child of node.children)
-      shiftNodePositions(child as Content, base)
+      shiftNodePositions(child as RootContent, base)
   }
 }
 
@@ -522,7 +522,7 @@ function parseBlockRun(
   run: readonly (TagToken | ChunkToken)[],
   sources: ReadonlyMap<number, SourceInfo>,
   depth: number,
-): Content[] {
+): RootContent[] {
   const joined = run.map(tokenRawText).join('')
   if (joined.trim() === '')
     return []
@@ -554,7 +554,7 @@ function parseBlockRun(
   return transformChildren(parsed.children, depth + 1)
 }
 
-function extractInlinePhrasing(nodes: readonly Content[]): PhrasingContent[] {
+function extractInlinePhrasing(nodes: readonly RootContent[]): PhrasingContent[] {
   const out: PhrasingContent[] = []
   const appendInline = (items: readonly PhrasingContent[]) => {
     if (out.length > 0 && items.length > 0)
@@ -577,7 +577,7 @@ function extractInlinePhrasing(nodes: readonly Content[]): PhrasingContent[] {
       ])
     }
     else if ('children' in node && Array.isArray(node.children)) {
-      appendInline(extractInlinePhrasing(node.children as Content[]))
+      appendInline(extractInlinePhrasing(node.children as RootContent[]))
     }
   }
   return out
@@ -625,7 +625,7 @@ function parseSummaryItems(
   return out
 }
 
-function makeDetailsSummaryNode(children: PhrasingContent[], position?: Position): Content {
+function makeDetailsSummaryNode(children: PhrasingContent[], position?: Position): RootContent {
   return {
     type: 'detailsSummary',
     data: {
@@ -635,10 +635,10 @@ function makeDetailsSummaryNode(children: PhrasingContent[], position?: Position
     ...(position !== undefined
       ? { position }
       : {}),
-  } as unknown as Content
+  } as unknown as RootContent
 }
 
-function makeDetailsNode(open: boolean, children: Content[], position?: Position): Content {
+function makeDetailsNode(open: boolean, children: RootContent[], position?: Position): RootContent {
   return {
     type: 'detailsContainer',
     data: {
@@ -651,7 +651,7 @@ function makeDetailsNode(open: boolean, children: Content[], position?: Position
     ...(position !== undefined
       ? { position }
       : {}),
-  } as unknown as Content
+  } as unknown as RootContent
 }
 
 function buildDetailsNode(
@@ -659,10 +659,10 @@ function buildDetailsNode(
   closeToken: TagToken,
   sources: ReadonlyMap<number, SourceInfo>,
   depth: number,
-): Content {
+): RootContent {
   const items = frame.items
   let bodyStart = 0
-  let summaryNode: Content | undefined
+  let summaryNode: RootContent | undefined
 
   // Skip leading whitespace-only chunks before checking for a leading `<summary>`.
   let firstNonWs = 0
@@ -696,7 +696,7 @@ function buildDetailsNode(
     }
   }
 
-  const bodyChildren: Content[] = []
+  const bodyChildren: RootContent[] = []
   let rawRun: (TagToken | ChunkToken)[] = []
   const flushBodyRaw = () => {
     if (rawRun.length === 0)
@@ -744,8 +744,8 @@ function flushTopLevelTokens(
   sources: ReadonlyMap<number, SourceInfo>,
   matchedSourceIndices: ReadonlySet<number>,
   depth: number,
-): Content[] {
-  const out: Content[] = []
+): RootContent[] {
+  const out: RootContent[] = []
   let rawRun: (TagToken | ChunkToken)[] = []
 
   const flushRaw = () => {
@@ -804,7 +804,7 @@ function flushTopLevelTokens(
   return out
 }
 
-function transformDescendantContainers(node: Content, depth: number): void {
+function transformDescendantContainers(node: RootContent, depth: number): void {
   if (depth >= MAX_DETAILS_DEPTH)
     return
   if (
@@ -812,7 +812,7 @@ function transformDescendantContainers(node: Content, depth: number): void {
     || node.type === 'listItem'
     || node.type === 'footnoteDefinition'
   ) {
-    node.children = transformChildren(node.children as Content[], depth) as typeof node.children
+    node.children = transformChildren(node.children as RootContent[], depth) as typeof node.children
     return
   }
   if (node.type === 'list') {
@@ -821,7 +821,7 @@ function transformDescendantContainers(node: Content, depth: number): void {
   }
 }
 
-function transformChildren(children: readonly Content[], depth: number): Content[] {
+function transformChildren(children: readonly RootContent[], depth: number): RootContent[] {
   const sources = new Map<number, SourceInfo>()
   const stream: StreamToken[] = []
   let hasDetailsOpen = false
@@ -856,7 +856,7 @@ function transformChildren(children: readonly Content[], depth: number): Content
   }
 
   if (!hasDetailsOpen)
-    return children as Content[]
+    return children as RootContent[]
 
   const topLevel: StreamToken[] = []
   const stack: DetailsFrame[] = []
@@ -896,7 +896,7 @@ function transformChildren(children: readonly Content[], depth: number): Content
   }
 
   if (matchedSourceIndices.size === 0)
-    return children as Content[]
+    return children as RootContent[]
 
   return flushTopLevelTokens(topLevel, sources, matchedSourceIndices, depth)
 }

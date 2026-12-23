@@ -43,7 +43,7 @@ async function probeStatCandidates(
   const settled = candidates.length === 1
     ? [await statFile(workerId, { path: candidates[0]!.path }).then(
         value => ({ status: 'fulfilled' as const, value }),
-        reason => ({ status: 'rejected' as const, reason }),
+        (reason: unknown) => ({ status: 'rejected' as const, reason }),
       )]
     : await Promise.allSettled(
         candidates.map(candidate => statFile(workerId, { path: candidate.path })),

@@ -36,6 +36,12 @@ const WEEKS = 8
 const CELL_SIZE = 12
 const CELL_GAP = 3
 const STEP = CELL_SIZE + CELL_GAP
+/** The weekdays that carry a label, each with its row. */
+const LABELED_WEEKDAYS = [
+  { name: 'Mon', row: 0 },
+  { name: 'Wed', row: 2 },
+  { name: 'Fri', row: 4 },
+]
 
 /**
  * 8-week local-timezone SVG activity calendar distinguishing zero activity
@@ -196,9 +202,11 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
             role="img"
             aria-label="8-week local activity heatmap"
           >
-            <text x="0" y={10 + 0 * STEP + 9} fill="var(--muted-foreground)" font-size="9">Mon</text>
-            <text x="0" y={10 + 2 * STEP + 9} fill="var(--muted-foreground)" font-size="9">Wed</text>
-            <text x="0" y={10 + 4 * STEP + 9} fill="var(--muted-foreground)" font-size="9">Fri</text>
+            <For each={LABELED_WEEKDAYS}>
+              {({ name, row }) => (
+                <text x="0" y={10 + row * STEP + 9} fill="var(--muted-foreground)" font-size="9">{name}</text>
+              )}
+            </For>
             <g transform="translate(28, 6)">
               <For each={calendar().cells}>
                 {cell => (

@@ -33,7 +33,7 @@ export const AltchaField: Component<AltchaFieldProps> = (props) => {
   let armEpoch = 0
   // props.onPayload is a stable callback the base only invokes from
   // user-driven callbacks and cleanup; it is not a tracked read.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   const base = createCaptchaFieldBase(props.onPayload, () => {
     armEpoch++
     widget?.removeEventListener('statechange', handleStateChange)

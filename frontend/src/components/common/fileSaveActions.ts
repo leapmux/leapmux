@@ -134,7 +134,7 @@ export function createFileSaveActions(input: FileSaveActionsInput): FileSaveActi
         if (savedPath && prefs.revealAfterDownload())
           void platformBridge.revealInFileManager(savedPath)
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (!controller?.signal.aborted)
           showWarnToast(`${errPrefix} ${label}`, err)
       })

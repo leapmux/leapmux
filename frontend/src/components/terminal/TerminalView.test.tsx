@@ -381,7 +381,7 @@ describe('TerminalView', () => {
     ))
 
     await findByTestId('terminal-startup-overlay')
-    await findByText('Starting zsh…')
+    expect(await findByText('Starting zsh…')).toBeInTheDocument()
   })
 
   it('falls back to the default label when startupMessage is missing', async () => {
@@ -412,7 +412,7 @@ describe('TerminalView', () => {
     ))
 
     await findByTestId('terminal-startup-overlay')
-    await findByText('Starting terminal…')
+    expect(await findByText('Starting terminal…')).toBeInTheDocument()
   })
 
   it('does not show the startup overlay for an exited terminal without restored screen bytes', async () => {
@@ -518,7 +518,7 @@ describe('TerminalView', () => {
       </PreferencesProvider>
     ))
 
-    await findByTestId('terminal-startup-overlay')
+    expect(await findByTestId('terminal-startup-overlay')).toBeInTheDocument()
   })
 
   // A reconnect clears DISCONNECTED with no change to the tab, so the row must
@@ -559,7 +559,7 @@ describe('TerminalView', () => {
 
     workerOnline.setOnline('w-1', true)
 
-    await findByTestId('terminal-startup-overlay')
+    expect(await findByTestId('terminal-startup-overlay')).toBeInTheDocument()
   })
 
   // Closing a single tab must dispose exactly that terminal's xterm

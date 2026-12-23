@@ -73,6 +73,7 @@ export const MenuInfoButton: Component<MenuInfoButtonProps> = (props) => {
   return (
     <Show when={props.rows.length > 0}>
       <button
+        type="button"
         role="menuitem"
         class={styles.infoButton}
         data-testid={props['data-testid']}

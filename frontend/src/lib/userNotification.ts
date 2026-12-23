@@ -34,7 +34,7 @@ export function showUserNotification(notification: UserNotificationContent): voi
       callerOnDismiss?.()
       if (!workerId || !notification.id)
         return
-      void workerPrivate.clearNotification(workerId, { id: notification.id }).catch((err) => {
+      void workerPrivate.clearNotification(workerId, { id: notification.id }).catch((err: unknown) => {
         log.warn('Failed to clear user notification on worker', {
           workerId,
           id: notification.id,

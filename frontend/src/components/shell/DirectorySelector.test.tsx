@@ -230,7 +230,7 @@ describe('DirectorySelector root derivation', () => {
     workerOs.mockReturnValue('windows')
     workerHome.mockReturnValue('C:\\Users\\alice')
     const [dir, setDir] = createSignal('C:\\a')
-    // eslint-disable-next-line solid/reactivity -- renderSelector stores the accessor on the state object the component reads, which IS a tracked scope
+    // oxlint-disable-next-line solid/reactivity -- renderSelector stores the accessor on the state object the component reads, which IS a tracked scope
     renderSelector(dir)
 
     expect(screen.getByTestId('directory-tree')).toHaveAttribute('data-root-path', 'C:\\')

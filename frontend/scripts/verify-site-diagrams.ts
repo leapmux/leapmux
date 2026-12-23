@@ -355,7 +355,7 @@ async function waitForAllCardsRendered(page: Page, expectedCount: number, contex
     },
     expectedCount,
     { timeout: 10_000 },
-  ).catch((err) => {
+  ).catch((err: unknown) => {
     throw new Error(`${contextLabel}: cards did not finish rendering (${expectedCount} expected): ${err instanceof Error
       ? err.message
       : String(err)}`)
@@ -498,9 +498,8 @@ async function waitForSurfaceTransform(
   label: string,
 ): Promise<ParsedTransform> {
   const deadline = Date.now() + TRANSFORM_WAIT_TIMEOUT_MS
-  let latest: ParsedTransform | null = null
   while (true) {
-    latest = await readSurfaceTransform(dialog)
+    const latest = await readSurfaceTransform(dialog)
     if (latest !== null && predicate(latest))
       return latest
     if (Date.now() >= deadline)
@@ -577,7 +576,7 @@ async function loadPageAndMeasurePendingStages(
   await page.route(mermaidRoutePattern, mermaidRouteHandler)
 
   let navError: unknown
-  const navigationSettled = page.goto(url, { waitUntil: 'networkidle' }).catch((err) => {
+  const navigationSettled = page.goto(url, { waitUntil: 'networkidle' }).catch((err: unknown) => {
     navError = err
   })
 
@@ -590,7 +589,7 @@ async function loadPageAndMeasurePendingStages(
       if (stylesheets.length === 0 || !stylesheets.every(link => Boolean(link.sheet)))
         return false
       return document.querySelectorAll('[data-lm-mermaid-card]').length > 0
-    }, undefined, { timeout: 10_000 }).catch((err) => {
+    }, undefined, { timeout: 10_000 }).catch((err: unknown) => {
       throw new Error(`${label}: pending Mermaid cards did not become measurable: ${err instanceof Error
         ? err.message
         : String(err)}`)
@@ -1282,7 +1281,7 @@ async function verifyBrowserTabScene(browser: Browser, baseUrl: string): Promise
         }
         return rows.map(row => row.count)
       })
-      assert(displayedRows.join(',') === rowSizes.join(','), `Browser tab scene (${theme}): expected rows of ${rowSizes}, got ${displayedRows}`)
+      assert(displayedRows.join(',') === rowSizes.join(','), `Browser tab scene (${theme}): expected rows of ${rowSizes.join(',')}, got ${displayedRows.join(',')}`)
     }
     finally {
       await context.close()

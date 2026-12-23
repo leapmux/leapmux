@@ -653,6 +653,8 @@ export async function startDesktopSidecarFixture(
           diagnosticsFromProto(ev.payload.value.diagnostics),
         )
         break
+      default:
+        break
     }
   }
 
@@ -1108,7 +1110,7 @@ export async function startDesktopSidecarFixture(
       XDG_STATE_HOME: join(workDir, '.local', 'state'),
       XDG_CACHE_HOME: join(workDir, '.cache'),
       ...sshtestd.workerEnv,
-      ...(options.extraEnv ?? {}),
+      ...options.extraEnv,
       ...(options.sshAuthSock !== undefined
         ? { SSH_AUTH_SOCK: options.sshAuthSock }
         : { SSH_AUTH_SOCK: undefined }),

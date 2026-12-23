@@ -26,7 +26,7 @@ class MockResizeObserver {
   private cb: ResizeObserverCallback
   constructor(cb: ResizeObserverCallback) {
     this.cb = cb
-    // eslint-disable-next-line ts/no-this-alias
+    // oxlint-disable-next-line typescript/no-this-alias
     lastResizeObserver = this
   }
 

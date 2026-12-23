@@ -2,6 +2,7 @@ import type { Component, JSX } from 'solid-js'
 import type { PathFlavor } from '~/lib/paths'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { Tooltip } from '~/components/common/Tooltip'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { detectFlavor, isAbsolute, tildify, untildify } from '~/lib/paths'
 import * as styles from './PathInput.css'
 
@@ -68,7 +69,7 @@ export const PathInput: Component<PathInputProps> = (props) => {
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.isComposing && !e.repeat && e.keyCode !== 229) {
+    if (e.key === 'Enter' && !e.repeat && !isImeKeyEvent(e)) {
       e.preventDefault()
       submitPath(inputValue())
     }

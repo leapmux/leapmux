@@ -28,7 +28,7 @@ export default async function commandCodeBridge(cmd) {
   let active = false
   let compacting = false
   const credential = Buffer.from(`Bearer ${secret}`, 'utf8')
-  const authorized = request => {
+  const authorized = (request) => {
     const value = request.headers.authorization
     if (typeof value !== 'string')
       return false
@@ -59,27 +59,34 @@ export default async function commandCodeBridge(cmd) {
     Promise.resolve().then(() => cmd.sessions.compact()).then(
       () => reply(response, 200, { completed: true }),
       error => reply(response, 500, { error: error instanceof Error ? error.message : String(error) }),
-    ).finally(() => { compacting = false })
+    ).finally(() => {
+      compacting = false
+    })
   })
   server.requestTimeout = 30_000
   server.headersTimeout = 10_000
   server.maxHeadersCount = 16
   server.maxConnections = 4
-  cmd.on('session_start', () => { active = true })
+  cmd.on('session_start', () => {
+    active = true
+  })
   cmd.on('session_shutdown', () => {
     active = false
     server.close()
     server.closeAllConnections()
   })
   await new Promise((resolve, reject) => {
-    const failed = error => { server.close(); reject(error) }
+    const failed = (error) => {
+      server.close()
+      reject(error)
+    }
     server.once('error', failed)
     server.listen(0, '127.0.0.1', () => {
       server.removeListener('error', failed)
       resolve()
     })
   })
-  server.on('error', error => {
+  server.on('error', (error) => {
     active = false
     process.stderr.write(`The Command Code bridge failed: ${error.message}\n`)
     server.closeAllConnections()

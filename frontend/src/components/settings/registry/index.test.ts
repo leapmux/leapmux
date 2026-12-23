@@ -107,7 +107,7 @@ describe('files.preferredExternalApp binding', () => {
   it('stores an id the contract lists', () => {
     const { fake, binding } = bindPreferredApp()
 
-    binding.set('zed')
+    void binding.set('zed')
 
     expect(fake.setPreferredExternalAppId).toHaveBeenCalledWith('zed')
   })
@@ -115,7 +115,7 @@ describe('files.preferredExternalApp binding', () => {
   it('clears the pin for an empty value', () => {
     const { fake, binding } = bindPreferredApp()
 
-    binding.set('   ')
+    void binding.set('   ')
 
     expect(fake.setPreferredExternalAppId).toHaveBeenCalledWith(undefined)
   })
@@ -123,7 +123,7 @@ describe('files.preferredExternalApp binding', () => {
   it('accepts an id the user padded with spaces', () => {
     const { fake, binding } = bindPreferredApp()
 
-    binding.set('  vscode  ')
+    void binding.set('  vscode  ')
 
     expect(fake.setPreferredExternalAppId).toHaveBeenCalledWith('vscode')
   })
@@ -477,7 +477,7 @@ describe('createBrowserRows bindings', () => {
     expect(theme.overridden!()).toBe(false)
     expect(theme.value()).toBe('system')
     expect(theme.customized!()).toBe(true)
-    theme.set('dark')
+    void theme.set('dark')
     expect(setAccountTheme).toHaveBeenCalledWith('dark')
     void theme.reset!()
     expect(resetTheme).toHaveBeenCalledTimes(1)
@@ -488,7 +488,7 @@ describe('createBrowserRows bindings', () => {
 
     // Override tier: the control edits the browser value.
     expect(theme.overridden!()).toBe(true)
-    theme.set('dark')
+    void theme.set('dark')
     expect(setBrowserTheme).toHaveBeenLastCalledWith('dark')
 
     theme.clearOverride!()
@@ -580,12 +580,12 @@ describe('createBrowserRows bindings', () => {
     const monoFonts = bindings['appearance.monoFonts']
     if (monoFontStack === undefined || monoFonts === undefined)
       throw new Error('missing a mono font binding')
-    monoFontStack.set(['B', 'C'])
+    void monoFontStack.set(['B', 'C'])
     expect(setAccountMonoFonts).toHaveBeenCalledWith({
       enabled: true,
       fonts: ['B', 'C'],
     })
-    monoFonts.set(false)
+    void monoFonts.set(false)
     expect(setAccountMonoFonts).toHaveBeenLastCalledWith({
       enabled: false,
       fonts: ['A'],
@@ -606,7 +606,7 @@ describe('createBrowserRows bindings', () => {
     const overriddenStack = over['appearance.monoFontStack']
     if (overriddenStack === undefined)
       throw new Error('no appearance.monoFontStack binding')
-    overriddenStack.set(['Z'])
+    void overriddenStack.set(['Z'])
     expect(setBrowserMonoFont).toHaveBeenCalledWith({
       enabled: true,
       fonts: ['Z'],
@@ -684,7 +684,7 @@ describe('buildBrowserReset', () => {
   // whole preferences document, and one `storage` event per field.
   it('runs the whole reset inside one browser-preferences batch', () => {
     const decl = browserSettings.find(d => d.id === 'advanced.resetBrowserOverrides')
-    decl!.bind(fake as unknown as PreferencesState).set(null)
+    void decl!.bind(fake as unknown as PreferencesState).set(null)
     expect(fake.batchBrowserPrefWrites).toHaveBeenCalledTimes(1)
     expect(fake.dual.theme.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.expandAgentThoughts.setBrowser).toHaveBeenCalledWith(null)

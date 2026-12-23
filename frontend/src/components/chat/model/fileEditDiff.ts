@@ -134,7 +134,7 @@ export function normalizeStructuredPatchHunks(hunks: unknown): StructuredPatchHu
   for (let i = 0; i < hunks.length; i++) {
     const normalized = normalizeStructuredPatchHunk(hunks[i])
     if (!normalized) {
-      normalizedHunks ??= (hunks.slice(0, i) as StructuredPatchHunk[])
+      normalizedHunks ??= hunks.slice(0, i) as StructuredPatchHunk[]
       continue
     }
     if (normalizedHunks) {

@@ -455,7 +455,7 @@ export function createQuakeTerminalStore(deps: QuakeTerminalDeps) {
       dropEntry(keyId)
       return
     }
-    void resolveTerminal(entry).catch(err => failOpen(keyId, err))
+    void resolveTerminal(entry).catch((err: unknown) => failOpen(keyId, err))
   }
 
   /**

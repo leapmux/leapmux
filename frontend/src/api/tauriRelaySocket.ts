@@ -229,7 +229,7 @@ export class TauriRelayWebSocket {
       if (this.sendFailed)
         return
       return platformBridge.sendChannelMessage(this.wrapperId, data)
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       this.failSend(err)
     })
   }
@@ -315,7 +315,7 @@ export class TauriRelayWebSocket {
     // Go checks this wrapper id, so a successor that already adopted the relay
     // remains untouched. Sending even while a successor only CLAIMS ownership
     // reaps this predecessor if that successor later fails before adoption.
-    platformBridge.closeChannelRelay(this.wrapperId).catch((err) => {
+    platformBridge.closeChannelRelay(this.wrapperId).catch((err: unknown) => {
       log.warn('channel relay close failed; leaving relay for successor adoption', {
         error: String(err),
       })

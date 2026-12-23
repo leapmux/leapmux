@@ -273,7 +273,7 @@ export function createRecordingReader(read: RecordingPageRead, startUnixMs?: num
       const anchor = pageIndexOf(index)
       if (anchor >= 0)
         keepAround(anchor)
-    }).catch(err => log.debug('a recording page did not arrive ahead of playback; the playhead reads it when it gets there', { err }))
+    }).catch((err: unknown) => log.debug('a recording page did not arrive ahead of playback; the playhead reads it when it gets there', { err }))
   }
 
   return { frameAt, prefetchAfter }

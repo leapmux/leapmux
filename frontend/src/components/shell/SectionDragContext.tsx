@@ -1,5 +1,6 @@
+import type { CollisionDetector, DragEvent, DragEventHandler, Draggable, Droppable } from '@thisbeyond/solid-dnd'
 import type { JSX } from 'solid-js'
-import type { Droppable } from './sectionDragUtils'
+import type { DroppableLayout } from './sectionDragUtils'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import { closestCenter, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
 import { createSignal, onCleanup, useContext } from 'solid-js'
@@ -22,10 +23,7 @@ import {
 
 export { SECTION_DRAG_PREFIX, SIDEBAR_ZONE_PREFIX }
 
-type ExternalDragHandler = (event: { draggable: any, droppable: any }) => void
-type ExternalDragStartHandler = (event: { draggable: any }) => void
-type ExternalDragOverHandler = (event: { draggable: any, droppable: any }) => void
-type ExternalOverlayRenderer = (draggable: any) => JSX.Element | null
+type ExternalOverlayRenderer = (draggable: Draggable | null) => JSX.Element | null
 
 export interface DropIndicator {
   /** The section ID being hovered, or `__zone_left__` / `__zone_right__` for sidebar zones. */
@@ -38,11 +36,11 @@ interface SectionDragState {
   /** Current drop indicator position (null when not dragging a section). */
   dropIndicator: () => DropIndicator | null
   /** Add an external drag end handler. Returns a dispose function. */
-  addExternalDragHandler: (handler: ExternalDragHandler) => () => void
+  addExternalDragHandler: (handler: DragEventHandler) => () => void
   /** Add an external drag start handler. Returns a dispose function. */
-  addExternalDragStartHandler: (handler: ExternalDragStartHandler) => () => void
+  addExternalDragStartHandler: (handler: DragEventHandler) => () => void
   /** Add an external drag over handler. Returns a dispose function. */
-  addExternalDragOverHandler: (handler: ExternalDragOverHandler) => () => void
+  addExternalDragOverHandler: (handler: DragEventHandler) => () => void
   /** Add an external drag overlay renderer. Returns a dispose function. */
   addExternalOverlayRenderer: (renderer: ExternalOverlayRenderer) => () => void
 }
@@ -85,9 +83,9 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
       return a.targetSectionId === b.targetSectionId && a.position === b.position
     },
   })
-  const externalHandlers: ExternalDragHandler[] = []
-  const externalStartHandlers: ExternalDragStartHandler[] = []
-  const externalOverHandlers: ExternalDragOverHandler[] = []
+  const externalHandlers: DragEventHandler[] = []
+  const externalStartHandlers: DragEventHandler[] = []
+  const externalOverHandlers: DragEventHandler[] = []
   const externalRenderers: ExternalOverlayRenderer[] = []
 
   function addToArray<T>(arr: T[], item: T): () => void {
@@ -111,7 +109,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   // The current droppable target (set by handleDragOver).
   // Used by the pointermove handler for proximity-based indicator visibility.
   let currentDropTarget: {
-    droppable: any
+    droppable: Droppable
     targetSectionId: string
     /** Zone targets use X-bounds check only; section targets use full proximity. */
     isZone: boolean
@@ -124,7 +122,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
    * This avoids mis-hits when the element center is offset from the cursor
    * during cross-sidebar drags.
    */
-  function collisionDetector(draggable: any, droppables: any[], context: any) {
+  const collisionDetector: CollisionDetector = (draggable, droppables, context) => {
     const dragId = String(draggable?.id ?? '')
 
     if (dragId.startsWith(SECTION_DRAG_PREFIX)) {
@@ -140,7 +138,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     }
 
     if (dragId.startsWith('ws-')) {
-      const filtered = droppables.filter((d: any) => {
+      const filtered = droppables.filter((d) => {
         const id = String(d.id)
         return id.startsWith('ws-') || id.startsWith('section-')
       })
@@ -165,7 +163,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
             return tabBar
         }
       }
-      const filtered = droppables.filter((d: any) => {
+      const filtered = droppables.filter((d) => {
         const id = String(d.id)
         return !id.startsWith(SECTION_DRAG_PREFIX)
           && !id.startsWith(SIDEBAR_ZONE_PREFIX)
@@ -180,7 +178,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   }
 
   /** Check if the cursor is within the proximity zone of the drop indicator line. */
-  function isNearIndicator(droppableLayout: any, position: 'before' | 'after'): boolean {
+  function isNearIndicator(droppableLayout: DroppableLayout, position: 'before' | 'after'): boolean {
     if (lastPointerY === null || lastPointerX === null)
       return false
     return isNearIndicatorFn(droppableLayout, position, lastPointerX, lastPointerY)
@@ -235,7 +233,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     }
   }
 
-  const handleDragStart = ({ draggable }: any) => {
+  const handleDragStart = ({ draggable }: DragEvent) => {
     if (!draggable)
       return
     dragCancelled = false
@@ -258,13 +256,13 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     document.removeEventListener('pointermove', onPointerMove, true)
   })
 
-  const handleDragOver = ({ draggable, droppable }: any) => {
+  const handleDragOver = ({ draggable, droppable }: DragEvent) => {
     if (!draggable || !droppable) {
       currentDropTarget = null
       setDropIndicator(null)
       if (draggable && !String(draggable.id).startsWith(SECTION_DRAG_PREFIX)) {
         for (const handler of externalOverHandlers)
-          handler({ draggable, droppable })
+          handler({ draggable, droppable: droppable ?? null })
       }
       return
     }
@@ -318,9 +316,8 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     }
   }
 
-  const handleDragEnd = ({ draggable, droppable }: any) => {
-    if (dragCancelled)
-      droppable = null
+  const handleDragEnd = ({ draggable, droppable: released }: DragEvent) => {
+    const droppable = dragCancelled ? null : released
     const dragId = String(draggable?.id ?? '')
     const lastIndicator = dropIndicator()
 
@@ -446,7 +443,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
       setDraggedSectionId(null)
       if (draggable) {
         for (const handler of externalHandlers)
-          handler({ draggable, droppable })
+          handler({ draggable, droppable: droppable ?? null })
       }
     }
   }
@@ -466,7 +463,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
         onDragStart={handleDragStart}
         onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
-        collisionDetector={collisionDetector as any}
+        collisionDetector={collisionDetector}
       >
         {/* The stock upstream sensor plus the guards this app needs (see
             ./guardedPointerSensor.ts): presses inside embedded UI (rename
@@ -482,7 +479,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
         <GuardedPointerSensor onCancel={() => { dragCancelled = true }} />
         {props.children}
         <DragOverlay class={dragOverlayAboveFloating}>
-          {(draggable: any) => {
+          {(draggable) => {
             if (!draggable)
               return <></>
             const id = String(draggable.id)

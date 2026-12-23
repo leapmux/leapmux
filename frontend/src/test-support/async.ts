@@ -37,7 +37,7 @@ export function settle(): Promise<void> {
  */
 export function inRoot(body: (dispose: () => void) => Promise<void>): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    createRoot(async (dispose) => {
+    void createRoot(async (dispose) => {
       try {
         await body(dispose)
         dispose()

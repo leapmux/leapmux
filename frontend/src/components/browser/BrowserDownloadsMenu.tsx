@@ -80,7 +80,7 @@ export const BrowserDownloadsMenu: Component<BrowserDownloadsMenuProps> = (props
         if (savedPath && prefs.revealAfterDownload())
           void platformBridge.revealInFileManager(savedPath)
       })
-      .catch(err => showWarnToast(`Cannot save ${download.fileName}`, err))
+      .catch((err: unknown) => showWarnToast(`Cannot save ${download.fileName}`, err))
       .finally(() => setSaving(undefined))
   }
 

@@ -1369,7 +1369,7 @@ export const COPILOT_TOOL_READERS: ToolCallSpecReaderTable<CopilotToolFacts> = {
  * Generic over the kind, which keeps `kind` and the specification one
  * correlated pair. The caller's `ToolKind` satisfies the parameter member by member,
  * so no assertion stands between the table and the result --
- * the assertion ban in `eslint.config.ts` refuses exactly that assertion.
+ * `chat-pipeline/no-forbidden-assertion` refuses exactly that assertion.
  */
 function copilotSpecFor<K extends ToolKind>(facts: CopilotToolFacts, kind: K): { [P in K]: ToolCallSpecVariant<P> }[K] {
   return readToolCallSpec(COPILOT_TOOL_READERS, kind, facts)

@@ -6,7 +6,7 @@ import { createStableContext } from '~/lib/createStableContext'
 const TunnelContext = createStableContext<TunnelStore>('context/TunnelContext')
 
 export const TunnelProvider: ParentComponent<{ store: TunnelStore }> = (props) => {
-  // eslint-disable-next-line solid/reactivity -- store is a stable object, not a reactive primitive
+  // oxlint-disable-next-line solid/reactivity -- store is a stable object, not a reactive primitive
   const store = props.store
   return (
     <TunnelContext.Provider value={store}>

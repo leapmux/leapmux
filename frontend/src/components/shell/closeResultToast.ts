@@ -45,6 +45,9 @@ export function worktreeRemovalToast(
       // worktree adopted between inspect and confirm is tracked-and-in-use,
       // not "untracked".
       return 'Worktree still in use elsewhere'
+    case WorktreeRemovalOutcome.UNSPECIFIED:
+    case undefined:
+      break
   }
   if (!result) {
     // The close returned no definitive outcome: its RPC was rejected, there

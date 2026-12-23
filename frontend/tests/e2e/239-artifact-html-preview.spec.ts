@@ -239,7 +239,6 @@ async function runQueue(page: Page, reader: Locator) {
 }
 
 const test = base.extend({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires a fixture argument.
   agentWorkingDir: async ({}, use) => {
     const directory = createTestDirectory('html-preview-')
     initGitRepo(directory)

@@ -383,9 +383,9 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // the worktrees and all three selections along with a still-valid pick.
   createEffect(on(() => [props.workerId, props.selectedPath] as const, () => {
     batch(() => {
-      branchFetcher.run(null)
-      worktreeFetcher.run(null)
-      workingTreeFetcher.run(null)
+      void branchFetcher.run(null)
+      void worktreeFetcher.run(null)
+      void workingTreeFetcher.run(null)
       setWorkingTreeState({ kind: 'unrequested' })
       setInternalBranches([])
       setWorktrees([])
@@ -449,11 +449,11 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     if (!ready)
       return
     if (dirtyWarningCopy(mode) !== null && workingTreeState().kind !== 'known' && !workingTreeFetcher.loading())
-      fetchWorkingTree()
+      void fetchWorkingTree()
     if (modeNeedsBranches(mode) && !props.preloadedBranches && branches().length === 0)
-      fetchBranches()
+      void fetchBranches()
     if (modeNeedsWorktrees(mode) && worktrees().length === 0)
-      fetchWorktrees()
+      void fetchWorktrees()
   }))
 
   // Re-fetch branches/worktrees when the refresh button is clicked.

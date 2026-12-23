@@ -36,7 +36,7 @@ export function writeFileAtomically(path: string, content: string, io: StateFile
       io.rmSync(draft, { force: true })
     }
     catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'The state file write and its draft cleanup failed.')
+      throw new AggregateError([error, cleanupError], 'The state file write and its draft cleanup failed.', { cause: cleanupError })
     }
     throw error
   }

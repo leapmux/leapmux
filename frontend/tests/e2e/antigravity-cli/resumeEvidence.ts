@@ -148,7 +148,7 @@ export async function exerciseAntigravityResumeWithEvidence(
       })
     }
     catch (captureFailure) {
-      throw new AggregateError([failure, captureFailure], 'The native resume scenario and its evidence capture failed.')
+      throw new AggregateError([failure, captureFailure], 'The native resume scenario and its evidence capture failed.', { cause: captureFailure })
     }
     throw failure
   }

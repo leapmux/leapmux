@@ -717,9 +717,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   }))
 
   // Expose addFiles for external callers (e.g. ChatDropZone).
-  // eslint-disable-next-line solid/reactivity -- one-time ref registration, addFilesWhenReady is stable
+  // oxlint-disable-next-line solid/reactivity -- one-time ref registration, addFilesWhenReady is stable
   props.addFilesRef?.(addFilesWhenReady)
-  // eslint-disable-next-line solid/reactivity -- one-time ref registration, handler is stable
+  // oxlint-disable-next-line solid/reactivity -- one-time ref registration, handler is stable
   props.addDropDataTransferRef?.(addDropDataTransferWhenReady)
 
   const branchGitView = createMemo(() => {
@@ -843,6 +843,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       as="card"
       trigger={triggerProps => (
         <button
+          type="button"
           class={styles.infoTrigger}
           data-testid="agent-info-trigger"
           {...triggerProps}
@@ -1257,6 +1258,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                           ariaLabel
                         >
                           <button
+                            type="button"
                             class={actionButtonClass(true)}
                             onMouseDown={keepFocusOnPress}
                             onClick={handleInterruptClick}

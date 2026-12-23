@@ -459,8 +459,8 @@ describe('useTabOperations', () => {
                 workerId: 'w-1',
                 workingDir: '/tmp',
               })
-          open()
-          open()
+          void open()
+          void open()
           await flush()
           const type = kind === 'file'
             ? TabType.FILE
@@ -486,7 +486,7 @@ describe('useTabOperations', () => {
           const { ops, view, layoutStore } = setup()
           mockRegisterTabPayload.mockReturnValueOnce(persisted.promise)
           if (kind === 'file') {
-            ops.handleFileOpen('/tmp/unplaced.go')
+            void ops.handleFileOpen('/tmp/unplaced.go')
           }
           else {
             ops.handleChatImageOpen({
@@ -529,7 +529,7 @@ describe('useTabOperations', () => {
             getActiveWorkspaceId: () => activeWorkspace,
           })
           mockRegisterTabPayload.mockReturnValueOnce(persisted.promise)
-          ops.handleFileOpen('/tmp/workspace-changed.go')
+          void ops.handleFileOpen('/tmp/workspace-changed.go')
           activeWorkspace = 'ws-other'
           persisted.resolve({})
           await settle()
@@ -549,11 +549,11 @@ describe('useTabOperations', () => {
         try {
           const { ops, view } = setup()
           mockRegisterTabPayload.mockRejectedValueOnce(new Error('registration failed'))
-          ops.handleFileOpen('/tmp/retry.go')
+          void ops.handleFileOpen('/tmp/retry.go')
           await settle()
           expect(view.all().some(t => t.type === TabType.FILE)).toBe(false)
           expect(mockShowWarnToast).toHaveBeenCalled()
-          ops.handleFileOpen('/tmp/retry.go')
+          void ops.handleFileOpen('/tmp/retry.go')
           await settle()
           expect(view.all().filter(t => t.type === TabType.FILE)).toHaveLength(1)
           expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
@@ -973,7 +973,7 @@ describe('useTabOperations', () => {
       await createRoot(async (dispose) => {
         try {
           const { ops } = setup()
-          ops.handleFileOpen('/tmp/nested/myfile.go')
+          void ops.handleFileOpen('/tmp/nested/myfile.go')
           // Allow the fire-and-forget E2EE call to dispatch.
           await Promise.resolve()
           expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
@@ -1301,7 +1301,7 @@ describe('useTabOperations', () => {
             workingDir: '/tmp',
             gitToplevel: '/tmp',
           })
-          ops.handleFileOpen('/tmp/myfile.go')
+          void ops.handleFileOpen('/tmp/myfile.go')
           await flush()
           const opened = view.forWorkspace('ws-test').find(t => t.type === TabType.FILE)
           expect(opened).toMatchObject({
@@ -1324,7 +1324,7 @@ describe('useTabOperations', () => {
         try {
           const { ops, view } = setup(DEFAULT_SCROLL_STATE, () => true, { unbootstrapped: true })
 
-          ops.handleFileOpen('/tmp/orphan.go')
+          void ops.handleFileOpen('/tmp/orphan.go')
           await Promise.resolve()
 
           // The seeded agent tabs are outside this workspace's tree; the
@@ -1768,7 +1768,7 @@ describe('useTabOperations', () => {
       await createRoot(async (dispose) => {
         try {
           const { ops, view } = setup()
-          ops.handleFileOpen('/tmp/staged.go', 'staged')
+          void ops.handleFileOpen('/tmp/staged.go', 'staged')
           await flush()
           const opened = view.forWorkspace('ws-test').find(t => t.type === TabType.FILE)
           expect(opened).toMatchObject({
@@ -2042,7 +2042,7 @@ describe('useTabOperations', () => {
         try {
           mockRegisterTabPayload.mockImplementationOnce(() => Promise.reject(new Error('e2ee failure')))
           const { view, ops } = setup()
-          ops.handleFileOpen('/tmp/myfile.go')
+          void ops.handleFileOpen('/tmp/myfile.go')
           expect(view.all().some(t => t.type === TabType.FILE)).toBe(false)
           await settle()
           expect(view.all().some(t => t.type === TabType.FILE)).toBe(false)
@@ -3744,7 +3744,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { view, ops, handleAgentClose, handleTerminalClose } = setup()
       const agent = view.getById(TabType.AGENT, 'agent-a')!
 
-      ops.closeTabWithAction(agent, REMOVE_REVIEWED)
+      void ops.closeTabWithAction(agent, REMOVE_REVIEWED)
 
       expect(handleAgentClose).toHaveBeenCalledTimes(1)
       expect(handleAgentClose).toHaveBeenCalledWith('agent-a', REMOVE_REVIEWED)
@@ -3768,7 +3768,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { view, ops, handleAgentClose } = setup()
       const agent = view.getById(TabType.AGENT, 'agent-a')!
 
-      ops.closeTabWithAction(agent, REMOVE_REVIEWED)
+      void ops.closeTabWithAction(agent, REMOVE_REVIEWED)
 
       expect(handleAgentClose).toHaveBeenCalledTimes(1)
       expect(ops.closingTabKeys().has(`${TabType.AGENT}:agent-a`)).toBe(false)
@@ -3782,7 +3782,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       addTerminal('term-1')
       const term = view.getById(TabType.TERMINAL, 'term-1')!
 
-      ops.closeTabWithAction(term, KEEP_WORKTREE)
+      void ops.closeTabWithAction(term, KEEP_WORKTREE)
 
       expect(handleTerminalClose).toHaveBeenCalledTimes(1)
       expect(handleTerminalClose).toHaveBeenCalledWith('term-1', KEEP_WORKTREE)
@@ -3804,7 +3804,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       addFile('f1', '/x')
       const file = view.getById(TabType.FILE, 'f1')!
 
-      ops.closeTabWithAction(file, REMOVE_REVIEWED)
+      void ops.closeTabWithAction(file, REMOVE_REVIEWED)
 
       expect(handleAgentClose).not.toHaveBeenCalled()
       expect(handleTerminalClose).not.toHaveBeenCalled()
@@ -3887,7 +3887,7 @@ describe('useTabOperations.closeTabWithAction', () => {
         const tab = view.getById(TabType.AGENT, 'agent-float')!
         emitRemoveTab(TabType.AGENT, 'agent-float')
 
-        ops.closeTabWithAction(tab, REMOVE_REVIEWED)
+        void ops.closeTabWithAction(tab, REMOVE_REVIEWED)
 
         expect(floatingWindowStore.state.windows).toHaveLength(0)
         expect(floatingWindowStore.getWindow(windowId)).toBeNull()
@@ -3910,7 +3910,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       emitRemoveTab(TabType.AGENT, 'agent-a')
       layoutStore.setFocusedTile(homeTileId)
 
-      ops.closeTabWithAction(closed, REMOVE_REVIEWED)
+      void ops.closeTabWithAction(closed, REMOVE_REVIEWED)
 
       expect(layoutStore.focusedTileId()).toBe(otherTileId)
       dispose()
@@ -5190,7 +5190,7 @@ describe('useTabOperations.closeTabWithAction', () => {
     await createRoot(async (dispose) => {
       const { ops, tab, handleAgentClose } = setupCross(TabType.AGENT, 'agent-cross')
 
-      ops.closeTabWithAction(tab, KEEP_WORKTREE)
+      void ops.closeTabWithAction(tab, KEEP_WORKTREE)
 
       expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', KEEP_WORKTREE)
       expect(mockCloseTab).not.toHaveBeenCalled()
@@ -5202,7 +5202,7 @@ describe('useTabOperations.closeTabWithAction', () => {
     await createRoot(async (dispose) => {
       const { ops, tab, handleTerminalClose } = setupCross(TabType.TERMINAL, 'term-cross')
 
-      ops.closeTabWithAction(tab, REMOVE_REVIEWED)
+      void ops.closeTabWithAction(tab, REMOVE_REVIEWED)
 
       expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', REMOVE_REVIEWED)
       expect(mockCloseTab).not.toHaveBeenCalled()
@@ -5215,7 +5215,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { ops, tab, view, handleAgentClose, handleTerminalClose }
         = setupCross(TabType.FILE, 'file-cross', { filePath: '/repo/x.md' })
 
-      ops.closeTabWithAction(tab, KEEP_WORKTREE)
+      void ops.closeTabWithAction(tab, KEEP_WORKTREE)
 
       expect(handleAgentClose).not.toHaveBeenCalled()
       expect(handleTerminalClose).not.toHaveBeenCalled()
@@ -5381,7 +5381,7 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         addFile('file-nav-1', '/repo/a.md')
         publisher.presentation(TabType.FILE, 'file-nav-1', { fileViewMode: TabFileViewMode.UNIFIED_DIFF })
 
-        ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
+        void ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
         expect(mockRegisterTabPayload).not.toHaveBeenCalled()
         expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(1)
         const first = metadata.get('file-nav-1')?.fileTarget
@@ -5397,10 +5397,10 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
           },
         }))
 
-        ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'bar' })
+        void ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'bar' })
         expect(metadata.get('file-nav-1')?.fileTarget).toEqual({ fragment: 'bar', nonce: 2 })
 
-        ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
+        void ops.handleFileOpen('/repo/a.md', undefined, { workerId: 'w-1', workingDir: '/repo' }, { fragment: 'foo' })
         expect(metadata.get('file-nav-1')?.fileTarget).toEqual({ fragment: 'foo', nonce: 3 })
         expect(mockRegisterTabPayload).not.toHaveBeenCalled()
       }
@@ -5417,8 +5417,8 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         const { ops, view, metadata } = setup()
         mockRegisterTabPayload.mockReturnValueOnce(persisted.promise)
 
-        ops.handleFileOpen('/repo/a.md', 'changed')
-        ops.handleFileOpen('/repo/a.md', undefined, undefined, { fragment: 'bar' })
+        void ops.handleFileOpen('/repo/a.md', 'changed')
+        void ops.handleFileOpen('/repo/a.md', undefined, undefined, { fragment: 'bar' })
         await Promise.resolve()
         expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
 
@@ -5452,20 +5452,20 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         const { ops, metadata } = setup(DEFAULT_SCROLL_STATE, () => true, { creation })
 
         let current = true
-        ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'first' })
+        void ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'first' })
         capturedOnCommitted?.({
           tab: { tabId: 'tab-b' },
         }, () => current)
         expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'first', nonce: 1 })
 
         // Second click arrives after onCommitted but before Hub CRDT completion settles.
-        ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'second' })
+        void ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'second' })
         expect(creation.registerPayload).toHaveBeenCalledTimes(1)
         expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'second', nonce: 2 })
 
         // Once isCurrent() flips false (e.g. account/lifetime change), a later click must NOT patch the stale tab.
         current = false
-        ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'stale' })
+        void ops.handleFileOpen('/repo/b.md', undefined, undefined, { fragment: 'stale' })
         expect(creation.registerPayload).toHaveBeenCalledTimes(1)
         expect(metadata.get('tab-b')?.fileTarget).toEqual({ fragment: 'second', nonce: 2 })
 
@@ -5486,11 +5486,11 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         const { ops, view, metadata } = setup()
         mockRegisterTabPayload.mockRejectedValueOnce(new ChannelError('transport', 'channel temporarily closed'))
 
-        ops.handleFileOpen('/repo/retry-frag.md', undefined, undefined, { fragment: 'first' })
+        void ops.handleFileOpen('/repo/retry-frag.md', undefined, undefined, { fragment: 'first' })
         await settle()
         expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(0)
 
-        ops.handleFileOpen('/repo/retry-frag.md', undefined, undefined, { fragment: 'second' })
+        void ops.handleFileOpen('/repo/retry-frag.md', undefined, undefined, { fragment: 'second' })
         await settle()
 
         const files = view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)
@@ -5509,11 +5509,11 @@ describe('useTabOperations handleFileOpen navigation targets', () => {
         const { ops, view, metadata } = setup()
         mockRegisterTabPayload.mockRejectedValueOnce(new ChannelError('transport', 'temporary drop'))
 
-        ops.handleFileOpen('/repo/plain-after-fail.md', undefined, undefined, { fragment: 'stale' })
+        void ops.handleFileOpen('/repo/plain-after-fail.md', undefined, undefined, { fragment: 'stale' })
         await settle()
         expect(view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)).toHaveLength(0)
 
-        ops.handleFileOpen('/repo/plain-after-fail.md')
+        void ops.handleFileOpen('/repo/plain-after-fail.md')
         await settle()
 
         const files = view.forWorkspace('ws-test').filter(t => t.type === TabType.FILE)

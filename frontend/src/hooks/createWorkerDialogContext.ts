@@ -339,7 +339,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
       if (w.id === workerId())
         continue
       if (shouldPrefetchOnline(w.id))
-        workerInfoStore.fetchWorkerInfo(w.id)
+        void workerInfoStore.fetchWorkerInfo(w.id)
     }
   }
 

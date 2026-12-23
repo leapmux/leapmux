@@ -334,7 +334,7 @@ describe('ChatImageViewer', () => {
     })
     expect(second.getAttribute('src')).toMatch(/^blob:/)
     expect(createObjectURL).toHaveBeenCalledOnce()
-    expect((createObjectURL.mock.calls[0]?.[0] as Blob).type).toBe('image/jpeg')
+    expect((createObjectURL.mock.calls[0]![0] as Blob).type).toBe('image/jpeg')
     createObjectURL.mockRestore()
   })
 })

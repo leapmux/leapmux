@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { parseBunLock } from './renovate-lockfile-versions.mjs'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -123,5 +124,18 @@ describe('frontend dependency installation', () => {
     expect(existsSync(rootMarker), normal.stdout + normal.stderr).toBe(true)
     expect(readFileSync(rootMarker, 'utf8')).toBe('yes')
     expect(readFileSync(dependencyMarker, 'utf8')).toBe('yes')
+  })
+})
+
+describe('the packages of the linter', () => {
+  it('locks no ESLint, which the plugins of oxlint declare as a peer', () => {
+    // Bun installs a peer that no package marks as optional. A new plugin, or an update of one,
+    // can therefore bring ESLint and its packages back without a line in package.json.
+    const { packages } = parseBunLock(readFileSync(join(root, 'frontend/bun.lock'), 'utf8'))
+    expect(Object.keys(packages)).toContain('oxlint')
+    expect(
+      Object.keys(packages).filter(name => name === 'eslint' || name.endsWith('/eslint') || name.startsWith('@eslint/')),
+      'Mark the peer as optional under `packageExtensions` in frontend/package.json.',
+    ).toEqual([])
   })
 })

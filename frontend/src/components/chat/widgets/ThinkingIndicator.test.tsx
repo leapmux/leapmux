@@ -315,7 +315,7 @@ describe('thinking indicator chips', () => {
   }) {
     // Separate the goal fields to construct GoalSurface below.
     // Read the plain fixture once rather than forwarding those fields as component props.
-    // eslint-disable-next-line solid/reactivity -- The fixture is a plain object. Read it once.
+    // oxlint-disable-next-line solid/reactivity -- The fixture is a plain object. Read it once.
     const { goal, goalProgress, goalActions, onGoalAction, goalSupported, ...rest } = props
     globalThis.requestAnimationFrame = (() => 0) as typeof globalThis.requestAnimationFrame
     try {

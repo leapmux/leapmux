@@ -1,6 +1,6 @@
 import type { Theme } from '@pierre/highlights/core'
 import type { Element, ElementContent, Root, RootContent } from 'hast'
-import type { Code, Content, Definition, FootnoteDefinition, Root as MdastRoot, Table } from 'mdast'
+import type { Code, Definition, FootnoteDefinition, Root as MdastRoot, RootContent as MdastRootContent, Table } from 'mdast'
 import type { Processor } from 'unified'
 import type { VFile } from 'vfile'
 import type {
@@ -162,7 +162,7 @@ function documentFromFile(file: unknown): RenderedMarkdown {
     if (anchors !== undefined) {
       return {
         kind: 'html',
-        html: String(file),
+        html: (file as VFile).toString(),
         anchors,
       }
     }
@@ -203,7 +203,7 @@ function toSlideSegments(doc: RenderedMarkdown): readonly MarkdownSlideSegment[]
   return out
 }
 
-function createRichSlotWrapper(slotId: string, token: string, children: Content[]): Content {
+function createRichSlotWrapper(slotId: string, token: string, children: MdastRootContent[]): MdastRootContent {
   return {
     type: 'richBlockSlot',
     data: {
@@ -214,7 +214,7 @@ function createRichSlotWrapper(slotId: string, token: string, children: Content[
       },
     },
     children,
-  } as unknown as Content
+  } as unknown as MdastRootContent
 }
 
 /**
@@ -952,6 +952,7 @@ function rehypeDetailsIds() {
   }
 }
 
+// oxlint-disable-next-line typescript/no-explicit-any -- only the hast tree matters here, and `Processor` is invariant in its other trees
 function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeline: P) {
   return pipeline
     .use(rehypeBlockRemoteImages)

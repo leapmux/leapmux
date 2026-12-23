@@ -847,8 +847,8 @@ describe('emitters', () => {
 
   it('quotes strings as Go and TS both accept', () => {
     expect(emitGoHeaders(HEADERS)).toContain('"Leapmux-Elevation-Required"')
-    // The TypeScript emitter uses JSON.stringify. It produces the double quotes
-    // that the ESLint rules require for generated string literals.
+    // The TypeScript emitter uses JSON.stringify, which writes double quotes. The lint ignores
+    // the generated files.
     expect(emitTsHeaders(HEADERS)).toContain('"Leapmux-Elevation-Required"')
   })
 
@@ -907,9 +907,9 @@ describe('emitters', () => {
 
   it('emits the chat history limits for Go and TypeScript', () => {
     const go = emitGoChatHistory(CHAT_HISTORY)
-    expect(go).toMatch(/^\s*MessagePageLimit += 50$/mu)
-    expect(go).toMatch(/^\s*CatchUpGapLimit += 100$/mu)
-    expect(go).toMatch(/^\s*RetainedMessageLimit += 1200$/mu)
+    expect(go).toMatch(/^[ \t]*MessagePageLimit += 50$/mu)
+    expect(go).toMatch(/^[ \t]*CatchUpGapLimit += 100$/mu)
+    expect(go).toMatch(/^[ \t]*RetainedMessageLimit += 1200$/mu)
     const ts = emitTsChatHistory(CHAT_HISTORY)
     expect(ts).toContain('MESSAGE_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('CATCH_UP_GAP_LIMIT = 100n')

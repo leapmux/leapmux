@@ -275,7 +275,7 @@ test.describe('attachment support', () => {
     // Check the current user turn before checking the attachment reset.
     const step = await sendScriptedTurn(page, modelScript, { prompt: 'look at this', answer: 'The attachment turn completed.' })
     const request = await modelScript.requestAt(step)
-    const userTurn = nativeModelConversationTurns(request).filter(turn => turn.role === 'user').at(-1)
+    const userTurn = nativeModelConversationTurns(request).findLast(turn => turn.role === 'user')
     expect(userTurn?.text).toContain('look at this')
     await expect(userBubbles(page).filter({ hasText: 'look at this' }).first()).toBeVisible()
 

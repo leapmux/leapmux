@@ -45,7 +45,7 @@ interface VerificationResendControlProps {
 export const VerificationResendControl: Component<VerificationResendControlProps> = (props) => {
   // The hook result is a stable bag of functions and signals, not a reactive
   // value the component must track: reading props.resend once is the intent.
-  // eslint-disable-next-line solid/reactivity -- stable hook bag
+  // oxlint-disable-next-line solid/reactivity -- stable hook bag
   const r = props.resend
   return (
     <>

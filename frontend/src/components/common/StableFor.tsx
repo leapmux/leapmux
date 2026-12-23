@@ -46,7 +46,7 @@ export function StableFor<T>(props: StableForProps<T>): JSX.Element {
   // Created before the effect, because the effect's first run places the first items into it.
   const container = (<div style={{ display: 'contents' }} />) as HTMLDivElement
   const nodes = mapArray(() => props.each, (item) => {
-    // eslint-disable-next-line solid/reactivity -- a render function, read once for each item, as <For> reads its children
+    // oxlint-disable-next-line solid/reactivity -- a render function, read once for each item, as <For> reads its children
     const node = props.children(item)
     if (!(node instanceof Element))
       throw new TypeError('StableFor renders one element for each item.')

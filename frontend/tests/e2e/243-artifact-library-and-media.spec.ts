@@ -106,7 +106,6 @@ interface ArtifactListing {
 }
 
 const test = base.extend<{ agentWorkingDir: string }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires a fixture argument.
   agentWorkingDir: async ({}, use) => {
     const directory = createTestDirectory('artifact-library-media-')
     initGitRepo(directory)

@@ -173,7 +173,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
       closePopover()
       return
     }
-    props.onChange?.({
+    void props.onChange?.({
       sets: { [props.groupId]: value },
     })
     closePopover()

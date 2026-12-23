@@ -6,7 +6,7 @@ import { TOOL_KINDS } from '~/components/chat/model/toolKind'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import { importedNames } from '~/test-support/typescriptImports'
 
-// The STRUCTURE guard for the three-layer chat pipeline. `eslint.config.ts`
+// The STRUCTURE guard for the three-layer chat pipeline. `oxlint/webApp.ts`
 // states what a layer may import, draw and assert; this file states what its
 // files ARE: which modules exist, what they are called, and that every
 // exception the linter config carves out stays pinned to a path that exists.
@@ -69,7 +69,7 @@ const PROVIDER_CLASSIFIERS: Readonly<Record<string, string | null>> = {
 }
 
 /**
- * The assertion types the ESLint selector refuses, by the name the selector reads.
+ * The assertion types that `chat-pipeline/no-forbidden-assertion` refuses, by their names.
  *
  * Each one re-pairs a kind with a payload, a request or a result; the renderers
  * read those fields with no guard, so the row throws rather than draws. The
@@ -305,7 +305,7 @@ describe('the chat render pipeline holds the structure its guards assume', () =>
   /**
    * No provider keeps a `renderers/` directory.
    *
-   * Layer 1 returns model and never draws -- the ESLint JSX ban enforces that on
+   * Layer 1 returns model and never draws -- `leapmux/no-provider-markup` enforces that on
    * the markup itself. Four providers once carried a `renderers/` directory from
    * before the pipeline closed, holding modules that answer `TurnEnd` and
    * `NotificationEntry`. Those read the provider's own bytes, so they are
@@ -431,12 +431,12 @@ describe('the chat render pipeline holds the structure its guards assume', () =>
       matches: name => (name.endsWith('.ts') || name.endsWith('.tsx')) && !name.endsWith('.d.ts'),
     }).map(file => posixRelative(srcRoot, file)))
     const stale = PROVIDER_COMPARISON_ALLOWED.filter(entry => !present.has(entry))
-    expect(stale, 'Delete the entry in `eslint.config.ts`, or repoint it at the module that replaced it.').toEqual([])
+    expect(stale, 'Delete the entry in `PROVIDER_COMPARISON_ALLOWED`, or repoint it at the module that replaced it.').toEqual([])
   })
 
   it('keeps the model builder to the single assertion its check earns', () => {
     const builder = join(CHAT_DIR, MODEL_BUILDER)
-    expect(existsSync(builder), `\`${MODEL_BUILDER}\` is the one file the assertion ban exempts; the ESLint config entry is stale without it.`).toBe(true)
+    expect(existsSync(builder), `\`${MODEL_BUILDER}\` is the one file the assertion ban exempts; the exemption in \`oxlint/chatPipelinePlugin.ts\` is stale without it.`).toBe(true)
     const found = assertionsTo(readFileSync(builder, 'utf8'), FORBIDDEN_ASSERTION_TYPES)
     expect(found.map(entry => `${MODEL_BUILDER}:${entry.line} asserts to ${entry.type}`)).toHaveLength(1)
   })

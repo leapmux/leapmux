@@ -328,6 +328,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       trigger={triggerProps => (
         <Tooltip text={props.settingsLoading ? 'Applying a settings change…' : 'Add, Settings, and More'} ariaLabel>
           <button
+            type="button"
             class={styles.plusButton}
             data-testid="composer-plus-trigger"
             {...triggerProps}
@@ -420,6 +421,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
                 info={{ ...props.workingTree, isWorktree: branch().isWorktree, name: branch().name }}
               >
                 <button
+                  type="button"
                   role="menuitem"
                   class={menuSubTrigger}
                   data-testid="composer-plus-branch"
@@ -442,6 +444,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
           <DropdownMenu
             trigger={triggerProps => (
               <button
+                type="button"
                 role="menuitem"
                 class={menuSubTrigger}
                 data-testid="composer-agent-info"
@@ -466,6 +469,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       <Show when={openStoredSecrets()}>
         {open => (
           <button
+            type="button"
             role="menuitem"
             data-testid="composer-stored-secrets"
             onClick={() => open()()}
@@ -488,6 +492,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
         <For each={permissionActions()}>
           {action => (
             <button
+              type="button"
               role="menuitem"
               data-testid={action.testId}
               disabled={!props.onSettingChange || !!props.disabledReason || !permissionActionAvailable(action)
@@ -560,6 +565,7 @@ function PlusGroupSubmenu(props: {
       popoverTestId={`composer-group-${props.groupId}-popover`}
       trigger={(triggerProps, view) => (
         <button
+          type="button"
           role="menuitem"
           class={menuSubTrigger}
           data-testid={`composer-group-${props.groupId}`}

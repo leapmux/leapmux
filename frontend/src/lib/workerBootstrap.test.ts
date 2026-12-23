@@ -189,7 +189,7 @@ describe('bootstrapModuleWorker', () => {
     expect(await ready).toBe(false)
     expect(onLoadFailure).toHaveBeenCalledTimes(1)
     expect(onLoadFailure.mock.calls[0]?.[0]).toBeInstanceOf(MessageEvent)
-    expect((onLoadFailure.mock.calls[0]?.[0] as MessageEvent).data).toEqual({ id: 'req_sync' })
+    expect((onLoadFailure.mock.calls[0]![0] as MessageEvent).data).toEqual({ id: 'req_sync' })
     expect(onLoadFailure.mock.calls[0]?.[1]).toBe(failure)
   })
 

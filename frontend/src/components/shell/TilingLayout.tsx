@@ -98,7 +98,7 @@ interface GridRendererProps extends TilingCallbacks {
  * explicit undefined — when handed down to the nested renderers.
  */
 function threadCallbacks(props: TilingCallbacks): TilingCallbacks {
-  /* eslint-disable solid/reactivity -- every caller spreads this inside JSX, where Solid wraps the expression in a lazy mergeProps getter, so these reads stay tracked. */
+  /* oxlint-disable solid/reactivity -- every caller spreads this inside JSX, where Solid wraps the expression in a lazy mergeProps getter, so these reads stay tracked. */
   return {
     renderTile: props.renderTile,
     ...(props.onRatioChange === undefined
@@ -108,7 +108,7 @@ function threadCallbacks(props: TilingCallbacks): TilingCallbacks {
       ? {}
       : { onGridRatiosChange: props.onGridRatiosChange }),
   }
-  /* eslint-enable solid/reactivity */
+  /* oxlint-enable solid/reactivity */
 }
 
 export const TilingLayout: Component<TilingLayoutProps> = (props) => {
@@ -211,7 +211,7 @@ function SplitRenderer(props: SplitRendererProps): JSX.Element {
       const onRatioChange = props.onRatioChange
       if (!onRatioChange)
         return null
-      // eslint-disable-next-line solid/reactivity -- the split id identifies this tile for the drag that is starting; it is fixed for the component instance
+      // oxlint-disable-next-line solid/reactivity -- the split id identifies this tile for the drag that is starting; it is fixed for the component instance
       const splitId = s().id
       return final => onRatioChange(splitId, final)
     },
@@ -322,7 +322,7 @@ function GridRenderer(props: GridRendererProps): JSX.Element {
       const onGridRatiosChange = props.onGridRatiosChange
       if (!onGridRatiosChange)
         return null
-      // eslint-disable-next-line solid/reactivity -- the grid id identifies this tile for the drag that is starting; it is fixed for the component instance
+      // oxlint-disable-next-line solid/reactivity -- the grid id identifies this tile for the drag that is starting; it is fixed for the component instance
       const gridId = g().id
       return final => onGridRatiosChange(gridId, which, final)
     },

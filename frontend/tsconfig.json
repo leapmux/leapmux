@@ -32,6 +32,6 @@
   },
   // resolve.tsconfigPaths enables aliases only for importers in this include list.
   // Include configuration and setup files so their aliases resolve before any test loads.
-  // Co-located helper tests belong to Vitest. tsconfig.e2e.json owns the adjacent Playwright specs.
-  "include": ["src", "vite.config.ts", "playwright.config*.ts", "vitest*.ts", "eslint/**/*.ts", "scripts/**/*.ts", "tests/e2e/**/*.test.ts"]
+  // Co-located helper tests belong to Vitest. tests/e2e/tsconfig.json owns the adjacent Playwright specs.
+  "include": ["src", "*.ts", "oxlint/**/*.ts", "scripts/**/*.ts", "scripts/**/*.tsx", "tests/e2e/**/*.test.ts"]
 }

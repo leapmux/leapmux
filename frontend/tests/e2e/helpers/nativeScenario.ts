@@ -294,7 +294,7 @@ export async function nativeToolOutcome(
 
 /** Read the last queued native request body. Keep fallback and rule requests separate. */
 export function nativeLastStepBody(requests: readonly MockModelRequestRecord[]): Record<string, unknown> {
-  const last = requests.filter(request => request.stepIndex !== undefined).at(-1)
+  const last = requests.findLast(request => request.stepIndex !== undefined)
   if (!last || !isObject(last.body))
     throw new Error('The script contains no valid queued model request body.')
   return { ...last.body }

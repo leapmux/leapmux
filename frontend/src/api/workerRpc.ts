@@ -132,12 +132,16 @@ export interface TunnelKeyApproval {
 }
 
 export class TunnelKeyApprovalExpiredError extends Error {
+  override readonly name = 'TunnelKeyApprovalExpiredError'
+
   constructor() {
     super('The approved Worker key changed or was removed. Verify the Worker key again.')
   }
 }
 
 export class TunnelKeyPinMissingError extends Error {
+  override readonly name = 'TunnelKeyPinMissingError'
+
   constructor() {
     super('The approved Worker key was removed. Trust the Worker again.')
     this.name = 'TunnelKeyPinMissingError'

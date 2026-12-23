@@ -212,7 +212,7 @@ describe('runWithTimeout', () => {
   it.skipIf(process.platform === 'win32')('completes the deadline even when a detached descendant retains an output pipe', async () => {
     const fixture = await exitedProcessTree(true)
     let completed = false
-    fixture.running.then(() => {
+    void fixture.running.then(() => {
       completed = true
     })
     try {

@@ -98,7 +98,7 @@ export const SshAuthDialogHost: Component = () => {
     void platformBridge.respondSshAuthPrompt({
       promptId: prompt.promptId,
       cancelled: true,
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       log.warn('failed to cancel SSH auth prompt', err)
     })
   }
@@ -133,7 +133,7 @@ export const SshAuthDialogHost: Component = () => {
           }
           unlisteners.push(stop)
         })
-        .catch((err) => {
+        .catch((err: unknown) => {
           log.warn(`failed to subscribe to ${label}`, err)
         })
     }

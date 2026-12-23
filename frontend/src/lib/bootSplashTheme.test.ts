@@ -163,7 +163,7 @@ describe('bootThemeScript', () => {
       removeEventListener: () => {},
       dispatchEvent: () => false,
     }))
-    // eslint-disable-next-line no-new-func -- evaluate the same string the document ships
+    // oxlint-disable-next-line typescript/no-implied-eval -- evaluate the same string the document ships
     new Function(bootThemeScript())()
   }
 
@@ -268,7 +268,7 @@ describe('bootFailureWatchdogScript', () => {
   }
 
   function runWatchdog(): void {
-    // eslint-disable-next-line no-new-func -- evaluate the same string the document ships
+    // oxlint-disable-next-line typescript/no-implied-eval -- evaluate the same string the document ships
     new Function(bootFailureWatchdogScript())()
   }
 
@@ -551,7 +551,7 @@ describe('boot phase checklist', () => {
   it('advances to loading-bundles the moment the document is parsed, and reads no storage', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem')
 
-    // eslint-disable-next-line no-new-func -- evaluate the same string the document ships
+    // oxlint-disable-next-line typescript/no-implied-eval -- evaluate the same string the document ships
     new Function(bootPhaseScript())()
 
     expect(document.documentElement.getAttribute(BOOT_SPLASH_PHASE_ATTRIBUTE)).toBe('loading-bundles')

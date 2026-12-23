@@ -102,7 +102,7 @@ export const IconButton: Component<IconButtonProps> = (props) => {
         class={classes()}
         style={local.style}
         disabled={isDisabled()}
-        // eslint-disable-next-line solid/reactivity -- native event binding; onClick identity doesn't change at runtime
+        // oxlint-disable-next-line solid/reactivity -- native event binding; onClick identity doesn't change at runtime
         onClick={local.onClick}
         {...rest}
       >

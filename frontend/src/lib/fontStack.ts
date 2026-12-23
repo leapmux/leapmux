@@ -42,7 +42,7 @@ export function buildFontFamily(fonts: string[]): string {
   return fonts
     .map(f => `"${f
       .replace(/["\\]/g, '\\$&')
-      // eslint-disable-next-line no-control-regex
+      // oxlint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001F\u007F]/g, c => `\\${c.codePointAt(0)!.toString(16)} `)}"`)
     .join(', ')
 }

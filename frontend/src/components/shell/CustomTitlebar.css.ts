@@ -25,7 +25,7 @@ export const dragRegion = style({
   justifyContent: 'center',
   paddingInline: 'var(--space-2)',
   WebkitAppRegion: 'drag',
-} as any)
+})
 
 export const titleText = style([
   clippedText,
@@ -38,7 +38,7 @@ export const titleText = style([
     fontWeight: 'var(--font-bold)',
     letterSpacing: '0.02em',
     color: 'var(--muted-foreground)',
-  } as any,
+  },
 ])
 
 export const windowControls = style({

@@ -41,7 +41,7 @@ export const WorkspaceCenterFallback: Component<WorkspaceCenterFallbackProps> = 
                   title="Couldn't load this workspace"
                   error="The workspace's state never arrived. Check your connection to the Hub, then retry or reload."
                 />
-                <button class="outline" onClick={() => window.location.reload()}>
+                <button type="button" class="outline" onClick={() => window.location.reload()}>
                   <span class={styles.emptyTileActionContent}><span>Reload</span></span>
                 </button>
               </div>
@@ -51,7 +51,7 @@ export const WorkspaceCenterFallback: Component<WorkspaceCenterFallbackProps> = 
                 <>
                   <Show when={!props.bootstrapTimedOut}><span role="status">Workspace created. Waiting for its layout.</span></Show>
                   <Show when={retry().error()}>{message => <span role="alert">{message()}</span>}</Show>
-                  <button class="outline" disabled={retry().busy()} onClick={() => void retry().run()}>Retry Load</button>
+                  <button type="button" class="outline" disabled={retry().busy()} onClick={() => void retry().run()}>Retry Load</button>
                 </>
               )}
             </Show>

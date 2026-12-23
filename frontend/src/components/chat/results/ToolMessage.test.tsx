@@ -18,7 +18,7 @@ import { deferred, settle } from '~/test-support/async'
 import { classSelector } from '~/test-support/composedClass'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testImageActions } from '~/test-support/imageActions'
-import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
+import { diagramsAfterFirstShowsSource } from '~/test-support/markdownTestHelpers'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { nativeOutputPathsPrecedePreview } from '../../../../tests/e2e/helpers/nativeToolOutputFilePaths'
 import { toolUseHeader, toolUseTitle, toolUseTitleExpanded } from '../toolStyles.css'
@@ -754,7 +754,7 @@ describe('the result side of a paired tool span (ToolMessage)', () => {
     ))
     await settleWorkerReplies()
 
-    assertIsolatedMermaidCards(container)
+    expect(diagramsAfterFirstShowsSource(container)).toEqual([false, true])
   })
 })
 

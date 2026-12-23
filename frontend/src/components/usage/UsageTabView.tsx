@@ -194,7 +194,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     let start: Date
     let end: Date
     let granularity: 'day' | 'hour' = 'day'
-    let days = 30
+    let days: number
 
     if (preset === 'today') {
       start = startOfToday
@@ -374,7 +374,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     }).then((result) => {
       if (!controller.signal.aborted)
         setOverview(result)
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (!controller.signal.aborted)
         showWarnToast('Failed to query usage overview', err)
     }).finally(() => {
@@ -432,7 +432,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
       setSessions(res.sessions)
       setSessionCursors(res.nextCursorByWorker)
       setSessionsHasMore(res.hasMore)
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (!controller.signal.aborted)
         showWarnToast('Failed to load usage sessions', err)
     }).finally(() => {

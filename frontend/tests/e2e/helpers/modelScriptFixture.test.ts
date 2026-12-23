@@ -203,7 +203,7 @@ describe('startModelScript', () => {
           ],
         }),
         signal: controller.signal,
-      }).then(() => null, error => error)
+      }).then(() => null, (error: unknown) => error)
       await script.waitForGate('native-cancelled-response')
       controller.abort()
       await pending

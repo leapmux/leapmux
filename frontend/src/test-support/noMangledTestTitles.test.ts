@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 
-// Test-name guard: `test/prefer-lowercase-title` (from the antfu ESLint config)
+// Test-name guard: `vitest/prefer-lowercase-title` (in `oxlint/shared.ts`)
 // rejects a CASE title that starts with a capital, and its `--fix` lowercases
 // character 0 and nothing else. A title that opens with a name which must keep
 // its capital therefore comes back misspelled -- `DEFAULT_MONO_FONT_FAMILY`
@@ -13,7 +13,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 // across the suite before anyone noticed, because each one reads as a plausible
 // identifier at a glance and the fix leaves the file lint-clean.
 //
-// A `describe` is exempt from that rule now (see `eslint.config.ts`), because a
+// A `describe` is exempt from that rule now (see `oxlint/shared.ts`), because a
 // suite identifies the SYMBOL under test and must be able to spell it. Both signatures
 // below still cover describe titles: the rule is off, and the damage it already
 // did is not.
@@ -28,11 +28,11 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 // a lowercase run with no uppercase second letter to catch. See the block above
 // `findFlattenedTitles`.
 //
-// It covers `tests/e2e/` as well as `src/`. The ESLint rule does not run on
+// It covers `tests/e2e/` as well as `src/`. The lint rule does not run on
 // Playwright specs at all, so a mangled title copied into one would otherwise
 // have nothing checking it.
 //
-// Written as a test rather than a custom ESLint rule for the same reason
+// Written as a test rather than a custom lint rule for the same reason
 // `noMirroredUnitTests.test.ts` and `noControlBytesInSource.test.ts` are: it
 // runs in the `bun run test` everyone already runs, it needs no plugin
 // scaffolding, and it reports every offender in one message.

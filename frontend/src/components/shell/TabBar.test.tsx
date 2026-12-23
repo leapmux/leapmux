@@ -1615,7 +1615,7 @@ describe('tabBar mobile variant', () => {
     // The close handler drops the row the way the real store does, so the
     // prop shrinks from inside the event. Passing the ACCESSOR (not a read)
     // lets the harness prop re-derive per tick; the rule cannot see that.
-    // eslint-disable-next-line solid/reactivity -- accessor passed, never read here
+    // oxlint-disable-next-line solid/reactivity -- accessor passed, never read here
     renderMobileTabBar(tabs, `${TabType.AGENT}:a1`, {
       onClose: () => { setTabs([]) },
     })

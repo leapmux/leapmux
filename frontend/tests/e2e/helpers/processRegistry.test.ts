@@ -124,7 +124,7 @@ describe('test process registry', () => {
     vi.useFakeTimers()
     record('123')
     vi.spyOn(process, 'kill').mockReturnValue(true)
-    const result = stopTrackedProcesses(root).then(() => null, error => error)
+    const result = stopTrackedProcesses(root).then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(await result).toBeInstanceOf(AggregateError)
     expect(existsSync(join(root, 'processes', '123'))).toBe(true)

@@ -149,7 +149,7 @@ describe('chat hidden premeasure rendering', () => {
       installControllableResizeObserver()
       const [pending, setPending] = createSignal(true)
       const onMeasure = vi.fn()
-      // eslint-disable-next-line solid/reactivity -- the scope reads the accessor inside its own memo
+      // oxlint-disable-next-line solid/reactivity -- the scope reads the accessor inside its own memo
       const renderBubble = vi.fn((_entry: ClassifiedEntry, readiness: RenderReadiness) => {
         readiness.track(pending)
         return <div data-testid="bubble">body</div>
@@ -238,6 +238,7 @@ describe('chat hidden premeasure rendering', () => {
           contentWidthPx={400}
           renderBubble={() => (
             <div data-testid="bubble">
+              {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- the row holds an empty media element */}
               <video />
               <img alt="settled" />
             </div>
