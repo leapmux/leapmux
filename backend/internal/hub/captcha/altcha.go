@@ -1,9 +1,11 @@
 package captcha
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -25,6 +27,27 @@ var deriveKeyFuncs = map[string]altcha.DeriveKeyFunc{
 	"PBKDF2/SHA-512": altcha.DeriveKeyPBKDF2(),
 	"SCRYPT":         altcha.DeriveKeyScrypt(),
 	"ARGON2ID":       altcha.DeriveKeyArgon2id(),
+}
+
+// derivationSlots limits how many ALTCHA key derivations run at once in this process:
+// one for each CPU.
+//
+// A wrong solution does not use up its challenge, so a caller without an account can
+// start one derivation with each request until the challenge expires. One ARGON2ID
+// derivation holds 64 MiB by default and at most 128 MiB, so a burst would otherwise
+// make the hub allocate gigabytes. The limit costs no throughput, because a derivation
+// is CPU work alone. password.hashSlots is the same limit for the password hashes.
+var derivationSlots = make(chan struct{}, runtime.GOMAXPROCS(0))
+
+// takeDerivationSlot waits for a slot and returns the function that frees it. It fails
+// when ctx ends first.
+func takeDerivationSlot(ctx context.Context) (release func(), err error) {
+	select {
+	case derivationSlots <- struct{}{}:
+		return func() { <-derivationSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // SupportedAltchaAlgorithms lists every ALTCHA algorithm the hub can

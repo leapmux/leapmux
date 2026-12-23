@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
 	"github.com/stretchr/testify/assert"
@@ -172,4 +173,36 @@ func TestManagerAltchaSaltStoreFailures(t *testing.T) {
 			assert.ErrorIs(t, e.m.Verify(t.Context(), "login", payload), ErrVerificationFailed)
 		})
 	}
+}
+
+// One derivation can hold 128 MiB, so a burst of submissions must wait for a slot instead
+// of allocating the memory of all of them at once.
+func TestAltchaDerivationWaitsForASlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		original := derivationSlots
+		defer func() { derivationSlots = original }()
+		derivationSlots = make(chan struct{}, 1)
+
+		e := newTestManager(t, false)
+		applyTestAltchaSettings(t, e, cheapAltchaSettings)
+		challenge, err := e.m.AltchaChallengeJSON(t.Context())
+		require.NoError(t, err)
+		payload := solveChallenge(t, challenge)
+
+		derivationSlots <- struct{}{}
+		var finished bool
+		var verifyErr error
+		go func() {
+			verifyErr = e.m.Verify(t.Context(), "login", payload)
+			finished = true
+		}()
+		synctest.Wait()
+		require.False(t, finished, "every slot is taken, so the derivation must wait")
+
+		<-derivationSlots
+		synctest.Wait()
+		require.True(t, finished, "a free slot must let the derivation run")
+		require.NoError(t, verifyErr)
+		assert.Empty(t, derivationSlots, "a finished derivation must free its slot")
+	})
 }

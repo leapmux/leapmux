@@ -266,6 +266,11 @@ func (m *Manager) verifyAltcha(ctx context.Context, res *resolvedConfig, payload
 			if used, err := m.st.AltchaSalts().HasAltchaSalt(ctx, params.Salt); err == nil && used {
 				return nil, ErrVerificationFailed
 			}
+			release, err := takeDerivationSlot(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
 			return deriveKey(params, salt, password)
 		},
 	})
