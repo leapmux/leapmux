@@ -13,12 +13,15 @@ const ROOT = resolve(import.meta.dirname, '..')
 const README = readFileSync(resolve(ROOT, 'README.md'), 'utf8')
 const CHECKLIST = JSON.parse(readFileSync(resolve(ROOT, 'frontend/tests/e2e/feature-matrix/checklist.json'), 'utf8'))
 
-/** The agents of the README grid, in its order. */
+/**
+ * The agents of the README grid, in its order. An icon with a dark version sits in a `<picture>`, and
+ * provider-dark-icons.test.mjs checks the dark file.
+ */
 function readmeAgents() {
   const start = README.indexOf('## Supported Agents')
   const section = README.slice(start, README.indexOf('</p>', start))
   return Array.from(
-    section.matchAll(/<a href="([^"]+)"><img src="([^"]+)" width="64" height="64" alt="([^"]+)" title="([^"]+)"><\/a>/g),
+    section.matchAll(/<a href="([^"]+)">(?:<picture><source [^>]+>)?<img src="([^"]+)" width="64" height="64" alt="([^"]+)" title="([^"]+)">(?:<\/picture>)?<\/a>/g),
     ([, url, icon, alt, title]) => ({ url, icon, alt, title }),
   )
 }

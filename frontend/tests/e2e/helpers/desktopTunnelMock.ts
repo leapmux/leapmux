@@ -28,6 +28,8 @@ export interface DesktopTunnelBackendOptions {
   tunnelsChangedEvent: string
   /** The port of the first tunnel that asks for port 0 (`MOCK_EPHEMERAL_PORT_BASE`). */
   ephemeralPortBase: number
+  /** Whether the shell reports a window that can show what is behind it. */
+  seeThroughWindow: boolean
 }
 
 /** The record of the mock's native side, and the controls that a spec uses to change it. */
@@ -59,7 +61,7 @@ export interface DesktopTunnelWindow {
  * through `options`.
  */
 export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions, target: DesktopTunnelWindow = window as unknown as DesktopTunnelWindow): void {
-  const { expectedUserId, localWorkerId, workerKeysHexLength, tunnelsChangedEvent, ephemeralPortBase } = options
+  const { expectedUserId, localWorkerId, workerKeysHexLength, tunnelsChangedEvent, ephemeralPortBase, seeThroughWindow } = options
   const owned: Array<{ expectedUserId: string, info: TunnelInfo }> = []
   let epochNumber = 1
   let localWorkerEpoch = 1
@@ -214,6 +216,7 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
             systemPermissions: true,
             localSolo: false,
             sshInteractiveAuth: true,
+            seeThroughWindow,
           },
         })
       default:
@@ -228,6 +231,8 @@ export interface DesktopTunnelMockOptions {
   expectedUserId: string
   /** The Worker that the shell reports as its running local Worker. Omit it, or pass an empty ID, for a shell that runs none. */
   localWorkerId?: string
+  /** Whether the shell reports a window that can show what is behind it. Off by default. */
+  seeThroughWindow?: boolean
 }
 
 /**
@@ -245,6 +250,7 @@ export async function installDesktopTunnelMock(page: Page, options: DesktopTunne
     workerKeysHexLength: WORKER_KEYS_HEX_LENGTH,
     tunnelsChangedEvent: TAURI_EVENT_TUNNELS_CHANGED,
     ephemeralPortBase: MOCK_EPHEMERAL_PORT_BASE,
+    seeThroughWindow: options.seeThroughWindow ?? false,
   } satisfies DesktopTunnelBackendOptions)
 }
 

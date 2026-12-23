@@ -705,6 +705,7 @@ export async function startDesktopSidecarFixture(
             systemPermissions: true,
             localSolo: !distributed,
             sshInteractiveAuth: true,
+            seeThroughWindow: false,
           },
         }
       case 'get_startup_info':

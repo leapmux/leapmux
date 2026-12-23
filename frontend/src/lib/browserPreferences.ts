@@ -101,6 +101,8 @@ export interface BrowserPreferences {
   terminalFontSize?: number
   /** Device override of the account's terminal background opacity (0.05-1). */
   terminalBackgroundOpacity?: number
+  /** Device override of the account's see-through terminals setting. */
+  terminalSeeThrough?: boolean
   terminalRenderer?: TerminalRendererPreference
   /**
    * Whole-object browser override of the account `ui_fonts` tier

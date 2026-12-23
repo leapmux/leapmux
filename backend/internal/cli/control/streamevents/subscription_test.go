@@ -2469,6 +2469,8 @@ func TestClipTerminalOutput_PreservesReplayCompleteOnPartialOverlap(t *testing.T
 				ReplayComplete:   true,
 				ScreenEpoch:      "epoch-1",
 				GeometryRevision: 3,
+				Cols:             80,
+				Rows:             24,
 			}},
 		}
 
@@ -2483,6 +2485,8 @@ func TestClipTerminalOutput_PreservesReplayCompleteOnPartialOverlap(t *testing.T
 		assert.False(t, data.GetIsSnapshot())
 		assert.Equal(t, "epoch-1", data.GetScreenEpoch())
 		assert.Equal(t, uint64(3), data.GetGeometryRevision())
+		assert.Equal(t, uint32(80), data.GetCols())
+		assert.Equal(t, uint32(24), data.GetRows())
 	})
 
 	t.Run("partial overlap keeps ReplayComplete false when unset", func(t *testing.T) {

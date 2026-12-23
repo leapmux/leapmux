@@ -1,7 +1,8 @@
 {{- /*
-  Render a provider SVG icon with automatic dark-mode contrast synthesis.
-  Monochrome dark fills/strokes and two-tone OpenCode icons receive a
-  generated dark SVG variant swapped via CSS (.dark).
+  Render a provider SVG icon. An icon that a dark page would hide has a dark
+  version in icons/agents/dark/, which CSS (.dark) swaps in. The script
+  scripts/provider-dark-icons.mjs writes these files, and the README shows
+  them too.
 
   Params (dict):
     provider: provider map from checklist.json (requires id, icon, label)
@@ -22,26 +23,8 @@
 {{- $assetPath := strings.TrimPrefix "/" $provider.icon -}}
 {{- $lightURL := $assetPath | relURL -}}
 {{- $darkIcon := "" -}}
-{{- with resources.Get $assetPath -}}
-  {{- $svg := .Content -}}
-  {{- $darkSvg := $svg -}}
-  {{- $darkSvg = replace $darkSvg `fill="#24292f"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `fill="#24292e"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `stroke="#24292e"` `stroke="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `fill="#1a1a1a"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `fill="#10151f"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `fill="#000"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `fill="#000000"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `fill="currentColor"` `fill="#bebbb7"` -}}
-  {{- $darkSvg = replace $darkSvg `stroke="currentColor"` `stroke="#bebbb7"` -}}
-  {{- if and (strings.Contains $darkSvg `fill="#CFCECD"`) (strings.Contains $darkSvg `fill="#656363"`) -}}
-    {{- $darkSvg = replace $darkSvg `fill="#CFCECD"` `fill="#4B4646"` -}}
-    {{- $darkSvg = replace $darkSvg `fill="#656363"` `fill="#F1ECEC"` -}}
-  {{- end -}}
-  {{- if ne $darkSvg $svg -}}
-    {{- $darkRes := resources.FromString (printf "icons/agents/dark/%s.svg" $provider.id) $darkSvg -}}
-    {{- $darkIcon = $darkRes.RelPermalink -}}
-  {{- end -}}
+{{- with resources.Get (replace $assetPath "icons/agents/" "icons/agents/dark/") -}}
+  {{- $darkIcon = .RelPermalink -}}
 {{- end -}}
 {{- if $darkIcon -}}
 <img class="lm-theme-light" src="{{ $lightURL }}" width="{{ $size }}" height="{{ $size }}" alt="{{ $alt }}"{{ if $lazy }} loading="lazy"{{ end }} decoding="async">

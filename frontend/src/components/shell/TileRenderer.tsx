@@ -80,6 +80,7 @@ import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { bindNewTabActions } from '~/components/workspace/workspaceStartActions'
+import { usePreferences } from '~/context/PreferencesContext'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -88,6 +89,7 @@ import { createStableKeys } from '~/lib/keyedRows'
 import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
+import { canSeeThroughWindow, holdPageSeeThrough } from '~/lib/seeThroughWindow'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
@@ -294,6 +296,7 @@ interface TileRendererOpts {
 
 export function createTileRenderer(opts: TileRendererOpts) {
   const landmarkLabels = opts.landmarkLabels ?? createLandmarkLabelCache()
+  const preferences = usePreferences()
   const {
     view,
     metadata,
@@ -2581,6 +2584,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // Memoise the per-tile lookup so each prop re-evaluation reuses one cached
     // projection per tile.
     const activeTab = createMemo(() => getActiveTabForTile(tileId))
+    // A terminal in a floating window shows the workspace behind that window.
+    // One in the main area shows what is behind the whole app, so the page
+    // background must open with the tile.
+    const showsTerminal = createMemo(() => activeTab()?.type === TabType.TERMINAL)
+    const seesThroughWindow = createMemo(() => showsTerminal()
+      && getWindowIdForTile(tileId) === null
+      && canSeeThroughWindow()
+      && preferences.terminalSeeThrough())
+    createEffect(() => {
+      if (seesThroughWindow())
+        onCleanup(holdPageSeeThrough())
+    })
     // The tile-level affordance IS the per-tab one applied to the active tab, so
     // the two surfaces cannot drift.
     const pop = createMemo<TilePopAction | undefined>(() => {
@@ -2612,7 +2627,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         tabBar={tabBar}
         onFocus={() => activateTile(tileId)}
         pop={pop()}
-        transparentContent={getWindowIdForTile(tileId) !== null && activeTab()?.type === TabType.TERMINAL}
+        transparentContent={seesThroughWindow() || (showsTerminal() && getWindowIdForTile(tileId) !== null)}
       >
         {renderTileContent(tileId)}
       </Tile>

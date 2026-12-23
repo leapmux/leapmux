@@ -68,6 +68,18 @@ globalStyle('html, body, #app', {
   overflow: 'hidden',
 })
 
+// The page background opens while a terminal tab shows what is behind the
+// window of LeapMux Desktop; `~/lib/seeThroughWindow` sets the attribute.
+//
+// Both elements, because a page paints the background of either one across the
+// whole window. `[data-theme]` is there for its specificity alone: the inline
+// boot stylesheet paints both elements through `html[data-theme="X"] body`,
+// which is (0,1,2), so `html[data-see-through] body` ties with it and the
+// order of the two stylesheets decides.
+globalStyle('html[data-theme][data-see-through], html[data-theme][data-see-through] body', {
+  background: 'transparent',
+})
+
 // iOS Safari viewport lock.
 //
 //  1. `position: fixed` + `height: var(--vvh, 100dvh)` ties the body to

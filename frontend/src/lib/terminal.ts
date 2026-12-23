@@ -1,6 +1,7 @@
 import type { ITheme } from '@xterm/xterm'
 import type { BrowserPreferences, TerminalRendererPreference } from './browserPreferences'
 import type { TerminalImeHandle } from './terminalIme'
+import type { TerminalResizer, TerminalSize } from './terminalResizer'
 import type { UntrustedLinkConfirm } from './untrustedLinks'
 import type {
   ResolvedThemeMode,
@@ -24,7 +25,10 @@ import { FONT_LOAD_MAX_RETRIES, fontLoadRetryDelayMs, fontVariantAvailable, font
 import { DEFAULT_MONO_FONT_FAMILY } from './fontStack'
 import { createLogger } from './logger'
 import { sleep } from './sleep'
+import { matchWebglCellBackground } from './terminalCellBackground'
 import { readTerminalLinkLabel } from './terminalLinkLabel'
+import { correctReflow } from './terminalReflow'
+import { createTerminalResizer } from './terminalResizer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink } from './untrustedLinks'
 
@@ -98,10 +102,11 @@ export interface TerminalInstance {
    * is otherwise never refreshed with live data.
    */
   serializeAddon: SerializeAddon
-  /** The latest snapshot that xterm still needs to parse. */
-  pendingSnapshotReplay?: symbol
-  /** When true, the view suppresses keyboard input and automatic xterm replies. */
-  readonly suppressInput: boolean
+  /**
+   * Whether xterm parses replayed output now. `onTerminalInput` drops the
+   * automatic replies of xterm to that output.
+   */
+  replaying: boolean
   /**
    * Whether this terminal is allowed to use the WebGL renderer at all
    * (renderer preference resolves to 'webgl'). When false the terminal stays
@@ -131,6 +136,12 @@ export interface TerminalInstance {
    * mount is the only one that can supply a live one.
    */
   setConfirmLink: (confirm: UntrustedLinkConfirm) => void
+  /**
+   * Moves the terminal to a new size together with its shell. Live output passes
+   * through it too. The instance owns it, because a size can still be on its way
+   * when a view remounts.
+   */
+  resizer: TerminalResizer
   /** Send raw input data to the PTY backing this terminal. */
   sendInput?: (data: Uint8Array) => void
   /**
@@ -265,7 +276,13 @@ type CompleteTerminalTheme = ITheme & {
 const terminalThemeCache = new Map<string, CompleteTerminalTheme>()
 
 /**
- * The background an xterm paints when the SURFACE BEHIND IT owns the colour.
+ * The background an xterm paints when the SURFACE BEHIND IT owns the colour:
+ * `backgroundHex` at zero alpha.
+ *
+ * It keeps the RGB of the palette, because xterm reads the RGB and ignores the
+ * alpha in three places: the reply to a program that asks for the background,
+ * the report of a dark or a light scheme, and the text colour of an inverse
+ * cell.
  *
  * Eight-digit hex, and it has to be: xterm parses `#rrggbbaa` and a
  * COMMA-separated `rgba()` directly, and falls through to a canvas probe for
@@ -273,7 +290,9 @@ const terminalThemeCache = new Map<string, CompleteTerminalTheme>()
  * leaving an opaque default with nothing logged. `transparent`,
  * `rgb(0 0 0 / 0)` and `color-mix(...)` all take that path.
  */
-const TRANSPARENT_TERMINAL_BACKGROUND = '#00000000'
+function transparentTerminalBackground(backgroundHex: string): string {
+  return `${backgroundHex}00`
+}
 
 export function terminalThemeFor(
   name: string,
@@ -319,7 +338,7 @@ export function terminalThemeFor(
   const built: CompleteTerminalTheme = {
     ...resolved.terminal,
     background: transparentBackground
-      ? TRANSPARENT_TERMINAL_BACKGROUND
+      ? transparentTerminalBackground(backgroundHex)
       : backgroundHex,
     foreground: paletteColorToHex(resolved.palette['--foreground']!),
     cursor: primaryHex,
@@ -330,6 +349,9 @@ export function terminalThemeFor(
     selectionInactiveBackground: mode === 'dark'
       ? mixOklab(backgroundHex, primaryHex, 72)
       : mixOklab(backgroundHex, primaryHex, 82),
+    // xterm draws the left border of its overview ruler whenever the ruler is
+    // on, and no option turns it off. The default colour is white.
+    overviewRulerBorder: '#00000000',
   }
   terminalThemeCache.set(cacheKey, built)
   return built
@@ -380,10 +402,13 @@ export function resolveTerminalTheme(
  * states the delta-range contract in the type — a delta's range is
  * [endOffset - data.length, endOffset) — where a boolean flag and two
  * adjacent same-typed offsets left it to a doc comment.
+ *
+ * `replayed` tells a catch-up delta from live output. A snapshot is always
+ * replayed output.
  */
 export type TerminalDataPayload
   = | { kind: 'snapshot', data: Uint8Array, endOffset: number, onParsed?: () => void }
-    | { kind: 'delta', data: Uint8Array, endOffset: number, currentOffset: number, onParsed?: () => void }
+    | { kind: 'delta', data: Uint8Array, endOffset: number, currentOffset: number, replayed: boolean, ptySize: TerminalSize, onParsed?: () => void }
 
 /**
  * Apply a TerminalData event (or an initial snapshot from ListTerminals)
@@ -408,27 +433,25 @@ export type TerminalDataPayload
  *   writes as-is and the next snapshot rebuilds the screen. The returned
  *   cursor is `max(currentOffset, endOffset)` so out-of-order duplicates
  *   can't rewind it.
+ *
+ * xterm answers the queries inside a snapshot or a replayed delta as it parses
+ * them. `onTerminalInput` drops those replies.
  */
 export function applyTerminalData(instance: TerminalInstance, payload: TerminalDataPayload): number {
   if (payload.kind === 'snapshot') {
     // xterm resets synchronously but parses writes asynchronously. Queue the
     // reset behind earlier writes, or they can append a second copy of the
     // saved screen. Queue the snapshot now so later deltas cannot pass it.
-    const replay = Symbol('terminal snapshot replay')
-    instance.pendingSnapshotReplay = replay
-    instance.terminal.write(new Uint8Array(), () => {
+    writeReplay(instance, payload.data, () => {
       instance.terminal.reset()
       delete instance.lastParsedOffset
-    })
-    instance.terminal.write(payload.data, () => {
+    }, () => {
       instance.lastParsedOffset = payload.endOffset
-      if (instance.pendingSnapshotReplay === replay)
-        delete instance.pendingSnapshotReplay
       payload.onParsed?.()
     })
     return payload.endOffset
   }
-  const { data, endOffset, currentOffset, onParsed } = payload
+  const { data, endOffset, currentOffset, replayed, ptySize, onParsed } = payload
   const deltaStart = endOffset - data.byteLength
   const unrendered = currentOffset > deltaStart
     ? data.subarray(currentOffset - deltaStart)
@@ -438,11 +461,66 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
     return Math.max(currentOffset, endOffset)
   }
   const cursor = Math.max(currentOffset, endOffset)
-  instance.terminal.write(unrendered, () => {
+  const parsed = () => {
     instance.lastParsedOffset = cursor
     onParsed?.()
-  })
+  }
+  if (replayed)
+    writeReplay(instance, unrendered, undefined, parsed)
+  else
+    instance.resizer.write(unrendered, ptySize, parsed)
   return cursor
+}
+
+/**
+ * Write replayed output, and mark the instance while xterm parses it.
+ *
+ * xterm runs its queue in order and calls back after each write, so the empty
+ * write marks the start behind every earlier write. A live write that waits in
+ * the queue keeps its replies.
+ */
+function writeReplay(
+  instance: TerminalInstance,
+  data: Uint8Array,
+  onStart: (() => void) | undefined,
+  onParsed: () => void,
+): void {
+  instance.terminal.write(new Uint8Array(), () => {
+    instance.replaying = true
+    onStart?.()
+  })
+  instance.terminal.write(data, () => {
+    instance.replaying = false
+    onParsed()
+  })
+}
+
+/**
+ * Subscribe to the data that xterm sends to the PTY: what the user produces,
+ * and the automatic replies to the queries in live output.
+ *
+ * It drops an automatic reply to replayed output. The program that sent the
+ * query can have given up or exited while the terminal was hidden, and the
+ * shell then reads the reply as typed text. Nothing tells whether a program
+ * still waits. One that does falls back when its wait ends, as it does in a
+ * terminal that never answers.
+ *
+ * Input of the user always passes, because xterm can yield to the event loop
+ * in the middle of a replay.
+ */
+export function onTerminalInput(instance: TerminalInstance, listener: (data: string) => void): void {
+  // xterm fires `onUserInput` and then `onData` in one synchronous call.
+  let fromUser = false
+  instance.terminal.onUserInput(() => {
+    fromUser = true
+  })
+  instance.terminal.onData((data) => {
+    const automatic = !fromUser
+    fromUser = false
+    if (automatic && instance.replaying)
+      return
+    listener(data)
+  })
 }
 
 /**
@@ -503,8 +581,8 @@ export function createTerminalInstance(
     vtExtensions: { kittyKeyboard: true },
     // Read by `FitAddon` as the gutter to keep clear, and by the viewport as
     // the slider's own width; see `scrollbarWidthPx` in `~/styles/tokens`,
-    // which is also what sizes every other scrollbar in the app. The ruler's
-    // borders stay off, so it draws nothing.
+    // which is also what sizes every other scrollbar in the app. The theme
+    // hides the one border that the ruler always draws, so it shows nothing.
     //
     // Setting `width` is also what turns the overview ruler ON. That costs an
     // empty canvas per terminal and nothing else: this app registers no
@@ -526,6 +604,10 @@ export function createTerminalInstance(
     // floating window without recreating the xterm instance or losing
     // transparency.
     allowTransparency: true,
+    // Without this, xterm cuts the line of the cursor when the terminal gets
+    // narrower, and a shell that redraws late, such as fish, leaves it cut. The
+    // resizer lets each shell count its rows at the right size.
+    reflowCursorLine: true,
     ...(opts?.cols
       ? { cols: opts.cols }
       : {}),
@@ -556,6 +638,8 @@ export function createTerminalInstance(
       },
     },
   })
+
+  correctReflow(terminal)
 
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)
@@ -599,9 +683,8 @@ export function createTerminalInstance(
     terminal,
     fitAddon,
     serializeAddon,
-    get suppressInput() {
-      return this.pendingSnapshotReplay !== undefined
-    },
+    replaying: false,
+    resizer: createTerminalResizer(terminal),
     webglAllowed,
     fontsReady,
     setConfirmLink(confirm) {
@@ -611,6 +694,7 @@ export function createTerminalInstance(
       fontLoadTokens.delete(terminal)
       pendingFontMeasurements.delete(terminal)
       geometryListeners.delete(terminal)
+      instance.resizer.dispose()
       terminal.dispose()
     },
   }
@@ -720,6 +804,7 @@ export function attachWebgl(instance: TerminalInstance, onContextLoss: () => voi
   try {
     const addon = new WebglAddon()
     instance.terminal.loadAddon(addon)
+    matchWebglCellBackground(addon)
     addon.onContextLoss(() => {
       if (instance.webglAddon !== addon)
         return

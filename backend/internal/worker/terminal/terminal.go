@@ -165,7 +165,7 @@ func (sb *ScreenBuffer) WriteAndDeliver(owner uint64, data []byte, deliver Outpu
 	geometry := sb.geometry.current()
 	sb.mu.Unlock()
 	if deliver != nil {
-		deliver(Output{Data: data, EndOffset: endOffset, Signals: signals, ScreenEpoch: geometry.Epoch, GeometryRevision: geometry.Revision})
+		deliver(Output{Data: data, EndOffset: endOffset, Signals: signals, Geometry: geometry})
 	}
 }
 
@@ -190,7 +190,7 @@ func (sb *ScreenBuffer) ResetModesAndDeliver(owner uint64, suffix []byte, delive
 	geometry := sb.geometry.current()
 	sb.mu.Unlock()
 	if deliver != nil {
-		deliver(Output{Data: data, EndOffset: endOffset, Signals: signals, ScreenEpoch: geometry.Epoch, GeometryRevision: geometry.Revision})
+		deliver(Output{Data: data, EndOffset: endOffset, Signals: signals, Geometry: geometry})
 	}
 	return data
 }
@@ -344,12 +344,12 @@ type OutputHandler func(Output)
 
 // Output is one observation from the screen buffer. A resize has no PTY bytes.
 type Output struct {
-	Data             []byte
-	EndOffset        int64
-	Signals          []Signal
-	ScreenEpoch      string
-	GeometryRevision uint64
-	Resize           *ScreenGeometry
+	Data      []byte
+	EndOffset int64
+	Signals   []Signal
+	// Geometry is the geometry in effect when the Worker read Data.
+	Geometry ScreenGeometry
+	Resize   *ScreenGeometry
 }
 
 // Terminal manages a single PTY session.

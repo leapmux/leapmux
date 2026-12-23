@@ -66,6 +66,7 @@ describe('browserPrefReset', () => {
     // install and then reset from a browser must still go.
     ctx.get().dual.trayEnabled.setBrowser(true)
     ctx.get().dual.trayOnClose.setBrowser('quit')
+    ctx.get().dual.terminalSeeThrough.setBrowser(false)
     expect(loadBrowserPrefs().theme).toEqual({ name: 'nord', mode: 'dark' })
     expect(loadBrowserPrefs().trayOnClose).toBe('quit')
     expect(loadBrowserPrefs().directoryPickerShowHidden).toBe(false)
@@ -87,6 +88,7 @@ describe('browserPrefReset', () => {
     expect('desktopNotifications' in loadBrowserPrefs()).toBe(false)
     expect('trayEnabled' in loadBrowserPrefs()).toBe(false)
     expect('trayOnClose' in loadBrowserPrefs()).toBe(false)
+    expect('terminalSeeThrough' in loadBrowserPrefs()).toBe(false)
     expect(localStorageGet<string>(KEY_PREFERRED_EXTERNAL_APP)).toBeUndefined()
 
     // The signals fall back to their defaults.

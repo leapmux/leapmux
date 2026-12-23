@@ -67,7 +67,7 @@ import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './
 import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, phoneRules, printModelRequests, queueClipRules, reviewRules, teamRules, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { SITE_MEDIA_RUN_DIR_ENV, superviseSiteMedia } from './siteMediaSupervisor'
-import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, launcherClip, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, requireBox, requireSettledBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, selectLauncherFolder, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForNoToast, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, demoPromptCommand, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, launcherClip, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, requireBox, requireSettledBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, selectLauncherFolder, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForNoToast, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 import { linkWorkerBinary } from './siteSshHost'
 import { boostVideoBrowserPriority } from './siteVideoPriority'
 
@@ -245,7 +245,7 @@ async function openFloatingLogWindow(
   }, 20_000, 400)
 
   const logScript = [
-    `export PS1=$'\\e[36mpayments-api\\e[0m \\e[32m❯\\e[0m '`,
+    demoPromptCommand(),
     'clear',
     `printf '\\e[36mpayments-api\\e[0m \\e[32m❯\\e[0m git log --oneline -n 3\\n'`,
     `git log --format='%C(yellow)%h%C(reset) %s' -n 3`,
@@ -2366,7 +2366,7 @@ async function main(runDir: string): Promise<void> {
       }, 20_000, 400)
 
       const termScript = [
-        `export PS1=$'\\e[36mpayments-api\\e[0m \\e[35m(retry-jitter)\\e[0m \\e[32m❯\\e[0m '`,
+        demoPromptCommand('retry-jitter'),
         'clear',
         `printf '\\e[36mpayments-api\\e[0m \\e[35m(retry-jitter)\\e[0m \\e[32m❯\\e[0m git status -sb\\n'`,
         'git status -sb',

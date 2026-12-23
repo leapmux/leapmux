@@ -670,6 +670,7 @@ describe('WorkerContextMenu', () => {
         systemPermissions: true,
         localSolo: true,
         sshInteractiveAuth: true,
+        seeThroughWindow: false,
       })
 
       try {
@@ -754,6 +755,7 @@ describe('WorkerContextMenu', () => {
           systemPermissions: false,
           localSolo: false,
           sshInteractiveAuth: false,
+          seeThroughWindow: false,
         })
         render(() => (
           <WorkerContextMenu

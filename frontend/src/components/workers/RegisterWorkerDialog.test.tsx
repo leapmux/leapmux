@@ -436,6 +436,7 @@ describe('RegisterWorkerDialog', () => {
       systemPermissions: true,
       localSolo: false,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockReturnValue({
       enabled: false,

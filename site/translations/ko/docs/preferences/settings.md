@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
+source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -114,10 +114,13 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 | --- | --- | --- | --- |
 | **Terminal font size** | 계정 | 14 px | 모든 터미널의 글자 크기를 정합니다. 범위는 6 px에서 100 px까지입니다. |
 | **Terminal background opacity** | 계정 | 0.9 | 배경이 뒤를 가리는 정도를 정합니다. 범위는 0.05에서 1까지입니다. 글자는 투명해지지 않습니다. |
+| **See-through terminals** | 계정 | 켜짐 | LeapMux 뒤에 있는 창과 배경 화면이 터미널 탭 너머로 비쳐 보이게 합니다. LeapMux Desktop에만 있습니다. |
 | **Quake terminal position** | 계정 | **Top** | Quake 터미널이 열리는 가장자리를 정합니다. |
 | **Quake terminal size** | 계정 | 65% | Quake 터미널이 가운데 영역을 얼마나 덮을지 정합니다. 범위는 20%에서 100%까지입니다. |
 | **Quake terminal animation** | 계정 | 200 ms | Quake 터미널이 열리거나 닫히는 데 걸리는 시간을 정합니다. 범위는 0 ms에서 2000 ms까지입니다. |
 | **Terminal renderer** | 이 기기 | **Auto** | 앱이 터미널 글자를 그리는 방식을 선택합니다. 그래픽 프로세서를 사용하거나(**WebGL**) 페이지의 텍스트로 표시합니다(**DOM**). |
+
+**See-through terminals**가 켜져 있으면, 터미널 탭 뒤가 얼마나 비쳐 보일지는 **Terminal background opacity**로 정합니다. 값을 낮출수록 뒤가 더 잘 보이고, 1로 설정하면 배경이 불투명해집니다. 상태 줄이나 diff의 배경색처럼 프로그램이 글자에 지정한 배경색은 투명해지지 않습니다. 웹 브라우저에서는 창 뒤가 비쳐 보이게 할 수 없으므로, 이 설정은 LeapMux Desktop에만 나타납니다. Linux에서는 Wayland를 사용하면 나타납니다. X11에서는 LeapMux Desktop을 시작할 때 컴포지터가 실행 중이어야 나타납니다. 컴포지터는 여러 창을 하나의 화면으로 합성하는 프로그램입니다.
 
 [Quake 터미널](/docs/workspace/terminals/)은 ``⌃` `` / ``Ctrl+` ``으로 어떤 탭 위에서든 열고 닫는 셸입니다. 시스템 설정에서 동작 줄이기가 켜져 있으면 애니메이션 없이 열립니다.
 

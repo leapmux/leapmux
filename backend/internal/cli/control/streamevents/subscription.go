@@ -786,6 +786,8 @@ func ClipTerminalOutput(event *leapmuxv1.TerminalEvent, previous int64) *leapmux
 			ReplayComplete:   data.GetReplayComplete(),
 			ScreenEpoch:      data.GetScreenEpoch(),
 			GeometryRevision: data.GetGeometryRevision(),
+			Cols:             data.GetCols(),
+			Rows:             data.GetRows(),
 		}},
 	}
 }
