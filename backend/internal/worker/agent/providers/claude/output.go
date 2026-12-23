@@ -82,7 +82,7 @@ var claudeDroppedFrameTypes = map[string]string{
 	"prompt_suggestion": "the launch does not request prompt suggestions",
 	"keep_alive":        "the heartbeat states no content",
 	"auth_status":       "authentication runs outside this session",
-	"autocompact_state": "the frame reports configuration, not a compaction boundary",
+	"autocompact_state": "get_context_usage reports the same configuration (see refreshAutoCompact)",
 	"command_lifecycle": "the command lifecycle supplies no transcript content",
 	"transcript_mirror": "the frame mirrors the native session file",
 	"api_metrics":       "the frame supplies request telemetry",

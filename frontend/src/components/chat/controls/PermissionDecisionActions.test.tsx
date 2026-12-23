@@ -4,7 +4,6 @@ import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { compactControl } from '~/components/common/CompactControl.css'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ControlRequestActions } from '~/test-support/controlRequestBanner'
 import { allowChoicePillGroup, permissionPillGroup, testControlRequest } from '~/test-support/controlRequests'
 import { createControlAnswerState } from './types'
@@ -26,7 +25,6 @@ function decidedOptionId(onDecide: ReturnType<typeof vi.fn>, call: number): stri
 }
 
 function renderPermission(
-  provider: AgentProvider,
   requestId: string,
   permission: PermissionPrompt,
   presets?: PermissionPresetController,
@@ -35,7 +33,6 @@ function renderPermission(
   const onDecide = vi.fn().mockResolvedValue(undefined)
   render(() => (
     <ControlRequestActions
-      agentProvider={provider}
       request={testControlRequest({
         agentId: 'agent1',
         requestId,
@@ -54,12 +51,11 @@ function renderPermission(
 }
 
 function renderDecisions(
-  provider: AgentProvider,
   requestId: string,
   options: PermissionOption[],
   presets?: PermissionPresetController,
 ) {
-  return renderPermission(provider, requestId, { options }, presets)
+  return renderPermission(requestId, { options }, presets)
 }
 
 describe('PermissionDecisionActions', () => {
@@ -72,7 +68,7 @@ describe('PermissionDecisionActions', () => {
     const answerState = createControlAnswerState()
     answerState.setChoices({ 'control-permissions-pill': 'bypass' })
     // Copilot's automatic model switch, as the Worker reads it.
-    const { onDecide } = renderPermission(AgentProvider.GITHUB_COPILOT, 'switch', {
+    const { onDecide } = renderPermission('switch', {
       title: 'Copilot asks to switch to Auto',
       options: [
         { optionId: 'once', kind: 'allow_once', name: 'Switch this turn' },
@@ -97,7 +93,7 @@ describe('PermissionDecisionActions', () => {
   /** Devin's wire shape: four kind-named options, emitted allow-first. */
   function renderDevinActions() {
     const apply = vi.fn()
-    const { onDecide } = renderDecisions(AgentProvider.DEVIN, '7', [
+    const { onDecide } = renderDecisions('7', [
       { optionId: 'allow_always', kind: 'allow_always', name: 'allow_always' },
       { optionId: 'allow_once', kind: 'allow_once', name: 'allow_once' },
       { optionId: 'reject_once', kind: 'reject_once', name: 'reject_once' },
@@ -116,7 +112,7 @@ describe('PermissionDecisionActions', () => {
 
   /** Grok's wire shape: an allow_always with no reject_always. */
   function renderGrokShapeActions() {
-    return renderDecisions(AgentProvider.GROK_BUILD, '8', [
+    return renderDecisions('8', [
       { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
       { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
@@ -192,7 +188,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('draws no scope group when the agent offers no always option', () => {
-    renderDecisions(AgentProvider.DEVIN, '9', [
+    renderDecisions('9', [
       { optionId: 'once', kind: 'allow_once', name: 'Allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
     ])
@@ -205,7 +201,6 @@ describe('PermissionDecisionActions', () => {
     // offers could ever act; drawing it would be a control that silently does
     // nothing.
     renderDecisions(
-      AgentProvider.DEVIN,
       '10',
       [
         { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
@@ -227,7 +222,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('states the duration on the Allow button when the agent offers no once option', async () => {
-    const { onDecide } = renderDecisions(AgentProvider.DEVIN, '11', [
+    const { onDecide } = renderDecisions('11', [
       { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
     ])
@@ -260,7 +255,7 @@ describe('PermissionDecisionActions', () => {
     // taken": an extra button carrying an invented kind (a future agent's
     // answer variant) is not that action, so it must not switch the mode.
     const apply = vi.fn()
-    const { onDecide } = renderDecisions(AgentProvider.DEVIN, '15', [
+    const { onDecide } = renderDecisions('15', [
       { optionId: 'once', kind: 'allow_once', name: 'Allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
       { optionId: 'ask', kind: 'ask_user', name: 'Ask the user' },
@@ -285,7 +280,7 @@ describe('PermissionDecisionActions', () => {
    * and the Host rule label.
    */
   function renderCodexHostActions() {
-    return renderDecisions(AgentProvider.CODEX, '16', [
+    return renderDecisions('16', [
       { optionId: 'accept', kind: 'allow_once', name: 'Allow' },
       {
         optionId: 'acceptForSession',
@@ -354,7 +349,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('draws a Once / Session / Project pill group for two always scopes', async () => {
-    const { onDecide } = renderDecisions(AgentProvider.GROK_BUILD, '13', [
+    const { onDecide } = renderDecisions('13', [
       { optionId: 'write_once', kind: 'allow_once', name: 'Allow once' },
       { optionId: 'write_session', kind: 'allow_always', name: 'Allow these directories for this session' },
       { optionId: 'write_project', kind: 'allow_always', name: 'Add to project allow_write' },

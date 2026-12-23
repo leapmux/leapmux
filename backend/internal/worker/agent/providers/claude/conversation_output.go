@@ -778,6 +778,9 @@ func (a *Agent) persistClaudeRootFrame(sequence agent.TranscriptSequence, frame 
 		if msgType == claudeMsgTypeAssistant && !frame.isReplay {
 			a.recordClaudeAssistantUsage(a.sink, env, frame.content.AgentSessionID, "", "")
 		}
+		if msgType == claudeMsgTypeResult && !frame.isReplay {
+			a.refreshAutoCompact()
+		}
 	}
 	switch msgType {
 	case claudeMsgTypeAssistant:

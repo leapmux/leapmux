@@ -3,7 +3,7 @@ import type { AgentChatMessage, AgentStatusChange, AvailableOptionGroup } from '
 import type { AgentOptionGroupsChanged } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ParsedMessageContent } from '~/lib/messageParser'
-import type { RateLimitInfo, RateLimitUpdate } from '~/models/agentSession'
+import type { AutoCompactInfo, RateLimitInfo, RateLimitUpdate } from '~/models/agentSession'
 import type { createAgentSessionStore, LiveGenerationProgress, LiveModelAPIRetry, SessionMetadataDelivery } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
 import type { GoalProgress } from '~/stores/chatGoal'
@@ -19,7 +19,7 @@ import { compactionContextTokens } from '~/components/chat/notificationEntries'
 import { providerFor, resolvedSpanRole, resolveMessageForRendering } from '~/components/chat/providers/registry'
 import { prepareMessage } from '~/components/chat/rowPreparation'
 import { mergeStableOptionGroupRefs, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
-import { COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API_RETRY_PHASE, PROMPT_SUGGESTION_FIELD, RATE_LIMIT_FIELD, RATE_LIMIT_UPDATE_FIELD, RATE_LIMIT_UPDATE_MODE, RUNNING_TOOL_FIELD, RUNNING_TOOL_RETRY_FIELD, SESSION_INFO_KEY, TURN_RETRY_OFFER_FIELD } from '~/generated/contracts/session-info'
+import { AUTO_COMPACT_FIELD, COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API_RETRY_PHASE, PROMPT_SUGGESTION_FIELD, RATE_LIMIT_FIELD, RATE_LIMIT_UPDATE_FIELD, RATE_LIMIT_UPDATE_MODE, RUNNING_TOOL_FIELD, RUNNING_TOOL_RETRY_FIELD, SESSION_INFO_KEY, TURN_RETRY_OFFER_FIELD } from '~/generated/contracts/session-info'
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -95,7 +95,26 @@ export function wireSessionInfoToUpdates(
   const contextUsage = normalizeContextUsage(info[SESSION_INFO_KEY.ContextUsage])
   if (contextUsage)
     updates.contextUsage = contextUsage
+  const autoCompact = wireAutoCompact(info[SESSION_INFO_KEY.AutoCompact])
+  if (autoCompact)
+    updates.autoCompact = autoCompact
   return updates
+}
+
+/** Decode the auto_compact value. An empty object is a value too: it withdraws the limits of an earlier model. */
+function wireAutoCompact(value: unknown): AutoCompactInfo | undefined {
+  if (!isObject(value))
+    return undefined
+  const window = pickCounter(value, AUTO_COMPACT_FIELD.Window)
+  const threshold = pickCounter(value, AUTO_COMPACT_FIELD.Threshold)
+  return {
+    ...(window
+      ? { window }
+      : {}),
+    ...(threshold
+      ? { threshold }
+      : {}),
+  }
 }
 
 /** Decode one explicit rate-limit merge or replacement from session info. */

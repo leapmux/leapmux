@@ -847,6 +847,13 @@ export const SESSION_INFO_TABLES = [
     what: 'fields of the turn_retry_offer object',
   },
   {
+    json: 'autoCompactFields',
+    goPrefix: 'AutoCompactField',
+    ts: 'AUTO_COMPACT_FIELD',
+    tsType: 'AutoCompactField',
+    what: 'fields of the auto_compact object',
+  },
+  {
     json: 'compactionFields',
     goPrefix: 'CompactionField',
     ts: 'COMPACTION_FIELD',

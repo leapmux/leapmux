@@ -1,39 +1,28 @@
 import type { Component } from 'solid-js'
-import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ContextUsageInfo } from '~/models/agentSession'
+import type { AutoCompactInfo, ContextUsageInfo } from '~/models/agentSession'
 import Info from 'lucide-solid/icons/info'
 import { createMemo, Show } from 'solid-js'
-import { pluginFor } from '~/components/chat/providers/registry'
 import { PIP_GRID_COLUMNS, PIP_GRID_PIPS, PipGrid } from '~/components/common/PipGrid'
 import { Tooltip } from '~/components/common/Tooltip'
 
 interface ContextUsageGridProps {
   contextUsage?: ContextUsageInfo
   modelContextWindow?: number
-  agentProvider?: AgentProvider
+  autoCompact?: AutoCompactInfo
   size: number
 }
 
 export const DEFAULT_CONTEXT_WINDOW = 200_000
 
-// The autocompact buffer (percentage of the context window a provider reserves)
-// is declared per-provider in its plugin; default 0 for providers with none.
-export function contextBufferPct(agentProvider?: AgentProvider): number {
-  return pluginFor(agentProvider)?.session?.contextBufferPct ?? 0
+/** The context window that the provider or the model metadata states, or undefined when neither states one. */
+export function statedContextWindow(usage: ContextUsageInfo, modelContextWindow?: number, autoCompact?: AutoCompactInfo): number | undefined {
+  // The session can use a smaller window than the model has, so its own window comes first.
+  return [autoCompact?.window, usage.contextWindow, modelContextWindow].find(window => window !== undefined && window > 0)
 }
 
-/** The context window that the usage data or the model metadata states, or undefined when neither states one. */
-export function statedContextWindow(usage: ContextUsageInfo, modelContextWindow?: number): number | undefined {
-  if (usage.contextWindow && usage.contextWindow > 0)
-    return usage.contextWindow
-  if (modelContextWindow && modelContextWindow > 0)
-    return modelContextWindow
-  return undefined
-}
-
-/** Resolve the effective context window from usage data, model metadata, or the default. */
-export function resolveContextWindow(usage: ContextUsageInfo, modelContextWindow?: number): number {
-  return statedContextWindow(usage, modelContextWindow) ?? DEFAULT_CONTEXT_WINDOW
+/** Resolve the effective context window from the provider, model metadata, or the default. */
+export function resolveContextWindow(usage: ContextUsageInfo, modelContextWindow?: number, autoCompact?: AutoCompactInfo): number {
+  return statedContextWindow(usage, modelContextWindow, autoCompact) ?? DEFAULT_CONTEXT_WINDOW
 }
 
 /** Total context size. Prefer an authoritative provider-reported total when present. */
@@ -44,26 +33,28 @@ export function contextSize(usage: ContextUsageInfo): number {
 }
 
 /**
- * Compute the context usage percentage of a reading.
- * Accounts for the autocompact buffer: usable capacity = contextWindow * (1 - buffer%).
+ * Compute how full the context of a reading is, in percent.
  *
- * A percentage that the provider states wins, because the provider knows the window that it measures against. It is a
- * share of the whole window, so it scales to the usable capacity. Otherwise the token count gives the percentage, with
- * the context window from usage data, then modelContextWindow, then DEFAULT_CONTEXT_WINDOW.
+ * The percentage has one of these bases, in this order:
+ *
+ * - The token count at which the provider compacts the context by itself, so 100% is the moment of the compaction.
+ * - The percentage that the provider reports. The provider knows the window that it measures against.
+ * - The context window: the one that the provider states, then modelContextWindow, then DEFAULT_CONTEXT_WINDOW.
+ *
+ * `extractContextUsage` in the Worker applies the same order for the Usage View.
  */
-export function computePercentage(usage: ContextUsageInfo | undefined, modelContextWindow?: number, agentProvider?: AgentProvider): number | null {
+export function computePercentage(usage: ContextUsageInfo | undefined, modelContextWindow?: number, autoCompact?: AutoCompactInfo): number | null {
   if (!usage)
     return null
-  const usableShare = 1 - contextBufferPct(agentProvider) / 100
-  if (usableShare <= 0)
-    return null
-  if (usage.usagePercent !== undefined)
-    return Math.min(100, Math.max(0, usage.usagePercent / usableShare))
   const total = contextSize(usage)
+  const threshold = autoCompact?.threshold ?? 0
+  if (total > 0 && threshold > 0)
+    return Math.min(100, (total / threshold) * 100)
+  if (usage.usagePercent !== undefined)
+    return Math.min(100, Math.max(0, usage.usagePercent))
   if (total <= 0)
     return null
-  const usable = resolveContextWindow(usage, modelContextWindow) * usableShare
-  return Math.min(100, (total / usable) * 100)
+  return Math.min(100, (total / resolveContextWindow(usage, modelContextWindow, autoCompact)) * 100)
 }
 
 /** Map a percentage (0-100) to the number of filled pips (0-9). */
@@ -91,7 +82,7 @@ const fillOrder: [row: number, col: number][] = [
 ]
 
 export const ContextUsageGrid: Component<ContextUsageGridProps> = (props) => {
-  const percentage = createMemo(() => computePercentage(props.contextUsage, props.modelContextWindow, props.agentProvider))
+  const percentage = createMemo(() => computePercentage(props.contextUsage, props.modelContextWindow, props.autoCompact))
 
   const filled = createMemo(() => {
     const pct = percentage()

@@ -309,6 +309,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	var observedSettings map[string]struct{}
 	if len(flagSettings) > 0 {
 		observedSettings = a.refreshSettingsFromAgent(a.APITimeout())
+		a.refreshAutoCompact()
 	}
 
 	if len(flagSettings) > 0 {

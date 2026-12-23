@@ -2,14 +2,13 @@ import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { RepoGitView } from '~/stores/repoGit'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { createStore } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatAgentSessionIdForDisplay, useAgentInfoCard } from './AgentInfoCard'
 
 // Side-effect imports: register the Claude and Pi plugins so the session-id
 // display/copy logic can resolve `sessionIdIsFilePath` through the registry.
-// The Devin plugin states a provider that reserves no context headroom.
-import './providers/devin/plugin'
 import './providers/claude/plugin'
 import './providers/pi/plugin'
 
@@ -543,11 +542,11 @@ describe('agent info card context row', () => {
       />
     ))
     expect(screen.getByText('Context')).toBeInTheDocument()
-    // 1,000 tokens of the default 200,000 window, less Claude's 16.5% headroom, is ~0.6%.
-    expect(screen.getByText('1.0k / 200.0k (1% with 16.5% headroom)')).toBeInTheDocument()
+    // 1,000 tokens of the default 200,000 window.
+    expect(screen.getByText('1.0k / 200.0k (1%)')).toBeInTheDocument()
   })
 
-  it('states no headroom in the row of a token count for a provider that reserves none', () => {
+  it('states the window that the reading gives', () => {
     render(() => (
       <InfoCardContent
         agent={agent(AgentProvider.DEVIN, 'sid')}
@@ -599,25 +598,6 @@ describe('agent info card context row', () => {
   it('states the percentage alone for a reading with no token count', () => {
     render(() => (
       <InfoCardContent
-        agent={agent(AgentProvider.CLAUDE_CODE, 'sid')}
-        agentSessionInfo={{
-          contextUsage: {
-            inputTokens: 0,
-            cacheCreationInputTokens: 0,
-            cacheReadInputTokens: 0,
-            usagePercent: 40,
-          },
-        }}
-      />
-    ))
-    // Claude reserves 16.5%, so 40% of the window is ~48% of what it can use. The row
-    // states the headroom, as the row of a token count does.
-    expect(screen.getByText('48% of the context window with 16.5% headroom')).toBeInTheDocument()
-  })
-
-  it('states the percentage with no headroom for a provider that reserves none', () => {
-    render(() => (
-      <InfoCardContent
         agent={agent(AgentProvider.DEVIN, 'sid')}
         agentSessionInfo={{
           contextUsage: {
@@ -645,12 +625,6 @@ describe('agent info card context row', () => {
       contextUsage: { usagePercent: 9.375, contextWindow: 128_000 },
       text: '12.0k / 128.0k (9%)',
     },
-    {
-      title: 'the headroom beside a stated percentage of an unknown window',
-      provider: AgentProvider.CLAUDE_CODE,
-      contextUsage: { usagePercent: 40 },
-      text: '12.0k tokens (48% of the context window with 16.5% headroom)',
-    },
   ])('states $title', ({ provider, contextUsage, text }) => {
     render(() => (
       <InfoCardContent
@@ -669,16 +643,44 @@ describe('agent info card context row', () => {
     expect(screen.getByText(text)).toBeInTheDocument()
   })
 
-  it('states the headroom in the row of a token count', () => {
+  it.each([
+    {
+      title: 'the threshold that the percentage is a share of',
+      autoCompact: { window: 400_000, threshold: 367_000 },
+      text: '183.5k / 400.0k (50%, compacts at 367.0k)',
+    },
+    {
+      title: 'no threshold when automatic compaction is off',
+      autoCompact: { window: 1_000_000 },
+      text: '183.5k / 1.0M (18%)',
+    },
+    {
+      title: 'the window of the reading for withdrawn limits',
+      autoCompact: {},
+      text: '183.5k / 1.0M (18%)',
+    },
+  ])('states $title', ({ autoCompact, text }) => {
     render(() => (
       <InfoCardContent
         agent={agent(AgentProvider.CLAUDE_CODE, 'sid')}
         agentSessionInfo={{
-          contextUsage: { ...usage, inputTokens: 83_500, contextWindow: 200_000 },
+          contextUsage: { ...usage, inputTokens: 183_500, contextWindow: 1_000_000 },
+          autoCompact,
         }}
       />
     ))
-    expect(screen.getByText(/\(50% with 16\.5% headroom\)$/)).toBeInTheDocument()
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it('follows a threshold that arrives after its reading', () => {
+    // Claude Code answers the request for the threshold after the turn that gave the reading.
+    const [info, setInfo] = createStore<AgentSessionInfo>({
+      contextUsage: { ...usage, inputTokens: 183_500, contextWindow: 1_000_000 },
+    })
+    render(() => <InfoCardContent agent={agent(AgentProvider.CLAUDE_CODE, 'sid')} agentSessionInfo={info} />)
+    expect(screen.getByText('183.5k / 1.0M (18%)')).toBeInTheDocument()
+    setInfo('autoCompact', { window: 400_000, threshold: 367_000 })
+    expect(screen.getByText('183.5k / 400.0k (50%, compacts at 367.0k)')).toBeInTheDocument()
   })
 
   it('renders nothing for the context row when no usage is reported', () => {

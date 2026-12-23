@@ -19,9 +19,20 @@ export interface ContextUsageInfo {
   contextWindow?: number
   /**
    * The fill of the context window in percent, for a provider that reports the fill.
-   * It wins over the share that the token count gives.
+   * It wins over the share of the window that the token count gives.
    */
   usagePercent?: number
+}
+
+/**
+ * When the provider compacts the context by itself. It describes the settings of the session and no reading, so it stays
+ * valid when a new reading replaces the last one.
+ */
+export interface AutoCompactInfo {
+  /** The context window that the session uses, in tokens. It can be smaller than the window of the model. */
+  window?: number
+  /** The token count at which the compaction starts. Absent beside a window: automatic compaction is off. */
+  threshold?: number
 }
 
 export interface RateLimitInfo {

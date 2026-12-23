@@ -1,4 +1,5 @@
 import type { AgentInfo, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AutoCompactInfo, ContextUsageInfo } from '~/models/agentSession'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { RepoGitView } from '~/stores/repoGit'
 import Check from 'lucide-solid/icons/check'
@@ -18,7 +19,7 @@ import * as styles from './ChatView.css'
 import { pluginFor } from './providers/registry'
 import { formatTokenCount } from './rendererUtils'
 import { OPTION_ID_MODEL, optionGroup, selectedModelContextWindow } from './settingsGroups'
-import { computePercentage, contextBufferPct, contextSize, resolveContextWindow, statedContextWindow } from './widgets/ContextUsageGrid'
+import { computePercentage, contextSize, resolveContextWindow, statedContextWindow } from './widgets/ContextUsageGrid'
 
 export interface AgentInfoCardProps {
   // These three arrive as reactive getters that resolve through to undefined
@@ -72,6 +73,29 @@ function CopyButton(props: { getText: () => string | undefined, title: string, t
       </button>
     </Tooltip>
   )
+}
+
+/** The Context row of the card: the token count, what it is measured against, and the percentage. */
+function contextRowText(usage: ContextUsageInfo, modelContextWindow: number | undefined, autoCompact: AutoCompactInfo | undefined): string {
+  const total = contextSize(usage)
+  const pct = computePercentage(usage, modelContextWindow, autoCompact)
+  const windowIsStated = statedContextWindow(usage, modelContextWindow, autoCompact) !== undefined
+  if (usage.usagePercent !== undefined && (total <= 0 || !windowIsStated)) {
+    // The provider states the fill, but no token count or no window. The default window would contradict the stated
+    // percentage, so the row omits the window.
+    const share = `${Math.round(pct ?? 0)}% of the context window`
+    return total > 0
+      ? `${formatTokenCount(total)} tokens (${share})`
+      : share
+  }
+  const counts = `${formatTokenCount(total)} / ${formatTokenCount(resolveContextWindow(usage, modelContextWindow, autoCompact))}`
+  if (pct === null)
+    return counts
+  // The percentage is then a share of the threshold and not of the window beside it, so the row states both.
+  const compaction = autoCompact?.threshold
+    ? `, compacts at ${formatTokenCount(autoCompact.threshold)}`
+    : ''
+  return `${counts} (${Math.round(pct)}%${compaction})`
 }
 
 export function useAgentInfoCard(props: AgentInfoCardProps) {
@@ -339,28 +363,12 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
           body reading a value it was handed rather than one it looked up. */}
       <Show when={sessionInfo()?.contextUsage} keyed>
         {(usage) => {
-          const currentModel = optionGroup(agent()?.optionGroups, OPTION_ID_MODEL)?.currentValue || ''
-          const modelCtxWindow = selectedModelContextWindow(agent()?.optionGroups, currentModel) || undefined
-          const total = contextSize(usage)
-          const pct = computePercentage(usage, modelCtxWindow, agent()?.agentProvider)
-          const bufferPct = contextBufferPct(agent()?.agentProvider)
-          // The percentage is a share of the window less the headroom that the
-          // provider keeps, so each form of the row states that headroom.
-          const headroom = bufferPct > 0
-            ? ` with ${bufferPct}% headroom`
-            : ''
-          const percentSuffix = pct != null
-            ? ` (${Math.round(pct)}%${headroom})`
-            : ''
+          // The compaction threshold arrives after the reading that it applies to. The keyed body runs once for each
+          // reading, so the row reads the threshold and the model where Solid tracks them.
           const contextText = () => {
-            if (usage.usagePercent === undefined || (total > 0 && statedContextWindow(usage, modelCtxWindow) !== undefined))
-              return `${formatTokenCount(total)} / ${formatTokenCount(resolveContextWindow(usage, modelCtxWindow))}${percentSuffix}`
-            // The provider states the fill, but no token count or no window. The default window would contradict the
-            // stated percentage, so the row omits the window.
-            const share = `${Math.round(pct ?? 0)}% of the context window${headroom}`
-            return total > 0
-              ? `${formatTokenCount(total)} tokens (${share})`
-              : share
+            const currentModel = optionGroup(agent()?.optionGroups, OPTION_ID_MODEL)?.currentValue || ''
+            const modelContextWindow = selectedModelContextWindow(agent()?.optionGroups, currentModel) || undefined
+            return contextRowText(usage, modelContextWindow, sessionInfo()?.autoCompact)
           }
           return (
             <div class={styles.infoRow}>

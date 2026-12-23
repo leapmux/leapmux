@@ -5,7 +5,6 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
 import { DialogAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { ControlRequestActions } from '../ControlRequestBanner'
 import { DialogRequestActions, DialogRequestContent, dialogTimeoutHint } from './DialogRequestControl'
@@ -302,7 +301,6 @@ describe('ControlRequestActions', () => {
           kind: 'dialog',
           dialog: { title: 'Branch name', variant: 'input' },
         }}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         answerState={createControlAnswerState()}
         onDecide={onDecide}
         hasEditorContent={false}

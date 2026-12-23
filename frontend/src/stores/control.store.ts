@@ -64,11 +64,6 @@ export function requestInstanceId(request: Pick<ControlRequest, 'requestId' | 'c
     : request.requestId
 }
 
-/** Prefer the provider attached to this request over separately loaded agent metadata. */
-export function controlRequestProvider(request: ControlRequest | null | undefined, fallback?: AgentProvider): AgentProvider | undefined {
-  return request?.agentProvider ?? fallback
-}
-
 /**
  * The one rule for which request the composer shows: the head when it is blocking,
  * or when it is non-blocking and the reader opened the questions. The store keeps

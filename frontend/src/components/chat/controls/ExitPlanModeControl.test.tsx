@@ -58,6 +58,22 @@ describe('ExitPlanModeActions', () => {
     expect(permissionPillGroup().getByRole('radio', { name: 'Bypass' })).not.toBeChecked()
   })
 
+  it('states how close the context is to its automatic compaction beside Clear Context', () => {
+    render(() => (
+      <ExitPlanModeActions
+        request={makeRequest()}
+        answerState={createControlAnswerState()}
+        onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
+        hasEditorContent={false}
+        onTriggerSend={() => {}}
+        contextUsage={{ inputTokens: 183_500, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }}
+        modelContextWindow={1_000_000}
+        autoCompact={{ window: 400_000, threshold: 367_000 }}
+      />
+    ))
+    expect(screen.getByTestId('plan-clear-context-checkbox')).toHaveTextContent('Clear Context (50%)')
+  })
+
   it('shows only Send feedback when editor has content', () => {
     render(() => (
       <ExitPlanModeActions

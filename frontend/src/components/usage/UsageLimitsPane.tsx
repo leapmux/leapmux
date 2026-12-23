@@ -62,8 +62,6 @@ function burningTabContextPercent(tab: UsageBurningTab): number | null {
         ? { usagePercent }
         : {}),
     },
-    undefined,
-    tab.agentProvider,
   )
 }
 

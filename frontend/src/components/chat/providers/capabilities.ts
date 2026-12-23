@@ -221,14 +221,6 @@ export interface ProviderSessionCapability {
   compactionBoundaryFromMessage?: (parsed: ParsedMessageContent) => CompactionDetails | null
 
   /**
-   * Fraction of the context window (as a percentage, e.g. 16.5) this provider
-   * reserves as an autocompact buffer, subtracted from usable capacity when
-   * computing the context-usage percentage. Omit (treated as 0) for providers
-   * with no reserved headroom. Claude Code reserves a buffer.
-   */
-  contextBufferPct?: number
-
-  /**
    * True when this provider's displayed session handle (`resumeHandle` when
    * present, else `agentSessionId`) is a session FILE PATH rather than an
    * opaque id, so the UI shortens it to a basename for display and labels the

@@ -12,10 +12,6 @@ import { claudeRateLimitsFromMessage } from './rateLimits'
 import { claudeContextUsageFromMessage } from './sessionMetadata'
 import { claudeNeedsRequest, claudeSpanRole } from './spanRole'
 
-// Claude reserves ~16.5% of the context window as an autocompact buffer, so the
-// context-usage percentage is measured against the remaining usable capacity.
-const CLAUDE_AUTOCOMPACT_BUFFER_PCT = 16.5
-
 const claudeCodePlugin: ProviderPlugin = {
   transcript: {
     compactionStart: claudeCompactionStart,
@@ -32,7 +28,6 @@ const claudeCodePlugin: ProviderPlugin = {
     rateLimitsFromMessage: claudeRateLimitsFromMessage,
     contextUsageFromMessage: claudeContextUsageFromMessage,
     compactionBoundaryFromMessage: claudeCompactionBoundary,
-    contextBufferPct: CLAUDE_AUTOCOMPACT_BUFFER_PCT,
   },
   configuration: {
     attachments: {

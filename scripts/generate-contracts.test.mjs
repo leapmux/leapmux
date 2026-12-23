@@ -3919,6 +3919,7 @@ describe('checkSessionInfo', () => {
       runningToolRetryFields: { Attempt: 'attempt' },
       goalProgressFields: { TokensUsed: 'tokens_used' },
       turnRetryOfferFields: { TurnId: 'turn_id' },
+      autoCompactFields: { Window: 'window' },
       compactionFields: { Trigger: 'trigger' },
       promptSuggestionFields: { Text: 'text' },
       modelApiRetryFields: { Phase: 'phase', Attempt: 'attempt' },
@@ -3949,6 +3950,10 @@ describe('checkSessionInfo', () => {
       [
         'turnRetryOfferFields',
         { A: 'turn_id', B: 'turn_id' },
+      ],
+      [
+        'autoCompactFields',
+        { A: 'window', B: 'window' },
       ],
       [
         'compactionFields',

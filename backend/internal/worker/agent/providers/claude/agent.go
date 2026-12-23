@@ -84,6 +84,9 @@ type Agent struct {
 	permissionModeMu     sync.Mutex
 	incomingControls     map[string]*claudePendingControl
 	approvalWork         providerkit.CoalescingWork
+	autoCompactWork      providerkit.CoalescingWork
+	// autoCompactModel is the model that the last published auto_compact value describes. See publishAutoCompact.
+	autoCompactModel string
 	// unresolvedSettings records flag axes whose last write had no successful
 	// get_settings readback.
 	unresolvedSettings map[string]struct{}

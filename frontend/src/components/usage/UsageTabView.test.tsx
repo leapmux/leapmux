@@ -1106,7 +1106,7 @@ describe('UsageTabView', () => {
     expect(updatedCheckboxes[2]?.checked).toBe(true)
   })
 
-  it('uses canonical account filters, explicit unassigned workspace flag, and autocompact-adjusted or hidden burning-tab context percent', async () => {
+  it('uses canonical account filters, explicit unassigned workspace flag, and Worker-computed or hidden burning-tab context percent', async () => {
     const { rpc, store, workers } = setupHarness()
     store.applyLiveActivity('w-imac', create(UsageLiveActivityLevelSchema, {
       burningTabs: [
@@ -1117,7 +1117,7 @@ describe('UsageTabView', () => {
           tokensPerMin: 50_000n,
           contextTokens: 100_000n,
           contextWindow: 200_000n,
-          contextPercent: 50,
+          contextPercent: 59.88,
           cacheHitPercent: 80,
           sessionWindowTokens: 100_000n,
           activeTurn: true,
@@ -1172,7 +1172,7 @@ describe('UsageTabView', () => {
       ])
     })
 
-    // ALTITUDE-6: Limits pane applies Claude's 16.5% autocompact buffer (100k / (200k * 0.835) = 60%)
+    // ALTITUDE-6: Limits pane takes the percent that the Worker computed from the compaction threshold (100k / 167k),
     // prefers a reported percent to a share of the default window (12,040 / 200k = 6%),
     // and omits Context altogether when no context tokens or percent exist.
     fireEvent.click(screen.getByRole('radio', { name: 'Limits' }))
