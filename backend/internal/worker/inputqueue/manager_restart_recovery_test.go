@@ -498,8 +498,8 @@ func TestManagerManualRestart(t *testing.T) {
 	for _, kind := range []string{"held advance", "held dispatch"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
 			_, store := newStoreFixture(t)
+			ctx := testutil.WallClockContext(t)
 			started, release := make(chan struct{}), make(chan struct{})
 			d := &recordingDispatcher{dispatchStarted: started, dispatchRelease: release}
 			m := NewManager(store, d, &recordingObserver{})
@@ -620,8 +620,8 @@ func TestManagerManualRestartSettlement(t *testing.T) {
 	for _, kind := range []string{"deferred", "store failure", "retired", "new sequence", "cancel"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
 			_, store := newStoreFixture(t)
+			ctx := testutil.WallClockContext(t)
 			const id = "agent-1"
 			started, release := make(chan struct{}), make(chan struct{})
 			d := &recordingDispatcher{steering: true, preemption: true, dispatchStarted: started, dispatchRelease: release, fail: &DeliveryError{Err: ErrChildRestartPending, Outcome: DispatchPending}}
@@ -756,8 +756,8 @@ func TestManagerManualRestartDuringProviderGap(t *testing.T) {
 
 func TestManagerAdvanceKeepsProcessPauseArrivingAfterAdmission(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
 	_, store := newStoreFixture(t)
+	ctx := testutil.WallClockContext(t)
 	d := &recordingDispatcher{steering: true}
 	m := NewManager(store, d, &recordingObserver{})
 	defer m.StopAndWait()
@@ -799,8 +799,8 @@ func TestManagerRetryLoginAdmissionReadFaultAndPriorDispatch(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
 			database, store := newStoreFixture(t)
+			ctx := testutil.WallClockContext(t)
 			started, release := make(chan struct{}), make(chan struct{})
 			d := &recordingDispatcher{dispatchStarted: started, dispatchRelease: release}
 			m := NewManager(store, d, &recordingObserver{})
@@ -851,8 +851,8 @@ func TestManagerManualRestartSettlesOnlyProvenEchoAttempt(t *testing.T) {
 	for _, mode := range []string{"same attempt", "new attempt", "already requeued", "retired", "Worker recovery"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
 			database, store := newStoreFixture(t)
+			ctx := testutil.WallClockContext(t)
 			const id = "agent-1"
 			const input = "held"
 			d := &recordingDispatcher{steering: true}
@@ -930,9 +930,11 @@ func TestManagerManualRestartAdmittedDuringCapabilityRead(t *testing.T) {
 	for _, operation := range []string{"steer", "preempt"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
 			const id = "agent-1"
 			_, store := newStoreFixture(t)
+			// SQLite setup is real work and must not consume the operation
+			// window. Gate waits still use Receive's DeadlineContext.
+			ctx := testutil.WallClockContext(t)
 			probeReached, release := make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })
 			d := &gatedQueueCapability{probe: func() bool { close(probeReached); <-release; return false }}
