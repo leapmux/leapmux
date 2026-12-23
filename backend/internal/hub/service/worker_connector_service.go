@@ -25,7 +25,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
-	"github.com/leapmux/leapmux/internal/metrics"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -375,7 +374,6 @@ func (s *WorkerConnectorService) Register(
 		if errors.As(err, &limitError) {
 			slog.Warn("refusing worker registration: user is at its worker cap",
 				"user_id", registeredBy, "limit", limitError.limit)
-			metrics.CountWorkerAdmissionRefused(metrics.WorkerStageRegister)
 		}
 		return nil, err
 	}
@@ -691,10 +689,8 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 			// the registry. The Worker retries a service-restart close.
 			return refuseWorkerStream(websocket.StatusServiceRestart, channelwire.WorkerCloseReasonHubShuttingDown, err)
 		case errors.Is(err, workermgr.ErrTooManyWorkers):
-			// Registration and connection refusals share this counter. The
-			// stage distinguishes the two. The credential is valid, and a
-			// live connection that ends releases the slot for another Worker.
-			metrics.CountWorkerAdmissionRefused(metrics.WorkerStageConnect)
+			// The credential is valid, and a live connection that ends
+			// releases the slot for another Worker.
 			return refuseWorkerStream(websocket.StatusTryAgainLater, channelwire.WorkerCloseReasonTooManyWorkers, err)
 		default:
 			return refuseWorkerStream(websocket.StatusInternalError, channelwire.WorkerCloseReasonHubInternalError, fmt.Errorf("greet worker: %w", err))

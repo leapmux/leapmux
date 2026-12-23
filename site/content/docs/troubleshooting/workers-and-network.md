@@ -139,7 +139,7 @@ On the server, look into the log of the Hub with `leapmux daemon hub logs`:
 
 ## I must sign in again and again behind a proxy
 
-1. Look at the address in your browser. If **Secure cookies** is on, sign-in works only at an address with `https://`. At `http://`, the browser refuses the cookie.
+1. Look at the address in your browser. If **Secure cookies** is on, or if **Public base URL** has the same host with `https://`, sign-in works only at an address with `https://`. At `http://`, the browser refuses the cookie.
 2. Do [the step for the three Hub settings](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Follow the order of that step. Everybody must sign in once more after it.
 3. If the sign-in ends only after some days without use, raise the [session duration](/docs/self-hosting/configuration-reference/#hub-settings).
 
@@ -147,8 +147,8 @@ On the server, look into the log of the Hub with `leapmux daemon hub logs`:
 
 The list of sessions shows one address for everybody, or a wrong password of one user blocks the others. The Hub does not trust your proxy yet.
 
-1. Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**. For a Hub in a container, this is [the gateway of the Docker network](/docs/self-hosting/reverse-proxy/#other-setups). If **Secure cookies** is off, everybody who uses LeapMux through this proxy must sign in again after this change.
-2. If nothing changes, check that the proxy sends no malformed `Forwarded` header. The Hub does not read `X-Forwarded-For` when `Forwarded` is there.
+1. Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**. For a Hub in a container, this is [the gateway of the Docker network](/docs/self-hosting/reverse-proxy/#other-setups). If **Secure cookies** is off and **Public base URL** has no `https://`, everybody who uses LeapMux through this proxy must sign in again after this change.
+2. If nothing changes, check which header the proxy writes. The Hub reads `X-Forwarded-For`, unless you select `Forwarded` in **Header of the trusted proxies** on the same page. A proxy that writes only the other header has no effect.
 
 ## Related
 

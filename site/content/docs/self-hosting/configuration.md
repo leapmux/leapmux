@@ -154,7 +154,7 @@ Add the address of the proxy in **Preferences → Administration → Network Acc
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-The Hub then uses the real address for its rate limits and in the list of sessions. It also knows that the user came over HTTPS, and it sets secure cookies. If **Secure cookies** is off, everybody who uses LeapMux through this proxy must therefore sign in again. So turn it on first, in [the order of the proxy page](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+The Hub then uses the real address for its rate limits and in the list of sessions. It also knows that the user came over HTTPS, and it sets secure cookies. Everybody whose sign-in has no secure cookie yet must then sign in again. So set the public address first, in [the order of the proxy page](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 You can write an entry in these forms:
 
@@ -175,9 +175,10 @@ The address ranges of the two providers are part of LeapMux. LeapMux does not do
 
 ### How the Hub reads the headers
 
-- The Hub reads `Forwarded` when it is there. Otherwise, it reads `X-Forwarded-For` and `X-Forwarded-Proto`.
+- The Hub reads only the header that `trusted_proxy_header` selects. The default is `X-Forwarded-For` together with `X-Forwarded-Proto`, which most proxies write.
+- If your proxy writes `Forwarded` instead, select it in **Preferences → Administration → Network Access → Header of the trusted proxies**, or with `leapmux admin settings set trusted_proxy_header forwarded`. Your proxy must replace this header. Otherwise a client can choose its own address.
 - It reads the list of addresses from right to left and takes the first address that you do not trust.
-- If the header is malformed, or if you trust every address in it, the Hub does not know the address of the user. It does not try the other header.
+- If the header is malformed, or if you trust every address in it, the Hub does not know the address of the user. It never tries the other header.
 
 ## Choose a database
 
@@ -211,13 +212,11 @@ This command allows 64 connections. `0` turns a limit off.
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-The metrics `leapmux_connections_refused_total` and `leapmux_worker_admissions_refused_total` count the refusals.
-
 The Hub also limits the memory that slow connections can use. It chooses the amount by itself, and [Memory for slow connections](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) explains when to change it.
 
 ## Related
 
-- [Configuration Reference](/docs/self-hosting/configuration-reference/): every key, flag, setting, and metric.
+- [Configuration Reference](/docs/self-hosting/configuration-reference/): every key, flag, and setting.
 - [Reverse Proxy](/docs/self-hosting/reverse-proxy/): HTTPS in front of the Hub, with tested files.
 - [Run as a Service](/docs/self-hosting/services/): start, stop, and change a background service.
 - [Trust Model](/docs/security/trust-model/): what the Hub can see.

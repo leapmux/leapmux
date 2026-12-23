@@ -363,6 +363,7 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 	user, err := st.Users().GetByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
+			pwdhash.VerifyAbsent(password)
 			return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
 		}
 		// connect.NewError takes a string and serializes only that, so the
@@ -385,6 +386,7 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 	// return a parse error mapped to CodeInternal and leak that the username
 	// exists without a password. Treat "no password" like a wrong password.
 	if !user.FirstCredentialExempt {
+		pwdhash.VerifyAbsent(password)
 		return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
 	}
 
@@ -398,6 +400,10 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 	// boundary is still verified against the committed hash -- preserving
 	// the ordering guarantee of verifying against the locked row.
 	matchPrelock, verifyErrPrelock := pwdhash.Verify(user.PasswordHash, password)
+	if verifyErrPrelock != nil {
+		// Verify refused the format of the hash before it did any work.
+		pwdhash.VerifyAbsent(password)
+	}
 	prelockHash := user.PasswordHash
 
 	var session CreatedSession

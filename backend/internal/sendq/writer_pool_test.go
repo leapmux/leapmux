@@ -1013,11 +1013,9 @@ func TestWriterSeparatePoolsDoNotShareCapacity(t *testing.T) {
 // TestGiveUpReasonLabelsPartitionTheCauses pins that every give-up path has a
 // distinct, stable label.
 //
-// metrics.SendqGiveUpsTotal is labelled from these, and the house rule for that
-// package is that the label set must be a complete partition of outcomes: an
-// "unknown" leaking into the series would show a disconnect nobody can account
-// for, and two reasons sharing a string would silently merge two different
-// operator responses into one number.
+// The logs state the reason of a disconnect with these labels. An "unknown"
+// would show a disconnect that nobody can account for, and two reasons that
+// share a string would merge two different operator responses into one.
 func TestGiveUpReasonLabelsPartitionTheCauses(t *testing.T) {
 	t.Parallel()
 

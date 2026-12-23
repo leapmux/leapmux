@@ -134,3 +134,19 @@ func CSPCannotStateHost(host string) bool {
 func IsLoopbackHost(host string) bool {
 	return slices.Contains(LoopbackHosts, NormalizeHost(host))
 }
+
+// HostnameOf returns the host of a request authority or of a bind address,
+// without its port, in the form that the predicates here compare. It drops the
+// root dot, because `localhost.` and `localhost` are one name to a browser.
+func HostnameOf(authority string) string {
+	host, _ := SplitBindHostPort(authority)
+	return strings.TrimSuffix(NormalizeHost(host), ".")
+}
+
+// IsLocalhostName reports whether host is `localhost` or a name below it. A
+// browser resolves these names to the loopback interface itself and asks no DNS
+// server, so no other machine can choose where they lead.
+func IsLocalhostName(host string) bool {
+	h := strings.TrimSuffix(NormalizeHost(host), ".")
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}

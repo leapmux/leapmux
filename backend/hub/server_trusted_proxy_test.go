@@ -37,7 +37,8 @@ func TestServer_AppliesTrustedProxyIdentityOutsideTheHandlerStack(t *testing.T) 
 	request := func() *http.Request {
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+base+"/", nil)
 		require.NoError(t, err)
-		req.Header.Set("Forwarded", "for=198.51.100.7;proto=https")
+		req.Header.Set("X-Forwarded-For", "198.51.100.7")
+		req.Header.Set("X-Forwarded-Proto", "https")
 		return req
 	}
 

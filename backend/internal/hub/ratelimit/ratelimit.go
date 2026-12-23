@@ -8,14 +8,17 @@ package ratelimit
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -138,9 +141,11 @@ const (
 	//
 	// It counts FAILURES, unlike OpOAuthAnonymous, and the difference is that
 	// a wrong password IS a guess at a secret: an attacker learns something
-	// from each attempt, so each attempt must cost. A success clears the
-	// window, so a person who mistypes twice and then signs in is not held
-	// against their next sign-in.
+	// from each attempt, so each attempt must cost. A success forgives the
+	// failures of the SAME username only, so a person who mistypes twice and then
+	// signs in is not held against their next sign-in. If it cleared the whole
+	// window, anybody with an account could sign in between guesses and so guess
+	// the password of another account without a limit.
 	//
 	// The address is the VERIFIED one, and anonymousBudgetKey states how it is
 	// chosen. A hub that trusts no proxy sees the transport peer, so each
@@ -173,6 +178,22 @@ const (
 	// It stays ENFORCED in solo mode, and its settings key stays visible
 	// there, because solo is the only mode that serves this procedure at all.
 	OpSoloPasswordSetup Operation = "solo_password_setup"
+
+	// OpCaptcha limits FAILED captcha verifications, keyed by CLIENT ADDRESS.
+	//
+	// With reCAPTCHA or Turnstile, each verification makes the hub send a request
+	// to the provider. The caller needs no account and no valid token for that, so
+	// without a limit one address drives outbound requests, and spends the
+	// provider quota of the operator, at request speed.
+	//
+	// It counts failures and not verifications, because everybody behind one
+	// address shares the budget, and a person who solved the captcha must never
+	// meet it. A success forgives nothing: one solved captcha would otherwise pay
+	// for any number of bad tokens.
+	//
+	// ReserveCaptcha is its one entry point. No procedure routes to it, because
+	// the captcha interceptor verifies before a routed budget admits the request.
+	OpCaptcha Operation = "captcha"
 )
 
 // Limits is one operation's effective budget.
@@ -325,6 +346,15 @@ var defaults = map[Operation]opSpec{
 		// pour user IDs and addresses into the same window.
 		keyByAddress: true,
 	},
+	OpCaptcha: {
+		// Twenty in fifteen minutes. An expired token makes a person fail once or
+		// twice, and several people can share one address.
+		limits:              Limits{MaxAttempts: 20, WindowSeconds: 900},
+		isCredentialFailure: func(err error) bool { return errors.Is(err, errCaptchaFailed) },
+		keyByAddress:        true,
+		// A solo hub has no captcha.
+		hiddenInSolo: true,
+	},
 	OpSoloPasswordSetup: {
 		// Ten in fifteen minutes. An operator sets the first password once,
 		// and a mistyped confirmation costs nothing here, because the
@@ -454,6 +484,25 @@ type procedureSpec struct {
 	// provesCredential is true only when a success means the caller
 	// presented the secret the operation's failure window counts.
 	provesCredential bool
+	// canFail is true when the caller can give the wrong answer that the failure
+	// window counts, and a right answer forgives nothing. A procedure with
+	// provesCredential does not state it.
+	canFail bool
+	// subject returns what the caller claims to be, such as a username. A
+	// success forgives the failures of its own subject only. Nil means that the
+	// budget key already identifies the caller, as for a signed-in user.
+	subject func(msg any) string
+}
+
+// loginSubject is the username that a sign-in claims, as a digest: the caller
+// chooses the length of a username, and the window holds each one until it ends.
+func loginSubject(msg any) string {
+	req, ok := msg.(*leapmuxv1.LoginRequest)
+	if !ok {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(req.GetUsername()))))
+	return string(digest[:])
 }
 
 // procedureOperations routes ConnectRPC procedures to their operations.
@@ -486,8 +535,9 @@ var procedureOperations = map[string]procedureSpec{
 	// that operation's catalogue entry for why failures would not do.
 	leapmuxv1connect.UserServiceRequestEmailChangeProcedure: {op: OpEmailChange},
 	// The one UNAUTHENTICATED procedure with a secret to guess. Keyed by
-	// address, counted on failure, cleared on success; see OpLoginAnonymous.
-	leapmuxv1connect.AuthServiceLoginProcedure: {op: OpLoginAnonymous, provesCredential: true},
+	// address, counted on failure, and forgiven for one username on its
+	// success; see OpLoginAnonymous.
+	leapmuxv1connect.AuthServiceLoginProcedure: {op: OpLoginAnonymous, provesCredential: true, subject: loginSubject},
 	// The other UNAUTHENTICATED procedure that runs an Argon2 hash. It proves
 	// no credential -- the caller chooses the password rather than guessing
 	// one -- so it counts admitted requests instead. See OpSoloPasswordSetup.
@@ -565,6 +615,9 @@ type attempt struct {
 	// reason window and countable do: the attempt records the policy that
 	// admitted it.
 	provesCredential bool
+	// subject is the claimed identity that the failures of this attempt belong
+	// to; see procedureSpec.subject.
+	subject string
 	// reserved is true only when allow() counted this attempt against the
 	// in-flight budget. A denial, or an admission under a disabled policy,
 	// makes no reservation, so complete() on such an attempt releases
@@ -621,7 +674,7 @@ func (m *Manager) allow(ctx context.Context, spec procedureSpec, userID string) 
 	// runs an Argon2 hash or a ceremony write, and that cost is what the
 	// concurrent cap protects, whatever the procedure proves.
 	var spent int64
-	readsSpentWindow := spec.provesCredential || defaults[op].countsProceededRequests
+	readsSpentWindow := spec.provesCredential || spec.canFail || defaults[op].countsProceededRequests
 	if readsSpentWindow && w != nil {
 		spent = w.Count
 	}
@@ -681,8 +734,8 @@ func (m *Manager) allowWindowed(ctx context.Context, op Operation, userID string
 }
 
 // complete closes the reservation allow() made and records the handler's
-// outcome: a success on a procedure that PROVES the credential resets the
-// window (the user just showed they know the secret, so the accumulated
+// outcome: a success on a procedure that PROVES the credential forgives the
+// failures of its subject (the user just showed they know the secret, so their
 // failures were irrelevant), a countable credential failure extends it, and any
 // other error keeps it untouched. An attempt without a reservation (denied,
 // or admitted under a disabled policy) releases nothing.
@@ -720,8 +773,11 @@ func (m *Manager) complete(a *attempt, handlerErr error) {
 		}
 	}
 	if handlerErr == nil {
-		if a.provesCredential {
-			m.windows.Delete(key)
+		if w := m.windows.Get(key, now); a.provesCredential && w != nil {
+			w.DropPart(a.subject)
+			if w.Count == 0 {
+				m.windows.Delete(key)
+			}
 		}
 		return
 	}
@@ -734,7 +790,7 @@ func (m *Manager) complete(a *attempt, handlerErr error) {
 	}
 	// Fixed window anchored at the first failure: a burst of N failures
 	// trips the limit, and the counter self-expires one window later.
-	m.windows.Anchor(key, now, time.Duration(a.window)*time.Second).Count++
+	m.windows.Anchor(key, now, time.Duration(a.window)*time.Second).AddPart(a.subject)
 }
 
 // resolve returns the operation's effective policy from the shared
@@ -829,11 +885,13 @@ func (s *rateLimitStream) Receive(msg any) error {
 		// enforced lockout (both surface as ResourceExhausted
 		// otherwise). The handler would likely fail on the same
 		// store anyway.
-		s.admissionErr = connect.Errorf(connect.CodeUnavailable, "rate limit unavailable, try again")
+		s.admissionErr = errLimitUnavailable()
 	case !allowed:
-		s.admissionErr = connect.Errorf(connect.CodeResourceExhausted,
-			"too many attempts; try again in %s", formatWindow(retryAfter))
+		s.admissionErr = tooManyAttempts(retryAfter)
 	default:
+		if s.operation.subject != nil {
+			att.subject = s.operation.subject(msg)
+		}
 		s.attempt = att
 	}
 	return s.admissionErr
@@ -871,6 +929,37 @@ func budgetKeyFor(ctx context.Context, m *Manager, spec procedureSpec) (string, 
 		return "", false
 	}
 	return user.ID.String(), true
+}
+
+func tooManyAttempts(retryAfter time.Duration) error {
+	return connect.Errorf(connect.CodeResourceExhausted, "too many attempts; try again in %s", formatWindow(retryAfter))
+}
+
+func errLimitUnavailable() error {
+	return connect.Errorf(connect.CodeUnavailable, "rate limit unavailable, try again")
+}
+
+// errCaptchaFailed is the outcome that ReserveCaptcha records for a failure.
+var errCaptchaFailed = errors.New("captcha verification failed")
+
+// ReserveCaptcha admits one captcha verification of the caller's address, or
+// returns the error that answers the request. The caller must report the outcome
+// to done, which releases the reservation. See OpCaptcha.
+func (m *Manager) ReserveCaptcha(ctx context.Context) (done func(failed bool), err error) {
+	att, allowed, retryAfter, err := m.allow(ctx, procedureSpec{op: OpCaptcha, canFail: true}, anonymousBudgetKey(ctx))
+	if err != nil {
+		return nil, errLimitUnavailable()
+	}
+	if !allowed {
+		return nil, tooManyAttempts(retryAfter)
+	}
+	return func(failed bool) {
+		var outcome error
+		if failed {
+			outcome = errCaptchaFailed
+		}
+		m.complete(att, outcome)
+	}, nil
 }
 
 // formatWindow renders a retry window in whole seconds, minimum one.

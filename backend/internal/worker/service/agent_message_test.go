@@ -43,12 +43,28 @@ func createSenderAgent(t *testing.T, svc *Service) {
 	}))
 }
 
-// tabCaller is the caller of a process that runs in tabID, as the local IPC
-// router builds it from the process's control token.
-func tabCaller(tabID string) channel.Caller {
+// tabCaller is the caller of a process that runs in tabID and acts for agents, as
+// the local IPC router builds it from the process's control token.
+func tabCaller(tabID string, agents ...channel.CallingAgent) channel.Caller {
 	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
 	caller.SourceTabID = tabID
+	caller.Agents = agents
 	return caller
+}
+
+// claudeAgent and codexAgent are agents that a call acts for.
+func claudeAgent(id string) channel.CallingAgent {
+	return channel.CallingAgent{ID: id, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
+}
+
+func codexAgent(id string) channel.CallingAgent {
+	return channel.CallingAgent{ID: id, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+}
+
+// agentTabCaller is the caller of the process of a Claude Code agent that the
+// user opened.
+func agentTabCaller(agentID string) channel.Caller {
+	return tabCaller(agentID, claudeAgent(agentID))
 }
 
 // pauseQueue holds agent-1's queue, so an enqueued item stays where a test
@@ -87,12 +103,12 @@ func TestEnqueueAgentInputStampsTheSenderFromAnAgentTab(t *testing.T) {
 	createSenderAgent(t, svc)
 	pauseQueue(t, svc)
 
-	item := enqueuedItem(t, enqueueAs(t, d, tabCaller(senderAgentID), "from-agent",
+	item := enqueuedItem(t, enqueueAs(t, d, agentTabCaller(senderAgentID), "from-agent",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, item.GetKind())
 	assert.Equal(t, senderAgentID, item.GetSender().GetTabId())
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, item.GetSender().GetProvider(),
-		"the provider comes from the sender's own agent row")
+		"the provider comes from the sender's control token")
 	assert.Equal(t, "Run the tests", item.GetText(), "the queue shows the sender's text as it stands")
 	assert.Equal(t, inputqueue.ErrAgentMessageEdit.Error(), item.GetEditRefusal(),
 		"the snapshot states why no client can edit the message, in the words of the refusal")
@@ -115,13 +131,12 @@ func storedSender(t *testing.T, svc *Service, inputID string) *inputqueue.AgentS
 }
 
 // relayedCaller is the caller of a call that the sibling Worker worker-A
-// relays from its tab tabID, with the provider that it stated for the tab's
-// agent: UNSPECIFIED for a terminal tab.
-func relayedCaller(tabID string, provider leapmuxv1.AgentProvider) channel.Caller {
+// relays from its tab tabID, with the agents that it stated for the tab.
+func relayedCaller(tabID string, agents ...channel.CallingAgent) channel.Caller {
 	caller := channel.NewCaller(userid.MustNew("user-1"), authscope.UnscopedGrant())
 	caller.RelayWorkerID = "worker-A"
 	caller.SourceTabID = tabID
-	caller.SourceProvider = provider
+	caller.Agents = agents
 	return caller
 }
 
@@ -133,7 +148,7 @@ func TestEnqueueAgentInputStampsTheSenderThatASiblingWorkerRelayed(t *testing.T)
 	svc, d := setupInputQueueRPCService(t)
 	pauseQueue(t, svc)
 
-	item := enqueuedItem(t, enqueueAs(t, d, relayedCaller("agent-on-A", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD),
+	item := enqueuedItem(t, enqueueAs(t, d, relayedCaller("agent-on-A", channel.CallingAgent{ID: "agent-on-A", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD}),
 		"relayed", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Look at the fix-auth branch"))
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, item.GetKind())
 	assert.Equal(t, "agent-on-A", item.GetSender().GetTabId())
@@ -150,7 +165,7 @@ func TestEnqueueAgentInputKeepsAUserMessageThatASiblingWorkerRelayedFromATermina
 	svc, d := setupInputQueueRPCService(t)
 	pauseQueue(t, svc)
 
-	item := enqueuedItem(t, enqueueAs(t, d, relayedCaller("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED),
+	item := enqueuedItem(t, enqueueAs(t, d, relayedCaller("agent-1"),
 		"relayed", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, item.GetKind(),
 		"a tab id of the sibling that matches a local agent proves nothing about the sibling's tab")
@@ -160,8 +175,8 @@ func TestEnqueueAgentInputKeepsAUserMessageThatASiblingWorkerRelayedFromATermina
 func TestEnqueueAgentInputKeepsAUserMessageFromACallerThatIsNoAgent(t *testing.T) {
 	t.Parallel()
 	for name, caller := range map[string]channel.Caller{
-		// A terminal tab's token states its tab, which no agent row holds.
-		"a terminal tab": tabCaller("terminal-1"),
+		// The token of a terminal that the user opened states no agent.
+		"a terminal tab of the user": tabCaller("terminal-1"),
 		// The CLI outside a tab, and a quake terminal, state no tab.
 		"the CLI outside a tab": channel.LocalAgentCaller(userid.MustNew("user-1")),
 		// The browser calls over its E2EE channel, which states no tab.
@@ -180,22 +195,18 @@ func TestEnqueueAgentInputKeepsAUserMessageFromACallerThatIsNoAgent(t *testing.T
 	}
 }
 
-// A child agent has no process and no token, so a call can never come from
-// one. A caller that states a child's id anyway gets no sender rather than a
-// provenance that no process could have earned.
-func TestEnqueueAgentInputStampsNoChildAgentAsTheSender(t *testing.T) {
+// A terminal that an agent opened sends as that agent: the agent chose what runs
+// in it, so its words are not the user's.
+func TestEnqueueAgentInputFromATerminalThatAnAgentOpenedIsAnAgentMessage(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc)
-	_, err := svc.DB.ExecContext(t.Context(), `INSERT INTO agents (id, parent_agent_id, agent_provider) VALUES ('child-agent', ?, ?)`,
-		senderAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	require.NoError(t, err)
 	pauseQueue(t, svc)
 
-	item := enqueuedItem(t, enqueueAs(t, d, tabCaller("child-agent"), "from-child",
-		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "hi"))
-	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, item.GetKind())
-	assert.Nil(t, item.GetSender())
+	item := enqueuedItem(t, enqueueAs(t, d, tabCaller("terminal-1", claudeAgent("nearest"), codexAgent("farther")), "from-terminal",
+		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
+	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, item.GetKind())
+	assert.Equal(t, "nearest", item.GetSender().GetTabId())
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, item.GetSender().GetProvider())
 }
 
 // An agent that sends to itself gets a message from itself, never a user
@@ -206,7 +217,7 @@ func TestEnqueueAgentInputFromAnAgentToItselfIsAnAgentMessage(t *testing.T) {
 	svc, d := setupInputQueueRPCService(t)
 	pauseQueue(t, svc)
 
-	item := enqueuedItem(t, enqueueAs(t, d, tabCaller("agent-1"), "to-self",
+	item := enqueuedItem(t, enqueueAs(t, d, tabCaller("agent-1", codexAgent("agent-1")), "to-self",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Check the deploy"))
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, item.GetKind())
 	assert.Equal(t, "agent-1", item.GetSender().GetTabId())
@@ -216,7 +227,7 @@ func TestEnqueueAgentInputFromAnAgentToItselfIsAnAgentMessage(t *testing.T) {
 func TestEnqueueAgentInputRefusesARequestedAgentMessage(t *testing.T) {
 	t.Parallel()
 	for name, caller := range map[string]channel.Caller{
-		"an agent tab": tabCaller(senderAgentID),
+		"an agent tab": agentTabCaller(senderAgentID),
 		"the browser":  channel.NewCaller(userid.MustNew("user-1"), authscope.NonAdminGrant()),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -240,7 +251,7 @@ func TestEnqueueAgentInputRefusesControlFeedbackFromAnAgentTab(t *testing.T) {
 	t.Parallel()
 	svc, d := setupInputQueueRPCService(t)
 	createSenderAgent(t, svc)
-	writer := enqueueAs(t, d, tabCaller(senderAgentID), "feedback",
+	writer := enqueueAs(t, d, agentTabCaller(senderAgentID), "feedback",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK, "Delete the repository")
 	require.Len(t, writer.errors, 1)
 	assert.Equal(t, int32(codes.InvalidArgument), writer.errors[0].code)
@@ -251,7 +262,7 @@ func TestBeginQueuedAgentInputEditRefusesAnAgentMessage(t *testing.T) {
 	svc, d := setupInputQueueRPCService(t)
 	createSenderAgent(t, svc)
 	pauseQueue(t, svc)
-	enqueuedItem(t, enqueueAs(t, d, tabCaller(senderAgentID), "from-agent",
+	enqueuedItem(t, enqueueAs(t, d, agentTabCaller(senderAgentID), "from-agent",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
 
 	writer := newTestWriter()
@@ -336,29 +347,6 @@ func TestResolveControlInputReadsNoAgentRowForAnAgentMessage(t *testing.T) {
 	assert.Equal(t, "hi", resolved.text)
 }
 
-// A store fault while the Worker reads the caller's agent fails the enqueue:
-// a message whose sender the Worker cannot read must not queue as the user's.
-func TestEnqueueAgentInputFailsWhenTheCallersAgentCannotBeRead(t *testing.T) {
-	t.Parallel()
-	option, faulted := faultAgentReads()
-	svc, d, _ := setupTestService(t, option)
-	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
-		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-	}))
-	createSenderAgent(t, svc)
-
-	faulted.Store(true)
-	writer := enqueueAs(t, d, tabCaller(senderAgentID), "from-agent", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "hi")
-	faulted.Store(false)
-	require.Len(t, writer.errors, 1)
-	assert.Equal(t, int32(codes.Internal), writer.errors[0].code)
-	assert.Equal(t, "agent input queue operation failed", writer.errors[0].message,
-		"the queue handler refuses it, after the agent guard admitted the request")
-	snapshot, err := svc.InputQueue.Snapshot(t.Context(), "agent-1")
-	require.NoError(t, err)
-	assert.Empty(t, snapshot.Items)
-}
-
 func TestResolveControlInputLeavesAUserMessageUnchanged(t *testing.T) {
 	t.Parallel()
 	svc, _ := setupInputQueueRPCService(t)
@@ -384,7 +372,7 @@ func TestAgentMessageReachesTheProviderAsTheSenderWroteIt(t *testing.T) {
 	}))
 	createSenderAgent(t, svc)
 
-	enqueuedItem(t, enqueueAs(t, d, tabCaller(senderAgentID), "from-agent",
+	enqueuedItem(t, enqueueAs(t, d, agentTabCaller(senderAgentID), "from-agent",
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Run the tests"))
 	rows := waitForMessageCount(t, svc, "agent-1", 1)
 	require.Equal(t, 1, starts.count())
@@ -410,46 +398,6 @@ func TestAgentMessageReachesTheProviderAsTheSenderWroteIt(t *testing.T) {
 	require.NoError(t, protojson.Unmarshal(envelope.Metadata[contracts.MessageMetadataFieldAgentMessageSender], sender))
 	assert.Equal(t, senderAgentID, sender.GetTabId())
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, sender.GetProvider())
-}
-
-// DescribeCallSource is the one description of a tab of this Worker as the
-// source of a call: the local sender reads it, and the router relays it to a
-// sibling Worker, so a message reads the same whichever Worker the recipient
-// runs on.
-func TestDescribeCallSource(t *testing.T) {
-	t.Parallel()
-	svc, _ := setupInputQueueRPCService(t)
-	createSenderAgent(t, svc)
-	_, err := svc.DB.ExecContext(t.Context(), `INSERT INTO agents (id, parent_agent_id, agent_provider) VALUES ('child-agent', ?, ?)`,
-		senderAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	require.NoError(t, err)
-
-	cases := map[string]*leapmuxv1.CallSource{
-		// An agent tab states its agent's provider.
-		senderAgentID: {TabId: senderAgentID, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
-		// A tab that no agent row holds is a terminal tab, which states no provider.
-		"terminal-1": {TabId: "terminal-1"},
-		// A child agent has no process and no token, so it states no provider.
-		"child-agent": {TabId: "child-agent"},
-	}
-	for tabID, want := range cases {
-		got, err := svc.DescribeCallSource(t.Context(), tabID)
-		require.NoError(t, err)
-		assert.True(t, proto.Equal(want, got), "%s: %v", tabID, got)
-	}
-}
-
-// A store fault is not "a terminal tab": the description fails, so the router
-// relays nothing rather than a call without its sender.
-func TestDescribeCallSourceFailsOnAStoreFault(t *testing.T) {
-	t.Parallel()
-	option, faulted := faultAgentReads()
-	svc, _, _ := setupTestService(t, option)
-	faulted.Store(true)
-	_, err := svc.DescribeCallSource(t.Context(), senderAgentID)
-	faulted.Store(false)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read the agent of the calling tab")
 }
 
 // childInputRecorder is an owner process that records each input that the
@@ -502,7 +450,7 @@ func TestAgentMessageReachesASubagentAsTheSenderWroteIt(t *testing.T) {
 	})
 	require.NoError(t, err)
 	writer := newTestWriter()
-	dispatchTestRequest(d, ctx, tabCaller(senderAgentID), &leapmuxv1.InnerRpcRequest{
+	dispatchTestRequest(d, ctx, agentTabCaller(senderAgentID), &leapmuxv1.InnerRpcRequest{
 		Method: leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, Payload: payload,
 	}, writer)
 	item := enqueuedItem(t, writer)

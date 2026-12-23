@@ -64,16 +64,16 @@ A machine on which LeapMux started a Worker over SSH stores the same files below
 
 ### In the browser
 
-Your web browser and LeapMux Desktop keep data so that the app opens fast. This data is not encrypted, and signing out does not delete it.
+Your web browser and LeapMux Desktop keep data so that the app opens fast. This data is not encrypted. Each account has its own data.
 
 | Data | How long it stays without use |
 | --- | --- |
-| Messages and code that you viewed | 7 days. This part is not separated by account. |
+| Messages and code that you viewed | 7 days, or until you sign out |
 | Messages that you wrote but did not send | 7 days |
 | Titles of tabs, closed tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
-LeapMux deletes old entries when you open it, so it cannot delete them on time in a browser that you never open again. Before you give a shared computer to another person, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
+Signing out deletes only the messages and the code that you viewed. LeapMux deletes the other entries when you open it, so it cannot delete them on time in a browser that you never open again. Before you give a shared computer to another person, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
 
 ## The key file of the Hub
 

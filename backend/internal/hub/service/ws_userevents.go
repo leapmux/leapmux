@@ -26,7 +26,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/usersettings"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/wskeepalive"
@@ -82,10 +81,6 @@ func (h *UserEventsHandler) WithTokenValidator(v *auth.TokenValidator) *UserEven
 func (h *UserEventsHandler) WithWorkerSnapshotter(fn func(context.Context, userid.UserID) ([]*leapmuxv1.Worker, error)) *UserEventsHandler {
 	h.snapshotWorkers = fn
 	return h
-}
-
-func countConnectWithoutBootstrap() {
-	metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid").Inc()
 }
 
 type userEventsRequest struct {
@@ -193,7 +188,6 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	req, err := parseUserEventsTopics(q)
 	if err != nil {
-		countConnectWithoutBootstrap()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -203,7 +197,6 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err = parseUserEventsParams(q, req)
 	if err != nil {
-		countConnectWithoutBootstrap()
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -246,7 +239,6 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			started = true
 			slog.Warn("userevents: subscriber reclaimed to free shared queue memory",
 				"user_id", user.ID, "error", err)
-			metrics.CountSendqGiveUp(metrics.PoolUserEvents, sendq.GiveUpPoolPressure.Label())
 			conn.cancel()
 		})
 		return started
@@ -256,7 +248,6 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	select {
 	case h.bootstrapGate <- struct{}{}:
 	default:
-		countConnectWithoutBootstrap()
 		slog.Warn("userevents: too many bootstrap frames already being built, asking the client to retry",
 			"user_id", user.ID, "concurrent_builds", cap(h.bootstrapGate))
 		conn.closeWith(websocket.StatusTryAgainLater, "temporarily unavailable, retry")
@@ -266,13 +257,9 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	endBuild := func() { releaseBuild.Do(func() { <-h.bootstrapGate }) }
 	defer endBuild()
 
-	subscribeStart := time.Now()
 	bootstrapProto, err := h.buildSyncBootstrap(conn.ctx, user, presenceID, req)
-	elapsed := time.Since(subscribeStart)
 	if err != nil {
 		endBuild()
-		metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "error").Inc()
-		metrics.UserEventsSubscribeDuration.WithLabelValues("initial").Observe(elapsed.Seconds())
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
 			conn.closeWith(websocket.StatusPolicyViolation, contracts.CloseReasonForbidden)
 		} else {
@@ -281,9 +268,6 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "ok").Inc()
-	metrics.UserEventsSubscribeDuration.WithLabelValues("initial").Observe(elapsed.Seconds())
-
 	bootstrapEvt := newMarshaledUserEvent(bootstrapProto)
 	if bootstrapEvt.WireSize() > contracts.MaxMessageSize {
 		endBuild()
@@ -393,13 +377,11 @@ func openUserEventsConn(
 		channelwire.UserEventsReadLimit, userSubject(userID),
 	)
 	if !ok {
-		countConnectWithoutBootstrap()
 		return nil, false
 	}
 
 	leaseCtx, cleanupLease, outcome := h.authLease.bind(r.Context(), user, wsConn)
 	if outcome != auth.LeaseGranted {
-		countConnectWithoutBootstrap()
 		return nil, false
 	}
 
@@ -545,7 +527,6 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	}
 	defer conn.close()
 	conn.addCloseHook(releaseSync)
-	metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_state").Inc()
 
 	conn.startKeepalive(h, userID)
 

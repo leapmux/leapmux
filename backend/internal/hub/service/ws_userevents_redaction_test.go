@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -21,7 +20,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -52,7 +50,6 @@ func TestUserEventsHandler_LogsBootstrapFailureWithoutDisclosingItsCause(t *test
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
-	before := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "error"))
 	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 
@@ -68,7 +65,6 @@ func TestUserEventsHandler_LogsBootstrapFailureWithoutDisclosingItsCause(t *test
 	assert.Contains(t, logs.String(), marker)
 	assert.Contains(t, logs.String(), "level=ERROR")
 	assert.Contains(t, logs.String(), user.ID)
-	assert.Equal(t, before+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "error")))
 
 	// Second connection: succeeds and delivers UserSyncBootstrap.
 	conn2, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{HTTPHeader: bearer.authHeader()})

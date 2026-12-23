@@ -9,9 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -186,17 +184,9 @@ func TestConnSendShedsTheOverflowingChannelWithoutFencing(t *testing.T) {
 		Hello:         testHello(),
 	})
 	t.Cleanup(conn.Fence)
-	// This test is not parallel, so no other shed of this package moves the
-	// counters while it runs.
-	workerSheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolWorker)
-	relaySheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolRelay)
-	workerShedsBefore, relayShedsBefore := promtestutil.ToFloat64(workerSheds), promtestutil.ToFloat64(relaySheds)
 
 	err := floodChannel(conn, "ch-1")
 	require.ErrorIs(t, err, ErrChannelShed, "the flooding channel is shed, not the connection")
-	assert.Equal(t, workerShedsBefore+1, promtestutil.ToFloat64(workerSheds),
-		"the shed is counted once, on the worker pool")
-	assert.Equal(t, relayShedsBefore, promtestutil.ToFloat64(relaySheds), "a Worker connection is not a relay")
 	select {
 	case <-conn.Done():
 		t.Fatal("one channel's backlog must not fence the Worker connection")
@@ -988,8 +978,6 @@ func TestConnectionCancellationEndsAWriteWithoutAGiveUp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := testutil.CaptureDefaultLogger(t)
-			counter := metrics.SendqGiveUpsTotal.WithLabelValues(metrics.PoolWorker, sendq.GiveUpWriteError.Label())
-			before := promtestutil.ToFloat64(counter)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			started := make(chan struct{})
@@ -1017,7 +1005,6 @@ func TestConnectionCancellationEndsAWriteWithoutAGiveUp(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("cancellation did not release the write")
 			}
-			assert.Equal(t, before, promtestutil.ToFloat64(counter))
 			assert.NotContains(t, logs.String(), "writer gave up; fencing")
 			select {
 			case <-conn.Done():

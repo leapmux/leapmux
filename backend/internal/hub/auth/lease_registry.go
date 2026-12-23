@@ -60,11 +60,8 @@ const (
 	LeaseRefusedTooManyConnections
 )
 
-// Label returns the outcome's stable token. It is BOTH the value of the
-// `reason` label on leapmux_connections_refused_total and the WebSocket close
-// reason the Hub sends when it refuses the connection, so an operator's metric
-// and the client's branch are reading one vocabulary rather than two spellings
-// of it that can disagree.
+// Label returns the outcome's stable token. It is the WebSocket close reason the
+// Hub sends when it refuses the connection, and the client branches on it.
 //
 // Callers must use this rather than a literal, and every value must stay a valid
 // close reason: RFC 6455 caps one at 123 bytes and coder/websocket enforces that

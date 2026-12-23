@@ -739,10 +739,35 @@ func (v *TokenValidator) loadUser(ctx context.Context, userID string) (*UserInfo
 	}, nil
 }
 
+// maxTracedRotations limits how many rotations rotatedInto follows. A client
+// rotates its refresh token about once for each access token, so twice the number
+// of access tokens in the longest life of a credential covers every rotation. A
+// trace of this length takes about 20 milliseconds.
+const maxTracedRotations = 2 * int(AbsoluteTokenLifetime/AccessTokenTTL)
+
+// rotatedInto reports whether rotations of the refresh token with the digest
+// refreshHash lead to the token with the digest current: whether it is an older
+// token of the same credential.
+//
+// It needs no history of old digests, because DeriveRefreshBearerPair derives each
+// token from the digest of the one before it.
+func (v *TokenValidator) rotatedInto(kind BearerKind, tokenID string, refreshHash, current []byte) bool {
+	if len(current) == 0 {
+		return false
+	}
+	for range maxTracedRotations {
+		refreshHash = v.HashSecret(v.deriveRefreshSecret("refresh", kind, tokenID, refreshHash))
+		if hmac.Equal(refreshHash, current) {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateAPIRefresh validates a presented refresh token against an
 // api_tokens row. It distinguishes retries within the grace window from
-// reuse after that window. On detected reuse, it revokes the row and
-// returns ErrRefreshReused.
+// reuse after that window, however many rotations ago the token was current.
+// On detected reuse, it revokes the row and returns ErrRefreshReused.
 //
 // It returns the matched row and whether the previous refresh hash matched
 // within the grace window. The caller derives and re-emits the rotated
@@ -768,6 +793,11 @@ func (v *TokenValidator) ValidateAPIRefresh(ctx context.Context, refresh string)
 	currentMatches := len(row.RefreshHash) > 0 && hmac.Equal(hashed, row.RefreshHash)
 	previousMatches := len(row.PreviousRefreshHash) > 0 && hmac.Equal(hashed, row.PreviousRefreshHash)
 	if !currentMatches && !previousMatches {
+		// An OLDER token of this credential is proof that somebody copied it: the
+		// client replaced it long ago.
+		if row.RevokedAt == nil && v.rotatedInto(kind, row.ID, hashed, row.RefreshHash) {
+			return nil, false, v.revokeReused(ctx, row.ID)
+		}
 		return nil, false, ErrInvalidToken
 	}
 	if row.RevokedAt != nil {
@@ -791,12 +821,18 @@ func (v *TokenValidator) ValidateAPIRefresh(ctx context.Context, refresh string)
 			}
 			return row, true, nil
 		}
-		if _, err := v.store.APITokens().Revoke(ctx, row.ID); err != nil {
-			return nil, false, fmt.Errorf("revoke reused refresh token: %w", err)
-		}
-		return nil, false, ErrRefreshReused
+		return nil, false, v.revokeReused(ctx, row.ID)
 	}
 	return nil, false, ErrInvalidToken
+}
+
+// revokeReused revokes the credential of a reused refresh token, and returns
+// ErrRefreshReused.
+func (v *TokenValidator) revokeReused(ctx context.Context, tokenID string) error {
+	if _, err := v.store.APITokens().Revoke(ctx, tokenID); err != nil {
+		return fmt.Errorf("revoke reused refresh token: %w", err)
+	}
+	return ErrRefreshReused
 }
 
 func (v *TokenValidator) validateCredentialGeneration(ctx context.Context, userID string, credentialGeneration int64) error {

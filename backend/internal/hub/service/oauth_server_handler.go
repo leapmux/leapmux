@@ -391,6 +391,10 @@ func gateModeFor(r *http.Request) gateMode {
 	return gateRefuse
 }
 
+// crossOrigin refuses a state-changing request that another origin started. It has
+// no exception, and it is safe for concurrent use.
+var crossOrigin = http.NewCrossOriginProtection()
+
 // consentLeg mounts one consent endpoint: it restricts the methods the
 // endpoint answers, and it demands an elevated session BEFORE the endpoint
 // runs.
@@ -442,11 +446,14 @@ func gateModeFor(r *http.Request) gateMode {
 // the End now button and site/content/docs/security/authentication.md both rest on, and a third party
 // must not be able to extend it.
 //
-// The endpoint still RUNS. It only reads the session and renders a page; the
-// POST
-// that actually grants is SameSite-protected already, and refusing the render
-// would break nothing an attacker can reach but would add a second rule to a
-// surface that needs one. What is refused is the WRITE.
+// The GET endpoint still RUNS. It only reads the session and renders a page.
+// What is refused is the write of the window.
+//
+// A POST grants access, so another origin may not start one at all. SameSite=Lax
+// alone does not ensure this, because it treats every sibling subdomain as the
+// same site: a page of blog.example.com could otherwise submit the consent form of
+// hub.example.com. http.CrossOriginProtection reads Sec-Fetch-Site, and compares
+// Origin with Host for a browser that sends no such header.
 //
 // An app login is unaffected: the terminal or the app opens the address
 // itself, which is Sec-Fetch-Site: none, and the bounce back from /elevate is
@@ -455,6 +462,10 @@ func (h *OAuthServerHandler) consentLeg(route oauthConsentRoute) http.HandlerFun
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(route.methods, r.Method) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := crossOrigin.Check(r); err != nil {
+			http.Error(w, "another site started this request; open LeapMux and try again", http.StatusForbidden)
 			return
 		}
 		user := h.requireElevatedSession(w, r)

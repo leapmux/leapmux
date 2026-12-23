@@ -56,7 +56,7 @@ describe('renderMarkdown shared token-style classes', () => {
   it('serves a persisted {document, styles} render artifact and injects its rules without dispatching the worker', async () => {
     const text = 'persisted warm start body'
     const doc = plainRenderedMarkdown('<p data-persisted="">persisted warm start body</p>')
-    await putArtifact(markdownArtifactNs(), text, {
+    await putArtifact(markdownArtifactNs()!, text, {
       d: doc,
       s: { 'hl-00000000-1s': '--hls-light:#123;--hls-dark:#456' },
     })
@@ -77,7 +77,7 @@ describe('renderMarkdown shared token-style classes', () => {
   it('derives reviewable Markdown again when its persisted parse may omit later blocks', async () => {
     const text = 'Reviewable timing samples'
     const previous = plainRenderedMarkdown('<p>Parse with the earlier block limit</p>')
-    await putArtifact(markdownArtifactNs('reviewable-blocks-v2'), text, { d: previous, s: {} })
+    await putArtifact(markdownArtifactNs('reviewable-blocks-v2')!, text, { d: previous, s: {} })
 
     expect(requestMarkdownDocument(text, undefined, { artifactBlocks: true })).toBeUndefined()
     const fresh = plainRenderedMarkdown('<p>Parse from the current worker</p>')
@@ -89,7 +89,7 @@ describe('renderMarkdown shared token-style classes', () => {
 
   it('rejects a legacy plain-string or v4 {h, s} or malformed {d} artifact and falls through to the worker', async () => {
     const legacyPlain = 'legacy artifact body'
-    await putArtifact(markdownArtifactNs(), legacyPlain, '<p>legacy</p>')
+    await putArtifact(markdownArtifactNs()!, legacyPlain, '<p>legacy</p>')
     requestMarkdownDocument(legacyPlain)
     await replyTo(legacyPlain, {
       document: plainRenderedMarkdown('<p>legacy fallback</p>'),
@@ -100,7 +100,7 @@ describe('renderMarkdown shared token-style classes', () => {
     })
 
     const v4Body = 'v4 h-s artifact body'
-    await putArtifact(markdownArtifactNs(), v4Body, { h: '<p>v4</p>', s: {} })
+    await putArtifact(markdownArtifactNs()!, v4Body, { h: '<p>v4</p>', s: {} })
     requestMarkdownDocument(v4Body)
     await replyTo(v4Body, {
       document: plainRenderedMarkdown('<p>v4 fallback</p>'),
@@ -111,7 +111,7 @@ describe('renderMarkdown shared token-style classes', () => {
     })
 
     const malformedD = 'malformed d artifact body'
-    await putArtifact(markdownArtifactNs(), malformedD, {
+    await putArtifact(markdownArtifactNs()!, malformedD, {
       d: {
         kind: 'rich',
         segments: [
@@ -132,7 +132,7 @@ describe('renderMarkdown shared token-style classes', () => {
 
   it('rejects an oversized persisted document render artifact and falls through to the worker', async () => {
     const text = 'oversized artifact body'
-    await putArtifact(markdownArtifactNs(), text, {
+    await putArtifact(markdownArtifactNs()!, text, {
       d: plainRenderedMarkdown(`<p>${'x'.repeat(512 * 1024)}</p>`),
       s: {},
     })
@@ -165,7 +165,7 @@ describe('renderMarkdown shared token-style classes', () => {
     expect(readInjectedSyntaxRules()).toContain('.hl-00000001-13{--hls-light:#aaa}')
     // Persisted for the next session's warm start, dictionary included.
     await vi.waitFor(async () => {
-      await expect(getArtifact(markdownArtifactNs(), text)).resolves.toEqual({
+      await expect(getArtifact(markdownArtifactNs()!, text)).resolves.toEqual({
         d: doc,
         s: { 'hl-00000001-13': '--hls-light:#aaa' },
       })
@@ -189,7 +189,7 @@ describe('renderMarkdown shared token-style classes', () => {
     await replyTo(second, { document: doc, styles: {} })
 
     await vi.waitFor(async () => {
-      await expect(getArtifact(markdownArtifactNs(), second)).resolves.toEqual({
+      await expect(getArtifact(markdownArtifactNs()!, second)).resolves.toEqual({
         d: doc,
         s: { 'hl-0000000a-13': '--hls-light:#aaa' },
       })
@@ -208,6 +208,6 @@ describe('renderMarkdown shared token-style classes', () => {
     await vi.waitFor(() => {
       expect(requestMarkdownDocument(text)).toEqual(doc)
     })
-    await expect(getArtifact(markdownArtifactNs(), text)).resolves.toBeUndefined()
+    await expect(getArtifact(markdownArtifactNs()!, text)).resolves.toBeUndefined()
   })
 })

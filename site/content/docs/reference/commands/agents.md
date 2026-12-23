@@ -192,7 +192,9 @@ The agent's input queue holds the message until the agent reads it. "agent queue
 
 `--preempt` interrupts the running turn, and the agent reads the message next, ahead of the messages that wait. The work that the turn did not finish is lost. An idle agent accepts the message as an ordinary send. While the agent compacts its context, `--preempt` does not interrupt the compaction: the command says so on stderr, and the agent reads the message after the compaction. Like `--steer`, `--preempt` never goes through a pause: the command then fails with conflict, and the message stays in the queue. A subagent does not accept it.
 
-A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
+A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A terminal that an agent opened sends as that agent. A message from a terminal that you opened, or from outside LeapMux, reaches the agent as the user's.
+
+An agent cannot send itself a slash command of its provider, because such a command can change its permissions. It can send itself /clear and /compact.
 
 `--attach` attaches a file, once for each file. A message with an attachment needs no text. The CLI refuses a file that it cannot read, and a message whose text and attachments hold more than 10 MiB together. The Worker infers the type of each file from its name and its content, and it refuses a file that the agent's provider cannot read with invalid_argument. The error states the file.
 
@@ -566,6 +568,8 @@ leapmux agent compact 87a19d5f
 ### `leapmux agent set`
 
 Change an agent's model, effort, permission mode or another option.
+
+An agent can change only its own model and effort. The user changes its permissions and its other options. The same limit applies to a terminal or an agent that it opened.
 
 _Mutates state._
 

@@ -537,7 +537,7 @@ func mintPendingEmailVerification(ctx context.Context, st store.Store, userID, e
 // commits, so the repair is its own write on the failure path rather than a
 // rollback of a mint the caller may want to keep.
 func deliverPendingEmailVerification(ctx context.Context, st store.Store, sender mail.Sender, renderer mail.Renderer, d pendingEmailDelivery) (bool, *time.Time) {
-	if err := sender.Send(ctx, renderer.VerificationEmail(d.email, d.code, pendingEmailExpiry)); err != nil {
+	if err := sender.Send(ctx, verificationMessage(ctx, st, renderer, d.userID, d.email, d.code)); err != nil {
 		now := d.now()
 		blockedUntil := failedSendUnblockedAt(now, d.failureCooldown)
 		if clearErr := clearUndeliveredVerificationCode(ctx, st, d.userID, blockedUntil, now); clearErr != nil {
@@ -582,4 +582,21 @@ func clearUndeliveredVerificationCode(ctx context.Context, st store.Store, userI
 		UnblockedAt: blockedUntil,
 		Now:         now,
 	})
+}
+
+// verificationMessage is the email for a pending address of the account userID: its
+// verification code, or a notice when another account owns the address. The notice
+// carries no code, because no code can confirm the address of another account.
+//
+// A failed lookup sends the code. The unique index still refuses the address when
+// the user enters it.
+func verificationMessage(ctx context.Context, st store.Store, renderer mail.Renderer, userID, email, code string) mail.Message {
+	taken, err := st.Users().ExistsByEmail(ctx, email, userID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not check whether another account owns a pending address", "user_id", userID, "error", err)
+	}
+	if taken {
+		return renderer.EmailAlreadyRegistered(email)
+	}
+	return renderer.VerificationEmail(email, code, pendingEmailExpiry)
 }

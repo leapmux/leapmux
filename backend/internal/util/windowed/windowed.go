@@ -20,6 +20,24 @@ import "time"
 type Entry struct {
 	Count   int64
 	ResetAt time.Time
+	// parts splits Count by the label that AddPart gave. The parts live and
+	// expire with the entry, so a part can never outlast the count it belongs to.
+	parts map[string]int64
+}
+
+// AddPart counts one unit under part.
+func (e *Entry) AddPart(part string) {
+	if e.parts == nil {
+		e.parts = make(map[string]int64)
+	}
+	e.Count++
+	e.parts[part]++
+}
+
+// DropPart takes the units of part out of Count, and leaves every other unit.
+func (e *Entry) DropPart(part string) {
+	e.Count -= e.parts[part]
+	delete(e.parts, part)
 }
 
 // Windows holds one Entry per key with self-expiring fixed windows.

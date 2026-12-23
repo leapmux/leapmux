@@ -6,13 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 )
 
@@ -231,16 +229,14 @@ func TestSubscriberQueue(t *testing.T) {
 	})
 }
 
-func TestSubscriberQueue_RefusalIncrementsDropMetric(t *testing.T) {
+func TestSubscriberQueue_RefusalStatesItsPhaseAndBound(t *testing.T) {
 	pool := newTestPool(t, 1024, 1024)
 	q := newTestQueue(t, pool)
 
-	before := testutil.ToFloat64(metrics.UserEventsFramesDroppedTotal.WithLabelValues("live", "capacity"))
 	err := q.Send(context.Background(), frameOfSize(t, 2048))
 	require.Error(t, err)
 	var refusal queueRefusal
 	require.True(t, errors.As(err, &refusal))
 	assert.Equal(t, dropPhaseLive, refusal.phase)
 	assert.Equal(t, dropBoundCapacity, refusal.bound)
-	assert.Equal(t, before+1, testutil.ToFloat64(metrics.UserEventsFramesDroppedTotal.WithLabelValues("live", "capacity")))
 }

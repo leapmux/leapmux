@@ -60,11 +60,10 @@ func isSecureContextURL(u *url.URL) bool {
 // The same rules grant every *.localhost name, and a trailing root dot
 // (`localhost.`) is the same name to a browser.
 func isSecureContextHost(host string) bool {
-	h := strings.TrimSuffix(httpsec.NormalizeHost(host), ".")
-	if ip := net.ParseIP(h); ip != nil {
+	if ip := net.ParseIP(httpsec.NormalizeHost(host)); ip != nil {
 		return ip.IsLoopback()
 	}
-	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+	return httpsec.IsLocalhostName(host)
 }
 
 // altchaCanProtect reports whether ALTCHA is worth requiring on this hub.

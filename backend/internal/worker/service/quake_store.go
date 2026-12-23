@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 const maxClosedQuakeIDs = 4096
@@ -25,7 +26,9 @@ type QuakeTerminal struct {
 	Rows          int64
 	StartupError  string
 	CreatedAt     time.Time
-	generation    uint64
+	// OpenedBy holds the agents that opened the terminal, the nearest one first.
+	OpenedBy   []channel.CallingAgent
+	generation uint64
 }
 
 // QuakeTerminalStore tracks open quake terminals in memory, enforcing at most

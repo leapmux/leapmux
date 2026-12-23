@@ -756,8 +756,8 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// The caller's tab, never the request, says which agent sent the
 			// input. The queue turns a user message from an agent into an
 			// agent message (see inputqueue.Store.admitNewItem).
-			from, err := svc.agentMessageSender(caller)
-			if sendQueueError(sender, err) {
+			from := agentMessageSender(caller)
+			if isProviderCommand(r.GetText()) && svc.refuseSelfInput(caller, r.GetAgentId(), sender, msgSelfCommand) {
 				return
 			}
 			attachments, err := svc.prepareQueuedAttachments(r.GetAgentId(), r.GetAttachments())
@@ -858,7 +858,10 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.BeginQueuedAgentInputEditRequest, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.BeginQueuedAgentInputEditRequest, sender channel.ResponseWriter) {
+			if svc.refuseSelfInput(caller, r.GetAgentId(), sender, msgSelfEdit) {
+				return
+			}
 			snapshot, fullText, attachments, err := svc.InputQueue.BeginEdit(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetClientId(), r.GetTakeover())
 			if sendQueueError(sender, err) {
 				return
@@ -869,7 +872,11 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.UpdateQueuedAgentInputRequest, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateQueuedAgentInputRequest, sender channel.ResponseWriter) {
+			// The queue delivers an edited message as the words of the user.
+			if svc.refuseSelfInput(caller, r.GetAgentId(), sender, msgSelfEdit) {
+				return
+			}
 			schedule := inputqueue.KeepSchedule()
 			if r.ScheduledAt != nil {
 				scheduledAt, err := parseQueueSchedule(r.GetScheduledAt())

@@ -99,7 +99,8 @@ func TestServer_TCPInitialSoloPasswordCreatesVerifiedSession(t *testing.T) {
 		Password: "correct-horse-battery-staple",
 	}
 	ctx, call := connect.NewClientContext(context.Background())
-	call.RequestHeader().Set("Forwarded", "for=198.51.100.7;proto=https")
+	call.RequestHeader().Set("X-Forwarded-For", "198.51.100.7")
+	call.RequestHeader().Set("X-Forwarded-Proto", "https")
 	call.RequestHeader().Set("User-Agent", "setup-browser")
 	response, err := tcpAuthClient(base).SetInitialSoloPassword(ctx, request)
 	require.NoError(t, err)

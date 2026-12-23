@@ -91,6 +91,8 @@ message DirectoryListing {
   int32 total_entries = 4;
 }
 
+// ReadFileRequest reads a regular file. The Worker refuses a FIFO, a socket, a
+// device and every other special file, because a read of one can wait for ever.
 message ReadFileRequest {
   string path = 1;
   int64 offset = 2;
@@ -115,8 +117,6 @@ message ReadFileRequest {
   // A positive value selects at most this many leading bytes of any file.
   // Requires include_preview_digest and cannot exceed the file read limit.
   int64 preview_prefix_bytes = 6;
-  // Also require a regular file for a range read without a digest.
-  bool require_regular_file = 7;
 }
 
 message ReadFileResponse {

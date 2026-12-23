@@ -40,7 +40,7 @@ Everybody connects to the proxy, also the Workers. A Worker needs no open port, 
 
 ## HTTPS
 
-- [ ] **Proxy:** The Hub has its own host name with HTTPS, and the proxy blocks `/metrics`. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/). (In the guide)
+- [ ] **Proxy:** The Hub has its own host name with HTTPS. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/). (In the guide)
 - [ ] **Settings of the Hub:** You set **Public base URL**, **Secure cookies**, and **Trusted reverse proxies**, [in this order](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Without the last one, the Hub sees the address of the proxy for every user, so the wrong passwords of one person can lock out everybody. (In the guide)
 
 ## People
@@ -56,10 +56,6 @@ Everybody connects to the proxy, also the Workers. A Worker needs no open port, 
 
 - [ ] **Backup:** A job copies the database and `encryption.key` together, and stores the copy encrypted and on another machine. You restored one copy as a test. The conversations of the agents are not on the Hub, so back up the Workers too. See [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/).
 - [ ] **Uptime:** A monitor requests [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) and alerts you when the answer is not `200`. You need this, because [LeapMux does not start a service again after a crash](/docs/self-hosting/services/#after-a-crash).
-- [ ] **Metrics:** Prometheus reads `http://127.0.0.1:4327/metrics` on the server. Watch these first:
-  - `leapmux_active_workers`: the number of connected Workers
-  - `leapmux_connections_refused_total`: connections that the Hub refused, for example because a user reached the limit
-  - `leapmux_sendq_pool_overcommits_total`: a steady increase means that [the memory for slow connections](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) is too small
 - [ ] **Logs:** The Hub keeps the logs of the current start and the ten before it, and [at most 12 MiB for each start](/docs/self-hosting/services/#check-status-and-logs). Collect them on another system if you need more.
 
 ## Test the result
@@ -68,7 +64,6 @@ Run these commands on your own computer, with the name of your Hub:
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
@@ -79,4 +74,4 @@ The first command prints `ok`. The second one prints `404` or `403`. The last on
 
 - [Fix Service and Container Problems](/docs/troubleshooting/services-and-containers/): the Hub does not start or cannot be reached.
 - [Run in a Container](/docs/self-hosting/containers/): the same Hub with Docker or Compose.
-- [Configuration Reference](/docs/self-hosting/configuration-reference/): every key, health endpoint, and metric.
+- [Configuration Reference](/docs/self-hosting/configuration-reference/): every key and health endpoint.

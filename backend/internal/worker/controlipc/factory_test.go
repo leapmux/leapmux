@@ -760,12 +760,7 @@ func TestFactory_SpawnedSocketEndsTunnelSessionsWhenTheWorkerStops(t *testing.T)
 }
 
 type resumeRouteRecorder struct {
-	local, source, relay, hub atomic.Int32
-}
-
-func (r *resumeRouteRecorder) DescribeCallSource(_ context.Context, tabID string) (*leapmuxv1.CallSource, error) {
-	r.source.Add(1)
-	return &leapmuxv1.CallSource{TabId: tabID}, nil
+	local, relay, hub atomic.Int32
 }
 
 func (r *resumeRouteRecorder) GetBearer(context.Context, userid.UserID) (string, error) {
@@ -795,7 +790,7 @@ func TestFactory_ResumeAuthority(t *testing.T) {
 	require.NoError(t, err)
 	relay := crossworker.New(t.Context(), endpoint, nil, recorder)
 	t.Cleanup(relay.Close)
-	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A", Dispatcher: dispatcher, CrossWorker: relay, Sources: recorder, HubBridge: recorder}
+	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A", Dispatcher: dispatcher, CrossWorker: relay, HubBridge: recorder}
 	t.Cleanup(func() { _ = f.Close() })
 	user := userid.MustNew("user-1")
 	newDecision := func() *agent.ResumeOutput {
@@ -813,7 +808,7 @@ func TestFactory_ResumeAuthority(t *testing.T) {
 		client := ipcServiceClient(t, envValue(t, envs, "LEAPMUX_CONTROL_SOCK"), envValue(t, envs, "LEAPMUX_CONTROL_TOKEN"), unaryTestClient)
 		return func(admitted bool) {
 				t.Helper()
-				localCalls, sourceCalls, relayCalls, hubCalls := recorder.local.Load(), recorder.source.Load(), recorder.relay.Load(), recorder.hub.Load()
+				localCalls, relayCalls, hubCalls := recorder.local.Load(), recorder.relay.Load(), recorder.hub.Load()
 				// Route only after the minted token passes the per-launch admission check.
 				payload := []byte("body")
 				reply, err := client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
@@ -841,14 +836,12 @@ func TestFactory_ResumeAuthority(t *testing.T) {
 					require.NoError(t, err)
 					assert.Equal(t, payload, hub.GetPayload())
 					localCalls++
-					sourceCalls++
 					relayCalls++
 					hubCalls++
 				} else {
 					require.Equal(t, denied, connect.CodeOf(err))
 				}
 				assert.Equal(t, localCalls, recorder.local.Load())
-				assert.Equal(t, sourceCalls, recorder.source.Load())
 				assert.Equal(t, relayCalls, recorder.relay.Load())
 				assert.Equal(t, hubCalls, recorder.hub.Load())
 			}, func() {

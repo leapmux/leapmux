@@ -101,8 +101,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// synthetic-message persistence must complete past a client
 	// disconnect; dispatcher ctx is intentionally not threaded.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.SendAgentRawMessageRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.SendAgentRawMessageRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
+			// A raw frame can hold anything that the protocol of the provider
+			// offers, a change of the permission mode included.
+			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfRaw) {
+				return
+			}
 			// A child agent has no process and no raw-control surface; reject.
 			if dbAgent.ParentAgentID.Valid {
 				sendFailedPrecondition(sender, "this subagent cannot be messaged")
@@ -865,7 +870,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// state mismatched with the persisted row. Dispatcher ctx is
 	// intentionally not threaded.
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.UpdateAgentSettingsRequest, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateAgentSettingsRequest, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
 			// Read and update the row in the same lifecycle interval. A cold start
 			// commits a pending preset before registration, while holding this lock.
@@ -873,6 +878,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			defer unlock()
 			dbAgent, ok := svc.requireAgent(sender, agentID)
 			if !ok || refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_AGENT_WRITE, dbAgent.WorkspaceArchived, "agent") {
+				return
+			}
+			if !changesOnlyModelOrEffort(r.GetSettings()) && svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfSettings) {
 				return
 			}
 			if dbAgent.ClosedAt.Valid {
@@ -1009,7 +1017,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// A response must finish even if the requesting client disconnects.
 	// The saved delivery state distinguishes provider delivery from local recording.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.RecordControlResponseRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.RecordControlResponseRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
+				return
+			}
 			response, err := svc.recordControlResponse(dbAgent, r)
 			if err != nil {
 				sendControlError(sender, err)
@@ -1032,32 +1043,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	// An answer must finish even if the requesting client disconnects, as a
 	// recording does.
-	canAnswerAgent := func(caller channel.Caller, dbAgent db.Agent, sender channel.ResponseWriter) bool {
-		if caller.SourceTabID == "" {
-			return true
-		}
-		if caller.SourceTabID == dbAgent.ID {
-			sendPermissionDenied(sender, "an agent cannot answer its own requests")
-			return false
-		}
-		if dbAgent.ParentAgentID.Valid && dbAgent.ParentAgentID.String != "" {
-			rootID, err := svc.Queries.GetRootAgentID(bgCtx(), dbAgent.ID)
-			if err != nil {
-				slog.Error("failed to resolve root agent for control answer", "agent_id", dbAgent.ID, "error", err)
-				sendInternalError(sender, "failed to verify control answer caller")
-				return false
-			}
-			if rootID == caller.SourceTabID {
-				sendPermissionDenied(sender, "an agent cannot answer its own requests")
-				return false
-			}
-		}
-		return true
-	}
-
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AnswerControlRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-			if !canAnswerAgent(caller, dbAgent, sender) {
+			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
 				return
 			}
 			response, err := svc.answerControl(dbAgent, r)
@@ -1070,7 +1058,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AnswerControlGroupRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-			if !canAnswerAgent(caller, dbAgent, sender) {
+			if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
 				return
 			}
 			response, err := svc.answerControlGroup(dbAgent, r)
@@ -2758,7 +2746,10 @@ func (svc *Service) startupPromptConfirmer(agentID string, h *startupEntry, gitS
 // interactive restart paths hold LockAgent while blocked inside startAgent, and
 // it emits no broadcast because the woken startup goroutine owns broadcast
 // ordering.
-func (svc *Service) handleRespondAgentStartupPrompt(_ context.Context, _ channel.Caller, r *leapmuxv1.RespondAgentStartupPromptRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+func (svc *Service) handleRespondAgentStartupPrompt(_ context.Context, caller channel.Caller, r *leapmuxv1.RespondAgentStartupPromptRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+	if svc.refuseSelfDecision(caller, dbAgent, sender, msgSelfAnswer) {
+		return
+	}
 	promptID := strings.TrimSpace(r.GetPromptId())
 	if promptID == "" {
 		sendInvalidArgument(sender, "prompt_id is required")

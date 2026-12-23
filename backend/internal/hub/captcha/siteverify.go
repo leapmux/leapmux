@@ -44,13 +44,14 @@ const (
 	siteverifyBreakerCooldown  = 30 * time.Second
 )
 
+// errProviderUnavailable denies a verification that the provider did not decide.
+// It wraps ErrVerificationFailed, so a client sees the uniform denial. The
+// failure limit does not count it: an outage is not the fault of the caller, and
+// the breaker already limits the calls to a provider that does not answer.
+var errProviderUnavailable = fmt.Errorf("%w: the provider did not answer", ErrVerificationFailed)
+
 // errBreakerOpen fails a verification fast while the circuit is open.
 var errBreakerOpen = errors.New("captcha siteverify breaker open")
-
-// errCodeTimeoutOrDuplicate is reCAPTCHA's and Turnstile's shared error
-// code for a token that is expired or was already verified once — the
-// external-providers' counterpart of a replayed ALTCHA salt.
-const errCodeTimeoutOrDuplicate = "timeout-or-duplicate"
 
 // siteverifyResponse is the reply shape shared by Google's and
 // Cloudflare's siteverify endpoints (identical field names; Score is
@@ -235,35 +236,32 @@ func (c *siteverifyClient) call(ctx context.Context, secret, token string) (site
 }
 
 // verifyWithClient is the policy half shared by both external providers:
-// fail closed on transport faults, map the provider's duplicate-token
-// error to the replayed result for the metrics label, and leave the
-// success-path policy (action/score) to accept.
-func verifyWithClient(ctx context.Context, client *siteverifyClient, provider Provider, secret, token string, accept func(siteverifyResponse) bool) (Result, error) {
+// fail closed on transport faults, and leave the success-path policy
+// (action/score) to accept.
+func verifyWithClient(ctx context.Context, client *siteverifyClient, provider Provider, secret, token string, accept func(siteverifyResponse) bool) error {
 	resp, err := client.verify(ctx, secret, token)
 	if err != nil {
 		if errors.Is(err, errBreakerOpen) {
 			// Fail closed without dialing; the breaker's trip already
 			// warned once, so an open circuit logs nothing per request.
-			return ResultFailed, ErrVerificationFailed
+			return errProviderUnavailable
+		}
+		if errors.Is(err, context.Canceled) {
+			// The CALLER left. This counts as a failed verification, because
+			// the request to the provider had its cost: a caller that cancels
+			// each request must not escape the limit.
+			return ErrVerificationFailed
 		}
 		// Fail closed, like every other captcha fault: an unreachable
 		// provider must not become an open door. The warn is the
 		// operator's only signal, since clients see the uniform denial.
 		logSiteverifyFault(ctx, provider, err)
-		return ResultFailed, ErrVerificationFailed
+		return errProviderUnavailable
 	}
-	if !resp.Success {
-		for _, code := range resp.ErrorCodes {
-			if code == errCodeTimeoutOrDuplicate {
-				return ResultReplayed, errReplayed
-			}
-		}
-		return ResultFailed, ErrVerificationFailed
+	if !resp.Success || !accept(resp) {
+		return ErrVerificationFailed
 	}
-	if !accept(resp) {
-		return ResultFailed, ErrVerificationFailed
-	}
-	return ResultPassed, nil
+	return nil
 }
 
 // logSiteverifyFault records a transport-level verification fault. It is

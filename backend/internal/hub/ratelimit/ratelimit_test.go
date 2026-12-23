@@ -681,7 +681,7 @@ func TestInterceptorDoesNotReserveWhileReceivingTheRequest(t *testing.T) {
 }
 
 func TestKnownOperationsSortedAndEffectiveLimitsOverlay(t *testing.T) {
-	assert.Equal(t, []Operation{OpElevation, OpEmailChange, OpLoginAnonymous, OpOAuthAnonymous, OpSoloPasswordSetup}, KnownOperations())
+	assert.Equal(t, []Operation{OpCaptcha, OpElevation, OpEmailChange, OpLoginAnonymous, OpOAuthAnonymous, OpSoloPasswordSetup}, KnownOperations())
 
 	// No row: defaults, enabled.
 	m := newTestManager(t)
@@ -770,8 +770,9 @@ func TestLimiterUnauthenticatedCallsPassThrough(t *testing.T) {
 	}
 }
 
-// httpRoutedOperations are the operations reached through AllowHTTP rather than
-// through the Connect interceptor, each with the routes that spend them.
+// httpRoutedOperations are the operations reached through AllowHTTP or
+// ReserveCaptcha rather than through the Connect interceptor, each with what
+// spends them.
 //
 // They exist because procedureOperations cannot express them: the OAuth
 // authorization server's anonymous legs are MUX ROUTES, so no interceptor sees
@@ -780,6 +781,7 @@ func TestLimiterUnauthenticatedCallsPassThrough(t *testing.T) {
 // configures and nothing enforces.
 var httpRoutedOperations = map[Operation]string{
 	OpOAuthAnonymous: "/oauth/device-authorization, /oauth/token and /oauth/register, via AllowHTTP",
+	OpCaptcha:        "every captcha verification, via ReserveCaptcha",
 }
 
 // TestProcedureRoutingAndCatalogueAgree pins the two hand-maintained maps
@@ -1135,6 +1137,7 @@ func TestLimitKeySummaryStatesTheCountedQuantity(t *testing.T) {
 		OpElevation:      "failed attempts per window",
 		OpEmailChange:    "mail-driving requests per window",
 		OpOAuthAnonymous: "admitted requests per window",
+		OpCaptcha:        "failed attempts per window",
 	} {
 		key, ok := LimitKey(op)
 		require.True(t, ok, "%s must have a settings key", op)
@@ -1365,4 +1368,116 @@ func TestInterceptorPanicBeforeReceiveAcquiresNoReservation(t *testing.T) {
 	})
 	assert.Empty(t, m.inFlight)
 	assert.Zero(t, m.windows.Len())
+}
+
+// loginAs drives one sign-in through the real admission and completion. The
+// budget counts one address, whatever username the caller gives.
+func loginAs(t *testing.T, m *Manager, username string, outcome error) (allowed bool) {
+	t.Helper()
+	interceptor := NewInterceptor(m)
+	ctx := peer.WithClientIP(t.Context(), "192.0.2.24")
+	called := false
+	err := interceptor(func(_ context.Context, _ connect.Spec, stream connect.ServerStream) error {
+		var req leapmuxv1.LoginRequest
+		if err := stream.Receive(&req); err != nil {
+			return err
+		}
+		called = true
+		return outcome
+	})(ctx, connect.Spec{Procedure: leapmuxv1connect.AuthServiceLoginProcedure}, loginRequestStream{username: username})
+	if !called {
+		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+	}
+	return called
+}
+
+// loginRequestStream hands the handler one LoginRequest.
+type loginRequestStream struct {
+	connect.ServerStream
+	username string
+}
+
+func (s loginRequestStream) Receive(msg any) error {
+	msg.(*leapmuxv1.LoginRequest).Username = s.username
+	return nil
+}
+
+// An attacker with an account of their own must not buy new guesses at another
+// account by signing in between them.
+func TestLoginAnonymous_ASuccessForgivesOnlyItsOwnUsername(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpLoginAnonymous, true, 3, 900)
+	wrong := connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
+
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, "mallory", nil))
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, "mallory", nil))
+	require.True(t, loginAs(t, m, "alice", wrong))
+	assert.False(t, loginAs(t, m, "alice", nil), "three guesses at alice spend the budget, whatever mallory did between them")
+	assert.False(t, loginAs(t, m, "mallory", nil), "the budget belongs to the address")
+}
+
+func TestLoginAnonymous_ASuccessForgivesItsOwnFailures(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpLoginAnonymous, true, 3, 900)
+	wrong := connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
+
+	require.True(t, loginAs(t, m, "bob", wrong))
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, " Alice", nil), "the letter case and the spaces around a username do not matter")
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, "alice", wrong), "the failure before the sign-in is forgiven")
+	assert.False(t, loginAs(t, m, "alice", wrong), "the failure of bob still counts")
+}
+
+// The window keeps the username of each failure, so its size must not depend on
+// what the caller sends.
+func TestLoginSubject_HasAFixedSize(t *testing.T) {
+	t.Parallel()
+	long := loginSubject(&leapmuxv1.LoginRequest{Username: strings.Repeat("a", 1<<20)})
+	assert.Len(t, long, 32)
+	assert.NotEqual(t, long, loginSubject(&leapmuxv1.LoginRequest{Username: "a"}))
+	assert.Empty(t, loginSubject(&leapmuxv1.SignUpRequest{}))
+}
+
+func TestReserveCaptcha_LimitsFailuresOfOneAddress(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpCaptcha, true, 2, 900)
+	ctx := peer.WithClientIP(t.Context(), "192.0.2.24")
+	verify := func(ctx context.Context, failed bool) error {
+		done, err := m.ReserveCaptcha(ctx)
+		if err == nil {
+			done(failed)
+		}
+		return err
+	}
+	for range 5 {
+		require.NoError(t, verify(ctx, false), "a solved captcha never counts")
+	}
+	require.NoError(t, verify(ctx, true))
+	require.NoError(t, verify(ctx, false))
+	require.NoError(t, verify(ctx, true), "a solved captcha forgives nothing, so this is the second failure")
+	err := verify(ctx, false)
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+	require.NoError(t, verify(peer.WithClientIP(t.Context(), "192.0.2.25"), false), "another address has its own budget")
+}
+
+// A burst must not pass before its first failure lands.
+func TestReserveCaptcha_CountsVerificationsInFlight(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpCaptcha, true, 2, 900)
+	ctx := peer.WithClientIP(t.Context(), "192.0.2.24")
+	first, err := m.ReserveCaptcha(ctx)
+	require.NoError(t, err)
+	second, err := m.ReserveCaptcha(ctx)
+	require.NoError(t, err)
+	_, err = m.ReserveCaptcha(ctx)
+	require.Error(t, err)
+	first(false)
+	second(false)
+	third, err := m.ReserveCaptcha(ctx)
+	require.NoError(t, err, "both slots are free again")
+	third(false)
 }

@@ -823,6 +823,55 @@ func TestSignUp_DuplicateEmail_Rejected(t *testing.T) {
 	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 }
 
+// With email verification, a taken address must look like a free one to the person who
+// signs up. The owner of the address learns the reason by email.
+func TestSignUp_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	hubtestutil.CreateTestAdmin(t, st)
+	require.NoError(t, st.Users().Create(t.Context(), store.CreateUserParams{
+		ID: id.Generate(), Username: "owner", PasswordHash: password.PlaceholderHash, Email: "taken@example.com", EmailVerified: true,
+	}))
+	set := servicetest.NewSettingsManager(t, st)
+	enableSignup(t, set)
+	enableEmailVerification(t, set)
+	sender := &mailSenderDouble{}
+	interceptor, sc := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: st})
+	t.Cleanup(sc.Stop)
+	authSvc := newInitializedAuthService(t, service.AuthServiceDeps{
+		SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Config: testConfig(), Settings: set,
+		Lifecycle: auth.NewCredentialLifecycleEffects(sc, nil, nil), Mail: sender,
+		Renderer: mail.Renderer{BaseURL: func() string { return "https://hub.example.test" }},
+	})
+	connectServer := connect.NewServer(interceptor)
+	leapmuxv1connect.RegisterAuthServiceHandler(connectServer, authSvc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0))))
+
+	signUp := func(username, email string) *leapmuxv1.EmailVerificationStatus {
+		resp, err := client.SignUp(t.Context(), &leapmuxv1.SignUpRequest{Username: username, Password: "password123", Email: email})
+		require.NoError(t, err)
+		return resp.GetSessionReport().GetEmailVerification()
+	}
+	free, taken := signUp("first", "free@example.com"), signUp("second", "taken@example.com")
+	assert.Equal(t, free.GetVerificationRequired(), taken.GetVerificationRequired())
+	assert.Equal(t, free.GetVerificationEmailSent(), taken.GetVerificationEmailSent())
+
+	messages := sender.snapshot()
+	require.Len(t, messages, 2)
+	assert.Contains(t, messages[0].Subject, "Verify your email address")
+	assert.Equal(t, "taken@example.com", messages[1].To)
+	assert.Contains(t, messages[1].Subject, "You already have an account")
+	second, err := st.Users().GetByUsername(t.Context(), "second")
+	require.NoError(t, err)
+	require.NotEmpty(t, second.PendingEmailToken)
+	assert.NotContains(t, messages[1].Body, second.PendingEmailToken, "the email must carry no code for the new account")
+	assert.NotContains(t, messages[1].Body, "verify-email")
+}
+
 func TestPromotePendingEmail_ClearsCompetingPendingEmails(t *testing.T) {
 	t.Parallel()
 

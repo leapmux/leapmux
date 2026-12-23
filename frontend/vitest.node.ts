@@ -18,6 +18,7 @@ export const NODE_SHARED_TEST_FILES = [
   'scripts/syntaxColorWait.test.ts',
   'scripts/windowsCommandJob.integration.test.ts',
   'scripts/pierreShikiStub.test.ts',
+  'scripts/releaseTestHooks.test.ts',
   'scripts/workerEntryBackImportGuard.test.ts',
   'src/api/streamBuffer.test.ts',
   'src/api/workerErrors.test.ts',

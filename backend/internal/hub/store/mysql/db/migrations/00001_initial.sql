@@ -801,19 +801,23 @@ CREATE TABLE altcha_used_salts (
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary command-receipt cleanup.
+-- A receipt survives ordinary command-receipt cleanup, because a Worker can
+-- repeat its publication after a restart. DeleteOrphanedWorkerTabPublications
+-- deletes it once its tab is gone and the cleanup retention passed.
 CREATE TABLE worker_tab_publications (
     user_id VARCHAR(48) NOT NULL,
     worker_id VARCHAR(48) NOT NULL,
     tab_id VARCHAR(128) NOT NULL,
     request_hash VARBINARY(32) NOT NULL CHECK (length(request_hash) = 32),
     response_payload LONGBLOB NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
+CREATE INDEX idx_worker_tab_publications_created_at ON worker_tab_publications(created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id VARCHAR(255) COLLATE utf8mb4_bin NOT NULL,

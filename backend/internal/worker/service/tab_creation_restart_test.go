@@ -196,8 +196,11 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			if open, ok := request.(*leapmuxv1.OpenAgentRequest); ok {
 				createSenderAgent(t, oldService)
 				caller = channel.LocalAgentCaller(hub.owner)
-				caller.SourceTabID = senderAgentID
+				caller.SourceTabID, caller.Agents = senderAgentID, []channel.CallingAgent{claudeAgent(senderAgentID)}
 				open.InitialMessage = new("Review the diff")
+			}
+			if kind == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
+				caller.Agents = []channel.CallingAgent{claudeAgent(senderAgentID)}
 			}
 			payload, err := proto.Marshal(request)
 			require.NoError(t, err)
@@ -240,6 +243,8 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 			fresh, freshDispatcher := newRecoveryService(t, hub.config(freshDatabase, directory))
 			defer fresh.Shutdown()
 			starts := failCreationProcessStarts(fresh)
+			ipc := newSpawnRecorder()
+			fresh.ControlIPC = ipc
 			require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
 			fresh.AgentStartup.WaitForInFlight()
 			fresh.TerminalStartup.WaitForInFlight()
@@ -289,6 +294,7 @@ func TestCreationRestart_RecoversALostHubAcknowledgement(t *testing.T) {
 				resource, err := fresh.Queries.GetTerminal(ctx, id)
 				require.NoError(t, err)
 				assert.False(t, resource.ClosedAt.Valid)
+				assert.Equal(t, caller.Agents, ipc.terminals[id], "the recovered terminal still acts for the agent that opened it")
 			default:
 				_, err := fresh.TabPayloads.Get(ctx, hub.owner.String(), id)
 				assert.NoError(t, err)

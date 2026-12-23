@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
@@ -149,7 +150,16 @@ func (svc *Service) mintAgentControlResource(opts agent.Options, phase string, r
 	owner := registration.owner
 	launchID := id.Generate()
 	return svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, launchID, func() ([]string, func(), error) {
+		row, err := svc.Queries.GetAgentByID(bgCtx(), opts.AgentID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read the agent of a control token: %w", err)
+		}
+		agents, err := agentTokenAgents(row)
+		if err != nil {
+			return nil, nil, err
+		}
 		info := AgentSpawnInfo{
+			Agents:          agents,
 			UserID:          owner,
 			WorkerID:        registration.workerID,
 			TabID:           opts.AgentID,

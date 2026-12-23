@@ -13,3 +13,13 @@ WHERE user_id = sqlc.arg(user_id) AND tab_id = sqlc.arg(tab_id);
 -- name: ListWorkerTabPublicationsByTabIDs :many
 SELECT tab_id, worker_id, request_hash, response_payload FROM worker_tab_publications
 WHERE user_id = sqlc.arg(user_id) AND tab_id IN (sqlc.slice('tab_ids'));
+
+-- name: DeleteOrphanedWorkerTabPublications :execresult
+DELETE FROM worker_tab_publications
+WHERE rowid IN (
+    SELECT p.rowid
+    FROM worker_tab_publications p
+    WHERE p.created_at < sqlc.arg(cutoff)
+      AND NOT EXISTS (SELECT 1 FROM layout_tabs t WHERE t.user_id = p.user_id AND t.tab_id = p.tab_id)
+    LIMIT 1000
+);

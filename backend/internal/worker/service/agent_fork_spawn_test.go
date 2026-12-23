@@ -118,7 +118,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	}))
 
 	// 1. Local agent tab caller without InitialMessage stamps spawned_by_agent_id.
-	respNoMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, tabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
+	respNoMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, agentTabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
 		WorkingDir:    workingDir,
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Title:         "Worker A",
@@ -132,7 +132,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	assert.Equal(t, spawnerID, rowA.SpawnedByAgentID)
 
 	// 2. Local agent tab caller WITH InitialMessage stamps both spawned_by_agent_id and queue sender.
-	respWithMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, tabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
+	respWithMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, agentTabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
 		WorkingDir:       workingDir,
 		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Title:            "Worker B",
@@ -155,7 +155,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 
 	// 3. Relayed sibling-Worker agent caller stamps spawned_by_agent_id.
 	relayedResp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher,
-		relayedCaller("remote-agent-9", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX),
+		relayedCaller("remote-agent-9", codexAgent("remote-agent-9")),
 		&leapmuxv1.OpenAgentRequest{
 			WorkingDir:    workingDir,
 			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
@@ -173,7 +173,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 		}))
 	assert.Empty(t, browserResp.GetAgent().GetSpawnedByAgentId())
 
-	// 5. Terminal tab caller leaves spawned_by_agent_id empty.
+	// 5. A terminal tab that the user opened leaves spawned_by_agent_id empty.
 	termResp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher,
 		tabCaller("terminal-1"),
 		&leapmuxv1.OpenAgentRequest{
@@ -297,7 +297,7 @@ func TestOpenAgentForkSourceClonesTranscriptTodosAndChildren(t *testing.T) {
 	require.NoError(t, err)
 
 	// Fork source into targetDir from spawnerID.
-	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, tabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
+	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, agentTabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
 		WorkingDir:    targetDir,
 		AgentProvider: provider,
 		Title:         "Forked Tab",

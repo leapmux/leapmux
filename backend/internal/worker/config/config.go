@@ -124,6 +124,10 @@ func ResolveStartupConcurrency(n int) int {
 	return min(runtime.GOMAXPROCS(0), DefaultMaxStartupConcurrency)
 }
 
+// AcceptWorkerCallsUsage describes accept_worker_calls. The solo and dev modes
+// declare the same option for their own Worker.
+const AcceptWorkerCallsUsage = "let the agents and terminals on your other Workers use this Worker"
+
 // Config holds the worker's runtime configuration.
 //
 // It holds no Hub URL and no registration key. The Hub URL belongs to the
@@ -155,6 +159,7 @@ type Config struct {
 	EncryptionMode          string `koanf:"encryption_mode" json:"encryption_mode"`
 	UseLoginShell           bool   `koanf:"use_login_shell" json:"use_login_shell"`
 	SshEnabled              bool   `koanf:"ssh_enabled" json:"ssh_enabled"`
+	AcceptWorkerCalls       bool   `koanf:"accept_worker_calls" json:"accept_worker_calls"`
 
 	// The browser of the Worker's BROWSER tabs.
 	BrowserEnabled     bool          `koanf:"browser_enabled" json:"browser_enabled"`
@@ -437,6 +442,7 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 		{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
 		{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},
 		{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
+		{name: "accept-worker-calls", koanfKey: "accept_worker_calls", group: "Worker options", usage: AcceptWorkerCallsUsage, value: true},
 	}
 	for _, spec := range BrowserFlagSpecs(false) {
 		usage := spec.Usage

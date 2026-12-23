@@ -24,7 +24,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 	"github.com/leapmux/leapmux/channelwire"
-	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -49,7 +48,6 @@ import (
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -399,18 +397,8 @@ func TestRegister_RefusesBeyondThePerUserWorkerCap(t *testing.T) {
 		return err
 	}
 
-	registrationsBefore := workerAdmissionsRefused(metrics.WorkerStageRegister)
 	require.NoError(t, register(t), "the first worker must register")
 	require.NoError(t, register(t), "and so must the second, up to the cap")
-	assert.Equal(t, registrationsBefore, workerAdmissionsRefused(metrics.WorkerStageRegister),
-		"successful registrations must not count as refusals")
-
-	// One cap, two stages, one counter. The `stage` label is what an operator
-	// reads to tell "deregister something" from "an existing stream is still
-	// holding the slot"; the counter itself is the number that answers "is this
-	// cap biting at all", which is why the two stages are not two series.
-	before := workerAdmissionsRefused(metrics.WorkerStageRegister)
-	connectBefore := workerAdmissionsRefused(metrics.WorkerStageConnect)
 
 	err := register(t)
 	require.Error(t, err, "the third must be refused")
@@ -418,16 +406,6 @@ func TestRegister_RefusesBeyondThePerUserWorkerCap(t *testing.T) {
 		"a cap is exhausted resources, not a bad request: the caller did nothing wrong")
 	assert.Contains(t, err.Error(), "max_workers_per_user",
 		"the operator-facing key has to be in the message, or nobody knows what to raise")
-
-	assert.Equal(t, before+1, workerAdmissionsRefused(metrics.WorkerStageRegister),
-		"the refusal must increment the registration stage exactly once")
-	assert.Equal(t, connectBefore, workerAdmissionsRefused(metrics.WorkerStageConnect),
-		"...under the stage that actually refused it, not the other one")
-}
-
-// workerAdmissionsRefused reads one stage of leapmux_worker_admissions_refused_total.
-func workerAdmissionsRefused(stage string) float64 {
-	return promtestutil.ToFloat64(metrics.WorkerAdmissionsRefusedTotal.WithLabelValues(stage))
 }
 
 // Deregistering frees a slot, or the cap is a lifetime quota rather than a bound
@@ -1941,17 +1919,9 @@ func TestConnect_RefusesWhenTheAccountIsAtItsLiveWorkerCap(t *testing.T) {
 
 	// Its CONNECTION is what must be refused, because the first worker is still
 	// holding a member of the pool.
-	//
-	// Counted on the same series as a refused registration, under the stage that
-	// says WHERE it bit -- an operator asking "is this cap biting?" gets one
-	// number, and a refusal here means an existing stream is holding the slot
-	// rather than that a row has to be deregistered.
-	refusalsBefore := workerAdmissionsRefused(metrics.WorkerStageConnect)
 	secondStream, _, err := openStream(t, second.GetAuthToken())
 	require.Error(t, err, "cycling registrations must not grow live worker-pool membership")
 	requireWorkerClose(t, err, websocket.StatusTryAgainLater, channelwire.WorkerCloseReasonTooManyWorkers)
-	assert.GreaterOrEqual(t, workerAdmissionsRefused(metrics.WorkerStageConnect), refusalsBefore+1,
-		"a Worker refused at Connect must be counted, under the connect stage")
 	assert.Contains(t, err.Error(), "max_workers_per_user",
 		"the operator-facing key has to be in the message, or nobody knows what to raise")
 	assert.Nil(t, env.wMgr.ConnForTrustedPath(second.GetWorkerId()),

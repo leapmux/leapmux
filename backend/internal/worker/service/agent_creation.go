@@ -233,12 +233,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendInvalidArgument(sender, "initial_message_id requires initial_message or initial_attachments")
 		return
 	}
-	spawner, err := svc.agentMessageSender(caller)
-	if err != nil {
-		slog.Error("failed to resolve calling agent", "error", err)
-		sendInternalError(sender, "failed to resolve calling agent")
-		return
-	}
+	spawner := agentMessageSender(caller)
 	var initialSender *inputqueue.AgentSender
 	if hasInitialInput {
 		initialSender = spawner
@@ -546,6 +541,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			Resumed:               resumed,
 			SelectedFileSessionID: selectedFileSessionID,
 			SpawnedByAgentID:      spawnedByAgentID,
+			OpenedByAgents:        encodeCallingAgents(caller.Agents),
 		}
 		if forkPrep != nil {
 			if err := svc.createAgentRecordForForkUsing(ctx, q, params, forkPrep.source); err != nil {
@@ -725,7 +721,12 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	remoteEnvs, _, ipcErr := svc.spawnControlIPC(string(tabKindAgent), row.ID, "", func(tabID string, cleanup func()) bool {
 		return svc.agentCleanups.registerResource(tabID, controlIPCResource{cleanup: cleanup, launchID: launchID})
 	}, func() ([]string, func(), error) {
+		agents, err := agentTokenAgents(row)
+		if err != nil {
+			return nil, nil, err
+		}
 		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
+			Agents: agents,
 			UserID: op.caller.UserID, WorkerID: svc.WorkerID, TabID: row.ID,
 			WorkingDir: runtime.Startup.Plan.PlannedWorkingDir, AgentProvider: agentlabels.CLIAlias(row.AgentProvider),
 			ControlLaunchID: launchID,

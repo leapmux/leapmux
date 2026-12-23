@@ -161,6 +161,8 @@ enum ChannelOpenErrorCode {
   CHANNEL_OPEN_ERROR_CODE_HANDSHAKE_FAILED = 4;
   // Worker has reached its bounded concurrent handshake capacity.
   CHANNEL_OPEN_ERROR_CODE_RESOURCE_EXHAUSTED = 5;
+  // The Worker accepts no calls that the owner's other Workers relay.
+  CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED = 6;
 }
 
 // Hub -> Worker: notification that a channel was closed.
@@ -271,10 +273,19 @@ message InnerRpcRequest {
 // the tab states it. The Worker reads the tab from the control token of the
 // process, so the process cannot choose it.
 message CallSource {
+  // Empty for a quake terminal, which has no tab.
   string tab_id = 1;
-  // The provider of the tab's agent. UNSPECIFIED for a terminal tab. A
-  // receiving Worker holds no row for an agent of a sibling Worker, so the
-  // relaying Worker states it.
+  // The agents that the call acts for, the nearest one first. An agent tab
+  // starts with its own agent. Then follow the agent that opened the tab, the
+  // agent that opened that one, and so on. Empty for a terminal that the user
+  // opened. A receiving Worker holds no row for an agent of a sibling Worker,
+  // so the relaying Worker states them.
+  repeated CallingAgent agents = 2;
+}
+
+// CallingAgent is one agent that a call acts for.
+message CallingAgent {
+  string agent_id = 1;
   AgentProvider agent_provider = 2;
 }
 

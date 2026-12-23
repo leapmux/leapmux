@@ -59,7 +59,7 @@ describe('parseMarkdownTableRow', () => {
 })
 
 describe('parseConfigReferenceMarkdown', () => {
-  it('parses the real configuration-reference.md into all sections and 22 Prometheus metrics', () => {
+  it('parses the real configuration-reference.md into all sections', () => {
     const markdown = readFileSync(REAL_CONFIG_REF_PATH, 'utf8')
     const data = parseConfigReferenceMarkdown(markdown)
 
@@ -70,7 +70,6 @@ describe('parseConfigReferenceMarkdown', () => {
       'worker-configuration',
       'storage-backends',
       'health-endpoints',
-      'prometheus-metrics',
     ])
 
     const hubSection = data.sections.find(section => section.id === 'hub-configuration')
@@ -132,25 +131,6 @@ describe('parseConfigReferenceMarkdown', () => {
     ])
     const pgGroup = storageSection.groups.find(group => group.id === 'postgresql-cockroachdb-and-yugabytedb')
     expect(pgGroup.key_prefix).toBe('storage.<name>.*')
-
-    expect(data.metrics).toHaveLength(22)
-    for (const metric of data.metrics) {
-      expect(metric.name.startsWith('leapmux_')).toBe(true)
-      expect(['Counter', 'Gauge', 'Histogram']).toContain(metric.type)
-      expect(Array.isArray(metric.labels)).toBe(true)
-      expect(metric.meaning.length).toBeGreaterThan(0)
-    }
-
-    const httpRequests = data.metrics.find(metric => metric.name === 'leapmux_http_requests_total')
-    expect(httpRequests).toEqual({
-      name: 'leapmux_http_requests_total',
-      type: 'Counter',
-      labels: ['method', 'path', 'status'],
-      meaning: 'Total HTTP requests served.',
-      group: 'HTTP and RPC metrics',
-    })
-    const activeWorkers = data.metrics.find(metric => metric.name === 'leapmux_active_workers')
-    expect(activeWorkers.labels).toEqual([])
 
     // Confirm no raw Markdown syntax remains in any entry value.
     for (const section of data.sections) {
@@ -226,7 +206,7 @@ describe('generateConfigReference', () => {
       expect(textA.endsWith('\n')).toBe(true)
       const parsed = JSON.parse(textA)
       expect(parsed.schema_version).toBe(1)
-      expect(parsed.metrics).toHaveLength(22)
+      expect(parsed.sections.length).toBeGreaterThan(0)
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

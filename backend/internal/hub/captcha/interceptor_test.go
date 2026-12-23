@@ -9,7 +9,6 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -17,7 +16,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/settings"
-	"github.com/leapmux/leapmux/internal/metrics"
 	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
 )
 
@@ -170,8 +168,6 @@ func TestInterceptorDeniesMissingOrInvalidPayload(t *testing.T) {
 	freshVerifiedPayload(t, e) // configure + provision
 	client, called := newLoginClient(t, NewInterceptor(e.m))
 
-	failedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed"))
-	replayedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed"))
 	for _, payload := range []string{"", "garbage"} {
 		_, err := client.Login(context.Background(), &leapmuxv1.LoginRequest{
 			Captcha: &leapmuxv1.CaptchaProof{Payload: payload},
@@ -185,10 +181,6 @@ func TestInterceptorDeniesMissingOrInvalidPayload(t *testing.T) {
 	require.Error(t, err, "an absent proof")
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	assert.False(t, *called)
-	// Unsolvable payloads count as plain failures, never as replays: the
-	// labels split exactly on salt reuse.
-	assert.Equal(t, failedBefore+3, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed")))
-	assert.Equal(t, replayedBefore, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed")))
 }
 
 func TestInterceptorDeniesHoneypotUniformly(t *testing.T) {
@@ -218,18 +210,13 @@ func TestInterceptorDeniesReplay(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	replayedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed"))
 	_, err = client.Login(context.Background(), &leapmuxv1.LoginRequest{
 		Captcha: &leapmuxv1.CaptchaProof{Payload: payload},
 	})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	// The denial itself stays uniform; only the counter splits replay out.
-	// The internal sentinel's text ("token or salt already used") must never reach
-	// the client — the uniform message is what keeps the no-oracle promise.
+	// The denial is uniform, so a client cannot tell a replay from a failure.
 	assert.Contains(t, err.Error(), ErrVerificationFailed.Error())
-	assert.NotContains(t, err.Error(), "token or salt already used")
-	assert.Equal(t, replayedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed")))
 }
 
 func TestInterceptorPassesThroughWhenDisabled(t *testing.T) {
@@ -325,7 +312,6 @@ func TestInterceptorHoneypotRunsWhileCaptchaDisabled(t *testing.T) {
 	disableSelected(t, e)
 	client, called := newLoginClient(t, NewInterceptor(e.m))
 
-	failedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed"))
 	_, err := client.Login(context.Background(), &leapmuxv1.LoginRequest{
 		Captcha: &leapmuxv1.CaptchaProof{Honeypot: "http://spam.example"},
 	})
@@ -333,7 +319,6 @@ func TestInterceptorHoneypotRunsWhileCaptchaDisabled(t *testing.T) {
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	assert.Contains(t, err.Error(), ErrVerificationFailed.Error())
 	assert.False(t, *called)
-	assert.Equal(t, failedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed")))
 }
 
 func TestInterceptorIgnoresUnprotectedProcedures(t *testing.T) {
@@ -439,4 +424,85 @@ func TestInterceptorPassesVerificationProcedureActions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, *resendCalled)
+}
+
+// limitedTurnstile is a manager whose Turnstile provider is stub, with a limit of
+// two failed verifications for each address.
+func limitedTurnstile(t *testing.T, stub *siteverifyStub) (*testEnv, leapmuxv1connect.AuthServiceClient) {
+	t.Helper()
+	limits := settings.NewManager(newTestManager(t, false).st, ratelimit.SettingsDescriptors())
+	require.NoError(t, limits.Load(t.Context()))
+	key, ok := ratelimit.LimitKey(ratelimit.OpCaptcha)
+	require.True(t, ok)
+	require.NoError(t, key.Set(t.Context(), limits, ratelimit.LimitValue{Enabled: true, MaxAttempts: 2, WindowSeconds: 900}))
+	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL), WithVerificationLimit(ratelimit.NewManager(limits).ReserveCaptcha))
+	activateExternal(t, e, ProviderTurnstile, `{"site_key":"site-key"}`, "secret-key")
+	client, _ := newLoginClient(t, NewInterceptor(e.m))
+	return e, client
+}
+
+func loginWithToken(t *testing.T, client leapmuxv1connect.AuthServiceClient, token string) error {
+	t.Helper()
+	_, err := client.Login(t.Context(), &leapmuxv1.LoginRequest{Captcha: &leapmuxv1.CaptchaProof{Payload: token}})
+	return err
+}
+
+// Each bad token costs the operator a request to the provider, so the Hub must stop
+// asking after a few of them.
+func TestVerificationLimit_StopsTheProviderCalls(t *testing.T) {
+	stub := newSiteverifyStub(t)
+	stub.body = `{"success":false}`
+	e, client := limitedTurnstile(t, stub)
+	for range 2 {
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(loginWithToken(t, client, "bad")))
+	}
+	for range 5 {
+		err := loginWithToken(t, client, "bad")
+		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+		assert.ErrorContains(t, err, "try again in")
+	}
+	assert.EqualValues(t, 2, stub.requests.Load())
+
+	// An administrator who turns the captcha off lets everybody in again at once.
+	disableSelected(t, e)
+	require.NoError(t, loginWithToken(t, client, "bad"))
+}
+
+// An outage of the provider is not the fault of the caller.
+func TestVerificationLimit_DoesNotCountAnOutage(t *testing.T) {
+	stub := newSiteverifyStub(t)
+	stub.status = http.StatusInternalServerError
+	_, client := limitedTurnstile(t, stub)
+	for range siteverifyBreakerThreshold - 1 {
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(loginWithToken(t, client, "tok")))
+	}
+	stub.status = http.StatusOK
+	stub.body = `{"success":true,"action":"login"}`
+	require.NoError(t, loginWithToken(t, client, "tok"))
+}
+
+// A caller that leaves before the provider answers must not escape the limit.
+func TestVerificationLimit_CountsACancelledVerification(t *testing.T) {
+	asked := make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server notices the end of the client only after it read the body.
+		_ = r.ParseForm()
+		close(asked)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(provider.Close)
+	var outcomes []bool
+	reserve := func(context.Context) (func(bool), error) {
+		return func(failed bool) { outcomes = append(outcomes, failed) }, nil
+	}
+	e := newTestManager(t, false, WithTurnstileEndpoint(provider.URL), WithVerificationLimit(reserve))
+	activateExternal(t, e, ProviderTurnstile, `{"site_key":"site-key"}`, "secret-key")
+	require.NoError(t, e.m.EnsureProvisioned(t.Context()))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-asked
+		cancel()
+	}()
+	require.ErrorIs(t, e.m.Verify(ctx, "login", "tok"), ErrVerificationFailed)
+	assert.Equal(t, []bool{true}, outcomes)
 }

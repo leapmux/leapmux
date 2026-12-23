@@ -38,6 +38,7 @@ vi.mock('~/lib/mermaidWorkerClient', () => ({
 vi.mock('~/lib/renderArtifactStore', () => ({
   RENDER_ARTIFACT_CACHE_VERSION: 6,
   isArtifactStoreAvailable: () => storeAvailable,
+  accountArtifactNs: (account: string, ns: string) => `${account}|${ns}`,
   getArtifact: (ns: string, source: string) => getArtifactImpl(ns, source),
   putArtifact: (ns: string, source: string, value: unknown) => {
     artifactStore.set(`${ns}\0${source}`, value)

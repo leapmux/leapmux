@@ -175,3 +175,41 @@ func TestRefreshReuse_ConcurrentRefreshDoesNotTearRow(t *testing.T) {
 	assert.Zero(t, retries.Load(),
 		"none of these should hit the previous-hash grace path")
 }
+
+// A thief can hold a copy of a refresh token for many rotations. Each older token of a
+// credential proves the theft as well as the last one does.
+func TestRefreshReuse_AnOlderRotationRevokes(t *testing.T) {
+	st := newTestStore(t)
+	v := newValidator(t, st)
+	tokenID, _, stolen := mintAPIToken(t, st, v, seedUser(t, st))
+
+	// Rotate as the token endpoint does: each pair derives from the digest before it.
+	digest := v.HashSecret(stolen)
+	for range 5 {
+		pair := v.DeriveRefreshBearerPair(auth.BearerKindAPI, tokenID, digest, time.Now(), time.Hour, time.Hour)
+		grace := time.Now().Add(auth.RefreshReuseGrace)
+		rows, err := st.APITokens().RotateRefresh(t.Context(), store.RotateAPITokenRefreshParams{
+			ID: tokenID, NewSecretHash: pair.AccessHash, NewRefreshHash: pair.RefreshHash,
+			PreviousRefreshHash: digest, PreviousRefreshExpiresAt: &grace,
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, rows)
+		digest = pair.RefreshHash
+	}
+
+	// A token that this credential never had proves nothing, so it revokes nothing.
+	_, _, err := v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, auth.MintAccessSecret()))
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+	row, err := st.APITokens().GetByID(t.Context(), tokenID)
+	require.NoError(t, err)
+	require.Nil(t, row.RevokedAt)
+
+	_, _, err = v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, stolen))
+	require.ErrorIs(t, err, auth.ErrRefreshReused)
+	row, err = st.APITokens().GetByID(t.Context(), tokenID)
+	require.NoError(t, err)
+	assert.NotNil(t, row.RevokedAt)
+
+	_, _, err = v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, stolen))
+	assert.ErrorIs(t, err, auth.ErrInvalidToken, "a revoked credential needs no second trace")
+}

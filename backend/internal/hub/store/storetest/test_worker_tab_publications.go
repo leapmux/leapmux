@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
@@ -125,4 +126,52 @@ func (s *Suite) testWorkerTabPublications(t *testing.T) {
 	require.EqualValues(t, 1, deletedOwners)
 	_, err = st.WorkerTabPublications().GetByTabID(t.Context(), key.UserID, key.TabID)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// A receipt goes away only after its tab is gone AND the retention passed: a Worker can
+// repeat the publication of an open tab, and one that restarts can repeat it for a
+// tab that the user just closed.
+func (s *Suite) testDeleteOrphanedWorkerTabPublications(t *testing.T) {
+	st := s.NewStore(t)
+	owner, other := SeedUser(t, st, "orphan-owner"), SeedUser(t, st, "orphan-other")
+	worker := SeedWorker(t, st, owner.ID)
+	workspace := SeedWorkspace(t, st, owner.ID, "Orphans")
+	publish := func(userID, tabID string) store.WorkerTabPublicationKey {
+		key := store.WorkerTabPublicationKey{UserID: userid.MustNew(userID), WorkerID: worker.ID, TabID: tabID}
+		require.NoError(t, st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
+			WorkerTabPublicationKey: key,
+			WorkerTabPublication:    store.WorkerTabPublication{RequestHash: bytes.Repeat([]byte{1}, 32), ResponsePayload: []byte("published")},
+		}))
+		return key
+	}
+	exists := func(key store.WorkerTabPublicationKey) bool {
+		_, err := st.WorkerTabPublications().Get(t.Context(), key)
+		if errors.Is(err, store.ErrNotFound) {
+			return false
+		}
+		require.NoError(t, err)
+		return true
+	}
+	open, closed := publish(owner.ID, "open"), publish(owner.ID, "closed")
+	// Another user can have a tab with the same ID, which must not keep this receipt.
+	foreign := publish(other.ID, "open")
+	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
+		UserID: userid.MustNew(owner.ID), NodeID: "tile", WorkspaceID: workspace, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+		UserID: userid.MustNew(owner.ID), TabID: "open", WorkspaceID: workspace, TileID: "tile", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+		WorkerID: worker.ID, Position: "a", UpdatedRev: 1,
+	}))
+
+	deleted, err := st.Cleanup().DeleteOrphanedWorkerTabPublications(t.Context(), time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, deleted, "a new receipt stays, also without a tab")
+	assert.True(t, exists(closed))
+
+	deleted, err = st.Cleanup().DeleteOrphanedWorkerTabPublications(t.Context(), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, deleted)
+	assert.True(t, exists(open), "the receipt of an open tab stays")
+	assert.False(t, exists(closed))
+	assert.False(t, exists(foreign))
 }

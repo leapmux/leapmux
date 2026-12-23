@@ -244,7 +244,7 @@ describe('renderMarkdown rich document persistence', () => {
     expect(usedClasses.size).toBeGreaterThan(0)
 
     await vi.waitFor(async () => {
-      const stored = await getArtifact(markdownArtifactNs(), text) as { d: unknown, s: Record<string, string> } | undefined
+      const stored = await getArtifact(markdownArtifactNs()!, text) as { d: unknown, s: Record<string, string> } | undefined
       expect(stored?.d).toEqual(doc)
       for (const cls of usedClasses)
         expect(stored?.s[cls]).toBeTypeOf('string')
@@ -297,7 +297,7 @@ describe('renderMarkdown rich document persistence', () => {
 
     await vi.waitFor(async () => {
       for (let i = 0; i < combos.length; i++) {
-        const stored = await getArtifact(markdownArtifactNs(combos[i]!.suffix), body) as { d: unknown } | undefined
+        const stored = await getArtifact(markdownArtifactNs(combos[i]!.suffix)!, body) as { d: unknown } | undefined
         expect(stored?.d).toEqual(expectedDocs[i])
       }
     })

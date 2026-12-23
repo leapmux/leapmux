@@ -197,7 +197,7 @@ func TestNewServerTracksEveryWebSocketRoute(t *testing.T) {
 
 	for _, route := range []string{contracts.WSRouteChannel, contracts.WSRouteUserEvents, channelwire.WSRouteWorker} {
 		rec := httptest.NewRecorder()
-		srv.server.Handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
+		localHandler(srv).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, "%s must answer 503 behind a closed gate", route)
 	}
 }

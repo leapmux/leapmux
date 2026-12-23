@@ -422,6 +422,47 @@ func TestUserService_UpdateProfile_SameUsername(t *testing.T) {
 	assert.Zero(t, published, "display-name-only profile edit must not emit a user_info event")
 }
 
+// A rename must not claim a name that a sign-up may not claim. An operator who later
+// opens the same data directory in solo mode hands the account `solo` the Hub.
+func TestUserService_UpdateProfile_ReservedUsername(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		admin    bool
+		username string
+		allowed  bool
+	}{
+		"a user takes solo":              {false, "solo", false},
+		"an administrator takes solo":    {true, "solo", false},
+		"a user takes admin":             {false, "admin", false},
+		"a user takes admin in capitals": {false, "ADMIN", false},
+		"an administrator takes admin":   {true, "admin", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := setupUserTest(t)
+			// The last administrator cannot lose the role, so another one exists.
+			require.NoError(t, env.store.Users().Create(t.Context(), store.CreateUserParams{
+				ID: id.Generate(), Username: "other-admin", PasswordHash: password.PlaceholderHash, IsAdmin: true,
+			}))
+			require.NoError(t, env.store.Users().UpdateAdmin(t.Context(), store.UpdateUserAdminParams{ID: env.userID, IsAdmin: tc.admin}))
+			// The change of the role ended the session of the fixture.
+			session, err := auth.CreateSession(t.Context(), env.store, hubtestutil.TestSecretHasher(), userid.MustNew(env.userID), auth.SessionCreationOptions{Lifetime: auth.DefaultSessionDuration, Proof: auth.SignInProvedNoFactor})
+			require.NoError(t, err)
+			_, err = env.client.UpdateProfile(authedReq(t.Context(), &leapmuxv1.UpdateProfileRequest{Username: tc.username, DisplayName: "Test User"}, session.Token))
+			user, readErr := env.store.Users().GetByID(t.Context(), env.userID)
+			require.NoError(t, readErr)
+			if tc.allowed {
+				require.NoError(t, err)
+				assert.Equal(t, tc.username, user.Username)
+				return
+			}
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+			assert.ErrorContains(t, err, "reserved username")
+			assert.Equal(t, "testuser", user.Username)
+		})
+	}
+}
+
 func TestUserService_UpdateProfile_DuplicateUsername(t *testing.T) {
 	t.Parallel()
 

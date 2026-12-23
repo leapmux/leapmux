@@ -20,7 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
-// These cases prove the sign-out warnings of secure_cookies and of
+// These cases prove the sign-out warnings of secure_cookies, of public_url, and of
 // trusted_proxy_ranges. A user signs in under the first settings, and then
 // sends a request with the cookie of that sign-in under the second ones.
 func TestSettingChangesThatSignOut(t *testing.T) {
@@ -29,6 +29,8 @@ func TestSettingChangesThatSignOut(t *testing.T) {
 	for name, tc := range map[string]struct {
 		secureBefore, secureAfter   string
 		proxiesBefore, proxiesAfter string
+		// publicBefore and publicAfter are the values of public_url.
+		publicBefore, publicAfter string
 		// direct sends the requests to the Hub without the proxy.
 		direct bool
 		// protocol is what the proxy reports.
@@ -59,6 +61,16 @@ func TestSettingChangesThatSignOut(t *testing.T) {
 		"secure cookies on, behind a trusted proxy that reports HTTPS": {
 			secureBefore: "false", proxiesBefore: proxy, secureAfter: "true", proxiesAfter: proxy, protocol: "https",
 		},
+		"an HTTPS public URL for the host of the request": {
+			secureBefore: "false", proxiesBefore: "[]", secureAfter: "false", proxiesAfter: "[]", publicAfter: "https://hub.example.test", signedOut: true,
+		},
+		"a new proxy that reports HTTPS, with an HTTPS public URL": {
+			secureBefore: "false", proxiesBefore: "[]", publicBefore: "https://hub.example.test",
+			secureAfter: "false", proxiesAfter: proxy, publicAfter: "https://hub.example.test", protocol: "https",
+		},
+		"an HTTPS public URL for another host": {
+			secureBefore: "false", proxiesBefore: "[]", secureAfter: "false", proxiesAfter: "[]", publicAfter: "https://other.example.test",
+		},
 		"secure cookies off": {
 			secureBefore: "true", proxiesBefore: "[]", secureAfter: "false", proxiesAfter: "[]", protocol: "https",
 		},
@@ -82,21 +94,22 @@ func TestSettingChangesThatSignOut(t *testing.T) {
 				if cookie != nil {
 					request.AddCookie(cookie)
 				}
-				requestsource.Middleware(requestsource.RangesFromSettings(manager), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				requestsource.Middleware(requestsource.TrustFromSettings(manager), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 					handle(r, settings.SecureCookiesFor(r.Context(), manager.Snapshot(r.Context())))
 				})).ServeHTTP(httptest.NewRecorder(), request)
 			}
-			apply := func(secure, proxies string) {
+			apply := func(secure, proxies, public string) {
+				require.NoError(t, settings.KeyPublicURL.Set(t.Context(), manager, public))
 				require.NoError(t, manager.Update(context.Background(), settings.KeySecureCookies, []byte(secure)))
 				require.NoError(t, manager.Update(context.Background(), requestsource.KeyTrustedProxyRanges, []byte(proxies)))
 			}
 
-			apply(tc.secureBefore, tc.proxiesBefore)
+			apply(tc.secureBefore, tc.proxiesBefore, tc.publicBefore)
 			var cookie *http.Cookie
 			serve(nil, func(_ *http.Request, secure bool) {
 				cookie = auth.BuildSessionCookie("the-session", time.Now().Add(time.Hour), secure)
 			})
-			apply(tc.secureAfter, tc.proxiesAfter)
+			apply(tc.secureAfter, tc.proxiesAfter, tc.publicAfter)
 			var session string
 			serve(cookie, func(r *http.Request, secure bool) {
 				session = auth.SessionTokenFromCookieHeader(r.Header.Get("Cookie"), secure)
@@ -115,11 +128,11 @@ func TestSettingChangesThatSignOut(t *testing.T) {
 // beside the Apply button.
 func TestTrustedProxyWarning_IsTheSameInTheCommandAndInThePreferences(t *testing.T) {
 	t.Parallel()
-	const rule = "is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS"
-	assert.Contains(t, requestsource.KeyTrustedProxyRanges.UI().Summary, "while secure_cookies "+rule)
+	const rule = "everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS"
+	assert.Contains(t, requestsource.KeyTrustedProxyRanges.UI().Summary, "while secure_cookies is off and public_url does not start with https://, "+rule)
 
 	source, err := os.ReadFile(testutil.RepoPath(t, "frontend/src/components/settings/controls/TrustedProxiesControl.tsx"))
 	require.NoError(t, err)
 	text := regexp.MustCompile(`<[^>]+>|\{' '\}`).ReplaceAllString(string(source), " ")
-	assert.Contains(t, strings.Join(strings.Fields(text), " "), "While Secure cookies "+rule+".")
+	assert.Contains(t, strings.Join(strings.Fields(text), " "), "While Secure cookies is off and Public base URL does not start with https://, "+rule+".")
 }

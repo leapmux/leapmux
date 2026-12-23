@@ -12,7 +12,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 )
 
@@ -161,7 +160,6 @@ func (r queueRefusal) Error() string {
 func (r queueRefusal) Unwrap() error { return errSubscriberSlow }
 
 func refuseFrame(phase dropPhase, bound dropBound) queueRefusal {
-	metrics.UserEventsFramesDroppedTotal.WithLabelValues(phase.Label(), bound.Label()).Inc()
 	return queueRefusal{phase: phase, bound: bound}
 }
 

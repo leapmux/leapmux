@@ -86,7 +86,6 @@ Write the name of your Hub in the first line of the file.
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -114,8 +113,8 @@ The Hub account cannot restart the service any more. When another page tells you
 
 Sign in as the administrator. Click the **Menu** button at the top left, and choose **Preferences…**. Then change three settings below **Administration**, in this order:
 
-1. In **General**, set **Public base URL** to `https://hub.example.com`.
-2. In **General**, turn on **Secure cookies**. LeapMux signs you out. Sign in again, and open **Preferences…** again.
+1. In **General**, set **Public base URL** to `https://hub.example.com`. LeapMux signs you out. Sign in again, and open **Preferences…** again.
+2. In **General**, turn on **Secure cookies**.
 3. In **Network Access**, find **Trusted reverse proxies**. Click **Add → IP Address or Range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**.
 
 If you do not see these pages, click **Unlock Administration…**, and type your password.

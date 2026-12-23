@@ -27,7 +27,7 @@ func TestAdminServicesAreMounted(t *testing.T) {
 	// the listeners startTestServer binds.
 	srv := startTestServer(t, &config.Config{})
 
-	handler := srv.server.Handler
+	handler := localHandler(srv)
 
 	// The probe signal: the mux's "/" fallback serves the SPA for any
 	// unmatched path (200 text/html), while a MOUNTED Connect procedure

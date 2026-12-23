@@ -12,8 +12,7 @@ import (
 // Each is a log field and a control-limiter label, spelled at the acceptWebSocket call
 // and again where the keepalive is armed. Two literals per endpoint is how the
 // accept log and the keepalive log come to disagree about which socket they
-// describe -- the same drift metrics.go identifies as the reason its pool
-// labels are constants rather than literals at each call site.
+// describe.
 const (
 	endpointChannel    = "channel"
 	endpointUserEvents = "userevents"

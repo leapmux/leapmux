@@ -729,7 +729,9 @@ CREATE TABLE altcha_used_salts (
 );
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary command-receipt cleanup.
+-- A receipt survives ordinary command-receipt cleanup, because a Worker can
+-- repeat its publication after a restart. DeleteOrphanedWorkerTabPublications
+-- deletes it once its tab is gone and the cleanup retention passed.
 CREATE TABLE worker_tab_publications (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     worker_id TEXT COLLATE "C" NOT NULL,
@@ -738,11 +740,13 @@ CREATE TABLE worker_tab_publications (
     -- Encrypted payload carries 44 bytes of XChaCha20-Poly1305 envelope overhead
     -- (4-byte version + 24-byte nonce + 16-byte tag), so > 44 rejects empty plaintext.
     response_payload BYTEA NOT NULL CHECK (octet_length(response_payload) > 44),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id)
 );
 
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
+CREATE INDEX idx_worker_tab_publications_created_at ON worker_tab_publications(created_at);
 
 CREATE TABLE artifact_viewer_lifetimes (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,

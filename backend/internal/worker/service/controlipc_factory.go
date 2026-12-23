@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 // ErrMissingIdentity reports a spawn whose user id was never minted.
@@ -72,6 +73,9 @@ type AgentSpawnInfo struct {
 	ControlLaunchID string
 	WorkingDir      string
 	AgentProvider   string
+	// Agents are the agents that the process acts for: this one first, then the
+	// agents that opened it. See channel.Caller.Agents.
+	Agents []channel.CallingAgent
 }
 
 // TerminalSpawnInfo identifies a spawning terminal.
@@ -98,4 +102,6 @@ type TerminalSpawnInfo struct {
 	// -- keep working with no flags at all.
 	IsQuake    bool
 	WorkingDir string
+	// Agents are the agents that opened the terminal, the nearest one first.
+	Agents []channel.CallingAgent
 }

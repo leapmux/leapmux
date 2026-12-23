@@ -287,8 +287,8 @@ func TestLeaseOutcomeLabelsAreValidCloseReasons(t *testing.T) {
 
 	// The refusal token is channelwire's, not a second copy of the same string.
 	// Nothing checked that the two agreed, and the frontend asserts its own copy
-	// against channelwire's pinned testdata -- so a fork here would leave the
-	// metric label and the wire token describing the same refusal differently.
+	// against channelwire's pinned testdata -- so a fork here would send a close
+	// reason that the frontend does not recognize.
 	assert.Equal(t, contracts.CloseReasonTooManyConnections,
 		LeaseRefusedTooManyConnections.Label())
 }

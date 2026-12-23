@@ -112,7 +112,10 @@ type Params struct {
 	AgentStartupConcurrency int
 	UseLoginShell           bool
 	SshEnabled              bool
-	SshAuthBroker           sshworker.InteractiveAuthBroker
+	// RefuseWorkerCalls refuses the calls of the agents and terminals that run on
+	// the owner's other Workers (accept_worker_calls: false).
+	RefuseWorkerCalls bool
+	SshAuthBroker     sshworker.InteractiveAuthBroker
 	// Browser holds the browser flags; Wire builds the browser manager from
 	// them.
 	Browser       browser.Settings
@@ -264,6 +267,9 @@ func Wire(p Params) *Wiring {
 	channelMgr := channel.NewManager(
 		p.WorkerID, p.CompositeKey, p.EncryptionMode, p.Client.Send, p.Client.TrySendOrReset, p.MaxMessageSize, p.MaxIncompleteChunked,
 	)
+	if p.RefuseWorkerCalls {
+		channelMgr.RefuseRelays()
+	}
 
 	// Raise producer ceilings with the configured payload budget so a
 	// raised max_message_size is not receive-side-only.
@@ -538,7 +544,6 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		WorkerID:      p.WorkerID,
 		Dispatcher:    dispatcher,
 		CrossWorker:   siblings.client,
-		Sources:       svc,
 		HubBridge:     hubBridge,
 		HubStreams:    hubStreams,
 		Streams:       svc,

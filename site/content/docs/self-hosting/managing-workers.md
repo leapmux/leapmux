@@ -106,6 +106,20 @@ To forbid this on a Worker, start it with `--ssh-enabled=false`, or put `ssh_ena
 
 Set the variables `LEAPMUX_SSH_CONFIG` and `LEAPMUX_SSH_KNOWN_HOSTS` to use other SSH files. In a network without internet, `LEAPMUX_SSH_WORKER_BINARY` gives the program that LeapMux copies to the other machine. [CLI Reference](/docs/reference/cli-reference/) lists these variables. For a background service, put them into its [environment file](/docs/self-hosting/services/).
 
+## Refuse your other Workers
+
+The agents and terminals on one of your Workers can use every other Worker of your account. They can read files there, open terminals, and start agents. If one machine must stay out of their reach, turn this off on that machine:
+
+```bash
+leapmux daemon worker start --accept-worker-calls=false
+```
+
+You can also put `accept_worker_calls: false` into the config file of the Worker, or into `solo.yaml` for [the Worker of `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev).
+
+This Worker then refuses every command that an agent or a terminal on another Worker sends to it, also a tunnel. You can still use it in the app, and with the `leapmux` command outside LeapMux. The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
+
+A Worker that LeapMux started over SSH does not have this option.
+
 ## How a Worker keeps its connection
 
 The Hub sends a ping to each Worker every 10 seconds. It closes the connection after two pings without an answer. The Worker closes it when no ping arrives for 30 seconds.

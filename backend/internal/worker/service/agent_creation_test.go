@@ -200,7 +200,7 @@ func TestOpenAgent_InitialAttachments(t *testing.T) {
 		payload, err := proto.Marshal(req)
 		require.NoError(t, err)
 		caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
-		caller.SourceTabID = "caller-agent-1"
+		caller.SourceTabID, caller.Agents = "caller-agent-1", []channel.CallingAgent{claudeAgent("caller-agent-1")}
 		dispatchTestRequest(d, t.Context(), caller, &leapmuxv1.InnerRpcRequest{
 			Method:  leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,
 			Payload: payload,

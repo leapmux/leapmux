@@ -667,6 +667,45 @@ func TestHandleOpenAttemptCannotPublishAfterCloseOrCancelASuccessor(t *testing.T
 	mgr.CancelOpen(successor)
 }
 
+// A Worker whose owner turned accept_worker_calls off refuses the channels of the
+// owner's other Workers, and no other channel.
+func TestHandleOpen_RefusesRelaysWhenTurnedOff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		relay   func(workerID string) string
+		refuse  bool
+		refused bool
+	}{
+		{name: "another Worker", relay: func(string) string { return "another-worker" }, refuse: true, refused: true},
+		{name: "another Worker while the setting is on", relay: func(string) string { return "another-worker" }},
+		{name: "the user", relay: func(string) string { return "" }, refuse: true},
+		{name: "this Worker itself", relay: func(workerID string) string { return workerID }, refuse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mgr, ck, _ := setupTestManager(t)
+			if tc.refuse {
+				mgr.RefuseRelays()
+			}
+			_, msg1, err := startTestHandshake(t, ck)
+			require.NoError(t, err)
+			resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
+				ChannelId: "ch-1", UserId: "user-1", HandshakePayload: msg1, GrantedScopes: testChannelGrant,
+				MaxMessageSize: uint64(contracts.MaxMessageSize), RelayWorkerId: tc.relay(mgr.workerID),
+			})
+			if tc.refused {
+				assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED, resp.GetErrorCode())
+				assert.Contains(t, resp.GetError(), "accept_worker_calls")
+				assert.Empty(t, mgr.sessions)
+				return
+			}
+			assert.Empty(t, resp.GetError())
+			assert.Len(t, mgr.sessions, 1)
+		})
+	}
+}
+
 // The Hub establishes channel identity and names it in the open request, so an
 // empty user id means the Hub failed to say who the caller is -- not that the
 // caller is anonymous. Installing the session anyway would run every

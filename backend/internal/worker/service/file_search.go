@@ -180,8 +180,8 @@ func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Calle
 		if err != nil || fi.IsDir() || fi.Size() > maxSearchableFileBytes || !fi.Mode().IsRegular() {
 			return nil
 		}
-		f, err := os.Open(filePath)
-		if err != nil {
+		f, fi, err := openRegularFile(filePath)
+		if err != nil || fi.IsDir() {
 			return nil
 		}
 		defer func() { _ = f.Close() }()

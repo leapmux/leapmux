@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/hub/listenset"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
@@ -316,8 +315,8 @@ func QueueBudgetFloor(field string) (int64, error) {
 // the second number stranded in this package while the pool was built with
 // sendq's generic defaults -- see PoolConfig.
 type QueueMemoryBudget struct {
-	// Name is the pool's identity at /metrics, and the key this budget is logged
-	// under at startup -- see queueClass.name.
+	// Name is the pool's identity, and the key this budget is logged under at
+	// startup -- see queueClass.name.
 	Name string
 	// Capacity is the total resident bytes this pool's members may hold.
 	Capacity int64
@@ -371,6 +370,13 @@ func (b QueueMemoryBudget) PoolConfig() sendq.PoolConfig {
 	}
 }
 
+// The names of the three outbound queue pools.
+const (
+	QueuePoolRelay      = "relay"
+	QueuePoolWorker     = "worker"
+	QueuePoolUserEvents = "userevents"
+)
+
 // queueClass is one pool's identity: the key an operator sets, the share it
 // auto-sizes to, and the largest frame it must be able to carry.
 //
@@ -380,11 +386,8 @@ func (b QueueMemoryBudget) PoolConfig() sendq.PoolConfig {
 // fourth pool is one constructor instead of edits in four places that a reader
 // has to diff against each other.
 type queueClass struct {
-	// name is the pool's public identity: the value of the `pool` label on
-	// every leapmux_sendq_pool_* series and on leapmux_sendq_giveups_total.
-	// A field rather than a literal at the composition root, so the sentence
-	// above is true -- a renamed class cannot rename the config key and leave
-	// the metric label behind. metrics owns the vocabulary; this carries it.
+	// name is the pool's identity, which the startup log states. A field
+	// rather than a literal at the composition root, so the class owns it.
 	name       string
 	share      int
 	configured int64
@@ -407,7 +410,7 @@ const queueFrameEnvelopeHeadroom = 4 << 10 // 4 KiB
 
 func relayQueueClass(configured int64) queueClass {
 	return queueClass{
-		name:       metrics.PoolRelay,
+		name:       QueuePoolRelay,
 		share:      RelayQueueMemoryShare,
 		configured: configured,
 		// A channel relay frame is the ciphertext the browser sent, bounded by
@@ -423,7 +426,7 @@ func relayQueueClass(configured int64) queueClass {
 
 func workerQueueClass(configured int64) queueClass {
 	return queueClass{
-		name:       metrics.PoolWorker,
+		name:       QueuePoolWorker,
 		share:      WorkerQueueMemoryShare,
 		configured: configured,
 		// NOT max_message_size. The Hub never holds a whole application payload
@@ -449,7 +452,7 @@ func workerQueueClass(configured int64) queueClass {
 
 func userEventsQueueClass(configured int64) queueClass {
 	return queueClass{
-		name: metrics.PoolUserEvents,
+		name: QueuePoolUserEvents,
 		// This class refuses the asker rather than nominating a peer. A
 		// subscriber's own shed is the cheapest outcome in the Hub -- it
 		// reconnects and delta-resumes, and before its opening frame is on the

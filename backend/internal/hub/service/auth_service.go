@@ -247,6 +247,19 @@ func (s *AuthService) checkHasAnyUser(ctx context.Context) (bool, error) {
 	}
 }
 
+// HubClaimed reports whether somebody owns this Hub: the solo account holds a
+// password, or a multi-user Hub has an account.
+//
+// An unreadable state answers TRUE. The two procedures that claim a Hub read the
+// same state, so neither can succeed while it is unreadable.
+func (s *AuthService) HubClaimed(ctx context.Context) bool {
+	if s.cfg.SoloMode {
+		return s.soloGate.PasswordSet(ctx)
+	}
+	hasUser, err := s.checkHasAnyUser(ctx)
+	return err != nil || hasUser
+}
+
 // sessionCookieHeaderValues replaces the session family while preserving other
 // cookies, including OAuth browser bindings and unparseable header values.
 func sessionCookieHeaderValues(existing []string, cookies ...*http.Cookie) []string {
@@ -932,10 +945,14 @@ func (s *AuthService) validateSignupUsername(ctx context.Context, username strin
 }
 
 // validateSignupEmail enforces the email policy shared by every sign-up
-// flavor: the address is required and verified-available when the hub
-// requires email verification, validated and availability-checked whenever
-// present otherwise. One spelling of the policy, so the password, OAuth,
-// and passkey flavors cannot drift.
+// flavor. The address is required when the hub requires email verification. A
+// given address must be valid in every case, and it must be free when the hub
+// sends no verification email.
+//
+// With verification, a taken address passes here. A refusal would tell a stranger
+// that somebody with this address has an account. The sign-up instead looks like
+// any other one, and verificationMessage tells the owner of the address. One
+// spelling of the policy, so the password, OAuth, and passkey flavors cannot drift.
 func (s *AuthService) validateSignupEmail(ctx context.Context, email string) error {
 	if email == "" {
 		if s.emailVerificationRequired(ctx) {
@@ -945,6 +962,9 @@ func (s *AuthService) validateSignupEmail(ctx context.Context, email string) err
 	}
 	if err := validate.ValidateEmail(email); err != nil {
 		return wrappedConnectError(connect.CodeInvalidArgument, err)
+	}
+	if s.emailVerificationRequired(ctx) {
+		return nil
 	}
 	if err := CheckEmailAvailable(ctx, s.store, email, ""); err != nil {
 		return AvailabilityConnectError(err)
@@ -966,7 +986,7 @@ func (s *AuthService) validateSignupEmail(ctx context.Context, email string) err
 // unverified sessions — so only a double fault strands an account, and this
 // needs no outbox. A rollback that itself fails is logged, never surfaced.
 func (s *AuthService) deliverSignupVerification(ctx context.Context, userID, email, code string) error {
-	if err := s.mail.Send(ctx, s.renderer.VerificationEmail(email, code, pendingEmailExpiry)); err != nil {
+	if err := s.mail.Send(ctx, verificationMessage(ctx, s.store, s.renderer, userID, email, code)); err != nil {
 		slog.WarnContext(ctx, "verification email send failed; rolling back sign-up",
 			"user_id", userID, "err", err)
 		if rbErr := rollbackUnusableSignup(ctx, s.store, userID); rbErr != nil {

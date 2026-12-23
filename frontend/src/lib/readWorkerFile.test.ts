@@ -102,7 +102,6 @@ describe('readWorkerFile', () => {
       path: '/file.bin',
       offset: 3n,
       limit: size - 3n,
-      requireRegularFile: true,
     })
 
     read.mockResolvedValueOnce(first).mockResolvedValueOnce(response(replacement.slice(3), size))
@@ -128,7 +127,6 @@ describe('readWorkerFile', () => {
     expect(read).toHaveBeenCalledTimes(3)
     for (const [, request, options] of read.mock.calls.slice(1)) {
       expect(options?.signal?.aborted).toBe(true)
-      expect(request.requireRegularFile).toBe(true)
       expect(request.includePreviewDigest).toBeUndefined()
     }
   })

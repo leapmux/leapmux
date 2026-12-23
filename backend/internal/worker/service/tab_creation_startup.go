@@ -87,7 +87,7 @@ func (op *creationOperation) saveRuntime(ctx context.Context) error {
 	}
 	queryKey := op.dbKey()
 	queryKey.UserID = validatedOwner
-	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller.Scopes)
+	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller)
 	if err != nil {
 		return err
 	}
@@ -222,7 +222,7 @@ func (op *creationOperation) checkpointPhase0(ctx context.Context, result gitMod
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
-	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller.Scopes)
+	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller)
 	if err != nil {
 		return err
 	}

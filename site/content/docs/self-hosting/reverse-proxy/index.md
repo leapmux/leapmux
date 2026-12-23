@@ -12,6 +12,7 @@ If you have no proxy yet, use Caddy. It gets and renews the certificate by itsel
 ## Before you start
 
 - **The Hub runs, and it has an administrator.** The first person who opens a new Hub becomes its administrator. Create your account before you make the Hub reachable, for example with [`leapmux recover create-admin`](/docs/self-hosting/recover/).
+- **The Hub is not open to everybody yet.** Until it has an administrator, the Hub answers only at an IP address, at `localhost`, at a host name of its `listen` option, and at its public address. At every other host name it answers with the status `421`.
 - **The Hub has its own host name,** such as `hub.example.com`, and the DNS entry points at your server. A path such as `https://example.com/leapmux` does not work.
 - **The ports 80 and 443 are open** in the firewall of the server.
 
@@ -108,11 +109,11 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 Open `https://hub.example.com`, and sign in as the administrator. Click the **Menu** button at the top left, and choose **Preferences…**. Then change three settings below **Administration**, in this order:
 
-1. In **General**, set **Public base URL** to `https://hub.example.com`. The Hub uses it in emails and in the command to register a Worker.
-2. In **General**, turn on **Secure cookies**. This signs out everybody, you too. Sign in again, and open the preferences again.
+1. In **General**, set **Public base URL** to `https://hub.example.com`. The Hub uses it in emails and in the command to register a Worker. It also uses secure cookies at this address from now on. This signs out everybody, you too. Sign in again, and open the preferences again.
+2. In **General**, turn on **Secure cookies**. The Hub then uses them at every other address too.
 3. In **Network Access**, find **Trusted reverse proxies**. Click **Add → IP Address or Range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**. The Hub now knows the real address of each user. If the Hub runs in a container, or if the proxy is on another machine, use the address from [Other setups](#other-setups).
 
-Do not start with the trusted proxies. While **Secure cookies** is off, that step signs out everybody who uses LeapMux through the proxy, you too, before the other two settings are saved.
+Do not start with the trusted proxies. That step would sign out everybody who uses LeapMux through the proxy, you too, before the other two settings are saved.
 
 If you do not see these pages, click **Unlock Administration…**, and verify your identity.
 
@@ -126,13 +127,14 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-### Verify HTTPS, HTTP/2, and `/metrics` protection
+The files on this page write `X-Forwarded-For`, which the Hub reads by default. For a proxy that writes `Forwarded`, see [How the Hub reads the headers](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers).
 
-Run this on another computer. The first command prints `2 200`: the web app answers over HTTP/2. The second one prints `404` or `403`: nobody can read the metrics from outside.
+### Verify HTTPS and HTTP/2
+
+Run this on another computer. It prints `2 200`: the web app answers over HTTP/2.
 
 ```bash
 curl -s -o /dev/null -w '%{http_version} %{http_code}\n' https://hub.example.com/
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ```
 
 ### Register and start a Worker through the proxy
@@ -149,7 +151,6 @@ If you use another proxy, or if you change a file, keep these rules:
 - **Wait at least one minute** before you close a quiet connection. The Hub sends a ping every 10 seconds, so a healthy connection is never quiet for that long.
 - **Keep the `Host` header.** The Hub refuses a WebSocket when its `Host` differs from the address in the browser.
 - **Remove `Forwarded` and `X-Forwarded-*` headers from the client,** and set them again from the real connection. A client could otherwise send a false address.
-- **Block `/metrics`.** The Hub shows its metrics there without a sign-in. Let your monitoring read `http://127.0.0.1:4327/metrics` on the server itself.
 - **Allow requests of up to 16 MiB.** The default of nginx is 1 MiB, so the file turns that limit off. The Hub has its own limit.
 - **Use HTTP/1.1 to the Hub.** Browsers can use HTTP/2 to the proxy.
 

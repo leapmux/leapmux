@@ -1,7 +1,10 @@
 import type { Table } from 'dexie'
 import type Dexie from 'dexie'
+import type { StorageAccount } from './browserStorage'
+import { onStorageAccountChange } from './browserStorage'
 import { createIdbConnection, isIndexedDbAvailable, selectSweepVictims } from './idb'
 import { fnv1a32Hex } from './stringDigest'
+import { registerTestResetHook } from './testResetHooks'
 
 // ---------------------------------------------------------------------------
 // Persistent (IndexedDB) store for rendered artifacts
@@ -20,6 +23,10 @@ import { fnv1a32Hex } from './stringDigest'
 // would silently rot. Consumers guard this by folding a pipeline fingerprint
 // into their namespace (see RENDER_ARTIFACT_CACHE_VERSION below): a fingerprint
 // change orphans every old entry wholesale, and the TTL sweep deletes them.
+//
+// The store holds the text of chats and files, decrypted. So each entry belongs to
+// one account: every namespace starts with the account (accountArtifactNs), and
+// clearAccountArtifacts deletes the entries of an account when it signs out.
 //
 // Every operation is best-effort and no-throw: without indexedDB (jsdom, SSR)
 // or when it fails (private browsing, quota), reads miss and writes drop.
@@ -57,7 +64,7 @@ import { fnv1a32Hex } from './stringDigest'
  *   merging): old artifacts still render correctly, just less optimally.
  *   Bumping anyway is a judgment call to re-render the population uniformly.
  */
-export const RENDER_ARTIFACT_CACHE_VERSION = 11
+export const RENDER_ARTIFACT_CACHE_VERSION = 12
 
 /** Entries older than this are dropped by the sweep (TTL since last use). */
 export const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -102,6 +109,35 @@ export function isArtifactStoreAvailable(): boolean {
   return isIndexedDbAvailable()
 }
 
+/** Separates the account from the rest of a namespace. No account id contains it. */
+const ACCOUNT_SEPARATOR = '|'
+
+/**
+ * The account that signed out in this document, until an account signs in again.
+ *
+ * A render that started before the sign-out still answers after it. Without this
+ * mark, its write would put the text back after the delete.
+ */
+let signedOutAccount: StorageAccount | null = null
+function forgetSignedOutAccount(): void {
+  signedOutAccount = null
+}
+onStorageAccountChange(forgetSignedOutAccount)
+registerTestResetHook(() => {
+  forgetSignedOutAccount()
+  onStorageAccountChange(forgetSignedOutAccount)
+}, 'afterStorageAccount')
+
+/** The namespace `ns` of `account`. */
+export function accountArtifactNs(account: StorageAccount, ns: string): string {
+  return `${account}${ACCOUNT_SEPARATOR}${ns}`
+}
+
+/** Whether `ns` belongs to an account that can still read and write. */
+function belongsToLiveAccount(ns: string): boolean {
+  return signedOutAccount === null || !ns.startsWith(accountArtifactNs(signedOutAccount, ''))
+}
+
 /**
  * The record key. The 32-bit digest alone could collide across distinct
  * sources; the length term makes that rarer and the stored `source` check on
@@ -129,6 +165,23 @@ const connection = createIdbConnection<ArtifactDb>(DB_NAME, STORES)
 
 const openDb = connection.open
 
+/**
+ * Delete every artifact of `account`, and drop its later writes until an account
+ * signs in again. Call it when the account signs out.
+ */
+export async function clearAccountArtifacts(account: StorageAccount): Promise<void> {
+  signedOutAccount = account
+  if (!isArtifactStoreAvailable())
+    return
+  try {
+    const db = await openDb()
+    await db.artifacts.where('k').startsWith(accountArtifactNs(account, '')).delete()
+  }
+  catch {
+    // The sweep still deletes the entries after ARTIFACT_TTL_MS.
+  }
+}
+
 /** Visible for testing: forget the cached connection (e.g. after swapping the IDBFactory). */
 export function _resetArtifactStoreForTest(): void {
   connection.reset()
@@ -147,7 +200,7 @@ export async function getArtifact<V>(
   now = Date.now(),
   touchIntervalMs = ARTIFACT_TOUCH_INTERVAL_MS,
 ): Promise<V | undefined> {
-  if (!isArtifactStoreAvailable())
+  if (!isArtifactStoreAvailable() || !belongsToLiveAccount(ns))
     return undefined
   try {
     const db = await openDb()
@@ -185,6 +238,9 @@ export async function putArtifact(ns: string, source: string, value: unknown, no
     return
   try {
     const db = await openDb()
+    // Tested after the wait, because the account can sign out during it.
+    if (!belongsToLiveAccount(ns))
+      return
     await db.artifacts.put({
       k: artifactKey(ns, source),
       source,

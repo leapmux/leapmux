@@ -2,11 +2,8 @@ package controlipc_test
 
 import (
 	"context"
-	"errors"
-	"sync"
 	"testing"
 
-	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -14,151 +11,90 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
-// fakeCallSources describes the tabs of this Worker as the service does, and
-// records each tab that it was asked about. mu guards asked.
-type fakeCallSources struct {
-	mu     sync.Mutex
-	asked  []string
-	source *leapmuxv1.CallSource
-	err    error
-}
+const enqueueMethod = "worker." + leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure
 
-func (f *fakeCallSources) DescribeCallSource(_ context.Context, tabID string) (*leapmuxv1.CallSource, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.asked = append(f.asked, tabID)
-	return f.source, f.err
-}
-
-func (f *fakeCallSources) questions() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.asked...)
-}
-
-// agentSource is the description of the agent tab agent-1 of worker-A.
-func agentSource() *leapmuxv1.CallSource {
-	return &leapmuxv1.CallSource{TabId: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
-}
-
-func relayRouter(cross *fakeCrossWorker, sources *fakeCallSources) *controlipc.Router {
-	return &controlipc.Router{
-		WorkerID:    "worker-A",
-		UserID:      userid.MustNew("user-1"),
-		CrossWorker: cross,
-		Sources:     sources,
+// openerAgents are the agents that a tab acts for: agent-1 of this Worker, which
+// the agent on-B of a sibling Worker opened.
+func openerAgents() []channel.CallingAgent {
+	return []channel.CallingAgent{
+		{ID: "agent-1", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+		{ID: "agent-on-B", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX},
 	}
 }
 
-const enqueueMethod = "worker." + leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure
-
-// A call that a tab's process relays to a sibling Worker states the tab, as
-// this Worker describes it, so the sibling stamps the same sender that this
-// Worker would.
-func TestRouter_CallInner_RelaysTheSourceOfTheCallingTab(t *testing.T) {
-	t.Parallel()
-	cross := &fakeCrossWorker{resp: []byte("from-B")}
-	sources := &fakeCallSources{source: agentSource()}
-	r := relayRouter(cross, sources)
-
-	_, err := r.CallInner(context.Background(), controlipc.TokenInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1"},
-		enqueueMethod, []byte("hi"), "worker-B")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"agent-1"}, sources.questions())
-	assert.True(t, proto.Equal(agentSource(), cross.callSource), "source: %v", cross.callSource)
-	assert.Equal(t, []byte("hi"), cross.callPayload)
+func statedAgents() []*leapmuxv1.CallingAgent {
+	return []*leapmuxv1.CallingAgent{
+		{AgentId: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+		{AgentId: "agent-on-B", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX},
+	}
 }
 
-// A relayed stream states the source as a unary call does.
-func TestRouter_StreamInner_RelaysTheSourceOfTheCallingTab(t *testing.T) {
+// A relayed call states the tab of its token and every agent that the tab acts
+// for, so a sibling Worker refuses the same calls that this Worker would.
+func TestRouter_RelaysTheSourceOfTheCall(t *testing.T) {
 	t.Parallel()
-	cross := &fakeCrossWorker{resp: []byte("frame")}
-	sources := &fakeCallSources{source: agentSource()}
-	r := relayRouter(cross, sources)
-
-	require.NoError(t, r.StreamInner(context.Background(), controlipc.TokenInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1"},
-		"worker."+leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, []byte("{}"), "worker-B", "",
-		func(*leapmuxv1.InnerStreamMessage) error { return nil }))
-	assert.True(t, proto.Equal(agentSource(), cross.callSource), "source: %v", cross.callSource)
-}
-
-// A process in no tab, such as a quake terminal, states no source, and the
-// router asks nothing about a tab.
-func TestRouter_CallInner_RelaysNoSourceForACallerInNoTab(t *testing.T) {
-	t.Parallel()
-	cross := &fakeCrossWorker{resp: []byte("from-B")}
-	sources := &fakeCallSources{source: agentSource()}
-	r := relayRouter(cross, sources)
-
-	_, err := r.CallInner(context.Background(), controlipc.TokenInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A"},
-		enqueueMethod, []byte("hi"), "worker-B")
-	require.NoError(t, err)
-	assert.Empty(t, sources.questions())
-	assert.Nil(t, cross.callSource)
-}
-
-// A call that stays on this Worker is dispatched with the token's tab, and the
-// service describes it there; the router asks nothing.
-func TestRouter_CallInner_DescribesNoTabForALocalCall(t *testing.T) {
-	t.Parallel()
-	local := &fakeLocalDispatcher{respPayload: []byte("ok")}
-	sources := &fakeCallSources{source: agentSource()}
-	r := &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("user-1"), LocalDispatcher: local, Sources: sources}
-
-	_, err := r.CallInner(context.Background(), controlipc.TokenInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1"},
-		enqueueMethod, []byte("hi"), "")
-	require.NoError(t, err)
-	assert.Empty(t, sources.questions())
-}
-
-// A relay without its source would reach the sibling as the user's own call,
-// so a tab that the Worker cannot describe fails the call, and the sibling
-// receives nothing.
-func TestRouter_CallInner_RefusesARelayWhoseTabItCannotDescribe(t *testing.T) {
-	t.Parallel()
-	for name, sources := range map[string]*fakeCallSources{
-		"a failed read":    {err: errors.New("database is locked")},
-		"no describer set": nil,
-	} {
+	cases := map[string]struct {
+		info controlipc.TokenInfo
+		want *leapmuxv1.CallSource
+	}{
+		"an agent tab": {
+			info: controlipc.TokenInfo{TabID: "agent-1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, Agents: openerAgents()},
+			want: &leapmuxv1.CallSource{TabId: "agent-1", Agents: statedAgents()},
+		},
+		"a terminal tab that an agent opened": {
+			info: controlipc.TokenInfo{TabID: "term-1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, Agents: openerAgents()},
+			want: &leapmuxv1.CallSource{TabId: "term-1", Agents: statedAgents()},
+		},
+		"a terminal tab that the user opened": {
+			info: controlipc.TokenInfo{TabID: "term-1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+			want: &leapmuxv1.CallSource{TabId: "term-1"},
+		},
+		// A quake terminal has no tab, but the agent that opened it still counts.
+		"a quake terminal that an agent opened": {
+			info: controlipc.TokenInfo{Agents: openerAgents()},
+			want: &leapmuxv1.CallSource{Agents: statedAgents()},
+		},
+		"a quake terminal that the user opened": {info: controlipc.TokenInfo{}, want: nil},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cross := &fakeCrossWorker{resp: []byte("from-B")}
-			r := &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("user-1"), CrossWorker: cross}
-			if sources != nil {
-				r.Sources = sources
-			}
-			_, err := r.CallInner(context.Background(), controlipc.TokenInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1"},
-				enqueueMethod, []byte("hi"), "worker-B")
-			require.Error(t, err)
-			assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
-			assert.Zero(t, cross.calls, "the sibling receives nothing")
+			tc.info.UserID, tc.info.WorkerID = userid.MustNew("user-1"), "worker-A"
+			unary := &fakeCrossWorker{resp: []byte("from-B")}
+			r := &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("user-1"), CrossWorker: unary}
+			_, err := r.CallInner(context.Background(), tc.info, enqueueMethod, []byte("hi"), "worker-B")
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(tc.want, unary.callSource), "unary source: %v", unary.callSource)
+			assert.Equal(t, []byte("hi"), unary.callPayload)
 
-			streamErr := r.StreamInner(context.Background(), controlipc.TokenInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1"},
+			stream := &fakeCrossWorker{resp: []byte("frame")}
+			r = &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("user-1"), CrossWorker: stream}
+			require.NoError(t, r.StreamInner(context.Background(), tc.info,
 				"worker."+leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, []byte("{}"), "worker-B", "",
-				func(*leapmuxv1.InnerStreamMessage) error { return nil })
-			require.Error(t, streamErr)
-			assert.Equal(t, connect.CodeInternal, connect.CodeOf(streamErr))
-			assert.Zero(t, cross.calls)
+				func(*leapmuxv1.InnerStreamMessage) error { return nil }))
+			assert.True(t, proto.Equal(tc.want, stream.callSource), "stream source: %v", stream.callSource)
 		})
 	}
 }
 
-func TestRouter_CallInner_TerminalTabSkipsAgentSourceLookup(t *testing.T) {
+// A call that stays on this Worker reaches the handler with the same agents.
+func TestRouter_CallInner_StatesTheAgentsOfALocalCall(t *testing.T) {
 	t.Parallel()
-	cross := &fakeCrossWorker{resp: []byte("from-B")}
-	sources := &fakeCallSources{err: errors.New("must not query agents for terminal tab")}
-	r := relayRouter(cross, sources)
-
+	dispatcher := channel.NewDispatcher()
+	var got channel.Caller
+	dispatcher.Handle(leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, channel.Registration{},
+		func(_ context.Context, caller channel.Caller, _ *leapmuxv1.InnerRpcRequest, _ channel.ResponseWriter) {
+			got = caller
+		})
+	r := &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("user-1"), LocalDispatcher: dispatcher}
 	_, err := r.CallInner(context.Background(), controlipc.TokenInfo{
-		UserID:   userid.MustNew("user-1"),
-		WorkerID: "worker-A",
-		TabID:    "term-1",
-		TabType:  leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-	}, enqueueMethod, []byte("hi"), "worker-B")
+		UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "term-1", Agents: openerAgents(),
+	}, enqueueMethod, []byte("hi"), "")
 	require.NoError(t, err)
-	assert.Empty(t, sources.questions())
-	assert.True(t, proto.Equal(&leapmuxv1.CallSource{TabId: "term-1"}, cross.callSource))
+	assert.Equal(t, "term-1", got.SourceTabID)
+	assert.Equal(t, openerAgents(), got.Agents)
 }

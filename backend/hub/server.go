@@ -48,7 +48,6 @@ import (
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/logging"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
@@ -61,7 +60,6 @@ import (
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/errwrap"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // handlerGrace is how long the server gives in-flight HTTP handlers to finish on
@@ -131,8 +129,7 @@ func mountConnect(mux connecthttp.ServeMux, server *connect.Server) {
 // basis and when the probe ran fine and found none, so an unconfined machine
 // gains no new line, and a warning that is always on is not one.
 //
-// Each budget is keyed by its own Name, the string that also labels its
-// /metrics series, so the log and the metric cannot drift apart.
+// Each budget is keyed by its own Name.
 func logQueueMemoryBudgets(logger *slog.Logger, basis memlimit.Basis, budgets ...config.QueueMemoryBudget) {
 	attrs := make([]any, 0, 2+2*len(budgets))
 	attrs = append(attrs, "basis", basis.Figure())
@@ -525,8 +522,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 
 	// Bot-protection managers, shared between the interceptor chain and the
 	// auth service so issuance and enforcement cannot disagree.
-	captchaMgr := captcha.NewManager(st, setMgr, cfg.SoloMode)
 	rateLimitMgr := ratelimit.NewManager(setMgr)
+	captchaMgr := captcha.NewManager(st, setMgr, cfg.SoloMode, captcha.WithVerificationLimit(rateLimitMgr.ReserveCaptcha))
 
 	// Provision the default captcha row at startup so the request path
 	// never writes: a first Login on a fresh install must not depend on a
@@ -586,16 +583,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// always place one legitimate message. Built with sendq's generic defaults
 	// instead, a merely-full user-events pool refused every 16 MiB bootstrap
 	// against a 4 MiB floor.
-	// newQueuePool is the one place a budget becomes a pool AND gets published,
-	// so a fourth class cannot arrive with its metrics registration forgotten.
-	// The name travels on the budget (see queueClass.name) rather than being
-	// spelled here, which is what keeps the config key, the metric label and the
-	// startup log's key for this pool from drifting apart.
-	newQueuePool := func(budget config.QueueMemoryBudget) *sendq.Pool {
-		pool := sendq.NewPool(budget.PoolConfig())
-		metrics.SetSendqPool(budget.Name, pool)
-		return pool
-	}
+	//
 	// Probed ONCE, here, and handed to all three: the three shares divide one
 	// number because there is one number, not because three accessors agreed.
 	queueBasis := memlimit.Detect()
@@ -606,13 +594,13 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// deployments.
 	startupBudgets := settings.KeyQueueBudget.Of(startupSnap)
 	relayBudget := config.ResolveRelayQueueMemoryBudget(startupBudgets.RelayBytes, queueBasis)
-	relayQueuePool := newQueuePool(relayBudget)
+	relayQueuePool := sendq.NewPool(relayBudget.PoolConfig())
 
 	workerBudget := config.ResolveWorkerQueueMemoryBudget(startupBudgets.WorkerBytes, queueBasis)
-	workerQueuePool := newQueuePool(workerBudget)
+	workerQueuePool := sendq.NewPool(workerBudget.PoolConfig())
 
 	userEventsBudget := config.ResolveUserEventsQueueMemoryBudget(startupBudgets.UserEventsBytes, queueBasis)
-	userEventsQueuePool := newQueuePool(userEventsBudget)
+	userEventsQueuePool := sendq.NewPool(userEventsBudget.PoolConfig())
 
 	logQueueMemoryBudgets(slog.Default(), queueBasis,
 		relayBudget, workerBudget, userEventsBudget)
@@ -665,7 +653,6 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// omits the cap, because there is no per-handler option list to write.
 	connectServer := connect.NewServer(
 		auth.NewShutdownInterceptor(shutdownCh),
-		metrics.NewInterceptor(),
 		auth.NewTimeoutInterceptor(apiTimeout),
 		authInterceptor,
 		// AFTER the auth interceptor, because it reports state that belongs to
@@ -1023,9 +1010,6 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// fall through to the catch-all below.
 	mountConnect(mux, connectServer)
 
-	// Prometheus metrics endpoint.
-	mux.Handle("/metrics", promhttp.Handler())
-
 	// Unauthenticated /version endpoint. Exposes the hub's build
 	// identity so `leapmux control version` can report both CLI and
 	// hub versions without needing an authenticated session.
@@ -1074,8 +1058,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		// and Referrer-Policy protect every response, and the hub renders HTML
 		// outside the frontend handler (the device-code and PKCE callback
 		// pages), which deserve the same treatment as the app document.
-		Handler: requestsource.Middleware(requestsource.RangesFromSettings(setMgr),
-			logging.HTTPMiddleware(metrics.HTTPMiddleware(httpsec.Middleware(csp, mux)))),
+		Handler: requestsource.Middleware(requestsource.TrustFromSettings(setMgr),
+			logging.HTTPMiddleware(httpsec.Middleware(csp,
+				unclaimedHostGuard(authSvc.HubClaimed, knownHubHosts(setMgr, cfg.Listen), mux)))),
 		// Limits reading request HEADERS on HTTP/1.1 connections (the
 		// slowloris guard). It must NOT govern h2c connections, whose streams
 		// outlive any header deadline. net/http disarms this deadline itself at

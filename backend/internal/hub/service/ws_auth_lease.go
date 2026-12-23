@@ -13,7 +13,6 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/wskeepalive"
 )
 
@@ -194,7 +193,6 @@ func (l webSocketAuthLease) bind(
 	// outlive this call (the derived ctx is the lease's own, cancelled on release).
 	release, outcome := l.registry.RegisterAuthenticatedLease(parent, user, cancel)
 	if outcome != auth.LeaseGranted {
-		metrics.ConnectionsRefusedTotal.WithLabelValues(outcome.Label()).Inc()
 		_ = conn.Close(websocket.StatusPolicyViolation, outcome.Label())
 		cancel()
 		return ctx, func() {}, outcome

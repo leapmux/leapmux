@@ -107,14 +107,15 @@ When the Hub can send email and your address is verified, it writes to you each 
 
 ## Protection against guessing
 
-- **Rate limits:** The Hub limits wrong passwords, failed proofs of identity, changes of the email address, and requests without a sign-in. Some limits count by IP address. Behind a reverse proxy, set `trusted_proxy_ranges`. Otherwise, the Hub sees one address for all users, and the wrong passwords of one person can lock out everybody.
+- **Rate limits:** The Hub limits wrong passwords, failed captchas, failed proofs of identity, changes of the email address, and requests without a sign-in. Some limits count by IP address. Behind a reverse proxy, set `trusted_proxy_ranges`. Otherwise, the Hub sees one address for all users, and the wrong passwords of one person can lock out everybody.
+- **Usernames and email addresses:** A sign-in takes the same time for a username that does not exist. When the Hub can send email, a sign-up with an address that already has an account gives the same answer as a new one, and the Hub writes to the owner of the address. A sign-up still says when a username is taken.
 - **Captcha:** A captcha protects sign-in, sign-up, and account recovery. The built-in one needs HTTPS, so set `public_url` to the HTTPS address. Without it, the Hub accepts a sign-in without a captcha and writes a warning to its log.
 
 The [Configuration Reference](/docs/self-hosting/configuration-reference/#rate-limits) has the values and the exact rules.
 
 ## Checklist for administrators
 
-1. Serve the Hub over HTTPS, set `public_url`, `secure_cookies`, and `trusted_proxy_ranges`, and block `/metrics` in the proxy. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/).
+1. Serve the Hub over HTTPS, and set `public_url`, `secure_cookies`, and `trusted_proxy_ranges`. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/).
 2. Create the administrator before other people can reach the Hub.
 3. Back up the database and `encryption.key` together, and store the copy encrypted. See [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/).
 4. Do not save a sign-in with `admin:` permissions under an operating system account that also runs agents.

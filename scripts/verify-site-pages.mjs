@@ -63,7 +63,7 @@ const REQUIRED_STEP_HEADINGS = [
       '### Bind the Hub to loopback',
       '### Configure the proxy',
       '### Set the public URL, secure cookies, and trusted proxies',
-      '### Verify HTTPS, HTTP/2, and `/metrics` protection',
+      '### Verify HTTPS and HTTP/2',
       '### Register and start a Worker through the proxy',
     ],
   },
@@ -86,10 +86,7 @@ const REQUIRED_CONFIG_SECTIONS = [
   'hub-configuration',
   'worker-configuration',
   'storage-backends',
-  'prometheus-metrics',
 ]
-
-const EXPECTED_METRIC_COUNT = 22
 
 const PRUNED_PAGEFIND_ASSETS = [
   'pagefind/pagefind-ui.js',
@@ -148,7 +145,7 @@ export function findDuplicateTopH1(markdown) {
   return duplicates
 }
 
-/** Verify the five shipped reverse-proxy sample configs strip Forwarded headers and block percent-encoded /metrics. */
+/** Verify the five shipped reverse-proxy sample configs strip client-supplied forwarding headers. */
 export function verifyReverseProxySamples(reverseProxyDir) {
   const errors = []
   const readSample = name => readFileSync(resolve(reverseProxyDir, name), 'utf8')
@@ -164,8 +161,6 @@ export function verifyReverseProxySamples(reverseProxyDir) {
     errors.push('reverse-proxy/haproxy.cfg: must strip client-supplied Forwarded header')
   if (/^\s*option\s+forwardfor\b/m.test(haproxy) || !/http-request\s+set-header\s+X-Forwarded-For\s+%\[src\]/.test(haproxy))
     errors.push('reverse-proxy/haproxy.cfg: must set X-Forwarded-For from %[src] instead of appending with option forwardfor')
-  if (!/\{\s*path,url_dec\s+\/metrics\s*\}/.test(haproxy))
-    errors.push('reverse-proxy/haproxy.cfg: must decode percent-encoded paths (path,url_dec /metrics) before denying /metrics')
 
   const apache = readSample('apache.conf')
   if (!/RequestHeader\s+unset\s+Forwarded\b/.test(apache))
@@ -721,15 +716,6 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
         const section = sections.find(candidate => candidate?.id === sectionId)
         if (!section || !Array.isArray(section.groups) || section.groups.length === 0)
           errors.push(`config-reference.json: missing populated section ${JSON.stringify(sectionId)}`)
-      }
-      const metrics = Array.isArray(configRef.metrics)
-        ? configRef.metrics
-        : []
-      const uniqueMetricNames = new Set(metrics.map(metric => metric?.name).filter(name => typeof name === 'string' && name.startsWith('leapmux_')))
-      if (metrics.length !== EXPECTED_METRIC_COUNT || uniqueMetricNames.size !== EXPECTED_METRIC_COUNT) {
-        errors.push(
-          `config-reference.json: found ${uniqueMetricNames.size} unique leapmux_ metrics (${metrics.length} total), expected ${EXPECTED_METRIC_COUNT}`,
-        )
       }
     }
   }

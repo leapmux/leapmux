@@ -73,7 +73,7 @@ func newAuthCommand() *cobra.Command {
 				// The default is computed when the login runs, never declared:
 				// a declared default prints in the help, in `leapmux commands`
 				// and in the generated docs, with the name of this machine.
-				fs.String("device-name", "", "a label for this credential; the account's list of connected apps shows it (default: <user>@<host> of this machine)")
+				fs.String("device-name", "", "a label for this credential; the account's list of connected apps shows it (default: the operating system)")
 				fs.Bool("device-code", false, "sign in with a code that you enter on any device with a browser (for SSH and containers)")
 				fs.String("scope", "", `permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup)`)
 				fs.Bool("with-token", false, "read an API token from standard input and save it, instead of signing in through a browser; the CLI does not renew this token")

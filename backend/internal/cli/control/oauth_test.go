@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,34 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// TestDefaultDeviceName_FallsBackToTheHostname exercises the case where
-// neither USER nor USERNAME is set (containers, minimal CI runners). The
-// result must still identify the machine -- never be empty.
-func TestDefaultDeviceName_FallsBackToTheHostname(t *testing.T) {
-	t.Setenv("USER", "")
-	t.Setenv("USERNAME", "")
-	got := DefaultDeviceName()
-	assert.NotEmpty(t, got)
-	assert.NotContains(t, got, "@", "with no user the label is the hostname alone")
-}
-
-// TestDefaultDeviceName_PrefersUSEROverUSERNAME documents the POSIX-first
-// lookup order: USER wins on Linux and macOS; USERNAME is the Windows
-// fallback.
-func TestDefaultDeviceName_PrefersUSEROverUSERNAME(t *testing.T) {
-	t.Setenv("USER", "alice")
-	t.Setenv("USERNAME", "bob")
-	assert.True(t, strings.HasPrefix(DefaultDeviceName(), "alice@"))
-}
-
-// TestDefaultDeviceName_FallsBackToUSERNAME covers the Windows path, where
-// only USERNAME is populated.
-func TestDefaultDeviceName_FallsBackToUSERNAME(t *testing.T) {
-	t.Setenv("USER", "")
-	t.Setenv("USERNAME", "winuser")
-	assert.True(t, strings.HasPrefix(DefaultDeviceName(), "winuser@"))
-}
 
 func TestDeviceGrant_PollIntervalAndDeadline(t *testing.T) {
 	t.Parallel()

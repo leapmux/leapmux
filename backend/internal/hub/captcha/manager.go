@@ -14,7 +14,6 @@ import (
 
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/metrics"
 )
 
 // ErrVerificationFailed is the single error surfaced to clients for every
@@ -22,23 +21,6 @@ import (
 // low reCAPTCHA score, or a tripped honeypot. One message so bots cannot
 // learn which check failed.
 var ErrVerificationFailed = errors.New("captcha verification failed")
-
-// errReplayed distinguishes a reused token (an ALTCHA salt, or an
-// external provider's timeout-or-duplicate) from other failures for
-// the metrics label only. It wraps ErrVerificationFailed so callers keep
-// matching the uniform error; clients can never tell a replay apart.
-var errReplayed = fmt.Errorf("%w: token or salt already used", ErrVerificationFailed)
-
-// Result classifies a verification outcome for the metrics counter. The
-// typed constants keep the Prometheus label set closed: a mistyped string
-// would silently mint a fourth series.
-type Result string
-
-const (
-	ResultPassed   Result = "passed"
-	ResultFailed   Result = "failed"
-	ResultReplayed Result = "replayed"
-)
 
 // Manager issues and verifies captcha challenges for the selected
 // provider (ALTCHA by default; reCAPTCHA v3 or Turnstile when the admin
@@ -59,6 +41,7 @@ type Manager struct {
 
 	recaptcha *siteverifyClient
 	turnstile *siteverifyClient
+	reserve   ReserveVerification
 
 	fallbackMu   sync.Mutex
 	lastFallback string // the degrade reason last reported; "" = healthy
@@ -85,6 +68,17 @@ func WithRecaptchaEndpoint(endpoint string) Option {
 // Production uses Cloudflare's fixed URL; tests point it at a local stub.
 func WithTurnstileEndpoint(endpoint string) Option {
 	return func(m *Manager) { m.turnstile = newSiteverifyClient(ProviderTurnstile, endpoint) }
+}
+
+// ReserveVerification admits one verification, or returns the error that answers
+// the request. The manager reports the outcome to done.
+type ReserveVerification func(ctx context.Context) (done func(failed bool), err error)
+
+// WithVerificationLimit limits the verifications that fail. The limit applies
+// before the provider call, so a caller with bad tokens cannot drive outbound
+// requests. A manager without it verifies every token.
+func WithVerificationLimit(reserve ReserveVerification) Option {
+	return func(m *Manager) { m.reserve = reserve }
 }
 
 // NewManager creates a captcha manager over the shared settings snapshot.
@@ -198,11 +192,7 @@ func (m *Manager) Verify(ctx context.Context, action, payload string) error {
 	}
 	res, err := m.resolve(ctx)
 	if err != nil {
-		// A store or keystore outage fails every submission closed; the
-		// denial still counts, under the "unknown" provider label, so the
-		// outage appears as failed traffic on the counter instead of as
-		// silence.
-		m.countUnattributedDenial()
+		// A store or keystore outage fails every submission closed.
 		return fmt.Errorf("captcha verify: %w", err)
 	}
 	if !res.cfg.Enabled {
@@ -212,15 +202,28 @@ func (m *Manager) Verify(ctx context.Context, action, payload string) error {
 	// keeps the uniform denial in exactly one place (ALTCHA's decode path
 	// produces the same outcome).
 	if payload == "" {
-		return m.counted(res.cfg.Provider, ResultFailed, ErrVerificationFailed)
+		return ErrVerificationFailed
 	}
 	spec, ok := specFor(res.cfg.Provider)
 	if !ok {
 		// Effective never returns an unknown provider; this branch exists so
 		// an enum value without a registered spec fails closed.
-		return m.counted(res.cfg.Provider, ResultFailed, ErrVerificationFailed)
+		return ErrVerificationFailed
 	}
-	return spec.verify(m, ctx, res, action, payload)
+	// Reserved AFTER the enabled test, so an administrator who turns a broken
+	// captcha off also frees everybody whose address already failed too often.
+	if m.reserve == nil {
+		return spec.verify(m, ctx, res, action, payload)
+	}
+	done, err := m.reserve(ctx)
+	if err != nil {
+		return err
+	}
+	failed := true // A panic counts as a failure, and still releases the reservation.
+	defer func() { done(failed) }()
+	err = spec.verify(m, ctx, res, action, payload)
+	failed = err != nil && !errors.Is(err, errProviderUnavailable)
+	return err
 }
 
 // verifyAltcha decodes a base64 ALTCHA payload and checks signature,
@@ -230,7 +233,7 @@ func (m *Manager) Verify(ctx context.Context, action, payload string) error {
 func (m *Manager) verifyAltcha(ctx context.Context, res *resolvedConfig, payload string) error {
 	var p altcha.Payload
 	if err := decodeAltchaPayload(payload, &p); err != nil {
-		return m.counted(ProviderAltcha, ResultFailed, ErrVerificationFailed)
+		return ErrVerificationFailed
 	}
 
 	// The payload's own (signature-covered) parameters select the KDF, not
@@ -238,7 +241,7 @@ func (m *Manager) verifyAltcha(ctx context.Context, res *resolvedConfig, payload
 	// switches algorithms must still verify.
 	deriveKey, ok := deriveKeyFuncs[p.Challenge.Parameters.Algorithm]
 	if !ok {
-		return m.counted(ProviderAltcha, ResultFailed, ErrVerificationFailed)
+		return ErrVerificationFailed
 	}
 
 	result, err := altcha.VerifySolution(altcha.VerifySolutionOptions{
@@ -251,16 +254,13 @@ func (m *Manager) verifyAltcha(ctx context.Context, res *resolvedConfig, payload
 			// derivation. The lookup is advisory: ConsumeAltchaSalt below
 			// enforces single use even when the lookup fails or callers race.
 			if used, err := m.st.AltchaSalts().HasAltchaSalt(ctx, params.Salt); err == nil && used {
-				return nil, errReplayed
+				return nil, ErrVerificationFailed
 			}
 			return deriveKey(params, salt, password)
 		},
 	})
-	if errors.Is(err, errReplayed) {
-		return m.counted(ProviderAltcha, ResultReplayed, errReplayed)
-	}
 	if err != nil || !result.Verified {
-		return m.counted(ProviderAltcha, ResultFailed, ErrVerificationFailed)
+		return ErrVerificationFailed
 	}
 
 	salt := p.Challenge.Parameters.Salt
@@ -273,12 +273,12 @@ func (m *Manager) verifyAltcha(ctx context.Context, res *resolvedConfig, payload
 		ExpiresAt: expiresAt,
 	})
 	if err != nil {
-		return m.counted(ProviderAltcha, ResultFailed, ErrVerificationFailed)
+		return ErrVerificationFailed
 	}
 	if consumed == 0 {
-		return m.counted(ProviderAltcha, ResultReplayed, errReplayed)
+		return ErrVerificationFailed
 	}
-	return m.counted(ProviderAltcha, ResultPassed, nil)
+	return nil
 }
 
 // Enabled reports whether submissions must carry captcha payloads. Store
@@ -293,38 +293,6 @@ func (m *Manager) Enabled(ctx context.Context) bool {
 		return true
 	}
 	return res.cfg.Enabled
-}
-
-// NoteHoneypotDenial records a honeypot trip under the selected
-// provider's metric label. The honeypot check itself is provider-agnostic
-// and runs even when captcha is disabled; the label keeps the denial
-// beside the verification outcomes it belongs with.
-func (m *Manager) NoteHoneypotDenial(ctx context.Context) {
-	m.countResult(m.Describe(ctx).Provider, ResultFailed)
-}
-
-// counted records a verification outcome and returns err, pairing the
-// metric label with the decision it describes at every return site.
-func (m *Manager) counted(provider Provider, result Result, err error) error {
-	m.countResult(provider, result)
-	return err
-}
-
-func (m *Manager) countResult(provider Provider, result Result) {
-	metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(provider), string(result)).Inc()
-}
-
-// unknownProviderLabel marks a denial whose provider cannot be known
-// because the config read itself failed. It keeps the Prometheus label
-// set closed: unattributed denials stay distinguishable from every real
-// provider's series.
-const unknownProviderLabel = "unknown"
-
-// countUnattributedDenial records a fail-closed denial the resolve path
-// produced. A store or keystore outage denies every submission; counting
-// it keeps the outage visible on the counter instead of as silence.
-func (m *Manager) countUnattributedDenial() {
-	metrics.CaptchaVerificationsTotal.WithLabelValues(unknownProviderLabel, string(ResultFailed)).Inc()
 }
 
 // resolve returns the selected provider's effective config plus its

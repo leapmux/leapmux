@@ -1,8 +1,11 @@
 import { IDBFactory, IDBIndex, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setStorageAccount, setStorageAccountForTests, storageAccountId } from './browserStorage'
 import {
   _resetArtifactStoreForTest,
+  accountArtifactNs,
   ARTIFACT_TTL_MS,
+  clearAccountArtifacts,
   getArtifact,
   isArtifactStoreAvailable,
   putArtifact,
@@ -67,6 +70,46 @@ describe('renderArtifactStore', () => {
     await putArtifact('ns', 'the-real-source', 'value')
     await tamperAllSources('some-other-source')
     await expect(getArtifact('ns', 'the-real-source')).resolves.toBeUndefined()
+  })
+
+  describe('sign-out', () => {
+    function signIn(user: string) {
+      setStorageAccountForTests(user)
+      return storageAccountId()!
+    }
+
+    it('deletes the artifacts of the account that signs out, and no others', async () => {
+      const alice = signIn('alice')
+      const other = signIn('alice-2')
+      await putArtifact(accountArtifactNs(alice, 'md@1'), 'text', 'a')
+      await putArtifact(accountArtifactNs(alice, 'tok@1'), 'code', 'b')
+      await putArtifact(accountArtifactNs(other, 'md@1'), 'text', 'c')
+      await clearAccountArtifacts(alice)
+      // The store refuses to read for a signed-out account, so sign in first to see
+      // that the entries are gone.
+      signIn('bob')
+      await expect(getArtifact(accountArtifactNs(alice, 'md@1'), 'text')).resolves.toBeUndefined()
+      await expect(getArtifact(accountArtifactNs(alice, 'tok@1'), 'code')).resolves.toBeUndefined()
+      await expect(getArtifact(accountArtifactNs(other, 'md@1'), 'text')).resolves.toBe('c')
+    })
+
+    it('drops a write that a render finishes after the sign-out', async () => {
+      const alice = signIn('alice')
+      const ns = accountArtifactNs(alice, 'md@1')
+      await clearAccountArtifacts(alice)
+      await putArtifact(ns, 'late', 'value')
+      signIn('bob')
+      await expect(getArtifact(ns, 'late')).resolves.toBeUndefined()
+    })
+
+    it('stores again after the same account signs in', async () => {
+      const alice = signIn('alice')
+      await clearAccountArtifacts(alice)
+      setStorageAccount(alice, { newSession: true })
+      const ns = accountArtifactNs(alice, 'md@1')
+      await putArtifact(ns, 'text', 'value')
+      await expect(getArtifact(ns, 'text')).resolves.toBe('value')
+    })
   })
 
   it('sweeps entries past the TTL and keeps fresh ones', async () => {

@@ -88,3 +88,7 @@ func (s *cleanupStore) CompactPublishedRevocationEvents(
 func (s *cleanupStore) DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error) {
 	return s.conn.rowsAffected(s.conn.q.DeleteExpiredCommandReceipts(ctx, sqltime.NewMySQLTime(before)))
 }
+
+func (s *cleanupStore) DeleteOrphanedWorkerTabPublications(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.conn.rowsAffected(s.conn.q.DeleteOrphanedWorkerTabPublications(ctx, sqltime.NewMySQLTime(cutoff)))
+}

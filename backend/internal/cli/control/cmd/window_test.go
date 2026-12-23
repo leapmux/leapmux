@@ -31,7 +31,6 @@ func startCustomSpawnIPC(t *testing.T, hub controlipc.HubClient, disp controlipc
 		UserID:          userid.MustNew("u-spawn"),
 		Hub:             hub,
 		LocalDispatcher: disp,
-		Sources:         spawnTabSources{},
 	}
 	sockURL := shortIPCSocket(t)
 	rawToken := controlipc.MintToken()

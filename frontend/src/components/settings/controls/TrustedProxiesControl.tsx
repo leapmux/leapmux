@@ -206,7 +206,11 @@ export const TrustedProxiesControl: CustomEditorComponent = (props) => {
           {' '}
           <strong>Secure cookies</strong>
           {' '}
-          is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS.
+          is off and
+          {' '}
+          <strong>Public base URL</strong>
+          {' '}
+          does not start with https://, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS.
         </Alert>
       </Show>
 

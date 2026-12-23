@@ -38,7 +38,7 @@ import (
 // procedure that answers with a scope requirement nobody assigned it.
 func TestScopeClassificationMatchesTheMountedMux(t *testing.T) {
 	srv := startTestServer(t, &config.Config{})
-	handler := srv.server.Handler
+	handler := localHandler(srv)
 
 	// The probe signal is the ABSENCE of the SPA fallback.
 	//
@@ -91,7 +91,7 @@ func TestWellKnownMetadataIsMounted(t *testing.T) {
 	// address and a hub that has none refuses to publish them at all. See
 	// TestWellKnownMetadataRefusesWithoutAnAddress.
 	srv := startTestServer(t, &config.Config{Listen: []string{"127.0.0.1:0"}})
-	handler := srv.server.Handler
+	handler := localHandler(srv)
 	address := srv.PrimaryListenAddr()
 	require.Regexp(t, `^127\.0\.0\.1:[1-9][0-9]*$`, address)
 
@@ -146,7 +146,7 @@ func TestWellKnownMetadataIsMounted(t *testing.T) {
 // and it names the setting that fixes it.
 func TestWellKnownMetadataRefusesWithoutAnAddress(t *testing.T) {
 	srv := startTestServer(t, &config.Config{})
-	handler := srv.server.Handler
+	handler := localHandler(srv)
 
 	for _, path := range []string{
 		"/.well-known/oauth-authorization-server",
@@ -349,7 +349,6 @@ var handMountedRoutes = map[string]struct {
 		"the SPA page a provider sign-up lands on; the application authenticates afterwards, exactly as at \"/\""},
 
 	// --- Operational and static.
-	"/metrics": {routeNoLeapMuxBearer, 0, "the Prometheus endpoint; the deployment restricts it, not a scope"},
 	"/version": {routeNoLeapMuxBearer, 0, "a build stamp, deliberately anonymous"},
 	"/livez":   {routeNoLeapMuxBearer, 0, "process liveness probe for orchestrators and load balancers, deliberately anonymous"},
 	"/readyz":  {routeNoLeapMuxBearer, 0, "readiness probe checking startup, shutdown, and database connectivity, deliberately anonymous"},
@@ -402,7 +401,7 @@ func TestEveryHandMountedRouteRecordsItsCredentialRule(t *testing.T) {
 // in the subtree.
 func TestSPACompleteSignupOutranksTheIdPSubtree(t *testing.T) {
 	srv := startTestServer(t, &config.Config{})
-	handler := srv.server.Handler
+	handler := localHandler(srv)
 
 	get := func(path string) *httptest.ResponseRecorder {
 		t.Helper()

@@ -71,8 +71,6 @@ type Request struct {
 	// InstallationName is the label the grant records on the account's
 	// Connected-apps list. A step-up does not send it: it creates no
 	// credential, and the Hub identifies the existing one from its own record.
-	// So the name of this computer never reaches the Hub again after a sign-in
-	// that chose another label.
 	InstallationName string
 	// StepUp, when non-empty, makes this ceremony a step-up of an existing
 	// credential: the authorize URL carries it as `step_up`. One of

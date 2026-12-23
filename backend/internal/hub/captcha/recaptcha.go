@@ -50,8 +50,7 @@ func (s RecaptchaV3Settings) Validate() error {
 // configured minimum. Tokens are single-use and expire after two
 // minutes; both surface as timeout-or-duplicate.
 func (m *Manager) verifyRecaptcha(ctx context.Context, secret, token, expectedAction string, minScore float64) error {
-	result, err := verifyWithClient(ctx, m.recaptcha, ProviderRecaptchaV3, secret, token, func(resp siteverifyResponse) bool {
+	return verifyWithClient(ctx, m.recaptcha, ProviderRecaptchaV3, secret, token, func(resp siteverifyResponse) bool {
 		return resp.Action == expectedAction && resp.Score >= minScore
 	})
-	return m.counted(ProviderRecaptchaV3, result, err)
 }

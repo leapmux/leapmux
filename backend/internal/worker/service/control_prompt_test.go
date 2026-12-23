@@ -121,7 +121,7 @@ func TestAnswerControlRefusesTheAuthenticatedSourceAgent(t *testing.T) {
 	require.NoError(t, err)
 	call := &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, Payload: payload}
 	own := newTestWriter()
-	dispatchTestRequest(dispatcher, t.Context(), tabCaller("agent-1"), call, own)
+	dispatchTestRequest(dispatcher, t.Context(), agentTabCaller("agent-1"), call, own)
 	require.Len(t, own.rejections(), 1)
 	assert.Equal(t, codePermissionDenied, own.rejections()[0].code)
 	assert.Empty(t, own.responsesSnapshot())
@@ -131,7 +131,7 @@ func TestAnswerControlRefusesTheAuthenticatedSourceAgent(t *testing.T) {
 	assert.Equal(t, request.ClaimToken, pending.ClaimToken)
 
 	another := newTestWriter()
-	dispatchTestRequest(dispatcher, t.Context(), tabCaller("another-tab"), call, another)
+	dispatchTestRequest(dispatcher, t.Context(), agentTabCaller("another-agent"), call, another)
 	require.Empty(t, another.rejections())
 	var response leapmuxv1.AnswerControlResponse
 	lastResponse(t, another, &response)

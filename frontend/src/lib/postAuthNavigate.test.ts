@@ -26,7 +26,6 @@ describe('isServerRoute', () => {
   it('claims every other address the hub serves', () => {
     expect(isServerRoute('/ws/channel')).toBe(true)
     expect(isServerRoute('/ws/userevents?workspace_ids=w-1')).toBe(true)
-    expect(isServerRoute('/metrics')).toBe(true)
     expect(isServerRoute('/version')).toBe(true)
     expect(isServerRoute('/worker/delegation-tokens/mint')).toBe(true)
     expect(isServerRoute('/leapmux.v1.AuthService/Login')).toBe(true)
@@ -63,7 +62,7 @@ describe('isServerRoute', () => {
   // navigation for a caller that did not filter its input first.
   it('claims nothing that leaves the origin', () => {
     expect(isServerRoute('https://evil.example/oauth/authorize')).toBe(false)
-    expect(isServerRoute('//evil.example/metrics')).toBe(false)
+    expect(isServerRoute('//evil.example/version')).toBe(false)
     expect(isServerRoute('javascript:alert(1)')).toBe(false)
     expect(isServerRoute('')).toBe(false)
   })

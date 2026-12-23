@@ -80,6 +80,9 @@ type RunConfig struct {
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// RefuseWorkerCalls refuses the calls of the agents and terminals that run on
+	// the owner's other Workers (accept_worker_calls: false).
+	RefuseWorkerCalls bool
 	// SshAuthBroker, when non-nil, supplies Desktop interactive SSH sign-in
 	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
 	// keyring credentials. Nil on headless/remote Workers.
@@ -373,6 +376,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
+		RefuseWorkerCalls:       cfg.RefuseWorkerCalls,
 		SshAuthBroker:           cfg.SshAuthBroker,
 		Browser:                 cfg.Browser,
 		HubBridgeDial:           cfg.HubBridgeDial,

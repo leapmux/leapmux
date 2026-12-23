@@ -1325,6 +1325,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
 			Browser:                 browserSettings,
 			SshEnabled:              true,
+			RefuseWorkerCalls:       !p.hubCfg.ExtraBool("accept_worker_calls", true),
 			SshAuthBroker:           p.sshAuthBroker,
 			HubBridgeDial:           p.server.BridgeDial,
 			DirectHubURL:            func(context.Context) string { return p.server.AdvertisedNetworkURL() },
@@ -1692,6 +1693,7 @@ func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 	flags := []hubconfig.ExtraFlagDef{
 		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (post-quantum)", workerconfig.DefaultEncryptionMode),
 		hubconfig.BoolExtraFlag("use-login-shell", "use_login_shell", "", "wrap each agent invocation in the user's login shell", true),
+		hubconfig.BoolExtraFlag("accept-worker-calls", "accept_worker_calls", "", workerconfig.AcceptWorkerCallsUsage, true),
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded Worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded Worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),
 	}

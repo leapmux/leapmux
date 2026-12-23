@@ -99,3 +99,13 @@ func Verify(storedHash, password string) (bool, error) {
 
 	return subtle.ConstantTimeCompare(computedHash, expectedHash) == 1, nil
 }
+
+// VerifyAbsent does the work of one Verify for an account that has no password to
+// verify, and discards the result.
+//
+// A sign-in with an unknown username fails with the message of a wrong password. The
+// time must not tell the two apart either: without this work, the Hub answers an
+// unknown username tens of milliseconds sooner than a known one.
+func VerifyAbsent(password string) {
+	argon2.IDKey([]byte(password), make([]byte, argon2SaltLen), argon2Iterations, argon2Memory, argon2Parallelism, argon2KeyLen)
+}

@@ -1,6 +1,6 @@
 ---
 title: "Configuration Reference"
-description: "Every key, flag, and environment variable of the LeapMux Hub and Worker, every Hub setting with its limits, the health endpoints, and all metrics."
+description: "Every key, flag, and environment variable of the LeapMux Hub and Worker, every Hub setting with its limits, and the health endpoints."
 type: docs
 weight: 14
 llms_full: false
@@ -10,7 +10,7 @@ This page lists every option of the LeapMux Hub and Worker, with its default and
 
 A script can read the same tables as JSON from [`/config-reference.json`](/config-reference.json).
 
-{{< table-filter placeholder="Filter by key, flag, or metric..." >}}
+{{< table-filter placeholder="Filter by key or flag..." >}}
 
 ## How to read the tables
 
@@ -64,17 +64,21 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
 | Setting key | Value | Default | Rules |
 | --- | --- | --- | --- |
 | `public_url` | String | *(empty)* | The address that people open, such as `https://hub.example.com`. Scheme, host, and port only, without a path or a slash at the end. |
-| `secure_cookies` | Boolean | `false` | Uses `__Host-` cookies, which a browser accepts over HTTPS only. |
+| `secure_cookies` | Boolean | `false` | Uses `__Host-` cookies for every address. A browser accepts them over HTTPS only. The Hub also uses them when `public_url` starts with `https://` and somebody opens that address. |
 | `trusted_proxy_ranges` | List of strings | `[]` | At most 32 entries. See [Trusted reverse proxies](/docs/self-hosting/configuration/#trusted-reverse-proxies). |
+| `trusted_proxy_header` | String | `x-forwarded` | The header that your proxies write: `x-forwarded` for `X-Forwarded-For` and `X-Forwarded-Proto`, or `forwarded` for `Forwarded`. The Hub ignores the other one. |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *(empty)* | `solo` only. At most 8 addresses with a port, such as `192.168.1.20:4327`, or `*:4327` for all interfaces. No host names. |
 | `signup_enabled` | Boolean | `false`, but `true` in `dev` | Lets everybody who reaches the Hub create an account. |
 | `session_duration_seconds` | Integer | `604800` (7 days) | A sign-in ends after this time without use. From `300` to `315360000` (10 years). |
 | `open_app_registration` | Boolean | `false` | Lets every caller register an OAuth app. See [App Authorization](/docs/self-hosting/app-authorization/). |
 
-- **When you turn on `secure_cookies`:** Everybody who signed in before must sign in again, except a user whose trusted proxy already reported `https`. When you turn it off, everybody stays signed in.
-- **When you add an entry to `trusted_proxy_ranges`:** While `secure_cookies` is `false`, everybody who uses LeapMux through that proxy must sign in again, if the proxy reports `https`. When you remove an entry, everybody stays signed in.
+- **When the Hub starts to use `__Host-` cookies for an address,** everybody who signed in there before must sign in again. These changes can start it:
+  - You set `public_url` to an address with `https://`. This applies to that address.
+  - You turn on `secure_cookies`. This applies to every address.
+  - You add an entry to `trusted_proxy_ranges`. This applies to everybody who uses LeapMux through that proxy, if the proxy reports `https`.
+- **When you undo one of these changes,** everybody stays signed in.
 - **Without `public_url`:** The Hub builds its links from the first TCP address in `listen`. For `:4327`, `0.0.0.0:4327`, and `[::]:4327`, the host is `localhost`. The scheme is `https` when `secure_cookies` is `true`, or when a trusted proxy reports `https` for the request.
-- **In `solo`:** The settings `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation`, and `rate_limit.email_change` do not exist, because there is only one account and no email.
+- **In `solo`:** The settings `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation`, and `rate_limit.email_change` do not exist, because there is only one account and no email.
 
 ### Email settings
 
@@ -124,10 +128,10 @@ The Hub keeps data in memory while a client reads it slowly. The setting `queue_
 
 Each share is at most 8 GiB. As its memory, the Hub takes the variable `GOMEMLIMIT`, or else the limit of its container, or else the memory of the machine. It writes the amounts to its log at each start.
 
-Change a value only when a [metric](#outbound-queue-pool-metrics) gives you a reason:
+Change a value only when the [log of the Hub](/docs/self-hosting/services/#check-status-and-logs) gives you a reason:
 
-- **`leapmux_sendq_pool_overcommits_total` increases steadily:** There are too many connections for the memory. Raise the value of that pool.
-- **`leapmux_sendq_lane_sheds_total` increases steadily:** A program produces output faster than a client can read it, for example a terminal that prints a large file. More memory does not help for long.
+- **Many lines with `reason=pool_pressure`:** There are too many connections for the memory. Raise the value of that kind.
+- **Many lines with `shed a channel that held the most queued bytes`:** A program produces output faster than a client can read it, for example a terminal that prints a large file. More memory does not help for long.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -143,12 +147,13 @@ Change a rate limit with `leapmux admin rate-limit set <operation>`, for example
 | Setting key | What it counts | For each | Default |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | Sign-ins with a wrong password | Client address | 10 in 15 minutes |
+| `rate_limit.captcha` | Failed captchas | Client address | 20 in 15 minutes |
 | `rate_limit.elevation` | Failed attempts to verify yourself before a sensitive change | User | 5 in 15 minutes |
 | `rate_limit.email_change` | Requests that send an email to a new address | User | 6 in 15 minutes |
 | `rate_limit.oauth_anonymous` | Requests to the OAuth endpoints without a sign-in | Client address | 600 in 10 minutes |
 | `rate_limit.solo_password_setup` | Attempts to set the first password (`solo` only) | Client address | 10 in 15 minutes |
 
-Each of these settings has the fields `enabled` (`true` or `false`), `max_attempts` (from `1` to `1000`), and `window_seconds` (from `60` to `86400`). A correct password sets the count of `rate_limit.login_anonymous` back to zero.
+Each of these settings has the fields `enabled` (`true` or `false`), `max_attempts` (from `1` to `1000`), and `window_seconds` (from `60` to `86400`). A correct password removes only the wrong passwords of the same username from the count of `rate_limit.login_anonymous`.
 
 Behind a proxy, all users have the address of the proxy until you set `trusted_proxy_ranges`. They then share one limit.
 
@@ -173,7 +178,7 @@ A captcha protects sign-in, sign-up, and account recovery against scripts. Chang
 | `captcha.turnstile` | `secret_key` | *(empty)* | A secret. |
 
 - **ALTCHA** is part of LeapMux and contacts no other server. It needs a page with HTTPS. The Hub therefore uses it only when `public_url` is an HTTPS address that other machines can reach, or when `public_url` is empty and `secure_cookies` is `true`. In every other case, the Hub accepts a sign-in without a captcha and writes a warning to its log.
-- **reCAPTCHA v3 and Turnstile** need a site key and a secret before you can select them. The Hub asks Google or Cloudflare about each attempt, before it applies the rate limit. A script with many attempts can therefore use up your quota there.
+- **reCAPTCHA v3 and Turnstile** need a site key and a secret before you can select them. The Hub asks Google or Cloudflare about each attempt. After 20 failed captchas from one address, it refuses more attempts without asking, so that a script cannot use up your quota there. `rate_limit.captcha` changes this limit.
 
 ## Worker configuration
 
@@ -190,6 +195,7 @@ The address of the Hub is not an option. `leapmux daemon worker register` saves 
 | `log_level` | `--log-level` | `info` | Server option | `debug`, `info`, `warn`, or `error`. |
 | `use_login_shell` | `--use-login-shell` | `true` | Yes | Starts each agent in your login shell, so that it gets the environment of that shell. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Always on | Lets users connect to other machines [through this Worker with SSH](/docs/self-hosting/managing-workers/#control-ssh-connections). |
+| `accept_worker_calls` | `--accept-worker-calls` | `true` | Yes | Lets the agents and terminals on your other Workers use this Worker. See [Refuse your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers). |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | Yes | The mode of the [end-to-end encryption](/docs/security/cryptography/). There is only one mode. |
 
 `register --name` and a rename in the app save a name. The Worker then ignores `name`, `--name`, and `LEAPMUX_WORKER_NAME`.
@@ -295,81 +301,6 @@ The Hub answers `GET` and `HEAD` requests to these paths without a sign-in.
 | `/version` | The version and the build of the Hub, as JSON. | A check after an upgrade |
 
 The [proxy examples](/docs/self-hosting/reverse-proxy/) also pass these paths to the internet. They show only the state and the version of the Hub.
-
-## Prometheus metrics
-
-The Hub serves its metrics at `/metrics`. This path needs no sign-in, and you cannot turn it off. Read it on the machine of the Hub from `http://127.0.0.1:4327/metrics`, and block it in your [reverse proxy](/docs/self-hosting/reverse-proxy/). A standalone Worker serves no metrics.
-
-### HTTP and RPC metrics
-
-| Metric | Type | Labels | Meaning |
-| --- | --- | --- | --- |
-| `leapmux_http_requests_total` | Counter | `method`, `path`, `status` | Total HTTP requests served. |
-| `leapmux_http_request_duration_seconds` | Histogram | `method`, `path` | The duration of an HTTP request. |
-| `leapmux_rpc_requests_total` | Counter | `service`, `method`, `code` | Total API calls served. |
-| `leapmux_rpc_request_duration_seconds` | Histogram | `service`, `method` | The duration of an API call. |
-
-The label `path` holds the real path only for API calls (`/leapmux.v1.…`), `/metrics`, `/livez`, and `/readyz`. For every other path, such as `/ws/channel` or a file of the web app, it is `/static`.
-
-### Runtime and WebSocket activity metrics
-
-| Metric | Type | Labels | Meaning |
-| --- | --- | --- | --- |
-| `leapmux_active_workers` | Gauge | — | Workers that are connected now. |
-| `leapmux_captcha_verifications_total` | Counter | `provider`, `result` | Checked captchas. `provider` is `unknown` when the Hub could not read its settings. |
-| `leapmux_active_agents` | Gauge | — | Always 0 in this version. |
-| `leapmux_active_terminals` | Gauge | — | Always 0 in this version. |
-| `leapmux_ws_connections_active` | Gauge | — | Always 0 in this version. Use `leapmux_sendq_pool_members`. |
-| `leapmux_ws_messages_total` | Counter | — | Always 0 in this version. |
-
-### User-event sync metrics
-
-Each open window of the web app has a connection for user events. The Hub first sends a snapshot of the account over it, and then every change.
-
-| Metric | Type | Labels | Meaning |
-| --- | --- | --- | --- |
-| `leapmux_userevents_subscribe_total` | Counter | `mode`, `reason` | Attempts to open such a connection. |
-| `leapmux_userevents_subscribe_duration_seconds` | Histogram | `mode` | The time to build the snapshot. |
-| `leapmux_userevents_frames_dropped_total` | Counter | `phase`, `bound` | Messages that a connection could not take. The Hub closes that connection, and the client connects again. |
-
-The labels have these values:
-
-- **`mode` and `reason`:**
-  - `initial` and `ok`: The Hub sent the snapshot.
-  - `initial` and `error`: The snapshot failed.
-  - `lightweight` and `no_state`: The client asked for no snapshot.
-  - `invalid` and `invalid`: The Hub refused the attempt before it built a snapshot.
-- **`phase`:** `bootstrap` for the snapshot, and `live` for a later change.
-- **`bound`:** The limit that stopped the message:
-  - `frames`: The client is too slow.
-  - `bytes`: The shared memory was full at that moment.
-  - `capacity`: The message is larger than the whole memory. A valid value of `userevents_bytes` prevents this.
-
-### Outbound queue pool metrics
-
-The Hub keeps the data for slow connections in three pools. The label `pool` is `relay`, `worker`, or `userevents`. See [Memory for slow connections](#memory-for-slow-connections).
-
-| Metric | Type | Labels | Meaning |
-| --- | --- | --- | --- |
-| `leapmux_sendq_pool_capacity_bytes` | Gauge | `pool` | The size of the pool. |
-| `leapmux_sendq_pool_used_bytes` | Gauge | `pool` | The memory in use. |
-| `leapmux_sendq_pool_members` | Gauge | `pool` | The connections that use the pool. |
-| `leapmux_sendq_pool_evictions_total` | Counter | `pool` | Connections that the Hub closed to free memory. |
-| `leapmux_sendq_pool_overcommits_total` | Counter | `pool` | How often a connection got its minimum although the pool was full. A steady increase means that the pool is too small. |
-| `leapmux_sendq_lane_sheds_total` | Counter | `pool` | Channels that the Hub closed to free memory, while their connection stayed open. The client opens the channel again. |
-| `leapmux_sendq_giveups_total` | Counter | `pool`, `reason` | Connections that the Hub closed because their queue failed. |
-
-`leapmux_sendq_giveups_total` has two more label values:
-
-- **`reason`:** `stall`, `write_timeout`, or `write_error` for a slow or broken connection, `over_budget` for a connection with too much waiting data, and `pool_pressure` for a full pool.
-- **`pool="worker_client"`:** The queue of the Worker in `solo` and `dev`, which runs in the process of the Hub.
-
-### Connection and admission refusal metrics
-
-| Metric | Type | Labels | Meaning |
-| --- | --- | --- | --- |
-| `leapmux_connections_refused_total` | Counter | `reason` | Refused connections: `too_many_connections` at the limit of the user, or `credential` for a sign-in that expired or was revoked. |
-| `leapmux_worker_admissions_refused_total` | Counter | `stage` | Workers over `max_workers_per_user`: `register` at the registration, or `connect` at the connection. |
 
 ## Related
 

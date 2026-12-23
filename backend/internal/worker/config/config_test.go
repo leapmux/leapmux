@@ -243,6 +243,42 @@ func TestSshEnabledConfig(t *testing.T) {
 	})
 }
 
+func TestAcceptWorkerCallsConfig(t *testing.T) {
+	t.Run("defaults to true", func(t *testing.T) {
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.True(t, cfg.AcceptWorkerCalls)
+	})
+
+	t.Run("config file sets false", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "worker.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("accept_worker_calls: false\n"), 0o644))
+		cfg, err := Load([]string{"--config", path})
+		require.NoError(t, err)
+		assert.False(t, cfg.AcceptWorkerCalls)
+	})
+
+	t.Run("env var sets false", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_ACCEPT_WORKER_CALLS", "false")
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.False(t, cfg.AcceptWorkerCalls)
+	})
+
+	t.Run("CLI flag sets false", func(t *testing.T) {
+		cfg, err := Load([]string{"--accept-worker-calls=false"})
+		require.NoError(t, err)
+		assert.False(t, cfg.AcceptWorkerCalls)
+	})
+
+	t.Run("CLI flag overrides env var", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_ACCEPT_WORKER_CALLS", "false")
+		cfg, err := Load([]string{"--accept-worker-calls=true"})
+		require.NoError(t, err)
+		assert.True(t, cfg.AcceptWorkerCalls)
+	})
+}
+
 func TestBrowserConfig(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
 		cfg, err := Load(nil)

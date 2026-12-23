@@ -85,6 +85,8 @@ export default defineConfig({
     pool: 'threads',
     globals: true,
     globalSetup: ['./scripts/vitestWindowsJobSetup.ts'],
+    // Vite defines this for a build; see vite.config.ts.
+    env: { LEAPMUX_TEST_HOOKS: 'true' },
     sequence: {
       sequencer: IntegrationFirstSequencer,
     },

@@ -8,7 +8,6 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 )
 
@@ -162,7 +161,6 @@ func newRelayWriter(
 		// is never shed.
 		Lane: func(msg *leapmuxv1.ChannelMessage) string { return msg.GetChannelId() },
 		OnLaneShed: func(channelID string, frames int, bytes int64) {
-			metrics.CountSendqLaneShed(metrics.PoolRelay)
 			slog.Warn("channel relay shed a channel that held the most queued bytes",
 				"user_id", userID, "conn_id", connID, "channel_id", channelID,
 				"frames", frames, "bytes", bytes)
@@ -192,7 +190,6 @@ func newRelayWriter(
 		WriteTimeout:  relayWriteTimeout,
 		MaxStall:      relayMaxStall,
 		OnGiveUp: func(reason sendq.GiveUpReason, err error) {
-			metrics.CountSendqGiveUp(metrics.PoolRelay, reason.Label())
 			slog.Warn("channel relay dropping connection",
 				"user_id", userID, "conn_id", connID,
 				"reason", reason.Label(), "error", err)

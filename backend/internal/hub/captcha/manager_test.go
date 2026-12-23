@@ -13,7 +13,6 @@ import (
 	"time"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,7 +22,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 )
 
@@ -621,34 +619,6 @@ func TestVerifyRecaptcha(t *testing.T) {
 	assert.ErrorIs(t, e.m.Verify(context.Background(), "signup", "tok"), ErrVerificationFailed, "an action mismatch is denied")
 }
 
-// TestVerifyMetricsLabelByProvider pins the provider label split on the
-// captcha counter. The counter is process-global, so every assertion is
-// a before/after delta.
-func TestVerifyMetricsLabelByProvider(t *testing.T) {
-	stub := newSiteverifyStub(t)
-	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL))
-
-	altchaPassedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderAltcha), "passed"))
-	turnstilePassedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "passed"))
-
-	applyTestAltchaSettings(t, e, cheapAltchaSettings)
-	challengeJSON, err := e.m.AltchaChallengeJSON(context.Background())
-	require.NoError(t, err)
-	require.NoError(t, e.m.Verify(context.Background(), "login", solveChallenge(t, challengeJSON)))
-	assert.Equal(t, altchaPassedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderAltcha), "passed")))
-	assert.Equal(t, turnstilePassedBefore, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "passed")))
-
-	turnstileReplayedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "replayed"))
-	stub.body = `{"success":true,"action":"login"}`
-	activateExternal(t, e, ProviderTurnstile, `{"site_key":"1x00000000000000000000AA"}`, "secret-key")
-	require.NoError(t, e.m.Verify(context.Background(), "login", "tok"))
-	assert.Equal(t, turnstilePassedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "passed")))
-
-	stub.body = `{"success":false,"error-codes":["timeout-or-duplicate"]}`
-	assert.ErrorIs(t, e.m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
-	assert.Equal(t, turnstileReplayedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "replayed")))
-}
-
 // TestSecretAADIsProviderScoped pins the key-scoped AAD: pasting one
 // settings key's ciphertext into another key's secret half must fail
 // decryption under the wrong key name — the manager never serves the
@@ -997,19 +967,15 @@ func TestConfigValidate(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// TestVerifyCountsUnattributedDenials pins the outage signal: an
-// unreachable store fails every submission closed (first-use provisioning
-// cannot write), and the denial still counts under the "unknown" label so
-// the counter shows failed traffic during the outage instead of silence.
-// A corrupted secret half no longer drives this path — it self-heals.
-func TestVerifyCountsUnattributedDenials(t *testing.T) {
+// TestVerifyDeniesWhileTheStoreIsUnreachable pins the fail-closed outage:
+// first-use provisioning cannot write, so every submission is denied.
+// A corrupted secret half does not drive this path — it self-heals.
+func TestVerifyDeniesWhileTheStoreIsUnreachable(t *testing.T) {
 	e := newTestManager(t, false)
 	ctx := context.Background()
 	require.NoError(t, e.st.Close())
 
-	before := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(unknownProviderLabel, string(ResultFailed)))
 	require.Error(t, e.m.Verify(ctx, "login", "tok"))
-	assert.Equal(t, before+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(unknownProviderLabel, string(ResultFailed))))
 }
 
 // TestSiteverifyBreakerShedsLoad pins the breaker: consecutive transport

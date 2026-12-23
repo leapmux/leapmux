@@ -133,27 +133,16 @@ func (svc *Service) readArtifactSourceFile(rawPath string) ([]byte, string, erro
 		return nil, "", artifactInvalid("artifact source path must be a valid absolute path")
 	}
 	canonical := pathutil.Canonicalize(sanitized)
-	info, err := os.Stat(canonical)
-	if err != nil {
-		return nil, "", mapArtifactPathError(err)
-	}
-	if !info.Mode().IsRegular() {
+	file, info, err := openRegularFile(canonical)
+	if errors.Is(err, errNotRegularFile) || (err == nil && info.IsDir()) {
 		return nil, "", artifactInvalid("artifact source path must be a regular file")
 	}
-	if info.Size() > int64(contracts.MaxArtifactSourceBytes) {
-		return nil, "", artifactInvalid("artifact source exceeds the artifact size limit")
-	}
-	file, err := os.Open(canonical)
 	if err != nil {
 		return nil, "", mapArtifactPathError(err)
 	}
 	defer func() { _ = file.Close() }()
-	fInfo, err := file.Stat()
-	if err != nil {
-		return nil, "", mapArtifactPathError(err)
-	}
-	if !fInfo.Mode().IsRegular() {
-		return nil, "", artifactInvalid("artifact source path must be a regular file")
+	if info.Size() > int64(contracts.MaxArtifactSourceBytes) {
+		return nil, "", artifactInvalid("artifact source exceeds the artifact size limit")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, contracts.MaxArtifactSourceBytes+1))
 	if err != nil {

@@ -169,6 +169,23 @@ func (r Renderer) RegistrationInstructions(to, command string) Message {
 	}
 }
 
+// EmailAlreadyRegistered builds the email that replaces a verification code when
+// another account already owns the address.
+//
+// The Hub answers such a sign-up as it answers any other, so the answer does not
+// tell a stranger who has an account. The owner of the address learns the reason
+// here, because only they can read this email.
+func (r Renderer) EmailAlreadyRegistered(to string) Message {
+	return Message{
+		To:      to,
+		Subject: "[LeapMux] You already have an account",
+		Body: "Somebody entered this address for a LeapMux account, but it already belongs to one.\n\n" +
+			"If this was you, sign in to the account that you have:\n\n    " + r.hubURL() + "/login\n\n" +
+			"If you cannot sign in, use \"Can't sign in?\" on that page. " +
+			"If this was not you, you can ignore this email.\n\n" + r.footer(),
+	}
+}
+
 // AccountRecoveryEmail builds the self-service account-recovery email.
 //
 // The body is identical for every account regardless of which sign-in

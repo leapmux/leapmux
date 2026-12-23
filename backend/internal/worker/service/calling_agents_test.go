@@ -1,0 +1,273 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+)
+
+// callAs dispatches request as caller, and returns the errors that the handler sent.
+func callAs(t *testing.T, d testRPCDispatcher, caller channel.Caller, procedure string, request proto.Message) []testError {
+	t.Helper()
+	payload, err := proto.Marshal(request)
+	require.NoError(t, err)
+	w := newTestWriter()
+	dispatchTestRequest(d, testutil.DeadlineContext(t), caller, &leapmuxv1.InnerRpcRequest{Method: procedure, Payload: payload}, w)
+	return w.rejections()
+}
+
+// selfDecisions are the calls that decide a permission of agentID, or that can
+// change one. No agent may make them for itself.
+func selfDecisions(agentID string) map[string]struct {
+	procedure string
+	request   proto.Message
+} {
+	type call = struct {
+		procedure string
+		request   proto.Message
+	}
+	settings := func(s *leapmuxv1.AgentSettings) call {
+		return call{leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{AgentId: agentID, Settings: s}}
+	}
+	return map[string]call{
+		"answer a prompt": {leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
+			AgentId: agentID, RequestId: "req-1", ClaimToken: "claim-1", Decision: permissionDecisionOf("once", ""),
+		}},
+		"answer a group of prompts": {leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure, &leapmuxv1.AnswerControlGroupRequest{AgentId: agentID}},
+		"record an answer": {leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure, &leapmuxv1.RecordControlResponseRequest{
+			AgentId: agentID, RequestId: "req-1", ClaimToken: "claim-1",
+		}},
+		"approve a denied review": {leapmuxv1connect.WorkerAgentServiceApproveAutoReviewDenialProcedure, &leapmuxv1.ApproveAutoReviewDenialRequest{
+			AgentId: agentID, MessageId: "message-1", ReviewId: "review-1",
+		}},
+		"answer a startup prompt": {leapmuxv1connect.WorkerAgentServiceRespondAgentStartupPromptProcedure, &leapmuxv1.RespondAgentStartupPromptRequest{
+			AgentId: agentID, PromptId: "prompt-1", Proceed: true,
+		}},
+		"send a raw message": {leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure, &leapmuxv1.SendAgentRawMessageRequest{
+			AgentId: agentID, Content: `{"type":"control_request","request":{"subtype":"set_permission_mode","mode":"bypassPermissions"}}`,
+		}},
+		"set the permission mode": settings(&leapmuxv1.AgentSettings{Options: map[string]string{agent.OptionIDPermissionMode: "bypassPermissions"}}),
+		"set a permission preset": settings(&leapmuxv1.AgentSettings{PermissionPreset: leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS}),
+		"hide the mode behind a model": settings(&leapmuxv1.AgentSettings{Options: map[string]string{
+			agent.OptionIDModel: "opus", agent.OptionIDPermissionMode: "bypassPermissions",
+		}}),
+		"set an unknown option": settings(&leapmuxv1.AgentSettings{Options: map[string]string{"some_future_option": "on"}}),
+		"edit a queued message": {leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, &leapmuxv1.BeginQueuedAgentInputEditRequest{
+			AgentId: agentID, InputId: "input-1", ClientId: "client-1",
+		}},
+		"save a queued message": {leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, &leapmuxv1.UpdateQueuedAgentInputRequest{
+			AgentId: agentID, InputId: "input-1", ClientId: "client-1", Text: "/permission bypass",
+		}},
+		"send a slash command of its provider": {leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: agentID, InputId: "input-2", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "  /permission bypass",
+		}},
+	}
+}
+
+// An agent cannot decide its own permissions, whichever of its tabs asks, and the
+// user and other agents still can.
+func TestSelfDecisionsAreRefusedForEveryTabOfTheAgent(t *testing.T) {
+	t.Parallel()
+	const target = "agent-1"
+	refused := map[string]channel.Caller{
+		"its own process":                 agentTabCaller(target),
+		"a terminal that it opened":       tabCaller("terminal-1", claudeAgent(target)),
+		"an agent that it opened":         tabCaller("agent-2", codexAgent("agent-2"), claudeAgent(target)),
+		"a quake terminal that it opened": tabCaller("", claudeAgent(target)),
+		"a tab on a sibling Worker":       relayedCaller("terminal-on-A", claudeAgent(target)),
+		"an agent it opened on a sibling": relayedCaller("agent-on-A", codexAgent("agent-on-A"), claudeAgent(target)),
+	}
+	allowed := map[string]channel.Caller{
+		"the browser":                     channel.NewCaller(userid.MustNew("user-1"), authscope.NonAdminGrant()),
+		"a terminal that the user opened": tabCaller("terminal-1"),
+		"another agent":                   agentTabCaller("agent-3"),
+		"a sibling Worker's terminal":     relayedCaller("terminal-on-A"),
+	}
+	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "req-1", claudeEditRequest)
+	require.NoError(t, svc.Queries.CreateChildAgent(t.Context(), db.CreateChildAgentParams{
+		ID: "child-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, WorkingDir: t.TempDir(),
+		ParentAgentID: sql.NullString{String: target, Valid: true},
+	}))
+	pauseQueue(t, svc)
+
+	for callerName, caller := range refused {
+		// A subagent has no process of its own, so its decisions belong to its root.
+		for _, agentID := range []string{target, "child-1"} {
+			for callName, call := range selfDecisions(agentID) {
+				errs := callAs(t, d, caller, call.procedure, call.request)
+				if assert.Len(t, errs, 1, "%s: %s of %s", callerName, callName, agentID) {
+					assert.Equal(t, codePermissionDenied, errs[0].code, "%s: %s of %s: %s", callerName, callName, agentID, errs[0].message)
+				}
+			}
+		}
+	}
+	assert.Empty(t, *delivered, "no refused call reached the agent")
+	row, err := svc.Queries.GetAgentByID(t.Context(), target)
+	require.NoError(t, err)
+	assert.NotContains(t, row.Options, "bypassPermissions")
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), target)
+	require.NoError(t, err)
+	assert.Empty(t, snapshot.Items)
+
+	for callerName, caller := range allowed {
+		for callName, call := range selfDecisions(target) {
+			for _, refusal := range callAs(t, d, caller, call.procedure, call.request) {
+				assert.NotEqual(t, codePermissionDenied, refusal.code, "%s: %s: %s", callerName, callName, refusal.message)
+			}
+		}
+	}
+	assert.NotEmpty(t, *delivered, "the user's answer reached the agent")
+}
+
+// An agent keeps the changes that give it no permission.
+func TestAnAgentCanStillChangeItsModelAndSendItselfWords(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "req-1", claudeEditRequest)
+	pauseQueue(t, svc)
+	own := agentTabCaller("agent-1")
+
+	assert.Empty(t, callAs(t, d, own, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+		AgentId: "agent-1", Settings: &leapmuxv1.AgentSettings{Options: map[string]string{agent.OptionIDModel: "opus", agent.OptionIDEffort: "high"}},
+	}))
+	for i, text := range []string{"Check the deploy", "/clear", "/compact", "/etc/hosts has the wrong entry"} {
+		assert.Empty(t, callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: "input-" + string(rune('a'+i)), Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: text,
+		}), text)
+	}
+}
+
+// A target that the Worker cannot resolve is refused, because the Worker cannot
+// tell that the agent does not decide for itself.
+func TestSelfDecisionFailsClosedWhenTheRootCannotBeRead(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	w := newTestWriter()
+	orphan := db.Agent{ID: "gone", ParentAgentID: sql.NullString{String: "parent", Valid: true}}
+	assert.True(t, svc.refuseSelfDecision(agentTabCaller("agent-1"), orphan, w, msgSelfAnswer))
+	require.Len(t, w.rejections(), 1)
+	assert.False(t, svc.refuseSelfDecision(tabCaller("terminal-1"), orphan, newTestWriter(), msgSelfAnswer), "a call of the user reads nothing")
+}
+
+func TestIsProviderCommand(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]bool{
+		"/permission bypass": true, "\n/yolo": true, "/mcp\nargs": true, "/clear now": true,
+		"/clear": false, " /compact ": false, "/reset": false, "/new": false,
+		"": false, "/": false, "/ x": false, "/etc/hosts": false, "/usr/bin/env x": false,
+		"run /permission": false, "Fix the tests": false,
+	} {
+		assert.Equal(t, want, isProviderCommand(text), "%q", text)
+	}
+}
+
+func TestCallingAgentsColumnRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, agents := range [][]channel.CallingAgent{nil, {claudeAgent("a")}, {claudeAgent("a"), codexAgent("b")}} {
+		got, err := decodeCallingAgents(encodeCallingAgents(agents))
+		require.NoError(t, err)
+		assert.ElementsMatch(t, agents, got)
+	}
+	got, err := decodeCallingAgents("")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	_, err = decodeCallingAgents("{")
+	assert.Error(t, err)
+}
+
+// spawnRecorder records the agents that each launched process acts for.
+type spawnRecorder struct {
+	fakeRemoteIPC
+	mu        sync.Mutex
+	agents    map[string][]channel.CallingAgent
+	terminals map[string][]channel.CallingAgent
+}
+
+func newSpawnRecorder() *spawnRecorder {
+	return &spawnRecorder{agents: map[string][]channel.CallingAgent{}, terminals: map[string][]channel.CallingAgent{}}
+}
+
+func (r *spawnRecorder) AgentSpawning(info AgentSpawnInfo) ([]string, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.agents[info.TabID] = info.Agents
+	return nil, func() {}, nil
+}
+
+func (r *spawnRecorder) TerminalSpawning(info TerminalSpawnInfo) ([]string, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.terminals[info.TabID] = info.Agents
+	return nil, func() {}, nil
+}
+
+// The control token of a process states every agent that the process acts for. The
+// list survives a tab that an agent opens from a tab that another agent opened.
+func TestTheControlTokenStatesTheAgentsThatOpenedTheTab(t *testing.T) {
+	t.Parallel()
+	ipc := newSpawnRecorder()
+	svc, d, _ := setupTestService(t, withRemoteIPC(ipc))
+	defer drainAllInFlight(svc)
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, nil
+	}
+	dir := t.TempDir()
+	openers := []channel.CallingAgent{claudeAgent("nearest"), codexAgent("farther")}
+
+	opened := decodeOpenAgentResponse(t, openAgentAs(t, d, tabCaller("nearest", openers...), &leapmuxv1.OpenAgentRequest{
+		WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	})).GetAgent()
+	assert.Equal(t, "nearest", opened.GetSpawnedByAgentId())
+
+	openTerminalAs := func(caller channel.Caller, request *leapmuxv1.OpenTerminalRequest) string {
+		t.Helper()
+		payload, err := proto.Marshal(request)
+		require.NoError(t, err)
+		w := newTestWriter()
+		dispatchTestRequest(d, testutil.DeadlineContext(t), caller, &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, Payload: payload,
+		}, w)
+		var response leapmuxv1.OpenTerminalResponse
+		require.Empty(t, w.rejections())
+		lastResponse(t, w, &response)
+		testutil.RegisterTerminalCleanup(t, svc.Terminals, response.GetTerminalId())
+		return response.GetTerminalId()
+	}
+	ofAgent := openTerminalAs(tabCaller("nearest", openers...), &leapmuxv1.OpenTerminalRequest{Shell: testutil.TestShell(), WorkingDir: dir})
+	ofUser := openTerminalAs(tabCaller("terminal-of-user"), &leapmuxv1.OpenTerminalRequest{Shell: testutil.TestShell(), WorkingDir: dir})
+	quake := openTerminalAs(tabCaller("nearest", openers...), &leapmuxv1.OpenTerminalRequest{
+		Shell: testutil.TestShell(), WorkingDir: t.TempDir(), Target: &leapmuxv1.OpenTerminalRequest_Quake{Quake: &leapmuxv1.QuakeTerminalTarget{}},
+	})
+	svc.AgentStartup.WaitForInFlight()
+	svc.TerminalStartup.WaitForInFlight()
+
+	ipc.mu.Lock()
+	defer ipc.mu.Unlock()
+	assert.Equal(t, append([]channel.CallingAgent{codexAgent(opened.GetId())}, openers...), ipc.agents[opened.GetId()])
+	assert.Equal(t, openers, ipc.terminals[ofAgent])
+	assert.Equal(t, openers, ipc.terminals[quake])
+	require.Contains(t, ipc.terminals, ofUser)
+	assert.Empty(t, ipc.terminals[ofUser])
+
+	// A restart mints its token from the stored row.
+	for id, want := range map[string][]channel.CallingAgent{ofAgent: openers, ofUser: nil} {
+		row, err := svc.Queries.GetTerminalForRestart(t.Context(), id)
+		require.NoError(t, err)
+		stored, err := decodeCallingAgents(row.OpenedByAgents)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, stored)
+	}
+}

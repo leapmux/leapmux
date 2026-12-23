@@ -213,3 +213,29 @@ func TestIsWildcardHost(t *testing.T) {
 		})
 	}
 }
+
+func TestHostnameOf(t *testing.T) {
+	t.Parallel()
+	for authority, want := range map[string]string{
+		"hub.example.test":      "hub.example.test",
+		"Hub.Example.Test:4327": "hub.example.test",
+		"localhost.:4327":       "localhost",
+		"127.0.0.1:4327":        "127.0.0.1",
+		"[::1]:4327":            "::1",
+		"::1":                   "::1",
+		"":                      "",
+		":4327":                 "",
+	} {
+		assert.Equal(t, want, HostnameOf(authority), authority)
+	}
+}
+
+func TestIsLocalhostName(t *testing.T) {
+	t.Parallel()
+	for _, host := range []string{"localhost", "LOCALHOST", "localhost.", "app.localhost"} {
+		assert.True(t, IsLocalhostName(host), host)
+	}
+	for _, host := range []string{"", "127.0.0.1", "notlocalhost", "localhost.example.test", "localhost.localdomain"} {
+		assert.False(t, IsLocalhostName(host), host)
+	}
+}

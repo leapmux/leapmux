@@ -455,7 +455,7 @@ func TestAdminSettingsService_SoloOmitsHiddenInSolo(t *testing.T) {
 		// for the same reason as smtp: no mail.
 		"captcha.altcha", "captcha.enabled", "captcha.recaptcha_v3",
 		"captcha.selected", "captcha.turnstile", "mail_limits",
-		"rate_limit.elevation", "rate_limit.email_change",
+		"rate_limit.captcha", "rate_limit.elevation", "rate_limit.email_change",
 		"signup_enabled",
 		// Both senders are unreachable: solo refuses sign-up and email
 		// change, and the solo user can never hold a verified address.

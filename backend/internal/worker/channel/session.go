@@ -173,6 +173,8 @@ type Manager struct {
 	// clear every open-channel ref in one shot.
 	onReleasedAllMaxMessageSizes func()
 	responderHandshake           func(*noiseutil.CompositeKeypair, string, leapmuxv1.EncryptionMode, []byte) ([]byte, *noiseutil.Session, error)
+	// refuseRelays is set by RefuseRelays and never changes after the first open.
+	refuseRelays bool
 }
 
 // OpenAttempt is one reserved channel id. Its opaque generation prevents a
@@ -279,6 +281,13 @@ func (m *Manager) SetOnChannelClose(cb CloseCallback) {
 // successful HandleOpen. Bootstrap wires producer clamps (agent stdout) here.
 func (m *Manager) SetOnNegotiatedMaxMessageSize(cb func(channelID string, effectiveMax int)) {
 	m.onNegotiatedMaxMessageSize = cb
+}
+
+// RefuseRelays makes the Worker refuse every channel that another Worker of the
+// owner opens, and so every call of an agent or a terminal that runs there. Call
+// it before the first HandleOpen.
+func (m *Manager) RefuseRelays() {
+	m.refuseRelays = true
 }
 
 // SetOnReleasedMaxMessageSize registers a callback invoked when a channel
@@ -399,6 +408,19 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 			req.GetChannelId(),
 			"no granted scopes",
 			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_NO_AUTHENTICATED_USER,
+		)
+	}
+
+	// A Worker can relay to itself, when a process uses the delegation token of its
+	// own Worker. That process already reaches this Worker without a channel.
+	if relay := req.GetRelayWorkerId(); m.refuseRelays && relay != "" && relay != m.workerID {
+		slog.Info("rejecting channel open: this worker accepts no calls from other workers",
+			"channel_id", req.GetChannelId(), "relay_worker_id", relay,
+		)
+		return channelwire.NewChannelOpenError(
+			req.GetChannelId(),
+			"this Worker accepts no calls from the agents and terminals of your other Workers (accept_worker_calls is off)",
+			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED,
 		)
 	}
 

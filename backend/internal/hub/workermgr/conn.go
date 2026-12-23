@@ -10,7 +10,6 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"google.golang.org/protobuf/proto"
 )
@@ -229,7 +228,6 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 			return m.GetChannelMessage().GetChannelId()
 		},
 		OnLaneShed: func(channelID string, frames int, bytes int64) {
-			metrics.CountSendqLaneShed(metrics.PoolWorker)
 			slog.Warn("worker connect stream shed a channel that held the most queued bytes",
 				"worker_id", workerID, "channel_id", channelID, "frames", frames, "bytes", bytes)
 			go func() {
@@ -246,7 +244,6 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 				c.Fence()
 				return
 			}
-			metrics.CountSendqGiveUp(metrics.PoolWorker, reason.Label())
 			slog.Warn("worker connect stream writer gave up; fencing",
 				"worker_id", workerID, "reason", reason.Label(), "error", err)
 			c.Fence()

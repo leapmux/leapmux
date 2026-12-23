@@ -3,9 +3,8 @@
 http:
   routers:
     # The web app, API calls, and all WebSocket upgrades.
-    # Exclude /metrics so unauthenticated Prometheus metrics stay host-local.
     leapmux:
-      rule: Host(`hub.example.com`) && !Path(`/metrics`)
+      rule: Host(`hub.example.com`)
       entryPoints: [websecure]
       middlewares: [strip-forwarded]
       service: leapmux

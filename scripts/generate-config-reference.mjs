@@ -104,12 +104,6 @@ function isSeparatorRow(line) {
   return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell))
 }
 
-function parseMetricLabels(raw) {
-  if (!raw || raw === '—' || raw === '-' || raw.toLowerCase() === 'none')
-    return []
-  return raw.split(',').map(label => label.trim()).filter(Boolean)
-}
-
 function stripFrontmatter(markdown) {
   const normalized = markdown.replace(/\r\n/g, '\n')
   const match = normalized.match(/^---\n[\s\S]*?\n---\n/)
@@ -120,7 +114,7 @@ function stripFrontmatter(markdown) {
 
 /**
  * Parse `site/content/docs/self-hosting/configuration-reference.md` into a deterministic,
- * jq-queryable JSON object containing all H2/H3 reference tables and Prometheus metrics.
+ * jq-queryable JSON object containing all H2/H3 reference tables.
  */
 export function parseConfigReferenceMarkdown(markdown) {
   const body = stripFrontmatter(markdown)
@@ -214,29 +208,10 @@ export function parseConfigReferenceMarkdown(markdown) {
   if (populatedSections.length === 0)
     throw new Error('configuration reference contains no structured tables')
 
-  const metricsSection = populatedSections.find(section => section.id === 'prometheus-metrics')
-  const metrics = []
-  if (metricsSection) {
-    for (const group of metricsSection.groups) {
-      for (const entry of group.entries) {
-        if (!entry.metric)
-          continue
-        metrics.push({
-          name: entry.metric,
-          type: entry.type ?? '',
-          labels: parseMetricLabels(entry.labels ?? ''),
-          meaning: entry.meaning ?? '',
-          group: group.title,
-        })
-      }
-    }
-  }
-
   return {
     schema_version: 1,
     source: SOURCE_URL,
     sections: populatedSections,
-    metrics,
   }
 }
 
@@ -281,6 +256,6 @@ if (import.meta.main) {
     0,
   )
   console.log(
-    `Generated ${options.outputPath} (${data.sections.length} sections, ${totalEntries} entries, ${data.metrics.length} metrics).`,
+    `Generated ${options.outputPath} (${data.sections.length} sections, ${totalEntries} entries).`,
   )
 }

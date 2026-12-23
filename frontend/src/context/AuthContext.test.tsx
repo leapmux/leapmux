@@ -166,6 +166,11 @@ vi.mock('~/api/platformBridge', () => ({
 }))
 
 const mockLoadSystemInfo = vi.fn<() => Promise<void>>(() => Promise.resolve())
+const mockClearAccountArtifacts = vi.fn<(account: StorageAccount) => Promise<void>>().mockResolvedValue(undefined)
+vi.mock('~/lib/renderArtifactStore', async importOriginal => ({
+  ...await importOriginal<typeof import('~/lib/renderArtifactStore')>(),
+  clearAccountArtifacts: (account: StorageAccount) => mockClearAccountArtifacts(account),
+}))
 vi.mock('~/lib/systemInfo', () => ({
   isDesktopApp: () => nativeAuth.active,
   isSoloMode: () => false,
@@ -2774,6 +2779,7 @@ describe('AuthContext storage namespace', () => {
   // makes -- a draft flush, a layout snapshot -- belong to the account that
   // LEAVES. Clearing the namespace would make every one of them throw.
   it('keeps the namespace after a sign-out', async () => {
+    mockClearAccountArtifacts.mockClear()
     mockGetCurrentUser.mockResolvedValue({
       sessionReport: {
         user: { id: 'alice', username: 'alice', isAdmin: false },
@@ -2785,10 +2791,17 @@ describe('AuthContext storage namespace', () => {
     const endedAccounts: StorageAccount[] = []
     const stop = auth().onAccountEnd(account => endedAccounts.push(account))
 
+    expect(mockClearAccountArtifacts).not.toHaveBeenCalled()
     await auth().logout()
 
     expect(endedAccounts).toEqual([
       storageAccountFor(window.location.origin, 'alice'),
+    ])
+    // The render cache holds the text of the account's chats and files.
+    expect(mockClearAccountArtifacts.mock.calls).toEqual([
+      [
+        storageAccountFor(window.location.origin, 'alice'),
+      ],
     ])
     expect(hasStorageAccount()).toBe(true)
     expect(storedKeyFor(KEY_BROWSER_PREFS)).toBe(accountStorageKey(storageAccountFor(window.location.origin, 'alice'), 'browser-prefs'))

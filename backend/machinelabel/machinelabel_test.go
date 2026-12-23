@@ -1,49 +1,31 @@
-package machinelabel_test
+package machinelabel
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/leapmux/leapmux/machinelabel"
 )
 
-// mustHost reads the hostname the label composes with, failing the test when
-// the platform withholds it: every case here needs the host half to assert
-// the whole label.
-func mustHost(t *testing.T) string {
-	t.Helper()
+func TestLabelFor(t *testing.T) {
+	t.Parallel()
+	for goos, want := range map[string]string{"darwin": "macOS", "windows": "Windows", "linux": "Linux", "freebsd": "freebsd"} {
+		assert.Equal(t, want, labelFor(goos))
+	}
+}
+
+// The Hub stores the label, so it must not hold the account or the host name.
+func TestInstallationName_StatesNeitherTheAccountNorTheHost(t *testing.T) {
+	t.Setenv("USER", "alice-account")
+	t.Setenv("USERNAME", "alice-account")
 	host, err := os.Hostname()
 	require.NoError(t, err)
-	require.NotEmpty(t, host)
-	return host
-}
-
-func TestInstallationName_JoinsTheAccountAndTheHost(t *testing.T) {
-	t.Setenv("USER", "alice")
-	t.Setenv("USERNAME", "")
-	assert.Equal(t, "alice@"+mustHost(t), machinelabel.InstallationName())
-}
-
-func TestInstallationName_PrefersUSEROverUSERNAME(t *testing.T) {
-	t.Setenv("USER", "alice")
-	t.Setenv("USERNAME", "bob")
-	assert.Equal(t, "alice@"+mustHost(t), machinelabel.InstallationName())
-}
-
-func TestInstallationName_FallsBackToUSERNAME(t *testing.T) {
-	t.Setenv("USER", "")
-	t.Setenv("USERNAME", "winuser")
-	assert.Equal(t, "winuser@"+mustHost(t), machinelabel.InstallationName())
-}
-
-// TestInstallationName_FallsBackToTheHostname exercises the case where
-// neither USER nor USERNAME is set (containers, minimal CI runners). The
-// result must still identify the machine -- never be empty.
-func TestInstallationName_FallsBackToTheHostname(t *testing.T) {
-	t.Setenv("USER", "")
-	t.Setenv("USERNAME", "")
-	assert.Equal(t, mustHost(t), machinelabel.InstallationName())
+	label := InstallationName()
+	assert.NotEmpty(t, label)
+	assert.NotContains(t, label, "alice-account")
+	if !strings.EqualFold(host, label) {
+		assert.NotContains(t, label, host)
+	}
 }

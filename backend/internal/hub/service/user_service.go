@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
+	"github.com/leapmux/leapmux/internal/hub/usernames"
 	"github.com/leapmux/leapmux/internal/hub/usersettings"
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/util/validate"
@@ -110,8 +111,13 @@ func (s *UserService) UpdateProfile(ctx context.Context, req *leapmuxv1.UpdatePr
 
 	usernameChanged := newUsername != user.Username
 
-	// If the username changes, check that the new one is not already taken.
+	// If the username changes, check that the user may take the new one. A rename
+	// follows the rules of a sign-up, because it claims a name in the same way. An
+	// administrator can take `admin`, as the first one can at setup.
 	if usernameChanged {
+		if usernames.IsReservedForSignup(newUsername, user.IsAdmin) {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", newUsername)
+		}
 		existing, err := s.store.Users().GetByUsername(ctx, newUsername)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, wrappedConnectError(connect.CodeInternal, err)

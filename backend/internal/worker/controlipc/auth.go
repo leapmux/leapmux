@@ -14,6 +14,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/service"
 )
 
@@ -41,7 +42,9 @@ type TokenInfo struct {
 	// TerminalSpawning). Without this field the shell the user is actually
 	// typing in would have no name at all, so `terminal send` / `terminal get`
 	// could not address it.
-	TerminalID        string
+	TerminalID string
+	// Agents are the agents that the process acts for; see channel.Caller.Agents.
+	Agents            []channel.CallingAgent
 	TabType           leapmuxv1.TabType // Determines which inner-RPC the CLI uses to derive working_dir / etc.
 	ControlLaunchID   string            // Set for local agent and workspace terminal IPC resources (empty for quake terminals).
 	IssuedAt          time.Time

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/mail"
@@ -531,7 +532,7 @@ var (
 			WithUI(UIMeta{
 			Category: "general",
 			Title:    "Public base URL",
-			Summary:  "public base URL when running behind a reverse proxy (scheme+host only)",
+			Summary:  "public base URL when running behind a reverse proxy (scheme+host only); an https:// URL also turns on secure cookies at that address, which signs out everyone whose cookie has no prefix",
 			Fields: []Field{{
 				Name: "", Label: "Public base URL", Kind: FieldString,
 				Placeholder: "https://hub.example.com",
@@ -801,8 +802,14 @@ func BaseURL(s *Snapshot, listen string) string {
 // SecureCookiesFor reports the effective secure-cookie policy for ONE request.
 //
 // It is the configured key, OR the protocol a trusted reverse proxy verified
-// for this request. The setting stays the operator's control; the verified
-// protocol only ever turns the policy ON, and never off.
+// for this request, OR a request for the host of an HTTPS public_url. The
+// setting stays the operator's control; the other two only ever turn the policy
+// ON, and never off.
+//
+// The public_url rule reads the HOST of the request, so a Hub that answers at
+// https://hub.example.com and also at http://192.168.1.5:4327 lets both sign in: a
+// browser refuses a Secure cookie at the second address. The client chooses the
+// host, and it can only change the cookies of its own response.
 //
 // The one-way direction is what makes this safe to derive per request. A
 // `__Host-` cookie is readable whatever the setting says, because
@@ -816,7 +823,24 @@ func BaseURL(s *Snapshot, listen string) string {
 // wrote a cookie with no Secure attribute until they did. The proxy already
 // told the hub the answer; this reads it.
 func SecureCookiesFor(ctx context.Context, s *Snapshot) bool {
-	return KeySecureCookies.Of(s) || peer.IsHTTPS(ctx)
+	return KeySecureCookies.Of(s) || peer.IsHTTPS(ctx) || asksForHTTPSPublicURL(s, peer.RequestHost(ctx))
+}
+
+// asksForHTTPSPublicURL reports whether authority, the host that a request asks
+// for, is the host of a public_url with HTTPS.
+//
+// An authority WITHOUT a port matches every port of public_url, because a proxy
+// can pass on the host alone, as nginx does with $host.
+func asksForHTTPSPublicURL(s *Snapshot, authority string) bool {
+	if authority == "" {
+		return false
+	}
+	public, err := url.Parse(KeyPublicURL.Of(s))
+	if err != nil || public.Scheme != "https" || httpsec.HostnameOf(public.Host) != httpsec.HostnameOf(authority) {
+		return false
+	}
+	_, port := httpsec.SplitBindHostPort(authority)
+	return port == "" || strings.TrimPrefix(port, ":") == cmp.Or(public.Port(), "443")
 }
 
 // BaseURLFor is BaseURL with the same per-request protocol rule.
