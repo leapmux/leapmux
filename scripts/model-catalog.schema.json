@@ -10,6 +10,7 @@
     "version",
     "updatedAt",
     "sources",
+    "vendors",
     "providers",
     "models",
     "names"
@@ -202,6 +203,16 @@
             "sha256"
           ]
         }
+      }
+    },
+    "vendors": {
+      "description": "The providers that sell their own models, in the order in which a list of models shows them.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "providers": {

@@ -1,18 +1,20 @@
 import type { JSX } from 'solid-js'
+import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { SetUsagePriceOverrideResponse, UsagePriceOverride } from '~/generated/proto/leapmux/v1/usage_pb'
 import type { PricedModel } from '~/lib/modelCatalog'
 import type { LoadedModelCatalog, MultiWorkerFanoutResult, UsageStore, UsageWorkerTarget } from '~/stores/usage.store'
 import { create } from '@bufbuild/protobuf'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import { createSignal, createUniqueId, For, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, onMount, Show } from 'solid-js'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { UsagePriceOverrideSchema } from '~/generated/proto/leapmux/v1/usage_pb'
 import { createLogger } from '~/lib/logger'
-import { findPricedModel, suggestModelNames } from '~/lib/modelCatalog'
+import { findPricedModel, vendorModels } from '~/lib/modelCatalog'
 import { formatWorkerFanoutSummary, usageStore } from '~/stores/usage.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './UsageTabView.css'
@@ -54,7 +56,7 @@ function parseRateMicros(raw: string, fieldName: string): { value: bigint, error
   }
 }
 
-const MAX_SUGGESTIONS = 20
+const OWN_PRICES: SelectMenuOption = { value: '', label: 'None: use the prices below' }
 
 const log = createLogger('usage-price-override')
 
@@ -89,7 +91,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
   const [saving, setSaving] = createSignal(false)
   const [prices, setPrices] = createSignal<LoadedModelCatalog>()
   const [checkingPrices, setCheckingPrices] = createSignal(false)
-  const suggestionsId = createUniqueId()
+  const [aliasQuery, setAliasQuery] = createSignal('')
 
   const priceOf = (name: string) => {
     const loaded = prices()
@@ -97,11 +99,46 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
   }
   const patternPrice = () => priceOf(modelPattern())
   const aliasPrice = () => priceOf(aliasTarget())
-  const suggestions = () => {
+  const listedModels = createMemo<SelectMenuOption[]>(() => {
     const loaded = prices()
     return loaded
-      ? suggestModelNames(loaded.catalog, aliasTarget(), MAX_SUGGESTIONS)
+      ? vendorModels(loaded.catalog, new Date()).map(({ name, vendor, model, price }) => ({
+          value: name,
+          label: name,
+          group: vendor,
+          detail: {
+            text: () => `${formatRate(price.usdPerMtok.input)} / ${formatRate(price.usdPerMtok.output)}`,
+            mono: true,
+          },
+          // An ID can have a dash in its version, and a person types the point.
+          searchText: [
+            model.name,
+            vendor,
+            name.replace(/(\d)-(?=\d)/g, '$1.'),
+          ].filter(Boolean).join(' '),
+        }))
       : []
+  })
+  const isListed = (name: string) => listedModels().some(({ value }) => value === name)
+  // A name that the list does not have can still be right: the Worker knows more spellings, the models of the resellers,
+  // and the other overrides.
+  const aliasOptions = () => {
+    const typed = aliasQuery().trim()
+    return typed && !isListed(typed.toLowerCase())
+      ? [
+          OWN_PRICES,
+          ...listedModels(),
+          {
+            value: typed,
+            label: `Use “${typed}”`,
+            group: 'Other name',
+            pinned: true,
+          },
+        ]
+      : [
+          OWN_PRICES,
+          ...listedModels(),
+        ]
   }
 
   // Every Worker downloads the same list, so the first one stands for all of them.
@@ -283,29 +320,31 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
         </div>
 
         <div class={styles.dialogField}>
-          <label class={styles.dialogLabel} for="usage-override-alias">Use the price of this model (optional)</label>
-          <input
-            id="usage-override-alias"
-            type="text"
-            class={styles.mono}
+          <span class={styles.dialogLabel}>Use the price of this model (optional)</span>
+          <SelectMenu
+            options={aliasOptions()}
             value={aliasTarget()}
-            onInput={e => setAliasTarget(e.currentTarget.value)}
-            placeholder="e.g. claude-sonnet-4-6"
+            onChange={setAliasTarget}
+            ariaLabel="Use the price of this model"
+            emptyLabel="No models"
+            filter
+            filterPlaceholder="Search models…"
+            query={aliasQuery}
+            setQuery={setAliasQuery}
+            onClose={() => setAliasQuery('')}
             disabled={saving()}
-            list={suggestionsId}
-            data-testid="usage-override-alias-input"
+            optionTestIdPrefix="usage-override-alias-option"
+            filterTestId="usage-override-alias-filter"
+            data-testid="usage-override-alias"
           />
-          <datalist id={suggestionsId}>
-            <For each={suggestions()}>{name => <option value={name} />}</For>
-          </datalist>
-          <Show when={aliasTarget().trim() && prices()}>
+          <Show when={aliasTarget() && prices() && !isListed(aliasTarget())}>
             <span class={styles.dialogHint} data-testid="usage-override-alias-price">
               <Show when={aliasPrice()} fallback="The price list has no model with exactly this name.">
                 {found => <>{describePrice(found())}</>}
               </Show>
             </span>
           </Show>
-          <span class={styles.dialogHint}>Enter a model that LeapMux has a price for, or leave this empty and enter your own prices in USD per 1 million tokens below.</span>
+          <span class={styles.dialogHint}>The list shows the input and the output price in USD per 1 million tokens. Without a model, enter your own prices below.</span>
         </div>
 
         <div class={styles.dialogGrid}>

@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { gzipSync } from 'node:zlib'
 import { test as base, expect } from '@playwright/test'
 import { startDevServer, stopDevServer } from './helpers/devServer'
-import { openAppAs, openPreferencesDialog } from './helpers/ui'
+import { openAppAs, openMenu, openPreferencesDialog } from './helpers/ui'
 
 /**
  * A Worker downloads the model catalog from a server that this spec controls, as it does from leapmux.dev, and the
@@ -23,6 +23,10 @@ function catalogFile(updatedAt: string, input: number): Uint8Array {
     schemaVersion: 1,
     version: updatedAt,
     updatedAt,
+    vendors: ['anthropic'],
+    providers: {
+      anthropic: { name: 'Anthropic' },
+    },
     models: {
       'anthropic/claude-opus-4-6': {
         provider: 'anthropic',
@@ -82,15 +86,18 @@ test.describe('model catalog', () => {
     const dialog = page.getByTestId('usage-price-override-dialog')
 
     // The dialog starts with the catalog of the build, and a dialog alone contacts no server.
-    await dialog.getByTestId('usage-override-alias-input').fill('claude-opus-4-6')
-    const price = dialog.getByTestId('usage-override-alias-price')
-    await expect(price).toContainText('Claude Opus 4.6: $')
+    const price = dialog.getByTestId('usage-override-alias-trigger')
+    await openMenu(dialog, 'usage-override-alias')
+    await page.getByTestId('usage-override-alias-filter').fill('4.6 opus')
+    // Enter takes the first match, and not a model of a reseller with a similar name.
+    await page.getByTestId('usage-override-alias-filter').press('Enter')
+    await expect(price).toContainText('claude-opus-4-6')
     await expect(price).not.toContainText('$1,234')
     expect(catalogServer.requests()).toBe(0)
 
     await dialog.getByTestId('usage-check-prices-btn').click()
     await expect(page.getByText('Downloaded new prices.')).toBeVisible()
-    await expect(price).toHaveText('Claude Opus 4.6: $1,234 input, $25 output')
+    await expect(price).toContainText('$1,234 / $25')
     await expect(dialog.getByTestId('usage-price-list')).toContainText('2098')
     expect(catalogServer.requests()).toBe(1)
 

@@ -1,7 +1,7 @@
-import type { ModelCatalog } from './modelCatalog'
+import type { CatalogModel, ModelCatalog } from './modelCatalog'
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { findPricedModel, suggestModelNames, unpackModelCatalog } from './modelCatalog'
+import { findPricedModel, unpackModelCatalog, vendorModels } from './modelCatalog'
 
 function price(input: number, from?: string) {
   return {
@@ -15,6 +15,8 @@ function price(input: number, from?: string) {
 const CATALOG: ModelCatalog = {
   version: 'v1',
   updatedAt: '2026-12-23T06:00:00Z',
+  vendors: ['anthropic', 'google'],
+  providers: {},
   models: {
     'anthropic/claude-opus-5-6': {
       provider: 'anthropic',
@@ -92,14 +94,60 @@ describe('findPricedModel', () => {
   })
 })
 
-describe('suggestModelNames', () => {
-  it('lists the names of the vendors with each word of the text', () => {
-    expect(suggestModelNames(CATALOG, 'opus', 10)).toEqual(['opus', 'claude-opus-5-6'])
-    expect(suggestModelNames(CATALOG, '5-6 OPUS', 10)).toEqual(['claude-opus-5-6'])
-    expect(suggestModelNames(CATALOG, 'gemini', 1)).toEqual(['gemini-later'])
+describe('vendorModels', () => {
+  const model = (provider: string, id: string, more: Partial<CatalogModel> = {}) => ({
+    provider,
+    id,
+    prices: [
+      price(1),
+    ],
+    ...more,
+  })
+  const catalog: ModelCatalog = {
+    ...CATALOG,
+    vendors: ['zai', 'anthropic', 'unnamed'],
+    providers: {
+      anthropic: { name: 'Anthropic' },
+      zai: { name: 'Z.AI' },
+    },
+    models: {
+      'zai/GLM-5.3': model('zai', 'GLM-5.3', { mode: 'chat' }),
+      'anthropic/claude-old': model('anthropic', 'claude-old', { releaseDate: '2025-01-01' }),
+      'anthropic/claude-new': model('anthropic', 'claude-new', { releaseDate: '2026-12-21' }),
+      'anthropic/claude-undated': model('anthropic', 'claude-undated'),
+      'anthropic/claude-free': { provider: 'anthropic', id: 'claude-free' },
+      'anthropic/claude-embedding': model('anthropic', 'claude-embedding', { mode: 'embedding' }),
+      'unnamed/alpha': model('unnamed', 'alpha'),
+      'reseller/claude-new': model('reseller', 'claude-new'),
+      'bedrock/eu.claude-new': model('bedrock', 'eu.claude-new'),
+    },
+    names: {
+      'glm-5.3': 'zai/GLM-5.3',
+      'claude-old': 'anthropic/claude-old',
+      'claude-new': 'anthropic/claude-new',
+      'claude-undated': 'anthropic/claude-undated',
+      'claude-free': 'anthropic/claude-free',
+      'claude-embedding': 'anthropic/claude-embedding',
+      'alpha': 'unnamed/alpha',
+      'opus': 'anthropic/claude-new',
+      'reseller/other': 'reseller/claude-new',
+      'eu.claude-new': 'bedrock/eu.claude-new',
+      'gone': 'gone/model',
+    },
+  }
+
+  it('lists each priced chat model of a vendor once, the newest of a vendor first', () => {
+    expect(vendorModels(catalog, new Date('2026-12-23')).map(({ vendor, name }) => `${vendor}: ${name}`)).toEqual([
+      'Z.AI: glm-5.3',
+      'Anthropic: claude-new',
+      'Anthropic: claude-old',
+      'Anthropic: claude-undated',
+      'unnamed: alpha',
+    ])
   })
 
-  it.each(['', '  ', 'free', 'vertex_ai'])('lists nothing for "%s"', (text) => {
-    expect(suggestModelNames(CATALOG, text, 10)).toEqual([])
+  it('leaves out a model whose price has not started', () => {
+    expect(vendorModels(CATALOG, new Date('2026-12-23')).map(({ name }) => name)).not.toContain('gemini-later')
+    expect(vendorModels(CATALOG, new Date('2027-01-01')).map(({ name }) => name)).toContain('gemini-later')
   })
 })

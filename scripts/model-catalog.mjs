@@ -189,6 +189,7 @@ export function mergeModelCatalog({ sources, metadata, rules, previous }) {
         ...metadata.sources[id],
       },
     ])),
+    vendors: rules.firstPartyProviders,
     providers: sorted(Object.fromEntries(providers)),
     models: sorted(models),
     names: modelNames(models, rules, previous),

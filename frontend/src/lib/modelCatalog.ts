@@ -18,6 +18,10 @@ export interface CatalogModel {
   provider: string
   id: string
   name?: string
+  /** What the model does, such as "chat" or "embedding". It is absent when no source states it. */
+  mode?: string
+  /** An ISO date, or a part of one. */
+  releaseDate?: string
   /** The oldest price first. */
   prices?: CatalogPrice[]
 }
@@ -26,6 +30,9 @@ export interface ModelCatalog {
   version: string
   updatedAt: string
   models: Record<string, CatalogModel>
+  providers: Record<string, { name?: string }>
+  /** The providers that sell their own models, in the order of a list. */
+  vendors: string[]
   /** Another name of a model, such as its ID alone, and the key of the model. */
   names: Record<string, string>
 }
@@ -57,19 +64,37 @@ export function findPricedModel(catalog: ModelCatalog, name: string, at: Date): 
   return model && price && { model, price }
 }
 
+/** A model that its vendor sells, under the name that stands for it in the price list. */
+export interface VendorModel extends PricedModel {
+  name: string
+  vendor: string
+}
+
+/** Other uses of a model than a conversation, such as an embedding, have prices that say nothing about an agent. */
+const CHAT_MODES = new Set([
+  undefined,
+  'chat',
+  'completion',
+  'responses',
+])
+
 /**
- * Suggest the names of models with a price for a text that the user types. Each word of the text must be in the name.
- * The names that start with the text come first, and then the shorter ones.
+ * List the models with a price that a person can choose: those of the vendors, without the resellers that repeat them. The
+ * vendors have the order of the catalog, and the models of one vendor follow each other, the newest first.
  */
-export function suggestModelNames(catalog: ModelCatalog, text: string, limit: number): string[] {
-  const query = text.trim().toLowerCase()
-  if (!query)
-    return []
-  const words = query.split(/\s+/)
-  return Object.keys(catalog.names)
-    // The names with a provider are those of resellers, which repeat the names of the vendors.
-    .filter(name => !name.includes('/') && words.every(word => name.includes(word)))
-    .filter(name => catalog.models[catalog.names[name] ?? '']?.prices)
-    .sort((a, b) => Number(b.startsWith(query)) - Number(a.startsWith(query)) || a.length - b.length || a.localeCompare(b))
-    .slice(0, limit)
+export function vendorModels(catalog: ModelCatalog, at: Date): VendorModel[] {
+  const models: VendorModel[] = []
+  for (const [name, key] of Object.entries(catalog.names)) {
+    const model = catalog.models[key]
+    // The other names of a model, such as "opus", repeat the one with its ID.
+    if (!model || !catalog.vendors.includes(model.provider) || model.id.toLowerCase() !== name || !CHAT_MODES.has(model.mode))
+      continue
+    const priced = findPricedModel(catalog, name, at)
+    if (priced)
+      models.push({ ...priced, name, vendor: catalog.providers[model.provider]?.name ?? model.provider })
+  }
+  const rank = ({ model }: VendorModel) => catalog.vendors.indexOf(model.provider)
+  return models.sort((a, b) => rank(a) - rank(b)
+    || (b.model.releaseDate ?? '').localeCompare(a.model.releaseDate ?? '')
+    || a.name.localeCompare(b.name))
 }

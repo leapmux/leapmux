@@ -322,6 +322,10 @@ describe('the merged catalog', () => {
     })).toThrow('Catwalk contains no model')
   })
 
+  it('lists the vendors in the order of the rules', () => {
+    expect(merge().vendors).toEqual(RULES.firstPartyProviders)
+  })
+
   it('counts how the prices were chosen', () => {
     expect(pricingStatistics(merge())).toEqual({
       models: 8,

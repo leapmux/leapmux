@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { ModelCatalogStatusSchema, RefreshModelCatalogResponseSchema } from '~/generated/proto/leapmux/v1/model_catalog_pb'
+import { openMenu } from '~/test-support/menu'
 import { UsagePriceOverrideDialog } from './UsagePriceOverrideDialog'
 
 vi.mock('~/components/common/Toast', () => ({
@@ -25,6 +26,11 @@ afterEach(cleanup)
 const CATALOG: ModelCatalog = {
   version: 'v1',
   updatedAt: '2026-12-23T12:00:00Z',
+  vendors: ['anthropic', 'zai'],
+  providers: {
+    anthropic: { name: 'Anthropic' },
+    zai: { name: 'Z.AI' },
+  },
   models: {
     'anthropic/claude-opus-5-6': {
       provider: 'anthropic',
@@ -81,15 +87,18 @@ function setup(options: { model?: string, loaded?: ReturnType<typeof status>, wo
   return { store, onPricesUpdated }
 }
 
-function alias(value: string) {
-  return fireEvent.input(screen.getByTestId('usage-override-alias-input'), {
+const PREFIX = 'usage-override-alias-option-'
+const trigger = () => screen.getByTestId('usage-override-alias-trigger')
+const choose = (name: string) => fireEvent.click(screen.getByTestId(PREFIX + name))
+function search(value: string) {
+  fireEvent.input(screen.getByTestId('usage-override-alias-filter'), {
     target: { value },
   })
 }
-function suggestions() {
+function options() {
   return [
-    ...document.querySelectorAll('datalist option'),
-  ].map(option => option.getAttribute('value'))
+    ...document.querySelectorAll(`[role="menuitemradio"][data-testid^="${PREFIX}"]`),
+  ].map(option => option.getAttribute('data-testid')?.slice(PREFIX.length))
 }
 
 describe('the price list of the price override dialog', () => {
@@ -106,19 +115,45 @@ describe('the price list of the price override dialog', () => {
     expect(screen.queryByTestId('usage-override-pattern-price')).toBeNull()
   })
 
-  it('suggests models for the alias, and says when no model has the name', async () => {
+  it('finds a model by the words of its name, and shows its price', async () => {
     setup()
     await screen.findByTestId('usage-price-list')
-    expect(screen.queryByTestId('usage-override-alias-price')).toBeNull()
+    expect(trigger().textContent).toContain('None: use the prices below')
+    openMenu('usage-override-alias')
+    expect(options()).toEqual(['', 'claude-opus-5-6', 'glm-5.3-flash'])
 
-    alias('opus')
-    expect(suggestions()).toEqual(['claude-opus-5-6'])
-    expect(screen.getByTestId('usage-override-alias-price').textContent).toBe('The price list has no model with exactly this name.')
-    alias('claude-opus-5-6')
+    search('5.6 opus')
+    expect(options()).toEqual(['claude-opus-5-6', '5.6 opus'])
+    // Enter takes the first match.
+    fireEvent.keyDown(screen.getByTestId('usage-override-alias-filter'), { key: 'Enter' })
+    expect(trigger().textContent).toContain('claude-opus-5-6')
+    expect(trigger().textContent).toContain('$4 / $20')
+    expect(screen.queryByTestId('usage-override-alias-price')).toBeNull()
+  })
+
+  it('accepts a name that the list does not have, and says what the price list knows about it', async () => {
+    setup()
+    await screen.findByTestId('usage-price-list')
+    openMenu('usage-override-alias')
+    // The model of a reseller has a price, but the list shows the vendors only.
+    search('anthropic/claude-opus-5-6')
+    choose('anthropic/claude-opus-5-6')
     expect(screen.getByTestId('usage-override-alias-price').textContent).toBe('Claude Opus 5.6: $4 input, $20 output')
-    // From one known model straight to another one, as after a selection from the suggestions.
-    alias('glm-5.3-flash')
-    expect(screen.getByTestId('usage-override-alias-price').textContent).toBe('glm-5.3-flash: $0.075 input, $1,234.5 output')
+    search('my-model')
+    choose('my-model')
+    expect(trigger().textContent).toContain('my-model')
+    expect(screen.getByTestId('usage-override-alias-price').textContent).toBe('The price list has no model with exactly this name.')
+    search('')
+    choose('')
+    expect(screen.queryByTestId('usage-override-alias-price')).toBeNull()
+  })
+
+  it('offers a listed name only once, whatever its case', async () => {
+    setup()
+    await screen.findByTestId('usage-price-list')
+    openMenu('usage-override-alias')
+    search('GLM-5.3-Flash')
+    expect(options()).toEqual(['glm-5.3-flash'])
   })
 
   it.each([
@@ -134,8 +169,11 @@ describe('the price list of the price override dialog', () => {
     }
     render(() => <UsagePriceOverrideDialog initialModelPattern="GLM-5.3-Flash" workers={workers} store={store as unknown as UsageStore} onClose={() => {}} />)
     await waitFor(() => expect(store.loadModelCatalog).toHaveBeenCalledTimes(calls))
-    alias('opus')
-    expect(suggestions()).toEqual([])
+    openMenu('usage-override-alias')
+    search('claude-opus-5-6')
+    expect(options()).toEqual(['claude-opus-5-6'])
+    choose('claude-opus-5-6')
+    expect(trigger().textContent).toContain('claude-opus-5-6')
     expect(screen.queryByTestId('usage-price-list')).toBeNull()
     expect(screen.queryByTestId('usage-override-alias-price')).toBeNull()
     expect(showWarnToast).not.toHaveBeenCalled()

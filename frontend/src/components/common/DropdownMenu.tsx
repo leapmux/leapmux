@@ -9,6 +9,7 @@ import { createStableContext } from '~/lib/createStableContext'
 import { calcPopoverPosition } from '~/lib/popoverPosition'
 import { createRafCoalescer } from '~/lib/rafCoalesce'
 import { subscribeVisualViewport } from '~/lib/visualViewport'
+import { matchedPieces } from '~/lib/wordSearch'
 import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, popoverStructuredMenu, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
 import { clippedText, menuItemContent, menuItemDetail, menuSectionHeader } from '~/styles/shared.css'
 import { ClippedText } from './ClippedText'
@@ -316,21 +317,14 @@ export function DropdownMenuItemContent(props: DropdownMenuItemContentProps) {
   )
 }
 
-/** Highlight the first case-insensitive match of `query` in `text`. */
+/** Highlight the parts of `text` that `query` matches, without regard to case. */
 function highlightMatchText(text: string, query: string): string | JSX.Element {
-  const trimmed = query.trim()
-  if (!trimmed)
+  const pieces = matchedPieces(text, query)
+  if (!pieces.some(piece => piece.matched))
     return text
-  const idx = text.toLowerCase().indexOf(trimmed.toLowerCase())
-  if (idx < 0)
-    return text
-  return (
-    <>
-      {text.slice(0, idx)}
-      <strong>{text.slice(idx, idx + trimmed.length)}</strong>
-      {text.slice(idx + trimmed.length)}
-    </>
-  )
+  return pieces.map(piece => (piece.matched
+    ? <strong>{piece.text}</strong>
+    : piece.text))
 }
 
 export interface DropdownMenuCheckableItemProps {
@@ -346,7 +340,7 @@ export interface DropdownMenuCheckableItemProps {
   'class'?: string | undefined
   /** Optional inline muted monospace tag shown right after the label (e.g. `default`). */
   'tag'?: string | undefined
-  /** Optional search query substring to highlight inside the label and plain-text detail. */
+  /** Optional search query to highlight inside the label and plain-text detail: the whole query, or each of its words. */
   'highlight'?: string | undefined
   /** Render the trailing detail in monospace font (e.g. language ids, `SSH` badges). */
   'detailMono'?: boolean | undefined
