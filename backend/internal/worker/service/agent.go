@@ -1167,13 +1167,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// UpdateAgentGoal sets, clears, pauses or resumes the session goal.
 	//
 	// It writes no optimistic state. A side-band provider reports its change.
-	// A text-route provider returns a user message for the durable queue.
+	// A text-route provider returns a message for the durable queue.
 	//
 	// A child agent has no goal of its own (see ProviderServices.UpsertGoal), so it is
 	// refused rather than redirected to its root -- silently acting on a
 	// different agent than the one addressed is worse than saying no.
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.UpdateAgentGoalRequest, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateAgentGoalRequest, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
 			action, ok := agent.GoalActionFromProto(r.GetAction())
 			if !ok {
@@ -1219,7 +1219,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 			if command != "" {
-				if sendQueueError(sender, svc.enqueueSyntheticUserInput(agentID, command)) {
+				if sendQueueError(sender, svc.enqueueGoalCommand(agentID, command, agentMessageSender(caller))) {
 					return
 				}
 			}
@@ -4805,12 +4805,12 @@ func (svc *Service) setAgentPermissionModeWithAgent(dbAgent db.Agent, mode strin
 		applyOptionsSpec{live: false, notifyFirstSet: false})
 }
 
-// enqueueSyntheticUserInput enqueues a user message that the Worker
-// composes: the command text of a goal update, for a provider that takes a
-// goal as text. Store.Accept derives the rail mark from the kind.
-func (svc *Service) enqueueSyntheticUserInput(agentID, content string) error {
+// enqueueGoalCommand enqueues the command text of a goal update, for a provider
+// that takes a goal as text. The text holds the objective, so from, the agent that
+// set the goal, is its sender, and nil makes it a message of the user.
+func (svc *Service) enqueueGoalCommand(agentID, command string, from *inputqueue.AgentSender) error {
 	_, err := svc.InputQueue.Enqueue(bgCtx(), inputqueue.NewItem{
-		ID: id.Generate(), AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: content,
+		ID: id.Generate(), AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Sender: from, Text: command,
 	})
 	return err
 }

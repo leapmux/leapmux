@@ -749,7 +749,9 @@ leapmux agent queue get 87a19d5f 3kQ9xZ1b
 
 #### `leapmux agent queue edit`
 
-Replace the text or schedule of a queued input.
+Replace the text or the schedule of a queued input.
+
+Only the user can edit a queued input, and nobody can edit a message that an agent sent. To change your own message or its time, remove it and send a new one.
 
 _Mutates state._
 

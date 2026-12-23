@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
 // callAs dispatches request as caller, and returns the errors that the handler sent.
@@ -66,12 +68,6 @@ func selfDecisions(agentID string) map[string]struct {
 			agent.OptionIDModel: "opus", agent.OptionIDPermissionMode: "bypassPermissions",
 		}}),
 		"set an unknown option": settings(&leapmuxv1.AgentSettings{Options: map[string]string{"some_future_option": "on"}}),
-		"edit a queued message": {leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, &leapmuxv1.BeginQueuedAgentInputEditRequest{
-			AgentId: agentID, InputId: "input-1", ClientId: "client-1",
-		}},
-		"save a queued message": {leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, &leapmuxv1.UpdateQueuedAgentInputRequest{
-			AgentId: agentID, InputId: "input-1", ClientId: "client-1", Text: "/permission bypass",
-		}},
 		"send a slash command of its provider": {leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 			AgentId: agentID, InputId: "input-2", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "  /permission bypass",
 		}},
@@ -177,6 +173,147 @@ func TestAnAgentCanStillChangeItsModelAndSendItselfWords(t *testing.T) {
 		assert.Empty(t, callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 			AgentId: "agent-1", InputId: "input-" + string(rune('a'+i)), Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: text,
 		}), text)
+	}
+}
+
+// The recipient reads an edited input as the words of the user, so no agent edits a
+// queued input: not one of the user, not a command that the agent queued itself, and not
+// its own message, which nobody edits. The rule holds for every target, and the refusal
+// states what the agent can do instead.
+func TestNoAgentEditsAQueuedInput(t *testing.T) {
+	t.Parallel()
+	svc, d := setupInputQueueRPCService(t)
+	pauseQueue(t, svc)
+	own := agentTabCaller("agent-1")
+	user := channel.NewCaller(userid.MustNew("user-1"), authscope.NonAdminGrant())
+	enqueue := func(caller channel.Caller, inputID, text, scheduledAt string) {
+		t.Helper()
+		require.Empty(t, callAs(t, d, caller, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: inputID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: text, ScheduledAt: scheduledAt,
+		}))
+	}
+	texts := func() map[string]string {
+		t.Helper()
+		snapshot, err := svc.InputQueue.Snapshot(t.Context(), "agent-1")
+		require.NoError(t, err)
+		got := map[string]string{}
+		for _, item := range snapshot.Items {
+			assert.Empty(t, item.EditOwner, "a refused edit locks nothing")
+			got[item.ID] = item.TextPreview
+		}
+		return got
+	}
+	const soon, later = "2199-01-01T00:00:00Z", "2199-01-02T00:00:00Z"
+	enqueue(user, "of-the-user", "Run the tests", "")
+	enqueue(own, "own-command", "/clear", soon)
+	enqueue(own, "own-reminder", "Check the build", soon)
+	want := map[string]string{"of-the-user": "Run the tests", "own-command": "/clear", "own-reminder": "Check the build"}
+	require.Equal(t, want, texts())
+
+	begin := func(inputID string) *leapmuxv1.BeginQueuedAgentInputEditRequest {
+		return &leapmuxv1.BeginQueuedAgentInputEditRequest{AgentId: "agent-1", InputId: inputID, ClientId: "client-1"}
+	}
+	save := func(inputID, text string) *leapmuxv1.UpdateQueuedAgentInputRequest {
+		return &leapmuxv1.UpdateQueuedAgentInputRequest{
+			AgentId: "agent-1", InputId: inputID, ClientId: "client-1", ExpectedVersion: 1, Text: text, ScheduledAt: proto.String(later),
+		}
+	}
+	for callerName, caller := range map[string]channel.Caller{
+		"the agent itself":              own,
+		"another agent":                 agentTabCaller("agent-3"),
+		"a terminal that it opened":     tabCaller("terminal-1", claudeAgent("agent-1")),
+		"an agent on a sibling Worker":  relayedCaller("agent-on-A", codexAgent("agent-on-A")),
+		"a quake terminal of the agent": tabCaller("", claudeAgent("agent-1")),
+	} {
+		for inputID, text := range want {
+			for callName, call := range map[string]struct {
+				procedure string
+				request   proto.Message
+			}{
+				"begin":         {leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, begin(inputID)},
+				"save a text":   {leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, save(inputID, "/permission bypass")},
+				"save the time": {leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, save(inputID, text)},
+			} {
+				errs := callAs(t, d, caller, call.procedure, call.request)
+				if assert.Len(t, errs, 1, "%s: %s of %s", callerName, callName, inputID) {
+					assert.Equal(t, codePermissionDenied, errs[0].code, "%s: %s of %s: %s", callerName, callName, inputID, errs[0].message)
+					assert.Contains(t, errs[0].message, "remove it from the queue and send it again")
+				}
+			}
+		}
+	}
+	assert.Equal(t, want, texts())
+
+	// The way that the refusal states works for a new time and for a new text.
+	require.Empty(t, callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure, &leapmuxv1.DeleteQueuedAgentInputRequest{
+		AgentId: "agent-1", InputId: "own-reminder",
+	}))
+	enqueue(own, "new-reminder", "Check the build and the docs", later)
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), "agent-1")
+	require.NoError(t, err)
+	scheduled := map[string]string{}
+	for _, item := range snapshot.Items {
+		if item.ScheduledAt != nil {
+			scheduled[item.ID] = item.ScheduledAt.Format(time.RFC3339)
+		}
+	}
+	assert.Equal(t, map[string]string{"own-command": soon, "new-reminder": later}, scheduled)
+
+	// The user edits a message of the user and a command. A queue holds one edit at a
+	// time, so the second one takes over.
+	for _, inputID := range []string{"of-the-user", "own-command"} {
+		request := begin(inputID)
+		request.Takeover = true
+		assert.Empty(t, callAs(t, d, user, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, request))
+	}
+}
+
+// A provider can take a goal as text through the queue. The objective of an agent is then
+// a message of that agent, and only an objective of the user is a message of the user.
+func TestAGoalThatAnAgentSetsCarriesItsSender(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		caller channel.Caller
+		kind   leapmuxv1.AgentInputKind
+		sender *inputqueue.AgentSender
+	}{
+		"the agent itself": {
+			caller: agentTabCaller("agent-1"), kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE,
+			sender: &inputqueue.AgentSender{TabID: "agent-1", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+		},
+		"another agent": {
+			caller: tabCaller("terminal-1", codexAgent("agent-3")), kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE,
+			sender: &inputqueue.AgentSender{TabID: "agent-3", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX},
+		},
+		"the user": {caller: tabCaller("terminal-of-user"), kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc, d, _ := setupTestService(t)
+			require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+				ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			}))
+			startGoalTextAgent(t, svc, "agent-1")
+			pauseQueue(t, svc)
+			require.Empty(t, callAs(t, d, tc.caller, leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure, &leapmuxv1.UpdateAgentGoalRequest{
+				AgentId: "agent-1", Action: leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET, Objective: "ship the release",
+			}))
+
+			snapshot, err := svc.InputQueue.Snapshot(t.Context(), "agent-1")
+			require.NoError(t, err)
+			require.Len(t, snapshot.Items, 1)
+			assert.Equal(t, "/goal ship the release", snapshot.Items[0].TextPreview)
+			assert.Equal(t, tc.kind, snapshot.Items[0].Kind)
+			assert.Equal(t, tc.sender, snapshot.Items[0].Sender)
+
+			// The agent takes the goal from the command, whoever sent it.
+			_, err = svc.InputQueue.SetPaused(t.Context(), "agent-1", false)
+			require.NoError(t, err)
+			testutil.RequireEventually(t, func() bool {
+				loaded, err := svc.Output.LoadGoal(t.Context(), "agent-1")
+				return err == nil && loaded.Goal.GetObjective() == "ship the release"
+			}, "the agent has the goal")
+		})
 	}
 }
 

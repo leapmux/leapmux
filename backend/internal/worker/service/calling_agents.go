@@ -131,12 +131,27 @@ func (svc *Service) refuseSelfInput(caller channel.Caller, agentID string, sende
 	return !ok || svc.refuseSelfDecision(caller, target, sender, message)
 }
 
+// refuseAgentEdit answers with PermissionDenied, and returns true, when an agent asks to
+// edit a queued input, whichever agent holds the queue.
+//
+// The queue records no writer of an edit, so the recipient and the transcript take the
+// edited text for the words of the user. Nothing that an agent wrote needs the edit: the
+// queue refuses an edit of an agent message to everybody (see
+// inputqueue.ErrAgentMessageEdit). So every input that is still editable is a message of
+// the user, or a command such as `/clear`, whose text an edit could replace.
+func refuseAgentEdit(caller channel.Caller, sender channel.ResponseWriter) bool {
+	if len(caller.Agents) == 0 {
+		return false
+	}
+	sendPermissionDenied(sender, "an agent cannot edit a queued message, because the edited text would count as the words of the user; to change your own message, remove it from the queue and send it again with the new text or the new time")
+	return true
+}
+
 // The refusals of refuseSelfDecision.
 const (
 	msgSelfAnswer   = "an agent cannot answer its own requests"
 	msgSelfSettings = "an agent can change only its own model and effort; ask the user to change its permissions and other settings"
 	msgSelfRaw      = "an agent cannot send a raw message to itself"
-	msgSelfEdit     = "an agent cannot edit the messages that wait in its own queue"
 	msgSelfCommand  = "an agent cannot send itself this slash command, because it could change its own permissions; describe the task in words, or ask the user"
 )
 

@@ -1437,9 +1437,9 @@ func TestAutoRetryProducersUseGeneratedQueueKinds(t *testing.T) {
 	assert.Empty(t, snapshot.Items)
 }
 
-// The goal command's text reaches the agent as an ordinary user message, so
+// The goal command of the user reaches the agent as an ordinary user message, so
 // it takes the user-message rail mark when the agent accepts it.
-func TestSyntheticUserInputEnqueuesAUserMessage(t *testing.T) {
+func TestAGoalCommandOfTheUserIsAUserMessage(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -1451,7 +1451,7 @@ func TestSyntheticUserInputEnqueuesAUserMessage(t *testing.T) {
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
 
-	require.NoError(t, svc.enqueueSyntheticUserInput("agent-1", "/goal finish the migration"))
+	require.NoError(t, svc.enqueueGoalCommand("agent-1", "/goal finish the migration", nil))
 
 	snapshot, err := svc.InputQueue.Snapshot(ctx, "agent-1")
 	require.NoError(t, err)

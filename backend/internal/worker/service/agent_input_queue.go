@@ -859,7 +859,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.BeginQueuedAgentInputEditRequest, sender channel.ResponseWriter) {
-			if svc.refuseSelfInput(caller, r.GetAgentId(), sender, msgSelfEdit) {
+			if refuseAgentEdit(caller, sender) {
 				return
 			}
 			snapshot, fullText, attachments, err := svc.InputQueue.BeginEdit(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetClientId(), r.GetTakeover())
@@ -873,8 +873,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateQueuedAgentInputRequest, sender channel.ResponseWriter) {
-			// The queue delivers an edited message as the words of the user.
-			if svc.refuseSelfInput(caller, r.GetAgentId(), sender, msgSelfEdit) {
+			if refuseAgentEdit(caller, sender) {
 				return
 			}
 			schedule := inputqueue.KeepSchedule()
