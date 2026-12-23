@@ -3,6 +3,7 @@ import type { WatchEventsHandle } from '~/api/workerRpc'
 import type { AgentEvent, TerminalEvent } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { TerminalDataPayload } from '~/lib/terminal'
+import type { TerminalSize } from '~/lib/terminalResizer'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -52,8 +53,8 @@ export interface PendingTerminalDataFrame {
   endOffset: bigint
   /** Whether the frame is a catch-up frame, which replays earlier output. */
   replayComplete: boolean
-  /** Identifies the size that the PTY had when the Worker read the output. A catch-up frame has none. */
-  geometry: string
+  /** The size that the PTY had when the Worker read the output. A catch-up frame has none, and gives zeros. */
+  ptySize: TerminalSize
 }
 
 /** Describe a received frame to `applyTerminalData`. */
@@ -77,7 +78,7 @@ function terminalDataPayload(
         endOffset,
         currentOffset,
         replayed: frame.replayComplete,
-        geometry: frame.geometry,
+        ptySize: frame.ptySize,
         onParsed,
       }
 }
@@ -609,13 +610,13 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
     switch (termEvent.event.case) {
       case 'data': {
-        const { data, isSnapshot, endOffset, replayComplete, screenEpoch, geometryRevision } = termEvent.event.value
+        const { data, isSnapshot, endOffset, replayComplete, cols, rows } = termEvent.event.value
         const frame = {
           data,
           isSnapshot,
           endOffset,
           replayComplete,
-          geometry: `${screenEpoch}:${geometryRevision}`,
+          ptySize: { cols, rows },
         }
         // Discard a frame of a terminal that left the view, because no instance can mount to read it.
         if (!view.getTerminalTab(terminalId))

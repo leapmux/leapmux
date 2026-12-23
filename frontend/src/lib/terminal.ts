@@ -1,7 +1,7 @@
 import type { ITheme } from '@xterm/xterm'
 import type { BrowserPreferences, TerminalRendererPreference } from './browserPreferences'
 import type { TerminalImeHandle } from './terminalIme'
-import type { TerminalResizer } from './terminalResizer'
+import type { TerminalResizer, TerminalSize } from './terminalResizer'
 import type { UntrustedLinkConfirm } from './untrustedLinks'
 import type {
   ResolvedThemeMode,
@@ -27,6 +27,7 @@ import { createLogger } from './logger'
 import { sleep } from './sleep'
 import { matchWebglCellBackground } from './terminalCellBackground'
 import { readTerminalLinkLabel } from './terminalLinkLabel'
+import { correctReflow } from './terminalReflow'
 import { createTerminalResizer } from './terminalResizer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink } from './untrustedLinks'
@@ -407,7 +408,7 @@ export function resolveTerminalTheme(
  */
 export type TerminalDataPayload
   = | { kind: 'snapshot', data: Uint8Array, endOffset: number, onParsed?: () => void }
-    | { kind: 'delta', data: Uint8Array, endOffset: number, currentOffset: number, replayed: boolean, geometry: string, onParsed?: () => void }
+    | { kind: 'delta', data: Uint8Array, endOffset: number, currentOffset: number, replayed: boolean, ptySize: TerminalSize, onParsed?: () => void }
 
 /**
  * Apply a TerminalData event (or an initial snapshot from ListTerminals)
@@ -450,7 +451,7 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
     })
     return payload.endOffset
   }
-  const { data, endOffset, currentOffset, replayed, geometry, onParsed } = payload
+  const { data, endOffset, currentOffset, replayed, ptySize, onParsed } = payload
   const deltaStart = endOffset - data.byteLength
   const unrendered = currentOffset > deltaStart
     ? data.subarray(currentOffset - deltaStart)
@@ -467,7 +468,7 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
   if (replayed)
     writeReplay(instance, unrendered, undefined, parsed)
   else
-    instance.resizer.write(unrendered, geometry, parsed)
+    instance.resizer.write(unrendered, ptySize, parsed)
   return cursor
 }
 
@@ -603,6 +604,10 @@ export function createTerminalInstance(
     // floating window without recreating the xterm instance or losing
     // transparency.
     allowTransparency: true,
+    // Without this, xterm cuts the line of the cursor when the terminal gets
+    // narrower, and a shell that redraws late, such as fish, leaves it cut. The
+    // resizer lets each shell count its rows at the right size.
+    reflowCursorLine: true,
     ...(opts?.cols
       ? { cols: opts.cols }
       : {}),
@@ -633,6 +638,8 @@ export function createTerminalInstance(
       },
     },
   })
+
+  correctReflow(terminal)
 
   const fitAddon = new FitAddon()
   terminal.loadAddon(fitAddon)

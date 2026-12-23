@@ -11,6 +11,9 @@ import { createTerminalResizer } from '~/lib/terminalResizer'
 function makeStubInstance(): TerminalInstance & { _log: string[] } {
   const log: string[] = []
   const terminal = {
+    parser: {
+      registerOscHandler: vi.fn(),
+    },
     reset: vi.fn(() => { log.push('reset') }),
     write: vi.fn((data: Uint8Array, cb?: () => void) => {
       log.push(`write:${new TextDecoder().decode(data)}`)
@@ -51,7 +54,7 @@ describe('applyTerminalData', () => {
     expect(inst._log).toEqual(['write:', 'reset', 'write:snap'])
   })
 
-  it('passes only live output through the resizer, with its geometry', () => {
+  it('passes only live output through the resizer, with the size of its PTY', () => {
     // Replayed output was written for an older size, so it cannot be the answer of the shell to a new one.
     const inst = makeStubInstance()
     const write = vi.spyOn(inst.resizer, 'write')
@@ -59,7 +62,7 @@ describe('applyTerminalData', () => {
       kind: 'delta',
       endOffset: 5,
       currentOffset: 0,
-      geometry: 'screen:2',
+      ptySize: { cols: 60, rows: 20 },
     } as const
     applyTerminalData(inst, {
       ...delta,
@@ -72,7 +75,7 @@ describe('applyTerminalData', () => {
       data: new TextEncoder().encode('newer'),
       replayed: false,
     })
-    expect(write).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode('newer'), 'screen:2', expect.any(Function))
+    expect(write).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode('newer'), { cols: 60, rows: 20 }, expect.any(Function))
   })
 
   it('kind=delta: writes without resetting (incremental catch-up)', () => {
@@ -83,7 +86,7 @@ describe('applyTerminalData', () => {
       endOffset: 5,
       currentOffset: 0,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })
 
     expect(inst._log).toEqual(['write:delta'])
@@ -102,7 +105,7 @@ describe('applyTerminalData', () => {
       endOffset: 3,
       currentOffset: 0,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })
     applyTerminalData(inst, {
       kind: 'snapshot',
@@ -126,7 +129,7 @@ describe('applyTerminalData', () => {
       endOffset: 1,
       currentOffset: 0,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })).toBe(1)
     expect(applyTerminalData(inst, {
       kind: 'delta',
@@ -134,7 +137,7 @@ describe('applyTerminalData', () => {
       endOffset: 3,
       currentOffset: 1,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })).toBe(3)
   })
 
@@ -159,7 +162,7 @@ describe('applyTerminalData', () => {
       endOffset: 50,
       currentOffset: 100,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })).toBe(100)
   })
 
@@ -187,7 +190,7 @@ describe('applyTerminalData', () => {
         kind: 'delta',
         currentOffset: 0,
         replayed: true,
-        geometry: 'screen:1',
+        ptySize: { cols: 80, rows: 24 },
       },
       true,
     ],
@@ -198,7 +201,7 @@ describe('applyTerminalData', () => {
         kind: 'delta',
         currentOffset: 0,
         replayed: false,
-        geometry: 'screen:1',
+        ptySize: { cols: 80, rows: 24 },
       },
       false,
     ],
@@ -244,7 +247,7 @@ describe('applyTerminalData', () => {
       endOffset: 5,
       currentOffset: 0,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
       onParsed,
     })
     expect(onParsed).toHaveBeenCalledTimes(1)

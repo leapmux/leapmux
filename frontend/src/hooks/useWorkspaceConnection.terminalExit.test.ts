@@ -92,18 +92,18 @@ vi.mock('~/components/terminal/TerminalView', async (importOriginal) => {
 })
 
 /** Each frame that reached an xterm instance, in arrival order. */
-const written = vi.hoisted(() => [] as { kind: string, data: number[], replayed?: boolean | undefined, geometry?: string | undefined }[])
+const written = vi.hoisted(() => [] as { kind: string, data: number[], replayed?: boolean | undefined, ptySize?: { cols: number, rows: number } | undefined }[])
 
 vi.mock('~/lib/terminal', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/terminal')>()
   return {
     ...actual,
-    applyTerminalData: (_instance: unknown, payload: { kind: string, data: Uint8Array, endOffset: number, replayed?: boolean, geometry?: string }) => {
+    applyTerminalData: (_instance: unknown, payload: { kind: string, data: Uint8Array, endOffset: number, replayed?: boolean, ptySize?: { cols: number, rows: number } }) => {
       written.push({
         kind: payload.kind,
         data: [...payload.data],
         replayed: payload.replayed,
-        geometry: payload.geometry,
+        ptySize: payload.ptySize,
       })
       return payload.endOffset
     },
@@ -381,10 +381,10 @@ describe('useWorkspaceConnection shell exit', () => {
   it.each(['queued before', 'delivered after'] as const)('tells a catch-up delta from live output, and output before a resize from output after it, when the frames are %s the mount', async (order) => {
     const s = await mount()
     const deliver = () => {
-      for (const [byte, replayComplete, geometryRevision] of [
-        [1, true, 0n],
-        [2, false, 4n],
-        [3, false, 5n],
+      for (const [byte, replayComplete, cols] of [
+        [1, true, 0],
+        [2, false, 80],
+        [3, false, 60],
       ] as const) {
         deliverWatchEvent(terminalEvent(TERMINAL_TAB, {
           case: 'data',
@@ -393,8 +393,8 @@ describe('useWorkspaceConnection shell exit', () => {
             isSnapshot: false,
             endOffset: BigInt(byte),
             replayComplete,
-            screenEpoch: 'screen',
-            geometryRevision,
+            cols,
+            rows: cols && 24,
           },
         }))
       }
@@ -410,19 +410,19 @@ describe('useWorkspaceConnection shell exit', () => {
         kind: 'delta',
         data: [1],
         replayed: true,
-        geometry: 'screen:0',
+        ptySize: { cols: 0, rows: 0 },
       },
       {
         kind: 'delta',
         data: [2],
         replayed: false,
-        geometry: 'screen:4',
+        ptySize: { cols: 80, rows: 24 },
       },
       {
         kind: 'delta',
         data: [3],
         replayed: false,
-        geometry: 'screen:5',
+        ptySize: { cols: 60, rows: 24 },
       },
     ])
     s.dispose()

@@ -17,9 +17,7 @@
  */
 import type { WebglAddon } from '@xterm/addon-webgl'
 import type { Terminal } from '@xterm/xterm'
-import { createLogger } from './logger'
-
-const log = createLogger('terminalCellBackground')
+import { wrapXtermMethod } from './xtermInternals'
 
 /** A color of xterm: `rgba` holds one byte for each channel, red first. */
 interface XtermColor {
@@ -54,31 +52,6 @@ interface DomRenderer extends ThemeReader {
   _injectCss: (colors: XtermColors) => void
 }
 
-const wrappedPrototypes = new WeakSet<object>()
-
-/**
- * Replace `method` on the prototype of `target` with what `wrap` makes of it,
- * once for each prototype. Return whether this call replaced it.
- */
-function wrapMethod<T extends object, K extends keyof T>(
-  target: T | undefined,
-  method: K,
-  wrap: (original: T[K]) => T[K],
-): boolean {
-  const prototype = target && Object.getPrototypeOf(target) as T
-  if (!prototype || typeof prototype[method] !== 'function') {
-    log.warn('terminal_cell_background_unavailable', {
-      method: String(method),
-    })
-    return false
-  }
-  if (wrappedPrototypes.has(prototype))
-    return false
-  wrappedPrototypes.add(prototype)
-  prototype[method] = wrap(prototype[method])
-  return true
-}
-
 /** The RGB of a color, without its alpha. */
 function rgbOf(color: XtermColor): number {
   return color.rgba >>> 8
@@ -89,7 +62,7 @@ export function matchWebglCellBackground(addon: WebglAddon): void {
   const renderer = (addon as unknown as {
     _renderer?: { _rectangleRenderer?: { value?: RectangleRenderer } }
   })._renderer?._rectangleRenderer?.value
-  wrapMethod(renderer, '_updateRectangle', original => function (this: RectangleRenderer, vertices, offset, ...rest) {
+  wrapXtermMethod(renderer, '_updateRectangle', original => function (this: RectangleRenderer, vertices, offset, ...rest) {
     original.call(this, vertices, offset, ...rest)
     // Read the array after the call, which replaces a full one with a larger
     // one. A rectangle is x, y, width, height, red, green, blue, alpha.
@@ -112,7 +85,7 @@ export function matchDomCellBackground(terminal: Terminal): void {
   })._core?._renderService?._renderer?.value
 
   // A 24-bit color is an inline style.
-  wrapMethod(renderer?._rowFactory, '_addStyle', original => function (this: RowFactory, element, style) {
+  wrapXtermMethod(renderer?._rowFactory, '_addStyle', original => function (this: RowFactory, element, style) {
     const { background } = this._themeService.colors
     const matches = style.startsWith(INLINE_BACKGROUND)
       && Number.parseInt(style.slice(INLINE_BACKGROUND.length), 16) === rgbOf(background)
@@ -122,7 +95,7 @@ export function matchDomCellBackground(terminal: Terminal): void {
   })
 
   // A palette color is a class, whose rule the renderer writes for each theme.
-  const wrapped = wrapMethod(renderer, '_injectCss', original => function (this: DomRenderer, colors) {
+  const wrapped = wrapXtermMethod(renderer, '_injectCss', original => function (this: DomRenderer, colors) {
     original.call(this, colors)
     const rules = colors.ansi.flatMap((color, index) => rgbOf(color) === rgbOf(colors.background)
       ? [`${this._terminalSelector} .xterm-bg-${index} { background-color: ${colors.background.css}; }`]

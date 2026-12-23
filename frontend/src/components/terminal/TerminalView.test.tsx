@@ -153,6 +153,9 @@ function makeMockTerminalInstance(): TerminalInstance {
     cols: 80,
     rows: 24,
     resize: vi.fn((cols: number, rows: number) => Object.assign(terminal, { cols, rows })),
+    parser: {
+      registerOscHandler: vi.fn(),
+    },
     dispose: vi.fn(),
   } as any
 
@@ -1804,7 +1807,7 @@ describe('TerminalView font resize and ownership', () => {
     ])
 
     confirms.shift()!()
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(100)
     expect(instance.terminal.cols).toBe(60)
     expect(report.mock.calls).toEqual([
       ['paced', 60, 24],
@@ -1812,7 +1815,7 @@ describe('TerminalView font resize and ownership', () => {
     ])
 
     confirms.shift()!()
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(100)
     expect(instance.terminal.cols).toBe(40)
     expect(report).toHaveBeenCalledTimes(2)
   })

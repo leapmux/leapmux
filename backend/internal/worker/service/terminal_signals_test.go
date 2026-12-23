@@ -121,6 +121,8 @@ func TestTerminalResizePublishesAndReplaysTheObservedGeometry(t *testing.T) {
 	assert.Equal(t, previous.Revision+1, resize.GetRevision())
 	assert.Equal(t, resize.GetEpoch(), output.GetScreenEpoch())
 	assert.Equal(t, resize.GetRevision(), output.GetGeometryRevision())
+	assert.Equal(t, uint32(12), output.GetCols(), "live output carries the size that the PTY had")
+	assert.Equal(t, uint32(2), output.GetRows())
 	replay, ok := svc.Terminals.ScreenReplaySince(id, previous.Epoch, initial.EndOffset, previous.Revision)
 	require.True(t, ok)
 	assert.False(t, replay.Snapshot)

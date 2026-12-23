@@ -1555,7 +1555,8 @@ func (svc *Service) makeTerminalOutputFn(terminalID string) terminal.OutputHandl
 				Event: &leapmuxv1.TerminalEvent_Data{
 					Data: &leapmuxv1.TerminalData{
 						Data: output.Data, EndOffset: output.EndOffset,
-						ScreenEpoch: output.ScreenEpoch, GeometryRevision: output.GeometryRevision,
+						ScreenEpoch: output.Geometry.Epoch, GeometryRevision: output.Geometry.Revision,
+						Cols: uint32(output.Geometry.Cols), Rows: uint32(output.Geometry.Rows),
 					},
 				},
 			})

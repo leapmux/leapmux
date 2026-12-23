@@ -304,7 +304,7 @@ describe('applyTerminalData delta overlap', () => {
       endOffset: 13,
       currentOffset: 10,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })
     expect(new TextDecoder().decode(writes[0])).toBe('abc')
     expect(out).toBe(13)
@@ -324,7 +324,7 @@ describe('applyTerminalData delta overlap', () => {
       endOffset: 15,
       currentOffset: 12,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })
     expect(new TextDecoder().decode(writes[0])).toBe('cde')
     expect(out).toBe(15)
@@ -341,7 +341,7 @@ describe('applyTerminalData delta overlap', () => {
       endOffset: 14,
       currentOffset: 20,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
       onParsed: () => {
         parsed++
       },
@@ -366,7 +366,7 @@ describe('applyTerminalData delta overlap', () => {
       endOffset: 13,
       currentOffset: 10,
       replayed: false,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })
     expect(out).toBe(13)
     expect(instance.lastParsedOffset).toBeUndefined()
@@ -406,7 +406,7 @@ describe('applyTerminalData delta overlap', () => {
         data: bytes('stale'),
         currentOffset: 5,
         replayed: false,
-        geometry: 'screen:1',
+        ptySize: { cols: 80, rows: 24 },
         endOffset: 10,
       })
       snapshot()
@@ -415,7 +415,7 @@ describe('applyTerminalData delta overlap', () => {
         data: bytes(' live'),
         currentOffset: 5,
         replayed: false,
-        geometry: 'screen:1',
+        ptySize: { cols: 80, rows: 24 },
         endOffset: 10,
       })
       await new Promise<void>(resolve => instance.terminal.write('', resolve))
@@ -442,7 +442,7 @@ describe('applyTerminalData delta overlap', () => {
             kind,
             currentOffset: 0,
             replayed: false,
-            geometry: 'screen:1',
+            ptySize: { cols: 80, rows: 24 },
           }
         : { ...prior, kind })
       applyTerminalData(instance, { kind: 'snapshot', data: screen, endOffset: screen.length })
@@ -452,7 +452,7 @@ describe('applyTerminalData delta overlap', () => {
         data: next,
         currentOffset: screen.length,
         replayed: false,
-        geometry: 'screen:1',
+        ptySize: { cols: 80, rows: 24 },
         endOffset: screen.length + next.length,
       })
       await new Promise<void>(resolve => instance.terminal.write('', resolve))
@@ -492,7 +492,7 @@ describe('applyTerminalData delta overlap', () => {
             kind: 'delta',
             currentOffset: 100,
             replayed: kind === 'replayed',
-            geometry: 'screen:1',
+            ptySize: { cols: 80, rows: 24 },
           })
     })
     onTestFinished(() => {
@@ -558,7 +558,7 @@ describe('applyTerminalData delta overlap', () => {
       endOffset: 50,
       currentOffset: 100,
       replayed: true,
-      geometry: 'screen:1',
+      ptySize: { cols: 80, rows: 24 },
     })
     expect(instance.replaying).toBe(false)
     await apply('live', '\x1B[6n')
