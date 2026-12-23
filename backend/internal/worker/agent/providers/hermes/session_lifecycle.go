@@ -169,8 +169,8 @@ func (a *Agent) adoptActivity(snapshot sessionSnapshot) {
 	a.PublishTurnActive()
 }
 
-// resetUsageTracking resets fallback cumulative usage counters and re-seeds the
-// state.db watermark after a session reset or clear.
+// resetUsageTracking resets the usage of the session, and reads the rows of
+// state.db again, after a session reset or clear.
 func (a *Agent) resetUsageTracking() {
 	a.mu.Lock()
 	a.resetUsageStateLocked()
@@ -178,7 +178,7 @@ func (a *Agent) resetUsageTracking() {
 	a.mu.Unlock()
 	if sessionID != "" {
 		a.work.Run(usageReseedWork, func() {
-			a.seedUsageWatermark(a.ctx, sessionID)
+			a.seedCommittedUsage(a.ctx, sessionID)
 		})
 	}
 }
@@ -187,9 +187,10 @@ func (a *Agent) resetUsageTracking() {
 // completedUsageTurns intact so pending turns from the outgoing session still
 // flush via syncCommittedUsage. Caller holds mu.
 func (a *Agent) resetUsageStateLocked() {
-	a.lastUsageRowID = 0
+	a.usageRows = nil
 	a.lastCostUSD = 0
 	a.hasCostUSD = false
+	a.gatewayStatesCost = false
 	a.usageCumulative = hermesCumulativeCounters{}
 	a.latestUsage = nil
 }

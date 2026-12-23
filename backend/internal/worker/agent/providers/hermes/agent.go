@@ -80,9 +80,18 @@ type Agent struct {
 	processPolling bool
 	goal           nativeGoal
 	usage          contextReading
-	lastUsageRowID int64
-	lastCostUSD    float64
-	hasCostUSD     bool
+	// usageRows holds the last record of each session_model_usage row of the
+	// session, by dedup key.
+	usageRows   map[string]agent.UsageRecord
+	lastCostUSD float64
+	hasCostUSD  bool
+	// gatewayStatesCost is true after a usage report of the gateway stated the cost.
+	// It then wins over the cost in state.db.
+	gatewayStatesCost bool
+	// usageReread waits for the usage that Hermes writes after the end of a turn. It
+	// then sets usageRereadDue.
+	usageReread    *quartz.Timer
+	usageRereadDue bool
 	// usageCumulative holds the last seeded or emitted cumulative totals for the
 	// fallback delta tracker when state.db is absent.
 	usageCumulative hermesCumulativeCounters
