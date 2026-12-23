@@ -52,6 +52,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/stretchr/testify v1.12.1
+	github.com/tats-u/goldmark-cjk-friendly/v2 v2.0.3
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/things-go/go-socks5 v0.1.4
 	github.com/tklauser/go-sysconf v0.4.0

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rivo/uniseg"
+	cjkfriendly "github.com/tats-u/goldmark-cjk-friendly/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -23,14 +24,15 @@ import (
 const markdownMIMEType = "text/markdown"
 
 // markdownParser reads Markdown as the browser does: CommonMark, with the
-// tables of GFM and the strikethrough of doubleTildeParser. One rule differs:
-// the browser also closes `**` between a sign and a Chinese, Japanese, or
-// Korean letter, and this parser leaves those asterisks in the text.
+// tables of GFM and the strikethrough of doubleTildeParser. The cjkfriendly
+// parsers also close a format between a sign and a Chinese, Japanese, or
+// Korean letter, as in "**굵게(bold)**은". CommonMark expects a space there, and
+// these scripts write none. See remarkCjkFormats.ts for the browser.
 var markdownParser = goldmark.New(
-	goldmark.WithExtensions(extension.Table),
+	goldmark.WithExtensions(extension.Table, cjkfriendly.CJKFriendlyEmphasis),
 	goldmark.WithParserOptions(parser.WithInlineParsers(
 		// The priority that extension.Strikethrough has.
-		util.Prioritized(doubleTildeParser{extension.NewStrikethroughParser()}, 500),
+		util.Prioritized(doubleTildeParser{cjkfriendly.NewCJKFriendlyStrikethroughParser()}, 500),
 	)),
 ).Parser()
 
