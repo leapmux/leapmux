@@ -469,6 +469,7 @@ func loginWithToken(t *testing.T, client leapmuxv1connect.AuthServiceClient, tok
 // Each bad token costs the operator a request to the provider, so the Hub must stop
 // asking after a few of them.
 func TestVerificationLimit_StopsTheProviderCalls(t *testing.T) {
+	t.Parallel()
 	stub := newSiteverifyStub(t)
 	stub.body = `{"success":false}`
 	e, client := limitedTurnstile(t, stub)
@@ -489,6 +490,7 @@ func TestVerificationLimit_StopsTheProviderCalls(t *testing.T) {
 
 // An outage of the provider is not the fault of the caller.
 func TestVerificationLimit_DoesNotCountAnOutage(t *testing.T) {
+	t.Parallel()
 	stub := newSiteverifyStub(t)
 	stub.status = http.StatusInternalServerError
 	_, client := limitedTurnstile(t, stub)
