@@ -3,7 +3,7 @@ title: "使用量と上限"
 description: "エージェントのサブスクリプションの残り、エージェントが使用したトークン数、API料金に基づくコストを、すべてのマシンについて1つのビューで確認する方法を説明します。"
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage**ビューでは、サブスクリプションの上限までの残りと、エージェントが使用したトークン数の2つがわかります。LeapMuxに接続しているすべてのマシンの、すべてのエージェントが対象です。
@@ -57,6 +57,8 @@ LeapMuxが上限を表示するのは、エージェントまたはそのプロ�
 
 **Sessions**を選択し、セッションをクリックすると、そのターンが表示されます。各ターンには、モデル、トークン数、コストが表示されます。サブエージェントの行は、そのサブエージェントを起動したターンの下に別に表示されます。LeapMuxが、サブエージェントのトークンを二重に数えることはありません。
 
+Hermesが保存するのは、セッション内のモデルごとの合計だけです。そのため、Hermesのセッションにはターンの代わりにこの合計が表示され、LeapMuxはこれを、最初のリクエストがあった日の使用量として集計します。
+
 チャットのターンに移動するには**Jump**を、サブエージェントのタブを開くには**Open Child**をクリックしてください。
 
 {{< screenshot src="usage-sessions" alt="SessionsモードのUsageタブ。展開された1つのセッションに4つのターンがあり、それぞれにモデル、トークン数、コスト、Jumpボタンが付いた画面" caption="Live tabは、タブが開いているセッションを示します。Externalは、LeapMuxの外のセッション、または閉じたタブのセッションを示します。" >}}
@@ -79,9 +81,11 @@ LeapMuxは、これらのファイルを読み取るだけです。選択した�
 
 1. エージェントが報告したコスト
 2. 自分で設定したモデルの価格
-3. LeapMuxの価格表。各リリースに含まれているため、LeapMuxが価格表の取得のためにネットワークリクエストを送ることはありません。
+3. LeapMuxの価格表。ターンを実行した日に有効だった価格が使われます。
 
 価格のないモデルには、**Plan quota**と表示されます。価格を追加するには、**Breakdown**の表で、モデルの横にある**Set Price**をクリックしてください。
+
+各マシンは、最新の価格表を1日に1回leapmux.devからダウンロードします。今すぐダウンロードするには、**Set Price**をクリックし、続けて**Check for New Prices**をクリックしてください。[ダウンロードをオフにする](/docs/self-hosting/configuration-reference/#model-catalog-options)こともできます。その場合、マシンは、インストールされているLeapMuxのバージョンに付属する価格を使います。
 
 ## 名前を隠す・データをエクスポートする {#hide-names-and-export-the-data}
 
@@ -97,6 +101,7 @@ LeapMuxは、これらのファイルを読み取るだけです。選択した�
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

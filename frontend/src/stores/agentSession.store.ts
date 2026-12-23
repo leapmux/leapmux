@@ -1,6 +1,6 @@
 import type { GoalProgress } from './chatGoal'
 import type { ModelAPIRetryPhase } from '~/generated/contracts/session-info'
-import type { ContextUsageInfo, RateLimitInfo } from '~/models/agentSession'
+import type { AutoCompactInfo, ContextUsageInfo, RateLimitInfo } from '~/models/agentSession'
 import { getOwner, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { localStorageLoad, localStorageStore, onStorageAccountChange, PREFIX_AGENT_SESSION } from '~/lib/browserStorage'
@@ -9,6 +9,7 @@ import { shallowEqual } from '~/lib/shallowEqual'
 export interface AgentSessionInfo {
   totalCostUsd?: number
   contextUsage?: ContextUsageInfo
+  autoCompact?: AutoCompactInfo
   rateLimits?: Record<string, RateLimitInfo>
   planFilePath?: string
 }

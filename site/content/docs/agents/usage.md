@@ -60,6 +60,8 @@ Below the chart, **Cache hit rate** and four more totals follow. The **Breakdown
 
 Choose **Sessions**, and click a session to see its turns. Each turn states its model, its tokens, and its cost. A subagent has its own rows below the turn that started it, and LeapMux does not count its tokens twice.
 
+Hermes stores only the totals of each model in a session. So a Hermes session shows these totals instead of its turns, and LeapMux counts them on the day of the first request.
+
 Click **Jump** to go to a turn in the chat, or **Open Child** to open the tab of a subagent.
 
 {{< screenshot src="usage-sessions" alt="The Usage tab in Sessions mode with one expanded session that lists four turns with their model, tokens, cost, and a Jump button" caption="Live tab marks a session with an open tab. External marks a session from outside LeapMux, or from a tab that you closed." >}}
@@ -82,9 +84,11 @@ The cost is an estimate at API prices. **It is not the bill of your subscription
 
 1. The cost that the agent reports.
 2. Your own price for the model.
-3. The price list in LeapMux. It is part of each release, so LeapMux makes no network request for it.
+3. The price list of LeapMux. It gives the price that applied on the day of the turn.
 
 A model without a price shows **Plan quota**. To add a price, click **Set Price** beside the model in the **Breakdown** table.
+
+Each machine downloads the newest price list from leapmux.dev once a day. To download it now, click **Set Price**, and then **Check for New Prices**. You can [turn the download off](/docs/self-hosting/configuration-reference/#model-catalog-options). The machine then uses the prices that came with its version of LeapMux.
 
 ## Hide names, and export the data
 
@@ -100,6 +104,7 @@ Each machine keeps its own usage history for 92 days, and the Hub does not get i
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

@@ -34,6 +34,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -539,6 +540,31 @@ func TestWire_BuildsTheBrowserManagerFromTheBrowserSettings(t *testing.T) {
 
 		assert.False(t, w.Service.BrowserEnabled, "--browser-enabled=false refuses every browser tab")
 	})
+}
+
+// Wire gives the Worker's data directory and the settings to the model catalog, and the catalog to its two users: the
+// usage engine and the agent manager.
+func TestWire_BuildsTheModelCatalog(t *testing.T) {
+	var dataDir string
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		dataDir = p.DataDir
+	})
+	catalog, status := w.Service.ModelCatalog.Current()
+	assert.False(t, status.RefreshEnabled, "the zero value never contacts leapmux.dev")
+	assert.NoDirExists(t, filepath.Join(dataDir, "model-catalog"), "a Worker that only reads creates nothing")
+
+	want := catalog.ContextWindow("", "claude-opus-4-6")
+	require.Positive(t, want)
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	groups := w.Service.Agents.OptionGroupsForRow("agent", provider, "claude-opus-4-6-high", []*leapmuxv1.AvailableOptionGroup{{
+		Id: agent.OptionIDModel, CurrentValue: "claude-opus-4-6-high",
+		Options: []*leapmuxv1.AvailableOption{{Id: "claude-opus-4-6-high"}},
+	}})
+	model := optionids.GroupByID(groups, agent.OptionIDModel)
+	require.Len(t, model.GetOptions(), 1)
+	assert.Equal(t, want, model.GetOptions()[0].GetContextWindow())
+	assert.True(t, model.GetOptions()[0].GetContextWindowEstimated())
+	assert.Equal(t, want, w.Service.Usage.Store.ContextWindow(provider, "claude-opus-4-6-high"))
 }
 
 // TestWire_InstallsTheAgentExitHandler pins the one call that gives a dead

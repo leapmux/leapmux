@@ -1,0 +1,6 @@
+{
+  "name": "genai-prices",
+  "license": "MIT",
+  "url": "https://github.com/pydantic/genai-prices",
+  "description": "The `generate-model-catalog` task merges the MIT-licensed model data of genai-prices into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it."
+}

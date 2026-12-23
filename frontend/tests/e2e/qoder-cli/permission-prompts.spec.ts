@@ -5,6 +5,7 @@ import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { expectNoNativeControl } from '../helpers/nativeControlObservation'
 import { exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow, expectSavedRefusalFeedback } from '../helpers/nativePermission'
+import { nativeToolOutcome } from '../helpers/nativeScenario'
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { answerControl, expectNoControlBanner, savedControlAnswer, sendMessage, toolRows, waitForAgentIdle, waitForControlBanner, waitForSettingsHydrated } from '../helpers/ui'
@@ -92,17 +93,9 @@ qoderTest.describe('Qoder CLI settings', () => {
     })
 
     await expectNoControlBanner(page)
-    // Qoder 1.1.111 joins the text parts of a tool result into one string for an OpenAI chat-completions provider,
-    // unless a part carries `cache_control`.
-    expect(followUp?.body).toMatchObject({
-      messages: expect.arrayContaining([
-        expect.objectContaining({
-          role: 'tool',
-          tool_call_id: 'read-only',
-          content: workingDir,
-        }),
-      ]),
-    })
+    if (!followUp)
+      throw new Error('The native turn returned no request with the result of the read-only command.')
+    expect((await nativeToolOutcome(context, followUp, 'read-only')).text).toBe(workingDir)
     await expect(toolRows(page).filter({ hasText: workingDir }).first()).toBeVisible()
   })
 })

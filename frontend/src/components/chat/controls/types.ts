@@ -3,8 +3,7 @@ import type { ControlPrompt } from '../model/controlPrompt'
 import type { QuestionOption } from '../model/question'
 import type { PermissionPresetController } from '../providerSettings'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ContextUsageInfo } from '~/models/agentSession'
+import type { AutoCompactInfo, ContextUsageInfo } from '~/models/agentSession'
 import type { ControlRequest } from '~/stores/control.store'
 import { createSignal } from 'solid-js'
 
@@ -235,20 +234,15 @@ export interface ActionsProps {
    */
   editorContentRef?: () => EditorContentRef | undefined
   /**
-   * The provider of the request, resolved against the agent's (`controlRequestProvider`).
-   * A plan approval reads it for the share of the context window that its Clear Context
-   * switch states. `undefined` while the provider is not known yet, because a caller
-   * passes it as a reactive getter.
-   */
-  agentProvider?: AgentProvider | undefined
-  /**
    * The provider's usable permission presets and the ONE handler that applies a
    * settings change. A control request's permission pill group is drawn from this;
    * selecting a preset applies it when the request's positive action is taken.
    */
   presets?: PermissionPresetController
+  /** A plan approval states how full the context is beside its Clear Context switch. These three values give it. */
   contextUsage?: ContextUsageInfo
   modelContextWindow?: number
+  autoCompact?: AutoCompactInfo
 }
 
 /**

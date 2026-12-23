@@ -3,7 +3,7 @@ title: "消息排队、定时发送与引导智能体"
 description: "在智能体工作时发送消息：将消息插入正在运行的轮次、加入队列等待下一轮次、定时发送、暂停队列，以及处理发送失败的消息。"
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 智能体工作时，也可以向它发送消息。本页说明智能体何时读取这些消息，以及如何改变读取时机。
@@ -105,7 +105,7 @@ LeapMux 可以在出错后让智能体继续工作。这类请求会以定时消
 - Claude Code、Grok Build、ZCode 和 Hermes 接受文本文件和图片。
 - Command Code 只接受文本文件。
 
-对于 ZCode 和 Hermes，LeapMux 会将引导时发送的图片保存在 Git worktree 根目录下的 `.leapmux/uploads/steer-images/` 中；如果不在 Git 仓库中，则保存在工作目录下的同一路径中。智能体随后读取该文件。
+对于 ZCode 和 Hermes，LeapMux 会将引导时发送的图片保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中；如果不在 Git 仓库中，则保存在工作目录下的同一路径中。智能体随后读取该文件。
 
 ### 消息显示 Preempt 而不是 Steer {#the-message-shows-preempt-and-not-steer}
 

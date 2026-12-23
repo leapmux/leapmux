@@ -1955,6 +1955,7 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			Request   struct {
 				Subtype  string                 `json:"subtype"`
 				Mode     string                 `json:"mode"`
+				Detail   string                 `json:"detail"`
 				Settings map[string]interface{} `json:"settings"`
 				// RawMessage keeps an explicit null apart from an absent field.
 				MaxThinkingTokens json.RawMessage `json:"max_thinking_tokens"`
@@ -2061,6 +2062,23 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 				sessionThinking = "enabled"
 			}
 			responseBody = map[string]interface{}{}
+		case "get_context_usage":
+			// GO_HELPER_CONTEXT_USAGE names the file that holds the reply, so a test can change the reply while the
+			// process runs. Without the file, refuse the request as a CLI that does not support it.
+			reply, readErr := os.ReadFile(os.Getenv("GO_HELPER_CONTEXT_USAGE"))
+			if readErr != nil || msg.Request.Detail != "summary" {
+				errResp, _ := json.Marshal(map[string]interface{}{
+					"type": "control_response",
+					"response": map[string]interface{}{
+						"subtype":    "error",
+						"request_id": msg.RequestID,
+						"error":      "Unsupported control request subtype: get_context_usage",
+					},
+				})
+				_, _ = fmt.Fprintln(os.Stdout, string(errResp))
+				continue
+			}
+			responseBody = json.RawMessage(reply)
 		case "get_settings":
 			if os.Getenv("GO_HELPER_INVALID_GET_SETTINGS") == "1" {
 				responseBody = "invalid settings"

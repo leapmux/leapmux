@@ -170,6 +170,11 @@ type Registration struct {
 	// IsPermissionMode recognizes a launch mode independently of live
 	// availability when a provider can confirm only a subset at runtime.
 	IsPermissionMode func(string) bool
+	// ModelCatalogProvider is the provider in the model catalog that sells every
+	// model of this agent, such as "github-copilot". Its prices and its context
+	// windows differ from those of the vendors. "" for an agent that uses the
+	// vendors, or a provider that the user selects.
+	ModelCatalogProvider string
 	// EnvModelKey specifies the operator's default-model variable, e.g.
 	// "LEAPMUX_CLAUDE_DEFAULT_MODEL". "" for a provider that honors none.
 	EnvModelKey string
@@ -495,6 +500,12 @@ func (r *Registry) DefaultModelEnvOverride(provider leapmuxv1.AgentProvider) str
 // marked IsDefault in the registered model list. "" for an unknown provider.
 func (r *Registry) DefaultModel(provider leapmuxv1.AgentProvider) string {
 	return r.byProvider[provider].DefaultModel()
+}
+
+// ModelCatalogProvider returns the provider in the model catalog that sells
+// every model of an agent, or "".
+func (r *Registry) ModelCatalogProvider(provider leapmuxv1.AgentProvider) string {
+	return r.byProvider[provider].ModelCatalogProvider
 }
 
 // NormalizeModelID canonicalizes a provider's model id into the alias space the

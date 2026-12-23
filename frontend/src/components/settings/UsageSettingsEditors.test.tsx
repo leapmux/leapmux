@@ -42,6 +42,8 @@ function makeMockRpc() {
     refreshUsageQuotas: vi.fn(),
     listUsagePriceOverrides: vi.fn(),
     setUsagePriceOverride: vi.fn(),
+    getModelCatalog: vi.fn(),
+    refreshModelCatalog: vi.fn(),
     getUsageConfig: vi.fn(),
     updateUsageConfig: vi.fn(),
   }

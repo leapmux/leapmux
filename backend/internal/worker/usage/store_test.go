@@ -25,9 +25,7 @@ func openTestUsageStore(t *testing.T, clock quartz.Clock) (*Store, *sql.DB) {
 	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
 	require.NoError(t, workerdb.Migrate(t.Context(), sqlDB))
 
-	pricing, err := NewPricingResolverFromJSON(embeddedBaselinePricingCatalogJSON)
-	require.NoError(t, err)
-	st, err := NewStore(sqlDB, pricing, clock)
+	st, err := NewStore(StoreConfig{DB: sqlDB, Catalog: testCatalogSource(t), ModelSeller: testModelSeller, Clock: clock})
 	require.NoError(t, err)
 	return st, sqlDB
 }
@@ -1109,4 +1107,58 @@ func TestStoreOverageTokensAndUnlimitedQuota(t *testing.T) {
 	require.Len(t, snaps, 1)
 	assert.True(t, snaps[0].IsUnlimited)
 	assert.True(t, snaps[0].IsUsingOverage)
+}
+
+// A price can change while a session runs, so each query must use the price of the day of each turn.
+func TestStorePricesEachTurnByItsDay(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	clock.Set(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC))
+	st, _ := openTestUsageStore(t, clock)
+	record := func(key, model string, at time.Time, input int64) {
+		inserted, err := st.RecordUsageEvent(t.Context(), RecordEventInput{
+			Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			SourceOrigin: leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_LEAPMUX_LIVE,
+			AgentID:      "agent-1",
+			Record: agent.UsageRecord{
+				DedupKey: key, AgentSessionID: "session-1", ModelID: model, OccurredAt: at, UncachedInputTokens: input,
+			},
+		})
+		require.NoError(t, err)
+		require.True(t, inserted)
+	}
+	// The last hour of the old price, in a time zone where the new year started already.
+	record("old", "gemini-3.8-flash", time.Date(2027, 1, 1, 8, 30, 0, 0, time.FixedZone("KST", 9*3600)), 1_000_000)
+	record("new", "gemini-3.8-flash", time.Date(2027, 1, 1, 0, 30, 0, 0, time.UTC), 1_000_000)
+	// This model has the largest single day, and gemini-3.8-flash has the most tokens of the session.
+	record("other", "claude-haiku-4-5", time.Date(2027, 1, 1, 1, 30, 0, 0, time.UTC), 1_500_000)
+
+	filter := &leapmuxv1.UsageFilter{StartRfc3339: "2026-12-30T00:00:00Z", EndRfc3339: "2027-01-02T00:00:00Z"}
+	overview, err := st.QueryOverview(t.Context(), &leapmuxv1.QueryUsageOverviewRequest{Filter: filter, IncludeDedupDigests: true})
+	require.NoError(t, err)
+	costs := map[string]int64{}
+	for _, bucket := range overview.Buckets {
+		costs[bucket.UtcHourBucket] = bucket.CostUsdMicros
+	}
+	assert.Equal(t, map[string]int64{"2026-12-31T23:00:00Z": 750_000, "2027-01-01T00:00:00Z": 1_500_000, "2027-01-01T01:00:00Z": 1_500_000}, costs)
+	digests := map[string]int64{}
+	for _, digest := range overview.DedupDigests {
+		digests[digest.DedupKey] = digest.CostUsdMicros
+	}
+	assert.Equal(t, map[string]int64{"old": 750_000, "new": 1_500_000, "other": 1_500_000}, digests)
+
+	sessions, err := st.QuerySessions(t.Context(), &leapmuxv1.QueryUsageSessionsRequest{Filter: filter})
+	require.NoError(t, err)
+	require.Len(t, sessions.Sessions, 1)
+	assert.Equal(t, int64(3_750_000), sessions.Sessions[0].CostUsdMicros)
+	assert.Equal(t, "gemini-3.8-flash", sessions.Sessions[0].PrimaryModelId)
+
+	turns, err := st.QuerySessionTurns(t.Context(), &leapmuxv1.QueryUsageSessionTurnsRequest{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, AgentSessionId: "session-1",
+	})
+	require.NoError(t, err)
+	require.Len(t, turns.Turns, 3)
+	assert.Equal(t, int64(750_000), turns.Turns[0].CostUsdMicros)
+	assert.Equal(t, int64(1_500_000), turns.Turns[1].CostUsdMicros)
 }

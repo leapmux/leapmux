@@ -1,8 +1,10 @@
 import type { UsageStoreDeps } from '~/stores/usage.store'
+import { gzipSync } from 'node:zlib'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { GetModelCatalogResponseSchema } from '~/generated/proto/leapmux/v1/model_catalog_pb'
 import {
   GetUsageConfigResponseSchema,
   ListUsagePriceOverridesResponseSchema,
@@ -54,6 +56,8 @@ function makeMockRpc() {
     refreshUsageQuotas: vi.fn(),
     listUsagePriceOverrides: vi.fn(),
     setUsagePriceOverride: vi.fn(),
+    getModelCatalog: vi.fn(),
+    refreshModelCatalog: vi.fn(),
     getUsageConfig: vi.fn(),
     updateUsageConfig: vi.fn(),
   }
@@ -326,6 +330,46 @@ describe('createUsageStore', () => {
     })
   })
 
+  it('unpacks each version of the model catalog once, also when the Workers have different ones', async () => {
+    await createRoot(async (dispose) => {
+      const { rpc, deps } = makeDeps()
+      const store = createUsageStore(deps)
+      const versions: Record<string, string> = { 'w-1': 'v1', 'w-2': 'v2' }
+      rpc.getModelCatalog.mockImplementation(async (workerId: string, { knownVersion }: { knownVersion: string }) => {
+        const version = versions[workerId] ?? ''
+        return create(GetModelCatalogResponseSchema, {
+          status: { version },
+          catalogJsonGzip: knownVersion === version
+            ? new Uint8Array()
+            : gzipSync(JSON.stringify({ version, models: {}, names: {} })),
+        })
+      })
+      const sent = async (workerId: string) => {
+        const loaded = await store.loadModelCatalog(workerId)
+        expect(loaded.catalog.version).toBe(versions[workerId])
+        return rpc.getModelCatalog.mock.lastCall?.[1]
+      }
+
+      expect(await sent('w-1')).toEqual({ knownVersion: '' })
+      expect(await sent('w-1')).toEqual({ knownVersion: 'v1' })
+      // Each answer belongs to the version of its own request.
+      await Promise.all([
+        sent('w-1'),
+        sent('w-2'),
+        sent('w-1'),
+      ])
+      versions['w-1'] = 'v3'
+      await sent('w-1')
+
+      // An answer without bytes for a version that the store does not have is an error of the Worker.
+      rpc.getModelCatalog.mockResolvedValue(create(GetModelCatalogResponseSchema, {
+        status: { version: 'v9' },
+      }))
+      await expect(store.loadModelCatalog('w-1')).rejects.toThrow('does not match')
+      dispose()
+    })
+  })
+
   it('fans out setPriceOverrideAllOnline and updateConfigAllOnline across online Workers and reports offline Workers', async () => {
     await createRoot(async (dispose) => {
       const { rpc, deps } = makeDeps()
@@ -343,7 +387,9 @@ describe('createUsageStore', () => {
         retentionDays: 92,
       }))
       rpc.listUsagePriceOverrides.mockResolvedValue(create(ListUsagePriceOverridesResponseSchema, {
-        catalogVersion: '2026-12-21',
+        overrides: [
+          create(UsagePriceOverrideSchema, { modelPattern: 'custom-model' }),
+        ],
       }))
 
       const workers = [
@@ -374,7 +420,7 @@ describe('createUsageStore', () => {
       expect(rpc.updateUsageConfig).toHaveBeenCalledTimes(2)
 
       expect((await store.getConfig('w-1')).retentionDays).toBe(92)
-      expect((await store.listPriceOverrides('w-1')).catalogVersion).toBe('2026-12-21')
+      expect((await store.listPriceOverrides('w-1')).overrides).toHaveLength(1)
 
       dispose()
     })

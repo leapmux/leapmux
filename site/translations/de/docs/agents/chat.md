@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 835f530f07a065c0965707201579176dea8e8bcb
+source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -34,7 +34,7 @@ Der Text und die Dateien einer Nachricht dürfen zusammen höchstens 10 MiB gro�
 
 Einige Agents, zum Beispiel Codex, können keine PDF-Dateien empfangen. Für diese Agents speichert LeapMux die PDF-Datei auf dem Rechner des Agents und übergibt dem Agent den Pfad. Der Agent öffnet die Datei dann mit seinen eigenen Tools und kann Sie dafür um Erlaubnis bitten.
 
-LeapMux speichert die Datei in `.leapmux/uploads/pdfs/` im Stammverzeichnis des Git-Worktrees. Außerhalb von Git verwendet LeapMux das Arbeitsverzeichnis des Agents.
+LeapMux speichert die Datei in `.leapmux/uploads/` im Stammverzeichnis des Git-Worktrees. Außerhalb von Git verwendet LeapMux das Arbeitsverzeichnis des Agents.
 
 - Andere Programme desselben Betriebssystemkontos können die Datei lesen.
 - LeapMux versucht, den Ordner von Git auszuschließen. Prüfen Sie vor dem Commit, welche Dateien gestaged sind.
@@ -90,7 +90,7 @@ Die Statusleiste unter dem Composer zeigt den Branch, das Modell, den Denkaufwan
 
 Die meisten Änderungen gelten sofort. Bei einigen wenigen Einstellungen startet LeapMux das Programm des Agents neu, und die Unterhaltung geht weiter.
 
-**Agent Info** im Menü **+** zeigt die Sitzung, wie voll der Kontext ist, und die Nutzungslimits, die der Agent meldet.
+**Agent Info** im Menü **+** zeigt die Sitzung und wie voll der Kontext ist. Bei Claude Code stehen 100 % für die Größe, bei der es den Kontext komprimiert, und nicht für das ganze Kontextfenster. **Agent Info** zeigt auch die Nutzungslimits und die Kosten der Sitzung, wenn der Agent sie meldet.
 
 Die Seite [Berechtigungen und Genehmigungen](/docs/agents/permissions/) erklärt den Modus, **Smart permissions** und **Bypass permissions**.
 

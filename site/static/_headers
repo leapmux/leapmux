@@ -16,6 +16,11 @@
 /install.sh
   Content-Type: text/plain; charset=utf-8
 
+# The model catalog is a compressed file, and not a compressed transfer: a Worker
+# unpacks it. scripts/publish-model-catalog.mjs writes it before each deployment.
+/models/*.json.gz
+  Content-Type: application/gzip
+
 # A file whose name holds a hash of its content never changes, so a browser
 # keeps it for a year and never asks again. In a production build every file
 # under /css/, /js/, and /images/docs/ has such a name, and

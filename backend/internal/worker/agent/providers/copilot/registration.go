@@ -103,6 +103,7 @@ func Registration() agent.Registration {
 		// them. Without this declaration a model switch would keep the PREVIOUS model's
 		// tiers, and an effort the new model refuses would survive the switch.
 		ManagesEffort:        true,
+		ModelCatalogProvider: "github-copilot",
 		FixedPermissionModes: true,
 		EnvModelKey:          "LEAPMUX_COPILOT_DEFAULT_MODEL",
 		EnvEffortKey:         "LEAPMUX_COPILOT_DEFAULT_EFFORT",

@@ -1,4 +1,28 @@
+import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import type { NativeToolOutcome } from '../helpers/nativeScenario'
 import { isObject } from '../../../src/lib/jsonPick'
+import { nativeToolResult } from '../helpers/nativeToolResult'
+
+const REMINDER_START = '\n\n<system-reminder>\n'
+const REMINDER_END = '\n</system-reminder>'
+
+/**
+ * Read the output of one tool call from a model request.
+ *
+ * Qoder CLI 1.2.1 can append `<system-reminder>` blocks to a tool result, such as the list of the agent types. They are
+ * context for the model and not output of the tool, so this reader removes the blocks at the end of the result. It keeps
+ * a block that other output follows, because the tool can print such text itself.
+ */
+export function readQoderToolResult(request: MockModelRequestRecord, callId: string): NativeToolOutcome {
+  let text = nativeToolResult(request, callId)
+  while (text.endsWith(REMINDER_END)) {
+    const start = text.lastIndexOf(REMINDER_START)
+    if (start === -1)
+      break
+    text = text.slice(0, start)
+  }
+  return { text }
+}
 
 /** Read the actual native result without assuming that its Worker span equals the call ID. */
 export function qoderNativeToolResult(frames: readonly unknown[], callId: string): { original: Record<string, unknown>, text: string } {

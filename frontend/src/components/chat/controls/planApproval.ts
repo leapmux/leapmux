@@ -57,7 +57,7 @@ export interface PlanApprovalState {
 }
 
 /** Creates shared plan approval state (clear context + permission preset choice). */
-export function createPlanApprovalState(props: Pick<ActionsProps, 'contextUsage' | 'modelContextWindow' | 'agentProvider' | 'presets' | 'answerState'>): PlanApprovalState {
+export function createPlanApprovalState(props: Pick<ActionsProps, 'contextUsage' | 'modelContextWindow' | 'autoCompact' | 'presets' | 'answerState'>): PlanApprovalState {
   // The switch lives in the composer's shared answer record, keyed by the id
   // that `planApprovalSwitches` below renders it under; the permission pill
   // choice is stored the same way under its own group id. See
@@ -66,7 +66,7 @@ export function createPlanApprovalState(props: Pick<ActionsProps, 'contextUsage'
   const permissionChoice = createPermissionPresetChoice(props, () => PLAN_APPROVAL_PERMISSION_CHOICE)
   const { checked: clearContext, set: setClearContext } = clear
   const contextPct = createMemo(() => {
-    const pct = computePercentage(props.contextUsage, props.modelContextWindow, props.agentProvider)
+    const pct = computePercentage(props.contextUsage, props.modelContextWindow, props.autoCompact)
     return pct !== null
       ? Math.round(pct)
       : null

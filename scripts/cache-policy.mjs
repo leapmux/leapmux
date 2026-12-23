@@ -92,8 +92,8 @@ function spinnersClone(env) {
   return join(homeDir(env), '.cache', 'awesome-claude-spinners')
 }
 
-function pricingCatalogCache(env) {
-  return join(homeDir(env), '.cache', 'leapmux-pricing-catalog')
+function modelCatalogCache(env) {
+  return join(homeDir(env), '.cache', 'leapmux-model-catalog')
 }
 
 function dockerArch(env) {
@@ -140,7 +140,7 @@ const activeRoots = {
   // jobs: .github/actions/install-test-browser reads it from this resolver.
   testBrowser: env => join(requireEnv(env, 'RUNNER_TEMP'), 'chrome-for-testing'),
   spinnersSubtree: env => join(spinnersClone(env), 'spinners'),
-  pricingCatalogSubtree: env => join(pricingCatalogCache(env), 'sources'),
+  modelCatalogSubtree: env => join(modelCatalogCache(env), 'sources'),
   renovateRe2Node: (env, workspace) => join(workspaceRoot(env, workspace), '.github', 'renovate', 'node_modules', 're2', 'build', 'Release', 're2.node'),
   renovateTaskChecksum: (env, workspace) => join(workspaceRoot(env, workspace), '.task', 'checksum', 'build-renovate-re2'),
   renovateTaskRecord: (env, workspace) => join(workspaceRoot(env, workspace), '.task', 'artifacts', taskArtifactRecordName('build-renovate-re2')),
@@ -175,7 +175,7 @@ const prefixBuilders = {
   'cli-tools': osArchPrefix('cli-tools'),
   'chrome-for-testing': osArchPrefix('chrome-for-testing'),
   'spinners': osPrefix('spinners'),
-  'pricing-catalog': osPrefix('pricing-catalog'),
+  'model-catalog': osPrefix('model-catalog'),
   'renovate-re2': env => `renovate-re2-${CACHE_SNAPSHOT_VERSION}-${requireEnv(env, 'RUNNER_OS')}-${requireEnv(env, 'RUNNER_ARCH')}-${requireEnv(env, 'CACHE_IMAGE')}-node24-bun${requireEnv(env, 'BUN_VERSION')}-task${requireEnv(env, 'TASK_VERSION')}-`,
 }
 
@@ -588,14 +588,14 @@ const CACHE_POLICIES = {
       },
     ],
   },
-  'pricing-catalog': {
-    kind: 'pricing-catalog',
+  'model-catalog': {
+    kind: 'model-catalog',
     category: 'tool',
-    description: 'The upstream LiteLLM model pricing JSON cached weekly by `task generate-pricing-catalog`.',
+    description: 'The upstream model data of five projects, cached weekly by `task generate-model-catalog`.',
     population: POPULATION_ACTIVATE_THEN_PRODUCE,
     trim: TRIM_NONE,
     writerScope: WRITER_SCOPE_ANY,
-    writers: 'Every job after `task generate-pricing-catalog` completes.',
+    writers: 'Every job after `task generate-model-catalog` completes.',
     keyedByWeek: true,
     hashSegment: 'none',
     fallback: 'none',
@@ -607,7 +607,7 @@ const CACHE_POLICIES = {
         requiredNonEmpty: true,
         mode: 'merge',
         clearOnWriterMiss: true,
-        active: activeRoots.pricingCatalogSubtree,
+        active: activeRoots.modelCatalogSubtree,
       },
     ],
   },

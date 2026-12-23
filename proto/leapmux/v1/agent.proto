@@ -613,6 +613,10 @@ message AvailableOption {
   // the worker settles the axes either way -- this only lets the UI describe what the
   // worker is about to do.
   repeated OptionSideEffect clears = 6;
+  // True when context_window comes from the model catalog of the Worker, because
+  // the agent states no window for the model. A percentage that the agent reports
+  // can then contradict it.
+  bool context_window_estimated = 7;
 }
 
 // OptionSideEffect identifies one option value that another option's selection settles.

@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 835f530f07a065c0965707201579176dea8e8bcb
+source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -34,7 +34,7 @@ Le texte et les fichiers d’un même message peuvent représenter au maximum 10
 
 Certains agents, comme Codex, ne peuvent pas recevoir de PDF. Pour ces agents, LeapMux enregistre le PDF sur la machine de l’agent et communique le chemin à l’agent. L’agent ouvre ensuite le fichier avec ses propres outils, et il peut vous demander une autorisation.
 
-LeapMux enregistre le fichier dans `.leapmux/uploads/pdfs/`, à la racine du worktree Git. En dehors de Git, il utilise le répertoire de travail de l’agent.
+LeapMux enregistre le fichier dans `.leapmux/uploads/`, à la racine du worktree Git. En dehors de Git, il utilise le répertoire de travail de l’agent.
 
 - Les autres programmes du même compte du système d’exploitation peuvent lire le fichier.
 - LeapMux essaie d’exclure ce dossier du suivi de Git. Vérifiez ce que vous indexez avant de créer un commit.
@@ -90,7 +90,7 @@ La barre d’état située sous le composer affiche la branche, le modèle, le n
 
 La plupart des modifications s’appliquent immédiatement. Pour quelques paramètres, LeapMux redémarre le programme de l’agent, et la conversation continue.
 
-Dans le menu **+**, **Agent Info** affiche la session, le taux de remplissage du contexte et les limites d’utilisation que l’agent indique.
+Dans le menu **+**, **Agent Info** affiche la session et le taux de remplissage du contexte. Avec Claude Code, 100 % correspond à la taille à laquelle il compacte le contexte, et non à toute la fenêtre de contexte. Lorsque l’agent les indique, **Agent Info** affiche aussi les limites d’utilisation et le coût de la session.
 
 La page [Autorisations et approbations](/docs/agents/permissions/) décrit le mode, **Smart permissions** et **Bypass permissions**.
 

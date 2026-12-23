@@ -1,25 +1,17 @@
 package usage
 
 import (
-	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"math/bits"
-	"regexp"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 )
-
-//go:embed generated/pricing_catalog.json
-var embeddedPricingCatalogJSON []byte
-
-//go:embed pricing_catalog_baseline.json
-var embeddedBaselinePricingCatalogJSON []byte
 
 const (
 	tokensPerMillion = 1_000_000
@@ -31,9 +23,6 @@ var (
 	ErrInvalidPriceOverride = errors.New("invalid usage price override")
 	// ErrPriceOverrideAliasCycle indicates an alias override that forms a cycle.
 	ErrPriceOverrideAliasCycle = errors.New("usage price override alias forms a cycle")
-
-	datedSuffixPattern = regexp.MustCompile(`(?i)(?:[-@](?:20\d{6}|20\d{2}-\d{2}-\d{2})|[-:]latest)$`)
-	bracketTagPattern  = regexp.MustCompile(`\[[^\]]+\]$`)
 )
 
 // TokenBuckets holds the five mutually exclusive additive token counts.
@@ -56,141 +45,148 @@ func (b TokenBuckets) Total() int64 {
 	)
 }
 
-// ModelRates holds per-1M-token prices in integer micro-USD (1 USD = 1_000_000 micros).
-type ModelRates struct {
-	InputUSDPerMtokMicros      int64 `json:"inputUsdPerMtokMicros"`
-	CacheReadUSDPerMtokMicros  int64 `json:"cacheReadUsdPerMtokMicros"`
-	CacheWriteUSDPerMtokMicros int64 `json:"cacheWriteUsdPerMtokMicros"`
-	OutputUSDPerMtokMicros     int64 `json:"outputUsdPerMtokMicros"`
-	ReasoningUSDPerMtokMicros  int64 `json:"reasoningUsdPerMtokMicros"`
-}
-
 // PriceOverride represents one user-configured model override or alias mapping.
 type PriceOverride struct {
 	ModelPattern string
 	AliasTarget  string
-	Rates        ModelRates
+	Rates        modelcatalog.Rates
 }
 
-// PricingCatalog mirrors pricing_catalog_baseline.json and generated/pricing_catalog.json.
-type PricingCatalog struct {
-	Version   string                `json:"version"`
-	Source    string                `json:"source"`
-	UpdatedAt string                `json:"updatedAt"`
-	Models    map[string]ModelRates `json:"models"`
-	Aliases   map[string]string     `json:"aliases"`
+// PricedUsage is the usage whose price a PricingResolver estimates.
+type PricedUsage struct {
+	Provider       leapmuxv1.AgentProvider
+	ModelID        string
+	ServingModelID string
+	// Day is the UTC day of the usage, because a price can change.
+	Day    modelcatalog.Day
+	Tokens TokenBuckets
 }
 
-// PricingResolver resolves offline model pricing and cache-savings estimates
-// without network access.
+// PricingResolver estimates the cost of usage from one version of the model catalog and one set of overrides. A query
+// makes one for all of its rows, so a new catalog never changes the prices in the middle of an answer.
 type PricingResolver struct {
-	version string
-	models  map[string]ModelRates
-	aliases map[string]string
+	catalog *modelcatalog.Catalog
+	// sellerOf returns the catalog provider that an agent buys its models from. See agent.Registration.ModelCatalogProvider.
+	sellerOf  func(leapmuxv1.AgentProvider) string
+	overrides map[string]PriceOverride
+	// found holds each answer of lookupModel. A long period has many rows and few models.
+	found map[modelOnDay]modelPrice
 }
 
-// NewDefaultPricingResolver constructs a PricingResolver from the embedded catalog.
-func NewDefaultPricingResolver() (*PricingResolver, error) {
-	return NewPricingResolverFromJSON(embeddedPricingCatalogJSON)
+type modelOnDay struct {
+	provider leapmuxv1.AgentProvider
+	name     string
+	day      modelcatalog.Day
 }
 
-// NewPricingResolverFromJSON parses raw catalog JSON into a PricingResolver.
-func NewPricingResolverFromJSON(raw []byte) (*PricingResolver, error) {
-	var cat PricingCatalog
-	if err := json.Unmarshal(raw, &cat); err != nil {
-		return nil, fmt.Errorf("parse pricing catalog: %w", err)
-	}
-	models := make(map[string]ModelRates, len(cat.Models))
-	for k, v := range cat.Models {
-		key := normalizeModelKey(k)
-		if key != "" {
-			models[key] = v
-		}
-	}
-	aliases := make(map[string]string, len(cat.Aliases))
-	for k, v := range cat.Aliases {
-		key := normalizeModelKey(k)
-		target := normalizeModelKey(v)
-		if key != "" && target != "" {
-			aliases[key] = target
-		}
-	}
+type modelPrice struct {
+	rates  modelcatalog.Rates
+	source leapmuxv1.UsageCostSource
+	ok     bool
+}
+
+// NewPricingResolver returns a PricingResolver for one goroutine.
+func NewPricingResolver(catalog *modelcatalog.Catalog, sellerOf func(leapmuxv1.AgentProvider) string, overrides map[string]PriceOverride) *PricingResolver {
 	return &PricingResolver{
-		version: cat.Version,
-		models:  models,
-		aliases: aliases,
-	}, nil
-}
-
-// Version returns the embedded pricing catalog version string.
-func (r *PricingResolver) Version() string {
-	if r == nil {
-		return ""
+		catalog:   catalog,
+		sellerOf:  sellerOf,
+		overrides: normalizeOverridesMap(overrides),
+		found:     make(map[modelOnDay]modelPrice),
 	}
-	return r.version
 }
 
-// Resolve computes the estimated USD cost (in micro-USD), cost source, and
-// estimated cache savings (in micro-USD) for tokens under modelID (falling back
-// to servingModelID). Returns (0, USAGE_COST_SOURCE_UNPRICED, 0) when unpriced.
-func (r *PricingResolver) Resolve(
-	modelID, servingModelID string,
-	tokens TokenBuckets,
-	overrides map[string]PriceOverride,
-) (int64, leapmuxv1.UsageCostSource, int64) {
-	return r.resolveWithNormalized(modelID, servingModelID, tokens, normalizeOverridesMap(overrides))
-}
-
-func (r *PricingResolver) resolveWithNormalized(
-	modelID, servingModelID string,
-	tokens TokenBuckets,
-	normalizedOverrides map[string]PriceOverride,
-) (int64, leapmuxv1.UsageCostSource, int64) {
-	if r == nil {
+// Resolve computes the estimated USD cost (in micro-USD), the cost source, and the estimated cache savings (in
+// micro-USD) of a usage. It looks for the model, and then for the serving model. Without a price, it returns
+// (0, USAGE_COST_SOURCE_UNPRICED, 0).
+func (r *PricingResolver) Resolve(u PricedUsage) (int64, leapmuxv1.UsageCostSource, int64) {
+	price := r.lookup(u)
+	if !price.ok {
 		return 0, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, 0
 	}
-	rates, source, ok := r.lookupModel(modelID, normalizedOverrides)
-	if !ok && servingModelID != "" && normalizeModelKey(servingModelID) != normalizeModelKey(modelID) {
-		rates, source, ok = r.lookupModel(servingModelID, normalizedOverrides)
-	}
-	if !ok {
-		return 0, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, 0
-	}
-	cost := computeCostMicros(tokens, rates)
-	savings := computeCacheSavingsMicros(tokens.CacheRead, rates)
-	return cost, source, savings
+	return computeCostMicros(u.Tokens, price.rates), price.source, computeCacheSavingsMicros(u.Tokens.CacheRead, price.rates)
 }
 
-// EstimateCacheSavings estimates micro-USD saved by prompt cache reads for
-// modelID, clamped at >= 0. Returns 0 when modelID is unpriced.
-func (r *PricingResolver) EstimateCacheSavings(
-	modelID string,
-	cacheReadTokens int64,
-	overrides map[string]PriceOverride,
-) int64 {
-	return r.estimateCacheSavingsWithNormalized(modelID, cacheReadTokens, normalizeOverridesMap(overrides))
+// settle returns the cost to report for a stored usage: the stored cost when the agent or its provider stated it, and
+// otherwise an estimate. It also returns how many of the tokens have a price.
+func (r *PricingResolver) settle(u PricedUsage, storedSource leapmuxv1.UsageCostSource, storedCostMicros int64) (costMicros int64, source leapmuxv1.UsageCostSource, cacheSavings, pricedTokens int64) {
+	costMicros, source, cacheSavings = r.Resolve(u)
+	if IsAuthoritativeCostSource(storedSource) {
+		costMicros, source = storedCostMicros, storedSource
+	}
+	if source != leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED && source != leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CREDITS_ONLY {
+		pricedTokens = u.Tokens.Total()
+	}
+	return costMicros, source, cacheSavings, pricedTokens
 }
 
-func (r *PricingResolver) estimateCacheSavingsWithNormalized(
-	modelID string,
-	cacheReadTokens int64,
-	normalizedOverrides map[string]PriceOverride,
-) int64 {
-	if r == nil || cacheReadTokens <= 0 {
-		return 0
+func (r *PricingResolver) lookup(u PricedUsage) modelPrice {
+	for _, name := range []string{u.ModelID, u.ServingModelID} {
+		key := modelOnDay{provider: u.Provider, name: name, day: u.Day}
+		price, known := r.found[key]
+		if !known {
+			price.rates, price.source, price.ok = r.lookupModel(u.Provider, name, u.Day)
+			r.found[key] = price
+		}
+		if price.ok {
+			return price
+		}
 	}
-	rates, _, ok := r.lookupModel(modelID, normalizedOverrides)
-	if !ok {
-		return 0
+	return modelPrice{}
+}
+
+// lookupModel finds the rates of a reported model name. An override with an alias starts the search again with the
+// target of the alias.
+func (r *PricingResolver) lookupModel(provider leapmuxv1.AgentProvider, name string, day modelcatalog.Day) (modelcatalog.Rates, leapmuxv1.UsageCostSource, bool) {
+	source := leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CATALOG_ESTIMATE
+	for range maxAliasHopDepth + 1 {
+		override, rates, ok := r.lookupHop(provider, name, day)
+		switch {
+		case override == nil:
+			return rates, source, ok
+		case override.AliasTarget == "":
+			return override.Rates, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE, true
+		}
+		name = override.AliasTarget
+		source = leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE
 	}
-	return computeCacheSavingsMicros(cacheReadTokens, rates)
+	return modelcatalog.Rates{}, source, false
+}
+
+// lookupHop returns the override of a name, or else the rates of the catalog.
+//
+// An override of any name of the model applies: with an override of claude-opus-5-6, an agent that reports opus has it
+// also.
+func (r *PricingResolver) lookupHop(provider leapmuxv1.AgentProvider, name string, day modelcatalog.Day) (*PriceOverride, modelcatalog.Rates, bool) {
+	seller := r.sellerOf(provider)
+	if override := r.firstOverride(r.catalog.Forms(seller, name)...); override != nil {
+		return override, modelcatalog.Rates{}, false
+	}
+	for _, key := range r.catalog.Match(seller, name) {
+		_, id, _ := strings.Cut(key, "/")
+		if override := r.firstOverride(key, id); override != nil {
+			return override, modelcatalog.Rates{}, false
+		}
+		if rates, ok := r.catalog.Rates(key, day); ok {
+			return nil, rates, true
+		}
+	}
+	return nil, modelcatalog.Rates{}, false
+}
+
+func (r *PricingResolver) firstOverride(names ...string) *PriceOverride {
+	for _, name := range names {
+		if override, ok := r.overrides[name]; ok {
+			return &override
+		}
+	}
+	return nil
 }
 
 // ValidateAliasCycle validates that setting modelPattern -> aliasTarget does not
 // introduce a self-alias, cycle, or hop chain exceeding maxAliasHopDepth.
 func ValidateAliasCycle(modelPattern, aliasTarget string, existing map[string]PriceOverride) error {
-	src := normalizeModelKey(modelPattern)
-	dst := normalizeModelKey(aliasTarget)
+	src := modelcatalog.NormalizeKey(modelPattern)
+	dst := modelcatalog.NormalizeKey(aliasTarget)
 	if src == "" {
 		return fmt.Errorf("%w: model_pattern must not be empty", ErrInvalidPriceOverride)
 	}
@@ -225,164 +221,29 @@ func ValidateAliasCycle(modelPattern, aliasTarget string, existing map[string]Pr
 	return fmt.Errorf("%w: alias chain from %q exceeds maximum hop depth %d", ErrPriceOverrideAliasCycle, modelPattern, maxAliasHopDepth)
 }
 
-func (r *PricingResolver) lookupModel(
-	rawModel string,
-	overrides map[string]PriceOverride,
-) (ModelRates, leapmuxv1.UsageCostSource, bool) {
-	norm := normalizeModelKey(rawModel)
-	if norm == "" {
-		return ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, false
-	}
-	return r.resolveCandidate(norm, overrides)
-}
-
-func (r *PricingResolver) resolveCandidate(
-	startKey string,
-	overrides map[string]PriceOverride,
-) (ModelRates, leapmuxv1.UsageCostSource, bool) {
-	curr := startKey
-	usedOverride := false
-	visited := make(map[string]struct{}, maxAliasHopDepth+1)
-
-	for hop := 0; hop <= maxAliasHopDepth; hop++ {
-		if curr == "" {
-			return ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, false
-		}
-		if _, seen := visited[curr]; seen {
-			return ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, false
-		}
-		visited[curr] = struct{}{}
-
-		candidates := candidateModelKeys(curr)
-		if next, rates, src, matched, follow := r.matchHopCandidates(candidates, overrides, usedOverride); matched {
-			return rates, src, true
-		} else if follow {
-			if src == leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE {
-				usedOverride = true
-			}
-			curr = next
-			continue
-		}
-		return ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, false
-	}
-
-	return ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, false
-}
-
-func (r *PricingResolver) matchHopCandidates(
-	candidates []string,
-	overrides map[string]PriceOverride,
-	usedOverride bool,
-) (nextTarget string, rates ModelRates, source leapmuxv1.UsageCostSource, matched bool, follow bool) {
-	for _, key := range candidates {
-		if ov, ok := overrides[key]; ok {
-			if ov.AliasTarget != "" {
-				return ov.AliasTarget, ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE, false, true
-			}
-			return "", ov.Rates, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE, true, false
-		}
-	}
-	for _, key := range candidates {
-		if m, ok := r.models[key]; ok {
-			src := leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CATALOG_ESTIMATE
-			if usedOverride {
-				src = leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE
-			}
-			return "", m, src, true, false
-		}
-	}
-	for _, key := range candidates {
-		if target, ok := r.aliases[key]; ok {
-			return target, ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNSPECIFIED, false, true
-		}
-	}
-	return "", ModelRates{}, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, false, false
-}
-
 func normalizeOverridesMap(overrides map[string]PriceOverride) map[string]PriceOverride {
 	if len(overrides) == 0 {
 		return nil
 	}
 	out := make(map[string]PriceOverride, len(overrides))
 	for k, v := range overrides {
-		key := normalizeModelKey(v.ModelPattern)
+		key := modelcatalog.NormalizeKey(v.ModelPattern)
 		if key == "" {
-			key = normalizeModelKey(k)
+			key = modelcatalog.NormalizeKey(k)
 		}
 		if key == "" {
 			continue
 		}
 		out[key] = PriceOverride{
 			ModelPattern: key,
-			AliasTarget:  normalizeModelKey(v.AliasTarget),
+			AliasTarget:  modelcatalog.NormalizeKey(v.AliasTarget),
 			Rates:        v.Rates,
 		}
 	}
 	return out
 }
 
-func normalizeModelKey(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
-}
-
-func candidateModelKeys(raw string) []string {
-	norm := normalizeModelKey(raw)
-	if norm == "" {
-		return nil
-	}
-	var out []string
-	add := func(s string) {
-		s = normalizeModelKey(s)
-		if s == "" {
-			return
-		}
-		for _, existing := range out {
-			if existing == s {
-				return
-			}
-		}
-		out = append(out, s)
-	}
-	addWithSuffixStrips := func(s string) {
-		add(s)
-		for range 3 {
-			next := s
-			if strings.HasSuffix(next, "]") {
-				next = bracketTagPattern.ReplaceAllString(next, "")
-			}
-			if next == s && strings.ContainsAny(next, "-@:") {
-				next = datedSuffixPattern.ReplaceAllString(next, "")
-			}
-			if next == s {
-				break
-			}
-			add(next)
-			s = next
-		}
-	}
-
-	addWithSuffixStrips(norm)
-
-	// Strip provider prefix (everything before the last '/'), composing with ':' prefix strip.
-	if idx := strings.LastIndex(norm, "/"); idx >= 0 && idx+1 < len(norm) {
-		noSlash := norm[idx+1:]
-		addWithSuffixStrips(noSlash)
-		if cidx := strings.LastIndex(noSlash, ":"); cidx >= 0 && cidx+1 < len(noSlash) {
-			addWithSuffixStrips(noSlash[cidx+1:])
-		}
-	}
-	// Strip colon-delimited provider/tier prefix if present (e.g. "anthropic:claude-sonnet-4-6").
-	if idx := strings.Index(norm, ":"); idx >= 0 && idx+1 < len(norm) {
-		noColon := norm[idx+1:]
-		addWithSuffixStrips(noColon)
-		if sidx := strings.LastIndex(noColon, "/"); sidx >= 0 && sidx+1 < len(noColon) {
-			addWithSuffixStrips(noColon[sidx+1:])
-		}
-	}
-	return out
-}
-
-func computeCostMicros(tokens TokenBuckets, rates ModelRates) int64 {
+func computeCostMicros(tokens TokenBuckets, rates modelcatalog.Rates) int64 {
 	return agent.SaturatingAddInt64(
 		mulDivRoundHalfUp(max(0, tokens.UncachedInput), max(0, rates.InputUSDPerMtokMicros), tokensPerMillion),
 		mulDivRoundHalfUp(max(0, tokens.CacheRead), max(0, rates.CacheReadUSDPerMtokMicros), tokensPerMillion),
@@ -392,7 +253,7 @@ func computeCostMicros(tokens TokenBuckets, rates ModelRates) int64 {
 	)
 }
 
-func computeCacheSavingsMicros(cacheReadTokens int64, rates ModelRates) int64 {
+func computeCacheSavingsMicros(cacheReadTokens int64, rates modelcatalog.Rates) int64 {
 	if cacheReadTokens <= 0 {
 		return 0
 	}

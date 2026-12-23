@@ -1825,6 +1825,36 @@ describe('wireSessionInfoToUpdates', () => {
     })
   })
 
+  it.each([
+    {
+      title: 'the window and the threshold',
+      wire: { window: 400_000, threshold: 367_000 },
+      update: { window: 400_000, threshold: 367_000 },
+    },
+    {
+      title: 'a window without a threshold',
+      wire: { window: 1_000_000 },
+      update: { window: 1_000_000 },
+    },
+    { title: 'an empty object, which withdraws the limits', wire: {}, update: {} },
+    {
+      title: 'no value that is not a positive count',
+      wire: { window: 0, threshold: -1 },
+      update: {},
+    },
+    {
+      title: 'no value of another type',
+      wire: { window: '400000', threshold: null },
+      update: {},
+    },
+  ])('reads $title from auto_compact', ({ wire, update }) => {
+    expect(wireSessionInfoToUpdates({ auto_compact: wire })).toEqual({ autoCompact: update })
+  })
+
+  it.each([null, 400_000, 'off', []])('ignores an unreadable auto_compact value: %j', (value) => {
+    expect(wireSessionInfoToUpdates({ auto_compact: value })).toEqual({})
+  })
+
   it('returns an empty object for undefined or empty payloads', () => {
     expect(wireSessionInfoToUpdates(undefined)).toEqual({})
     expect(wireSessionInfoToUpdates({})).toEqual({})

@@ -21,9 +21,10 @@ import (
 // text as it does in JSON. A list of structs prints as a table. When the
 // element type tags any field with `table:"HEADER"`, the table shows exactly
 // the tagged fields, in field order. `table:"HEADER,short"` prints the first
-// shortIDLength characters of the value, `table:"HEADER,state"` styles the
-// cell through StateClassifier, and `table:"HEADER,dim"` dims the column on
-// interactive terminals.
+// shortIDLength characters of the value, or of each item of a list,
+// `table:"HEADER,state"` styles the cell through StateClassifier, and
+// `table:"HEADER,dim"` dims the column on interactive terminals. A field that
+// JSON omits (`json:"-"`) has no column, so a `table` tag on it does nothing.
 
 // shortIDLength is the number of characters that a short id prints.
 const shortIDLength = 8

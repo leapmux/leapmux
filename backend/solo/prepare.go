@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -24,6 +25,7 @@ type PreparedConfig struct {
 	hubCfg          *hubconfig.Config
 	encryptionMode  leapmuxv1.EncryptionMode
 	browserSettings browser.Settings
+	modelCatalog    modelcatalog.Settings
 	// role is the containing mode this launch runs as.
 	role lifecycle.Role
 	// dataDir is the canonical containing data root.
@@ -108,6 +110,10 @@ func prepared(cfg Config, hubCfg *hubconfig.Config) (*PreparedConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	modelCatalog, err := modelCatalogSettingsFromExtras(hubCfg)
+	if err != nil {
+		return nil, err
+	}
 	canonical, err := lifecycle.CanonicalDir(hubCfg.DataDir)
 	if err != nil {
 		return nil, err
@@ -116,6 +122,7 @@ func prepared(cfg Config, hubCfg *hubconfig.Config) (*PreparedConfig, error) {
 		hubCfg:          hubCfg,
 		encryptionMode:  mode,
 		browserSettings: browserSettings,
+		modelCatalog:    modelCatalog,
 		role:            soloRole(cfg.DevMode),
 		dataDir:         canonical,
 		config:          cfg,

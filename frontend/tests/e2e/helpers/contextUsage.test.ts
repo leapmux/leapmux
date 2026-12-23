@@ -180,8 +180,8 @@ describe('parseContextRow', () => {
     expect(parseContextRow('Context0 / 1.0M')).toEqual({ tokens: 0, window: 1_000_000 })
   })
 
-  it('reads the row when the text states a headroom after the percentage', () => {
-    expect(parseContextRow('Context45.0k / 200.0k (23% with 16% headroom)')).toEqual({ tokens: 45_000, window: 200_000 })
+  it('reads the row when the text states a compaction threshold after the percentage', () => {
+    expect(parseContextRow('Context45.0k / 200.0k (27%, compacts at 167.0k)')).toEqual({ tokens: 45_000, window: 200_000 })
   })
 
   it('reads the row of a card whose other rows state digits', () => {

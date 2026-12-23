@@ -1,0 +1,36 @@
+syntax = "proto3";
+package leapmux.v1;
+
+// ModelCatalogStatus describes the model catalog that a Worker uses.
+message ModelCatalogStatus {
+  // Identifies the content of the catalog.
+  string version = 1;
+  // The time when the sources of the catalog were read.
+  string updated_at = 2;
+  // The last time that the server of the catalog answered, or empty before the first answer.
+  string checked_at = 3;
+  // False when the configuration of the Worker forbids the downloads.
+  bool refresh_enabled = 4;
+  // The time from which RefreshModelCatalog checks again, or empty when it can check now.
+  string retry_at = 5;
+  // The failure of the last check, or empty.
+  string last_error = 6;
+}
+
+message GetModelCatalogRequest {
+  // The version that the client already has, or empty.
+  string known_version = 1;
+}
+
+message GetModelCatalogResponse {
+  ModelCatalogStatus status = 1;
+  // The catalog as gzip-compressed JSON (scripts/model-catalog.schema.json). It is empty when the client has this version.
+  bytes catalog_json_gzip = 2;
+}
+
+message RefreshModelCatalogRequest {}
+
+message RefreshModelCatalogResponse {
+  // A failed check is not an error of the call: status.last_error reports it, and the Worker keeps its catalog.
+  ModelCatalogStatus status = 1;
+}

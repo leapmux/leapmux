@@ -46,7 +46,7 @@ hermesTest('steers the path of a saved image into the same native turn', async (
   })
   await modelScript.waitForSteps(start + 2)
   await waitForAgentIdle(page)
-  const root = join((await currentNativeAgent(native)).workingDir, '.leapmux', 'uploads', 'steer-images')
+  const root = join((await currentNativeAgent(native)).workingDir, '.leapmux', 'uploads')
   const batches = readdirSync(root)
   expect(batches).toHaveLength(1)
   const path = join(root, batches[0]!, 'hermes-steer.png')

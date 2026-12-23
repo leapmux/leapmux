@@ -211,6 +211,12 @@ export interface ProviderSessionCapability {
   contextUsageFromMessage?: (parsed: ParsedMessageContent) => ContextUsageInfo | null
 
   /**
+   * True when the `total_cost_usd` of this provider's results is a constant and not a cost. Qoder bills in credits and
+   * always writes 0, which would read as a session that costs nothing.
+   */
+  resultCostIsConstant?: true
+
+  /**
    * Read a native compaction boundary, or null for another frame.
    * This runs with contextUsageFromMessage before row extraction and rendering.
    * The same provider parser supplies the notification and context meter.
@@ -219,14 +225,6 @@ export interface ProviderSessionCapability {
    * Without a valid post-compaction count, the context meter retains its last usage until a later usage report updates it.
    */
   compactionBoundaryFromMessage?: (parsed: ParsedMessageContent) => CompactionDetails | null
-
-  /**
-   * Fraction of the context window (as a percentage, e.g. 16.5) this provider
-   * reserves as an autocompact buffer, subtracted from usable capacity when
-   * computing the context-usage percentage. Omit (treated as 0) for providers
-   * with no reserved headroom. Claude Code reserves a buffer.
-   */
-  contextBufferPct?: number
 
   /**
    * True when this provider's displayed session handle (`resumeHandle` when

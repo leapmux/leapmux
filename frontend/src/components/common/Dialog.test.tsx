@@ -340,6 +340,26 @@ describe('dialog', () => {
     expect(real).toHaveBeenCalled()
   })
 
+  it('leaves an Enter inside a popover to the popover', () => {
+    // The search field of a SelectMenu selects a row on Enter. Solid delegates its handler to the document, so this
+    // dialog sees the key first, and nothing marks it as handled yet.
+    const submitHandler = vi.fn((event: Event) => event.preventDefault())
+    const { container } = render(() => (
+      <Dialog title="Test" onClose={() => {}}>
+        <form onSubmit={submitHandler}>
+          <div popover="auto"><input data-testid="search" /></div>
+          <input data-testid="field" />
+          <button type="submit">Submit</button>
+        </form>
+      </Dialog>
+    ))
+    const enter = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    enter('search')
+    expect(submitHandler).not.toHaveBeenCalled()
+    enter('field')
+    expect(submitHandler).toHaveBeenCalledOnce()
+  })
+
   it('does not trigger submit on Enter when submit button is disabled', () => {
     const onClose = vi.fn()
     const onSubmit = vi.fn((e: Event) => e.preventDefault())

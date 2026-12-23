@@ -3,7 +3,7 @@ title: "사용량과 한도"
 description: "에이전트 구독 한도가 얼마나 남았는지, 에이전트가 토큰을 얼마나 사용했는지, API 가격으로 비용이 얼마인지 모든 컴퓨터에 걸쳐 한 화면에서 확인하는 방법을 설명합니다."
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage** 화면에서는 두 가지를 확인할 수 있습니다. 구독 한도가 얼마나 남았는지, 그리고 에이전트가 토큰을 얼마나 사용했는지 보여 줍니다. LeapMux에 연결된 모든 컴퓨터의 모든 에이전트가 포함됩니다.
@@ -57,6 +57,8 @@ LeapMux는 에이전트나 그 제공자가 한도를 보고할 때만 한도를
 
 **Sessions**를 선택하고 세션을 클릭하면 그 세션의 턴이 표시됩니다. 각 턴에는 모델, 토큰, 비용이 표시됩니다. 하위 에이전트는 자신을 시작한 턴 아래에 별도의 행으로 표시되며, LeapMux는 하위 에이전트의 토큰을 두 번 계산하지 않습니다.
 
+Hermes는 세션의 모델별 합계만 저장합니다. 따라서 Hermes 세션에는 턴 대신 이 합계가 표시되며, LeapMux는 이를 첫 요청이 있었던 날의 사용량으로 집계합니다.
+
 채팅에서 턴의 위치로 이동하려면 **Jump**를, 하위 에이전트의 탭을 열려면 **Open Child**를 클릭하세요.
 
 {{< screenshot src="usage-sessions" alt="Sessions 모드의 Usage 탭. 펼친 세션 하나에 턴 네 개가 모델, 토큰, 비용, Jump 버튼과 함께 표시됩니다." caption="Live tab은 열린 탭이 있는 세션을 나타냅니다. External은 LeapMux 밖의 세션이나 이미 닫은 탭의 세션을 나타냅니다." >}}
@@ -79,9 +81,11 @@ LeapMux는 이 파일을 읽기만 합니다. 답을 바꾸려면 **Preferences 
 
 1. 에이전트가 보고하는 비용입니다.
 2. 모델에 대해 직접 정한 가격입니다.
-3. LeapMux에 들어 있는 가격표입니다. 가격표는 각 릴리스에 포함되므로, LeapMux는 이를 위해 네트워크 요청을 보내지 않습니다.
+3. LeapMux의 가격표입니다. 턴을 실행한 날에 적용되던 가격을 사용합니다.
 
 가격이 없는 모델에는 **Plan quota**가 표시됩니다. 가격을 추가하려면 **Breakdown** 표에서 모델 옆의 **Set Price**를 클릭하세요.
+
+각 컴퓨터는 하루에 한 번 leapmux.dev에서 최신 가격표를 다운로드합니다. 지금 바로 다운로드하려면 **Set Price**를 클릭한 다음 **Check for New Prices**를 클릭하세요. [다운로드 기능을 끌 수도 있습니다](/docs/self-hosting/configuration-reference/#model-catalog-options). 그러면 컴퓨터에 설치된 LeapMux 버전에 포함된 가격을 사용합니다.
 
 ## 이름 숨기기와 데이터 내보내기 {#hide-names-and-export-the-data}
 
@@ -97,6 +101,7 @@ LeapMux는 이 파일을 읽기만 합니다. 답을 바꾸려면 **Preferences 
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

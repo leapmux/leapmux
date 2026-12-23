@@ -1136,7 +1136,7 @@ describe('validateCodingAgentMatrix', () => {
         'qoder-cli',
         'zcode',
       ])
-      expect(counts).toEqual({ 'supported': 719, 'agent-limit': 166, 'leapmux-limit': 0 })
+      expect(counts).toEqual({ 'supported': 726, 'agent-limit': 174, 'leapmux-limit': 0 })
       const singleRoot = new Set(['grok-build', 'hermes', 'pi'])
       for (const { id } of checklist.providerGroups.flat()) {
         expect(checklist.cells['agent-directories'][id]).toMatchObject({
@@ -1186,7 +1186,7 @@ describe('validateCodingAgentMatrix', () => {
     it('records the complete Devin audit and its native limits', () => {
       const { checklist } = readCodingAgentMatrix()
       const cells = Object.entries(checklist.cells).map(([feature, row]) => [feature, row.devin])
-      expect(cells).toHaveLength(59)
+      expect(cells).toHaveLength(60)
       for (const [feature, cell] of cells) {
         expect(cell).toMatchObject({ verified: true, testStatus: 'passed', spec: `frontend/tests/e2e/devin/${feature}.spec.ts` })
         expect(cell.detailNote).toMatch(/Devin CLI \d+\.\d+\.\d+/)
@@ -1198,6 +1198,7 @@ describe('validateCodingAgentMatrix', () => {
         'extended-thinking',
         'other-binary-attachments',
         'output-style',
+        'reported-cost',
         'secret-requests',
         'send-to-a-subagent',
         'swarm-mode',
@@ -1409,6 +1410,7 @@ describe('validateCodingAgentMatrix', () => {
       ['conversation', 'auto-retry-usage-limit'],
       ['conversation', 'auto-retry-server-error'],
       ['context', 'context-usage'],
+      ['context', 'reported-cost'],
       ['context', 'compaction-notice'],
       ['context', 'manual-compaction'],
       ['context', 'model-context-on-resume'],

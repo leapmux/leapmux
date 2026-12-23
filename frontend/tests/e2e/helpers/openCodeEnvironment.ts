@@ -1,4 +1,5 @@
 import type { McpProbeServer } from './mcpProbeServer'
+import { MOCK_MODEL_PRICE } from './mockModelScript'
 
 /** One model of the mock provider block: its identifier and the name that a model menu shows. */
 export interface OpenCodeModel {
@@ -96,8 +97,14 @@ export function openCodeNativeConfig(provider: OpenCodeProviderOptions, mcpEchoS
                   id,
                   settings: { reasoningEffort: id },
                 })),
+            // Only the model without reasoning has a price.
             cost: [
-              { input: 0, output: 0, cache: {} },
+              {
+                ...(model.reasoning === false
+                  ? MOCK_MODEL_PRICE
+                  : { input: 0, output: 0 }),
+                cache: {},
+              },
             ],
             limit: { context: 128_000, output: 16_000 },
           },

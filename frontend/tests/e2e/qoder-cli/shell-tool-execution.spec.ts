@@ -2,9 +2,8 @@ import { expect } from '@playwright/test'
 import { isObject } from '../../../src/lib/jsonPick'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
-import { currentNativeAgent } from '../helpers/nativeScenario'
+import { currentNativeAgent, nativeToolOutcome } from '../helpers/nativeScenario'
 import { exerciseShellToolExecution, runNativeToolTurn } from '../helpers/nativeToolExecution'
-import { nativeToolResultContent } from '../helpers/nativeToolResult'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { assistantBubbles, railedRows, toolCallRow } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
@@ -65,7 +64,7 @@ qoderTest('keeps two native Bash calls and their different commands and outputs'
     if (!isObject(call.arguments) || typeof call.arguments.command !== 'string' || !call.arguments.command.trim())
       throw new Error('The scripted Qoder Bash call requires a nonempty command.')
     const command = call.arguments.command
-    expect(nativeToolResultContent(request, call.id)).toBe(output)
+    expect((await nativeToolOutcome(native, request, call.id)).text).toBe(output)
     const rows = snapshot.messages.filter(message => message.agentSessionId === current.agentSessionId && message.spanId === call.id)
     expect(rows).toHaveLength(2)
     const originals = rows.map(nativeMessageBody)

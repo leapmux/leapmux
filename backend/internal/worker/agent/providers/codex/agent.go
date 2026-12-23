@@ -79,8 +79,13 @@ type Agent struct {
 	resumingThread atomic.Bool
 
 	// Codex-specific state.
-	threadID           string // from thread/start or thread/resume
-	turnRetrySupported bool   // Confirmed durable paginated start with raw events.
+	threadID string // from thread/start or thread/resume
+	// costThreadID and costMicros hold the last published cost and its thread.
+	// Guarded by Mu.
+	costThreadID       string
+	costMicros         int64
+	costWork           providerkit.CoalescingWork
+	turnRetrySupported bool // Confirmed durable paginated start with raw events.
 	mainTurn           codexMainTurn
 	// authenticationRecoveryRequired retains a confirmed authentication
 	// failure (session.go) on THIS physical process: no later input may reach
@@ -703,12 +708,14 @@ func (a *Agent) interruptMainTurn(threadID, turnID string) (accepted bool, err e
 // Stop stops the process, then retains unfinished model output.
 func (a *Agent) Stop() {
 	a.Process.Stop()
+	a.costWork.CloseAndWait()
 	a.finalizeCodexExit()
 }
 
 // Wait retains unfinished model output after an unexpected process exit.
 func (a *Agent) Wait() error {
 	err := a.Process.Wait()
+	a.costWork.CloseAndWait()
 	a.finalizeCodexExit()
 	return err
 }

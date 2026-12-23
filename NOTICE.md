@@ -727,19 +727,23 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [awesome-claude-spinners (MIT)](#awesome-claude-spinners-mit)
 - [ayu (theme palette) (MIT)](#ayu-theme-palette-mit)
 - [Catppuccin (theme palette) (MIT)](#catppuccin-theme-palette-mit)
+- [catwalk (MIT)](#catwalk-mit)
 - [Dimidium (terminal palette) (Zlib)](#dimidium-terminal-palette-zlib)
 - [Everforest (theme palette) (MIT)](#everforest-theme-palette-mit)
+- [genai-prices (MIT)](#genai-prices-mit)
 - [gruvbox (theme palette) (MIT)](#gruvbox-theme-palette-mit)
 - [Hack 3.3.0 (MIT AND Bitstream-Vera)](#hack-330-mit-and-bitstream-vera)
 - [Inter 4.1 (OFL-1.1)](#inter-41-ofl-11)
 - [iTerm2-Color-Schemes (terminal palettes) (MIT)](#iterm2-color-schemes-terminal-palettes-mit)
 - [litellm (MIT)](#litellm-mit)
+- [models.dev (MIT)](#modelsdev-mit)
 - [Nord (theme palette) (MIT)](#nord-theme-palette-mit)
 - [Nord Light for VS Code (light syntax themes) (MIT)](#nord-light-for-vs-code-light-syntax-themes-mit)
 - [Noto Sans CJK 2.004 (OFL-1.1)](#noto-sans-cjk-2004-ofl-11)
 - [Oh My Pi brand mark (MIT)](#oh-my-pi-brand-mark-mit)
 - [One (theme palette) (MIT)](#one-theme-palette-mit)
 - [pi-mono brand mark (MIT)](#pi-mono-brand-mark-mit)
+- [Portkey Models (MIT)](#portkey-models-mit)
 - [Primer (theme palette) (MIT)](#primer-theme-palette-mit)
 - [Rosé Pine (theme palette) (MIT)](#ros-pine-theme-palette-mit)
 - [simple-icons embedded brand marks (CC0-1.0)](#simple-icons-embedded-brand-marks-cc0-10)
@@ -98516,6 +98520,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### catwalk (MIT)
+
+Source: <https://github.com/charmbracelet/catwalk>
+
+The `generate-model-catalog` task merges the MIT-licensed model data of catwalk into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
+
+```
+MIT License
+
+Copyright (c) 2025 Charmbracelet, Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Dimidium (terminal palette) (Zlib)
 
 Source: <https://github.com/dofuuz/dimidium>
@@ -98552,6 +98586,36 @@ The medium-contrast light and dark hex values behind the Everforest theme in `fr
 MIT License
 
 Copyright (c) 2019 sainnhe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### genai-prices (MIT)
+
+Source: <https://github.com/pydantic/genai-prices>
+
+The `generate-model-catalog` task merges the MIT-licensed model data of genai-prices into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
+
+```
+The MIT License (MIT)
+
+Copyright (c) Pydantic Services Inc. 2025 to present
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -98800,12 +98864,42 @@ The copyright/license for each individual theme belongs to the author of that th
 
 Source: <https://github.com/BerriAI/litellm>
 
-The offline model pricing catalog at `backend/internal/worker/usage/generated/pricing_catalog.json` merges model token prices from LiteLLM's MIT-licensed `model_prices_and_context_window.json` during the `generate-pricing-catalog` task.
+The `generate-model-catalog` task merges the MIT-licensed model data of LiteLLM into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
 
 ```
 MIT License
 
 Copyright (c) 2023 Berri AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### models.dev (MIT)
+
+Source: <https://github.com/anomalyco/models.dev>
+
+The `generate-model-catalog` task merges the MIT-licensed model data of models.dev into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
+
+```
+MIT License
+
+Copyright (c) 2025 models.dev
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -99064,6 +99158,36 @@ is the official pi-mono brand mark provided by the project's author.
 MIT License
 
 Copyright (c) 2025 Mario Zechner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Portkey Models (MIT)
+
+Source: <https://github.com/Portkey-AI/models>
+
+The `generate-model-catalog` task merges the MIT-licensed model data of Portkey Models into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
+
+```
+MIT License
+
+Copyright (c) 2025 Portkey.ai
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

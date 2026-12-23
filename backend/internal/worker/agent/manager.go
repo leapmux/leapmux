@@ -60,6 +60,9 @@ type Manager struct {
 	// read from the configuration. SetStartupConcurrency replaces it.
 	startupSlots chan struct{}
 
+	// contextWindow is the source of SetContextWindowLookup, or nil.
+	contextWindow func(provider leapmuxv1.AgentProvider, model string) int64
+
 	// turnRetries counts the goroutines that run accepted turn retries. StopAll
 	// joins it, and WaitTurnRetriesForTest waits on it in a test. RetryTurn
 	// holds m.mu across its closed check and its Add, so no Add can land once

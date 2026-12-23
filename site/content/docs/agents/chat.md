@@ -37,7 +37,7 @@ The text and the files of one message can have at most 10 MiB together, and at m
 
 Some agents, such as Codex, cannot receive a PDF. For these agents, LeapMux saves the PDF on the machine of the agent and gives the agent the path. The agent then opens the file with its own tools, and it can ask for your permission.
 
-LeapMux saves the file in `.leapmux/uploads/pdfs/` at the root of the Git worktree. Outside Git, it uses the working directory of the agent.
+LeapMux saves the file in `.leapmux/uploads/` at the root of the Git worktree. Outside Git, it uses the working directory of the agent.
 
 - Other programs of the same operating system account can read the file.
 - LeapMux tries to exclude the folder from Git. Check what you stage before you commit.
@@ -97,7 +97,7 @@ The status bar below the composer shows the branch, the model, the effort, and t
 
 Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
 
-**Agent Info** in the **+** menu shows the session, how full the context is, and the usage limits that the agent reports.
+**Agent Info** in the **+** menu shows the session and how full the context is. With Claude Code, 100% is the size at which it compacts the context, and not the whole context window. When the agent reports them, **Agent Info** also shows the usage limits and the cost of the session.
 
 [Permissions and Approvals](/docs/agents/permissions/) explains the mode, **Smart permissions**, and **Bypass permissions**.
 

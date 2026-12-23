@@ -199,6 +199,42 @@ describe('SelectMenu', () => {
       expect(bold?.textContent).toBe('Alpha')
     })
 
+    it('finds the words of a query in any order, also when they are in different texts of an option', () => {
+      renderMenu({
+        filter: true,
+        options: [
+          {
+            value: 'opus',
+            label: 'claude-opus-5-6',
+            searchText: 'Claude Opus 5.6 Anthropic',
+            detail: {
+              text: () => '$4 / $20',
+            },
+          },
+          {
+            value: 'sonnet',
+            label: 'claude-sonnet-5-6',
+            searchText: 'Claude Sonnet 5.6 Anthropic',
+            detail: {
+              text: () => '$2 / $10',
+            },
+          },
+        ],
+      })
+      openMenu(MENU)
+      const rows = (query: string) => {
+        fireEvent.input(screen.getByRole('combobox'), {
+          target: { value: query },
+        })
+        return within(screen.getByTestId(MENU)).queryAllByRole('menuitemradio').map(row => row.getAttribute('data-testid'))
+      }
+      expect(rows('5.6 opus')).toEqual(['loading-menu-option-opus'])
+      expect(screen.getByTestId('loading-menu-option-opus').querySelector('strong')).toHaveTextContent('opus')
+      expect(rows('anthropic $10')).toEqual(['loading-menu-option-sonnet'])
+      expect(rows('claude 5.6')).toHaveLength(2)
+      expect(rows('opus sonnet')).toEqual([])
+    })
+
     it('shows the no-matches message when filter matches nothing', () => {
       renderMenu({ options: many, filter: true })
       fireEvent.input(screen.getByTestId('loading-menu-filter'), {

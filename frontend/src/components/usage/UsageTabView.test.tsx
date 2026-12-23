@@ -99,6 +99,8 @@ function makeMockRpc() {
     refreshUsageQuotas: vi.fn(),
     listUsagePriceOverrides: vi.fn(),
     setUsagePriceOverride: vi.fn(),
+    getModelCatalog: vi.fn(),
+    refreshModelCatalog: vi.fn(),
     getUsageConfig: vi.fn(),
     updateUsageConfig: vi.fn(),
   }
@@ -354,8 +356,9 @@ function setupHarness(opts?: {
           }),
         ]
       : [],
-    catalogVersion: '2026-12',
   }))
+  // The dialog works without the price list. UsagePriceOverrideDialog.test.tsx covers the list.
+  rpc.getModelCatalog.mockRejectedValue(new Error('no price list'))
 
   rpc.setUsagePriceOverride.mockResolvedValue(create(SetUsagePriceOverrideResponseSchema, {
     overrides: [],
@@ -932,7 +935,7 @@ describe('UsageTabView', () => {
     expect(downloadUsageBlobMock.mock.calls[1]?.[1]).toBe('usage-2026-12-21.json')
   })
 
-  it('rejects empty model patterns and negative rates in the price override dialog without sending RPCs', async () => {
+  it('rejects an empty model and negative rates in the price override dialog without sending RPCs', async () => {
     const { rpc, store, workers } = setupHarness()
 
     render(withPreferences(() => (
@@ -954,7 +957,7 @@ describe('UsageTabView', () => {
     })
     fireEvent.click(screen.getByTestId('usage-override-save-btn'))
 
-    expect(screen.getByRole('alert').textContent).toContain('Model pattern is required.')
+    expect(screen.getByRole('alert').textContent).toContain('Model is required.')
     expect(rpc.setUsagePriceOverride).not.toHaveBeenCalled()
 
     fireEvent.input(patternInput, {
@@ -1106,7 +1109,7 @@ describe('UsageTabView', () => {
     expect(updatedCheckboxes[2]?.checked).toBe(true)
   })
 
-  it('uses canonical account filters, explicit unassigned workspace flag, and autocompact-adjusted or hidden burning-tab context percent', async () => {
+  it('uses canonical account filters, explicit unassigned workspace flag, and Worker-computed or hidden burning-tab context percent', async () => {
     const { rpc, store, workers } = setupHarness()
     store.applyLiveActivity('w-imac', create(UsageLiveActivityLevelSchema, {
       burningTabs: [
@@ -1117,9 +1120,20 @@ describe('UsageTabView', () => {
           tokensPerMin: 50_000n,
           contextTokens: 100_000n,
           contextWindow: 200_000n,
-          contextPercent: 50,
+          contextPercent: 59.88,
           cacheHitPercent: 80,
           sessionWindowTokens: 100_000n,
+          activeTurn: true,
+        }),
+        create(UsageBurningTabSchema, {
+          agentId: 'agent-qoder-ctx',
+          title: 'Reported Percent Tab',
+          agentProvider: AgentProvider.QODER,
+          tokensPerMin: 20_000n,
+          contextTokens: 12_040n,
+          contextPercent: 9.375,
+          cacheHitPercent: 0,
+          sessionWindowTokens: 12_040n,
           activeTurn: true,
         }),
         create(UsageBurningTabSchema, {
@@ -1161,11 +1175,13 @@ describe('UsageTabView', () => {
       ])
     })
 
-    // ALTITUDE-6: Limits pane applies Claude's 16.5% autocompact buffer (100k / (200k * 0.835) = 60%)
+    // ALTITUDE-6: Limits pane takes the percent that the Worker computed from the compaction threshold (100k / 167k),
+    // prefers a reported percent to a share of the default window (12,040 / 200k = 6%),
     // and omits Context altogether when no context tokens or percent exist.
     fireEvent.click(screen.getByRole('radio', { name: 'Limits' }))
     await waitFor(() => {
       expect(screen.getByTestId('usage-burning-row-agent-claude-ctx').textContent).toContain('Context 60%')
+      expect(screen.getByTestId('usage-burning-row-agent-qoder-ctx').textContent).toContain('Context 9%')
       expect(screen.getByTestId('usage-burning-row-agent-unknown-ctx').textContent).not.toContain('Context')
     })
   })

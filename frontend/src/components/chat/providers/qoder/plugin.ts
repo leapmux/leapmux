@@ -22,6 +22,7 @@ const qoderPlugin: ProviderPlugin = {
   },
   session: {
     compactionBoundaryFromMessage: qoderCompactionBoundary,
+    resultCostIsConstant: true,
   },
   configuration: {
     triggerModeGroupKey: OPTION_ID_PERMISSION_MODE,

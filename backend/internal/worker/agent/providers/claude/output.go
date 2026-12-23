@@ -82,7 +82,7 @@ var claudeDroppedFrameTypes = map[string]string{
 	"prompt_suggestion": "the launch does not request prompt suggestions",
 	"keep_alive":        "the heartbeat states no content",
 	"auth_status":       "authentication runs outside this session",
-	"autocompact_state": "the frame reports configuration, not a compaction boundary",
+	"autocompact_state": "get_context_usage reports the same configuration (see refreshAutoCompact)",
 	"command_lifecycle": "the command lifecycle supplies no transcript content",
 	"transcript_mirror": "the frame mirrors the native session file",
 	"api_metrics":       "the frame supplies request telemetry",
@@ -1576,8 +1576,9 @@ func (a *Agent) extractAndBroadcastUsage(env *messageEnvelope, msgType string) {
 	snapshot := a.getOrCreateUsageSnapshot()
 	snapshot.reseedWindow(model, contextWindow)
 
-	if msgType == claudeMsgTypeAssistant && env.Message.Usage != nil {
-		u := env.Message.Usage
+	// Claude Code answers a local command, such as /config, with a message of its own that states zero for each count. A
+	// request to a model always has input, so such a message is no reading, and the last one stays valid.
+	if u := env.Message.Usage; msgType == claudeMsgTypeAssistant && u != nil && u.InputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens > 0 {
 		snapshot.mu.Lock()
 		snapshot.InputTokens = u.InputTokens
 		snapshot.OutputTokens = u.OutputTokens

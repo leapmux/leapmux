@@ -101,7 +101,7 @@ describe('the question selection limits', () => {
     render(() => (
       <>
         <ControlRequestContent request={request} answerState={state} />
-        <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />
+        <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />
       </>
     ))
     expect(screen.getByText('Select 2 options if you use options.')).toBeInTheDocument()
@@ -144,7 +144,7 @@ describe('the question selection limits', () => {
       return (
         <>
           <ControlRequestContent request={handling.activeControlRequest()} answerState={state} />
-          <ControlRequestActions request={handling.activeControlRequest()} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
+          <ControlRequestActions request={handling.activeControlRequest()} answerState={state} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
         </>
       )
     })
@@ -195,7 +195,7 @@ describe('the question actions', () => {
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
     const triggerSend = vi.fn()
-    render(() => <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={respond} hasEditorContent={false} onTriggerSend={triggerSend} />)
+    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={triggerSend} />)
     const submit = screen.getByTestId('control-submit-btn')
     if (!canSubmit) {
       expect(submit).toBeDisabled()
@@ -235,7 +235,7 @@ describe('the question actions', () => {
       selections: { 0: selections },
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
-    render(() => <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
+    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(answersOf(questionDecided(respond))).toEqual([
@@ -252,7 +252,7 @@ describe('the question actions', () => {
       customTexts: { 0: 'Three' },
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
-    render(() => <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
+    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(answersOf(questionDecided(respond))).toEqual([
@@ -267,7 +267,7 @@ describe('the question actions', () => {
     const request = askRequest(questionsFor())
     const state = createControlAnswerState()
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
-    render(() => <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
+    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-stop-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(questionDecided(respond)).toMatchObject({ cancelled: true, feedback: 'User stopped', answers: [] })
@@ -295,7 +295,7 @@ describe('the question actions', () => {
       return (
         <>
           <ControlRequestContent request={handling.activeControlRequest()} answerState={state} />
-          <ControlRequestActions request={handling.activeControlRequest()} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
+          <ControlRequestActions request={handling.activeControlRequest()} answerState={state} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
         </>
       )
     })
@@ -332,7 +332,7 @@ describe('the question actions', () => {
       return (
         <>
           <ControlRequestContent request={handling.activeControlRequest()} answerState={state} />
-          <ControlRequestActions request={handling.activeControlRequest()} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
+          <ControlRequestActions request={handling.activeControlRequest()} answerState={state} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
         </>
       )
     })
@@ -393,7 +393,7 @@ describe('a pending request whose answer the Worker refuses', () => {
         return (
           <>
             <ControlRequestContent request={handling.activeControlRequest()} answerState={state} onInterrupt={interrupt} />
-            <ControlRequestActions request={handling.activeControlRequest()} answerState={state} agentProvider={AgentProvider.MUSE_CODE} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
+            <ControlRequestActions request={handling.activeControlRequest()} answerState={state} onDecide={handling.decideFor(request)} hasEditorContent={false} onTriggerSend={vi.fn()} />
           </>
         )
       })
@@ -436,7 +436,7 @@ it.each([
   render(() => (
     <>
       <ControlRequestContent request={request} answerState={answerState} />
-      <ControlRequestActions request={request} answerState={answerState} agentProvider={AgentProvider.CLAUDE_CODE} onDecide={respond} onRecordResponse={record} hasEditorContent={false} onTriggerSend={() => {}} />
+      <ControlRequestActions request={request} answerState={answerState} onDecide={respond} onRecordResponse={record} hasEditorContent={false} onTriggerSend={() => {}} />
     </>
   ))
   expect(screen.getByRole('status')).toHaveTextContent(notice)
@@ -583,7 +583,6 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           permission: { options: [] },
         }}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -603,7 +602,6 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           dialog: { title: 'Pick a branch', variant: 'confirm' },
         }}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -634,7 +632,6 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           dialog: { title: 'Pick a branch', prefill: 'main', variant: 'input' },
         }}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.PI}
         onDecide={onRespond}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -663,7 +660,6 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
           ],
         }}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -711,7 +707,6 @@ describe('ControlRequestBanner reactive request removal', () => {
       <ControlRequestActions
         request={request()}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -752,7 +747,6 @@ describe('ControlRequestBanner reactive request removal', () => {
       <ControlRequestActions
         request={request()}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -778,7 +772,6 @@ describe('ControlRequestBanner reactive request removal', () => {
       <ControlRequestActions
         request={questionRequest()}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -832,7 +825,6 @@ describe('a request whose payload LeapMux cannot read', () => {
         <ControlRequestActions
           request={faulted(fault)}
           answerState={createControlAnswerState()}
-          agentProvider={provider}
           onDecide={vi.fn()}
           hasEditorContent={false}
           onTriggerSend={vi.fn()}
@@ -910,7 +902,7 @@ it('describes what the disabled submit waits for, and drops the description once
   const request = questionRequest()
   const answerState = createControlAnswerState()
   render(() => (
-    <ControlRequestActions request={request} answerState={answerState} agentProvider={AgentProvider.CLAUDE_CODE} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={() => {}} />
+    <ControlRequestActions request={request} answerState={answerState} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={() => {}} />
   ))
   const submit = screen.getByTestId('control-submit-btn')
   expect(submit).toBeDisabled()
@@ -930,7 +922,7 @@ it('describes what the disabled submit waits for, and drops the description once
 it('states no reason while unsaved composer text answers the question', () => {
   const request = questionRequest()
   render(() => (
-    <ControlRequestActions request={request} answerState={createControlAnswerState()} agentProvider={AgentProvider.CLAUDE_CODE} onDecide={vi.fn()} hasEditorContent={true} onTriggerSend={() => {}} />
+    <ControlRequestActions request={request} answerState={createControlAnswerState()} onDecide={vi.fn()} hasEditorContent={true} onTriggerSend={() => {}} />
   ))
   const submit = screen.getByTestId('control-submit-btn')
   expect(submit).toBeEnabled()
@@ -941,7 +933,7 @@ describe('ControlRequestActions', () => {
   /** Render the decision footer of `request` with `state`, as the composer does. */
   function renderActions(request: ControlRequest, state = createControlAnswerState()) {
     render(() => (
-      <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.CLAUDE_CODE} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={vi.fn()} />
+      <ControlRequestActions request={request} answerState={state} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={vi.fn()} />
     ))
     return state
   }
@@ -1008,7 +1000,6 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
             request={handling.activeControlRequest()}
             answerState={state}
             ownClientId="tab-origin"
-            agentProvider={AgentProvider.CLAUDE_CODE}
             onDecide={handling.decideFor(request)}
             onRecordResponse={() => handling.recordResponse(request)}
             hasEditorContent={false}
@@ -1060,7 +1051,6 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
           request={request}
           answerState={state}
           ownClientId="tab-local"
-          agentProvider={AgentProvider.CLAUDE_CODE}
           onDecide={vi.fn()}
           onRecordResponse={record}
           hasEditorContent={false}
@@ -1108,7 +1098,6 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
           request={request}
           answerState={state}
           ownClientId="tab-local"
-          agentProvider={AgentProvider.CLAUDE_CODE}
           onDecide={vi.fn()}
           onRecordResponse={vi.fn()}
           hasEditorContent={false}

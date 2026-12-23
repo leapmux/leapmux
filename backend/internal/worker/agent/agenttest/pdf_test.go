@@ -12,7 +12,7 @@ import (
 func TestCheckPDFPrompt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	file := filepath.Join(dir, ".leapmux", "uploads", "pdfs", "abcd1234abcde", "001.pdf")
+	file := filepath.Join(dir, ".leapmux", "uploads", "abcd1234abcde", "001.pdf")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
 	require.NoError(t, os.WriteFile(file, PDFAttachment().Data, 0o600))
 	path, err := json.Marshal(file)

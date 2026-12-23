@@ -50,6 +50,16 @@ function nextHeldBackRows(
 }
 
 /**
+ * Whether `current` is a newer state of the queue than `snapshot`. A change of the queue raises its revision, and the
+ * Worker numbers its observations of one revision.
+ */
+export function supersedesQueueSnapshot(current: AgentInputQueueSnapshot, snapshot: AgentInputQueueSnapshot): boolean {
+  return current.revision > snapshot.revision
+    || (current.revision === snapshot.revision && current.workerBootId === snapshot.workerBootId
+      && current.observationSequence > snapshot.observationSequence)
+}
+
+/**
  * Create the authoritative queue store. The live-agent check rejects an event
  * that arrives after a local or remote tab close removed its queue entry.
  */
@@ -77,11 +87,8 @@ export function createAgentInputQueueStore(isLiveAgent: (agentId: string) => boo
       if (!isLiveAgent(agentId))
         return false
       const current = state.byAgent[agentId]
-      if (current && (current.revision > snapshot.revision
-        || (current.revision === snapshot.revision && current.workerBootId === snapshot.workerBootId
-          && current.observationSequence > snapshot.observationSequence))) {
+      if (current && supersedesQueueSnapshot(current, snapshot))
         return false
-      }
       const held = nextHeldBackRows(current, state.heldBackByAgent[agentId], snapshot, performance.now())
       // Solid merges object values passed to a path setter. Replace the nodes
       // through a producer so omitted optional fields clear earlier values.

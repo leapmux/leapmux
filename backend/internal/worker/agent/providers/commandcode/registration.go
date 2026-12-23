@@ -34,7 +34,8 @@ func Registration() agent.Registration {
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
 		// The effort tiers belong to the model, and CMD_LOCAL_ONLY empties the
 		// static gateway catalog, so DefaultModels cannot carry this answer.
-		ManagesEffort: true,
+		ManagesEffort:        true,
+		ModelCatalogProvider: "commandcode",
 		PermissionPresets: agent.PermissionPresets{
 			// The native bypass mode applies when the same session resumes in a new process.
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.CommandCodePermissionModeBypass},

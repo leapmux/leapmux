@@ -94,6 +94,9 @@ func (a *Agent) stop(completion agent.MessageCompletion, cause error) {
 	defer close(a.done)
 	a.mu.Lock()
 	a.stopped, a.failure = true, cause
+	if a.usageReread != nil {
+		a.usageReread.Stop()
+	}
 	sessionID, subscriptionID := a.sessionID, a.subscriptionID
 	var submitting []<-chan struct{}
 	for _, sent := range a.submissions {

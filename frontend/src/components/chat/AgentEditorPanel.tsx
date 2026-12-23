@@ -774,7 +774,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     get workerName() { return workerInfoStore.getName(props.agent?.workerId ?? '') },
   })
   const modelContextWindow = createMemo(() =>
-    selectedModelContextWindow(props.agent?.optionGroups, currentModel()) || undefined,
+    selectedModelContextWindow(props.agent?.optionGroups, currentModel())?.tokens,
   )
   const activeDraftKey = createMemo(() => {
     if (!props.agentId)
@@ -858,8 +858,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                 ? { modelContextWindow: ctxWindow }
                 : {}
             })()}
-            {...(props.agent?.agentProvider !== undefined
-              ? { agentProvider: props.agent.agentProvider }
+            {...(props.agentSessionInfo?.autoCompact !== undefined
+              ? { autoCompact: props.agentSessionInfo.autoCompact }
               : {})}
           />
           <Show when={info.urgentRateLimit()}>
@@ -1213,10 +1213,12 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         hasEditorContent={ctrl.editorPurpose() !== 'none' && hasContent()}
                         onTriggerSend={() => { void triggerSend?.() }}
                         editorContentRef={() => editorContentRef}
-                        agentProvider={ctrl.activeControlProvider()}
                         controlSurface={ctrl.activeControlSurface()}
                         {...(props.agentSessionInfo?.contextUsage !== undefined
                           ? { contextUsage: props.agentSessionInfo.contextUsage }
+                          : {})}
+                        {...(props.agentSessionInfo?.autoCompact !== undefined
+                          ? { autoCompact: props.agentSessionInfo.autoCompact }
                           : {})}
                         {...(() => {
                           const presets = permissionPresets()

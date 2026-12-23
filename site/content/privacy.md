@@ -17,10 +17,11 @@ The person or the organization that runs a LeapMux server decides what happens t
 
 ### Requests to other companies
 
-A few features need a server that you do not run. LeapMux contacts it only when you use the feature:
+A few features need a server that you do not run. LeapMux contacts it only when you use the feature, with one exception: each of your machines downloads a list of model prices from leapmux.dev once a day.
 
 | Feature | Who receives a request | When |
 | --- | --- | --- |
+| Model prices | leapmux.dev | Once a day, and when you click **Check for New Prices** in the [Usage view](/docs/agents/usage/#understand-the-cost) |
 | Browser tabs | Google | A machine opens its first browser tab, and the version of Chrome for Testing that LeapMux needs is not installed there yet |
 | SSH hosts | leapmux.dev and GitHub | A remote machine needs a LeapMux program that LeapMux cannot copy from your own machine, for example for another operating system |
 | Command Code and ZCode accounts | The vendor of the agent | You use the agent, or you open the [Usage view](/docs/agents/usage/). LeapMux reads the limits of the account, and gets access tokens for a ZCode plan |
@@ -29,8 +30,11 @@ A few features need a server that you do not run. LeapMux contacts it only when 
 | Sign-in through another service | That service, such as Google or GitHub | The administrator of the server turned it on, and you use it |
 | Bot protection at sign-in | Google or Cloudflare | The administrator of the server turned it on |
 
-LeapMux downloads Chrome for Testing also on a computer that has Chrome, because it does not use your own browser unless you select it. You can turn off the two downloads:
+The request for the model prices contains no data about you, your machine, or your use of LeapMux. Like every web server, leapmux.dev sees the IP address of the machine that asks.
 
+LeapMux downloads Chrome for Testing also on a computer that has Chrome, because it does not use your own browser unless you select it. You can turn off the three downloads:
+
+- **Model prices:** Set the option [`model_catalog_refresh`](/docs/self-hosting/configuration-reference/#model-catalog-options) to `false`.
 - **Browser tabs:** Set the option `browser_download` to `false`. To use another browser, give its path in `browser_executable`. [Browser Support on a Worker](/docs/self-hosting/worker-browser/#set-an-option) shows how to set an option.
 - **SSH hosts:** Install `leapmux` on the remote machine yourself, and set **Binary source** to **Existing** in the [advanced options](/docs/machines/ssh-options/#advanced-options) of the machine. The flag of `leapmux ssh connect` is `--binary-source existing`.
 

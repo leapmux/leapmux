@@ -3,7 +3,7 @@ title: "Enfileirar, agendar e enviar mensagens durante o turno"
 description: "Envie mensagens enquanto um agente trabalha: para o turno em andamento, para a fila ou em um horário agendado. Pause a fila e corrija uma mensagem com falha."
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 Você pode enviar mensagens a um agente enquanto ele trabalha. Esta página explica quando o agente as lê e como mudar isso.
@@ -105,7 +105,7 @@ Estes agentes recebem apenas alguns tipos de arquivo durante um turno. Uma mensa
 - O Claude Code, o Grok Build, o ZCode e o Hermes recebem arquivos de texto e imagens.
 - O Command Code recebe apenas arquivos de texto.
 
-Para o ZCode e o Hermes, o LeapMux salva uma imagem enviada para o turno em andamento em `.leapmux/uploads/steer-images/`, na raiz da worktree do Git, ou, fora do Git, no diretório de trabalho. Em seguida, o agente lê o arquivo.
+Para o ZCode e o Hermes, o LeapMux salva uma imagem enviada para o turno em andamento em `.leapmux/uploads/`, na raiz da worktree do Git, ou, fora do Git, no diretório de trabalho. Em seguida, o agente lê o arquivo.
 
 ### A mensagem mostra Preempt em vez de Steer {#the-message-shows-preempt-and-not-steer}
 

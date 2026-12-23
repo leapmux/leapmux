@@ -5,7 +5,6 @@ import type { ControlRequest } from '~/stores/control.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { base64ToUint8Array } from '~/lib/base64'
 import { DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
@@ -63,12 +62,12 @@ function decided(onDecide: ReturnType<typeof vi.fn<ControlDecisionSender>>, call
 }
 
 /** Both halves of the banner for one request, with a sender that records each decision. */
-function renderBanner(request: ControlRequest, agentProvider: AgentProvider = AgentProvider.DEVIN, onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)) {
+function renderBanner(request: ControlRequest, onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)) {
   const answerState = createControlAnswerState()
   render(() => (
     <>
       <ControlRequestContent request={request} answerState={answerState} />
-      <ControlRequestActions request={request} answerState={answerState} agentProvider={agentProvider} onDecide={onDecide} hasEditorContent={false} onTriggerSend={() => {}} />
+      <ControlRequestActions request={request} answerState={answerState} onDecide={onDecide} hasEditorContent={false} onTriggerSend={() => {}} />
     </>
   ))
   return { onDecide, answerState }
@@ -121,9 +120,8 @@ describe('shared elicitation control', () => {
     expect(decision.content).toEqual({ choice: 'no', count: 0 })
   })
 
-  // The prompt draws the form, so the composer's provider changes nothing.
-  it.each([undefined, AgentProvider.CLAUDE_CODE, AgentProvider.DEVIN])('draws and answers the form when the composer passes the provider %s', async (agentProvider) => {
-    const request = elicitationRequest('early-form', {
+  it('draws the form and answers it with a zero', async () => {
+    const { onDecide } = renderBanner(elicitationRequest('early-form', {
       mode: 'form',
       message: '',
       schema: {
@@ -132,30 +130,7 @@ describe('shared elicitation control', () => {
           count: { type: 'integer', title: 'Count' },
         },
       },
-    }, { agentProvider: AgentProvider.DEVIN })
-    const answerState = createControlAnswerState()
-    const onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue(undefined)
-    render(() => (
-      <>
-        <ControlRequestContent
-          request={request}
-          answerState={answerState}
-          {...(agentProvider === undefined
-            ? {}
-            : { agentProvider })}
-        />
-        <ControlRequestActions
-          request={request}
-          answerState={answerState}
-          {...(agentProvider === undefined
-            ? {}
-            : { agentProvider })}
-          onDecide={onDecide}
-          hasEditorContent={false}
-          onTriggerSend={() => {}}
-        />
-      </>
-    ))
+    }))
     expect(screen.getByTestId('elicitation-form')).toBeVisible()
     fireEvent.input(screen.getByLabelText('Count'), {
       target: { value: '0' },
@@ -320,7 +295,7 @@ describe('shared elicitation control', () => {
         { key: 'session', label: 'Session' },
         { key: 'always', label: 'Always' },
       ],
-    }), AgentProvider.CODEX)
+    }))
     expect(screen.getByText(/sample.py/)).toBeVisible()
     fireEvent.click(screen.getByRole('radio', { name: 'Session' }))
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
@@ -338,7 +313,7 @@ describe('shared elicitation control', () => {
         { key: 'once', label: 'Once' },
         { key: 'always', label: 'Always' },
       ],
-    }), AgentProvider.CODEX)
+    }))
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(onDecide).toHaveBeenCalledOnce())
     expect(decided(onDecide).acceptChoiceKey).toBe('once')
@@ -375,7 +350,6 @@ describe('shared elicitation control', () => {
           schema: { type: 'object', properties: {} },
         })}
         answerState={createControlAnswerState()}
-        agentProvider={AgentProvider.DEVIN}
         onDecide={onDecide}
         hasEditorContent={false}
         onTriggerSend={() => {}}
@@ -417,7 +391,7 @@ describe('a form with a secret field', () => {
       title: 'Confirm saved secret',
       message: 'OpenCode saved PROBE_API_KEY in the global scope.',
       schema: { type: 'object', properties: {}, additionalProperties: false },
-    }), AgentProvider.OPENCODE)
+    }))
     answerState.setSecrets({ 'elicitation:"value"': 'previous' })
     await settleWorkerReplies()
     await waitFor(() => expect(screen.getByTestId('control-banner')).toHaveTextContent('saved PROBE_API_KEY in the global scope'))

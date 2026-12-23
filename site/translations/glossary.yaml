@@ -1636,6 +1636,16 @@ terms:
     pt-br: "custo"
     fr: "coût"
     de: "Kosten"
+  - en: credit
+    means: "A unit that a provider sells and an agent spends in place of money, as at GitHub Copilot and Qoder. German writes \"Guthaben\" for a balance."
+    ko: "크레딧"
+    ja: "クレジット"
+    zh-cn: "点数"
+    zh-tw: "點數"
+    es: "crédito"
+    pt-br: "crédito"
+    fr: "crédit"
+    de: "Credits"
   - en: merge
     means: "To join a branch into another one (Git)."
     ko: "병합"

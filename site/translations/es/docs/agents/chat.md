@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 835f530f07a065c0965707201579176dea8e8bcb
+source_blob: 824749ca98007c0a8e0d7e526a2bd8ede31a8af7
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -34,7 +34,7 @@ El texto y los archivos de un mismo mensaje pueden sumar como máximo 10 MiB, co
 
 Algunos agentes, como Codex, no pueden recibir un PDF. Para estos agentes, LeapMux guarda el PDF en la máquina del agente y le indica la ruta. Después, el agente abre el archivo con sus propias herramientas, y es posible que le pida permiso a usted.
 
-LeapMux guarda el archivo en `.leapmux/uploads/pdfs/`, en la raíz del worktree de Git. Fuera de Git, usa el directorio de trabajo del agente.
+LeapMux guarda el archivo en `.leapmux/uploads/`, en la raíz del worktree de Git. Fuera de Git, usa el directorio de trabajo del agente.
 
 - Otros programas de la misma cuenta del sistema operativo pueden leer el archivo.
 - LeapMux intenta que Git ignore la carpeta. Revise lo que añade al área de preparación antes de confirmar los cambios.
@@ -90,7 +90,7 @@ La barra de estado situada debajo del composer muestra la rama, el modelo, el ni
 
 La mayoría de los cambios se aplican de inmediato. En el caso de unos pocos ajustes, LeapMux reinicia el programa del agente, y la conversación continúa.
 
-**Agent Info**, en el menú **+**, muestra la sesión, qué parte del contexto está ocupada y los límites de uso que indica el agente.
+**Agent Info**, en el menú **+**, muestra la sesión y qué parte del contexto está ocupada. En Claude Code, el 100 % es el tamaño a partir del cual el agente compacta el contexto, y no toda la ventana de contexto. Cuando el agente los indica, **Agent Info** también muestra los límites de uso y el costo de la sesión.
 
 La página [Permisos y aprobaciones](/docs/agents/permissions/) explica el modo, **Smart permissions** y **Bypass permissions**.
 

@@ -108,7 +108,7 @@ These agents take only some types of files during a turn. A message with another
 - Claude Code, Grok Build, ZCode, and Hermes take text files and images.
 - Command Code takes text files only.
 
-For ZCode and Hermes, LeapMux saves a steered image in `.leapmux/uploads/steer-images/`. This folder is at the root of the Git worktree or, outside Git, in the working directory. The agent then reads the file.
+For ZCode and Hermes, LeapMux saves a steered image in `.leapmux/uploads/`. This folder is at the root of the Git worktree or, outside Git, in the working directory. The agent then reads the file.
 
 ### The message shows Preempt and not Steer
 

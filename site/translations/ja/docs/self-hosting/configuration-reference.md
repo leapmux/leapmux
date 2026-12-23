@@ -4,7 +4,7 @@ description: "LeapMuxのHubとWorkerのすべてのキー、フラグ、環境�
 type: docs
 weight: 14
 llms_full: false
-source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
+source_blob: d510095b6b923295e4e4063c699d8128710789a1
 ---
 
 このページには、LeapMuxのHubとWorkerのすべてのオプションを、デフォルト値と指定できる範囲とともに掲載しています。オプションを指定する場所と、どの値が優先されるかについては、「[設定](/docs/self-hosting/configuration/)」で説明しています。
@@ -203,6 +203,15 @@ Hubのアドレスはオプションではありません。`leapmux daemon work
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 可 | [エンドツーエンド暗号化](/docs/security/cryptography/)のモードです。モードは1つだけです。 |
 
 `register --name`を実行するか、アプリで名前を変更すると、名前が保存されます。それ以降、Workerは`name`、`--name`、`LEAPMUX_WORKER_NAME`を無視します。
+
+### モデルカタログのオプション {#model-catalog-options}
+
+モデルカタログには、各モデルの価格とコンテキストウィンドウが載っています。LeapMuxはこのカタログを使って[コストを見積もり](/docs/agents/usage/#understand-the-cost)、コンテキストの使用率を表示します。
+
+| 設定ファイルのキー | CLIフラグ | デフォルト | soloとdev | 意味 |
+| --- | --- | --- | --- | --- |
+| `model_catalog_refresh` | `--model-catalog-refresh` | `true` | 可 | 最新のカタログを1日に1回ダウンロードします。`false`にすると、Workerは、インストールされているLeapMuxのバージョンに付属するカタログを使います。 |
+| `model_catalog_url` | `--model-catalog-url` | `https://leapmux.dev/models/model-catalog.json.gz` | 可 | カタログのアドレスです。自分のサーバーに置いたコピーのアドレスなども指定できます。 |
 
 ### ブラウザーのオプション {#browser-options}
 

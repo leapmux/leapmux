@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ func setupUsageTestService(t *testing.T) (*Service, testRPCDispatcher) {
 	svc, dispatcher, _ := setupTestService(t)
 	eng, err := usage.NewEngine(usage.EngineConfig{
 		SQLDB:             svc.DB,
+		Catalog:           svc.ModelCatalog,
 		Registry:          svc.Agents.Registry(),
 		Clock:             svc.Clock,
 		HomeDir:           t.TempDir(),
@@ -100,6 +102,10 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 			proc: leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure,
 			req:  &leapmuxv1.RefreshUsageQuotasRequest{},
 		},
+		{
+			proc: leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure,
+			req:  &leapmuxv1.RefreshModelCatalogRequest{},
+		},
 	} {
 		w := newTestWriter()
 		dispatchWithCaller(dispatcher, localIPC, tc.proc, tc.req, w)
@@ -124,6 +130,7 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 	}{
 		{leapmuxv1connect.WorkerPrivateServiceQueryUsageOverviewProcedure, &leapmuxv1.QueryUsageOverviewRequest{}},
 		{leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionsProcedure, &leapmuxv1.QueryUsageSessionsRequest{}},
+		{leapmuxv1connect.WorkerPrivateServiceGetModelCatalogProcedure, &leapmuxv1.GetModelCatalogRequest{}},
 		{
 			leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionTurnsProcedure,
 			&leapmuxv1.QueryUsageSessionTurnsRequest{
@@ -360,7 +367,6 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 	require.Len(t, wListOv.responses, 1)
 	var listOvResp leapmuxv1.ListUsagePriceOverridesResponse
 	require.NoError(t, proto.Unmarshal(wListOv.responses[0].GetPayload(), &listOvResp))
-	assert.NotEmpty(t, listOvResp.CatalogVersion)
 	require.Len(t, listOvResp.Overrides, 2)
 
 	// GetUsageConfig & UpdateUsageConfig work.
@@ -442,7 +448,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Equal(t, int64(200_000), tabs[0].GetContextWindow())
 
 	// Zero or missing window preserves raw ContextTokens with ContextPercent == nil (no false 0%).
-	reading, ok := extractContextUsage(map[string]interface{}{
+	reading, ok := readContextUsage(t, nil, map[string]interface{}{
 		contracts.ContextUsageFieldInputTokens:   10_000,
 		contracts.ContextUsageFieldContextWindow: 0,
 	})
@@ -452,7 +458,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Zero(t, reading.ContextWindow)
 
 	// Missing component tokens with only context_window leaves ContextPercent nil while preserving ContextWindow.
-	reading, ok = extractContextUsage(map[string]interface{}{
+	reading, ok = readContextUsage(t, nil, map[string]interface{}{
 		contracts.ContextUsageFieldContextWindow: 200_000,
 	})
 	assert.True(t, ok)
@@ -461,7 +467,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Equal(t, int64(200_000), reading.ContextWindow)
 
 	// Negative component token values clamp to zero while positive fields still sum cleanly.
-	reading, ok = extractContextUsage(map[string]interface{}{
+	reading, ok = readContextUsage(t, nil, map[string]interface{}{
 		contracts.ContextUsageFieldInputTokens:   -500,
 		contracts.ContextUsageFieldOutputTokens:  20_000,
 		contracts.ContextUsageFieldContextWindow: 200_000,
@@ -472,7 +478,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Equal(t, int64(20_000), reading.ContextTokens)
 
 	// Authoritative context_tokens takes precedence over component tokens when both are present.
-	reading, ok = extractContextUsage(map[string]interface{}{
+	reading, ok = readContextUsage(t, nil, map[string]interface{}{
 		contracts.ContextUsageFieldContextTokens: 80_000,
 		contracts.ContextUsageFieldInputTokens:   10_000,
 		contracts.ContextUsageFieldContextWindow: 200_000,
@@ -481,4 +487,83 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	require.NotNil(t, reading.ContextPercent)
 	assert.InDelta(t, 40.0, *reading.ContextPercent, 1e-6)
 	assert.Equal(t, int64(80_000), reading.ContextTokens)
+}
+
+// readContextUsage reads values as the sink caches them: as JSON.
+func readContextUsage(t *testing.T, autoCompact, contextUsage map[string]interface{}) (usage.ContextUsageReading, bool) {
+	t.Helper()
+	encodedUsage, err := json.Marshal(contextUsage)
+	require.NoError(t, err)
+	if autoCompact == nil {
+		return extractContextUsage(encodedUsage, nil)
+	}
+	encodedCompact, err := json.Marshal(autoCompact)
+	require.NoError(t, err)
+	return extractContextUsage(encodedUsage, encodedCompact)
+}
+
+func TestExtractContextUsage_AutomaticCompaction(t *testing.T) {
+	t.Parallel()
+	tokens := map[string]interface{}{
+		contracts.ContextUsageFieldInputTokens:   183_500,
+		contracts.ContextUsageFieldContextWindow: 1_000_000,
+	}
+	for _, tc := range []struct {
+		name         string
+		autoCompact  map[string]interface{}
+		contextUsage map[string]interface{}
+		percent      float64
+		window       int64
+	}{
+		{"measures against the threshold", map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000}, tokens, 50, 400_000},
+		{"measures against the window when automatic compaction is off", map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000}, tokens, 45.875, 400_000},
+		{"falls back to the window of the reading for an unknown state", map[string]interface{}{}, tokens, 18.35, 1_000_000},
+		{"ignores values that are not positive", map[string]interface{}{contracts.AutoCompactFieldWindow: 0, contracts.AutoCompactFieldThreshold: -1}, tokens, 18.35, 1_000_000},
+		{
+			"prefers the threshold to a reported percentage",
+			map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000},
+			map[string]interface{}{contracts.ContextUsageFieldInputTokens: 183_500, contracts.ContextUsageFieldUsagePercent: 12}, 50, 400_000,
+		},
+		{
+			"keeps a reported percentage without a token count",
+			map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000},
+			map[string]interface{}{contracts.ContextUsageFieldUsagePercent: 12}, 12, 400_000,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reading, ok := readContextUsage(t, tc.autoCompact, tc.contextUsage)
+			require.True(t, ok)
+			require.NotNil(t, reading.ContextPercent)
+			assert.InDelta(t, tc.percent, *reading.ContextPercent, 1e-6)
+			assert.Equal(t, tc.window, reading.ContextWindow)
+		})
+	}
+	_, ok := extractContextUsage(nil, json.RawMessage(`{"window":400000,"threshold":367000}`))
+	assert.False(t, ok, "the limits alone are no reading")
+}
+
+// The threshold can arrive after the token count that it applies to.
+func TestBroadcastSessionInfo_AutoCompactUpdatesTheLastReading(t *testing.T) {
+	t.Parallel()
+	svc, _ := setupUsageTestService(t)
+	const agentID = "auto-compact-agent"
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: agentID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	sink.SetTurnState(agent.TurnState{Active: true}, 1)
+	percent := func() float64 {
+		tabs := svc.Usage.CurrentLiveActivityLevel().GetBurningTabs()
+		require.Len(t, tabs, 1)
+		return tabs[0].GetContextPercent()
+	}
+	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyContextUsage: map[string]interface{}{
+		contracts.ContextUsageFieldInputTokens: 183_500, contracts.ContextUsageFieldContextWindow: 1_000_000,
+	}})
+	assert.InDelta(t, 18.35, percent(), 1e-6)
+	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyAutoCompact: map[string]interface{}{
+		contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000,
+	}})
+	assert.InDelta(t, 50, percent(), 1e-6)
 }

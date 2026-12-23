@@ -305,7 +305,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  events        Print what happens in your workspaces as it happens, one event per line\n" +
 	"  notify        Show a notification in every LeapMux window that you have open\n" +
 	"  notification  Send, list and clear recent Worker notifications\n" +
-	"  usage         Inspect AI agent token usage, estimated costs, subscription quotas, and sessions\n" +
+	"  usage         Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions\n" +
 	"\n" +
 	"Files & Git:\n" +
 	"  file          List, read, search, glob, and open files on a Worker\n" +
@@ -909,9 +909,9 @@ var controlReferenceGroups = []controlReferenceGroup{
 	{
 		slug:        "usage",
 		title:       "Usage",
-		description: "Reference for leapmux usage commands: inspect token usage, estimated costs, subscription quotas, and sessions.",
+		description: "Reference for leapmux usage commands: inspect token usage, estimated costs, model prices, subscription quotas, and sessions.",
 		icon:        "chart-bar",
-		subtitle:    "Inspect AI agent token usage, estimated costs, subscription quotas, and sessions.",
+		subtitle:    "Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions.",
 		weight:      12,
 		commands:    []string{"usage"},
 	},

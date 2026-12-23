@@ -2616,14 +2616,30 @@ func (s *agentOutputSink) BroadcastSessionInfo(info map[string]interface{}) {
 	if enqueued {
 		s.h.watcher.DrainAgentEvents(s.agentID)
 		s.notifyCompactionEnd(info)
-		if rawCtx, ok := info[contracts.SessionInfoKeyContextUsage]; ok {
-			if eng := s.h.usage.Load(); eng != nil {
-				if reading, hasCtx := extractContextUsage(rawCtx); hasCtx {
-					m := s.resolveUsageAgentMeta(s.h.bgTaskCtx(), "")
-					eng.OnContextUsage(s.agentID, reading, &m)
-				}
-			}
-		}
+		s.notifyContextUsage(info)
+	}
+}
+
+// notifyContextUsage gives the usage engine a new reading of the context when info, which the sink just published,
+// states a value that the reading depends on. The token count and the threshold of the automatic compaction arrive in
+// separate updates, so this reads both from the cached session info.
+func (s *agentOutputSink) notifyContextUsage(info map[string]interface{}) {
+	_, statesUsage := info[contracts.SessionInfoKeyContextUsage]
+	_, statesAutoCompact := info[contracts.SessionInfoKeyAutoCompact]
+	if !statesUsage && !statesAutoCompact {
+		return
+	}
+	eng := s.h.usage.Load()
+	if eng == nil {
+		return
+	}
+	s.sessionInfoMu.Lock()
+	contextUsage := s.lastSessionInfo[contracts.SessionInfoKeyContextUsage]
+	autoCompact := s.lastSessionInfo[contracts.SessionInfoKeyAutoCompact]
+	s.sessionInfoMu.Unlock()
+	if reading, ok := extractContextUsage(contextUsage, autoCompact); ok {
+		m := s.resolveUsageAgentMeta(s.h.bgTaskCtx(), "")
+		eng.OnContextUsage(s.agentID, reading, &m)
 	}
 }
 
@@ -3666,34 +3682,22 @@ func (s *agentOutputSink) resolveUsageAgentMeta(ctx context.Context, workingDir 
 	return meta
 }
 
-func extractContextUsage(raw interface{}) (usage.ContextUsageReading, bool) {
-	if raw == nil {
-		return usage.ContextUsageReading{}, false
-	}
+// extractContextUsage reads how full the context is from the context_usage and auto_compact values of the session info.
+//
+// The percentage has one of these bases, in this order:
+//   - The token count at which the provider compacts the context by itself, so 100% is the moment of the compaction.
+//   - The percentage that the provider reports.
+//   - The context window.
+//
+// computePercentage in the browser applies the same order.
+func extractContextUsage(contextUsage, autoCompact json.RawMessage) (usage.ContextUsageReading, bool) {
 	var obj map[string]interface{}
-	switch v := raw.(type) {
-	case map[string]interface{}:
-		obj = v
-	case []byte:
-		if err := json.Unmarshal(v, &obj); err != nil {
-			return usage.ContextUsageReading{}, false
-		}
-	case json.RawMessage:
-		if err := json.Unmarshal(v, &obj); err != nil {
-			return usage.ContextUsageReading{}, false
-		}
-	default:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return usage.ContextUsageReading{}, false
-		}
-		if err := json.Unmarshal(b, &obj); err != nil {
-			return usage.ContextUsageReading{}, false
-		}
-	}
-	if obj == nil {
+	if json.Unmarshal(contextUsage, &obj) != nil || obj == nil {
 		return usage.ContextUsageReading{}, false
 	}
+	// An absent or unreadable value leaves the map empty, and it then states no window and no threshold.
+	var compact map[string]interface{}
+	_ = json.Unmarshal(autoCompact, &compact)
 
 	var reading usage.ContextUsageReading
 
@@ -3721,33 +3725,31 @@ func extractContextUsage(raw interface{}) (usage.ContextUsageReading, bool) {
 			tokensFloat = componentSum
 		}
 	}
-	if hasTokens && tokensFloat > 0 {
-		if tokensFloat >= float64(math.MaxInt64) {
-			reading.ContextTokens = math.MaxInt64
-		} else {
-			reading.ContextTokens = int64(math.Round(tokensFloat))
-		}
+	if hasTokens {
+		reading.ContextTokens = roundedInt64(tokensFloat)
 	}
 
-	var windowFloat float64
-	if window, ok := jsonNumberFloat(obj[contracts.ContextUsageFieldContextWindow]); ok && !math.IsNaN(window) && !math.IsInf(window, 0) && window > 0 {
-		windowFloat = window
-		if window >= float64(math.MaxInt64) {
-			reading.ContextWindow = math.MaxInt64
-		} else {
-			reading.ContextWindow = int64(math.Round(window))
-		}
+	window := positiveJSONNumber(compact[contracts.AutoCompactFieldWindow])
+	if window == 0 {
+		window = positiveJSONNumber(obj[contracts.ContextUsageFieldContextWindow])
 	}
+	reading.ContextWindow = roundedInt64(window)
 
-	for _, key := range []string{contracts.ContextUsageFieldUsagePercent, "percentage"} {
-		if f, ok := jsonNumberFloat(obj[key]); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			v := f
-			reading.ContextPercent = &v
-			break
+	if threshold := positiveJSONNumber(compact[contracts.AutoCompactFieldThreshold]); threshold > 0 && hasTokens {
+		v := (tokensFloat / threshold) * 100
+		reading.ContextPercent = &v
+	}
+	if reading.ContextPercent == nil {
+		for _, key := range []string{contracts.ContextUsageFieldUsagePercent, "percentage"} {
+			if f, ok := jsonNumberFloat(obj[key]); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				v := f
+				reading.ContextPercent = &v
+				break
+			}
 		}
 	}
-	if reading.ContextPercent == nil && windowFloat > 0 && hasTokens {
-		v := (tokensFloat / windowFloat) * 100
+	if reading.ContextPercent == nil && window > 0 && hasTokens {
+		v := (tokensFloat / window) * 100
 		reading.ContextPercent = &v
 	}
 
@@ -3755,6 +3757,23 @@ func extractContextUsage(raw interface{}) (usage.ContextUsageReading, bool) {
 		return usage.ContextUsageReading{}, false
 	}
 	return reading, true
+}
+
+// positiveJSONNumber returns the finite positive number that v holds, or 0.
+func positiveJSONNumber(v interface{}) float64 {
+	n, ok := jsonNumberFloat(v)
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// roundedInt64 rounds a non-negative number to an int64 and caps it at the largest one.
+func roundedInt64(n float64) int64 {
+	if n >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(math.Round(n))
 }
 
 func jsonNumberFloat(v interface{}) (float64, bool) {

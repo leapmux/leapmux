@@ -202,6 +202,7 @@ func (a *Agent) endAbandonedCompaction(attempt *compactionAttempt, reason error)
 
 func (a *Agent) cleanupRuntime() {
 	a.cleanupOnce.Do(func() {
+		a.stopSessionCostReads()
 		a.Mu.Lock()
 		endpoint := a.bridge
 		a.Mu.Unlock()

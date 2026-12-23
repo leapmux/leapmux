@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 )
 
 const (
@@ -40,36 +41,62 @@ var (
 type Store struct {
 	sqlDB   *sql.DB
 	queries *db.Queries
-	pricing *PricingResolver
-	clock   quartz.Clock
+	catalog CatalogSource
+	// modelSeller is the sellerOf of each PricingResolver.
+	modelSeller func(leapmuxv1.AgentProvider) string
+	clock       quartz.Clock
 }
 
-// NewStore constructs a Store backed by sqlDB. When pricing is nil, the
-// embedded default catalog is loaded. When clock is nil, quartz.NewReal() is used.
-func NewStore(sqlDB *sql.DB, pricing *PricingResolver, clock quartz.Clock) (*Store, error) {
-	if sqlDB == nil {
-		return nil, errors.New("usage store requires a non-nil sql.DB")
+// CatalogSource supplies the current model catalog. *modelcatalog.Service implements it.
+type CatalogSource interface {
+	Catalog() *modelcatalog.Catalog
+}
+
+// StoreConfig configures a Store.
+type StoreConfig struct {
+	DB      *sql.DB
+	Catalog CatalogSource
+	// ModelSeller returns the catalog provider that an agent buys its models from, or empty. See
+	// agent.Registration.ModelCatalogProvider. It can be nil.
+	ModelSeller func(leapmuxv1.AgentProvider) string
+	// Clock is the real clock when it is nil.
+	Clock quartz.Clock
+}
+
+// NewStore constructs a Store.
+func NewStore(cfg StoreConfig) (*Store, error) {
+	if cfg.DB == nil || cfg.Catalog == nil {
+		return nil, errors.New("the usage store requires a database and a model catalog")
 	}
-	if pricing == nil {
-		var err error
-		pricing, err = NewDefaultPricingResolver()
-		if err != nil {
-			return nil, err
-		}
+	if cfg.Clock == nil {
+		cfg.Clock = quartz.NewReal()
 	}
-	if clock == nil {
-		clock = quartz.NewReal()
+	if cfg.ModelSeller == nil {
+		cfg.ModelSeller = func(leapmuxv1.AgentProvider) string { return "" }
 	}
 	return &Store{
-		sqlDB:   sqlDB,
-		queries: db.New(sqlDB),
-		pricing: pricing,
-		clock:   clock,
+		sqlDB:       cfg.DB,
+		queries:     db.New(cfg.DB),
+		catalog:     cfg.Catalog,
+		modelSeller: cfg.ModelSeller,
+		clock:       cfg.Clock,
 	}, nil
 }
 
-// Pricing returns the store's PricingResolver.
-func (s *Store) Pricing() *PricingResolver { return s.pricing }
+// ContextWindow returns the context window that the model catalog lists for a
+// model of an agent, or 0.
+func (s *Store) ContextWindow(provider leapmuxv1.AgentProvider, model string) int64 {
+	return s.catalog.Catalog().ContextWindow(s.modelSeller(provider), model)
+}
+
+// pricing returns the prices for one query.
+func (s *Store) pricing(ctx context.Context) (*PricingResolver, error) {
+	overrides, err := s.loadOverridesMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return NewPricingResolver(s.catalog.Catalog(), s.modelSeller, overrides), nil
+}
 
 // RecordUsageEvent persists one deduplicated usage event and, when newly
 // inserted (or monotonically updated via UpdateIfHigher), updates the
@@ -598,7 +625,7 @@ func (s *Store) QueryOverview(
 		return nil, err
 	}
 
-	overrides, err := s.loadOverridesMap(ctx)
+	pricing, err := s.pricing(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -650,7 +677,7 @@ func (s *Store) QueryOverview(
 
 		buckets := make([]*leapmuxv1.UsageHourlyBucket, 0, len(rollupRows))
 		for _, row := range rollupRows {
-			buckets = append(buckets, s.resolveRollupRow(row, overrides))
+			buckets = append(buckets, resolveRollupRow(row, pricing))
 		}
 
 		distinctRow, err := s.queries.CountDistinctUsageSessions(ctx, db.CountDistinctUsageSessionsParams{
@@ -709,7 +736,7 @@ func (s *Store) QueryOverview(
 				return nil, err
 			}
 			for _, row := range priorRows {
-				resolved := s.resolveRollupRow(row, overrides)
+				resolved := resolveRollupRow(row, pricing)
 				resp.PriorPeriodTotalTokens += resolved.TotalTokens
 				resp.PriorPeriodCostUsdMicros += resolved.CostUsdMicros
 			}
@@ -753,7 +780,7 @@ func (s *Store) QueryOverview(
 		}
 		resp.DedupDigests = make([]*leapmuxv1.UsageEventDedupDigest, 0, len(events))
 		for _, ev := range events {
-			resp.DedupDigests = append(resp.DedupDigests, s.windowEventToDedupDigest(ev, overrides))
+			resp.DedupDigests = append(resp.DedupDigests, windowEventToDedupDigest(ev, pricing))
 		}
 
 		if req.IncludePriorPeriod {
@@ -764,7 +791,10 @@ func (s *Store) QueryOverview(
 			resp.PriorPeriodDedupDigests = make([]*leapmuxv1.UsagePriorDedupDigest, 0, len(priorEvents))
 			for _, ev := range priorEvents {
 				tokens := windowEventTokens(ev)
-				costMicros, _, _, _ := s.resolveCostAndPricedTokens(ev.ModelID, ev.ServingModelID, ev.CostSource, ev.CostUsdMicros, tokens, overrides)
+				costMicros, _, _, _ := pricing.settle(PricedUsage{
+					Provider: ev.AgentProvider, ModelID: ev.ModelID, ServingModelID: ev.ServingModelID,
+					Day: modelcatalog.DayOf(ev.OccurredAt.Time), Tokens: tokens,
+				}, ev.CostSource, ev.CostUsdMicros)
 				resp.PriorPeriodDedupDigests = append(resp.PriorPeriodDedupDigests, &leapmuxv1.UsagePriorDedupDigest{
 					AgentProvider: ev.AgentProvider,
 					DedupKey:      ev.DedupKey,
@@ -819,7 +849,7 @@ func (s *Store) QuerySessions(
 		cursorSessionID = cur.SessionID
 	}
 
-	overrides, err := s.loadOverridesMap(ctx)
+	pricing, err := s.pricing(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -942,6 +972,8 @@ func (s *Store) QuerySessions(
 		var creditsUnit string
 		var primaryModel string
 		var primaryModelTokens int64
+		// A model has one bucket for each day, so only the sum over its buckets compares the models.
+		modelTokens := make(map[string]int64, 1)
 		effectiveSource := leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED
 
 		for _, mb := range modelBuckets {
@@ -958,14 +990,16 @@ func (s *Store) QuerySessions(
 			aggTokens.NonReasoningOutput = agent.SaturatingAddInt64(aggTokens.NonReasoningOutput, tb.NonReasoningOutput)
 			aggTokens.Reasoning = agent.SaturatingAddInt64(aggTokens.Reasoning, tb.Reasoning)
 
-			if tot := tb.Total(); tot >= primaryModelTokens && mb.ModelID != "" {
+			modelTokens[mb.ModelID] = agent.SaturatingAddInt64(modelTokens[mb.ModelID], tb.Total())
+			if tot := modelTokens[mb.ModelID]; tot >= primaryModelTokens && mb.ModelID != "" {
 				primaryModelTokens = tot
 				primaryModel = mb.ModelID
 			}
 
-			bucketCost, bucketSource, _, _ := s.resolveCostAndPricedTokens(
-				mb.ModelID, mb.ServingModelID, mb.CostSource, mb.CostUsdMicros, tb, overrides,
-			)
+			bucketCost, bucketSource, _, _ := pricing.settle(PricedUsage{
+				Provider: mb.AgentProvider, ModelID: mb.ModelID, ServingModelID: mb.ServingModelID,
+				Day: modelcatalog.Day(mb.UtcDay), Tokens: tb,
+			}, mb.CostSource, mb.CostUsdMicros)
 			totalCost = agent.SaturatingAddInt64(totalCost, bucketCost)
 			totalCredits = agent.SaturatingAddInt64(totalCredits, mb.CreditsAmountMicros)
 			overageTokens = agent.SaturatingAddInt64(overageTokens, mb.OverageTokens)
@@ -1014,7 +1048,7 @@ func (s *Store) QuerySessionTurns(
 	if req == nil || !IsValidAgentProvider(req.AgentProvider) || strings.TrimSpace(req.AgentSessionId) == "" {
 		return nil, fmt.Errorf("%w: agent_provider and agent_session_id are required", ErrInvalidFilter)
 	}
-	overrides, err := s.loadOverridesMap(ctx)
+	pricing, err := s.pricing(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1058,7 +1092,10 @@ func (s *Store) QuerySessionTurns(
 	turns := make([]*leapmuxv1.UsageTurnEvent, 0, len(combined))
 	for _, ev := range combined {
 		tokens := eventTokens(ev)
-		costMicros, costSource, _, _ := s.resolveCostAndPricedTokens(ev.ModelID, ev.ServingModelID, ev.CostSource, ev.CostUsdMicros, tokens, overrides)
+		costMicros, costSource, _, _ := pricing.settle(PricedUsage{
+			Provider: ev.AgentProvider, ModelID: ev.ModelID, ServingModelID: ev.ServingModelID,
+			Day: modelcatalog.DayOf(ev.OccurredAt.Time), Tokens: tokens,
+		}, ev.CostSource, ev.CostUsdMicros)
 		turns = append(turns, &leapmuxv1.UsageTurnEvent{
 			Id:                  ev.ID,
 			AgentProvider:       ev.AgentProvider,
@@ -1222,8 +1259,7 @@ func (s *Store) UpdateConfig(
 	}, nil
 }
 
-// ListPriceOverrides returns all user-configured model pricing overrides and
-// the embedded catalog version.
+// ListPriceOverrides returns all user-configured model pricing overrides.
 func (s *Store) ListPriceOverrides(ctx context.Context) (*leapmuxv1.ListUsagePriceOverridesResponse, error) {
 	rows, err := s.queries.ListUsagePriceOverrides(ctx)
 	if err != nil {
@@ -1233,10 +1269,7 @@ func (s *Store) ListPriceOverrides(ctx context.Context) (*leapmuxv1.ListUsagePri
 	for _, row := range rows {
 		overrides = append(overrides, priceOverrideRowToProto(row))
 	}
-	return &leapmuxv1.ListUsagePriceOverridesResponse{
-		Overrides:      overrides,
-		CatalogVersion: s.pricing.Version(),
-	}, nil
+	return &leapmuxv1.ListUsagePriceOverridesResponse{Overrides: overrides}, nil
 }
 
 // SetPriceOverride synchronously upserts or deletes a single model pricing
@@ -1249,7 +1282,7 @@ func (s *Store) SetPriceOverride(
 	if req == nil || req.Override == nil {
 		return nil, fmt.Errorf("%w: override is required", ErrInvalidPriceOverride)
 	}
-	pattern := normalizeModelKey(req.Override.ModelPattern)
+	pattern := modelcatalog.NormalizeKey(req.Override.ModelPattern)
 	if pattern == "" {
 		return nil, fmt.Errorf("%w: model_pattern must not be empty", ErrInvalidPriceOverride)
 	}
@@ -1273,7 +1306,7 @@ func (s *Store) SetPriceOverride(
 		ov.ReasoningUsdPerMtokMicros < 0 {
 		return nil, fmt.Errorf("%w: price micros must be >= 0", ErrInvalidPriceOverride)
 	}
-	aliasTarget := normalizeModelKey(ov.AliasTarget)
+	aliasTarget := modelcatalog.NormalizeKey(ov.AliasTarget)
 
 	tx, err := s.sqlDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -1289,7 +1322,7 @@ func (s *Store) SetPriceOverride(
 		}
 		existing := make(map[string]PriceOverride, len(rows))
 		for _, row := range rows {
-			existing[normalizeModelKey(row.ModelPattern)] = PriceOverride{
+			existing[modelcatalog.NormalizeKey(row.ModelPattern)] = PriceOverride{
 				ModelPattern: row.ModelPattern,
 				AliasTarget:  row.AliasTarget,
 			}
@@ -1462,14 +1495,14 @@ func (s *Store) loadOverridesMap(ctx context.Context) (map[string]PriceOverride,
 	}
 	out := make(map[string]PriceOverride, len(rows))
 	for _, row := range rows {
-		key := normalizeModelKey(row.ModelPattern)
+		key := modelcatalog.NormalizeKey(row.ModelPattern)
 		if key == "" {
 			continue
 		}
 		out[key] = PriceOverride{
 			ModelPattern: key,
-			AliasTarget:  normalizeModelKey(row.AliasTarget),
-			Rates: ModelRates{
+			AliasTarget:  modelcatalog.NormalizeKey(row.AliasTarget),
+			Rates: modelcatalog.Rates{
 				InputUSDPerMtokMicros:      row.InputUsdPerMtokMicros,
 				CacheReadUSDPerMtokMicros:  row.CacheReadUsdPerMtokMicros,
 				CacheWriteUSDPerMtokMicros: row.CacheWriteUsdPerMtokMicros,
@@ -1481,31 +1514,7 @@ func (s *Store) loadOverridesMap(ctx context.Context) (map[string]PriceOverride,
 	return out, nil
 }
 
-func (s *Store) resolveCostAndPricedTokens(
-	modelID, servingModelID string,
-	storedSource leapmuxv1.UsageCostSource,
-	storedCostMicros int64,
-	tokens TokenBuckets,
-	normalizedOverrides map[string]PriceOverride,
-) (costMicros int64, costSource leapmuxv1.UsageCostSource, cacheSavings int64, pricedTokens int64) {
-	costMicros = storedCostMicros
-	costSource = storedSource
-	if IsAuthoritativeCostSource(costSource) {
-		cacheSavings = s.pricing.estimateCacheSavingsWithNormalized(modelID, tokens.CacheRead, normalizedOverrides)
-		if cacheSavings == 0 && servingModelID != "" {
-			cacheSavings = s.pricing.estimateCacheSavingsWithNormalized(servingModelID, tokens.CacheRead, normalizedOverrides)
-		}
-	} else {
-		costMicros, costSource, cacheSavings = s.pricing.resolveWithNormalized(modelID, servingModelID, tokens, normalizedOverrides)
-	}
-	if costSource != leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED &&
-		costSource != leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CREDITS_ONLY {
-		pricedTokens = tokens.Total()
-	}
-	return costMicros, costSource, cacheSavings, pricedTokens
-}
-
-func (s *Store) resolveRollupRow(row db.UsageHourlyRollup, overrides map[string]PriceOverride) *leapmuxv1.UsageHourlyBucket {
+func resolveRollupRow(row db.UsageHourlyRollup, pricing *PricingResolver) *leapmuxv1.UsageHourlyBucket {
 	tokens := TokenBuckets{
 		UncachedInput:      row.UncachedInputTokens,
 		CacheRead:          row.CacheReadTokens,
@@ -1514,9 +1523,12 @@ func (s *Store) resolveRollupRow(row db.UsageHourlyRollup, overrides map[string]
 		Reasoning:          row.ReasoningTokens,
 	}
 	totalTokens := tokens.Total()
-	costMicros, costSource, cacheSavings, pricedTokens := s.resolveCostAndPricedTokens(
-		row.ModelID, row.ServingModelID, row.CostSource, row.CostUsdMicros, tokens, overrides,
-	)
+	// The bucket is an RFC 3339 time in UTC, so it starts with the day.
+	day, _, _ := strings.Cut(row.UtcHourBucket, "T")
+	costMicros, costSource, cacheSavings, pricedTokens := pricing.settle(PricedUsage{
+		Provider: row.AgentProvider, ModelID: row.ModelID, ServingModelID: row.ServingModelID,
+		Day: modelcatalog.Day(day), Tokens: tokens,
+	}, row.CostSource, row.CostUsdMicros)
 
 	return &leapmuxv1.UsageHourlyBucket{
 		UtcHourBucket:         row.UtcHourBucket,
@@ -1569,11 +1581,12 @@ func windowEventTokens(ev db.ListUsageEventsForWindowRow) TokenBuckets {
 	}
 }
 
-func (s *Store) windowEventToDedupDigest(ev db.ListUsageEventsForWindowRow, overrides map[string]PriceOverride) *leapmuxv1.UsageEventDedupDigest {
+func windowEventToDedupDigest(ev db.ListUsageEventsForWindowRow, pricing *PricingResolver) *leapmuxv1.UsageEventDedupDigest {
 	tokens := windowEventTokens(ev)
-	costMicros, costSource, cacheSavings, pricedTokens := s.resolveCostAndPricedTokens(
-		ev.ModelID, ev.ServingModelID, ev.CostSource, ev.CostUsdMicros, tokens, overrides,
-	)
+	costMicros, costSource, cacheSavings, pricedTokens := pricing.settle(PricedUsage{
+		Provider: ev.AgentProvider, ModelID: ev.ModelID, ServingModelID: ev.ServingModelID,
+		Day: modelcatalog.DayOf(ev.OccurredAt.Time), Tokens: tokens,
+	}, ev.CostSource, ev.CostUsdMicros)
 	return &leapmuxv1.UsageEventDedupDigest{
 		AgentProvider:         ev.AgentProvider,
 		DedupKey:              ev.DedupKey,

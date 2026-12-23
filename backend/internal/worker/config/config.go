@@ -22,6 +22,7 @@ import (
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/useronly"
@@ -160,6 +161,10 @@ type Config struct {
 	UseLoginShell           bool   `koanf:"use_login_shell" json:"use_login_shell"`
 	SshEnabled              bool   `koanf:"ssh_enabled" json:"ssh_enabled"`
 	AcceptWorkerCalls       bool   `koanf:"accept_worker_calls" json:"accept_worker_calls"`
+
+	// The daily download of the model catalog.
+	ModelCatalogRefresh bool   `koanf:"model_catalog_refresh" json:"model_catalog_refresh"`
+	ModelCatalogURL     string `koanf:"model_catalog_url" json:"model_catalog_url"`
 
 	// The browser of the Worker's BROWSER tabs.
 	BrowserEnabled     bool          `koanf:"browser_enabled" json:"browser_enabled"`
@@ -444,9 +449,9 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 		{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
 		{name: "accept-worker-calls", koanfKey: "accept_worker_calls", group: "Worker options", usage: AcceptWorkerCallsUsage, value: true},
 	}
-	for _, spec := range BrowserFlagSpecs(false) {
+	for _, spec := range SharedFlagSpecs(false) {
 		usage := spec.Usage
-		if spec.Kind == BrowserFlagDuration {
+		if spec.Kind == FlagDuration {
 			usage += ", " + internalconfig.FlagExample
 		}
 		defs = append(defs, flagDef{
@@ -584,7 +589,15 @@ func (c *Config) ValidateRuntime() error {
 	if _, err := c.BrowserWindowEnabled(); err != nil {
 		return fmt.Errorf("%w (LEAPMUX_WORKER_BROWSER_WINDOW, --browser-window)", err)
 	}
+	if err := c.ModelCatalogSettings().Validate(); err != nil {
+		return fmt.Errorf("%w (LEAPMUX_WORKER_MODEL_CATALOG_URL, --model-catalog-url)", err)
+	}
 	return nil
+}
+
+// ModelCatalogSettings returns the settings of the model catalog.
+func (c *Config) ModelCatalogSettings() modelcatalog.Settings {
+	return modelcatalog.Settings{Refresh: c.ModelCatalogRefresh, URL: c.ModelCatalogURL}
 }
 
 // StatePath returns the path to the Worker's persisted credentials and private

@@ -15,7 +15,7 @@ import { localStorageDrop, localStorageLoad, localStorageStore, PREFIX_CONTROL_S
 import { clearDraft } from '~/lib/editor/draftPersistence'
 import { isObject } from '~/lib/jsonPick'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
-import { controlRequestProvider, pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
+import { pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
 import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
 import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
@@ -74,12 +74,11 @@ export interface ControlResponseHandlingResult {
   /** Restore the normal composer and let the questions wait again. */
   closeQuestions: () => void
   /**
-   * The provider of the active request, and the prompt that the Worker read from it.
+   * The prompt that the Worker read from the active request.
    *
-   * Both halves of the banner take these as props, so the composer and the banner
+   * Both halves of the banner take it as a prop, so the composer and the banner
    * read one request through one prompt.
    */
-  activeControlProvider: Accessor<AgentProvider | undefined>
   activeControlSurface: Accessor<ControlPrompt | undefined>
   isAskUserQuestion: Accessor<boolean>
   editorPlaceholder: Accessor<string | undefined>
@@ -240,7 +239,6 @@ export function useControlResponseHandling(
   })
   // The provider of the active request, and the prompt that the Worker read from it.
   // Derived ONCE here, for the composer and for both halves of the banner.
-  const activeProvider = createMemo(() => controlRequestProvider(activeControlRequest(), props.agent?.agentProvider))
   const activeSurface = createMemo<ControlPrompt | undefined>(() => {
     const group = activeQuestionGroup()
     if (group.length > 1) {
@@ -986,7 +984,6 @@ export function useControlResponseHandling(
     pendingQuestionCount: questionCount,
     openQuestions,
     closeQuestions,
-    activeControlProvider: activeProvider,
     activeControlSurface: activeSurface,
     handleControlSend,
     handleSend,

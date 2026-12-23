@@ -3,7 +3,7 @@ title: "訊息排隊、排程傳送與引導代理程式"
 description: "在代理程式工作時傳送訊息：將訊息送入執行中的回合、排入佇列等待下一個回合、設定排程、暫停佇列，以及處理傳送失敗的訊息。"
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 您可以在代理程式工作時傳送訊息。本頁說明代理程式何時讀取這些訊息，以及如何變更讀取時機。
@@ -105,7 +105,7 @@ LeapMux 將佇列保存在代理程式所在的機器上。重新載入頁面、
 - Claude Code、Grok Build、ZCode 與 Hermes 接受文字檔與圖片。
 - Command Code 只接受文字檔。
 
-對於 ZCode 與 Hermes，LeapMux 會將引導訊息中的圖片儲存在 `.leapmux/uploads/steer-images/`。此資料夾位於 Git worktree 的根目錄下；若不在 Git 儲存庫中，則位於工作目錄下。代理程式接著會讀取該檔案。
+對於 ZCode 與 Hermes，LeapMux 會將引導訊息中的圖片儲存在 `.leapmux/uploads/`。此資料夾位於 Git worktree 的根目錄下；若不在 Git 儲存庫中，則位於工作目錄下。代理程式接著會讀取該檔案。
 
 ### 訊息顯示 Preempt 而不是 Steer {#the-message-shows-preempt-and-not-steer}
 

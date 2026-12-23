@@ -1,6 +1,6 @@
 ---
 title: "Usage"
-description: "Reference for leapmux usage commands: inspect token usage, estimated costs, subscription quotas, and sessions."
+description: "Reference for leapmux usage commands: inspect token usage, estimated costs, model prices, subscription quotas, and sessions."
 type: docs
 weight: 12
 ---
@@ -13,7 +13,7 @@ The commands on this page also take the [flags of every command](/docs/reference
 
 ## `leapmux usage`
 
-Inspect AI agent token usage, estimated costs, subscription quotas, and sessions across online Workers.
+Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions across online Workers.
 
 Running `leapmux usage` without a subcommand runs `leapmux usage overview`. Omit `--worker` to aggregate across all online Workers; unreachable or offline Workers degrade gracefully with a warning.
 
@@ -91,6 +91,43 @@ leapmux usage limits --refresh
 
 # Inspect Claude subscription limits as JSON.
 leapmux usage limits --provider claude --json
+```
+
+### `leapmux usage prices`
+
+Show the price list that LeapMux uses to estimate costs, and the context window of each model. The prices are US dollars for 1 million tokens.
+
+A model can have any name that an agent reports for it, such as claude-opus-4-6, opus, or gpt-5-6-terra-medium. The command then shows the model whose price a cost estimate uses. For any other text, it lists the models whose name holds each word. Without a model, it lists the models of all vendors.
+
+The list does not show a price that you set yourself. Such a price wins over the list.
+
+Each Worker downloads a new price list once a day. `--refresh` checks for one now, at most once a minute. Only your own sign-in can do that, so `--refresh` needs `--hub` &lt;url&gt; inside a LeapMux tab. Without `--worker`, the command asks every online Worker and shows the newest list.
+
+_Aliases: `models`._
+
+```text
+leapmux usage prices [model] [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `[model]` | The name of a model, or words to search for. Quote a text with spaces. |
+
+| Flag | Description |
+|---|---|
+| `--refresh` | check for a new price list on each Worker first |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+# Show the price of one model.
+leapmux usage prices claude-opus-4-6
+
+# Search for models by words.
+leapmux usage prices "gemini flash"
+
+# Check for new prices, and list all models as JSON.
+leapmux usage prices --refresh --json
 ```
 
 ### `leapmux usage sessions`

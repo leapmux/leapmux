@@ -5,6 +5,7 @@ import "leapmux/v1/access.proto";
 import "leapmux/v1/agent.proto";
 import "leapmux/v1/artifact.proto";
 import "leapmux/v1/common.proto";
+import "leapmux/v1/model_catalog.proto";
 import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
 import "leapmux/v1/terminal.proto";
@@ -162,6 +163,14 @@ service WorkerPrivateService {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
   rpc UpdateUsageConfig(UpdateUsageConfigRequest) returns (UpdateUsageConfigResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  // GetModelCatalog returns the prices and the limits of the models that this Worker knows.
+  rpc GetModelCatalog(GetModelCatalogRequest) returns (GetModelCatalogResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  // RefreshModelCatalog checks for a newer catalog now. The Worker checks once a day by itself.
+  rpc RefreshModelCatalog(RefreshModelCatalogRequest) returns (RefreshModelCatalogResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
 }

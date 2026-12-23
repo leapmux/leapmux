@@ -1,6 +1,7 @@
 import type { McpProbeServer } from './mcpProbeServer'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { MOCK_MODEL_PRICE } from './mockModelScript'
 import { writePrivateJSON } from './privateConfigFile'
 
 export interface OhMyPiEnvironmentOptions {
@@ -105,7 +106,12 @@ function ohMyPiModels(options: OhMyPiEnvironmentOptions): Record<string, unknown
         api: 'openai-completions',
         models: [
           primary,
-          { ...primary, id: options.alternateModelID, name: options.alternateModelName ?? 'GLM-5.3 Alternate' },
+          {
+            ...primary,
+            id: options.alternateModelID,
+            name: options.alternateModelName ?? 'GLM-5.3 Alternate',
+            cost: { ...MOCK_MODEL_PRICE, cacheRead: 0, cacheWrite: 0 },
+          },
         ],
       },
     },

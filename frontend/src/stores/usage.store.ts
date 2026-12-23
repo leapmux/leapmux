@@ -13,6 +13,7 @@
 
 import type { JsonObject, MessageInitShape } from '@bufbuild/protobuf'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { ModelCatalogStatus, RefreshModelCatalogResponse } from '~/generated/proto/leapmux/v1/model_catalog_pb'
 import type {
   GetUsageConfigResponse,
   ListUsagePriceOverridesResponse,
@@ -33,6 +34,7 @@ import type {
   UsageTurnEvent,
 } from '~/generated/proto/leapmux/v1/usage_pb'
 import type { UsagePaceMode } from '~/lib/browserPreferences'
+import type { ModelCatalog } from '~/lib/modelCatalog'
 import type {
   DeduplicatedQuotaResult,
   MergedUsageOverview,
@@ -60,6 +62,7 @@ import {
   storageAccountId,
   storedKeyFor,
 } from '~/lib/browserStorage'
+import { unpackModelCatalog } from '~/lib/modelCatalog'
 import { isSafeRecordKey, loadStringRecord, persistStringRecord } from '~/lib/persistedStringMap'
 import {
   accountCompositeKey,
@@ -152,6 +155,12 @@ export interface MultiWorkerFanoutResult<T> {
   errors: Record<string, unknown>
 }
 
+/** The model catalog of a Worker, unpacked. */
+export interface LoadedModelCatalog {
+  catalog: ModelCatalog
+  status: ModelCatalogStatus
+}
+
 export interface UsageStoreDeps {
   rpc?: Pick<
     typeof workerPrivate,
@@ -164,6 +173,8 @@ export interface UsageStoreDeps {
     | 'setUsagePriceOverride'
     | 'getUsageConfig'
     | 'updateUsageConfig'
+    | 'getModelCatalog'
+    | 'refreshModelCatalog'
   > | undefined
   getWorkerName?: ((workerId: string) => string) | undefined
   now?: (() => Date) | undefined
@@ -997,6 +1008,36 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     )
   }
 
+  // The last catalog that a Worker sent. Most Workers have the same one, and it takes a while to unpack.
+  let unpackedCatalog: ModelCatalog | undefined
+
+  /** Read the model catalog of a Worker, and what the Worker knows about its age. */
+  async function loadModelCatalog(workerId: string, signal?: AbortSignal): Promise<LoadedModelCatalog> {
+    const known = unpackedCatalog
+    const { status, catalogJsonGzip } = await getRpc().getModelCatalog(
+      workerId,
+      { knownVersion: known?.version ?? '' },
+      signal
+        ? { signal }
+        : undefined,
+    )
+    // The Worker sends no bytes for the version that this store has.
+    const catalog = catalogJsonGzip.length > 0
+      ? await unpackModelCatalog(catalogJsonGzip)
+      : known
+    if (!status || catalog?.version !== status.version)
+      throw new Error('The Worker sent a model catalog that does not match its version.')
+    unpackedCatalog = catalog
+    return { catalog, status }
+  }
+
+  /** Let each online Worker check for newer prices now. A Worker checks at most once a minute. */
+  async function refreshModelCatalogAllOnline(
+    workers: readonly UsageWorkerTarget[],
+  ): Promise<MultiWorkerFanoutResult<RefreshModelCatalogResponse>> {
+    return fanoutOnlineWorkers(workers, workerId => getRpc().refreshModelCatalog(workerId, {}))
+  }
+
   async function setPriceOverrideAllOnline(
     req: MessageInitShape<typeof SetUsagePriceOverrideRequestSchema>,
     workers: readonly UsageWorkerTarget[],
@@ -1068,6 +1109,8 @@ export function createUsageStore(deps?: UsageStoreDeps) {
     updateConfigAllOnline,
     listPriceOverrides,
     setPriceOverrideAllOnline,
+    loadModelCatalog,
+    refreshModelCatalogAllOnline,
     linkAccounts,
     unlinkAccount,
     dispose,

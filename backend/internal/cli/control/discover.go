@@ -22,7 +22,9 @@ import (
 	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
-const localHubProbeTimeout = 150 * time.Millisecond
+// localHubProbeTimeout keeps a command fast when no local Hub runs. The tests
+// replace it, because a loaded machine can take longer to connect.
+var localHubProbeTimeout = 150 * time.Millisecond
 
 // DiscoverLocalHub probes local solo, dev, and standalone Hub IPC endpoints
 // concurrently under one shared deadline so commands work out of the box after

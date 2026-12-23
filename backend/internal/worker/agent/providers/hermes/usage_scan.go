@@ -21,6 +21,11 @@ import (
 
 const (
 	hermesMessagesCursorSuffix = "#messages"
+	// usageCommitSlack is the longest time between the timestamp of a usage row and
+	// its commit. Hermes takes the timestamp first, so another write can move the
+	// time of the database file past it before the row is visible. A row that a scan
+	// reads twice changes nothing, because its record replaces the former one.
+	usageCommitSlack = time.Minute
 )
 
 // ScanUsageHistory incrementally scans <profileHome>/state.db's
@@ -61,7 +66,11 @@ func (hermesProvider) ScanUsageHistory(
 			startRowID = 0
 			reset = true
 		}
-		records, maxRowID, err := querySessionModelUsageRows(ctx, db, cols, "", startRowID)
+		filter := usageRowFilter{afterRowID: startRowID}
+		if startRowID > 0 && cursor.FileMtimeNS > 0 {
+			filter.changedSince = time.Unix(0, cursor.FileMtimeNS).Add(-usageCommitSlack)
+		}
+		records, maxRowID, err := querySessionModelUsageRows(ctx, db, cols, filter)
 		if err != nil {
 			return agent.UsageScanResult{}, err
 		}
@@ -70,7 +79,7 @@ func (hermesProvider) ScanUsageHistory(
 				return agent.UsageScanResult{UpdatedCursors: updated}, err
 			}
 		}
-		if maxRowID > cursor.LastRowID || reset {
+		if maxRowID > cursor.LastRowID || reset || info.ModTime().UnixNano() != cursor.FileMtimeNS {
 			updated = append(updated, agent.UsageScanCursor{
 				SourcePath:  dbPath,
 				LastRowID:   maxRowID,
@@ -114,70 +123,28 @@ func (hermesProvider) ScanUsageHistory(
 	return agent.UsageScanResult{UpdatedCursors: updated}, nil
 }
 
-// maxSessionModelUsageRowID returns MAX(rowid) in session_model_usage for
-// sessionID (or 0 when the database, table, or matching rows do not exist).
-func maxSessionModelUsageRowID(ctx context.Context, dbPath, sessionID string) (int64, error) {
-	if _, err := os.Stat(dbPath); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	db, err := sqlitedb.OpenReadOnly(ctx, dbPath)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = db.Close() }()
-
-	cols, err := sqlitedb.TableColumns(ctx, db, "session_model_usage")
-	if err != nil || len(cols) == 0 {
-		return 0, err
-	}
-	sessCols, _ := sqlitedb.TableColumns(ctx, db, "sessions")
-	whereSQL, args := sessionFilterClause(sessionID, sessCols)
-	var maxID sql.NullInt64
-	query := "SELECT MAX(u.rowid) FROM session_model_usage u" + whereSQL
-	if err := db.QueryRowContext(ctx, query, args...).Scan(&maxID); err != nil {
-		return 0, err
-	}
-	if !maxID.Valid {
-		return 0, nil
-	}
-	return maxID.Int64, nil
-}
-
-// readSessionModelUsageSince reads newly committed session_model_usage rows for
-// sessionID with rowid > afterRowID. available reports whether state.db and its
+// readSessionModelUsage reads the usage rows of sessionID. Each record holds the
+// total of its row. available reports whether state.db and its
 // session_model_usage table exist.
-func readSessionModelUsageSince(ctx context.Context, dbPath, sessionID string, afterRowID int64) (records []agent.UsageRecord, maxRowID int64, available bool, err error) {
+func readSessionModelUsage(ctx context.Context, dbPath, sessionID string) (records []agent.UsageRecord, available bool, err error) {
 	if _, statErr := os.Stat(dbPath); statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
-			return nil, afterRowID, false, nil
+			return nil, false, nil
 		}
-		return nil, afterRowID, false, statErr
+		return nil, false, statErr
 	}
 	db, err := sqlitedb.OpenReadOnly(ctx, dbPath)
 	if err != nil {
-		return nil, afterRowID, false, err
+		return nil, false, err
 	}
 	defer func() { _ = db.Close() }()
 
 	cols, err := sqlitedb.TableColumns(ctx, db, "session_model_usage")
 	if err != nil || len(cols) == 0 {
-		return nil, afterRowID, false, err
+		return nil, false, err
 	}
-	records, maxRowID, err = querySessionModelUsageRows(ctx, db, cols, sessionID, afterRowID)
-	return records, maxRowID, true, err
-}
-
-func sessionFilterClause(sessionID string, sessCols map[string]bool) (string, []any) {
-	if sessionID == "" {
-		return "", nil
-	}
-	if sessCols["id"] && sessCols["chat_id"] {
-		return " WHERE (u.session_id = ? OR u.session_id IN (SELECT id FROM sessions WHERE chat_id = ?))", []any{sessionID, sessionID}
-	}
-	return " WHERE u.session_id = ?", []any{sessionID}
+	records, _, err = querySessionModelUsageRows(ctx, db, cols, usageRowFilter{sessionID: sessionID})
+	return records, true, err
 }
 
 func pickColumnExpr(alias string, cols map[string]bool, fallback string, candidates ...string) (string, string) {
@@ -189,7 +156,19 @@ func pickColumnExpr(alias string, cols map[string]bool, fallback string, candida
 	return fallback, ""
 }
 
-func querySessionModelUsageRows(ctx context.Context, db *sql.DB, cols map[string]bool, sessionID string, afterRowID int64) ([]agent.UsageRecord, int64, error) {
+// usageRowFilter selects rows of session_model_usage. The zero value selects
+// every row.
+type usageRowFilter struct {
+	// sessionID selects the rows of one session.
+	sessionID string
+	// afterRowID selects the rows that a former scan did not see. Hermes adds the
+	// usage of a later request to the row of its session, model, and task, which
+	// keeps the row ID, so changedSince also selects each row that grew.
+	afterRowID   int64
+	changedSince time.Time
+}
+
+func querySessionModelUsageRows(ctx context.Context, db *sql.DB, cols map[string]bool, filter usageRowFilter) ([]agent.UsageRecord, int64, error) {
 	sessCols, _ := sqlitedb.TableColumns(ctx, db, "sessions")
 
 	providerExpr, _ := pickColumnExpr("u", cols, "''", "provider")
@@ -201,7 +180,11 @@ func querySessionModelUsageRows(ctx context.Context, db *sql.DB, cols map[string
 	cacheWriteExpr, _ := pickColumnExpr("u", cols, "0", "cache_write_tokens", "cache_creation_tokens", "cache_creation_input_tokens")
 	reasoningExpr, _ := pickColumnExpr("u", cols, "0", "reasoning_tokens")
 	costExpr, _ := pickColumnExpr("u", cols, "NULL", "cost_usd", "estimated_cost_usd")
-	tsExpr, _ := pickColumnExpr("u", cols, "NULL", "timestamp", "created_at", "updated_at")
+	if cols["actual_cost_usd"] {
+		// Hermes shows the billed cost, and its estimate only when no bill arrived.
+		costExpr = fmt.Sprintf("COALESCE(NULLIF(u.actual_cost_usd, 0), %s)", costExpr)
+	}
+	tsExpr, _ := pickColumnExpr("u", cols, "NULL", "first_seen", "timestamp", "created_at", "updated_at")
 	latencyExpr, _ := pickColumnExpr("u", cols, "0", "latency_ms", "duration_ms")
 	ttftExpr, _ := pickColumnExpr("u", cols, "0", "ttft_ms")
 
@@ -224,15 +207,20 @@ func querySessionModelUsageRows(ctx context.Context, db *sql.DB, cols map[string
 
 	var conds []string
 	var args []any
-	conds = append(conds, "u.rowid > ?")
-	args = append(args, afterRowID)
-	if sessionID != "" {
+	if !filter.changedSince.IsZero() && cols["last_seen"] {
+		conds = append(conds, "(u.rowid > ? OR u.last_seen >= ?)")
+		args = append(args, filter.afterRowID, float64(filter.changedSince.UnixNano())/float64(time.Second))
+	} else {
+		conds = append(conds, "u.rowid > ?")
+		args = append(args, filter.afterRowID)
+	}
+	if filter.sessionID != "" {
 		if sessCols["id"] && sessCols["chat_id"] {
 			conds = append(conds, "(u.session_id = ? OR u.session_id IN (SELECT id FROM sessions WHERE chat_id = ?))")
-			args = append(args, sessionID, sessionID)
+			args = append(args, filter.sessionID, filter.sessionID)
 		} else {
 			conds = append(conds, "u.session_id = ?")
-			args = append(args, sessionID)
+			args = append(args, filter.sessionID)
 		}
 	}
 
@@ -266,11 +254,11 @@ ORDER BY u.rowid ASC`,
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, afterRowID, err
+		return nil, filter.afterRowID, err
 	}
 	defer func() { _ = rows.Close() }()
 
-	maxRowID := afterRowID
+	maxRowID := filter.afterRowID
 	var records []agent.UsageRecord
 	for rows.Next() {
 		var (
@@ -349,6 +337,8 @@ ORDER BY u.rowid ASC`,
 			CostSource:               costSource,
 			LatencyMS:                max(0, latencyMS),
 			TTFTMS:                   max(0, ttftMS),
+			// The row holds the total of its session, model, and task.
+			UpdateIfHigher: true,
 		})
 	}
 	if err := rows.Err(); err != nil {

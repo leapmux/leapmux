@@ -4,7 +4,6 @@ import type { ControlAnswerState, ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ControlRequestActions } from '~/test-support/controlRequestBanner'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -475,7 +474,6 @@ describe('AskUserQuestionActions', () => {
       <ControlRequestActions
         request={colorAndSize()}
         answerState={state}
-        agentProvider={AgentProvider.CLAUDE_CODE}
         onDecide={respond}
         hasEditorContent={editorText !== ''}
         onTriggerSend={() => {}}
@@ -844,7 +842,7 @@ describe('AskUserQuestionContent selection limits', () => {
     render(() => (
       <>
         <AskUserQuestionContent request={request} answerState={state} questions={questions} />
-        <AskUserQuestionActions request={request} answerState={state} questions={questions} agentProvider={AgentProvider.MUSE_CODE} onDecide={vi.fn()} hasEditorContent={hasEditorContent} onTriggerSend={vi.fn()} onSubmitAnswers={submit} onReject={vi.fn()} />
+        <AskUserQuestionActions request={request} answerState={state} questions={questions} onDecide={vi.fn()} hasEditorContent={hasEditorContent} onTriggerSend={vi.fn()} onSubmitAnswers={submit} onReject={vi.fn()} />
       </>
     ))
     return { state, submit }

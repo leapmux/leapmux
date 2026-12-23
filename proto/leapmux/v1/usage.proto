@@ -306,6 +306,8 @@ message UsageBurningTab {
   string working_dir = 6;
   string workspace_hint = 7;
   int64 tokens_per_min = 8;
+  // How full the context is, in percent. 100 is the point at which the agent compacts the context by itself, or the
+  // full context window when the agent states no such point.
   optional double context_percent = 9;
   int64 context_tokens = 10;
   int64 context_window = 11;
@@ -348,7 +350,6 @@ message UsagePriceOverride {
 message ListUsagePriceOverridesRequest {}
 message ListUsagePriceOverridesResponse {
   repeated UsagePriceOverride overrides = 1;
-  string catalog_version = 2;
 }
 
 message SetUsagePriceOverrideRequest {

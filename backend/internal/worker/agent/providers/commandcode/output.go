@@ -389,6 +389,9 @@ func (a *Agent) completeTurnWithTeardown(raw []byte, turnID, stopReason string, 
 	}
 	a.Mu.Unlock()
 	a.PublishTurnActive()
+	if !teardown {
+		a.readSessionCostLater()
+	}
 }
 
 func (a *Agent) closeUnfinishedTools(completion agent.MessageCompletion) {

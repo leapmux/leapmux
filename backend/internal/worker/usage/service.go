@@ -15,6 +15,7 @@ import (
 // EngineConfig configures a Worker usage Engine.
 type EngineConfig struct {
 	SQLDB                *sql.DB
+	Catalog              CatalogSource
 	Registry             *agent.Registry
 	Clock                quartz.Clock
 	HomeDir              string
@@ -51,7 +52,11 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	if clock == nil {
 		clock = quartz.NewReal()
 	}
-	store, err := NewStore(cfg.SQLDB, nil, clock)
+	storeConfig := StoreConfig{DB: cfg.SQLDB, Catalog: cfg.Catalog, Clock: clock}
+	if cfg.Registry != nil {
+		storeConfig.ModelSeller = cfg.Registry.ModelCatalogProvider
+	}
+	store, err := NewStore(storeConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +69,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		lockQuotaPublish:     cfg.LockQuotaPublish,
 	}
 
-	e.Live = NewLiveTracker(clock, func(level *leapmuxv1.UsageLiveActivityLevel) {
+	e.Live = NewLiveTracker(clock, store.ContextWindow, func(level *leapmuxv1.UsageLiveActivityLevel) {
 		e.publishPrivateState(&leapmuxv1.WorkerStateUpdate{
 			Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
 				UsageLiveActivity: level,

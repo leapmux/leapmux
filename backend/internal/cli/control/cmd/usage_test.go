@@ -36,12 +36,15 @@ type usageFakeIPC struct {
 
 	workers []*leapmuxv1.Worker
 
-	mu          sync.Mutex
-	onOverview  func(workerID string, req *leapmuxv1.QueryUsageOverviewRequest) (*leapmuxv1.QueryUsageOverviewResponse, error)
-	onLimits    func(workerID string, req *leapmuxv1.ListUsageQuotasRequest) (*leapmuxv1.ListUsageQuotasResponse, error)
-	onRefresh   func(workerID string, req *leapmuxv1.RefreshUsageQuotasRequest) (*leapmuxv1.RefreshUsageQuotasResponse, error)
-	onSessions  func(workerID string, req *leapmuxv1.QueryUsageSessionsRequest) (*leapmuxv1.QueryUsageSessionsResponse, error)
-	workerCalls map[string][]string
+	mu         sync.Mutex
+	onOverview func(workerID string, req *leapmuxv1.QueryUsageOverviewRequest) (*leapmuxv1.QueryUsageOverviewResponse, error)
+	onLimits   func(workerID string, req *leapmuxv1.ListUsageQuotasRequest) (*leapmuxv1.ListUsageQuotasResponse, error)
+	onRefresh  func(workerID string, req *leapmuxv1.RefreshUsageQuotasRequest) (*leapmuxv1.RefreshUsageQuotasResponse, error)
+	onSessions func(workerID string, req *leapmuxv1.QueryUsageSessionsRequest) (*leapmuxv1.QueryUsageSessionsResponse, error)
+	// onCatalog and onCatalogRefresh return a reply of their own, so that a test can also refuse the call.
+	onCatalog        func(workerID string, req *leapmuxv1.GetModelCatalogRequest) *leapmuxv1.InnerRpcResponse
+	onCatalogRefresh func(workerID string) *leapmuxv1.InnerRpcResponse
+	workerCalls      map[string][]string
 }
 
 func (f *usageFakeIPC) recordCall(workerID, method string) {
@@ -117,6 +120,16 @@ func (f *usageFakeIPC) CallInner(_ context.Context, req *leapmuxv1.CallInnerRequ
 			return usageRPCError(codes.Unavailable, err.Error()), nil
 		}
 		return marshalUsageReply(resp), nil
+
+	case "worker." + leapmuxv1connect.WorkerPrivateServiceGetModelCatalogProcedure:
+		var in leapmuxv1.GetModelCatalogRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			return usageRPCError(codes.InvalidArgument, err.Error()), nil
+		}
+		return f.onCatalog(workerID, &in), nil
+
+	case "worker." + leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure:
+		return f.onCatalogRefresh(workerID), nil
 
 	default:
 		return usageRPCError(codes.Unimplemented, "unexpected method: "+method), nil
@@ -710,6 +723,35 @@ func TestUsageLimits_DeduplicatesAcrossWorkersAndSortsByRisk(t *testing.T) {
 	assert.NotContains(t, textOut.Stdout, "130%")
 }
 
+func TestUsageLimits_TablesShowTheWorkersAndTheContext(t *testing.T) {
+	t.Parallel()
+	w1, w2 := fullTestID("wrk-imac"), fullTestID("wrk-dev-")
+	ipc := &usageFakeIPC{
+		workers: onlineWorkers(w1, w2),
+		onLimits: func(workerID string, _ *leapmuxv1.ListUsageQuotasRequest) (*leapmuxv1.ListUsageQuotasResponse, error) {
+			resp := &leapmuxv1.ListUsageQuotasResponse{Snapshots: []*leapmuxv1.UsageQuotaSnapshot{{
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, BucketKey: "five_hour", Label: "5-hour window",
+				PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW, Utilization: float64Ptr(0.42),
+				Status: leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED, ObservedAt: "2026-04-15T12:00:00Z",
+			}}}
+			if workerID == w1 {
+				resp.BurningTabs = []*leapmuxv1.UsageBurningTab{
+					{AgentId: fullTestID("agt-one-"), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, TokensPerMin: 900, ContextPercent: float64Ptr(45.52)},
+					{AgentId: fullTestID("agt-two-"), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, TokensPerMin: 800},
+				}
+			}
+			return resp, nil
+		},
+	}
+	out := runUsageCLI(t, startUsageFakePeer(t, ipc), time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC), "usage", "limits")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	assert.Regexp(t, `BUCKET.*OBSERVED\s+WORKERS\n`, out.Stdout)
+	assert.Regexp(t, `5-hour window.*\s(wrk-dev-, wrk-imac|wrk-imac, wrk-dev-)\n`, out.Stdout)
+	assert.Regexp(t, `TOK/MIN\s+CTX%\n`, out.Stdout)
+	assert.Regexp(t, `agt-one-.*\s900\s+45\.5\n`, out.Stdout)
+	assert.Regexp(t, `agt-two-.*\s800\s+-\n`, out.Stdout)
+}
+
 func TestUsageLimits_RefreshFlagInvokesRefreshRPC(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
@@ -1170,7 +1212,7 @@ func TestUsageCLI_RegressionPriorPeriodOnlyOverlapAndLimitOverflow(t *testing.T)
 	limitErr := runUsageCLI(t, peer, now, "usage", "sessions", "--limit", "3000000000")
 	assert.NotEqual(t, cli.ExitOK, limitErr.Code)
 
-	// ALTITUDE-6: Burning tab without context_percent renders "-" in table display and omits context_percent in JSON.
+	// ALTITUDE-6: Burning tab without context_percent omits context_percent in JSON.
 	limitsRes := deduplicateAndFormatLimits([]workerLimitsPayload{
 		{
 			workerID: fullTestID("wrk-a---"),
@@ -1186,7 +1228,6 @@ func TestUsageCLI_RegressionPriorPeriodOnlyOverlapAndLimitOverflow(t *testing.T)
 		},
 	}, nil)
 	require.Len(t, limitsRes.BurningTabs, 1)
-	assert.Equal(t, "-", limitsRes.BurningTabs[0].ContextDisplay)
 	assert.Nil(t, limitsRes.BurningTabs[0].ContextPct)
 	assert.Equal(t, int64(40_000), limitsRes.BurningTabs[0].ContextTokens)
 }

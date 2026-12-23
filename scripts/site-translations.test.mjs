@@ -498,6 +498,14 @@ describe('the site of this repository', () => {
     expect(site.strings.has(prompt.text)).toBe(true)
   })
 
+  it('lists English first, and then the languages by their own names', () => {
+    const byWeight = Object.entries(site.config.languages).sort(([, a], [, b]) => a.weight - b.weight)
+    expect(byWeight.map(([language]) => language)).toEqual(['en', ...site.languages])
+    expect(byWeight.map(([, { weight }]) => weight)).toEqual(byWeight.map((_, index) => index + 1))
+    const labels = byWeight.slice(1).map(([, { label }]) => label)
+    expect(labels).toEqual(labels.toSorted(new Intl.Collator('en').compare))
+  })
+
   it('gives every language its own label, locale, and pages directory', () => {
     const mounts = site.config.module.mounts.filter(({ source }) => source.startsWith('translations/'))
     expect(mounts.map(({ sites }) => sites.matrix.languages[0])).toEqual(site.languages)

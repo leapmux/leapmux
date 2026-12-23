@@ -248,8 +248,20 @@ export function resolvedCurrent(optionGroups: AvailableOptionGroup[] | undefined
   return currentValueOrDefault(optionGroups, groupId, raw)
 }
 
-/** Context window (tokens) of the currently-selected model, or 0 if unknown. */
-export function selectedModelContextWindow(optionGroups: AvailableOptionGroup[] | undefined, modelId: string): number {
+/** The context window of a model in tokens. */
+export interface ModelContextWindow {
+  tokens: number
+  /** The model catalog of the Worker supplies the window, because the agent states none. */
+  estimated: boolean
+}
+
+/** Context window of the currently-selected model, or undefined if unknown. */
+export function selectedModelContextWindow(optionGroups: AvailableOptionGroup[] | undefined, modelId: string): ModelContextWindow | undefined {
   const opt = optionGroup(optionGroups, OPTION_ID_MODEL)?.options.find(o => o.id === modelId)
-  return Number(opt?.contextWindow ?? 0)
+  return opt && opt.contextWindow > 0n
+    ? {
+        tokens: Number(opt.contextWindow),
+        estimated: opt.contextWindowEstimated,
+      }
+    : undefined
 }

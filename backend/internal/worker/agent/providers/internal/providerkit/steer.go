@@ -11,13 +11,9 @@ import (
 )
 
 // A provider whose native steer route takes no image writes each image of a
-// steer to a new file under uploads/steer-images/ in the LeapMux directory,
-// and the steer text states the path of each file. The agent then reads the
-// image from the file with its own tools.
-
-// steerImagesDir is the directory under the uploads category of the LeapMux
-// directory that holds the image files of steers.
-const steerImagesDir = "steer-images"
+// steer to a new file under uploads/ in the LeapMux directory, and the steer
+// text states the path of each file. The agent then reads the image from the
+// file with its own tools.
 
 // steerImageExtensions are the file extensions of each image type that a steer
 // carries. A file whose name has none of them gets the first one, because an
@@ -41,12 +37,12 @@ type SteerImages struct {
 // provider can still refuse the steer for its input alone, with no file left
 // behind.
 //
-// The files go in a new directory under uploads/steer-images/ of the LeapMux
-// directory of workingDir (repopaths.Dir), each under the base name of its
-// attachment. They are uploads, so a cleanup of the scratch files leaves the
-// files that the conversation refers to. With an image, a workingDir that is
-// not absolute, or that no longer exists, fails with ErrSteeringUnsupported,
-// so the worker sends the input, images and all, as the next turn.
+// The files go in a new directory under uploads/ of the LeapMux directory of
+// workingDir (repopaths.Dir), each under the base name of its attachment. They
+// are uploads, so a cleanup of the scratch files leaves the files that the
+// conversation refers to. With an image, a workingDir that is not absolute, or
+// that no longer exists, fails with ErrSteeringUnsupported, so the worker sends
+// the input, images and all, as the next turn.
 func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment) (SteerImages, []agent.ClassifiedAttachment, error) {
 	var images, rest []agent.ClassifiedAttachment
 	for _, attachment := range attachments {
@@ -67,7 +63,7 @@ func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment
 			Data: image.Data,
 		})
 	}
-	batch, err := PlanUploadBatch(workingDir, steerImagesDir, "", files)
+	batch, err := PlanUploadBatch(workingDir, files)
 	if err != nil {
 		return SteerImages{}, nil, fmt.Errorf("%w: plan image upload for %q: %w", agent.ErrSteeringUnsupported, images[0].Filename, err)
 	}

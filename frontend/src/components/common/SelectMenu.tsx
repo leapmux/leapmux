@@ -35,6 +35,7 @@ import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { pluralize } from '~/lib/plural'
+import { matchesWords, searchWords } from '~/lib/wordSearch'
 import { clippedText, menuItemDetail } from '~/styles/shared.css'
 import * as styles from './SelectMenu.css'
 
@@ -78,7 +79,7 @@ export interface SelectMenuOption {
   disabled?: boolean
   /** Survives any filter query and exceeds `MAX_DRAWN_OPTIONS` (escape hatches). */
   pinned?: boolean
-  /** Extra searchable text matched by the filter input alongside `label` and `detail`. */
+  /** Extra searchable text. The filter finds an option when each word of the query is in `label`, `detail`, or this text. */
   searchText?: string
 }
 
@@ -219,20 +220,14 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
   const resolvedFooter = children(() => props.footer)
 
   const trimmedQuery = createMemo(() => query().trim())
-  const lowerQuery = createMemo(() => trimmedQuery().toLowerCase())
 
   const visible = createMemo<readonly SelectMenuOption[]>((prev) => {
     if (!rowsMounted())
       return prev ?? []
-    const q = lowerQuery()
-    if (!filtering() || q === '')
+    const words = searchWords(query())
+    if (!filtering() || words.length === 0)
       return props.options
-    return props.options.filter(o =>
-      o.pinned === true
-      || o.label.toLowerCase().includes(q)
-      || (o.detail?.text().toLowerCase().includes(q) ?? false)
-      || (o.searchText?.toLowerCase().includes(q) ?? false),
-    )
+    return props.options.filter(o => o.pinned === true || matchesWords(words, o.label, o.detail?.text(), o.searchText))
   })
 
   const alwaysDrawn = (option: SelectMenuOption) => option.pinned === true || option.value === props.value

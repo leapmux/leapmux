@@ -146,6 +146,10 @@ export const Dialog: Component<DialogProps> = (props) => {
       && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey
       && !props.busy
     ) {
+      // An open popover owns its keys: Enter in the search field of a `SelectMenu` selects a row. Its handler cannot
+      // prevent this one, because Solid delegates the handler to the document, which gets the key after this dialog.
+      if (e.target instanceof Element && e.target.closest('[popover]'))
+        return
       const active = document.activeElement
       if (active instanceof HTMLTextAreaElement || active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement)
         return

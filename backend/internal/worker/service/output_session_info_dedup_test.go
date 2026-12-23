@@ -337,6 +337,8 @@ func TestSessionInfoKeysStateTheirDedupPolicy(t *testing.T) {
 		// nothing new. The withdrawal broadcasts `null`, which the dedup lets
 		// through against the cached offer.
 		contracts.SessionInfoKeyTurnRetryOffer: {},
+		// The threshold describes the settings of the agent. Claude Code reports it after each turn, mostly unchanged.
+		contracts.SessionInfoKeyAutoCompact: {},
 		// A compaction can outlive its turn. Cache it until an explicit null ends it.
 		contracts.SessionInfoKeyCompaction: {},
 		// The live retry identifies one foreground request. An identical

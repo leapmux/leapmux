@@ -14,6 +14,7 @@ import (
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -248,6 +249,30 @@ func TestBooleanOptions(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestModelCatalogConfig(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.Equal(t, modelcatalog.DefaultSettings(), cfg.ModelCatalogSettings())
+	})
+
+	t.Run("each environment variable", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_MODEL_CATALOG_REFRESH", "false")
+		t.Setenv("LEAPMUX_WORKER_MODEL_CATALOG_URL", "https://mirror.example/catalog.json.gz")
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.Equal(t, modelcatalog.Settings{URL: "https://mirror.example/catalog.json.gz"}, cfg.ModelCatalogSettings())
+	})
+
+	t.Run("an address that is no web address", func(t *testing.T) {
+		cfg, err := Load([]string{"--model-catalog-url=catalog.json.gz"})
+		require.NoError(t, err)
+		require.ErrorContains(t, cfg.ValidateRuntime(), "--model-catalog-url")
+		cfg.ModelCatalogRefresh = false
+		assert.NoError(t, cfg.ValidateRuntime(), "a Worker that never downloads needs no address")
+	})
 }
 
 func TestBrowserConfig(t *testing.T) {

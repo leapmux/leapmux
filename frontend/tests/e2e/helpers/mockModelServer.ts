@@ -34,6 +34,7 @@ import {
   lastUserText,
   matchesRequest,
   MAX_SCENARIO_REQUEST_RECORDS,
+  MOCK_MODEL_PRICE,
   parseScenarioSpec,
   resolveMockModelUsage,
   resolveStepCaptures,
@@ -909,6 +910,15 @@ function modelCatalog(models: string[]): Record<string, unknown> {
       created: 1,
       owned_by: 'leapmux-e2e',
       ...copilotCatalogMetadata(id, { defaultModelId: MOCK_MODELS.openai, reasoningModelId: MOCK_MODELS.copilotReasoning, messagesModelId: MOCK_MODELS.anthropic }),
+      // Hermes takes the price of a model from the list of its endpoint, in US dollars for one token.
+      ...(id === MOCK_MODELS.hermesPlain
+        ? {
+            pricing: {
+              prompt: String(MOCK_MODEL_PRICE.input / 1e6),
+              completion: String(MOCK_MODEL_PRICE.output / 1e6),
+            },
+          }
+        : {}),
     })),
   }
 }
@@ -926,6 +936,9 @@ function protocolFor(method: string | undefined, path: string): MockModelProtoco
 }
 
 function isModelsPath(path: string): boolean {
+  // Only LM Studio serves this list. Hermes takes an endpoint that answers here for LM Studio, and then ignores the prices.
+  if (path === '/api/v1/models')
+    return false
   return /\/(?:v1\/)?models$/.test(path)
 }
 

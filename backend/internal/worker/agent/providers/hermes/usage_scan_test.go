@@ -3,6 +3,8 @@ package hermes
 import (
 	"context"
 	"database/sql"
+	"maps"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +20,8 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
+// sessionModelUsageDDL is the layout of Hermes 1.0.8. session_model_usage holds
+// one row per session, model, and task, and Hermes adds each request to its row.
 const sessionModelUsageDDL = `
 CREATE TABLE sessions (
 	id TEXT PRIMARY KEY,
@@ -33,18 +37,25 @@ CREATE TABLE sessions (
 	hidden INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE session_model_usage (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	session_id TEXT NOT NULL,
-	provider TEXT,
-	model TEXT,
-	input_tokens INTEGER DEFAULT 0,
-	output_tokens INTEGER DEFAULT 0,
-	cache_read_tokens INTEGER DEFAULT 0,
-	cache_write_tokens INTEGER DEFAULT 0,
-	reasoning_tokens INTEGER DEFAULT 0,
-	cost_usd REAL,
-	timestamp REAL,
-	latency_ms INTEGER DEFAULT 0
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	model TEXT NOT NULL,
+	billing_provider TEXT NOT NULL DEFAULT '',
+	billing_base_url TEXT NOT NULL DEFAULT '',
+	billing_mode TEXT NOT NULL DEFAULT '',
+	task TEXT NOT NULL DEFAULT '',
+	api_call_count INTEGER NOT NULL DEFAULT 0,
+	input_tokens INTEGER NOT NULL DEFAULT 0,
+	output_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+	cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+	reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+	estimated_cost_usd REAL NOT NULL DEFAULT 0,
+	actual_cost_usd REAL NOT NULL DEFAULT 0,
+	cost_status TEXT,
+	cost_source TEXT,
+	first_seen REAL,
+	last_seen REAL,
+	PRIMARY KEY (session_id, model, billing_provider, billing_base_url, billing_mode, task)
 );
 CREATE TABLE messages (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,18 +101,41 @@ func startRigWithProfile(t *testing.T, gateway *fakeGateway, profileDir string, 
 	return r
 }
 
-func insertModelUsageRow(t *testing.T, db *sql.DB, sessionID, provider, model string, inTok, outTok, cacheRead, cacheWrite, reasoning int64, costUSD any, ts float64, latencyMS int64) int64 {
+// modelUsage is what one request adds to a row of session_model_usage.
+type modelUsage struct {
+	session, model, task                            string
+	input, output, cacheRead, cacheWrite, reasoning int64
+	estimatedUSD, actualUSD                         float64
+	at                                              float64
+}
+
+// addModelUsage writes one request with the statement of Hermes, and returns
+// the row ID. A second request of the same model and task keeps the row ID.
+func addModelUsage(t *testing.T, db *sql.DB, usage modelUsage) int64 {
 	t.Helper()
-	res, err := db.Exec(`
+	_, err := db.Exec(`
 INSERT INTO session_model_usage (
-	session_id, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, timestamp, latency_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sessionID, provider, model, inTok, outTok, cacheRead, cacheWrite, reasoning, costUSD, ts, latencyMS,
+	session_id, model, billing_provider, task, api_call_count, input_tokens, output_tokens,
+	cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_cost_usd, actual_cost_usd, first_seen, last_seen
+) VALUES (?, ?, 'acme', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(session_id, model, billing_provider, billing_base_url, billing_mode, task) DO UPDATE SET
+	api_call_count = api_call_count + excluded.api_call_count,
+	input_tokens = input_tokens + excluded.input_tokens,
+	output_tokens = output_tokens + excluded.output_tokens,
+	cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+	cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+	reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens,
+	estimated_cost_usd = estimated_cost_usd + excluded.estimated_cost_usd,
+	actual_cost_usd = actual_cost_usd + excluded.actual_cost_usd,
+	last_seen = excluded.last_seen`,
+		usage.session, usage.model, usage.task, usage.input, usage.output, usage.cacheRead, usage.cacheWrite,
+		usage.reasoning, usage.estimatedUSD, usage.actualUSD, usage.at, usage.at,
 	)
 	require.NoError(t, err)
-	id, err := res.LastInsertId()
-	require.NoError(t, err)
-	return id
+	var rowID int64
+	require.NoError(t, db.QueryRow(`SELECT rowid FROM session_model_usage WHERE session_id = ? AND model = ? AND task = ?`,
+		usage.session, usage.model, usage.task).Scan(&rowID))
+	return rowID
 }
 
 func TestHermesBug3PublishContextBroadcastsCostUSD(t *testing.T) {
@@ -160,147 +194,190 @@ func TestHermesBug3PublishContextBroadcastsCostUSD(t *testing.T) {
 	assert.Equal(t, costCountBefore, len(r.sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd)))
 }
 
-func TestHermesResumedSessionWatermarkAndLiveScanDedupParity(t *testing.T) {
-	t.Parallel()
-	profileDir := t.TempDir()
-	workDir := filepath.Join(t.TempDir(), "repo")
-	dbPath := filepath.Join(profileDir, "state.db")
-	db := agenttest.NewFixtureDB(t, dbPath, sessionModelUsageDDL)
+// scanHistory reads the usage history of one profile, and returns the records
+// and the cursors for the next scan.
+func scanHistory(t *testing.T, profileDir string, cursors map[string]agent.UsageScanCursor) ([]agent.UsageRecord, map[string]agent.UsageScanCursor) {
+	t.Helper()
+	var records []agent.UsageRecord
+	result, err := (hermesProvider{}).ScanUsageHistory(t.Context(), agent.UsageScanQuery{
+		Env:     map[string]string{"HERMES_HOME": profileDir},
+		Cursors: cursors,
+	}, func(rec agent.UsageRecord) error {
+		records = append(records, rec)
+		return nil
+	}, func(agent.UsageAccountInfo) error { return nil })
+	require.NoError(t, err)
+	next := maps.Clone(cursors)
+	if next == nil {
+		next = make(map[string]agent.UsageScanCursor)
+	}
+	for _, cursor := range result.UpdatedCursors {
+		next[cursor.SourcePath] = cursor
+	}
+	return records, next
+}
 
-	_, err := db.Exec(`INSERT INTO sessions (id, source, chat_id, cwd, started_at, message_count) VALUES (?, 'local', ?, ?, 1000, 4)`, testSession, testSession, workDir)
+// newUsageProfile creates a profile whose database holds the test session and
+// one subagent of it.
+func newUsageProfile(t *testing.T, workDir string) (string, *sql.DB) {
+	t.Helper()
+	profileDir := t.TempDir()
+	db := agenttest.NewFixtureDB(t, filepath.Join(profileDir, "state.db"), sessionModelUsageDDL)
+	_, err := db.Exec(`INSERT INTO sessions (id, source, cwd, started_at, message_count) VALUES (?, 'local', ?, 1000, 4)`, testSession, workDir)
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO sessions (id, source, parent_session_id, cwd, started_at, message_count) VALUES ('child-1', 'subagent', ?, ?, 1050, 2)`, testSession, workDir)
 	require.NoError(t, err)
+	return profileDir, db
+}
 
-	// Two historical rows committed before resume.
-	row1 := insertModelUsageRow(t, db, testSession, "acme", "fast-1", 400, 100, 50, 10, 20, 0.015, 1700000100, 320)
-	row2 := insertModelUsageRow(t, db, testSession, "acme", "fast-1", 500, 120, 60, 0, 15, 0.020, 1700000200, 410)
-	require.EqualValues(t, 1, row1)
-	require.EqualValues(t, 2, row2)
+func TestEveryTurnGrowsTheUsageRowOfTheSession(t *testing.T) {
+	t.Parallel()
+	workDir := filepath.Join(t.TempDir(), "repo")
+	profileDir, db := newUsageProfile(t, workDir)
+	row := addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 900, output: 220, cacheRead: 110, cacheWrite: 10, reasoning: 35, estimatedUSD: 0.035, at: 1700000100})
+	addModelUsage(t, db, modelUsage{session: "child-1", model: "plain-1", input: 250, output: 80, at: 1700000250})
 
-	// Subagent historical row.
-	childRow := insertModelUsageRow(t, db, "child-1", "acme", "plain-1", 250, 80, 0, 0, 0, nil, 1700000250, 180)
-	require.EqualValues(t, 3, childRow)
-
-	gw := newFakeGateway(t)
-	gw.reply(methodSessionResume, snapshotWith(object{
-		"info": object{
-			"model": "fast-1", "provider": "acme", "reasoning_effort": "medium", "yolo": false,
-			"usage": object{"context_used": 900, "context_max": 128000, "cost_usd": 0.035, "input": 900, "output": 220},
-		},
-	}))
-
-	r := startRigWithProfile(t, gw, profileDir, agent.Options{
+	gateway := newFakeGateway(t)
+	r := startRigWithProfile(t, gateway, profileDir, agent.Options{
 		WorkingDir: workDir,
 		Session:    agent.SessionInit{Kind: agent.SessionInitResume, SessionID: testSession},
 	})
+	assert.Empty(t, r.sink.UsageRecords(), "a resumed session must not record its history as live usage")
 
-	// Resumed historical rows must NEVER be emitted as LEAPMUX_LIVE.
-	assert.Empty(t, r.sink.UsageRecords(), "resumed session must not replay historical state.db rows as LEAPMUX_LIVE")
-	costVal, hasCost := r.sink.LastSessionInfoValue(contracts.SessionInfoKeyTotalCostUsd)
-	require.True(t, hasCost)
-	assert.InDelta(t, 0.035, costVal, 1e-9)
-
-	// Run 3 live turns, each committing one new row in session_model_usage.
-	wantLiveIDs := make([]int64, 0, 3)
-	for i := 1; i <= 3; i++ {
-		adm := r.prompt("turn")
-		rowID := insertModelUsageRow(t, db, testSession, "acme", "fast-1", int64(100*i), int64(30*i), int64(25*i), 5, 10, 0.01*float64(i), float64(1700000300+i*10), 250)
-		wantLiveIDs = append(wantLiveIDs, rowID)
-		r.finish(adm, "completed", object{
-			"usage": object{
-				"context_used": 900 + 100*i,
-				"context_max":  128000,
-				"cost_usd":     0.035 + 0.01*float64(i*(i+1)/2),
-				"input":        900 + 100*i*(i+1)/2,
-				"output":       220 + 30*i*(i+1)/2,
-			},
-		})
+	for turn := int64(1); turn <= 3; turn++ {
+		admission := r.prompt("turn")
+		require.Equal(t, row, addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 100, output: 30, cacheRead: 25, cacheWrite: 5, reasoning: 10, estimatedUSD: 0.01, at: float64(1700000300 + turn)}))
+		r.finish(admission, "completed", object{})
 		r.settle()
+
+		records := r.sink.UsageRecords()
+		require.Len(t, records, int(turn), "turn %d must record its usage", turn)
+		record := records[turn-1]
+		assert.Equal(t, formatSessionRowDedupKey(testSession, row), record.DedupKey)
+		assert.True(t, record.UpdateIfHigher, "the record holds the total of the row, so it must replace the former total")
+		assert.Equal(t, workDir, record.WorkingDir)
+		assert.Equal(t, time.Unix(1700000100, 0).UTC(), record.OccurredAt)
+		assert.EqualValues(t, 900+100*turn, record.UncachedInputTokens)
+		assert.EqualValues(t, 220+30*turn, record.NonReasoningOutputTokens)
+		assert.EqualValues(t, 110+25*turn, record.CacheReadTokens)
+		assert.EqualValues(t, 10+5*turn, record.CacheWriteTokens)
+		assert.EqualValues(t, 35+10*turn, record.ReasoningTokens)
+		assert.EqualValues(t, 35_000+10_000*turn, record.CostUSDMicros)
+		assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_PROVIDER_REPORTED, record.CostSource)
 	}
 
-	liveRecords := r.sink.UsageRecords()
-	require.Len(t, liveRecords, 3, "3 new turns must record exactly 3 new live UsageRecords")
-	liveKeys := make(map[string]agent.UsageRecord, len(liveRecords))
-	for i, rec := range liveRecords {
-		wantKey := formatSessionRowDedupKey(testSession, wantLiveIDs[i])
-		assert.Equal(t, wantKey, rec.DedupKey)
-		assert.Equal(t, testSession, rec.AgentSessionID)
-		assert.Equal(t, "acme/fast-1", rec.ModelID)
-		assert.Equal(t, workDir, rec.WorkingDir)
-		assert.EqualValues(t, int64(100*(i+1)), rec.UncachedInputTokens)
-		assert.EqualValues(t, int64(30*(i+1)), rec.NonReasoningOutputTokens)
-		assert.EqualValues(t, int64(25*(i+1)), rec.CacheReadTokens)
-		assert.EqualValues(t, 5, rec.CacheWriteTokens)
-		assert.EqualValues(t, 10, rec.ReasoningTokens)
-		assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_PROVIDER_REPORTED, rec.CostSource)
-		assert.EqualValues(t, int64(10_000*(i+1)), rec.CostUSDMicros)
-		liveKeys[rec.DedupKey] = rec
-	}
+	scanned, _ := scanHistory(t, profileDir, nil)
+	require.Len(t, scanned, 2)
+	assert.Equal(t, r.sink.UsageRecords()[2], scanned[0], "a scan must give the record of the last turn, so that the ledger counts it once")
+	assert.Equal(t, testSession, scanned[1].ParentSessionID)
+	assert.Equal(t, "subagent", scanned[1].SubagentRole)
+	assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, scanned[1].CostSource)
+}
 
-	// Now scan the same state.db with ScanUsageHistory and verify canonical dedup_key parity.
-	var scanned []agent.UsageRecord
-	scanRes, err := (hermesProvider{}).ScanUsageHistory(t.Context(), agent.UsageScanQuery{
-		Env: map[string]string{"HERMES_HOME": profileDir},
-	}, func(rec agent.UsageRecord) error {
-		scanned = append(scanned, rec)
-		return nil
-	}, func(agent.UsageAccountInfo) error { return nil })
-	require.NoError(t, err)
-	require.Len(t, scanned, 6, "2 historical + 1 child + 3 live rows")
-	require.Len(t, scanRes.UpdatedCursors, 1)
-	assert.Equal(t, wantLiveIDs[2], scanRes.UpdatedCursors[0].LastRowID)
+func TestTheHistoryScanReadsARowThatGrew(t *testing.T) {
+	t.Parallel()
+	profileDir, db := newUsageProfile(t, "/repo")
+	// The database file is older than each request, because SQLite writes to the
+	// write-ahead log first.
+	dbPath := filepath.Join(profileDir, "state.db")
+	fileTime := time.Unix(1700000000, 0)
+	require.NoError(t, os.Chtimes(dbPath, fileTime, fileTime))
+	addModelUsage(t, db, modelUsage{session: "child-1", model: "plain-1", input: 7, at: 1600000000})
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 100, at: 1700000100})
+	require.NoError(t, os.Chtimes(dbPath, fileTime, fileTime))
+	first, cursors := scanHistory(t, profileDir, nil)
+	require.Len(t, first, 2)
 
-	matchedLive := 0
-	var childFound bool
-	for _, rec := range scanned {
-		if liveRec, ok := liveKeys[rec.DedupKey]; ok {
-			matchedLive++
-			assert.Equal(t, liveRec.UncachedInputTokens, rec.UncachedInputTokens)
-			assert.Equal(t, liveRec.NonReasoningOutputTokens, rec.NonReasoningOutputTokens)
-			assert.Equal(t, liveRec.CostUSDMicros, rec.CostUSDMicros)
-		}
-		if rec.AgentSessionID == "child-1" {
-			childFound = true
-			assert.Equal(t, testSession, rec.ParentSessionID)
-			assert.Equal(t, "subagent", rec.SubagentRole)
-			assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED, rec.CostSource)
-		}
-	}
-	assert.Equal(t, 3, matchedLive, "all 3 live rows must share exact dedup_key with scanner")
-	assert.True(t, childFound, "subagent row must carry parent_session_id")
+	// The second request keeps the row ID. The new task gets a row of its own.
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 40, at: 1700000200})
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", task: "title_generation", input: 3, at: 1700000201})
+	second, cursors := scanHistory(t, profileDir, cursors)
+	require.Len(t, second, 2, "the old row of the subagent did not change")
+	assert.EqualValues(t, 140, second[0].UncachedInputTokens)
+	assert.Equal(t, first[1].DedupKey, second[0].DedupKey)
+	assert.True(t, second[0].UpdateIfHigher)
+	assert.EqualValues(t, 3, second[1].UncachedInputTokens)
 
-	// Incremental rescan with cursor emits nothing until a new row is appended.
-	cursors := map[string]agent.UsageScanCursor{
-		scanRes.UpdatedCursors[0].SourcePath: scanRes.UpdatedCursors[0],
-	}
-	var secondPass []agent.UsageRecord
-	scanRes2, err := (hermesProvider{}).ScanUsageHistory(t.Context(), agent.UsageScanQuery{
-		Env:     map[string]string{"HERMES_HOME": profileDir},
-		Cursors: cursors,
-	}, func(rec agent.UsageRecord) error {
-		secondPass = append(secondPass, rec)
-		return nil
-	}, func(agent.UsageAccountInfo) error { return nil })
-	require.NoError(t, err)
-	assert.Empty(t, secondPass)
-	assert.Empty(t, scanRes2.UpdatedCursors)
+	// A checkpoint of the write-ahead log moves the time of the file forward.
+	fileTime = time.Unix(1700009000, 0)
+	require.NoError(t, os.Chtimes(dbPath, fileTime, fileTime))
+	_, cursors = scanHistory(t, profileDir, cursors)
+	assert.Equal(t, fileTime.UnixNano(), cursors[dbPath].FileMtimeNS)
+	unchanged, _ := scanHistory(t, profileDir, cursors)
+	assert.Empty(t, unchanged)
+}
 
-	// Append row 7 and rescan.
-	row7 := insertModelUsageRow(t, db, testSession, "acme", "fast-1", 77, 11, 0, 0, 0, 0.002, 1700000500, 90)
-	var thirdPass []agent.UsageRecord
-	scanRes3, err := (hermesProvider{}).ScanUsageHistory(t.Context(), agent.UsageScanQuery{
-		Env:     map[string]string{"HERMES_HOME": profileDir},
-		Cursors: cursors,
-	}, func(rec agent.UsageRecord) error {
-		thirdPass = append(thirdPass, rec)
-		return nil
-	}, func(agent.UsageAccountInfo) error { return nil })
-	require.NoError(t, err)
-	require.Len(t, thirdPass, 1)
-	assert.Equal(t, formatSessionRowDedupKey(testSession, row7), thirdPass[0].DedupKey)
-	require.Len(t, scanRes3.UpdatedCursors, 1)
-	assert.Equal(t, row7, scanRes3.UpdatedCursors[0].LastRowID)
+func TestTheSessionCostComesFromTheDatabase(t *testing.T) {
+	t.Parallel()
+	profileDir, db := newUsageProfile(t, "/repo")
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 900, estimatedUSD: 0.03, at: 1700000100})
+	addModelUsage(t, db, modelUsage{session: "child-1", model: "plain-1", input: 250, estimatedUSD: 5, at: 1700000101})
+	r := startRigWithProfile(t, newFakeGateway(t), profileDir, agent.Options{
+		Session: agent.SessionInit{Kind: agent.SessionInitResume, SessionID: testSession},
+	})
+	costs := func() []any { return r.sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd) }
+	assert.Equal(t, []any{0.03}, costs(), "a resumed session must show its cost before the first turn")
+
+	admission := r.prompt("turn")
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 100, estimatedUSD: 0.01, at: 1700000300})
+	r.finish(admission, "completed", object{})
+	r.settle()
+	assert.Equal(t, []any{0.03, 0.04}, costs())
+
+	// A turn without a new cost publishes nothing.
+	r.finish(r.prompt("free"), "completed", object{})
+	r.settle()
+	assert.Len(t, costs(), 2)
+
+	// Hermes bills a request of a helper task to a row of its own. The billed cost of a row wins over its estimate.
+	admission = r.prompt("title")
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", task: "title_generation", input: 5, estimatedUSD: 0.9, actualUSD: 0.02, at: 1700000400})
+	r.finish(admission, "completed", object{})
+	r.settle()
+	assert.Equal(t, []any{0.03, 0.04, 0.06}, costs())
+}
+
+func TestTheSessionCostWaitsForTheWriterOfHermes(t *testing.T) {
+	t.Parallel()
+	profileDir, db := newUsageProfile(t, "/repo")
+	r := startRigWithProfile(t, newFakeGateway(t), profileDir, agent.Options{})
+	r.finish(r.prompt("turn"), "completed", object{})
+	r.settle()
+	_, hasCost := r.sink.LastSessionInfoValue(contracts.SessionInfoKeyTotalCostUsd)
+	require.False(t, hasCost)
+
+	// Hermes writes the usage on another thread, so the row can follow the end of the turn.
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 100, estimatedUSD: 0.01, at: 1700000300})
+	r.advance(usageSettleDelay)
+	r.settle()
+	cost, hasCost := r.sink.LastSessionInfoValue(contracts.SessionInfoKeyTotalCostUsd)
+	require.True(t, hasCost)
+	assert.Equal(t, 0.01, cost)
+	assert.Len(t, r.sink.UsageRecords(), 1)
+}
+
+func TestAnUnknownPriceGivesNoCost(t *testing.T) {
+	t.Parallel()
+	profileDir, db := newUsageProfile(t, "/repo")
+	r := startRigWithProfile(t, newFakeGateway(t), profileDir, agent.Options{})
+	admission := r.prompt("turn")
+	addModelUsage(t, db, modelUsage{session: testSession, model: "local", input: 100, at: 1700000300})
+	r.finish(admission, "completed", object{})
+	r.settle()
+	assert.Len(t, r.sink.UsageRecords(), 1)
+	_, hasCost := r.sink.LastSessionInfoValue(contracts.SessionInfoKeyTotalCostUsd)
+	assert.False(t, hasCost, "Hermes stores zero for a price that it does not know")
+}
+
+func TestACostFromTheGatewayWinsOverTheDatabase(t *testing.T) {
+	t.Parallel()
+	profileDir, db := newUsageProfile(t, "/repo")
+	r := startRigWithProfile(t, newFakeGateway(t), profileDir, agent.Options{})
+	admission := r.prompt("turn")
+	addModelUsage(t, db, modelUsage{session: testSession, model: "fast-1", input: 100, estimatedUSD: 0.01, at: 1700000300})
+	r.finish(admission, "completed", object{"usage": object{"cost_usd": 0.5}})
+	r.settle()
+	assert.Equal(t, []any{0.5}, r.sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd))
 }
 
 func TestHermesFallbackDeltaTrackerWhenStateDBAbsentAndSessionReset(t *testing.T) {
@@ -397,7 +474,7 @@ func TestHermesScanUsageHistoryMessagesFallback(t *testing.T) {
 
 	_, err := db.Exec(`INSERT INTO sessions (id, source, cwd, started_at, message_count) VALUES ('s-modern', 'local', '/proj/a', 100, 1), ('s-legacy', 'cli', '/proj/b', 200, 1)`)
 	require.NoError(t, err)
-	insertModelUsageRow(t, db, "s-modern", "acme", "fast-1", 300, 50, 0, 0, 0, 0.01, 1700000100, 100)
+	addModelUsage(t, db, modelUsage{session: "s-modern", model: "fast-1", input: 300, output: 50, estimatedUSD: 0.01, at: 1700000100})
 
 	// Both sessions have rows in messages, but only s-legacy should be read from messages.
 	_, err = db.Exec(`INSERT INTO messages (session_id, role, model, input_tokens, output_tokens, cost_usd, timestamp) VALUES

@@ -86,7 +86,7 @@ func CheckPDFPrompt(dir, text string) error {
 		return err
 	}
 	batch := filepath.Dir(path)
-	if filepath.Base(path) != "001.pdf" || !pdfDirectory.MatchString(filepath.Base(batch)) || filepath.Dir(batch) != filepath.Join(dir, ".leapmux", "uploads", "pdfs") {
+	if filepath.Base(path) != "001.pdf" || !pdfDirectory.MatchString(filepath.Base(batch)) || filepath.Dir(batch) != filepath.Join(dir, ".leapmux", "uploads") {
 		return fmt.Errorf("unexpected PDF path %q", path)
 	}
 	data, err := os.ReadFile(path)

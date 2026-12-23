@@ -506,7 +506,7 @@ func TestCodex_ThreadClosedUnknownTurnStatusAndThreadStatusChanged(t *testing.T)
 		t.Helper()
 		clock := testutil.NewQuartzMock(t)
 		a := newCodexAgentWithSink(agent.NewProviderServices(sink))
-		a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent", Clock: clock})}
+		a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent", Ctx: endedContext(), Clock: clock})}
 		for _, frame := range []string{
 			`{"method":"item/started","params":{"threadId":"main-thread","turnId":"t1","item":{"type":"subAgentActivity","id":"s-1","agentThreadId":"child","agentPath":"/root/child","kind":"started"}}}`,
 			`{"method":"thread/status/changed","params":{"threadId":"child","status":{"type":"active"}}}`,

@@ -70,7 +70,7 @@ func PlanClassifiedPDFInput(workingDir, content string, classified []agent.Class
 	if len(classified) > contracts.MaxAgentInputAttachmentsPerItem || remaining < 0 {
 		return PDFInput{}, fmt.Errorf("attachments including %q exceed the input limit", labels[0])
 	}
-	batch, err := PlanUploadBatch(workingDir, "pdfs", "", files)
+	batch, err := PlanUploadBatch(workingDir, files)
 	if err != nil {
 		return PDFInput{}, fmt.Errorf("plan PDF upload for %q: %w", labels[0], err)
 	}

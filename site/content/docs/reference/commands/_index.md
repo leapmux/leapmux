@@ -76,7 +76,7 @@ Commands that act on this computer only, such as `guide`, `context show`, `daemo
   {{< card link="/docs/reference/commands/devtools/" title="Developer tools" icon="code" subtitle="Install CLI commands, shell completion, and Agent Skills." >}}
   {{< card link="/docs/reference/commands/admin/" title="Admin" icon="shield-check" subtitle="Administer Hub users, sessions, settings, OAuth apps, and Workers." >}}
   {{< card link="/docs/reference/commands/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Publish reports and files, download an exact revision, or close a saved view." >}}
-  {{< card link="/docs/reference/commands/usage/" title="Usage" icon="chart-bar" subtitle="Inspect AI agent token usage, estimated costs, subscription quotas, and sessions." >}}
+  {{< card link="/docs/reference/commands/usage/" title="Usage" icon="chart-bar" subtitle="Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions." >}}
   {{< card link="/docs/reference/commands/daemon/" title="Daemon" icon="server" subtitle="Start, stop, and configure LeapMux as a service on this computer." >}}
   {{< card link="/docs/reference/commands/recover/" title="Recover" icon="shield-check" subtitle="Repair a Hub that nobody can sign in to, and manage its keys and database." >}}
 {{< /cards >}}

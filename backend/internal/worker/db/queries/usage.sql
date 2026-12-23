@@ -343,6 +343,7 @@ SELECT
     model_id,
     serving_model_id,
     cost_source,
+    CAST(substr(occurred_at, 1, 10) AS TEXT) AS utc_day,
     CAST(SUM(uncached_input_tokens) AS INTEGER) AS uncached_input_tokens,
     CAST(SUM(cache_read_tokens) AS INTEGER) AS cache_read_tokens,
     CAST(SUM(cache_write_tokens) AS INTEGER) AS cache_write_tokens,
@@ -376,8 +377,8 @@ WHERE (parent_session_id <> '' OR agent_session_id <> '')
       CAST(sqlc.arg(filter_source_origin) AS INTEGER) = 0
       OR source_origin = sqlc.arg(source_origin)
   )
-GROUP BY agent_provider, CASE WHEN parent_session_id <> '' THEN parent_session_id ELSE agent_session_id END, model_id, serving_model_id, cost_source
-ORDER BY agent_provider ASC, (CASE WHEN parent_session_id <> '' THEN parent_session_id ELSE agent_session_id END) ASC, model_id ASC, serving_model_id ASC, cost_source ASC;
+GROUP BY agent_provider, CASE WHEN parent_session_id <> '' THEN parent_session_id ELSE agent_session_id END, model_id, serving_model_id, cost_source, substr(occurred_at, 1, 10)
+ORDER BY agent_provider ASC, (CASE WHEN parent_session_id <> '' THEN parent_session_id ELSE agent_session_id END) ASC, model_id ASC, serving_model_id ASC, cost_source ASC, substr(occurred_at, 1, 10) ASC;
 
 -- name: ListUsageSessionTurns :many
 SELECT * FROM usage_events

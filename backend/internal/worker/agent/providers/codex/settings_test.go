@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +50,28 @@ func newCodexAgentForRPCRequests(t *testing.T, respond func(request codexRecorde
 }
 
 // newCodexAgentForAsyncRPCRequests lets a test delay one reply without blocking other requests.
+//
+// The end of each turn also asks for the cost of the thread, in the background.
+// The fixture answers that request with no cost and does not list it, because
+// it can arrive between any two requests of a test.
 func newCodexAgentForAsyncRPCRequests(t *testing.T, respond func(codexRecordedRequest, func(agenttest.RPCReply)), clocks ...quartz.Clock) (*Agent, *agenttest.Sink, func() []codexRecordedRequest) {
+	t.Helper()
+	isThreadCost := func(request codexRecordedRequest) bool {
+		return request.Method == codexMethodAccountUsageRead && request.Params["threadId"] != nil
+	}
+	a, sink, requests := newCodexAgentForEachRPCRequest(t, func(request codexRecordedRequest, reply func(agenttest.RPCReply)) {
+		if isThreadCost(request) {
+			reply(agenttest.RPCReply{Result: json.RawMessage(`{"summary":{},"threadUsage":null}`)})
+			return
+		}
+		respond(request, reply)
+	}, clocks...)
+	return a, sink, func() []codexRecordedRequest { return slices.DeleteFunc(requests(), isThreadCost) }
+}
+
+// newCodexAgentForEachRPCRequest gives a test every request, also the one for the
+// cost of the thread.
+func newCodexAgentForEachRPCRequest(t *testing.T, respond func(codexRecordedRequest, func(agenttest.RPCReply)), clocks ...quartz.Clock) (*Agent, *agenttest.Sink, func() []codexRecordedRequest) {
 	t.Helper()
 	var clock quartz.Clock
 	if len(clocks) > 0 {

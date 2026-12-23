@@ -3,7 +3,7 @@ title: "Poner en cola y programar mensajes, y reorientar al agente"
 description: "Envíe mensajes mientras un agente trabaja: envíelos al turno en curso o póngalos en la cola, prográmelos, pause la cola y corrija un mensaje que falló."
 type: docs
 weight: 3
-source_blob: 970f2b257592d63e03474cdbc53685441f2af410
+source_blob: 3f476c7fdde1a0cc1144b4a9f5b44d34f4261680
 ---
 
 Puede enviar mensajes a un agente mientras trabaja. Esta página explica cuándo los lee el agente y cómo cambiarlo.
@@ -105,7 +105,7 @@ Estos agentes aceptan solo algunos tipos de archivos durante un turno. Un mensaj
 - Claude Code, Grok Build, ZCode y Hermes aceptan archivos de texto e imágenes.
 - Command Code acepta solo archivos de texto.
 
-En el caso de ZCode y Hermes, LeapMux guarda una imagen enviada al turno en curso en `.leapmux/uploads/steer-images/`, en la raíz del worktree de Git o, fuera de Git, en el directorio de trabajo. Después, el agente lee el archivo.
+En el caso de ZCode y Hermes, LeapMux guarda una imagen enviada al turno en curso en `.leapmux/uploads/`, en la raíz del worktree de Git o, fuera de Git, en el directorio de trabajo. Después, el agente lee el archivo.
 
 ### El mensaje muestra Preempt y no Steer {#the-message-shows-preempt-and-not-steer}
 

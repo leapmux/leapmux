@@ -224,6 +224,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// none; it reports the configured level that the response stated, or the model's
 	// default when no configuration sets one, as the observed level only.
 	a.publishSettings()
+	if opts.Session.IsResume() || opts.Session.IsFork() {
+		// A resumed or forked thread has a cost before its first turn.
+		a.refreshThreadCost()
+	}
 
 	return a, nil
 }

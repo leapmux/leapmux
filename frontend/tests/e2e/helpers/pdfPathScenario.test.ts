@@ -114,7 +114,7 @@ function modelRequest(text: string): MockModelRequestRecord {
 
 describe('expectNoPDFSubmission', () => {
   const marker = 'PDFINPUT-known'
-  const root = String.raw`C:\work & study\.leapmux\uploads\pdfs`
+  const root = String.raw`C:\work & study\.leapmux\uploads`
   const read = { marker, root }
   const path = String.raw`${root}\abcd1234efgh5\001.pdf`
   const mapping = JSON.stringify({ name: 'copy.pdf', path })

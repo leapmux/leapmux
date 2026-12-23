@@ -4,7 +4,7 @@ description: "LeapMux Hub 和 Worker 的所有配置键、标志和环境变量�
 type: docs
 weight: 14
 llms_full: false
-source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
+source_blob: d510095b6b923295e4e4063c699d8128710789a1
 ---
 
 本页列出 LeapMux Hub 和 Worker 的所有选项，以及各选项的默认值和限制。如需了解在哪里设置选项，以及哪个值生效，请参阅[配置](/docs/self-hosting/configuration/)。
@@ -203,6 +203,15 @@ Hub 的地址不是选项，而是由 `leapmux daemon worker register` 保存。
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 是 | [端到端加密](/docs/security/cryptography/)的模式。只有一种模式。 |
 
 `register --name` 以及在应用中重命名都会保存名称。此后，Worker 会忽略 `name`、`--name` 和 `LEAPMUX_WORKER_NAME`。
+
+### 模型目录选项 {#model-catalog-options}
+
+模型目录列出各个模型的价格和上下文窗口。LeapMux 用它来[估算费用](/docs/agents/usage/#understand-the-cost)，并显示上下文的占用程度。
+
+| 配置键 | CLI 标志 | 默认值 | 在 solo 和 dev 中 | 含义 |
+| --- | --- | --- | --- | --- |
+| `model_catalog_refresh` | `--model-catalog-refresh` | `true` | 是 | 每天下载一次最新的模型目录。设为 `false` 时，Worker 使用其 LeapMux 版本自带的模型目录。 |
+| `model_catalog_url` | `--model-catalog-url` | `https://leapmux.dev/models/model-catalog.json.gz` | 是 | 模型目录的地址，例如您自己服务器上副本的地址 |
 
 ### 浏览器选项 {#browser-options}
 

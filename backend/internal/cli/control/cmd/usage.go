@@ -58,8 +58,8 @@ func openUsageSession(inv *cli.Invocation) (*session, error) {
 func newUsageCommand() *cobra.Command {
 	root := withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:   "usage",
-		Short: "Inspect AI agent token usage, estimated costs, subscription quotas, and sessions",
-		Long: `Inspect AI agent token usage, estimated costs, subscription quotas, and sessions across online Workers.
+		Short: "Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions",
+		Long: `Inspect AI agent token usage, estimated costs, model prices, subscription quotas, and sessions across online Workers.
 
 Running "leapmux usage" without a subcommand runs "leapmux usage overview".
 Omit --worker to aggregate across all online Workers; unreachable or offline Workers degrade gracefully with a warning.`,
@@ -75,6 +75,7 @@ Omit --worker to aggregate across all online Workers; unreachable or offline Wor
 	root.AddCommand(
 		newUsageOverviewCommand(),
 		newUsageLimitsCommand(),
+		newUsagePricesCommand(),
 		newUsageSessionsCommand(),
 	)
 	return root

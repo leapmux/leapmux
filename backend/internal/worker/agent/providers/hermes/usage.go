@@ -26,6 +26,12 @@ const (
 	methodBillingState      = "billing.state"
 	methodSubscriptionState = "subscription.state"
 	methodUsageBars         = "usage.bars"
+
+	// usageSettleDelay is the time after a turn at which the agent reads state.db
+	// again. Hermes writes the usage on another thread, and it waits up to 5 seconds
+	// for the lock of the database. It also bills the title of a new session after
+	// the turn.
+	usageSettleDelay = 6 * time.Second
 )
 
 // contextReading is the last published context use. Agent.mu guards it.
@@ -173,11 +179,8 @@ func (a *Agent) publishContext(usage usageCounts) {
 	}
 	if hasCost {
 		costUSD = *usage.CostUSD
-		if !a.hasCostUSD || costUSD != a.lastCostUSD {
-			a.hasCostUSD = true
-			a.lastCostUSD = costUSD
-			costChanged = true
-		}
+		a.gatewayStatesCost = true
+		costChanged = a.takeCostLocked(costUSD)
 	}
 	if usage.hasCumulativeMetrics() {
 		copyUsage := usage
@@ -204,6 +207,16 @@ func (a *Agent) publishContext(usage usageCounts) {
 		info[contracts.SessionInfoKeyTotalCostUsd] = costUSD
 	}
 	a.sink.BroadcastSessionInfo(info)
+}
+
+// takeCostLocked stores the cost of the session, and reports whether it is new.
+// The caller holds mu.
+func (a *Agent) takeCostLocked(costUSD float64) bool {
+	if a.hasCostUSD && costUSD == a.lastCostUSD {
+		return false
+	}
+	a.hasCostUSD, a.lastCostUSD = true, costUSD
+	return true
 }
 
 // seedFallbackUsage seeds the fallback cumulative counters from session.resume's
@@ -238,28 +251,114 @@ func (a *Agent) seedFallbackUsage(usage usageCounts) {
 	a.latestUsage = &copyUsage
 }
 
-// seedUsageWatermark reads the current MAX(rowid) in state.db's
-// session_model_usage table for sessionID so historical rows from a resumed
-// session are never replayed as LEAPMUX_LIVE.
-func (a *Agent) seedUsageWatermark(ctx context.Context, sessionID string) {
-	if sessionID == "" {
-		return
-	}
+// stateDBPath returns the database of the profile, or "" when no profile is known.
+func (a *Agent) stateDBPath() string {
 	profile := a.profileDir()
 	if profile == "" {
+		return ""
+	}
+	return filepath.Join(profile, "state.db")
+}
+
+// seedCommittedUsage stores the usage rows of a session that LeapMux resumes,
+// so that its history is never recorded as LEAPMUX_LIVE, and publishes its cost.
+func (a *Agent) seedCommittedUsage(ctx context.Context, sessionID string) {
+	dbPath := a.stateDBPath()
+	if sessionID == "" || dbPath == "" {
 		return
 	}
-	dbPath := filepath.Join(profile, "state.db")
-	maxRowID, err := maxSessionModelUsageRowID(ctx, dbPath, sessionID)
+	records, _, err := readSessionModelUsage(ctx, dbPath, sessionID)
 	if err != nil {
-		slog.Debug("hermes could not seed usage watermark from state.db", "agent_id", a.agentID, "error", err)
+		slog.Debug("hermes could not read the usage of the resumed session from state.db", "agent_id", a.agentID, "error", err)
 		return
 	}
-	a.mu.Lock()
-	if a.sessionID == "" || a.sessionID == sessionID {
-		a.lastUsageRowID = max(a.lastUsageRowID, maxRowID)
+	a.takeCommittedUsage(sessionID, records)
+}
+
+// takeCommittedUsage stores the records of the session, publishes its cost, and
+// returns each record that differs from the stored one. A session that the agent
+// left has no stored records, so all its records come back. The ledger ignores a
+// record that it already has.
+//
+// The cost is the sum of the rows. That includes the requests of helper tasks,
+// such as the title of the session, which the total in the sessions table omits.
+// It excludes the subagents, which have sessions of their own. Hermes stores
+// zero for a price that it does not know, so a sum of zero gives no cost.
+func (a *Agent) takeCommittedUsage(sessionID string, records []agent.UsageRecord) []agent.UsageRecord {
+	var costMicros int64
+	for _, record := range records {
+		costMicros += record.CostUSDMicros
 	}
+	costUSD := float64(costMicros) / 1e6
+
+	a.mu.Lock()
+	if a.sessionID != "" && a.sessionID != sessionID {
+		a.mu.Unlock()
+		return records
+	}
+	if a.usageRows == nil {
+		a.usageRows = make(map[string]agent.UsageRecord, len(records))
+	}
+	var changed []agent.UsageRecord
+	for _, record := range records {
+		if a.usageRows[record.DedupKey] != record {
+			a.usageRows[record.DedupKey] = record
+			changed = append(changed, record)
+		}
+	}
+	costChanged := costMicros > 0 && !a.gatewayStatesCost && a.takeCostLocked(costUSD)
 	a.mu.Unlock()
+	if costChanged {
+		a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyTotalCostUsd: costUSD})
+	}
+	return changed
+}
+
+// recordCommittedUsage records what the turns of a session added to state.db. It
+// returns false when state.db or its usage table is absent.
+func (a *Agent) recordCommittedUsage(sessionID string) bool {
+	dbPath := a.stateDBPath()
+	if dbPath == "" || sessionID == "" {
+		return false
+	}
+	records, available, err := readSessionModelUsage(a.ctx, dbPath, sessionID)
+	if err != nil {
+		slog.Debug("hermes could not read session_model_usage from state.db", "agent_id", a.agentID, "error", err)
+		return available
+	}
+	if !available {
+		return false
+	}
+	for _, record := range a.takeCommittedUsage(sessionID, records) {
+		if a.discard.Load() {
+			break
+		}
+		if record.WorkingDir == "" {
+			record.WorkingDir = a.workingDir
+		}
+		a.sink.RecordUsage(record)
+	}
+	return true
+}
+
+// rereadUsageLater reads the usage of the session once more after
+// usageSettleDelay. A later turn moves that read back. The read runs under the
+// key of the first read, so an older reading never replaces a newer one.
+func (a *Agent) rereadUsageLater() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopped {
+		return
+	}
+	if a.usageReread != nil {
+		a.usageReread.Stop()
+	}
+	a.usageReread = a.clock.AfterFunc(usageSettleDelay, func() {
+		a.mu.Lock()
+		a.usageRereadDue = true
+		a.mu.Unlock()
+		a.work.Run(usageReadWork, a.syncCommittedUsage)
+	}, "hermes", "usage-reread")
 }
 
 // enqueueCompletedTurnUsage records turn metadata and schedules the async
@@ -307,17 +406,15 @@ func (a *Agent) syncCommittedUsage() {
 	a.mu.Lock()
 	turns := a.completedUsageTurns
 	a.completedUsageTurns = nil
-	lastRowID := a.lastUsageRowID
 	currentSession := a.sessionID
+	rereadDue := a.usageRereadDue
+	a.usageRereadDue = false
 	a.mu.Unlock()
 	if len(turns) == 0 {
+		if rereadDue {
+			a.recordCommittedUsage(currentSession)
+		}
 		return
-	}
-
-	profile := a.profileDir()
-	dbPath := ""
-	if profile != "" {
-		dbPath = filepath.Join(profile, "state.db")
 	}
 
 	// Group turns by sessionID while preserving order so switching or resetting
@@ -337,38 +434,14 @@ func (a *Agent) syncCommittedUsage() {
 
 	for _, sessionID := range sessionOrder {
 		sessionTurns := turnsBySession[sessionID]
-		sinceRowID := int64(0)
-		if sessionID == currentSession {
-			sinceRowID = lastRowID
-		}
-		if dbPath != "" && sessionID != "" {
-			records, maxRowID, available, err := readSessionModelUsageSince(a.ctx, dbPath, sessionID, sinceRowID)
-			if err != nil {
-				slog.Debug("hermes could not read session_model_usage from state.db", "agent_id", a.agentID, "error", err)
+		if a.recordCommittedUsage(sessionID) {
+			if sessionID == currentSession {
+				if last := sessionTurns[len(sessionTurns)-1]; last.usage != nil {
+					a.seedFallbackUsage(*last.usage)
+				}
+				a.rereadUsageLater()
 			}
-			if available {
-				if sessionID == currentSession && maxRowID > sinceRowID {
-					a.mu.Lock()
-					if a.sessionID == sessionID && maxRowID > a.lastUsageRowID {
-						a.lastUsageRowID = maxRowID
-					}
-					a.mu.Unlock()
-				}
-				if sessionID == currentSession {
-					if last := sessionTurns[len(sessionTurns)-1]; last.usage != nil {
-						a.seedFallbackUsage(*last.usage)
-					}
-				}
-				if !a.discard.Load() {
-					for _, rec := range records {
-						if rec.WorkingDir == "" {
-							rec.WorkingDir = a.workingDir
-						}
-						a.sink.RecordUsage(rec)
-					}
-				}
-				continue
-			}
+			continue
 		}
 
 		// Fallback when state.db or session_model_usage is absent: compute monotonic

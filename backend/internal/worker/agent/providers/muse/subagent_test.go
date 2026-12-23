@@ -1000,7 +1000,7 @@ func TestPDFChildDelivery(t *testing.T) {
 			require.ErrorIs(t, send("", files), agent.ErrDeliveryUncertain)
 			assert.Equal(t, ids[1], ids[2])
 			assert.Equal(t, bodies[1], bodies[2])
-			dirs, err := os.ReadDir(filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads", "pdfs"))
+			dirs, err := os.ReadDir(filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads"))
 			require.NoError(t, err)
 			assert.Len(t, dirs, 2)
 			inputID = "second"

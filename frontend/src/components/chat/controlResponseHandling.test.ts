@@ -1498,10 +1498,10 @@ describe('showInterrupt', () => {
   })
 })
 
-// Both halves of the banner take these two, so the composer and the banner
+// Both halves of the banner take this prompt, so the composer and the banner
 // cannot read the same request differently, and one graph answers all three
 // readers.
-describe('activeControlSurface and activeControlProvider', () => {
+describe('activeControlSurface', () => {
   const question = (): ControlRequest => questionRequest('req-1', [
     {
       header: 'Task',
@@ -1512,7 +1512,7 @@ describe('activeControlSurface and activeControlProvider', () => {
     },
   ])
 
-  it('reads the prompt of the active request and reports its provider', () => {
+  it('reads the prompt of the active request', () => {
     createRoot((dispose) => {
       const { result } = setup({
         agent: { agentProvider: AgentProvider.CLAUDE_CODE },
@@ -1520,7 +1520,6 @@ describe('activeControlSurface and activeControlProvider', () => {
           question(),
         ],
       })
-      expect(result.activeControlProvider()).toBe(AgentProvider.CLAUDE_CODE)
       expect(result.activeControlSurface()?.kind).toBe('question')
       expect(result.isAskUserQuestion()).toBe(true)
       dispose()
@@ -1536,21 +1535,6 @@ describe('activeControlSurface and activeControlProvider', () => {
         ],
       })
       expect(result.activeControlSurface()?.kind).toBe('permission')
-      dispose()
-    })
-  })
-
-  // The request's own provider wins over the agent's, so a queued request from
-  // another provider reaches its own plugin.
-  it('prefers the provider the request carries', () => {
-    createRoot((dispose) => {
-      const request = makeControlRequest('req-1', 'test-agent')
-      request.agentProvider = AgentProvider.CODEX
-      const { result } = setup({
-        agent: { agentProvider: AgentProvider.CLAUDE_CODE },
-        controlRequests: [request],
-      })
-      expect(result.activeControlProvider()).toBe(AgentProvider.CODEX)
       dispose()
     })
   })

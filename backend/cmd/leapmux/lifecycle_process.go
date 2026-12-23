@@ -169,6 +169,7 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
 		RefuseWorkerCalls:       !cfg.AcceptWorkerCalls,
+		ModelCatalog:            cfg.ModelCatalogSettings(),
 		Browser: browser.Settings{
 			Enabled:     cfg.BrowserEnabled,
 			Executable:  cfg.BrowserExecutable,

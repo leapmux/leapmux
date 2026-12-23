@@ -1,0 +1,6 @@
+{
+  "name": "Portkey Models",
+  "license": "MIT",
+  "url": "https://github.com/Portkey-AI/models",
+  "description": "The `generate-model-catalog` task merges the MIT-licensed model data of Portkey Models into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it."
+}

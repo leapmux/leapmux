@@ -28,7 +28,7 @@ import { quotePosixShellArgument } from '../helpers/shellArguments'
 import { applyPermissionPreset, assistantBubbles, messageContents, openWorkspace, sendMessage, tabById, visibleOnly, waitForAgentIdle, waitForSettingsHydrated } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
 import { CODEX_MANUAL_APPROVAL_PREFIX, codexAutoReviewRule, codexManualApproval } from './autoReview'
-import { CODEX_AGENT, nativeContext, nativeLaunch } from './scenarios'
+import { CODEX_AGENT, nativeContext, passThroughLaunch } from './scenarios'
 
 const FASTER_MODEL = 'gpt-5.6-sol'
 const BUFFERED_GATE = 'cli-codex-buffered'
@@ -186,17 +186,11 @@ codexTest.describe('control CLI Codex turn retry, review approval, goals, and re
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
-    const passThrough = {
-      ...nativeLaunch(initial),
-      holdWhen: ['no-launch-is-held'],
-      passThroughWhen: ['app-server'],
-    }
-
     await withCodexAuthEnvironment({
       mockModelURL: leapmuxServer.mockModelUrl!,
       homeDir: createTestDirectory('cli-codex-recovery-auth-'),
     }, async (auth) => {
-      await withNativeStartupWorker(initial, passThrough, {
+      await withNativeStartupWorker(initial, passThroughLaunch(initial), {
         workerEnvironment: () => auth.workerEnvironment,
       }, async (workerId) => {
         const server = { ...leapmuxServer, workerId }

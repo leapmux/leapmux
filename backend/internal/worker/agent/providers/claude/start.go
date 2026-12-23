@@ -440,6 +440,7 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 		a.markSettingsUnresolved(OptionAlwaysThinking)
 	}
 	a.ensureSettledModelListed()
+	a.refreshAutoCompact()
 	return nil
 }
 

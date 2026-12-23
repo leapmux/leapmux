@@ -1,12 +1,7 @@
 import type { ContextUsageInfo } from '~/models/agentSession'
 import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { computePercentage, contextBufferPct, contextSize, ContextUsageGrid, DEFAULT_CONTEXT_WINDOW, isPercentOnlyUsage, resolveContextWindow } from './ContextUsageGrid'
-
-// Side-effect import: register the Claude plugin so contextBufferPct can resolve
-// its autocompact buffer through the registry.
-import '../providers/claude/plugin'
+import { computePercentage, contextSize, ContextUsageGrid, DEFAULT_CONTEXT_WINDOW, resolveContextWindow, statedContextWindow } from './ContextUsageGrid'
 
 describe('context usage grid token math', () => {
   it('prefers provider-reported contextTokens when present', () => {
@@ -66,6 +61,13 @@ describe('context window resolution', () => {
     expect(DEFAULT_CONTEXT_WINDOW).toBe(200_000)
   })
 
+  it('states no window when only the default applies', () => {
+    expect(statedContextWindow({ ...empty, contextWindow: 500 }, 900)).toBe(500)
+    expect(statedContextWindow(empty, 900)).toBe(900)
+    expect(statedContextWindow(empty)).toBeUndefined()
+    expect(statedContextWindow({ ...empty, contextWindow: 0 }, 0)).toBeUndefined()
+  })
+
   it('steps past a zero or negative window rather than dividing by it', () => {
     // computePercentage divides by this, so a 0 that reached the caller would
     // make every percentage Infinity and fill the whole meter.
@@ -85,33 +87,90 @@ describe('context window resolution', () => {
     })).toBe(25)
   })
 
-  it('applies the provider autocompact buffer from its plugin', () => {
-    // Claude reserves 16.5% headroom, so 50/200 measures against usable capacity
-    // 200*(1-0.165)=167 -> ~29.94%, not the bufferless 25%. Providers with no
-    // plugin buffer (default 0) keep the bufferless math.
-    expect(contextBufferPct(AgentProvider.CLAUDE_CODE)).toBe(16.5)
-    expect(contextBufferPct(AgentProvider.CODEX)).toBe(0)
-    const claudePct = computePercentage(
-      {
-        inputTokens: 0,
-        cacheCreationInputTokens: 0,
-        cacheReadInputTokens: 0,
-        outputTokens: 0,
-        contextTokens: 50,
-        contextWindow: 200,
-      },
-      undefined,
-      AgentProvider.CLAUDE_CODE,
-    )
-    expect(claudePct).toBeCloseTo(29.94, 1)
+  it('prefers the window of the session to the window of the model', () => {
+    // Claude Code reports the 1M window of the model in its result, also when the session compacts in a 400K window.
+    expect(resolveContextWindow({ ...empty, contextWindow: 1_000_000 }, 1_000_000, { window: 400_000 })).toBe(400_000)
+    expect(statedContextWindow(empty, undefined, { window: 400_000 })).toBe(400_000)
+    expect(resolveContextWindow({ ...empty, contextWindow: 500 }, 900, {})).toBe(500)
   })
 })
 
-describe('a reading that states the fill alone', () => {
+describe('the automatic compaction threshold', () => {
+  const reading = (contextTokens: number): ContextUsageInfo => ({
+    inputTokens: 0,
+    cacheCreationInputTokens: 0,
+    cacheReadInputTokens: 0,
+    contextTokens,
+    contextWindow: 1_000_000,
+  })
+
+  it.each([
+    {
+      title: 'a 200K window',
+      autoCompact: { window: 200_000, threshold: 167_000 },
+      tokens: 167_000,
+      percent: 100,
+    },
+    {
+      title: 'the default window of a 1M model',
+      autoCompact: { window: 400_000, threshold: 367_000 },
+      tokens: 367_000,
+      percent: 100,
+    },
+    {
+      title: 'a 1M window',
+      autoCompact: { window: 1_000_000, threshold: 967_000 },
+      tokens: 967_000,
+      percent: 100,
+    },
+    {
+      title: 'half of the threshold',
+      autoCompact: { window: 400_000, threshold: 367_000 },
+      tokens: 183_500,
+      percent: 50,
+    },
+    {
+      title: 'a context past the threshold',
+      autoCompact: { window: 400_000, threshold: 367_000 },
+      tokens: 380_000,
+      percent: 100,
+    },
+    {
+      title: 'a window without a threshold',
+      autoCompact: { window: 400_000 },
+      tokens: 100_000,
+      percent: 25,
+    },
+    {
+      title: 'withdrawn limits',
+      autoCompact: {},
+      tokens: 100_000,
+      percent: 10,
+    },
+  ])('measures $title', ({ autoCompact, tokens, percent }) => {
+    expect(computePercentage(reading(tokens), undefined, autoCompact)).toBe(percent)
+  })
+
+  it('wins over a stated percentage, which is a share of the window', () => {
+    expect(computePercentage({
+      ...reading(183_500),
+      usagePercent: 18,
+    }, undefined, { window: 400_000, threshold: 367_000 })).toBe(50)
+  })
+
+  it('leaves a reading without a token count to its stated percentage', () => {
+    expect(computePercentage({
+      ...reading(0),
+      usagePercent: 18,
+    }, undefined, { window: 400_000, threshold: 367_000 })).toBe(18)
+    expect(computePercentage(reading(0), undefined, { window: 400_000, threshold: 367_000 })).toBeNull()
+  })
+})
+
+describe('a reading that states the fill', () => {
   const noTokens = { inputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }
 
   it('takes the stated percentage', () => {
-    expect(isPercentOnlyUsage({ ...noTokens, usagePercent: 3.5 })).toBe(true)
     expect(computePercentage({ ...noTokens, usagePercent: 3.5 })).toBe(3.5)
   })
 
@@ -124,41 +183,46 @@ describe('a reading that states the fill alone', () => {
     expect(computePercentage({ ...noTokens, usagePercent: -5 })).toBe(0)
   })
 
-  it('scales to the usable capacity as a token reading does', () => {
-    // Claude reserves 16.5%, so 50% of the whole window is ~59.88% of what it can use.
-    expect(computePercentage({ ...noTokens, usagePercent: 50 }, undefined, AgentProvider.CLAUDE_CODE)).toBeCloseTo(59.88, 1)
-  })
-
-  it('caps a percentage that the scale to the usable capacity pushes past the meter', () => {
-    // 90% of Claude's whole window is ~107.8% of the capacity it can use.
-    expect(computePercentage({ ...noTokens, usagePercent: 90 }, undefined, AgentProvider.CLAUDE_CODE)).toBe(100)
-  })
-
-  it('lets a token count win over the percentage', () => {
-    const usage = {
+  it('prefers the stated percentage to the share that the token count gives', () => {
+    // The provider knows the window that it measures against. The count can include tokens that the provider leaves out.
+    expect(computePercentage({
       ...noTokens,
       contextTokens: 50,
       contextWindow: 200,
       usagePercent: 90,
-    }
-    expect(isPercentOnlyUsage(usage)).toBe(false)
-    expect(computePercentage(usage)).toBe(25)
+    })).toBe(90)
+  })
+
+  it('prefers the stated percentage to a share of the default window', () => {
+    // Qoder states the counts and the fill of a custom model, and no window. 12,000 tokens fill 6% of the default window.
+    expect(computePercentage({
+      ...noTokens,
+      inputTokens: 12_000,
+      outputTokens: 40,
+      usagePercent: 9.375,
+    })).toBe(9.375)
+  })
+
+  it('prefers a stated zero to the share that the token count gives', () => {
+    expect(computePercentage({
+      ...noTokens,
+      contextTokens: 50,
+      contextWindow: 200,
+      usagePercent: 0,
+    })).toBe(0)
   })
 
   it('takes the percentage when the stated token count is zero', () => {
     // A count of zero is no count to draw, so the percentage is the whole reading.
-    const usage = {
+    expect(computePercentage({
       ...noTokens,
       contextTokens: 0,
       contextWindow: 200,
       usagePercent: 30,
-    }
-    expect(isPercentOnlyUsage(usage)).toBe(true)
-    expect(computePercentage(usage)).toBe(30)
+    })).toBe(30)
   })
 
   it('reads a reading with neither a token count nor a percentage as no reading', () => {
-    expect(isPercentOnlyUsage(noTokens)).toBe(false)
     expect(computePercentage(noTokens)).toBeNull()
   })
 })

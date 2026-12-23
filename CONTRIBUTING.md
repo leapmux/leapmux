@@ -27,6 +27,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 - [Daily Workflows](#daily-workflows)
   - [Running Task Pipelines](#running-task-pipelines)
   - [Code Generation & Preparation](#code-generation--preparation)
+  - [Model Catalog](#model-catalog)
   - [Building & Cleaning](#building--cleaning)
   - [Linting](#linting)
   - [Documentation Site](#documentation-site)
@@ -341,6 +342,7 @@ task generate-proto      # Protocol Buffer code (Go and TypeScript) from proto/l
 task generate-contracts  # Go/TS/Rust constants from contracts/*.json
 task generate-sqlc       # Type-safe SQL code from backend/internal/hub/store/*/db/queries/ and backend/internal/worker/db/queries/
 task generate-spinners   # Download spinner verb JSON files from awesome-claude-spinners
+task generate-model-catalog  # Merge the model data of five projects (see Model Catalog)
 ```
 
 Task caches generator checksums and skips unchanged inputs; run `task --force generate` to force regeneration.
@@ -357,6 +359,27 @@ task prepare-desktop   # Generate proto/contracts, build frontend, prepare backe
 Build targets invoke their required preparation targets automatically, so `task build` needs no separate `task prepare`.
 
 **Git hygiene:** Never commit generated files. `generated/` outputs (proto stubs, contracts, sqlc, embedded frontend) are gitignored; keep them excluded when staging.
+
+### Model Catalog
+
+The model catalog holds what LeapMux knows about each model of each provider: its prices over time, its context window, and its other names. `task generate-model-catalog` merges it from LiteLLM, models.dev, Catwalk, genai-prices, and Portkey Models. [`scripts/model-catalog.schema.json`](scripts/model-catalog.schema.json) describes it.
+
+A Worker takes the newer one of two catalogs:
+
+- **The embedded one.** The build writes `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`. It serves the first start and a Worker without a connection.
+- **The published one.** [`publish-site.yaml`](.github/workflows/publish-site.yaml) writes `https://leapmux.dev/models/model-catalog.json.gz` once a day, and each Worker downloads it once a day. `model-catalog-full.json.gz` beside it also holds the original records of the sources.
+
+The published catalog is the only record of earlier prices. Each run of `task publish-model-catalog` downloads it and continues its history, so a turn keeps the price of its own day.
+
+An agent reports many spellings of a model name, such as `gpt-5-6-terra-medium`. [`match.go`](backend/internal/worker/modelcatalog/match.go) holds the rules that find the model. Set `ModelCatalogProvider` in the registration of an agent that buys all of its models from one provider, such as GitHub Copilot.
+
+The sources vote on each price. A price with more than half of the votes wins. Otherwise the first source of `tieBreakOrder` decides. Edit [`scripts/model-catalog-rules.json`](scripts/model-catalog-rules.json) in these cases:
+
+- **A price is wrong, although most sources agree.** Read the price on the page of the provider, and add it to `verifiedPrices` with the address of the page. Add `until` when the provider announces an end, such as for an introductory price, and `from` for a price that starts later. The vote decides on every other day.
+- **A source uses another name for a provider.** Add the pair to `providerAliases`. Compare the model IDs and the prices of both lists first: the same name can mean another service.
+- **An agent reports a model name that `match.go` cannot match.** Add it to `aliases`. A family name, such as `opus`, belongs in `familyAliases`, which follows the newest model.
+
+The downloads stay in `~/.cache/leapmux-model-catalog`, and CI downloads them once a week. Run `task refresh-model-catalog` to download them again.
 
 ### Building & Cleaning
 

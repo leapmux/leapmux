@@ -84,6 +84,9 @@ export function hubSpawnEnv(
     // as global-setup.ts states for the suite's own Worker; a caller may still choose otherwise.
     LEAPMUX_HUB_BROWSER_WINDOW: 'off',
     LEAPMUX_WORKER_BROWSER_WINDOW: 'off',
+    // No Worker of a test downloads the model catalog from leapmux.dev.
+    LEAPMUX_HUB_MODEL_CATALOG_REFRESH: 'false',
+    LEAPMUX_WORKER_MODEL_CATALOG_REFRESH: 'false',
     ...extra,
     // An agent can send its loopback calls through HTTP_PROXY even when
     // NO_PROXY lists loopback. Remove inherited and caller-supplied proxies.

@@ -225,6 +225,21 @@ func TestSessionInfoReplay_CarriesTheLiveCompaction(t *testing.T) {
 	assert.Nil(t, info[contracts.SessionInfoKeyCompaction])
 }
 
+// The threshold describes the settings of the agent, so a new native session keeps it.
+func TestSessionInfoReplay_CarriesTheAutomaticCompaction(t *testing.T) {
+	t.Parallel()
+	svc, sink, _ := newSessionInfoServiceFixture(t)
+	sink.UpdateSessionID("A")
+	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyAutoCompact: map[string]interface{}{
+		contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000,
+	}})
+	sink.UpdateSessionID("B")
+	info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
+	assert.Equal(t, map[string]interface{}{
+		contracts.AutoCompactFieldWindow: float64(400_000), contracts.AutoCompactFieldThreshold: float64(367_000),
+	}, info[contracts.SessionInfoKeyAutoCompact])
+}
+
 func TestSessionInfoReplay_NativeSessionAdoptionPreservesLiveCompaction(t *testing.T) {
 	t.Parallel()
 

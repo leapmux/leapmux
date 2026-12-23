@@ -202,7 +202,7 @@ func TestPDFInputWritesPrivateFiles(t *testing.T) {
 			require.NoError(t, err)
 			actual, err := filepath.EvalSymlinks(filepath.Dir(p.batch.dir))
 			require.NoError(t, err)
-			assert.Equal(t, filepath.Join(resolved, ".leapmux", "uploads", "pdfs"), actual)
+			assert.Equal(t, filepath.Join(resolved, ".leapmux", "uploads"), actual)
 			b, err := os.ReadFile(paths[0])
 			require.NoError(t, err)
 			assert.Equal(t, []byte{0, 255}, b)
@@ -378,35 +378,42 @@ func TestRollbackUploadClosesBatchHandleBeforeRemoval(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(dir, "batch"))
 }
 
-func TestPlanUploadBatchCustomNameAndValidation(t *testing.T) {
+func TestPlanUploadBatch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	batch, err := PlanUploadBatch(dir, "agent-1", "20261213T000000Z-abc", []UploadFile{{Leaf: "notes.txt", Data: []byte("hello")}})
+	batch, err := PlanUploadBatch(dir, []UploadFile{{Leaf: "notes.txt", Data: []byte("hello")}})
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads", "agent-1", "20261213T000000Z-abc"), batch.Dir())
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads"), filepath.Dir(batch.Dir()))
 	require.Equal(t, []string{filepath.Join(batch.Dir(), "notes.txt")}, batch.Paths())
 	require.NoError(t, batch.Write())
 	got, err := os.ReadFile(batch.Paths()[0])
 	require.NoError(t, err)
 	assert.Equal(t, "hello", string(got))
 
-	_, err = PlanUploadBatch(dir, "../escape", "ok", nil)
-	require.ErrorContains(t, err, "invalid upload category")
-	_, err = PlanUploadBatch(dir, "", "ok", nil)
-	require.ErrorContains(t, err, "invalid upload category")
-	_, err = PlanUploadBatch(dir, "agent-1", "../escape", nil)
-	require.ErrorContains(t, err, "invalid upload batch name")
-	_, err = PlanUploadBatch(dir, "agent-1", ".", nil)
-	require.ErrorContains(t, err, "invalid upload batch name")
-	_, err = PlanUploadBatch("relative/dir", "agent-1", "ok", nil)
+	next, err := PlanUploadBatch(dir, nil)
+	require.NoError(t, err)
+	assert.NotEqual(t, batch.Dir(), next.Dir(), "each batch gets its own directory")
+
+	_, err = PlanUploadBatch("relative/dir", nil)
 	require.ErrorContains(t, err, "absolute working directory")
 
 	emptyDir := t.TempDir()
-	emptyBatch, err := PlanUploadBatch(emptyDir, "agent-1", "", nil)
+	emptyBatch, err := PlanUploadBatch(emptyDir, nil)
 	require.NoError(t, err)
 	assert.Empty(t, emptyBatch.Paths())
 	require.NoError(t, emptyBatch.Write())
 	assert.NoDirExists(t, filepath.Join(emptyDir, ".leapmux"), "an empty batch writes no directory")
+}
+
+func TestUploadBatchRefusesAnInvalidFilename(t *testing.T) {
+	t.Parallel()
+	for _, leaf := range []string{"", ".", "..", "../escape", "nested/file"} {
+		dir := t.TempDir()
+		batch, err := PlanUploadBatch(dir, []UploadFile{{Leaf: leaf, Data: []byte("x")}})
+		require.NoError(t, err)
+		require.ErrorContains(t, batch.Write(), "invalid upload filename", "leaf %q", leaf)
+		assert.NoDirExists(t, batch.Dir(), "leaf %q", leaf)
+	}
 }
 
 func TestBeforeUploadReturnsForTestIsScopedToDir(t *testing.T) {

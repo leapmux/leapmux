@@ -7,6 +7,9 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { cacheKey, rootActivePath, rootPayloadPath } from './cache-policy.mjs'
 import { activateCacheSnapshot, prepareCacheSnapshot } from './cache-snapshot.mjs'
+import { fetchModelCatalog } from './fetch-model-catalog.mjs'
+import { readCatalog } from './generate-model-catalog.mjs'
+import { writeUpstream } from './model-catalog-test-support.mjs'
 import { createTaskCacheFixtures, platforms, productionTaskfile, root, run, scratch, write } from './task-cache-test-support.mjs'
 import { gitRepository, writeFiles } from './test-support.mjs'
 
@@ -125,22 +128,13 @@ describe('spinner source generation', () => {
   })
 })
 
-describe('pricing catalog source generation', () => {
-  function pricingFixture() {
-    mkdirSync(scratch, { recursive: true })
-    const dir = track(mkdtempSync(join(scratch, 'pricing-generation-')))
-    const upstreamPath = join(dir, 'upstream-litellm.json')
-    const upstreamContent = JSON.stringify({
-      'claude-opus-4-6': {
-        mode: 'chat',
-        input_cost_per_token: 0.000005,
-        cache_read_input_token_cost: 5e-7,
-        cache_creation_input_token_cost: 0.00000625,
-        output_cost_per_token: 0.000025,
-      },
-    })
-    writeFileSync(upstreamPath, upstreamContent)
+describe('model catalog source generation', () => {
+  const CATALOG = 'backend/internal/worker/modelcatalog/generated/model_catalog.json.gz'
 
+  function catalogFixture() {
+    mkdirSync(scratch, { recursive: true })
+    const dir = track(mkdtempSync(join(scratch, 'model-catalog-generation-')))
+    const upstream = join(dir, 'upstream')
     const env = {
       ...process.env,
       RUNNER_OS: process.platform === 'win32'
@@ -151,51 +145,49 @@ describe('pricing catalog source generation', () => {
       HOME: join(dir, 'home with spaces'),
       USERPROFILE: join(dir, 'home with spaces'),
       TASK_TEMP_DIR: join(dir, '.task'),
-      PRICING_CATALOG_URL: pathToFileURL(upstreamPath).href,
+      MODEL_CATALOG_BASE_URL: writeUpstream(upstream),
     }
-    const active = rootActivePath('pricing-catalog', 'sources', env, dir)
+    const active = rootActivePath('model-catalog', 'sources', env, dir)
     const config = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    const tasks = Object.fromEntries(['fetch-pricing-catalog', 'generate-pricing-catalog'].map(name => [name, config.tasks[name]]))
+    const tasks = Object.fromEntries(['fetch-model-catalog', 'generate-model-catalog'].map(name => [name, config.tasks[name]]))
     write(dir, 'Taskfile.yaml', Bun.YAML.stringify({
       version: '3',
       method: 'checksum',
       vars: {
-        PRICING_CACHE_DIR: dirname(active),
+        MODEL_CATALOG_CACHE_DIR: dirname(active),
       },
       tasks,
     }))
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
     for (const file of [
       'task-state.mjs',
       'sync-generated.mjs',
-      'fetch-pricing-catalog.mjs',
-      'generate-pricing-catalog.mjs',
-    ]) {
-      mkdirSync(join(dir, 'scripts'), { recursive: true })
+      'fetch-model-catalog.mjs',
+      'generate-model-catalog.mjs',
+      'model-catalog.mjs',
+      'model-catalog-prices.mjs',
+      'model-catalog-sources.mjs',
+      'model-catalog-rules.json',
+    ])
       cpSync(join(root, 'scripts', file), join(dir, 'scripts', file))
-    }
-    mkdirSync(join(dir, 'backend/internal/worker/usage'), { recursive: true })
-    cpSync(
-      join(root, 'backend/internal/worker/usage/pricing_catalog_baseline.json'),
-      join(dir, 'backend/internal/worker/usage/pricing_catalog_baseline.json'),
-    )
     write(dir, 'versions.env', '')
-    const key = cacheKey('pricing-catalog', { week: '2026-W45' }, env)
-    const generate = () => spawnSync('task', ['generate-pricing-catalog'], { cwd: dir, env, encoding: 'utf8' })
+    const key = cacheKey('model-catalog', { week: '2026-W45' }, env)
     return {
       dir,
       env,
       active,
-      upstreamPath,
-      upstreamContent,
+      upstream,
       key,
-      generate,
+      payload: rootPayloadPath('model-catalog', 'sources', env, dir),
+      generate: () => spawnSync('task', ['generate-model-catalog'], { cwd: dir, env, encoding: 'utf8' }),
+      inputPrice: () => readCatalog(readFileSync(join(dir, CATALOG))).models['anthropic/claude-opus-5-6'].prices[0].usdPerMtok.input,
     }
   }
 
   it.each(['missing', 'empty', 'zero-byte'])('recovers a writer miss with %s sources', async (state) => {
-    const { dir, env, active, upstreamContent, key, generate } = pricingFixture()
+    const { dir, env, active, upstream, key, payload, generate, inputPrice } = catalogFixture()
     await activateCacheSnapshot({
-      kind: 'pricing-catalog',
+      kind: 'model-catalog',
       key,
       writer: true,
       workspace: dir,
@@ -204,54 +196,52 @@ describe('pricing catalog source generation', () => {
     if (state === 'missing')
       rmSync(active, { recursive: true })
     if (state === 'zero-byte')
-      writeFiles(dir, { [join(active, 'litellm_model_prices.json')]: '' })
+      writeFiles(dir, { [join(active, 'litellm.json')]: '' })
     const result = generate()
     expect(result.status, result.stdout + result.stderr).toBe(0)
-    const generated = JSON.parse(readFileSync(join(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json'), 'utf8'))
-    expect(generated.models['claude-opus-4-6'].inputUsdPerMtokMicros).toBe(5_000_000)
-    expect(generated.models['gpt-5.4-codex'].inputUsdPerMtokMicros).toBe(2_500_000)
+    expect(inputPrice()).toBe(4)
     const prepared = await prepareCacheSnapshot({
-      kind: 'pricing-catalog',
+      kind: 'model-catalog',
       key,
       workspace: dir,
       env,
     })
     expect(prepared.result).toBe('ready')
-    expect(readFileSync(join(rootPayloadPath('pricing-catalog', 'sources', env, dir), 'litellm_model_prices.json'), 'utf8')).toBe(upstreamContent)
+    expect(readFileSync(join(payload, 'litellm.json'), 'utf8')).toBe(readFileSync(join(upstream, 'litellm.json'), 'utf8'))
   })
 
   it('uses a restored source-only snapshot without a reachable remote', async () => {
-    const { dir, env, upstreamPath, upstreamContent, key, generate } = pricingFixture()
-    writeFiles(dir, { [join(rootPayloadPath('pricing-catalog', 'sources', env, dir), 'litellm_model_prices.json')]: upstreamContent })
+    const { dir, env, upstream, key, payload, generate, inputPrice } = catalogFixture()
+    await fetchModelCatalog({ outDir: payload, baseUrl: env.MODEL_CATALOG_BASE_URL })
     await activateCacheSnapshot({
-      kind: 'pricing-catalog',
+      kind: 'model-catalog',
       key,
       matchedKey: key,
       writer: true,
       workspace: dir,
       env,
     })
-    rmSync(upstreamPath)
+    rmSync(upstream, { recursive: true })
     const result = generate()
     expect(result.status, result.stdout + result.stderr).toBe(0)
-    const generated = JSON.parse(readFileSync(join(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json'), 'utf8'))
-    expect(generated.models['claude-opus-4-6'].inputUsdPerMtokMicros).toBe(5_000_000)
+    expect(inputPrice()).toBe(4)
   })
 
-  it('preserves generated files when downloading the missing sources fails', async () => {
-    const { dir, env, upstreamPath, key, generate } = pricingFixture()
+  it('preserves generated files when downloading one of the missing sources fails', async () => {
+    const { dir, env, upstream, key, generate } = catalogFixture()
     await activateCacheSnapshot({
-      kind: 'pricing-catalog',
+      kind: 'model-catalog',
       key,
       writer: true,
       workspace: dir,
       env,
     })
-    rmSync(upstreamPath)
-    write(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json', 'previous output')
+    rmSync(join(upstream, 'catwalk.json'))
+    write(dir, CATALOG, 'previous output')
     const result = generate()
     expect(result.status).not.toBe(0)
-    expect(readFileSync(join(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json'), 'utf8')).toBe('previous output')
+    expect(result.stdout + result.stderr).toContain('Catwalk')
+    expect(readFileSync(join(dir, CATALOG), 'utf8')).toBe('previous output')
   })
 })
 

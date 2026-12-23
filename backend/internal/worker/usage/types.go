@@ -64,8 +64,10 @@ type LiveAgentMeta struct {
 }
 
 // ContextUsageReading carries live prompt context fill measurements for an
-// active agent tab. ContextPercent is nil when the provider omits the model's
-// context window so consumers avoid rendering a false 0%.
+// active agent tab. ContextPercent is the share of the tokens at which the
+// provider compacts the context by itself, or of the context window when the
+// provider states no such threshold. It is nil when neither is known, so
+// consumers avoid rendering a false 0%.
 type ContextUsageReading struct {
 	ContextPercent *float64
 	ContextTokens  int64

@@ -3,7 +3,7 @@ title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.
@@ -57,6 +57,8 @@ Unter der Grafik folgen **Cache hit rate** und vier weitere Gesamtwerte. Die Tab
 
 Wählen Sie **Sessions** aus und klicken Sie auf eine Sitzung, um ihre Durchgänge zu sehen. Zu jedem Durchgang sehen Sie das Modell, die Tokens und die Kosten. Ein Subagent hat eigene Zeilen unter dem Durchgang, der ihn gestartet hat, und LeapMux zählt seine Tokens nicht doppelt.
 
+Hermes speichert nur die Summen je Modell einer Sitzung. Eine Hermes-Sitzung zeigt deshalb diese Summen statt ihrer Durchgänge, und LeapMux rechnet sie dem Tag der ersten Anfrage zu.
+
 Klicken Sie auf **Jump**, um zu einem Durchgang im Chat zu gehen, oder auf **Open Child**, um den Tab eines Subagents zu öffnen.
 
 {{< screenshot src="usage-sessions" alt="Der Tab Usage im Modus Sessions mit einer aufgeklappten Sitzung, die vier Durchgänge mit Modell, Tokens, Kosten und einer Schaltfläche Jump zeigt" caption="„Live tab“ kennzeichnet eine Sitzung mit einem offenen Tab. „External“ kennzeichnet eine Sitzung von außerhalb von LeapMux oder aus einem Tab, den Sie geschlossen haben." >}}
@@ -79,9 +81,11 @@ Die Kosten sind eine Schätzung zu API-Preisen. **Diese Schätzung ist nicht die
 
 1. Die Kosten, die der Agent meldet.
 2. Ihr eigener Preis für das Modell.
-3. Die Preisliste in LeapMux. Sie ist Teil jeder Version, deshalb sendet LeapMux dafür keine Netzwerkanfrage.
+3. Die Preisliste von LeapMux. Sie enthält den Preis, der am Tag des Durchgangs galt.
 
 Ein Modell ohne Preis zeigt **Plan quota**. Um einen Preis hinzuzufügen, klicken Sie in der Tabelle **Breakdown** neben dem Modell auf **Set Price**.
+
+Jeder Rechner lädt einmal am Tag die neueste Preisliste von leapmux.dev herunter. Um sie sofort herunterzuladen, klicken Sie auf **Set Price** und dann auf **Check for New Prices**. Sie können [den Download ausschalten](/docs/self-hosting/configuration-reference/#model-catalog-options). Der Rechner verwendet dann die Preise, die mit seiner Version von LeapMux geliefert wurden.
 
 ## Namen ausblenden und die Daten exportieren {#hide-names-and-export-the-data}
 
@@ -97,6 +101,7 @@ Jeder Rechner bewahrt seinen eigenen Nutzungsverlauf 92 Tage lang auf, und der H
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 

@@ -38,6 +38,8 @@ type liveAgentEntry struct {
 type LiveTracker struct {
 	clock    quartz.Clock
 	onChange func(*leapmuxv1.UsageLiveActivityLevel)
+	// contextWindow returns the window of a model for an agent that states none, or 0.
+	contextWindow func(provider leapmuxv1.AgentProvider, model string) int64
 
 	// publishMu serializes snapshot build + onChange publication (lock order:
 	// publishMu -> mu) so concurrent OnTurnStateChanged and OnAgentClosed calls
@@ -52,14 +54,21 @@ type LiveTracker struct {
 }
 
 // NewLiveTracker creates a LiveTracker using clock (quartz.NewReal() if nil).
-func NewLiveTracker(clock quartz.Clock, onChange func(*leapmuxv1.UsageLiveActivityLevel)) *LiveTracker {
+// contextWindow returns the window of a model for an agent that states none, or
+// 0. It can be nil.
+func NewLiveTracker(
+	clock quartz.Clock,
+	contextWindow func(provider leapmuxv1.AgentProvider, model string) int64,
+	onChange func(*leapmuxv1.UsageLiveActivityLevel),
+) *LiveTracker {
 	if clock == nil {
 		clock = quartz.NewReal()
 	}
 	return &LiveTracker{
-		clock:    clock,
-		onChange: onChange,
-		entries:  make(map[string]*liveAgentEntry),
+		clock:         clock,
+		contextWindow: contextWindow,
+		onChange:      onChange,
+		entries:       make(map[string]*liveAgentEntry),
 	}
 }
 
@@ -376,6 +385,15 @@ func (t *LiveTracker) buildSnapshotLocked(now time.Time) *leapmuxv1.UsageLiveAct
 			v := *entry.contextPercent
 			ctxPct = &v
 		}
+		// A percentage of the agent can contradict the window of the catalog, so only one of them applies.
+		window := entry.contextWindow
+		if window == 0 && ctxPct == nil && entry.contextTokens > 0 && t.contextWindow != nil {
+			window = t.contextWindow(entry.meta.Provider, entry.meta.ModelID)
+			if window > 0 {
+				v := (float64(entry.contextTokens) / float64(window)) * 100
+				ctxPct = &v
+			}
+		}
 		tabs = append(tabs, &leapmuxv1.UsageBurningTab{
 			AgentId:             entry.meta.AgentID,
 			Title:               entry.meta.Title,
@@ -387,7 +405,7 @@ func (t *LiveTracker) buildSnapshotLocked(now time.Time) *leapmuxv1.UsageLiveAct
 			TokensPerMin:        tokensPerMin,
 			ContextPercent:      ctxPct,
 			ContextTokens:       entry.contextTokens,
-			ContextWindow:       entry.contextWindow,
+			ContextWindow:       window,
 			CacheHitPercent:     cacheHitPct,
 			SessionWindowTokens: entry.sessionWindowTokens,
 			ActiveTurn:          entry.activeTurn,

@@ -3,7 +3,7 @@ title: "用量與限額"
 description: "在單一檢視中查看所有機器的用量：代理程式訂閱的剩餘額度、代理程式使用的 token 數量，以及依 API 價格計算的費用。"
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: fa2418b78d1992b518d884e0cfff59e445b11585
 ---
 
 **Usage** 檢視回答兩個問題：您的訂閱限額還剩多少，以及您的代理程式使用了多少 token。此檢視涵蓋與 LeapMux 連線的每台機器上的每個代理程式。
@@ -57,6 +57,8 @@ source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
 
 選擇 **Sessions**，然後按一下工作階段以查看其回合。每個回合都會列出模型、token 與費用。在啟動子代理程式的回合下方，該子代理程式有自己的列。LeapMux 不會重複計算其 token。
 
+Hermes 只儲存工作階段中每個模型的總量。因此，Hermes 工作階段顯示的是這些總量，而不是回合，LeapMux 會將其計入第一次請求的當天。
+
 按一下 **Jump** 可前往聊天中的某個回合，按一下 **Open Child** 則可開啟子代理程式的分頁。
 
 {{< screenshot src="usage-sessions" alt="Sessions 模式的 Usage 分頁，其中一個展開的工作階段列出 4 個回合及其模型、token、費用與 Jump 按鈕" caption="Live tab 表示該工作階段有已開啟的分頁。External 表示該工作階段來自 LeapMux 之外，或來自您已關閉的分頁。" >}}
@@ -79,9 +81,11 @@ LeapMux 只會讀取這些檔案，不會變更。若要變更您的答案，請
 
 1. 代理程式回報的費用。
 2. 您為該模型自訂的價格。
-3. LeapMux 中的價格表。此表包含在每個版本中，因此 LeapMux 不會為此發出網路請求。
+3. LeapMux 的價格表。此表提供該回合當天有效的價格。
 
 沒有價格的模型會顯示 **Plan quota**。若要新增價格，請在 **Breakdown** 表格中按一下該模型旁的 **Set Price**。
+
+每台機器每天會從 leapmux.dev 下載一次最新的價格表。若要立即下載，請按一下 **Set Price**，再按一下 **Check for New Prices**。您可以[停用此下載功能](/docs/self-hosting/configuration-reference/#model-catalog-options)。停用後，機器會使用其 LeapMux 版本內附的價格。
 
 ## 隱藏名稱與匯出資料 {#hide-names-and-export-the-data}
 
@@ -97,6 +101,7 @@ LeapMux 只會讀取這些檔案，不會變更。若要變更您的答案，請
 ```sh
 leapmux usage                     # totals, cache hit rate, and estimated cost
 leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage prices opus         # the price and the context window of one model
 leapmux usage sessions --json     # one entry for each session
 ```
 
