@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -22,11 +23,22 @@ import (
 // channel.Caller.Agents therefore states every agent that a call acts for, and
 // refuseSelfDecision refuses the call when the target is one of them.
 //
-// Two ways stay open, because LeapMux cannot tell them apart from the user:
+// The guard lists who may NOT decide, so it stops an agent that acts alone and no
+// other one. These ways stay open:
 //
-//   - An agent can type into a terminal that the user opened.
-//   - An agent can open ANOTHER agent with wider permissions than its own. The
-//     permission prompt for that command is the place to refuse it.
+//   - Another agent. An agent can answer the prompts and change the permissions of
+//     every agent that did not open it, also of one that it did not open. So two
+//     agents that nobody opened can decide for each other.
+//   - A new agent. An agent can open an agent with wider permissions than its own.
+//     The permission prompt for that command is the place to refuse it.
+//   - A terminal of the user. An agent can type a `leapmux` command into a terminal
+//     that the user opened. The later call carries only the token of the terminal,
+//     so the Worker cannot tell who typed the command. A command that an agent runs
+//     through a restart is different: see restartedShellAgents.
+//   - A saved sign-in. `leapmux --hub` uses the sign-in that the user saved on the
+//     machine, and the Worker sees a call of the user.
+//   - The local socket of solo mode. A program of the same operating system account
+//     can connect to it without a sign-in, and is then an administrator.
 
 // encodeCallingAgents renders agents for the column opened_by_agents.
 func encodeCallingAgents(agents []channel.CallingAgent) string {
@@ -62,6 +74,27 @@ func agentTokenAgents(row db.Agent) ([]channel.CallingAgent, error) {
 		return nil, err
 	}
 	return append([]channel.CallingAgent{{ID: row.ID, Provider: row.AgentProvider}}, openers...), nil
+}
+
+// restartedShellAgents returns the agents that the shell of a restarted terminal acts
+// for. The agents that opened the terminal stay in the list, because they chose the
+// terminal. The agents of the caller join them only when the restart runs a command,
+// because the caller then chose what runs in the shell.
+//
+// The row of the terminal keeps the openers alone, so the next restart without a
+// command gives the user a shell that acts for no other agent. Until then, a
+// `leapmux` command that the user types in this shell counts as the agent's.
+func restartedShellAgents(caller channel.Caller, command string, openers []channel.CallingAgent) []channel.CallingAgent {
+	if command == "" {
+		return openers
+	}
+	agents := slices.Clone(caller.Agents)
+	for _, opener := range openers {
+		if !caller.ActsFor(opener.ID) {
+			agents = append(agents, opener)
+		}
+	}
+	return agents
 }
 
 // refuseSelfDecision answers with PermissionDenied and message, and returns true,

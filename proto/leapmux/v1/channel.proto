@@ -286,9 +286,9 @@ message CallSource {
   string tab_id = 1;
   // The agents that the call acts for, the nearest one first. An agent tab
   // starts with its own agent. Then follow the agent that opened the tab, the
-  // agent that opened that one, and so on. Empty for a terminal that the user
-  // opened. A receiving Worker holds no row for an agent of a sibling Worker,
-  // so the relaying Worker states them.
+  // agent that opened that one, and so on. Empty for a call of the user. A
+  // receiving Worker holds no row for an agent of a sibling Worker, so the
+  // relaying Worker states them.
   repeated CallingAgent agents = 2;
 }
 

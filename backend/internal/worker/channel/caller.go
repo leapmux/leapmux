@@ -61,9 +61,10 @@ type Caller struct {
 	SourceTabType leapmuxv1.TabType
 	// Agents are the agents that the call acts for, the nearest one first: the
 	// agent of an agent tab, then the agent that opened the tab, and so on. A
-	// terminal that an agent opened acts for that agent, because the agent
-	// chose what runs in it. Empty for a call of the user: from the browser,
-	// from the CLI outside a tab, or from a terminal that the user opened.
+	// terminal that an agent opened, or restarted with a command, acts for that
+	// agent, because the agent chose what runs in it. Empty for a call of the
+	// user: from the browser, from the CLI outside a tab, or from any other
+	// terminal.
 	//
 	// Like SourceTabID, it comes from the token store or from a sibling Worker,
 	// and never from the client.

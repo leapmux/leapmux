@@ -292,7 +292,7 @@ func TestTheControlTokenStatesTheAgentsThatOpenedTheTab(t *testing.T) {
 	require.Contains(t, ipc.terminals, ofUser)
 	assert.Empty(t, ipc.terminals[ofUser])
 
-	// A restart mints its token from the stored row.
+	// The row keeps the openers for the token of a restart.
 	for id, want := range map[string][]channel.CallingAgent{ofAgent: openers, ofUser: nil} {
 		row, err := svc.Queries.GetTerminalForRestart(t.Context(), id)
 		require.NoError(t, err)
@@ -332,4 +332,74 @@ func TestARelaunchedAgentKeepsTheAgentsOfItsToken(t *testing.T) {
 	faulted.Store(false)
 	assert.Equal(t, []string{"LEAPMUX_CONTROL_TAB_ID=agent-1"}, relaunch())
 	assert.Equal(t, append([]channel.CallingAgent{claudeAgent("agent-1")}, openers...), ipc.agents["agent-1"])
+}
+
+// Whoever chooses the command of a restart chooses what runs in the shell, so the token of
+// that shell also acts for the agents of the caller. Otherwise an agent could restart a
+// terminal of the user with `leapmux agent approve`, and the approval would count as the
+// user's. A restart without a command starts a shell in which nobody chose anything, so its
+// token keeps the agents that opened the terminal.
+func TestARestartWithACommandActsForTheAgentThatChoseTheCommand(t *testing.T) {
+	skipWithoutPOSIXShell(t)
+	t.Parallel()
+	nearest, farther := claudeAgent("nearest"), codexAgent("farther")
+	openers := []channel.CallingAgent{nearest, farther}
+	other := claudeAgent("agent-9")
+	for name, tc := range map[string]struct {
+		caller  channel.Caller
+		openers []channel.CallingAgent
+		command string
+		want    []channel.CallingAgent
+	}{
+		"an agent, a terminal of the user, with a command": {
+			caller: agentTabCaller("agent-9"), command: "true", want: []channel.CallingAgent{other},
+		},
+		"an agent, a terminal of the user, without a command": {caller: agentTabCaller("agent-9")},
+		"an agent, a terminal of another agent, with a command": {
+			caller: agentTabCaller("agent-9"), openers: openers, command: "true", want: []channel.CallingAgent{other, nearest, farther},
+		},
+		"the opener, with a command": {
+			caller: tabCaller("nearest", openers...), openers: openers, command: "true", want: openers,
+		},
+		"the user, a terminal of an agent, with a command": {
+			caller: tabCaller("terminal-of-user"), openers: openers, command: "true", want: openers,
+		},
+		"the user, a terminal of an agent, without a command": {caller: tabCaller("terminal-of-user"), openers: openers, want: openers},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ipc := newSpawnRecorder()
+			svc, d, _ := setupTestService(t, withRemoteIPC(ipc))
+			defer drainAllInFlight(svc)
+			require.NoError(t, svc.Queries.UpsertTerminal(t.Context(), db.UpsertTerminalParams{
+				ID: "terminal-1", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), Cols: 80, Rows: 25, Screen: []byte{},
+				OpenedByAgents: encodeCallingAgents(tc.openers),
+			}))
+			testutil.RegisterTerminalCleanup(t, svc.Terminals, "terminal-1")
+			restart := func(caller channel.Caller, request *leapmuxv1.RestartTerminalRequest) []channel.CallingAgent {
+				t.Helper()
+				request.TerminalId = "terminal-1"
+				require.Empty(t, callAs(t, d, caller, leapmuxv1connect.WorkerTerminalServiceRestartTerminalProcedure, request))
+				svc.TerminalStartup.WaitForInFlight()
+				ipc.mu.Lock()
+				defer ipc.mu.Unlock()
+				require.Contains(t, ipc.terminals, "terminal-1")
+				return ipc.terminals["terminal-1"]
+			}
+
+			// The rendering compares the order also, and it is equal for an empty list and nil.
+			assert.Equal(t, encodeCallingAgents(tc.want),
+				encodeCallingAgents(restart(tc.caller, &leapmuxv1.RestartTerminalRequest{InitialCommand: tc.command})))
+
+			// The row keeps the openers alone, so the next shell without a command is
+			// free of the agent that chose this command.
+			row, err := svc.Queries.GetTerminalForRestart(t.Context(), "terminal-1")
+			require.NoError(t, err)
+			assert.Equal(t, encodeCallingAgents(tc.openers), row.OpenedByAgents)
+			next := restart(tabCaller("terminal-of-user"), &leapmuxv1.RestartTerminalRequest{
+				ReplaceShellInstanceId: listOneTerminal(t, d, "terminal-1").GetShellInstanceId(),
+			})
+			assert.Equal(t, encodeCallingAgents(tc.openers), encodeCallingAgents(next))
+		})
+	}
 }

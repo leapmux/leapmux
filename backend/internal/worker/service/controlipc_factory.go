@@ -102,6 +102,7 @@ type TerminalSpawnInfo struct {
 	// -- keep working with no flags at all.
 	IsQuake    bool
 	WorkingDir string
-	// Agents are the agents that opened the terminal, the nearest one first.
+	// Agents are the agents that the shell acts for, the nearest one first. See
+	// channel.Caller.Agents.
 	Agents []channel.CallingAgent
 }

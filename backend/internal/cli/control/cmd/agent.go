@@ -210,9 +210,9 @@ sender wrote it, so a slash command in it runs as a command, and LeapMux shows
 the sender beside it. The Worker states the sender from the tab's own
 credentials, so no flag sets or hides it. A message that an agent
 sends to itself, such as a reminder that --at holds, reaches it as its own
-message too. A terminal that an agent opened sends as that agent. A message
-from a terminal that you opened, or from outside LeapMux, reaches the agent as
-the user's.
+message too. A terminal that an agent opened, or restarted with --command,
+sends as that agent. A message from another terminal, or from outside LeapMux,
+reaches the agent as the user's.
 
 An agent cannot send itself a slash command of its provider, because such a
 command can change its permissions. It can send itself /clear and /compact.

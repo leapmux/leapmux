@@ -368,7 +368,8 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInvalidArgument(sender, err.Error())
 				return
 			}
-			// A restart keeps the agents that opened the terminal, whoever asks for it.
+			// The row keeps its openers, whoever asks for the restart (see
+			// restartedShellAgents).
 			openers, err := decodeCallingAgents(dbTerm.OpenedByAgents)
 			if err != nil {
 				slog.Error("failed to restart a terminal", "terminal_id", terminalID, "error", err)
@@ -442,7 +443,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				WorkerID:   svc.WorkerID,
 				TabID:      terminalID,
 				WorkingDir: dbTerm.WorkingDir,
-				Agents:     openers,
+				Agents:     restartedShellAgents(caller, command, openers),
 			}
 			restartOpts := terminal.Options{
 				ID:                terminalID,

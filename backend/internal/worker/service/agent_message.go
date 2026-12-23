@@ -20,10 +20,8 @@ import (
 // not a user message, and an agent can still hold a note for a later turn,
 // such as a reminder that "agent send self --at" schedules.
 
-// agentMessageSender returns the agent that a call acts for, or nil for a call of the
-// user: from the browser, from the CLI outside a tab, or from a terminal that the
-// user opened. A terminal that an agent opened sends as that agent, because the
-// agent chose what runs in it.
+// agentMessageSender returns the nearest agent that a call acts for, or nil for a
+// call of the user. See channel.Caller.Agents for the calls that act for an agent.
 func agentMessageSender(caller channel.Caller) *inputqueue.AgentSender {
 	if len(caller.Agents) == 0 {
 		return nil
