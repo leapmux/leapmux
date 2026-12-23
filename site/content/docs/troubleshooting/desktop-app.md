@@ -109,6 +109,8 @@ leapmux-desktop
 ```
 
 For the `.AppImage` file, run the file itself. If it prints that it finds no `fusermount`, add the option `--appimage-extract-and-run`.
+
+If the output contains ``version `GLIBC_2.39' not found``, your system is too old for LeapMux Desktop. [Install LeapMux](/docs/getting-started/installation/#install-leapmux-desktop) shows which systems it supports, and what to use on an older one.
 {{< /tab >}}
 {{< tab name="Windows" >}}
 On Windows, the app prints nothing in a terminal. Read its [log file](#where-the-log-of-leapmux-desktop-is) instead. Then run the [installer](/download/#windows) again. The app needs Microsoft Edge WebView2, and the installer adds it when it is missing.
