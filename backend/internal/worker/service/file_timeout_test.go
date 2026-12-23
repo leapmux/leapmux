@@ -52,7 +52,7 @@ func TestReadDirNWithTimeout_OpenHang(t *testing.T) {
 	}
 	done := make(chan dirResult, 1)
 	go func() {
-		entries, err := readDirNWithTimeout(fifo, 10, 50*time.Millisecond)
+		entries, err := readDirNWithTimeout(fifo, 10, 50*time.Millisecond, openDirFile)
 		done <- dirResult{entries, err}
 	}()
 	select {
