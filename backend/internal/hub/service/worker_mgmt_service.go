@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -30,6 +33,9 @@ const (
 	// time remains. A caller can keep a live key valid by renewing it within
 	// this window.
 	RegistrationKeyExtendBuffer = 2 * time.Minute
+	// maxEmailedCommandLength is the longest command, in characters, that the Hub sends
+	// in an email.
+	maxEmailedCommandLength = 4096
 )
 
 // WorkerManagementService implements the Hub-side service called by Frontend
@@ -314,6 +320,12 @@ func (s *WorkerManagementService) RevokeRegistrationKey(
 	return &leapmuxv1.RevokeRegistrationKeyResponse{}, nil
 }
 
+// EmailRegistrationInstructions sends a registration command to the verified address of
+// the caller.
+//
+// The caller writes the text of an email that the Hub sends in its own name. One short
+// line is enough for each command that the Frontend and the CLI build, and it leaves no
+// room for a letter that looks like one of the Hub.
 func (s *WorkerManagementService) EmailRegistrationInstructions(
 	ctx context.Context,
 	req *leapmuxv1.EmailRegistrationInstructionsRequest,
@@ -326,6 +338,10 @@ func (s *WorkerManagementService) EmailRegistrationInstructions(
 	command := req.GetCommand()
 	if command == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "command is required")
+	}
+	if utf8.RuneCountInString(command) > maxEmailedCommandLength || strings.ContainsFunc(command, breaksLine) {
+		return nil, connect.NewError(connect.CodeInvalidArgument,
+			fmt.Sprintf("command must be one line of at most %d characters", maxEmailedCommandLength))
 	}
 
 	// All recipient details come from the cached UserInfo, so this handler
@@ -349,6 +365,12 @@ func (s *WorkerManagementService) EmailRegistrationInstructions(
 	}
 
 	return &leapmuxv1.EmailRegistrationInstructionsResponse{}, nil
+}
+
+// breaksLine reports whether a character ends a line, or controls the device that shows
+// the text. unicode.IsControl does not include the two separators of Unicode.
+func breaksLine(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
 }
 
 // getOwnedKey thinly wraps RegistrationKeys().GetOwned with the

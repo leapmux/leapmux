@@ -213,7 +213,7 @@ leapmux worker email-instructions [flags]
 
 | Flag | Description |
 |---|---|
-| `--command string` | custom registration command line to embed in the email |
+| `--command string` | custom registration command for the email: one line of at most 4096 characters |
 
 ```sh
 leapmux worker email-instructions

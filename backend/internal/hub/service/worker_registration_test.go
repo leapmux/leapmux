@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -771,6 +772,48 @@ func TestEmailRegistrationInstructions_SendsToVerifiedAddress(t *testing.T) {
 	require.NotNil(t, last)
 	assert.Equal(t, "admin@example.com", last.To)
 	assert.True(t, strings.Contains(last.Body, cmd), "email body should contain the rendered command")
+}
+
+// The Hub sends the text in its own name, so a stolen session must not be able to send a
+// whole letter to the user.
+func TestEmailRegistrationInstructions_SendsOneShortLine(t *testing.T) {
+	t.Parallel()
+
+	const command = "leapmux daemon worker register --hub 'http://x' --name '한글 😀'"
+	atLimit := command + strings.Repeat("é", 4096-utf8.RuneCountInString(command))
+	for name, tc := range map[string]struct {
+		command string
+		sent    bool
+	}{
+		"a command with every kind of letter": {command: command, sent: true},
+		"the longest command":                 {command: atLimit, sent: true},
+		"one character more":                  {command: atLimit + "é"},
+		"a line feed":                         {command: command + "\n\nYour account is locked."},
+		"a carriage return":                   {command: command + "\rYour account is locked."},
+		"a line separator of Unicode":         {command: command + "\u2028Your account is locked."},
+		"a paragraph separator of Unicode":    {command: command + "\u2029Your account is locked."},
+		"an escape sequence":                  {command: "\x1b[2J" + command},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := setupRegKeyEnv(t)
+			token := env.login(t, "admin", "admin123")
+			require.NoError(t, env.store.Users().UpdateEmail(t.Context(), store.UpdateUserEmailParams{
+				Email: "admin@example.com", EmailVerified: true, ID: env.adminID(t),
+			}))
+
+			_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(t.Context(),
+				&leapmuxv1.EmailRegistrationInstructionsRequest{Command: tc.command}, token))
+			if tc.sent {
+				require.NoError(t, err)
+				require.NotNil(t, env.mailer.last())
+				assert.Contains(t, env.mailer.last().Body, tc.command)
+				return
+			}
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+			assert.Nil(t, env.mailer.last(), "a refused text reaches nobody")
+		})
+	}
 }
 
 func TestDeregisterWorker_AllowsManuallyRegisteredWorker(t *testing.T) {

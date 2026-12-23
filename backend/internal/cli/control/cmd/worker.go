@@ -97,7 +97,7 @@ func newWorkerCommand() *cobra.Command {
 				{Command: "leapmux worker email-instructions"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.String("command", "", "custom registration command line to embed in the email")
+				fs.String("command", "", "custom registration command for the email: one line of at most 4096 characters")
 			},
 			Run: runWorkerEmailInstructions,
 		}),

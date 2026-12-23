@@ -453,7 +453,7 @@ message DenyRegistrationResponse {}
 message EmailRegistrationInstructionsRequest {
   // Pre-rendered command line built by the frontend. The backend embeds
   // this into the email body verbatim so the user can copy-paste straight
-  // into a terminal on the worker host.
+  // into a terminal on the worker host. One line of at most 4096 characters.
   string command = 1;
 }
 
