@@ -129,6 +129,33 @@ func TestAntigravityUsageLimitRetrySurvivesOpenBackgroundWork(t *testing.T) {
 	}
 }
 
+// A subagent reports its failure to its parent, which owns the continuation. A
+// teardown ends the turn without a native idle frame, so its outcome is unknown.
+func TestAntigravityUsageLimitRetryNeedsTheNativeEndOfARootTurn(t *testing.T) {
+	t.Parallel()
+	for _, fullyIdle := range []bool{true, false} {
+		t.Run(fmt.Sprintf("subagent/fullyIdle=%t", fullyIdle), func(t *testing.T) {
+			t.Parallel()
+			a, sink := testAgent(t)
+			feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
+			child := attachRunningChild(t, a, a.root, "child", "Worker")
+			require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{quotaStep(t, quotaInfo, quotaDelay)}), false))
+			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: fullyIdle}, false))
+			require.Equal(t, cascadeTurnIdle, child.turnPhase)
+			require.Zero(t, sink.AutoScheduleCount())
+			require.Zero(t, sink.Child(child.childAgentID).AutoScheduleCount())
+		})
+	}
+	t.Run("teardown", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{quotaStep(t, quotaInfo, quotaDelay)}))
+		require.NoError(t, a.finishCascadeOutput(a.root, agent.MessageCompletionError))
+		require.Equal(t, cascadeTurnIdle, a.root.turnPhase)
+		require.Zero(t, sink.AutoScheduleCount())
+	})
+}
+
 // Background work can start a new turn after the quota failure. The result of
 // that turn decides whether the retry stays.
 func TestAntigravityWakeupTurnSettlesTheUsageLimitRetry(t *testing.T) {
