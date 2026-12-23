@@ -211,7 +211,6 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			Title:         terminalTitle,
 			Cols:          int64(cols),
 			Rows:          int64(rows),
-			OpenedBy:      caller.Agents,
 		}, startupCtx, startupHandle)
 		if !ok {
 			return

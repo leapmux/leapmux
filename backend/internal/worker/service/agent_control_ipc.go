@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -154,19 +153,12 @@ func (svc *Service) mintAgentControlResource(opts agent.Options, phase string, r
 		if err != nil {
 			return nil, nil, fmt.Errorf("read the agent of a control token: %w", err)
 		}
-		agents, err := agentTokenAgents(row)
+		info, err := agentSpawnInfo(row)
 		if err != nil {
 			return nil, nil, err
 		}
-		info := AgentSpawnInfo{
-			Agents:          agents,
-			UserID:          owner,
-			WorkerID:        registration.workerID,
-			TabID:           opts.AgentID,
-			ControlLaunchID: launchID,
-			WorkingDir:      opts.WorkingDir,
-			AgentProvider:   agentlabels.CLIAlias(opts.AgentProvider),
-		}
+		info.UserID, info.WorkerID = owner, registration.workerID
+		info.WorkingDir, info.ControlLaunchID = opts.WorkingDir, launchID
 		if opts.ResumeOutput != nil {
 			info.ResumeAuthority = opts.ResumeOutput
 		}

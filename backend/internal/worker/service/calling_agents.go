@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -66,14 +67,19 @@ func decodeCallingAgents(stored string) ([]channel.CallingAgent, error) {
 	return agents, nil
 }
 
-// agentTokenAgents returns the agents that the process of row acts for: the agent
-// itself, and the agents that opened it.
-func agentTokenAgents(row db.Agent) ([]channel.CallingAgent, error) {
+// agentSpawnInfo returns what the control token of an agent takes from its row: the tab,
+// the provider, and the agents that its process acts for, which are the agent itself and
+// the agents that opened it. The caller fills in the fields of the launch.
+func agentSpawnInfo(row db.Agent) (AgentSpawnInfo, error) {
 	openers, err := decodeCallingAgents(row.OpenedByAgents)
 	if err != nil {
-		return nil, err
+		return AgentSpawnInfo{}, err
 	}
-	return append([]channel.CallingAgent{{ID: row.ID, Provider: row.AgentProvider}}, openers...), nil
+	return AgentSpawnInfo{
+		TabID:         row.ID,
+		AgentProvider: agentlabels.CLIAlias(row.AgentProvider),
+		Agents:        append([]channel.CallingAgent{{ID: row.ID, Provider: row.AgentProvider}}, openers...),
+	}, nil
 }
 
 // restartedShellAgents returns the agents that the shell of a restarted terminal acts

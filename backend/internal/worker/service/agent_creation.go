@@ -721,16 +721,13 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	remoteEnvs, _, ipcErr := svc.spawnControlIPC(string(tabKindAgent), row.ID, "", func(tabID string, cleanup func()) bool {
 		return svc.agentCleanups.registerResource(tabID, controlIPCResource{cleanup: cleanup, launchID: launchID})
 	}, func() ([]string, func(), error) {
-		agents, err := agentTokenAgents(row)
+		info, err := agentSpawnInfo(row)
 		if err != nil {
 			return nil, nil, err
 		}
-		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
-			Agents: agents,
-			UserID: op.caller.UserID, WorkerID: svc.WorkerID, TabID: row.ID,
-			WorkingDir: runtime.Startup.Plan.PlannedWorkingDir, AgentProvider: agentlabels.CLIAlias(row.AgentProvider),
-			ControlLaunchID: launchID,
-		})
+		info.UserID, info.WorkerID = op.caller.UserID, svc.WorkerID
+		info.WorkingDir, info.ControlLaunchID = runtime.Startup.Plan.PlannedWorkingDir, launchID
+		return svc.ControlIPC.AgentSpawning(info)
 	})
 	if ipcErr != nil {
 		svc.failAgentStartup(&row, gitModeResult{}, ipcErr, nil, handle)
