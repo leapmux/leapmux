@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 10
-source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -111,7 +111,7 @@ La référence du skill [Publier un artefact](/skills/leapmux-artifacts/referenc
 
 Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dans un onglet de terminal. Elles ne fonctionnent pas dans le terminal Quake.
 
-1. Publiez un fichier. LeapMux détermine le type d’après le nom du fichier. Le titre d’un fichier Markdown est son premier titre de section.
+1. Publiez un fichier. LeapMux détermine le type d’après le nom du fichier. Lorsqu’un fichier Markdown commence par un titre de niveau 1 (`# `), ce titre devient celui de l’artefact.
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -133,7 +133,7 @@ Un agent utilise ces commandes pendant son tour, et vous pouvez les utiliser dan
 
 Trois règles sont utiles dans un script :
 
-- **Titre :** une image ou un fichier binaire ne contient pas de titre. Indiquez-en un avec `--title`, y compris pour chaque nouvelle version.
+- **Titre :** une page HTML, une image ou un fichier binaire ne fournit pas de titre. Indiquez-en un avec `--title`, y compris pour chaque nouvelle version. Sinon, le titre est le nom du fichier.
 - **Auteur :** seul l’agent ou le terminal qui a publié un artefact peut lui ajouter une version. Lorsqu’un autre exécute `revise`, LeapMux crée un nouvel artefact avec la version 1.
 - **Deux auteurs simultanés :** transmettez `--base-revision` avec le `revisionId` de la dernière réponse. La commande échoue alors si quelqu’un d’autre a publié une version après la vôtre.
 

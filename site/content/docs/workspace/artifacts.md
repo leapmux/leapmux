@@ -134,7 +134,7 @@ Publish a file from a terminal tab with `leapmux artifact publish <file>`, and a
 
 An agent uses these commands during its turn, and you can use them in a terminal tab. They do not work in the Quake terminal.
 
-1. Publish a file. LeapMux finds the kind from the name of the file. A Markdown file that starts with a `# ` heading gets this heading as its title.
+1. Publish a file. LeapMux finds the kind from the name of the file. When a Markdown file starts with a `# ` heading, this heading is the title of the artifact.
 
    ```sh
    leapmux artifact publish plan.md --json

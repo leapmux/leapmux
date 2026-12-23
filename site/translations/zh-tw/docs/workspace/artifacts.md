@@ -3,7 +3,7 @@ title: "Artifact"
 description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、在給代理程式的訊息中引用部分內容、匯出，或發布自己的檔案。"
 type: docs
 weight: 10
-source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
 ---
 
 **artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
@@ -111,7 +111,7 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
 
 代理程式會在回合中使用這些命令，您也可以在終端機分頁中使用。這些命令無法在 Quake 終端機中使用。
 
-1. 發布檔案。LeapMux 會根據檔案名稱判斷類型。若為 Markdown 檔案，則以檔案中的第一個標題（heading）作為 artifact 的標題。
+1. 發布檔案。LeapMux 會根據檔案名稱判斷類型。若 Markdown 檔案以 `# ` 標題（heading）開頭，則以該標題作為 artifact 的標題。
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -133,7 +133,7 @@ HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview*
 
 下列 3 項規則在指令碼中很有用：
 
-- **標題：**\ 圖片或二進位檔案不包含標題。請使用 `--title` 指定標題，每個新版本也都要指定。
+- **標題：**\ HTML 頁面、圖片或二進位檔案不提供標題。請使用 `--title` 指定標題，每個新版本也都要指定。若未指定，則以檔案名稱作為標題。
 - **作者：**\ 只有發布該 artifact 的代理程式或終端機，才能為其新增版本。由其他代理程式或終端機執行 `revise` 時，LeapMux 會建立新的 artifact，並從版本 1 開始。
 - **兩個寫入者：**\ 傳入 `--base-revision`，並指定上一次回應中的 `revisionId`。如果有其他寫入者在您之後發布了版本，該命令就會失敗。
 
