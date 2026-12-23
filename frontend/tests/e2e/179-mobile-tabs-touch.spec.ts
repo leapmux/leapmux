@@ -393,7 +393,10 @@ test.describe('mobile tab sheet (phone)', () => {
     await page.getByRole('menuitem', { name: 'New Tab with Same Settings' }).tap()
     await expect(page.getByTestId('tab-chip-count')).toHaveText('2')
     await expect(page.getByTestId('tab-chip')).toHaveAttribute('aria-expanded', 'false')
+    // The rows unmount with the sheet, so only a sheet that is open again shows which tab is active.
+    await openSheet(page)
     await expect(source).toHaveAttribute('aria-selected', 'false')
+    await expect(rows.and(page.locator('[aria-selected="true"]'))).toHaveCount(1)
   })
 
   test('closing a tab from the sheet removes its row and updates the chip count', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
