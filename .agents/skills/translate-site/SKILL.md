@@ -171,7 +171,7 @@ It does not report a matter of taste.
 
 ## Add a language
 
-1. Add the language to `site/hugo.yaml` with `disabled: true`: its `languages` entry and its mount. Give it a `card_font` when Inter lacks its script. When the theme has no texts in the language, write all of them into `site/i18n/<language>.yml`. Hugo cannot combine two fonts, so the font must hold Latin letters too.
+1. Add the language to `site/hugo.yaml` with `disabled: true`: its `languages` entry and its mount. The languages after English follow their own names (`label`), so give the later ones a new `weight`. Give it a `card_font` when Inter lacks its script. When the theme has no texts in the language, write all of them into `site/i18n/<language>.yml`. Hugo cannot combine two fonts, so the font must hold Latin letters too.
 2. Add its forms to each entry of `site/translations/glossary.yaml`, also to `register`, and its section to `references/languages.md`.
 3. Decide on the title of every page. Then translate the model page, `docs/getting-started/how-it-works.md`, review it, and let the user read it when they know the language.
 4. Translate everything else, and run `task test-site -- <language>`.

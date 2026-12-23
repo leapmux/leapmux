@@ -21,18 +21,51 @@ title: LeapMux
 defaultContentLanguage: en
 disableDefaultLanguageRedirect: true
 languages:
+  # English, and then the languages by their own names, in the order of Unicode collation.
   en:
     label: English
     locale: en
     weight: 1
-  ko:
-    label: 한국어
-    locale: ko-KR
+  de:
+    label: Deutsch
+    locale: de-DE
     weight: 2
     outputs: &translation_outputs
       home: [HTML, RSS]
       section: [HTML, RSS, markdown]
       page: [HTML, markdown]
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  es:
+    label: Español
+    locale: es-ES
+    weight: 3
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  fr:
+    label: Français
+    locale: fr-FR
+    weight: 4
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  pt-br:
+    label: Português (Brasil)
+    locale: pt-BR
+    weight: 5
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  ko:
+    label: 한국어
+    locale: ko-KR
+    weight: 6
+    outputs: *translation_outputs
     params:
       editURL:
         base: "https://github.com/leapmux/leapmux/edit/main/site"
@@ -42,7 +75,7 @@ languages:
   ja:
     label: 日本語
     locale: ja-JP
-    weight: 3
+    weight: 7
     outputs: *translation_outputs
     params:
       editURL:
@@ -51,7 +84,7 @@ languages:
   zh-cn:
     label: 简体中文
     locale: zh-CN
-    weight: 4
+    weight: 8
     outputs: *translation_outputs
     params:
       editURL:
@@ -60,44 +93,12 @@ languages:
   zh-tw:
     label: 繁體中文
     locale: zh-TW
-    weight: 5
-    outputs: *translation_outputs
-    params:
-      editURL:
-        base: "https://github.com/leapmux/leapmux/edit/main/site"
-      card_font: fonts/NotoSansTC-Bold-subset.otf
-  es:
-    label: Español
-    locale: es-ES
-    weight: 6
-    outputs: *translation_outputs
-    params:
-      editURL:
-        base: "https://github.com/leapmux/leapmux/edit/main/site"
-  pt-br:
-    label: Português (Brasil)
-    locale: pt-BR
-    weight: 7
-    outputs: *translation_outputs
-    params:
-      editURL:
-        base: "https://github.com/leapmux/leapmux/edit/main/site"
-  fr:
-    label: Français
-    locale: fr-FR
-    weight: 8
-    outputs: *translation_outputs
-    params:
-      editURL:
-        base: "https://github.com/leapmux/leapmux/edit/main/site"
-  de:
-    label: Deutsch
-    locale: de-DE
     weight: 9
     outputs: *translation_outputs
     params:
       editURL:
         base: "https://github.com/leapmux/leapmux/edit/main/site"
+      card_font: fonts/NotoSansTC-Bold-subset.otf
 
 enableRobotsTXT: true
 copyright: "© Event Loop, Inc. — Licensed under FSL-1.1-ALv2"
@@ -206,6 +207,26 @@ module:
           languages: [en]
         complements:
           languages: ["*"]
+    - source: translations/de
+      target: content
+      sites:
+        matrix:
+          languages: [de]
+    - source: translations/es
+      target: content
+      sites:
+        matrix:
+          languages: [es]
+    - source: translations/fr
+      target: content
+      sites:
+        matrix:
+          languages: [fr]
+    - source: translations/pt-br
+      target: content
+      sites:
+        matrix:
+          languages: [pt-br]
     - source: translations/ko
       target: content
       sites:
@@ -226,26 +247,6 @@ module:
       sites:
         matrix:
           languages: [zh-tw]
-    - source: translations/es
-      target: content
-      sites:
-        matrix:
-          languages: [es]
-    - source: translations/pt-br
-      target: content
-      sites:
-        matrix:
-          languages: [pt-br]
-    - source: translations/fr
-      target: content
-      sites:
-        matrix:
-          languages: [fr]
-    - source: translations/de
-      target: content
-      sites:
-        matrix:
-          languages: [de]
     - source: data
       target: data
     - source: i18n
