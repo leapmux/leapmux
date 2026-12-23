@@ -455,10 +455,38 @@ func TestCompletion_PrintsAScriptForEachShell(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(o.stdout), &env), o.stdout)
 		assert.Equal(t, "bash", env.Data.Shell)
 		assert.Contains(t, env.Data.Script, "__start_leapmux")
-		banner := runTestCLI(t, "--version")
-		require.Equal(t, cli.ExitOK, banner.code, banner.stderr)
-		require.NotEmpty(t, env.Data.BuildIdentity)
-		assert.Contains(t, banner.stdout, env.Data.BuildIdentity)
+		assert.Equal(t, version.CurrentIdentity(), env.Data.BuildIdentity)
+	})
+
+	t.Run("structured json output encodes every source build identity field", func(t *testing.T) {
+		want := version.Identity{
+			Version:    "0.0.1-dev",
+			CommitHash: "73fa65655",
+			CommitTime: "2026-12-23T16:20:45Z",
+			Branch:     "feature/x",
+			IsDirty:    true,
+		}
+		runners := testCLIRunners(t)
+		runners.buildIdentity = func() version.Identity { return want }
+		var stdout, stderr bytes.Buffer
+		code := runCLI(t.Context(), []string{"completion", "bash", "--json"}, strings.NewReader(""), &stdout, &stderr, runners)
+		require.Equal(t, cli.ExitOK, code, stderr.String())
+		var env struct {
+			Data completionScript `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &env), stdout.String())
+		assert.Equal(t, want, env.Data.BuildIdentity)
+
+		runners.buildIdentity = nil
+		stdout.Reset()
+		stderr.Reset()
+		code = runCLI(t.Context(), []string{"completion", "bash", "--json"}, strings.NewReader(""), &stdout, &stderr, runners)
+		require.Equal(t, cli.ExitOK, code, stderr.String())
+		var fallbackEnv struct {
+			Data completionScript `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &fallbackEnv), stdout.String())
+		assert.Equal(t, version.CurrentIdentity(), fallbackEnv.Data.BuildIdentity)
 	})
 
 	t.Run("ndjson output emits an unwrapped script object", func(t *testing.T) {
@@ -1281,7 +1309,7 @@ func TestSetupTerminalInstallsIntoAFreshHome(t *testing.T) {
 	raw := runTestCLI(t, "completion", "bash")
 	require.Equal(t, cli.ExitOK, raw.code, raw.stderr)
 	generator := filepath.Join(home, "completion-generator")
-	testutil.WriteCompletionGenerator(t, generator, version.Format(), raw.stdout)
+	testutil.WriteCompletionGenerator(t, generator, version.CurrentIdentity(), raw.stdout)
 	source := filepath.Join(home, "leapmux-bin")
 	testutil.WriteExecutable(t, source, "#!/bin/sh\nexit 0\n")
 	host := devtools.New(devtools.Config{

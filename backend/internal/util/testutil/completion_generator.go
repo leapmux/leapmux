@@ -8,9 +8,10 @@ import (
 )
 
 // WriteCompletionGenerator supplies the structured output of the completion CLI.
-func WriteCompletionGenerator(t testing.TB, path, buildIdentity, script string) {
+// buildIdentity is marshaled into data.build_identity (typically a version.Identity).
+func WriteCompletionGenerator(t testing.TB, path string, buildIdentity any, script string) {
 	t.Helper()
-	payload, err := json.Marshal(map[string]map[string]string{
+	payload, err := json.Marshal(map[string]map[string]any{
 		"data": {"build_identity": buildIdentity, "script": script},
 	})
 	require.NoError(t, err)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	cmdcontrol "github.com/leapmux/leapmux/internal/cli/control/cmd"
+	"github.com/leapmux/leapmux/util/version"
 )
 
 // newRootCommand builds the whole `leapmux` command tree. Every command is
@@ -32,13 +33,17 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 			"release can make an ad-hoc prefix ambiguous, so scripts use full names or\n"+
 			"documented aliases (such as ag, term, ws, ls, rm, mv).")
 	cmdcontrol.Attach(root, runners.version)
+	buildIdentity := runners.buildIdentity
+	if buildIdentity == nil {
+		buildIdentity = version.CurrentIdentity
+	}
 	localCmds := []*cobra.Command{
 		newDaemonCommand(runners.modes),
 		newUpCommand(runners.modes),
 		newDownCommand(runners.modes),
 		newRecoverCommand(),
 		newCommandsCommand(root),
-		newCompletionCommand(root),
+		newCompletionCommand(root, buildIdentity),
 	}
 	for _, c := range localCmds {
 		cli.DisallowInheritedFlags(c, "hub", "ssh", "via-worker")
@@ -162,7 +167,7 @@ var nushellCompletion string
 // newCompletionCommand builds `leapmux completion <shell>`. The script asks
 // the binary for each completion, so it completes the live ids of tabs,
 // agents, workspaces and workers as well as the command names.
-func newCompletionCommand(root *cobra.Command) *cobra.Command {
+func newCompletionCommand(root *cobra.Command, buildIdentity func() version.Identity) *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:              "completion <shell>",
 		Short:            "Print the shell completion script",
@@ -191,15 +196,15 @@ func newCompletionCommand(root *cobra.Command) *cobra.Command {
 			if err := writeCompletion(root, shell, &buf); err != nil {
 				return nil, err
 			}
-			return completionScript{Shell: shell, Script: buf.String(), BuildIdentity: root.Version}, nil
+			return completionScript{Shell: shell, Script: buf.String(), BuildIdentity: buildIdentity()}, nil
 		},
 	})
 }
 
 type completionScript struct {
-	Shell         string `json:"shell"`
-	Script        string `json:"script"`
-	BuildIdentity string `json:"build_identity"`
+	Shell         string           `json:"shell"`
+	Script        string           `json:"script"`
+	BuildIdentity version.Identity `json:"build_identity"`
 }
 
 func (c completionScript) RenderText(w io.Writer) error {

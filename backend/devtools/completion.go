@@ -93,14 +93,14 @@ func completionScript(ctx context.Context, generator string, family leapmuxv1.Se
 	}
 	var response struct {
 		Data struct {
-			Script        string `json:"script"`
-			BuildIdentity string `json:"build_identity"`
+			Script        string           `json:"script"`
+			BuildIdentity version.Identity `json:"build_identity"`
 		}
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return nil, errors.New("the CLI returned an invalid completion response")
 	}
-	if response.Data.BuildIdentity != version.Format() {
+	if !response.Data.BuildIdentity.Matches(version.CurrentIdentity()) {
 		return nil, errGeneratorVersion
 	}
 	script := []byte(response.Data.Script)

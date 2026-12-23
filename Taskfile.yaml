@@ -75,7 +75,10 @@ vars:
       fi
   BUILD_TIME:
     sh: printf '%s' "${BUILD_TIME:-}"
-  EFFECTIVE_BUILD_TIME: '{{.BUILD_TIME | default (dateInZone "2006-01-02T15:04:05Z" now "UTC")}}'
+  # Evaluate once per task invocation so build-backend and build-desktop-sidecar
+  # embed the same BuildTime when BUILD_TIME is not set explicitly.
+  EFFECTIVE_BUILD_TIME:
+    sh: printf '%s' {{.BUILD_TIME | default (dateInZone "2006-01-02T15:04:05Z" now "UTC") | shellQuote}}
   # The version banner and AboutDialog show the embedded Git branch.
   # Use the environment override first, then the current branch in CI or when
   # LEAPMUX_EMBED_GIT_INFO=true. Local dev builds omit volatile Git metadata so

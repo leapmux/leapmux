@@ -22,7 +22,7 @@ func setupShellTestHost(t *testing.T, shellPaths []string) (*Host, Account) {
 	t.Helper()
 	h, a := newTestHost(t)
 	cli := filepath.Join(a.Home, commandFilename("leapmux-gen"))
-	testutil.WriteCompletionGenerator(t, cli, version.Format(), "# generated completion\n")
+	testutil.WriteCompletionGenerator(t, cli, version.CurrentIdentity(), "# generated completion\n")
 	h.cfg.CommandSource = cli
 	h.cfg.Generator = cli
 	h.cfg.Shells = func() shelldiscovery.Inventory {
@@ -181,7 +181,7 @@ func TestElvishAndNushellInit_QuotingAndTurnOffStub(t *testing.T) {
 		Documents:      filepath.Join(home, "Documents"),
 	}
 	cli := filepath.Join(home, commandFilename("leapmux-gen"))
-	testutil.WriteCompletionGenerator(t, cli, version.Format(), "# generated\n")
+	testutil.WriteCompletionGenerator(t, cli, version.CurrentIdentity(), "# generated\n")
 	h := New(Config{
 		Account:       func(_ context.Context) (Account, error) { return account, nil },
 		CommandSource: cli,
@@ -267,7 +267,7 @@ func TestNuInitStub_PreservesWhenUserEditedEscapedWindowsPath(t *testing.T) {
 		Documents:      filepath.Join(home, "Documents"),
 	}
 	cli := filepath.Join(home, commandFilename("leapmux-gen"))
-	testutil.WriteCompletionGenerator(t, cli, version.Format(), "# generated\n")
+	testutil.WriteCompletionGenerator(t, cli, version.CurrentIdentity(), "# generated\n")
 	getenv := func(key string) string {
 		if key == "XDG_DATA_HOME" {
 			return xdgData
@@ -775,7 +775,7 @@ func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
 	h, a := setupShellTestHost(t, []string{zshPath})
 	// Emit a minimal real zsh completion function so we can verify _leapmux is
 	// defined in memory rather than left as an autoload stub.
-	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "#compdef leapmux lmx\n_leapmux() { print -r -- completed; }\n")
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.CurrentIdentity(), "#compdef leapmux lmx\n_leapmux() { print -r -- completed; }\n")
 
 	on := true
 	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
@@ -1013,7 +1013,7 @@ func TestShellRepairHealth(t *testing.T) {
 		t.Skip("Unix shell fixtures")
 	}
 	h, a := setupShellTestHost(t, []string{"zsh", "fish", "elvish"})
-	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "complete -c leapmux -f -a repair-candidate\n")
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.CurrentIdentity(), "complete -c leapmux -f -a repair-candidate\n")
 	on, off := true, false
 	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
@@ -1382,7 +1382,7 @@ func TestFishLoadersInWriteSearchOnlyDirectories(t *testing.T) {
 		t.Run(tc.dir, func(t *testing.T) {
 			t.Parallel()
 			h, a := setupShellTestHost(t, []string{"fish"})
-			testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "complete -c leapmux -f -a repair-candidate\n")
+			testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.CurrentIdentity(), "complete -c leapmux -f -a repair-candidate\n")
 			config := filepath.Join(a.Home, ".config")
 			dir := filepath.Join(config, "fish", tc.dir)
 			require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -1583,7 +1583,7 @@ func TestShellBlockedLoaderKeepsVersionUntilStartupCanRefresh(t *testing.T) {
 	require.NoError(t, err)
 	state.LastVersion = "older-build"
 	require.NoError(t, saveAccountState(a, state))
-	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "# new completion\n")
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.CurrentIdentity(), "# new completion\n")
 
 	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
@@ -1604,7 +1604,7 @@ func TestShellBlockedLoaderKeepsVersionUntilStartupCanRefresh(t *testing.T) {
 	assert.Contains(t, string(afterRetry), "# new completion")
 	state, err = readAccountState(a)
 	require.NoError(t, err)
-	assert.Equal(t, version.Format(), state.LastVersion)
+	assert.Equal(t, version.CurrentIdentity().String(), state.LastVersion)
 }
 
 func TestNuOffKeepsStubForRelativeSource(t *testing.T) {
@@ -1723,12 +1723,12 @@ func TestStartupIgnoresForeignLoaderForNeverConfiguredFish(t *testing.T) {
 	require.NoError(t, err)
 	state.LastVersion = "old-build"
 	require.NoError(t, saveAccountState(a, state))
-	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "# refreshed completion\n")
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.CurrentIdentity(), "# refreshed completion\n")
 
 	assert.NoError(t, h.RefreshOnStartup(t.Context()))
 	state, err = readAccountState(a)
 	require.NoError(t, err)
-	assert.Equal(t, version.Format(), state.LastVersion)
+	assert.Equal(t, version.CurrentIdentity().String(), state.LastVersion)
 	assert.NoFileExists(t, initScriptPath(a, pb.SetupShell_SETUP_SHELL_FISH))
 	after, err := os.ReadFile(loader)
 	require.NoError(t, err)

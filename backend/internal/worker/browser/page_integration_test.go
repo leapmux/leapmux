@@ -3,6 +3,8 @@ package browser
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -199,6 +202,78 @@ body{margin:0;background:#fff}
 			assert.Equal(t, before, scrollbar(), "the page has its scrollbar again")
 		})
 	}
+}
+
+// Chromium lays a page out again when the size of its view changes, but the
+// scrollbars must not depend on that. With a viewport of the size that the
+// browser gives the view without an override, no step of the restore changes
+// the size.
+func TestScreenshotOfARealPageWithTheBrowsersOwnViewSizeKeepsTheScrollbar(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Own size</title><body style="margin:0"><div style="height:5000px"></div>`})
+	s := h.open("tab-real-scrollbar-own-size", srv.URL+"/")
+	waitState(t, s, "the page", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "Own size"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	require.NoError(t, pageOf(t, s, "").call(ctx, emulation.CommandClearDeviceMetricsOverride, nil, nil))
+	var size [2]int32
+	require.NoError(t, json.Unmarshal([]byte(evalJSONOn(t, ctx, s, "[innerWidth, innerHeight]")), &size))
+	_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: size[0], Height: size[1], DeviceScaleFactor: 1}}}, ActionOptions{})
+	require.NoError(t, err)
+	scrollbar := func() string {
+		return evalJSONOn(t, ctx, s, "innerWidth - document.documentElement.clientWidth")
+	}
+	before := scrollbar()
+	require.NotEqual(t, "0", before, "the page has a vertical scrollbar that takes space")
+
+	// A layout that something else causes can bring the scrollbar back, so
+	// one screenshot does not show a restore that causes none.
+	for i := range 5 {
+		_, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+		require.NoError(t, err)
+		require.Equal(t, before, scrollbar(), "the page has its scrollbar again after screenshot %d", i+1)
+	}
+	assert.JSONEq(t, fmt.Sprintf("[%d, %d]", size[0], size[1]), evalJSONOn(t, ctx, s, "[innerWidth, innerHeight]"), "the viewport stays")
+}
+
+// The scrollbars of the elements inside the page are hidden in the image too,
+// and they return with the one of the page.
+func TestScreenshotOfARealPageHidesTheScrollbarsOfItsElements(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Inner</title><style>body{margin:0;background:#f00}
+#scroller{width:300px;height:200px;overflow-y:scroll}</style>
+<div id="scroller"><div style="height:2000px"></div></div><div style="height:3000px"></div>`})
+	s := h.open("tab-real-scrollbar-inner", srv.URL+"/")
+	waitState(t, s, "the page", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "Inner"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	scrollbar := func() string {
+		return evalJSONOn(t, ctx, s, "(e => e.offsetWidth - e.clientWidth)(document.getElementById('scroller'))")
+	}
+	before := scrollbar()
+	require.NotEqual(t, "0", before, "the element has a vertical scrollbar that takes space")
+	evalJSONOn(t, ctx, s, "document.getElementById('scroller').scrollTop = 500")
+
+	shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+	require.NoError(t, err)
+	img, err := png.Decode(bytes.NewReader(shot.GetImage()))
+	require.NoError(t, err)
+	for y := range 200 {
+		for x := 270; x < 300; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			require.True(t, r>>8 > 200 && g>>8 < 60 && b>>8 < 60, "the pixel at %d,%d is %d,%d,%d, not the red page", x, y, r>>8, g>>8, b>>8)
+		}
+	}
+	assert.Equal(t, before, scrollbar(), "the element has its scrollbar again")
+	assert.Equal(t, "500", evalJSONOn(t, ctx, s, "document.getElementById('scroller').scrollTop"), "the element keeps its scroll position")
 }
 
 // A dialog that opens while the scrollbars are hidden blocks the restore. The

@@ -61,7 +61,7 @@ func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 		source += ".exe"
 		gen += ".exe"
 	}
-	testutil.WriteCompletionGenerator(t, gen, version.Format(), "# completion\n")
+	testutil.WriteCompletionGenerator(t, gen, version.CurrentIdentity(), "# completion\n")
 	config := devtools.Config{
 		Account: func(context.Context) (devtools.Account, error) { return account, nil },
 		Getenv: func(k string) string {

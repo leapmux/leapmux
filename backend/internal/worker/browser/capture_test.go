@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -48,14 +49,20 @@ type capturedShot struct {
 	CaptureBeyondViewport bool `json:"captureBeyondViewport"`
 }
 
-// appliesLayout reports whether the capture is the one of hideScrollbarsNow,
-// which only makes Chromium lay the page out again.
-func (s capturedShot) appliesLayout() bool {
-	return s.CaptureBeyondViewport && s.Clip.Width == 1 && s.Clip.Height == 1
+// metricsOverrides reads the params of each Emulation.setDeviceMetricsOverride
+// that the browser received.
+func metricsOverrides(t *testing.T, f *sessionFixture) []emulation.SetDeviceMetricsOverrideParams {
+	t.Helper()
+	var out []emulation.SetDeviceMetricsOverrideParams
+	for _, c := range f.server.callLog(emulation.CommandSetDeviceMetricsOverride) {
+		var params emulation.SetDeviceMetricsOverrideParams
+		require.NoError(t, json.Unmarshal(c.params, &params))
+		out = append(out, params)
+	}
+	return out
 }
 
-// screenshotCaptures records each Page.captureScreenshot of a session that
-// takes an image.
+// screenshotCaptures records each Page.captureScreenshot of a session.
 type screenshotCaptures struct {
 	mu    sync.Mutex
 	shots []capturedShot
@@ -75,9 +82,6 @@ func hookScreenshotCaptures(f *sessionFixture, imageOf func(attempt int) []byte)
 		var shot capturedShot
 		if err := json.Unmarshal(params, &shot); err != nil {
 			return nil, err
-		}
-		if shot.appliesLayout() {
-			return map[string]any{"data": []byte("1px")}, nil
 		}
 		c.mu.Lock()
 		c.shots = append(c.shots, shot)
@@ -155,6 +159,7 @@ func TestScreenshotOfTheViewportScalesToTheMaximumWidth(t *testing.T) {
 	// that the browser returns, whatever the clip asked for.
 	shotImage := encodedPNG(t, 392, 196)
 	shots := hookScreenshotCaptures(f, func(int) []byte { return shotImage })
+	overrides := f.server.called(emulation.CommandSetDeviceMetricsOverride)
 
 	res, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{}, Actor{User: true})
 	require.NoError(t, err)
@@ -167,7 +172,7 @@ func TestScreenshotOfTheViewportScalesToTheMaximumWidth(t *testing.T) {
 	assert.Equal(t, "png", shot.Format)
 	assert.Nil(t, shot.Quality, "a PNG has no quality")
 	assert.False(t, shot.CaptureBeyondViewport, "a capture beyond the viewport hides the scrollbars, which shifts the page under the clip")
-	assert.Zero(t, f.server.called("Emulation.setScrollbarsHidden"), "the layout that the user sees stays")
+	assert.Equal(t, overrides, f.server.called(emulation.CommandSetDeviceMetricsOverride), "the layout that the user sees stays")
 	assert.InDelta(t, 5, shot.Clip.X, 0)
 	assert.InDelta(t, 100, shot.Clip.Y, 0, "the clip is in document coordinates")
 	assert.InDelta(t, 2000, shot.Clip.Width, 0)
@@ -740,20 +745,17 @@ func TestScreenshotPausesScreencastAroundCapture(t *testing.T) {
 }
 
 // scrollbarPage is a fake page whose vertical scrollbar takes 15 of 1000 CSS
-// px. Like Chromium, it applies Emulation.setScrollbarsHidden only with the
-// next capture beyond the viewport, and that capture leaves the scrollbars
-// hidden until Emulation.clearDeviceMetricsOverride. The metrics commands
-// return before that layout is visible: the next Page.getLayoutMetrics still
-// reports the hidden width, and the layout with scrollbars appears on the
-// following read.
+// px. Like Chromium, it has two ways to hide the scrollbar:
+//   - A change of the scrollbar type of Emulation.setDeviceMetricsOverride
+//     lays the page out again. An override without a change does not.
+//   - A capture beyond the viewport lays the page out without the scrollbar,
+//     and does not lay it out again afterwards.
 type scrollbarPage struct {
 	mu            sync.Mutex
-	hidden        bool
-	appliedHidden bool
-	layoutPending bool
-	restoreReads  int
+	overlay       bool // the scrollbar type of the last metrics override
+	laidOutHidden bool // whether the present layout has no scrollbar
 	shots         []capturedShot
-	hideErr       error
+	hideErr       error // the answer to a hide, which still takes effect
 	captureErr    error
 	onCapture     func()
 }
@@ -762,27 +764,19 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 	t.Helper()
 	sp := &scrollbarPage{}
 	img := encodedPNG(t, 10, 10)
-	f.server.hook("Emulation.setScrollbarsHidden", func(params json.RawMessage) (any, error) {
-		var p struct {
-			Hidden bool `json:"hidden"`
-		}
-		if err := json.Unmarshal(params, &p); err != nil {
+	f.server.hook(emulation.CommandSetDeviceMetricsOverride, func(raw json.RawMessage) (any, error) {
+		var params emulation.SetDeviceMetricsOverrideParams
+		if err := json.Unmarshal(raw, &params); err != nil {
 			return nil, err
 		}
+		overlay := params.ScrollbarType == emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
-		if p.Hidden && sp.hideErr != nil {
-			return nil, sp.hideErr
+		if overlay != sp.overlay {
+			sp.overlay, sp.laidOutHidden = overlay, overlay
 		}
-		sp.hidden = p.Hidden
-		return nil, nil
-	})
-	f.server.hook("Emulation.clearDeviceMetricsOverride", func(json.RawMessage) (any, error) {
-		sp.mu.Lock()
-		defer sp.mu.Unlock()
-		if !sp.hidden {
-			// Chromium can answer before the layout with scrollbars is done.
-			sp.layoutPending = true
+		if overlay {
+			return nil, sp.hideErr
 		}
 		return nil, nil
 	})
@@ -793,13 +787,7 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		}
 		sp.mu.Lock()
 		if shot.CaptureBeyondViewport {
-			// Chromium hides the scrollbars for the capture and leaves them
-			// hidden afterwards, even when setScrollbarsHidden is false.
-			sp.appliedHidden = true
-		}
-		if shot.appliesLayout() {
-			sp.mu.Unlock()
-			return map[string]any{"data": img}, nil
+			sp.laidOutHidden = true
 		}
 		sp.shots = append(sp.shots, shot)
 		onCapture, err := sp.onCapture, sp.captureErr
@@ -812,21 +800,12 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 	width := func() float64 {
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
-		if sp.appliedHidden {
+		if sp.laidOutHidden {
 			return 1000
 		}
 		return 985
 	}
 	f.server.hook("Page.getLayoutMetrics", func(json.RawMessage) (any, error) {
-		sp.mu.Lock()
-		if !sp.hidden && sp.layoutPending {
-			sp.restoreReads++
-			if sp.restoreReads >= 2 {
-				sp.appliedHidden = false
-				sp.layoutPending = false
-			}
-		}
-		sp.mu.Unlock()
 		return layoutMetricsAnswer(0, 0, width(), 800, width(), 3000), nil
 	})
 	f.server.hook("DOM.resolveNode", func(json.RawMessage) (any, error) {
@@ -843,7 +822,7 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 func (sp *scrollbarPage) shownAgain() bool {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	return !sp.hidden && !sp.appliedHidden
+	return !sp.overlay && !sp.laidOutHidden
 }
 
 func (sp *scrollbarPage) onlyShot(t *testing.T) capturedShot {
@@ -919,6 +898,58 @@ func TestScreenshotBeyondTheViewportMeasuresThePageWithoutScrollbars(t *testing.
 		sp.mu.Lock()
 		assert.Empty(t, sp.shots, "an image with the wrong layout is never taken")
 		sp.mu.Unlock()
+		assert.True(t, sp.shownAgain(), "a hide that failed can still have taken effect")
+	})
+}
+
+// The override that hides the scrollbars, and the one that shows them again,
+// keep the size and the scale that the page has at that time.
+func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
+	t.Parallel()
+	const overlay = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
+	metrics := func(width, height int64, scale float64, scrollbar emulation.SetDeviceMetricsOverrideScrollbarType) emulation.SetDeviceMetricsOverrideParams {
+		return emulation.SetDeviceMetricsOverrideParams{Width: width, Height: height, DeviceScaleFactor: scale, ScrollbarType: scrollbar}
+	}
+	fullPage := func(t *testing.T, s *Session) {
+		t.Helper()
+		_, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+		require.NoError(t, err)
+	}
+
+	t.Run("viewport of the session", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s := f.session("tab-shot-metrics", "")
+		f.open(s)
+		sp := hookScrollbarPage(t, f)
+		require.NoError(t, s.setViewport(t.Context(), &leapmuxv1.BrowserViewport{Width: 900, Height: 600, DeviceScaleFactor: 2}))
+		before := len(metricsOverrides(t, f))
+		fullPage(t, s)
+		fullPage(t, s)
+		assert.Equal(t, []emulation.SetDeviceMetricsOverrideParams{
+			metrics(900, 600, 2, overlay), metrics(900, 600, 2, ""),
+			metrics(900, 600, 2, overlay), metrics(900, 600, 2, ""),
+		}, metricsOverrides(t, f)[before:], "the overlay type of one screenshot does not stay for the next one")
+		assert.True(t, sp.shownAgain())
+	})
+
+	t.Run("viewports of a matrix", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s := f.session("tab-shot-metrics-matrix", "")
+		f.open(s)
+		sp := hookScrollbarPage(t, f)
+		before := len(metricsOverrides(t, f))
+		_, err := s.CaptureViewportMatrixImages(t.Context(), "", Actor{User: true}, &leapmuxv1.BrowserViewportMatrixQuery{
+			FullPage:  true,
+			Viewports: []*leapmuxv1.BrowserViewport{{Width: 700, Height: 500, DeviceScaleFactor: 1}, {Width: 390, Height: 844, DeviceScaleFactor: 3}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []emulation.SetDeviceMetricsOverrideParams{
+			metrics(700, 500, 1, ""), metrics(700, 500, 1, overlay), metrics(700, 500, 1, ""),
+			metrics(390, 844, 3, ""), metrics(390, 844, 3, overlay), metrics(390, 844, 3, ""),
+			metrics(defaultViewportWidth, defaultViewportHeight, 1, ""),
+		}, metricsOverrides(t, f)[before:])
 		assert.True(t, sp.shownAgain())
 	})
 }
@@ -945,11 +976,12 @@ func TestScreenshotOfAFullPageThatFitsTheViewportKeepsItsLayout(t *testing.T) {
 			})
 			img := encodedPNG(t, 10, 10)
 			shots := hookScreenshotCaptures(f, func(int) []byte { return img })
+			overrides := f.server.called(emulation.CommandSetDeviceMetricsOverride)
 			_, _, err := s.Screenshot(t.Context(), "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
 			require.NoError(t, err)
 			require.Len(t, shots.all(), 1)
 			assert.Equal(t, tc.beyond, shots.all()[0].CaptureBeyondViewport)
-			assert.Equal(t, tc.beyond, f.server.called("Emulation.setScrollbarsHidden") > 0)
+			assert.Equal(t, tc.beyond, f.server.called(emulation.CommandSetDeviceMetricsOverride) > overrides, "only a capture beyond the viewport changes the scrollbars")
 		})
 	}
 }

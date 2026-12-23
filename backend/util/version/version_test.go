@@ -163,20 +163,21 @@ func TestFormatLocalTimestamp(t *testing.T) {
 }
 
 func TestApplyVCSBuildInfo(t *testing.T) {
-	savedHash, savedCommitTime := CommitHash, CommitTime
+	savedHash, savedCommitTime, savedDirty := CommitHash, CommitTime, IsDirty
 	defer func() {
-		CommitHash, CommitTime = savedHash, savedCommitTime
+		CommitHash, CommitTime, IsDirty = savedHash, savedCommitTime, savedDirty
 	}()
 
 	t.Run("nil build info is a no-op", func(t *testing.T) {
-		CommitHash, CommitTime = "", ""
+		CommitHash, CommitTime, IsDirty = "", "", false
 		applyVCSBuildInfo(nil)
 		assert.Empty(t, CommitHash)
 		assert.Empty(t, CommitTime)
+		assert.False(t, IsDirty)
 	})
 
 	t.Run("populates short hash and commit time from clean VCS settings", func(t *testing.T) {
-		CommitHash, CommitTime = "", ""
+		CommitHash, CommitTime, IsDirty = "", "", false
 		applyVCSBuildInfo(&debug.BuildInfo{
 			Settings: []debug.BuildSetting{
 				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
@@ -186,10 +187,11 @@ func TestApplyVCSBuildInfo(t *testing.T) {
 		})
 		assert.Equal(t, "98b623b4c", CommitHash)
 		assert.Equal(t, "2026-12-16T19:36:56Z", CommitTime)
+		assert.False(t, IsDirty)
 	})
 
 	t.Run("appends -dirty when vcs.modified is true", func(t *testing.T) {
-		CommitHash, CommitTime = "", ""
+		CommitHash, CommitTime, IsDirty = "", "", false
 		applyVCSBuildInfo(&debug.BuildInfo{
 			Settings: []debug.BuildSetting{
 				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
@@ -199,10 +201,11 @@ func TestApplyVCSBuildInfo(t *testing.T) {
 		})
 		assert.Equal(t, "98b623b4c-dirty", CommitHash)
 		assert.Equal(t, "2026-12-16T19:36:56Z", CommitTime)
+		assert.True(t, IsDirty)
 	})
 
 	t.Run("keeps short vcs.revision under 9 chars verbatim", func(t *testing.T) {
-		CommitHash, CommitTime = "", ""
+		CommitHash, CommitTime, IsDirty = "", "", false
 		applyVCSBuildInfo(&debug.BuildInfo{
 			Settings: []debug.BuildSetting{
 				{Key: "vcs.revision", Value: "abc1234"},
@@ -210,10 +213,11 @@ func TestApplyVCSBuildInfo(t *testing.T) {
 			},
 		})
 		assert.Equal(t, "abc1234-dirty", CommitHash)
+		assert.True(t, IsDirty)
 	})
 
-	t.Run("preserves explicit ldflags CommitHash while filling missing CommitTime", func(t *testing.T) {
-		CommitHash, CommitTime = "fad9377", ""
+	t.Run("preserves explicit ldflags CommitHash while filling missing CommitTime and IsDirty", func(t *testing.T) {
+		CommitHash, CommitTime, IsDirty = "fad9377", "", false
 		applyVCSBuildInfo(&debug.BuildInfo{
 			Settings: []debug.BuildSetting{
 				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
@@ -223,10 +227,11 @@ func TestApplyVCSBuildInfo(t *testing.T) {
 		})
 		assert.Equal(t, "fad9377", CommitHash)
 		assert.Equal(t, "2026-12-16T19:36:56Z", CommitTime)
+		assert.True(t, IsDirty)
 	})
 
 	t.Run("preserves explicit ldflags CommitTime", func(t *testing.T) {
-		CommitHash, CommitTime = "fad9377", "2026-10-01T00:00:00Z"
+		CommitHash, CommitTime, IsDirty = "fad9377", "2026-10-01T00:00:00Z", false
 		applyVCSBuildInfo(&debug.BuildInfo{
 			Settings: []debug.BuildSetting{
 				{Key: "vcs.revision", Value: "98b623b4c768ca5dddb66fbbc2f903768ae10978"},
@@ -235,5 +240,201 @@ func TestApplyVCSBuildInfo(t *testing.T) {
 		})
 		assert.Equal(t, "fad9377", CommitHash)
 		assert.Equal(t, "2026-10-01T00:00:00Z", CommitTime)
+		assert.False(t, IsDirty)
 	})
+}
+
+func TestIdentity_Normalized(t *testing.T) {
+	t.Parallel()
+	got := Identity{
+		Version:    " v0.0.1-dev ",
+		CommitHash: " 73FA65655-DIRTY ",
+		CommitTime: " 2026-12-24T01:20:45+09:00 ",
+		Branch:     " main ",
+		IsDirty:    false,
+	}.Normalized()
+	assert.Equal(t, Identity{
+		Version:    "0.0.1-dev",
+		CommitHash: "73fa65655",
+		CommitTime: "2026-12-23T16:20:45Z",
+		Branch:     "",
+		IsDirty:    true,
+	}, got)
+
+	invalidTime := Identity{
+		Version:    "1.0.0",
+		CommitTime: " not-a-timestamp ",
+		Branch:     " feature/a ",
+	}.Normalized()
+	assert.Equal(t, "not-a-timestamp", invalidTime.CommitTime)
+	assert.Equal(t, "feature/a", invalidTime.Branch)
+}
+
+func TestIdentity_Matches(t *testing.T) {
+	t.Parallel()
+	base := Identity{
+		Version:    "0.0.1-dev",
+		CommitHash: "73fa65655",
+		CommitTime: "2026-12-23T16:20:45Z",
+		Branch:     "main",
+		IsDirty:    false,
+	}
+
+	tests := []struct {
+		name  string
+		left  Identity
+		right Identity
+		want  bool
+	}{
+		{
+			name:  "identical identities match",
+			left:  base,
+			right: base,
+			want:  true,
+		},
+		{
+			name:  "same commit with different CommitTime offsets matches",
+			left:  base,
+			right: Identity{Version: "0.0.1-dev", CommitHash: "73fa65655", CommitTime: "2026-12-24T01:20:45+09:00"},
+			want:  true,
+		},
+		{
+			name:  "same commit with short and long CommitHash prefixes matches",
+			left:  base,
+			right: Identity{Version: "0.0.1-dev", CommitHash: "73fa656", CommitTime: "2026-12-23T16:20:45Z"},
+			want:  true,
+		},
+		{
+			name:  "main branch matches empty branch",
+			left:  base,
+			right: Identity{Version: "0.0.1-dev", CommitHash: "73fa65655", CommitTime: "2026-12-23T16:20:45Z", Branch: ""},
+			want:  true,
+		},
+		{
+			name:  "explicit IsDirty matches -dirty CommitHash suffix",
+			left:  Identity{Version: "0.0.1-dev", CommitHash: "73fa65655", CommitTime: "2026-12-23T16:20:45Z", IsDirty: true},
+			right: Identity{Version: "0.0.1-dev", CommitHash: "73fa65655-dirty", CommitTime: "2026-12-23T16:20:45Z"},
+			want:  true,
+		},
+		{
+			name:  "matching version with empty git metadata on both sides matches",
+			left:  Identity{Version: "dev"},
+			right: Identity{Version: "dev"},
+			want:  true,
+		},
+		{
+			name:  "empty version never matches",
+			left:  Identity{},
+			right: Identity{},
+			want:  false,
+		},
+		{
+			name:  "missing version on one side mismatches",
+			left:  base,
+			right: Identity{CommitHash: base.CommitHash, CommitTime: base.CommitTime},
+			want:  false,
+		},
+		{
+			name:  "different versions mismatch",
+			left:  base,
+			right: Identity{Version: "0.0.2-dev", CommitHash: base.CommitHash, CommitTime: base.CommitTime},
+			want:  false,
+		},
+		{
+			name:  "different commit hashes mismatch",
+			left:  base,
+			right: Identity{Version: base.Version, CommitHash: "abcdef123", CommitTime: base.CommitTime},
+			want:  false,
+		},
+		{
+			name:  "missing commit hash on one side mismatches",
+			left:  base,
+			right: Identity{Version: base.Version, CommitTime: base.CommitTime},
+			want:  false,
+		},
+		{
+			name:  "different commit times mismatch",
+			left:  base,
+			right: Identity{Version: base.Version, CommitHash: base.CommitHash, CommitTime: "2026-12-23T16:20:46Z"},
+			want:  false,
+		},
+		{
+			name:  "missing commit time on one side mismatches",
+			left:  base,
+			right: Identity{Version: base.Version, CommitHash: base.CommitHash},
+			want:  false,
+		},
+		{
+			name:  "different branches mismatch",
+			left:  base,
+			right: Identity{Version: base.Version, CommitHash: base.CommitHash, CommitTime: base.CommitTime, Branch: "feature/x"},
+			want:  false,
+		},
+		{
+			name:  "clean and dirty builds mismatch",
+			left:  base,
+			right: Identity{Version: base.Version, CommitHash: base.CommitHash, CommitTime: base.CommitTime, IsDirty: true},
+			want:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, tc.left.Matches(tc.right))
+			assert.Equal(t, tc.want, tc.right.Matches(tc.left))
+		})
+	}
+}
+
+func TestIdentity_String(t *testing.T) {
+	t.Parallel()
+	a := Identity{
+		Version:    "v0.0.1-dev",
+		CommitHash: "73fa65655-dirty",
+		CommitTime: "2026-12-24T01:20:45+09:00",
+		Branch:     "main",
+	}
+	b := Identity{
+		Version:    "0.0.1-dev",
+		CommitHash: "73fa65655",
+		CommitTime: "2026-12-23T16:20:45Z",
+		Branch:     "",
+		IsDirty:    true,
+	}
+	assert.Equal(t, a.String(), b.String())
+
+	// Delimiter characters inside a field are escaped so distinct identities cannot collide.
+	branchWithSemicolon := Identity{Version: "1.0.0", Branch: "x; dirty=true", IsDirty: false}
+	dirtyIdentity := Identity{Version: "1.0.0", Branch: "x", IsDirty: true}
+	assert.NotEqual(t, branchWithSemicolon.String(), dirtyIdentity.String())
+}
+
+func TestCurrentIdentity(t *testing.T) {
+	savedValue, savedHash, savedCommitTime, savedBuild, savedBranch, savedDirty :=
+		Value, CommitHash, CommitTime, BuildTime, Branch, IsDirty
+	defer func() {
+		Value, CommitHash, CommitTime, BuildTime, Branch, IsDirty =
+			savedValue, savedHash, savedCommitTime, savedBuild, savedBranch, savedDirty
+	}()
+
+	Value = "0.0.1-dev"
+	CommitHash = "73fa65655"
+	CommitTime = "2026-12-24T01:20:45+09:00"
+	Branch = "feature/x"
+	IsDirty = true
+	BuildTime = "2026-12-23T16:32:19Z"
+	first := CurrentIdentity()
+
+	BuildTime = "2026-12-23T16:32:30Z"
+	second := CurrentIdentity()
+
+	assert.Equal(t, first, second)
+	assert.Equal(t, Identity{
+		Version:    "0.0.1-dev",
+		CommitHash: "73fa65655",
+		CommitTime: "2026-12-23T16:20:45Z",
+		Branch:     "feature/x",
+		IsDirty:    true,
+	}, first)
 }

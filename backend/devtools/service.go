@@ -168,7 +168,7 @@ func (h *Host) RefreshOnStartup(ctx context.Context) error {
 		now := h.cfg.Now()
 		before := slices.Clone(state.ManagedCLIPaths)
 		var refreshErr error
-		currentVersion := version.Format()
+		currentVersion := version.CurrentIdentity().String()
 		skipGeneratorIfCurrent := state.LastVersion == currentVersion
 		needSave := state.TerminalEnabled && state.LastVersion != currentVersion
 
@@ -997,7 +997,7 @@ func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState
 		if req.GetTerminal() && !req.DryRun && res.ApplyError == "" {
 			state.TerminalEnabled = true
 			if len(warnings) == 0 {
-				state.LastVersion = version.Format()
+				state.LastVersion = version.CurrentIdentity().String()
 			}
 		}
 	}

@@ -210,7 +210,7 @@ func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 		require.NoError(t, err)
 
 		// Change the completion generator output without changing init.zsh.
-		testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "# updated zsh completion v2\n")
+		testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.CurrentIdentity(), "# updated zsh completion v2\n")
 		dryUpd, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, DryRun: true})
 		require.NoError(t, err)
 		assert.NotEmpty(t, dryUpd.GetChanges(), "dry-run must report updated _leapmux completion file")
