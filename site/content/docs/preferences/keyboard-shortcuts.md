@@ -224,6 +224,8 @@ You cannot change these keys.
 | The edge of inline code | `←`, `→` | Moves the cursor into or out of the code. The position of the cursor shows on which side you type. |
 | A list item, a quote, or a code block | `Tab`, `Shift+Tab` | Adds or removes one level of indentation. |
 | A heading | `Tab`, `Shift+Tab` | Makes the heading one level smaller or larger. |
+| An empty list item | `Enter` | Moves the item out of the list by one level. In the middle of a list, this splits the list. |
+| The last line of a code block | `↓` | Goes to the next text. When no text can go below the block, it adds a line there, which goes away if you leave it empty. |
 | A normal paragraph | `Tab` | Turns the paragraph into a heading. |
 | A normal paragraph | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
 | The start of a quote | `Backspace` | Removes the quote and keeps the text. |

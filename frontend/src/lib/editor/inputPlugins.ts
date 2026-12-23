@@ -1,7 +1,9 @@
+import type { EditorState, Transaction } from '@milkdown/prose/state'
 import type { PluginRefs } from './keyboardPlugins'
 
 import { parserCtx, schemaCtx, serializerCtx } from '@milkdown/core'
 import { DOMParser, DOMSerializer } from '@milkdown/prose/model'
+import { liftListItem } from '@milkdown/prose/schema-list'
 import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
 import { afterLineIndent } from '~/lib/regexp'
@@ -238,9 +240,37 @@ export function createMarkdownPastePlugin() {
 }
 
 /**
- * Intercept Enter in empty trailing paragraphs of list items to create
- * a new list item rather than exiting the list (default ProseMirror
- * liftEmptyBlock behaviour).
+ * Take the empty list item that holds the caret out of its list by one level. In a
+ * nested list, it becomes an item of the outer list. In an outermost list, it becomes a
+ * paragraph, and the items after it start a second list.
+ */
+function liftEmptyListItem(state: EditorState, dispatch: (tr: Transaction) => void): boolean {
+  const { $from } = state.selection
+  const item = $from.node(-1)
+  return liftListItem(item.type)(state, (tr) => {
+    const { $from: $caret } = tr.selection
+    if ($caret.node(-1).type !== item.type) {
+      // The blocks that followed the caret in the item stand before the second list now.
+      // A nested list among them and the second list look like one, so join them.
+      let end = $caret.after()
+      for (let index = 1; index < item.childCount; index++)
+        end += item.child(index).nodeSize
+      const { nodeBefore, nodeAfter } = tr.doc.resolve(end)
+      if (item.childCount > 1 && nodeBefore?.type === nodeAfter?.type && nodeBefore?.firstChild?.type === item.type)
+        tr.join(end)
+    }
+    dispatch(tr.scrollIntoView())
+  })
+}
+
+/**
+ * Handle Enter in the empty paragraphs of a list item, unless Enter sends the message.
+ *
+ * - The item is empty at the caret: take it out of the list by one level. ProseMirror
+ *   does this only for some places in the list. In the middle of a nested list, it makes
+ *   a paragraph in the outer item, and above a nested list, it adds an empty item.
+ * - The last paragraph of an item is empty: start a new item. ProseMirror would leave
+ *   the list instead (`liftEmptyBlock`).
  */
 export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>) {
   return $prose(() => {
@@ -273,6 +303,9 @@ export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>
 
           const listItem = $from.node(listItemDepth)
           const childIndex = $from.index(listItemDepth)
+
+          if (childIndex === 0 && listItemDepth === $from.depth - 1)
+            return liftEmptyListItem(state, view.dispatch)
 
           // Only act on the last child paragraph that isn't the first child
           if (childIndex === 0 || childIndex !== listItem.childCount - 1)

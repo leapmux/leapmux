@@ -357,15 +357,51 @@ export function createCodeBlockBackspacePlugin() {
   })
 }
 
+/** The blocks above which no key can start a line of text. */
+const BLOCKS_WITHOUT_LINE_ABOVE = new Set(['code_block', 'hr', 'table'])
+
 /**
- * When the cursor is on the last line of a code_block that is the last
- * child of its parent, Down-arrow inserts an empty paragraph sibling
- * so the user can escape the code block.
+ * When the cursor is on the last line of a code_block and no text can go below it,
+ * Down-arrow inserts an empty paragraph there so the user can escape the code block.
+ * That is so at the end of the parent, and before a block of BLOCKS_WITHOUT_LINE_ABOVE.
+ *
+ * The state holds the position of that paragraph. The paragraph goes away again when the
+ * cursor leaves it empty, because the agent would receive it as a `<br />`, and a user
+ * who only moves through the blocks did not ask for a line. Enter in it makes a second
+ * paragraph, which stays.
  */
 export function createCodeBlockEscapePlugin() {
+  const pluginKey = new PluginKey<number | null>('code-block-escape')
+
   return $prose(() => {
-    return new Plugin({
-      key: new PluginKey('code-block-escape'),
+    return new Plugin<number | null>({
+      key: pluginKey,
+      state: {
+        init: () => null,
+        apply: (tr, insertedPos) => {
+          const meta = tr.getMeta(pluginKey) as number | null | undefined
+          if (meta !== undefined || insertedPos === null)
+            return meta ?? null
+          const { pos, deleted } = tr.mapping.mapResult(insertedPos)
+          return deleted
+            ? null
+            : pos
+        },
+      },
+      appendTransaction: (_transactions, _oldState, state) => {
+        const insertedPos = pluginKey.getState(state) ?? null
+        if (insertedPos === null)
+          return null
+        const paragraph = state.doc.nodeAt(insertedPos)
+        const end = insertedPos + (paragraph?.nodeSize ?? 0)
+        if (state.selection.from > insertedPos && state.selection.to < end)
+          return null
+        const tr = state.tr.setMeta(pluginKey, null)
+        // The insertion is not in the history either, so there is nothing to undo.
+        return paragraph?.type === state.schema.nodes.paragraph && paragraph?.content.size === 0
+          ? tr.delete(insertedPos, end).setMeta('addToHistory', false)
+          : tr
+      },
       props: {
         handleKeyDown: (view, event) => {
           if (event.key !== 'ArrowDown')
@@ -383,10 +419,8 @@ export function createCodeBlockEscapePlugin() {
           if (textAfter.includes('\n'))
             return false
 
-          // Code block must be the last child of its parent
-          const parentDepth = $from.depth - 1
-          const parent = $from.node(parentDepth)
-          if ($from.index(parentDepth) !== parent.childCount - 1)
+          const nextBlock = $from.node(-1).maybeChild($from.indexAfter(-1))
+          if (nextBlock && !BLOCKS_WITHOUT_LINE_ABOVE.has(nextBlock.type.name))
             return false
 
           event.preventDefault()
@@ -397,6 +431,7 @@ export function createCodeBlockEscapePlugin() {
           const para = paragraphType.create()
           const tr = state.tr.insert(afterCodeBlock, para)
           tr.setSelection(TextSelection.create(tr.doc, afterCodeBlock + 1)).scrollIntoView()
+          tr.setMeta(pluginKey, afterCodeBlock).setMeta('addToHistory', false)
           view.dispatch(tr)
           return true
         },

@@ -45,4 +45,66 @@ test.describe('Markdown editor input — smoke', () => {
     await page.keyboard.press('Shift+Tab')
     await expect(editor.locator('ul:first-child > li')).toHaveCount(2)
   })
+
+  test('Enter in an empty item in the middle leaves the list by one level', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const editor = await focusComposer(page)
+    for (const key of [
+      '- a',
+      'Enter',
+      'Tab',
+      'b',
+      'Enter',
+      'c',
+      'Enter',
+      'd',
+      'ArrowUp',
+      'Backspace',
+    ]) {
+      if (/^[A-Z]/.test(key))
+        await page.keyboard.press(key)
+      else
+        await page.keyboard.type(key)
+    }
+    await expect(editor.locator('ul ul > li')).toHaveText(['b', '', 'd'])
+
+    // From the nested list to the outer one, with the item below as its child.
+    await page.keyboard.press('Enter')
+    await expect(editor.locator(':scope > ul > li')).toHaveText(['ab', 'd'])
+    await expect(editor.locator('ul ul > li')).toHaveText(['b', 'd'])
+
+    // From the outer list to a paragraph between two lists.
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('between')
+    await expect(editor.locator(':scope > *')).toHaveText(['ab', 'between', 'd'])
+    await expect(editor.locator(':scope > ul')).toHaveCount(2)
+  })
+
+  test('ArrowDown makes a line between two code blocks, which goes away while it is empty', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const editor = await focusComposer(page)
+    const blocks = editor.locator(':scope > *')
+    const code = editor.locator(':scope > pre code')
+    await page.keyboard.type('```first')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.type('```second')
+    await expect(blocks).toHaveCount(2)
+    // The text of a code block starts with its language label.
+    await expect(code).toHaveText([/first$/, /second$/])
+
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowDown')
+    await expect(blocks).toHaveCount(3)
+    await page.keyboard.press('ArrowDown')
+    await expect(blocks).toHaveCount(2)
+    await page.keyboard.type('X')
+    await expect(code.nth(1)).toContainText('X')
+
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.type('between')
+    await page.keyboard.press('ArrowUp')
+    await expect(blocks).toHaveCount(3)
+    await expect(blocks.nth(1)).toHaveText('between')
+  })
 })
