@@ -64,7 +64,12 @@ type Agent struct {
 	children          map[string]*childState
 	usage             map[string]any
 	generation        providerkit.GenerationBuffer
-	retryResolution   providerkit.RetryResolution
+	// costRead waits for the end of sessionCostDelay. costWork then reads
+	// sessionCost, and only it touches that field.
+	costRead        *quartz.Timer
+	costWork        providerkit.CoalescingWork
+	sessionCost     sessionCost
+	retryResolution providerkit.RetryResolution
 }
 
 type openTool struct {

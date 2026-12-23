@@ -25,6 +25,19 @@ export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStart
   })
 }
 
+/**
+ * Run each native runtime at once and hold none. A Worker with the private sign-in of `withCodexAuthEnvironment` replaces
+ * its Codex processes at any time, and the wrapper accepts only one held launch.
+ */
+export function passThroughLaunch(context: ManagedNativeScenarioContext): NativeStartupLaunch {
+  return {
+    ...nativeLaunch(context),
+    // The hold word matches no launch, and it must differ from the pass-through word.
+    holdWhen: ['no-launch-is-held'],
+    passThroughWhen: ['app-server'],
+  }
+}
+
 /** The related proof of a missing-setting cell: a later native request carries the earlier prompt and answer. */
 export async function relatedNativeProof(context: ManagedNativeScenarioContext): Promise<void> {
   await exerciseConversationContext(context)

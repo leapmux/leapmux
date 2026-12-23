@@ -567,6 +567,28 @@ describe('withCodexAuthEnvironment', () => {
     }
   })
 
+  it('states the cost of each requested thread only when the test sets one', async () => {
+    const ask = (environment: CodexAuthEnvironment) =>
+      post(environment, '/api/codex/usage/thread_usage/query', JSON.stringify({
+        thread_ids: ['a', 'b'],
+      })).then(response => response.json())
+    await withCodexAuthEnvironment({
+      mockModelURL: upstreamURL,
+      homeDir: uniqueHomeDir(),
+    }, async (environment) => {
+      expect(await ask(environment)).toEqual({})
+    })
+    await withCodexAuthEnvironment({
+      mockModelURL: upstreamURL,
+      homeDir: uniqueHomeDir(),
+      threadCostUSDMicros: 36_600,
+    }, async (environment) => {
+      expect(await ask(environment)).toEqual({
+        threads: ['a', 'b'].map(threadID => expect.objectContaining({ thread_id: threadID, estimated_usage_usd_micros: 36_600 })),
+      })
+    })
+  })
+
   it('refuses missing and unrecognized credentials before forwarding content or catalog requests', async () => {
     await withCodexAuthEnvironment({
       mockModelURL: upstreamURL,

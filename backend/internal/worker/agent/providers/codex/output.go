@@ -833,6 +833,7 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 	if agent.OutputFailed(persistErr) {
 		slog.Error("codex persist turn/completed", "agent_id", a.AgentID(), "error", persistErr)
 	}
+	a.refreshThreadCost()
 	a.recordCodexReplyEnd(notif.ThreadID, turnID, content.InputTurnOutcome != leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED && agent.OutputRetained(persistErr))
 
 	// Only an interrupted turn resets spans and progress. Normal and

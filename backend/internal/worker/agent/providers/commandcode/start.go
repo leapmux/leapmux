@@ -168,6 +168,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// key that carries one, so an unchosen effort would delete an effort that the
 	// Worker stored while the agent started.
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().ConfirmedOptions())
+	if opts.Session.IsResume() || opts.Session.IsFork() {
+		// A resumed or forked session has a cost before its first turn.
+		a.readSessionCostLater()
+	}
 	return a, nil
 }
 

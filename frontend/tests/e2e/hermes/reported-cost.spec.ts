@@ -1,6 +1,7 @@
-import { expectNoReportedCost } from '../helpers/reportedCost'
+import { HERMES_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
+import { exerciseReportedCost } from '../helpers/reportedCost'
 import { hermesTest } from '../hermes-fixtures'
 
-hermesTest('shows no cost, because the usage message of the gateway states none', async ({ native }) => {
-  await expectNoReportedCost(native)
+hermesTest('shows the cost that Hermes stores in its database', async ({ native }) => {
+  await exerciseReportedCost(native, { model: HERMES_PLAIN_MODEL_ID })
 })

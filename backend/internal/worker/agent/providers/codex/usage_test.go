@@ -3,13 +3,18 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
@@ -332,6 +337,62 @@ func TestCodexRefreshUsageQuotaCallsRateLimitsAndUsageRead(t *testing.T) {
 		assert.Equal(t, "codex:five_hour", res.Snapshots[0].BucketKey)
 		assert.InDelta(t, 0.50, *res.Snapshots[0].Utilization, 1e-9)
 	})
+}
+
+func TestTheTurnEndPublishesTheThreadCost(t *testing.T) {
+	t.Parallel()
+	reply := func(threadUsage string) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{"summary":{},"dailyUsageBuckets":null,"threadUsage":` + threadUsage + `}`)}
+	}
+	usage := func(native, estimated string) string {
+		return `{"threadId":"main","estimatedUsageCreditsMicros":915000,"groups":[],"nativeUsageUsdMicros":` + native + `,"estimatedUsageUsdMicros":` + estimated + `}`
+	}
+	unsupported := agenttest.RPCReply{Error: json.RawMessage(`{"code":-32600,"message":"chatgpt authentication required to read token usage"}`)}
+	for _, tc := range []struct {
+		name    string
+		replies []agenttest.RPCReply
+		want    []any
+	}{
+		{"the billed cost wins over the estimate", []agenttest.RPCReply{reply(usage("50000", "36600"))}, []any{0.05}},
+		{"the estimate stands in for an unknown billed cost", []agenttest.RPCReply{reply(usage("null", "36600"))}, []any{0.0366}},
+		{"credits alone are no cost", []agenttest.RPCReply{reply(usage("null", "null"))}, nil},
+		{"a cost of zero is no cost", []agenttest.RPCReply{reply(usage("0", "0"))}, nil},
+		{"the account has no usage of threads", []agenttest.RPCReply{reply("null")}, nil},
+		{"an API key has no account usage", []agenttest.RPCReply{unsupported}, nil},
+		{"another thread", []agenttest.RPCReply{reply(strings.Replace(usage("50000", "null"), "main", "other", 1))}, nil},
+		{"an unchanged cost is published once", []agenttest.RPCReply{reply(usage("50000", "null")), reply(usage("50000", "null")), unsupported, reply(usage("70000", "null"))}, []any{0.05, 0.07}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var asked atomic.Int32
+			a, sink, requests := newCodexAgentForEachRPCRequest(t, func(_ codexRecordedRequest, reply func(agenttest.RPCReply)) {
+				reply(tc.replies[asked.Add(1)-1])
+			})
+			a.threadID = "main"
+			for turn := range tc.replies {
+				a.handleTurnCompleted(json.RawMessage(fmt.Sprintf(`{"threadId":"main","turn":{"id":"t%d","status":"completed"}}`, turn)))
+				testutil.RequireEventually(t, a.costWork.Idle, "the request of the cost did not end")
+			}
+			assert.Equal(t, tc.want, sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd))
+			want := codexRecordedRequest{Method: codexMethodAccountUsageRead, Params: map[string]any{"threadId": "main"}}
+			assert.Equal(t, slices.Repeat([]codexRecordedRequest{want}, len(tc.replies)), requests())
+		})
+	}
+}
+
+func TestAReplyForAThreadThatTheAgentLeftPublishesNoCost(t *testing.T) {
+	t.Parallel()
+	asked := make(chan func(agenttest.RPCReply), 1)
+	a, sink, _ := newCodexAgentForEachRPCRequest(t, func(_ codexRecordedRequest, reply func(agenttest.RPCReply)) { asked <- reply })
+	a.threadID = "old"
+	a.refreshThreadCost()
+	reply := <-asked
+	a.Mu.Lock()
+	a.threadID = "new"
+	a.Mu.Unlock()
+	reply(agenttest.RPCReply{Result: json.RawMessage(`{"summary":{},"threadUsage":{"threadId":"old","estimatedUsageCreditsMicros":1,"groups":[],"nativeUsageUsdMicros":50000}}`)})
+	testutil.RequireEventually(t, a.costWork.Idle, "the request of the cost did not end")
+	assert.Empty(t, sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd))
 }
 
 func writeZstdFile(t *testing.T, path string, data []byte) {

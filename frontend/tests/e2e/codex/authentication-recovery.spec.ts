@@ -1,7 +1,7 @@
 import type { Locator } from '@playwright/test'
 import type { CodexAuthEnvironment } from '../helpers/codexAuthEnvironment'
 import type { ManagedNativeScenarioContext, NativeContextFixtures, NativeScenarioContext } from '../helpers/nativeScenario'
-import type { NativeStartupLaunch, NativeStartupWrapper } from '../helpers/nativeStartupWrapper'
+import type { NativeStartupWrapper } from '../helpers/nativeStartupWrapper'
 import type { NativeWorker } from '../helpers/nativeWorker'
 import type { RpcMark } from '../helpers/timingFixture'
 import { expect } from '@playwright/test'
@@ -24,7 +24,7 @@ import { COARSE_POINTER_METRICS, touchSwipe } from '../helpers/touch'
 import { assistantBubbles, composerEditor, inputQueue, openWorkspace, PLATFORM_MOD, queuePauseButton, sendMessage, tabById, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
 import { codexProcessIds, singleCodexPid } from './processIds'
-import { CODEX_AGENT, nativeContext, nativeLaunch } from './scenarios'
+import { CODEX_AGENT, nativeContext, passThroughLaunch } from './scenarios'
 
 /**
  * Authentication recovery with the real Codex CLI: an expired or replaced
@@ -36,19 +36,6 @@ import { CODEX_AGENT, nativeContext, nativeLaunch } from './scenarios'
  * private CODEX_HOME with credentials the test controls; all content turns
  * stay scripted through the suite mock.
  */
-
-/** The pass-through launch: hold nothing, run every Codex runtime directly. */
-function passThroughLaunch(context: Parameters<typeof nativeLaunch>[0]): NativeStartupLaunch {
-  const launch = nativeLaunch(context)
-  return {
-    ...launch,
-    // The wrapper accepts one held runtime; recovery replaces processes at
-    // any time, so every `app-server` launch runs for real. The hold word
-    // matches nothing and must not overlap the pass-through word.
-    holdWhen: ['no-launch-is-held'],
-    passThroughWhen: ['app-server'],
-  }
-}
 
 /** Send a prompt whose turn fails at the authentication layer, and wait for the turn to end. */
 async function sendFailingTurn(

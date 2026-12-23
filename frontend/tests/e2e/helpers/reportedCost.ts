@@ -15,7 +15,7 @@ import { openAgentInfoCard, sendMessage, waitForAgentIdle } from './ui'
 
 /** 12,000 input and 40 output tokens cost $0.0366 at MOCK_MODEL_PRICE. */
 const PRICED_USAGE = { inputTokens: 12_000, outputTokens: 40, contextWindow: 128_000 } satisfies MockModelUsage
-const PRICED_USAGE_USD = (PRICED_USAGE.inputTokens * MOCK_MODEL_PRICE.input + PRICED_USAGE.outputTokens * MOCK_MODEL_PRICE.output) / 1e6
+export const PRICED_USAGE_USD = (PRICED_USAGE.inputTokens * MOCK_MODEL_PRICE.input + PRICED_USAGE.outputTokens * MOCK_MODEL_PRICE.output) / 1e6
 
 async function runPricedTurn(context: ManagedNativeScenarioContext): Promise<void> {
   const step = await context.modelScript.queue({

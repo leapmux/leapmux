@@ -1257,11 +1257,11 @@
         "verified": true
       },
       "codex": {
-        "support": "leapmux-limit",
-        "userNote": "Codex can report the cost of a session for some accounts, but LeapMux does not ask for it yet. The Usage view shows an estimate.",
-        "detailNote": "Codex CLI 0.179.0 sends no cost in thread/tokenUsage/updated. The request account/usage/read takes a threadId and can return estimatedUsageUsdMicros and nativeUsageUsdMicros when the billing route of the account is available (JSON Schema of the app server, read on 2026-12-23). LeapMux does not send this request.",
+        "support": "supported",
+        "userNote": "Codex reports a cost only for some accounts, such as ChatGPT Enterprise. The Usage view shows an estimate.",
+        "detailNote": "Tested with Codex CLI 0.179.0. After each turn, LeapMux sends account/usage/read with the threadId. The ChatGPT backend answers with nativeUsageUsdMicros or estimatedUsageUsdMicros for the accounts that have a price in US dollars. The program describes the cost as \"Enterprise workspaces only\". The test uses a ChatGPT sign-in with a mock backend. With an API key, the request returns an error, and the card shows no cost.",
         "spec": "frontend/tests/e2e/codex/reported-cost.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "testStatus": "passed",
         "verified": true
       },
@@ -1320,11 +1320,11 @@
         "verified": true
       },
       "command-code": {
-        "support": "leapmux-limit",
-        "userNote": "Command Code calculates the cost of a session, but LeapMux does not read it yet. The Usage view shows an estimate.",
-        "detailNote": "Command Code 1.100.1 states the cost in the usage_update of its ACP server and in the statistics of a session. The RPC mode that LeapMux uses sends no event with it (program text read on 2026-12-23).",
+        "support": "supported",
+        "userNote": "Command Code reports a cost only for the models of its own service. The Usage view shows an estimate.",
+        "detailNote": "Tested with Command Code 1.100.1. Command Code calculates the cost of each reply from the prices of its own model catalog and stores it as usage.costUsd in the session file. It ignores the cost field of providers.json there. The RPC mode states no cost, so LeapMux adds up these values after each turn, as the program does for its own statistics. A mock cannot run a model of the catalog, so the browser test adds a reply with this field to the session file.",
         "spec": "frontend/tests/e2e/command-code/reported-cost.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "testStatus": "passed",
         "verified": true
       },
@@ -1347,11 +1347,11 @@
         "verified": true
       },
       "hermes": {
-        "support": "leapmux-limit",
-        "userNote": "Hermes calculates the cost of a session, but LeapMux does not read it yet. The Usage view shows an estimate.",
-        "detailNote": "The gateway of Hermes 1.0.8 leaves the cost out of session.usage (tui_usage in gateway/session_usage.py). The rows of its session list state estimated_cost_usd and actual_cost_usd (_project_tree_row in tui_gateway/methods_projects.py). LeapMux reads cost_usd of the usage when a gateway sends it, and does not request the session list for the cost.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Tested with Hermes 1.0.8. Hermes stores the billed or the estimated cost in the session_model_usage table of state.db, and its gateway leaves the cost out of session.usage. LeapMux adds up the rows of the session after each turn. A model without a known price has a cost of zero there, and the card then shows no cost.",
         "spec": "frontend/tests/e2e/hermes/reported-cost.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "testStatus": "passed",
         "verified": true
       },

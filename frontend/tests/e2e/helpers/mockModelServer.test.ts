@@ -1323,6 +1323,14 @@ describe('createMockModelServer', () => {
     const server = await startServer()
     const models = await fetch(`${server.url}/models`).then(response => response.json())
     expect(models.data.map((model: { id: string }) => model.id)).toEqual([...MOCK_MODEL_IDS])
+    expect((await fetch(`${server.url}/api/v1/models`)).status).toBe(404)
+    const priced = models.data.filter((model: { pricing?: unknown }) => model.pricing !== undefined)
+    expect(priced).toEqual([
+      expect.objectContaining({
+        id: MOCK_MODELS.hermesPlain,
+        pricing: { prompt: '0.000003', completion: '0.000015' },
+      }),
+    ])
     expect(models.data[0]).toMatchObject({
       capabilities: {
         supports: { vision: true },

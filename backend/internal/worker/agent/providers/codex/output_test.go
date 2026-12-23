@@ -191,10 +191,19 @@ func (s *notificationPersistGuardSink) PersistMessage(source leapmuxv1.MessageSo
 	return nil
 }
 
+// endedContext returns the context of an agent without a process. A request of
+// that agent then fails at once, as it does after the process ended.
+func endedContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
 func newCodexAgentWithSink(sink agentapi.ProviderServices) *Agent {
 	a := &Agent{
 		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID: "test-agent",
+			Ctx:     endedContext(),
 		})},
 		sink:               sink,
 		threadID:           "main-thread",

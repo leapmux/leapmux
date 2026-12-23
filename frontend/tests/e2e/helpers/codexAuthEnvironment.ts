@@ -78,6 +78,11 @@ export interface CodexAuthEnvironmentOptions {
   mockModelURL: string
   /** The private home directory of the run. */
   homeDir: string
+  /**
+   * The cost that the ChatGPT backend states for each thread, in millionths of a US dollar. A real backend states one for
+   * some accounts only, so the default is none.
+   */
+  threadCostUSDMicros?: number
 }
 
 /**
@@ -127,6 +132,7 @@ export async function withCodexAuthEnvironment<T>(
     journal(`${request.method} ${request.url ?? '/'} authorization=${codexAuthGenerationLabel(request.headers.authorization) ?? 'none'}`)
     const pending = handleAuthRequest(request, response, {
       mockModelURL: options.mockModelURL,
+      threadCostUSDMicros: options.threadCostUSDMicros,
       mint,
       signal: controller.signal,
       credentialGeneration: (authorization) => {
@@ -335,6 +341,7 @@ interface AuthRequestHandling {
   signal: AbortSignal
   credentialGeneration: (authorization: string | undefined) => string | undefined
   mockModelURL: string
+  threadCostUSDMicros: number | undefined
   mint: (account: CodexAuthAccount, generation: string) => CodexCredentials
   currentAccount: () => CodexAuthAccount
   currentGeneration: () => string
@@ -407,7 +414,21 @@ async function handleAuthRequest(request: IncomingMessage, response: ServerRespo
       return
     }
     if (request.method === 'POST') {
-      await readMockBody(request)
+      const body = await readMockBody(request)
+      if (handling.threadCostUSDMicros !== undefined && url.pathname.endsWith('/usage/thread_usage/query')) {
+        // The answer that Codex 0.179.0 decodes for its request `account/usage/read` with a thread ID.
+        const { thread_ids: threadIDs } = JSON.parse(body.toString('utf8')) as { thread_ids: string[] }
+        writeMockJSON(response, 200, {
+          threads: threadIDs.map(threadID => ({
+            thread_id: threadID,
+            estimated_usage_credits_micros: 0,
+            estimated_usage_usd_micros: handling.threadCostUSDMicros,
+            native_usage_usd_micros: null,
+            groups: [],
+          })),
+        })
+        return
+      }
       writeMockJSON(response, 200, {})
       return
     }
