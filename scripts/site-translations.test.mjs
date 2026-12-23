@@ -670,6 +670,94 @@ params: {tagline: Run agents., description: Run agents., card_font: fonts/font.t
     expect(command('changes', 'ko', 'nothing')).toEqual({ out: 'Git has no commit "nothing"', status: 2 })
   })
 
+  describe('pairs', () => {
+    const translate = (path, body) => write(`site/translations/ko/${path}`, stampPage(page(body), 'one'))
+
+    beforeEach(() => {
+      write('site/content/docs/tabs.md', page('## Open\n\nText.\n'))
+      translate('docs/tabs.md', '## 열기 {#open}\n\n글.\n')
+      write('site/i18n/ko.yaml', '# hugo.yaml\n? "Docs"\n: "문서"\n? "Run agents."\n: "Run agents."\n')
+    })
+
+    it('prints each English line with its translation and the line number of the translation', () => {
+      expect(command('pairs', 'ko')).toEqual({
+        out: [
+          '# site/i18n/ko.yaml',
+          'EN: Docs\nTR: 문서',
+          'EN: Run agents.\nTR: Run agents.',
+          '# site/translations/ko/docs/tabs.md',
+          '2 EN: title: "Tabs"\n2 TR: title: "Tabs"',
+          '3 EN: description: "All about tabs."\n3 TR: description: "All about tabs."',
+          '9 EN: ## Open {#open}\n9 TR: ## 열기 {#open}',
+          '11 EN: Text.\n11 TR: 글.',
+          '6 texts of ko.',
+        ].join('\n\n'),
+        status: 0,
+      })
+    })
+
+    it('prints only the pages that it gets, and no catalog', () => {
+      write('site/content/docs/other.md', page('Other.\n'))
+      translate('docs/other.md', '다른 글.\n')
+      const { out } = command('pairs', 'ko', 'docs/other.md')
+      expect(out).toContain('# site/translations/ko/docs/other.md')
+      expect(out).toContain('EN: Other.\n')
+      expect(out).not.toContain('i18n')
+      expect(out).not.toContain('docs/tabs.md')
+    })
+
+    it('leaves out what no translator writes, and shows a sentence that stayed in English', () => {
+      const english = [
+        'Forgotten.',
+        '- **New Agent**',
+        '| `leapmux up` | **Send** |\n| --- | --- |',
+        '{{< screenshot src="a" >}}',
+        '```sh\n# Start it\nleapmux up\n```',
+        '```mermaid\nflowchart LR\n  A["One"]\n```',
+        '    ```sh\n    leapmux down\n    ```',
+      ].join('\n\n')
+      write('site/content/docs/tabs.md', page(english))
+      translate('docs/tabs.md', english.replace('# Start it', '# 시작하기').replace('"One"', '"하나"'))
+      const { out } = command('pairs', 'ko', 'docs/tabs.md')
+      expect(out.split('\n\n').slice(3, -1).map(pair => pair.replaceAll(/^\d+ /gm, ''))).toEqual([
+        'EN: Forgotten.\nTR: Forgotten.',
+        'EN: # Start it\nTR: # 시작하기',
+        'EN:   A["One"]\nTR:   A["하나"]',
+      ])
+    })
+
+    it('prints a repeated pair once, and another translation of the same English again', () => {
+      for (const [name, text] of [
+        ['a', '글.'],
+        ['b', '본문.'],
+      ]) {
+        write(`site/content/docs/${name}.md`, page('Text.\n'))
+        translate(`docs/${name}.md`, `${text}\n`)
+      }
+      const { out } = command('pairs', 'ko')
+      expect(out.match(/TR: 글\./g)).toHaveLength(1)
+      expect(out.match(/TR: 본문\./g)).toHaveLength(1)
+      expect(out.match(/EN: title: "Tabs"/g)).toHaveLength(1)
+      // A page without a new pair needs no heading: docs/tabs.md repeats a.md, except for its own heading.
+      write('site/content/docs/c.md', page('Text.\n'))
+      translate('docs/c.md', '글.\n')
+      expect(command('pairs', 'ko').out).not.toContain('docs/c.md')
+    })
+
+    it('says which page has no translation, or lines without a sure partner', () => {
+      write('site/content/docs/new.md', page('New.\n'))
+      translate('docs/tabs.md', '## 열기 {#open}\n\n글.\n\n더.\n')
+      const { out, status } = command('pairs', 'ko')
+      expect(status).toBe(0)
+      expect(out).toContain('# site/translations/ko/docs/new.md\n\nThe page has no translation.')
+      expect(out).toContain('# site/translations/ko/docs/tabs.md\n\nThe lines do not match. Compare the whole page with `source docs/tabs.md`.')
+      expect(command('pairs', 'ko', 'docs/commands/a.md').status).toBe(2)
+      // A new language has no catalog and no page.
+      expect(command('pairs', 'de').out).toMatch(/^# site.translations.de.docs.new\.md\n\nThe page has no translation\.[\s\S]*\n\n0 texts of de\.$/)
+      expect(command('pairs', 'xx').status).toBe(2)
+    })
+  })
+
   it('rejects an unknown language, page, and command', () => {
     expect(command('check', 'xx').status).toBe(2)
     expect(command('todo').status).toBe(2)

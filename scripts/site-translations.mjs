@@ -156,6 +156,24 @@ function textLines(markdown) {
   return markdown.split('\n').map((text, index) => ({ text, number: index + 1 })).filter(({ text }) => text.trim())
 }
 
+/**
+ * The lines of a page that hold text, with their numbers and without the recorded blob, which is no text of the page.
+ * `isProse` is false for a line of code and for a field of the front matter that no reader sees.
+ */
+function pageLines(page) {
+  const { body } = parsePage(page)
+  const { fences, prose } = splitFences(body)
+  let fence = 0
+  const isProse = [
+    ...page.slice(0, page.length - body.length).split('\n').slice(0, -1).map(line => TEXT_FIELDS.has(line.split(':')[0])),
+    // A code block has two more lines: the fences around it.
+    ...prose.split('\n').flatMap(line => line === '\u0000'
+      ? Array.from({ length: fences[fence++].lines.length + 2 }).fill(false)
+      : [true]),
+  ]
+  return textLines(page).filter(({ text }) => !text.startsWith('source_blob: ')).map(line => ({ ...line, isProse: isProse[line.number - 1] }))
+}
+
 /** An English page as a translator gets it: the front matter, and the body of `sourceBody`. */
 function sourcePage(text) {
   const { body } = parsePage(text)
@@ -1025,8 +1043,7 @@ function changedTexts(site, language, commit) {
     sections.push(`# ${catalogPath}`, ...texts)
   count += texts.length
 
-  // The recorded blob is no text of the page.
-  const lines = page => textLines(page).map(({ text }) => text).filter(text => !text.startsWith('source_blob: '))
+  const lines = page => pageLines(page).map(({ text }) => text)
   for (const page of site.pages) {
     const path = `site/translations/${language}/${page}`
     if (!existsSync(join(site.root, path)))
@@ -1061,6 +1078,69 @@ function changedTexts(site, language, commit) {
     : null
 }
 
+/** Whether a text has words besides code, link targets, and labels of the app, which are the same in each language. */
+const hasWords = text => /\p{L}{2}/u.test(proseOf(text).replace(BOLD_RE, ' '))
+
+/**
+ * Each English line of a page with its translation and the line number of the translation, or null when the two pages
+ * have another number of lines, so that no line has a sure partner. It leaves out a line that no translator writes. An
+ * English sentence without a translation stays in, because a reviewer must see it.
+ */
+function linePairs(englishText, translatedText) {
+  const english = pageLines(sourcePage(englishText))
+  const translated = pageLines(translatedText)
+  return english.length === translated.length
+    ? english.map(({ text, isProse }, index) => ({
+        english: text,
+        translated: translated[index].text,
+        number: translated[index].number,
+        isProse,
+      })).filter(pair => pair.english !== pair.translated || (pair.isProse && hasWords(pair.english)))
+    : null
+}
+
+/**
+ * Each text of a language beside its English text, as Markdown for a reviewer: of the given pages, or of the catalog
+ * and every page. A pair that several pages repeat appears once, at its first place.
+ */
+function pairedTexts(site, language, pages) {
+  const sections = []
+  const seen = new Set()
+  const add = (path, pairs) => {
+    const entries = []
+    for (const { english, translated, number } of pairs) {
+      const key = JSON.stringify([english, translated])
+      if (seen.has(key))
+        continue
+      seen.add(key)
+      const place = number
+        ? `${number} `
+        : ''
+      entries.push(`${place}EN: ${english}\n${place}TR: ${translated}`)
+    }
+    if (entries.length)
+      sections.push(`# ${path}`, ...entries)
+  }
+  if (!pages.length) {
+    add(`site/i18n/${language}.yaml`, [
+      ...catalogOf(site, language),
+    ].map(([english, translated]) => ({ english, translated })))
+  }
+  for (const page of pages.length ? pages : site.pages) {
+    const path = `site/translations/${language}/${page}`
+    if (!existsSync(join(site.root, path))) {
+      sections.push(`# ${path}`, 'The page has no translation.')
+      continue
+    }
+    const pairs = linePairs(site.english(page), read(join(site.root, path)))
+    if (pairs)
+      add(path, pairs)
+    else
+      sections.push(`# ${path}`, `The lines do not match. Compare the whole page with \`source ${page}\`.`)
+  }
+  return [...sections, `${seen.size} texts of ${language}.`].join('\n\n')
+}
+
 /** Set `source_blob` in the front matter of a translated page. */
 export function stampPage(translatedText, blob) {
   return translatedText.replace(/^---\n([\s\S]*?)\n---(?=\n|$)/, (_, fields) => {
@@ -1081,6 +1161,7 @@ const USAGE = `Usage: bun scripts/site-translations.mjs <command>
   todo <language>                    list the pages and the texts that need work
   source <page>                      print an English page as a translator needs it: each heading with its anchor, and no tips
   diff <language> <page>             show how the English page changed since its translation
+  pairs <language> [<page>...]       print each English text with its translation, for a review. Without a page: the catalog and every page
   changes <language> [<commit>]      show each text that differs from a commit (HEAD without one), with its English text
   stamp <language> <page>...         record that each page translates the current English page. It refuses a page with an error
   strings <language>                 print the English texts without a translation, as JSON
@@ -1098,7 +1179,11 @@ export function run(args, site) {
     return result(`unknown language ${JSON.stringify(language)}. The languages of site/hugo.yaml: ${site.languages.join(', ')}`, 2)
   const unknown = (command === 'source'
     ? [language]
-    : ['diff', 'stamp'].includes(command)
+    : [
+        'diff',
+        'pairs',
+        'stamp',
+      ].includes(command)
         ? rest
         : []).find(page => !site.pages.includes(page))
   if (unknown !== undefined)
@@ -1164,6 +1249,9 @@ export function run(args, site) {
       if (!diff.stdout)
         return result('The English page did not change.')
       return result(`${diff.stdout}\n${staleLines(old, site.english(rest[0]), read(site.pagePath(language, rest[0])), relative(site.root, site.pagePath(language, rest[0])))}`)
+    }
+    case 'pairs': {
+      return result(pairedTexts(site, language, rest))
     }
     case 'changes': {
       const commit = rest[0] ?? 'HEAD'
