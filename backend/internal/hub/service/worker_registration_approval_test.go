@@ -60,7 +60,6 @@ func TestRegistrationApproval_AnApprovedMachineRegisters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1", shown.GetIpAddress())
 	assert.WithinDuration(t, time.Now(), shown.GetRequestedAt().AsTime(), time.Minute)
-	assert.Equal(t, service.RegistrationApprovalTTL, shown.GetExpiresAt().AsTime().Sub(shown.GetRequestedAt().AsTime()))
 
 	approve := &leapmuxv1.ApproveRegistrationRequest{UserCode: asked.GetUserCode()}
 	_, err = env.mgmtClient.ApproveRegistration(authedReq(context.Background(), approve, token))

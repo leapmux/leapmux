@@ -149,7 +149,6 @@ func (s *WorkerManagementService) GetRegistrationApproval(ctx context.Context, r
 	return &leapmuxv1.GetRegistrationApprovalResponse{
 		IpAddress:   entry.ipAddress,
 		RequestedAt: timestamppb.New(entry.requestedAt),
-		ExpiresAt:   timestamppb.New(entry.expiresAt),
 	}, nil
 }
 

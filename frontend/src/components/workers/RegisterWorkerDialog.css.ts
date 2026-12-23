@@ -111,6 +111,14 @@ export const codeInput = style({
   textTransform: 'uppercase',
 })
 
+/** The error of a lookup, with the button that tries it again at its end. */
+export const failedLookup = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-3)',
+})
+
 export const approvalRequest = style({
   display: 'flex',
   flexDirection: 'column',

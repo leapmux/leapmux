@@ -20,7 +20,7 @@ import { RegisterWorkerDialog } from './RegisterWorkerDialog'
 
 const requestedAt = new Date('2026-12-23T05:05:09Z')
 const mockEmail = vi.fn<(args: { command: string }) => Promise<unknown>>()
-const mockGetApproval = vi.fn<(args: { userCode: string }) => Promise<{ ipAddress: string, requestedAt?: Timestamp }>>()
+const mockGetApproval = vi.fn<(args: { userCode: string }) => Promise<{ ipAddress: string, requestedAt?: Timestamp, fromHubComputer?: boolean }>>()
 const mockApprove = vi.fn<(args: { userCode: string }) => Promise<unknown>>()
 const mockDeny = vi.fn<(args: { userCode: string }) => Promise<unknown>>()
 
@@ -454,6 +454,34 @@ describe('RegisterWorkerDialog', () => {
       expect(mockApprove).not.toHaveBeenCalled()
     })
 
+    it('states that the computer of the Hub asked only when the Hub says so', async () => {
+      mockGetApproval.mockResolvedValue({
+        ipAddress: '',
+        requestedAt: timestampFromDate(requestedAt),
+        fromHubComputer: true,
+      })
+      renderDialog()
+      type('ABC234')
+      expect(await screen.findByTestId('registration-approval')).toHaveTextContent(`The computer that runs the Hub asked at ${formatLocalDateTime(requestedAt)}.`)
+      expect(screen.getByTestId('registration-approval')).not.toHaveTextContent('unknown address')
+    })
+
+    // The Hub knows no address when a reverse proxy does not state it. The machine can
+    // be anywhere then, so the text must not call it the computer of the Hub.
+    it('states that the address is unknown when the Hub does not know it', async () => {
+      mockGetApproval.mockResolvedValue({
+        ipAddress: '',
+        requestedAt: timestampFromDate(requestedAt),
+        fromHubComputer: false,
+      })
+      renderDialog()
+      type('ABC234')
+      const request = await screen.findByTestId('registration-approval')
+      expect(request).toHaveTextContent(`A machine at an unknown address asked at ${formatLocalDateTime(requestedAt)}.`)
+      expect(request).toHaveTextContent('A reverse proxy forwarded the request, and the Hub cannot read the address of the machine.')
+      expect(request).not.toHaveTextContent('computer')
+    })
+
     // The Hub counts wrong codes, and it stops the user after a few.
     it('sends a wrong code once, however its form changes', async () => {
       mockGetApproval.mockRejectedValue(new ConnectError('no machine waits with this code', Code.NotFound))
@@ -464,8 +492,28 @@ describe('RegisterWorkerDialog', () => {
       type('abc-234 ')
       expect(mockGetApproval).toHaveBeenCalledOnce()
       expect(screen.getByTestId('registration-code-error')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
       type('ABC-23')
       expect(screen.queryByTestId('registration-code-error')).not.toBeInTheDocument()
+    })
+
+    it('looks the same code up again after a failure that says nothing about the code', async () => {
+      mockGetApproval.mockRejectedValueOnce(new ConnectError('the Hub is unreachable', Code.Unavailable))
+      renderDialog()
+      type('abc-234')
+      expect(await screen.findByTestId('registration-code-error')).toHaveTextContent('the Hub is unreachable')
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(await screen.findByTestId('registration-approval')).toHaveTextContent('A machine at 203.0.113.7')
+      expect(mockGetApproval.mock.calls).toEqual([
+        [
+          { userCode: 'ABC234' },
+        ],
+        [
+          { userCode: 'ABC234' },
+        ],
+      ])
+      expect(screen.queryByTestId('registration-code-error')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
     })
 
     it('keeps the request after a refused approval, so that the user can try again', async () => {
@@ -481,11 +529,11 @@ describe('RegisterWorkerDialog', () => {
 
     it('ignores a slow answer for an earlier code', async () => {
       const slow = deferred<Awaited<ReturnType<typeof mockGetApproval>>>()
-      mockGetApproval.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ ipAddress: '' })
+      mockGetApproval.mockReturnValueOnce(slow.promise).mockResolvedValueOnce({ ipAddress: '192.0.2.4' })
       renderDialog()
       type('AAA222')
       type('BBB333')
-      expect(await screen.findByTestId('registration-approval')).toHaveTextContent('A machine at the computer of the Hub asked.')
+      expect(await screen.findByTestId('registration-approval')).toHaveTextContent('A machine at 192.0.2.4 asked.')
       slow.resolve({ ipAddress: '198.51.100.1' })
       await new Promise(resolve => setImmediate(resolve))
       expect(screen.getByTestId('registration-approval')).not.toHaveTextContent('198.51.100.1')

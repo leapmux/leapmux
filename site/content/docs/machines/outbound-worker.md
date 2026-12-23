@@ -127,6 +127,7 @@ If the first command stopped before it printed a result, for example after `Ctrl
 | The message says | Cause | What to do |
 | --- | --- | --- |
 | "no machine waits with this code" (in the dialog) | The code has a typing error, or it expired. | Check the code, or run the command again. |
+| "A machine at an unknown address asked" (in the dialog) | The Hub is behind a reverse proxy, and it cannot read the address of the machine. | Compare the time, and approve only a command that you ran yourself. The administrator can correct [the headers of the proxy](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
 | "nobody approved the registration before its code expired" | The code is valid for ten minutes. | Run the command again, and approve the new code. |
 | "registration key invalid or already consumed" | A registration key, which only a script uses, works once and for five minutes. | Create a new key, and run the command with it. |
 | "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address of the other Hub. |

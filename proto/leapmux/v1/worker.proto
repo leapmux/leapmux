@@ -428,10 +428,12 @@ message GetRegistrationApprovalRequest {
 }
 
 message GetRegistrationApprovalResponse {
-  // The address that the machine asked from, as the hub sees it.
+  // The address that the machine asked from, as the hub sees it. Empty when the hub
+  // does not know the address.
   string ip_address = 1;
   google.protobuf.Timestamp requested_at = 2;
-  google.protobuf.Timestamp expires_at = 3;
+  // The machine asked over the local socket of the hub, so it is the hub's own computer.
+  bool from_hub_computer = 3;
 }
 
 message ApproveRegistrationRequest {
