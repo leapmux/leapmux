@@ -634,7 +634,7 @@ func readDirN(dirPath string, n int) ([]os.DirEntry, error) {
 }
 
 func openDirFile(dirPath string) (fs.ReadDirFile, error) {
-	return os.Open(dirPath)
+	return os.Open(dirPath) //nolint:forbidigo // A directory, and the caller waits only until the timeout.
 }
 
 // readDirNWithTimeout is readDirN with a caller-supplied timeout and open

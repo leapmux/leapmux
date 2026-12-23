@@ -123,7 +123,7 @@ func validateAdditionalDirs(primary launchDirectorySelection, dirs []string) ([]
 		if err != nil {
 			return nil, err
 		}
-		f, err := os.Open(root.Path)
+		f, err := os.Open(root.Path) //nolint:forbidigo // captureLaunchDirectory accepted only a directory.
 		if err != nil {
 			return nil, err
 		}

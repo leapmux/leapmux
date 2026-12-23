@@ -230,7 +230,7 @@ func isPathAtOrInside(rel string, roots []string) bool {
 }
 
 func isDirEmpty(path string) (bool, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:forbidigo // A directory of a worktree.
 	if err != nil {
 		return false, err
 	}
