@@ -450,7 +450,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                       // peer registered -- is dropped rather than half-applied:
                       // patching a partial shape would leave a tab claiming to be
                       // a FILE with no path.
-                      const payload = tabPayloadView(r.payload)
+                      const payload = tabPayloadView(r.payload, r.artifactDetails)
                       if (payload)
                         opts.onTabPayloadRegistered?.({ tabId: r.tabId, payload }, meta)
                       break

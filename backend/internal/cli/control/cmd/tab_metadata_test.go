@@ -54,7 +54,11 @@ func (d *tabMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 		d.viewerRequests = append(d.viewerRequests, input.GetTabId())
 		d.mu.Unlock()
 		payload := &leapmuxv1.TabPayload{}
+		var details *leapmuxv1.ArtifactTabDetails
 		switch input.GetTabId() {
+		case "artifact-plan":
+			payload.Kind = &leapmuxv1.TabPayload_Artifact{Artifact: &leapmuxv1.ArtifactAddress{}}
+			details = &leapmuxv1.ArtifactTabDetails{Title: "Rollout plan", Ordinal: 3}
 		case "file-win":
 			payload.Kind = &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: `C:\repo\readme.md`}}
 		case "file-posix":
@@ -69,7 +73,7 @@ func (d *tabMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 			_ = writer.SendError(int32(codes.NotFound), "no viewer payload")
 			return
 		}
-		writeProtoResponse(writer, &leapmuxv1.GetTabPayloadResponse{Payload: payload})
+		writeProtoResponse(writer, &leapmuxv1.GetTabPayloadResponse{Payload: payload, ArtifactDetails: details})
 	default:
 		_ = writer.SendError(int32(codes.Unimplemented), "unexpected method: "+request.GetMethod())
 	}
@@ -83,13 +87,14 @@ func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
 		tab("agent-beta", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tab("file-win", "root-1", leapmuxv1.TabType_TAB_TYPE_FILE).
 		tab("file-posix", "root-1", leapmuxv1.TabType_TAB_TYPE_FILE).
-		tab("image-chart", "root-1", leapmuxv1.TabType_TAB_TYPE_IMAGE).st}
+		tab("image-chart", "root-1", leapmuxv1.TabType_TAB_TYPE_IMAGE).
+		tab("artifact-plan", "root-1", leapmuxv1.TabType_TAB_TYPE_ARTIFACT).st}
 	dispatcher := &tabMetadataDispatcher{}
 	startSpawnIPC(t, hub, dispatcher)
 	data := runControl(t, "tab", "list").Data(t)
 	list, ok := data["tabs"].([]any)
 	require.True(t, ok)
-	require.Len(t, list, 5)
+	require.Len(t, list, 6)
 	rows := make(map[string]map[string]any, len(list))
 	for _, item := range list {
 		row := item.(map[string]any)
@@ -102,12 +107,13 @@ func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
 	assert.Equal(t, "readme.md", rows["file-win"]["title"])
 	assert.Equal(t, `notes\archived.md`, rows["file-posix"]["title"])
 	assert.Equal(t, "Chart ", rows["image-chart"]["title"])
+	assert.Equal(t, "Rollout plan", rows["artifact-plan"]["title"])
 
 	dispatcher.mu.Lock()
 	defer dispatcher.mu.Unlock()
 	require.Len(t, dispatcher.agentRequests, 1)
 	assert.ElementsMatch(t, []string{"agent-alpha", "agent-beta"}, dispatcher.agentRequests[0])
-	assert.ElementsMatch(t, []string{"file-win", "file-posix", "image-chart"}, dispatcher.viewerRequests)
+	assert.ElementsMatch(t, []string{"file-win", "file-posix", "image-chart", "artifact-plan"}, dispatcher.viewerRequests)
 }
 
 // `tab list` asks the Worker for the payload of each Browser tab, as it does
@@ -146,6 +152,7 @@ func TestRunTabList_TitlesABrowserTabByTheHostOfItsPage(t *testing.T) {
 func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 	file := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{}}}
 	image := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{}}}
+	artifact := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Artifact{Artifact: &leapmuxv1.ArtifactAddress{}}}
 	browserAt := func(url string) *leapmuxv1.TabPayload {
 		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: url}}}
 	}
@@ -156,6 +163,7 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 		name    string
 		kind    leapmuxv1.TabType
 		payload *leapmuxv1.TabPayload
+		details *leapmuxv1.ArtifactTabDetails
 		title   string
 		known   bool
 	}{
@@ -163,6 +171,9 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 		{name: "wrong payload", kind: leapmuxv1.TabType_TAB_TYPE_FILE, payload: image},
 		{name: "empty file path", kind: leapmuxv1.TabType_TAB_TYPE_FILE, payload: file, title: "File", known: true},
 		{name: "empty image title", kind: leapmuxv1.TabType_TAB_TYPE_IMAGE, payload: image, title: "Image", known: true},
+		{name: "artifact revision title", kind: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, payload: artifact, details: &leapmuxv1.ArtifactTabDetails{Title: "Rollout plan", Ordinal: 2}, title: "Rollout plan", known: true},
+		{name: "artifact without its details", kind: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, payload: artifact},
+		{name: "artifact kind with a file payload", kind: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, payload: file, details: &leapmuxv1.ArtifactTabDetails{Title: "Rollout plan"}},
 		{name: "browser offline artifact title", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserTitled("Design Preview", "http://d0123456789abcdef.doc.leapmux.invalid/index.html"), title: "Design Preview", known: true},
 		{name: "browser untitled offline document hides synthetic host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("https://d0123456789abcdef.doc.leapmux.invalid/index.html"), title: "Browser", known: true},
 		{name: "browser untitled offline internal host hides synthetic host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("https://d0123456789abcdef.doc.leapmux.internal/index.html"), title: "Browser", known: true},
@@ -179,7 +190,7 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 		{name: "browser kind with a file payload", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: file},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			title, known := viewerTabTitle(tc.kind, tc.payload)
+			title, known := viewerTabTitle(tc.kind, tc.payload, tc.details)
 			assert.Equal(t, tc.title, title)
 			assert.Equal(t, tc.known, known)
 		})

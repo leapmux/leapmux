@@ -614,6 +614,38 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     stop()
   })
 
+  it('hands over an artifact payload with the details that the Worker sent beside it', async () => {
+    const onTabPayloadRegistered = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onTabPayloadRegistered })
+    await tick(0)
+    const artifact = {
+      ref: { artifactId: 'a1', revisionId: 'r1' },
+      source: {
+        reference: { case: 'tabId' as const, value: 'viewer' },
+      },
+    }
+    streams[0]!.emitMessage(stateUpdateEvent({
+      case: 'tabPayloadRegistered',
+      value: {
+        tabId: 'viewer',
+        payload: {
+          kind: { case: 'artifact', value: artifact },
+        },
+        artifactDetails: { title: 'Rollout plan', ordinal: 2n, originAgentId: 'agent-1' },
+      },
+    }))
+    expect(onTabPayloadRegistered).toHaveBeenCalledOnce()
+    expect(onTabPayloadRegistered.mock.calls[0]![0]).toMatchObject({
+      tabId: 'viewer',
+      payload: {
+        kind: 'artifact',
+        address: artifact,
+        details: { title: 'Rollout plan', ordinal: 2n, originAgentId: 'agent-1' },
+      },
+    })
+    stop()
+  })
+
   it('surfaces a reveal command', async () => {
     const onTabRevealCommand = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({

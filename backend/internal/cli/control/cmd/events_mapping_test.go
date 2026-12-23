@@ -29,10 +29,12 @@ type directStream struct {
 	errOut     bytes.Buffer
 }
 
-// The tabs of a directStream: an agent and a terminal on worker-A in ws-1.
+// The tabs of a directStream: an agent and a terminal on worker-A in ws-1. A
+// test that needs the Browser tab adds it.
 const (
 	directAgent    = "ag-1"
 	directTerminal = "tm-1"
+	directBrowser  = "br-1"
 )
 
 func newDirectStream(t *testing.T, kinds ...string) *directStream {
@@ -210,16 +212,19 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_GitRepo{GitRepo: &leapmuxv1.GitRepoStateLevel{}}},
 			},
 			"tab_payload_registered": {
-				setup: func(d *directStream) { d.tabTitles[directAgent] = "Before" },
+				setup: func(d *directStream) {
+					d.tabs[directBrowser] = scopedTab{ID: directBrowser, Type: leapmuxv1.TabType_TAB_TYPE_BROWSER, WorkspaceID: "ws-1", WorkerID: "worker-A"}
+					d.tabTitles[directBrowser] = "Before"
+				},
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
-					TabId: directAgent,
+					TabId: directBrowser,
 					Payload: &leapmuxv1.TabPayload{
 						Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Title: "After"}},
 					},
 				}}},
 				kind:    kindTabRenamed,
-				tabID:   directAgent,
-				tabType: "agent",
+				tabID:   directBrowser,
+				tabType: "browser",
 			},
 			"tab_payload_revoked": {
 				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRevoked{TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: directAgent}}},

@@ -740,16 +740,19 @@ func gitRepoStateUpdate(toplevel string, status *leapmuxv1.GitRepoStatus) *leapm
 	}
 }
 
-func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload) {
-	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload))
+// PublishTabPayloadRegistered publishes the payload of a tab. details describes
+// the revision of an ARTIFACT payload and is nil for every other payload.
+func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails) {
+	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload, details))
 }
 
-func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload) *leapmuxv1.WorkerStateUpdate {
+func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload, details *leapmuxv1.ArtifactTabDetails) *leapmuxv1.WorkerStateUpdate {
 	return &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
-				TabId:   tabID,
-				Payload: payload,
+				TabId:           tabID,
+				Payload:         payload,
+				ArtifactDetails: details,
 			},
 		},
 	}

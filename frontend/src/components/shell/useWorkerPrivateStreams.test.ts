@@ -26,6 +26,7 @@ import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalSnapshotSchema, AgentProvider, AgentStatus, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -39,6 +40,7 @@ import {
   AgentStateLevelSchema,
   AgentStateRemovedSchema,
   AgentTurnEndEventSchema,
+  ArtifactTabDetailsSchema,
   CheckoutPinState,
   GitRepoStateLevelSchema,
   NotificationDestinationSchema,
@@ -69,6 +71,7 @@ import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSshHostsStore } from '~/stores/sshHosts.store'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { useMetadataSweep } from '~/stores/tabMetadata.store'
 import { emitRemoveTab } from '~/stores/tabOps'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -212,12 +215,11 @@ const QUAKE_DIR = '/repo'
 const flush = () => new Promise<void>(queueMicrotask)
 
 /**
- * These streams carry the only `TabRenamed` this client ever sees, and they
- * write into `tabMetadata` — one flat map spanning every workspace. Scoping the
+ * These streams are the only source of tab titles, and they write into
+ * `tabMetadata` — one flat map spanning every workspace. Scoping the
  * subscriptions to the ACTIVE workspace therefore left a peer's rename
- * invisible for every workspace off screen, permanently: `useTabHydrators` will
- * not re-ask (`hydrated` is write-once) and the stream bootstrap carries file
- * paths, not titles.
+ * invisible for every workspace off screen, permanently: no other path asks the
+ * Worker for a title.
  */
 describe('useWorkerPrivateStreams', () => {
   function mount() {
@@ -1029,6 +1031,347 @@ describe('useWorkerPrivateStreams retired tabs', () => {
         expect(stores.metadata.get('closed-tab')).toBeUndefined()
       }
       finally { dispose() }
+    })
+  })
+})
+
+// A subagent has no process of its own, and its tab id is its agent id. Closing
+// the tab closes only the view, so the same id can return to the layout, from
+// this client, another client, or the CLI. The Worker sends the state of an
+// agent when it changes, not when a tab shows it, so a finished subagent sends
+// nothing when its view returns.
+describe('useWorkerPrivateStreams subagent views', () => {
+  function mountSubagent() {
+    const harness = installTestLayoutBridge({ workspaceId: WS })
+    const stores = createTestTabStores(WS)
+    const publisher = createCanonicalTabPublisher(harness)
+    const publishView = () => publisher.publish(TabType.AGENT, 'child', { workerId: 'w1', nativeRootAgentId: 'root' })
+    publisher.publish(TabType.AGENT, 'root', { workerId: 'w1' })
+    publishView()
+    useMetadataSweep(() => getLayoutBridge()?.speculativeState() ?? null, stores.metadata, {
+      isBootstrapped: () => true,
+      // As the shell wires it.
+      onRetire: (_retired, ended) => stores.statuses.dropTabs(ended),
+    })
+    useWorkerPrivateStreams({
+      state: () => getLayoutBridge()?.speculativeState() ?? null,
+      view: stores.view,
+      metadata: stores.metadata,
+      quakeStore: createTestQuakeStore(stores.view),
+      tabStatuses: stores.statuses,
+      tabTunnels: stores.tunnels,
+      revealTab: () => {},
+      revealWorkspace: () => {},
+    })
+    const label = () => {
+      const tab = stores.view.getAgentTab('child')
+      return tab && tabDisplayLabel(tab)
+    }
+    return {
+      ...stores,
+      publisher,
+      publishView,
+      label,
+    }
+  }
+
+  const childState = (title: string) => create(AgentStateLevelSchema, {
+    agentId: 'child',
+    parentAgentId: 'root',
+    rootAgentId: 'root',
+    title,
+  })
+
+  it('keeps the title when the view closes and returns', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        firstOpened().onAgentState(childState('Review the parser'))
+        expect(s.label()).toBe('Review the parser')
+
+        s.publisher.remove('child')
+        await flush()
+        expect(s.label()).toBeUndefined()
+
+        s.publishView()
+        await flush()
+        expect(s.label()).toBe('Review the parser')
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('applies a title that arrives while the view is closed', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        firstOpened().onAgentState(childState('Review the parser'))
+        s.publisher.remove('child')
+        await flush()
+
+        firstOpened().onAgentState(childState('Review the lexer'))
+        s.publishView()
+        await flush()
+        expect(s.label()).toBe('Review the lexer')
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('reads the title from a reconnect that lands while the view is closed', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        s.publisher.remove('child')
+        await flush()
+
+        const stream = firstOpened()
+        stream.onSubscribed()
+        stream.onAgentState(childState('Review the parser'))
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot' }))
+        s.publishView()
+        await flush()
+        expect(s.label()).toBe('Review the parser')
+      }
+      finally { dispose() }
+    })
+  })
+
+  const status = (text: string): TabStatusView => ({ text, progressPercent: undefined, tone: 'neutral' })
+
+  it('keeps the status when the view closes and returns, and follows a change in between', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        const stream = firstOpened()
+        stream.onAgentState(childState('Review the parser'))
+        stream.onTabStatusChanged({
+          tabId: 'child',
+          status: status('Reading'),
+        })
+
+        s.publisher.remove('child')
+        await flush()
+        s.publishView()
+        await flush()
+        expect(s.view.getAgentTab('child')?.tabStatus?.text).toBe('Reading')
+
+        s.publisher.remove('child')
+        await flush()
+        stream.onTabStatusChanged({
+          tabId: 'child',
+          status: status('Writing'),
+        })
+        s.publishView()
+        await flush()
+        expect(s.view.getAgentTab('child')?.tabStatus?.text).toBe('Writing')
+
+        s.publisher.remove('child')
+        await flush()
+        stream.onTabStatusChanged({ tabId: 'child', status: undefined })
+        s.publishView()
+        await flush()
+        expect(s.view.getAgentTab('child')?.tabStatus).toBeUndefined()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('drops the status of an ordinary agent with its tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        const stream = firstOpened()
+        stream.onAgentState(create(AgentStateLevelSchema, { agentId: 'root', title: 'Root' }))
+        stream.onTabStatusChanged({
+          tabId: 'root',
+          status: status('Reading'),
+        })
+        expect(s.statuses.get('root')?.text).toBe('Reading')
+
+        s.publisher.remove('root')
+        await flush()
+        expect(s.statuses.get('root')).toBeUndefined()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it.each(['removal', 'reconnect'] as const)('drops the state of a closed view when a %s ends the agent', async (kind) => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        const stream = firstOpened()
+        stream.onAgentState(childState('Review the parser'))
+        s.publisher.remove('child')
+        await flush()
+        expect(s.metadata.get('child')?.title).toBe('Review the parser')
+
+        if (kind === 'removal') {
+          stream.onAgentRemoved(create(AgentStateRemovedSchema, { agentId: 'child' }))
+        }
+        else {
+          stream.onSubscribed()
+          stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot' }))
+        }
+        expect(s.metadata.get('child')).toBeUndefined()
+        expect(s.metadata.getCachedTitle('child')).toBeUndefined()
+      }
+      finally { dispose() }
+    })
+  })
+})
+
+// No view is mounted here, so nothing but the private stream can title a tab.
+// This is the state of a tab that this client never showed: another client, the
+// CLI, or an undo that reopened several tabs opened it.
+describe('useWorkerPrivateStreams titles of tabs that no view has shown', () => {
+  const address = (revisionId: string) => create(ArtifactAddressSchema, {
+    ref: { artifactId: 'artifact', revisionId },
+    source: {
+      reference: { case: 'tabId', value: 'tab' },
+    },
+  })
+  const artifact = (revisionId: string, title: string, ordinal: bigint): TabPayloadView => ({
+    kind: 'artifact',
+    workingDir: '',
+    address: address(revisionId),
+    details: create(ArtifactTabDetailsSchema, { title, ordinal, originAgentId: 'author' }),
+  })
+
+  async function withTab(type: TabType, run: (s: {
+    stream: OpenedStream
+    metadata: ReturnType<typeof createTestTabStores>['metadata']
+    label: () => string | undefined
+  }) => void) {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        createCanonicalTabPublisher(harness).publish(type, 'tab', { workerId: 'w1' })
+        useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        run({
+          stream: firstOpened(),
+          metadata: stores.metadata,
+          label: () => {
+            const tab = stores.view.getById(type, 'tab')
+            return tab && tabDisplayLabel(tab)
+          },
+        })
+      }
+      finally { dispose() }
+    })
+  }
+
+  it.each<{ kind: string, type: TabType, generic: string, want: string, send: (stream: OpenedStream) => void }>([
+    {
+      kind: 'agent',
+      type: TabType.AGENT,
+      generic: 'Agent',
+      want: 'Fix the parser',
+      send: s => s.onAgentState(create(AgentStateLevelSchema, { agentId: 'tab', title: 'Fix the parser' })),
+    },
+    {
+      kind: 'terminal',
+      type: TabType.TERMINAL,
+      generic: 'Terminal',
+      want: 'Build shell',
+      send: s => s.onTerminalState(create(TerminalStateLevelSchema, { terminalId: 'tab', title: 'Build shell' })),
+    },
+    {
+      kind: 'file',
+      type: TabType.FILE,
+      generic: 'File',
+      want: 'main.go',
+      send: s => s.onTabPayloadRegistered({
+        tabId: 'tab',
+        payload: { kind: 'file', workingDir: '/repo', filePath: '/repo/main.go' },
+      }),
+    },
+    {
+      kind: 'image',
+      type: TabType.IMAGE,
+      generic: 'Image',
+      want: 'Screenshot',
+      send: s => s.onTabPayloadRegistered({
+        tabId: 'tab',
+        payload: {
+          kind: 'image',
+          workingDir: '',
+          agentId: 'author',
+          seq: 1n,
+          imageIndex: 0,
+          title: 'Screenshot',
+        },
+      }),
+    },
+    {
+      kind: 'browser',
+      type: TabType.BROWSER,
+      generic: 'Browser',
+      want: 'Dashboard',
+      send: s => s.onTabPayloadRegistered({
+        tabId: 'tab',
+        payload: {
+          kind: 'browser',
+          workingDir: '',
+          url: 'http://localhost:5173/',
+          title: 'Dashboard',
+          ownerTabId: '',
+          boundAgentId: '',
+          networkWorkerId: '',
+        },
+      }),
+    },
+    {
+      kind: 'artifact',
+      type: TabType.ARTIFACT,
+      generic: 'Artifact',
+      want: 'Rollout plan',
+      send: s => s.onTabPayloadRegistered({
+        tabId: 'tab',
+        payload: artifact('r1', 'Rollout plan', 1n),
+      }),
+    },
+  ])('titles $kind tabs from the private stream alone', async ({ type, generic, want, send }) => {
+    await withTab(type, ({ stream, label }) => {
+      expect(label()).toBe(generic)
+      send(stream)
+      expect(label()).toBe(want)
+    })
+  })
+
+  it('follows a version switch that another client made', async () => {
+    await withTab(TabType.ARTIFACT, ({ stream, metadata, label }) => {
+      stream.onTabPayloadRegistered({
+        tabId: 'tab',
+        payload: artifact('r1', 'Draft', 1n),
+      })
+      expect(metadata.get('tab')).toMatchObject({ artifactRevisionOrdinal: 1n, artifactOriginAgentId: 'author' })
+
+      stream.onTabPayloadRegistered({
+        tabId: 'tab',
+        payload: artifact('r2', 'Final', 2n),
+      })
+      expect(label()).toBe('Final')
+      expect(metadata.get('tab')).toMatchObject({ artifactRevisionOrdinal: 2n, artifactOriginAgentId: 'author' })
+      expect(metadata.getCachedTitle('tab')).toBe('Final')
     })
   })
 })

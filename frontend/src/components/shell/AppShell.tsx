@@ -1944,12 +1944,13 @@ export const AppShell: Component = () => {
 
   useMetadataSweep(() => layoutState(), tabMetadata, {
     isBootstrapped,
-    onRetire: (retired) => {
+    onRetire: (retired, ended) => {
       for (const tabId of retired)
         agentInputQueueStore.clearAgent(tabId)
-      // A status belongs to its tab. The Worker clears it on the close too, and
-      // this drops it even when the stream missed that event.
-      tabStatuses.dropTabs(retired)
+      // The Worker clears the status of a tab that ends, and this drops it even
+      // when the stream missed that event. A subagent keeps its status while its
+      // tab is closed, as it does on the Worker.
+      tabStatuses.dropTabs(ended)
       // A Browser tab's live state belongs to its tab too; a closed tab's page
       // title and frame metadata must not outlive it.
       browserStore.dropTabs(retired)
@@ -2358,8 +2359,8 @@ export const AppShell: Component = () => {
         ? sourceTabFor(link)
         : undefined)
       if (source) {
-        const { payload } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
-        const pin = tabPayloadView(payload)
+        const { payload, artifactDetails } = await workerPrivate.getTabPayload(link.workerId, { tabId: source.id }, { signal: controller.signal })
+        const pin = tabPayloadView(payload, artifactDetails)
         if (pin?.kind !== 'artifact' || pin.address.ref?.artifactId !== link.artifactId)
           return false
         tabMetadata.patchPayload(source.id, tabPayloadMetadata(pin))

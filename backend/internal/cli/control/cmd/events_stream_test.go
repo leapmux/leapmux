@@ -843,6 +843,36 @@ func TestEventStream_SingleFeedOnNonAgentWorkerAndOutageRecovery(t *testing.T) {
 	assert.Equal(t, "CHANGELOG.md", h.next().Title)
 }
 
+// A version switch keeps the tab and changes its title, so it renames the tab.
+func TestEventStream_ArtifactVersionSwitchRenamesTheTab(t *testing.T) {
+	h := startStreamHarness(t, streamHarnessOptions{})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1"}, tabRecordOn(leapmuxv1.TabType_TAB_TYPE_ARTIFACT, "art-1", "ws-1", "worker-F")))
+	f := h.worker("worker-F")
+	receive(t, h.ctx, f.priv.opened)
+	version := func(details *leapmuxv1.ArtifactTabDetails) *leapmuxv1.WorkerStateUpdate {
+		return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
+			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
+				TabId:           "art-1",
+				Payload:         &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Artifact{Artifact: &leapmuxv1.ArtifactAddress{}}},
+				ArtifactDetails: details,
+			},
+		}}
+	}
+	h.bringLive(f, version(&leapmuxv1.ArtifactTabDetails{Title: "Draft", Ordinal: 1}))
+	h.requireReady()
+
+	// A payload whose details the Worker could not read says nothing about the
+	// title.
+	f.priv.push(privateStateEvent(version(nil)))
+	f.priv.push(privateStateEvent(version(&leapmuxv1.ArtifactTabDetails{Title: "Final", Ordinal: 2})))
+	renamed := h.next()
+	assert.Equal(t, kindTabRenamed, renamed.Kind)
+	assert.Equal(t, "art-1", renamed.TabID)
+	assert.Equal(t, "Final", renamed.Title)
+	h.requireQuiet()
+}
+
 func TestEventStream_LayoutOnlyDeltaSkipsTabEmission(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()

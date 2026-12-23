@@ -1425,7 +1425,15 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendNotFoundError(sender, "tab payload not found")
 			return
 		}
-		sendProtoResponse(sender, &leapmuxv1.GetTabPayloadResponse{Payload: payload})
+		details, err := svc.TabPayloads.artifactDetails(ctx, caller.UserID, payload)
+		if err != nil {
+			sendInternalError(sender, err.Error())
+			return
+		}
+		sendProtoResponse(sender, &leapmuxv1.GetTabPayloadResponse{
+			Payload:         payload,
+			ArtifactDetails: details[artifactRevisionID(payload)],
+		})
 	})
 
 	// ListAvailableProviders enumerates the agent CLIs installed on this

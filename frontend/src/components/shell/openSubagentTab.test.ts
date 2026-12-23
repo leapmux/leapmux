@@ -53,8 +53,9 @@ function harness() {
       activeKeyForTile: () => '1:parent',
     },
     metadata: {
+      get: vi.fn(),
       patch: vi.fn(),
-    } as unknown as OpenSubagentTabDeps['metadata'],
+    },
     revealTab: vi.fn(),
   }
   return { deps, setChild }
@@ -158,6 +159,27 @@ describe('openSubagentTab', () => {
     setChild(agent('child'))
     expect(workerTab.openNativeAgentTab).toHaveBeenCalledTimes(1)
     expect(deps.revealTab).toHaveBeenCalledWith(agent('child'))
+  })
+
+  it('seeds the title of a subagent that its Worker has not described yet', async () => {
+    const { deps, setChild } = harness()
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+    await openSubagentTab(deps, row)
+    setChild(agent('child'))
+    expect(deps.metadata.patch).toHaveBeenCalledExactlyOnceWith('child', expect.objectContaining({
+      title: 'Review',
+      parentAgentId: 'parent',
+    }))
+  })
+
+  it('keeps the state that the Worker sent, such as the title of a renamed subagent', async () => {
+    const { deps, setChild } = harness()
+    vi.mocked(deps.metadata.get).mockReturnValue({ hydrated: true, title: 'Renamed by the user' })
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+    await expect(openSubagentTab(deps, row)).resolves.toBe('opened')
+    setChild(agent('child'))
+    expect(deps.metadata.get).toHaveBeenCalledWith('child')
+    expect(deps.metadata.patch).not.toHaveBeenCalled()
   })
 
   it('uses the hosted root for an unplaced native parent', async () => {

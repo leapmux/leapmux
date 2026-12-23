@@ -3,8 +3,10 @@ import { Buffer } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
+import { ArtifactKind, WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { settleFrames } from './helpers/frames'
@@ -398,6 +400,60 @@ test('refreshes revision history after a second browser reconnects without chang
   })
   await expect(tabById(page, oldTabId)).toBeVisible()
   expect(authenticatedWorkspace.workspaceId).toBe(originalFields[1])
+})
+
+test('titles an artifact tab in a browser that never showed it, and follows a version switch', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const { hubUrl, adminToken, workerId } = leapmuxServer
+  const { workspaceId } = authenticatedWorkspace
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the build sample.', answer: `First build sample\n\n${csvBlock('Task,Wait\nPackage,0006')}` })
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
+  const tabId = await readSelectedTabId(page, 'CSV table')
+  await agentTabs(page).first().click()
+
+  await withExtraClients(browser, leapmuxServer, 1, async ([second]) => {
+    await loginViaToken(second, adminToken)
+    await openWorkspace(second, workspaceId)
+    const unseen = tabById(second, tabId)
+    await expect(unseen).toContainText('CSV table')
+    await expect(unseen).toHaveAttribute('aria-selected', 'false')
+
+    // A third client saves a version with a new title and switches the tab to it.
+    const channel = await getTestChannel(hubUrl, adminToken)
+    const { payload, artifactDetails } = await channel.callWorker(workerId, WorkerPrivateService.method.getTabPayload, { tabId })
+    if (payload?.kind.case !== 'artifact')
+      throw new TypeError('The Worker holds no artifact payload for the tab.')
+    expect(artifactDetails).toMatchObject({ title: 'CSV table', ordinal: 1n })
+    const saved = await channel.callWorker(workerId, WorkerArtifactService.method.publishArtifact, {
+      requestId: 'retitled-version',
+      kind: ArtifactKind.CSV,
+      title: 'Final wait times',
+      source: new TextEncoder().encode('Task,Wait\nPackage,0042'),
+      base: payload.kind.value,
+    })
+    await channel.callWorker(workerId, WorkerArtifactService.method.updateArtifactTabRevision, {
+      tabId,
+      address: {
+        ref: saved.revision!.ref!,
+        source: saved.source!,
+      },
+    })
+
+    for (const client of [page, second]) {
+      await expect(tabById(client, tabId)).toContainText('Final wait times')
+      await expect(tabById(client, tabId)).toHaveAttribute('aria-selected', 'false')
+    }
+  })
+
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const listing = await runCLI(cli, [
+    'tab',
+    'list',
+    '--workspace',
+    workspaceId,
+  ]) as {
+    tabs: { id: string, title: string }[]
+  }
+  expect(listing.tabs.find(tab => tab.id === tabId)?.title).toBe('Final wait times')
 })
 
 test('keeps the same artifact bytes through resume, tab move, and worktree deletion', async ({ page, leapmuxServer, modelScript }) => {

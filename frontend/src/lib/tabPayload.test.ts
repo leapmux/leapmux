@@ -2,7 +2,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { ArtifactTabDetailsSchema, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import {
   artifactLibraryTabPayload,
   artifactTabPayload,
@@ -48,6 +48,15 @@ describe('tabPayloadView', () => {
       kind: 'artifact',
       workingDir: '',
       address,
+    })
+
+    // The Worker describes the revision beside the payload.
+    const details = create(ArtifactTabDetailsSchema, { title: 'Rollout plan', ordinal: 2n, originAgentId: 'agent-1' })
+    expect(tabPayloadView(artifactPayload, details)).toEqual({
+      kind: 'artifact',
+      workingDir: '',
+      address,
+      details,
     })
 
     const falseLibrary = create(TabPayloadSchema, artifactTabPayload(create(ArtifactAddressSchema, {

@@ -136,6 +136,15 @@ JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
 LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
 WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 
+-- ListArtifactRevisionLabels returns what labels the ARTIFACT tabs that show
+-- the given revisions. The title and the ordinal of a revision never change.
+-- name: ListArtifactRevisionLabels :many
+SELECT r.id, r.title, r.ordinal
+FROM artifact_revisions AS r
+JOIN artifact_families AS f ON f.id = r.artifact_id
+WHERE f.owner_user_id = sqlc.arg(owner_user_id)
+    AND r.id IN (sqlc.slice('revision_ids'));
+
 -- name: GetArtifactHead :one
 SELECT * FROM artifact_revisions WHERE artifact_id = ? ORDER BY ordinal DESC LIMIT 1;
 

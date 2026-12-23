@@ -8,7 +8,7 @@
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { BrowserArtifactDocumentSchema, TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { ArtifactTabDetails, BrowserArtifactDocumentSchema, TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { assertNever } from '~/lib/assertNever'
 
@@ -27,7 +27,13 @@ export type TabPayloadView
       /** Display name for the tab strip. */
       title: string
     }
-    | { kind: 'artifact', workingDir: '', address: ArtifactAddress }
+    | {
+      kind: 'artifact'
+      workingDir: ''
+      address: ArtifactAddress
+      /** What the Worker says about the revision. A payload that this client creates has none. */
+      details?: ArtifactTabDetails
+    }
     | { kind: 'artifactLibrary', workingDir: string }
     | { kind: 'usage', workingDir: string }
     | {
@@ -77,8 +83,10 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
  * Decode a wire payload. Returns null for an absent payload and for one whose
  * oneof case this client does not know — a tab kind added by a newer peer, which
  * must render as "not supported" rather than as a broken FILE tab.
+ *
+ * `details` is the description that the Worker sends beside an ARTIFACT payload.
  */
-export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView | null {
+export function tabPayloadView(payload: TabPayload | undefined, details?: ArtifactTabDetails): TabPayloadView | null {
   const kind = payload?.kind
   if (!kind)
     return null
@@ -101,8 +109,16 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
     const hasSource = sourceRef?.case === 'library'
       ? sourceRef.value === true
       : Boolean(sourceRef?.value)
-    if (ref?.artifactId && ref.revisionId && hasSource)
-      return { kind: 'artifact', workingDir: '', address: kind.value }
+    if (ref?.artifactId && ref.revisionId && hasSource) {
+      return {
+        kind: 'artifact',
+        workingDir: '',
+        address: kind.value,
+        ...(details
+          ? { details }
+          : {}),
+      }
+    }
   }
   if (kind.case === 'artifactLibrary')
     return { kind: 'artifactLibrary', workingDir }

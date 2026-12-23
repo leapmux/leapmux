@@ -31,20 +31,6 @@ func tabStatusStateOf(st *leapmuxv1.TabStatus) tabStatusState {
 	}
 }
 
-func tabPayloadTitle(payload *leapmuxv1.TabPayload) (string, bool) {
-	if payload == nil {
-		return "", false
-	}
-	switch k := payload.GetKind().(type) {
-	case *leapmuxv1.TabPayload_Browser:
-		return k.Browser.GetTitle(), true
-	case *leapmuxv1.TabPayload_Image:
-		return k.Image.GetTitle(), true
-	default:
-		return "", false
-	}
-}
-
 // applyNotificationDestination copies dest onto ev and reports whether the
 // notification belongs to the stream's scope. A notification without a
 // destination is excluded when --workspace or --tab narrows the stream.
@@ -155,17 +141,17 @@ func (s *eventStream) onTabPayloadRegistered(fs *feedState, reg *leapmuxv1.TabPa
 	if fs != nil && tab.WorkerID != fs.workerID {
 		return nil
 	}
-	title, hasTitle := tabPayloadTitle(reg.GetPayload())
-	if !hasTitle {
+	title, known := viewerTabTitle(tab.Type, reg.GetPayload(), reg.GetArtifactDetails())
+	if !known {
 		return nil
 	}
 	if bootstrap {
 		s.tabTitles[tab.ID] = title
 		return nil
 	}
-	prev, known := s.tabTitles[tab.ID]
+	prev, titled := s.tabTitles[tab.ID]
 	s.tabTitles[tab.ID] = title
-	if !known || prev == title {
+	if !titled || prev == title {
 		return nil
 	}
 	ev := tabStreamEvent(kindTabRenamed, tab)

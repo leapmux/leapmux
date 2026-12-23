@@ -544,6 +544,25 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 	}
 }
 
+// publishAgentTreeState publishes the state of rootID and of each subagent
+// below it.
+//
+// A creation calls it after the rows commit and before the Hub shows the tab.
+// Only the Worker holds the title of the tab, so a client that receives the tab
+// first shows a generic label. A resume and a fork also copy the subagents of
+// their source. A copy can stay idle for good, so nothing else is certain to
+// publish it.
+func (svc *Service) publishAgentTreeState(ctx context.Context, rootID string) {
+	ids, err := svc.Queries.ListAgentTreeIDs(ctx, rootID)
+	if err != nil {
+		slog.Warn("failed to list the agent tree for state publish", "agent_id", rootID, "error", err)
+		return
+	}
+	for _, id := range ids {
+		svc.publishAgentState(ctx, id, "", 0)
+	}
+}
+
 func (svc *Service) terminalStateLevel(rec *terminalRecord, generation uint64) *leapmuxv1.TerminalStateLevel {
 	title := rec.Title
 	workingDir := rec.WorkingDir
