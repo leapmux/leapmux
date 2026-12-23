@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
+source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -114,10 +114,13 @@ Um ponto ao lado de **Developer Tools** significa que algo em uma máquina preci
 | --- | --- | --- | --- |
 | **Terminal font size** | Conta | 14 px | Define o tamanho do texto de todos os terminais, de 6 a 100 px. |
 | **Terminal background opacity** | Conta | 0,9 | Define a opacidade do fundo, de 0,05 a 1. O texto permanece opaco. |
+| **See-through terminals** | Conta | Ativada | Mostra, através das abas de terminal, as janelas e o papel de parede atrás do LeapMux. Somente no LeapMux Desktop. |
 | **Quake terminal position** | Conta | **Top** | Define a borda a partir da qual o terminal Quake é aberto. |
 | **Quake terminal size** | Conta | 65% | Define o quanto da área central o terminal Quake cobre, de 20% a 100%. |
 | **Quake terminal animation** | Conta | 200 ms | Define quanto tempo ele leva para abrir ou fechar, de 0 a 2.000 ms. |
 | **Terminal renderer** | Este dispositivo | **Auto** | Escolhe como o aplicativo desenha o texto do terminal: com o processador gráfico (**WebGL**) ou como texto da página (**DOM**). |
+
+Com **See-through terminals** ativada, **Terminal background opacity** define o quanto você vê através de uma aba de terminal. Reduza o valor para ver mais ou defina-o como 1 para deixar o fundo opaco. As cores de fundo que um programa aplica ao próprio texto, como em uma linha de status ou em um diff, permanecem opacas. Um navegador da web não consegue mostrar o que está atrás da própria janela; por isso, a configuração aparece somente no LeapMux Desktop. No Linux, ela aparece com o Wayland. Com o X11, ela aparece somente se um gerenciador de composição já estiver em execução quando o LeapMux Desktop for iniciado. Um gerenciador de composição é o programa que combina as janelas em uma única imagem.
 
 O [terminal Quake](/docs/workspace/terminals/) é o shell que você abre e fecha sobre qualquer aba com ``⌃` `` / ``Ctrl+` ``. Ele abre sem animação quando a redução de movimento está ativada no seu sistema.
 

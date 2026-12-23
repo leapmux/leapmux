@@ -537,7 +537,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'terminal.seeThrough',
     protoKey: SETTING_KEY_TERMINAL_SEE_THROUGH,
     label: 'See-through terminals',
-    help: 'Show the windows and the desktop picture behind LeapMux through the background of terminal tabs. Set how much shows with Terminal background opacity.',
+    help: 'Show the windows and the wallpaper behind LeapMux through the background of terminal tabs. Set how much shows with Terminal background opacity.',
     keywords: [
       'terminal',
       'transparency',

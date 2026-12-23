@@ -3,7 +3,7 @@
  *
  * The desktop shell creates its window transparent, so the page alone decides
  * what the user sees through: a pixel that the page leaves unpainted shows the
- * windows and the desktop picture behind LeapMux. A web browser paints its own
+ * windows and the wallpaper behind LeapMux. A web browser paints its own
  * surface behind every page, so nothing shows through there.
  *
  * The page keeps its opaque background until a tile needs it open. Every other

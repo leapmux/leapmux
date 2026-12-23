@@ -137,13 +137,13 @@ Set the font size and the background opacity for all terminals, including the Qu
 | --- | --- | --- | --- |
 | **Terminal font size** | Account | 14 px | Sets the text size of all terminals, from 6 to 100 px. |
 | **Terminal background opacity** | Account | 0.9 | Sets how much the background covers, from 0.05 to 1. The text stays solid. |
-| **See-through terminals** | Account | On | Shows the windows and the desktop picture behind LeapMux through terminal tabs. LeapMux Desktop only. |
+| **See-through terminals** | Account | On | Shows the windows and the wallpaper behind LeapMux through terminal tabs. LeapMux Desktop only. |
 | **Quake terminal position** | Account | **Top** | Sets the edge from which the Quake terminal opens. |
 | **Quake terminal size** | Account | 65% | Sets how much of the middle area the Quake terminal covers, from 20% to 100%. |
 | **Quake terminal animation** | Account | 200 ms | Sets how long it takes to open or close, from 0 to 2000 ms. |
 | **Terminal renderer** | This device | **Auto** | Chooses how the app draws terminal text: with the graphics processor (**WebGL**), or as text of the page (**DOM**). |
 
-With **See-through terminals** on, **Terminal background opacity** decides how much you see through a terminal tab. Lower it to see more, or set it to 1 to see nothing. Text with a background color of its own, such as a status line or a diff, stays solid. A web browser cannot show what is behind its window, so the setting appears only in LeapMux Desktop. On Linux, it also needs a desktop that blends windows. Wayland always does. An X11 desktop does while a compositor runs.
+With **See-through terminals** on, **Terminal background opacity** sets how much you see through a terminal tab. Lower it to see more, or set it to 1 to make the background solid. The background colors that a program gives its text, such as in a status line or a diff, stay solid. A web browser cannot show what is behind its window, so the setting appears only in LeapMux Desktop. On Linux, it appears on Wayland, and on X11 if a compositor runs when LeapMux Desktop starts. A compositor is the program that combines the windows into one picture.
 
 The [Quake terminal](/docs/workspace/terminals/) is the shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. It opens without an animation when your system asks for reduced motion.
 

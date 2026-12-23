@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
+source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -114,10 +114,13 @@ composer 是聊天下方的消息输入框。
 | --- | --- | --- | --- |
 | **Terminal font size** | 账户 | 14 px | 设置所有终端的文本大小，范围为 6 到 100 px。 |
 | **Terminal background opacity** | 账户 | 0.9 | 设置背景的不透明度，范围为 0.05 到 1。文本始终不透明。 |
+| **See-through terminals** | 账户 | 开启 | 透过终端标签页显示 LeapMux 后面的窗口和壁纸。仅限 LeapMux Desktop。 |
 | **Quake terminal position** | 账户 | **Top** | 设置 Quake 终端从哪一侧边缘打开。 |
 | **Quake terminal size** | 账户 | 65% | 设置 Quake 终端覆盖中间区域的比例，范围为 20% 到 100%。 |
 | **Quake terminal animation** | 账户 | 200 ms | 设置打开或关闭所需的时间，范围为 0 到 2000 ms。 |
 | **Terminal renderer** | 此设备 | **Auto** | 选择应用绘制终端文本的方式：使用图形处理器（**WebGL**），或作为页面文本（**DOM**）。 |
+
+开启 **See-through terminals** 后，**Terminal background opacity** 决定终端标签页的透明程度。调低该值可以看到更多后面的内容，设为 1 则背景完全不透明。程序为文本设置的背景色始终不透明，例如状态行或差异中的背景色。Web 浏览器无法显示其窗口后面的内容，因此该设置仅在 LeapMux Desktop 中显示。在 Linux 上，使用 Wayland 时会显示该设置；使用 X11 时，只有合成器在 LeapMux Desktop 启动时已在运行，才会显示。合成器是将各个窗口合成为一个画面的程序。
 
 [Quake 终端](/docs/workspace/terminals/)是可以用 ``⌃` `` / ``Ctrl+` `` 在任意标签页上方打开和关闭的 shell。如果系统要求减弱动态效果，它打开时不显示动画。
 
