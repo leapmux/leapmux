@@ -344,20 +344,6 @@ func TestIsProviderCommand(t *testing.T) {
 	}
 }
 
-func TestCallingAgentsColumnRoundTrip(t *testing.T) {
-	t.Parallel()
-	for _, agents := range [][]channel.CallingAgent{nil, {claudeAgent("a")}, {claudeAgent("a"), codexAgent("b")}} {
-		got, err := decodeCallingAgents(encodeCallingAgents(agents))
-		require.NoError(t, err)
-		assert.ElementsMatch(t, agents, got)
-	}
-	got, err := decodeCallingAgents("")
-	require.NoError(t, err)
-	assert.Empty(t, got)
-	_, err = decodeCallingAgents("{")
-	assert.Error(t, err)
-}
-
 // spawnRecorder records the agents that each launched process acts for.
 type spawnRecorder struct {
 	fakeRemoteIPC
@@ -436,9 +422,7 @@ func TestTheControlTokenStatesTheAgentsThatOpenedTheTab(t *testing.T) {
 	for id, want := range map[string][]channel.CallingAgent{ofAgent: openers, ofUser: nil} {
 		row, err := svc.Queries.GetTerminalForRestart(t.Context(), id)
 		require.NoError(t, err)
-		stored, err := decodeCallingAgents(row.OpenedByAgents)
-		require.NoError(t, err)
-		assert.ElementsMatch(t, want, stored)
+		assert.ElementsMatch(t, want, row.OpenedByAgents)
 	}
 }
 
@@ -454,7 +438,7 @@ func TestARelaunchedAgentKeepsTheAgentsOfItsToken(t *testing.T) {
 	openers := []channel.CallingAgent{codexAgent("nearest"), claudeAgent("farther")}
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: "agent-1", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, WorkingDir: t.TempDir(),
-		OpenedByAgents: encodeCallingAgents(openers),
+		OpenedByAgents: openers,
 	}))
 	relaunch := func() []string {
 		t.Helper()
@@ -513,7 +497,7 @@ func TestARestartWithACommandActsForTheAgentThatChoseTheCommand(t *testing.T) {
 			defer drainAllInFlight(svc)
 			require.NoError(t, svc.Queries.UpsertTerminal(t.Context(), db.UpsertTerminalParams{
 				ID: "terminal-1", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), Cols: 80, Rows: 25, Screen: []byte{},
-				OpenedByAgents: encodeCallingAgents(tc.openers),
+				OpenedByAgents: tc.openers,
 			}))
 			testutil.RegisterTerminalCleanup(t, svc.Terminals, "terminal-1")
 			restart := func(caller channel.Caller, request *leapmuxv1.RestartTerminalRequest) []channel.CallingAgent {
@@ -527,19 +511,46 @@ func TestARestartWithACommandActsForTheAgentThatChoseTheCommand(t *testing.T) {
 				return ipc.terminals["terminal-1"]
 			}
 
-			// The rendering compares the order also, and it is equal for an empty list and nil.
-			assert.Equal(t, encodeCallingAgents(tc.want),
-				encodeCallingAgents(restart(tc.caller, &leapmuxv1.RestartTerminalRequest{InitialCommand: tc.command})))
+			// An empty list and nil are equal here.
+			agents := func(got []channel.CallingAgent) []channel.CallingAgent {
+				return append([]channel.CallingAgent{}, got...)
+			}
+			assert.Equal(t, agents(tc.want), agents(restart(tc.caller, &leapmuxv1.RestartTerminalRequest{InitialCommand: tc.command})))
 
 			// The row keeps the openers alone, so the next shell without a command is
 			// free of the agent that chose this command.
 			row, err := svc.Queries.GetTerminalForRestart(t.Context(), "terminal-1")
 			require.NoError(t, err)
-			assert.Equal(t, encodeCallingAgents(tc.openers), row.OpenedByAgents)
+			assert.Equal(t, agents(tc.openers), agents(row.OpenedByAgents))
 			next := restart(tabCaller("terminal-of-user"), &leapmuxv1.RestartTerminalRequest{
 				ReplaceShellInstanceId: listOneTerminal(t, d, "terminal-1").GetShellInstanceId(),
 			})
-			assert.Equal(t, encodeCallingAgents(tc.openers), encodeCallingAgents(next))
+			assert.Equal(t, agents(tc.openers), agents(next))
 		})
+	}
+}
+
+// The column holds a JSON array and nothing else, so a tab of the user has one form.
+func TestTheOpenersOfATabRoundTripThroughTheRow(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	for id, openers := range map[string][]channel.CallingAgent{
+		"of-the-user": nil, "of-an-agent": {claudeAgent("a")}, "of-two": {codexAgent("a"), claudeAgent("b")},
+	} {
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID: id, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, OpenedByAgents: openers,
+		}))
+		row, err := svc.Queries.GetAgentByID(t.Context(), id)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, openers, row.OpenedByAgents)
+		spawner := ""
+		if len(openers) > 0 {
+			spawner = openers[0].ID
+		}
+		assert.Equal(t, spawner, row.SpawnedByAgentID)
+	}
+	for _, stored := range []string{"", "{", "{}", "null"} {
+		_, err := svc.DB.ExecContext(t.Context(), `UPDATE agents SET opened_by_agents = ? WHERE id = 'of-the-user'`, stored)
+		assert.Error(t, err, "%q", stored)
 	}
 }

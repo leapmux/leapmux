@@ -1123,13 +1123,11 @@ func TestListAgents_SpawnedByAgentIds(t *testing.T) {
 
 	createRoot := func(id, spawnedBy string) {
 		t.Helper()
-		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-			ID:               id,
-			WorkingDir:       workingDir,
-			Title:            id,
-			AgentProvider:    provider,
-			SpawnedByAgentID: spawnedBy,
-		}))
+		params := db.CreateAgentParams{ID: id, WorkingDir: workingDir, Title: id, AgentProvider: provider}
+		if spawnedBy != "" {
+			params.OpenedByAgents = channel.CallingAgents{claudeAgent(spawnedBy)}
+		}
+		require.NoError(t, svc.Queries.CreateAgent(ctx, params))
 	}
 	createChild := func(id, parentID string) {
 		t.Helper()

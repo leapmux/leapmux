@@ -2,7 +2,7 @@
 -- title_auto_generated column. The caller answers it from the request, because
 -- only the client knows whether the user kept the suggestion it pre-filled.
 -- name: CreateAgent :exec
-INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, spawned_by_agent_id, forked_from_agent_id, opened_by_agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, forked_from_agent_id, opened_by_agents) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetAgentDirectories :execrows
 UPDATE agents SET scratch_id = ?, additional_dirs = ? WHERE id = ?;

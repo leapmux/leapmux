@@ -153,10 +153,7 @@ func (svc *Service) mintAgentControlResource(opts agent.Options, phase string, r
 		if err != nil {
 			return nil, nil, fmt.Errorf("read the agent of a control token: %w", err)
 		}
-		info, err := agentSpawnInfo(row)
-		if err != nil {
-			return nil, nil, err
-		}
+		info := agentSpawnInfo(row)
 		info.UserID, info.WorkerID = owner, registration.workerID
 		info.WorkingDir, info.ControlLaunchID = opts.WorkingDir, launchID
 		if opts.ResumeOutput != nil {

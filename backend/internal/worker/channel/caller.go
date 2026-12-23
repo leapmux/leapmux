@@ -2,6 +2,8 @@ package channel
 
 import (
 	"context"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -134,11 +136,36 @@ func (c Caller) withSource(source *leapmuxv1.CallSource) (Caller, error) {
 	return c, nil
 }
 
-// CallingAgent is one agent that a call acts for; see Caller.Agents. The Worker
-// also stores it, as JSON, with each tab that such a call opens.
+// CallingAgent is one agent that a call acts for; see Caller.Agents.
 type CallingAgent struct {
 	ID       string                  `json:"id"`
 	Provider leapmuxv1.AgentProvider `json:"provider"`
+}
+
+// CallingAgents is the form of Caller.Agents that the Worker stores with each tab that
+// such a call opens: a JSON array in the columns opened_by_agents.
+type CallingAgents []CallingAgent
+
+// Value renders the agents. No agent is an empty array, which is the one form of a tab
+// that the user opened.
+func (a CallingAgents) Value() (driver.Value, error) {
+	if len(a) == 0 {
+		return "[]", nil
+	}
+	raw, err := json.Marshal([]CallingAgent(a))
+	return string(raw), err
+}
+
+// Scan reads the agents.
+func (a *CallingAgents) Scan(stored any) error {
+	text, ok := stored.(string)
+	if !ok {
+		return fmt.Errorf("read the agents that opened a tab: the column holds a %T", stored)
+	}
+	if err := json.Unmarshal([]byte(text), (*[]CallingAgent)(a)); err != nil {
+		return fmt.Errorf("read the agents that opened a tab: %w", err)
+	}
+	return nil
 }
 
 // CallSourceOf states a tab and the agents that it acts for, for a call that is

@@ -59,6 +59,14 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "AgentProvider"
+          - column: "agents.opened_by_agents"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/channel"
+              type: "CallingAgents"
+          - column: "terminals.opened_by_agents"
+            go_type:
+              import: "github.com/leapmux/leapmux/internal/worker/channel"
+              type: "CallingAgents"
           - column: "provider_option_catalogs.agent_provider"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

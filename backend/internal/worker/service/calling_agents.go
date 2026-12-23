@@ -1,8 +1,6 @@
 package service
 
 import (
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -41,45 +39,15 @@ import (
 //   - The local socket of solo mode. A program of the same operating system account
 //     can connect to it without a sign-in, and is then an administrator.
 
-// encodeCallingAgents renders agents for the column opened_by_agents.
-func encodeCallingAgents(agents []channel.CallingAgent) string {
-	if len(agents) == 0 {
-		return "[]"
-	}
-	raw, err := json.Marshal(agents)
-	if err != nil {
-		// A string and an integer always encode.
-		panic(fmt.Sprintf("encode the calling agents: %v", err))
-	}
-	return string(raw)
-}
-
-// decodeCallingAgents reads the column opened_by_agents. An empty column is a row
-// that no agent opened.
-func decodeCallingAgents(stored string) ([]channel.CallingAgent, error) {
-	if stored == "" {
-		return nil, nil
-	}
-	var agents []channel.CallingAgent
-	if err := json.Unmarshal([]byte(stored), &agents); err != nil {
-		return nil, fmt.Errorf("decode the agents that opened a tab: %w", err)
-	}
-	return agents, nil
-}
-
 // agentSpawnInfo returns what the control token of an agent takes from its row: the tab,
 // the provider, and the agents that its process acts for, which are the agent itself and
 // the agents that opened it. The caller fills in the fields of the launch.
-func agentSpawnInfo(row db.Agent) (AgentSpawnInfo, error) {
-	openers, err := decodeCallingAgents(row.OpenedByAgents)
-	if err != nil {
-		return AgentSpawnInfo{}, err
-	}
+func agentSpawnInfo(row db.Agent) AgentSpawnInfo {
 	return AgentSpawnInfo{
 		TabID:         row.ID,
 		AgentProvider: agentlabels.CLIAlias(row.AgentProvider),
-		Agents:        append([]channel.CallingAgent{{ID: row.ID, Provider: row.AgentProvider}}, openers...),
-	}, nil
+		Agents:        append([]channel.CallingAgent{{ID: row.ID, Provider: row.AgentProvider}}, row.OpenedByAgents...),
+	}
 }
 
 // restartedShellAgents returns the agents that the shell of a restarted terminal acts

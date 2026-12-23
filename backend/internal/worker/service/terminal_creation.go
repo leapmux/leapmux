@@ -234,7 +234,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 			Cols:           int64(cols),
 			Rows:           int64(rows),
 			Screen:         []byte{},
-			OpenedByAgents: encodeCallingAgents(caller.Agents),
+			OpenedByAgents: caller.Agents,
 		}
 		var persistErr error
 		if op == nil {

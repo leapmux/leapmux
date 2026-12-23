@@ -90,13 +90,16 @@ CREATE TABLE agents (
     -- another agent tab. Deliberately carries no foreign key and no ON DELETE
     -- CASCADE so cross-Worker spawns work and purging the origin never deletes
     -- the spawned or forked agent.
-    spawned_by_agent_id  TEXT NOT NULL DEFAULT '',
+    -- spawned_by_agent_id is the first agent of opened_by_agents, or '' for an agent
+    -- that the user opened. It serves the index below.
+    spawned_by_agent_id  TEXT NOT NULL GENERATED ALWAYS AS (coalesce(json_extract(opened_by_agents, '$[0].id'), '')) VIRTUAL,
     forked_from_agent_id TEXT NOT NULL DEFAULT '',
     -- The agents that opened this one, as a JSON array of {id, provider}, the
-    -- nearest first: spawned_by_agent_id, then the agent that opened that one,
-    -- and so on. The list never changes. It is stored whole, because an agent of
-    -- another Worker has no row here. See channel.Caller.Agents.
-    opened_by_agents TEXT NOT NULL DEFAULT '[]',
+    -- nearest first, then the agent that opened that one, and so on. The list never
+    -- changes. It is stored whole, because an agent of another Worker has no row
+    -- here. See channel.Caller.Agents.
+    opened_by_agents TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(opened_by_agents) AND json_type(opened_by_agents) = 'array'),
     session_start_seq INTEGER NOT NULL DEFAULT 0,
     -- Per-agent monotonic message-seq high-water mark. Message seqs are allocated as
     -- (message_seq_hwm + 1) rather than (MAX(live seq) + 1), so a deleted tail seq is
@@ -673,7 +676,8 @@ CREATE TABLE terminals (
     startup_error TEXT NOT NULL DEFAULT '',
     workspace_archived INTEGER NOT NULL DEFAULT 0,
     -- The agents that opened this terminal; see agents.opened_by_agents.
-    opened_by_agents TEXT NOT NULL DEFAULT '[]',
+    opened_by_agents TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(opened_by_agents) AND json_type(opened_by_agents) = 'array'),
     created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     closed_at     DATETIME
 );

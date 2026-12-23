@@ -368,14 +368,6 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInvalidArgument(sender, err.Error())
 				return
 			}
-			// The row keeps its openers, whoever asks for the restart (see
-			// restartedShellAgents).
-			openers, err := decodeCallingAgents(dbTerm.OpenedByAgents)
-			if err != nil {
-				slog.Error("failed to restart a terminal", "terminal_id", terminalID, "error", err)
-				sendInternalError(sender, "failed to read the terminal")
-				return
-			}
 
 			// Seed STARTING without git status — the goroutine fetches and
 			// re-broadcasts with branch/origin once it lands. Mirrors
@@ -443,7 +435,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				WorkerID:   svc.WorkerID,
 				TabID:      terminalID,
 				WorkingDir: dbTerm.WorkingDir,
-				Agents:     restartedShellAgents(caller, command, openers),
+				Agents:     restartedShellAgents(caller, command, dbTerm.OpenedByAgents),
 			}
 			restartOpts := terminal.Options{
 				ID:                terminalID,

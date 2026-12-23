@@ -238,10 +238,6 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	if hasInitialInput {
 		initialSender = spawner
 	}
-	var spawnedByAgentID string
-	if spawner != nil {
-		spawnedByAgentID = spawner.TabID
-	}
 
 	// Through the PROVIDER, because a resume handle is not one shape.
 	// Claude, Codex and the ACP providers issue an opaque token, and
@@ -540,8 +536,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			AgentProvider:         agentProvider,
 			Resumed:               resumed,
 			SelectedFileSessionID: selectedFileSessionID,
-			SpawnedByAgentID:      spawnedByAgentID,
-			OpenedByAgents:        encodeCallingAgents(caller.Agents),
+			OpenedByAgents:        caller.Agents,
 		}
 		if forkPrep != nil {
 			if err := svc.createAgentRecordForForkUsing(ctx, q, params, forkPrep.source); err != nil {
@@ -721,10 +716,7 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	remoteEnvs, _, ipcErr := svc.spawnControlIPC(string(tabKindAgent), row.ID, "", func(tabID string, cleanup func()) bool {
 		return svc.agentCleanups.registerResource(tabID, controlIPCResource{cleanup: cleanup, launchID: launchID})
 	}, func() ([]string, func(), error) {
-		info, err := agentSpawnInfo(row)
-		if err != nil {
-			return nil, nil, err
-		}
+		info := agentSpawnInfo(row)
 		info.UserID, info.WorkerID = op.caller.UserID, svc.WorkerID
 		info.WorkingDir, info.ControlLaunchID = runtime.Startup.Plan.PlannedWorkingDir, launchID
 		return svc.ControlIPC.AgentSpawning(info)
