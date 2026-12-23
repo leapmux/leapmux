@@ -258,8 +258,11 @@ This category changes the keys of the commands in LeapMux. See [Keyboard Shortcu
 | Setting | Applies to | Default | What it does |
 | --- | --- | --- | --- |
 | **Debug logging** | Account | Off | Writes detailed messages to the console of the browser or of LeapMux Desktop. |
+| **When you log out** | This device | **Ask** | Asks, keeps, or deletes your unsent messages, closed tabs, titles, and usage numbers when you log out. |
 | **Trusted Worker keys** | This device | Empty | Lists the machines whose keys this device trusts, with the SHA-256 value of each key. |
 | **Reset all browser overrides** | This device | None | Removes your overrides on this device, and returns the settings of this browser or app to their defaults. |
+
+**When you log out** appears only where you sign in, so not in LeapMux Desktop in solo mode. The checkbox **Don't ask again** in the **Log Out** dialog changes it too. [Encryption and Data](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) lists what LeapMux deletes and what stays.
 
 Remove a key from **Trusted Worker keys** only when you know why it changed. See [Your Machines (Workers)](/docs/machines/workers/).
 

@@ -31,7 +31,9 @@ In solo mode, **Preferences → Account** shows only **Password** and **Sessions
 
 In LeapMux Desktop, click **Sign In with Your Browser**. Your web browser opens for the sign-in, and then you return to the app.
 
-You stay signed in as long as you use LeapMux at least once in 7 days. The administrator of the Hub can change this time. To sign out, open the **Menu** button (☰) and choose **Log Out**. You can also [sign out another device](#sign-out-another-device).
+You stay signed in as long as you use LeapMux at least once in 7 days. The administrator of the Hub can change this time. You can also [sign out another device](#sign-out-another-device).
+
+To sign out, open the **Menu** button (☰) and choose **Log Out…**. LeapMux asks whether to [delete your data from this browser](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) too, which is useful on a shared computer. An unsent message exists only in this browser, so the deletion loses it.
 
 ### Create an account
 

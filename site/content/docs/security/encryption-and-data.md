@@ -73,7 +73,22 @@ Your web browser and LeapMux Desktop keep data so that the app opens fast. This 
 | Titles of tabs, closed tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
-When your session ends or another account signs in, LeapMux deletes only the messages and the code that you viewed. It deletes the other entries after their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer. Before you give a shared computer to another person, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
+When your session ends or another account signs in, LeapMux deletes the messages and the code that you viewed. The other entries stay until their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer.
+
+### Delete the data when you log out
+
+When you choose **Log Out…**, LeapMux asks what happens to the data that stays. Turn on **Also delete this data from this browser** before you leave a shared computer. In LeapMux Desktop, the checkbox is **Also delete this data from this app**.
+
+- **What LeapMux deletes:** every entry of your account in the table, except the last row. You cannot get an unsent message back.
+- **What stays:** the keys of your Workers, because they protect your next connection, and the settings of this browser. A change to your pinned checkouts that the Hub did not confirm stays too. The data of other accounts and of other Hubs does not change.
+- **Your other tabs:** every open tab of the same account in this browser signs out and deletes its data too.
+- **If the deletion fails:** LeapMux signs you out all the same, and a message says that the data is still there.
+
+With **Don't ask again**, LeapMux applies your choice to every later sign-out on this device. To change it, open **Preferences → Advanced → When you log out**.
+
+LeapMux asks only when you choose to sign out. A session that expires, or that you end from another device, deletes only the messages and the code that you viewed.
+
+To delete the keys and the settings too, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
 
 ## The key file of the Hub
 
