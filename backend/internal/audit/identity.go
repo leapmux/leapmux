@@ -90,6 +90,8 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.(*MemoryDeviceAuthorizationStore).CommitInvalidate":                       "TestMemoryDeviceAuthorizationStore_TwoPhaseInvalidateAndDelete",
 	"internal/hub/service.(*MemoryDeviceAuthorizationStore).ConsumeApprovedForUserBeforeGeneration": "TestMemoryDeviceAuthorizationStore_ConsumeApprovedForUserBeforeGeneration",
 	"internal/hub/webauthn.(*SessionStore).DeleteByUserBeforeGeneration":                            "TestSessionStore_DeleteByUserBeforeGeneration",
+	// Only the account that started a step-up may end it.
+	"internal/hub/webauthn.(*Service).FinishElevation": "TestFinishElevation_RefusesAnotherCallerAndABlankOne",
 
 	// ---- hub/layout: grant polarity ----
 

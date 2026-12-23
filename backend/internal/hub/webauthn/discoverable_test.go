@@ -197,6 +197,27 @@ func TestFinishElevation_RefusesThePasskeyOfAnotherAccount(t *testing.T) {
 	require.ErrorIs(t, err, ErrAssertionRejected)
 }
 
+// Only the account that started a step-up can end it, also with an answer that is valid
+// for that account. A caller without an ID must not count as the owner either.
+func TestFinishElevation_RefusesAnotherCallerAndABlankOne(t *testing.T) {
+	t.Parallel()
+	svc, st, _ := newMigratedWebAuthnService(t)
+	alice, mallory := seedUser(t, st), seedUser(t, st)
+	key := registerPasskey(t, svc, st, alice)
+	registerPasskey(t, svc, st, mallory)
+	for name, caller := range map[string]string{"another account": mallory, "no account": ""} {
+		sessionID, options, err := svc.BeginElevation(t.Context(), alice, testRP.Origin)
+		require.NoError(t, err)
+		_, err = svc.FinishElevation(t.Context(), caller, sessionID, key.answer(t, options))
+		require.ErrorIs(t, err, ErrCeremonyInvalid, name)
+	}
+
+	sessionID, options, err := svc.BeginElevation(t.Context(), alice, testRP.Origin)
+	require.NoError(t, err)
+	_, err = svc.FinishElevation(t.Context(), alice, sessionID, key.answer(t, options))
+	require.NoError(t, err, "the owner of the ceremony ends it")
+}
+
 // loginReadStore records the reads of a sign-in, and fails them with err when it is set.
 type loginReadStore struct {
 	store.Store
