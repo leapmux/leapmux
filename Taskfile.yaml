@@ -1116,6 +1116,11 @@ tasks:
         - frontend/node_modules/macos-alias/build/Release/volume.node
     generates: *outputs_prepare_dmg_tools
     status: *artifact_status
+    env:
+      # Node's NODE_MODULE macro casts the function that registers a module, and clang warns about that cast.
+      # Do not patch macos-alias to avoid the macro. Bun installs that package on macOS only,
+      # and singletonInstalls.test.ts requires that every patched package is installed.
+      CXXFLAGS: -Wno-cast-function-type
     cmds:
       - *forget_artifacts
       # frontend/bun.lock locks node-gyp, so the release build resolves no tool from the network.

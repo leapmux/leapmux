@@ -1,3 +1,4 @@
+import type { RolldownConfig } from 'nitro/types'
 import { createRequire } from 'node:module'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -77,6 +78,20 @@ export default defineConfig({
         // builds green with no index.html, and the hub then has no page to
         // serve for any route.
         failOnError: true,
+      },
+      hooks: {
+        // Nitro splits the packages of its prerender server with a chunk group
+        // that has no `debugName`, and Rolldown prints a warning for it. An
+        // option cannot set the name, because Nitro puts its own groups first.
+        // `inlineDynamicImports` removes the group, but the prerender then fails
+        // with status 503.
+        'rollup:before': (_nitro, config: RolldownConfig) => {
+          const splitting = config.output?.codeSplitting
+          if (typeof splitting === 'object') {
+            for (const group of splitting.groups ?? [])
+              group.debugName ??= 'nitro-packages'
+          }
+        },
       },
       // spautil serves precompressed .br and .gz siblings when present and
       // falls back to uncompressed files otherwise. Skip expensive Brotli/gzip
