@@ -56,8 +56,8 @@ type registrationApproval struct {
 }
 
 // RegistrationApprovals holds the machines that wait for a person to approve them.
-// It keeps them in memory only: a restart of the Hub ends each wait, and the machine
-// then asks again.
+// It keeps them in memory only. A restart of the Hub ends each wait: the command on the
+// machine then fails, and its user must run it again to get a new code.
 type RegistrationApprovals struct {
 	clock quartz.Clock
 	// url returns the address of the app that opens the approval of a code.

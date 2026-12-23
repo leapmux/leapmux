@@ -33,12 +33,12 @@ func expectedVerificationBody(formattedCode, link, hubURL string) string {
 
 func expectedRegistrationBody(command, hubURL string) string {
 	var b strings.Builder
-	b.WriteString("Here's the worker registration command you asked LeapMux to send.\n\n")
-	b.WriteString("1. Run it on the machine where the worker should run:\n\n    ")
+	b.WriteString("Here's the Worker registration command you asked LeapMux to send.\n\n")
+	b.WriteString("1. Run it on the machine where the Worker should run:\n\n    ")
 	b.WriteString(command)
 	b.WriteString("\n\n")
 	b.WriteString("2. The command prints a code. Approve the code in LeapMux.\n\n")
-	b.WriteString("3. Start the worker:\n\n    leapmux daemon worker start\n\n")
+	b.WriteString("3. Start the Worker:\n\n    leapmux daemon worker start\n\n")
 	b.WriteString(verificationFooterTrailingSpace + "\n")
 	b.WriteString("This is an automated message from your LeapMux hub at " + hubURL + ".\n")
 	b.WriteString("Please do not reply.\n")
@@ -176,15 +176,15 @@ func ExampleRenderer_RegistrationInstructions() {
 	// Output:
 	// [LeapMux] Your worker registration command
 	//
-	// Here's the worker registration command you asked LeapMux to send.
+	// Here's the Worker registration command you asked LeapMux to send.
 	//
-	// 1. Run it on the machine where the worker should run:
+	// 1. Run it on the machine where the Worker should run:
 	//
 	//     leapmux daemon worker register --hub 'https://hub.example.com'
 	//
 	// 2. The command prints a code. Approve the code in LeapMux.
 	//
-	// 3. Start the worker:
+	// 3. Start the Worker:
 	//
 	//     leapmux daemon worker start
 	//
@@ -222,6 +222,7 @@ func ExampleRenderer_WorkerRegisteredEmail() {
 
 // A Worker on the Hub's own machine has no address to show.
 func TestRenderer_WorkerRegisteredEmailOmitsAnUnknownAddress(t *testing.T) {
+	t.Parallel()
 	body := mail.Renderer{}.WorkerRegisteredEmail("bob@example.test", "worker-1", "").Body
 	if strings.Contains(body, "IP address") || !strings.Contains(body, "    Worker ID: worker-1\n\nIf this was you") {
 		t.Errorf("unexpected body: %q", body)

@@ -267,12 +267,22 @@ func markNothingToRecover(ctx context.Context, err error) {
 // 48 random characters.
 const minRegistrationKeyLength = 40
 
+// registrationKeyOf returns the registration key that the caller presents as its bearer
+// credential.
+func registrationKeyOf(ctx context.Context) (string, error) {
+	key, ok := auth.BearerToken(serverCallInfo(ctx).RequestHeader().Get("Authorization"))
+	if !ok {
+		return "", connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	}
+	return key, nil
+}
+
 // RequestRegistrationApproval gives the caller a code for the registration key that it
 // generated. The key admits nothing until a user approves the code.
 func (s *WorkerConnectorService) RequestRegistrationApproval(ctx context.Context, _ *leapmuxv1.RequestRegistrationApprovalRequest) (*leapmuxv1.RequestRegistrationApprovalResponse, error) {
-	regKey, ok := auth.BearerToken(serverCallInfo(ctx).RequestHeader().Get("Authorization"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if len(regKey) < minRegistrationKeyLength {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "the registration key must have at least %d characters", minRegistrationKeyLength)
@@ -295,9 +305,9 @@ func (s *WorkerConnectorService) RequestRegistrationApproval(ctx context.Context
 
 // PollRegistrationApproval tells the holder of a registration key what a user decided.
 func (s *WorkerConnectorService) PollRegistrationApproval(ctx context.Context, _ *leapmuxv1.PollRegistrationApprovalRequest) (*leapmuxv1.PollRegistrationApprovalResponse, error) {
-	regKey, ok := auth.BearerToken(serverCallInfo(ctx).RequestHeader().Get("Authorization"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if s.approvals == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented, "this hub approves no registrations")
@@ -330,10 +340,9 @@ func (s *WorkerConnectorService) Register(
 	req *leapmuxv1.RegisterRequest,
 ) (resp *leapmuxv1.RegisterResponse, err error) {
 	defer func() { markNothingToRecover(ctx, err) }()
-	info := serverCallInfo(ctx)
-	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	// Before the registration key is read, let alone consumed: a malformed key

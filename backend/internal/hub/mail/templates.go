@@ -130,10 +130,10 @@ func (r Renderer) VerificationEmail(to, storedCode string, ttl time.Duration) Me
 // no secret: the machine prints a code, and the user approves that code in the app.
 func (r Renderer) RegistrationInstructions(to, command string) Message {
 	body := fmt.Sprintf(
-		"Here's the worker registration command you asked LeapMux to send.\n\n"+
-			"1. Run it on the machine where the worker should run:\n\n    %s\n\n"+
+		"Here's the Worker registration command you asked LeapMux to send.\n\n"+
+			"1. Run it on the machine where the Worker should run:\n\n    %s\n\n"+
 			"2. The command prints a code. Approve the code in LeapMux.\n\n"+
-			"3. Start the worker:\n\n    leapmux daemon worker start\n\n%s",
+			"3. Start the Worker:\n\n    leapmux daemon worker start\n\n%s",
 		command,
 		r.footer(),
 	)

@@ -19,25 +19,16 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
-func bearerContext(t *testing.T, key string) context.Context {
-	t.Helper()
-	ctx, info := connect.NewClientContext(context.Background())
-	if key != "" {
-		info.RequestHeader().Set("Authorization", "Bearer "+key)
-	}
-	return ctx
-}
-
 func (e *regKeyEnv) requestApproval(t *testing.T, key string) *leapmuxv1.RequestRegistrationApprovalResponse {
 	t.Helper()
-	resp, err := e.connectorClient.RequestRegistrationApproval(bearerContext(t, key), &leapmuxv1.RequestRegistrationApprovalRequest{})
+	resp, err := e.connectorClient.RequestRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.RequestRegistrationApprovalRequest{}, key))
 	require.NoError(t, err)
 	return resp
 }
 
 func (e *regKeyEnv) approvalState(t *testing.T, key string) leapmuxv1.RegistrationApprovalState {
 	t.Helper()
-	resp, err := e.connectorClient.PollRegistrationApproval(bearerContext(t, key), &leapmuxv1.PollRegistrationApprovalRequest{})
+	resp, err := e.connectorClient.PollRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{}, key))
 	require.NoError(t, err)
 	return resp.GetState()
 }
@@ -65,7 +56,7 @@ func TestRegistrationApproval_AnApprovedMachineRegisters(t *testing.T) {
 	approve := &leapmuxv1.ApproveRegistrationRequest{UserCode: asked.GetUserCode()}
 	_, err = env.mgmtClient.ApproveRegistration(authedReq(context.Background(), approve, token))
 	require.NoError(t, err)
-	polled, err := env.connectorClient.PollRegistrationApproval(bearerContext(t, key), &leapmuxv1.PollRegistrationApprovalRequest{})
+	polled, err := env.connectorClient.PollRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{}, key))
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_APPROVED, polled.GetState())
 	assert.Equal(t, "admin", polled.GetApprovedBy())
@@ -134,19 +125,13 @@ func TestAdmittingAWorkerNeedsAProvenFactor(t *testing.T) {
 func TestRegistrationApproval_RefusesACallerWithoutAUsableKey(t *testing.T) {
 	t.Parallel()
 	env := setupRegKeyEnv(t)
-	for name, tc := range map[string]struct {
-		key  string
-		want connect.Code
-	}{
-		"no key":    {"", connect.CodeUnauthenticated},
-		"short key": {id.Generate()[:39], connect.CodeInvalidArgument},
-	} {
-		_, err := env.connectorClient.RequestRegistrationApproval(bearerContext(t, tc.key), &leapmuxv1.RequestRegistrationApprovalRequest{})
-		assert.Equal(t, tc.want, connect.CodeOf(err), name)
-	}
-	_, err := env.connectorClient.PollRegistrationApproval(bearerContext(t, ""), &leapmuxv1.PollRegistrationApprovalRequest{})
+	_, err := env.connectorClient.RequestRegistrationApproval(context.Background(), &leapmuxv1.RequestRegistrationApprovalRequest{})
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
-	_, err = env.connectorClient.PollRegistrationApproval(bearerContext(t, id.Generate()), &leapmuxv1.PollRegistrationApprovalRequest{})
+	_, err = env.connectorClient.RequestRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.RequestRegistrationApprovalRequest{}, id.Generate()[:39]))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	_, err = env.connectorClient.PollRegistrationApproval(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{})
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+	_, err = env.connectorClient.PollRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{}, id.Generate()))
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
@@ -252,9 +237,9 @@ func TestRegister_EmailsTheOwnerAlsoWhenTheClientDrops(t *testing.T) {
 func TestRegistrationApproval_AConnectorWithoutTheList(t *testing.T) {
 	t.Parallel()
 	env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{withoutApprovals: true})
-	_, err := env.connectorClient.RequestRegistrationApproval(bearerContext(t, id.Generate()), &leapmuxv1.RequestRegistrationApprovalRequest{})
+	_, err := env.connectorClient.RequestRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.RequestRegistrationApprovalRequest{}, id.Generate()))
 	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
-	_, err = env.connectorClient.PollRegistrationApproval(bearerContext(t, id.Generate()), &leapmuxv1.PollRegistrationApprovalRequest{})
+	_, err = env.connectorClient.PollRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.PollRegistrationApprovalRequest{}, id.Generate()))
 	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
 }
 
@@ -305,7 +290,7 @@ func TestRegistrationApproval_LimitsTheRequestsOfOneAddress(t *testing.T) {
 	for range limits.MaxAttempts {
 		env.requestApproval(t, key)
 	}
-	_, err := env.connectorClient.RequestRegistrationApproval(bearerContext(t, key), &leapmuxv1.RequestRegistrationApprovalRequest{})
+	_, err := env.connectorClient.RequestRegistrationApproval(bearerReq(context.Background(), &leapmuxv1.RequestRegistrationApprovalRequest{}, key))
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 	assert.Equal(t, leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_PENDING, env.approvalState(t, key),
 		"a machine that already waits must still read its decision")
