@@ -77,7 +77,12 @@ export function deriveWire(w) {
   const maxPlaintextPerChunkBytes = maxFramePlaintextBytes - w.framing.correlationIdBytes
   const maxReassembledMessageSizeBytes = w.maxMessageSizeBytes + w.innerEnvelopeHeadroomBytes
   const sessionKeyHardCeilingMs = w.sessionKey.maxAgeMs + w.sessionKey.hardCeilingOverrunMs
-  return { maxFramePlaintextBytes, maxPlaintextPerChunkBytes, maxReassembledMessageSizeBytes, sessionKeyHardCeilingMs }
+  return {
+    maxFramePlaintextBytes,
+    maxPlaintextPerChunkBytes,
+    maxReassembledMessageSizeBytes,
+    sessionKeyHardCeilingMs,
+  }
 }
 
 /** JSON key -> the Go name channelwire already exports. */
