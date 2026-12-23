@@ -318,11 +318,12 @@ func TestDefaultCLIFlagsCarryTheBindBootstrapFlags(t *testing.T) {
 
 // TestDefaultExtraFlagsCarryWorkerScopedKnobs pins that solo's extra flags are the
 // worker-scoped settings the embedded worker needs. max-incomplete-chunked is the
-// load-bearing case: it is NOT a hub setting (the Hub's chunk-count cap is
-// unreachable -- channelmgr admits one in-flight sequence per channel+direction),
-// so solo is the only place it can be tuned for the embedded worker. If it ever
-// drops out of this list again, `leapmux solo run --max-incomplete-chunked=N`
-// starts failing with "unknown flag" while the docs still advertise it.
+// load-bearing case: it is NOT a hub setting (the Hub relays each chunk without
+// reassembling it, and cannot see which message a chunk belongs to, so it has no
+// number of messages to limit), so solo is the only place it can be tuned for the
+// embedded worker. If it ever drops out of this list again,
+// `leapmux solo run --max-incomplete-chunked=N` starts failing with "unknown flag"
+// while the docs still advertise it.
 func TestDefaultExtraFlagsCarryWorkerScopedKnobs(t *testing.T) {
 	t.Parallel()
 

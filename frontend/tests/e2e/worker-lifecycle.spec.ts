@@ -477,7 +477,7 @@ test('verifies a natural Worker exit before acceptance arrives', setupFixtureReq
       if (!frame.ok)
         return
       const envelope = fromBinary(ChannelMessageSchema, frame.payload)
-      if (envelope.flags & ChannelMessageFlags.CLOSE)
+      if (envelope.flags === ChannelMessageFlags.CLOSE)
         retired.add(envelope.channelId)
     })
   })

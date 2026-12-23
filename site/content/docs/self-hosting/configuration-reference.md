@@ -224,7 +224,7 @@ These options control the browser of the browser tabs. [Browser Support on a Wor
 | `api_timeout` | `--api-timeout` | `10s` | Hub setting `timeouts` | The longest wait for the answer of an agent to one request. `0` means the default. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Yes | How many agents start at the same time after a restart of the Worker. `0` means 4, or the number of CPUs when that is lower. |
 | `max_message_size` | `--max-message-size` | `0` | Hub setting `max_message_size_bytes` | The largest message in bytes, from `65511` to `67108864`. `0` means 16 MiB. The lower value of the Hub and the Worker applies. |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Yes | How many large messages one channel can receive in parts at the same time. `0` means 4. The Hub sends only one at a time, so you do not need to change it. |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Yes | How many large messages one channel can receive in parts at the same time. `0` means 4. LeapMux sends only one at a time, so you do not need to change it. |
 
 ### Worker SQLite options
 

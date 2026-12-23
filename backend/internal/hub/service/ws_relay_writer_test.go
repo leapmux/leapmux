@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,36 +15,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
 )
 
-// markedCiphertext returns n bytes that start with id, or 8 bytes for a smaller n.
-// Nobody can read the correlation id of a frame without its key, so a test tells
-// the frames apart with this mark.
-func markedCiphertext(id uint64, n int) []byte {
-	return append(binary.BigEndian.AppendUint64(nil, id), make([]byte, max(n-8, 0))...)
-}
-
-// markOf returns the id that markedCiphertext wrote.
-func markOf(msg *leapmuxv1.ChannelMessage) uint64 {
-	return binary.BigEndian.Uint64(msg.GetCiphertext())
-}
-
 func relayTestFrame(id uint64) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:  "ch-1",
-		Ciphertext: markedCiphertext(id, 0),
-	}
+	return relayFrameOfSize(id, 0)
 }
 
 func relayFrameOfSize(id uint64, n int) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:  "ch-1",
-		Ciphertext: markedCiphertext(id, n),
-	}
+	return channelwiretest.MarkedFrame("ch-1", id, n)
 }
 
 // ignoreShedChannel is the shed handler of a test that never sheds a channel.
@@ -466,7 +448,7 @@ func TestRelayWriter_PreservesFrameOrder(t *testing.T) {
 	for i := 0; i < frames; i++ {
 		select {
 		case got := <-received:
-			require.Equal(t, uint64(i), markOf(got), "frames must arrive in enqueue order")
+			require.Equal(t, uint64(i), channelwiretest.MarkOf(got), "frames must arrive in enqueue order")
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d of %d frames arrived", i, frames)
 		}
@@ -606,7 +588,7 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 		gate:             gate,
 	})
 	reply := func(id uint64) *leapmuxv1.ChannelMessage {
-		return &leapmuxv1.ChannelMessage{ChannelId: "ch-2", Ciphertext: markedCiphertext(id, 0)}
+		return channelwiretest.MarkedFrame("ch-2", id, 0)
 	}
 
 	// The drain takes the first frame and waits at the gate, so every later
@@ -645,8 +627,8 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 		case msg := <-received:
 			switch msg.GetChannelId() {
 			case "ch-2":
-				replies = append(replies, markOf(msg))
-				done = markOf(msg) == after
+				replies = append(replies, channelwiretest.MarkOf(msg))
+				done = channelwiretest.MarkOf(msg) == after
 			case "ch-1":
 				require.True(t, channelwire.IsCloseNotification(msg),
 					"no data frame of the shed channel may reach the frontend")

@@ -93,6 +93,7 @@ func awaitInBubble(t *testing.T, hub *approvalHub, check func(t *testing.T, run 
 }
 
 func TestAwaitApproval_ReturnsTheKeyThatTheUserApproved(t *testing.T) {
+	t.Parallel()
 	unreachable := connect.NewError(connect.CodeUnavailable, "hub restarts")
 	hub := &approvalHub{
 		requests: []error{unreachable, nil},
@@ -110,6 +111,7 @@ func TestAwaitApproval_ReturnsTheKeyThatTheUserApproved(t *testing.T) {
 }
 
 func TestAwaitApproval_EndsWithoutAKey(t *testing.T) {
+	t.Parallel()
 	unreachable := connect.NewError(connect.CodeUnavailable, "hub is gone")
 	refused := connect.NewError(connect.CodePermissionDenied, "a proxy refused")
 	for name, tc := range map[string]struct {
@@ -134,6 +136,7 @@ func TestAwaitApproval_EndsWithoutAKey(t *testing.T) {
 }
 
 func TestAwaitApproval_TheHubGivesNoCode(t *testing.T) {
+	t.Parallel()
 	for _, code := range []connect.Code{connect.CodeResourceExhausted, connect.CodeUnimplemented, connect.CodeInvalidArgument} {
 		t.Run(code.String(), func(t *testing.T) {
 			hub := &approvalHub{requests: []error{connect.NewError(code, "refused")}}
@@ -156,6 +159,7 @@ func TestAwaitApproval_TheHubGivesNoCode(t *testing.T) {
 }
 
 func TestAwaitApproval_ACancelledWaitEndsAtOnce(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		start := time.Now()

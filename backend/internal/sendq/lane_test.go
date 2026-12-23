@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
@@ -33,7 +34,7 @@ func laneFrame(lane string, id uint64) *leapmuxv1.ChannelMessage {
 }
 
 func laneFrameOfSize(lane string, id uint64, ciphertext int) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{ChannelId: lane, Ciphertext: markedCiphertext(id, ciphertext)}
+	return channelwiretest.MarkedFrame(lane, id, ciphertext)
 }
 
 // laneShed is one OnLaneShed call.
@@ -116,7 +117,7 @@ func drainLanes(w *Writer[*leapmuxv1.ChannelMessage]) []string {
 		if !ok {
 			return order
 		}
-		order = append(order, fmt.Sprintf("%s/%d", msg.GetChannelId(), markOf(msg)))
+		order = append(order, fmt.Sprintf("%s/%d", msg.GetChannelId(), channelwiretest.MarkOf(msg)))
 	}
 }
 
@@ -333,7 +334,7 @@ func TestWriterLaneShedNeverRemovesControlFrames(t *testing.T) {
 	cfg.Write = func(_ context.Context, msg *leapmuxv1.ChannelMessage) error {
 		mu.Lock()
 		defer mu.Unlock()
-		written = append(written, fmt.Sprintf("%s/%d", msg.GetChannelId(), markOf(msg)))
+		written = append(written, fmt.Sprintf("%s/%d", msg.GetChannelId(), channelwiretest.MarkOf(msg)))
 		return nil
 	}
 	w := newWriter(context.Background(), cfg)

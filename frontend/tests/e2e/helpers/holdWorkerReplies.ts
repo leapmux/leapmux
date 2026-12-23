@@ -93,19 +93,15 @@ export async function holdWorkerReplies(page: Page) {
   }
 }
 
-// Keep integer correlation IDs exact even when a log line exceeds JS number precision.
+// The channel of each request of `method` that the Worker logged after `from`.
 export function requests(output: ServerOutput, from: number, method: string) {
   return output.since(from).split('\n').flatMap((line) => {
     if (!line.includes('received inner RPC request') || !line.includes(`/${method}`))
       return []
     const channel = /channel_id"?[:=]\s*"?([\w-]+)/.exec(line)?.[1]
-    const correlation = /correlation_id"?[:=]\s*"?(\d+)/.exec(line)?.[1]
-    return channel && correlation
+    return channel
       ? [
-          {
-            channel,
-            correlation: BigInt(correlation),
-          },
+          { channel },
         ]
       : []
   })

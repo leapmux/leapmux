@@ -20,7 +20,7 @@ import (
 //   - The frame permit covers one chunk's encryption and write.
 //     The Noise nonce is implicit, so ciphertext order must match wire order.
 //   - The chunked permit covers a complete message with multiple chunks.
-//     The hub admits one such sequence per channel and direction.
+//     The hub counts one such sequence per channel and direction.
 //     Another ID's single-chunk message can overtake this message.
 //
 // The worker and tunnel senders share this mechanism. Browser sends need no

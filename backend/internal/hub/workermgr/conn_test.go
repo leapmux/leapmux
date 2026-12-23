@@ -2,7 +2,6 @@ package workermgr
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -118,23 +118,11 @@ func TestConnOverBudgetWithoutAChannelFencesAndCancels(t *testing.T) {
 // channel.
 func ignoreChannelShed(string) {}
 
-// markedCiphertext returns n bytes that start with id, or 8 bytes for a smaller n.
-// Nobody can read the correlation id of a frame without its key, so a test tells
-// the frames apart with this mark.
-func markedCiphertext(id uint64, n int) []byte {
-	return append(binary.BigEndian.AppendUint64(nil, id), make([]byte, max(n-8, 0))...)
-}
-
-// markOf returns the id that markedCiphertext wrote.
-func markOf(msg *leapmuxv1.ChannelMessage) uint64 {
-	return binary.BigEndian.Uint64(msg.GetCiphertext())
-}
-
 // channelFrame is a data frame of channelID with n bytes of ciphertext.
 func channelFrame(channelID string, id uint64, n int) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: channelID, Ciphertext: markedCiphertext(id, n)},
+			ChannelMessage: channelwiretest.MarkedFrame(channelID, id, n),
 		},
 	}
 }
@@ -505,7 +493,7 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 		Write: func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
 			<-gate
 			mu.Lock()
-			wrote = append(wrote, int(markOf(msg.GetChannelMessage())))
+			wrote = append(wrote, int(channelwiretest.MarkOf(msg.GetChannelMessage())))
 			mu.Unlock()
 			return nil
 		},
@@ -927,7 +915,7 @@ func TestSendPumpRePanicsConcurrentDrain(t *testing.T) {
 func channelMsg(id uint64) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{Ciphertext: markedCiphertext(id, 0)},
+			ChannelMessage: channelwiretest.MarkedFrame("", id, 0),
 		},
 	}
 }

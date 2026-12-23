@@ -1684,11 +1684,11 @@ func shouldWarnNonLoopback(cfg Config, exposed bool) bool {
 // because they are not hub settings and must not appear on `leapmux hub`.
 //
 // max-incomplete-chunked is here rather than in the hub's flag table because the
-// Hub has no chunk-count cap to tune: channelmgr's interleaving guard admits only
-// ONE in-flight chunked sequence per channel+direction, which is strictly stronger
-// than any count cap. The cap is real on the WORKER (channel.NewManager -> the
-// reassembly budget in session.go), which is what this forwards to. Do not "restore"
-// it as a hub flag -- it would be dead there.
+// Hub has no number of chunked messages to limit: it relays each chunk and
+// reassembles nothing, and it cannot see which message a chunk belongs to. The cap
+// is real on the WORKER, which reassembles (channel.NewManager -> the reassembly
+// budget in session.go), and that is what this forwards to. Do not "restore" it as
+// a hub flag -- it would be dead there.
 func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 	flags := []hubconfig.ExtraFlagDef{
 		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (post-quantum)", workerconfig.DefaultEncryptionMode),

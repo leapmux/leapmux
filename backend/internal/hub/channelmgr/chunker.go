@@ -23,10 +23,17 @@ const (
 // ciphertext, which also holds the auth tag and the correlation id.
 //
 // The Hub does not see which message a chunk belongs to, because the correlation
-// id is inside the ciphertext. It needs no id: a sender completes one chunked
-// message before it starts the next one on the same channel and direction (see
-// channelwire.SendGate). A sender that mixes two of them only gets the size of
-// both counted together, and the endpoint that decrypts the chunks refuses them.
+// id is inside the ciphertext. So it counts the chunks up to a LAST frame as one
+// message, separately for each channel and direction. That is exact for every
+// LeapMux sender: it completes one chunked message before it starts the next one
+// on the same channel and direction (see channelwire.SendGate).
+//
+// A peer that mixes chunked messages on purpose can pass this count, because the
+// LAST frame of one message also ends the count of another. Only the receiver
+// stops such a peer, because it decrypts the chunks and sees their ids. It limits
+// the size of each message, and it buffers at most
+// contracts.DefaultMaxIncompleteChunked incomplete ones. A Worker can configure
+// that number.
 type chunkTracker struct {
 	mu sync.Mutex
 	// defaultReassembledMax is the hub-configured reassembled-message
@@ -48,9 +55,10 @@ type chunkTracker struct {
 // reassembled-message ceiling. Per-channel ceilings are applied later via
 // SetChannelMax after open negotiation.
 //
-// There is no cap on the NUMBER of messages in progress, because there is at most
-// one per channel and direction. The Worker's and tunnel's reassembly caps, which
-// share contracts.DefaultMaxIncompleteChunked, protect the ends that decrypt.
+// There is no cap on the NUMBER of messages in progress, because the tracker
+// counts one per channel and direction and cannot see whether there are more. The
+// Worker's and tunnel's reassembly caps, which share
+// contracts.DefaultMaxIncompleteChunked, protect the ends that decrypt.
 func newChunkTracker(defaultReassembledMax int) *chunkTracker {
 	return &chunkTracker{
 		defaultReassembledMax: defaultReassembledMax,

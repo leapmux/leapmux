@@ -2,7 +2,6 @@ package sendq
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
@@ -31,30 +31,12 @@ const (
 	testShortWriteTimeout = 500 * time.Millisecond
 )
 
-// markedCiphertext returns n bytes that start with id, or 8 bytes for a smaller n.
-// Nobody can read the correlation id of a frame without its key, so a test tells
-// the frames apart with this mark.
-func markedCiphertext(id uint64, n int) []byte {
-	return append(binary.BigEndian.AppendUint64(nil, id), make([]byte, max(n-8, 0))...)
-}
-
-// markOf returns the id that markedCiphertext wrote.
-func markOf(msg *leapmuxv1.ChannelMessage) uint64 {
-	return binary.BigEndian.Uint64(msg.GetCiphertext())
-}
-
 func testFrame(id uint64) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:  "ch-1",
-		Ciphertext: markedCiphertext(id, 0),
-	}
+	return testFrameOfSize(id, 0)
 }
 
 func testFrameOfSize(id uint64, n int) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:  "ch-1",
-		Ciphertext: markedCiphertext(id, n),
-	}
+	return channelwiretest.MarkedFrame("ch-1", id, n)
 }
 
 func frameSize(msg *leapmuxv1.ChannelMessage) int {
@@ -191,7 +173,7 @@ func TestWriterIdleConnectionIsNotTreatedAsStalled(t *testing.T) {
 
 	select {
 	case got := <-received:
-		assert.Equal(t, uint64(1), markOf(got),
+		assert.Equal(t, uint64(1), channelwiretest.MarkOf(got),
 			"the frame after an idle gap must be delivered")
 	case <-time.After(5 * time.Second):
 		t.Fatal("an idle connection was torn down instead of delivering its next frame")
@@ -247,7 +229,7 @@ func TestWriterPreservesFrameOrder(t *testing.T) {
 	for i := 0; i < frames; i++ {
 		select {
 		case got := <-received:
-			require.Equal(t, uint64(i), markOf(got), "frames must arrive in enqueue order")
+			require.Equal(t, uint64(i), channelwiretest.MarkOf(got), "frames must arrive in enqueue order")
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d of %d frames arrived", i, frames)
 		}
@@ -945,7 +927,7 @@ func TestWriterDrainWritesFIFOAndReturnsNilWhenEmpty(t *testing.T) {
 	var got []uint64
 	w := NewUnstarted(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(_ context.Context, m *leapmuxv1.ChannelMessage) error {
-			got = append(got, markOf(m))
+			got = append(got, channelwiretest.MarkOf(m))
 			return nil
 		},
 		Size: frameSize, MaxBytes: testMaxBytes, FrameOverhead: testFrameOverhead,

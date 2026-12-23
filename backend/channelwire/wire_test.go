@@ -359,6 +359,7 @@ func TestSealChannelMessageSealsInOneBuffer(t *testing.T) {
 }
 
 func TestChannelMessagePlaintextStartsWithTheCorrelationID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		id      uint64
 		chunk   string

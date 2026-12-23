@@ -120,6 +120,7 @@ func TestChunkTracker_PerChannelMax(t *testing.T) {
 }
 
 func TestTrack_CompleteMessageLeavesNoState(t *testing.T) {
+	t.Parallel()
 	ct := newChunkTracker(testMaxMessageSize)
 	require.NoError(t, ct.Track("ch1", dirFe2w, flagSingle, frameOf(100)))
 	assert.Empty(t, ct.inProgress)
@@ -128,6 +129,7 @@ func TestTrack_CompleteMessageLeavesNoState(t *testing.T) {
 // The Hub counts the chunk bytes and not the correlation id or the tag of each
 // frame, so a message of exactly the limit passes in any number of chunks.
 func TestTrack_ChunkedMessageUpToTheLimit(t *testing.T) {
+	t.Parallel()
 	ct := newChunkTracker(500)
 	for i := range 4 {
 		require.NoError(t, ct.Track("ch1", dirFe2w, flagMore, frameOf(100)))
@@ -140,6 +142,7 @@ func TestTrack_ChunkedMessageUpToTheLimit(t *testing.T) {
 }
 
 func TestTrack_ChunkedMessageAboveTheLimit(t *testing.T) {
+	t.Parallel()
 	for _, flags := range []leapmuxv1.ChannelMessageFlags{flagMore, flagLast} {
 		t.Run(flags.String(), func(t *testing.T) {
 			ct := newChunkTracker(500)
@@ -153,9 +156,10 @@ func TestTrack_ChunkedMessageAboveTheLimit(t *testing.T) {
 }
 
 // Another message of one frame can overtake a chunked one. The Hub must not take it
-// for the last chunk, or a peer could send any amount of data in MORE frames with
-// a small message between them.
+// for the last chunk, or an ordinary small message would reset the count of the
+// chunked one.
 func TestTrack_ACompleteMessageDoesNotEndAChunkedOne(t *testing.T) {
+	t.Parallel()
 	ct := newChunkTracker(500)
 	require.NoError(t, ct.Track("ch1", dirFe2w, flagMore, frameOf(400)))
 	require.NoError(t, ct.Track("ch1", dirFe2w, flagSingle, frameOf(400)))
@@ -165,7 +169,29 @@ func TestTrack_ACompleteMessageDoesNotEndAChunkedOne(t *testing.T) {
 	require.ErrorContains(t, ct.Track("ch1", dirFe2w, flagMore, frameOf(101)), "exceeds max size")
 }
 
+// The Hub cannot tell two chunked messages of one channel and direction apart, so
+// they share one count, and the LAST frame of either one ends it. A peer that mixes
+// them on purpose passes the limit here. The receiver sees the correlation ids: it
+// limits each message, and the number of incomplete ones.
+func TestTrack_MixedChunkedMessagesShareOneCount(t *testing.T) {
+	t.Parallel()
+	ct := newChunkTracker(500)
+	require.NoError(t, ct.Track("ch1", dirFe2w, flagMore, frameOf(400)))
+	require.ErrorContains(t, ct.Track("ch1", dirFe2w, flagMore, frameOf(101)), "exceeds max size")
+
+	for _, frame := range []struct {
+		flags leapmuxv1.ChannelMessageFlags
+		size  int
+	}{{flagMore, 400}, {flagLast, 50}, {flagMore, 400}} {
+		require.NoError(t, ct.Track("ch1", dirFe2w, frame.flags, frameOf(frame.size)))
+	}
+	size, ok := ct.inProgressSize("ch1", dirFe2w)
+	require.True(t, ok)
+	assert.Equal(t, 400, size, "the last chunk of one message ends the count of both")
+}
+
 func TestTrack_RefusesOutOfSpecFlags(t *testing.T) {
+	t.Parallel()
 	ct := newChunkTracker(testMaxMessageSize)
 	require.ErrorContains(t, ct.Track("ch1", dirFe2w, flagLast, frameOf(1)), "no chunk started")
 	for _, flags := range []leapmuxv1.ChannelMessageFlags{leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_CLOSE, 9, -1} {
@@ -175,6 +201,7 @@ func TestTrack_RefusesOutOfSpecFlags(t *testing.T) {
 }
 
 func TestTrack_ChunkCiphertextLimit(t *testing.T) {
+	t.Parallel()
 	ct := newChunkTracker(testMaxMessageSize)
 	for _, flags := range []leapmuxv1.ChannelMessageFlags{flagSingle, flagMore, flagLast} {
 		require.NoError(t, ct.Track("ch1", dirFe2w, flagMore, maxChunkCiphertext))
@@ -189,6 +216,7 @@ func TestTrack_ChunkCiphertextLimit(t *testing.T) {
 
 // Each channel and each direction counts its own message.
 func TestTrack_ChannelsAndDirectionsAreSeparate(t *testing.T) {
+	t.Parallel()
 	ct := newChunkTracker(500)
 	for _, key := range [][2]string{{"ch1", "fe2w"}, {"ch1", "w2fe"}, {"ch2", "fe2w"}} {
 		require.NoError(t, ct.Track(key[0], key[1], flagMore, frameOf(400)))
