@@ -313,13 +313,22 @@ test.describe('Terminal', () => {
     const viewport = activeXterm(page).locator('.xterm-viewport')
     const viewportBackground = await viewport.evaluate(el => getComputedStyle(el).backgroundColor)
     expect(viewportBackground).toBe('rgba(0, 0, 0, 0)')
-    expect(await activeXterm(page).evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+    // xterm paints its theme here: the RGB of the palette at zero alpha.
+    expect(await activeXterm(page).evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/^rgba\(\d+, \d+, \d+, 0\)$/)
 
     const view = page.locator('[data-testid="tile"] [data-testid="terminal-view"]').first()
     expect(await view.evaluate(el => getComputedStyle(el).getPropertyValue('--terminal-opacity').trim())).toBe('90%')
     const painted = await view.evaluate(el => getComputedStyle(el).backgroundColor)
     expect(painted).not.toBe('rgba(0, 0, 0, 0)')
     expect(painted).not.toBe('rgb(0, 0, 0)')
+
+    // The gutter beside the scrollbar shows no line of its own.
+    const paintedRulerPixels = await activeXterm(page).locator('.xterm-decoration-overview-ruler').evaluate((el) => {
+      const canvas = el as HTMLCanvasElement
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+      return data.filter((_, i) => i % 4 === 3).filter(alpha => alpha > 0).length
+    })
+    expect(paintedRulerPixels).toBe(0)
   })
 
   test('applies terminal background opacity to tiled and see-through floating terminals', async ({ page, leapmuxServer }) => {
@@ -680,6 +689,71 @@ test.describe('Terminal', () => {
     // Shortly: catch-up / live bytes for what ran while hidden.
     await waitForTerminalText(page, 'HIDDEN_OUTPUT')
   })
+
+  // The query pair is the one that termenv sends, which `gh` uses: the
+  // background color, then the cursor position. The shell sends it here and
+  // reads no reply, like a program that gave up. A late reply then reaches the
+  // prompt as typed text: `11;rgb:0000/0000/00001;1R`.
+  test('sends no reply to a query that a hidden terminal printed', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    void authenticatedWorkspace
+    const terminalId = await openTerminalViaUI(page)
+    await waitForTerminalReady(page)
+    const agentTab = agentTabs(page).first()
+    const terminalTab = terminalTabs(page).first()
+
+    await typeInTerminal(page, String.raw`sleep 2; printf '\033]11;?\033\\\033[6n'; echo QUERY_""SENT`)
+    await agentTab.click()
+    await expect(agentTab).toHaveAttribute('aria-selected', 'true')
+    const channel = await getTestChannel(leapmuxServer.hubUrl, leapmuxServer.adminToken)
+    await retryUntilPass(async () => {
+      const { terminals } = await channel.callWorker(
+        leapmuxServer.workerId,
+        WorkerTerminalService.method.listTerminals,
+        {
+          tabIds: [terminalId],
+        },
+      )
+      expect(new TextDecoder().decode(terminals[0]?.screen)).toContain('QUERY_SENT')
+    })
+    // The hidden xterm has not received the query, so the catch-up carries it.
+    expect(await page.evaluate(id => (window as any).__getTerminalTextById(id) as string, terminalId)).not.toContain('QUERY_SENT')
+
+    await terminalTab.click()
+    await waitForTerminalText(page, 'QUERY_SENT')
+    // The shell runs this command only when no reply precedes it on the line.
+    await typeInTerminal(page, 'echo AFTER_""SWITCH')
+    await waitForTerminalText(page, 'AFTER_SWITCH')
+    const sent = await page.evaluate(() => (window as any).__getActiveTerminalInputLog() as string)
+    expect(sent).not.toContain('rgb:')
+    expect(sent).not.toMatch(/\d+;\d+R/)
+    expect(await getTerminalText(page)).not.toContain('rgb:')
+  })
+
+  test('tells a program the light background and paints inverse text in it', async ({ page, leapmuxServer }) => {
+    await openAppAs(page, leapmuxServer.adminToken)
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'terminalTheme', { name: 'catppuccin', mode: 'light' })
+    // The DOM renderer paints each run of cells as an element with its own color.
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'terminalRenderer', 'canvas')
+    await page.reload()
+    await createAndReopenEmptyWorkspace(page, 'Terminal light background')
+    const launcher = await openTerminalLauncher(page)
+    await setWorkingDir(page, leapmuxServer.dataDir)
+    await launcher.getByTestId('launch-terminal').click()
+    await waitForTerminalReady(page)
+
+    const background = await page.locator('[data-testid="tile"] [data-testid="terminal-view"]').first().evaluate(el => getComputedStyle(el).getPropertyValue('--terminal-background').trim())
+    expect(background).toMatch(/^#[0-9a-f]{6}$/i)
+    const channels = background.slice(1).match(/../g)!
+
+    await typeInTerminal(page, String.raw`printf '\033[7mINVERSE_%s\033[0m\n' TEXT`)
+    const inverse = activeXterm(page).locator('.xterm-rows span', { hasText: /^INVERSE_TEXT$/ })
+    await expect(inverse).toHaveCSS('color', `rgb(${channels.map(channel => Number.parseInt(channel, 16)).join(', ')})`)
+
+    await typeInTerminal(page, String.raw`printf '\033]11;?\033\\'`)
+    await expect.poll(() => page.evaluate(() => (window as any).__getActiveTerminalInputLog() as string))
+      .toContain(`\x1B]11;rgb:${channels.map(channel => channel.repeat(2)).join('/')}\x1B\\`)
+  })
+
   /**
    * The sidebar tree's rename used to patch the local metadata and stop there:
    * it called `renameAgent` for an agent and NOTHING for a terminal, so a

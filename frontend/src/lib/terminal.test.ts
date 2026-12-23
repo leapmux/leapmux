@@ -3,15 +3,15 @@ import type { Terminal } from '@xterm/xterm'
 import type { Mock } from 'vitest'
 import type { CopyTextOptions } from './clipboard'
 import type { UntrustedLinkConfirmRequest } from './untrustedLinks'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { contrast } from '~/styles/colorMath'
-import { ALL_VARIANTS, resolveVariant, themeById } from '~/styles/themes'
+import { ALL_VARIANTS, resolveVariant, themeById, THEMES } from '~/styles/themes'
 import { flush } from '~/test-support/async'
 import { stubDocumentFonts } from '~/test-support/documentFonts'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from './browserStorage'
-import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent, terminalThemeFor } from './terminal'
+import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent, terminalThemeFor } from './terminal'
 
 // The clipboard is mocked for the whole file, because the only thing here that
 // reaches it is copy-on-select, and its contract is the ARGUMENTS it passes.
@@ -28,8 +28,8 @@ vi.mock('~/api/platformBridge', async importOriginal => ({
   openExternalUrl,
 }))
 
-// xterm.js requires a DOM element for open(), but we can still test
-// the suppressInput mechanism without rendering.
+// xterm.js requires a DOM element for open(), but most of what this module does
+// needs no rendering.
 
 let matchMedia: ReturnType<typeof stubMatchMedia>
 
@@ -64,10 +64,7 @@ describe('createTerminalInstance', () => {
     document.body.appendChild(container)
     instance.terminal.open(container)
     const sent: string[] = []
-    instance.terminal.onData((data) => {
-      if (!instance.suppressInput)
-        sent.push(data)
-    })
+    onTerminalInput(instance, data => sent.push(data))
     const write = (data: string) => new Promise<void>(resolve => instance.terminal.write(data, resolve))
     const dispatchKey = (type: 'keydown' | 'keyup', init: KeyboardEventInit & { keyCode?: number }) => instance.terminal.textarea!.dispatchEvent(
       new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true }),
@@ -85,9 +82,9 @@ describe('createTerminalInstance', () => {
     }
   }
 
-  it('initializes suppressInput to false', () => {
+  it('starts outside a replay', () => {
     const instance = createTerminalInstance()
-    expect(instance.suppressInput).toBe(false)
+    expect(instance.replaying).toBe(false)
     instance.dispose()
   })
 
@@ -242,7 +239,7 @@ describe('createTerminalInstance', () => {
     }
   })
 
-  it('suppresses keyboard input until the last queued snapshot parses', async () => {
+  it('sends keyboard input while queued snapshots parse, and answers none of their queries', async () => {
     const { instance, dispatchKey, dispose, sent } = openedKeyboardTerminal()
     const pressEnter = () => dispatchKey('keydown', { key: 'Enter', code: 'Enter', keyCode: 13 })
     try {
@@ -268,7 +265,11 @@ describe('createTerminalInstance', () => {
         inputDuringReplay.beforeFirstParse = sent.splice(0)
       })
 
-      expect(inputDuringReplay).toEqual({ beforeFirstParse: [], betweenSnapshots: [] })
+      expect(inputDuringReplay).toEqual({
+        beforeFirstParse: ['\r'],
+        betweenSnapshots: ['\r'],
+      })
+      // The device attributes query of either snapshot gets no reply.
       expect(sent).toEqual([])
       expect(instance.lastParsedOffset).toBe(10)
       pressEnter()
@@ -302,6 +303,7 @@ describe('applyTerminalData delta overlap', () => {
       data: new TextEncoder().encode('abc'),
       endOffset: 13,
       currentOffset: 10,
+      replayed: false,
     })
     expect(new TextDecoder().decode(writes[0])).toBe('abc')
     expect(out).toBe(13)
@@ -320,6 +322,7 @@ describe('applyTerminalData delta overlap', () => {
       data: new TextEncoder().encode('abcde'),
       endOffset: 15,
       currentOffset: 12,
+      replayed: false,
     })
     expect(new TextDecoder().decode(writes[0])).toBe('cde')
     expect(out).toBe(15)
@@ -335,6 +338,7 @@ describe('applyTerminalData delta overlap', () => {
       data: new TextEncoder().encode('abcd'),
       endOffset: 14,
       currentOffset: 20,
+      replayed: false,
       onParsed: () => {
         parsed++
       },
@@ -358,6 +362,7 @@ describe('applyTerminalData delta overlap', () => {
       data: new TextEncoder().encode('abc'),
       endOffset: 13,
       currentOffset: 10,
+      replayed: false,
     })
     expect(out).toBe(13)
     expect(instance.lastParsedOffset).toBeUndefined()
@@ -396,6 +401,7 @@ describe('applyTerminalData delta overlap', () => {
         kind: 'delta',
         data: bytes('stale'),
         currentOffset: 5,
+        replayed: false,
         endOffset: 10,
       })
       snapshot()
@@ -403,12 +409,13 @@ describe('applyTerminalData delta overlap', () => {
         kind: 'delta',
         data: bytes(' live'),
         currentOffset: 5,
+        replayed: false,
         endOffset: 10,
       })
       await new Promise<void>(resolve => instance.terminal.write('', resolve))
       expect(instance.terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('saved live')
       expect(instance.lastParsedOffset).toBe(10)
-      expect(instance.suppressInput).toBe(false)
+      expect(instance.replaying).toBe(false)
       expect(parsed).toEqual([5, 5])
     }
     finally {
@@ -421,10 +428,15 @@ describe('applyTerminalData delta overlap', () => {
     try {
       const encode = (value: string) => new TextEncoder().encode(value)
       const screen = encode('output\r\n[Worker disconnected - Press Enter to restart or Ctrl+D to close]\r\n')
-      const earlier = vi.fn(() => [instance.suppressInput, instance.lastParsedOffset])
+      const earlier = vi.fn(() => [instance.replaying, instance.lastParsedOffset])
       const prior = { data: screen, endOffset: screen.length, onParsed: earlier }
       applyTerminalData(instance, kind === 'delta'
-        ? { ...prior, kind, currentOffset: 0 }
+        ? {
+            ...prior,
+            kind,
+            currentOffset: 0,
+            replayed: false,
+          }
         : { ...prior, kind })
       applyTerminalData(instance, { kind: 'snapshot', data: screen, endOffset: screen.length })
       const next = encode('next')
@@ -432,6 +444,7 @@ describe('applyTerminalData delta overlap', () => {
         kind: 'delta',
         data: next,
         currentOffset: screen.length,
+        replayed: false,
         endOffset: screen.length + next.length,
       })
       await new Promise<void>(resolve => instance.terminal.write('', resolve))
@@ -439,13 +452,107 @@ describe('applyTerminalData delta overlap', () => {
       const lines = Array.from({ length: buffer.length }, (_, index) => buffer.getLine(index)?.translateToString(true))
       expect(lines.filter(Boolean)).toEqual(['output', '[Worker disconnected - Press Enter to restart or Ctrl+D to close]', 'next'])
       // The previous screen still owns its parsed offset until the queued reset runs.
-      expect(earlier).toHaveReturnedWith([true, screen.length])
-      expect(instance.suppressInput).toBe(false)
+      expect(earlier).toHaveReturnedWith([false, screen.length])
+      expect(instance.replaying).toBe(false)
       expect(instance.lastParsedOffset).toBe(screen.length + next.length)
     }
     finally {
       instance.dispose()
     }
+  })
+
+  // The queries that termenv sends, which `gh` and other Go programs use: the
+  // background color, then the cursor position. A program waits a few seconds
+  // for the replies, so nobody reads a reply to replayed output, and the shell
+  // prints it at its prompt.
+  const QUERIES = '\x1B]11;?\x1B\\\x1B[6n'
+
+  function openedReplayTerminal() {
+    const instance = createTerminalInstance()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    instance.terminal.open(container)
+    const sent: string[] = []
+    onTerminalInput(instance, data => sent.push(data))
+    const apply = (kind: 'snapshot' | 'replayed' | 'live', text: string) => new Promise<void>((resolve) => {
+      const data = new TextEncoder().encode(text)
+      const common = { data, endOffset: 100 + data.length, onParsed: resolve }
+      applyTerminalData(instance, kind === 'snapshot'
+        ? { ...common, kind }
+        : {
+            ...common,
+            kind: 'delta',
+            currentOffset: 100,
+            replayed: kind === 'replayed',
+          })
+    })
+    onTestFinished(() => {
+      instance.dispose()
+      container.remove()
+    })
+    return { instance, sent, apply }
+  }
+
+  it.each(['snapshot', 'replayed'] as const)('answers no query inside %s output', async (kind) => {
+    const { sent, apply } = openedReplayTerminal()
+    await apply(kind, QUERIES)
+    expect(sent).toEqual([])
+  })
+
+  it('answers a query inside live output', async () => {
+    const { sent, apply } = openedReplayTerminal()
+    await apply('live', QUERIES)
+    expect(sent).toEqual([
+      expect.stringContaining('\x1B]11;rgb:'),
+      '\x1B[1;1R',
+    ])
+  })
+
+  it.each(['snapshot', 'replayed'] as const)('answers the live output on both sides of %s output', async (kind) => {
+    // The three writes wait in one queue, so the mark must follow the parser and
+    // not the call that queued the replay.
+    const { sent, apply } = openedReplayTerminal()
+    await Promise.all([
+      apply('live', 'a\x1B[6n'),
+      apply(kind, 'b\x1B[6n'),
+      apply('live', 'c\x1B[6n'),
+    ])
+    expect(sent).toEqual([
+      '\x1B[1;2R',
+      kind === 'snapshot'
+        ? '\x1B[1;3R'
+        : '\x1B[1;4R',
+    ])
+  })
+
+  it('sends typed input during a replay and drops the replies around it', async () => {
+    const { instance, sent, apply } = openedReplayTerminal()
+    // xterm yields to the event loop between two writes of a long queue, so a
+    // keystroke can arrive after the mark and before the end of the replay.
+    // A handler that runs in the parser reaches the same state every time.
+    const typed = instance.terminal.parser.registerOscHandler(7777, () => {
+      expect(instance.replaying).toBe(true)
+      instance.terminal.input('k')
+      return true
+    })
+    await apply('replayed', '\x1B[6n\x1B]7777;\x1B\\\x1B[6n')
+    typed.dispose()
+    expect(sent).toEqual(['k'])
+  })
+
+  it('answers live output after replayed output that has nothing new', async () => {
+    const { instance, sent, apply } = openedReplayTerminal()
+    const data = new TextEncoder().encode(QUERIES)
+    applyTerminalData(instance, {
+      kind: 'delta',
+      data,
+      endOffset: 50,
+      currentOffset: 100,
+      replayed: true,
+    })
+    expect(instance.replaying).toBe(false)
+    await apply('live', '\x1B[6n')
+    expect(sent).toEqual(['\x1B[1;1R'])
   })
 
   it('treats a snapshot as authoritative regardless of the current offset', async () => {
@@ -628,9 +735,46 @@ describe('resolveTerminalTheme', () => {
 // falls back to opaque, and the theme cache would otherwise serve whichever
 // variant was built first to every caller.
 describe('a terminal whose surface owns the background', () => {
-  it('paints no background of its own', () => {
-    const theme = terminalThemeFor('default', 'dark', undefined, true)
-    expect(theme.background).toBe('#00000000')
+  it('keeps the RGB of its palette at zero alpha for every variant', () => {
+    for (const theme of THEMES) {
+      for (const { id, polarity } of theme.variants) {
+        const opaque = terminalThemeFor(theme.id, polarity, id)
+        const transparent = terminalThemeFor(theme.id, polarity, id, true)
+        expect(transparent.background, id).toBe(`${opaque.background}00`)
+      }
+    }
+  })
+
+  // xterm takes the reply from the theme that it paints with. A program that
+  // asks picks its own dark or light colors from the answer, so a fixed black
+  // gave it dark colors on a light terminal.
+  it.each(['dark', 'light'] as const)('reports the background of the %s palette to a program that asks', async (mode) => {
+    const instance = createTerminalInstance({
+      theme: terminalThemeFor('default', mode, undefined, true),
+    })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    onTestFinished(() => {
+      instance.dispose()
+      container.remove()
+    })
+    instance.terminal.open(container)
+    const sent: string[] = []
+    instance.terminal.onData(data => sent.push(data))
+    // The background alone, the background after the foreground, and the
+    // report of dark (1) or light (2).
+    await new Promise<void>(resolve => instance.terminal.write('\x1B]11;?\x1B\\\x1B]10;?;?\x1B\\\x1B[?996n', resolve))
+
+    const channels = terminalThemeFor('default', mode).background.slice(1).match(/../g)!
+    const background = `\x1B]11;rgb:${channels.map(channel => channel.repeat(2)).join('/')}\x1B\\`
+    expect(sent).toEqual([
+      background,
+      expect.stringContaining('\x1B]10;rgb:'),
+      background,
+      `\x1B[?997;${mode === 'dark'
+        ? 1
+        : 2}n`,
+    ])
   })
 
   it('states it in eight-digit hex, which is the only form xterm parses without a canvas', () => {
@@ -657,7 +801,7 @@ describe('a terminal whose surface owns the background', () => {
   it('enables allowTransparency on every terminal instance so any terminal can render on a translucent surface', () => {
     const instance = createTerminalInstance()
     expect(instance.terminal.options.allowTransparency).toBe(true)
-    expect(instance.terminal.options.theme?.background).toBe('#00000000')
+    expect(instance.terminal.options.theme?.background).toMatch(/^#[0-9a-f]{6}00$/i)
     instance.dispose()
   })
 })
@@ -674,6 +818,12 @@ describe('terminalThemeFor', () => {
 
   it('shares one entry between every name that falls back to Default', () => {
     expect(terminalThemeFor('nope', 'dark')).toBe(terminalThemeFor('default', 'dark'))
+  })
+
+  it.each([false, true])('hides the border that xterm always draws beside the scrollbar (transparent background: %s)', (transparent) => {
+    // xterm has no option that turns the left border of its overview ruler
+    // off, and the default colour is white.
+    expect(terminalThemeFor('default', 'dark', undefined, transparent).overviewRulerBorder).toBe('#00000000')
   })
 
   it('carries all sixteen ANSI slots plus the four chrome colours', () => {

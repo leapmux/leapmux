@@ -107,6 +107,9 @@ function makeMockTerminalInstance(): TerminalInstance {
     onData: vi.fn(() => ({
       dispose: () => {},
     })),
+    onUserInput: vi.fn(() => ({
+      dispose: () => {},
+    })),
     onTitleChange: vi.fn(),
     onBell: vi.fn((cb: () => void) => {
       bellHandler = cb
@@ -152,9 +155,7 @@ function makeMockTerminalInstance(): TerminalInstance {
     serializeAddon: {
       serialize: vi.fn(),
     } as any,
-    get suppressInput() {
-      return this.pendingSnapshotReplay !== undefined
-    },
+    replaying: false,
     // WebGL-ineligible so the shared pool never tries to attach a real context
     // to this mock during the on-screen effect; the acquire/release wiring is
     // still exercised and spyable.
@@ -1299,6 +1300,14 @@ describe('TerminalView IME wiring', () => {
     return { instance, onInput }
   }
 
+  /** Emit `data` as xterm does: an automatic reply, or input of the user. */
+  function emitFromXterm(instance: TerminalInstance, data: string, origin: 'reply' | 'user') {
+    const listeners = (event: unknown) => (event as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as (data?: string) => void)
+    if (origin === 'user')
+      listeners(instance.terminal.onUserInput).forEach(listener => listener())
+    listeners(instance.terminal.onData).forEach(listener => listener(data))
+  }
+
   /** The handler TerminalView passed to xterm's attachCustomKeyEventHandler. */
   function keyHandler(instance: TerminalInstance): (e: KeyboardEvent) => boolean {
     const attach = instance.terminal.attachCustomKeyEventHandler as unknown as ReturnType<typeof vi.fn>
@@ -1319,11 +1328,11 @@ describe('TerminalView IME wiring', () => {
     disposeTerminalInstance('term-ime-attach')
   })
 
-  it('logs the input the gate forwarded, and only that', async () => {
+  it('logs the input that the view sent, and only that', async () => {
     // The e2e IME specs assert against this log; it must record every path
-    // the gate lets through (keystrokes, IME commits, programmatic writes)
-    // and nothing the gate suppressed, or the doubling/loss assertions would
-    // measure the wrong thing.
+    // that sends (keystrokes, IME commits, programmatic writes) and no reply
+    // that the view dropped, or the doubling/loss assertions would measure
+    // the wrong thing.
     const onInput = vi.fn()
     const { instance } = await mount('term-ime-log', onInput)
 
@@ -1335,11 +1344,12 @@ describe('TerminalView IME wiring', () => {
     instance.sendInput!(new TextEncoder().encode('!!'))
     expect((window as any).__getActiveTerminalInputLog()).toBe('\uC548!!')
 
-    // A write mid-replay is swallowed by the gate and must stay out of the
-    // log — the log is the send-side truth, not the attempt-side.
-    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
+    // A dropped reply must stay out of the log — the log is the send-side
+    // truth, not the attempt-side.
+    instance.replaying = true
+    emitFromXterm(instance, '\x1B[1;1R', 'reply')
     commit('\uB155')
-    expect((window as any).__getActiveTerminalInputLog()).toBe('\uC548!!')
+    expect((window as any).__getActiveTerminalInputLog()).toBe('\uC548!!\uB155')
 
     disposeTerminalInstance('term-ime-log')
   })
@@ -1571,44 +1581,32 @@ describe('TerminalView IME wiring', () => {
     disposeTerminalInstance('term-ctrld-repeat')
   })
 
-  it('sends composed text through the same suppressInput gate as onData', async () => {
+  it('sends every kind of user input during a replay, and no automatic reply', async () => {
     const onInput = vi.fn()
-    const { instance } = await mount('term-ime-gate', onInput)
+    const { instance } = await mount('term-replay-input', onInput)
+    const sent = () => onInput.mock.calls.map(([id, data]) => {
+      expect(id).toBe('term-replay-input')
+      return new TextDecoder().decode(data)
+    })
+    const inputEverything = () => {
+      emitFromXterm(instance, 'k', 'user')
+      instance.terminal.textarea!.dispatchEvent(
+        new CompositionEvent('compositionend', { data: '안', bubbles: true, composed: true }),
+      )
+      // A keyboard shortcut or the e2e hook.
+      instance.sendInput!(new TextEncoder().encode('\x05'))
+      emitFromXterm(instance, '\x1B[1;1R', 'reply')
+    }
 
-    const commit = () => instance.terminal.textarea!.dispatchEvent(
-      new CompositionEvent('compositionend', { data: '안', bubbles: true, composed: true }),
-    )
+    inputEverything()
+    expect(sent()).toEqual(['k', '안', '\x05', '\x1B[1;1R'])
 
-    commit()
-    expect(onInput).toHaveBeenCalledTimes(1)
-    expect(new TextDecoder().decode(onInput.mock.calls[0]?.[1])).toBe('안')
-
-    // Snapshot replay must swallow composed input exactly as it swallows
-    // ordinary keystrokes, or a reconnect replays the user's typing at the PTY.
     onInput.mockClear()
-    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
-    commit()
-    expect(onInput).not.toHaveBeenCalled()
+    instance.replaying = true
+    inputEverything()
+    expect(sent()).toEqual(['k', '안', '\x05'])
 
-    disposeTerminalInstance('term-ime-gate')
-  })
-
-  it('suppresses programmatic sendInput on snapshot replay like a keystroke', async () => {
-    const onInput = vi.fn()
-    const { instance } = await mount('term-ime-sendgate', onInput)
-
-    // Programmatic writes (keyboard shortcuts, the e2e input hook) go through
-    // the same gate as keystrokes: a write that leaks through mid-replay
-    // interleaves with the snapshot being replayed.
-    instance.sendInput!(new TextEncoder().encode('\x01'))
-    expect(onInput).toHaveBeenCalledTimes(1)
-    expect(onInput.mock.calls[0]?.[0]).toBe('term-ime-sendgate')
-
-    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
-    instance.sendInput!(new TextEncoder().encode('\x05'))
-    expect(onInput).toHaveBeenCalledTimes(1)
-
-    disposeTerminalInstance('term-ime-sendgate')
+    disposeTerminalInstance('term-replay-input')
   })
 
   it('releases the IME layer when the instance is disposed', async () => {

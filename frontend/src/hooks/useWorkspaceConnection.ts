@@ -2,6 +2,7 @@ import type { CatchUpPhase } from './agentEvents'
 import type { WatchEventsHandle } from '~/api/workerRpc'
 import type { AgentEvent, TerminalEvent } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
+import type { TerminalDataPayload } from '~/lib/terminal'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -49,6 +50,33 @@ export interface PendingTerminalDataFrame {
   data: Uint8Array
   isSnapshot: boolean
   endOffset: bigint
+  /** Whether the frame is a catch-up frame, which replays earlier output. */
+  replayComplete: boolean
+}
+
+/** Describe a received frame to `applyTerminalData`. */
+function terminalDataPayload(
+  frame: PendingTerminalDataFrame,
+  currentOffset: number,
+  onParsed: () => void,
+): TerminalDataPayload {
+  const { data } = frame
+  const endOffset = Number(frame.endOffset)
+  return frame.isSnapshot
+    ? {
+        kind: 'snapshot',
+        data,
+        endOffset,
+        onParsed,
+      }
+    : {
+        kind: 'delta',
+        data,
+        endOffset,
+        currentOffset,
+        replayed: frame.replayComplete,
+        onParsed,
+      }
 }
 
 /**
@@ -295,20 +323,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         if (checkContent && bufferHasVisibleContent(instance.terminal))
           metadata.patch(terminalId, { contentReady: true })
       }
-      lastOffset = applyTerminalData(instance, frame.isSnapshot
-        ? {
-            kind: 'snapshot',
-            data: frame.data,
-            endOffset: Number(frame.endOffset),
-            onParsed,
-          }
-        : {
-            kind: 'delta',
-            data: frame.data,
-            endOffset: Number(frame.endOffset),
-            currentOffset: lastOffset,
-            onParsed,
-          })
+      lastOffset = applyTerminalData(instance, terminalDataPayload(frame, lastOffset, onParsed))
       if (frame.isSnapshot)
         metadata.patch(terminalId, { needsResync: false })
     }
@@ -591,7 +606,13 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
     switch (termEvent.event.case) {
       case 'data': {
-        const { data, isSnapshot, endOffset } = termEvent.event.value
+        const { data, isSnapshot, endOffset, replayComplete } = termEvent.event.value
+        const frame = {
+          data,
+          isSnapshot,
+          endOffset,
+          replayComplete,
+        }
         // Discard a frame of a terminal that left the view, because no instance can mount to read it.
         if (!view.getTerminalTab(terminalId))
           break
@@ -605,7 +626,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           // Advance lastOffset only after a live instance receives the bytes.
           // An earlier advance would skip catch-up and leave a late instance blank.
           // Request a full snapshot if the frame limit removes bytes that incremental catch-up cannot restore.
-          const evicted = enqueuePendingTerminalData(pendingTerminalData, terminalId, { data, isSnapshot, endOffset })
+          const evicted = enqueuePendingTerminalData(pendingTerminalData, terminalId, frame)
           if (evicted)
             metadata.patch(terminalId, { needsResync: true })
           break
@@ -616,20 +637,10 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           if (checkContent && bufferHasVisibleContent(instance.terminal))
             metadata.patch(terminalId, { contentReady: true })
         }
-        const newOffset = applyTerminalData(instance, isSnapshot
-          ? {
-              kind: 'snapshot',
-              data,
-              endOffset: Number(endOffset),
-              onParsed,
-            }
-          : {
-              kind: 'delta',
-              data,
-              endOffset: Number(endOffset),
-              currentOffset: metadata.get(terminalId)?.lastOffset ?? 0,
-              onParsed,
-            })
+        const newOffset = applyTerminalData(
+          instance,
+          terminalDataPayload(frame, metadata.get(terminalId)?.lastOffset ?? 0, onParsed),
+        )
         // An applied snapshot restores the buffer from the worker's ring.
         // Clear the flag that requests another full snapshot.
         metadata.patch(terminalId, {

@@ -13,7 +13,7 @@ import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
 import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
-import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
+import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -507,19 +507,17 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     if (fresh) {
       // Every input path is wired ONCE, on the mount that created the
       // instance, and each closure captures the instance directly — the
-      // instance owns its gate state (suppressInput, ime), so the module
-      // map is never a routing hop for events that belong to one instance,
-      // and a re-mount cannot mint a dead parallel gate.
+      // instance owns its input state (replaying, ime), so the module map is
+      // never a routing hop for events that belong to one instance, and a
+      // re-mount cannot mint a dead parallel path.
       const inst = instance
       const onInput = props.onInput
-      // The one gate every input path passes through — xterm's onData, the IME
-      // layer, and the programmatic `sendInput` field below — so none of them
-      // can drift apart on whether snapshot replay is in flight. A shortcut or
-      // e2e hook that writes mid-replay must be suppressed exactly like a
-      // keystroke, or its bytes interleave with the replayed snapshot.
+      // The one function every input path passes through — xterm's own data,
+      // the IME layer, and the programmatic `sendInput` field below — so the
+      // input log records each of them. It drops nothing: only xterm can
+      // answer replayed output, and `onTerminalInput` drops those replies
+      // before they reach it.
       const send = (data: Uint8Array) => {
-        if (inst.suppressInput)
-          return
         const prev = inputLogs.get(id) ?? ''
         inputLogs.set(id, (prev + utf8Decoder.decode(data)).slice(-INPUT_LOG_LIMIT))
         onInput(id, data)
@@ -527,7 +525,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       const emit = (data: string) => send(utf8Encoder.encode(data))
 
       // Programmatic writes (keyboard shortcuts via writeToFocusedTerminal,
-      // the e2e input hook) route through the same gate as keystrokes.
+      // the e2e input hook) take the same path as keystrokes.
       inst.sendInput = send
 
       // Attached on every platform: the IME rules, clipboard/OS shortcut
@@ -538,7 +536,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       inst.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) =>
         shouldTerminalHandleKeyEvent(e, inst, isMac()))
 
-      inst.terminal.onData(emit)
+      onTerminalInput(inst, emit)
 
       // Take over composed input, which xterm mishandles badly enough that CJK
       // is unusable on WebKit (see ~/lib/terminalIme). Attached after open()
@@ -783,9 +781,9 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
   // and seeding another.
   // The opaque palette supplies `--terminal-background` for the container's
   // `color-mix`, while xterm itself always receives the transparent-background
-  // variant (`#00000000`) so the container owns the configured opacity without
-  // fading terminal text. `terminalThemeFor` memoizes both, so the second
-  // resolve costs a map lookup.
+  // variant (the same RGB at zero alpha) so the container owns the configured
+  // opacity without fading terminal text. `terminalThemeFor` memoizes both, so
+  // the second resolve costs a map lookup.
   const terminalTheme = createMemo(() => resolveTerminalTheme(
     preferences.terminalTheme(),
     preferences.theme(),

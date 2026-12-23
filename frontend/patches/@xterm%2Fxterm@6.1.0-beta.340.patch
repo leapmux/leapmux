@@ -2,7 +2,7 @@ diff --git a/lib/xterm.js b/lib/xterm.js
 index 21b4941280bedb6ef4fbc395f517b0191a190c2e..7d49f88ae44153ac13b1d7952634b2d4f237f979 100644
 --- a/lib/xterm.js
 +++ b/lib/xterm.js
-@@ -2,1 +2,16 @@
+@@ -2,1 +2,23 @@
 +(() => {
 +  const Terminal = typeof module === 'object' && typeof exports === 'object'
 +    ? module.exports.Terminal
@@ -16,6 +16,13 @@ index 21b4941280bedb6ef4fbc395f517b0191a190c2e..7d49f88ae44153ac13b1d7952634b2d4
 +      this._core._charSizeService?.measure();
 +    },
 +  });
++  // LeapMux: expose the event that tells typed input from an automatic reply.
++  Object.defineProperty(Terminal.prototype, 'onUserInput', {
++    configurable: true,
++    get() {
++      return this._core.coreService.onUserInput;
++    },
++  });
 +})();
 +
  //# sourceMappingURL=xterm.js.map
@@ -24,7 +31,7 @@ diff --git a/lib/xterm.mjs b/lib/xterm.mjs
 index d7ef0a9f6d078b7111e992e1b26a5e7eafdfc6bc..d5635ebc661dd21bf2226549feb5d42759862cbe 100644
 --- a/lib/xterm.mjs
 +++ b/lib/xterm.mjs
-@@ -27,1 +27,10 @@
+@@ -27,1 +27,17 @@
 +// LeapMux: use the existing size-change event to update the renderer after a web font loads.
 +Object.defineProperty(Tn.prototype, 'refreshFontMetrics', {
 +  configurable: true,
@@ -33,13 +40,20 @@ index d7ef0a9f6d078b7111e992e1b26a5e7eafdfc6bc..d5635ebc661dd21bf2226549feb5d427
 +    this._core._charSizeService?.measure();
 +  },
 +});
++// LeapMux: expose the event that tells typed input from an automatic reply.
++Object.defineProperty(Tn.prototype, 'onUserInput', {
++  configurable: true,
++  get() {
++    return this._core.coreService.onUserInput;
++  },
++});
 +
  //# sourceMappingURL=xterm.mjs.map
 diff --git a/typings/xterm.d.ts b/typings/xterm.d.ts
 index c66a52e85ce563caa3e37f27cbddca9f1f2b4d3c..c9dc6ddf5238cd49a25c92dc9058649822726654 100644
 --- a/typings/xterm.d.ts
 +++ b/typings/xterm.d.ts
-@@ -1419,3 +1419,8 @@
+@@ -1419,3 +1419,14 @@
      clearTextureAtlas(): void;
 -
 +
@@ -47,5 +61,11 @@ index c66a52e85ce563caa3e37f27cbddca9f1f2b4d3c..c9dc6ddf5238cd49a25c92dc90586498
 +     * Remeasure cells after the current font becomes available.
 +     */
 +    refreshFontMetrics(): void;
++
++    /**
++     * Fires just before `onData` when the user produced the data. An automatic
++     * reply to a query in the output fires `onData` alone.
++     */
++    readonly onUserInput: IEvent<void>;
 +
      /**

@@ -92,16 +92,17 @@ vi.mock('~/components/terminal/TerminalView', async (importOriginal) => {
 })
 
 /** Each frame that reached an xterm instance, in arrival order. */
-const written = vi.hoisted(() => [] as { kind: string, data: number[] }[])
+const written = vi.hoisted(() => [] as { kind: string, data: number[], replayed?: boolean | undefined }[])
 
 vi.mock('~/lib/terminal', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/terminal')>()
   return {
     ...actual,
-    applyTerminalData: (_instance: unknown, payload: { kind: string, data: Uint8Array, endOffset: number }) => {
+    applyTerminalData: (_instance: unknown, payload: { kind: string, data: Uint8Array, endOffset: number, replayed?: boolean }) => {
       written.push({
         kind: payload.kind,
         data: [...payload.data],
+        replayed: payload.replayed,
       })
       return payload.endOffset
     },
@@ -371,6 +372,45 @@ describe('useWorkspaceConnection shell exit', () => {
       {
         kind: 'snapshot',
         data: [7, 8],
+      },
+    ])
+    s.dispose()
+  })
+
+  it.each(['queued before', 'delivered after'] as const)('tells a catch-up delta from live output when the frames are %s the mount', async (order) => {
+    const s = await mount()
+    const deliver = () => {
+      for (const [byte, replayComplete] of [
+        [1, true],
+        [2, false],
+      ] as const) {
+        deliverWatchEvent(terminalEvent(TERMINAL_TAB, {
+          case: 'data',
+          value: {
+            data: new Uint8Array([byte]),
+            isSnapshot: false,
+            endOffset: BigInt(byte),
+            replayComplete,
+          },
+        }))
+      }
+    }
+    if (order === 'queued before')
+      deliver()
+    mountInstance(TERMINAL_TAB)
+    if (order === 'delivered after')
+      deliver()
+
+    expect(written).toEqual([
+      {
+        kind: 'delta',
+        data: [1],
+        replayed: true,
+      },
+      {
+        kind: 'delta',
+        data: [2],
+        replayed: false,
       },
     ])
     s.dispose()

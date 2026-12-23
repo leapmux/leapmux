@@ -23,9 +23,7 @@ function makeStubInstance(): TerminalInstance & { _log: string[] } {
     serializeAddon: {
       serialize: vi.fn(() => ''),
     } as any,
-    get suppressInput() {
-      return this.pendingSnapshotReplay !== undefined
-    },
+    replaying: false,
     webglAllowed: false,
     fontsReady: Promise.resolve(),
     // webglAddon stays absent (reads undefined), matching an instance without one.
@@ -57,6 +55,7 @@ describe('applyTerminalData', () => {
       data: new TextEncoder().encode('delta'),
       endOffset: 5,
       currentOffset: 0,
+      replayed: false,
     })
 
     expect(inst._log).toEqual(['write:delta'])
@@ -74,6 +73,7 @@ describe('applyTerminalData', () => {
       data: new TextEncoder().encode('abc'),
       endOffset: 3,
       currentOffset: 0,
+      replayed: false,
     })
     applyTerminalData(inst, {
       kind: 'snapshot',
@@ -96,12 +96,14 @@ describe('applyTerminalData', () => {
       data: new TextEncoder().encode('a'),
       endOffset: 1,
       currentOffset: 0,
+      replayed: false,
     })).toBe(1)
     expect(applyTerminalData(inst, {
       kind: 'delta',
       data: new TextEncoder().encode('bc'),
       endOffset: 3,
       currentOffset: 1,
+      replayed: false,
     })).toBe(3)
   })
 
@@ -125,6 +127,7 @@ describe('applyTerminalData', () => {
       data: new TextEncoder().encode('late'),
       endOffset: 50,
       currentOffset: 100,
+      replayed: false,
     })).toBe(100)
   })
 
@@ -140,41 +143,40 @@ describe('applyTerminalData', () => {
     })).toBe(50)
   })
 
-  it('sets and clears suppressInput around snapshot writes', () => {
-    // suppressInput silences xterm's automatic replies to DA/DSR/DECRQSS
-    // queries inside the replayed bytes. It must be true while writing
-    // the snapshot and released in the write callback so live user input
-    // afterwards is delivered normally.
+  it.each([
+    [
+      'a snapshot',
+      { kind: 'snapshot' },
+      true,
+    ],
+    [
+      'a replayed delta',
+      { kind: 'delta', currentOffset: 0, replayed: true },
+      true,
+    ],
+    // The program that printed a query in live output still waits for the reply.
+    [
+      'a live delta',
+      { kind: 'delta', currentOffset: 0, replayed: false },
+      false,
+    ],
+  ] as const)('marks the instance as replaying while xterm parses %s: %s', (_name, payload, want) => {
     const inst = makeStubInstance()
-    let suppressedDuringWrite = false
-    ;(inst.terminal.write as any).mockImplementation((_data: Uint8Array, cb?: () => void) => {
-      suppressedDuringWrite = inst.suppressInput
+    let duringPayload: boolean | undefined
+    ;(inst.terminal.write as any).mockImplementation((data: Uint8Array, cb?: () => void) => {
+      if (data.byteLength > 0)
+        duringPayload = inst.replaying
       cb?.()
     })
 
     applyTerminalData(inst, {
-      kind: 'snapshot',
-      data: new TextEncoder().encode('snap'),
+      ...payload,
+      data: new TextEncoder().encode('data'),
       endOffset: 4,
     })
 
-    expect(suppressedDuringWrite).toBe(true)
-    expect(inst.suppressInput).toBe(false)
-  })
-
-  it('does not touch suppressInput on incremental writes', () => {
-    // Incremental data is live PTY output; xterm's replies to escape
-    // sequences in it ARE legitimate user-visible behavior and must
-    // reach the PTY (e.g. cursor position reports).
-    const inst = makeStubInstance()
-    applyTerminalData(inst, {
-      kind: 'delta',
-      data: new TextEncoder().encode('delta'),
-      endOffset: 5,
-      currentOffset: 0,
-    })
-
-    expect(inst.suppressInput).toBe(false)
+    expect(duringPayload).toBe(want)
+    expect(inst.replaying).toBe(false)
   })
 
   it('invokes onParsed after snapshot write completes', () => {
@@ -199,6 +201,7 @@ describe('applyTerminalData', () => {
       data: new TextEncoder().encode('delta'),
       endOffset: 5,
       currentOffset: 0,
+      replayed: false,
       onParsed,
     })
     expect(onParsed).toHaveBeenCalledTimes(1)

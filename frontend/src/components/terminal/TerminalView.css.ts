@@ -19,8 +19,8 @@ export const container = style({
   flex: 1,
   overflow: 'hidden',
   // Every terminal paints its configured background and opacity here while
-  // xterm leaves its own canvas transparent (`allowTransparency: true` and
-  // `#00000000`), so text stays fully opaque:
+  // xterm leaves its own canvas transparent (`allowTransparency: true` and a
+  // background with zero alpha), so text stays fully opaque:
   // - In a floating window or Quake panel, the surface behind this container is
   //   transparent and whatever sits underneath shows through.
   // - In a non-floating tile, `Tile`'s `.tileContent` paints the app's opaque
