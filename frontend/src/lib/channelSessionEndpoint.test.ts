@@ -6,7 +6,7 @@ import type { HybridHandshakeState } from './noise-hybrid'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_CHUNK_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS, SESSION_VERIFY_TIMEOUT_MS } from '~/generated/contracts/wire'
+import { CORRELATION_ID_BYTES, MAX_CHUNK_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS, SESSION_VERIFY_TIMEOUT_MS } from '~/generated/contracts/wire'
 import {
   ChannelMessageFlags,
   ChannelMessageSchema,
@@ -660,8 +660,10 @@ describe('createChannelSessionEndpoint inbound', () => {
     expect(event.correlationId).toBe(2)
     expect(fromBinary(InnerMessageSchema, event.plaintext).kind.case).toBe('response')
     expect(delivers[0]!.transfer).toEqual([event.plaintext.buffer])
-    expect(event.plaintext.byteOffset).toBe(0)
-    expect(event.plaintext.byteLength).toBe(event.plaintext.buffer.byteLength)
+    // The buffer of the decrypt result moves without a copy, so it still holds
+    // the correlation id before the message.
+    expect(event.plaintext.byteOffset).toBe(CORRELATION_ID_BYTES)
+    expect(event.plaintext.buffer.byteLength).toBe(CORRELATION_ID_BYTES + event.plaintext.byteLength)
   })
 
   it('keeps a tombstone after a release of a poisoned id', async () => {

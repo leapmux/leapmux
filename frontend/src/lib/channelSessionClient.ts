@@ -7,7 +7,7 @@ import type {
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { ChannelMessage, EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { assertNever } from './assertNever'
-import { ownedBytes } from './bytes'
+import { movableBytes, ownedBytes } from './bytes'
 import { ChannelError } from './channelError'
 import { channelErrorOf } from './channelSessionProtocol'
 import { formatErrorMessage } from './errors'
@@ -143,11 +143,6 @@ function terminateQuietly(port: SessionWorkerPort): void {
       error: formatErrorMessage(err),
     })
   }
-}
-
-/** Whether `view` lies on a plain ArrayBuffer, which a transfer can move. */
-function onArrayBuffer(view: Uint8Array): view is Uint8Array<ArrayBuffer> {
-  return view.buffer instanceof ArrayBuffer
 }
 
 function stoppedError(): ChannelError {
@@ -296,9 +291,7 @@ export class ChannelSessionClient {
     const worker = this.live
     if (worker === null)
       return
-    const ciphertext = onArrayBuffer(msg.ciphertext)
-      ? msg.ciphertext
-      : ownedBytes(msg.ciphertext)
+    const ciphertext = movableBytes(msg.ciphertext)
     this.post(worker, {
       type: 'inbound',
       channelId,

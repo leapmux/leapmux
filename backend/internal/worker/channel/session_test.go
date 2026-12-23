@@ -1048,10 +1048,10 @@ func TestHandleClose_WipesTransportKeysDuringAWrite(t *testing.T) {
 		t.Fatal("closing a session waited for its writer")
 	}
 
-	_, err = sess.Session.Encrypt(nil, []byte("after close"))
+	_, err = sess.Session.Encrypt(nil, nil, []byte("after close"))
 	assert.ErrorContains(t, err, "destroyed")
 	assert.True(t, IsTransportTeardown(fmt.Errorf("encrypt inner message: %w", err)))
-	ciphertext, err := initiator.Encrypt(nil, []byte("before close"))
+	ciphertext, err := initiator.Encrypt(nil, nil, []byte("before close"))
 	require.NoError(t, err)
 	_, err = sess.Session.Decrypt(nil, ciphertext)
 	assert.ErrorContains(t, err, "destroyed")

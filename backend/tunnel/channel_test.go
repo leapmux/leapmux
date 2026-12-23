@@ -144,7 +144,7 @@ func TestStartInitiatorHandshakeFinishesWithTheSelectedMode(t *testing.T) {
 	client, err := state.Finish(reply)
 	require.NoError(t, err)
 	defer client.Zero()
-	ciphertext, err := client.Encrypt(nil, []byte("ping"))
+	ciphertext, err := client.Encrypt(nil, nil, []byte("ping"))
 	require.NoError(t, err)
 	plaintext, err := worker.Decrypt(nil, ciphertext)
 	require.NoError(t, err)

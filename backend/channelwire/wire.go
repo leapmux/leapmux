@@ -234,7 +234,8 @@ func NewStreamErrorWithDetails(code int32, message string, domain leapmuxv1.RpcE
 
 // FrameSealer and FrameOpener are the halves of a Noise session that a frame needs.
 type FrameSealer interface {
-	Encrypt(ad, plaintext []byte) ([]byte, error)
+	// Encrypt appends the ciphertext to dst, under the rules of cipher.AEAD.Seal.
+	Encrypt(dst, ad, plaintext []byte) ([]byte, error)
 }
 
 type FrameOpener interface {
@@ -253,9 +254,12 @@ func FrameAssociatedData(channelID string, flags leapmuxv1.ChannelMessageFlags) 
 // SealChannelMessage encrypts the correlation ID with one chunk, and builds the
 // envelope from the same values that form the associated data.
 func SealChannelMessage(session FrameSealer, channelID string, correlationID uint64, flags leapmuxv1.ChannelMessageFlags, chunk []byte) (*leapmuxv1.ChannelMessage, error) {
-	plaintext := make([]byte, contracts.CorrelationIDBytes, contracts.CorrelationIDBytes+len(chunk))
-	binary.BigEndian.PutUint64(plaintext, correlationID)
-	ciphertext, err := session.Encrypt(FrameAssociatedData(channelID, flags), append(plaintext, chunk...))
+	// The buffer has room for the tag, so the cipher writes the ciphertext over the
+	// plaintext and allocates nothing.
+	plaintext := make([]byte, 0, contracts.CorrelationIDBytes+len(chunk)+contracts.NoiseAEADAuthTagSize)
+	plaintext = binary.BigEndian.AppendUint64(plaintext, correlationID)
+	plaintext = append(plaintext, chunk...)
+	ciphertext, err := session.Encrypt(plaintext[:0], FrameAssociatedData(channelID, flags), plaintext)
 	if err != nil {
 		return nil, err
 	}

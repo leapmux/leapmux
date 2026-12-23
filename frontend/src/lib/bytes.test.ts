@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { concatBytes, ownedBytes } from './bytes'
+import { concatBytes, movableBytes, ownedBytes } from './bytes'
 
 describe('concatBytes', () => {
   it('joins arrays in order', () => {
@@ -90,5 +90,42 @@ describe('ownedBytes', () => {
 
     expect(owned.buffer).toBeInstanceOf(ArrayBuffer)
     expect([...owned]).toEqual([4, 5])
+  })
+})
+
+describe('movableBytes', () => {
+  it('returns the same view for a subarray, with the whole buffer behind it', () => {
+    const view = new Uint8Array([1, 2, 3, 4, 5]).subarray(1, 4)
+    const movable = movableBytes(view)
+
+    expect(movable).toBe(view)
+    expect(movable.byteOffset).toBe(1)
+    expect(movable.buffer.byteLength).toBe(5)
+  })
+
+  it('returns the same view for an empty subarray', () => {
+    const view = new Uint8Array([1, 2, 3]).subarray(3)
+    expect(movableBytes(view)).toBe(view)
+  })
+
+  it('copies a view on a SharedArrayBuffer into a plain ArrayBuffer', () => {
+    const shared = new Uint8Array(new SharedArrayBuffer(4))
+    shared.set([4, 5, 6, 7])
+    const movable = movableBytes(shared.subarray(1, 3))
+
+    expect(movable.buffer).toBeInstanceOf(ArrayBuffer)
+    expect(movable.buffer.byteLength).toBe(2)
+    expect([...movable]).toEqual([5, 6])
+  })
+
+  it('keeps the bytes of the view through a transfer', () => {
+    const view = new Uint8Array([1, 2, 3, 4, 5]).subarray(1, 4)
+    const movable = movableBytes(view)
+    const received = structuredClone(movable, {
+      transfer: [movable.buffer],
+    })
+
+    expect([...received]).toEqual([2, 3, 4])
+    expect(view.byteLength).toBe(0)
   })
 })

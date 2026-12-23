@@ -1,6 +1,7 @@
 package channelwire
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -317,8 +318,45 @@ func TestFrameAssociatedData(t *testing.T) {
 // identityCipher leaves the plaintext readable, so a test sees what a frame seals.
 type identityCipher struct{}
 
-func (identityCipher) Encrypt(_, plaintext []byte) ([]byte, error)  { return plaintext, nil }
+func (identityCipher) Encrypt(dst, _, plaintext []byte) ([]byte, error) {
+	return append(dst, plaintext...), nil
+}
 func (identityCipher) Decrypt(_, ciphertext []byte) ([]byte, error) { return ciphertext, nil }
+
+// recordingSealer keeps the arguments of its last Encrypt, so a test sees the
+// memory that SealChannelMessage gives to the cipher.
+type recordingSealer struct {
+	identityCipher
+	dst, plaintext []byte
+}
+
+func (r *recordingSealer) Encrypt(dst, ad, plaintext []byte) ([]byte, error) {
+	r.dst, r.plaintext = dst, plaintext
+	return r.identityCipher.Encrypt(dst, ad, plaintext)
+}
+
+func TestSealChannelMessageSealsInOneBuffer(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int{0, 1, contracts.MaxFramePlaintext - contracts.CorrelationIDBytes} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			t.Parallel()
+			// The spare capacity holds the next chunk of the same message, as it
+			// does in SendChannelFrames.
+			message := bytes.Repeat([]byte{0xAB}, size+contracts.NoiseAEADAuthTagSize)
+			want := bytes.Clone(message)
+
+			var sealer recordingSealer
+			_, err := SealChannelMessage(&sealer, "ch", 5, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, message[:size])
+			require.NoError(t, err)
+
+			assert.Empty(t, sealer.dst)
+			require.GreaterOrEqual(t, cap(sealer.dst), len(sealer.plaintext)+contracts.NoiseAEADAuthTagSize,
+				"the cipher must not grow the buffer for the tag")
+			assert.Same(t, &sealer.plaintext[0], &sealer.dst[:1][0], "the cipher must write over the plaintext")
+			assert.Equal(t, want, message, "the message of the caller must not change")
+		})
+	}
+}
 
 func TestChannelMessagePlaintextStartsWithTheCorrelationID(t *testing.T) {
 	for _, tc := range []struct {

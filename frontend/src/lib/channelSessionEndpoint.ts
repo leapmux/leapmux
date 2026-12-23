@@ -6,7 +6,7 @@ import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { IDLE_REKEY_INTERVAL_MS } from '~/generated/contracts/wire'
 import { assertNever } from './assertNever'
-import { ownedBytes } from './bytes'
+import { movableBytes, ownedBytes } from './bytes'
 import { ChannelError } from './channelError'
 import { ChannelSession, createSessionChannel, sessionGoneError } from './channelSession'
 import { ChannelSessionInbound } from './channelSessionInbound'
@@ -100,13 +100,15 @@ export function createChannelSessionEndpoint(
   const inbound = new ChannelSessionInbound({
     session,
     postDeliver: (ch, correlationId, plaintext) => {
-      const owned = ownedBytes(plaintext)
+      // The message is the result of a decrypt or of a reassembly, and nothing
+      // reads its buffer after this.
+      const movable = movableBytes(plaintext)
       post({
         type: 'deliver',
         channelId: ch.channelId,
         correlationId,
-        plaintext: owned,
-      }, [owned.buffer])
+        plaintext: movable,
+      }, [movable.buffer])
     },
     postReassemblyFailed: (ch, correlationId, message) => {
       post({

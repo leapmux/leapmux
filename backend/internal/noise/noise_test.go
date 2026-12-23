@@ -119,7 +119,7 @@ func TestHandshakeRoundtrip(t *testing.T) {
 	// Test bidirectional encryption.
 	t.Run("initiator_to_responder", func(t *testing.T) {
 		plaintext := []byte("hello from initiator")
-		ciphertext, err := initiatorSession.Encrypt(nil, plaintext)
+		ciphertext, err := initiatorSession.Encrypt(nil, nil, plaintext)
 		require.NoError(t, err)
 		assert.NotEqual(t, plaintext, ciphertext)
 
@@ -130,7 +130,7 @@ func TestHandshakeRoundtrip(t *testing.T) {
 
 	t.Run("responder_to_initiator", func(t *testing.T) {
 		plaintext := []byte("hello from responder")
-		ciphertext, err := workerSession.Encrypt(nil, plaintext)
+		ciphertext, err := workerSession.Encrypt(nil, nil, plaintext)
 		require.NoError(t, err)
 		assert.NotEqual(t, plaintext, ciphertext)
 
@@ -155,14 +155,14 @@ func TestMultipleMessages(t *testing.T) {
 
 	for i := 0; i < 100; i++ {
 		msg := []byte(fmt.Sprintf("message %d from initiator", i))
-		ct, err := initiatorSession.Encrypt(nil, msg)
+		ct, err := initiatorSession.Encrypt(nil, nil, msg)
 		require.NoError(t, err)
 		pt, err := workerSession.Decrypt(nil, ct)
 		require.NoError(t, err)
 		assert.Equal(t, msg, pt)
 
 		msg = []byte(fmt.Sprintf("message %d from responder", i))
-		ct, err = workerSession.Encrypt(nil, msg)
+		ct, err = workerSession.Encrypt(nil, nil, msg)
 		require.NoError(t, err)
 		pt, err = initiatorSession.Decrypt(nil, ct)
 		require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestEmptyMessage(t *testing.T) {
 	initiatorSession, err := hs.Finish(msg2)
 	require.NoError(t, err)
 
-	ct, err := initiatorSession.Encrypt(nil, []byte{})
+	ct, err := initiatorSession.Encrypt(nil, nil, []byte{})
 	require.NoError(t, err)
 	assert.NotEmpty(t, ct) // Ciphertext includes auth tag.
 
@@ -248,12 +248,12 @@ func TestPlaintextSizeLimit(t *testing.T) {
 
 	// Exactly at limit should succeed.
 	atLimit := make([]byte, contracts.MaxFramePlaintext)
-	_, err = session.Encrypt(nil, atLimit)
+	_, err = session.Encrypt(nil, nil, atLimit)
 	require.NoError(t, err)
 
 	// One byte over limit should fail.
 	overLimit := make([]byte, contracts.MaxFramePlaintext+1)
-	_, err = session.Encrypt(nil, overLimit)
+	_, err = session.Encrypt(nil, nil, overLimit)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "plaintext too large")
 }
@@ -285,7 +285,7 @@ func TestCipherStateRekey(t *testing.T) {
 
 	// Two frames round-trip to bring both ends to nonce 2.
 	for _, p := range [][]byte{[]byte("before-1"), []byte("before-2")} {
-		ct, encErr := peer.Encrypt(nil, p)
+		ct, encErr := peer.Encrypt(nil, nil, p)
 		require.NoError(t, encErr)
 		_, decErr := cs.Decrypt(nil, ct)
 		require.NoError(t, decErr)
@@ -318,7 +318,7 @@ func TestCipherStateRekey(t *testing.T) {
 
 	// Straddling frame: peer encrypts one more under the OLD key (nonce 2),
 	// which cs must still decrypt via the retained previous key.
-	ctStraddle, err := oldKey.Encrypt(nil, []byte("straddle"))
+	ctStraddle, err := oldKey.Encrypt(nil, nil, []byte("straddle"))
 	require.NoError(t, err)
 	pt, err := cs.Decrypt(nil, ctStraddle)
 	require.NoError(t, err, "in-flight old-key frame must decrypt via the grace window")
@@ -327,12 +327,32 @@ func TestCipherStateRekey(t *testing.T) {
 	// New-epoch traffic round-trips across the pair once both have rotated.
 	peer.rekeyWithSecret(peerDH[:], nil, true)
 	assert.Equal(t, cs.k, peer.k, "both sides must derive the same new key from shared DH entropy")
-	ctNew, err := cs.Encrypt(nil, []byte("after"))
+	ctNew, err := cs.Encrypt(nil, nil, []byte("after"))
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), cs.Nonce())
 	pt, err = peer.Decrypt(nil, ctNew)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("after"), pt)
+}
+
+func TestCipherStateEncryptAppendsToDst(t *testing.T) {
+	t.Parallel()
+
+	key := [keyLen]byte{1}
+	ad := []byte("envelope")
+	want, err := (&CipherState{k: key}).Encrypt(nil, ad, []byte("payload"))
+	require.NoError(t, err)
+
+	appended, err := (&CipherState{k: key}).Encrypt([]byte("prefix"), ad, []byte("payload"))
+	require.NoError(t, err)
+	assert.Equal(t, append([]byte("prefix"), want...), appended)
+
+	inPlace := make([]byte, 0, len("payload")+contracts.NoiseAEADAuthTagSize)
+	inPlace = append(inPlace, "payload"...)
+	got, err := (&CipherState{k: key}).Encrypt(inPlace[:0], ad, inPlace)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Same(t, &inPlace[0], &got[0], "the ciphertext must take the memory of the plaintext")
 }
 
 func TestSessionZeroPreventsCipherReuse(t *testing.T) {
@@ -342,12 +362,12 @@ func TestSessionZeroPreventsCipherReuse(t *testing.T) {
 		Send:    &CipherState{k: [keyLen]byte{1}},
 		Receive: &CipherState{k: [keyLen]byte{1}},
 	}
-	frame, err := session.Encrypt(nil, []byte("before close"))
+	frame, err := session.Encrypt(nil, nil, []byte("before close"))
 	require.NoError(t, err)
 	session.Zero()
 	session.Zero()
 
-	_, err = session.Encrypt(nil, []byte("after close"))
+	_, err = session.Encrypt(nil, nil, []byte("after close"))
 	require.ErrorContains(t, err, "destroyed")
 	_, err = session.Decrypt(nil, frame)
 	require.ErrorContains(t, err, "destroyed")
@@ -358,7 +378,7 @@ func TestSessionZeroPreventsCipherReuse(t *testing.T) {
 	assert.Equal(t, make([]byte, dhLen), dhSecret)
 	assert.Equal(t, make([]byte, 2*keyLen), pqSecret)
 	assert.Equal(t, [keyLen]byte{}, session.Send.k)
-	_, err = session.Encrypt(nil, []byte("after rekey"))
+	_, err = session.Encrypt(nil, nil, []byte("after rekey"))
 	require.ErrorContains(t, err, "destroyed")
 }
 
@@ -389,7 +409,7 @@ func TestCipherStateRekeyGraceWindowExpiry(t *testing.T) {
 
 	// Both at nonce 0; rotate cs, then the straddling frame is at nonce 0.
 	cs.rekeyWithSecret(dhSecret[:], nil, true)
-	ctStraddle, err := oldKey.Encrypt(nil, []byte("straddle"))
+	ctStraddle, err := oldKey.Encrypt(nil, nil, []byte("straddle"))
 	require.NoError(t, err)
 
 	// Within the window, the old-key frame decrypts via prev.
@@ -402,7 +422,7 @@ func TestCipherStateRekeyGraceWindowExpiry(t *testing.T) {
 	cs.mu.Lock()
 	cs.prevExpiresAt = time.Now().Add(-time.Second)
 	cs.mu.Unlock()
-	ctStraddle2, err := oldKey.Encrypt(nil, []byte("straddle2"))
+	ctStraddle2, err := oldKey.Encrypt(nil, nil, []byte("straddle2"))
 	require.NoError(t, err)
 	_, err = cs.Decrypt(nil, ctStraddle2)
 	require.Error(t, err, "after the grace window an old-key frame must fail closed")
@@ -433,7 +453,7 @@ func TestCipherStateRekeySendDirectionKeepsNoPrev(t *testing.T) {
 	assert.True(t, cs.prevExpiresAt.IsZero(), "send direction must not arm a grace window")
 
 	// An old-key straddler must fail immediately (no prev to fall back to).
-	ctStraddle, err := oldKey.Encrypt(nil, []byte("straddle"))
+	ctStraddle, err := oldKey.Encrypt(nil, nil, []byte("straddle"))
 	require.NoError(t, err)
 	_, err = cs.Decrypt(nil, ctStraddle)
 	require.Error(t, err, "send direction must not decrypt old-key frames (no grace window)")
@@ -537,15 +557,15 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 			defer cs.zero()
 			oldSender := &CipherState{k: key}
 			defer oldSender.zero()
-			_, err = oldSender.Encrypt(nil, []byte(v.WarmupPlaintext))
+			_, err = oldSender.Encrypt(nil, nil, []byte(v.WarmupPlaintext))
 			require.NoError(t, err)
-			oldFrame, err := oldSender.Encrypt(nil, []byte("in flight during rekey"))
+			oldFrame, err := oldSender.Encrypt(nil, nil, []byte("in flight during rekey"))
 			require.NoError(t, err)
 			if *updateVectors {
 				v.OldFrameHex = hex.EncodeToString(oldFrame)
 			}
 			require.Equal(t, v.OldFrameHex, hex.EncodeToString(oldFrame))
-			_, err = cs.Encrypt(nil, []byte(v.WarmupPlaintext))
+			_, err = cs.Encrypt(nil, nil, []byte(v.WarmupPlaintext))
 			require.NoError(t, err)
 			cs.rekeyWithSecret(dhSecret[:], pqSecret, true)
 			assert.Equal(t, want, cs.k)
@@ -553,7 +573,7 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "in flight during rekey", string(oldPlaintext))
 
-			ct, err := cs.Encrypt(nil, []byte(v.Plaintext))
+			ct, err := cs.Encrypt(nil, nil, []byte(v.Plaintext))
 			require.NoError(t, err)
 			if *updateVectors {
 				v.ExpectedCiphertextHex = hex.EncodeToString(ct)
@@ -840,7 +860,7 @@ func TestStaticKeyHolderCannotReplayARecordedSession(t *testing.T) {
 	require.NoError(t, err)
 	recordedSession, err := hs.Finish(message2)
 	require.NoError(t, err)
-	ciphertext, err := recordedSession.Encrypt(nil, []byte("recorded message"))
+	ciphertext, err := recordedSession.Encrypt(nil, nil, []byte("recorded message"))
 	require.NoError(t, err)
 
 	_, replayedSession, err := responderHandshake(rnd, worker, testWorkerID, testMode, message1)
@@ -1171,7 +1191,7 @@ func TestCipherStateAuthenticatesItsAssociatedData(t *testing.T) {
 	receiver := &CipherState{k: key}
 	sender := &CipherState{k: key}
 	ad := []byte("channel-envelope")
-	ciphertext, err := sender.Encrypt(ad, []byte("payload"))
+	ciphertext, err := sender.Encrypt(nil, ad, []byte("payload"))
 	require.NoError(t, err)
 	_, err = receiver.Decrypt([]byte("other"), ciphertext)
 	require.Error(t, err)
@@ -1186,7 +1206,7 @@ func TestCipherStateAuthenticatesItsAssociatedData(t *testing.T) {
 	oldSender := &CipherState{k: previousKey}
 	dhSecret := bytes.Repeat([]byte{3}, dhLen)
 	receiver.rekeyWithSecret(dhSecret, nil, true)
-	ciphertext, err = oldSender.Encrypt(ad, []byte("old epoch"))
+	ciphertext, err = oldSender.Encrypt(nil, ad, []byte("old epoch"))
 	require.NoError(t, err)
 	_, err = receiver.Decrypt([]byte("other"), ciphertext)
 	require.Error(t, err)
@@ -1380,7 +1400,7 @@ func sealVectorFrame(t *testing.T, sender *Session, channelID string, frame nois
 	correlationID, err := strconv.ParseUint(frame.CorrelationID, 10, 64)
 	require.NoError(t, err)
 	ad := append(binary.BigEndian.AppendUint32(nil, frame.Flags), channelID...)
-	ciphertext, err := sender.Encrypt(ad, append(binary.BigEndian.AppendUint64(nil, correlationID), frame.Plaintext...))
+	ciphertext, err := sender.Encrypt(nil, ad, append(binary.BigEndian.AppendUint64(nil, correlationID), frame.Plaintext...))
 	require.NoError(t, err)
 	return ciphertext
 }
