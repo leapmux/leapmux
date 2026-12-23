@@ -48,6 +48,7 @@ import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkC
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
+import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
 import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
@@ -231,7 +232,6 @@ export const AppShell: Component = () => {
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
     deferInitialLoadToSync: () => true,
-    onApprovalClosed: () => setSearchParams({ registerWorker: undefined }, { replace: true }),
   })
 
   // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
@@ -833,14 +833,12 @@ export const AppShell: Component = () => {
     }
   })
 
-  // Open the approval of the code in a link that `leapmux daemon worker register` printed.
-  // The parameter stays in the address until the user closes the dialog. An account that
-  // proves its identity at a provider leaves the app for that, and returns to this address.
-  createEffect(() => {
-    const approvalCode = stringParam(searchParams.registerWorker)
-    if (approvalCode && auth.workerTrustScope().userId)
-      workerSection.openRegisterWorker({ approvalCode })
-  })
+  // The code of the link that `leapmux daemon worker register` printed. It stays in the
+  // address until the user closes the dialog. An account that proves its identity at a
+  // provider leaves the app for that, and returns to this address.
+  const workerApprovalCode = () => auth.workerTrustScope().userId
+    ? stringParam(searchParams.registerWorker)
+    : undefined
 
   // The authenticated layout currently has one route, `/`. If it gains another
   // route, this check keeps the setup invitation, automatic workspace selection,
@@ -3657,6 +3655,15 @@ export const AppShell: Component = () => {
                   />
 
                   <workerSection.Dialogs />
+                  <Show when={workerApprovalCode()} keyed>
+                    {code => (
+                      <ApproveWorkerDialog
+                        code={code}
+                        workers={workerSection.listedWorkers()}
+                        onClose={() => setSearchParams({ registerWorker: undefined }, { replace: true })}
+                      />
+                    )}
+                  </Show>
                   <WorkerLifecycleDialog controller={workerLifecycle} />
 
                   <Show when={bootSplashMounted()}>

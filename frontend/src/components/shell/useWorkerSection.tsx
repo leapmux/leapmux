@@ -84,8 +84,6 @@ export interface UseWorkerSectionOpts {
   keyPinConfirmDialog: DialogState<KeyPinConfirmState>
   /** When true, skip the duplicate mount `listWorkers` RPC while `/ws/userevents` bootstraps. */
   deferInitialLoadToSync?: () => boolean
-  /** The user closed the dialog that `openRegisterWorker` opened with an approval code. */
-  onApprovalClosed?: () => void
   // No `clearRepoGitForWorker`. See `onDeregistered` below for why the
   // repo-keyed git store outlives a deregistration.
 }
@@ -96,6 +94,8 @@ export interface WorkerSection {
   relayRefused: () => boolean
   workers: () => Worker[]
   workersLoaded: () => boolean
+  /** The workers, or undefined until the first list of the account arrived. */
+  listedWorkers: () => Worker[] | undefined
   workersRefreshing: () => boolean
   sshHosts: () => ManagedSshHost[]
   sshGatewayWorkers: () => SshGatewayWorker[]
@@ -141,7 +141,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [addTunnelTarget, setAddTunnelTarget] = createSignal<AddTunnelTarget | null>(null)
   const [showRegisterWorker, setShowRegisterWorker] = createSignal(false)
   const [registerReturnToSsh, setRegisterReturnToSsh] = createSignal(false)
-  const [registerApprovalCode, setRegisterApprovalCode] = createSignal<string>()
   const [sshDialogMode, setSshDialogMode] = createSignal<SshDialogMode | null>(null)
   const [removeSshTarget, setRemoveSshTarget] = createSignal<ManagedSshHost | null>(null)
   const [removeDeregisterWorker, setRemoveDeregisterWorker] = createSignal(true)
@@ -150,6 +149,12 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [removeError, setRemoveError] = createSignal<string | null>(null)
   const [versionMismatchWorkerId, setVersionMismatchWorkerId] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
+
+  // A failed first read also counts as loaded, and it leaves the list empty. That empty
+  // list says nothing about the Workers of the account.
+  const listedWorkers = () => workersLoaded() && (workers().length > 0 || !workersError())
+    ? workers()
+    : undefined
 
   const sshGatewayWorkers = createMemo<SshGatewayWorker[]>(() => deriveCurrentSshGatewayWorkers(workers()))
 
@@ -586,7 +591,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   function openRegisterWorker(openOpts?: OpenRegisterWorkerOptions): void {
     setSshDialogMode(null)
     setRegisterReturnToSsh(openOpts?.returnToSsh === true)
-    setRegisterApprovalCode(openOpts?.approvalCode)
     setShowRegisterWorker(true)
   }
 
@@ -736,17 +740,14 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
       <Show when={showRegisterWorker()}>
         <RegisterWorkerDialog
-          workers={workers()}
+          workers={listedWorkers()}
           sshGatewayWorkers={sshGatewayWorkers()}
           returnToSsh={registerReturnToSsh()}
           onContinueToSsh={openConnectSsh}
           onClose={() => {
             setShowRegisterWorker(false)
             setRegisterReturnToSsh(false)
-            if (registerApprovalCode())
-              opts.onApprovalClosed?.()
           }}
-          approvalCode={registerApprovalCode()}
           {...(!registerReturnToSsh() && (sshGatewayWorkers().length > 0 || getCapabilities().localWorker)
             ? {
                 onConnectSsh: openConnectSsh,
@@ -862,6 +863,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   return {
     workers,
     workersLoaded,
+    listedWorkers,
     workersRefreshing,
     refreshWorkerList,
     offlineGatewayFor: id => lostGateways().get(id),

@@ -95,7 +95,9 @@ test.describe('registration dialog CLI', () => {
       const dialog = page.getByRole('dialog', { name: 'Register Worker' })
       await expect(dialog.getByTestId('registration-code-input')).toHaveValue(code)
       await expect(dialog.getByTestId('registration-approval')).toContainText('127.0.0.1')
+      // The user already ran the command, so the dialog offers no other way to add a machine.
       await expect(dialog.getByTestId('registration-command')).toHaveCount(0)
+      await expect(dialog.getByTestId('register-worker-connect-ssh')).toHaveCount(0)
 
       await dialog.getByTestId('approve-registration').click()
       await answerElevationPrompt(page, TEST_ADMIN_PASSWORD)
@@ -103,6 +105,8 @@ test.describe('registration dialog CLI', () => {
       expect(await ended, output.since(0)).toEqual({ code: 0, signal: null })
       expect(output.since(0)).toContain('Approved by admin.')
       expect(existsSync(join(directory, 'credentials.json'))).toBe(true)
+      // The machine registered but did not start. The Worker that the Hub already has is no new one.
+      await expect(dialog.getByTestId('register-worker-online-banner')).toHaveCount(0)
 
       await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
       await expect(dialog).toHaveCount(0)

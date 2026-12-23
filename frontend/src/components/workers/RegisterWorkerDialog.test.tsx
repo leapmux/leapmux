@@ -538,16 +538,5 @@ describe('RegisterWorkerDialog', () => {
       await new Promise(resolve => setImmediate(resolve))
       expect(screen.getByTestId('registration-approval')).not.toHaveTextContent('198.51.100.1')
     })
-
-    it('leaves out the command that the user of a link already ran', async () => {
-      render(() => <RegisterWorkerDialog approvalCode="ABC-234" onClose={vi.fn()} />)
-      expect(await screen.findByTestId('registration-approval')).toBeInTheDocument()
-      expect(mockGetApproval).toHaveBeenCalledExactlyOnceWith({ userCode: 'ABC234' })
-      expect(mockApprove).not.toHaveBeenCalled()
-      expect(screen.getByTestId('registration-code-input')).toHaveValue('ABC-234')
-      expect(screen.queryByTestId('registration-command')).not.toBeInTheDocument()
-      expect(screen.queryByTestId('email-registration-instructions')).not.toBeInTheDocument()
-      expect(screen.getByTestId('start-command')).toHaveTextContent('leapmux daemon worker start')
-    })
   })
 })

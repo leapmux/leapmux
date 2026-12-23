@@ -21,12 +21,6 @@ export const body = style({
   gap: 'var(--space-4)',
 })
 
-export const intro = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-1)',
-})
-
 export const lead = style({
   margin: 0,
   fontSize: 'var(--text-7)',

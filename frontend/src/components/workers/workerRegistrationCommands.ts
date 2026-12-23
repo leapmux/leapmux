@@ -58,15 +58,15 @@ function powershellRegistration(hubUrl: string, workerName?: string): string {
   return `& { $ErrorActionPreference = 'Stop'; $info = New-Object System.Diagnostics.ProcessStartInfo; $info.FileName = (Get-Command 'leapmux' -CommandType Application -ErrorAction Stop).Source; $info.UseShellExecute = $false; $info.Arguments = ${powershellQuote(argumentsText)}; $process = [System.Diagnostics.Process]::Start($info); try { $process.WaitForExit(); $code = $process.ExitCode } finally { $process.Dispose() }; $global:LASTEXITCODE = $code; if ($code -ne 0) { throw "Worker registration failed with exit code $code" } }`
 }
 
-/** Starts the Worker after its registration, in every shell. */
+/**
+ * Starts the Worker after its registration, in every shell.
+ *
+ * Registration and startup stay SEPARATE commands: the user must see
+ * that startup follows successful registration, never a single
+ * multiline command that would run the worker even after a failed
+ * registration.
+ */
 export const START_COMMAND = 'leapmux daemon worker start'
-
-export interface RegistrationCommands {
-  /** `leapmux daemon worker register --hub …`, which prints a code for the user */
-  register: string
-  /** `leapmux daemon worker start` after registration succeeded */
-  start: string
-}
 
 export interface CommandInputs {
   hubUrl: string
@@ -76,28 +76,22 @@ export interface CommandInputs {
 }
 
 /**
- * Build the two-step registration commands for one shell.
- *
- * Registration and startup stay SEPARATE commands: the user must see
- * that startup follows successful registration, never a single
- * multiline command that would run the worker even after a failed
- * registration.
+ * Build the registration command for one shell, which prints a code for the
+ * user. Returns null when an argument cannot form a safe command.
+ * START_COMMAND is the second step.
  */
-export function workerRegistrationCommands({ hubUrl, shell, workerName }: CommandInputs): RegistrationCommands | null {
+export function workerRegistrationCommand({ hubUrl, shell, workerName }: CommandInputs): string | null {
   if (!isSafeArgument(hubUrl))
     return null
   const trimmedName = workerName?.trim()
   if (trimmedName && !isSafeArgument(trimmedName))
     return null
-  const posixNamePart = trimmedName
+  if (shell === 'powershell')
+    return powershellRegistration(hubUrl, trimmedName || undefined)
+  const namePart = trimmedName
     ? ` --name ${posixQuote(trimmedName)}`
     : ''
-  return {
-    register: shell === 'powershell'
-      ? powershellRegistration(hubUrl, trimmedName || undefined)
-      : `leapmux daemon worker register --hub ${posixQuote(hubUrl)}${posixNamePart}`,
-    start: START_COMMAND,
-  }
+  return `leapmux daemon worker register --hub ${posixQuote(hubUrl)}${namePart}`
 }
 
 /**
