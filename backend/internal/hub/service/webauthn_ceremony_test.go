@@ -110,7 +110,7 @@ func setupEmptyPasskeyAuthTestServerWithStore(t *testing.T, st store.Store, seed
 		Mail:      mailSender,
 		Renderer:  mail.Renderer{},
 	})
-	connectServer := connect.NewServer(interceptor)
+	connectServer := connect.NewServer(interceptor, joinRecoveryMail(authSvc))
 	mountAuthAndSystem(t, connectServer, authSvc, set)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 

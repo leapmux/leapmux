@@ -49,15 +49,6 @@ const (
 	// RefreshWorkTimeout limits detached singleflight work after the request
 	// that became the leader disconnects.
 	RefreshWorkTimeout = 15 * time.Second
-	// CredentialNoticeTimeout limits the detached "an app credential was
-	// issued" mail send. The send runs outside the token response path, and
-	// shutdown joins it under CredentialNoticeJoinTimeout. Its own deadline
-	// prevents an unresponsive relay from keeping the send alive indefinitely.
-	CredentialNoticeTimeout = 30 * time.Second
-	// CredentialNoticeJoinTimeout limits how long a shutdown waits for the
-	// detached notice sends: the send budget plus a margin, so one full SMTP
-	// exchange fits.
-	CredentialNoticeJoinTimeout = CredentialNoticeTimeout + 2*time.Second
 	// elevatePath is the SPA route that runs a step-up ceremony and returns
 	// the browser to where it came from.
 	elevatePath = "/elevate"

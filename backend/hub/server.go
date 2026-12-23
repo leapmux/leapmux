@@ -1799,13 +1799,13 @@ func (s *Server) Serve(ctx context.Context) error {
 	// wait is the pass that already started.
 	joinLoops(s.shutdownDeadline.Cap(backgroundLoopDrainTimeout), s.backgroundLoops)
 
-	// Join the detached credential-notice emails: each is capped at
-	// service.CredentialNoticeTimeout on its own detached budget, and the
-	// notice a mint just queued is the one an exit in this window would
-	// lose. The budget below is that send budget plus a scheduling margin,
-	// so one full SMTP exchange fits.
-	s.credentialNotices.Wait(s.shutdownDeadline.Cap(service.CredentialNoticeJoinTimeout),
-		"hub: credential notice sends did not finish in the shutdown budget; abandoning the emails")
+	// Join the emails that run in the background: an exit in this window would lose
+	// the ones that a request just started. The budget of each wait is the limit of one
+	// task and a margin for scheduling, so one complete SMTP exchange fits.
+	s.credentialNotices.Wait(s.shutdownDeadline.Cap(service.BackgroundMailJoinTimeout),
+		"hub: account notices did not finish in the shutdown budget; abandoning the emails")
+	s.authService.WaitRecoveryMail(s.shutdownDeadline.Cap(service.BackgroundMailJoinTimeout),
+		"hub: account recovery emails did not finish in the shutdown budget; abandoning them")
 
 	// 5b. End the hub's own lifetime context: every piece of detached work it
 	// carries, such as the refresh flight and the bearer-validation flight,

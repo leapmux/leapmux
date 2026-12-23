@@ -45,6 +45,11 @@ import (
 // resend_cooldown.go.
 const accountRecoveryExpiry = time.Hour
 
+// recoverySendTimeout limits the send of a recovery link. It is shorter than
+// BackgroundMailTimeout, so that time remains to clear the token of a link that the
+// relay did not accept.
+const recoverySendTimeout = 20 * time.Second
+
 func (s *AuthService) RequestAccountRecovery(ctx context.Context, req *leapmuxv1.RequestAccountRecoveryRequest) (*leapmuxv1.RequestAccountRecoveryResponse, error) {
 	if s.cfg.SoloMode {
 		return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
@@ -67,14 +72,7 @@ func (s *AuthService) RequestAccountRecovery(ctx context.Context, req *leapmuxv1
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
-	// Every miss path returns the same empty body as a hit. This code does
-	// NOT equalize the timing: the hit path sends SMTP mail synchronously,
-	// and its dial dominates any padding, so padding the miss path would look
-	// like a control and protect nothing. The real anti-enumeration controls
-	// are the captcha on this procedure, the uniform response body, and the
-	// per-account resend cooldown below.
-	targetEmail := user.Email
-	if targetEmail == "" {
+	if user.Email == "" {
 		return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
 	}
 	// No IsAdmin exemption here, unlike the auth interceptor's verification
@@ -90,6 +88,21 @@ func (s *AuthService) RequestAccountRecovery(ctx context.Context, req *leapmuxv1
 	if !user.EmailVerified && s.emailVerificationRequired(ctx) {
 		return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
 	}
+	// Only an identifier with an account causes the token and the email, and an SMTP
+	// exchange takes seconds. So both run in the background: every answer takes the
+	// time of one read, and the time does not tell which addresses have an account.
+	s.recoveryMail.start(ctx, func(ctx context.Context) { s.sendRecoveryLink(ctx, user) })
+	return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
+}
+
+// WaitRecoveryMail joins the recovery emails that RequestAccountRecovery started.
+func (s *AuthService) WaitRecoveryMail(timeout time.Duration, warnMsg string) bool {
+	return s.recoveryMail.Wait(timeout, warnMsg)
+}
+
+// sendRecoveryLink stores a new recovery token for user and emails the link. Nobody
+// waits for it, so the log is the only place that reports a failure.
+func (s *AuthService) sendRecoveryLink(ctx context.Context, user *store.User) {
 	// Cooldown: a recent request keeps its link. Minting a fresh token on
 	// every request would flood the inbox and invalidate the link the
 	// previous email still carries. The mint below is conditional -- the
@@ -114,15 +127,17 @@ func (s *AuthService) RequestAccountRecovery(ctx context.Context, req *leapmuxv1
 		Now:                        now,
 	})
 	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
+		slog.WarnContext(ctx, "store account recovery token", "user_id", user.ID, "err", err)
+		return
 	}
 	if !minted {
-		// A concurrent or recent request holds a live token: keep it (its
-		// email is on the way or already delivered) and answer the same
-		// empty body as every other path.
-		return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
+		// A concurrent or recent request holds a live token: keep it. Its
+		// email is on the way or already delivered.
+		return
 	}
-	if err := s.mail.Send(ctx, s.renderer.AccountRecoveryEmail(targetEmail, rawToken, accountRecoveryExpiry)); err != nil {
+	sendCtx, cancel := context.WithTimeout(ctx, recoverySendTimeout)
+	defer cancel()
+	if err := s.mail.Send(sendCtx, s.renderer.AccountRecoveryEmail(user.Email, rawToken, accountRecoveryExpiry)); err != nil {
 		// Report the clear separately from the send. A log line that claims
 		// "cleared pending token" while the clear itself failed makes the
 		// operator look for the wrong cause of a token that is still live
@@ -142,11 +157,7 @@ func (s *AuthService) RequestAccountRecovery(ctx context.Context, req *leapmuxv1
 		}
 		slog.WarnContext(ctx, "account recovery email send failed; cleared token",
 			"user_id", user.ID, "err", err)
-		// Still return empty success so the response cannot enumerate accounts,
-		// but do not leave a live token after a failed send.
-		return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
 	}
-	return &leapmuxv1.RequestAccountRecoveryResponse{}, nil
 }
 
 // chargeRecoveryAttempt spends one attempt of the shared budget on the row

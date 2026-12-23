@@ -104,6 +104,8 @@ type AuthService struct {
 	accountState atomic.Uint32
 	setupClaim   atomic.Bool
 
+	recoveryMail backgroundMail
+
 	// The clock GetCurrentUser reports the elevation deadline against. It
 	// must be the same seam UserService grants on, or a test that advances
 	// one reads a deadline the other never wrote.
