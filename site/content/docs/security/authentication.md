@@ -92,8 +92,8 @@ Some secrets live only for a short time:
 
 - **The authorization code** of an app works for {{< duration authorization-code-ttl >}}.
 - **A device code** works for {{< duration device-code-ttl >}}.
-- **The code of a new Worker** works for ten minutes. It gives no access before you approve it.
-- **The registration key** of a Worker works for five minutes.
+- **The code of a new Worker** works for {{< duration registration-code-ttl >}}. It gives no access before you approve it.
+- **The registration key** of a Worker works for {{< duration registration-key-ttl >}}.
 
 ### What an app can never do
 

@@ -70,7 +70,7 @@ Approve only a command that you ran yourself. Never approve a code that another 
 
 The command then prints `Approved by` with your username, and `Worker registered.` If it shows another username, that person owns the Worker now. Run `leapmux daemon worker deregister` on the machine, and do not start it.
 
-The code is valid for ten minutes. When the Hub can send email and your address is verified, it also writes to you about each new Worker.
+The code is valid for {{< duration registration-code-ttl >}}. When the Hub can send email and your address is verified, it also writes to you about each new Worker.
 
 ### Start LeapMux on the machine
 
@@ -129,8 +129,8 @@ If the first command stopped before it printed a result, for example after `Ctrl
 | "no machine waits with this code" (in the dialog) | The code has a typing error, or it expired. | Check the code, or run the command again. |
 | "A machine at an unknown address asked" (in the dialog) | The Hub is behind a reverse proxy, and it cannot read the address of the machine. | Compare the time, and approve only a command that you ran yourself. The administrator can correct [the headers of the proxy](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
 | "This LeapMux Hub has no owner yet" | The Hub has no administrator yet, or no password in solo mode. Until then, it answers only at some addresses. | Do one of the steps in the message, and run the command again. |
-| "nobody approved the registration before its code expired" | The code is valid for ten minutes. | Run the command again, and approve the new code. |
-| "registration key invalid or already consumed" | A registration key, which only a script uses, works once and for five minutes. | Create a new key, and run the command with it. |
+| "nobody approved the registration before its code expired" | The code is valid for {{< duration registration-code-ttl >}}. | Run the command again, and approve the new code. |
+| "registration key invalid or already consumed" | A registration key, which only a script uses, works once and for {{< duration registration-key-ttl >}}. | Create a new key, and run the command with it. |
 | "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address of the other Hub. |
 | "this worker is already registered" | The machine has a registration. | Start LeapMux on it, or [register it again](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | "this account already has … workers registered" | You reached the limit of your Hub. | [Remove an old machine](/docs/machines/workers/#remove-a-machine), or ask the administrator to raise [the limit](/docs/self-hosting/configuration/#limits-for-each-user). |

@@ -29,7 +29,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **The first command** asks you to prove your identity in the browser if you did not do it recently. Before a script runs without you, run `leapmux worker key create` once, and prove your identity. The proof is valid for {{< duration elevation-window >}}, so a script that runs later needs a new one. See [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
-- **The key** works once, and it is valid for five minutes. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell. No flag takes the key itself.
+- **The key** works once, and it is valid for {{< duration registration-key-ttl >}}. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell. No flag takes the key itself.
 - **The last command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
 - **If `ssh` does not find `leapmux`** on the machine, write the full path of the program.
 
