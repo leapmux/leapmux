@@ -361,8 +361,9 @@ func TestWritePageCarriesItsSecurityHeaders(t *testing.T) {
 	assert.NotContains(t, csp, "script-src", "these pages load no script; default-src 'none' covers it")
 
 	assert.Equal(t, "DENY", h.Get("X-Frame-Options"))
-	assert.Equal(t, "no-referrer", h.Get("Referrer-Policy"),
-		"this URL carries state and code_challenge; the redirect must not hand them to the app's origin")
+	assert.Equal(t, "same-origin", h.Get("Referrer-Policy"),
+		"this URL carries state and code_challenge, which the redirect must not hand to the app's origin; "+
+			"the form of the page must still state its own origin")
 	assert.Equal(t, "no-store", h.Get("Cache-Control"))
 	assert.Equal(t, "text/html; charset=utf-8", h.Get("Content-Type"))
 }

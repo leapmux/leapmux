@@ -532,9 +532,11 @@ func describeScopeCatalogue(set authscope.ScopeSet) []scopeCategoryView {
 //     redirect chain, so the consent POST's redirect to the app needs its
 //     origin stated -- and stating one origin per request is narrower than the
 //     wildcard loopback set the global policy used to carry for every page.
-//   - `Referrer-Policy: no-referrer`, because this URL carries `state` and
-//     `code_challenge` and the redirect would otherwise hand them to the app's
-//     origin.
+//   - `Referrer-Policy: same-origin`, because this URL carries `state` and
+//     `code_challenge`, and the redirect must not hand them to the app's origin.
+//     The stricter `no-referrer` is impossible here: it also makes the browser
+//     send `Origin: null` with the form of the page, and consentLeg refuses that
+//     form wherever the browser sends no Sec-Fetch-Site.
 //   - `Cache-Control: no-store`, because a consent page is about one request.
 func writePage(w http.ResponseWriter, status int, tmpl *template.Template, data any, formActionSource string) {
 	formAction := "'self'"

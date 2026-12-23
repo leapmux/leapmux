@@ -327,7 +327,7 @@ func TestSuccessPage_NamesTheAppAndUsesDesignLanguage(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		assert.Equal(t, "text/html; charset=utf-8", headers.Get("Content-Type"))
 		assert.Equal(t, "DENY", headers.Get("X-Frame-Options"))
-		assert.Equal(t, "no-referrer", headers.Get("Referrer-Policy"))
+		assert.Equal(t, "same-origin", headers.Get("Referrer-Policy"))
 		assert.Equal(t, "no-store", headers.Get("Cache-Control"))
 		csp := headers.Get("Content-Security-Policy")
 		assert.Contains(t, csp, "default-src 'none'")

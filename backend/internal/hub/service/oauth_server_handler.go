@@ -453,7 +453,10 @@ var crossOrigin = http.NewCrossOriginProtection()
 // alone does not ensure this, because it treats every sibling subdomain as the
 // same site: a page of blog.example.com could otherwise submit the consent form of
 // hub.example.com. http.CrossOriginProtection reads Sec-Fetch-Site, and compares
-// Origin with Host for a browser that sends no such header.
+// Origin with Host for a browser that sends no such header. That is not only an
+// old browser: every browser omits the header at a plain-HTTP address other than
+// localhost, such as http://192.168.1.20:4327. So a page with a form must let the
+// browser state its Origin (see writePage).
 //
 // An app login is unaffected: the terminal or the app opens the address
 // itself, which is Sec-Fetch-Site: none, and the bounce back from /elevate is
