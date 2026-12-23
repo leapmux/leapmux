@@ -3,7 +3,7 @@ title: "解決機器與網路問題"
 description: "解決機器顯示離線、Worker 無法註冊、SSH 連線失敗，以及 Hub 在反向代理後方無法運作的問題。"
 type: docs
 weight: 3
-source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
+source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
 ---
 
 如果 LeapMux 無法連線至您的某台機器，或 Hub 在反向代理後方無法運作，請參閱本頁。每個區段都從您看到的情況開始說明。
@@ -29,6 +29,7 @@ Worker 會自行重試，至少每 4 分鐘一次。Worker 的代理程式可能
 | 記錄檔中的訊息 | 原因 | 處理方式 |
 | --- | --- | --- |
 | `connection refused`、`no such host` 或逾時 | 機器無法連線至 Hub。 | 進行第 4 項檢查。如果 Hub 只在 `127.0.0.1` 上接聽，其他機器需要使用 Hub 的[代理伺服器位址](/docs/self-hosting/reverse-proxy/)。 |
+| `no such host` 或逾時（在 Linux 上，且 Hub 的位址以 `.local` 結尾） | 在 Linux 上，`leapmux` 命令只會透過 `/etc/hosts` 與 DNS 查詢名稱。`.local` 名稱通常由區域網路的名稱解析協定 mDNS 提供，而此命令不使用 mDNS。 | 在該機器的 `/etc/hosts` 中加入 Hub 的 IP 位址與名稱，例如 `192.168.1.20 nas.local`。 |
 | `x509: certificate …` | 機器不信任 Hub 的憑證。 | 使用由公開憑證授權單位簽發的憑證，或將您自己的憑證授權單位加入該機器的系統。 |
 | `HTTP 401` 或 `HTTP 403` | Hub 不認得該 Worker，或代理伺服器拒絕該 Worker。 | 請參閱 [HTTP 401 或 HTTP 403](#http-401-or-http-403)。 |
 | `HTTP 426 Upgrade Required` | 代理伺服器沒有轉送 WebSocket 連線。 | 轉送 `/ws/` 下的 WebSocket 連線。請參閱[反向代理](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)。 |

@@ -3,7 +3,7 @@ title: "Probleme mit Rechnern und Netzwerk beheben"
 description: "Hilfe, wenn ein Rechner offline ist, ein Worker sich nicht registrieren lässt, eine SSH-Verbindung scheitert oder ein Hub hinter einem Reverse-Proxy versagt."
 type: docs
 weight: 3
-source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
+source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
 ---
 
 Lesen Sie diese Seite, wenn LeapMux einen Ihrer Rechner nicht erreicht oder wenn ein Hub hinter einem Reverse-Proxy nicht funktioniert. Jeder Abschnitt beginnt mit dem, was Sie sehen.
@@ -29,6 +29,7 @@ Der Worker versucht es von selbst erneut, mindestens alle vier Minuten. Starten 
 | Meldung im Log | Ursache | Was zu tun ist |
 | --- | --- | --- |
 | `connection refused`, `no such host` oder ein Timeout | Der Rechner erreicht den Hub nicht. | Führen Sie Prüfung 4 aus. Wenn der Hub nur auf `127.0.0.1` Verbindungen annimmt, benötigen andere Rechner seine [Proxy-Adresse](/docs/self-hosting/reverse-proxy/). |
+| Unter Linux: `no such host` oder ein Timeout, wenn die Adresse des Hubs auf `.local` endet | Unter Linux sucht der Befehl `leapmux` Namen nur in `/etc/hosts` und im DNS. Ein `.local`-Name stammt meist aus mDNS, der Namensauflösung des lokalen Netzwerks. Der Befehl verwendet mDNS nicht. | Fügen Sie auf dem Rechner die IP-Adresse und den Namen des Hubs zu `/etc/hosts` hinzu, zum Beispiel `192.168.1.20 nas.local`. |
 | `x509: certificate …` | Der Rechner vertraut dem Zertifikat des Hubs nicht. | Verwenden Sie ein öffentliches Zertifikat, oder fügen Sie Ihre eigene Zertifizierungsstelle dem System des Rechners hinzu. |
 | `HTTP 401` oder `HTTP 403` | Der Hub kennt den Worker nicht, oder ein Proxy lehnt ihn ab. | Siehe [HTTP 401 oder HTTP 403](#http-401-or-http-403). |
 | `HTTP 426 Upgrade Required` | Der Proxy leitet keine WebSocket-Verbindungen weiter. | Leiten Sie diese unter `/ws/` weiter. Siehe [Reverse-Proxy](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |

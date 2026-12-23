@@ -3,7 +3,7 @@ title: "LeapMux 설치하기"
 description: "macOS, Windows, Linux에 LeapMux Desktop이나 leapmux 명령을 설치합니다. 요구 사항을 확인하고, 처음 열고, 업데이트하고, 제거하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
+source_blob: 1cc0752c8dee6448631d6b6ac4f33970a7ad0640
 ---
 
 이 페이지에서는 컴퓨터에 LeapMux를 설치하는 모든 방법을 다룹니다. 설치한 뒤 바로 첫 에이전트를 시작하려면 [빠른 시작](/docs/getting-started/quick-start/)을 따라 하세요.
@@ -54,6 +54,8 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
+LeapMux Desktop을 실행하려면 시스템의 C 라이브러리인 glibc 2.39 이상이 필요합니다. Ubuntu는 24.04부터, Debian은 13부터 이 조건을 충족합니다. 설치된 glibc 버전은 `ldd --version`으로 확인하세요. glibc가 2.39보다 오래된 시스템에서는 LeapMux Desktop 대신 [`leapmux` 명령을 설치하고](#install-the-leapmux-command), 웹 브라우저에서 LeapMux를 사용하세요. 이 명령에는 glibc가 필요하지 않습니다.
+
 패키지는 두 가지이며, [둘 다 다운로드](/download/#linux)할 수 있습니다.
 
 - **`.deb`(Debian, Ubuntu용):** 이 패키지는 `leapmux` 명령도 설치합니다. 다운로드한 폴더에서 다음 명령을 실행하세요.

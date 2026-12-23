@@ -3,7 +3,7 @@ title: "マシンとネットワークの問題を解決する"
 description: "マシンがオフラインと表示される、Workerを登録できない、SSH接続に失敗する、Hubがリバースプロキシの背後で動作しないなどの問題の対処方法を説明します。"
 type: docs
 weight: 3
-source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
+source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
 ---
 
 LeapMuxがいずれかのマシンに接続できない場合、またはHubがリバースプロキシの背後で動作しない場合は、このページを参照してください。各セクションでは、最初に症状を示します。
@@ -29,6 +29,7 @@ Workerは、少なくとも4分に1回、自動的に再接続を試みます。
 | ログの内容 | 原因 | 対処 |
 | --- | --- | --- |
 | `connection refused`、`no such host`、またはタイムアウト | マシンがHubに接続できません。 | 手順4の確認を行ってください。Hubが`127.0.0.1`でだけ待ち受けている場合、ほかのマシンにはHubの[プロキシのアドレス](/docs/self-hosting/reverse-proxy/)が必要です。 |
+| `no such host`またはタイムアウト（Linuxで、Hubのアドレスが`.local`で終わる場合） | Linuxの`leapmux`コマンドは、`/etc/hosts`とDNSだけで名前を検索します。`.local`の名前は通常、ローカルネットワークの名前解決の仕組みであるmDNSによって提供されますが、このコマンドはmDNSを使用しません。 | マシンの`/etc/hosts`に、HubのIPアドレスと名前を追加してください。例: `192.168.1.20 nas.local` |
 | `x509: certificate …` | マシンがHubの証明書を信頼していません。 | 公的な認証局が発行した証明書を使用するか、独自の認証局をマシンのシステムに追加してください。 |
 | `HTTP 401`または`HTTP 403` | HubがWorkerを認識していないか、プロキシがWorkerを拒否しています。 | 「[HTTP 401またはHTTP 403](#http-401-or-http-403)」を参照してください。 |
 | `HTTP 426 Upgrade Required` | プロキシがWebSocket接続を転送していません。 | `/ws/`以下のWebSocket接続を転送してください。「[リバースプロキシ](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)」を参照してください。 |

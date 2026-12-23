@@ -30,6 +30,8 @@ on:
 
 jobs:
   linux:
+    # The desktop app needs the glibc of this runner or a later one. The installation page and the troubleshooting page
+    # of LeapMux Desktop state the version, and scripts/ci-native.test.mjs fails when it does not match the runner.
     runs-on: ubuntu-24.04${{ matrix.runner_suffix }}
     permissions:
       contents: read
