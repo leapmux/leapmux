@@ -6,49 +6,61 @@ import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
 import { afterLineIndent } from '~/lib/regexp'
 
-/** Bracket pair map: opening -> closing, closing -> opening (for wrap detection). */
-const BRACKET_PAIRS: Record<string, string> = {
-  '(': ')',
-  ')': '(',
-  '[': ']',
-  ']': '[',
-  '{': '}',
-  '}': '{',
-}
+/** The bracket pairs that wrap a selection. Either bracket of a pair wraps it. */
+const BRACKET_PAIRS = [
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+] as const
 
 /** Characters that toggle marks when typed with a selection (outside code_block). */
-const MARK_TOGGLE_CHARS: Record<string, string> = {
-  '`': 'inlineCode',
-  '*': 'strong',
-  '_': 'emphasis',
-  '~': 'strike_through',
-}
+const MARK_TOGGLE_CHARS = new Map([
+  ['`', 'inlineCode'],
+  ['*', 'strong'],
+  ['_', 'emphasis'],
+  ['~', 'strike_through'],
+])
+
+/** Holds true while the selection is one that an input method made. */
+const selectionWrapKey = new PluginKey<boolean>('selection-wrap')
 
 /**
  * When text is selected and the user types a bracket or mark-toggle character,
  * wrap the selection with brackets or toggle the corresponding mark.
+ *
+ * The plugin leaves a selection of an input method (IME) alone. An input method
+ * can select the text that it composes, as the Korean one of macOS does. The user
+ * did not select that text, and the next character belongs after it.
  */
 export function createSelectionWrapPlugin() {
   return $prose(() => {
-    return new Plugin({
-      key: new PluginKey('selection-wrap'),
+    return new Plugin<boolean>({
+      key: selectionWrapKey,
+      // Neither `view.composing` nor the range that `handleTextInput` receives can
+      // replace this state:
+      //   - The composition is over when the character that ends it arrives, but
+      //     the editor state still selects the composed text.
+      //   - The range equals the selection when the input method offers the
+      //     character as a candidate for the text that it composes.
+      state: {
+        init: () => false,
+        // ProseMirror sets `composition` on each transaction of a composition. A
+        // transaction that sets no selection does not change who made it.
+        apply: (tr, composed) => tr.getMeta('composition') !== undefined || (composed && !tr.selectionSet),
+      },
       props: {
         handleTextInput(view, _from, _to, text) {
           const { state } = view
           const { from, to, empty } = state.selection
-          if (empty)
+          if (empty || selectionWrapKey.getState(state))
             return false
 
           const inCodeBlock = state.selection.$from.parent.type.name === 'code_block'
 
           // Bracket wrapping — works everywhere including code blocks
-          if (BRACKET_PAIRS[text]) {
-            const open = text === ')' || text === ']' || text === '}'
-              ? BRACKET_PAIRS[text]
-              : text
-            const close = BRACKET_PAIRS[open]
-            if (close === undefined)
-              return false
+          const bracketPair = BRACKET_PAIRS.find(([open, close]) => text === open || text === close)
+          if (bracketPair) {
+            const [open, close] = bracketPair
             // Insert close bracket first (higher pos) to avoid mapping issues
             const tr = state.tr
             tr.insertText(close, to)
@@ -60,7 +72,7 @@ export function createSelectionWrapPlugin() {
           }
 
           // Mark toggles — do NOT work inside code blocks
-          const markName = MARK_TOGGLE_CHARS[text]
+          const markName = MARK_TOGGLE_CHARS.get(text)
           if (markName && !inCodeBlock) {
             const markType = state.schema.marks[markName]
             if (!markType)

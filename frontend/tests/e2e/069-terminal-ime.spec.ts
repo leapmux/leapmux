@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { composeText } from './helpers/ime'
 import { focusActiveTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import { openTerminalViaUI } from './helpers/ui'
 
@@ -47,27 +48,11 @@ interface Composition {
   commit: string | null
 }
 
-/**
- * Type through a real input method. Every keystroke an input method consumes
- * carries the legacy keyCode 229, which is what the terminal's IME layer keys
- * on to hold the keystroke back from xterm, so the specs send those too.
- */
+/** Type through a real input method. */
 async function composeInTerminal(cdp: CDPSession, compositions: Composition[]): Promise<void> {
   for (const { steps, commit } of compositions) {
-    for (const text of steps) {
-      await cdp.send('Input.dispatchKeyEvent', {
-        type: 'rawKeyDown',
-        windowsVirtualKeyCode: 229,
-        nativeVirtualKeyCode: 229,
-        key: 'Process',
-      })
-      await cdp.send('Input.imeSetComposition', {
-        text,
-        selectionStart: text.length,
-        selectionEnd: text.length,
-      })
-      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Process' })
-    }
+    for (const text of steps)
+      await composeText(cdp, text, 'caret-at-end')
     if (commit === null) {
       // Setting the composition to the empty string retracts it, which is how
       // Chromium reports a composition the user abandoned. `Input.insertText`
