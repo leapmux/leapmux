@@ -37,7 +37,7 @@ Les deux outils exécutent des agents sur votre ordinateur, configurent une mach
 - Vous souhaitez héberger vous-même le relais. Orca dispose aussi d’un relais chiffré de bout en bout. Ce relais est exploité par Orca, nécessite un compte Orca et n’est utilisé que par l’application pour téléphone.
 - Vos agents s’exécutent sur des hôtes SSH, et vous souhaitez y retrouver la même discussion que sur votre propre ordinateur. Dans Orca, une discussion sur un hôte SSH est une vue du terminal de l’agent, et non sa discussion structurée.
 - Vous souhaitez que les approbations soient activées pour un nouvel agent. Orca démarre la plupart des agents sans demandes d’approbation, et un paramètre permet de modifier ce comportement. LeapMux ne désactive jamais les approbations de lui-même, mais [quelques agents](/docs/agents/permissions/#what-a-new-agent-can-do), comme Pi, ne demandent jamais votre accord.
-- Vous souhaitez que plusieurs personnes utilisent un même serveur, chacune avec ses propres identifiants et ses workspaces privés.
+- Vous souhaitez que plusieurs personnes utilisent un même serveur, chacune avec ses propres identifiants et ses espaces de travail privés.
 - Vous ne souhaitez aucun rapport d’utilisation. Orca envoie des événements d’utilisation du produit, sauf si vous désactivez cette fonction, tandis que LeapMux n’en envoie aucun.
 - Vous souhaitez savoir, avant de commencer, ce qui fonctionne avec chaque agent. Chaque cellule de la [Matrice des fonctionnalités des agents](/docs/reference/agent-feature-matrix/) s’appuie sur un test de bout en bout réussi.
 

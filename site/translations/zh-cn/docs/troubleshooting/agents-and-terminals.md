@@ -8,16 +8,16 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 如果智能体或终端无法启动、没有响应，或者其行为与在您自己的 shell 中不同，请参阅本页。请在运行该智能体的机器上执行每项检查。最快的方法是使用该机器上的 LeapMux 终端标签页，但要求使用您自己的终端的步骤除外。
 
-## Launcher 中没有我的智能体 {#my-agent-does-not-appear-in-the-launcher}
+## 启动器中没有我的智能体 {#my-agent-does-not-appear-in-the-launcher}
 
 智能体和模型的菜单显示 **No agents available**，或者没有列出您已安装的智能体。如果显示 **Agents unavailable**，则说明 LeapMux 无法向该机器查询：请检查该机器是否在线。
 
 只有当机器的登录 shell 能找到某个智能体的命令时，LeapMux 才会列出该智能体。在 Windows 上，此 shell 默认为 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。请在 Windows 中也安装这类智能体。[智能体功能矩阵](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)列出了每种智能体的命令。
 
-1. 在 launcher 中，查看消息输入框上方的第一个按钮。它必须显示您安装该智能体的机器。
+1. 在启动器中，查看消息输入框上方的第一个按钮。它必须显示您安装该智能体的机器。
 2. 在该机器上打开终端标签页，并运行该智能体的命令，例如 `claude --version`。
 3. 如果 shell 找不到该命令，请在该机器上安装智能体。如果已经安装，请在 shell 配置文件（例如 `~/.zshrc` 或 `~/.bashrc`）中将其所在目录添加到 `PATH`。
-4. 在 launcher 中，打开智能体和模型的菜单，然后点击 **Refresh Available Agents**。
+4. 在启动器中，打开智能体和模型的菜单，然后点击 **Refresh Available Agents**。
 
 现在，菜单中会列出该智能体。`leapmux agent providers` 会输出相同的列表。
 
@@ -97,9 +97,9 @@ LeapMux 通过您的登录 shell 启动每个智能体。因此，智能体会�
 
 按 **Enter** 键可以在同一目录中启动新的 shell。按 `Ctrl+D` 可以关闭标签页。
 
-## Launcher 中没有我的 shell {#my-shell-does-not-appear-in-the-launcher}
+## 启动器中没有我的 shell {#my-shell-does-not-appear-in-the-launcher}
 
-launcher 没有列出您已安装的 shell，或者显示 **No shells available**。
+启动器没有列出您已安装的 shell，或者显示 **No shells available**。
 
 LeapMux 会在 `PATH` 中查找 `sh`、`bash`、`zsh`、`fish`、`nu`、`elvish`、`pwsh` 和 `powershell`，并添加您的默认 shell。它只查找一次，并在重启之前一直保留查找结果。
 

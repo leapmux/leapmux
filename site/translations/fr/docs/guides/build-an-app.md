@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-Ce guide part de zéro et vous mène à un premier appel fonctionnel : une application qui répertorie les workspaces d’une personne. Il n’utilise que `curl` et `openssl` : vous voyez donc chaque requête.
+Ce guide part de zéro et vous mène à un premier appel fonctionnel : une application qui répertorie les espaces de travail d’une personne. Il n’utilise que `curl` et `openssl` : vous voyez donc chaque requête.
 
 Un script personnel ne nécessite pas d’application. Utilisez dans ce cas la [commande `leapmux`](/docs/cli/cli-guide/). Une application est nécessaire lorsque d’autres personnes autorisent votre programme à utiliser leur compte LeapMux.
 
@@ -82,7 +82,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-Vous voyez vos workspaces :
+Vous voyez vos espaces de travail :
 
 ```json
 {"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
@@ -93,7 +93,7 @@ Tous les appels ont cette forme ([protocole Connect](https://connectrpc.com/docs
 - **Méthode :** toujours `POST`.
 - **Chemin :** `/leapmux.v1.<Service>/<Method>`. Les fichiers de [`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1) répertorient tous les services, toutes les méthodes et tous les champs.
 - **Corps :** un objet JSON qui contient les champs de la requête. Envoyez `{}` si vous n’avez besoin d’aucun champ. Un corps vide est une erreur.
-- **Réponse :** un objet JSON avec des noms comme `createdAt`. Un champ vide est absent : un compte sans workspace renvoie donc `{}`. Un nombre de 64 bits est une chaîne de caractères.
+- **Réponse :** un objet JSON avec des noms comme `createdAt`. Un champ vide est absent : un compte sans espace de travail renvoie donc `{}`. Un nombre de 64 bits est une chaîne de caractères.
 
 Vous pouvez aussi générer un client typé à partir de ces fichiers avec une bibliothèque Connect pour votre langage.
 
@@ -104,7 +104,7 @@ Le Hub ne répond qu’aux appels qu’il peut traiter lui-même. Les agents, le
 | Autorisation | Via HTTPS | Par le canal chiffré |
 | --- | --- | --- |
 | `account:read`, `account:write` | Le profil et les préférences du compte | |
-| `workspace:read`, `workspace:write` | Les workspaces, la disposition et la liste des onglets qui existent | Les notifications et le texte d’état d’un onglet |
+| `workspace:read`, `workspace:write` | Les espaces de travail, la disposition et la liste des onglets qui existent | Les notifications et le texte d’état d’un onglet |
 | `worker:read` | La liste des Workers et leur état (en ligne ou non) | Le nom et le système d’un Worker, ainsi que le canal lui-même |
 | `worker:admin` | Les clés d’enregistrement et la suppression d’un Worker | Un nouveau nom, un redémarrage et les machines via SSH |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | La fermeture d’un onglet de ce type, avec `workspace:write` et `worker:read` en plus | Tout le reste |

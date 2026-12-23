@@ -16,7 +16,7 @@ source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
 
 Hub 的備份包含兩個部分，缺少其中一個，另一個就沒有用處：
 
-- **資料庫**存放帳號、workspace 與設定。
+- **資料庫**存放帳號、工作空間與設定。
 - **`encryption.key`** 是解密資料庫的金鑰。沒有此檔案，Hub 就無法啟動。
 
 您可以在 Hub 執行期間建立備份。SQLite 的命令列程式可以為使用中的資料庫建立完整的副本。請先安裝該程式，例如使用 `sudo apt install sqlite3`。
@@ -216,7 +216,7 @@ docker run --rm --user root \
 ## 從伺服器移除 LeapMux {#remove-leapmux-from-a-server}
 
 {{< callout type="warning" >}}
-步驟 4 會刪除此執行個體的帳號、workspace、金鑰與對話。如果沒有備份，就無法復原。
+步驟 4 會刪除此執行個體的帳號、工作空間、金鑰與對話。如果沒有備份，就無法復原。
 {{< /callout >}}
 
 1. 記下 `Full log:` 後面的路徑。您在步驟 4 中會用到：

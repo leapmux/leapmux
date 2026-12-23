@@ -80,9 +80,9 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 
 この設定がオフの場合、LeapMuxは、これらのメッセージを自身のウィンドウに表示します。LeapMuxはプッシュ通知を送信しないため、スマートフォンでLeapMuxを閉じている間は、そのスマートフォンに何も表示されません。
 
-## チャットとcomposer（Chat & Composer） {#chat--composer}
+## チャットとコンポーザー（Chat & Composer） {#chat--composer}
 
-composerは、チャットの下にあるメッセージ入力欄です。
+コンポーザーは、チャットの下にあるメッセージ入力欄です。
 
 | 設定 | 適用範囲 | デフォルト | 機能 |
 | --- | --- | --- | --- |
@@ -90,14 +90,14 @@ composerは、チャットの下にあるメッセージ入力欄です。
 | **Show hidden messages** | アカウント | オフ | LeapMuxが通常は表示しない内部メッセージを表示します。 |
 | **Enter key behavior** | このデバイス | `⌘Enter` / `Ctrl+Enter`で送信 | メッセージを送信するキーを選択します。 |
 | **Send and steer** | アカウント | オン | メッセージを、キューではなく、実行中のターンに送ります。 |
-| **Composer status bar** | アカウント | オン | Composerの下に、ブランチ、モデル、推論強度、モードを表示します。 |
+| **Composer status bar** | アカウント | オン | コンポーザーの下に、ブランチ、モデル、推論強度、モードを表示します。 |
 
 選択した設定ごとの各キーの機能については、「[キーボードショートカット](/docs/preferences/keyboard-shortcuts/#send-a-message)」を参照してください。
 
 これらの設定は、実際に使用する場所でも変更できます。
 
 - **Expand Agent Thoughts**と**Show Hidden Messages**は、タブバーにあります。新しいタブを開くボタンの横にある矢印（**More Options**）をクリックし、**Advanced**の下を確認してください。
-- ほかの3つは、composerの\ **+**\ メニューにあります。このメニューでは、**Enter key behavior**は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ と表示されます。**Composer status bar**は、**Show Status Bar**と表示されます。
+- ほかの3つは、コンポーザーの\ **+**\ メニューにあります。このメニューでは、**Enter key behavior**は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ と表示されます。**Composer status bar**は、**Show Status Bar**と表示されます。
 
 ## 開発者ツール（Developer Tools） {#developer-tools}
 

@@ -1,6 +1,6 @@
 ---
 title: "Resolver problemas de inicio de sesión y datos"
-description: "Qué hacer si se rechaza la contraseña, falta la opción de llave de acceso, falla un proveedor, una aplicación pierde acceso, faltan workspaces o falla el Hub."
+description: "Qué hacer si se rechaza la contraseña, falta la llave de acceso, falla un proveedor, una aplicación pierde acceso, faltan espacios de trabajo o falla el Hub."
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -29,7 +29,7 @@ El ajuste `secure_cookies` está activado, pero usted abrió el Hub con `http://
 La página “Welcome to LeapMux” significa que el Hub no tiene ninguna cuenta.
 
 - **El Hub es nuevo:** Rellene el formulario. Esta cuenta es la del administrador, así que créela antes de que otras personas puedan acceder al Hub.
-- **El Hub ya tenía cuentas:** Se inició con un directorio de datos vacío. No cree ninguna cuenta. Consulte [Mis workspaces y cuentas han desaparecido tras un reinicio](#my-workspaces-and-accounts-are-gone-after-a-restart).
+- **El Hub ya tenía cuentas:** Se inició con un directorio de datos vacío. No cree ninguna cuenta. Consulte [Mis espacios de trabajo y cuentas han desaparecido tras un reinicio](#my-workspaces-and-accounts-are-gone-after-a-restart).
 
 ## No puedo crear una cuenta {#i-cannot-create-an-account}
 
@@ -131,7 +131,7 @@ Vuelva a permitir la aplicación. El texto que sigue a `invalid_grant` indica el
 
 `/oauth/register` responde `403` porque el Hub no permite que los programas se registren a sí mismos. [Registre usted la aplicación](/docs/preferences/account/#register-your-own-app) o pida al administrador que [lo permita](/docs/self-hosting/app-authorization/#let-apps-register-themselves).
 
-## Mis workspaces y cuentas han desaparecido tras un reinicio {#my-workspaces-and-accounts-are-gone-after-a-restart}
+## Mis espacios de trabajo y cuentas han desaparecido tras un reinicio {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
 El Hub se inició con otro directorio de datos, o un contenedor perdió sus datos. A menudo, los datos antiguos todavía existen.
 
@@ -155,7 +155,7 @@ Para los dos primeros mensajes, restaure el archivo de claves correcto. El Hub n
 2. Colóquelo en el directorio de datos del Hub o en la ruta indicada en `encryption_key_path`. En modo Solo, se trata del directorio `hub/` dentro del directorio de datos.
 3. Inicie el Hub.
 
-**Si no existe ninguna copia de la clave,** nadie puede leer los datos cifrados de esta base de datos, y el Hub no se inicia con ella. Mueva la base de datos antigua a otro lugar e inicie el Hub con una vacía. Vuelva a crear las cuentas. Detenga cada Worker, elimine `credentials.json` de su directorio de datos y [regístrelo de nuevo](/docs/machines/outbound-worker/). Los workspaces y las pestañas anteriores no se recuperan.
+**Si no existe ninguna copia de la clave,** nadie puede leer los datos cifrados de esta base de datos, y el Hub no se inicia con ella. Mueva la base de datos antigua a otro lugar e inicie el Hub con una vacía. Vuelva a crear las cuentas. Detenga cada Worker, elimine `credentials.json` de su directorio de datos y [regístrelo de nuevo](/docs/machines/outbound-worker/). Los espacios de trabajo y las pestañas anteriores no se recuperan.
 
 ## Páginas relacionadas {#related}
 

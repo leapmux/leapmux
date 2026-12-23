@@ -11,7 +11,7 @@ source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
 ## 分頁為命令提供的內容 {#what-a-tab-gives-to-a-command}
 
 - **命令：**\ `leapmux` 與 `lmx` 位於 `PATH` 中，版本與該機器相符。只有 LeapMux Desktop 的 `.AppImage` 不包含這兩個命令。
-- **登入資訊：**\ Worker 持有一份您帳號的認證資訊，供其所有分頁共用。存取範圍涵蓋您的所有 workspace 與機器，而不只是這個分頁。該 Worker 上最後一個代理程式或終端機關閉時，此認證資訊就會失效。
+- **登入資訊：**\ Worker 持有一份您帳號的認證資訊，供其所有分頁共用。存取範圍涵蓋您的所有工作空間與機器，而不只是這個分頁。該 Worker 上最後一個代理程式或終端機關閉時，此認證資訊就會失效。
 - **預設值：**\ `self` 是分頁本身。新的代理程式或終端機會在該分頁旁邊開啟，並使用相同的機器與相同的資料夾。
 - **存放暫存檔案的資料夾：**\ [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) 包含該資料夾的路徑。
 
@@ -30,7 +30,7 @@ LeapMux 會透過環境變數傳遞這些資訊，例如 `LEAPMUX_CONTROL_TAB_ID
 分頁共用的認證資訊允許的操作，比您自己的登入資訊少：
 
 - **管理：**\ `leapmux admin` 無法在分頁中執行。
-- **Workspace：**\ 分頁無法建立、重新命名、封存或刪除 workspace。
+- **工作空間：**\ 分頁無法建立、重新命名、封存或刪除工作空間。
 - **您的帳號：**\ `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister` 與 `leapmux worker key` 不會使用分頁共用的認證資訊。在以 Solo 模式執行 LeapMux 的電腦上，這些命令可以使用。在另一台機器上，則必須先在該機器上執行 `leapmux auth login`。在此之後，該機器上的代理程式也可以使用這份登入資訊。
 - **其他 Hub：**\ `leapmux browser`、`leapmux artifact publish` 與 `leapmux artifact revise` 會拒絕 `--hub`，因為這些命令代表此分頁執行。其他使用 `--hub` 的命令會使用您自己的登入資訊。
 - **SSH 機器：**\ 只能使用 `leapmux ssh list` 與 `leapmux ssh get`。使用 `--ssh` 的命令可以使用已連線的機器。
@@ -83,7 +83,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - 如果沒有 `--child`，新分頁就沒有父分頁。由代理程式開啟的分頁也是如此。
 - `--parent <tab>` 會選取其他父分頁，在 LeapMux 以外的 shell 中也可以使用。只有代理程式或終端機可以作為父分頁。
-- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會再將該分頁移回最上層。兩個分頁必須位於同一個 workspace。
+- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會再將該分頁移回最上層。兩個分頁必須位於同一個工作空間。
 
 子分頁可以使用不同的資料夾、不同的 worktree 或不同的機器。
 

@@ -21,7 +21,7 @@ Un Worker est le composant de LeapMux qui s’exécute sur une machine et y dém
 
 Cliquez sur une ligne pour voir les [tunnels](/docs/machines/tunnels/) vers cette machine. Ouvrez son menu `⋯`, ou cliquez sur la ligne avec le bouton droit, pour voir sa version, son système d’exploitation et toutes les actions. Double-cliquez sur le nom pour le modifier.
 
-Lorsque vous démarrez un agent, un terminal ou un onglet de navigateur, c’est le menu **Worker** du launcher qui détermine la machine.
+Lorsque vous démarrez un agent, un terminal ou un onglet de navigateur, c’est le menu **Worker** du lanceur qui détermine la machine.
 
 ## Ajouter une machine {#add-a-machine}
 
@@ -55,7 +55,7 @@ Si une machine reste hors ligne, vérifiez qu’elle est allumée, qu’elle n�
 
 ## Arrêter ou redémarrer une machine {#stop-or-restart-a-machine}
 
-L’arrêt comme le redémarrage mettent fin à tous les agents, shells, onglets de navigateur et tunnels de cette machine, dans tous les workspaces. La machine reste enregistrée, et LeapMux conserve les conversations ainsi que le dernier écran de chaque terminal. Si cette machine connecte d’autres machines via SSH, ces connexions prennent fin elles aussi, mais les agents de ces autres machines continuent de s’exécuter.
+L’arrêt comme le redémarrage mettent fin à tous les agents, shells, onglets de navigateur et tunnels de cette machine, dans tous les espaces de travail. La machine reste enregistrée, et LeapMux conserve les conversations ainsi que le dernier écran de chaque terminal. Si cette machine connecte d’autres machines via SSH, ces connexions prennent fin elles aussi, mais les agents de ces autres machines continuent de s’exécuter.
 
 1. Ouvrez le menu de la machine, puis choisissez **Restart Worker…** ou **Stop Worker…**.
 2. Ouvrez **View Affected Tabs** et vérifiez que rien d’important n’est en cours d’exécution.

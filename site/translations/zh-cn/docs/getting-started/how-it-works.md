@@ -1,6 +1,6 @@
 ---
 title: "LeapMux 的工作原理"
-description: "了解 LeapMux 的三个组成部分、文档中使用的几个术语（Hub、Worker、Frontend、workspace、tile、标签页和 checkout），以及数据的存储位置。"
+description: "了解 LeapMux 的三个组成部分、文档中使用的几个术语（Hub、Worker、Frontend、工作空间、tile、标签页和 checkout），以及数据的存储位置。"
 type: docs
 weight: 4
 source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
@@ -14,7 +14,7 @@ source_blob: 95ee956386374fda2d056e13440ad9fc9f770744
 
 - **Frontend：**\ 您看到的应用。它可以是 LeapMux Desktop，也可以是网页浏览器中的页面。
 - **Worker：**\ 运行智能体和终端的程序，在存放代码的电脑上运行。一套部署可以有多个 Worker，每台电脑一个。
-- **Hub：**\ 位于两者之间的服务器，负责处理登录、保存 workspace 和布局，并在 Frontend 与 Worker 之间传递消息。
+- **Hub：**\ 位于两者之间的服务器，负责处理登录、保存工作空间和布局，并在 Frontend 与 Worker 之间传递消息。
 
 ```mermaid
 flowchart LR
@@ -40,39 +40,39 @@ Solo 模式也支持添加更多电脑。如需判断哪种方式适合您，请
 窗口分为三栏：
 
 - **左侧边栏：**\ 包含 **Workspaces**、**Archived**、**Workers** 和 **Usage** 分区。
-- **中间：**\ 显示一个 workspace 的标签页，这些标签页排列在各个 tile 中。
+- **中间：**\ 显示一个工作空间的标签页，这些标签页排列在各个 tile 中。
 - **右侧边栏：**\ 包含当前标签页的 **Files**、**Artifacts**、**Goals & To-dos** 和 **Background tasks** 分区。
 
 以下四个术语说明工作的组织方式：
 
 | 术语 | 含义 | 何时结束 |
 | --- | --- | --- |
-| Workspace | 一项工作的容器，有自己的标签页和布局。 | 归档或删除 workspace 时 |
+| 工作空间（workspace） | 一项工作的容器，有自己的标签页和布局。 | 归档或删除工作空间时 |
 | Tile | 中间区域的一部分，有自己的标签栏。拆分 tile 后，可以同时查看多个标签页。 | 关闭 tile 时。其中的标签页可以移到另一个 tile。 |
 | 标签页 | 一个智能体、终端、浏览器页面、文件、图片或 artifact。用量仪表板和 artifact 列表也是标签页。 | 关闭标签页时 |
 | Checkout | 存放仓库工作副本的文件夹，可以是您自己的文件夹，也可以是 git worktree。每个智能体在一个 checkout 中工作。 | 删除文件夹时。关闭标签页后，文件夹仍会保留，除非您选择删除 worktree。 |
 
-还有两个术语表示窗口中的特定部分。**launcher** 是用于打开标签页的表单。**composer** 是聊天下方的消息输入框。
+还有两个术语表示窗口中的特定部分。**启动器**（launcher）是用于打开标签页的表单。**composer** 是聊天下方的消息输入框。
 
 每个智能体、终端和文件都属于一个 Worker，即您在打开标签页时选择的 Worker。只有当该 Worker 正在运行且已连接时，它们才可用。
 
-每个 workspace 都属于一个账户。同一 Hub 上的其他用户无法打开它，也没有任何设置可以将其共享。
+每个工作空间都属于一个账户。同一 Hub 上的其他用户无法打开它，也没有任何设置可以将其共享。
 
 ## 数据的存储位置 {#where-your-data-lives}
 
 - **Worker 上：**\ 仓库、与智能体的对话、终端输出和 artifact
-- **Hub 上：**\ 账户、workspace 标题、布局和偏好设置
+- **Hub 上：**\ 账户、工作空间标题、布局和偏好设置
 - **浏览器或桌面应用中：**\ 您查看过的消息的副本，用于加快打开速度
 
 在单台电脑上使用 LeapMux 时，上述所有数据都保留在这台电脑上。[加密与数据](/docs/security/encryption-and-data/)列出了所有文件，以及 LeapMux 保护这些文件的方式。
 
 ## 加密保护的内容 {#what-encryption-protects}
 
-Frontend 与 Worker 会加密相互发送的所有内容。Hub 转发的是加密后的消息，因此，如果它只是观察这些消息，就无法读取您的聊天、终端或文件。但它仍能看到名称（例如 workspace 的标题）和时间。Hub 还负责验证您的身份，因此，如果攻击者控制了 Hub，加密就无法保护您。具体限制请参阅[信任模型](/docs/security/trust-model/)。
+Frontend 与 Worker 会加密相互发送的所有内容。Hub 转发的是加密后的消息，因此，如果它只是观察这些消息，就无法读取您的聊天、终端或文件。但它仍能看到名称（例如工作空间的标题）和时间。Hub 还负责验证您的身份，因此，如果攻击者控制了 Hub，加密就无法保护您。具体限制请参阅[信任模型](/docs/security/trust-model/)。
 
 ## 重启后保留的内容 {#what-survives-a-restart}
 
-LeapMux 重启后，workspace、标签页和对话都会恢复，发送新消息即可继续工作。LeapMux 不会重新执行因重启而中断的轮次。终端会显示最后的屏幕内容，但其中的程序已经结束。在终端中按 Enter 键，即可启动新的 shell。其他所有情况（例如睡眠和注销），请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
+LeapMux 重启后，工作空间、标签页和对话都会恢复，发送新消息即可继续工作。LeapMux 不会重新执行因重启而中断的轮次。终端会显示最后的屏幕内容，但其中的程序已经结束。在终端中按 Enter 键，即可启动新的 shell。其他所有情况（例如睡眠和注销），请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
 
 ## 后续步骤 {#next-steps}
 

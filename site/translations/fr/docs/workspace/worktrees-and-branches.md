@@ -14,18 +14,18 @@ Un **worktree** est un second dossier qui contient sa propre copie des fichiers 
 
 Vous avez besoin d’un dépôt Git contenant au moins un commit.
 
-1. Cliquez sur **New Agent** dans la [barre d’onglets](/docs/workspace/open-a-tab/). Cela ouvre le launcher, le formulaire de création d’un onglet.
-2. Choisissez le dossier racine du dépôt. Par défaut, le launcher propose [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Pour un sous-dossier, il n’affiche aucun bouton Git.
+1. Cliquez sur **New Agent** dans la [barre d’onglets](/docs/workspace/open-a-tab/). Cela ouvre le lanceur, le formulaire de création d’un onglet.
+2. Choisissez le dossier racine du dépôt. Par défaut, le lanceur propose [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Pour un sous-dossier, il n’affiche aucun bouton Git.
 3. Cliquez sur le bouton qui affiche la branche et **Use Current State**, et choisissez **Create New Worktree**.
 4. Conservez le nom suggéré dans **Branch name**, ou saisissez le vôtre. La nouvelle branche part du dernier commit de la branche indiquée dans **Base branch**.
 5. Écrivez votre message, et démarrez l’agent.
 
 La barre latérale gauche affiche une nouvelle ligne avec le dépôt et la nouvelle branche. L’onglet de l’agent se trouve en dessous.
 
-{{< screenshot src="launcher-git-options" alt="Launcher d’un agent avec le bouton Git main, Use Current State, et son menu ouvert, qui répertorie les cinq modes Git" caption="Le bouton Git du launcher affiche la branche et le mode Git." >}}
+{{< screenshot src="launcher-git-options" alt="Lanceur d’un agent avec le bouton Git main, Use Current State, et son menu ouvert, qui répertorie les cinq modes Git" caption="Le bouton Git du lanceur affiche la branche et le mode Git." >}}
 
 {{< callout type="warning" >}}
-Par défaut, le launcher propose **Use Current State**, qui ne crée aucun worktree. Deux agents que vous démarrez ainsi dans un même dossier partagent les fichiers, la branche et les modifications indexées. C’est également le cas d’un second agent que vous démarrez depuis l’onglet d’un agent situé dans un worktree.
+Par défaut, le lanceur propose **Use Current State**, qui ne crée aucun worktree. Deux agents que vous démarrez ainsi dans un même dossier partagent les fichiers, la branche et les modifications indexées. C’est également le cas d’un second agent que vous démarrez depuis l’onglet d’un agent situé dans un worktree.
 {{< /callout >}}
 
 LeapMux place le worktree à côté du dépôt, dans un dossier dont le nom se termine par `-worktrees` :
@@ -49,7 +49,7 @@ Ce dossier est un nouveau worktree Git. Copiez le fichier .env depuis le checkou
 
 ## Les cinq modes Git {#the-five-git-modes}
 
-Le launcher d’un agent et celui d’un terminal proposent les mêmes modes Git :
+Le lanceur d’un agent et celui d’un terminal proposent les mêmes modes Git :
 
 | Mode | Où l’onglet s’ouvre | Ce que deviennent vos modifications non validées |
 | --- | --- | --- |

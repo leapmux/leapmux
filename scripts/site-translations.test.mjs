@@ -9,7 +9,7 @@ import { blobId, consistencyErrors, dataStrings, formatCatalog, headings, langua
 const ROOT = resolve(import.meta.dirname, '..')
 const LIVE_GLOSSARY = Bun.YAML.parse(readFileSync(join(ROOT, 'site/translations/glossary.yaml'), 'utf8'))
 const GLOSSARY = {
-  keep: [
+  product_terms: [
     {
       term: 'Hub',
       avoid: {
@@ -283,6 +283,49 @@ describe('pageErrors', () => {
       expect(errors(text).join(), text).toMatch(/no-break space/)
   })
 
+  it('wants the form of the language for a product term that has one, and else the English word', () => {
+    const glossary = {
+      ...GLOSSARY,
+      product_terms: [
+        {
+          term: 'workspace',
+          ko: '워크스페이스',
+          fr: 'espace de travail',
+          avoid: {
+            ko: ['작업 공간'],
+          },
+        },
+      ],
+    }
+    const errors = (english, translated, language = 'ko') => pageErrors(page(english), page(translated), language, glossary)
+    expect(errors('Open a workspace.', '워크스페이스를 여세요.')).toEqual([])
+    expect(errors('Open a workspace.', 'workspace를 여세요.')).toEqual(['write "워크스페이스", not "workspace"'])
+    expect(errors('Workspaces hold tabs.', 'Workspaces에 탭이 있습니다.')).toEqual(['write "워크스페이스", not "workspace"'])
+    expect(errors('Open a workspace.', '작업 공간을 여세요.')).toEqual(['write "워크스페이스", not "작업 공간"'])
+    expect(errors('Open the workspaces.', 'Ouvrez les espaces de travail.', 'fr')).toEqual([])
+    expect(errors('Open the workspaces.', 'Ouvrez les workspaces.', 'fr')).toEqual(['write "espace de travail", not "workspace"'])
+    // A language without a form keeps the English word.
+    expect(errors('Open a workspace.', 'Öffnen Sie einen Workspace.', 'de')).toEqual([])
+    expect(errors('Open a workspace.', 'Öffnen Sie einen Arbeitsbereich.', 'de')).toEqual(['the product term "workspace" must stay in English'])
+    // A label, code, and a quoted text of the app stay in English.
+    expect(errors('Click **New Workspace** or run `leapmux workspace`.', '**New Workspace**를 클릭하거나 `leapmux workspace`를 실행하세요.')).toEqual([])
+    expect(errors('It says "This workspace is archived."', '"This workspace is archived."라고 나옵니다.')).toEqual([])
+    expect(errors('| Read your workspaces, and close them. |', '| Read your workspaces, and close them. (워크스페이스를 읽고 닫습니다.) |')).toEqual([])
+    expect(errors('Turn on the Workspace Library of Git workspaces.', 'Git workspace의 Workspace Library를 켜세요.')).toEqual(['write "워크스페이스", not "workspace"'])
+    expect(errors('Turn on the Workspace Library.', 'Workspace Library를 켜세요.')).toEqual([])
+    // A label without bold, as in an alt text: English writes it with a capital letter in the middle of a sentence.
+    expect(errors('The menu of the Workspaces section.', 'Workspaces 섹션의 메뉴입니다.')).toEqual([])
+    expect(errors('The form Start a Workspace.', 'Start a Workspace 양식입니다.')).toEqual([])
+    expect(errors('Image, Workspace, and Usage & Workspace are types.', 'Image, Workspace, Usage & Workspace 유형이 있습니다.')).toEqual([])
+    expect(errors('The checkbox Pin workspace in this tab.', 'Pin workspace in this tab 확인란입니다.')).toEqual([])
+    // A title has capital letters too, and is no label.
+    expect(errors('## Close and Delete Workspaces', '## Workspace 닫기와 삭제 {#close-and-delete-workspaces}')).toEqual(['write "워크스페이스", not "workspace"'])
+    // The pages that define the term put the two words side by side.
+    expect(errors('A workspace holds tabs.', '워크스페이스(workspace)에 탭이 있습니다.')).toEqual([])
+    expect(errors('A workspace holds tabs.', 'Un espace de travail (workspace) contient des onglets.', 'fr')).toEqual([])
+    expect(errors('## Workspace', '## Workspace(워크스페이스) {#workspace}')).toEqual([])
+  })
+
   it('compares the front matter, and limits the description', () => {
     const long = '가'.repeat(161)
     const translated = page('Text.').replace('weight: 3', 'weight: 4').replace('"All about tabs."', `"${long}"`).replace('type: docs\n', '')
@@ -484,7 +527,7 @@ menu: {main: [{name: Docs, identifier: Docs}, {name: Search}]}
 params: {tagline: Run agents., description: Run agents., card_font: fonts/font.ttf, durations: {}, page: {contextMenu: {links: []}}}
 `)
     write('site/translations/english-only.yaml', 'pages:\n  - {path: docs/commands/, reason: generated}\nstrings: [macOS]\n')
-    write('site/translations/glossary.yaml', 'keep: []\nterms: []\nsystem: []\nphrases: [{en: Related, ko: 관련 문서, de: Verwandte Seiten}, {en: What to do, ko: 조치, de: Was zu tun ist}]\nregister: {ko: [], de: []}\n')
+    write('site/translations/glossary.yaml', 'product_terms: []\nterms: []\nsystem: []\nphrases: [{en: Related, ko: 관련 문서, de: Verwandte Seiten}, {en: What to do, ko: 조치, de: Was zu tun ist}]\nregister: {ko: [], de: []}\n')
     for (const name of [
       'home',
       'footer',
@@ -521,7 +564,7 @@ params: {tagline: Run agents., description: Run agents., card_font: fonts/font.t
   })
 
   it('lets a text of the catalog use the casual form only when a page has it as a prompt', () => {
-    write('site/translations/glossary.yaml', 'keep: []\nterms: []\nsystem: []\nphrases: []\nregister: {ko: [{not: casual, pattern: 해줘, prompts: true}], de: []}\n')
+    write('site/translations/glossary.yaml', 'product_terms: []\nterms: []\nsystem: []\nphrases: []\nregister: {ko: [{not: casual, pattern: 해줘, prompts: true}], de: []}\n')
     write('site/content/docs/tabs.md', page('{{< copy-prompt label="Ask" >}}\nMux.\n{{< /copy-prompt >}}\n'))
     const add = (texts) => {
       write('new.json', JSON.stringify(texts))

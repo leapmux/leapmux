@@ -1,14 +1,14 @@
 ---
-title: "Artifact 문제 해결하기"
-description: "에이전트가 artifact를 게시하지 못하거나, 표에 오류가 표시되거나, 특정 버전의 링크가 열리지 않거나, HTML 미리 보기가 실행되지 않을 때 할 일을 설명합니다."
+title: "아티팩트 문제 해결하기"
+description: "에이전트가 아티팩트를 게시하지 못하거나, 표에 오류가 표시되거나, 특정 버전의 링크가 열리지 않거나, HTML 미리 보기가 실행되지 않을 때 할 일을 설명합니다."
 type: docs
 weight: 6
 source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 ---
 
-이 페이지의 각 제목은 겪을 수 있는 문제를 나타냅니다. 일반적인 사용 방법은 [Artifact](/docs/workspace/artifacts/)를 참고하세요.
+이 페이지의 각 제목은 겪을 수 있는 문제를 나타냅니다. 일반적인 사용 방법은 [아티팩트](/docs/workspace/artifacts/)를 참고하세요.
 
-## 에이전트나 터미널이 artifact를 게시하지 못할 때 {#an-agent-or-a-terminal-cannot-publish-an-artifact}
+## 에이전트나 터미널이 아티팩트를 게시하지 못할 때 {#an-agent-or-a-terminal-cannot-publish-an-artifact}
 
 `leapmux artifact publish`나 `leapmux artifact revise`가 실패합니다.
 
@@ -36,7 +36,7 @@ source_blob: f0360ee7bccca88246c985489707a67dc94c05bb
 
 ## 표에 행 대신 오류가 표시될 때 {#a-table-shows-an-error-instead-of-rows}
 
-CSV 또는 TSV artifact에 레코드 번호와 필드 번호가 있는 오류가 표시됩니다.
+CSV 또는 TSV 아티팩트에 레코드 번호와 필드 번호가 있는 오류가 표시됩니다.
 
 **원인:** 표가 다음 규칙 중 하나를 지키지 않았습니다.
 
@@ -54,8 +54,8 @@ LeapMux에 **Cannot open the artifact link**가 표시됩니다.
 **원인:** 다음 조건 중 하나에 해당합니다.
 
 - 링크를 만든 계정으로 로그인하지 않았습니다.
-- artifact가 저장된 컴퓨터가 오프라인입니다.
-- LeapMux가 artifact를 삭제했습니다.
+- 아티팩트가 저장된 컴퓨터가 오프라인입니다.
+- LeapMux가 아티팩트를 삭제했습니다.
 
 **해결 방법:**
 
@@ -63,15 +63,15 @@ LeapMux에 **Cannot open the artifact link**가 표시됩니다.
 2. 왼쪽 사이드바에서 컴퓨터 목록이 있는 **Workers** 섹션을 보세요. 컴퓨터가 오프라인이면 그 컴퓨터에서 LeapMux를 시작하세요.
 3. **Retry**를 클릭하세요.
 
-그래도 링크가 열리지 않으면 **Artifacts** 섹션에서 제목을 검색하세요. LeapMux는 아무 데서도 사용하지 않는 artifact를 삭제할 수 있습니다. [숨기기와 삭제](/docs/workspace/artifacts/#hide-and-delete)를 참고하세요.
+그래도 링크가 열리지 않으면 **Artifacts** 섹션에서 제목을 검색하세요. LeapMux는 아무 데서도 사용하지 않는 아티팩트를 삭제할 수 있습니다. [숨기기와 삭제](/docs/workspace/artifacts/#hide-and-delete)를 참고하세요.
 
 ## Message 버튼으로 메시지를 찾을 수 없을 때 {#the-message-button-does-not-find-the-message}
 
-artifact 탭에서 **Message**를 클릭하면 탭에 **The source message is unavailable. The saved version is still here.**\ 가 표시됩니다. 또는 버튼이 없습니다.
+아티팩트 탭에서 **Message**를 클릭하면 탭에 **The source message is unavailable. The saved version is still here.**\ 가 표시됩니다. 또는 버튼이 없습니다.
 
-**원인:** artifact를 게시한 메시지가 더는 존재하지 않습니다. 파일에서 저장했거나 터미널이 게시한 artifact에는 처음부터 메시지가 없습니다.
+**원인:** 아티팩트를 게시한 메시지가 더는 존재하지 않습니다. 파일에서 저장했거나 터미널이 게시한 아티팩트에는 처음부터 메시지가 없습니다.
 
-**해결 방법:** 유실된 내용은 없습니다. artifact를 계속 읽고, 인용하고, 다운로드할 수 있습니다.
+**해결 방법:** 유실된 내용은 없습니다. 아티팩트를 계속 읽고, 인용하고, 다운로드할 수 있습니다.
 
 ## HTML 미리 보기가 정적인 페이지로만 표시되거나 실행되지 않을 때 {#an-html-preview-stays-static-or-does-not-run}
 

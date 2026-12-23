@@ -8,24 +8,24 @@ source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
 
 2つのエージェントが同じフォルダーで作業すると、互いのファイルを上書きしてしまいます。このページでは、エージェントごとに専用のGit worktreeを用意する方法、ブランチを変更する方法、作業結果をプッシュする方法を説明します。作業が終わったら、「[Worktreeを閉じる・削除する](/docs/workspace/close-and-delete-worktrees/)」を参照してください。
 
-**worktree**は、リポジトリのファイル一式のコピーを独自に持つ、2つ目のフォルダーです。ブランチも専用のものを使います。リポジトリのすべてのworktreeは1つの履歴を共有するため、ブランチは通常どおりマージできます。クローンしたフォルダーを、**メインのcheckout**と呼びます。
+**worktree**は、リポジトリのファイル一式のコピーを独自に持つ、2つ目のフォルダーです。ブランチも専用のものを使います。リポジトリのすべてのworktreeは1つの履歴を共有するため、ブランチは通常どおりマージできます。クローンしたフォルダーを、**メインのチェックアウト**と呼びます。
 
 ## エージェントに専用のworktreeを用意する {#give-an-agent-its-own-worktree}
 
 コミットが1つ以上あるGitリポジトリが必要です。
 
-1. [タブバー](/docs/workspace/open-a-tab/)の**New Agent**をクリックします。launcher（新しいタブを開くためのフォーム）が開きます。
-2. リポジトリの最上位フォルダーを選択します。launcherには、最初に[現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が設定されています。サブフォルダーを選択した場合、Gitボタンは表示されません。
+1. [タブバー](/docs/workspace/open-a-tab/)の**New Agent**をクリックします。ランチャー（新しいタブを開くためのフォーム）が開きます。
+2. リポジトリの最上位フォルダーを選択します。ランチャーには、最初に[現在のタブのフォルダー](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)が設定されています。サブフォルダーを選択した場合、Gitボタンは表示されません。
 3. ブランチと**Use Current State**が表示されたボタンをクリックし、**Create New Worktree**を選択します。
 4. 提案された**Branch name**をそのまま使うか、自分で入力します。新しいブランチは、**Base branch**の最後のコミットから始まります。
 5. メッセージを書き、エージェントを起動します。
 
 左サイドバーに、リポジトリと新しいブランチを示す新しい行が表示されます。エージェントのタブは、その下にあります。
 
-{{< screenshot src="launcher-git-options" alt="エージェント用のlauncher。mainとUse Current Stateが表示されたGitボタンのメニューが開き、5つのGitモードが並ぶ画面" caption="launcherのGitボタンには、ブランチとGitモードが表示されます。" >}}
+{{< screenshot src="launcher-git-options" alt="エージェント用のランチャー。mainとUse Current Stateが表示されたGitボタンのメニューが開き、5つのGitモードが並ぶ画面" caption="ランチャーのGitボタンには、ブランチとGitモードが表示されます。" >}}
 
 {{< callout type="warning" >}}
-launcherは、最初に**Use Current State**が選択された状態で開きます。このモードはworktreeを作成しません。このモードのまま同じフォルダーで起動した2つのエージェントは、ファイル、ブランチ、ステージ済みの変更を共有します。worktreeにあるエージェントのタブから2つ目のエージェントを起動した場合も同じです。
+ランチャーは、最初に**Use Current State**が選択された状態で開きます。このモードはworktreeを作成しません。このモードのまま同じフォルダーで起動した2つのエージェントは、ファイル、ブランチ、ステージ済みの変更を共有します。worktreeにあるエージェントのタブから2つ目のエージェントを起動した場合も同じです。
 {{< /callout >}}
 
 LeapMuxは、リポジトリと同じ階層にある、名前の末尾が`-worktrees`のフォルダーにworktreeを作成します。
@@ -44,12 +44,12 @@ worktreeはファイルを分離しますが、エージェントがマシンで
 LeapMuxは、これらのファイルをコピーせず、セットアップコマンドも実行しません。プロジェクトを実行する前に、ターミナルでファイルをコピーして依存関係をインストールするか、先に次のメッセージをエージェントに送ってください。
 
 {{< copy-prompt label="新しいworktreeのエージェントに送る最初のメッセージ" >}}
-このフォルダーは新しいGit worktreeです。メインのcheckoutから.envファイルをコピーしてください。メインのcheckoutは"git worktree list"で見つけられます。次に、プロジェクトの依存関係をインストールしてください。
+このフォルダーは新しいGit worktreeです。メインのチェックアウトから.envファイルをコピーしてください。メインのチェックアウトは"git worktree list"で見つけられます。次に、プロジェクトの依存関係をインストールしてください。
 {{< /copy-prompt >}}
 
 ## 5つのGitモード {#the-five-git-modes}
 
-エージェント用のlauncherとターミナル用のlauncherには、同じGitモードがあります。
+エージェント用のランチャーとターミナル用のランチャーには、同じGitモードがあります。
 
 | モード | タブが開く場所 | 未コミットの変更の扱い |
 | --- | --- | --- |
@@ -63,15 +63,15 @@ LeapMuxは、これらのファイルをコピーせず、セットアップコ�
 
 エージェントに複数のフォルダーを設定した場合、モードは最初のフォルダーにのみ適用されます。
 
-## Checkoutのブランチを変更する {#change-the-branch-of-a-checkout}
+## チェックアウトのブランチを変更する {#change-the-branch-of-a-checkout}
 
 フォルダーのブランチは、そのフォルダーのタブを開いたまま変更できます。
 
-1. 左サイドバーで、checkoutの\ **`⋯`**\ メニューを開きます。エージェントのメッセージ入力欄の下にあるブランチ名をクリックしても、同じメニューが開きます。
+1. 左サイドバーで、チェックアウトの\ **`⋯`**\ メニューを開きます。エージェントのメッセージ入力欄の下にあるブランチ名をクリックしても、同じメニューが開きます。
 2. **Switch to Branch…**、**Create New Branch…**、または**Create New Worktree…**\ を選択します。
 3. ブランチを選択し、**Apply**をクリックします。
 
-{{< screenshot src="branch-context-menu" alt="サイドバーのcheckoutのメニュー。New Tab Here、Pin Checkout、Switch to Branch、Create New Branch、Create New Worktree、Mention in Chat、Delete Worktreeと、エージェントとシェルの一覧がある画面" caption="左サイドバーのcheckoutのメニューです。" >}}
+{{< screenshot src="branch-context-menu" alt="サイドバーのチェックアウトのメニュー。New Tab Here、Pin Checkout、Switch to Branch、Create New Branch、Create New Worktree、Mention in Chat、Delete Worktreeと、エージェントとシェルの一覧がある画面" caption="左サイドバーのチェックアウトのメニューです。" >}}
 
 別のブランチに切り替える前に、変更をコミットしてください。コミットしない場合、Gitは切り替えを拒否するか、変更を別のブランチに移します。
 
@@ -90,15 +90,15 @@ LeapMuxは、これらのファイルをコピーせず、セットアップコ�
 
 - コミットするものがなく、ブランチのすべてのコミットがすでに`origin`にあります。
 - リポジトリに、`origin`という名前のリモートがありません。
-- checkoutで開いているタブがありません。
+- チェックアウトで開いているタブがありません。
 
-Gitはcheckoutのマシンで動作し、パスワードの入力を求めることができません。非公開のリモートを使う場合は、そのマシンでSSHエージェントまたはGitの認証情報ヘルパーをセットアップしてください。プッシュが60秒以内に終わらない場合、LeapMuxはそのプッシュを停止します。プッシュするデータが多い場合やリモートが低速な場合は、ターミナルタブで`git push`を実行してください。
+Gitはチェックアウトのマシンで動作し、パスワードの入力を求めることができません。非公開のリモートを使う場合は、そのマシンでSSHエージェントまたはGitの認証情報ヘルパーをセットアップしてください。プッシュが60秒以内に終わらない場合、LeapMuxはそのプッシュを停止します。プッシュするデータが多い場合やリモートが低速な場合は、ターミナルタブで`git push`を実行してください。
 
-## メインのcheckoutのブランチを削除する {#delete-a-branch-of-the-main-checkout}
+## メインのチェックアウトのブランチを削除する {#delete-a-branch-of-the-main-checkout}
 
-メインのcheckoutのブランチを削除すると、フォルダーは残り、別のブランチに切り替わります。タブは開いたままで、切り替え先のブランチで作業を続けられます。
+メインのチェックアウトのブランチを削除すると、フォルダーは残り、別のブランチに切り替わります。タブは開いたままで、切り替え先のブランチで作業を続けられます。
 
-1. 左サイドバーで、メインのcheckoutの\ **`⋯`**\ メニューを開き、**Delete Branch…**\ を選択します。
+1. 左サイドバーで、メインのチェックアウトの\ **`⋯`**\ メニューを開き、**Delete Branch…**\ を選択します。
 2. **Switch this working directory to:**\ から、このフォルダーで次に使うブランチを選択します。
 3. **Delete Branch**をクリックし、もう一度クリックして確定します。
 
@@ -112,6 +112,6 @@ Gitはcheckoutのマシンで動作し、パスワードの入力を求めるこ
 ## 関連ページ {#related}
 
 - [Worktreeを閉じる・削除する](/docs/workspace/close-and-delete-worktrees/): 最後のタブを閉じたり、worktreeを削除したり、古いworktreeを見つけたりできます。
-- [ファイルと差分](/docs/workspace/files-and-diffs/): コミットする前に、checkoutの変更を確認します。
+- [ファイルと差分](/docs/workspace/files-and-diffs/): コミットする前に、チェックアウトの変更を確認します。
 - [エージェントを並列で実行する](/docs/guides/parallel-agents/): エージェントごとに1つのworktreeを使う例を、最初から最後まで紹介します。
 - [Gitとファイルのコマンド](/docs/reference/commands/git-and-files/): スクリプトからworktreeを作成し、確認します。

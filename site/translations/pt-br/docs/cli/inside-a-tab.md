@@ -107,7 +107,7 @@ npm test; leapmux notify "Tests are done" --body "Exit code $?"
 
 Traga uma aba para a frente em cada janela aberta com `leapmux tab reveal <tab>`.
 
-Para entregar ao usuário um relatório ou um arquivo, publique um [artifact](/docs/workspace/artifacts/).
+Para entregar ao usuário um relatório ou um arquivo, publique um [artefato](/docs/workspace/artifacts/).
 
 ## Se algo der errado {#if-something-goes-wrong}
 

@@ -20,7 +20,7 @@ LeapMux es una de las herramientas que ejecutan agentes de programación en para
 
 ## En pocas palabras {#the-short-answer}
 
-Elija **LeapMux** si sus agentes se ejecutan en máquinas propias, algunas de esas máquinas están detrás de NAT y quiere alojar su propio servidor de retransmisión. También es la opción adecuada para varias personas en un mismo servidor, cada una con su propio inicio de sesión y sus workspaces privados.
+Elija **LeapMux** si sus agentes se ejecutan en máquinas propias, algunas de esas máquinas están detrás de NAT y quiere alojar su propio servidor de retransmisión. También es la opción adecuada para varias personas en un mismo servidor, cada una con su propio inicio de sesión y sus espacios de trabajo privados.
 
 Otra herramienta es la mejor opción en estos casos:
 

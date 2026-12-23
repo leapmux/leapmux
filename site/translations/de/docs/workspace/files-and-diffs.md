@@ -107,7 +107,7 @@ Die Vorschau unterstützt nur einen Teil von HTML und CSS. Um die vollständige 
 
 ## Eine Version einer Datei aufbewahren {#keep-a-version-of-a-file}
 
-**Save as Artifact** oben in einer Datei speichert den Inhalt als [Artifact](/docs/workspace/artifacts/). Ein Artifact bewahrt jede Version auf, die Sie speichern, auch nachdem sich die Datei geändert hat oder verschwunden ist. Klicken Sie in einem Diff zuerst auf **Working** oder **HEAD**, weil LeapMux eine Version der Datei speichert und nicht den Diff.
+**Save as Artifact** oben in einer Datei speichert den Inhalt als [Artefakt](/docs/workspace/artifacts/). Ein Artefakt bewahrt jede Version auf, die Sie speichern, auch nachdem sich die Datei geändert hat oder verschwunden ist. Klicken Sie in einem Diff zuerst auf **Working** oder **HEAD**, weil LeapMux eine Version der Datei speichert und nicht den Diff.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
@@ -121,4 +121,4 @@ Die Vorschau unterstützt nur einen Teil von HTML und CSS. Um die vollständige 
 
 - [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/): vom Diff bis zum Commit.
 - [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): wo die Änderungen jedes Agents liegen und wie Sie sie pushen.
-- [Artifacts](/docs/workspace/artifacts/): Speichern, vergleichen und zitieren Sie Ergebnisse.
+- [Artefakte](/docs/workspace/artifacts/): Speichern, vergleichen und zitieren Sie Ergebnisse.

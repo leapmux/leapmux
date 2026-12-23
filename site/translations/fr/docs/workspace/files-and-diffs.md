@@ -107,11 +107,11 @@ L’aperçu ne prend en charge qu’une partie du HTML et du CSS. Pour voir la p
 
 ## Conserver une version d’un fichier {#keep-a-version-of-a-file}
 
-**Save as Artifact**, en haut d’un fichier, enregistre le contenu sous forme d’[artifact](/docs/workspace/artifacts/). Un artifact conserve chaque version que vous enregistrez, même après la modification ou la disparition du fichier. Dans un diff, cliquez d’abord sur **Working** ou sur **HEAD**, car LeapMux enregistre une version du fichier et non le diff.
+**Save as Artifact**, en haut d’un fichier, enregistre le contenu sous forme d’[artefact](/docs/workspace/artifacts/). Un artefact conserve chaque version que vous enregistrez, même après la modification ou la disparition du fichier. Dans un diff, cliquez d’abord sur **Working** ou sur **HEAD**, car LeapMux enregistre une version du fichier et non le diff.
 
 ## En cas de problème {#if-something-goes-wrong}
 
-- **Les filtres sont absents :** le dossier ne se trouve pas dans un dépôt Git. Si vous avez choisi le dossier dans un launcher sans avoir encore ouvert l’onglet, cliquez d’abord sur **Refresh**.
+- **Les filtres sont absents :** le dossier ne se trouve pas dans un dépôt Git. Si vous avez choisi le dossier dans un lanceur sans avoir encore ouvert l’onglet, cliquez d’abord sur **Refresh**.
 - **Vous ne voyez pas vos dernières modifications :** cliquez sur **Refresh**.
 - **Vous souhaitez lire la copie indexée comme un fichier :** aucun bouton ne l’affiche. Exécutez `leapmux file open <path> --view-mode staged` dans un onglet de terminal.
 - **Un fichier a disparu alors que son onglet était ouvert :** laissez l’onglet ouvert. Il affiche de nouveau le fichier lorsque celui-ci réapparaît.
@@ -121,4 +121,4 @@ L’aperçu ne prend en charge qu’une partie du HTML et du CSS. Pour voir la p
 
 - [Relire une modification et envoyer des commentaires](/docs/guides/review-a-change/) : du diff au commit.
 - [Worktrees et branches](/docs/workspace/worktrees-and-branches/) : l’emplacement des modifications de chaque agent, et la manière de les pousser.
-- [Artifacts](/docs/workspace/artifacts/) : enregistrez, comparez et citez des résultats.
+- [Artefacts](/docs/workspace/artifacts/) : enregistrez, comparez et citez des résultats.

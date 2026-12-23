@@ -18,7 +18,7 @@ Cette page répertorie les raccourcis clavier de LeapMux et explique comment les
 | Ouvrir ou fermer un shell rapide par-dessus n’importe quel onglet | ``⌃` `` | ``Ctrl+` `` |
 | Passer au prochain onglet qui requiert votre attention | `⇧⌘A` | `Ctrl+Shift+A` |
 | Envoyer un message, même pendant que l’agent travaille | `⌘Enter` | `Ctrl+Enter` |
-| Diviser la tile en deux colonnes | `⇧⌘\` | `Ctrl+Shift+\` |
+| Diviser la tuile en deux colonnes | `⇧⌘\` | `Ctrl+Shift+\` |
 
 Sous macOS, `⌘` correspond à Commande, `⇧` à Majuscule, `⌥` à Option et `⌃` à Contrôle.
 
@@ -76,7 +76,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 
 {{< table-filter placeholder="Filtrer les raccourcis par action, touche ou section..." class="lm-table-filter--shortcuts" >}}
 
-### Application et workspaces {#app-and-workspaces}
+### Application et espaces de travail {#app-and-workspaces}
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
@@ -89,30 +89,30 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | Ouvre le launcher avec [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
+| New Agent | `⌘N` | `Ctrl+N` | Ouvre le lanceur avec [le dossier de l’onglet actuel](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
 | New Terminal | `⌘T` | `Ctrl+T` | Fait de même pour un terminal. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Ouvre le formulaire de création d’un onglet de navigateur. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` ou `⇧⌘N` | `Ctrl+Shift+T` ou `Ctrl+Shift+N` | |
-| Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Le numéro correspond à la position de l’onglet dans la tile qui a le focus. Les chiffres du pavé numérique ne fonctionnent pas ici. |
+| Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Le numéro correspond à la position de l’onglet dans la tuile qui a le focus. Les chiffres du pavé numérique ne fonctionnent pas ici. |
 | Previous Tab | `⌘[` ou `⌘PageUp` | `Ctrl+[` ou `Ctrl+PageUp` | |
 | Next Tab | `⌘]` ou `⌘PageDown` | `Ctrl+]` ou `Ctrl+PageDown` | |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les workspaces. Les questions et les demandes d’approbation passent en premier. |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les espaces de travail. Les questions et les demandes d’approbation passent en premier. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Déplace l’onglet dans une fenêtre flottante, ou le ramène dans la fenêtre principale. |
 | Locate Active Tab | Unbound | Unbound | Affiche l’onglet actuel dans la barre latérale. |
 
-### Launcher {#launcher}
+### Lanceur {#launcher}
 
-Ces raccourcis fonctionnent dans le launcher, le formulaire qui ouvre un agent, un terminal ou un onglet de navigateur.
+Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, un terminal ou un onglet de navigateur.
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
 | Ouvrir l’onglet | `⌘Enter` | `Ctrl+Enter` | |
-| Ouvrir l’onglet et garder le launcher ouvert | `⌥⌘Enter` | `Ctrl+Alt+Enter` | Pour les agents et les terminaux. L’onglet s’ouvre en arrière-plan. |
+| Ouvrir l’onglet et garder le lanceur ouvert | `⌥⌘Enter` | `Ctrl+Alt+Enter` | Pour les agents et les terminaux. L’onglet s’ouvre en arrière-plan. |
 | Commencer une nouvelle ligne dans la première commande d’un terminal | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab | `⌘R` ou `F5` | `Ctrl+R` ou `F5` | Actualise les machines, les agents, les modèles, les branches et les fichiers. |
-| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Agrandit le launcher d’une petite tile. |
-| Fermer le launcher | `Esc` | `Esc` | Si vous avez saisi quelque chose, LeapMux affiche **Undo** pendant quelques secondes. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Agrandit le lanceur d’une petite tuile. |
+| Fermer le lanceur | `Esc` | `Esc` | Si vous avez saisi quelque chose, LeapMux affiche **Undo** pendant quelques secondes. |
 
 ### Disposition et affichage {#layout-and-view}
 
@@ -125,17 +125,17 @@ Ces raccourcis fonctionnent dans le launcher, le formulaire qui ouvre un agent, 
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Pour les onglets d’agent et de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Pour les onglets d’agent et de terminal. |
 
-### Barre d’onglets et liste des workspaces {#tab-bar-and-workspace-list}
+### Barre d’onglets et liste des espaces de travail {#tab-bar-and-workspace-list}
 
-Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un workspace de la barre latérale gauche, a le focus. Vous ne pouvez pas les modifier.
+Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un espace de travail de la barre latérale gauche, a le focus. Vous ne pouvez pas les modifier.
 
 | Élément qui a le focus | Touche | Effet |
 | --- | --- | --- |
 | Un onglet | `←`, `→`, `Home`, `End` | Déplace le focus vers un autre onglet. `Enter` ouvre cet onglet. |
 | Un onglet | `Delete` | Ferme l’onglet. |
-| Un workspace | `Space`, `→`, `←` | Ouvre ou ferme la liste de ses onglets. |
-| Un workspace | `F2` | Renomme le workspace. |
-| Un workspace | `Shift+F10` | Ouvre le menu du workspace. |
+| Un espace de travail | `Space`, `→`, `←` | Ouvre ou ferme la liste de ses onglets. |
+| Un espace de travail | `F2` | Renomme l’espace de travail. |
+| Un espace de travail | `Shift+F10` | Ouvre le menu de l’espace de travail. |
 
 ### Fichiers {#files}
 
@@ -254,8 +254,8 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | `isDesktop` | Vrai dans LeapMux Desktop |
 | `dialogOpen` | Vrai lorsqu’une boîte de dialogue est ouverte |
 | `sidebarVisible` | Vrai lorsque la barre latérale gauche est ouverte |
-| `draftTabActive` | Vrai lorsque l’onglet actuel est un launcher |
-| `launcherExpandable` | Vrai lorsque le launcher peut ouvrir son affichage agrandi |
+| `draftTabActive` | Vrai lorsque l’onglet actuel est un lanceur |
+| `launcherExpandable` | Vrai lorsque le lanceur peut ouvrir son affichage agrandi |
 | `inputFocused` | Vrai lorsque le curseur se trouve dans n’importe quel champ de texte |
 | `editorFocused` | Vrai lorsque le curseur se trouve dans un éditeur Markdown |
 | `chatInputFocused` | Vrai lorsque le curseur se trouve dans le composer |
@@ -268,9 +268,9 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 
 | Groupe | ID |
 | --- | --- |
-| Application et workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
 | Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
-| Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
+| Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Discussion | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |

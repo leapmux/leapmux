@@ -41,11 +41,11 @@ Cada agente da sus propios nombres a sus modos. LeapMux añade dos accesos direc
 
 ### Cambiar el modo {#change-the-mode}
 
-- **Antes del inicio:** Seleccione el modo debajo del campo de mensaje del launcher. Si no ve ningún modo allí, abra **More Agent Options** (**…**). Este menú también contiene **Smart permissions** y **Bypass permissions**.
+- **Antes del inicio:** Seleccione el modo debajo del campo de mensaje del lanzador. Si no ve ningún modo allí, abra **More Agent Options** (**…**). Este menú también contiene **Smart permissions** y **Bypass permissions**.
 - **Durante una sesión:** Seleccione el modo en la barra de estado situada debajo del composer, o abra el menú **+**.
 - **Modo Plan:** Selecciónelo como los demás modos, o presione `Shift+Tab` en el composer. La combinación no funciona con Qoder CLI, Hermes ni Pi. En Hermes, escriba `/plan` y la tarea. Pi necesita una [extensión](/agents/pi/) para su comando `/plan`.
 
-En algunos agentes, el modo indica solo cómo trabaja el agente, y un segundo ajuste decide cuándo pregunta. La [tabla de los modos iniciales](#what-a-new-agent-can-do) muestra este ajuste después del modo, como **Approvals** en Grok Build. Lo encontrará en el menú **…** del launcher, y en el menú **+** durante una sesión. La barra de estado muestra solo el modo, por lo que no le indica si **Bypass permissions** está activo en un agente de este tipo.
+En algunos agentes, el modo indica solo cómo trabaja el agente, y un segundo ajuste decide cuándo pregunta. La [tabla de los modos iniciales](#what-a-new-agent-can-do) muestra este ajuste después del modo, como **Approvals** en Grok Build. Lo encontrará en el menú **…** del lanzador, y en el menú **+** durante una sesión. La barra de estado muestra solo el modo, por lo que no le indica si **Bypass permissions** está activo en un agente de este tipo.
 
 Para salir de **Bypass permissions**, cambie el ajuste que decide cuándo pregunta el agente. En la mayoría de los agentes, ese ajuste es el modo. En un agente con un segundo ajuste, no basta con cambiar el modo: cambie el segundo ajuste. En Codex, cambie **Approval Policy** y también **Permissions**.
 
@@ -128,7 +128,7 @@ Un agente no puede aprobar sus propias solicitudes. Para las preguntas y los sec
 
 - **LeapMux no envía su aprobación con Clear Context:** LeapMux no pudo leer el plan del agente, y un contexto nuevo no contendría el plan. Desactive **Clear Context** y apruebe el plan de nuevo.
 - **Falta Smart permissions:** Su agente no ofrece este modo, o bien no lo permiten su cuenta o el administrador de la cuenta.
-- **El agente no continúa y usted no ve ninguna solicitud:** Es posible que otro agente o un subagente espere su respuesta. La barra lateral muestra qué pestaña requiere su atención. Consulte [Workspaces](/docs/workspace/workspaces/).
+- **El agente no continúa y usted no ve ninguna solicitud:** Es posible que otro agente o un subagente espere su respuesta. La barra lateral muestra qué pestaña requiere su atención. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
 - **macOS pide acceso a una carpeta:** Esta pregunta procede de macOS y no del agente. La página [Instalar LeapMux](/docs/getting-started/installation/) explica cómo responder una sola vez.
 
 ## Páginas relacionadas {#related}

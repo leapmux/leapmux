@@ -83,7 +83,7 @@ Para usar o formulário grande em qualquer tile, pressione `⇧⌘F` / `Ctrl+Shi
 
 ## Mostrar ou ocultar as barras laterais {#show-or-hide-the-sidebars}
 
-A barra lateral esquerda contém seus workspaces e seus Workers. A barra lateral direita contém os arquivos, os artifacts e as tarefas em segundo plano da aba atual.
+A barra lateral esquerda contém seus workspaces e seus Workers. A barra lateral direita contém os arquivos, os artefatos e as tarefas em segundo plano da aba atual.
 
 - **Ocultar ou mostrar:** Pressione `⇧⌘[` / `Ctrl+Shift+[` para a barra lateral esquerda e `⇧⌘]` / `Ctrl+Shift+]` para a direita. Os dois botões de barra lateral na barra de título fazem o mesmo.
 - **Mudar a largura:** Arraste a borda da barra lateral.

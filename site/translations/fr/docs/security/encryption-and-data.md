@@ -18,7 +18,7 @@ Le Hub stocke ses données dans une seule base de données. Par défaut, il s’
 
 - Hachages des mots de passe, clés publiques des clés d’accès et préférences des comptes
 - Adresse IP et navigateur de chaque session
-- Titres des workspaces et historique des modifications de la disposition
+- Titres des espaces de travail et historique des modifications de la disposition
 - Fournisseurs d’identité avec leurs secrets client, et applications enregistrées
 - Noms et autorisations des identifiants d’application
 - Tous les paramètres du Hub
@@ -35,7 +35,7 @@ Le Hub hache les mots de passe avec Argon2id avant de chiffrer leur hachage.
 
 - Noms d’utilisateur, noms d’affichage, adresses e-mail et identités auprès des fournisseurs associés
 - ID, horodatages, compteurs et clés publiques des Workers
-- Disposition actuelle : type, Worker et emplacement de chaque onglet, vue des onglets de fichier et d’artifact, et taille des tiles et des fenêtres
+- Disposition actuelle : type, Worker et emplacement de chaque onglet, vue des onglets de fichier et d’artefact, et taille des tuiles et des fenêtres
 
 Les codes d’appareil et les authentifications inachevées n’existent qu’en mémoire, et ils disparaissent au redémarrage du Hub.
 
@@ -45,7 +45,7 @@ Deux secrets à usage unique ont un condensat sans pepper (SHA-256) : le lien d
 
 | Données | Fichier | Protection |
 | --- | --- | --- |
-| Conversations, sortie des terminaux, artifacts, enregistrements des worktrees, données d’utilisation et liste des machines SSH | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
+| Conversations, sortie des terminaux, artefacts, enregistrements des worktrees, données d’utilisation et liste des machines SSH | `worker.db` dans le répertoire de données | Non chiffrés. Seul le compte du Worker peut lire le fichier (mode `0600`). |
 | La clé du Worker et ses identifiants d’accès au Hub | `credentials.json` dans le répertoire de données | Non chiffrés, mode `0600`. Traitez ce fichier comme un mot de passe. |
 | Les mêmes secrets, tant qu’un enregistrement n’est pas terminé | `pending-registration.json` dans le répertoire d’état | Non chiffrés, mode `0600`. LeapMux supprime le fichier lorsque l’enregistrement est terminé ou lorsque le Hub refuse l’enregistrement. |
 

@@ -34,7 +34,7 @@ leapmux daemon solo status
 
 然后选择以下方式之一：
 
-- **保留正在运行的实例。**\ 在启动界面上选择 **Distributed**，输入 `http://127.0.0.1:4327`，点击 **Connect**，然后登录。也可以在网页浏览器中打开此地址。您会看到相同的 workspace。
+- **保留正在运行的实例。**\ 在启动界面上选择 **Distributed**，输入 `http://127.0.0.1:4327`，点击 **Connect**，然后登录。也可以在网页浏览器中打开此地址。您会看到相同的工作空间。
 - **使用 LeapMux Desktop。**\ 此操作会停止正在运行的实例中的智能体和终端。运行以下两条命令，然后再次点击 **Connect**：
 
   ```sh
@@ -80,11 +80,11 @@ LeapMux Desktop 启动时，会按照您上次的选择进行连接。如需重�
 
 在图标出现之前，关闭窗口会退出 LeapMux Desktop。
 
-## Launcher 显示“No agents available” {#the-launcher-shows-no-agents-available}
+## 启动器显示“No agents available” {#the-launcher-shows-no-agents-available}
 
-launcher 是用于打开标签页的表单。LeapMux Desktop 不会安装智能体，而是查找在这台电脑上您自己的 shell 中可用的智能体。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。
+启动器是用于打开标签页的表单。LeapMux Desktop 不会安装智能体，而是查找在这台电脑上您自己的 shell 中可用的智能体。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。
 
-在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。如果可以启动，请在 launcher 的智能体菜单中点击 **Refresh Available Agents**。如果 shell 找不到该命令，请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)。
+在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。如果可以启动，请在启动器的智能体菜单中点击 **Refresh Available Agents**。如果 shell 找不到该命令，请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)。
 
 ## 终端提示找不到 `leapmux` {#a-terminal-says-that-leapmux-is-not-found}
 

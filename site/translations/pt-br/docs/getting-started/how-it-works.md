@@ -49,7 +49,7 @@ Quatro termos descrevem a organização do seu trabalho:
 | --- | --- | --- |
 | Workspace | Reúne tudo o que faz parte de um mesmo trabalho, com abas e layout próprios. | Quando você o arquiva ou exclui. |
 | Tile | Uma área do centro com a própria barra de abas. Divida os tiles para ver várias abas. | Quando você o fecha. As abas dele podem ir para outro tile. |
-| Aba | Um agente, um terminal, uma página da web, um arquivo, uma imagem ou um artifact. O painel de uso e a lista de artifacts também são abas. | Quando você a fecha. |
+| Aba | Um agente, um terminal, uma página da web, um arquivo, uma imagem ou um artefato (artifact). O painel de uso e a lista de artefatos também são abas. | Quando você a fecha. |
 | Checkout | Uma pasta com uma cópia de trabalho de um repositório: a sua própria pasta ou uma worktree do Git. Cada agente trabalha em um checkout. | Quando você exclui a pasta. Fechar uma aba não exclui a pasta, a menos que você opte por excluir a worktree. |
 
 Outros dois termos se referem a partes da janela. O **launcher** é o formulário que abre uma aba. O **composer** é a caixa de mensagem abaixo de um chat.
@@ -60,7 +60,7 @@ Um workspace pertence a uma única conta. As outras pessoas que usam o mesmo Hub
 
 ## Onde ficam os seus dados {#where-your-data-lives}
 
-- **No Worker:** seus repositórios, as conversas com seus agentes, a saída dos seus terminais e seus artifacts.
+- **No Worker:** seus repositórios, as conversas com seus agentes, a saída dos seus terminais e seus artefatos.
 - **No Hub:** contas, títulos dos workspaces, layouts e preferências.
 - **No navegador ou no aplicativo para desktop:** uma cópia das mensagens que você já visualizou, para que elas abram rapidamente.
 

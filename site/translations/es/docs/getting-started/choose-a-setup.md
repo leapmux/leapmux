@@ -32,7 +32,7 @@ Tanto LeapMux Desktop como `leapmux up` usan el modo Solo. Muestran la misma int
 
 Elija LeapMux Desktop para el equipo en el que trabaja. Elija `leapmux up` para un equipo en el que los agentes deban ejecutarse cuando nadie haya iniciado sesión, como un servidor doméstico. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) los compara en detalle.
 
-Ambos guardan sus datos en la misma carpeta, de modo que contienen los mismos workspaces y solo uno de ellos puede ejecutarse a la vez. Salga de LeapMux Desktop antes de ejecutar `leapmux up`. Para usar la ventana de escritorio con `leapmux up`, seleccione **Distributed** en la pantalla de inicio y escriba `http://127.0.0.1:4327`.
+Ambos guardan sus datos en la misma carpeta, de modo que contienen los mismos espacios de trabajo y solo uno de ellos puede ejecutarse a la vez. Salga de LeapMux Desktop antes de ejecutar `leapmux up`. Para usar la ventana de escritorio con `leapmux up`, seleccione **Distributed** en la pantalla de inicio y escriba `http://127.0.0.1:4327`.
 
 `leapmux up` instala un servicio que se inicia de nuevo cada vez que usted inicia sesión o cada vez que arranca el equipo. Si quiere volver a usar solamente LeapMux Desktop, [elimine antes este servicio](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up).
 
@@ -64,19 +64,19 @@ Cuando LeapMux Desktop está conectado a un Hub, también puede ejecutar agentes
 
 ## Un teléfono o un segundo equipo {#a-phone-or-a-second-computer}
 
-Todos los dispositivos que abren el mismo Hub muestran los mismos workspaces.
+Todos los dispositivos que abren el mismo Hub muestran los mismos espacios de trabajo.
 
 - **Con una instalación en modo Solo:** Establezca una contraseña y configure LeapMux para que escuche en una dirección de red. La página [Usar un teléfono u otro equipo](/docs/machines/phone-and-other-devices/) contiene los pasos y las reglas de seguridad.
 - **Con un Hub en un servidor:** Abra su dirección en el navegador del dispositivo e inicie sesión.
 
 ## Un equipo de trabajo {#a-team}
 
-Ejecute un solo Hub en un servidor. Cada persona recibe una cuenta y añade las máquinas que usa. LeapMux mantiene separadas las cuentas: nadie ve los workspaces, los agentes ni las terminales de otra persona, y no hay forma de compartirlos.
+Ejecute un solo Hub en un servidor. Cada persona recibe una cuenta y añade las máquinas que usa. LeapMux mantiene separadas las cuentas: nadie ve los espacios de trabajo, los agentes ni las terminales de otra persona, y no hay forma de compartirlos.
 
 1. Empiece por [Alojar un Hub en su servidor](/docs/guides/host-a-hub/).
 2. Antes de que lo usen otros usuarios, revise la [Lista de comprobación para producción](/docs/self-hosting/production-checklist/).
 
-Un Hub empieza vacío. Los workspaces de su instalación en modo Solo no se trasladan a él.
+Un Hub empieza vacío. Los espacios de trabajo de su instalación en modo Solo no se trasladan a él.
 
 Para hacer pruebas, o para tener todo en un solo contenedor, el modo `dev` ejecuta un Hub y un Worker juntos, con cuentas e inicio de sesión. Consulte [Modos de ejecución](/docs/self-hosting/run-modes/).
 

@@ -1,6 +1,6 @@
 ---
 title: "エージェント、ターミナル、イベントを待つ"
-description: "エージェントが返信した、質問した、または作業を終えたとき、ターミナルのコマンドが終了したとき、workspaceで何らかのイベントが発生したときに、スクリプトを続行する方法を説明します。"
+description: "エージェントが返信した、質問した、または作業を終えたとき、ターミナルのコマンドが終了したとき、ワークスペースで何らかのイベントが発生したときに、スクリプトを続行する方法を説明します。"
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
@@ -14,7 +14,7 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 | 同時に作業する複数のエージェント | [`leapmux agent wait`](#wait-for-several-agents) |
 | ターミナルタブのプログラム | [`leapmux terminal wait`](#wait-for-a-terminal) |
 | ターミナルを使わないプログラムと、その終了コード | [`leapmux worker exec`](/docs/cli/remote-commands/) |
-| 自分のworkspaceで発生する任意のイベント | [`leapmux events`](#follow-events) |
+| 自分のワークスペースで発生する任意のイベント | [`leapmux events`](#follow-events) |
 
 例は、LeapMuxのタブの中で実行することを前提としています。自分のターミナルで実行する場合は、先に[新しいタブを開く場所を指定](/docs/cli/cli-guide/#where-a-new-tab-opens)してください。`npm test`は、プロジェクトのコマンドに置き換えてください。
 
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind`は、イベントの名前、または`agent`や`terminal`などのグループで、イベントを選択します。すべてのイベントの一覧は、[`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events)にあります。
-- `--workspace`または`--tab`は、イベントを1つのworkspaceまたは1つのタブに限定します。
+- `--workspace`または`--tab`は、イベントを1つのワークスペースまたは1つのタブに限定します。
 - `--limit 1`は、`--kind`で選択した最初のイベントの後にコマンドを終了します。`--timeout`は、指定した時間が過ぎるとコマンドを終了します。
 - `--json`は、イベントごとに1行のJSONを出力します。フィールドは、`.data.kind`、`.data.tab_id`、`.data.summary`のように`.data`の中にあります。
 - `stream.ready`や`stream.gap`のような名前のイベントは、接続自体の状態を報告します。`--kind`を指定すると、これらは標準エラーに出力されるため、スクリプトは選択したイベントだけを読み取れます。

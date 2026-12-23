@@ -18,7 +18,7 @@ Ein einzelner Coding-Agent in einem Terminal funktioniert gut. Drei oder vier Ag
 
 - **Eine Oberfläche für {{< agent-provider-count >}} Agents:** Claude Code, Codex, OpenCode und [die anderen unterstützten Agents](/agents/) verwenden dieselbe Chat-Oberfläche, mit Diffs, Fragen und Genehmigungen an denselben Stellen.
 - **Ein Ordner und ein Branch für jeden Agent:** LeapMux kann jeden Agent in einem Git-Worktree starten. Das ist ein zweiter Ordner desselben Repositorys.
-- **Ihre Tools neben dem Chat:** Terminals, Diffs, Browser-Tabs und gespeicherte Berichte öffnen sich in Tiles, die Sie selbst anordnen.
+- **Ihre Tools neben dem Chat:** Terminals, Diffs, Browser-Tabs und gespeicherte Berichte öffnen sich in Kacheln, die Sie selbst anordnen.
 - **Arbeit, die erhalten bleibt:** Nach einem Neustart sind Ihre Tabs, Ihr Layout und Ihre Unterhaltungen noch da.
 - **Alle Ihre Rechner in einem Fenster:** Ein Agent kann auch auf einem Server oder einem anderen Computer laufen, und Sie können ihm von Ihrem Smartphone aus antworten. Der Datenverkehr zwischen Ihnen und Ihren Agents ist Ende-zu-Ende-verschlüsselt.
 - **Automatisierung:** Mit dem Befehl `leapmux` kann ein Skript oder ein Agent andere Agents starten, auf sie warten und ihre Antworten lesen.

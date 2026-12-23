@@ -6,7 +6,7 @@ weight: 6
 source_blob: 0d21d61f60fc3b9e2ab30ae8497a808540e3d4a7
 ---
 
-Ouvrez l’instance LeapMux qui s’exécute sur votre ordinateur depuis un téléphone, une tablette ou un second ordinateur. Vous y voyez les mêmes workspaces et vous pouvez répondre à un agent.
+Ouvrez l’instance LeapMux qui s’exécute sur votre ordinateur depuis un téléphone, une tablette ou un second ordinateur. Vous y voyez les mêmes espaces de travail et vous pouvez répondre à un agent.
 
 Ces étapes concernent LeapMux sur votre propre ordinateur : LeapMux Desktop en mode Solo, ou `leapmux up`. Si vous utilisez déjà un Hub sur un serveur, ouvrez l’adresse de ce Hub dans le navigateur de l’autre appareil et connectez-vous.
 
@@ -45,7 +45,7 @@ Tous les navigateurs web demandent ce mot de passe, y compris un navigateur de l
 1. Ouvrez le navigateur du téléphone et saisissez l’adresse complète, par exemple `http://192.168.1.20:4327`. Saisissez aussi `http://`, car de nombreux navigateurs essaient d’abord HTTPS.
 2. Connectez-vous avec le nom d’utilisateur `solo` et votre mot de passe.
 
-Vous voyez vos workspaces. Un nouvel onglet, un message ou une modification de la disposition apparaît immédiatement sur les deux appareils.
+Vous voyez vos espaces de travail. Un nouvel onglet, un message ou une modification de la disposition apparaît immédiatement sur les deux appareils.
 
 Sur un second ordinateur, utilisez la même adresse dans un navigateur web. Vous pouvez aussi utiliser LeapMux Desktop : sur l’écran de démarrage, choisissez **Distributed**, saisissez l’adresse dans **Hub URL**, puis cliquez sur **Connect**. Connectez-vous ensuite avec votre navigateur.
 
@@ -53,8 +53,8 @@ Sur un second ordinateur, utilisez la même adresse dans un navigateur web. Vous
 
 LeapMux utilise la disposition pour téléphone lorsque la fenêtre mesure moins de 768 pixels de large. La plupart des tablettes affichent la disposition normale.
 
-- **Une tile à la fois :** les divisions, les grilles et les fenêtres flottantes restent sur l’ordinateur. Appuyez sur le nom de l’onglet actuel, en haut, pour choisir un autre onglet de la même tile.
-- **Barres latérales :** balayez l’écran vers la droite pour ouvrir les workspaces, où vous trouvez les onglets des autres tiles. Balayez-le vers la gauche pour ouvrir les fichiers. Les boutons situés en haut ont le même effet.
+- **Une tuile à la fois :** les divisions, les grilles et les fenêtres flottantes restent sur l’ordinateur. Appuyez sur le nom de l’onglet actuel, en haut, pour choisir un autre onglet de la même tuile.
+- **Barres latérales :** balayez l’écran vers la droite pour ouvrir les espaces de travail, où vous trouvez les onglets des autres tuiles. Balayez-le vers la gauche pour ouvrir les fichiers. Les boutons situés en haut ont le même effet.
 - **Menus :** maintenez le doigt appuyé sur un onglet ou une ligne pour ouvrir son menu.
 - **Notifications :** LeapMux n’envoie aucune notification push. Ouvrez la page pour voir quels agents vous attendent.
 

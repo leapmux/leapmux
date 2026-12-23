@@ -119,7 +119,7 @@ La commande demande le nouveau mot de passe. Les Workers de la personne restent 
 
 Pour trouver l’ID, utilisez la commande `list` du même groupe, par exemple `leapmux admin session list --user alice`.
 
-`user delete` supprime aussi les workspaces de la personne et retire tous ses Workers du Hub. Les fichiers présents sur ces machines sont conservés. Pour supprimer un administrateur, ajoutez `--force`.
+`user delete` supprime aussi les espaces de travail de la personne et retire tous ses Workers du Hub. Les fichiers présents sur ces machines sont conservés. Pour supprimer un administrateur, ajoutez `--force`.
 
 En cas de vol, suivez les étapes de la section [Un appareil a été volé](/docs/security/end-access/#a-device-was-stolen).
 
@@ -131,7 +131,7 @@ La section [Créer un jeton](/docs/guides/run-in-ci/#1-create-a-token) de la pag
 
 Les règles suivantes s’appliquent :
 
-- **Compte :** un jeton ne donne accès qu’aux Workers et aux workspaces de son propre compte. Un nouveau compte, comme `ci-bot`, n’a aucun Worker : son jeton ne donne donc accès à rien. Enregistrez d’abord un Worker avec ce compte.
+- **Compte :** un jeton ne donne accès qu’aux Workers et aux espaces de travail de son propre compte. Un nouveau compte, comme `ci-bot`, n’a aucun Worker : son jeton ne donne donc accès à rien. Enregistrez d’abord un Worker avec ce compte.
 - **Durée de vie :** définissez toujours `--ttl`, la durée de vie en secondes. Le jeton ne se renouvelle pas de lui-même. Si le mot de passe du compte change, le jeton n’est plus valide. Sans `--ttl`, il reste valide aussi longtemps que votre propre session peut encore durer, soit {{< duration absolute-cap >}} au maximum. En mode Solo uniquement, un jeton sans `--ttl` est valide pendant {{< duration access-token >}} et dispose d’un jeton d’actualisation pour l’[API OAuth](/docs/reference/oauth-api/#refresh-a-token).
 - **Autorisations :** n’accordez que ce dont le script a besoin. La page [Autorisation des applications](/docs/self-hosting/app-authorization/) décrit chaque autorisation. Sans `--scope`, le jeton reçoit toutes les autorisations, sauf les autorisations `admin:` et `worker:setup`.
 - **Utilisation :** le script se connecte avec `leapmux auth login --hub <url> --with-token`. Cette commande lit le jeton sur l’entrée standard.

@@ -28,7 +28,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
    Add a rate limit to the login endpoint. Change only src/ and test/. Install the dependencies first. Run npm test, and do not commit.
    ```
 
-   エージェントはバックグラウンドで起動し、launcherは開いたままになります。
+   エージェントはバックグラウンドで起動し、ランチャーは開いたままになります。
 6. **Branch name**に`rate-limit-docs`を入力し、Codexを選択して、2つ目のタスクを入力し、**Send**をクリックします。
 
    ```text
@@ -41,7 +41,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 
 1. 各ブランチをレビューします。方法については、「[変更をレビューしてコメントを送る](/docs/guides/review-a-change/)」を参照してください。
 2. 各エージェントに、作業のコミットを依頼します。
-3. メインのcheckoutでターミナルタブを開き、ブランチをマージします。`npm test`は、プロジェクトの検証コマンドに置き換えます。
+3. メインのチェックアウトでターミナルタブを開き、ブランチをマージします。`npm test`は、プロジェクトの検証コマンドに置き換えます。
 
    ```sh
    git switch main
@@ -65,11 +65,11 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 新しいエージェントは、調整役のエージェントの下に子タブとして開きます。調整役のエージェントは、新しいエージェントからの定型的な質問に答え、その変更をレビューし、リスクのある操作の前にはユーザーに確認します。
 
-{{< video-clip src="agent-team" alt="1つのエージェントが自分のtileをグリッドに分割し、3つのエージェントを子タブとして、それぞれ専用のGit worktreeで起動するアニメーション。子タブがサイドバーで最初のエージェントの下に並び、それぞれがファイルを編集し、最初のエージェントが結果を報告する様子" caption="1つのエージェントがほかの3つを起動し、完了を待って、結果を報告します。" >}}
+{{< video-clip src="agent-team" alt="1つのエージェントが自分のタイルをグリッドに分割し、3つのエージェントを子タブとして、それぞれ専用のGit worktreeで起動するアニメーション。子タブがサイドバーで最初のエージェントの下に並び、それぞれがファイルを編集し、最初のエージェントが結果を報告する様子" caption="1つのエージェントがほかの3つを起動し、完了を待って、結果を報告します。" >}}
 
 ## コマンドラインでの操作 {#from-the-command-line}
 
-メインのcheckoutで、`main`ブランチに切り替えた状態で、LeapMuxのターミナルタブを開いてください。以降のコマンドは、このマシンとこのリポジトリを使います。
+メインのチェックアウトで、`main`ブランチに切り替えた状態で、LeapMuxのターミナルタブを開いてください。以降のコマンドは、このマシンとこのリポジトリを使います。
 
 両方のエージェントを起動し、IDを保存します。
 

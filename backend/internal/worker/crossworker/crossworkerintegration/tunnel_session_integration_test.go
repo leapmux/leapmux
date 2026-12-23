@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
-	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -157,11 +156,7 @@ func TestTunnelSession_DoneEndsWhenTheClientCloses(t *testing.T) {
 func TestTunnelSession_DialReportsARefusedTarget(t *testing.T) {
 	fixture := startSoloTunnelFixture(t)
 	session := fixture.openSession(t)
-	// A port that listened a moment ago and is closed now refuses a connection.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	host, port := testutil.ParseAddr(ln.Addr().String())
-	require.NoError(t, ln.Close())
+	host, port := testutil.ParseAddr(testutil.RefusedAddr)
 
 	conn, err := session.Dial(testutil.DeadlineContext(t), host, port)
 	require.Error(t, err)

@@ -107,11 +107,11 @@ La vista previa admite solo una parte de HTML y CSS. Para ver la página complet
 
 ## Conservar una versión de un archivo {#keep-a-version-of-a-file}
 
-**Save as Artifact**, en la parte superior de un archivo, guarda el contenido como [artifact](/docs/workspace/artifacts/). Un artifact conserva cada versión que usted guarda, incluso después de que el archivo cambie o desaparezca. En un diff, haga clic primero en **Working** o en **HEAD**, porque LeapMux guarda una versión del archivo, y no el diff.
+**Save as Artifact**, en la parte superior de un archivo, guarda el contenido como [artefacto](/docs/workspace/artifacts/). Un artefacto conserva cada versión que usted guarda, incluso después de que el archivo cambie o desaparezca. En un diff, haga clic primero en **Working** o en **HEAD**, porque LeapMux guarda una versión del archivo, y no el diff.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
-- **Faltan los filtros:** La carpeta no está en un repositorio de Git. Si eligió la carpeta en un launcher y todavía no ha abierto la pestaña, haga clic primero en **Refresh**.
+- **Faltan los filtros:** La carpeta no está en un repositorio de Git. Si eligió la carpeta en un lanzador y todavía no ha abierto la pestaña, haga clic primero en **Refresh**.
 - **No ve sus últimos cambios:** Haga clic en **Refresh**.
 - **Quiere leer la copia preparada como un archivo:** Ningún botón la muestra. Ejecute `leapmux file open <path> --view-mode staged` en una pestaña de terminal.
 - **Un archivo desapareció mientras su pestaña estaba abierta:** Deje la pestaña abierta. La pestaña vuelve a mostrar el archivo cuando este reaparece.
@@ -121,4 +121,4 @@ La vista previa admite solo una parte de HTML y CSS. Para ver la página complet
 
 - [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/): del diff al commit.
 - [Worktrees y ramas](/docs/workspace/worktrees-and-branches/): dónde están los cambios de cada agente y cómo enviarlos al repositorio remoto.
-- [Artifacts](/docs/workspace/artifacts/): guarde, compare y cite resultados.
+- [Artefactos](/docs/workspace/artifacts/): guarde, compare y cite resultados.

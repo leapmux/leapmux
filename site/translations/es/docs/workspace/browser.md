@@ -87,9 +87,9 @@ Un agente puede pedirle que realice un paso que él no puede hacer, como un inic
 - **Activity** enumera lo que los agentes hicieron en esta pestaña. No enumera las acciones que realizó usted.
 - **Record** graba la pestaña hasta que vuelva a hacer clic en el botón. Abra **Activity** para reproducir una grabación. Las grabaciones de una máquina comparten 500 MB. Cuando el espacio se llena, LeapMux elimina las grabaciones antiguas, primero las de los agentes.
 - **Downloads** aparece después de que una página descarga un archivo. Seleccione un archivo para guardarlo en su dispositivo.
-- **More** (`⋯`) guarda la página como [artifact](/docs/workspace/artifacts/): una captura de pantalla, un informe con capturas de pantalla en tres tamaños o un informe de diagnóstico. El informe de diagnóstico contiene una captura de pantalla, los errores de la consola, las solicitudes y la actividad.
+- **More** (`⋯`) guarda la página como [artefacto](/docs/workspace/artifacts/): una captura de pantalla, un informe con capturas de pantalla en tres tamaños o un informe de diagnóstico. El informe de diagnóstico contiene una captura de pantalla, los errores de la consola, las solicitudes y la actividad.
 
-Cuando cierra la pestaña de navegador, LeapMux elimina las grabaciones y las descargas de esa pestaña. Los artifacts se conservan.
+Cuando cierra la pestaña de navegador, LeapMux elimina las grabaciones y las descargas de esa pestaña. Los artefactos se conservan.
 
 ### Observar en una ventana independiente {#watch-in-a-separate-window}
 
@@ -103,7 +103,7 @@ Para la página `localhost` de una máquina remota, LeapMux Desktop abre primero
 
 ## Usar la red de otra máquina {#use-the-network-of-another-machine}
 
-Normalmente, una página usa la red de la máquina que ejecuta el navegador. Puede separar ambas en el launcher:
+Normalmente, una página usa la red de la máquina que ejecuta el navegador. Puede separar ambas en el lanzador:
 
 - **Run the browser on** es la máquina que ejecuta el navegador.
 - **Reach the network of** es la máquina cuya red usa la página. `localhost` es esa máquina.
@@ -112,10 +112,10 @@ Por ejemplo, ejecute el navegador en su equipo portátil y acceda a la red de un
 
 ## Cuándo se detiene el navegador {#when-the-browser-stops}
 
-Una página sigue en ejecución mientras usted usa otra pestaña, otro workspace u otro dispositivo. Se detiene en estos casos:
+Una página sigue en ejecución mientras usted usa otra pestaña, otro espacio de trabajo u otro dispositivo. Se detiene en estos casos:
 
 - **Ninguna pestaña de navegador de esa máquina estuvo en uso durante 15 minutos.** Una pestaña está en uso mientras se muestra en una pantalla, mientras graba, mientras su ventana independiente está abierta y mientras un agente ejecuta un comando en ella.
-- **Usted archivó el workspace.**
+- **Usted archivó el espacio de trabajo.**
 - **LeapMux se reinició en esa máquina.**
 
 Cuando vuelve a abrir la pestaña, o hace clic en **Start Again** en ella, LeapMux carga la última dirección de la página actual. Las demás páginas de la pestaña, los inicios de sesión y el texto sin guardar se pierden.
@@ -126,10 +126,10 @@ Cuando vuelve a abrir la pestaña, o hace clic en **Start Again** en ella, LeapM
 - **La imagen de la página ya no cambia:** Seleccione **More** (`⋯`) → **Reload Session** para volver a conectar la pestaña con el navegador.
 - **La página se cerró de forma inesperada:** LeapMux vuelve a abrir la página. Si se cierra otra vez antes de cargarse, abra una página nueva con **Pages** → **New Page**.
 - **“at most 16 browser tabs run at once on this Worker”:** Cierre las pestañas de navegador que no necesite. Una pestaña cuyo navegador se detuvo también cuenta hasta que la cierre.
-- **El campo de dirección y los botones están desactivados:** Un agente controla la pestaña. Haga clic en **Take Control**. En un workspace archivado, desarchive primero el workspace.
+- **El campo de dirección y los botones están desactivados:** Un agente controla la pestaña. Haga clic en **Take Control**. En un espacio de trabajo archivado, desarchive primero el espacio de trabajo.
 
 ## Páginas relacionadas {#related}
 
 - [Dejar que un agente use el navegador](/docs/cli/agent-browser/): los comandos y lo que un agente puede leer.
 - [Señalar un elemento de la página para corregirlo](/docs/guides/fix-a-page-element/): un ejemplo de principio a fin.
-- [Artifacts](/docs/workspace/artifacts/): conserve, compare y cite una captura de pantalla.
+- [Artefactos](/docs/workspace/artifacts/): conserve, compare y cite una captura de pantalla.

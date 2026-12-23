@@ -1,6 +1,6 @@
 ---
 title: "Attendre des agents, des terminaux et des événements"
-description: "Poursuivez un script dès qu’un agent répond, pose une question ou termine, qu’une commande de terminal finit ou qu’un événement survient dans vos workspaces."
+description: "Poursuivez un script dès qu’un agent répond, interroge ou termine, qu’une commande de terminal finit ou qu’un événement survient dans vos espaces de travail."
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
@@ -14,7 +14,7 @@ Un script doit souvent attendre : la réponse d’un agent, la fin d’un build
 | Plusieurs agents qui travaillent en même temps | [`leapmux agent wait`](#wait-for-several-agents) |
 | Un programme dans un onglet de terminal | [`leapmux terminal wait`](#wait-for-a-terminal) |
 | Un programme sans terminal, et son code de sortie | [`leapmux worker exec`](/docs/cli/remote-commands/) |
-| Tout événement dans vos workspaces | [`leapmux events`](#follow-events) |
+| Tout événement dans vos espaces de travail | [`leapmux events`](#follow-events) |
 
 Les exemples s’exécutent dans un onglet de LeapMux. Dans votre propre terminal, [choisissez d’abord où s’ouvrent les nouveaux onglets](/docs/cli/cli-guide/#where-a-new-tab-opens). Remplacez `npm test` par la commande de votre projet.
 
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` sélectionne des événements par nom, ou une famille comme `agent` ou `terminal`. La section [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) les répertorie tous.
-- `--workspace` ou `--tab` limite les événements à un seul workspace ou à un seul onglet.
+- `--workspace` ou `--tab` limite les événements à un seul espace de travail ou à un seul onglet.
 - `--limit 1` met fin à la commande après le premier événement que `--kind` sélectionne, et `--timeout` y met fin au bout d’un certain temps.
 - `--json` affiche une ligne JSON pour chaque événement. Les champs se trouvent dans `.data`, comme `.data.kind`, `.data.tab_id` et `.data.summary`.
 - Les événements dont le nom est du type `stream.ready` ou `stream.gap` concernent la connexion elle-même. Avec `--kind`, ils sont envoyés sur la sortie d’erreur standard, afin que votre script ne lise que les événements qu’il a sélectionnés.

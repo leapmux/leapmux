@@ -54,7 +54,7 @@ LeapMux 为 {{< agent-provider-count >}} 种智能体提供聊天视图。其他
 
 在运行智能体的机器上安装该智能体的程序。在终端中启动一次并完成登录，LeapMux 会使用该登录信息。[支持的智能体](/agents/)为每种智能体都提供了单独的页面。
 
-### 为什么我的智能体没有出现在 launcher 中？ {#why-does-my-agent-not-appear-in-the-launcher}
+### 为什么我的智能体没有出现在启动器中？ {#why-does-my-agent-not-appear-in-the-launcher}
 
 LeapMux 在您选择的机器上没有找到该智能体的程序。在该机器上打开新的终端（在 Windows 上使用 PowerShell，而不是 WSL），检查智能体的命令（例如 `claude`）能否运行，然后点击智能体列表搜索框旁边的刷新按钮。其他原因请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher)。
 
@@ -74,11 +74,11 @@ LeapMux Desktop 不会自动更新。请直接安装新版本以覆盖旧版本�
 
 ### 智能体无需询问我即可执行哪些操作？ {#what-can-an-agent-do-without-asking-me}
 
-这取决于智能体及其模式，launcher 会在您启动之前显示该模式。LeapMux 绝不会自行关闭审批，但有些智能体（例如 Pi）没有审批功能。各种模式的说明请参阅[权限与审批](/docs/agents/permissions/)。
+这取决于智能体及其模式，启动器会在您启动之前显示该模式。LeapMux 绝不会自行关闭审批，但有些智能体（例如 Pi）没有审批功能。各种模式的说明请参阅[权限与审批](/docs/agents/permissions/)。
 
 ### 我的智能体会覆盖彼此的文件吗？ {#do-my-agents-overwrite-each-others-files}
 
-如果它们在同一个文件夹中工作，就有可能互相覆盖文件。在 launcher 中选择 **Create New Worktree**，即可为智能体提供单独的文件和分支。具体方法请参阅 [Worktree 与分支](/docs/workspace/worktrees-and-branches/)。
+如果它们在同一个文件夹中工作，就有可能互相覆盖文件。在启动器中选择 **Create New Worktree**，即可为智能体提供单独的文件和分支。具体方法请参阅 [Worktree 与分支](/docs/workspace/worktrees-and-branches/)。
 
 ### 为什么新的 worktree 中没有 `.env` 和 `node_modules`？ {#why-does-my-new-worktree-have-no-env-and-no-node_modules}
 
@@ -98,7 +98,7 @@ LeapMux 没有拉取请求功能。请让智能体创建，或在终端标签页
 
 ### 如何知道智能体需要我处理？ {#how-do-i-know-that-an-agent-needs-me}
 
-左侧边栏会列出每个等待您处理的标签页，按 `⇧⌘A` / `Ctrl+Shift+A` 可以跳转到下一个。当智能体完成工作或向您提问时，LeapMux 还会播放提示音。它不会向手机发送推送消息。请参阅[管理 workspace](/docs/workspace/workspaces/#see-which-tabs-need-you)。
+左侧边栏会列出每个等待您处理的标签页，按 `⇧⌘A` / `Ctrl+Shift+A` 可以跳转到下一个。当智能体完成工作或向您提问时，LeapMux 还会播放提示音。它不会向手机发送推送消息。请参阅[管理工作空间](/docs/workspace/workspaces/#see-which-tabs-need-you)。
 
 ### 如何移除占满磁盘的旧 worktree？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 
@@ -112,7 +112,7 @@ LeapMux 没有拉取请求功能。请让智能体创建，或在终端标签页
 
 ### 重启电脑后会恢复哪些内容？ {#what-comes-back-after-i-restart-the-computer}
 
-您的 workspace、标签页和聊天都会恢复，每个智能体会继续其对话。shell 及其中的程序会因重启而终止，但标签页会保留最后的屏幕内容。详细信息请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
+您的工作空间、标签页和聊天都会恢复，每个智能体会继续其对话。shell 及其中的程序会因重启而终止，但标签页会保留最后的屏幕内容。详细信息请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
 
 ### 可以在手机上使用 LeapMux 吗？ {#can-i-use-leapmux-from-my-phone}
 
@@ -124,7 +124,7 @@ LeapMux 没有拉取请求功能。请让智能体创建，或在终端标签页
 
 ### 其他人可以使用我的 LeapMux 吗？ {#can-other-people-use-my-leapmux}
 
-LeapMux Desktop 和 `leapmux up` 只有一个账户，供一个人使用。如果有多人使用，请运行一个 Hub，并为每个人创建账户。他们无法看到彼此的 workspace。请参阅[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)。
+LeapMux Desktop 和 `leapmux up` 只有一个账户，供一个人使用。如果有多人使用，请运行一个 Hub，并为每个人创建账户。他们无法看到彼此的工作空间。请参阅[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)。
 
 ## 数据与问题 {#data-and-problems}
 

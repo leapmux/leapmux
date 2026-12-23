@@ -1,6 +1,6 @@
 ---
 title: "開啟分頁"
-description: "在新分頁中開啟代理程式、終端機或網頁：使用 launcher、選擇資料夾、將分頁歸入其父分頁之下，以及找回草稿。"
+description: "在新分頁中開啟代理程式、終端機或網頁：使用啟動器、選擇資料夾、將分頁歸入其父分頁之下，以及找回草稿。"
 type: docs
 weight: 2
 source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
@@ -10,13 +10,13 @@ source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
 
 若要關閉、重新開啟或移動已開啟的分頁，請參閱[分頁](/docs/workspace/tabs/)。
 
-## 使用 launcher {#use-the-launcher}
+## 使用啟動器 {#use-the-launcher}
 
-1. 在 tile 的分頁列中，按一下 **New Agent**、**New Terminal** 或 **New Browser**。**launcher** 會在該 tile 中開啟。launcher 是用來啟動分頁的表單。
+1. 在 tile 的分頁列中，按一下 **New Agent**、**New Terminal** 或 **New Browser**。**啟動器**會在該 tile 中開啟。啟動器是用來啟動分頁的表單。
 2. 填寫表單。
 3. 按一下表單的按鈕，例如 **Open Terminal**。新分頁會取代表單。
 
-較窄的 tile 與手機則以一個 **+** 按鈕取代這 3 個按鈕。按一下該按鈕，然後在 launcher 中選擇 **Agent**、**Terminal** 或 **Browser**。
+較窄的 tile 與手機則以一個 **+** 按鈕取代這 3 個按鈕。按一下該按鈕，然後在啟動器中選擇 **Agent**、**Terminal** 或 **Browser**。
 
 {{< screenshot src="tab-bar-more-menu" alt="較窄的 tile，有一個 + 按鈕與已開啟的選單，其中列出代理程式、3 種 shell 的終端機、Browser、Reopen Closed Tab，以及兩個 Advanced 選項" caption="較窄的 tile，顯示 + 按鈕與已開啟的箭頭選單" >}}
 
@@ -39,15 +39,15 @@ source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
 | 分頁的選單 | 該分頁的資料夾 |
 | 左側邊欄中 checkout 的選單 | 該 checkout 的最上層資料夾 |
 | 資料夾的選單 | 該資料夾 |
-| 空白的 tile，或沒有資料夾的分頁，例如 **Usage** | 您上次在 launcher 中為該機器選擇的資料夾 |
+| 空白的 tile，或沒有資料夾的分頁，例如 **Usage** | 您上次在啟動器中為該機器選擇的資料夾 |
 
 從資料夾選單開啟的終端機，會在該資料夾中啟動 shell，但分頁本身會沿用您開啟終端機時所在分頁的資料夾。因此，從此終端機使用 **New Agent** 時，代理程式會在分頁的資料夾中啟動，而不是在 shell 的資料夾中啟動。
 
-launcher 會顯示資料夾，因此您可以在啟動前選擇其他資料夾。如果目前的分頁位於 worktree 中，新分頁會以 **Use Current State** 在同一個 worktree 中啟動。
+啟動器會顯示資料夾，因此您可以在啟動前選擇其他資料夾。如果目前的分頁位於 worktree 中，新分頁會以 **Use Current State** 在同一個 worktree 中啟動。
 
-如果目前分頁的資料夾已不存在，launcher 會顯示您上次在該機器上選擇的資料夾。如果機器已離線，launcher 會選取一台已連線的機器，並顯示您上次在該機器上選擇的資料夾。如果您尚未選擇過資料夾，則會顯示您的家目錄。
+如果目前分頁的資料夾已不存在，啟動器會顯示您上次在該機器上選擇的資料夾。如果機器已離線，啟動器會選取一台已連線的機器，並顯示您上次在該機器上選擇的資料夾。如果您尚未選擇過資料夾，則會顯示您的家目錄。
 
-LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的資料夾中啟動的分頁，不會變更這項記錄。
+LeapMux 只會記住您在啟動器中選擇的資料夾。在其他分頁的資料夾中啟動的分頁，不會變更這項記錄。
 
 ## 開啟子分頁 {#open-a-child-tab}
 
@@ -55,7 +55,7 @@ LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的�
 
 1. 在代理程式或終端機的分頁上按一下滑鼠右鍵。在觸控螢幕上，按住該分頁。
 2. 選擇 **New Child Tab…**。
-3. 在 launcher 中，選擇 **Agent**、**Terminal** 或 **File**，然後開啟分頁。
+3. 在啟動器中，選擇 **Agent**、**Terminal** 或 **File**，然後開啟分頁。
 
 若要變更已開啟分頁的群組，請使用同一個選單：
 
@@ -63,13 +63,13 @@ LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的�
 - **Change Tab Parent…** 可讓您選取其他父分頁。
 - **Move to Top Level** 會將分頁從其父分頁中移出。
 
-只有代理程式或終端機可以作為父分頁。子分頁中的代理程式不會發出回合結束音效，但其要求與錯誤仍會顯示在[更新清單](/docs/workspace/workspaces/#see-which-tabs-need-you)中。如果您將子分頁移至其他 workspace，而未一起移動其父分頁，該子分頁會成為最上層的分頁。
+只有代理程式或終端機可以作為父分頁。子分頁中的代理程式不會發出回合結束音效，但其要求與錯誤仍會顯示在[更新清單](/docs/workspace/workspaces/#see-which-tabs-need-you)中。如果您將子分頁移至其他工作空間，而未一起移動其父分頁，該子分頁會成為最上層的分頁。
 
 關閉父分頁時，LeapMux 也會關閉其所有子分頁。**Close Tabs** 對話方塊會先列出這些子分頁，以及將會停止的工作。若要讓子分頁保持開啟，請在關閉父分頁之前，先將子分頁移至最上層。
 
 ## 草稿 {#drafts}
 
-草稿是您尚未啟動的分頁。當您在 launcher 中輸入內容，然後前往其他分頁時，LeapMux 會將草稿保留在分頁列中。有變更的草稿會以圓點標示。
+草稿是您尚未啟動的分頁。當您在啟動器中輸入內容，然後前往其他分頁時，LeapMux 會將草稿保留在分頁列中。有變更的草稿會以圓點標示。
 
 - 草稿會在此瀏覽器中保留最多 30 天，重新載入後也會保留。其他裝置不會顯示這些草稿。
 - 附加到草稿的檔案在重新載入後不會保留。
@@ -80,10 +80,10 @@ LeapMux 只會記住您在 launcher 中選擇的資料夾。在其他分頁的�
 
 ## 如果 LeapMux 未確認分頁已開啟 {#if-leapmux-did-not-confirm-that-a-tab-opened}
 
-在開啟分頁的過程中，連線可能會失敗。此時，即使您看不到分頁，代理程式或 shell 仍可能正在執行，因此請勿再次啟動。開啟 launcher，找到 **Pending launches**，然後按一下 **Retry Same Launch**。LeapMux 會查詢第一次啟動的結果，不會再次傳送您的訊息或命令。
+在開啟分頁的過程中，連線可能會失敗。此時，即使您看不到分頁，代理程式或 shell 仍可能正在執行，因此請勿再次啟動。開啟啟動器，找到 **Pending launches**，然後按一下 **Retry Same Launch**。LeapMux 會查詢第一次啟動的結果，不會再次傳送您的訊息或命令。
 
 ## 相關頁面 {#related}
 
-- [啟動代理程式](/docs/agents/start-an-agent/)：launcher 中用於代理程式的欄位。
+- [啟動代理程式](/docs/agents/start-an-agent/)：啟動器中用於代理程式的欄位。
 - [分頁](/docs/workspace/tabs/)：在分頁之間切換，以及關閉、重新開啟或移動分頁。
-- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：透過指令碼開啟分頁。
+- [工作空間與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：透過指令碼開啟分頁。

@@ -1,11 +1,11 @@
 ---
 title: "LeapMux y tmux"
-description: "Compare LeapMux con tmux para agentes de programación: un workspace con chats, diffs y worktrees, o terminales simples, y cuándo conviene elegir cada uno."
+description: "Compare LeapMux con tmux para agentes de programación: un espacio de trabajo con chats, diffs y worktrees, o terminales simples, y cuándo conviene cada uno."
 weight: 1
 source_blob: f1944155640dbb3441fe8fbc8124641e67c80365
 ---
 
-`tmux` es un multiplexor de terminales. Mantiene activos los shells en una máquina, y muchos usuarios ejecutan cada agente de programación en uno de sus paneles. LeapMux es un workspace para agentes de programación, con un chat para cada agente, diffs y worktrees de Git.
+`tmux` es un multiplexor de terminales. Mantiene activos los shells en una máquina, y muchos usuarios ejecutan cada agente de programación en uno de sus paneles. LeapMux es un espacio de trabajo para agentes de programación, con un chat para cada agente, diffs y worktrees de Git.
 
 La información sobre `tmux` de esta página procede de su manual y su repositorio, consultados el {{< compare-checked >}}.
 

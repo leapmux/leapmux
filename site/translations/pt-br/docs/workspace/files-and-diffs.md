@@ -107,7 +107,7 @@ A pré-visualização é compatível somente com uma parte do HTML e do CSS. Par
 
 ## Guardar uma versão de um arquivo {#keep-a-version-of-a-file}
 
-**Save as Artifact**, na parte superior de um arquivo, salva o conteúdo como um [artifact](/docs/workspace/artifacts/). Um artifact mantém todas as versões que você salva, mesmo depois que o arquivo muda ou desaparece. Em um diff, clique primeiro em **Working** ou **HEAD**, porque o LeapMux salva uma versão do arquivo, e não o diff.
+**Save as Artifact**, na parte superior de um arquivo, salva o conteúdo como um [artefato](/docs/workspace/artifacts/). Um artefato mantém todas as versões que você salva, mesmo depois que o arquivo muda ou desaparece. Em um diff, clique primeiro em **Working** ou **HEAD**, porque o LeapMux salva uma versão do arquivo, e não o diff.
 
 ## Se algo der errado {#if-something-goes-wrong}
 
@@ -121,4 +121,4 @@ A pré-visualização é compatível somente com uma parte do HTML e do CSS. Par
 
 - [Revisar uma alteração e enviar comentários](/docs/guides/review-a-change/): do diff ao commit.
 - [Worktrees e branches](/docs/workspace/worktrees-and-branches/): onde ficam as alterações de cada agente e como fazer push delas.
-- [Artifacts](/docs/workspace/artifacts/): salve, compare e cite resultados.
+- [Artefatos](/docs/workspace/artifacts/): salve, compare e cite resultados.

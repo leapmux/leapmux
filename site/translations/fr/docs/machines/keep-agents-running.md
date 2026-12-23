@@ -36,15 +36,15 @@ Les agents d’[une autre machine](#agents-on-another-machine) ne s’arrêtent 
 | --- | --- | --- |
 | **Interrupt** | Le tour en cours. La file d’attente de l’agent est mise en pause. | Cliquez sur **Resume** au-dessus du composer |
 | **Pause Queue** | Rien. Les nouveaux messages attendent. | Cliquez sur **Resume Queue** |
-| Passer à un autre onglet ou à un autre workspace | Rien | |
+| Passer à un autre onglet ou à un autre espace de travail | Rien | |
 | Fermer un onglet d’agent | L’agent | Choisissez **Reopen Closed Tab** dans le menu d’un onglet |
 | Fermer un onglet de terminal | Le shell et ses commandes | Un onglet rouvert démarre un nouveau shell |
-| Archiver un workspace | Tous les agents et tous les terminaux qu’il contient | Désarchivez-le, et ses agents redémarrent |
-| Supprimer un workspace | Tout ce qu’il contient, définitivement. Les fichiers restent sur le disque. | Vous ne pouvez pas annuler cette action |
+| Archiver un espace de travail | Tous les agents et tous les terminaux qu’il contient | Désarchivez-le, et ses agents redémarrent |
+| Supprimer un espace de travail | Tout ce qu’il contient, définitivement. Les fichiers restent sur le disque. | Vous ne pouvez pas annuler cette action |
 | **Restart Worker…** | Tout ce qui s’exécute sur cette machine | Les agents redémarrent d’eux-mêmes |
 | **Stop Worker…** | Tout ce qui s’exécute sur cette machine | [Démarrez de nouveau le Worker](/docs/machines/workers/#stop-or-restart-a-machine) |
 
-Si la machine est hors ligne lorsque vous fermez un onglet, ou que vous archivez ou supprimez un workspace, les agents et les terminaux concernés s’arrêtent dès que la machine se reconnecte.
+Si la machine est hors ligne lorsque vous fermez un onglet, ou que vous archivez ou supprimez un espace de travail, les agents et les terminaux concernés s’arrêtent dès que la machine se reconnecte.
 
 Lorsque vous fermez un onglet, LeapMux peut aussi vous demander ce que vous voulez faire de son worktree. Consultez la page [Fermer et supprimer des worktrees](/docs/workspace/close-and-delete-worktrees/).
 
@@ -52,7 +52,7 @@ Lorsque vous fermez un onglet, LeapMux peut aussi vous demander ce que vous voul
 
 Lorsque LeapMux redémarre, il rétablit votre travail :
 
-- **Workspaces et disposition :** vous retrouvez chaque workspace, chaque onglet et chaque division de tile.
+- **Espaces de travail et disposition :** vous retrouvez chaque espace de travail, chaque onglet et chaque division de tuile.
 - **Agents :** chaque agent redémarre et poursuit la même conversation.
 - **Tour interrompu :** LeapMux ne le répète pas, et il met en pause la file d’attente de cet agent. Cliquez sur **Resume** au-dessus du composer, puis envoyez un message comme « Reprenez là où vous vous êtes arrêté ».
 - **Messages en attente :** ils restent dans la file d’attente de l’agent. Une file d’attente que vous avez mise en pause reste en pause.
@@ -92,7 +92,7 @@ Choisissez cette solution si les agents doivent s’exécuter sans application o
    - `1` démarre LeapMux lorsque vous ouvrez une session. Il s’arrête lorsque vous fermez la session de l’ordinateur.
    - `2` démarre LeapMux avec l’ordinateur. Il continue de s’exécuter même si personne n’a ouvert de session. Sous macOS et Linux, LeapMux demande votre mot de passe `sudo`. Sur une machine Linux sans bureau graphique, seul ce choix fonctionne.
 4. Saisissez `y` pour appliquer la configuration. Sous Windows, LeapMux demande aussi le mot de passe de votre compte Windows.
-5. Ouvrez `http://127.0.0.1:4327` dans un navigateur web. Lors de la première visite, définissez un mot de passe pour le compte `solo`. Vous voyez les mêmes workspaces que dans l’application.
+5. Ouvrez `http://127.0.0.1:4327` dans un navigateur web. Lors de la première visite, définissez un mot de passe pour le compte `solo`. Vous voyez les mêmes espaces de travail que dans l’application.
 
 Pour utiliser LeapMux Desktop avec ce service, ouvrez l’application. Elle peut d’abord afficher une erreur, car elle essaie de démarrer LeapMux elle-même. Sur l’écran de démarrage, choisissez **Distributed**, saisissez `http://127.0.0.1:4327`, puis cliquez sur **Connect**. Cliquez ensuite sur **Sign In with Your Browser** et connectez-vous avec le compte `solo`. Vous pouvez désormais quitter l’application à tout moment, et les agents continuent de s’exécuter.
 

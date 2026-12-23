@@ -18,7 +18,7 @@ Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie änd
 | Eine Shell für zwischendurch über einem beliebigen Tab öffnen oder schließen | ``⌃` `` | ``Ctrl+` `` |
 | Zum nächsten Tab springen, der Sie braucht | `⇧⌘A` | `Ctrl+Shift+A` |
 | Eine Nachricht senden, auch während der Agent arbeitet | `⌘Enter` | `Ctrl+Enter` |
-| Die Tile in zwei Spalten teilen | `⇧⌘\` | `Ctrl+Shift+\` |
+| Die Kachel in zwei Spalten teilen | `⇧⌘\` | `Ctrl+Shift+\` |
 
 Unter macOS steht `⌘` für Command, `⇧` für Shift, `⌥` für Option und `⌃` für Control.
 
@@ -94,7 +94,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Öffnet das Formular für einen neuen Browser-Tab. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` oder `⇧⌘N` | `Ctrl+Shift+T` oder `Ctrl+Shift+N` | |
-| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Die Nummer bezieht sich auf die Tabs der fokussierten Tile. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
+| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Die Nummer bezieht sich auf die Tabs der fokussierten Kachel. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
 | Previous Tab | `⌘[` oder `⌘PageUp` | `Ctrl+[` oder `Ctrl+PageUp` | |
 | Next Tab | `⌘]` oder `⌘PageDown` | `Ctrl+]` oder `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
@@ -111,7 +111,7 @@ Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen A
 | Den Tab öffnen und den Launcher geöffnet lassen | `⌥⌘Enter` | `Ctrl+Alt+Enter` | Für Agents und Terminals. Der Tab öffnet sich im Hintergrund. |
 | Im ersten Befehl eines Terminals eine neue Zeile beginnen | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab | `⌘R` oder `F5` | `Ctrl+R` oder `F5` | Aktualisiert die Rechner, Agents, Modelle, Branches und Dateien. |
-| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Vergrößert den Launcher einer kleinen Tile. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Vergrößert den Launcher einer kleinen Kachel. |
 | Den Launcher schließen | `Esc` | `Esc` | Wenn Sie etwas eingegeben haben, zeigt LeapMux für einige Sekunden **Undo**. |
 
 ### Layout und Ansicht {#layout-and-view}

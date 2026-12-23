@@ -1,6 +1,6 @@
 ---
 title: "Agent Skills"
-description: "코딩 에이전트가 LeapMux로 작업을 여러 에이전트에 나누어 맡기고, 다른 의견을 구하고, 작업을 넘기고, artifact를 게시하게 합니다. 설치와 업데이트 방법도 설명합니다."
+description: "코딩 에이전트가 LeapMux로 작업을 여러 에이전트에 나누어 맡기고, 다른 의견을 구하고, 작업을 넘기고, 아티팩트를 게시하게 합니다. 설치와 업데이트 방법도 설명합니다."
 type: docs
 weight: 7
 source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
@@ -14,11 +14,11 @@ Agent Skills가 있으면 사용자가 LeapMux에서 직접 하는 일을 에이
 
 | 하려는 일 | 보낼 메시지 | 일어나는 일 |
 | --- | --- | --- |
-| 큰 작업을 더 빨리 끝내기 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 에이전트마다 worktree를 따로 받고 하위 탭으로 열립니다. 내 에이전트가 합친 결과를 검토하고 테스트합니다. |
+| 큰 작업을 더 빨리 끝내기 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 에이전트마다 워크트리를 따로 받고 하위 탭으로 열립니다. 내 에이전트가 합친 결과를 검토하고 테스트합니다. |
 | 다른 에이전트의 의견 듣기 | `/leapmux-review Review the change on this branch against main` | 다른 회사의 에이전트가 변경 사항을 읽습니다. 내 에이전트는 보고된 문제를 하나씩 확인합니다. |
 | 어려운 문제 판단하기 | `/leapmux-council Why does this test fail only on Linux?` | 여러 에이전트가 같은 문제를 동시에 살펴봅니다. 내 에이전트는 그 답변을 코드와 비교합니다. |
 | 다른 에이전트로 이어서 작업하기 | `/leapmux-handoff --provider codex Finish the tests` | 작업 요약을 받은 새 에이전트가 열리고, 내 에이전트는 작업을 멈춥니다. |
-| 계획, 보고서, 목업 보관하기 | `/leapmux-artifacts Write a migration plan` | 결과가 버전 관리되는 [artifact](/docs/workspace/artifacts/)로 열립니다. |
+| 계획, 보고서, 목업 보관하기 | `/leapmux-artifacts Write a migration plan` | 결과가 버전 관리되는 [아티팩트](/docs/workspace/artifacts/)로 열립니다. |
 | LeapMux 사용법을 알아보거나 문제 해결하기 | `/leapmux-help Why is my machine offline?` | 내 에이전트가 이 문서를 읽고 아무것도 변경하지 않은 채 점검합니다. |
 
 일곱 번째 스킬인 `leapmux`는 `leapmux` 명령을 설명합니다. 다른 스킬이 이 스킬을 사용하며, "터미널을 열고 개발 서버를 시작해 주세요"처럼 그 밖의 일을 요청할 때도 에이전트가 이 스킬을 읽습니다.
@@ -83,7 +83,7 @@ LeapMux는 시작할 때 홈 폴더에 있는 스킬 사본을 업데이트합�
 
 | 스킬 | 스킬의 추가 페이지 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md), [합친 작업의 검증](/skills/leapmux/references/integration-verification.md), [원격 명령](/skills/leapmux/references/remote-execution.md), [브라우저 명령](/skills/leapmux/references/browser.md), [명령 세부 정보](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [워크트리](/skills/leapmux/references/worktree-coordination.md), [합친 작업의 검증](/skills/leapmux/references/integration-verification.md), [원격 명령](/skills/leapmux/references/remote-execution.md), [브라우저 명령](/skills/leapmux/references/browser.md), [명령 세부 정보](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [형식과 한도](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [검토용 스키마](/skills/leapmux-review/references/review-schemas.md) |

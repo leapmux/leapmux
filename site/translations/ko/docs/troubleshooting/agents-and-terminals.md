@@ -8,16 +8,16 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 에이전트나 터미널이 시작되지 않거나, 응답하지 않거나, 평소 쓰는 셸과 다르게 작동할 때 이 페이지를 참고하세요. 각 확인은 에이전트를 실행하는 컴퓨터에서 하세요. LeapMux 밖의 터미널을 쓰라고 하는 단계가 아니라면, 그 컴퓨터에서 LeapMux의 터미널 탭을 여는 것이 가장 빠릅니다.
 
-## Launcher에 에이전트가 나타나지 않을 때 {#my-agent-does-not-appear-in-the-launcher}
+## 런처에 에이전트가 나타나지 않을 때 {#my-agent-does-not-appear-in-the-launcher}
 
 에이전트와 모델을 고르는 메뉴에 **No agents available**이 표시되거나, 설치한 에이전트가 목록에 없습니다. **Agents unavailable**이 표시되면 LeapMux가 컴퓨터에 목록을 요청하지 못한 것이므로, 컴퓨터가 온라인인지 확인하세요.
 
 LeapMux는 컴퓨터의 로그인 셸이 에이전트의 명령을 찾을 수 있을 때만 그 에이전트를 목록에 표시합니다. Windows에서는 이 셸이 기본적으로 PowerShell이므로, WSL에만 설치한 에이전트는 찾지 못합니다. 그런 에이전트는 Windows에도 설치하세요. 각 에이전트의 명령은 [에이전트 기능 매트릭스](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)에 나와 있습니다.
 
-1. launcher에서 메시지 입력란 위에 있는 첫 번째 버튼을 보세요. 에이전트를 설치한 컴퓨터가 표시되어 있어야 합니다.
+1. 런처에서 메시지 입력란 위에 있는 첫 번째 버튼을 보세요. 에이전트를 설치한 컴퓨터가 표시되어 있어야 합니다.
 2. 그 컴퓨터에서 터미널 탭을 열고 에이전트의 명령을 실행하세요. 예를 들어 `claude --version`을 실행합니다.
 3. 셸이 명령을 찾지 못하면 그 컴퓨터에 에이전트를 설치하세요. 이미 설치되어 있다면 `~/.zshrc`나 `~/.bashrc` 같은 셸 프로필에서 에이전트의 디렉터리를 `PATH`에 추가하세요.
-4. launcher에서 에이전트와 모델을 고르는 메뉴를 열고 **Refresh Available Agents**를 클릭하세요.
+4. 런처에서 에이전트와 모델을 고르는 메뉴를 열고 **Refresh Available Agents**를 클릭하세요.
 
 이제 메뉴에 에이전트가 표시됩니다. `leapmux agent providers`도 같은 목록을 출력합니다.
 
@@ -70,7 +70,7 @@ LeapMux는 로그인 셸을 통해 각 에이전트를 시작합니다. 그래�
 
 ## 메시지가 대기 중이고 에이전트가 아무 일도 하지 않을 때 {#my-message-waits-and-the-agent-does-nothing}
 
-composer 위를 보세요. 다음 이유 중 하나가 표시됩니다.
+컴포저 위를 보세요. 다음 이유 중 하나가 표시됩니다.
 
 - **답하지 않은 승인 요청이나 질문이 있음:** 에이전트가 답변을 기다리고 있습니다. 다음 메시지는 턴이 끝난 뒤에 전송됩니다.
 - **Queue paused because the agent was interrupted.** 사용자나 다른 에이전트가 이 에이전트를 중단했습니다. LeapMux는 에이전트가 중단될 때마다 대기열을 일시 정지합니다. 대기 중인 메시지를 보내려면 **Resume**을 클릭하세요.
@@ -97,9 +97,9 @@ composer 위를 보세요. 다음 이유 중 하나가 표시됩니다.
 
 같은 디렉터리에서 새 셸을 시작하려면 **Enter**를 누르세요. 탭을 닫으려면 `Ctrl+D`를 누르세요.
 
-## Launcher에 셸이 나타나지 않을 때 {#my-shell-does-not-appear-in-the-launcher}
+## 런처에 셸이 나타나지 않을 때 {#my-shell-does-not-appear-in-the-launcher}
 
-설치한 셸이 launcher의 목록에 없거나 **No shells available**이 표시됩니다.
+설치한 셸이 런처의 목록에 없거나 **No shells available**이 표시됩니다.
 
 LeapMux는 `PATH`에서 `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh`, `powershell`을 찾고, 기본 셸을 목록에 추가합니다. 이 작업은 한 번만 하며, 다시 시작할 때까지 그 결과를 유지합니다.
 

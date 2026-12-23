@@ -84,7 +84,7 @@ At CI queue v2, row 12:
 
 ## 再次查找 artifact {#find-an-artifact-again}
 
-右侧边栏的 **Artifacts** 分区列出您在此 workspace 中保留的内容。选择 **All** 可以查看所有 workspace 的 artifact。可以搜索，也可以按类型和机器筛选。
+右侧边栏的 **Artifacts** 分区列出您在此工作空间中保留的内容。选择 **All** 可以查看所有工作空间的 artifact。可以搜索，也可以按类型和机器筛选。
 
 点击 **Expand to Tab** 可以打开 **Artifacts Library**，其中的表格支持排序。在表格中选择多行，可以一次隐藏多个 artifact。
 

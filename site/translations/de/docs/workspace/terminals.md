@@ -43,7 +43,7 @@ Das Quake-Terminal ist eine Shell in einem Panel, das sich über Ihre Tabs schie
 2. Drücken Sie ``⌃` `` / ``Ctrl+` ``. Verwenden Sie die Taste unter `Esc` und auf einem Mac die Taste Control, nicht die Taste Command. Das Panel öffnet sich.
 3. Drücken Sie dieselben Tasten, um das Panel auszublenden.
 
-{{< screenshot src="quake-terminal" alt="Transparentes Terminal-Panel, das den oberen Teil von drei Tiles verdeckt und die Ausgabe von git diff --stat zeigt" caption="Das Quake-Terminal verdeckt einen Teil Ihrer Tiles, während Sie es verwenden." >}}
+{{< screenshot src="quake-terminal" alt="Transparentes Terminal-Panel, das den oberen Teil von drei Kacheln verdeckt und die Ausgabe von git diff --stat zeigt" caption="Das Quake-Terminal verdeckt einen Teil Ihrer Kacheln, während Sie es verwenden." >}}
 
 Jeder Ordner hat ein eigenes Quake-Terminal. Alle Tabs, die im selben Ordner arbeiten, zeigen dieselbe Shell, und zwar auf allen Ihren Geräten. Das Tastenkürzel blendet das Panel nur auf dem Gerät ein oder aus, das Sie verwenden. Die Befehle `leapmux terminal quake open`, `close` und `toggle` wirken in jedem geöffneten LeapMux-Fenster, das einen Tab in dem Ordner hat.
 

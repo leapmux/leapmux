@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // --- the decision, with the probe replaced -------------------------------
@@ -282,8 +283,7 @@ func TestPingLeavesAStalledEndpointUndecided(t *testing.T) {
 
 // TestPingLeavesAnUnreachableEndpointUndecided covers a hub that is down.
 func TestPingLeavesAnUnreachableEndpointUndecided(t *testing.T) {
-	// Port 1 on loopback refuses immediately on every platform CI runs.
-	assert.Equal(t, verdictUndecided, probeAddr(t, "127.0.0.1:1", time.Second))
+	assert.Equal(t, verdictUndecided, probeAddr(t, testutil.RefusedAddr, time.Second))
 }
 
 // TestPingClosesItsConnection verifies that the probe closes its own socket.

@@ -31,7 +31,7 @@ La fine marque sur une barre indique ce que vous auriez utilisé jusqu’à main
 
 LeapMux affiche une limite uniquement lorsque l’agent ou son fournisseur en indique une. Un agent que vous utilisez avec une clé API n’a pas de limite de forfait.
 
-Le launcher affiche aussi le pourcentage dans sa liste d’agents : vous pouvez donc choisir un autre agent avant d’atteindre une limite. Lorsque l’agent sélectionné est proche d’une limite, ou qu’il l’atteindra avant la réinitialisation, le launcher affiche aussi cette limite au-dessus de la zone de saisie. Par exemple, `Claude Code 74% 5h · ~1h 9m` signifie que 74 % du quota de la période de 5 heures sont utilisés et que, à ce rythme, vous atteindrez la limite dans 1 heure et 9 minutes environ.
+Le lanceur affiche aussi le pourcentage dans sa liste d’agents : vous pouvez donc choisir un autre agent avant d’atteindre une limite. Lorsque l’agent sélectionné est proche d’une limite, ou qu’il l’atteindra avant la réinitialisation, le lanceur affiche aussi cette limite au-dessus de la zone de saisie. Par exemple, `Claude Code 74% 5h · ~1h 9m` signifie que 74 % du quota de la période de 5 heures sont utilisés et que, à ce rythme, vous atteindrez la limite dans 1 heure et 9 minutes environ.
 
 ## Voir ce que vous avez utilisé {#see-what-you-used}
 

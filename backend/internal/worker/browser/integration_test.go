@@ -279,12 +279,14 @@ setTimeout(() => { throw new Error('uncaught boom'); }, 0);
 func TestSessionRecordsAFailedRequest(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	refusedURL := "http://" + closed.Addr().String() + "/gone"
-	require.NoError(t, closed.Close())
+	// This server drops the connection without a response. A refused connection
+	// needs a port without a listener, and Chrome never tries testutil.RefusedAddr:
+	// it blocks port 1 by itself.
+	dropping := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	t.Cleanup(dropping.Close)
+	droppedURL := dropping.URL + "/gone"
 	srv := servePages(t, map[string]string{"/": `<title>net</title><script>
-fetch('/missing').then(() => fetch(` + "`" + refusedURL + "`" + `)).catch(() => {}).finally(() => { document.title = 'done'; });
+fetch('/missing').then(() => fetch(` + "`" + droppedURL + "`" + `)).catch(() => {}).finally(() => { document.title = 'done'; });
 </script>`})
 	s := h.open("tab-net", srv.URL+"/")
 	waitState(t, s, "the fetches", func(st *leapmuxv1.BrowserState) bool {
@@ -301,14 +303,14 @@ fetch('/missing').then(() => fetch(` + "`" + refusedURL + "`" + `)).catch(() => 
 			byURL[e.GetUrl()] = e
 		}
 		_, missing := byURL[srv.URL+"/missing"]
-		_, refused := byURL[refusedURL]
-		return missing && refused
+		_, dropped := byURL[droppedURL]
+		return missing && dropped
 	})
 	for url := range byURL {
 		assert.NotEqual(t, srv.URL+"/", url, "a successful request is not a failed one")
 	}
 	assert.Equal(t, int32(404), byURL[srv.URL+"/missing"].GetStatus())
-	assert.NotEmpty(t, byURL[refusedURL].GetFailure(), "a refused connection is a network error")
+	assert.NotEmpty(t, byURL[droppedURL].GetFailure(), "a dropped connection is a network error")
 }
 
 func TestSessionReportsADialogThatOpensAndCloses(t *testing.T) {

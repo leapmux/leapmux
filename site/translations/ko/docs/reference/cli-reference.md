@@ -14,7 +14,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | 그룹 | 명령 | 참조 |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspace와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [artifact](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/) |
 | Files & Git | `file`, `git`, `worktree` | [Git과 파일](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [레이아웃과 창](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [인증과 세션](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [개발자 도구](/docs/reference/commands/devtools/) |
@@ -83,10 +83,10 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 | 5 | `agent_waiting` | 에이전트가 답을 기다리고 있어서 메시지가 전송되지 않았습니다. | `leapmux agent requests`를 실행하세요. |
 | 5 | `browser_refused` | Worker가 `browser` 명령을 거부했습니다. | 메시지에서 이유를 확인하세요. |
 | 5 | `conflict` | `git branch delete` 또는 `worktree remove`: 삭제하면 커밋이나 커밋하지 않은 변경 사항을 잃게 됩니다. | 작업 내용을 그대로 두거나, 내용을 확인한 뒤 `--force`를 지정하세요. |
-| 5 | `conflict` | `file put` 또는 `file get`: 대상 경로가 이미 있습니다. `worker exec`: 상태 파일이 이미 있습니다. `worktree preview` 또는 `verify`: checkout이 변경되었거나 `--allow-transfer`가 없습니다. `worktree overlap --fail-on conflict`: 일부 병합을 테스트할 수 없었습니다. `worktree forget`: 실행이 아직 진행 중일 수 있습니다. | 다른 파일을 선택하거나, 메시지가 묻는 내용을 결정하세요. |
+| 5 | `conflict` | `file put` 또는 `file get`: 대상 경로가 이미 있습니다. `worker exec`: 상태 파일이 이미 있습니다. `worktree preview` 또는 `verify`: 체크아웃이 변경되었거나 `--allow-transfer`가 없습니다. `worktree overlap --fail-on conflict`: 일부 병합을 테스트할 수 없었습니다. `worktree forget`: 실행이 아직 진행 중일 수 있습니다. | 다른 파일을 선택하거나, 메시지가 묻는 내용을 결정하세요. |
 | 6 | `timeout`, `not_found`, `conflict`, 또는 오류 없음 | 조건이 충족되기 전에 대기가 끝났습니다. `not_found`이면 탭이 닫혔거나 누군가 메시지를 삭제한 것입니다. `conflict`이면 스키마와 일치하는 응답이 없었던 것입니다. | 에이전트나 터미널을 확인하세요. |
 | 7 | `worker_offline`, `unavailable` | 지금은 Hub나 Worker를 사용할 수 없습니다. `retryable`은 `true`입니다. | 나중에 다시 시도하세요. |
-| 7 | | `worktree overlap`, `verify`, `cancel`: 결과에 일부 checkout이나 컴퓨터가 빠져 있습니다. | 결과에서 포함된 범위를 확인하세요. |
+| 7 | | `worktree overlap`, `verify`, `cancel`: 결과에 일부 체크아웃이나 컴퓨터가 빠져 있습니다. | 결과에서 포함된 범위를 확인하세요. |
 | 8 | | `daemon <mode> status`에서만 사용합니다. 서비스가 중지되어 있습니다. | |
 | 130 | | `Ctrl+C`를 눌렀습니다. `leapmux events`는 이 경우에 종료 코드 0으로 종료됩니다. | |
 

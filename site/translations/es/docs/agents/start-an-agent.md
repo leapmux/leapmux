@@ -17,9 +17,9 @@ Necesita lo siguiente:
 
 ## Iniciar un solo agente {#start-one-agent}
 
-{{< screenshot src="new-agent-dialog" alt="El launcher con los modos Agent, Terminal y Browser, una fila de botones para la máquina, la carpeta, el modo de Git y las opciones, un campo de mensaje con una primera tarea, y una zona inferior con el agente, el nivel de esfuerzo, el modo de permisos, Keep Draft y Send" caption="El launcher: encima del campo de mensaje se indica dónde se ejecuta el agente, y debajo, cómo se ejecuta." >}}
+{{< screenshot src="new-agent-dialog" alt="El lanzador con los modos Agent, Terminal y Browser, una fila de botones para la máquina, la carpeta, el modo de Git y las opciones, un campo de mensaje con una primera tarea, y una zona inferior con el agente, el nivel de esfuerzo, el modo de permisos, Keep Draft y Send" caption="El lanzador: encima del campo de mensaje se indica dónde se ejecuta el agente, y debajo, cómo se ejecuta." >}}
 
-1. Haga clic en **New Agent** en la barra de pestañas. Un tile estrecho y un teléfono muestran en su lugar un único botón **+**. En LeapMux Desktop, también puede presionar `⌘N` / `Ctrl+N`. Se abre el launcher. Un tile vacío que tiene el foco ya lo muestra.
+1. Haga clic en **New Agent** en la barra de pestañas. Un tile estrecho y un teléfono muestran en su lugar un único botón **+**. En LeapMux Desktop, también puede presionar `⌘N` / `Ctrl+N`. Se abre el lanzador. Un tile vacío que tiene el foco ya lo muestra.
 2. Observe la fila de botones situada encima del campo de mensaje. El primer botón muestra el nombre de la máquina que ejecuta el agente. En el caso de su propio equipo, es su nombre de host. Haga clic en el botón para elegir otra máquina.
 3. El segundo botón muestra [la carpeta de la pestaña actual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Para cambiarla, haga clic en el botón y seleccione una carpeta. Haga clic en una de las que aparecen en **Pinned** o **Recent**, o búsquela en el árbol y haga clic en **Use Folder**.
 4. En el caso de un repositorio de Git, el botón siguiente muestra la rama y el modo de Git, como `main · Use Current State`. Haga clic en él y elija dónde trabaja el agente:
@@ -28,11 +28,11 @@ Necesita lo siguiente:
 5. Debajo del campo de mensaje, haga clic en el control que muestra un agente y un modelo, como `Claude Code · Sonnet`. Seleccione el agente y su modelo.
 6. Escriba la tarea y haga clic en **Send**. Para añadir archivos, haga clic en el botón del clip, o péguelos en el campo. Para iniciar el agente sin una tarea, deje el campo vacío y haga clic en **Open Without Sending**.
 
-El launcher se convierte en un chat. Verá su mensaje, y el agente empezará a trabajar.
+El lanzador se convierte en un chat. Verá su mensaje, y el agente empezará a trabajar.
 
 Si la lista del paso 5 no contiene su agente, instale el programa del agente en esa máquina y haga clic en el botón de actualizar situado junto al campo de búsqueda de la lista. La página [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/) explica qué otras causas pueden ocultar un agente.
 
-{{< screenshot src="launcher-model-picker" alt="La lista abierta debajo del campo de mensaje del launcher. Tiene el campo Search agent or model, con un botón de actualizar al lado, y una fila para cada agente. La fila de Claude Code está abierta y muestra cinco modelos, y una marca de verificación indica que Sonnet está seleccionado." caption="El botón situado junto al campo de búsqueda vuelve a buscar los agentes en la máquina." >}}
+{{< screenshot src="launcher-model-picker" alt="La lista abierta debajo del campo de mensaje del lanzador. Tiene el campo Search agent or model, con un botón de actualizar al lado, y una fila para cada agente. La fila de Claude Code está abierta y muestra cinco modelos, y una marca de verificación indica que Sonnet está seleccionado." caption="El botón situado junto al campo de búsqueda vuelve a buscar los agentes en la máquina." >}}
 
 En el paso 3, el icono del ojo situado encima del árbol de carpetas muestra los archivos ocultos, y el de la casa abre su carpeta personal. En Windows, un menú situado junto a la ruta selecciona la unidad.
 
@@ -51,13 +51,13 @@ Más tarde puede cambiar todo esto en el chat, excepto el propio agente.
 
 ## Iniciar varios agentes a partir de un borrador {#start-several-agents-from-one-draft}
 
-**Keep Draft** necesita un workspace. El primer launcher, con el título **Start a Workspace**, no lo muestra. El launcher de una [bifurcación](/docs/agents/restart-and-fork/#fork-a-conversation) tampoco lo muestra.
+**Keep Draft** necesita un espacio de trabajo. El primer lanzador, con el título **Start a Workspace**, no lo muestra. El lanzador de una [bifurcación](/docs/agents/restart-and-fork/#fork-a-conversation) tampoco lo muestra.
 
 1. Seleccione **Keep Draft** antes de enviar.
-2. Escriba la primera tarea y haga clic en **Send**. El agente se inicia en una pestaña en segundo plano. El launcher permanece abierto con un campo de mensaje vacío, y conserva la carpeta, el agente y los ajustes.
+2. Escriba la primera tarea y haga clic en **Send**. El agente se inicia en una pestaña en segundo plano. El lanzador permanece abierto con un campo de mensaje vacío, y conserva la carpeta, el agente y los ajustes.
 3. Escriba la siguiente tarea y envíela.
 
-Con **Create New Worktree**, el launcher sugiere un nombre de rama nuevo para cada agente, de modo que cada uno obtiene su propio worktree. Para conservar el borrador solo en un inicio concreto, presione `⌥⌘Enter` / `Ctrl+Alt+Enter`.
+Con **Create New Worktree**, el lanzador sugiere un nombre de rama nuevo para cada agente, de modo que cada uno obtiene su propio worktree. Para conservar el borrador solo en un inicio concreto, presione `⌥⌘Enter` / `Ctrl+Alt+Enter`.
 
 ## Dar más carpetas al agente {#give-the-agent-more-folders}
 
@@ -66,7 +66,7 @@ Un agente puede trabajar en más de una carpeta, por ejemplo en una API y en su 
 1. Haga clic en el **+** situado junto a la carpeta (**Add Folder**), seleccione una segunda carpeta y haga clic en **Use Folder**.
 2. Compruebe la ruta completa en la fila nueva. **Remove** quita la carpeta de la lista.
 
-{{< screenshot src="agent-directories" alt="El launcher con la carpeta payments-api y, en una fila inferior, una segunda carpeta telemetry-store con los botones Make Primary y Remove" caption="La carpeta de la primera fila es la carpeta principal. Las filas inferiores muestran las demás carpetas." >}}
+{{< screenshot src="agent-directories" alt="El lanzador con la carpeta payments-api y, en una fila inferior, una segunda carpeta telemetry-store con los botones Make Primary y Remove" caption="La carpeta de la primera fila es la carpeta principal. Las filas inferiores muestran las demás carpetas." >}}
 
 La carpeta de la primera fila es la carpeta principal. El agente se inicia en ella, y el modo de Git se aplica a ella. **Make Primary** intercambia las dos carpetas. Puede añadir hasta 32 carpetas.
 
@@ -76,9 +76,9 @@ Hermes, Pi y Grok Build trabajan en una sola carpeta. Si selecciona Hermes o Pi 
 
 ## Trabajar sin un proyecto {#work-without-a-project}
 
-Una carpeta Scratch es una carpeta nueva y vacía que LeapMux crea para un agente. Abra la lista de carpetas del launcher y seleccione **Use Scratch Folder**. Esto deselecciona las carpetas que había elegido. Si había añadido carpetas o cambiado el modo de Git, un mensaje ofrece **Undo**.
+Una carpeta Scratch es una carpeta nueva y vacía que LeapMux crea para un agente. Abra la lista de carpetas del lanzador y seleccione **Use Scratch Folder**. Esto deselecciona las carpetas que había elegido. Si había añadido carpetas o cambiado el modo de Git, un mensaje ofrece **Undo**.
 
-Los archivos permanecen en esa máquina después de cerrar el agente, y también después de eliminar su workspace. Para volver a encontrarlos, haga clic en **View Folders** en el mensaje que aparece al cerrar el agente, o seleccione **Previous Scratch Folders** en la lista de carpetas. LeapMux nunca elimina estos archivos. Elimine usted la carpeta cuando ya no la necesite.
+Los archivos permanecen en esa máquina después de cerrar el agente, y también después de eliminar su espacio de trabajo. Para volver a encontrarlos, haga clic en **View Folders** en el mensaje que aparece al cerrar el agente, o seleccione **Previous Scratch Folders** en la lista de carpetas. LeapMux nunca elimina estos archivos. Elimine usted la carpeta cuando ya no la necesite.
 
 Una carpeta Scratch no tiene modo de Git, y usted no puede reanudar ni bifurcar una conversación en ella.
 

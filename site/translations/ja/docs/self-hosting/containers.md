@@ -77,7 +77,7 @@ source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
 
 ## コーディングエージェントを追加する {#add-a-coding-agent}
 
-Workerは、自身のコンテナー内で見つけたエージェントを起動します。そのため、公式イメージのlauncherには「No agents available」（利用できるエージェントがありません）と表示されます。使用するエージェントを追加したイメージをビルドしてください。次の`Dockerfile`は、Codexを追加します。
+Workerは、自身のコンテナー内で見つけたエージェントを起動します。そのため、公式イメージのランチャーには「No agents available」（利用できるエージェントがありません）と表示されます。使用するエージェントを追加したイメージをビルドしてください。次の`Dockerfile`は、Codexを追加します。
 
 ```dockerfile
 FROM {{< container-image >}}

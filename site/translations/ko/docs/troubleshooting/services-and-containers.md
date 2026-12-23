@@ -193,7 +193,7 @@ LeapMux가 3분 안에 중지되지 않았습니다. 종료가 아직 진행 중
 
 `solo` 모드는 컨테이너 안에서만 연결을 받습니다. 컨테이너 하나에서 Hub와 Worker를 함께 실행하려면 `LEAPMUX_MODE=dev`를 사용하세요. 모드가 `hub`나 `dev`라면 `docker ps`로 포트가 게시되어 있는지 확인하세요. 예를 들어 `127.0.0.1:4327->4327/tcp`가 표시됩니다. 이 예의 포트는 같은 컴퓨터에서만 응답합니다.
 
-### Launcher에 "No agents available"이 표시될 때 {#the-launcher-shows-no-agents-available}
+### 런처에 "No agents available"이 표시될 때 {#the-launcher-shows-no-agents-available}
 
 공식 이미지에는 코딩 에이전트가 들어 있지 않습니다. [에이전트를 추가한 이미지를 빌드하세요](/docs/self-hosting/containers/#add-a-coding-agent).
 
@@ -216,7 +216,7 @@ storage:
 docker exec --user leapmux <container> leapmux daemon worker status
 ```
 
-### 새 컨테이너에 계정과 workspace가 없을 때 {#the-accounts-and-workspaces-are-gone-in-the-new-container}
+### 새 컨테이너에 계정과 워크스페이스가 없을 때 {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
 새 컨테이너가 다른 볼륨을 사용하거나 볼륨을 사용하지 않습니다. `docker inspect <container>`를 실행하면 `Mounts` 아래에 볼륨이 표시됩니다. 이전 볼륨을 `/home/leapmux`에 마운트해 컨테이너를 다시 시작하세요.
 

@@ -19,7 +19,7 @@ Diese Begriffe ändern sich:
 | --- | --- |
 | Sitzung (session) | Workspace |
 | Fenster (window) | Tab |
-| Pane | Tile, die einen oder mehrere Tabs enthält |
+| Pane | Kachel, die einen oder mehrere Tabs enthält |
 | Server | Die LeapMux-App oder der LeapMux-Dienst: Beide lassen Ihre Agents und Shells weiterlaufen |
 
 Am meisten ändert sich, wie Sie einen Agent sehen. In `tmux` sehen Sie das Terminal des Agents. In LeapMux sehen Sie einen Chat mit dem Diff jeder Änderung. LeapMux bietet diesen Chat für {{< agent-provider-count >}} [unterstützte Agents](/agents/), und jeder andere Agent läuft wie bisher in einem Terminal-Tab.
@@ -30,7 +30,7 @@ Am meisten ändert sich, wie Sie einen Agent sehen. In `tmux` sehen Sie das Term
 
 ### Einen Workspace erstellen {#create-a-workspace}
 
-Drücken Sie `⌥⌘N` / `Ctrl+Alt+N`, oder öffnen Sie in der linken Seitenleiste das Menü **`⋯`** neben **Workspaces** und wählen Sie **New Workspace…** aus. Geben Sie den Namen Ihrer `tmux`-Sitzung ein und klicken Sie auf **Create**. Der Workspace öffnet sich mit einer leeren Tile. Die Tile zeigt den Launcher, das Formular, mit dem Sie einen Tab öffnen.
+Drücken Sie `⌥⌘N` / `Ctrl+Alt+N`, oder öffnen Sie in der linken Seitenleiste das Menü **`⋯`** neben **Workspaces** und wählen Sie **New Workspace…** aus. Geben Sie den Namen Ihrer `tmux`-Sitzung ein und klicken Sie auf **Create**. Der Workspace öffnet sich mit einer leeren Kachel. Die Kachel zeigt den Launcher, das Formular, mit dem Sie einen Tab öffnen.
 
 ### Den Agent in tmux beenden {#end-the-agent-in-tmux}
 
@@ -50,9 +50,9 @@ Der Agent antwortet auf der Grundlage der früheren Unterhaltung. Der Chat kann 
 
 Klicken Sie in der Tab-Leiste auf **New Terminal**, wählen Sie einen Ordner aus und klicken Sie auf **Open Terminal**. Eine Shell öffnet sich in einem neuen Tab. Starten Sie dort Ihren Server oder Ihre Log-Anzeige.
 
-### Die Tiles anordnen {#arrange-the-tiles}
+### Die Kacheln anordnen {#arrange-the-tiles}
 
-Klicken Sie rechts in der Tab-Leiste auf **Split Vertically**, um zwei Tiles nebeneinander zu erhalten, oder auf **Split Horizontally**, um sie übereinander anzuordnen. Die neue Tile ist leer. Ziehen Sie einen Tab in ihre Tab-Leiste, oder klicken Sie auf die Tile und öffnen Sie darin einen neuen Tab.
+Klicken Sie rechts in der Tab-Leiste auf **Split Vertically**, um zwei Kacheln nebeneinander zu erhalten, oder auf **Split Horizontally**, um sie übereinander anzuordnen. Die neue Kachel ist leer. Ziehen Sie einen Tab in ihre Tab-Leiste, oder klicken Sie auf die Kachel und öffnen Sie darin einen neuen Tab.
 
 ### Die alte Sitzung schließen {#close-the-old-session}
 
@@ -68,7 +68,7 @@ Ein `tmux`-Server lässt Ihre Programme weiterlaufen, auch wenn Sie die Sitzung 
 
 ## Ihre täglichen tmux-Aufgaben {#your-daily-tmux-tasks}
 
-`prefix` ist die Präfixtaste von `tmux`, standardmäßig `Ctrl+B`. Bei jedem Tastenkürzel steht zuerst die Variante für macOS und dann die für Windows und Linux. Die Befehle laufen in einem Terminal-Tab von LeapMux, und `leapmux tree` gibt die ID jedes Workspaces, jeder Tile und jedes Tabs aus. Ein Befehl ist für Ihr eigenes Terminalprogramm außerhalb von LeapMux gedacht: `leapmux terminal attach` zeigt dort ein Terminal von LeapMux.
+`prefix` ist die Präfixtaste von `tmux`, standardmäßig `Ctrl+B`. Bei jedem Tastenkürzel steht zuerst die Variante für macOS und dann die für Windows und Linux. Die Befehle laufen in einem Terminal-Tab von LeapMux, und `leapmux tree` gibt die ID jedes Workspaces, jeder Kachel und jedes Tabs aus. Ein Befehl ist für Ihr eigenes Terminalprogramm außerhalb von LeapMux gedacht: `leapmux terminal attach` zeigt dort ein Terminal von LeapMux.
 
 | Aufgabe | tmux | LeapMux-App | Befehl |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ In einem Terminal-Tab unter Windows und Linux wechselt `Ctrl+]` zum nächsten Ta
 Einige Teile von `tmux` haben in LeapMux keine Entsprechung:
 
 - LeapMux hat keine Präfixtaste und liest `.tmux.conf` nicht.
-- Eine Tile hat keinen Zoom. Drücken Sie `⇧⌘O` / `Ctrl+Shift+O`, um einen Tab in einem schwebenden Fenster über den Tiles anzuzeigen.
+- Eine Kachel hat keinen Zoom. Drücken Sie `⇧⌘O` / `Ctrl+Shift+O`, um einen Tab in einem schwebenden Fenster über den Kacheln anzuzeigen.
 - Sie können nicht in mehrere Terminals gleichzeitig tippen.
 
 ## Ihre Skripte ersetzen {#replace-your-scripts}
@@ -138,7 +138,7 @@ Löschen oder archivieren Sie die Aufgabe im alten Tool nicht, bevor Sie fertig 
 Diese Punkte unterscheiden sich je nach Tool:
 
 - **Orca:** Ein Workspace in Orca ist ein einzelner Worktree. Ein Workspace in LeapMux kann Tabs aus mehreren Worktrees und Repositorys enthalten. LeapMux führt kein Setup-Skript aus `orca.yaml` aus. Bitten Sie daher den Agent, die Abhängigkeiten zu installieren.
-- **Herdr:** Ein Space oder ein Workspace wird zu einem Workspace, und ein Pane wird zu einer Tile. Ein Agent wird zu einem Chat. Wenn Sie seine Terminaloberfläche behalten möchten, starten Sie ihn in einem Terminal-Tab.
+- **Herdr:** Ein Space oder ein Workspace wird zu einem Workspace, und ein Pane wird zu einer Kachel. Ein Agent wird zu einem Chat. Wenn Sie seine Terminaloberfläche behalten möchten, starten Sie ihn in einem Terminal-Tab.
 - **cmux:** Deaktivieren Sie zuerst „Clean Up Agent Worktrees“ in den Einstellungen von cmux. Diese Einstellung entfernt die Worktrees von Agents, die fertig sind, und ist standardmäßig aktiviert. In Skripten ersetzt `leapmux agent send --wait` den Befehl `cmux chat send`.
 - **T3 Code:** Ein Thread wird zu einem Agent-Tab. LeapMux führt kein Setup-Skript aus `t3.json` aus.
 - **Paseo:** Eine Sitzung wird zu einem Agent-Tab. LeapMux führt keinen Setup-Hook aus `paseo.json` aus und kopiert keine der Dateien, die in `.worktreeinclude` stehen.

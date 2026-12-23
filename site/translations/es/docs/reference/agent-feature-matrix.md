@@ -27,7 +27,7 @@ Los responsables de LeapMux indican la compatibilidad en cada celda, y una prueb
 
 ## Comandos que busca LeapMux {#commands-that-leapmux-looks-for}
 
-LeapMux muestra un agente en el launcher cuando la máquina que ejecuta sus agentes tiene uno de estos comandos. Cada agente enlaza a su página.
+LeapMux muestra un agente en el lanzador cuando la máquina que ejecuta sus agentes tiene uno de estos comandos. Cada agente enlaza a su página.
 
 {{< agent-commands >}}
 

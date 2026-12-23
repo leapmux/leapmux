@@ -38,7 +38,7 @@ Dans la boîte de dialogue, choisissez **This Worker** pour tous les onglets du 
 2. Cliquez sur le bouton qui indique le nombre d’onglets, comme **Restart 3 Tabs**, ou sur **Stop Work and Restart**.
 3. Lorsqu’un message propose **View Results**, cliquez dessus pour voir le résultat de chaque onglet.
 
-La boîte de dialogue répertorie uniquement les agents du même type. Elle exclut les workspaces archivés et les machines hors ligne. Elle exclut aussi les sous-agents, car un sous-agent s’exécute dans le programme de son agent principal.
+La boîte de dialogue répertorie uniquement les agents du même type. Elle exclut les espaces de travail archivés et les machines hors ligne. Elle exclut aussi les sous-agents, car un sous-agent s’exécute dans le programme de son agent principal.
 
 Depuis la ligne de commande, indiquez les agents que vous voulez redémarrer :
 
@@ -52,7 +52,7 @@ La commande refuse un agent occupé, sauf si vous ajoutez `--allow-busy`. Elle r
 
 Une session est une conversation conservée dans les fichiers de l’agent. Vous pouvez poursuivre une session que vous avez fermée dans LeapMux, mais aussi une session que vous avez démarrée dans un terminal.
 
-1. [Ouvrez le launcher](/docs/agents/start-an-agent/), puis choisissez la machine, le dossier et l’agent de l’ancienne session.
+1. [Ouvrez le lanceur](/docs/agents/start-an-agent/), puis choisissez la machine, le dossier et l’agent de l’ancienne session.
 2. Cliquez sur **Options** au-dessus de la zone de saisie.
 3. Sous **Resume an existing session**, sélectionnez la session. La liste affiche le titre et l’ancienneté des dernières sessions de ce dossier.
 4. Saisissez un message et cliquez sur **Send**, ou cliquez sur **Open Without Sending**.
@@ -68,16 +68,16 @@ Une session reprise ne démarre pas toujours dans le mode d’un nouvel agent. C
 Un fork ouvre un second agent qui connaît la même conversation. Ensuite, les deux agents sont indépendants.
 
 1. Attendez que l’agent termine son tour.
-2. Faites un clic droit sur son onglet et choisissez **Fork Agent…**. Le launcher s’ouvre avec les paramètres de l’agent.
+2. Faites un clic droit sur son onglet et choisissez **Fork Agent…**. Le lanceur s’ouvre avec les paramètres de l’agent.
 3. Choisissez ce que vous voulez copier :
    - **Conversation history** copie la conversation et les paramètres. Le fork s’exécute sur la même machine.
    - **Settings only** copie l’agent, le modèle, les options et le dossier, et commence une conversation vide. Vous pouvez aussi faire ce choix lorsque l’agent est occupé, et pour une autre machine.
 4. Pour donner au fork ses propres fichiers, cliquez sur le bouton qui indique le mode Git et choisissez **Create New Worktree**.
 5. Saisissez le premier message et envoyez-le.
 
-Le fork conserve le contexte de l’agent et peut utiliser le cache de prompts de son service de modèle. Il ne reprend pas les dossiers que vous avez ajoutés au premier agent. Ajoutez-les de nouveau dans le launcher.
+Le fork conserve le contexte de l’agent et peut utiliser le cache de prompts de son service de modèle. Il ne reprend pas les dossiers que vous avez ajoutés au premier agent. Ajoutez-les de nouveau dans le lanceur.
 
-Certains agents ne peuvent copier une conversation que dans le même dossier. Le launcher l’indique lorsque vous choisissez un autre dossier ou un nouveau worktree. Pour y démarrer un agent, choisissez **Settings only**.
+Certains agents ne peuvent copier une conversation que dans le même dossier. Le lanceur l’indique lorsque vous choisissez un autre dossier ou un nouveau worktree. Pour y démarrer un agent, choisissez **Settings only**.
 
 Depuis la ligne de commande :
 
@@ -120,6 +120,6 @@ Dans la boîte de dialogue, **Retry Checks** recherche de nouveau les onglets qu
 
 ## Pages associées {#related}
 
-- [Démarrer un agent](/docs/agents/start-an-agent/) : le launcher et ses options.
+- [Démarrer un agent](/docs/agents/start-an-agent/) : le lanceur et ses options.
 - [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) : ce que deviennent les messages en attente.
 - [Vos machines (Workers)](/docs/machines/workers/) : redémarrez tout sur une machine, et pas seulement un agent.

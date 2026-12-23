@@ -44,7 +44,7 @@ leapmux auth login --hub https://hub.example.com
 
 以下命令启动一个智能体，向它布置任务，然后将其关闭。可以在 LeapMux 的标签页中运行，也可以在运行 LeapMux 的电脑上通过您自己的终端运行。请从某个项目的文件夹开始：
 
-1. 查看您的 workspace 及其标签页：
+1. 查看您的工作空间及其标签页：
 
    ```sh
    leapmux tree
@@ -66,7 +66,7 @@ leapmux auth login --hub https://hub.example.com
    leapmux agent open --provider claude --title tests
    ```
 
-   该智能体会在应用中以标签页的形式打开。在您自己的终端中，如果有[多个 workspace](#where-a-new-tab-opens)，请添加 `--workspace <title>`。
+   该智能体会在应用中以标签页的形式打开。在您自己的终端中，如果有[多个工作空间](#where-a-new-tab-opens)，请添加 `--workspace <title>`。
 
 3. 向它发送消息，并等待回复：
 
@@ -91,10 +91,10 @@ leapmux auth login --hub https://hub.example.com
 | 形式 | 示例 | 选择的对象 |
 | --- | --- | --- |
 | ID 或 ID 的开头部分 | `87a1` | 具有该 ID 的对象。至少使用 4 个字符。 |
-| 标题或名称 | `tests` | 具有该标题或名称的标签页、workspace 或 Worker。不区分大小写。 |
-| `id:`、`title:` 或 `name:` | `name:build-box` | 仅限 ID，标签页或 workspace 的确切标题，或者 Worker 的确切名称。请在脚本中使用这种形式。 |
+| 标题或名称 | `tests` | 具有该标题或名称的标签页、工作空间或 Worker。不区分大小写。 |
+| `id:`、`title:` 或 `name:` | `name:build-box` | 仅限 ID，标签页或工作空间的确切标题，或者 Worker 的确切名称。请在脚本中使用这种形式。 |
 | `ssh:<host>` | `ssh:gpu-box` | [通过 SSH](/docs/cli/remote-commands/#use-a-machine-over-ssh) 使用的机器 |
-| `self` | `self` | 在标签页中：标签页本身，或其所在的 tile、workspace 或 Worker |
+| `self` | `self` | 在标签页中：标签页本身，或其所在的 tile、工作空间或 Worker |
 | `parent`、`children` | `children` | 在智能体的标签页中：启动它的智能体，或由它启动的智能体 |
 
 如果标题与多个标签页匹配，命令不会进行任何更改，而是列出这些标签页。请使用 ID，或添加 `--workspace <workspace>`。
@@ -107,12 +107,12 @@ leapmux auth login --hub https://hub.example.com
 leapmux agent open --provider claude --workspace Shop --worker name:build-box --dir '~/src/shop'
 ```
 
-- 只有一个 Worker 在线时，可以省略 `--worker`；只有一个 workspace 时，可以省略 `--workspace`。
+- 只有一个 Worker 在线时，可以省略 `--worker`；只有一个工作空间时，可以省略 `--workspace`。
 - 使用这台电脑上的 LeapMux 且未指定 `--worker` 时，可以省略 `--dir`。标签页随后会在 shell 的当前文件夹中打开。
 - 以 `~` 开头的路径需要放在引号中。如果没有引号，shell 会将 `~` 替换为本地的主目录，而该路径在另一台机器上是错误的。
 - 由您亲自输入命令时，应用会切换到新标签页。由脚本或智能体运行命令时，新标签页会在后台打开。`--focus` 和 `--no-focus` 可以更改这一行为。
 
-如需避免在每条命令中重复使用相同的标志，请使用 `leapmux context use --worker build-box --workspace Shop` 保存它们。`leapmux context show` 输出已保存的值，`leapmux context clear` 则将其移除。在标签页中运行的命令会改用该标签页的 workspace 和机器。
+如需避免在每条命令中重复使用相同的标志，请使用 `leapmux context use --worker build-box --workspace Shop` 保存它们。`leapmux context show` 输出已保存的值，`leapmux context clear` 则将其移除。在标签页中运行的命令会改用该标签页的工作空间和机器。
 
 ## 查看输出 {#read-the-output}
 
@@ -138,7 +138,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 
 | 命令将执行的操作 | 退出码 | 仍要执行时使用的标志 |
 | --- | --- | --- |
-| 关闭正在运行该命令的标签页、tile、窗口或 workspace | 5 | `--allow-self` |
+| 关闭正在运行该命令的标签页、tile、窗口或工作空间 | 5 | `--allow-self` |
 | 关闭或重启正在工作的标签页 | 5 | `--allow-busy` |
 | 关闭某个 worktree 的最后一个标签页，或者关闭某个分支的最后一个标签页，而该分支包含别处不存在的更改 | 2 | `--worktree keep`、`push` 或 `discard` |
 | 删除别处不存在的提交，或者删除包含未提交的更改的 worktree | 5；使用 `--worktree discard` 时为 2 | `--force` |
@@ -147,7 +147,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 - `git branch delete`、`worktree remove` 和 `--worktree discard` 会输出已删除分支的提交 ID，以及用于恢复该分支的命令。
 - 关闭标签页时，其子标签页也会一同关闭，包括其他机器上的子标签页。会同时关闭子标签页的命令只接受 `--worktree keep`。
 
-在标签页中，只读取信息的命令在未指定目标时使用该标签页本身。会更改智能体、终端、标签页、tile 或 workspace 的命令则始终需要指定目标。
+在标签页中，只读取信息的命令在未指定目标时使用该标签页本身。会更改智能体、终端、标签页、tile 或工作空间的命令则始终需要指定目标。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 

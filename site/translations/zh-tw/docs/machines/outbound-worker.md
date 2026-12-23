@@ -86,7 +86,7 @@ LeapMux 中的對話方塊現在會顯示「gpu-box is online」。按一下 **C
 
 ### 在該機器上開啟代理程式 {#open-an-agent-there}
 
-啟動新的代理程式。在 launcher 中，按一下顯示機器名稱的按鈕，然後在 **Worker** 選單中選取新機器。接著選取該機器上的資料夾，輸入訊息，然後按一下 **Send**。
+啟動新的代理程式。在啟動器中，按一下顯示機器名稱的按鈕，然後在 **Worker** 選單中選取新機器。接著選取該機器上的資料夾，輸入訊息，然後按一下 **Send**。
 
 {{% /steps %}}
 
@@ -101,7 +101,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker key create
 ```
 
-使用此金鑰，在新機器上執行上述步驟中的兩個命令。接著檢查連線，並啟動代理程式。請將資料夾替換為新機器上的儲存庫。如果您有多個 workspace，請加上 `--workspace <title>`：
+使用此金鑰，在新機器上執行上述步驟中的兩個命令。接著檢查連線，並啟動代理程式。請將資料夾替換為新機器上的儲存庫。如果您有多個工作空間，請加上 `--workspace <title>`：
 
 ```bash
 leapmux worker ping name:gpu-box

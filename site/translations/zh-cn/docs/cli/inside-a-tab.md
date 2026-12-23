@@ -11,7 +11,7 @@ source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
 ## 标签页为命令提供的内容 {#what-a-tab-gives-to-a-command}
 
 - **命令：**\ `leapmux` 和 `lmx` 位于 `PATH` 中，其版本与该机器匹配。只有 LeapMux Desktop 的 `.AppImage` 不包含它们。
-- **登录信息：**\ Worker 持有您账户的一个凭据，供其所有标签页使用。该凭据可以访问您的所有 workspace 和机器，而不仅限于当前标签页。Worker 上的最后一个智能体或终端关闭时，该凭据随之失效。
+- **登录信息：**\ Worker 持有您账户的一个凭据，供其所有标签页使用。该凭据可以访问您的所有工作空间和机器，而不仅限于当前标签页。Worker 上的最后一个智能体或终端关闭时，该凭据随之失效。
 - **默认值：**\ `self` 指标签页本身。新的智能体或终端会在它旁边打开，并使用同一台机器和同一个文件夹。
 - **存放临时文件的文件夹：**\ [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) 保存其路径。
 
@@ -30,7 +30,7 @@ LeapMux 通过环境变量传递这些信息，例如 `LEAPMUX_CONTROL_TAB_ID`�
 与您自己的登录信息相比，标签页的凭据允许的操作更少：
 
 - **管理：**\ `leapmux admin` 无法在标签页中运行。
-- **Workspace：**\ 标签页无法创建、重命名、归档或删除 workspace。
+- **工作空间：**\ 标签页无法创建、重命名、归档或删除工作空间。
 - **您的账户：**\ `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister` 和 `leapmux worker key` 不使用标签页的凭据。在以 Solo 模式运行 LeapMux 的电脑上，可以使用这些命令。在其他机器上，需要先在该机器上运行 `leapmux auth login`。此后，该机器上的智能体也可以使用该登录信息。
 - **另一个 Hub：**\ `leapmux browser`、`leapmux artifact publish` 和 `leapmux artifact revise` 会拒绝 `--hub`，因为它们代表该标签页执行操作。其他带 `--hub` 的命令使用您自己的登录信息。
 - **SSH 机器：**\ 只能使用 `leapmux ssh list` 和 `leapmux ssh get`。带 `--ssh` 的命令可以使用已经连接的机器。
@@ -83,7 +83,7 @@ leapmux agent open --provider codex --child --no-focus --message "Review the las
 
 - 如果不使用 `--child`，新标签页就没有父标签页。由智能体打开的标签页也是如此。
 - `--parent <tab>` 选择另一个父标签页。它在 LeapMux 之外的 shell 中也可以使用。只有智能体或终端才能作为父标签页。
-- `leapmux tab set-parent <tab> <parent>` 将已打开的标签页移到另一个标签页之下，`leapmux tab set-parent <tab> --top-level` 则将其移出。两个标签页必须位于同一个 workspace 中。
+- `leapmux tab set-parent <tab> <parent>` 将已打开的标签页移到另一个标签页之下，`leapmux tab set-parent <tab> --top-level` 则将其移出。两个标签页必须位于同一个工作空间中。
 
 子标签页可以使用不同的文件夹、不同的 worktree 或不同的机器。
 

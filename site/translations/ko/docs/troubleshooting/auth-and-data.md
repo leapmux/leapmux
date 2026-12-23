@@ -1,6 +1,6 @@
 ---
 title: "로그인과 데이터 문제 해결하기"
-description: "비밀번호가 거부되거나, 패스키 옵션이 없거나, 제공자로 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, workspace가 사라졌거나, Hub가 시작되지 않을 때의 해결 방법을 설명합니다."
+description: "비밀번호가 거부되거나, 패스키 옵션이 없거나, 제공자로 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, 워크스페이스가 사라졌거나, Hub가 시작되지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -29,7 +29,7 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 "Welcome to LeapMux" 페이지는 Hub에 계정이 하나도 없다는 뜻입니다.
 
 - **새로 설치한 Hub:** 양식을 작성하세요. 이 계정이 관리자가 되므로, 다른 사람이 Hub에 접속할 수 있게 되기 전에 만드세요.
-- **전에 계정이 있던 Hub:** 빈 데이터 디렉터리로 시작된 것입니다. 계정을 만들지 마세요. [다시 시작한 뒤 workspace와 계정이 사라졌을 때](#my-workspaces-and-accounts-are-gone-after-a-restart)를 참고하세요.
+- **전에 계정이 있던 Hub:** 빈 데이터 디렉터리로 시작된 것입니다. 계정을 만들지 마세요. [다시 시작한 뒤 워크스페이스와 계정이 사라졌을 때](#my-workspaces-and-accounts-are-gone-after-a-restart)를 참고하세요.
 
 ## 계정을 만들 수 없을 때 {#i-cannot-create-an-account}
 
@@ -131,7 +131,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 프로그램이 스스로 등록하는 것을 Hub가 허용하지 않으므로 `/oauth/register`가 `403`으로 응답합니다. [앱을 직접 등록](/docs/preferences/account/#register-your-own-app)하거나, 관리자에게 [허용](/docs/self-hosting/app-authorization/#let-apps-register-themselves)을 요청하세요.
 
-## 다시 시작한 뒤 workspace와 계정이 사라졌을 때 {#my-workspaces-and-accounts-are-gone-after-a-restart}
+## 다시 시작한 뒤 워크스페이스와 계정이 사라졌을 때 {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
 Hub가 다른 데이터 디렉터리로 시작되었거나, 컨테이너의 데이터가 사라진 경우입니다. 이전 데이터는 아직 남아 있는 경우가 많습니다.
 
@@ -155,7 +155,7 @@ Hub의 로그에 이유가 나옵니다.
 2. Hub의 데이터 디렉터리나 `encryption_key_path`에 지정된 경로에 넣으세요. Solo 모드에서는 데이터 디렉터리 안의 `hub/` 디렉터리입니다.
 3. Hub를 시작하세요.
 
-**키의 사본이 어디에도 없으면** 이 데이터베이스의 암호화된 데이터는 아무도 읽을 수 없으며, Hub도 이 데이터베이스로는 시작되지 않습니다. 이전 데이터베이스를 다른 곳으로 옮기고, 빈 데이터베이스로 Hub를 시작하세요. 계정을 다시 만드세요. 각 Worker를 중지하고, 그 Worker의 데이터 디렉터리에 있는 `credentials.json`을 삭제한 다음, [다시 등록하세요](/docs/machines/outbound-worker/). 이전 workspace와 탭은 복원되지 않습니다.
+**키의 사본이 어디에도 없으면** 이 데이터베이스의 암호화된 데이터는 아무도 읽을 수 없으며, Hub도 이 데이터베이스로는 시작되지 않습니다. 이전 데이터베이스를 다른 곳으로 옮기고, 빈 데이터베이스로 Hub를 시작하세요. 계정을 다시 만드세요. 각 Worker를 중지하고, 그 Worker의 데이터 디렉터리에 있는 `credentials.json`을 삭제한 다음, [다시 등록하세요](/docs/machines/outbound-worker/). 이전 워크스페이스와 탭은 복원되지 않습니다.
 
 ## 관련 문서 {#related}
 

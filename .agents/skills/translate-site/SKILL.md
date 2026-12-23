@@ -9,7 +9,7 @@ description: Bring the translations of the LeapMux web site (leapmux.dev) up to 
 
 ## What you translate
 
-LeapMux runs coding agents, such as Claude Code and Codex, side by side on computers that the user owns. The site is its landing page and its manual. The readers are software developers who read a page next to the app, and the app and the CLI are in English only. So a reader must find each label, command, and product term of the page on the screen, letter for letter.
+LeapMux runs coding agents, such as Claude Code and Codex, side by side on computers that the user owns. The site is its landing page and its manual. The readers are software developers who read a page next to the app, and the app and the CLI are in English only. So a reader must find each label and each command of the page on the screen, letter for letter.
 
 How the parts work together, because a wrong picture gives a wrong word:
 
@@ -21,7 +21,7 @@ How the parts work together, because a wrong picture gives a wrong word:
 
 These files hold the rest. Read the first three before you translate:
 
-- `site/translations/glossary.yaml`: `keep` lists the product terms that stay in English, with the wrong forms that the check rejects. `terms` gives the one translation of each other fixed word in each language. `system` gives the labels of macOS and Windows in each language. `phrases` gives the headings and the column headers that many pages share. `means` says what a word means here.
+- `site/translations/glossary.yaml`: `product_terms` lists the words for the parts of the app, such as workspace and tile. A language writes the form that the entry gives for it, and keeps the English word when the entry gives none. `terms` gives the one translation of each other fixed word in each language. `system` gives the labels of macOS and Windows in each language. `phrases` gives the headings and the column headers that many pages share. `means` says what a word means here.
 - [references/languages.md](references/languages.md): the tone, the punctuation, and the traps of each language.
 - `site/translations/<language>/docs/getting-started/how-it-works.md`: the model page of the language. Match its tone, its sentence length, and its forms of address.
 - `site/content/docs/reference/glossary.md`: a definition of each other word of LeapMux.
@@ -73,11 +73,23 @@ Many agents translate one language, and a reader must not notice it. Consistency
 
 - **Tone:** formal and professional in every language, as `references/languages.md` says. `register` in `glossary.yaml` lists the forms that break it, and also wrong spaces. The check rejects them.
 - **Terms, shared headings, and shared column headers:** `terms` and `phrases` in `glossary.yaml`. When you replace a form of a term, add the old form to `avoid` of its entry, so that the check finds it on every page.
+- **Product terms:** a term stays in English only in a language whose developers write it in English. See [Choose the form of a product term](#choose-the-form-of-a-product-term).
 - **Titles:** the title of a page is also the text of each link to it, and often a label of the menu. The check compares all three.
 - **Repeated sentences:** the same English line has the same translation on every page. The check reports the page that differs from the others.
 - **Style:** the model page of the language. It gets its translation and its review before any other page.
 
 When a review finds the same mistake twice, the rule is missing. Add it to `glossary.yaml` when a script can find the mistake, and otherwise to `references/languages.md` or to this file. Read the section first, and change the rule that is there when the new one contradicts or repeats it. Then correct every page that has the mistake.
+
+### Choose the form of a product term
+
+Labels of the app stay in English and in bold, so a sentence does not need the English word for the reader to find the label: 타일 leads to **Tile**. Decide for each term and each language, and not with one rule for all:
+
+1. **A name stays.** Hub, Worker, and Frontend have a capital letter, like the name of a product.
+2. **Look how developers of the language write the word**, in the documentation of similar tools. The answer differs: Korean writes 체크아웃, and German writes Checkout.
+3. **Prefer a transliteration or a cognate**, such as 런처 or "artefacto", because the reader still recognizes the label.
+4. **Reject a word that already means something else here.** 工作区 is the working tree of Git, so a workspace is 工作空间. When no good word remains, keep the English one, as Chinese does for tile.
+
+Put the English word in parentheses only on the two pages that define the terms: 워크스페이스(workspace) in `docs/getting-started/how-it-works.md`, and the heading "### Workspace(워크스페이스)" in `docs/reference/glossary.md`. The user decides on each form.
 
 ## Ask the user
 
@@ -144,7 +156,7 @@ The reviewer gets the English text, the translation, `site/translations/glossary
 
 - A meaning that differs: a lost condition, a wrong subject, a wrong technical concept
 - A word with the wrong meaning in this product, such as an agent as a person, a turn as a rotation, or a session as a meeting
-- A label or a product term that a reader cannot find on the screen
+- A label that a reader cannot find on the screen, or a product term that is not in the form of the glossary
 - A sentence that a native reader finds unnatural, casual, or has to read twice, also when each word is correct (see [Natural wording](#natural-wording))
 - A tone, a term, or a phrase that differs from the model page or from the other pages
 

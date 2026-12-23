@@ -18,7 +18,7 @@ Puede usar los mismos comandos en cualquier otro sistema de CI.
   - Claude Code, instalado y con la sesión iniciada
   - Un clon del repositorio en `/srv/app`, donde `git fetch` funciona sin contraseña
   - Una carpeta `/srv/ci`, en la que puede escribir la cuenta que ejecuta LeapMux
-- Un workspace con el título `CI`, que debe crear en la aplicación con la cuenta propietaria de `build-box`.
+- Un espacio de trabajo con el título `CI`, que debe crear en la aplicación con la cuenta propietaria de `build-box`.
 
 {{< callout type="warning" >}}
 El trabajo ejecuta comandos en su máquina con los mismos permisos que usted. Úselo solo para commits de personas en las que confía, y nunca para pull requests de forks.
@@ -26,7 +26,7 @@ El trabajo ejecuta comandos en su máquina con los mismos permisos que usted. Ú
 
 ## 1. Crear un token {#1-create-a-token}
 
-Un token pertenece a una sola cuenta y da acceso solo a los Workers y workspaces de esa cuenta. Un administrador del Hub lo crea para la cuenta propietaria de `build-box`. En este ejemplo, esa cuenta es `alice`.
+Un token pertenece a una sola cuenta y da acceso solo a los Workers y espacios de trabajo de esa cuenta. Un administrador del Hub lo crea para la cuenta propietaria de `build-box`. En este ejemplo, esa cuenta es `alice`.
 
 En un equipo con un navegador web, el comando `leapmux` y `jq`, el administrador ejecuta estos comandos en una ventana de terminal nueva fuera de LeapMux:
 
@@ -121,7 +121,7 @@ jobs:
           leapmux worker exec "$WORKER" --dir "$REPO" -- git worktree remove --force "$CHECKOUT"
 ```
 
-Envíe una rama al repositorio remoto. El trabajo muestra la salida de las pruebas y la revisión en formato JSON. Mientras el agente trabaja, también aparece como una pestaña en el workspace `CI`.
+Envíe una rama al repositorio remoto. El trabajo muestra la salida de las pruebas y la revisión en formato JSON. Mientras el agente trabaja, también aparece como una pestaña en el espacio de trabajo `CI`.
 
 ## Cómo funciona el trabajo {#how-the-job-works}
 
@@ -138,8 +138,8 @@ Cualquier persona que tenga el token puede ejecutar programas en todos los Worke
 | Código de salida | Causa | Qué hacer |
 | --- | --- | --- |
 | 3 | El token ha caducado, se ha revocado o carece de un permiso. | Cree un token nuevo. |
-| 4 | La cuenta del token no tiene ningún Worker `build-box` o ningún workspace `CI`. | Compruebe los nombres y la cuenta. |
-| 6 | El agente hizo una pregunta, se agotó el tiempo o ninguna respuesta se ajustó al esquema. | Abra la pestaña en el workspace `CI` mientras se ejecuta el trabajo, o asigne al agente una tarea más clara. |
+| 4 | La cuenta del token no tiene ningún Worker `build-box` o ningún espacio de trabajo `CI`. | Compruebe los nombres y la cuenta. |
+| 6 | El agente hizo una pregunta, se agotó el tiempo o ninguna respuesta se ajustó al esquema. | Abra la pestaña en el espacio de trabajo `CI` mientras se ejecuta el trabajo, o asigne al agente una tarea más clara. |
 | 7 | El Worker está sin conexión. | Inícielo y ejecute de nuevo el trabajo. |
 
 - **El error es `version_mismatch`:** El trabajo instala la versión más reciente de LeapMux, y su Hub o `build-box` tiene una anterior. [Actualice ambos](/docs/self-hosting/upgrade-backup-remove/). Para mantener el trabajo en la versión de su Hub, defina [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) para el script de instalación. Una versión preliminar desaparece cuando se publican tres más recientes, por lo que esta solución es duradera solo con una versión estable.

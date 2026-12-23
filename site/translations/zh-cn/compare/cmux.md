@@ -35,7 +35,7 @@ LeapMux 将界面与机器分开。桌面应用和任何浏览器中运行的都
 - 您使用 Linux 或 Windows 工作，或者希望在浏览器中使用完整界面。cmux 应用需要 Mac。终端程序 `cmux-tui` 可以在 macOS 和 Linux 上运行，并带有 Web 界面。cmux 的网站还列出了 Windows，但我们没有找到 Windows 版本。
 - 智能体运行在位于 NAT 之后的机器上，而您希望通过自己托管的中继服务器从任何浏览器访问该机器。cmux 应用通过 SSH 或 Tailscale 访问您的机器。独立程序 `cmux-tui` 还可以使用 Iroh，或者由您自行构建和托管的加密中继服务器。
 - 您希望无需商业许可证即可托管所有服务器组件。cmux 的大部分服务器软件采用 BUSL 1.1，用于生产环境时必须取得商业许可证，自行托管时也不例外。LeapMux 允许在公司内部使用。
-- 您希望多人共用一台服务器，每个人各自登录并拥有私有的 workspace。
+- 您希望多人共用一台服务器，每个人各自登录并拥有私有的工作空间。
 - 您希望新智能体启用审批。cmux 中的新聊天以完全访问权限启动，可以通过一项设置更改。LeapMux 从不自行关闭审批，但[少数智能体](/docs/agents/permissions/#what-a-new-agent-can-do)（例如 Pi）从不请求审批。
 - 您希望在开始之前了解 {{< agent-provider-count >}} 种受支持的智能体各自可以使用哪些功能。[智能体功能矩阵](/docs/reference/agent-feature-matrix/)中的每个单元格都由一项已通过的端到端测试验证。
 

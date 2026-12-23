@@ -8,14 +8,14 @@ source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
 
 tile 是視窗中的一個區域，有自己的分頁列，一次顯示一個分頁。本頁說明如何將視窗劃分為多個 tile，以及如何讓分頁浮動在 tile 上方，以便同時查看多個分頁。
 
-LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)上顯示相同的版面配置，但手機除外：手機一次只顯示一個 tile。
+LeapMux 會保留每個工作空間的版面配置，並在[您的所有裝置](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)上顯示相同的版面配置，但手機除外：手機一次只顯示一個 tile。
 
-{{< screenshot src="tabs-tiling-layout" alt="包含 3 個 tile 的 workspace：左側是程式開發代理程式，右上方是檔案差異，右下方是終端機" caption="分別位於 3 個 tile 中的代理程式、其變更的差異與終端機" >}}
+{{< screenshot src="tabs-tiling-layout" alt="包含 3 個 tile 的工作空間：左側是程式開發代理程式，右上方是檔案差異，右下方是終端機" caption="分別位於 3 個 tile 中的代理程式、其變更的差異與終端機" >}}
 
 ## 並排顯示兩個分頁 {#put-two-tabs-side-by-side}
 
 1. 按一下分頁列右端的 **Split Vertically**。右側會開啟新的 tile，並顯示文字「No tabs in this tile.」（此 tile 中沒有分頁）。
-2. 將分頁拖曳到新 tile 的分頁列上。若要改為在該處開啟新分頁，請按一下該 tile。該 tile 隨即顯示 launcher，也就是用來開啟分頁的表單。
+2. 將分頁拖曳到新 tile 的分頁列上。若要改為在該處開啟新分頁，請按一下該 tile。該 tile 隨即顯示啟動器，也就是用來開啟分頁的表單。
 
 分割的名稱描述的是分隔線的方向：
 
@@ -52,13 +52,13 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
    - **Move Tabs** 會保留分頁。分頁會移至旁邊的 tile，或移至取代網格的單一 tile。
    - **Close N Tabs** 會關閉分頁。這會停止其中的代理程式與 shell。
 
-您無法關閉 workspace 的最後一個 tile。
+您無法關閉工作空間的最後一個 tile。
 
 ## 讓分頁浮動在 tile 上方 {#float-a-tab-above-the-tiles}
 
 浮動視窗會在 LeapMux 的視窗內，將分頁顯示在 tile 上方。
 
-{{< screenshot src="floating-window" alt="包含 3 個 tile 的 workspace，右下角上方有一個透明的浮動終端機視窗" caption="浮動在 tile 上方的終端機。您可以閱讀其後方的文字。" >}}
+{{< screenshot src="floating-window" alt="包含 3 個 tile 的工作空間，右下角上方有一個透明的浮動終端機視窗" caption="浮動在 tile 上方的終端機。您可以閱讀其後方的文字。" >}}
 
 1. 選取分頁。
 2. 按一下分頁列右端的 **Pop Out to Floating Window**，或按 `⇧⌘O` / `Ctrl+Shift+O`。
@@ -75,15 +75,15 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
 
 當您將最後一個分頁移出浮動視窗時，該視窗會關閉。
 
-## 在小型 tile 中使用 launcher {#use-the-launcher-in-a-small-tile}
+## 在小型 tile 中使用啟動器 {#use-the-launcher-in-a-small-tile}
 
-按一下空白的 tile 時，該 tile 會顯示 launcher。小型 tile 沒有足夠的空間顯示表單，因此只會顯示 **Agent**、**Terminal** 與 **Browser** 按鈕。非常小的 tile，或您已開始填寫表單的 tile，則會顯示一個按鈕：**New Tab** 或 **Resume Draft**。按一下按鈕，LeapMux 就會在所有 tile 上方開啟表單。若要返回 tile，請按 `Esc`，或按一下 **Exit Full View**。
+按一下空白的 tile 時，該 tile 會顯示啟動器。小型 tile 沒有足夠的空間顯示表單，因此只會顯示 **Agent**、**Terminal** 與 **Browser** 按鈕。非常小的 tile，或您已開始填寫表單的 tile，則會顯示一個按鈕：**New Tab** 或 **Resume Draft**。按一下按鈕，LeapMux 就會在所有 tile 上方開啟表單。若要返回 tile，請按 `Esc`，或按一下 **Exit Full View**。
 
 若要在任何 tile 中使用大型表單，請按 `⇧⌘F` / `Ctrl+Shift+F`。
 
 ## 顯示或隱藏側邊欄 {#show-or-hide-the-sidebars}
 
-左側邊欄包含您的 workspace 與 Worker。右側邊欄包含目前分頁的檔案、artifact 與背景工作。
+左側邊欄包含您的工作空間與 Worker。右側邊欄包含目前分頁的檔案、artifact 與背景工作。
 
 - **隱藏或顯示：**\ 若為左側邊欄，請按 `⇧⌘[` / `Ctrl+Shift+[`；若為右側邊欄，請按 `⇧⌘]` / `Ctrl+Shift+]`。標題列中的兩個側邊欄按鈕也有相同的作用。
 - **變更寬度：**\ 拖曳側邊欄的邊界。
@@ -92,7 +92,7 @@ LeapMux 會保留每個 workspace 的版面配置，並在[您的所有裝置](/
 
 ## 手機上的版面配置 {#layout-on-a-phone}
 
-寬度小於 768 像素的視窗一次只顯示一個 tile，沒有分割、網格或浮動視窗。workspace 的版面配置不會改變，因此較大的視窗仍會顯示所有 tile。
+寬度小於 768 像素的視窗一次只顯示一個 tile，沒有分割、網格或浮動視窗。工作空間的版面配置不會改變，因此較大的視窗仍會顯示所有 tile。
 
 向右滑動可開啟左側邊欄，向左滑動可開啟右側邊欄。請參閱[使用手機或其他電腦](/docs/machines/phone-and-other-devices/)。
 

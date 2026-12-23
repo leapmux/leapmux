@@ -1,6 +1,6 @@
 ---
 title: "等待智能体、终端和事件"
-description: "在智能体回复、提问或完成工作时，在终端命令结束时，或在 workspace 中发生任何事件时，继续执行脚本。"
+description: "在智能体回复、提问或完成工作时，在终端命令结束时，或在工作空间中发生任何事件时，继续执行脚本。"
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
@@ -14,7 +14,7 @@ source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
 | 同时工作的多个智能体 | [`leapmux agent wait`](#wait-for-several-agents) |
 | 终端标签页中的程序 | [`leapmux terminal wait`](#wait-for-a-terminal) |
 | 不使用终端的程序及其退出码 | [`leapmux worker exec`](/docs/cli/remote-commands/) |
-| 您的 workspace 中的任何事件 | [`leapmux events`](#follow-events) |
+| 您的工作空间中的任何事件 | [`leapmux events`](#follow-events) |
 
 以下示例在 LeapMux 的标签页中运行。在您自己的终端中，请先[选择新标签页的打开位置](/docs/cli/cli-guide/#where-a-new-tab-opens)。将 `npm test` 替换为您的项目所用的命令。
 
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` 按名称选择事件，或选择一类事件，例如 `agent` 或 `terminal`。[`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) 列出了所有事件。
-- `--workspace` 或 `--tab` 将事件限制在一个 workspace 或一个标签页内。
+- `--workspace` 或 `--tab` 将事件限制在一个工作空间或一个标签页内。
 - `--limit 1` 会在出现第一个由 `--kind` 选择的事件后结束命令，`--timeout` 则会在一段时间后结束命令。
 - `--json` 为每个事件输出一行 JSON。各个字段位于 `.data` 中，例如 `.data.kind`、`.data.tab_id` 和 `.data.summary`。
 - 名称类似 `stream.ready` 或 `stream.gap` 的事件报告连接本身的情况。使用 `--kind` 时，它们会写入标准错误，因此脚本只会读取它所选择的事件。

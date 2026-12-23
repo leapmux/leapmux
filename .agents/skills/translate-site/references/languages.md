@@ -11,14 +11,15 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - **Close bold text.** `task test-site` reports this one. Markdown does not close `**` when the last character inside is a punctuation mark and a letter follows. `**New Agent…**를` shows its asterisks. Write `\ ` between them: `**New Agent…**\ 를`. The separator is invisible. The same holds after `)` and `"`.
 - **Write each paragraph on one line**, as English does.
 - **Give a headline a place to break.** A browser breaks a Chinese line between any two characters, also inside a word: "大约 5 分钟即可运 / 行…". When a headline of the landing page does this at 360 or 390 px, add a comma or change its length, and look at it again in both engines: "只需约 5 分钟，即可运行您的前两个智能体".
-- **Keep Latin words as they are**, without a plural "s": "Workers" becomes "Worker". A product term in lowercase stays in lowercase at the start of a sentence, "worktree는…", and has a capital letter only at the start of a title, a heading, or a table cell.
+- **Keep Latin words as they are**, without a plural "s": "Workers" becomes "Worker". A product term that stays in English keeps its small letter at the start of a sentence, "worktreeは…", and has a capital letter only at the start of a title, a heading, or a table cell.
 
 ## Korean (`ko`)
 
 - Use the polite form 합니다/하세요: "탭을 클릭하세요." State facts with 합니다. Do not use 해요 or the plain form 한다.
 - Titles and headings end in a noun or in 하기: "탭 이름 바꾸기". They have no period.
-- Put a space around a Latin word, and no space before a particle: "Worker가 실행합니다", "workspace에서".
-- Choose the particle by the sound of the Latin word: "Hub는", "Worker가", "tile을", "worktree를".
+- Put a space around a Latin word, and no space before a particle: "Worker가 실행합니다", "git 워크트리에서".
+- Choose the particle by the sound of the Latin word: "Hub는", "Worker가", "diff를".
+- Write the parts of the app in Hangul: 워크스페이스, 타일, 런처, 컴포저, 워크트리, 체크아웃, and 아티팩트. The user finds the English words unnatural in a sentence. Only Hub, Worker, and Frontend stay in English.
 - Leave out 당신. Leave out 여러분 also.
 - A shared heading ends in the form of `phrases`: "문제가 생기면", and not "문제가 생겼을 때".
 - A full sentence in a table cell ends in a period: "중단됩니다."
@@ -48,14 +49,15 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Keep the strength: "only" is 〜だけ or 〜場合に限り, "at most" is 最大, "within" is 以内, and "must" is 必ず〜してください or 〜する必要があります. "Never" is 〜することはありません for a fact, and 絶対に〜しないでください for an order.
 - Write numbers in half-width digits with a counter and no space (3つ, 1台, 30日間).
 - Write コンピューター, サーバー, ブラウザー, フォルダー, コンテナー, プロバイダー, ヘッダー, and パラメーター, but ディレクトリ, リポジトリ, メモリ, and プロキシ.
-- A product term has a capital letter only at the start of a title, a heading, or a table cell ("Workspace"), and none at the start of a sentence ("workspaceは…").
+- A product term has a capital letter only at the start of a title, a heading, or a table cell ("Worktree"), and none at the start of a sentence ("worktreeは…").
+- Write the parts of the app in katakana: ワークスペース, タイル, ランチャー, コンポーザー, チェックアウト, and アーティファクト. A worktree stays "worktree", as Japanese developers write it.
 - Write 取り消す for revoke, 実行する for run with an object, 動作する without one, セットアップする for "set up", 設定する for configure, 環境設定 for the preferences, 鍵 for a cryptographic key, and キー for any other key. Write サインイン and サインアウト for LeapMux, and ログイン and ログアウト for the operating system.
 - "The next model request" is モデルへの次のリクエスト, because 次のモデル is another model.
 - 自分の belongs to the subject of its sentence. Write ユーザーの when the subject is an agent, an app, or another person: "エージェントは、ユーザーのOSアカウントで動作します".
 - One gives an instruction to an agent, 実行中のターンに指示する, and sends a message, 実行中のターンに送る.
 - A tab opens (開く), and a shell or an agent starts (起動する). 開始する is only for a turn or a session.
 - Do not copy an English verb that makes a person of a program. "The Hub refuses to start" is Hubは起動しません, and "the service does not see the variable" is サービスには変数が引き継がれません. 拒否する is correct when the Hub rejects a request of somebody else. To reach a machine is 接続する, and never 到達する.
-- Explain a product term in parentheses behind it, launcher（タブを開くためのフォーム）, and not in front of it, タブを開くためのフォームであるlauncher.
+- Explain a product term in parentheses behind it, ランチャー（タブを開くためのフォーム）, and not in front of it, タブを開くためのフォームであるランチャー.
 - For actions that are independent, write 〜たり、〜たりできます or nouns. A chain of 〜し reads as steps in a fixed order.
 - "All 15 agents" is 全15種類のエージェント, and not 15種類すべてのエージェント.
 - The title of a page and the text of a button can share the form 〜を〜: "LeapMuxをダウンロード".
@@ -67,7 +69,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Put a space between Chinese and Latin letters or numbers: "在 Worker 上运行 3 个智能体".
 - End a bold lead-in with a full-width colon inside the bold text, and add the separator: `**Worker：**\ 运行智能体的程序。`
 - Use the words of the mainland: 文件, 文件夹, 默认, 服务器, 网络, 登录, 设置. Also use 电脑 for a computer (not 计算机), 部署方式 for a setup, 账户 (not 帐户 or 账号), 对话 for a conversation, 分区 for a section of the sidebar, 标签栏, 分叉 for the fork of a conversation (not 分支), 技能, 凭据, 令牌, and 沙盒.
-- 工作区 is the working tree of Git to many readers. A workspace of LeapMux stays "workspace". 前端 is no name of the component Frontend; for an ordinary web frontend, write "Web 界面".
+- 工作区 is the working tree of Git to many readers, so a workspace of LeapMux is 工作空间. A launcher is 启动器. Tile, composer, worktree, checkout, and artifact stay in English. 前端 is no name of the component Frontend; for an ordinary web frontend, write "Web 界面".
 - Start a step with the verb and without 请, and use 点击 (not 单击), 选择, 按, and 输入: "点击 **New Agent**，然后选择文件夹。" Write "See X" as "请参阅[X](…)。"
 - Write 可以 for "you can" without 您, 必须 for "must", 无法 or 不能 for "cannot", and 可能 for "might".
 - End a list item, a table cell, or a caption with 。 only when it is a sentence, and not when it is a noun phrase or a phrase with 时: "关闭标签页时".
@@ -99,6 +101,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - The mode of a file is 檔案權限, and not 模式. A saved "sign-in" is 登入資訊, and not 登入.
 - Never shorten 代理程式 to 代理, which means "proxy" on this site. Say 一個代理程式, 一個 Worker, 一個分頁, 一台機器, and 一則訊息.
 - Use one form for each of these words: 使用者, 管理員, 帳號, 認證資訊 (credential), 憑證 (certificate), 權杖 for an access token ("權杖（token）" at the first use on a page) and "token" for a token of a model, 命令 (not 指令), 對話 (conversation), 訊息, 用量 (usage), 部署方式 (setup), 處理程序 (process), 評論 (comment on a change), 註解 (comment in a file), 版面配置 (layout), 側邊欄, 分頁列, 區段 (section), 選單, 對話方塊, 電腦, 目錄, 副本, 加密連線 (encrypted channel, because 通道 is only a tunnel), 分叉 (fork), and "shell" in English.
+- A workspace is 工作空間, and a launcher is 啟動器. Tile, composer, worktree, checkout, and artifact stay in English.
 - 文件 is documentation and never a file. 程序 is not a program. A project is 專案 and never 項目.
 - Count kinds of agents with 種. 開啟 and 關閉 as verbs are only for a window, a tab, or a file.
 - "In about five minutes" is 約 5 分鐘即可…, and not 在大約 5 分鐘內…. Do not use 之 as a possessive.
@@ -111,7 +114,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Address the reader as usted: "Haga clic en…", "Abra…", "su equipo". Write "you can" as "puede", and add "usted" only where the subject is unclear. The check cannot tell the casual imperative "Selecciona…" from the third person, so watch for it.
 - Choose words that Spain and Latin America share. A computer is always "equipo", a machine is always "máquina", and a laptop is "equipo portátil". A team is "equipo de trabajo" or "varias personas".
 - Headings use sentence case. A task is an infinitive in a heading of the manual, "Abrir una pestaña", and never an imperative: "Cuándo elegir tmux".
-- English product terms take a gender and a plural "s": el Hub, el Worker, el Frontend, el workspace, el tile, el composer, el launcher, el artifact, el worktree, el checkout, el prompt, el diff, el commit, el shell, el token, but la terminal, la skill, la CLI, la API.
+- English product terms take a gender and a plural "s": el Hub, el Worker, el Frontend, el tile, el composer, el worktree, el checkout, el prompt, el diff, el commit, el shell, el token, but la terminal, la skill, la CLI, la API. A workspace is "espacio de trabajo", a launcher "lanzador", and an artifact "artefacto".
 - In a step, use "Haga clic en" for a button, "Seleccione" for an option, "Escriba" for text, and "Presione" for a key: "Presione `Enter`." Never use "pulse" or "dé clic".
 - Write "must" as "debe", "cannot" as "no puede", and a recommendation as "se recomienda". "You cannot undo this" is "Esta acción no se puede deshacer."
 - A cell or a caption that says what something does uses the third person: "Interrumpe el turno." A cell that says when something ends uses "Al" and the infinitive: "Al cerrarla."
@@ -139,7 +142,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Use the words of Brazil: arquivo, tela, usuário, senha, baixar. European forms (ficheiro, ecrã, utilizador) are wrong. Write salvar for saving a file.
 - Headings use sentence case, with an infinitive for a task: "Abrir uma aba".
 - Write "instalação" or "tipo de instalação" for a setup, and "configuração" only for a setting: "uma instalação no modo Solo", "nenhuma configuração permite compartilhá-lo".
-- Give English product terms a gender, and keep their plural "s": o Hub, o Worker, o Frontend, o workspace, o tile, o launcher, o composer, o artifact, o checkout, o branch, o commit, o merge, o push, o diff, o prompt, a worktree, a tag, a skill, a CLI, a CI. Form Git verbs with fazer: "faça push do branch". Only the verb "merge" is mesclar: "mescle o branch", but "o merge".
+- Give English product terms a gender, and keep their plural "s": o Hub, o Worker, o Frontend, o workspace, o tile, o launcher, o composer, o checkout, o branch, o commit, o merge, o push, o diff, o prompt, a worktree, a tag, a skill, a CLI, a CI. An artifact is "artefato". Form Git verbs with fazer: "faça push do branch". Only the verb "merge" is mesclar: "mescle o branch", but "o merge".
 - Put "A página" in front of a title that is the subject of a sentence, and translate "See X" with Consulte: "A página [Iniciar um agente](…) explica…", "Consulte [Iniciar um agente](…)".
 - Name a type of LeapMux tab without an article: aba de agente, aba de terminal, aba de navegador. "Aba do navegador" is a tab of the reader's own browser.
 - Write "turno em andamento" for the running turn. Use orientar only with the agent as its object: "Oriente o agente", but "Envie a mensagem para o turno em andamento".
@@ -164,7 +167,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - A bold lead-in keeps its colon inside the bold, and a lowercase letter follows: "**Worker :** le programme qui exécute vos agents".
 - Introduce a link whose text is the title of a page with "La page" or "Consultez la page": "La page [Démarrer un agent](…) décrit…".
 - A definition in a table and a caption are noun phrases without "Il s’agit de", and end in a period only where English has one. An action in a table is an imperative.
-- English product terms take a gender, no elision, and a plural "s": le Hub ("du Hub"), le Worker, le Frontend, le workspace, la tile, le composer, le launcher, le worktree, le checkout, un artifact, le skill, le prompt, le fork, la CLI, la CI.
+- English product terms take a gender, no elision, and a plural "s": le Hub ("du Hub"), le Worker, le Frontend, le composer, le worktree, le checkout, le skill, le prompt, le fork, la CLI, la CI. A workspace is "un espace de travail" ("l’espace de travail", "cet espace de travail", "d’espaces de travail"), a tile "une tuile", a launcher "un lanceur", and an artifact "un artefact".
 - Write "installation" for a setup, "disposition" for the layout, "paramètre" for a setting, and "configuration" only for config.
 - Say "se connecter à votre compte" for "sign in", with the noun "authentification", "se déconnecter" for "sign out", "un Worker connecté au Hub" for the network, and "fermer la session" for "log out of the computer". "Problèmes de connexion" are network problems.
 - One reorients an agent and not a message: "réorienter l’agent". "Réorienter un message" means to forward it.
@@ -182,14 +185,15 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 
 - Address the reader as Sie: "Klicken Sie auf…", "Öffnen Sie…". "You can" is "Sie können", and never "man kann".
 - Headings use sentence case with the German capital letters of nouns. A task is an infinitive at the end: "Einen Tab umbenennen".
-- Write English product terms as German nouns with a capital letter and a gender: der Hub, der Worker, das Frontend, der Workspace, die Tile, der Composer, der Launcher, der Worktree, der Checkout, das Artifact, der Agent, der Tab, das Terminal, der Branch, das Repository.
+- Write English product terms as German nouns with a capital letter and a gender: der Hub, der Worker, das Frontend, der Workspace, der Composer, der Launcher, der Worktree, der Checkout, der Agent, der Tab, das Terminal, der Branch, das Repository.
+- A tile is "die Kachel", and an artifact is "das Artefakt, des Artefakts, die Artefakte, mit den Artefakten".
 - Agent never takes "-en": "den Agent, des Agents, die Agents". The plural of Worker, Launcher, and Composer has no "s": "die Worker, mit den Workern". Write "Repositorys".
 - "Computer" translates "computer", and "Rechner" translates "machine": "Einen Rechner hinzufügen". Write Unterhaltung for a conversation, Seitenleiste for the sidebar, and Tab-Leiste for the tab bar.
 - One steers an agent and not a message: "beim Agent nachsteuern", or only "nachsteuern" when the agent is clear, but "die Nachricht in den laufenden Durchgang senden".
 - In a step, use the imperative with Sie, and no comma between two short imperatives: "Klicken Sie auf **New Agent** und wählen Sie einen Ordner aus." A key keeps its English name: "Drücken Sie Enter".
 - A title cannot be the subject of a sentence: "Die Seite [Ein Setup wählen](…) hilft Ihnen…". For "See X", write "Siehe [X](…)."
 - After a colon, a full sentence starts with a capital letter, and a phrase with a small one: "**Hub:** der Server dazwischen." In a list of links, an English imperative stays an imperative with Sie.
-- A table cell for a control starts with a verb in the third person and keeps its period: "Sendet die Nachricht in den laufenden Durchgang." A caption is a full sentence. Repeat the noun where "sie" could be read as "Sie": "Wenn Sie die Tile schließen".
+- A table cell for a control starts with a verb in the third person and keeps its period: "Sendet die Nachricht in den laufenden Durchgang." A caption is a full sentence. Repeat the noun where "sie" could be read as "Sie": "Wenn Sie die Kachel schließen".
 - "Must not" is "dürfen nicht", because "müssen nicht" means "need not". "At most" is "höchstens". State a loss directly: "Dieser Befehl löscht nicht committete Änderungen."
 - Join a compound with a hyphen when one part is a product term, a word of Git, or Tab: "Worker-Verbindung", "Git-Branch", "Tab-Leiste". Use none with Server, Browser, or Computer before a German word: "Browserfenster".
 - Use „ “ for quotation marks. Write "1,5 GB", "10.000", and "2. Januar 2006", but keep the periods of versions. Write "zum Beispiel", not "z. B.".

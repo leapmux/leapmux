@@ -17,9 +17,9 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 
 ## 启动一个智能体 {#start-one-agent}
 
-{{< screenshot src="new-agent-dialog" alt="launcher，其中有 Agent、Terminal 和 Browser 模式，一排用于选择机器、文件夹、Git 模式和选项的按钮，一个包含第一项任务的消息输入框，以及显示智能体、推理强度、权限模式、Keep Draft 和 Send 的底栏" caption="launcher：消息输入框上方的控件决定智能体在哪里运行，下方的控件决定智能体如何运行。" >}}
+{{< screenshot src="new-agent-dialog" alt="启动器，其中有 Agent、Terminal 和 Browser 模式，一排用于选择机器、文件夹、Git 模式和选项的按钮，一个包含第一项任务的消息输入框，以及显示智能体、推理强度、权限模式、Keep Draft 和 Send 的底栏" caption="启动器：消息输入框上方的控件决定智能体在哪里运行，下方的控件决定智能体如何运行。" >}}
 
-1. 点击标签栏中的 **New Agent**。在较窄的 tile 和手机上，则显示一个 **+** 按钮。在 LeapMux Desktop 中，也可以按 `⌘N` / `Ctrl+N`。launcher 随即打开。获得焦点的空 tile 中已经显示了 launcher。
+1. 点击标签栏中的 **New Agent**。在较窄的 tile 和手机上，则显示一个 **+** 按钮。在 LeapMux Desktop 中，也可以按 `⌘N` / `Ctrl+N`。启动器随即打开。获得焦点的空 tile 中已经显示了启动器。
 2. 查看消息输入框上方的一排按钮。第一个按钮显示运行智能体的机器名称。对于您自己的电脑，该名称是其主机名。点击该按钮可选择其他机器。
 3. 第二个按钮显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。如需更改，请点击该按钮，然后选择文件夹。点击 **Pinned** 或 **Recent** 下的文件夹，或者在目录树中找到文件夹并点击 **Use Folder**。
 4. 对于 Git 仓库，下一个按钮显示分支和 Git 模式，例如 `main · Use Current State`。点击它，然后选择智能体的工作位置：
@@ -28,11 +28,11 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 5. 在消息输入框下方，点击显示智能体和模型的控件，例如 `Claude Code · Sonnet`。选择智能体及其模型。
 6. 输入任务，然后点击 **Send**。如需添加文件，请点击回形针按钮，或将文件粘贴到输入框中。如需启动智能体而不附带任务，请将输入框留空，然后点击 **Open Without Sending**。
 
-launcher 会变为聊天。您可以看到自己的消息，智能体随即开始工作。
+启动器会变为聊天。您可以看到自己的消息，智能体随即开始工作。
 
 如果第 5 步的列表中没有您的智能体，请在该机器上安装其程序，然后点击列表搜索框旁边的刷新按钮。[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)说明了智能体不显示的其他原因。
 
-{{< screenshot src="launcher-model-picker" alt="launcher 的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索框旁边的按钮会重新查找机器上的智能体。" >}}
+{{< screenshot src="launcher-model-picker" alt="启动器的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索框旁边的按钮会重新查找机器上的智能体。" >}}
 
 在第 3 步中，目录树上方的眼睛图标显示隐藏文件，房屋图标打开您的主目录。在 Windows 上，路径旁边的菜单用于选择驱动器。
 
@@ -51,13 +51,13 @@ launcher 会变为聊天。您可以看到自己的消息，智能体随即开�
 
 ## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有 workspace。标题为 **Start a Workspace** 的首个 launcher 不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的 launcher 也不显示该选项。
+**Keep Draft** 需要有工作空间。标题为 **Start a Workspace** 的首个启动器不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的启动器也不显示该选项。
 
 1. 在发送之前选中 **Keep Draft**。
-2. 输入第一项任务，然后点击 **Send**。智能体会在后台的标签页中启动。launcher 保持打开，消息输入框会清空，但文件夹、智能体和设置会保留。
+2. 输入第一项任务，然后点击 **Send**。智能体会在后台的标签页中启动。启动器保持打开，消息输入框会清空，但文件夹、智能体和设置会保留。
 3. 输入下一项任务并发送。
 
-使用 **Create New Worktree** 时，launcher 会为每个智能体建议新的分支名称，因此每个智能体都有自己的 worktree。如果只想在某一次启动时保留草稿，请按 `⌥⌘Enter` / `Ctrl+Alt+Enter`。
+使用 **Create New Worktree** 时，启动器会为每个智能体建议新的分支名称，因此每个智能体都有自己的 worktree。如果只想在某一次启动时保留草稿，请按 `⌥⌘Enter` / `Ctrl+Alt+Enter`。
 
 ## 为智能体添加更多文件夹 {#give-the-agent-more-folders}
 
@@ -66,7 +66,7 @@ launcher 会变为聊天。您可以看到自己的消息，智能体随即开�
 1. 点击文件夹旁边的 **+**（**Add Folder**），选择第二个文件夹，然后点击 **Use Folder**。
 2. 在新的一行中检查完整路径。**Remove** 会移除该文件夹。
 
-{{< screenshot src="agent-directories" alt="launcher，其中有文件夹 payments-api，下方一行是第二个文件夹 telemetry-store，并带有 Make Primary 和 Remove 按钮" caption="第一行的文件夹是主文件夹。下面各行显示其他文件夹。" >}}
+{{< screenshot src="agent-directories" alt="启动器，其中有文件夹 payments-api，下方一行是第二个文件夹 telemetry-store，并带有 Make Primary 和 Remove 按钮" caption="第一行的文件夹是主文件夹。下面各行显示其他文件夹。" >}}
 
 第一行的文件夹是主文件夹。智能体在该文件夹中启动，Git 模式也应用于该文件夹。**Make Primary** 会互换这两个文件夹。最多可以添加 32 个文件夹。
 
@@ -76,9 +76,9 @@ Hermes、Pi 和 Grok Build 只能在一个文件夹中工作。如果在添加�
 
 ## 没有项目时如何工作 {#work-without-a-project}
 
-Scratch 文件夹是 LeapMux 为一个智能体新建的空文件夹。打开 launcher 的文件夹列表，然后选择 **Use Scratch Folder**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。
+Scratch 文件夹是 LeapMux 为一个智能体新建的空文件夹。打开启动器的文件夹列表，然后选择 **Use Scratch Folder**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。
 
-关闭智能体后，甚至在删除其 workspace 后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭智能体时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。LeapMux 绝不会删除这些文件。不再需要该文件夹时，请自行删除。
+关闭智能体后，甚至在删除其工作空间后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭智能体时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。LeapMux 绝不会删除这些文件。不再需要该文件夹时，请自行删除。
 
 Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中。
 

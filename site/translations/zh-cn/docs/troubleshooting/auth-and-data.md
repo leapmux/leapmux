@@ -1,6 +1,6 @@
 ---
 title: "解决登录与数据问题"
-description: "解决密码被拒绝、缺少通行密钥选项、通过提供方登录失败、应用失去访问权限、workspace 丢失以及 Hub 无法启动等问题。"
+description: "解决密码被拒绝、缺少通行密钥选项、通过提供方登录失败、应用失去访问权限、工作空间丢失以及 Hub 无法启动等问题。"
 type: docs
 weight: 4
 source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
@@ -29,7 +29,7 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 出现“Welcome to LeapMux”页面，表示该 Hub 没有任何账户。
 
 - **该 Hub 是新的：**\ 填写表单。此账户就是管理员，因此请在其他人能够访问该 Hub 之前完成此操作。
-- **该 Hub 以前有账户：**\ 它启动时使用了空的数据目录。请勿创建账户。请参阅[重启后，我的 workspace 和账户消失](#my-workspaces-and-accounts-are-gone-after-a-restart)。
+- **该 Hub 以前有账户：**\ 它启动时使用了空的数据目录。请勿创建账户。请参阅[重启后，我的工作空间和账户消失](#my-workspaces-and-accounts-are-gone-after-a-restart)。
 
 ## 我无法创建账户 {#i-cannot-create-an-account}
 
@@ -131,7 +131,7 @@ leapmux auth login --hub <url> --scope "<permissions>"
 
 `/oauth/register` 返回 `403`，因为该 Hub 不允许程序自行注册。请[手动注册该应用](/docs/preferences/account/#register-your-own-app)，或者请管理员[允许应用自行注册](/docs/self-hosting/app-authorization/#let-apps-register-themselves)。
 
-## 重启后，我的 workspace 和账户消失 {#my-workspaces-and-accounts-are-gone-after-a-restart}
+## 重启后，我的工作空间和账户消失 {#my-workspaces-and-accounts-are-gone-after-a-restart}
 
 Hub 启动时使用了另一个数据目录，或者容器丢失了其数据。旧数据往往仍然存在。
 
@@ -155,7 +155,7 @@ Hub 的日志会显示原因：
 2. 将其放入 Hub 的数据目录，或放到 `encryption_key_path` 指定的路径。在 Solo 模式下，该目录是数据目录中的 `hub/`。
 3. 启动 Hub。
 
-**如果该密钥没有任何副本，**\ 则任何人都无法读取该数据库中的加密数据，Hub 也无法使用该数据库启动。请将旧数据库移到其他位置，然后使用空数据库启动 Hub，并重新创建账户。对于每个 Worker，请先将其停止，删除其数据目录中的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。旧的 workspace 和标签页不会恢复。
+**如果该密钥没有任何副本，**\ 则任何人都无法读取该数据库中的加密数据，Hub 也无法使用该数据库启动。请将旧数据库移到其他位置，然后使用空数据库启动 Hub，并重新创建账户。对于每个 Worker，请先将其停止，删除其数据目录中的 `credentials.json`，然后[重新注册](/docs/machines/outbound-worker/)。旧的工作空间和标签页不会恢复。
 
 ## 相关页面 {#related}
 

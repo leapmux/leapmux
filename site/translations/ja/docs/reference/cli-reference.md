@@ -14,7 +14,7 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 
 | グループ | コマンド | リファレンス |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [Workspaceとタブ](/docs/reference/commands/workspaces-and-tabs/)、[エージェント](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/) |
+| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/) |
 | Files & Git | `file`、`git`、`worktree` | [Gitとファイル](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [レイアウトとウィンドウ](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [認証とセッション](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開発者ツール](/docs/reference/commands/devtools/) |
@@ -83,10 +83,10 @@ source_blob: f720575ff0b65afb146b766d93b12dcf0e144552
 | 5 | `agent_waiting` | エージェントが回答を待っているため、メッセージは送信されませんでした。 | `leapmux agent requests`を実行してください。 |
 | 5 | `browser_refused` | Workerが`browser`コマンドを拒否しました。 | メッセージで理由を確認してください。 |
 | 5 | `conflict` | `git branch delete`または`worktree remove`: 削除すると、コミットまたは未コミットの変更が失われます。 | 作業内容を残すか、内容を確認してから`--force`を指定してください。 |
-| 5 | `conflict` | `file put`または`file get`: コピー先がすでに存在します。`worker exec`: ステータスファイルがすでに存在します。`worktree preview`または`verify`: checkoutが変更されたか、`--allow-transfer`が指定されていません。`worktree overlap --fail-on conflict`: 一部のマージをテストできませんでした。`worktree forget`: 実行がまだ続いている可能性があります。 | 別のファイルを選択するか、メッセージで求められている判断をしてください。 |
+| 5 | `conflict` | `file put`または`file get`: コピー先がすでに存在します。`worker exec`: ステータスファイルがすでに存在します。`worktree preview`または`verify`: チェックアウトが変更されたか、`--allow-transfer`が指定されていません。`worktree overlap --fail-on conflict`: 一部のマージをテストできませんでした。`worktree forget`: 実行がまだ続いている可能性があります。 | 別のファイルを選択するか、メッセージで求められている判断をしてください。 |
 | 6 | `timeout`、`not_found`、`conflict`、またはエラーなし | 条件が満たされる前に、待機が終了しました。`not_found`の場合は、タブが閉じられたか、誰かがメッセージを削除しました。`conflict`の場合は、スキーマに一致する返信がありませんでした。 | エージェントまたはターミナルを確認してください。 |
 | 7 | `worker_offline`、`unavailable` | HubまたはWorkerを現在利用できません。`retryable`は`true`です。 | 後でもう一度試してください。 |
-| 7 | | `worktree overlap`、`verify`、`cancel`: 結果が、すべてのcheckoutまたはマシンを網羅していません。 | 結果に示された対象範囲を確認してください。 |
+| 7 | | `worktree overlap`、`verify`、`cancel`: 結果が、すべてのチェックアウトまたはマシンを網羅していません。 | 結果に示された対象範囲を確認してください。 |
 | 8 | | `daemon <mode> status`の場合のみ: サービスが停止しています。 | |
 | 130 | | `Ctrl+C`が押されました。この場合、`leapmux events`は0で終了します。 | |
 

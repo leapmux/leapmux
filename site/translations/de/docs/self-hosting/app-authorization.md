@@ -66,8 +66,8 @@ Diese Tabelle zeigt den Text, den eine Person liest, wenn die App um Zugriff bit
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (Beliebige Befehle auf Ihren Rechnern ausführen, ohne ein Terminal zu öffnen.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (Die Sitzungen Ihrer Coding-Agents lesen, einschließlich jeder Nachricht darin.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (Prompts an Ihre Coding-Agents senden und deren Genehmigungsanfragen beantworten.) | `agent:read` |
-| `artifact:read` | Read your saved artifacts and their revision history. (Ihre gespeicherten Artifacts und deren Versionsverlauf lesen.) | `worker:read` |
-| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Ihre gespeicherten Artifacts veröffentlichen, überarbeiten, verknüpfen, ausblenden oder wiederherstellen sowie Tabs zur Anzeige von Artifacts öffnen oder schließen.) | `artifact:read` |
+| `artifact:read` | Read your saved artifacts and their revision history. (Ihre gespeicherten Artefakte und deren Versionsverlauf lesen.) | `worker:read` |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Ihre gespeicherten Artefakte veröffentlichen, überarbeiten, verknüpfen, ausblenden oder wiederherstellen sowie Tabs zur Anzeige von Artefakten öffnen oder schließen.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Die Ausgabe Ihrer Terminalsitzungen lesen.) | `worker:read` |
 | `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (Ihre Terminalsitzungen öffnen und steuern, einschließlich der Ausführung beliebiger Befehle.) | `terminal:read`, `worker:exec` |
 | `file:read` | Browse and read files on your machines. (Dateien auf Ihren Rechnern durchsuchen und lesen.) | `worker:read` |

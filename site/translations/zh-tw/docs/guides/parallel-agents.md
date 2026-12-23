@@ -28,7 +28,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
    Add a rate limit to the login endpoint. Change only src/ and test/. Install the dependencies first. Run npm test, and do not commit.
    ```
 
-   代理程式會在背景啟動，launcher 則保持開啟。
+   代理程式會在背景啟動，啟動器則保持開啟。
 6. 在 **Branch name** 中輸入 `rate-limit-docs`，選取 Codex，輸入第二項工作，然後按一下 **Send**：
 
    ```text

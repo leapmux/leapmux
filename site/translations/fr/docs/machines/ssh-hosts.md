@@ -47,7 +47,7 @@ Cliquez sur **Save & Connect**. LeapMux copie son programme sur la machine et le
 
 ### Ouvrir un agent sur cette machine {#open-an-agent-there}
 
-Démarrez un nouvel agent ou un nouveau terminal. Dans le launcher, cliquez sur le bouton qui affiche le nom d’une machine, puis choisissez la nouvelle machine dans le menu **Worker**. Choisissez ensuite un dossier sur cette machine.
+Démarrez un nouvel agent ou un nouveau terminal. Dans le lanceur, cliquez sur le bouton qui affiche le nom d’une machine, puis choisissez la nouvelle machine dans le menu **Worker**. Choisissez ensuite un dossier sur cette machine.
 
 {{% /steps %}}
 

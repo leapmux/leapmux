@@ -32,7 +32,7 @@ LeapMux Desktop 與 `leapmux up` 都使用 Solo 模式。兩者顯示相同的�
 
 如果是您平常工作的電腦，請選擇 LeapMux Desktop。如果電腦在無人登入時也必須執行代理程式（例如家用伺服器），請選擇 `leapmux up`。如需兩者的詳細比較，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
 
-兩者將資料儲存在同一個資料夾中，因此包含相同的 workspace，而且同一時間只能執行其中一個。執行 `leapmux up` 之前，請先結束 LeapMux Desktop。若要透過桌面視窗使用 `leapmux up`，請在啟動畫面上選取 **Distributed**，然後輸入 `http://127.0.0.1:4327`。
+兩者將資料儲存在同一個資料夾中，因此包含相同的工作空間，而且同一時間只能執行其中一個。執行 `leapmux up` 之前，請先結束 LeapMux Desktop。若要透過桌面視窗使用 `leapmux up`，請在啟動畫面上選取 **Distributed**，然後輸入 `http://127.0.0.1:4327`。
 
 `leapmux up` 會安裝一項服務，這項服務會在您每次登入時或電腦開機時再次啟動。如果之後只想使用 LeapMux Desktop，請先[移除這項服務](/docs/machines/keep-agents-running/#keep-agents-running-with-leapmux-up)。
 
@@ -64,19 +64,19 @@ LeapMux Desktop 連線至 Hub 時，也可以在您自己的電腦上執行代�
 
 ## 手機或第二台電腦 {#a-phone-or-a-second-computer}
 
-開啟同一個 Hub 的所有裝置都會顯示相同的 workspace。
+開啟同一個 Hub 的所有裝置都會顯示相同的工作空間。
 
 - **使用 Solo 部署方式：**\ 設定密碼，並讓 LeapMux 接聽一個網路位址。如需步驟與安全性規則，請參閱[使用手機或其他電腦](/docs/machines/phone-and-other-devices/)。
 - **使用伺服器上的 Hub：**\ 在裝置的瀏覽器中開啟 Hub 的位址，然後登入。
 
 ## 團隊 {#a-team}
 
-在伺服器上執行一個 Hub。每個人都有自己的帳號，並新增自己使用的機器。LeapMux 會將各個帳號分開：沒有人能看到其他人的 workspace、代理程式或終端機，也沒有任何方式可以共用這些項目。
+在伺服器上執行一個 Hub。每個人都有自己的帳號，並新增自己使用的機器。LeapMux 會將各個帳號分開：沒有人能看到其他人的工作空間、代理程式或終端機，也沒有任何方式可以共用這些項目。
 
 1. 從[在自己的伺服器上架設 Hub](/docs/guides/host-a-hub/) 開始。
 2. 在其他人開始使用之前，完成[正式環境檢查清單](/docs/self-hosting/production-checklist/)。
 
-新的 Hub 沒有任何內容。Solo 部署方式中的 workspace 不會移至新的 Hub。
+新的 Hub 沒有任何內容。Solo 部署方式中的工作空間不會移至新的 Hub。
 
 若用於測試，或希望以單一容器執行所有元件，可以使用 `dev` 模式。此模式會一起執行 Hub 與一個 Worker，並提供帳號與登入功能。請參閱[執行模式](/docs/self-hosting/run-modes/)。
 

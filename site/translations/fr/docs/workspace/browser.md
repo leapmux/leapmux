@@ -30,7 +30,7 @@ L’adresse peut être un port, un hôte ou une URL complète. Sans `http://` ni
 Lorsque vous contrôlez l’onglet, la page reçoit vos clics et vos frappes, et le copier-coller utilise votre propre presse-papiers.
 
 - **Plusieurs pages :** un onglet de navigateur contient jusqu’à 16 pages. Un lien qui ouvre une nouvelle fenêtre ajoute une page. Passez d’une page à l’autre dans le menu **Pages**, qui affiche la page actuelle, par exemple `p1`.
-- **Tester une mise en page pour téléphone :** ouvrez **Viewport Size** et choisissez **390 × 844**. **Fit to Pane** adapte de nouveau la page à la taille de la tile.
+- **Tester une mise en page pour téléphone :** ouvrez **Viewport Size** et choisissez **390 × 844**. **Fit to Pane** adapte de nouveau la page à la taille de la tuile.
 - **Deux comptes à la fois :** chaque onglet de navigateur a ses propres cookies. Connectez-vous à un compte différent dans chaque onglet.
 - **Fichiers :** lorsque la page demande un fichier, choisissez-en un avec **From this device** ou **From Artifacts**. Vous pouvez fournir au maximum 8 fichiers à la fois et 15 Mio au total.
 - **Sur un téléphone :** appuyez sur un champ de texte pour écrire. Si le clavier ne s’ouvre pas, appuyez sur **Show Keyboard**. Le zoom par pincement n’est pas disponible dans la page. **Select Element**, **Activity** et **Record** se trouvent dans le menu **More** (`⋯`).
@@ -87,9 +87,9 @@ Un agent peut vous demander d’effectuer une étape qu’il ne peut pas réalis
 - **Activity** répertorie ce que les agents ont fait dans cet onglet. Vos propres actions n’y figurent pas.
 - **Record** enregistre l’onglet jusqu’à ce que vous cliquiez de nouveau sur ce bouton. Ouvrez **Activity** pour lire un enregistrement. Les enregistrements d’une machine se partagent 500 Mo. Lorsque l’espace est plein, LeapMux supprime les anciens enregistrements, en commençant par ceux des agents.
 - **Downloads** apparaît lorsqu’une page a téléchargé un fichier. Choisissez un fichier pour l’enregistrer sur votre appareil.
-- **More** (`⋯`) enregistre la page sous forme d’[artifact](/docs/workspace/artifacts/) : une capture d’écran, un rapport avec des captures d’écran en trois tailles ou un rapport de diagnostic. Le rapport de diagnostic contient une capture d’écran, les erreurs de la console, les requêtes et l’activité.
+- **More** (`⋯`) enregistre la page sous forme d’[artefact](/docs/workspace/artifacts/) : une capture d’écran, un rapport avec des captures d’écran en trois tailles ou un rapport de diagnostic. Le rapport de diagnostic contient une capture d’écran, les erreurs de la console, les requêtes et l’activité.
 
-Lorsque vous fermez l’onglet de navigateur, LeapMux supprime les enregistrements et les téléchargements de cet onglet. Les artifacts sont conservés.
+Lorsque vous fermez l’onglet de navigateur, LeapMux supprime les enregistrements et les téléchargements de cet onglet. Les artefacts sont conservés.
 
 ### Observer dans une fenêtre distincte {#watch-in-a-separate-window}
 
@@ -103,7 +103,7 @@ Pour la page `localhost` d’une machine distante, LeapMux Desktop ouvre d’abo
 
 ## Utiliser le réseau d’une autre machine {#use-the-network-of-another-machine}
 
-Une page utilise normalement le réseau de la machine qui exécute le navigateur. Vous pouvez dissocier les deux dans le launcher :
+Une page utilise normalement le réseau de la machine qui exécute le navigateur. Vous pouvez dissocier les deux dans le lanceur :
 
 - **Run the browser on** est la machine qui exécute le navigateur.
 - **Reach the network of** est la machine dont la page utilise le réseau. `localhost` désigne cette machine.
@@ -112,10 +112,10 @@ Par exemple, exécutez le navigateur sur votre ordinateur portable et utilisez l
 
 ## Quand le navigateur s’arrête {#when-the-browser-stops}
 
-Une page continue de fonctionner lorsque vous utilisez un autre onglet, un autre workspace ou un autre appareil. Elle s’arrête dans les cas suivants :
+Une page continue de fonctionner lorsque vous utilisez un autre onglet, un autre espace de travail ou un autre appareil. Elle s’arrête dans les cas suivants :
 
 - **Aucun onglet de navigateur de cette machine n’a été utilisé pendant 15 minutes.** Un onglet est considéré comme utilisé lorsqu’il est affiché à l’écran, lorsqu’il est en cours d’enregistrement, lorsque sa fenêtre distincte est ouverte et lorsqu’un agent y exécute une commande.
-- **Vous avez archivé le workspace.**
+- **Vous avez archivé l’espace de travail.**
 - **LeapMux a redémarré sur cette machine.**
 
 Lorsque vous affichez de nouveau l’onglet, ou que vous y cliquez sur **Start Again**, LeapMux charge la dernière adresse de la page actuelle. Les autres pages de l’onglet, les sessions ouvertes sur les sites et le texte non enregistré sont perdus.
@@ -126,10 +126,10 @@ Lorsque vous affichez de nouveau l’onglet, ou que vous y cliquez sur **Start A
 - **L’image de la page ne change plus :** choisissez **More** (`⋯`) → **Reload Session** pour reconnecter l’onglet au navigateur.
 - **La page a planté :** LeapMux ouvre de nouveau la page. Si elle plante encore avant d’être chargée, ouvrez une nouvelle page avec **Pages** → **New Page**.
 - **« at most 16 browser tabs run at once on this Worker » (16 onglets de navigateur au maximum à la fois sur ce Worker) :** fermez les onglets de navigateur dont vous n’avez pas besoin. Un onglet dont le navigateur s’est arrêté compte aussi jusqu’à ce que vous le fermiez.
-- **Le champ d’adresse et les boutons sont désactivés :** un agent contrôle l’onglet. Cliquez sur **Take Control**. Dans un workspace archivé, désarchivez d’abord le workspace.
+- **Le champ d’adresse et les boutons sont désactivés :** un agent contrôle l’onglet. Cliquez sur **Take Control**. Dans un espace de travail archivé, désarchivez d’abord l’espace de travail.
 
 ## Pages associées {#related}
 
 - [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/) : les commandes et ce qu’un agent peut lire.
 - [Désigner un élément de page pour le corriger](/docs/guides/fix-a-page-element/) : un exemple du début à la fin.
-- [Artifacts](/docs/workspace/artifacts/) : conservez, comparez et citez une capture d’écran.
+- [Artefacts](/docs/workspace/artifacts/) : conservez, comparez et citez une capture d’écran.

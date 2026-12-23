@@ -44,7 +44,7 @@ leapmux auth login --hub https://hub.example.com
 
 次のコマンドは、エージェントを起動し、タスクを渡し、最後に閉じます。LeapMuxのタブ、またはLeapMuxが動作しているコンピューターの自分のターミナルで実行してください。プロジェクトのフォルダーで始めてください。
 
-1. workspaceと、その中のタブを表示します。
+1. ワークスペースと、その中のタブを表示します。
 
    ```sh
    leapmux tree
@@ -66,7 +66,7 @@ leapmux auth login --hub https://hub.example.com
    leapmux agent open --provider claude --title tests
    ```
 
-   エージェントは、アプリのタブとして開きます。自分のターミナルで実行する場合、[workspaceが複数ある](#where-a-new-tab-opens)ときは`--workspace <title>`を追加します。
+   エージェントは、アプリのタブとして開きます。自分のターミナルで実行する場合、[ワークスペースが複数ある](#where-a-new-tab-opens)ときは`--workspace <title>`を追加します。
 
 3. メッセージを送り、返信を待ちます。
 
@@ -91,10 +91,10 @@ leapmux auth login --hub https://hub.example.com
 | 形式 | 例 | 選択される対象 |
 | --- | --- | --- |
 | ID、またはIDの先頭部分 | `87a1` | このIDを持つ対象です。4文字以上を指定してください。 |
-| タイトルまたは名前 | `tests` | このタイトルまたは名前を持つタブ、workspace、Workerです。大文字と小文字は区別されません。 |
-| `id:`、`title:`、`name:` | `name:build-box` | それぞれ、IDだけ、タブまたはworkspaceの正確なタイトルだけ、Workerの正確な名前だけに一致します。スクリプトではこの形式を使ってください。 |
+| タイトルまたは名前 | `tests` | このタイトルまたは名前を持つタブ、ワークスペース、Workerです。大文字と小文字は区別されません。 |
+| `id:`、`title:`、`name:` | `name:build-box` | それぞれ、IDだけ、タブまたはワークスペースの正確なタイトルだけ、Workerの正確な名前だけに一致します。スクリプトではこの形式を使ってください。 |
 | `ssh:<host>` | `ssh:gpu-box` | [SSHで接続する](/docs/cli/remote-commands/#use-a-machine-over-ssh)マシン |
-| `self` | `self` | タブの中では、そのタブ自体、またはそのタブが属するtile、workspace、Worker |
+| `self` | `self` | タブの中では、そのタブ自体、またはそのタブが属するタイル、ワークスペース、Worker |
 | `parent`、`children` | `children` | エージェントのタブの中では、そのエージェントを起動したエージェント、またはそのエージェントが起動したエージェント |
 
 タイトルが複数のタブに一致する場合、コマンドは何も変更せず、一致したタブの一覧を表示します。IDを使うか、`--workspace <workspace>`を追加してください。
@@ -107,12 +107,12 @@ leapmux auth login --hub https://hub.example.com
 leapmux agent open --provider claude --workspace Shop --worker name:build-box --dir '~/src/shop'
 ```
 
-- オンラインのWorkerが1つだけの場合は、`--worker`を省略できます。workspaceが1つだけの場合は、`--workspace`を省略できます。
+- オンラインのWorkerが1つだけの場合は、`--worker`を省略できます。ワークスペースが1つだけの場合は、`--workspace`を省略できます。
 - このコンピューターのLeapMuxを使い、`--worker`を指定しない場合は、`--dir`を省略できます。この場合、タブはシェルの現在のフォルダーで開きます。
 - `~`で始まるパスは、引用符で囲んでください。引用符がないと、シェルが`~`を手元のコンピューターのホームフォルダーに置き換えるため、別のマシンでは正しいパスになりません。
 - 自分でコマンドを入力すると、アプリは新しいタブに切り替わります。スクリプトまたはエージェントが実行したコマンドは、タブをバックグラウンドで開きます。この動作は、`--focus`と`--no-focus`で変更できます。
 
-毎回同じフラグを指定しなくても済むように、`leapmux context use --worker build-box --workspace Shop`で値を保存できます。`leapmux context show`は保存した値を出力し、`leapmux context clear`は保存した値を削除します。タブの中のコマンドは、保存した値ではなく、そのタブのworkspaceとマシンを使います。
+毎回同じフラグを指定しなくても済むように、`leapmux context use --worker build-box --workspace Shop`で値を保存できます。`leapmux context show`は保存した値を出力し、`leapmux context clear`は保存した値を削除します。タブの中のコマンドは、保存した値ではなく、そのタブのワークスペースとマシンを使います。
 
 ## 出力を読み取る {#read-the-output}
 
@@ -138,7 +138,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 
 | コマンドが行おうとする操作 | 終了コード | それでも実行する場合 |
 | --- | --- | --- |
-| コマンドの実行元であるタブ、tile、ウィンドウ、workspaceを閉じる | 5 | `--allow-self` |
+| コマンドの実行元であるタブ、タイル、ウィンドウ、ワークスペースを閉じる | 5 | `--allow-self` |
 | 作業中のタブを閉じる、または再起動する | 5 | `--allow-busy` |
 | Worktreeの最後のタブ、またはほかのどこにもない変更を含むブランチの最後のタブを閉じる | 2 | `--worktree keep`、`push`、`discard`のいずれか |
 | ほかのどこにもないコミットを削除する、または未コミットの変更があるworktreeを削除する | 5（`--worktree discard`の場合は2） | `--force` |
@@ -147,7 +147,7 @@ leapmux agent list --json | jq -r '.data.agents[] | select(.state == "working") 
 - `git branch delete`、`worktree remove`、`--worktree discard`は、削除したブランチが指していたコミットIDと、ブランチを復元するコマンドを出力します。
 - タブを閉じると、ほかのマシンにあるものも含めて、その子タブも閉じます。子タブも閉じるコマンドでは、`--worktree keep`だけを使えます。
 
-タブの中では、読み取りだけを行うコマンドは、対象を指定しない場合にそのタブ自体を使います。エージェント、ターミナル、タブ、tile、workspaceを変更するコマンドでは、必ず対象を指定する必要があります。
+タブの中では、読み取りだけを行うコマンドは、対象を指定しない場合にそのタブ自体を使います。エージェント、ターミナル、タブ、タイル、ワークスペースを変更するコマンドでは、必ず対象を指定する必要があります。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 

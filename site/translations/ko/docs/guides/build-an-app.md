@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-이 가이드에서는 아무것도 없는 상태에서 시작해 실제로 작동하는 호출 하나를 완성합니다. 사용자의 workspace를 나열하는 앱을 만듭니다. `curl`과 `openssl`만 사용하므로 모든 요청을 직접 볼 수 있습니다.
+이 가이드에서는 아무것도 없는 상태에서 시작해 실제로 작동하는 호출 하나를 완성합니다. 사용자의 워크스페이스를 나열하는 앱을 만듭니다. `curl`과 `openssl`만 사용하므로 모든 요청을 직접 볼 수 있습니다.
 
 혼자 쓰는 스크립트에는 앱이 필요하지 않습니다. 그런 경우에는 [`leapmux` 명령](/docs/cli/cli-guide/)을 사용하세요. 앱은 내 프로그램이 다른 사람의 허락을 받아 그 사람의 LeapMux 계정을 사용할 때 필요합니다.
 
@@ -82,7 +82,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-workspace 목록이 표시됩니다.
+워크스페이스 목록이 표시됩니다.
 
 ```json
 {"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
@@ -93,7 +93,7 @@ workspace 목록이 표시됩니다.
 - **메서드:** 항상 `POST`입니다.
 - **경로:** `/leapmux.v1.<Service>/<Method>`입니다. 모든 서비스, 메서드, 필드는 [`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1)의 파일에 나와 있습니다.
 - **본문:** 요청의 필드를 담은 JSON 객체입니다. 필드가 필요하지 않으면 `{}`를 보내세요. 본문이 비어 있으면 오류입니다.
-- **응답:** `createdAt` 같은 이름을 사용하는 JSON 객체입니다. 비어 있는 필드는 생략되므로, workspace가 없는 계정은 `{}`를 반환합니다. 64비트 숫자는 문자열입니다.
+- **응답:** `createdAt` 같은 이름을 사용하는 JSON 객체입니다. 비어 있는 필드는 생략되므로, 워크스페이스가 없는 계정은 `{}`를 반환합니다. 64비트 숫자는 문자열입니다.
 
 사용하는 언어의 Connect 라이브러리를 이용하면 이 파일에서 타입이 지정된 클라이언트를 생성할 수도 있습니다.
 
@@ -104,7 +104,7 @@ Hub는 스스로 처리할 수 있는 호출에만 응답합니다. 에이전트
 | 권한 | HTTPS로 가능한 것 | 암호화된 채널로 가능한 것 |
 | --- | --- | --- |
 | `account:read`, `account:write` | 계정의 프로필과 환경설정 | |
-| `workspace:read`, `workspace:write` | Workspace, 레이아웃, 어떤 탭이 있는지 | 알림, 탭의 상태 텍스트 |
+| `workspace:read`, `workspace:write` | 워크스페이스, 레이아웃, 어떤 탭이 있는지 | 알림, 탭의 상태 텍스트 |
 | `worker:read` | Worker 목록과 온라인 여부 | Worker의 이름과 시스템, 채널 자체 |
 | `worker:admin` | 등록 키, Worker 제거 | 이름 바꾸기, 다시 시작, SSH로 추가한 컴퓨터 |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | 해당 유형의 탭 닫기(`workspace:write`와 `worker:read`도 필요) | 나머지 모두 |

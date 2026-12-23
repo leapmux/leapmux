@@ -8,16 +8,16 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 Esta página le ayuda cuando un agente o una terminal no se inicia, no responde o se comporta de forma distinta a como lo hace en su propio shell. Haga cada comprobación en la máquina que ejecuta el agente. La forma más rápida es usar una pestaña de terminal de LeapMux en esa máquina, salvo cuando un paso le pida que use su propia terminal.
 
-## Mi agente no aparece en el launcher {#my-agent-does-not-appear-in-the-launcher}
+## Mi agente no aparece en el lanzador {#my-agent-does-not-appear-in-the-launcher}
 
 El menú del agente y del modelo muestra **No agents available**, o no incluye un agente que usted instaló. Si muestra **Agents unavailable**, LeapMux no pudo consultar la máquina: compruebe que está en línea.
 
 LeapMux muestra un agente solo cuando el shell de inicio de sesión de la máquina encuentra el comando de ese agente. En Windows, este shell es PowerShell de forma predeterminada, por lo que LeapMux no encuentra un agente que usted instaló solo en WSL. Instale ese agente también en Windows. La [matriz de funciones de los agentes](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for) indica el comando de cada agente.
 
-1. En el launcher, observe el primer botón situado encima del campo de mensaje. Debe mostrar la máquina en la que instaló el agente.
+1. En el lanzador, observe el primer botón situado encima del campo de mensaje. Debe mostrar la máquina en la que instaló el agente.
 2. Abra una pestaña de terminal en esa máquina y ejecute el comando del agente, por ejemplo `claude --version`.
 3. Si el shell no encuentra el comando, instale el agente allí. Si el agente ya está instalado, añada su directorio a `PATH` en el perfil de su shell, como `~/.zshrc` o `~/.bashrc`.
-4. En el launcher, abra el menú del agente y del modelo, y haga clic en **Refresh Available Agents**.
+4. En el lanzador, abra el menú del agente y del modelo, y haga clic en **Refresh Available Agents**.
 
 El menú ya muestra el agente. `leapmux agent providers` muestra la misma lista.
 
@@ -97,9 +97,9 @@ La primera línea significa que el shell finalizó, por ejemplo después de `exi
 
 Presione **Enter** para iniciar un shell nuevo en el mismo directorio. Presione `Ctrl+D` para cerrar la pestaña.
 
-## Mi shell no aparece en el launcher {#my-shell-does-not-appear-in-the-launcher}
+## Mi shell no aparece en el lanzador {#my-shell-does-not-appear-in-the-launcher}
 
-El launcher no incluye un shell que usted instaló, o muestra **No shells available**.
+El lanzador no incluye un shell que usted instaló, o muestra **No shells available**.
 
 LeapMux busca `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh` y `powershell` en `PATH`, y añade su shell predeterminado. Lo hace una sola vez y conserva el resultado hasta que se reinicie.
 

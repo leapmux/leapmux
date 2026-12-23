@@ -1,6 +1,6 @@
 ---
 title: "Esperar a agentes, terminales y eventos"
-description: "Continúe un script cuando un agente responda, pregunte algo o termine, cuando finalice un comando de una terminal o cuando ocurra un evento en sus workspaces."
+description: "Continúe un script cuando un agente responda, pregunte o termine, cuando finalice un comando de terminal o cuando ocurra un evento en sus espacios de trabajo."
 type: docs
 weight: 3
 source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
@@ -14,7 +14,7 @@ A menudo, un script debe esperar: la respuesta de un agente, el final de una com
 | Varios agentes que trabajan al mismo tiempo | [`leapmux agent wait`](#wait-for-several-agents) |
 | Un programa en una pestaña de terminal | [`leapmux terminal wait`](#wait-for-a-terminal) |
 | Un programa sin terminal, y su código de salida | [`leapmux worker exec`](/docs/cli/remote-commands/) |
-| Cualquier evento en sus workspaces | [`leapmux events`](#follow-events) |
+| Cualquier evento en sus espacios de trabajo | [`leapmux events`](#follow-events) |
 
 Los ejemplos se ejecutan en una pestaña de LeapMux. En su propia terminal, primero [elija dónde se abren las pestañas nuevas](/docs/cli/cli-guide/#where-a-new-tab-opens). Sustituya `npm test` por el comando de su proyecto.
 
@@ -152,7 +152,7 @@ leapmux events --kind agent.turn_end,agent.request
 ```
 
 - `--kind` selecciona eventos por nombre o una familia, como `agent` o `terminal`. [`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events) los enumera todos.
-- `--workspace` o `--tab` limita los eventos a un workspace o a una pestaña.
+- `--workspace` o `--tab` limita los eventos a un espacio de trabajo o a una pestaña.
 - `--limit 1` finaliza el comando después del primer evento que selecciona `--kind`, y `--timeout` lo finaliza después de un tiempo.
 - `--json` muestra una línea de JSON por cada evento. Los campos están en `.data`, como `.data.kind`, `.data.tab_id` y `.data.summary`.
 - Los eventos con un nombre como `stream.ready` o `stream.gap` informan sobre la propia conexión. Con `--kind`, se escriben en la salida de error estándar, para que su script lea solo los eventos que seleccionó.

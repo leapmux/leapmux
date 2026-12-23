@@ -29,7 +29,7 @@ LeapMux 可以在您自己的電腦上並排執行多個程式開發代理程式
 - [開始使用](/docs/getting-started/)：安裝 LeapMux、執行第一批代理程式，並選擇部署方式。
 - [指南](/docs/guides/)：從頭到尾完成一項工作，例如審查或 CI 作業。
 - [代理程式](/docs/agents/)：啟動代理程式、聊天、回答代理程式的問題，並掌握用量。
-- [Workspace](/docs/workspace/)：排列分頁與 tile，並使用 worktree、檔案、終端機與瀏覽器分頁。
+- [工作空間](/docs/workspace/)：排列分頁與 tile，並使用 worktree、檔案、終端機與瀏覽器分頁。
 - [機器與裝置](/docs/machines/)：新增機器，並了解哪些項目會繼續執行。
 - [偏好設定與帳號](/docs/preferences/)：變更設定、快速鍵與登入方式。
 - [命令列與技能](/docs/cli/)：使用 `leapmux` 命令，並讓代理程式學會使用此命令。

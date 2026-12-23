@@ -16,7 +16,7 @@ Si ce compte ne peut pas utiliser `sudo`, comme c’est le cas si vous avez suiv
 
 La sauvegarde d’un Hub comporte deux éléments, et l’un est inutile sans l’autre :
 
-- **La base de données** contient les comptes, les workspaces et les paramètres.
+- **La base de données** contient les comptes, les espaces de travail et les paramètres.
 - **`encryption.key`** est la clé qui déchiffre la base de données. Sans elle, le Hub ne démarre pas.
 
 Vous pouvez effectuer la sauvegarde pendant que le Hub s’exécute. Le programme en ligne de commande de SQLite crée une copie complète d’une base de données en cours d’utilisation. Installez-le d’abord, par exemple avec `sudo apt install sqlite3`.
@@ -216,7 +216,7 @@ docker run --rm --user root \
 ## Désinstaller LeapMux d’un serveur {#remove-leapmux-from-a-server}
 
 {{< callout type="warning" >}}
-L’étape 4 supprime les comptes, les workspaces, les clés et les conversations de cette instance. Sans sauvegarde, cette action est irréversible.
+L’étape 4 supprime les comptes, les espaces de travail, les clés et les conversations de cette instance. Sans sauvegarde, cette action est irréversible.
 {{< /callout >}}
 
 1. Notez le chemin affiché après `Full log:`. Vous en aurez besoin à l’étape 4 :

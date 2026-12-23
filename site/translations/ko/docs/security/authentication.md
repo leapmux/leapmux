@@ -83,7 +83,7 @@ Distributed 모드에서는 LeapMux Desktop이 이 과정을 위해 웹 브라�
 | 세션 | 브라우저 또는 LeapMux Desktop. [**Sessions**](/docs/preferences/account/#sign-out-another-device)에 모든 세션이 표시됩니다. | 계정의 모든 것 | 7일 동안 사용하지 않으면 만료됩니다. |
 | 앱 자격 증명 | 로그인한 뒤의 `leapmux` 명령 또는 [연결된 앱](/docs/preferences/account/#connected-apps) | 사용자가 허용한 [권한](/docs/self-hosting/app-authorization/) | {{< duration refresh-token digits >}} 동안 사용하지 않으면 만료되며, 최대 {{< duration absolute-cap digits >}}입니다. |
 | 서비스 토큰 | 스크립트. 관리자가 [발급합니다](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script). | 관리자가 선택한 권한 | `--ttl`에 지정한 시간이며, 최대 {{< duration absolute-cap digits >}}입니다. 계정의 비밀번호를 새로 설정하면 더 일찍 무효화됩니다. |
-| 위임 토큰 | Worker. 에이전트 탭과 터미널 탭에서 실행하는 `leapmux` 명령에 사용합니다. | [소유자의 모든 Worker와 workspace](/docs/security/trust-model/#what-an-agent-can-reach). 관리 기능은 제외됩니다. | {{< duration access-token digits >}}. 이런 탭이 하나라도 열려 있는 동안 Worker가 갱신합니다. |
+| 위임 토큰 | Worker. 에이전트 탭과 터미널 탭에서 실행하는 `leapmux` 명령에 사용합니다. | [소유자의 모든 Worker와 워크스페이스](/docs/security/trust-model/#what-an-agent-can-reach). 관리 기능은 제외됩니다. | {{< duration access-token digits >}}. 이런 탭이 하나라도 열려 있는 동안 Worker가 갱신합니다. |
 | Worker 자격 증명 | Worker. `credentials.json`에 있습니다. | 그 Worker의 연결, 그리고 소유자를 위한 새 위임 토큰 | Worker의 등록을 해제할 때까지 |
 
 앱 자격 증명에는 시크릿이 두 개 있습니다. 액세스 토큰은 {{< duration access-token >}} 동안 유효합니다. 리프레시 토큰은 새 액세스 토큰을 받는 데 사용합니다. 교체된 지 60초가 넘은 이전 리프레시 토큰을 누군가 사용하면, Hub는 토큰이 도난당한 것으로 보고 자격 증명을 무효화합니다.
@@ -122,7 +122,7 @@ Hub가 이메일을 보낼 수 있고 사용자의 이메일 주소가 인증된
 5. 등록 키와 Worker의 `credentials.json` 파일은 비밀번호처럼 다루세요.
 6. 각 Worker는 `root`가 아니면서 비밀번호 없이 `sudo`를 사용할 수 없는 계정으로 실행하세요. [에이전트가 접근할 수 있는 범위](/docs/security/trust-model/#what-an-agent-can-reach)를 참고하세요.
 7. 사용자에게 [변경된 Worker 키를 확인하는 방법](/docs/machines/workers/)을 알려 주세요.
-8. 구성원이 떠나면 `leapmux admin user delete <user>`를 실행하세요. 이 명령은 그 사용자의 모든 자격 증명을 무효화하고, 모든 Worker의 등록을 해제하고, workspace를 삭제합니다.
+8. 구성원이 떠나면 `leapmux admin user delete <user>`를 실행하세요. 이 명령은 그 사용자의 모든 자격 증명을 무효화하고, 모든 Worker의 등록을 해제하고, 워크스페이스를 삭제합니다.
 
 ## 관련 문서 {#related}
 

@@ -16,7 +16,7 @@ Si esta cuenta no puede usar `sudo`, como ocurre después de seguir la guía [Al
 
 La copia de seguridad de un Hub tiene dos partes, y una es inútil sin la otra:
 
-- **La base de datos** contiene las cuentas, los workspaces y los ajustes.
+- **La base de datos** contiene las cuentas, los espacios de trabajo y los ajustes.
 - **`encryption.key`** es la clave que descifra la base de datos. El Hub no se inicia sin ella.
 
 Puede hacer la copia de seguridad mientras el Hub está en ejecución. El programa de línea de comandos de SQLite escribe una copia completa de una base de datos en uso. Instálelo primero, por ejemplo con `sudo apt install sqlite3`.
@@ -216,7 +216,7 @@ docker run --rm --user root \
 ## Desinstalar LeapMux de un servidor {#remove-leapmux-from-a-server}
 
 {{< callout type="warning" >}}
-El paso 4 elimina las cuentas, los workspaces, las claves y las conversaciones de esta instancia. Sin una copia de seguridad, esta acción no se puede deshacer.
+El paso 4 elimina las cuentas, los espacios de trabajo, las claves y las conversaciones de esta instancia. Sin una copia de seguridad, esta acción no se puede deshacer.
 {{< /callout >}}
 
 1. Anote la ruta que aparece después de `Full log:`. La necesitará en el paso 4:

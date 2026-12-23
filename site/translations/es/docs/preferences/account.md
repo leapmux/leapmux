@@ -8,7 +8,7 @@ source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
 
 Esta página explica cómo iniciar sesión, cómo proteger y recuperar su cuenta, y cómo controlar las aplicaciones que pueden usarla.
 
-Una cuenta es privada. Nadie más puede abrir sus workspaces, agentes o terminales, y usted no puede compartirlos con otra cuenta.
+Una cuenta es privada. Nadie más puede abrir sus espacios de trabajo, agentes o terminales, y usted no puede compartirlos con otra cuenta.
 
 ## Qué cuenta usa {#which-account-you-use}
 

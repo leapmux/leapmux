@@ -86,7 +86,7 @@ La boîte de dialogue de LeapMux affiche maintenant « gpu-box is online ». C
 
 ### Ouvrir un agent sur cette machine {#open-an-agent-there}
 
-Démarrez un nouvel agent. Dans le launcher, cliquez sur le bouton qui affiche le nom d’une machine, puis choisissez la nouvelle machine dans le menu **Worker**. Choisissez ensuite un dossier sur cette machine, saisissez un message et cliquez sur **Send**.
+Démarrez un nouvel agent. Dans le lanceur, cliquez sur le bouton qui affiche le nom d’une machine, puis choisissez la nouvelle machine dans le menu **Worker**. Choisissez ensuite un dossier sur cette machine, saisissez un message et cliquez sur **Send**.
 
 {{% /steps %}}
 
@@ -101,7 +101,7 @@ leapmux auth login --hub https://hub.example.com
 leapmux worker key create
 ```
 
-Exécutez les deux commandes des étapes ci-dessus sur la nouvelle machine avec cette clé. Vérifiez ensuite la connexion et démarrez un agent. Remplacez le dossier par un dépôt de la nouvelle machine. Si vous avez plusieurs workspaces, ajoutez `--workspace <title>` :
+Exécutez les deux commandes des étapes ci-dessus sur la nouvelle machine avec cette clé. Vérifiez ensuite la connexion et démarrez un agent. Remplacez le dossier par un dépôt de la nouvelle machine. Si vous avez plusieurs espaces de travail, ajoutez `--workspace <title>` :
 
 ```bash
 leapmux worker ping name:gpu-box

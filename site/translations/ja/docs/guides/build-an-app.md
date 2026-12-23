@@ -6,7 +6,7 @@ weight: 8
 source_blob: 4430448627e7d395162841ba69dd38269d4f8632
 ---
 
-このガイドでは、ユーザーのworkspaceを一覧表示するアプリをゼロから作り、APIの呼び出しを1回成功させるところまで進めます。使うのは`curl`と`openssl`だけなので、各リクエストの内容を確認できます。
+このガイドでは、ユーザーのワークスペースを一覧表示するアプリをゼロから作り、APIの呼び出しを1回成功させるところまで進めます。使うのは`curl`と`openssl`だけなので、各リクエストの内容を確認できます。
 
 自分用のスクリプトにはアプリは必要ありません。その場合は、[`leapmux`コマンド](/docs/cli/cli-guide/)を使ってください。アプリが必要になるのは、作成したプログラムが、ほかの人の許可を得てその人のLeapMuxアカウントを使う場合です。
 
@@ -82,7 +82,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-自分のworkspaceが表示されます。
+自分のワークスペースが表示されます。
 
 ```json
 {"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
@@ -93,7 +93,7 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
 - **メソッド:** 常に`POST`です。
 - **パス:** `/leapmux.v1.<Service>/<Method>`です。すべてのサービス、メソッド、フィールドは、[`proto/leapmux/v1`](https://github.com/leapmux/leapmux/tree/main/proto/leapmux/v1)のファイルで確認できます。
 - **ボディ:** リクエストのフィールドを含むJSONオブジェクトです。フィールドが必要ない場合は`{}`を送信してください。空のボディはエラーになります。
-- **応答:** `createdAt`のようなフィールド名を持つJSONオブジェクトです。空のフィールドは省略されるため、workspaceのないアカウントでは`{}`が返ります。64ビットの数値は文字列です。
+- **応答:** `createdAt`のようなフィールド名を持つJSONオブジェクトです。空のフィールドは省略されるため、ワークスペースのないアカウントでは`{}`が返ります。64ビットの数値は文字列です。
 
 これらのファイルから、使用する言語用のConnectライブラリで、型付きのクライアントを生成することもできます。
 
@@ -104,7 +104,7 @@ Hubは、自分で処理できる呼び出しにだけ応答します。エー�
 | 権限 | HTTPS | 暗号化されたチャネル |
 | --- | --- | --- |
 | `account:read`、`account:write` | アカウントのプロフィールと環境設定 | |
-| `workspace:read`、`workspace:write` | Workspace、レイアウト、存在するタブ | 通知、タブの状態を示すテキスト |
+| `workspace:read`、`workspace:write` | ワークスペース、レイアウト、存在するタブ | 通知、タブの状態を示すテキスト |
 | `worker:read` | Workerの一覧、オンラインのWorker | Workerの名前とシステム、チャネル自体 |
 | `worker:admin` | 登録キー、Workerの削除 | 名前の変更、再起動、SSHで接続するマシン |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | この種類のタブを閉じる操作（`workspace:write`と`worker:read`も必要） | そのほかのすべて |

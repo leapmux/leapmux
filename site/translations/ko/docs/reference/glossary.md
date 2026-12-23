@@ -1,6 +1,6 @@
 ---
 title: "용어집"
-description: "LeapMux와 문서에서 쓰는 용어의 의미를 agent부터 worktree까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
+description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
 source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
@@ -12,7 +12,7 @@ source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
 
 ### Active client(활성 클라이언트) {#active-client}
 
-모든 기기를 통틀어 마지막으로 사용한 창 또는 브라우저 탭 하나입니다. 에이전트가 턴을 마치면 활성 클라이언트에서만 소리가 납니다. [Workspace 관리하기](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)를 참고하세요.
+모든 기기를 통틀어 마지막으로 사용한 창 또는 브라우저 탭 하나입니다. 에이전트가 턴을 마치면 활성 클라이언트에서만 소리가 납니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)를 참고하세요.
 
 ### Agent(에이전트) {#agent}
 
@@ -32,11 +32,11 @@ Hub에서 [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱에 허
 
 ### Approval prompt(승인 요청) {#approval-prompt}
 
-명령 실행 같은 작업을 해도 되는지 에이전트가 묻는 메시지로, composer 위에 나타납니다. 에이전트는 답을 받을 때까지 기다립니다. [권한과 승인](/docs/agents/permissions/#answer-an-approval-prompt)을 참고하세요.
+명령 실행 같은 작업을 해도 되는지 에이전트가 묻는 메시지로, 컴포저 위에 나타납니다. 에이전트는 답을 받을 때까지 기다립니다. [권한과 승인](/docs/agents/permissions/#answer-an-approval-prompt)을 참고하세요.
 
-### Artifact {#artifact}
+### Artifact(아티팩트) {#artifact}
 
-보고서, 다이어그램, 표, 이미지, 웹 페이지처럼 에이전트나 스크립트가 LeapMux에 저장하는 문서입니다. 변경할 때마다 새 버전이 생깁니다. [Artifact](/docs/workspace/artifacts/)를 참고하세요.
+보고서, 다이어그램, 표, 이미지, 웹 페이지처럼 에이전트나 스크립트가 LeapMux에 저장하는 문서입니다. 변경할 때마다 새 버전이 생깁니다. [아티팩트](/docs/workspace/artifacts/)를 참고하세요.
 
 ## B {#b}
 
@@ -50,15 +50,15 @@ Hub에서 [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱에 허
 
 앱과 Worker 하나를 잇는 암호화된 연결입니다. Hub는 채널의 데이터를 전달하지만 읽을 수는 없습니다. [암호 기술](/docs/security/cryptography/)을 참고하세요.
 
-### Checkout {#checkout}
+### Checkout(체크아웃) {#checkout}
 
-Git 저장소의 작업 사본이 있는 디렉터리입니다. `git clone`으로 만든 메인 checkout이거나, 여기에 연결된 [worktree](#worktree)입니다. [Worktree와 브랜치](/docs/workspace/worktrees-and-branches/)를 참고하세요.
+Git 저장소의 작업 사본이 있는 디렉터리입니다. `git clone`으로 만든 메인 체크아웃이거나, 여기에 연결된 [워크트리](#worktree)입니다. [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/)를 참고하세요.
 
 ### Child tab(하위 탭) {#child-tab}
 
 다른 탭에 속한 탭입니다. 예를 들어 첫 번째 에이전트가 연 두 번째 에이전트가 여기에 해당합니다. 사이드바에서 상위 탭 아래에 표시되며, 상위 탭을 닫으면 하위 탭도 닫힙니다. [탭 열기](/docs/workspace/open-a-tab/#open-a-child-tab)를 참고하세요.
 
-### Composer {#composer}
+### Composer(컴포저) {#composer}
 
 채팅 아래에 있는 메시지 입력란입니다. **+** 메뉴, **Send** 버튼, 상태 표시줄이 있습니다. [에이전트와 채팅하기](/docs/agents/chat/)를 참고하세요.
 
@@ -74,7 +74,7 @@ Git 저장소의 작업 사본이 있는 디렉터리입니다. `git clone`으�
 
 ### Delegation token(위임 토큰) {#delegation-token}
 
-Worker의 탭에서 `leapmux` 명령이 로그인 없이 작동하게 하는 자격 증명입니다. Worker는 자신의 모든 에이전트와 터미널이 함께 쓰는 위임 토큰을 하나 보유합니다. 이 토큰은 사용자의 모든 Worker와 workspace에서 사용자의 권한으로 작업하지만, 계정을 변경하거나 Hub 또는 Worker를 관리할 수는 없습니다. Worker의 마지막 에이전트나 터미널이 닫히면 토큰도 무효화됩니다. [로그인과 권한 상승](/docs/security/authentication/)을 참고하세요.
+Worker의 탭에서 `leapmux` 명령이 로그인 없이 작동하게 하는 자격 증명입니다. Worker는 자신의 모든 에이전트와 터미널이 함께 쓰는 위임 토큰을 하나 보유합니다. 이 토큰은 사용자의 모든 Worker와 워크스페이스에서 사용자의 권한으로 작업하지만, 계정을 변경하거나 Hub 또는 Worker를 관리할 수는 없습니다. Worker의 마지막 에이전트나 터미널이 닫히면 토큰도 무효화됩니다. [로그인과 권한 상승](/docs/security/authentication/)을 참고하세요.
 
 ### Distributed mode(Distributed 모드) {#distributed-mode}
 
@@ -102,7 +102,7 @@ Worker의 탭에서 `leapmux` 명령이 로그인 없이 작동하게 하는 자
 
 ### Floating window(플로팅 창) {#floating-window}
 
-LeapMux 안에서 tile 위에 떠 있는 창입니다. 옮기거나 크기를 조절할 수 있습니다. 탭을 담으며, 그 안에 자체 tile을 둘 수 있습니다. [Tile과 플로팅 창](/docs/workspace/layout/#float-a-tab-above-the-tiles)을 참고하세요.
+LeapMux 안에서 타일 위에 떠 있는 창입니다. 옮기거나 크기를 조절할 수 있습니다. 탭을 담으며, 그 안에 자체 타일을 둘 수 있습니다. [타일과 플로팅 창](/docs/workspace/layout/#float-a-tab-above-the-tiles)을 참고하세요.
 
 ### Frontend {#frontend}
 
@@ -116,17 +116,17 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 ### Git mode(Git 모드) {#git-mode}
 
-새 탭이 작업할 위치를 정하는 launcher의 선택 항목입니다. 선택한 폴더, 다른 브랜치, [worktree](#worktree) 중에서 고릅니다. 기본값은 **Use Current State**입니다. [Worktree와 브랜치](/docs/workspace/worktrees-and-branches/#the-five-git-modes)를 참고하세요.
+새 탭이 작업할 위치를 정하는 런처의 선택 항목입니다. 선택한 폴더, 다른 브랜치, [워크트리](#worktree) 중에서 고릅니다. 기본값은 **Use Current State**입니다. [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/#the-five-git-modes)를 참고하세요.
 
 ### Grid(그리드) {#grid}
 
-행과 열로 나눈 tile입니다. 최대 20행 20열까지 나눌 수 있습니다. [Tile과 플로팅 창](/docs/workspace/layout/#make-a-grid)을 참고하세요.
+행과 열로 나눈 타일입니다. 최대 20행 20열까지 나눌 수 있습니다. [타일과 플로팅 창](/docs/workspace/layout/#make-a-grid)을 참고하세요.
 
 ## H {#h}
 
 ### Hub {#hub}
 
-브라우저와 Worker를 연결하는 서버입니다. 계정, workspace, 레이아웃을 보관하지만, 채팅이나 파일은 보관하지 않습니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
+브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관하지만, 채팅이나 파일은 보관하지 않습니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
 
 ## I {#i}
 
@@ -140,7 +140,7 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 자신이 보낸 메시지, 오류, 턴의 끝처럼 채팅에서 바로 이동할 수 있는 위치입니다. [긴 채팅에서 원하는 위치 찾기](/docs/agents/transcript-navigation/)를 참고하세요.
 
-### Launcher {#launcher}
+### Launcher(런처) {#launcher}
 
 에이전트, 터미널, 브라우저 탭을 여는 양식입니다. 여기에서 컴퓨터, 폴더, 옵션을 선택합니다. [에이전트 시작하기](/docs/agents/start-an-agent/)를 참고하세요.
 
@@ -178,7 +178,7 @@ macOS, Windows, Linux용 앱입니다. 사용자의 컴퓨터에서 모든 구�
 
 ### Pin(고정) {#pin}
 
-무언가를 제자리에 유지하는 표시입니다. 고정한 checkout은 마지막 탭을 닫은 뒤에도 사이드바에 남습니다. [Workspace 관리하기](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)를 참고하세요. 고정된 키는 기기가 신뢰하는 Worker의 키입니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
+무언가를 제자리에 유지하는 표시입니다. 고정한 체크아웃은 마지막 탭을 닫은 뒤에도 사이드바에 남습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)를 참고하세요. 고정된 키는 기기가 신뢰하는 Worker의 키입니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
 ### Primary folder(주 폴더) {#primary-folder}
 
@@ -226,7 +226,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### Snapshot(스냅샷) {#snapshot}
 
-한 시점의 상태를 저장한 것입니다. worktree에서는 테스트하려는 여러 브랜치를 합친 결과를 뜻합니다. [병합하기 전에 병렬 작업 검증하기](/docs/guides/verify-parallel-work/)를 참고하세요. 브라우저 탭에서는 에이전트가 읽을 수 있도록 페이지를 텍스트로 나타낸 내용을 뜻합니다. [에이전트가 브라우저를 사용하게 하기](/docs/cli/agent-browser/)를 참고하세요.
+한 시점의 상태를 저장한 것입니다. 워크트리에서는 테스트하려는 여러 브랜치를 합친 결과를 뜻합니다. [병합하기 전에 병렬 작업 검증하기](/docs/guides/verify-parallel-work/)를 참고하세요. 브라우저 탭에서는 에이전트가 읽을 수 있도록 페이지를 텍스트로 나타낸 내용을 뜻합니다. [에이전트가 브라우저를 사용하게 하기](/docs/cli/agent-browser/)를 참고하세요.
 
 ### Solo mode(Solo 모드) {#solo-mode}
 
@@ -256,11 +256,11 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 ### Tab(탭) {#tab}
 
-tile에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library, Usage의 여덟 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
+타일에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library, Usage의 여덟 가지 유형이 있습니다. [탭](/docs/workspace/tabs/)을 참고하세요.
 
-### Tile {#tile}
+### Tile(타일) {#tile}
 
-창의 한 구역으로, 자체 탭 표시줄이 있습니다. 한 번에 탭 하나를 보여 줍니다. tile 하나를 tile 두 개나 [그리드](#grid)로 나눌 수 있습니다. [Tile과 플로팅 창](/docs/workspace/layout/)을 참고하세요.
+창의 한 구역으로, 자체 탭 표시줄이 있습니다. 한 번에 탭 하나를 보여 줍니다. 타일 하나를 타일 두 개나 [그리드](#grid)로 나눌 수 있습니다. [타일과 플로팅 창](/docs/workspace/layout/)을 참고하세요.
 
 ### Trust on first use(최초 사용 시 신뢰) {#trust-on-first-use}
 
@@ -280,10 +280,10 @@ tile에 있는 항목 하나입니다. Agent, Terminal, Browser, File, Image, Ar
 
 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램입니다. 채팅을 보관하고, 그 컴퓨터의 파일을 읽습니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
-### Workspace {#workspace}
+### Workspace(워크스페이스) {#workspace}
 
-이름과 자체 레이아웃이 있는 탭의 모음입니다. workspace는 로그인한 모든 기기에서 똑같이 보입니다. [Workspace 관리하기](/docs/workspace/workspaces/)를 참고하세요.
+이름과 자체 레이아웃이 있는 탭의 모음입니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
 
-### Worktree {#worktree}
+### Worktree(워크트리) {#worktree}
 
-같은 Git 저장소의 두 번째 작업 디렉터리로, 자체 브랜치가 있습니다. 에이전트마다 worktree를 하나씩 쓰면, 여러 에이전트가 서로의 파일을 변경하지 않으면서 같은 프로젝트를 변경할 수 있습니다. [Worktree와 브랜치](/docs/workspace/worktrees-and-branches/)를 참고하세요.
+같은 Git 저장소의 두 번째 작업 디렉터리로, 자체 브랜치가 있습니다. 에이전트마다 워크트리를 하나씩 쓰면, 여러 에이전트가 서로의 파일을 변경하지 않으면서 같은 프로젝트를 변경할 수 있습니다. [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/)를 참고하세요.

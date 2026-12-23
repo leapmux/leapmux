@@ -17,7 +17,7 @@ Estos son los términos que cambian:
 
 | tmux | LeapMux |
 | --- | --- |
-| Sesión | Workspace |
+| Sesión | Espacio de trabajo |
 | Ventana | Pestaña |
 | Panel | Tile, que contiene una o más pestañas |
 | Servidor | La aplicación o el servicio de LeapMux, que mantiene en marcha sus agentes y shells |
@@ -28,9 +28,9 @@ Lo que más cambia es la forma de ver un agente. En `tmux` se ve la terminal del
 
 {{% steps %}}
 
-### Crear un workspace {#create-a-workspace}
+### Crear un espacio de trabajo {#create-a-workspace}
 
-Presione `⌥⌘N` / `Ctrl+Alt+N`, o abra el menú **`⋯`** situado junto a **Workspaces** en la barra lateral izquierda y seleccione **New Workspace…**. Escriba el nombre de su sesión de `tmux` y haga clic en **Create**. El workspace se abre con un tile vacío. El tile muestra el launcher, que es el formulario para abrir una pestaña.
+Presione `⌥⌘N` / `Ctrl+Alt+N`, o abra el menú **`⋯`** situado junto a **Workspaces** en la barra lateral izquierda y seleccione **New Workspace…**. Escriba el nombre de su sesión de `tmux` y haga clic en **Create**. El espacio de trabajo se abre con un tile vacío. El tile muestra el lanzador, que es el formulario para abrir una pestaña.
 
 ### Finalizar el agente en tmux {#end-the-agent-in-tmux}
 
@@ -38,7 +38,7 @@ Deje que el agente termine su turno y, después, salga de él en `tmux`. El agen
 
 ### Continuar la conversación en LeapMux {#continue-the-conversation-in-leapmux}
 
-1. En el launcher, deje seleccionada la opción **Agent**. Debajo del campo de mensaje, seleccione el agente que usaba en `tmux`.
+1. En el lanzador, deje seleccionada la opción **Agent**. Debajo del campo de mensaje, seleccione el agente que usaba en `tmux`.
 2. Haga clic en el botón de carpeta situado encima del campo de mensaje, seleccione la carpeta en la que ejecutaba el agente y haga clic en **Use Folder**.
 3. Haga clic en **Options**.
 4. Seleccione su conversación en **Resume an existing session**.
@@ -68,14 +68,14 @@ Un servidor de `tmux` mantiene sus programas en marcha después de que usted se 
 
 ## Sus tareas diarias de tmux {#your-daily-tmux-tasks}
 
-`prefix` es la tecla de prefijo de `tmux`, que es `Ctrl+B` de forma predeterminada. De cada atajo se indica primero la forma para macOS y después la de Windows y Linux. Los comandos se ejecutan en una pestaña de terminal de LeapMux, y `leapmux tree` muestra el ID de cada workspace, tile y pestaña. Un comando está pensado para su propio programa de terminal, fuera de LeapMux: `leapmux terminal attach` muestra allí una terminal de LeapMux.
+`prefix` es la tecla de prefijo de `tmux`, que es `Ctrl+B` de forma predeterminada. De cada atajo se indica primero la forma para macOS y después la de Windows y Linux. Los comandos se ejecutan en una pestaña de terminal de LeapMux, y `leapmux tree` muestra el ID de cada espacio de trabajo, tile y pestaña. Un comando está pensado para su propio programa de terminal, fuera de LeapMux: `leapmux terminal attach` muestra allí una terminal de LeapMux.
 
 | Tarea | tmux | Aplicación LeapMux | Comando |
 | --- | --- | --- | --- |
 | Iniciar una sesión | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | Ver qué está en ejecución | `tmux ls` | La barra lateral izquierda | `leapmux tree` |
 | Salir y dejarlo en marcha | `prefix d` | Cierre la ventana, después de leer [qué sigue en marcha](/docs/machines/keep-agents-running/) | `Ctrl+]` sale de `leapmux terminal attach` |
-| Volver | `tmux attach -t api` | Abra LeapMux y haga clic en el workspace | `leapmux terminal attach <terminal>` |
+| Volver | `tmux attach -t api` | Abra LeapMux y haga clic en el espacio de trabajo | `leapmux terminal attach <terminal>` |
 | Abrir una ventana con un shell | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | Ir a la ventana siguiente | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
 | Dividir en dos paneles, uno junto al otro | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
@@ -137,8 +137,8 @@ No elimine ni archive la tarea en la herramienta anterior antes de terminar. Si 
 
 Estos puntos varían según la herramienta:
 
-- **Orca:** Un workspace de Orca es un solo worktree. Un workspace de LeapMux puede contener pestañas de varios worktrees y repositorios. LeapMux no ejecuta ningún script de preparación de `orca.yaml`, así que pida al agente que instale las dependencias.
-- **Herdr:** Un espacio (space) o un workspace pasa a ser un workspace, y un panel pasa a ser un tile. Un agente pasa a ser un chat. Para conservar su interfaz de terminal, inícielo en una pestaña de terminal.
+- **Orca:** Un espacio de trabajo de Orca es un solo worktree. Un espacio de trabajo de LeapMux puede contener pestañas de varios worktrees y repositorios. LeapMux no ejecuta ningún script de preparación de `orca.yaml`, así que pida al agente que instale las dependencias.
+- **Herdr:** Un espacio (space) o un espacio de trabajo (workspace) de Herdr pasa a ser un espacio de trabajo de LeapMux, y un panel pasa a ser un tile. Un agente pasa a ser un chat. Para conservar su interfaz de terminal, inícielo en una pestaña de terminal.
 - **cmux:** Desactive primero “Clean Up Agent Worktrees” en los ajustes de cmux. Esa opción elimina los worktrees de los agentes que han terminado y está activada de forma predeterminada. En los scripts, `leapmux agent send --wait` sustituye a `cmux chat send`.
 - **T3 Code:** Un hilo (thread) pasa a ser una pestaña de agente. LeapMux no ejecuta ningún script de preparación de `t3.json`.
 - **Paseo:** Una sesión pasa a ser una pestaña de agente. LeapMux no ejecuta ningún hook de preparación de `paseo.json` ni copia ninguno de los archivos que enumera `.worktreeinclude`.

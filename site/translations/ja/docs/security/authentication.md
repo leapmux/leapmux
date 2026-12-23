@@ -83,7 +83,7 @@ Distributedモードでは、LeapMux Desktopは本人確認のためにWebブラ
 | セッション | ブラウザーまたはLeapMux Desktop。[**Sessions**](/docs/preferences/account/#sign-out-another-device)にすべて表示されます。 | アカウントのすべて | 使用しない状態が7日間続くまで |
 | アプリの認証情報 | サインイン後の`leapmux`コマンド、または[接続済みアプリ](/docs/preferences/account/#connected-apps) | 自分が許可した[権限](/docs/self-hosting/app-authorization/) | 使用しない状態が{{< duration refresh-token digits >}}続くまで。最大{{< duration absolute-cap digits >}}です。 |
 | サービストークン | スクリプト。管理者が[発行します](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script)。 | 管理者が選択した権限 | `--ttl`で指定した期間。最大{{< duration absolute-cap digits >}}です。アカウントのパスワードを新しくすると、その時点で失効します。 |
-| 委任トークン | Worker。エージェントタブとターミナルタブの`leapmux`コマンドが使います。 | [所有者のすべてのWorkerとworkspace](/docs/security/trust-model/#what-an-agent-can-reach)。管理機能は含みません。 | {{< duration access-token digits >}}。これらのタブが1つでも開いている間は、Workerが更新します。 |
+| 委任トークン | Worker。エージェントタブとターミナルタブの`leapmux`コマンドが使います。 | [所有者のすべてのWorkerとワークスペース](/docs/security/trust-model/#what-an-agent-can-reach)。管理機能は含みません。 | {{< duration access-token digits >}}。これらのタブが1つでも開いている間は、Workerが更新します。 |
 | Workerの認証情報 | Worker（`credentials.json`に保存） | そのWorkerの接続と、所有者用の新しい委任トークン | Workerの登録を解除するまで |
 
 アプリの認証情報には、2つのシークレットがあります。アクセストークンは{{< duration access-token >}}有効です。リフレッシュトークンは、新しいアクセストークンの取得に使います。置き換えから60秒を過ぎた古いリフレッシュトークンを誰かが使うと、Hubは盗難と見なし、その認証情報を失効させます。
@@ -122,7 +122,7 @@ Hubがメールを送信でき、ユーザーのメールアドレスが確認�
 5. 登録キーとWorkerの`credentials.json`ファイルは、パスワードと同じように扱います。
 6. 各Workerは、`root`ではなく、パスワードなしで`sudo`を使えないアカウントで実行します。「[エージェントがアクセスできる範囲](/docs/security/trust-model/#what-an-agent-can-reach)」を参照してください。
 7. [変更されたWorkerの鍵を確認する方法](/docs/machines/workers/)をユーザーに伝えます。
-8. メンバーがチームを離れるときは、`leapmux admin user delete <user>`を実行します。このコマンドは、そのユーザーのすべての認証情報を失効させ、すべてのWorkerの登録を解除し、workspaceを削除します。
+8. メンバーがチームを離れるときは、`leapmux admin user delete <user>`を実行します。このコマンドは、そのユーザーのすべての認証情報を失効させ、すべてのWorkerの登録を解除し、ワークスペースを削除します。
 
 ## 関連ページ {#related}
 

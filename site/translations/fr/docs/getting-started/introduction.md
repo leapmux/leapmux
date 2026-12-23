@@ -8,7 +8,7 @@ source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
 
 LeapMux exécute plusieurs agents de programmation côte à côte sur des ordinateurs qui vous appartiennent. Vous les pilotez tous depuis une seule fenêtre : l’application de bureau ou un navigateur web.
 
-{{< screenshot src="hero-workspace" alt="La fenêtre de LeapMux : la liste des workspaces à gauche, la discussion d’un agent et un diff au centre, un terminal sous le diff et les fichiers modifiés à droite" caption="Un workspace avec plusieurs agents, un diff, des terminaux et les fichiers modifiés." >}}
+{{< screenshot src="hero-workspace" alt="La fenêtre de LeapMux : la liste des espaces de travail à gauche, la discussion d’un agent et un diff au centre, un terminal sous le diff et les fichiers modifiés à droite" caption="Un espace de travail avec plusieurs agents, un diff, des terminaux et les fichiers modifiés." >}}
 
 ## Le problème que LeapMux résout {#the-problem-that-it-solves}
 
@@ -18,7 +18,7 @@ Dans un terminal, un seul agent de programmation fonctionne bien. Avec trois ou 
 
 - **Une même interface pour {{< agent-provider-count >}} agents :** Claude Code, Codex, OpenCode et [les autres agents pris en charge](/agents/) partagent la même interface de discussion, où les diffs, les questions et les approbations se trouvent toujours aux mêmes endroits.
 - **Un dossier et une branche pour chaque agent :** LeapMux peut démarrer chaque agent dans un worktree Git, c’est-à-dire un deuxième dossier du même dépôt.
-- **Vos outils à côté de la discussion :** les terminaux, les diffs, les onglets de navigateur et les rapports enregistrés s’ouvrent dans des tiles que vous organisez.
+- **Vos outils à côté de la discussion :** les terminaux, les diffs, les onglets de navigateur et les rapports enregistrés s’ouvrent dans des tuiles que vous organisez.
 - **Un travail que vous retrouvez :** après un redémarrage, vos onglets, votre disposition et vos conversations sont toujours là.
 - **Toutes vos machines dans une seule fenêtre :** un agent peut aussi s’exécuter sur un serveur ou sur un autre ordinateur, et vous pouvez lui répondre depuis votre téléphone. Le trafic entre vous et vos agents est chiffré de bout en bout.
 - **Automatisation :** avec la commande `leapmux`, un script ou un agent peut démarrer d’autres agents, les attendre et lire leurs réponses.
@@ -27,7 +27,7 @@ Dans un terminal, un seul agent de programmation fonctionne bien. Avec trois ou 
 
 - **Ni un modèle d’IA ni un abonnement :** LeapMux exécute les agents que vous avez installés et dans lesquels vous êtes connecté à votre compte, avec vos propres abonnements et vos propres clés d’API.
 - **Pas un service cloud :** LeapMux conserve votre code et vos discussions sur vos propres ordinateurs, et n’envoie aucune donnée de télémétrie. Vos agents communiquent toujours avec leurs fournisseurs de modèles, comme ils le font dans un terminal.
-- **Pas un éditeur partagé :** une équipe peut utiliser un même serveur LeapMux, mais chaque personne ne voit que ses propres workspaces.
+- **Pas un éditeur partagé :** une équipe peut utiliser un même serveur LeapMux, mais chaque personne ne voit que ses propres espaces de travail.
 - **Pas une sandbox :** un agent a le même accès à votre ordinateur que dans votre terminal. Un worktree sépare les fichiers de deux agents, mais il ne restreint pas l’accès de ces agents.
 
 ## Ce qu’il faut savoir {#what-to-expect}

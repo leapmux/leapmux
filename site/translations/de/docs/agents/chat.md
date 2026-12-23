@@ -65,7 +65,7 @@ Wie Sie zu einem Prompt oder einem Fehler springen, beschreibt die Seite [Eine S
 
 Ein Bild im Ergebnis eines Tools, zum Beispiel ein Screenshot, erscheint im Chat. Klicken Sie darauf, um es in einem eigenen Tab zu öffnen, in dem Sie zoomen können. Für ein Bild, das größer als 5,25 MiB ist, erscheint stattdessen ein Platzhalter. LeapMux lädt kein Bild von einer Webadresse, sondern zeigt einen Link an.
 
-Sie können einen Agent bitten, im Chat ein Diagramm oder eine Tabelle zu erstellen. Wie Sie das Ergebnis öffnen, zitieren oder aufbewahren, beschreibt die Seite [Artifacts](/docs/workspace/artifacts/).
+Sie können einen Agent bitten, im Chat ein Diagramm oder eine Tabelle zu erstellen. Wie Sie das Ergebnis öffnen, zitieren oder aufbewahren, beschreibt die Seite [Artefakte](/docs/workspace/artifacts/).
 
 ## Ziele, To-dos und Subagents verfolgen {#follow-goals-to-dos-and-subagents}
 

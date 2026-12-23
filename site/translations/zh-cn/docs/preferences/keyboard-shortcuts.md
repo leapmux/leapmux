@@ -76,20 +76,20 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 
 {{< table-filter placeholder="按操作、按键或分类筛选快捷键…" class="lm-table-filter--shortcuts" >}}
 
-### 应用与 workspace {#app-and-workspaces}
+### 应用与工作空间 {#app-and-workspaces}
 
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
 | Open Preferences（打开偏好设置） | `⌘,` | `Ctrl+,` | |
 | Open Usage（打开用量） | `⌘U` | `Ctrl+U` | 在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收此按键。 |
-| New Workspace Dialog（新建 workspace 对话框） | `⌥⌘N` | `Ctrl+Alt+N` | |
+| New Workspace Dialog（新建工作空间对话框） | `⌥⌘N` | `Ctrl+Alt+N` | |
 | 关闭菜单、搜索或对话框 | `Esc` | `Esc` | 每次关闭其中一个。无法更改此按键。 |
 
 ### 标签页 {#tabs}
 
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
-| New Agent（新建智能体） | `⌘N` | `Ctrl+N` | 以[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)打开 launcher。 |
+| New Agent（新建智能体） | `⌘N` | `Ctrl+N` | 以[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)打开启动器。 |
 | New Terminal（新建终端） | `⌘T` | `Ctrl+T` | 与上一项相同，但用于新建终端。 |
 | Configure Browser Tab（配置浏览器标签页） | `⇧⌘B` | `Ctrl+Shift+B` | 打开用于新建浏览器标签页的表单。 |
 | Close Active Tab（关闭当前标签页） | `⌘W` | `Ctrl+W` | |
@@ -97,22 +97,22 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Switch to Tab 1 到 9（切换到第 1 到 9 个标签页） | `⌘1` 到 `⌘9` | `Ctrl+1` 到 `Ctrl+9`，或 `Alt+1` 到 `Alt+9` | 按获得焦点的 tile 中的标签页顺序计数。数字小键盘上的数字在此处无效。 |
 | Previous Tab（上一个标签页） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
 | Next Tab（下一个标签页） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
-| Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有 workspace 中查找。问题和审批请求优先。 |
+| Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有工作空间中查找。问题和审批请求优先。 |
 | Toggle Floating Tab（切换标签页的浮动状态） | `⇧⌘O` | `Ctrl+Shift+O` | 将标签页移到浮动窗口中，或移回主窗口。 |
 | Locate Active Tab（定位当前标签页） | Unbound | Unbound | 在侧边栏中显示当前标签页。 |
 
-### Launcher {#launcher}
+### 启动器 {#launcher}
 
-以下按键适用于 launcher，即用于打开智能体、终端或浏览器标签页的表单。
+以下按键适用于启动器，即用于打开智能体、终端或浏览器标签页的表单。
 
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
 | 打开标签页 | `⌘Enter` | `Ctrl+Enter` | |
-| 打开标签页，并让 launcher 保持打开 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 适用于智能体和终端。标签页在后台打开。 |
+| 打开标签页，并让启动器保持打开 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 适用于智能体和终端。标签页在后台打开。 |
 | 在终端的第一条命令中换行 | `⇧Enter` | `Shift+Enter` | |
 | Refresh New Tab（刷新新标签页） | `⌘R` 或 `F5` | `Ctrl+R` 或 `F5` | 更新机器、智能体、模型、分支和文件。 |
-| Toggle Launcher Full View（切换 launcher 完整视图） | `⇧⌘F` | `Ctrl+Shift+F` | 放大较小 tile 中的 launcher。 |
-| 关闭 launcher | `Esc` | `Esc` | 如果您输入了内容，LeapMux 会显示 **Undo**，持续几秒钟。 |
+| Toggle Launcher Full View（切换启动器完整视图） | `⇧⌘F` | `Ctrl+Shift+F` | 放大较小 tile 中的启动器。 |
+| 关闭启动器 | `Esc` | `Esc` | 如果您输入了内容，LeapMux 会显示 **Undo**，持续几秒钟。 |
 
 ### 布局与视图 {#layout-and-view}
 
@@ -125,17 +125,17 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Scroll Active Tab Up One Page（将当前标签页向上滚动一页） | `⌥PageUp` | `Alt+PageUp` | 适用于智能体标签页和终端标签页。 |
 | Scroll Active Tab Down One Page（将当前标签页向下滚动一页） | `⌥PageDown` | `Alt+PageDown` | 适用于智能体标签页和终端标签页。 |
 
-### 标签栏与 workspace 列表 {#tab-bar-and-workspace-list}
+### 标签栏与工作空间列表 {#tab-bar-and-workspace-list}
 
-当标签栏中的标签页或左侧边栏中的 workspace 获得焦点时，可以使用以下按键。这些按键无法更改。
+当标签栏中的标签页或左侧边栏中的工作空间获得焦点时，可以使用以下按键。这些按键无法更改。
 
 | 焦点位置 | 按键 | 作用 |
 | --- | --- | --- |
 | 标签页 | `←`、`→`、`Home`、`End` | 将焦点移到另一个标签页。按 `Enter` 打开该标签页。 |
 | 标签页 | `Delete` | 关闭该标签页。 |
-| Workspace | `Space`、`→`、`←` | 展开或折叠其标签页列表。 |
-| Workspace | `F2` | 重命名该 workspace。 |
-| Workspace | `Shift+F10` | 打开该 workspace 的菜单。 |
+| 工作空间 | `Space`、`→`、`←` | 展开或折叠其标签页列表。 |
+| 工作空间 | `F2` | 重命名该工作空间。 |
+| 工作空间 | `Shift+F10` | 打开该工作空间的菜单。 |
 
 ### 文件 {#files}
 
@@ -254,8 +254,8 @@ leapmux settings set keybindings '[
 | `isDesktop` | 在 LeapMux Desktop 中为 true |
 | `dialogOpen` | 对话框打开时为 true |
 | `sidebarVisible` | 左侧边栏打开时为 true |
-| `draftTabActive` | 当前标签页是 launcher 时为 true |
-| `launcherExpandable` | launcher 可以打开其较大视图时为 true |
+| `draftTabActive` | 当前标签页是启动器时为 true |
+| `launcherExpandable` | 启动器可以打开其较大视图时为 true |
 | `inputFocused` | 光标位于任意文本字段中时为 true |
 | `editorFocused` | 光标位于 Markdown 编辑器中时为 true |
 | `chatInputFocused` | 光标位于 composer 中时为 true |
@@ -268,9 +268,9 @@ leapmux settings set keybindings '[
 
 | 分组 | ID |
 | --- | --- |
-| 应用与 workspace | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
 | 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
-| Launcher | `app.refreshNewTab`、`app.toggleLauncherFullView` |
+| 启动器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 文件 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | 聊天 | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |

@@ -15,7 +15,7 @@ source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 | 정해진 시각 | **Send** 옆의 달력 버튼 클릭 |
 | 직접 허용한 뒤에만 | **Pause Queue** 클릭 |
 
-이 표의 키는 기본값입니다. composer 설정을 바꿨을 때 쓰는 키는 [키보드 단축키](/docs/preferences/keyboard-shortcuts/)에 있습니다.
+이 표의 키는 기본값입니다. 컴포저 설정을 바꿨을 때 쓰는 키는 [키보드 단축키](/docs/preferences/keyboard-shortcuts/)에 있습니다.
 
 ## 에이전트가 작업하는 동안 메시지 보내기 {#send-a-message-while-the-agent-works}
 
@@ -27,9 +27,9 @@ source_blob: 970f2b257592d63e03474cdbc53685441f2af410
 
 1. 에이전트가 작업하는 동안 메시지를 입력하세요.
 2. 진행 중인 턴에 지시하려면 `⌘Enter` / `Ctrl+Enter`를 누르세요. 메시지가 채팅에 나타납니다.
-3. 대신 메시지를 대기열에 넣으려면 `⌥⌘Enter` / `Ctrl+Alt+Enter`를 누르세요. 메시지가 **Queued** 표시와 함께 composer 위의 목록에 나타납니다.
+3. 대신 메시지를 대기열에 넣으려면 `⌥⌘Enter` / `Ctrl+Alt+Enter`를 누르세요. 메시지가 **Queued** 표시와 함께 컴포저 위의 목록에 나타납니다.
 
-composer의 **+** 메뉴에 있는 **Send and Steer**는 두 키의 역할을 맞바꿉니다. 이 설정을 끄면 `⌘Enter` / `Ctrl+Enter`는 메시지를 대기열에 넣고, `⌥` / `Alt`를 함께 누르는 키는 메시지를 진행 중인 턴에 보냅니다.
+컴포저의 **+** 메뉴에 있는 **Send and Steer**는 두 키의 역할을 맞바꿉니다. 이 설정을 끄면 `⌘Enter` / `Ctrl+Enter`는 메시지를 대기열에 넣고, `⌥` / `Alt`를 함께 누르는 키는 메시지를 진행 중인 턴에 보냅니다.
 
 LeapMux는 에이전트가 실행되는 컴퓨터에 대기열을 보관합니다. 페이지를 새로 고치거나, 다른 기기에서 LeapMux를 열거나, LeapMux를 다시 시작해도 메시지는 남아 있습니다.
 
@@ -37,7 +37,7 @@ LeapMux는 에이전트가 실행되는 컴퓨터에 대기열을 보관합니�
 
 ## 대기 중인 메시지 바꾸기 {#change-the-messages-that-wait}
 
-{{< screenshot src="input-queue" alt="composer 위에 대기 중인 메시지 세 개. 두 개에는 Move Up, Move Down, Edit, Delete, Steer 버튼이 있습니다. 세 번째는 예약된 메시지로, 날짜와 시각이 표시됩니다. composer에는 Pause Queue, Interrupt, 달력 버튼, Send가 있습니다." caption="composer 위의 입력 대기열입니다. 마지막 메시지는 예약되어 있습니다." >}}
+{{< screenshot src="input-queue" alt="컴포저 위에 대기 중인 메시지 세 개. 두 개에는 Move Up, Move Down, Edit, Delete, Steer 버튼이 있습니다. 세 번째는 예약된 메시지로, 날짜와 시각이 표시됩니다. 컴포저에는 Pause Queue, Interrupt, 달력 버튼, Send가 있습니다." caption="컴포저 위의 입력 대기열입니다. 마지막 메시지는 예약되어 있습니다." >}}
 
 대기열의 각 메시지에는 다음 컨트롤이 있습니다.
 
@@ -45,11 +45,11 @@ LeapMux는 에이전트가 실행되는 컴퓨터에 대기열을 보관합니�
 | --- | --- |
 | **Steer** | 메시지를 진행 중인 턴에 넣습니다. |
 | **Move Up**, **Move Down** | 순서를 바꿉니다. 메시지를 끌어서 옮길 수도 있습니다. |
-| **Edit** | 메시지를 composer로 되돌립니다. 여기에서 텍스트나 시각을 바꿀 수 있습니다. |
-| **Take Over** | 대기열의 메시지가 다른 기기 등의 composer에 이미 들어 있는 동안 **Edit** 대신 표시됩니다. |
+| **Edit** | 메시지를 컴포저로 되돌립니다. 여기에서 텍스트나 시각을 바꿀 수 있습니다. |
+| **Take Over** | 대기열의 메시지가 다른 기기 등의 컴포저에 이미 들어 있는 동안 **Edit** 대신 표시됩니다. |
 | **Delete** | 메시지를 삭제합니다. 클릭한 다음, 한 번 더 클릭해 확인하세요. |
 
-composer가 비어 있을 때 `⌘Enter` / `Ctrl+Enter`를 누르면 에이전트가 받을 수 있는 첫 번째 메시지가 진행 중인 턴에 들어갑니다. 대기열이 일시 정지되어 있으면 이 키가 먼저 대기열을 재개합니다. 메시지에 **Steer**가 아니라 **Preempt**가 표시되면 이 키는 **Preempt**와 같은 역할을 합니다. [메시지에 Steer가 아니라 Preempt가 표시되는 경우](#the-message-shows-preempt-and-not-steer)를 참고하세요.
+컴포저가 비어 있을 때 `⌘Enter` / `Ctrl+Enter`를 누르면 에이전트가 받을 수 있는 첫 번째 메시지가 진행 중인 턴에 들어갑니다. 대기열이 일시 정지되어 있으면 이 키가 먼저 대기열을 재개합니다. 메시지에 **Steer**가 아니라 **Preempt**가 표시되면 이 키는 **Preempt**와 같은 역할을 합니다. [메시지에 Steer가 아니라 Preempt가 표시되는 경우](#the-message-shows-preempt-and-not-steer)를 참고하세요.
 
 진행 중인 턴에 보낸 메시지를 에이전트가 읽지 않고 버리면(예: 턴이 중단된 경우), LeapMux가 그 메시지를 대기열로 되돌리고 채팅에 이를 알립니다.
 
@@ -67,7 +67,7 @@ composer가 비어 있을 때 `⌘Enter` / `Ctrl+Enter`를 누르면 에이전�
 
 메시지를 보내지 않고 미리 준비해 두려면 **Pause Queue**를 클릭하세요. 진행 중인 턴은 계속되고, **Send** 버튼은 **Queue**로 바뀌며, 새 메시지는 모두 대기합니다. **Resume Queue**를 클릭하면 대기열이 재개됩니다.
 
-LeapMux는 다음 경우에 대기열을 스스로 일시 정지하며, composer 위의 알림에 이유를 표시합니다.
+LeapMux는 다음 경우에 대기열을 스스로 일시 정지하며, 컴포저 위의 알림에 이유를 표시합니다.
 
 - 사용자나 다른 에이전트가 에이전트의 턴을 중단했습니다.
 - 에이전트가 중지되었습니다.
@@ -105,7 +105,7 @@ LeapMux는 오류가 발생한 뒤 작업을 계속하도록 에이전트에 요
 - Claude Code, Grok Build, ZCode, Hermes는 텍스트 파일과 이미지를 받습니다.
 - Command Code는 텍스트 파일만 받습니다.
 
-ZCode와 Hermes의 경우, LeapMux는 진행 중인 턴에 보낸 이미지를 Git worktree 루트의 `.leapmux/uploads/steer-images/`에 저장합니다. Git 저장소가 아니면 작업 디렉터리의 같은 경로에 저장합니다. 그러면 에이전트가 그 파일을 읽습니다.
+ZCode와 Hermes의 경우, LeapMux는 진행 중인 턴에 보낸 이미지를 Git 워크트리 루트의 `.leapmux/uploads/steer-images/`에 저장합니다. Git 저장소가 아니면 작업 디렉터리의 같은 경로에 저장합니다. 그러면 에이전트가 그 파일을 읽습니다.
 
 ### 메시지에 Steer가 아니라 Preempt가 표시되는 경우 {#the-message-shows-preempt-and-not-steer}
 
@@ -118,12 +118,12 @@ ZCode와 Hermes의 경우, LeapMux는 진행 중인 턴에 보낸 이미지를 G
 
 다음 두 키는 **Preempt**와 같은 역할을 합니다.
 
-- **composer가 비어 있을 때:** `⌘Enter` / `Ctrl+Enter`입니다. **Preempt**가 표시된 첫 번째 메시지에 적용됩니다.
-- **composer에 텍스트가 있을 때:** `⌥⌘Enter` / `Ctrl+Alt+Enter`입니다. 단, **Send and Steer**가 꺼져 있을 때만 작동합니다. 입력한 텍스트를 보내고, 그 메시지에 Preempt를 적용합니다.
+- **컴포저가 비어 있을 때:** `⌘Enter` / `Ctrl+Enter`입니다. **Preempt**가 표시된 첫 번째 메시지에 적용됩니다.
+- **컴포저에 텍스트가 있을 때:** `⌥⌘Enter` / `Ctrl+Alt+Enter`입니다. 단, **Send and Steer**가 꺼져 있을 때만 작동합니다. 입력한 텍스트를 보내고, 그 메시지에 Preempt를 적용합니다.
 
 ### 로그인 복구하기 {#recover-a-login}
 
-Codex에 다시 로그인해야 하면 대기열이 멈추고, composer 위의 알림에 **Recover Login**이 나타납니다.
+Codex에 다시 로그인해야 하면 대기열이 멈추고, 컴포저 위의 알림에 **Recover Login**이 나타납니다.
 
 1. 에이전트를 실행하는 컴퓨터에서 Codex에 다시 로그인하세요.
 2. 알림에서 **Recover Login**을 클릭하세요. **This tab**이 선택된 대화 상자가 열립니다. 이 컴퓨터에서 새 로그인 정보가 필요한 모든 Codex 탭을 포함하려면 **This Worker**를 선택하세요. 모든 컴퓨터를 포함하려면 **All Workers**를 선택하세요.

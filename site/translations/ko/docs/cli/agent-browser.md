@@ -20,7 +20,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 에이전트의 탭 옆에 브라우저 탭이 백그라운드로 열립니다. 이 탭을 클릭하면 동작을 하나하나 지켜볼 수 있습니다. **Activity** 목록에는 기록이 남습니다.
 
-{{< video-clip src="browser-tab-workflow" alt="에이전트가 자신의 tile을 나누고, 채팅 옆에 결제 페이지를 열어 청구서 이메일을 바꿉니다. 사용자가 제어권을 가져와 Save 버튼을 선택하고, 메모와 함께 에이전트에 보냅니다. 에이전트는 페이지의 소스를 읽고 Save를 눌러도 아무 일이 일어나지 않는 이유를 설명합니다." caption="에이전트가 채팅 옆에 페이지를 열어 내용을 수정하고, 이어서 사용자가 페이지의 요소를 에이전트에 보냅니다." >}}
+{{< video-clip src="browser-tab-workflow" alt="에이전트가 자신의 타일을 나누고, 채팅 옆에 결제 페이지를 열어 청구서 이메일을 바꿉니다. 사용자가 제어권을 가져와 Save 버튼을 선택하고, 메모와 함께 에이전트에 보냅니다. 에이전트는 페이지의 소스를 읽고 Save를 눌러도 아무 일이 일어나지 않는 이유를 설명합니다." caption="에이전트가 채팅 옆에 페이지를 열어 내용을 수정하고, 이어서 사용자가 페이지의 요소를 에이전트에 보냅니다." >}}
 
 에이전트는 [LeapMux의 스킬](/docs/cli/agent-skills/)이나 `leapmux guide browser` 명령으로 사용법을 익힙니다.
 
@@ -85,7 +85,7 @@ printf '%s\n' 'fill e1 "ada@example.com"' 'click e3' 'wait --text Saved' | leapm
 
 - `leapmux browser screenshot`은 `.leapmux/tmp/browser/` 아래에 이미지를 저장하고 그 경로를 출력합니다. 에이전트는 자체 이미지 도구로 이미지를 엽니다.
 - `leapmux browser console`과 `leapmux browser network --failed`는 아직 읽지 않은 메시지와 실패한 요청을 출력합니다.
-- `leapmux browser screenshot --publish --title "Settings"`는 이미지를 [artifact](/docs/workspace/artifacts/)로 게시하므로, 사용자가 채팅에서 볼 수 있습니다.
+- `leapmux browser screenshot --publish --title "Settings"`는 이미지를 [아티팩트](/docs/workspace/artifacts/)로 게시하므로, 사용자가 채팅에서 볼 수 있습니다.
 - `leapmux browser screenshot --viewports 1440x900,390x844 --publish`는 크기별 이미지가 담긴 보고서 하나를 게시합니다.
 - `leapmux browser report --publish`는 스크린샷, 콘솔 메시지, 요청, 활동 기록을 보고서 하나로 게시합니다.
 
@@ -124,7 +124,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **기본값:** 명령은 에이전트가 열었거나 사용자가 **To:**\ 에서 그 에이전트에 지정한 브라우저 탭 가운데 가장 최근 탭을 사용합니다. 그런 탭이 없으면, 탭이 필요한 명령은 종료 코드 `4`로 종료됩니다. `open`만 탭을 새로 만듭니다.
 - **두 번째 탭:** `leapmux browser open --new <url>`은 탭을 하나 더 엽니다. 하위 에이전트는 상위 에이전트의 기본 탭을 함께 사용합니다. 별도의 탭이 필요한 하위 에이전트는 `--new`로 탭을 열고, 그때부터 양쪽 모두 `--tab`을 지정합니다.
 - **특정 탭:** `--tab <tab>`을 추가하세요. `leapmux browser list`는 Worker에 있는 모든 브라우저 탭의 ID를 출력합니다.
-- **다른 위치:** `open --tile <tile>`은 지정한 tile에, `open --after <tab>`은 지정한 탭 뒤에 탭을 만듭니다. `open --focus`는 탭을 맨 앞으로 가져옵니다.
+- **다른 위치:** `open --tile <tile>`은 지정한 타일에, `open --after <tab>`은 지정한 탭 뒤에 탭을 만듭니다. `open --focus`는 탭을 맨 앞으로 가져옵니다.
 - **다른 컴퓨터:** `open --worker <worker>`는 다른 Worker에서 브라우저를 실행합니다. `open --network <worker>`는 브라우저를 원래 Worker에 두고 다른 Worker의 네트워크를 사용하므로, `localhost`가 그 컴퓨터를 가리킵니다.
 - **닫기:** `leapmux browser close`는 기본 탭을 닫습니다. 에이전트가 닫혀도 브라우저 탭은 열린 채로 남습니다.
 
@@ -149,7 +149,7 @@ const browser = await chromium.connectOverCDP(url)
 const page = browser.contexts()[0].pages()[0]
 ```
 
-이 URL은 자격 증명이므로 로그와 파일에 남기지 마세요. 새 연결은 한 시간 동안 받습니다. 사용자가 제어권을 가져가거나, workspace를 보관하거나, 탭을 닫으면 URL은 더 이상 작동하지 않습니다. 새 URL이 필요하면 명령을 다시 실행하세요.
+이 URL은 자격 증명이므로 로그와 파일에 남기지 마세요. 새 연결은 한 시간 동안 받습니다. 사용자가 제어권을 가져가거나, 워크스페이스를 보관하거나, 탭을 닫으면 URL은 더 이상 작동하지 않습니다. 새 URL이 필요하면 명령을 다시 실행하세요.
 
 ## LeapMux 탭 밖에서 사용하기 {#use-it-outside-a-leapmux-tab}
 

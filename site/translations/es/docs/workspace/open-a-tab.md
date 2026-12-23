@@ -1,6 +1,6 @@
 ---
 title: "Abrir una pestaña"
-description: "Abra un agente, una terminal o una página web en una pestaña nueva: use el launcher, elija la carpeta, agrupe pestañas y recupere un borrador."
+description: "Abra un agente, una terminal o una página web en una pestaña nueva: use el lanzador, elija la carpeta, agrupe pestañas y recupere un borrador."
 type: docs
 weight: 2
 source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
@@ -10,13 +10,13 @@ Un agente, una terminal o una página web nuevos se inician en su propia pestañ
 
 Para cerrar, volver a abrir o mover una pestaña abierta, consulte [Pestañas](/docs/workspace/tabs/).
 
-## Usar el launcher {#use-the-launcher}
+## Usar el lanzador {#use-the-launcher}
 
-1. En la barra de pestañas de un tile, haga clic en **New Agent**, **New Terminal** o **New Browser**. El **launcher** se abre en el tile. El launcher es el formulario que inicia una pestaña.
+1. En la barra de pestañas de un tile, haga clic en **New Agent**, **New Terminal** o **New Browser**. El **lanzador** se abre en el tile. El lanzador es el formulario que inicia una pestaña.
 2. Rellene el formulario.
 3. Haga clic en el botón del formulario, por ejemplo, **Open Terminal**. La pestaña nueva reemplaza al formulario.
 
-En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el launcher.
+En un tile estrecho y en un teléfono aparece un solo botón **+** en lugar de los tres botones. Haga clic en él y seleccione **Agent**, **Terminal** o **Browser** en el lanzador.
 
 {{< screenshot src="tab-bar-more-menu" alt="Tile estrecho con un solo botón + y un menú abierto que enumera agentes, terminales con tres shells, Browser, Reopen Closed Tab y dos opciones Advanced" caption="Un tile estrecho con el botón + y el menú de la flecha abierto." >}}
 
@@ -39,15 +39,15 @@ El lugar desde el que abre una pestaña determina la máquina y la carpeta de es
 | El menú de una pestaña | En la carpeta de esa pestaña |
 | El menú de un checkout en la barra lateral izquierda | En la carpeta raíz del checkout |
 | El menú de una carpeta | En esa carpeta |
-| Un tile vacío, o una pestaña sin carpeta, como **Usage** | En la última carpeta que eligió en el launcher en esa máquina |
+| Un tile vacío, o una pestaña sin carpeta, como **Usage** | En la última carpeta que eligió en el lanzador en esa máquina |
 
 Una terminal abierta desde el menú de una carpeta inicia su shell en esa carpeta, pero la pestaña conserva la carpeta de la pestaña desde la que la abrió. Por eso, **New Agent** desde esta terminal inicia el agente en la carpeta de la pestaña, y no en la carpeta del shell.
 
-El launcher muestra la carpeta, de modo que puede elegir otra antes de iniciar la pestaña. Cuando la pestaña actual está en un worktree, la pestaña nueva se inicia en el mismo worktree con **Use Current State**.
+El lanzador muestra la carpeta, de modo que puede elegir otra antes de iniciar la pestaña. Cuando la pestaña actual está en un worktree, la pestaña nueva se inicia en el mismo worktree con **Use Current State**.
 
-Cuando la carpeta de la pestaña actual ya no existe, el launcher muestra la última carpeta que eligió en esa máquina. Cuando la máquina está sin conexión, el launcher selecciona una máquina conectada y muestra la última carpeta que eligió en ella. Si todavía no ha elegido ninguna carpeta, muestra su carpeta personal.
+Cuando la carpeta de la pestaña actual ya no existe, el lanzador muestra la última carpeta que eligió en esa máquina. Cuando la máquina está sin conexión, el lanzador selecciona una máquina conectada y muestra la última carpeta que eligió en ella. Si todavía no ha elegido ninguna carpeta, muestra su carpeta personal.
 
-LeapMux recuerda una carpeta solo cuando usted la elige en el launcher. Una pestaña que se inicia en la carpeta de otra pestaña no cambia la carpeta recordada.
+LeapMux recuerda una carpeta solo cuando usted la elige en el lanzador. Una pestaña que se inicia en la carpeta de otra pestaña no cambia la carpeta recordada.
 
 ## Abrir una pestaña hija {#open-a-child-tab}
 
@@ -55,7 +55,7 @@ Una pestaña hija es una pestaña que la barra lateral muestra debajo de su pest
 
 1. Haga clic con el botón derecho en la pestaña de un agente o de una terminal. En una pantalla táctil, manténgala presionada.
 2. Seleccione **New Child Tab…**.
-3. En el launcher, seleccione **Agent**, **Terminal** o **File** y abra la pestaña.
+3. En el lanzador, seleccione **Agent**, **Terminal** o **File** y abra la pestaña.
 
 Para cambiar el grupo de una pestaña abierta, use el mismo menú:
 
@@ -63,13 +63,13 @@ Para cambiar el grupo de una pestaña abierta, use el mismo menú:
 - **Change Tab Parent…** selecciona otra pestaña padre.
 - **Move to Top Level** separa la pestaña de su pestaña padre.
 
-Solo un agente o una terminal puede ser una pestaña padre. Un agente hijo no emite el sonido de fin de turno. Sus solicitudes y sus errores siguen apareciendo en la [lista de novedades](/docs/workspace/workspaces/#see-which-tabs-need-you). Cuando mueve una pestaña hija a otro workspace sin su pestaña padre, la pestaña hija se convierte en una pestaña de nivel superior.
+Solo un agente o una terminal puede ser una pestaña padre. Un agente hijo no emite el sonido de fin de turno. Sus solicitudes y sus errores siguen apareciendo en la [lista de novedades](/docs/workspace/workspaces/#see-which-tabs-need-you). Cuando mueve una pestaña hija a otro espacio de trabajo sin su pestaña padre, la pestaña hija se convierte en una pestaña de nivel superior.
 
 Cuando cierra una pestaña padre, LeapMux también cierra todas sus pestañas hijas. El cuadro de diálogo **Close Tabs** las enumera antes, junto con el trabajo que se detiene. Para mantener abierta una pestaña hija, muévala al nivel superior antes de cerrar la pestaña padre.
 
 ## Borradores {#drafts}
 
-Un borrador es una pestaña que usted todavía no ha iniciado. Cuando escribe en el launcher y pasa a otra pestaña, LeapMux conserva el borrador en la barra de pestañas. Un punto marca un borrador con cambios.
+Un borrador es una pestaña que usted todavía no ha iniciado. Cuando escribe en el lanzador y pasa a otra pestaña, LeapMux conserva el borrador en la barra de pestañas. Un punto marca un borrador con cambios.
 
 - Los borradores se conservan en este navegador durante un máximo de 30 días, incluso después de recargar la página. Los demás dispositivos no los muestran.
 - Un archivo que adjuntó a un borrador no se conserva después de recargar la página.
@@ -80,10 +80,10 @@ Si cierra un tile con borradores que modificó, LeapMux le pregunta qué hacer c
 
 ## Si LeapMux no confirmó que se abrió una pestaña {#if-leapmux-did-not-confirm-that-a-tab-opened}
 
-La conexión puede fallar mientras se abre una pestaña. En ese caso, el agente o el shell pueden estar en ejecución aunque usted no vea ninguna pestaña, así que no los inicie por segunda vez. Abra el launcher, busque **Pending launches** y haga clic en **Retry Same Launch**. LeapMux solicita el resultado del primer inicio y no vuelve a enviar su mensaje ni su comando.
+La conexión puede fallar mientras se abre una pestaña. En ese caso, el agente o el shell pueden estar en ejecución aunque usted no vea ninguna pestaña, así que no los inicie por segunda vez. Abra el lanzador, busque **Pending launches** y haga clic en **Retry Same Launch**. LeapMux solicita el resultado del primer inicio y no vuelve a enviar su mensaje ni su comando.
 
 ## Páginas relacionadas {#related}
 
-- [Iniciar un agente](/docs/agents/start-an-agent/): los campos del launcher para un agente.
+- [Iniciar un agente](/docs/agents/start-an-agent/): los campos del lanzador para un agente.
 - [Pestañas](/docs/workspace/tabs/): cambie de una pestaña a otra, y cierre, vuelva a abrir o mueva pestañas.
-- [Comandos de workspaces y pestañas](/docs/reference/commands/workspaces-and-tabs/): abra una pestaña desde un script.
+- [Comandos de espacios de trabajo y pestañas](/docs/reference/commands/workspaces-and-tabs/): abra una pestaña desde un script.

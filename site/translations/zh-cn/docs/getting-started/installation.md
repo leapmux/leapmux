@@ -121,7 +121,7 @@ leapmux up
 
 ## 更新 {#update}
 
-LeapMux 不会自动更新。更新会停止当时正在工作的智能体。您的 workspace 和对话通常会保留。
+LeapMux 不会自动更新。更新会停止当时正在工作的智能体。您的工作空间和对话通常会保留。
 
 {{< callout type="warning" >}}
 LeapMux 是预发布软件，新版本可能无法读取旧版本的数据库。如果需要保留对话，请在更新前退出 LeapMux 或运行 `leapmux down`，然后复制文件夹 `~/.local/share/leapmux/solo`。在 Windows 上，该文件夹是 `%LOCALAPPDATA%\leapmux\data\solo`。
@@ -159,7 +159,7 @@ LeapMux 是预发布软件，新版本可能无法读取旧版本的数据库。
    - **`.AppImage`：**\ 删除该文件。
    - **安装脚本：**\ 从 `~/.local/bin` 中删除 `leapmux` 和 `lmx`。
    - **Homebrew：**\ 运行 `brew uninstall`，并加上软件包的名称。
-4. 如需同时删除 workspace、对话和日志，请删除数据文件夹。此步骤无法撤销。
+4. 如需同时删除工作空间、对话和日志，请删除数据文件夹。此步骤无法撤销。
    - **macOS 和 Linux：**\ `~/.config/leapmux`、`~/.local/share/leapmux`、`~/.local/state/leapmux` 和 `~/.cache/leapmux`
    - **Windows：**\ `%APPDATA%\leapmux` 和 `%LOCALAPPDATA%\leapmux`
 

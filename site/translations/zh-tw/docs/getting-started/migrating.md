@@ -17,7 +17,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 | tmux | LeapMux |
 | --- | --- |
-| 工作階段（session） | Workspace |
+| 工作階段（session） | 工作空間 |
 | 視窗（window） | 分頁 |
 | 窗格（pane） | Tile，可以包含一個或多個分頁 |
 | 伺服器（server） | LeapMux 應用程式或服務，讓代理程式與 shell 持續執行 |
@@ -28,9 +28,9 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 {{% steps %}}
 
-### 建立 workspace {#create-a-workspace}
+### 建立工作空間 {#create-a-workspace}
 
-按 `⌥⌘N` / `Ctrl+Alt+N`，或開啟左側邊欄中 **Workspaces** 旁的 **`⋯`** 選單，然後選取 **New Workspace…**。輸入 `tmux` 工作階段的名稱，然後按一下 **Create**。workspace 開啟時包含一個空的 tile。該 tile 會顯示 launcher，也就是用來開啟分頁的表單。
+按 `⌥⌘N` / `Ctrl+Alt+N`，或開啟左側邊欄中 **Workspaces** 旁的 **`⋯`** 選單，然後選取 **New Workspace…**。輸入 `tmux` 工作階段的名稱，然後按一下 **Create**。工作空間開啟時包含一個空的 tile。該 tile 會顯示啟動器，也就是用來開啟分頁的表單。
 
 ### 結束 tmux 中的代理程式 {#end-the-agent-in-tmux}
 
@@ -38,7 +38,7 @@ source_blob: 1f21ec0f932f782387b50eb82197ef4a33590000
 
 ### 在 LeapMux 中繼續對話 {#continue-the-conversation-in-leapmux}
 
-1. 在 launcher 中，保持選取 **Agent**。在訊息輸入框下方，選取您在 `tmux` 中使用的代理程式。
+1. 在啟動器中，保持選取 **Agent**。在訊息輸入框下方，選取您在 `tmux` 中使用的代理程式。
 2. 按一下訊息輸入框上方的資料夾按鈕，選取您執行代理程式的資料夾，然後按一下 **Use Folder**。
 3. 按一下 **Options**。
 4. 在 **Resume an existing session** 下方選取您的對話。
@@ -68,14 +68,14 @@ tmux kill-session -t <session>
 
 ## 日常 tmux 工作對照 {#your-daily-tmux-tasks}
 
-`prefix` 是 `tmux` 的前置鍵，預設為 `Ctrl+B`。每個快速鍵都先列出 macOS，再列出 Windows 與 Linux。這些命令要在 LeapMux 的終端機分頁中執行，`leapmux tree` 則會列出每個 workspace、tile 與分頁的 ID。只有一個命令要在 LeapMux 之外、您自己的終端機程式中使用：`leapmux terminal attach` 會在該處顯示 LeapMux 的終端機。
+`prefix` 是 `tmux` 的前置鍵，預設為 `Ctrl+B`。每個快速鍵都先列出 macOS，再列出 Windows 與 Linux。這些命令要在 LeapMux 的終端機分頁中執行，`leapmux tree` 則會列出每個工作空間、tile 與分頁的 ID。只有一個命令要在 LeapMux 之外、您自己的終端機程式中使用：`leapmux terminal attach` 會在該處顯示 LeapMux 的終端機。
 
 | 工作 | tmux | LeapMux 應用程式 | 命令 |
 | --- | --- | --- | --- |
 | 建立工作階段 | `tmux new -s api` | `⌥⌘N` / `Ctrl+Alt+N` | `leapmux workspace create api` |
 | 列出執行中的項目 | `tmux ls` | 左側邊欄 | `leapmux tree` |
 | 離開並讓工作繼續執行 | `prefix d` | 先閱讀[哪些項目會繼續執行](/docs/machines/keep-agents-running/)，再關閉視窗 | `Ctrl+]` 可離開 `leapmux terminal attach` |
-| 返回 | `tmux attach -t api` | 開啟 LeapMux，然後按一下該 workspace | `leapmux terminal attach <terminal>` |
+| 返回 | `tmux attach -t api` | 開啟 LeapMux，然後按一下該工作空間 | `leapmux terminal attach <terminal>` |
 | 開啟含有 shell 的視窗 | `prefix c` | `⌘T` / `Ctrl+T` | `leapmux terminal open` |
 | 前往下一個視窗 | `prefix n` | `⌘]` / `Ctrl+]` | `leapmux tab reveal <tab>` |
 | 左右分割 | `prefix %` | `⇧⌘\` / `Ctrl+Shift+\` | `leapmux tile split <tile>` |
@@ -137,8 +137,8 @@ Orca、Herdr、cmux、T3 Code 與 Paseo 的 worktree 都是一般的 Git worktre
 
 各工具的差異如下：
 
-- **Orca：**\ Orca 的一個 workspace 就是一個 worktree。LeapMux 的一個 workspace 則可以包含來自多個 worktree 與儲存庫的分頁。LeapMux 不會執行 `orca.yaml` 中的設定指令碼，因此請讓代理程式安裝相依套件。
-- **Herdr：**\ Herdr 的 space 或 workspace 對應 LeapMux 的 workspace，窗格（pane）對應 tile，代理程式則對應聊天。若要保留代理程式的終端機介面，請在終端機分頁中啟動代理程式。
+- **Orca：**\ Orca 的一個工作空間就是一個 worktree。LeapMux 的一個工作空間則可以包含來自多個 worktree 與儲存庫的分頁。LeapMux 不會執行 `orca.yaml` 中的設定指令碼，因此請讓代理程式安裝相依套件。
+- **Herdr：**\ Herdr 的 space 或工作空間（workspace）對應 LeapMux 的工作空間，窗格（pane）對應 tile，代理程式則對應聊天。若要保留代理程式的終端機介面，請在終端機分頁中啟動代理程式。
 - **cmux：**\ 請先在 cmux 的設定中停用「Clean Up Agent Worktrees」。代理程式完成工作後，此設定會移除其 worktree，而且預設為啟用。在指令碼中，請以 `leapmux agent send --wait` 取代 `cmux chat send`。
 - **T3 Code：**\ 一個 thread 對應一個代理程式分頁。LeapMux 不會執行 `t3.json` 中的設定指令碼。
 - **Paseo：**\ 一個工作階段（session）對應一個代理程式分頁。LeapMux 不會執行 `paseo.json` 中的設定 hook，也不會複製 `.worktreeinclude` 中列出的檔案。

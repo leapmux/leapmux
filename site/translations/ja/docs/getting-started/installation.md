@@ -121,7 +121,7 @@ leapmux up
 
 ## 更新する {#update}
 
-LeapMuxが自動的に更新されることはありません。更新すると、その時点で作業中のエージェントは停止します。workspaceと会話は、通常はそのまま残ります。
+LeapMuxが自動的に更新されることはありません。更新すると、その時点で作業中のエージェントは停止します。ワークスペースと会話は、通常はそのまま残ります。
 
 {{< callout type="warning" >}}
 LeapMuxはプレリリース版のソフトウェアです。新しいバージョンが、古いバージョンのデータベースを読み取れないことがあります。会話を残しておきたい場合は、更新する前に、LeapMuxを終了するか`leapmux down`を実行し、`~/.local/share/leapmux/solo`フォルダーをコピーしてください。Windowsでは、`%LOCALAPPDATA%\leapmux\data\solo`フォルダーです。
@@ -159,7 +159,7 @@ Homebrewの各パッケージは、1つのリリースチャンネルに属し�
    - **`.AppImage`:** ファイルを削除します。
    - **インストールスクリプト:** `~/.local/bin`から`leapmux`と`lmx`を削除します。
    - **Homebrew:** パッケージの名前を指定して`brew uninstall`を実行します。
-4. workspace、会話、ログも削除するには、データフォルダーを削除します。この操作は元に戻せません。
+4. ワークスペース、会話、ログも削除するには、データフォルダーを削除します。この操作は元に戻せません。
    - **macOSとLinux:** `~/.config/leapmux`、`~/.local/share/leapmux`、`~/.local/state/leapmux`、`~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux`と`%LOCALAPPDATA%\leapmux`
 

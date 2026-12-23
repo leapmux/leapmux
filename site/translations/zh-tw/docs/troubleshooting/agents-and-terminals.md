@@ -8,16 +8,16 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 
 如果代理程式或終端機無法啟動、沒有回應，或行為與在您自己的 shell 中不同，請參閱本頁。請在執行該代理程式的機器上進行所有檢查。最快的方式是使用該機器上的 LeapMux 終端機分頁，但步驟要求使用您自己的終端機時除外。
 
-## 代理程式未出現在 launcher 中 {#my-agent-does-not-appear-in-the-launcher}
+## 代理程式未出現在啟動器中 {#my-agent-does-not-appear-in-the-launcher}
 
 代理程式與模型的選單顯示 **No agents available**，或未列出您已安裝的代理程式。如果選單顯示 **Agents unavailable**，表示 LeapMux 無法查詢該機器。請確認機器在線上。
 
 只有在機器的登入 shell 找得到某個代理程式的命令時，LeapMux 才會列出該代理程式。在 Windows 上，此 shell 預設為 PowerShell，因此 LeapMux 找不到只安裝在 WSL 中的代理程式。請將這類代理程式也安裝在 Windows 中。如需每個代理程式的命令，請參閱[代理程式功能矩陣](/docs/reference/agent-feature-matrix/#commands-that-leapmux-looks-for)。
 
-1. 在 launcher 中，查看訊息輸入框上方的第一個按鈕。該按鈕必須顯示您安裝代理程式的機器。
+1. 在啟動器中，查看訊息輸入框上方的第一個按鈕。該按鈕必須顯示您安裝代理程式的機器。
 2. 在該機器上開啟終端機分頁，並執行代理程式的命令，例如 `claude --version`。
 3. 如果 shell 找不到該命令，請在該機器上安裝代理程式。如果已安裝代理程式，請在 shell 設定檔（例如 `~/.zshrc` 或 `~/.bashrc`）中，將代理程式所在的目錄加入 `PATH`。
-4. 在 launcher 中，開啟代理程式與模型的選單，然後按一下 **Refresh Available Agents**。
+4. 在啟動器中，開啟代理程式與模型的選單，然後按一下 **Refresh Available Agents**。
 
 選單現在會列出該代理程式。`leapmux agent providers` 會輸出相同的清單。
 
@@ -97,9 +97,9 @@ LeapMux 會透過您的登入 shell 啟動每個代理程式，因此代理程�
 
 按 **Enter** 可在同一個目錄中啟動新的 shell。按 `Ctrl+D` 可關閉分頁。
 
-## shell 未出現在 launcher 中 {#my-shell-does-not-appear-in-the-launcher}
+## shell 未出現在啟動器中 {#my-shell-does-not-appear-in-the-launcher}
 
-launcher 未列出您已安裝的 shell，或顯示 **No shells available**。
+啟動器未列出您已安裝的 shell，或顯示 **No shells available**。
 
 LeapMux 會在 `PATH` 中尋找 `sh`、`bash`、`zsh`、`fish`、`nu`、`elvish`、`pwsh` 與 `powershell`，並加入您的預設 shell。LeapMux 只會尋找一次，並保留結果直到重新啟動為止。
 

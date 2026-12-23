@@ -58,16 +58,16 @@ Ce tableau contient le texte qu’une personne lit lorsque l’application deman
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. (Lire votre profil : votre nom d’utilisateur, votre adresse e-mail et votre éventuel statut d’administrateur.) | |
 | `account:write` | Change your profile and your account settings, including your password. (Modifier votre profil et les paramètres de votre compte, y compris votre mot de passe.) | `account:read` |
-| `workspace:read` | Read your workspaces, your tabs and your layout. (Lire vos workspaces, vos onglets et votre disposition.) | |
-| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Créer, renommer, déplacer et fermer vos workspaces et vos onglets. La fermeture d’un onglet arrête son agent ou son terminal.) | `workspace:read` |
+| `workspace:read` | Read your workspaces, your tabs and your layout. (Lire vos espaces de travail, vos onglets et votre disposition.) | |
+| `workspace:write` | Create, rename, move and close your workspaces and tabs. Closing a tab stops its agent or terminal. (Créer, renommer, déplacer et fermer vos espaces de travail et vos onglets. La fermeture d’un onglet arrête son agent ou son terminal.) | `workspace:read` |
 | `worker:read` | List your workers and connect to one. (Répertorier vos Workers et se connecter à l’un d’eux.) | |
 | `worker:admin` | Rename and deregister your workers, and manage the keys that let a machine join. (Renommer vos Workers, annuler leur enregistrement et gérer les clés qui permettent à une machine de rejoindre le Hub.) | `worker:read` |
 | `worker:setup` | Inspect and update command-line tools, shell startup files and agent skills on your workers. (Inspecter et mettre à jour les outils en ligne de commande, les fichiers de démarrage du shell et les skills d’agents sur vos Workers.) | `worker:read` |
 | `worker:exec` | Run arbitrary commands on your machines without opening a terminal. (Exécuter des commandes arbitraires sur vos machines sans ouvrir de terminal.) | `worker:read` |
 | `agent:read` | Read your coding-agent sessions, including every message in them. (Lire les sessions de vos agents de programmation, y compris tous les messages qu’elles contiennent.) | `worker:read` |
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. (Envoyer des prompts à vos agents de programmation et répondre à leurs demandes d’autorisation.) | `agent:read` |
-| `artifact:read` | Read your saved artifacts and their revision history. (Lire vos artifacts enregistrés et l’historique de leurs révisions.) | `worker:read` |
-| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publier, réviser, lier, masquer ou restaurer vos artifacts enregistrés, et ouvrir ou fermer les onglets qui les affichent.) | `artifact:read` |
+| `artifact:read` | Read your saved artifacts and their revision history. (Lire vos artefacts enregistrés et l’historique de leurs révisions.) | `worker:read` |
+| `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (Publier, réviser, lier, masquer ou restaurer vos artefacts enregistrés, et ouvrir ou fermer les onglets qui les affichent.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (Lire la sortie de vos sessions de terminal.) | `worker:read` |
 | `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. (Ouvrir et contrôler vos sessions de terminal, y compris l’exécution de commandes arbitraires.) | `terminal:read`, `worker:exec` |
 | `file:read` | Browse and read files on your machines. (Parcourir et lire les fichiers de vos machines.) | `worker:read` |

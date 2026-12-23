@@ -193,7 +193,7 @@ Su plataforma retiró permisos que el contenedor necesita para iniciarse. La sec
 
 El modo `solo` escucha únicamente dentro del contenedor. Use `LEAPMUX_MODE=dev` para tener un Hub y un Worker en un mismo contenedor. Si el modo es `hub` o `dev`, compruebe con `docker ps` que el puerto está publicado, por ejemplo `127.0.0.1:4327->4327/tcp`. Este ejemplo responde solo en la misma máquina.
 
-### El launcher muestra “No agents available” {#the-launcher-shows-no-agents-available}
+### El lanzador muestra “No agents available” {#the-launcher-shows-no-agents-available}
 
 Las imágenes oficiales no contienen ningún agente de programación. [Cree una imagen que añada uno](/docs/self-hosting/containers/#add-a-coding-agent).
 
@@ -216,7 +216,7 @@ Si el contenedor cambia de usuario con `LEAPMUX_UID`, `docker exec` se ejecuta c
 docker exec --user leapmux <container> leapmux daemon worker status
 ```
 
-### Las cuentas y los workspaces han desaparecido en el contenedor nuevo {#the-accounts-and-workspaces-are-gone-in-the-new-container}
+### Las cuentas y los espacios de trabajo han desaparecido en el contenedor nuevo {#the-accounts-and-workspaces-are-gone-in-the-new-container}
 
 El contenedor nuevo usa otro volumen, o ninguno. `docker inspect <container>` muestra el volumen bajo `Mounts`. Vuelva a iniciar el contenedor con el volumen antiguo en `/home/leapmux`.
 

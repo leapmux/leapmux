@@ -27,7 +27,7 @@ flowchart LR
     Frontend -.->|"Canal chiffré de bout en bout, relayé par le Hub"| Worker
 ```
 
-La ligne en pointillés représente le canal chiffré. Il passe par le Hub, mais le Hub ne peut pas le lire. Le Hub peut lire le reste du trafic sur les lignes continues, comme votre authentification et la disposition de vos workspaces.
+La ligne en pointillés représente le canal chiffré. Il passe par le Hub, mais le Hub ne peut pas le lire. Le Hub peut lire le reste du trafic sur les lignes continues, comme votre authentification et la disposition de vos espaces de travail.
 
 ## Ce que le Hub peut voir ou non {#what-the-hub-can-and-cannot-see}
 
@@ -38,17 +38,17 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Votre nom d’utilisateur, votre nom d’affichage, votre adresse e-mail et le hachage de votre mot de passe | Vos discussions avec les agents : les prompts, les réponses, les appels d’outils et leurs résultats |
 | Vos authentifications : l’heure, l’adresse IP, et le navigateur ou l’application | Ce que vous saisissez dans un terminal, et sa sortie |
 | Vos clés d’accès (partie publique), les fournisseurs d’identité associés, les applications connectées et leurs autorisations | Le contenu des fichiers et des diffs |
-| Les titres de vos workspaces | Les titres des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
-| Votre disposition : le type, l’emplacement et le Worker de chaque onglet, ainsi que la taille des tiles et des fenêtres | Les pages de vos onglets de navigateur |
-| La vue qu’affiche un onglet de fichier ou d’artifact, par exemple un diff | Vos artifacts et leurs titres |
+| Les titres de vos espaces de travail | Les titres des onglets, ainsi que les noms, les chemins et les branches de vos dépôts |
+| Votre disposition : le type, l’emplacement et le Worker de chaque onglet, ainsi que la taille des tuiles et des fenêtres | Les pages de vos onglets de navigateur |
+| La vue qu’affiche un onglet de fichier ou d’artefact, par exemple un diff | Vos artefacts et leurs titres |
 | Vos Workers : ID, clés publiques, adresse IP, état de connexion et heure de la dernière connexion | Le nom, le nom d’hôte et le système d’exploitation d’un Worker |
-| Le fait qu’un workspace possède un dossier épinglé, et sur quel Worker | Le chemin de ce dossier |
+| Le fait qu’un espace de travail possède un dossier épinglé, et sur quel Worker | Le chemin de ce dossier |
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | L’heure et la taille de chaque message chiffré | Le contenu des messages chiffrés |
 
 Deux de ces éléments peuvent en révéler plus que vous ne le pensez :
 
-- **Les titres des workspaces.** N’indiquez ni secret ni nom de projet confidentiel dans un titre.
+- **Les titres des espaces de travail.** N’indiquez ni secret ni nom de projet confidentiel dans un titre.
 - **Le nom de votre ordinateur.** `leapmux auth login` et LeapMux Desktop attribuent à chaque authentification le libellé `user@host`. Pour la commande, `--device-name` permet de choisir un autre libellé.
 
 ## Ce contre quoi le chiffrement ne vous protège pas {#what-the-encryption-does-not-protect-you-from}
@@ -95,8 +95,8 @@ Avec la première commande, `sudo` oublie un mot de passe que vous avez saisi au
 
 Dans un onglet d’agent ou de terminal, la commande `leapmux` ne nécessite aucune authentification. Le Worker détient les mêmes identifiants pour tous ses onglets, sous la forme d’un jeton de délégation, et les utilise pour ces commandes. Ce jeton agit au nom du propriétaire du Worker :
 
-- **Il donne accès à** tous les workspaces du propriétaire, ainsi qu’aux agents, aux terminaux, aux fichiers et aux onglets de navigateur de **tous** les Workers du propriétaire.
-- **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un workspace.
+- **Il donne accès à** tous les espaces de travail du propriétaire, ainsi qu’aux agents, aux terminaux, aux fichiers et aux onglets de navigateur de **tous** les Workers du propriétaire.
+- **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un espace de travail.
 - **Il perd sa validité** lorsque le dernier agent ou terminal du Worker se ferme, ou {{< duration access-token >}} après son dernier renouvellement par le Worker. Une fois l’enregistrement de ce Worker annulé, le jeton ne donne accès à aucun autre Worker, et personne ne peut le renouveler.
 
 Ces limites évitent les accidents. Elles n’arrêtent pas un programme hostile, car un tel programme peut utiliser des identifiants que vous avez enregistrés sur la machine. N’exécutez donc pas `leapmux auth login` avec des autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
@@ -135,7 +135,7 @@ Sur un Worker qui ne se connecte à aucune autre machine, désactivez la passere
 ## Contenu dont vous n’êtes pas l’auteur {#content-that-you-did-not-write}
 
 - **Dépôts Git.** Git peut exécuter des programmes définis dans le fichier `.git/config` d’un dépôt. Lorsque LeapMux lit un dépôt, il désactive le moniteur du système de fichiers et les programmes de diff externes. Il ne désactive pas les filtres, et les agents et les terminaux exécutent Git sans cette protection. N’ouvrez donc pas un dossier de dépôt que vous avez reçu sous forme d’archive d’une personne à laquelle vous ne faites pas confiance. Un `git clone` normal ne copie pas ce fichier.
-- **Artifacts HTML.** LeapMux affiche un artifact HTML sans ses scripts. Lorsque vous cliquez sur **Run Preview**, le script s’exécute de manière isolée, sans accès au réseau, à vos fichiers ni à LeapMux. La page [Artifacts](/docs/workspace/artifacts/) décrit l’aperçu.
+- **Artefacts HTML.** LeapMux affiche un artefact HTML sans ses scripts. Lorsque vous cliquez sur **Run Preview**, le script s’exécute de manière isolée, sans accès au réseau, à vos fichiers ni à LeapMux. La page [Artefacts](/docs/workspace/artifacts/) décrit l’aperçu.
 - **Pages web.** Un onglet de navigateur s’exécute sur la machine du Worker et a accès au réseau de cette machine. Lorsque vous vous y connectez à un compte, un agent peut lire ce que vous envoyez, y compris [le mot de passe](/docs/workspace/browser/#sign-in-for-an-agent).
 
 ## Pages associées {#related}

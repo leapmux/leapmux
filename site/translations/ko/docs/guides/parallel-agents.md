@@ -1,12 +1,12 @@
 ---
 title: "에이전트를 병렬로 실행하기"
-description: "작업 하나를 두 에이전트에 나누어 맡기고, 각각 별도의 Git worktree를 쓰게 하고, 질문에 답하고, 두 결과를 검토하고 병합한 다음, 정리하는 방법을 설명합니다."
+description: "작업 하나를 두 에이전트에 나누어 맡기고, 각각 별도의 Git 워크트리를 쓰게 하고, 질문에 답하고, 두 결과를 검토하고 병합한 다음, 정리하는 방법을 설명합니다."
 type: docs
 weight: 1
 source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 ---
 
-이 가이드에서는 작업 하나를 두 에이전트에 나누어 맡기고 동시에 진행합니다. 각 에이전트는 자신의 Git worktree에서 작업합니다. worktree는 자체 브랜치가 있는 별도의 폴더이므로, 에이전트가 서로의 파일을 덮어쓰지 않습니다.
+이 가이드에서는 작업 하나를 두 에이전트에 나누어 맡기고 동시에 진행합니다. 각 에이전트는 자신의 Git 워크트리에서 작업합니다. 워크트리는 자체 브랜치가 있는 별도의 폴더이므로, 에이전트가 서로의 파일을 덮어쓰지 않습니다.
 
 예시에서는 웹 서비스의 로그인에 요청 횟수 제한(rate limit)을 추가합니다. Claude Code가 코드를 작성하고, Codex가 문서를 작성합니다.
 
@@ -28,7 +28,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
    Add a rate limit to the login endpoint. Change only src/ and test/. Install the dependencies first. Run npm test, and do not commit.
    ```
 
-   에이전트는 백그라운드에서 시작되고, launcher는 열린 상태로 유지됩니다.
+   에이전트는 백그라운드에서 시작되고, 런처는 열린 상태로 유지됩니다.
 6. **Branch name**에 `rate-limit-docs`를 입력하고, Codex를 선택한 다음, 두 번째 작업을 입력하고 **Send**를 클릭하세요.
 
    ```text
@@ -41,7 +41,7 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 
 1. 각 브랜치를 검토하세요. 방법은 [변경 사항을 검토하고 의견 보내기](/docs/guides/review-a-change/)에서 설명합니다.
 2. 각 에이전트에 작업을 커밋해 달라고 요청하세요.
-3. 메인 checkout에서 터미널 탭을 열고 브랜치를 병합하세요. `npm test`는 프로젝트의 검사 명령으로 바꾸세요.
+3. 메인 체크아웃에서 터미널 탭을 열고 브랜치를 병합하세요. `npm test`는 프로젝트의 검사 명령으로 바꾸세요.
 
    ```sh
    git switch main
@@ -65,11 +65,11 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 
 새 에이전트는 조율 에이전트 아래에 하위 탭으로 열립니다. 조율 에이전트는 새 에이전트의 일상적인 질문에 답하고, 변경 사항을 검토하며, 위험한 작업을 하기 전에 사용자에게 묻습니다.
 
-{{< video-clip src="agent-team" alt="에이전트 하나가 자신의 tile을 그리드로 나누고, 에이전트 세 개를 하위 탭으로 시작합니다. 각 에이전트는 자신의 Git worktree에서 작업합니다. 하위 탭은 사이드바에서 그 에이전트 아래에 표시됩니다. 세 에이전트가 각각 파일을 편집하고, 첫 번째 에이전트가 결과를 보고합니다." caption="에이전트 하나가 다른 에이전트 세 개를 시작하고, 기다린 다음, 결과를 보고합니다." >}}
+{{< video-clip src="agent-team" alt="에이전트 하나가 자신의 타일을 그리드로 나누고, 에이전트 세 개를 하위 탭으로 시작합니다. 각 에이전트는 자신의 Git 워크트리에서 작업합니다. 하위 탭은 사이드바에서 그 에이전트 아래에 표시됩니다. 세 에이전트가 각각 파일을 편집하고, 첫 번째 에이전트가 결과를 보고합니다." caption="에이전트 하나가 다른 에이전트 세 개를 시작하고, 기다린 다음, 결과를 보고합니다." >}}
 
 ## 명령줄에서 {#from-the-command-line}
 
-메인 checkout에서 `main` 브랜치인 상태로 LeapMux의 터미널 탭을 여세요. 그러면 명령이 이 컴퓨터와 이 저장소를 사용합니다.
+메인 체크아웃에서 `main` 브랜치인 상태로 LeapMux의 터미널 탭을 여세요. 그러면 명령이 이 컴퓨터와 이 저장소를 사용합니다.
 
 두 에이전트를 시작하고 ID를 저장하세요.
 
@@ -101,7 +101,7 @@ git merge rate-limit-docs
 npm test
 ```
 
-탭을 닫고, worktree를 브랜치와 함께 제거하세요. `worktree remove`는 병합하지도 푸시하지도 않은 브랜치의 커밋처럼, 다른 곳에 없는 커밋의 삭제를 거부합니다.
+탭을 닫고, 워크트리를 브랜치와 함께 제거하세요. `worktree remove`는 병합하지도 푸시하지도 않은 브랜치의 커밋처럼, 다른 곳에 없는 커밋의 삭제를 거부합니다.
 
 ```sh
 leapmux agent close "$A" "$B" --worktree keep
@@ -113,4 +113,4 @@ leapmux worktree remove branch:rate-limit-docs
 
 - [병합하기 전에 병렬 작업 검증하기](/docs/guides/verify-parallel-work/): `main`을 변경하기 전에 합친 결과를 테스트합니다.
 - [다른 에이전트의 의견 듣기](/docs/guides/second-opinion-review/): 다른 에이전트가 결과를 검토하게 합니다.
-- [Worktree 닫기와 삭제](/docs/workspace/close-and-delete-worktrees/): 작업을 보존하거나 삭제하고, 오래된 worktree를 찾습니다.
+- [워크트리 닫기와 삭제](/docs/workspace/close-and-delete-worktrees/): 작업을 보존하거나 삭제하고, 오래된 워크트리를 찾습니다.
