@@ -60,6 +60,7 @@ describe('browserPrefReset', () => {
     ctx.get().setRevealAfterDownload(false) // default-on opt-out (browser-only)
     ctx.get().setDesktopNotifications(true) // default-off opt-in (browser-only)
     ctx.get().setPreferredExternalAppId('zed') // nullable, own key
+    ctx.get().setDataAtLogOut('delete') // nullable, browser-only
     // A Desktop override too. These rows are hidden outside the desktop app,
     // but "Reset overrides" clears them all the same -- the reset walks the
     // registry rather than the visible rows, so a preference set on a desktop
@@ -72,6 +73,7 @@ describe('browserPrefReset', () => {
     expect(loadBrowserPrefs().directoryPickerShowHidden).toBe(false)
     expect(loadBrowserPrefs().revealAfterDownload).toBe(false)
     expect(loadBrowserPrefs().desktopNotifications).toBe(true)
+    expect(loadBrowserPrefs().dataAtLogOut).toBe('delete')
 
     for (const action of buildBrowserReset(ctx.get()))
       action.reset()
@@ -86,6 +88,7 @@ describe('browserPrefReset', () => {
     expect('directoryPickerShowHidden' in loadBrowserPrefs()).toBe(false)
     expect('revealAfterDownload' in loadBrowserPrefs()).toBe(false)
     expect('desktopNotifications' in loadBrowserPrefs()).toBe(false)
+    expect('dataAtLogOut' in loadBrowserPrefs()).toBe(false)
     expect('trayEnabled' in loadBrowserPrefs()).toBe(false)
     expect('trayOnClose' in loadBrowserPrefs()).toBe(false)
     expect('terminalSeeThrough' in loadBrowserPrefs()).toBe(false)
@@ -100,6 +103,7 @@ describe('browserPrefReset', () => {
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)
     expect(ctx.get().revealAfterDownload()).toBe(true)
     expect(ctx.get().desktopNotifications()).toBe(false)
+    expect(ctx.get().dataAtLogOut()).toBe('ask')
     expect(ctx.get().preferredExternalAppId()).toBeUndefined()
     expect(ctx.get().trayEnabled()).toBe(false)
     expect(ctx.get().trayOnClose()).toBe('tray')

@@ -4,15 +4,14 @@ import { createEffect, Show, useContext } from 'solid-js'
 import { DropdownMenuItemContent, DropdownMenuOpen } from '~/components/common/DropdownMenu'
 import { DEVTOOLS_ATTENTION_DESCRIPTION, DevtoolsAttentionDot } from '~/components/settings/devtools/DevtoolsAttentionDot'
 import { useAuth } from '~/context/AuthContext'
-import { requestDesktopSwitchMode, requestLogoutConfirm } from '~/lib/localStopConfirm'
+import { useLogOut } from '~/hooks/useLogOut'
+import { requestDesktopSwitchMode } from '~/lib/localStopConfirm'
 import { optionalProp } from '~/lib/optionalProp'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { isAutoAuthenticated, isDesktopApp } from '~/lib/systemInfo'
 import { checkDevtoolsAttention, devtoolsAttention } from '~/stores/devtoolsAttention'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { openPreferences, setShowAboutDialog } from './UserMenuState'
-
-let logoutInFlight: Promise<void> | null = null
 
 export const AppAboutMenuItem: Component = () => (
   <button role="menuitem" onClick={() => setShowAboutDialog(true)}>
@@ -25,6 +24,7 @@ export const AppAboutMenuItem: Component = () => (
 export const UserMenuItems: Component = () => {
   const auth = useAuth()
   const navigate = useNavigate()
+  const logOut = useLogOut()
   const open = useContext(DropdownMenuOpen)
   const attention = () => devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0
   createEffect(() => {
@@ -32,21 +32,9 @@ export const UserMenuItems: Component = () => {
       checkDevtoolsAttention(auth.workerTrustScope())
   })
 
-  const handleLogout = () => {
-    if (logoutInFlight)
-      return logoutInFlight
-    const scope = auth.workerTrustScope()
-    const pending = (async () => {
-      const confirmed = await requestLogoutConfirm()
-      if (!confirmed || scope.signal.aborted || auth.workerTrustScope() !== scope)
-        return
-      if (await auth.logout() === 'signed-out' && !auth.user())
-        navigate('/login', { replace: true })
-    })().finally(() => {
-      logoutInFlight = null
-    })
-    logoutInFlight = pending
-    return pending
+  const handleLogOut = async () => {
+    if (await logOut.run() && !auth.user())
+      navigate('/login', { replace: true })
   }
 
   const handleSwitchMode = () => {
@@ -85,8 +73,10 @@ export const UserMenuItems: Component = () => {
         */}
       <Show when={!isAutoAuthenticated()}>
         <hr />
-        <button role="menuitem" class={dangerMenuItem} onClick={() => handleLogout()}>
-          Log Out
+        <button role="menuitem" class={dangerMenuItem} onClick={() => void handleLogOut()}>
+          {logOut.asks()
+            ? 'Log Out…'
+            : 'Log Out'}
         </button>
       </Show>
 

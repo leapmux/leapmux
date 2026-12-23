@@ -1,6 +1,6 @@
 import type { CategoryId, SentinelShape, SettingBinding, SettingControl, SettingScope } from '../types'
 import type { DualPreference, PreferencesState } from '~/context/PreferencesContext'
-import type { UsagePaceMode } from '~/lib/browserPreferences'
+import type { DataAtLogOut, UsagePaceMode } from '~/lib/browserPreferences'
 import { getCapabilities } from '~/api/platformBridge'
 import {
   START_MINIMIZED_MINIMIZED,
@@ -29,7 +29,7 @@ import { createLogger } from '~/lib/logger'
 import { canSeeThroughWindow } from '~/lib/seeThroughWindow'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { isMac } from '~/lib/shortcuts/platform'
-import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
+import { isAutoAuthenticated, isDesktopApp, isSoloMode } from '~/lib/systemInfo'
 import { themeLabel, THEMES } from '~/styles/themes'
 import { browserToggle, CUSTOM_EDITOR_OWNS_ITS_VALUE, dualFontHalf, dualScalar } from './bindings'
 import { requestDesktopNotifications } from './desktopNotifications'
@@ -989,6 +989,37 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.debugLogging),
+  },
+  {
+    id: 'advanced.dataAtLogOut',
+    category: 'advanced',
+    label: 'When you log out',
+    help: 'What LeapMux does with your unsent messages, closed tabs, titles, and usage numbers on this device.',
+    keywords: [
+      'log out',
+      'sign out',
+      'privacy',
+      'shared computer',
+      'delete data',
+      'drafts',
+    ],
+    scope: 'browser',
+    control: {
+      kind: 'enum',
+      options: [
+        { value: 'ask', label: 'Ask' },
+        { value: 'keep', label: 'Keep the data' },
+        { value: 'delete', label: 'Delete the data' },
+      ],
+    },
+    sentinel: 'nullable',
+    // A connection without a sign-in has no Log Out.
+    hidden: () => isAutoAuthenticated(),
+    bind: prefs => ({
+      value: prefs.dataAtLogOut,
+      set: v => prefs.setDataAtLogOut(v as DataAtLogOut),
+    }),
+    resetBrowser: prefs => prefs.setDataAtLogOut('ask'),
   },
   {
     id: 'advanced.keyPins',

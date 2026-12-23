@@ -20,6 +20,14 @@ import CeremonyLayout, { ceremonyConfigFor, ceremonyConfigs } from '~/routes/(ce
 import { deferred, settle } from '~/test-support/async'
 
 const ceremoniesInBrowser = vi.hoisted(() => vi.fn<() => boolean>(() => false))
+// The panel for a signed-in visitor signs out through this, which reads the preferences.
+vi.mock('~/hooks/useLogOut', () => ({
+  useLogOut: () => ({
+    run: async () => false,
+    asks: () => true,
+  }),
+}))
+
 vi.mock('~/lib/hubSite', () => ({
   ceremoniesRunInBrowser: () => ceremoniesInBrowser(),
   hubOrigin: () => 'https://hub.example',

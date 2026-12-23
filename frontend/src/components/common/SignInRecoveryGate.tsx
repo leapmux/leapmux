@@ -92,6 +92,9 @@ export const SignInRecoveryGate: ParentComponent = (props) => {
       : undefined
   }
 
+  // `auth.logout` and not `useLogOut`. Nobody knows here which account the session
+  // belongs to, so there is no stored choice to read and no data to select: the
+  // storage of this page can still point at the account before this one.
   const signOut = () => {
     setSigningOut(true)
     void (async () => {
@@ -120,6 +123,7 @@ export const SignInRecoveryGate: ParentComponent = (props) => {
             <div role="alert" data-testid="signin-recovery">
               <p>You are signed in, but your account could not be loaded.</p>
               <p>{failed().message}</p>
+              <p>If you sign out here, the data of your account stays on this device.</p>
               <button type="button" disabled={signingOut()} onClick={() => void auth.retrySignInRecovery()}>
                 Retry
               </button>

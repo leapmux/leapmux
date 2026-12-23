@@ -30,6 +30,8 @@ import {
 export type EnterKeyMode = 'enter-sends' | 'cmd-enter-sends'
 export type TerminalRendererPreference = 'auto' | 'webgl' | 'canvas'
 export type UsagePaceMode = 'workday' | 'continuous'
+/** What Log Out does with the data of the account in this browser. */
+export type DataAtLogOut = 'ask' | 'keep' | 'delete'
 
 /**
  * Browser-level preferences stored as a single JSON object.
@@ -178,6 +180,12 @@ export interface BrowserPreferences {
    * Default off.
    */
   usageRedactPii?: boolean
+  /**
+   * What Log Out does with the data of the account in this browser. Absent
+   * means that Log Out asks. The deletion keeps this document, so the choice
+   * outlives what it deletes.
+   */
+  dataAtLogOut?: Exclude<DataAtLogOut, 'ask'>
 }
 
 /** Load the consolidated browser preferences. */

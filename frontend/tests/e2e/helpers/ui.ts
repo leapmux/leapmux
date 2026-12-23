@@ -1411,12 +1411,31 @@ export async function openAccountSettings(page: Page) {
   return openSettingsAt(page, 'account')
 }
 
-/**
- * Logout via the app menu (titlebar on desktop, tab-bar "+" menu on mobile).
- */
-export async function logoutViaUI(page: Page) {
+/** What a sign-out answers in the Log Out dialog. Each checkbox is off by default. */
+interface LogOutAnswer {
+  deleteData?: boolean
+  dontAskAgain?: boolean
+}
+
+/** Answer the Log Out dialog, which each control that signs out opens while no choice is stored. */
+export async function confirmLogOut(page: Page, { deleteData = false, dontAskAgain = false }: LogOutAnswer = {}) {
+  const dialog = page.getByRole('dialog', { name: 'Log Out' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByTestId('log-out-delete-data').setChecked(deleteData)
+  await dialog.getByTestId('log-out-remember').setChecked(dontAskAgain)
+  await dialog.getByRole('button', { name: 'Log Out', exact: true }).click()
+}
+
+/** Choose Log Out in the app menu, which is in the titlebar on desktop and in the tab bar on mobile. */
+export async function chooseLogOut(page: Page) {
   await openAppMenu(page)
-  await page.getByText('Log Out').click()
+  await page.getByRole('menuitem', { name: 'Log Out' }).click()
+}
+
+/** Log out through the app menu and the dialog, and wait for the sign-in page. */
+export async function logoutViaUI(page: Page, answer?: LogOutAnswer) {
+  await chooseLogOut(page)
+  await confirmLogOut(page, answer)
   await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
 }
 

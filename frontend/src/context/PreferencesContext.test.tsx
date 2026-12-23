@@ -17,14 +17,14 @@ import {
   SETTING_TURN_END_SOUND_VOLUME_DEFAULT,
 } from '~/generated/contracts/user-settings'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
-import { accountStorageKey, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageRemove, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, deleteAccountData, deliverStorageChangeForTests, KEY_BROWSER_PREFS, KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageRemove, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { buildFontFamily } from '~/lib/fontStack'
 import { clearAccountStateBusForTest, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { applyTheme, DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { goldenAccountSchema } from '~/test-support/accountSchema'
-import { TEST_USER_ID } from '~/test-support/testAccount'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 
 // Mock the user settings API: ListUserSettings returns no values (every
 // account key stays at its default), and the write RPCs succeed with an echo
@@ -1400,6 +1400,28 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
     expect(captureContext().get().enterKeyMode()).toBe('enter-sends')
   })
 
+  it('stores what Log Out does with the data, and stores nothing for a question', () => {
+    const ctx = captureContext()
+    expect(ctx.get().dataAtLogOut()).toBe('ask')
+    for (const choice of ['delete', 'keep'] as const) {
+      ctx.get().setDataAtLogOut(choice)
+      expect(ctx.get().dataAtLogOut()).toBe(choice)
+      expect(localStorageGet(KEY_BROWSER_PREFS)).toEqual({ dataAtLogOut: choice })
+    }
+    ctx.get().setDataAtLogOut('ask')
+    expect(localStorageGet(KEY_BROWSER_PREFS)).toEqual({})
+  })
+
+  it.each([
+    ['delete', 'delete'],
+    ['keep', 'keep'],
+    ['x', 'ask'],
+    [true, 'ask'],
+  ])('reads a stored %j at Log Out as %s', (stored, expected) => {
+    localStorageSet(KEY_BROWSER_PREFS, { dataAtLogOut: stored })
+    expect(captureContext().get().dataAtLogOut()).toBe(expected)
+  })
+
   // Two readers of ONE field must not disagree. `~/lib/terminal` guards it
   // and resolves 'auto'; an unguarded accessor here handed the settings
   // row an enum value absent from its three options.
@@ -2211,6 +2233,24 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(ctx.get().showHiddenMessages()).toBe(true)
     expect(ctx.get().preferredExternalAppId()).toBe('vscode')
     expect(ctx.get().directoryPickerShowHidden()).toBe(false)
+  })
+
+  // Nobody is signed in when the data is deleted. The settings of the device stay
+  // stored, but the sign-in page must not take the theme of the account that left.
+  it('does not seed again when the data of the account is deleted', async () => {
+    localStorageSet(KEY_BROWSER_PREFS, {
+      theme: { name: 'nord', mode: 'dark' },
+    })
+    const ctx = captureContext()
+    await flushMicrotasks()
+    ctx.get().resetForSignOut()
+
+    await deleteAccountData(TEST_ACCOUNT)
+
+    expect(ctx.get().theme()).toEqual(DEFAULT_THEME_VALUE)
+    expect(localStorageGet(KEY_BROWSER_PREFS)).toEqual({
+      theme: { name: 'nord', mode: 'dark' },
+    })
   })
 
   // THE REGRESSION THIS CHANGE EXISTS FOR. The device tier used to be read once,

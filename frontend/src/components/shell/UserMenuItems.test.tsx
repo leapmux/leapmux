@@ -13,9 +13,7 @@ import { UserMenuItems } from './UserMenuItems'
 const {
   beginSwitchMode,
   cancelSwitchMode,
-  inspectLocalBusyWork,
-  localWorkerCap,
-  logout,
+  logOut,
   navigate,
   prompter,
   resolveSwitchModeConfirmation,
@@ -33,9 +31,10 @@ const {
   signedIn: { value: true },
   beginSwitchMode: vi.fn<() => Promise<SwitchModeStartResult>>(),
   cancelSwitchMode: vi.fn<(switchId: number) => Promise<void>>(async () => {}),
-  inspectLocalBusyWork: vi.fn<() => Promise<LocalBusyWork>>(),
-  localWorkerCap: { value: false },
-  logout: vi.fn<() => Promise<'signed-out' | 'unchanged'>>(),
+  logOut: {
+    run: vi.fn<() => Promise<boolean>>(),
+    asks: vi.fn<() => boolean>(),
+  },
   navigate: vi.fn(),
   prompter: vi.fn<(intent: LocalStopPromptIntent, busy: LocalBusyWork) => Promise<boolean>>(),
   resolveSwitchModeConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<number | null>>(),
@@ -60,12 +59,15 @@ const BUSY_WORK: LocalBusyWork = {
 
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
-    logout,
     user: () => signedIn.value
       ? { username: 'admin', isAdmin: false }
       : null,
     workerTrustScope: () => authScope.current,
   }),
+}))
+
+vi.mock('~/hooks/useLogOut', () => ({
+  useLogOut: () => logOut,
 }))
 
 vi.mock('@solidjs/router', () => ({
@@ -91,15 +93,10 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   return {
     ...actual,
     desktopHub: () => null,
-    getCapabilities: () => ({
-      ...actual.getCapabilities(),
-      localWorker: localWorkerCap.value,
-    }),
     platformBridge: {
       ...actual.platformBridge,
       beginSwitchMode,
       cancelSwitchMode,
-      inspectLocalBusyWork,
       resolveSwitchModeConfirmation,
       switchMode,
     },
@@ -122,16 +119,13 @@ beforeEach(() => {
   authScope.current = new AbortController()
   isDesktopApp.value = false
   isAutoAuthenticated.value = false
-  localWorkerCap.value = false
-  logout.mockReset()
   signedIn.value = true
-  logout.mockImplementation(async () => {
+  logOut.asks.mockReset().mockReturnValue(true)
+  logOut.run.mockReset().mockImplementation(async () => {
     signedIn.value = false
-    return 'signed-out'
+    return true
   })
   navigate.mockReset()
-  inspectLocalBusyWork.mockReset()
-  inspectLocalBusyWork.mockResolvedValue({ agents: [], terminals: [] })
   beginSwitchMode.mockReset()
   beginSwitchMode.mockResolvedValue({ kind: 'proceed', switchId: 1 })
   cancelSwitchMode.mockReset()
@@ -190,12 +184,12 @@ describe('UserMenuItems', () => {
   // there would leave them no way to end it.
   it('shows Log out for a session and hides it on a credential-free connection', () => {
     render(() => <UserMenuItems />)
-    expect(screen.getByRole('menuitem', { name: 'Log Out' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Log Out/ })).toBeInTheDocument()
     cleanup()
 
     isAutoAuthenticated.value = true
     render(() => <UserMenuItems />)
-    expect(screen.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Log Out/ })).toBeNull()
   })
 
   it('offers Switch Mode only in the desktop app (return to the launcher)', async () => {
@@ -216,7 +210,7 @@ describe('UserMenuItems', () => {
     isAutoAuthenticated.value = true
     isDesktopApp.value = true
     render(() => <UserMenuItems />)
-    expect(screen.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Log Out/ })).toBeNull()
     expect(screen.getByRole('menuitem', { name: /Switch Mode/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /About LeapMux Desktop/ })).toBeInTheDocument()
   })
@@ -325,72 +319,37 @@ describe('UserMenuItems', () => {
     }
   })
 
-  it('ignores a confirmation after the same account replaces its session scope', async () => {
-    isDesktopApp.value = true
-    localWorkerCap.value = true
-    inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
+  it('says with an ellipsis that Log Out asks a question first', () => {
+    render(() => <UserMenuItems />)
+    expect(screen.getByRole('menuitem', { name: 'Log Out…' })).toBeInTheDocument()
+    cleanup()
+
+    logOut.asks.mockReturnValue(false)
+    render(() => <UserMenuItems />)
+    expect(screen.getByRole('menuitem', { name: 'Log Out' })).toBeInTheDocument()
+  })
+
+  it('goes to the sign-in page after a sign-out, and stays after a cancel', async () => {
+    logOut.run.mockResolvedValueOnce(false)
+    render(() => <UserMenuItems />)
+    const item = screen.getByRole('menuitem', { name: 'Log Out…' })
+    fireEvent.click(item)
+    await settle()
+    expect(logOut.run).toHaveBeenCalledOnce()
+    expect(navigate).not.toHaveBeenCalled()
+
+    fireEvent.click(item)
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/login', { replace: true }))
+  })
+
+  it('keeps the current route when somebody signed in again meanwhile', async () => {
     const pending = deferred<boolean>()
-    prompter.mockReturnValueOnce(pending.promise)
+    logOut.run.mockReturnValueOnce(pending.promise)
     render(() => <UserMenuItems />)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out' }))
-    await vi.waitFor(() => expect(prompter).toHaveBeenCalledOnce())
-    authScope.current.abort()
-    authScope.current = new AbortController()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out…' }))
     pending.resolve(true)
-    await settle()
-    expect(logout).not.toHaveBeenCalled()
-    expect(navigate).not.toHaveBeenCalled()
-  })
-
-  it('keeps the current route when logout ends without clearing the session', async () => {
-    const pending = deferred<'unchanged'>()
-    logout.mockReturnValueOnce(pending.promise)
-    render(() => <UserMenuItems />)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out' }))
-    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
-    authScope.current.abort()
-    authScope.current = new AbortController()
-    pending.resolve('unchanged')
+    signedIn.value = true
     await settle()
     expect(navigate).not.toHaveBeenCalled()
-  })
-
-  it('guards logout with busy-work confirmation in Desktop Distributed mode and suppresses re-entrant clicks', async () => {
-    isDesktopApp.value = true
-    localWorkerCap.value = true
-
-    // (1) Busy work + cancel skips auth.logout().
-    inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
-    prompter.mockResolvedValueOnce(false)
-    render(() => <UserMenuItems />)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out' }))
-    await settle()
-    expect(prompter).toHaveBeenCalledExactlyOnceWith('logout', BUSY_WORK)
-    expect(logout).not.toHaveBeenCalled()
-    expect(navigate).not.toHaveBeenCalled()
-
-    // (2) Re-entrant clicks while confirmation is pending trigger only one prompt and one logout.
-    inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
-    const pendingConfirm = deferred<boolean>()
-    prompter.mockReturnValueOnce(pendingConfirm.promise)
-    const logoutBtn = screen.getByRole('menuitem', { name: 'Log Out' })
-    fireEvent.click(logoutBtn)
-    fireEvent.click(logoutBtn)
-    await settle()
-    expect(inspectLocalBusyWork).toHaveBeenCalledTimes(2)
-    expect(prompter).toHaveBeenCalledTimes(2)
-
-    pendingConfirm.resolve(true)
-    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
-    expect(navigate).toHaveBeenCalledExactlyOnceWith('/login', { replace: true })
-
-    // (3) Idle local Worker skips confirmation and logs out immediately.
-    logout.mockClear()
-    navigate.mockClear()
-    prompter.mockClear()
-    inspectLocalBusyWork.mockResolvedValueOnce({ agents: [], terminals: [] })
-    fireEvent.click(logoutBtn)
-    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
-    expect(prompter).not.toHaveBeenCalled()
   })
 })

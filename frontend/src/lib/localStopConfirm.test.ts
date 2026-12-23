@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { platformBridge } from '~/api/platformBridge'
 import {
   confirmDesktopSwitchMode,
+  inspectBusyWorkOfLocalWorker,
   isLocalBusyWorkEmpty,
   requestDesktopSwitchMode,
-  requestLogoutConfirm,
   requestStopLocalWorkerConfirm,
   setLocalStopPrompter,
 } from './localStopConfirm'
@@ -169,21 +169,30 @@ describe('confirmDesktopSwitchMode', () => {
   })
 })
 
-describe('requestStopLocalWorkerConfirm and requestLogoutConfirm', () => {
-  it('returns true without inspecting when capabilities.localWorker is false', async () => {
+describe('inspectBusyWorkOfLocalWorker', () => {
+  it('answers null without inspecting when this app runs no local Worker', async () => {
     const inspectSpy = vi.spyOn(platformBridge, 'inspectLocalBusyWork')
-    const prompter = vi.fn(async () => false)
-    setLocalStopPrompter(prompter)
-
-    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(true)
-    await expect(requestLogoutConfirm()).resolves.toBe(true)
+    await expect(inspectBusyWorkOfLocalWorker('logout')).resolves.toBeNull()
     expect(inspectSpy).not.toHaveBeenCalled()
-    expect(prompter).not.toHaveBeenCalled()
   })
 
-  it('skips prompting when inspectLocalBusyWork reports empty work and prompts with exact intent when busy', async () => {
+  it('answers the busy work, and null for an idle Worker and for a failed inspection', async () => {
     mockLocalWorkerCap.value = true
-    const inspectSpy = vi.spyOn(platformBridge, 'inspectLocalBusyWork')
+    vi.spyOn(platformBridge, 'inspectLocalBusyWork')
+      .mockResolvedValueOnce(busyWork)
+      .mockResolvedValueOnce(emptyWork)
+      .mockRejectedValueOnce(new Error('ipc timeout'))
+
+    await expect(inspectBusyWorkOfLocalWorker('logout')).resolves.toEqual(busyWork)
+    await expect(inspectBusyWorkOfLocalWorker('logout')).resolves.toBeNull()
+    await expect(inspectBusyWorkOfLocalWorker('logout')).resolves.toBeNull()
+  })
+})
+
+describe('requestStopLocalWorkerConfirm', () => {
+  it('prompts only when the local Worker is busy, and answers what the user chose', async () => {
+    mockLocalWorkerCap.value = true
+    vi.spyOn(platformBridge, 'inspectLocalBusyWork')
       .mockResolvedValueOnce(emptyWork)
       .mockResolvedValueOnce(busyWork)
       .mockResolvedValueOnce(busyWork)
@@ -197,42 +206,33 @@ describe('requestStopLocalWorkerConfirm and requestLogoutConfirm', () => {
 
     await expect(requestStopLocalWorkerConfirm()).resolves.toBe(false)
     expect(prompter).toHaveBeenLastCalledWith('stop-worker', busyWork)
-
-    await expect(requestLogoutConfirm()).resolves.toBe(true)
-    expect(prompter).toHaveBeenLastCalledWith('logout', busyWork)
-    expect(inspectSpy).toHaveBeenCalledTimes(3)
+    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(true)
   })
 
-  it('fails open when inspectLocalBusyWork rejects', async () => {
+  it('goes on when no prompter is registered or the prompter fails', async () => {
     mockLocalWorkerCap.value = true
-    vi.spyOn(platformBridge, 'inspectLocalBusyWork').mockRejectedValueOnce(new Error('ipc timeout'))
-    await expect(requestLogoutConfirm()).resolves.toBe(true)
+    vi.spyOn(platformBridge, 'inspectLocalBusyWork').mockResolvedValue(busyWork)
+    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(true)
+    setLocalStopPrompter(async () => {
+      throw new Error('prompt failed')
+    })
+    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(true)
   })
 
-  it('coalesces concurrent requestStopLocalWorkerConfirm and requestLogoutConfirm calls independently', async () => {
+  it('coalesces concurrent calls', async () => {
     mockLocalWorkerCap.value = true
-    let resolveStopInspect!: (busy: LocalBusyWork) => void
-    let resolveLogoutInspect!: (busy: LocalBusyWork) => void
+    let resolveInspect!: (busy: LocalBusyWork) => void
     const inspectSpy = vi.spyOn(platformBridge, 'inspectLocalBusyWork')
       .mockImplementationOnce(() => new Promise<LocalBusyWork>((resolve) => {
-        resolveStopInspect = resolve
-      }))
-      .mockImplementationOnce(() => new Promise<LocalBusyWork>((resolve) => {
-        resolveLogoutInspect = resolve
+        resolveInspect = resolve
       }))
 
-    const stopA = requestStopLocalWorkerConfirm()
-    const stopB = requestStopLocalWorkerConfirm()
-    expect(stopA).toBe(stopB)
+    const first = requestStopLocalWorkerConfirm()
+    expect(requestStopLocalWorkerConfirm()).toBe(first)
+    expect(inspectSpy).toHaveBeenCalledOnce()
 
-    const logoutA = requestLogoutConfirm()
-    const logoutB = requestLogoutConfirm()
-    expect(logoutA).toBe(logoutB)
-    expect(inspectSpy).toHaveBeenCalledTimes(2)
-
-    resolveStopInspect(emptyWork)
-    resolveLogoutInspect(emptyWork)
-    await expect(Promise.all([stopA, stopB, logoutA, logoutB])).resolves.toEqual([true, true, true, true])
+    resolveInspect(emptyWork)
+    await expect(first).resolves.toBe(true)
   })
 })
 

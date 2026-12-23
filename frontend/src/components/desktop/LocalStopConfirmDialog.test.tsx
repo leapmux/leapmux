@@ -89,7 +89,7 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'Switch Mode Anyway' })).toBeInTheDocument()
   })
 
-  it('renders stop-worker and logout intent titles, leads, and confirm labels', () => {
+  it('renders the stop-worker intent title, lead, and confirm label', () => {
     const singleAgent: LocalBusyWork = {
       agents: [
         {
@@ -114,20 +114,6 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByText('Stopping the local Worker stops work in 1 tab:')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Stopping the local Worker stops it.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Stop Local Worker Anyway' })).toBeInTheDocument()
-    cleanup()
-
-    render(() => (
-      <LocalStopConfirmDialog
-        intent="logout"
-        busyWork={singleAgent}
-        onConfirm={vi.fn()}
-        onCancel={vi.fn()}
-      />
-    ))
-    expect(screen.getByText('Sign Out')).toBeInTheDocument()
-    expect(screen.getByText('Signing out stops work in 1 tab:')).toBeInTheDocument()
-    expect(screen.getByText('This agent is still working. Signing out stops it.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign Out Anyway' })).toBeInTheDocument()
   })
 
   it('requires two clicks to confirm and calls onCancel on cancel', () => {

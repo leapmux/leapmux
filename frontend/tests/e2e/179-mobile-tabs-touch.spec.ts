@@ -686,7 +686,7 @@ test.describe('mobile drawers (phone)', () => {
 
     const menu = page.getByTestId('app-menu')
     await expect(menu.getByRole('menuitem', { name: /Preferences/ })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'Log Out' })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Log Out…' })).toBeVisible()
 
     await menu.getByRole('menuitem', { name: /Preferences/ }).tap()
     await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeVisible()

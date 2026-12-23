@@ -31,7 +31,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { findFreePort, getGlobalState } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
 import { waitForWorkerPin } from './helpers/storage'
-import { expandSidebarSection, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { chooseLogOut, expandSidebarSection, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -1296,21 +1296,21 @@ test.describe('desktop Distributed local worker', () => {
     ])
 
     // 2. Logout prompts before signing out and respects Cancel.
-    await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Log Out' }).click()
-    await expect(confirmDialog).toBeVisible()
-    await expect(confirmDialog.getByRole('heading', { name: 'Sign Out' })).toBeVisible()
-    await expect(confirmDialog).toContainText('Signing out stops work in 2 tabs:')
-    await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
-    await expect(confirmDialog).not.toBeVisible()
+    // One dialog lists the work and asks about the data of the account.
+    const logOutDialog = page.getByRole('dialog', { name: 'Log Out' })
+    await chooseLogOut(page)
+    await expect(logOutDialog).toBeVisible()
+    await expect(logOutDialog).toContainText('Logging out stops work in 2 tabs:')
+    await expect(logOutDialog.getByRole('checkbox', { name: 'Also delete this data from this app' })).not.toBeChecked()
+    await logOutDialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(logOutDialog).not.toBeVisible()
     expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(0)
 
     // 3. Confirmed Logout signs out, surfaces failed reset_local_worker on /login, and retries cleanly.
-    await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Log Out' }).click()
-    await expect(confirmDialog).toBeVisible()
-    const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
-    await expect(confirmBtn).toHaveAccessibleName('Sign Out Anyway')
+    await chooseLogOut(page)
+    await expect(logOutDialog).toBeVisible()
+    const confirmBtn = logOutDialog.getByTestId('log-out-confirm')
+    await expect(confirmBtn).toHaveAccessibleName('Log Out Anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
     await confirmBtn.click()

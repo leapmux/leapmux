@@ -14,7 +14,7 @@ describe('TabBusyDetails', () => {
       { action: 'quit', phrase: 'Quitting' },
       { action: 'switch-mode', phrase: 'Switching mode' },
       { action: 'stop-worker', phrase: 'Stopping the local Worker' },
-      { action: 'logout', phrase: 'Signing out' },
+      { action: 'logout', phrase: 'Logging out' },
     ]
 
     for (const { action, phrase } of cases) {

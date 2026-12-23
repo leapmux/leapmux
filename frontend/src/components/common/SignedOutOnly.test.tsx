@@ -18,9 +18,10 @@ vi.mock('~/lib/systemInfo', async () => {
 // return value re-renders nothing.
 const [userSignal, setUserSignal] = createSignal<{ id: string, username?: string } | null>(null)
 const [loadingSignal, setLoadingSignal] = createSignal(false)
-const mockLogout = vi.fn(async () => {
-  setUserSignal(null)
-})
+const mockLogOut = {
+  run: vi.fn<() => Promise<boolean>>(),
+  asks: vi.fn<() => boolean>(),
+}
 /* eslint-disable solid/reactivity -- these ARE the reactive reads the mocked
    context hands the component; the component under test is what tracks them,
    and the rule cannot see across the vi.mock factory below. */
@@ -41,14 +42,12 @@ vi.mock('~/context/AuthContext', () => ({
     bootstrapError: () => null,
     retryBootstrap: async () => {},
     login: async () => {},
-    logout: mockLogout,
     setAuth: () => {},
   }),
 }))
 
-const mockRequestLogoutConfirm = vi.fn(async () => true)
-vi.mock('~/lib/localStopConfirm', () => ({
-  requestLogoutConfirm: () => mockRequestLogoutConfirm(),
+vi.mock('~/hooks/useLogOut', () => ({
+  useLogOut: () => mockLogOut,
 }))
 
 const assign = vi.fn<(target: string) => void>()
@@ -111,9 +110,11 @@ describe('SignedOutOnly', () => {
     mockLoading.mockReturnValue(false)
     resetSystemInfoMock()
     assign.mockClear()
-    mockLogout.mockClear()
-    mockRequestLogoutConfirm.mockReset()
-    mockRequestLogoutConfirm.mockResolvedValue(true)
+    mockLogOut.asks.mockReset().mockReturnValue(true)
+    mockLogOut.run.mockReset().mockImplementation(async () => {
+      setUserSignal(null)
+      return true
+    })
   })
 
   // THE race the latch exists to remove. Every page under this gate signs
@@ -186,24 +187,33 @@ describe('SignedOutOnly', () => {
     await vi.waitFor(() => {
       expect(screen.getByTestId('credential-form')).toBeInTheDocument()
     })
-    expect(mockRequestLogoutConfirm).toHaveBeenCalledTimes(1)
-    expect(mockLogout).toHaveBeenCalledTimes(1)
+    expect(mockLogOut.run).toHaveBeenCalledTimes(1)
   })
 
-  it('aborts sign-out when logout confirmation is declined', async () => {
-    mockRequestLogoutConfirm.mockResolvedValueOnce(false)
+  it('stays on the panel when the visitor cancels the sign-out', async () => {
+    mockLogOut.run.mockReset().mockResolvedValueOnce(false)
     mockUser.mockReturnValue({ id: 'u-1', username: 'alice' })
     renderGate('/recover-account/complete?token=abc', 'explain')
 
     const button = await screen.findByTestId('signed-out-only-sign-out')
     fireEvent.click(button)
     await vi.waitFor(() => {
-      expect(mockRequestLogoutConfirm).toHaveBeenCalledTimes(1)
+      expect(mockLogOut.run).toHaveBeenCalledTimes(1)
       expect(button).toBeEnabled()
     })
-    expect(mockLogout).not.toHaveBeenCalled()
     expect(screen.getByTestId('signed-out-only-explain')).toBeInTheDocument()
     expect(screen.queryByTestId('credential-form')).not.toBeInTheDocument()
+  })
+
+  it('says with an ellipsis that the sign-out asks a question first', async () => {
+    mockUser.mockReturnValue({ id: 'u-1', username: 'alice' })
+    const { unmount } = renderGate('/recover-account/complete?token=abc', 'explain')
+    expect(await screen.findByRole('button', { name: 'Sign Out and Continue…' })).toBeInTheDocument()
+    unmount()
+
+    mockLogOut.asks.mockReturnValue(false)
+    renderGate('/recover-account/complete?token=abc', 'explain')
+    expect(await screen.findByRole('button', { name: 'Sign Out and Continue' })).toBeInTheDocument()
   })
 
   it('renders the credential form for a visitor who is not signed in', () => {

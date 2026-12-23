@@ -41,13 +41,27 @@ const nativeAuth = vi.hoisted(() => ({
   end: vi.fn(),
   warning: vi.fn(),
 }))
+const toasts = vi.hoisted(() => ({
+  info: vi.fn(),
+  stickyWarn: vi.fn(),
+}))
 vi.mock('~/components/common/Toast', async original => ({
   ...await original<typeof import('~/components/common/Toast')>(),
+  showInfoToast: toasts.info,
+  showStickyWarnToast: toasts.stickyWarn,
   showWarnToast: nativeAuth.warning,
 }))
 vi.mock('~/lib/localStopConfirm', () => ({
   requestDesktopSwitchMode: vi.fn(),
-  requestLogoutConfirm: async () => true,
+}))
+vi.mock('~/hooks/useLogOut', () => ({
+  useLogOut: () => {
+    const auth = useAuth()
+    return {
+      run: async () => await auth.logout() === 'signed-out',
+      asks: () => false,
+    }
+  },
 }))
 const mockLogout = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({})
 vi.mock('~/api/clients', () => ({
@@ -176,7 +190,7 @@ vi.mock('~/api/platformBridge', () => ({
 }))
 
 const mockLoadSystemInfo = vi.fn<() => Promise<void>>(() => Promise.resolve())
-const mockSetArtifactOwner = vi.fn<(account: StorageAccount | null) => Promise<void>>().mockResolvedValue(undefined)
+const mockSetArtifactOwner = vi.fn<(account: StorageAccount | null) => Promise<boolean>>().mockResolvedValue(true)
 vi.mock('~/lib/renderArtifactStore', async importOriginal => ({
   ...await importOriginal<typeof import('~/lib/renderArtifactStore')>(),
   setArtifactOwner: (account: StorageAccount | null) => mockSetArtifactOwner(account),
@@ -202,10 +216,20 @@ vi.mock('~/lib/systemInfo', () => ({
  * account's rows. Unset, the hydration passes straight through.
  */
 let hydrationHold: { entered: () => void, release: Promise<void> } | null = null
+const mockDeleteAccountData = vi.fn<(account: StorageAccount) => Promise<boolean>>()
+/** Reports a deletion as `browserStorage` does when another tab made it. */
+let reportDeletionElsewhere: (account: StorageAccount) => void = () => {}
 vi.mock('~/lib/browserStorage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/browserStorage')>()
   return {
     ...actual,
+    deleteAccountData: (account: StorageAccount) => mockDeleteAccountData(account),
+    onAccountDataDeletedElsewhere: (listener: (account: StorageAccount) => void) => {
+      reportDeletionElsewhere = listener
+      return () => {
+        reportDeletionElsewhere = () => {}
+      }
+    },
     prepareStorageAccount: async (userId: StorageAccount) => {
       const prepared = await actual.prepareStorageAccount(userId)
       const hold = hydrationHold
@@ -2979,6 +3003,166 @@ describe('AuthContext storage namespace', () => {
       stopAccountListener?.()
       dispose()
     }
+  })
+})
+
+describe('AuthContext deletion of the account data', () => {
+  const alice = storageAccountFor(window.location.origin, 'alice')
+  const deletedToast = 'LeapMux deleted the data of your account from this browser.'
+  const notDeletedToast = 'LeapMux could not delete the data of your account from this browser. To try again, sign in and log out once more.'
+
+  function sessionOf(id: string) {
+    return {
+      sessionReport: {
+        user: { id, username: id, isAdmin: false },
+      },
+    }
+  }
+
+  async function bootAs(id: string) {
+    mockGetCurrentUser.mockResolvedValue(sessionOf(id))
+    const { auth } = renderWithAuthCapture()
+    await untilTrue(() => auth().user() !== null)
+    return auth
+  }
+
+  beforeEach(() => {
+    mockDeleteAccountData.mockReset().mockResolvedValue(true)
+    mockSetArtifactOwner.mockReset().mockResolvedValue(true)
+    mockLogout.mockReset().mockResolvedValue({})
+    toasts.info.mockClear()
+    toasts.stickyWarn.mockClear()
+  })
+
+  afterEach(() => {
+    mockLogout.mockReset().mockResolvedValue({})
+  })
+
+  it('deletes nothing in a sign-out that does not ask for it', async () => {
+    const auth = await bootAs('alice')
+    await expect(auth().logout()).resolves.toBe('signed-out')
+    await settle()
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+    expect(toasts.info).not.toHaveBeenCalled()
+  })
+
+  it('deletes nothing when the session expires', async () => {
+    const auth = await bootAs('alice')
+    await expect(sessionErrorInterceptor(async () => {
+      throw new ConnectError('the session expired', Code.Unauthenticated)
+    })({ stream: false } as never)).rejects.toThrow('the session expired')
+    await settle()
+    expect(auth().user()).toBeNull()
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+  })
+
+  it('deletes the data after the account ended, and says so', async () => {
+    const auth = await bootAs('alice')
+    const order: string[] = []
+    auth().onAccountEnd(() => order.push('the end of the account saves the drafts'))
+    mockDeleteAccountData.mockImplementation(async (account) => {
+      order.push(`delete ${account}`)
+      expect(auth().user()).toBeNull()
+      return true
+    })
+
+    await expect(auth().logout({ deleteData: true })).resolves.toBe('signed-out')
+    await settle()
+
+    expect(order).toEqual(['the end of the account saves the drafts', `delete ${alice}`])
+    expect(toasts.info).toHaveBeenCalledExactlyOnceWith(deletedToast)
+    expect(toasts.stickyWarn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'the storage',
+      () => mockDeleteAccountData.mockResolvedValue(false),
+    ],
+    [
+      'the render cache',
+      () => mockSetArtifactOwner.mockResolvedValue(false),
+    ],
+  ])('signs out and tells the user when %s keeps the data', async (_, fail) => {
+    const auth = await bootAs('alice')
+    fail()
+    await expect(auth().logout({ deleteData: true })).resolves.toBe('signed-out')
+    await settle()
+    expect(auth().user()).toBeNull()
+    expect(toasts.stickyWarn).toHaveBeenCalledExactlyOnceWith(notDeletedToast)
+    expect(toasts.info).not.toHaveBeenCalled()
+  })
+
+  it('does not hold the sign-out for a deletion that hangs', async () => {
+    const auth = await bootAs('alice')
+    mockDeleteAccountData.mockReturnValue(new Promise(() => {}))
+    await expect(auth().logout({ deleteData: true })).resolves.toBe('signed-out')
+    expect(auth().user()).toBeNull()
+  })
+
+  it('deletes the data when the Hub is not reachable', async () => {
+    const auth = await bootAs('alice')
+    mockLogout.mockRejectedValueOnce(new ConnectError('offline', Code.Unavailable))
+    await auth().logout({ deleteData: true })
+    expect(mockDeleteAccountData).toHaveBeenCalledExactlyOnceWith(alice)
+  })
+
+  // The Hub ends the session before it answers, so any other request of the page can
+  // meet the ended session first.
+  it('deletes the data when another request ends the account during the sign-out', async () => {
+    const auth = await bootAs('alice')
+    const reply = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(reply.promise)
+    const result = auth().logout({ deleteData: true })
+    await expect(sessionErrorInterceptor(async () => {
+      throw new ConnectError('the session ended', Code.Unauthenticated)
+    })({ stream: false } as never)).rejects.toThrow('the session ended')
+    expect(auth().user()).toBeNull()
+
+    reply.resolve({})
+    await expect(result).resolves.toBe('unchanged')
+    expect(mockDeleteAccountData).toHaveBeenCalledExactlyOnceWith(alice)
+  })
+
+  it('keeps the data of the same account that signed in again during the sign-out', async () => {
+    const auth = await bootAs('alice')
+    const reply = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(reply.promise)
+    const result = auth().logout({ deleteData: true })
+    mockLogin.mockResolvedValueOnce(sessionOf('alice'))
+    await auth().login('alice', 'pw')
+
+    reply.resolve({})
+    await expect(result).resolves.toBe('unchanged')
+    expect(auth().user()?.id).toBe('alice')
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+  })
+
+  it('leaves the render cache to an account that signed in during the sign-out', async () => {
+    const auth = await bootAs('alice')
+    const reply = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(reply.promise)
+    const result = auth().logout({ deleteData: true })
+    mockLogin.mockResolvedValueOnce(sessionOf('bob'))
+    await auth().login('bob', 'pw')
+
+    reply.resolve({})
+    await result
+    expect(mockDeleteAccountData).toHaveBeenCalledExactlyOnceWith(alice)
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(storageAccountFor(window.location.origin, 'bob'))
+    expect(auth().user()?.id).toBe('bob')
+  })
+
+  it('ends the account when another tab deleted its data, and no other account', async () => {
+    const auth = await bootAs('alice')
+    reportDeletionElsewhere(storageAccountFor(window.location.origin, 'bob'))
+    expect(auth().user()?.id).toBe('alice')
+
+    reportDeletionElsewhere(alice)
+    expect(auth().user()).toBeNull()
+    // The other tab deletes the rows and reports the result.
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+    expect(toasts.info).not.toHaveBeenCalled()
   })
 })
 

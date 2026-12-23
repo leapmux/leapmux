@@ -23,26 +23,29 @@ vi.mock('~/api/clients', () => ({
   authClient: {},
 }))
 
-// Solo mode, the desktop app and the solo account's password are the three
-// environment facts these rows read. Control them per test rather than
-// depending on the fabricated defaults -- `isDesktopApp` answers false under
+// Solo mode, the desktop app, the solo account's password, and a connection
+// without a sign-in are the environment facts these rows read. Control them
+// per test rather than depending on the fabricated defaults -- `isDesktopApp` answers false under
 // jsdom, which would hide every Desktop row and make its visibility cases
 // vacuous, and the password is what the Account case moves to prove that the
 // Password row survives either answer.
 const solo = vi.hoisted(() => vi.fn(() => false))
 const desktop = vi.hoisted(() => vi.fn(() => true))
 const soloPassword = vi.hoisted(() => vi.fn(() => false))
+const autoAuthenticated = vi.hoisted(() => vi.fn(() => false))
 vi.mock('~/lib/systemInfo', async importOriginal => ({
   ...(await importOriginal<typeof import('~/lib/systemInfo')>()),
   isSoloMode: () => solo(),
   isDesktopApp: () => desktop(),
   soloPasswordSet: () => soloPassword(),
+  isAutoAuthenticated: () => autoAuthenticated(),
 }))
 
 beforeEach(() => {
   solo.mockReturnValue(false)
   desktop.mockReturnValue(true)
   soloPassword.mockReturnValue(false)
+  autoAuthenticated.mockReturnValue(false)
 })
 
 // The registry is HALF of every account row: the hub's descriptor states
@@ -240,6 +243,32 @@ describe('browserSettings registry', () => {
     expect(hiddenOf('account.sessions')).toBe(false)
     for (const id of neighbours)
       expect(hiddenOf(id), `${id} must stay hidden whatever the password says`).toBe(true)
+  })
+
+  it('offers the choice for Log Out on this device, and only where there is a Log Out', () => {
+    const prefs = makeFakePrefs() as unknown as PreferencesState
+    const row = createBrowserRows(prefs, wire).find(x => x.descriptor.id === 'advanced.dataAtLogOut')!
+    expect(row.descriptor).toMatchObject({
+      category: 'advanced',
+      label: 'When you log out',
+      scope: 'browser',
+      control: {
+        kind: 'enum',
+        options: [
+          { value: 'ask', label: 'Ask' },
+          { value: 'keep', label: 'Keep the data' },
+          { value: 'delete', label: 'Delete the data' },
+        ],
+      },
+    })
+    expect(row.binding.value()).toBe('ask')
+    void row.binding.set('delete')
+    expect(prefs.setDataAtLogOut).toHaveBeenCalledExactlyOnceWith('delete')
+
+    expect(row.descriptor.hidden?.()).toBe(false)
+    // LeapMux Desktop in solo mode, and a solo Hub without a password.
+    autoAuthenticated.mockReturnValue(true)
+    expect(row.descriptor.hidden?.()).toBe(true)
   })
 
   it('derives its descriptors from the same entries (same ids, no duplicates)', () => {
