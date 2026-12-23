@@ -88,6 +88,10 @@ type Page struct {
 	// pendingViewport holds a viewport restoration skipped because a JavaScript
 	// dialog blocked this page; applied asynchronously when the dialog closes.
 	pendingViewport *leapmuxv1.BrowserViewport
+	// metricsOverride is the last Emulation.setDeviceMetricsOverride of this
+	// page. A screenshot restore reapplies it after Chromium drops the
+	// override while showing the scrollbars again.
+	metricsOverride *emulation.SetDeviceMetricsOverrideParams
 	console         *ring[*leapmuxv1.BrowserConsoleEntry]
 	network         *ring[*networkEntry]
 	requests        map[network.RequestID]*networkEntry
@@ -380,7 +384,28 @@ func (p *Page) startSetup(ctx context.Context, viewport *leapmuxv1.BrowserViewpo
 		return mapStopErr(err)
 	}
 	p.applyHistory(&history)
+	p.rememberMetricsOverride(deviceMetrics(viewport))
 	return nil
+}
+
+func (p *Page) rememberMetricsOverride(params *emulation.SetDeviceMetricsOverrideParams) {
+	if params == nil {
+		return
+	}
+	cloned := *params
+	p.s.mu.Lock()
+	p.metricsOverride = &cloned
+	p.s.mu.Unlock()
+}
+
+func (p *Page) currentMetricsOverride() *emulation.SetDeviceMetricsOverrideParams {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	if p.metricsOverride != nil {
+		cloned := *p.metricsOverride
+		return &cloned
+	}
+	return deviceMetrics(p.s.viewport)
 }
 
 // applyFrameTree records the main frame and the frames that exist when the
@@ -908,7 +933,8 @@ func (p *Page) applyPendingViewport() {
 		p.s.mu.Unlock()
 
 		ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
-		err := p.call(ctx, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(target), nil)
+		params := deviceMetrics(target)
+		err := p.call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
 		cancel()
 		if err != nil {
 			if errors.Is(err, errDialogOpen) {
@@ -918,6 +944,7 @@ func (p *Page) applyPendingViewport() {
 			slog.Debug("browser: apply pending viewport restoration", "tab_id", p.s.tabID, "page_id", p.id, "error", err)
 			return
 		}
+		p.rememberMetricsOverride(params)
 
 		p.s.mu.Lock()
 		if p.pendingViewport != nil && proto.Equal(p.pendingViewport, target) {

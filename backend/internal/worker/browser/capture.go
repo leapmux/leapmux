@@ -400,13 +400,16 @@ func (s *Session) CaptureViewportMatrixImages(
 		sanitizedURL := SanitizeProvenanceURL(target.GetUrl())
 		shots := make([]ViewportShot, 0, len(validated))
 		for _, vp := range validated {
-			if resizeErr := p.call(actx, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(vp), nil); resizeErr != nil {
+			params := deviceMetrics(vp)
+			if resizeErr := p.call(actx, emulation.CommandSetDeviceMetricsOverride, params, nil); resizeErr != nil {
 				mayHaveMutated, classified := classifyViewportResizeError(p.id, resizeErr)
 				if mayHaveMutated {
 					mutated = true
+					p.rememberMetricsOverride(params)
 				}
 				return classified
 			}
+			p.rememberMetricsOverride(params)
 			mutated = true
 			pixelWidth := int64(math.Ceil(float64(vp.GetWidth()) * vp.GetDeviceScaleFactor()))
 			shotQuery := &leapmuxv1.BrowserScreenshotQuery{
@@ -485,15 +488,15 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 	show = func() {
 		showCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
 		defer cancel()
-		err := setScrollbarsHidden(showCtx, p.call, false)
+		err := p.restoreScrollbars(showCtx, p.call)
 		if errors.Is(err, errDialogOpen) {
 			// Chromium runs the commands when the dialog closes.
-			go func() { _ = setScrollbarsHidden(p.ctx, p.callDirect, false) }()
+			go func() { _ = p.restoreScrollbars(p.ctx, p.callDirect) }()
 		} else if err != nil {
 			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
 		}
 	}
-	if err := setScrollbarsHidden(ctx, p.call, true); err != nil {
+	if err := hideScrollbarsNow(ctx, p.call); err != nil {
 		// Chromium can run a command whose answer the caller did not wait for.
 		show()
 		return nil, err
@@ -501,11 +504,11 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 	return show, nil
 }
 
-// setScrollbarsHidden hides or shows the scrollbars through call, and lays the
-// page out again. Emulation.setScrollbarsHidden alone changes no layout:
-// Chromium applies it with the next capture beyond the viewport.
-func setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, hidden bool) error {
-	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: hidden}, nil); err != nil {
+// hideScrollbarsNow hides the scrollbars and lays the page out again.
+// Emulation.setScrollbarsHidden alone changes no layout: Chromium applies it
+// with the next capture beyond the viewport.
+func hideScrollbarsNow(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) error {
+	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: true}, nil); err != nil {
 		return err
 	}
 	return call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
@@ -514,6 +517,26 @@ func setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, met
 		Clip:                  &cdppage.Viewport{Width: 1, Height: 1, Scale: 1},
 		CaptureBeyondViewport: ptrconv.Ptr(true),
 	}, nil)
+}
+
+// restoreScrollbars shows the scrollbars and lays the page out with them.
+// Page.captureScreenshot with captureBeyondViewport sets Chromium's
+// hide_scrollbars preference and leaves it set, so a further capture cannot
+// show the scrollbars again. Clearing the device metrics override drops that
+// preference; the page's own override is applied again so the viewport stays.
+func (p *Page) restoreScrollbars(ctx context.Context, call func(ctx context.Context, method string, params, result any) error) error {
+	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: false}, nil); err != nil {
+		return err
+	}
+	if err := call(ctx, emulation.CommandClearDeviceMetricsOverride, nil, nil); err != nil {
+		return err
+	}
+	params := p.currentMetricsOverride()
+	if err := call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
+		return err
+	}
+	p.rememberMetricsOverride(params)
+	return nil
 }
 
 // measureClip is the region of a screenshot in document coordinates, in the

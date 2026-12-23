@@ -282,7 +282,8 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 			break
 		}
 		s.mu.Unlock()
-		if err := next.call(ctx, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(viewport), nil); err != nil {
+		params := deviceMetrics(viewport)
+		if err := next.call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
 			s.mu.Lock()
 			stillOpen := s.readyPageLocked(next.id) == next
 			s.mu.Unlock()
@@ -293,9 +294,11 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 			if mayHaveMutated {
 				// Without a reply, Chromium may have applied the request.
 				appliedPages = append(appliedPages, next)
+				next.rememberMetricsOverride(params)
 			}
 			return s.restoreViewport(ctx, proc, previous, appliedPages, resizeErr)
 		}
+		next.rememberMetricsOverride(params)
 		s.mu.Lock()
 		next.pendingViewport = nil
 		s.mu.Unlock()
@@ -321,7 +324,8 @@ func (s *Session) restoreViewport(ctx context.Context, proc *browserProcess, pre
 		if !stillOpen || hasDialog {
 			continue
 		}
-		if err := p.call(restoreCtx, emulation.CommandSetDeviceMetricsOverride, deviceMetrics(previous), nil); err != nil {
+		params := deviceMetrics(previous)
+		if err := p.call(restoreCtx, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
 			if errors.Is(err, errDialogOpen) {
 				s.mu.Lock()
 				if s.readyPageLocked(p.id) == p && p.proc == proc {
@@ -337,7 +341,9 @@ func (s *Session) restoreViewport(ctx context.Context, proc *browserProcess, pre
 				s.suspendOn(proc, "The browser stopped because its viewport could not be restored.")
 				return errors.Join(updateErr, fmt.Errorf("restore the viewport of page %s: %w", p.id, err))
 			}
+			continue
 		}
+		p.rememberMetricsOverride(params)
 	}
 	return updateErr
 }
