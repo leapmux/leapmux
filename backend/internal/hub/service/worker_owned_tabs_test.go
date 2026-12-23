@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -37,6 +38,8 @@ func newOwnedTabsService(st store.Store) *service.WorkerConnectorService {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           servicetest.CredentialNotices(),
+		Approvals:         servicetest.RegistrationApprovals(),
 	})
 }
 

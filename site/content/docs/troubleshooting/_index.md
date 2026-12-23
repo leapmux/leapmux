@@ -125,6 +125,7 @@ When you added the machine over SSH, run `leapmux ssh list` on a signed-in compu
 | [LeapMux asks you to create the first administrator](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | Is the Hub new? If it is not, the Hub started with an empty data directory. | The server |
 | [The sign-in page has no **Sign Up** link](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | The computer of an administrator |
 | [You cannot use a passkey](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Does the address of the Hub use HTTPS, and does it have a name instead of an IP address? | The app |
+| [Your browser does not offer your passkey](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | Is the passkey on this device, or on another one? | The browser |
 | [A sign-in provider fails, or its button is missing](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | The computer of an administrator |
 | [A command or an app reports `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | The computer that runs the command |
 | [An app reports `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Any signed-in computer |

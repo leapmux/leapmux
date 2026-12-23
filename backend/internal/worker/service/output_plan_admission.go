@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -154,7 +155,7 @@ func holdsPlan(path, plan string) bool {
 	if path == "" || plan == "" {
 		return false
 	}
-	saved, err := os.ReadFile(path)
+	saved, err := regularfile.Read(path, int64(len(plan)))
 	return err == nil && string(saved) == plan
 }
 
@@ -180,7 +181,7 @@ func (h *OutputHandler) commitPlanLocked(operation planOperation, prepared prepa
 		title = row.PlanTitle
 	}
 	if title == row.PlanTitle && row.PlanFilePath != "" {
-		if existing, readErr := os.ReadFile(row.PlanFilePath); readErr == nil && bytes.Equal(existing, prepared.content) {
+		if existing, readErr := regularfile.Read(row.PlanFilePath, int64(len(prepared.content))); readErr == nil && bytes.Equal(existing, prepared.content) {
 			return nil, nil, nil
 		}
 	}

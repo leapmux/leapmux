@@ -37,7 +37,7 @@ func TestCredentialConstructors_RequireHashersOnlyForCredentialCapableStores(t *
 			NewOAuthServerHandler(OAuthServerDeps{Store: st, SessionHasher: hasher, Lifecycle: lifecycle, ServingCtx: context.Background(), Notices: NewCredentialNotices(nil, mail.Renderer{})})
 		}},
 		{"worker connector", "service: NewWorkerConnectorService requires a secret hasher when a store is configured", func(st store.Store, hasher auth.SecretHasher) {
-			NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: st, Hasher: hasher, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+			NewWorkerConnectorService(WorkerConnectorServiceDeps{Store: st, Hasher: hasher, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 		}},
 	} {
 		t.Run(constructor.name, func(t *testing.T) {
@@ -55,10 +55,10 @@ func TestWorkerManagementConstructor_RequiresSecretHasher(t *testing.T) {
 	settings := settingsregistry.NewManager(st)
 	sender := mail.NewDisabledSender()
 	assert.PanicsWithValue(t, "service: NewWorkerManagementService requires a secret hasher", func() {
-		NewWorkerManagementService(st, auth.SecretHasher{}, manager, nil, sender, mail.Renderer{}, settings)
+		NewWorkerManagementService(st, auth.SecretHasher{}, manager, nil, sender, mail.Renderer{}, settings, testRegistrationApprovals())
 	})
 	assert.NotPanics(t, func() {
-		NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), manager, nil, sender, mail.Renderer{}, settings)
+		NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), manager, nil, sender, mail.Renderer{}, settings, testRegistrationApprovals())
 	})
 }
 
@@ -67,7 +67,7 @@ func TestWorkerConnector_StorelessChannelCleanupNeedsNoHasher(t *testing.T) {
 	channels := channelmgr.New(0)
 	channels.RegisterForWorkerConn("owned", "worker", 0, "user", channelmgr.AuthInfo{}, nil)
 	channels.RegisterForWorkerConn("other", "another-worker", 0, "user", channelmgr.AuthInfo{}, nil)
-	connector := NewWorkerConnectorService(WorkerConnectorServiceDeps{ChannelManager: channels, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
+	connector := NewWorkerConnectorService(WorkerConnectorServiceDeps{ChannelManager: channels, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil), Notices: NewCredentialNotices(nil, mail.Renderer{}), Approvals: testRegistrationApprovals()})
 	connector.closeWorkerConnChannels("worker", 0)
 	assert.False(t, channels.Exists("owned"))
 	assert.True(t, channels.Exists("other"))
@@ -75,7 +75,7 @@ func TestWorkerConnector_StorelessChannelCleanupNeedsNoHasher(t *testing.T) {
 
 func TestOAuthServer_MetadataNeedsNeitherStoreNorHasher(t *testing.T) {
 	t.Parallel()
-	handler := NewOAuthServerHandler(OAuthServerDeps{Lifecycle: auth.NewCredentialLifecycleEffects(nil, nil, nil), ServingCtx: context.Background(), Notices: NewCredentialNotices(nil, mail.Renderer{}), HubURL: func() string { return "https://hub.example.test" }})
+	handler := NewOAuthServerHandler(OAuthServerDeps{Lifecycle: auth.NewCredentialLifecycleEffects(nil, nil, nil), ServingCtx: context.Background(), Notices: NewCredentialNotices(nil, mail.Renderer{}), HubURL: func(context.Context) string { return "https://hub.example.test" }})
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 	for _, path := range []string{"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"} {
@@ -118,4 +118,8 @@ func TestWebSocketConstructor_PreservesRegistryDiagnosticBeforeHasherDiagnostic(
 	assert.PanicsWithValue(t, "service: WebSocket handler requires an auth context registry", func() {
 		NewUserEventsHandler(nil, auth.SecretHasher{}, nil, nil, nil, nil, insecureCookies, sendq.NewMaxBytesPoolForTest())
 	})
+}
+
+func testRegistrationApprovals() *RegistrationApprovals {
+	return NewRegistrationApprovals(quartz.NewReal(), func(_ context.Context, userCode string) string { return userCode })
 }

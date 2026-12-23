@@ -8,14 +8,17 @@ package ratelimit
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -72,19 +75,23 @@ const (
 	// transaction whether the relay accepts it or not.
 	//
 	// It counts requests that PROCEEDED -- reached the mint and the send --
-	// in a fixed window (countsProceededRequests on the catalogue entry),
-	// not failures and not admissions. Not failures, because an abuse loop
+	// in a fixed window (spends on the catalogue entry), not failures and
+	// not admissions. Not failures, because an abuse loop
 	// here SUCCEEDS per request: the mint lands, the relay answers, the
 	// failed code clears, so a failures-only window never sees it. Not
 	// admissions, because the legitimate user's first attempt is usually
 	// REFUSED before anything mails: the step-up prompt answers
-	// FailedPrecondition and the transport retries once, a malformed or
-	// unchanged address answers InvalidArgument, and a taken address
-	// answers AlreadyExists -- none of them cost the relay anything, and
-	// the mint cooldown and the per-recipient budget independently cap
-	// every send. Proceeded outcomes only: success, a send the relay
-	// refused (Unavailable), and a mint the cooldown refused
+	// FailedPrecondition and the transport retries once, and a malformed or
+	// unchanged address answers InvalidArgument -- none of them cost the
+	// relay anything, and the mint cooldown and the per-recipient budget
+	// independently cap every send. Proceeded outcomes only: success, a send
+	// the relay refused (Unavailable), and a mint the cooldown refused
 	// (ResourceExhausted) -- the hammering loop hits exactly those.
+	//
+	// An address that another account owns spends the budget like a free one,
+	// because the caller gets the same answer. Only a change that writes the
+	// address at once answers AlreadyExists: an administrator's, or any on a
+	// hub that verifies no address. It mails nothing, so it spends nothing.
 	OpEmailChange Operation = "email_change"
 
 	// OpOAuthAnonymous limits the authorization server's ANONYMOUS endpoints --
@@ -138,9 +145,11 @@ const (
 	//
 	// It counts FAILURES, unlike OpOAuthAnonymous, and the difference is that
 	// a wrong password IS a guess at a secret: an attacker learns something
-	// from each attempt, so each attempt must cost. A success clears the
-	// window, so a person who mistypes twice and then signs in is not held
-	// against their next sign-in.
+	// from each attempt, so each attempt must cost. A success forgives the
+	// failures of the SAME username only, so a person who mistypes twice and then
+	// signs in is not held against their next sign-in. If it cleared the whole
+	// window, anybody with an account could sign in between guesses and so guess
+	// the password of another account without a limit.
 	//
 	// The address is the VERIFIED one, and anonymousBudgetKey states how it is
 	// chosen. A hub that trusts no proxy sees the transport peer, so each
@@ -165,14 +174,50 @@ const (
 	// hashing at request speed. That window is the exact state
 	// `leapmux solo --listen 0.0.0.0:4327` warns about.
 	//
-	// It counts ADMITTED REQUESTS rather than failures, like OpOAuthAnonymous.
-	// The cost here is the hash, not a wrong answer, and the caller CHOOSES
-	// the password rather than guessing one -- so there is no credential
-	// failure to count, and a failures-only window would never fill.
+	// It counts the requests that REACH THE HASH rather than failures. The
+	// cost here is the hash, not a wrong answer, and the caller CHOOSES the
+	// password rather than guessing one -- so there is no credential failure
+	// to count, and a failures-only window would never fill.
 	//
 	// It stays ENFORCED in solo mode, and its settings key stays visible
 	// there, because solo is the only mode that serves this procedure at all.
 	OpSoloPasswordSetup Operation = "solo_password_setup"
+
+	// OpWorkerRegistration limits the machines that ask to register as a Worker with a
+	// code, keyed by CLIENT ADDRESS.
+	//
+	// The caller holds no credential, and each request takes an entry in a list of
+	// limited size until its code expires. Without a limit for each address, one of
+	// them could fill the list, and nobody could register with a code.
+	//
+	// It counts the requests that take an entry, because nothing here is a guess at a
+	// secret.
+	OpWorkerRegistration Operation = "worker_registration"
+
+	// OpWorkerApproval limits the wrong codes that a user enters to approve a Worker.
+	//
+	// The machine that shows a code becomes a Worker of the account that approves it, and
+	// that account can then open a terminal on the machine. So a user who could try many
+	// codes could take over the machine of somebody else while it waits.
+	OpWorkerApproval Operation = "worker_approval"
+
+	// OpCaptcha limits the captcha tokens that reCAPTCHA or Turnstile REFUSES,
+	// keyed by CLIENT ADDRESS.
+	//
+	// Each verification makes the hub send a request to the provider. The caller
+	// needs no account and no valid token for that, so without a limit one address
+	// drives outbound requests, and spends the provider quota of the operator, at
+	// request speed. ALTCHA sends no request, so nothing limits it.
+	//
+	// It counts failures only, so a person who solves the captcha uses up none of
+	// the budget. After the budget is spent, the hub refuses everybody at that
+	// address until the window ends, because only the provider can tell a good
+	// token from a bad one. A success forgives nothing: one solved captcha would
+	// otherwise pay for any number of bad tokens.
+	//
+	// ReserveCaptcha is its one entry point. No procedure routes to it, because
+	// the captcha interceptor verifies before a routed budget admits the request.
+	OpCaptcha Operation = "captcha"
 )
 
 // Limits is one operation's effective budget.
@@ -204,27 +249,24 @@ type LimitValue struct {
 	WindowSeconds int64 `json:"window_seconds,omitempty"`
 }
 
-// opSpec is one catalogue entry: the default budget plus the predicate
-// that classifies a handler error as a countable credential failure. The
-// predicate lives here, not in the interceptor, so a new operation brings
-// its own failure signal with it instead of editing interceptor control
-// flow.
+// opSpec is one catalogue entry: the default budget, and what spends it.
+// Both live here, not in the interceptor, so a new operation brings its own
+// rule with it instead of editing interceptor control flow.
 type opSpec struct {
-	limits              Limits
-	isCredentialFailure func(error) bool
-	// countsProceededRequests counts, in the fixed window, the requests
-	// whose handler outcome says they reached the thing the budget guards.
-	// An operation whose abuse loop succeeds per request needs this: a
-	// failures-only window never sees a caller the handler keeps answering.
-	// Counting happens in complete(), against the handler outcome, so the
-	// refusals that precede the work (elevation prompts, validation,
-	// taken-address checks) spend nothing, and provesCredential stays false
-	// for every such operation so a success never resets the window.
-	countsProceededRequests bool
-	// proceedsToBudget classifies a NON-NIL handler error as one that
-	// reached the thing the budget guards (nil always counts -- a success
-	// proceeded). It is required when countsProceededRequests is set.
-	proceedsToBudget func(error) bool
+	limits Limits
+	// spends reports whether a request whose handler returned err spends one
+	// unit of the budget. A nil err is a success, and it spends the budget of
+	// an operation whose abuse loop SUCCEEDS per request: a failures-only
+	// window never sees such a caller.
+	//
+	// complete() asks it for the outcome of the handler, so a refusal that
+	// precedes the work, such as the elevation prompt or a validation error,
+	// can spend nothing. It is nil for an operation that never reaches
+	// complete(), because no procedure routes to it.
+	spends func(err error) bool
+	// unit is what the budget counts, in the words of the settings summary. An
+	// operator who tunes the key must know which quantity the numbers raise.
+	unit string
 	// keyByAddress budgets the caller's ADDRESS rather than its user.
 	//
 	// It is for the operations an UNAUTHENTICATED caller drives, where there
@@ -258,9 +300,10 @@ type opSpec struct {
 var defaults = map[Operation]opSpec{
 	OpElevation: {
 		limits: Limits{MaxAttempts: 5, WindowSeconds: 900},
+		unit:   "failed attempts",
 		// One user, and elevation is keyed by that user.
 		hiddenInSolo: true,
-		isCredentialFailure: func(err error) bool {
+		spends: func(err error) bool {
 			// The two factors a user may present to elevate share one
 			// budget, so an attacker cannot double their attempts by
 			// alternating between the password and the passkey path.
@@ -273,19 +316,17 @@ var defaults = map[Operation]opSpec{
 		// validation miss cost them nothing; a loop is capped at six
 		// mail-driving attempts a quarter hour instead of request speed.
 		limits: Limits{MaxAttempts: 6, WindowSeconds: 900},
-		// No error here is a credential guess, and the proceeded requests
-		// carry their own counting, so nothing lands in a failure window.
-		isCredentialFailure:     func(error) bool { return false },
-		countsProceededRequests: true,
+		unit:   "mail-driving requests",
 		// Proceeded outcomes: the send landed (nil), the relay or the mint
 		// failed after the request reached them (Unavailable), or the mint
 		// cooldown refused (ResourceExhausted) -- the hammering loop's own
 		// shape. FailedPrecondition (elevation prompt), InvalidArgument
-		// (malformed or unchanged address) and AlreadyExists (taken
-		// address) all answer before anything mails, so they spend nothing.
-		proceedsToBudget: func(err error) bool {
+		// (malformed or unchanged address) and AlreadyExists (a taken address,
+		// where the change needs no verification) all answer without a mail, so
+		// they spend nothing.
+		spends: func(err error) bool {
 			code := connect.CodeOf(err)
-			return code == connect.CodeUnavailable || code == connect.CodeResourceExhausted
+			return err == nil || code == connect.CodeUnavailable || code == connect.CodeResourceExhausted
 		},
 		// Solo refuses email changes outright (rejectSolo), so the key is
 		// inert there.
@@ -295,9 +336,9 @@ var defaults = map[Operation]opSpec{
 		// 600 in ten minutes: five device-code polls' worth of headroom on one
 		// shared address, and still a hard ceiling on a loop.
 		limits: Limits{MaxAttempts: 600, WindowSeconds: 600},
-		// Nothing here presents a secret the caller had to guess, so no error
-		// counts against the failure window. See OpOAuthAnonymous.
-		isCredentialFailure: func(error) bool { return false },
+		// allowWindowed counts each request that it admits, so no outcome of a
+		// handler spends anything. See OpOAuthAnonymous.
+		unit: "admitted requests",
 		// A solo hub authorizes apps like any other -- the solo rung yields to
 		// a presented bearer -- and these endpoints are anonymous there too.
 		hiddenInSolo: false,
@@ -308,12 +349,13 @@ var defaults = map[Operation]opSpec{
 		// forty guesses an hour against one address, which no password worth
 		// the name yields to.
 		limits: Limits{MaxAttempts: 10, WindowSeconds: 900},
+		unit:   "failed attempts",
 		// Login answers Unauthenticated for a wrong password and for nothing
 		// else -- an unknown user gets the same reply, deliberately, so the
 		// form cannot be used to learn which names exist. Every other failure
 		// it can produce (a captcha refusal, an unreachable store) carries a
 		// different code and must not consume the window.
-		isCredentialFailure: func(err error) bool {
+		spends: func(err error) bool {
 			return connect.CodeOf(err) == connect.CodeUnauthenticated
 		},
 		// Keyed by address, so it stays administrable on a solo hub -- which
@@ -325,6 +367,36 @@ var defaults = map[Operation]opSpec{
 		// pour user IDs and addresses into the same window.
 		keyByAddress: true,
 	},
+	OpCaptcha: {
+		// Twenty in fifteen minutes. An expired token makes a person fail once or
+		// twice, and several people can share one address.
+		limits: Limits{MaxAttempts: 20, WindowSeconds: 900},
+		// The caller of ReserveCaptcha reports each refusal, so no outcome of a
+		// handler spends anything.
+		unit:         "captchas refused by reCAPTCHA v3 or Turnstile",
+		keyByAddress: true,
+		// A solo hub has no captcha.
+		hiddenInSolo: true,
+	},
+	OpWorkerApproval: {
+		// Ten typing errors are enough for a person. A guess hits one waiting machine
+		// with a probability of about one in 900 million.
+		limits: Limits{MaxAttempts: 10, WindowSeconds: 900},
+		unit:   "wrong codes",
+		spends: func(err error) bool { return errors.Is(err, auth.ErrNoSuchRegistrationCode) },
+		// One user, and nobody else whose machine they could take over.
+		hiddenInSolo: true,
+	},
+	OpWorkerRegistration: {
+		// Thirty in ten minutes, the life of a code. A person registers one machine at
+		// a time, and a script that sets up many machines behind one address uses
+		// registration keys, which do not pass here.
+		limits: Limits{MaxAttempts: 30, WindowSeconds: 600},
+		unit:   "admitted requests",
+		// A refused request takes no entry in the list.
+		spends:       func(err error) bool { return err == nil },
+		keyByAddress: true,
+	},
 	OpSoloPasswordSetup: {
 		// Ten in fifteen minutes. An operator sets the first password once,
 		// and a mistyped confirmation costs nothing here, because the
@@ -332,12 +404,11 @@ var defaults = map[Operation]opSpec{
 		// for a reload and a retry; it caps an attacker at forty Argon2
 		// hashes an hour from one address instead of request speed.
 		limits: Limits{MaxAttempts: 10, WindowSeconds: 900},
-		// Nothing here verifies a secret. The caller CHOOSES the password,
-		// so no answer can be wrong and no failure window would ever fill.
-		isCredentialFailure: func(error) bool { return false },
 		// Counts every request that REACHED the hash, because the hash is
-		// what costs.
-		countsProceededRequests: true,
+		// what costs. Nothing here verifies a secret: the caller CHOOSES the
+		// password, so no answer can be wrong and a count of the failures would
+		// never grow.
+		unit: "attempts that reach the password hash",
 		// The refusals that land BEFORE the hash cost nothing, and they must
 		// not consume the window: FailedPrecondition is "not a solo hub" and
 		// "the account already has a password", InvalidArgument is a password
@@ -346,7 +417,7 @@ var defaults = map[Operation]opSpec{
 		// operator would meet a refusal on the one screen the hub offers
 		// them. Everything else -- a success, or a failure from the hash or
 		// the transaction -- paid the cost and counts.
-		proceedsToBudget: func(err error) bool {
+		spends: func(err error) bool {
 			code := connect.CodeOf(err)
 			return code != connect.CodeFailedPrecondition && code != connect.CodeInvalidArgument
 		},
@@ -365,19 +436,6 @@ var defaults = map[Operation]opSpec{
 var limitKeys = func() map[Operation]*settings.Key[LimitValue] {
 	keys := make(map[Operation]*settings.Key[LimitValue], len(defaults))
 	for op, spec := range defaults {
-		// The summary states what one unit of the budget is, because the
-		// three counting modes size different quantities: a failures window
-		// counts refused credential guesses, an admitted-request window
-		// (OpOAuthAnonymous, through allowWindowed on the HTTP path) counts
-		// every request the limiter admits, and OpEmailChange counts the
-		// requests that reached the mail machinery. An operator tuning a
-		// key must know which quantity the knobs raise.
-		countedQuantity := "failed attempts"
-		if spec.countsProceededRequests {
-			countedQuantity = "mail-driving requests"
-		} else if op == OpOAuthAnonymous {
-			countedQuantity = "admitted requests"
-		}
 		keys[op] = settings.NewKey[LimitValue](SettingKeyPrefix + string(op)).
 			WithDefault(LimitValue{
 				Enabled:       true,
@@ -390,7 +448,7 @@ var limitKeys = func() map[Operation]*settings.Key[LimitValue] {
 			WithUI(settings.UIMeta{
 				Category:     "rate-limits",
 				Title:        "Rate limit - " + string(op),
-				Summary:      fmt.Sprintf("rate limit for %s (%s per window)", op, countedQuantity),
+				Summary:      fmt.Sprintf("rate limit for %s (%s per window)", op, spec.unit),
 				HiddenInSolo: spec.hiddenInSolo,
 				Fields: []settings.Field{
 					{Name: "enabled", Label: "Enabled", Kind: settings.FieldBool},
@@ -454,6 +512,29 @@ type procedureSpec struct {
 	// provesCredential is true only when a success means the caller
 	// presented the secret the operation's failure window counts.
 	provesCredential bool
+	// slotOnly exempts the procedure from a SPENT window. It still takes an
+	// in-flight slot.
+	//
+	// It is for a procedure that shares an operation with others and gives no
+	// answer that the window counts: the guesses of an attacker elsewhere must
+	// not deny it to the owner of the account. A route that does not state it
+	// obeys the window, so a new route cannot escape the limit by omission.
+	slotOnly bool
+	// subject returns what the caller claims to be, such as a username. A
+	// success forgives the failures of its own subject only. Nil means that the
+	// budget key already identifies the caller, as for a signed-in user.
+	subject func(msg any) string
+}
+
+// loginSubject is the username that a sign-in claims, as a digest: the caller
+// chooses the length of a username, and the window holds each one until it ends.
+func loginSubject(msg any) string {
+	req, ok := msg.(*leapmuxv1.LoginRequest)
+	if !ok {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(req.GetUsername()))))
+	return string(digest[:])
 }
 
 // procedureOperations routes ConnectRPC procedures to their operations.
@@ -470,28 +551,37 @@ var procedureOperations = map[string]procedureSpec{
 	// options for the caller's own session and succeeds for any account
 	// that holds a passkey. It is routed for the ceremony write it performs,
 	// never for the budget.
-	leapmuxv1connect.UserServiceBeginPasskeyElevationProcedure: {op: OpElevation},
+	leapmuxv1connect.UserServiceBeginPasskeyElevationProcedure: {op: OpElevation, slotOnly: true},
 	// The mutations an elevation admits. None verifies a secret -- an
 	// un-elevated caller is refused with FailedPrecondition, which is not a
 	// guess -- so none counts and none clears. They are routed for the
 	// Argon2 hash and the ceremony write they run.
-	leapmuxv1connect.UserServiceChangePasswordProcedure:            {op: OpElevation},
-	leapmuxv1connect.UserServiceBeginPasskeyRegistrationProcedure:  {op: OpElevation},
-	leapmuxv1connect.UserServiceFinishPasskeyRegistrationProcedure: {op: OpElevation},
-	leapmuxv1connect.UserServiceRenamePasskeyProcedure:             {op: OpElevation},
-	leapmuxv1connect.UserServiceDeletePasskeyProcedure:             {op: OpElevation},
-	leapmuxv1connect.UserServiceDeactivatePasskeyAuthProcedure:     {op: OpElevation},
+	leapmuxv1connect.UserServiceChangePasswordProcedure:            {op: OpElevation, slotOnly: true},
+	leapmuxv1connect.UserServiceBeginPasskeyRegistrationProcedure:  {op: OpElevation, slotOnly: true},
+	leapmuxv1connect.UserServiceFinishPasskeyRegistrationProcedure: {op: OpElevation, slotOnly: true},
+	leapmuxv1connect.UserServiceRenamePasskeyProcedure:             {op: OpElevation, slotOnly: true},
+	leapmuxv1connect.UserServiceDeletePasskeyProcedure:             {op: OpElevation, slotOnly: true},
+	leapmuxv1connect.UserServiceDeactivatePasskeyAuthProcedure:     {op: OpElevation, slotOnly: true},
 	// The mail RPC with no captcha and no secret to guess: it takes its
-	// budget from OpEmailChange, which counts every admitted request. See
-	// that operation's catalogue entry for why failures would not do.
+	// budget from OpEmailChange, which counts every request that reaches the
+	// mail. See that operation's catalogue entry for why failures would not do.
 	leapmuxv1connect.UserServiceRequestEmailChangeProcedure: {op: OpEmailChange},
 	// The one UNAUTHENTICATED procedure with a secret to guess. Keyed by
-	// address, counted on failure, cleared on success; see OpLoginAnonymous.
-	leapmuxv1connect.AuthServiceLoginProcedure: {op: OpLoginAnonymous, provesCredential: true},
+	// address, counted on failure, and forgiven for one username on its
+	// success; see OpLoginAnonymous.
+	leapmuxv1connect.AuthServiceLoginProcedure: {op: OpLoginAnonymous, provesCredential: true, subject: loginSubject},
 	// The other UNAUTHENTICATED procedure that runs an Argon2 hash. It proves
 	// no credential -- the caller chooses the password rather than guessing
-	// one -- so it counts admitted requests instead. See OpSoloPasswordSetup.
+	// one -- so it counts the requests that reach the hash. See
+	// OpSoloPasswordSetup.
 	leapmuxv1connect.AuthServiceSetInitialSoloPasswordProcedure: {op: OpSoloPasswordSetup},
+	// The three that look a code up. None forgives a wrong code: a caller knows the
+	// code of their own machine, and could use it to clear their guesses.
+	leapmuxv1connect.WorkerManagementServiceGetRegistrationApprovalProcedure: {op: OpWorkerApproval},
+	leapmuxv1connect.WorkerManagementServiceApproveRegistrationProcedure:     {op: OpWorkerApproval},
+	leapmuxv1connect.WorkerManagementServiceDenyRegistrationProcedure:        {op: OpWorkerApproval},
+	// Anonymous, and it takes memory until the code expires. See OpWorkerRegistration.
+	leapmuxv1connect.WorkerConnectorServiceRequestRegistrationApprovalProcedure: {op: OpWorkerRegistration},
 }
 
 // effectiveLimit is the resolved per-operation policy.
@@ -526,8 +616,8 @@ type windowKey struct {
 }
 
 // errHandlerPanicked marks an attempt whose handler panicked below the
-// interceptor. It is not a credential failure, so complete() releases the
-// reservation without counting it.
+// interceptor. It is no wrong answer, so an operation that counts those does not
+// count it. OpSoloPasswordSetup does, because the panic can follow the hash.
 var errHandlerPanicked = errors.New("handler panicked")
 
 // NewManager creates a rate-limit manager over the shared settings
@@ -553,22 +643,23 @@ func NewManager(set *settings.Manager) *Manager {
 // reservation and records the result under the policy that admitted the
 // attempt — never a policy a cache refresh swapped in mid-flight.
 type attempt struct {
-	op        Operation
-	userID    string
-	window    int64 // effective window seconds at admission
-	countable bool  // the effective policy had the limit enabled
+	op     Operation
+	userID string
+	window int64 // effective window seconds at admission
 	// provesCredential carries the routed procedure's own answer to "does a
 	// success here mean the caller presented the secret". complete() resets
 	// the failure window only for those, so a procedure that verifies
 	// nothing cannot clear an attacker's accumulated failures. The attempt
 	// carries it rather than complete() reading it again, for the same
-	// reason window and countable do: the attempt records the policy that
-	// admitted it.
+	// reason window does: the attempt records the policy that admitted it.
 	provesCredential bool
+	// subject is the claimed identity that the failures of this attempt belong
+	// to; see procedureSpec.subject.
+	subject string
 	// reserved is true only when allow() counted this attempt against the
 	// in-flight budget. A denial, or an admission under a disabled policy,
-	// makes no reservation, so complete() on such an attempt releases
-	// nothing — it cannot consume a slot a different attempt holds.
+	// makes no reservation, so complete() on such an attempt releases nothing
+	// and records nothing — it cannot consume a slot a different attempt holds.
 	reserved bool
 }
 
@@ -589,7 +680,6 @@ func (m *Manager) allow(ctx context.Context, spec procedureSpec, userID string) 
 		op:               op,
 		userID:           userID,
 		window:           limit.limits.WindowSeconds,
-		countable:        limit.enabled,
 		provesCredential: spec.provesCredential,
 	}
 	if !limit.enabled {
@@ -602,27 +692,24 @@ func (m *Manager) allow(ctx context.Context, spec procedureSpec, userID string) 
 	m.windows.Sweep(now)
 	key := windowKey{op, userID}
 	w := m.windows.Get(key, now)
-	// Recorded outcomes deny only the procedures whose budget they spent.
+	// A spent window denies every procedure that does not state slotOnly.
 	//
-	// One operation covers every path that can present a wrong secret, so
-	// that an attacker cannot alternate between the password and the passkey
-	// to double its guess budget. But the same key also routes the seven
-	// mutations an elevation ADMITS, and those verify nothing: an
-	// un-elevated caller is refused with FailedPrecondition, which is not a
-	// guess. Denying them on the failure count handed an attacker the
-	// account owner's whole remedy surface -- five wrong passwords locked
-	// the owner out of passkey elevation, passkey management and the
-	// password change for the window, renewably. The seven already require
-	// an elevation the guesser does not hold, so admitting them widens
-	// nothing. The proceeded-request window (email change) reads the same
-	// way: only an outcome that reached the mail machinery spent it.
+	// OpElevation covers every path that can present a wrong secret, so that an
+	// attacker cannot alternate between the password and the passkey to double
+	// its guess budget. But the same key also routes seven procedures that give
+	// no answer to guess: the Begin stage of the passkey elevation, and six
+	// mutations that an elevation admits. Denying them on the failure count
+	// handed an attacker the account owner's whole remedy surface -- five wrong
+	// passwords locked the owner out of passkey elevation, passkey management
+	// and the password change for the window, renewably. Admitting them widens
+	// nothing: the Begin stage reveals nothing that a guess could use, and the
+	// six mutations require an elevation the guesser does not hold.
 	//
 	// The IN-FLIGHT reservation stays unconditional. Every routed procedure
 	// runs an Argon2 hash or a ceremony write, and that cost is what the
 	// concurrent cap protects, whatever the procedure proves.
 	var spent int64
-	readsSpentWindow := spec.provesCredential || defaults[op].countsProceededRequests
-	if readsSpentWindow && w != nil {
+	if !spec.slotOnly && w != nil {
 		spent = w.Count
 	}
 	if spent >= limit.limits.MaxAttempts {
@@ -681,20 +768,28 @@ func (m *Manager) allowWindowed(ctx context.Context, op Operation, userID string
 }
 
 // complete closes the reservation allow() made and records the handler's
-// outcome: a success on a procedure that PROVES the credential resets the
-// window (the user just showed they know the secret, so the accumulated
-// failures were irrelevant), a countable credential failure extends it, and any
-// other error keeps it untouched. An attempt without a reservation (denied,
-// or admitted under a disabled policy) releases nothing.
+// outcome: the catalogue entry of the operation decides whether it spends the
+// budget, and a success on a procedure that PROVES the credential forgives the
+// failures of its subject, because the user just showed they know the secret.
 //
-// The reset is restricted to a proving procedure, and the restriction is
+// The forgiveness is restricted to a proving procedure, and the restriction is
 // the guard rather than a refinement. Every routed procedure takes a slot,
 // so most of them succeed without verifying anything: an unrestricted reset
 // would let a caller clear its own failure count by calling one of those
 // between guesses, and the cap on the hub's only credential-guess surface
 // would be unlimited. See procedureSpec.
 func (m *Manager) complete(a *attempt, handlerErr error) {
-	if a == nil || !a.reserved {
+	if a == nil {
+		return
+	}
+	m.settle(a, defaults[a.op].spends(handlerErr), handlerErr == nil && a.provesCredential)
+}
+
+// settle releases the reservation of a. It then forgives the failures of its
+// subject, or spends one unit of the budget, or does neither. An attempt without
+// a reservation (denied, or admitted under a disabled policy) changes nothing.
+func (m *Manager) settle(a *attempt, spent, forgiven bool) {
+	if !a.reserved {
 		return
 	}
 	now := m.now()
@@ -706,35 +801,17 @@ func (m *Manager) complete(a *attempt, handlerErr error) {
 	} else {
 		m.inFlight[key] = n - 1
 	}
-	// A proceeded-request budget spends on the outcomes that reached the
-	// thing it guards: success always proceeded, and the catalogue's
-	// predicate classifies the failures that did. Refusals that answer
-	// before the work -- the elevation prompt, validation, a taken
-	// address -- spend nothing, so a step-up retry costs the caller one
-	// slot, not two.
-	if spec, known := defaults[a.op]; a.countable && known && spec.countsProceededRequests {
-		if handlerErr == nil || spec.proceedsToBudget(handlerErr) {
-			// Fixed window anchored at the first proceeded request:
-			// self-expires one window later through the sweep.
-			m.windows.Anchor(key, now, time.Duration(a.window)*time.Second).Count++
-		}
-	}
-	if handlerErr == nil {
-		if a.provesCredential {
+	if w := m.windows.Get(key, now); forgiven && w != nil {
+		w.DropPart(a.subject)
+		if w.Count == 0 {
 			m.windows.Delete(key)
 		}
-		return
 	}
-	if !a.countable {
-		return
+	if spent {
+		// Fixed window anchored at the first unit: a burst of N units trips the
+		// limit, and the counter self-expires one window later through the sweep.
+		m.windows.Anchor(key, now, time.Duration(a.window)*time.Second).AddPart(a.subject)
 	}
-	spec, known := defaults[a.op]
-	if !known || !spec.isCredentialFailure(handlerErr) {
-		return
-	}
-	// Fixed window anchored at the first failure: a burst of N failures
-	// trips the limit, and the counter self-expires one window later.
-	m.windows.Anchor(key, now, time.Duration(a.window)*time.Second).Count++
 }
 
 // resolve returns the operation's effective policy from the shared
@@ -777,9 +854,9 @@ func NewInterceptor(m *Manager) connect.ServerInterceptor {
 			limited := &rateLimitStream{ServerStream: stream, ctx: ctx, manager: m, operation: op, budgetKey: budgetKey}
 
 			// A panicking handler must not leak the reservation: complete
-			// runs on the unwind with a non-countable error (the panic is
-			// not a credential failure), and the panic continues up to
-			// net/http's per-connection recover exactly as before.
+			// runs on the unwind with errHandlerPanicked, and the panic
+			// continues up to net/http's per-connection recover exactly as
+			// before.
 			var handlerErr error
 			func() {
 				defer func() {
@@ -829,11 +906,13 @@ func (s *rateLimitStream) Receive(msg any) error {
 		// enforced lockout (both surface as ResourceExhausted
 		// otherwise). The handler would likely fail on the same
 		// store anyway.
-		s.admissionErr = connect.Errorf(connect.CodeUnavailable, "rate limit unavailable, try again")
+		s.admissionErr = errLimitUnavailable()
 	case !allowed:
-		s.admissionErr = connect.Errorf(connect.CodeResourceExhausted,
-			"too many attempts; try again in %s", formatWindow(retryAfter))
+		s.admissionErr = tooManyAttempts(retryAfter)
 	default:
+		if s.operation.subject != nil {
+			att.subject = s.operation.subject(msg)
+		}
 		s.attempt = att
 	}
 	return s.admissionErr
@@ -871,6 +950,28 @@ func budgetKeyFor(ctx context.Context, m *Manager, spec procedureSpec) (string, 
 		return "", false
 	}
 	return user.ID.String(), true
+}
+
+func tooManyAttempts(retryAfter time.Duration) error {
+	return connect.Errorf(connect.CodeResourceExhausted, "too many attempts; try again in %s", formatWindow(retryAfter))
+}
+
+func errLimitUnavailable() error {
+	return connect.Errorf(connect.CodeUnavailable, "rate limit unavailable, try again")
+}
+
+// ReserveCaptcha admits one captcha verification of the caller's address, or
+// returns the error that answers the request. The caller must report the outcome
+// to done, which releases the reservation. See OpCaptcha.
+func (m *Manager) ReserveCaptcha(ctx context.Context) (done func(failed bool), err error) {
+	att, allowed, retryAfter, err := m.allow(ctx, procedureSpec{op: OpCaptcha}, anonymousBudgetKey(ctx))
+	if err != nil {
+		return nil, errLimitUnavailable()
+	}
+	if !allowed {
+		return nil, tooManyAttempts(retryAfter)
+	}
+	return func(failed bool) { m.settle(att, failed, false) }, nil
 }
 
 // formatWindow renders a retry window in whole seconds, minimum one.

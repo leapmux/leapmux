@@ -49,15 +49,6 @@ const (
 	// RefreshWorkTimeout limits detached singleflight work after the request
 	// that became the leader disconnects.
 	RefreshWorkTimeout = 15 * time.Second
-	// CredentialNoticeTimeout limits the detached "an app credential was
-	// issued" mail send. The send runs outside the token response path, and
-	// shutdown joins it under CredentialNoticeJoinTimeout. Its own deadline
-	// prevents an unresponsive relay from keeping the send alive indefinitely.
-	CredentialNoticeTimeout = 30 * time.Second
-	// CredentialNoticeJoinTimeout limits how long a shutdown waits for the
-	// detached notice sends: the send budget plus a margin, so one full SMTP
-	// exchange fits.
-	CredentialNoticeJoinTimeout = CredentialNoticeTimeout + 2*time.Second
 	// elevatePath is the SPA route that runs a step-up ceremony and returns
 	// the browser to where it came from.
 	elevatePath = "/elevate"
@@ -115,9 +106,9 @@ type OAuthServerDeps struct {
 	// safe reading for a handler wired without it: it widens nothing, because
 	// the prefixed name is still tried first.
 	Settings *settings.Manager
-	// HubURL builds the device-code verification URLs and the metadata
-	// documents' issuer.
-	HubURL func() string
+	// HubURL is the address of the hub for the client of one request. It builds the
+	// device-code verification URLs and the issuer of the metadata documents.
+	HubURL func(ctx context.Context) string
 	// Limiter throttles the authorization server's ANONYMOUS endpoints -- every
 	// route mounted through anonymousLeg: device authorization, the token
 	// exchange, revocation, dynamic registration, step-up, and the app icons.
@@ -154,7 +145,7 @@ type OAuthServerHandler struct {
 	soloGate      *auth.SoloGate
 	lifecycle     *auth.CredentialLifecycleEffects
 	broadcaster   syncbus.SyncBroadcaster
-	hubURL        func() string
+	hubURL        func(ctx context.Context) string
 	notices       *CredentialNotices
 	// servingCtx is the hub's lifetime, canceled just before the store
 	// closes; see OAuthServerDeps.ServingCtx.
@@ -391,6 +382,10 @@ func gateModeFor(r *http.Request) gateMode {
 	return gateRefuse
 }
 
+// crossOrigin refuses a state-changing request that another origin started. It has
+// no exception, and it is safe for concurrent use.
+var crossOrigin = http.NewCrossOriginProtection()
+
 // consentLeg mounts one consent endpoint: it restricts the methods the
 // endpoint answers, and it demands an elevated session BEFORE the endpoint
 // runs.
@@ -442,19 +437,32 @@ func gateModeFor(r *http.Request) gateMode {
 // the End now button and site/content/docs/security/authentication.md both rest on, and a third party
 // must not be able to extend it.
 //
-// The endpoint still RUNS. It only reads the session and renders a page; the
-// POST
-// that actually grants is SameSite-protected already, and refusing the render
-// would break nothing an attacker can reach but would add a second rule to a
-// surface that needs one. What is refused is the WRITE.
+// The GET endpoint still RUNS. It only reads the session and renders a page.
+// What is refused is the write of the window. At a plain-HTTP address other than
+// localhost, this includes an address that the user typed or the CLI opened, because
+// the browser then does not state who started the request. The click on Allow states
+// it, and extends the window.
+//
+// A POST grants access, so another origin may not start one at all. SameSite=Lax
+// alone does not ensure this, because it treats every sibling subdomain as the
+// same site: a page of blog.example.com could otherwise submit the consent form of
+// hub.example.com. http.CrossOriginProtection reads Sec-Fetch-Site, and compares
+// Origin with Host for a browser that sends no such header. That is not only an
+// old browser: every browser omits the header at a plain-HTTP address other than
+// localhost, such as http://192.168.1.20:4327. So a page with a form must let the
+// browser state its Origin (see writePage).
 //
 // An app login is unaffected: the terminal or the app opens the address
-// itself, which is Sec-Fetch-Site: none, and the bounce back from /elevate is
-// same-origin.
+// itself, which is Sec-Fetch-Site: none where the browser sends the header, and the
+// bounce back from /elevate is same-origin.
 func (h *OAuthServerHandler) consentLeg(route oauthConsentRoute) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(route.methods, r.Method) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := crossOrigin.Check(r); err != nil {
+			http.Error(w, "another site started this request; open LeapMux and try again", http.StatusForbidden)
 			return
 		}
 		user := h.requireElevatedSession(w, r)

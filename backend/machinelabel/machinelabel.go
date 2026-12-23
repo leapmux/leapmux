@@ -1,22 +1,28 @@
-// Package machinelabel supplies a machine label for a credential. The Connected
-// apps list and the approval page display this label.
+// Package machinelabel tells a person which machine something runs on: the name of
+// its operating system, and the default label of a sign-in, which the Connected
+// apps list and the approval page display.
 package machinelabel
 
-import "os"
+import "runtime"
 
-// InstallationName is the label one machine records on a grant: the account
-// and the host it runs on.
-func InstallationName() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "unknown-host"
+// InstallationName is the label that a sign-in records when the user chooses no
+// other one: the operating system of this machine.
+//
+// It leaves out the account and the host name. The Hub stores the label, and the
+// operator of a Hub must not learn the name of the user's computer from it.
+func InstallationName() string { return OSName(runtime.GOOS) }
+
+// OSName is the name of an operating system for a person. It returns the GOOS
+// value itself for a system that it does not know.
+func OSName(goos string) string {
+	switch goos {
+	case "darwin":
+		return "macOS"
+	case "windows":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	default:
+		return goos
 	}
-	user := os.Getenv("USER")
-	if user == "" {
-		user = os.Getenv("USERNAME")
-	}
-	if user == "" {
-		return host
-	}
-	return user + "@" + host
 }

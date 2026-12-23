@@ -1,4 +1,5 @@
 import type { CachedToken } from './tokenLines'
+import { onAccountDataDeleted } from './browserStorage'
 import { lruGet, lruSet } from './mapLru'
 import { onSyntaxThemeChange } from './syntaxThemeStore'
 
@@ -54,6 +55,9 @@ export function setCachedTokens(lang: string, code: string, tokens: CachedToken[
 onSyntaxThemeChange(() => {
   cache.clear()
 })
+
+// The keys hold code of the account.
+onAccountDataDeleted(() => cache.clear())
 
 /** Visible for testing: the capacity limit, and a hook to clear the shared cache. */
 export const _TOKEN_CACHE_MAX_SIZE = CACHE_MAX_SIZE

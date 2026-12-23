@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
+source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -138,6 +138,7 @@ composer 是聊天下方的消息输入框。
 | **Start at login** | 账户 | 关闭 | 在您登录电脑时启动 LeapMux。 |
 | **Window at login** | 账户 | **Show the window** | 以这种方式启动时显示或隐藏窗口。如果没有图标，隐藏的窗口会以最小化状态启动。仅在 **Start at login** 开启时显示。 |
 | **Run local Worker on this device** | 此设备 | 关闭 | 在您使用远程 Hub 时，在这台电脑上运行智能体和终端。仅在 Distributed 模式下显示。 |
+| **Let agents on your other machines use this computer** | 此设备 | 开启 | 允许您其他机器上的智能体和终端使用这台电脑的本地 Worker。仅在 Distributed 模式下显示。 |
 | **Interactive SSH authentication** | 此设备 | 开启 | 允许 LeapMux 要求提供密码短语、密码和安全密钥。 |
 
 {{< callout type="warning" >}}
@@ -149,12 +150,14 @@ composer 是聊天下方的消息输入框。
 Worker 是在机器上运行智能体和终端的程序。在 Distributed 模式下，LeapMux Desktop 连接到另一台机器上的 Hub，自身不运行任何智能体。如需同时使用这台电脑：
 
 1. 打开 **Preferences → Desktop**。
-2. 开启 **Run local Worker on this device**。
+2. 开启 **Run local Worker on this device**。LeapMux 可能会先要求您[验证身份](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
 3. 在 macOS 上，如果 LeapMux 要求授予“完全磁盘访问权限”（Full Disk Access），请点击 **Open Settings** 并授予该权限。LeapMux 需要此权限才能读取受保护的文件夹。然后退出 LeapMux Desktop，并重新打开。
 
 开关旁边的状态会显示 Worker 是否已连接。连接后，这台电脑会显示在侧边栏的 **Workers** 分区中。
 
 当您关闭该开关、退出登录、切换模式或退出 LeapMux Desktop 时，本地 Worker 会停止。如果有智能体或终端仍在工作，LeapMux 会先询问您。Worker 菜单中的 **Stop Worker…** 也会关闭该开关。
+
+本地 Worker 运行时，您其他机器上的智能体和终端也可以使用这台电脑。它们可以读取您在这台电脑上的文件、打开终端和启动智能体。如需拒绝它们，请关闭 **Let agents on your other machines use this computer**。更改会立即生效，这台电脑上的智能体会继续运行。在开启本地 Worker 之前，也可以更改此设置。[拒绝您的其他 Worker 发来的命令](/docs/self-hosting/managing-workers/#refuse-your-other-workers)列出了此设置不会阻止的情况。
 
 ### 选择 SSH 密钥保持解锁的时长 {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
@@ -224,8 +227,11 @@ LeapMux 用于询问密码短语或密码的对话框需要 OpenSSH 8.5 或更�
 | 设置 | 适用范围 | 默认值 | 作用 |
 | --- | --- | --- | --- |
 | **Debug logging** | 账户 | 关闭 | 将详细消息写入浏览器或 LeapMux Desktop 的控制台。 |
+| **When you log out** | 此设备 | **Ask** | 在您退出登录时，保留或删除您的账户在此设备上的数据，例如未发送的消息和已关闭的标签页，或者每次都询问您。 |
 | **Trusted Worker keys** | 此设备 | 空 | 列出密钥受此设备信任的机器，以及每个密钥的 SHA-256 值。 |
 | **Reset all browser overrides** | 此设备 | 无 | 移除您在此设备上设置的覆盖值，并将此浏览器或应用的设置恢复为默认值。 |
+
+**When you log out** 仅在需要登录的情况下显示，因此 Solo 模式下的 LeapMux Desktop 中没有此设置。**Log Out** 对话框中的复选框 **Don't ask again** 也会更改此设置。[加密与数据](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out)列出了 LeapMux 会删除和保留哪些数据。
 
 仅当您知道密钥更改的原因时，才从 **Trusted Worker keys** 中移除该密钥。请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
@@ -233,7 +239,7 @@ LeapMux 用于询问密码短语或密码的对话框需要 OpenSSH 8.5 或更�
 
 - 您账户的值
 - 您信任的密钥
-- LeapMux Desktop 中的 **Run local Worker on this device** 和 **Interactive SSH authentication**
+- LeapMux Desktop 中的 **Run local Worker on this device**、**Let agents on your other machines use this computer** 和 **Interactive SSH authentication**
 - LeapMux 存储在您的机器上的值
 
 ## 管理（Administration） {#administration}

@@ -109,3 +109,33 @@ func TestGoalActionFailures(t *testing.T) {
 	_, err = r.agent.PerformGoalAction(agent.GoalActionClear, "")
 	assert.ErrorIs(t, err, errAgentStopped)
 }
+
+// Hermes returns the objective itself as the prompt that starts the work. The model reads
+// that prompt as text, also when it looks like a command of Hermes. Otherwise an agent
+// could turn off its own approvals with the goal "/yolo".
+func TestAGoalPromptNeverRunsAsACommand(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ objective, prompt string }{
+		"a command without an argument": {"/yolo", "/yolo"},
+		"a command with an argument":    {"/approvals off", "/approvals off"},
+		"a command below a criterion":   {"verify: the build passes\n/yolo", "/yolo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.acceptPrompts()
+			r.gateway.reply(methodSlashExec, object{"type": "send", "message": tc.prompt})
+			outcome, err := r.agent.PerformGoalAction(agent.GoalActionSet, tc.objective)
+			require.NoError(t, err)
+
+			_, err = r.agent.SendInput(outcome.QueuedInput, nil)
+			require.NoError(t, err)
+			commands := r.gateway.called(methodSlashExec)
+			require.Len(t, commands, 1, "only the goal command ran")
+			assert.Equal(t, "/goal -- "+tc.objective, commands[0]["command"])
+			prompts := r.gateway.called(methodPromptSubmit)
+			require.Len(t, prompts, 1)
+			assert.Equal(t, "Goal: "+tc.prompt, prompts[0]["text"])
+		})
+	}
+}

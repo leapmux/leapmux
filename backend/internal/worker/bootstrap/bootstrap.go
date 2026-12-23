@@ -112,7 +112,10 @@ type Params struct {
 	AgentStartupConcurrency int
 	UseLoginShell           bool
 	SshEnabled              bool
-	SshAuthBroker           sshworker.InteractiveAuthBroker
+	// RefuseWorkerCalls refuses the calls of the agents and terminals that run on
+	// the owner's other Workers (accept_worker_calls: false).
+	RefuseWorkerCalls bool
+	SshAuthBroker     sshworker.InteractiveAuthBroker
 	// Browser holds the browser flags; Wire builds the browser manager from
 	// them.
 	Browser       browser.Settings
@@ -264,6 +267,7 @@ func Wire(p Params) *Wiring {
 	channelMgr := channel.NewManager(
 		p.WorkerID, p.CompositeKey, p.EncryptionMode, p.Client.Send, p.Client.TrySendOrReset, p.MaxMessageSize, p.MaxIncompleteChunked,
 	)
+	channelMgr.SetRefuseRelays(p.RefuseWorkerCalls)
 
 	// Raise producer ceilings with the configured payload budget so a
 	// raised max_message_size is not receive-side-only.
@@ -538,7 +542,6 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		WorkerID:      p.WorkerID,
 		Dispatcher:    dispatcher,
 		CrossWorker:   siblings.client,
-		Sources:       svc,
 		HubBridge:     hubBridge,
 		HubStreams:    hubStreams,
 		Streams:       svc,
@@ -717,11 +720,11 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		reconciler.Trigger()
 	}
 
-	// The Hub also nudges mid-session, when a CRDT batch tombstones a tab this
-	// worker hosts. Without it the reconciler was the only route for a close
-	// whose E2EE RPC failed, or one performed CRDT-only by a peer client or
-	// `leapmux control tab close` -- and it only ran hourly, so the agent
-	// subprocess kept running (and burning tokens) until the next tick.
+	// The Hub also nudges mid-session, when a layout command or the deletion of a
+	// workspace closes a tab this worker hosts. A close whose E2EE RPC failed
+	// reaches this worker through the reconciler only, which otherwise runs
+	// hourly. The agent subprocess would keep running (and burning tokens) until
+	// the next tick.
 	p.Client.OnReconcileNudge = func() {
 		reconciler.Trigger()
 		triggerArtifactViewerProofs()
@@ -799,10 +802,13 @@ type TabSnapshot struct {
 	agents []db.ListHostedAgentIDsForTabSyncRow
 }
 
-// BuildTabSync enumerates every hosted tab from the caller's database snapshot.
+// BuildTabSync enumerates every hosted tab and every tab with an unfinished
+// close from the caller's database snapshot.
 // Every read and conversion must succeed before the client sends any segment.
 // The Hub can delete unchanged admission-time candidates omitted from a completed
 // report, so a missing tab type or a partial read could delete a user's tabs.
+// It also deletes the receipt of a closed tab that the report omits, and a close
+// without its receipt can never finish.
 // The client sends nothing after failure and retries on a later connection.
 func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*TabSnapshot, error) {
 	// The report carries no user axis on the wire, so the hub attributes ALL of it
@@ -815,16 +821,24 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		return nil, errors.New("tab sync: no registered owner yet")
 	}
 
-	exclusions, err := queries.ListTabInventoryExclusions(ctx, db.ListTabInventoryExclusionsParams{
+	unfinishedCloses, err := queries.ListUnfinishedTabCloses(ctx, db.ListUnfinishedTabClosesParams{
 		UserID: validatedOwner, WorkerID: workerID,
 		CancelRequestedState: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list fenced tab creations: %w", err)
+		return nil, fmt.Errorf("list unfinished tab closes: %w", err)
 	}
+	// Every unfinished close still needs the publication receipt of its tab. Only
+	// an admitted one leaves the hosted tabs: until the Hub confirms a
+	// cancellation, the tab can still be live there.
+	var closing []*leapmuxv1.TabIdent
 	excluded := make(map[leapmuxv1.TabType]map[string]struct{})
-	for _, row := range exclusions {
+	for _, row := range unfinishedCloses {
 		kind := leapmuxv1.TabType(row.TabType)
+		closing = append(closing, &leapmuxv1.TabIdent{TabType: kind, TabId: row.TabID})
+		if !row.Admitted {
+			continue
+		}
 		if excluded[kind] == nil {
 			excluded[kind] = make(map[string]struct{})
 		}
@@ -905,7 +919,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		}
 	}
 
-	return &TabSnapshot{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs}, agents: agents}, nil
+	return &TabSnapshot{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs, ClosingTabs: closing}, agents: agents}, nil
 }
 
 // payloadTabIDsByType returns owner's tab ids grouped by payload-backed kind,

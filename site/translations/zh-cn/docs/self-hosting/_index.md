@@ -5,7 +5,7 @@ type: docs
 weight: 8
 sidebar:
   open: false
-source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
+source_blob: 68737c3f14eaf8338059704d289edaa16fb8d383
 ---
 
 本部分面向负责运行 Hub 的人员。Hub 是供团队或您自己的多台机器连接的服务器。如果您通过 LeapMux Desktop 或 `leapmux up` 在单台电脑上使用 LeapMux，则无需阅读本部分。
@@ -26,7 +26,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="配置" icon="cog" subtitle="在哪里设置选项、哪个值生效，以及选择哪种数据库。" >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="配置参考" icon="document-text" subtitle="所有选项、设置、健康检查端点和指标。" >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="配置参考" icon="document-text" subtitle="所有选项、设置和健康检查端点。" >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="反向代理" icon="globe-alt" subtitle="使用 Caddy、nginx、Traefik、HAProxy 或 Apache 提供 HTTPS。" >}}
 {{< /cards >}}
 

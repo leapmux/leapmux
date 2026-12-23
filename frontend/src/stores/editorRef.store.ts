@@ -1,3 +1,5 @@
+import { onAccountDataDeleted } from '~/lib/browserStorage'
+
 export type EditorInsertMode = 'block' | 'inline'
 
 export interface EditorRef {
@@ -24,6 +26,9 @@ export interface EditorRef {
 const registry = new Map<string, EditorRef>()
 /** Pending inserts to flush when an editor ref is registered. */
 const pendingInserts = new Map<string, PendingInsert[]>()
+
+// The text belongs to an editor of the account.
+onAccountDataDeleted(() => pendingInserts.clear())
 
 interface PendingInsert {
   text: string

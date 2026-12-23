@@ -165,6 +165,7 @@ This category appears only in LeapMux Desktop.
 | **Start at login** | Account | Off | Starts LeapMux when you sign in to the computer. |
 | **Window at login** | Account | **Show the window** | Shows or hides the window at that start. Without the icon, a hidden window starts minimized. It appears when **Start at login** is on. |
 | **Run local Worker on this device** | This device | Off | Runs agents and terminals on this computer while you use a remote Hub. It appears in distributed mode only. |
+| **Let agents on your other machines use this computer** | This device | On | Lets the agents and terminals on your other machines use the local Worker of this computer. It appears in distributed mode only. |
 | **Interactive SSH authentication** | This device | On | Lets LeapMux ask for passphrases, passwords, and security keys. |
 
 {{< callout type="warning" >}}
@@ -176,12 +177,14 @@ While the icon is off, closing the window quits LeapMux. The agents and terminal
 A Worker is the program that runs your agents and terminals on a machine. In distributed mode, LeapMux Desktop connects to a Hub on another machine and runs no agents by itself. To use this computer too:
 
 1. Open **Preferences → Desktop**.
-2. Turn on **Run local Worker on this device**.
+2. Turn on **Run local Worker on this device**. LeapMux can ask you to [prove your identity](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) first.
 3. On macOS, click **Open Settings** if LeapMux asks for Full Disk Access, and grant it. LeapMux needs it to read protected folders. Then quit LeapMux Desktop, and open it again.
 
 The status beside the switch shows when the Worker is connected. This computer then appears in the **Workers** section of the sidebar.
 
 The local Worker stops when you turn off the switch, log out of LeapMux, switch the mode, or quit LeapMux Desktop. LeapMux asks first when an agent or a terminal still works. **Stop Worker…** in the menu of the Worker also turns off the switch.
+
+While the local Worker runs, the agents and terminals on your other machines can use this computer too. They can read your files here, open terminals, and start agents. To refuse them, turn off **Let agents on your other machines use this computer**. The change applies immediately, and the agents on this computer keep running. You can also change this setting before you turn on the local Worker. [Refuse your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) lists what the setting does not prevent.
 
 ### Choose how long LeapMux keeps an SSH key unlocked
 
@@ -255,8 +258,11 @@ This category changes the keys of the commands in LeapMux. See [Keyboard Shortcu
 | Setting | Applies to | Default | What it does |
 | --- | --- | --- | --- |
 | **Debug logging** | Account | Off | Writes detailed messages to the console of the browser or of LeapMux Desktop. |
+| **When you log out** | This device | **Ask** | Keeps or deletes the data of your account on this device when you log out, such as unsent messages and closed tabs, or asks you each time. |
 | **Trusted Worker keys** | This device | Empty | Lists the machines whose keys this device trusts, with the SHA-256 value of each key. |
 | **Reset all browser overrides** | This device | None | Removes your overrides on this device, and returns the settings of this browser or app to their defaults. |
+
+**When you log out** appears only where you sign in, so not in LeapMux Desktop in solo mode. The checkbox **Don't ask again** in the **Log Out** dialog changes it too. [Encryption and Data](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) lists what LeapMux deletes and what stays.
 
 Remove a key from **Trusted Worker keys** only when you know why it changed. See [Your Machines (Workers)](/docs/machines/workers/).
 
@@ -264,7 +270,7 @@ Remove a key from **Trusted Worker keys** only when you know why it changed. See
 
 - The values of your account
 - Your trusted keys
-- **Run local Worker on this device** and **Interactive SSH authentication** in LeapMux Desktop
+- **Run local Worker on this device**, **Let agents on your other machines use this computer**, and **Interactive SSH authentication** in LeapMux Desktop
 - The values that LeapMux stores on your machines
 
 ## Administration

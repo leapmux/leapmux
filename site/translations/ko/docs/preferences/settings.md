@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
+source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -138,6 +138,7 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 | **Start at login** | 계정 | 꺼짐 | 컴퓨터에 로그인할 때 LeapMux를 시작합니다. |
 | **Window at login** | 계정 | **Show the window** | 로그인할 때 LeapMux가 시작되면 창을 표시하거나 숨깁니다. 아이콘이 꺼져 있으면 숨긴 창은 최소화된 상태로 시작됩니다. **Start at login**이 켜져 있을 때 나타납니다. |
 | **Run local Worker on this device** | 이 기기 | 꺼짐 | 원격 Hub를 사용하는 동안 이 컴퓨터에서 에이전트와 터미널을 실행합니다. Distributed 모드에서만 나타납니다. |
+| **Let agents on your other machines use this computer** | 이 기기 | 켜짐 | 내 다른 컴퓨터의 에이전트와 터미널이 이 컴퓨터의 로컬 Worker를 사용할 수 있게 합니다. Distributed 모드에서만 나타납니다. |
 | **Interactive SSH authentication** | 이 기기 | 켜짐 | LeapMux가 암호 문구(passphrase), 비밀번호, 보안 키를 요청할 수 있게 합니다. |
 
 {{< callout type="warning" >}}
@@ -149,12 +150,14 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 Worker는 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램입니다. Distributed 모드에서 LeapMux Desktop은 다른 컴퓨터의 Hub에 연결하며, 스스로 에이전트를 실행하지 않습니다. 이 컴퓨터도 사용하려면 다음과 같이 하세요.
 
 1. **Preferences → Desktop**을 여세요.
-2. **Run local Worker on this device**를 켜세요.
+2. **Run local Worker on this device**를 켜세요. LeapMux가 먼저 [본인 확인](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 요청할 수 있습니다.
 3. macOS에서 LeapMux가 전체 디스크 접근 권한(Full Disk Access)을 요청하면 **Open Settings**를 클릭하고 권한을 허용하세요. LeapMux가 보호된 폴더를 읽으려면 이 권한이 필요합니다. 그런 다음 LeapMux Desktop을 종료하고 다시 여세요.
 
 스위치 옆의 상태에 Worker가 연결되었는지 표시됩니다. 연결되면 이 컴퓨터가 사이드바의 **Workers** 섹션에 나타납니다.
 
 로컬 Worker는 스위치를 끄거나, LeapMux에서 로그아웃하거나, 모드를 바꾸거나, LeapMux Desktop을 종료하면 중지됩니다. 에이전트나 터미널이 아직 작업 중이면 LeapMux가 먼저 묻습니다. Worker의 메뉴에 있는 **Stop Worker…**\ 를 선택해도 스위치가 꺼집니다.
+
+로컬 Worker가 실행되는 동안에는 내 다른 컴퓨터의 에이전트와 터미널도 이 컴퓨터를 사용할 수 있습니다. 이 컴퓨터의 파일을 읽고, 터미널을 열고, 에이전트를 시작할 수 있습니다. 이런 접근을 막으려면 **Let agents on your other machines use this computer**를 끄세요. 변경은 바로 적용되며, 이 컴퓨터의 에이전트는 계속 실행됩니다. 이 설정은 로컬 Worker를 켜기 전에도 바꿀 수 있습니다. 이 설정으로 막을 수 없는 것은 [내 다른 Worker의 접근 차단하기](/docs/self-hosting/managing-workers/#refuse-your-other-workers)에 나와 있습니다.
 
 ### SSH 키를 잠금 해제 상태로 유지할 시간 선택하기 {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
@@ -224,8 +227,11 @@ LeapMux가 암호 문구(passphrase)나 비밀번호를 묻는 대화 상자를 
 | 설정 | 적용 범위 | 기본값 | 하는 일 |
 | --- | --- | --- | --- |
 | **Debug logging** | 계정 | 꺼짐 | 브라우저 또는 LeapMux Desktop의 콘솔에 자세한 메시지를 기록합니다. |
+| **When you log out** | 이 기기 | **Ask** | 보내지 않은 메시지나 닫은 탭처럼 이 기기에 저장된 내 계정의 데이터를 로그아웃할 때 그대로 둘지, 삭제할지, 매번 물을지 선택합니다. |
 | **Trusted Worker keys** | 이 기기 | 비어 있음 | 이 기기가 키를 신뢰하는 컴퓨터를 각 키의 SHA-256 값과 함께 나열합니다. |
 | **Reset all browser overrides** | 이 기기 | 없음 | 이 기기에서 따로 지정한 값을 삭제하고, 이 브라우저나 앱의 설정을 기본값으로 되돌립니다. |
+
+**When you log out**은 로그인해서 사용하는 곳에만 나타납니다. 따라서 Solo 모드의 LeapMux Desktop에는 없습니다. **Log Out** 대화 상자의 **Don't ask again** 체크박스로도 이 설정이 바뀝니다. LeapMux가 삭제하는 것과 남기는 것은 [암호화와 데이터](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out)에 나와 있습니다.
 
 **Trusted Worker keys**의 키는 키가 바뀐 이유를 알 때만 제거하세요. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
@@ -233,7 +239,7 @@ LeapMux가 암호 문구(passphrase)나 비밀번호를 묻는 대화 상자를 
 
 - 계정의 값
 - 신뢰하는 키
-- LeapMux Desktop의 **Run local Worker on this device**와 **Interactive SSH authentication**
+- LeapMux Desktop의 **Run local Worker on this device**, **Let agents on your other machines use this computer**, **Interactive SSH authentication**
 - LeapMux가 각 컴퓨터(Worker)에 저장하는 값
 
 ## 관리(Administration) {#administration}

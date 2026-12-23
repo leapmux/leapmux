@@ -110,8 +110,13 @@ func (s *UserService) UpdateProfile(ctx context.Context, req *leapmuxv1.UpdatePr
 
 	usernameChanged := newUsername != user.Username
 
-	// If the username changes, check that the new one is not already taken.
+	// If the username changes, check that the user may take the new one. A rename
+	// follows the rules of a sign-up, because it claims a name in the same way. An
+	// administrator can take `admin`, as the first one can at setup.
 	if usernameChanged {
+		if err := refuseReservedUsername(newUsername, user.IsAdmin); err != nil {
+			return nil, err
+		}
 		existing, err := s.store.Users().GetByUsername(ctx, newUsername)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, wrappedConnectError(connect.CodeInternal, err)
@@ -184,10 +189,10 @@ func (s *UserService) RequestEmailChange(ctx context.Context, req *leapmuxv1.Req
 	// recently proven factor.
 	//
 	// The gate sits after the syntax checks and before the availability
-	// probe. A malformed address is the caller's own typing and reporting it
-	// early spares them a prompt they would answer for nothing; the
-	// availability probe answers a question about OTHER accounts, so it must
-	// not be reachable without the factor.
+	// check of the immediate change below. A malformed address is the caller's
+	// own typing and reporting it early spares them a prompt they would answer
+	// for nothing; the availability check answers a question about OTHER
+	// accounts, so it must not be reachable without the factor.
 	if err := auth.RequireElevation(userInfo, s.now()); err != nil {
 		return nil, err
 	}
@@ -198,11 +203,6 @@ func (s *UserService) RequestEmailChange(ctx context.Context, req *leapmuxv1.Req
 	}
 	if newEmail == user.Email {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "email is unchanged")
-	}
-
-	// Check that no other user has this email.
-	if err := CheckEmailAvailable(ctx, s.store, newEmail, user.ID); err != nil {
-		return nil, AvailabilityConnectError(err)
 	}
 
 	// Immediate change with no verification round-trip. An administrator
@@ -243,8 +243,14 @@ func (s *UserService) RequestEmailChange(ctx context.Context, req *leapmuxv1.Req
 			return err
 		}
 		if !verificationRequired {
-			if err := SetEmailAndClearCompeting(ctx, tx, user.ID, newEmail, false); err != nil {
-				return wrappedConnectError(connect.CodeInternal, err)
+			// This branch writes the email column, so it is the one that must
+			// refuse a taken address. The other branch must not: see
+			// mintPendingEmailVerification.
+			if err := CheckEmailAvailable(ctx, tx, newEmail, user.ID); err != nil {
+				return AvailabilityConnectError(err)
+			}
+			if err := tx.Users().UpdateEmail(ctx, store.UpdateUserEmailParams{ID: user.ID, Email: newEmail}); err != nil {
+				return userConflictError(err, "", newEmail)
 			}
 			return nil
 		}
@@ -346,9 +352,9 @@ func (s *UserService) ResendVerificationEmail(ctx context.Context, _ *leapmuxv1.
 	sent, nextResend, err := issuePendingEmailVerification(ctx, s.store, s.mail, s.renderer, full.ID, targetEmail, s.now,
 		mailFailureCooldown(ctx, s.set))
 	if err != nil {
-		// A claimed address surfaces as AlreadyExists, not Internal: the
-		// user can act on "email already in use", and the transport error
-		// chain stays out of the response.
+		// A resend inside the cooldown surfaces as ResourceExhausted, not
+		// Internal: the user can wait and ask again. An address that another
+		// account owns gives no error, and the mail tells its owner.
 		return nil, AvailabilityConnectError(err)
 	}
 	// Advertise the deadline the gate enforces whichever way the send went:

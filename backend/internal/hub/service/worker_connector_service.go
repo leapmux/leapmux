@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,14 +23,15 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
+	"github.com/leapmux/leapmux/internal/hub/peer"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
-	"github.com/leapmux/leapmux/internal/metrics"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/util/verifycode"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
@@ -84,6 +86,8 @@ type WorkerConnectorService struct {
 	// self-deregistration, exactly as every other removal surface runs
 	// it. Store-only tests pass an explicit empty effects object.
 	deregisterEffects *WorkerDeregisterEffects
+	notices           *CredentialNotices
+	approvals         *RegistrationApprovals
 	// maxWorkersPerUser bounds how many ACTIVE worker rows one account may hold,
 	// so a machine is turned away at registration -- where the operator can be
 	// told which key to raise -- rather than at its first connection. Zero is
@@ -115,6 +119,10 @@ type WorkerConnectorServiceDeps struct {
 	QueuePool         *sendq.Pool
 	Clock             quartz.Clock
 	DeregisterEffects *WorkerDeregisterEffects
+	// Notices emails the owner of a new Worker.
+	Notices *CredentialNotices
+	// Approvals holds the machines that wait for a person to approve them.
+	Approvals *RegistrationApprovals
 }
 
 // NewWorkerConnectorService constructs the connector with its required effects.
@@ -128,6 +136,13 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 	if d.DeregisterEffects == nil {
 		panic("service: NewWorkerConnectorService requires deregistration effects")
 	}
+	// Without the notices, a Hub would add Workers and tell nobody.
+	if d.Notices == nil {
+		panic("service: NewWorkerConnectorService requires the credential notices")
+	}
+	if d.Approvals == nil {
+		panic("service: NewWorkerConnectorService requires the registration approvals")
+	}
 	if d.Store != nil && d.Hasher.IsZero() {
 		panic("service: NewWorkerConnectorService requires a secret hasher when a store is configured")
 	}
@@ -138,6 +153,7 @@ func NewWorkerConnectorService(d WorkerConnectorServiceDeps) *WorkerConnectorSer
 		pending: d.PendingRequests, notifier: d.Notifier, layoutEngine: d.LayoutEngine, broadcaster: d.Broadcaster,
 		queuePool: d.QueuePool, clock: d.Clock, challenges: newRegistrationChallengeStore(d.Clock),
 		deregisterEffects: d.DeregisterEffects,
+		notices:           d.Notices, approvals: d.Approvals,
 	}
 }
 
@@ -224,8 +240,8 @@ func (s *WorkerConnectorService) refuseIfAtWorkerCap(
 	if int64(len(page.Rows)) < limit {
 		return nil
 	}
-	// The typed cause is what Register's errors.As matches to count the
-	// refusal; sending its text alone would drop that.
+	// The typed cause is what Register's errors.As matches to log the refusal;
+	// sending its text alone would drop that.
 	limitErr := &workerRegistrationLimitError{limit: limit}
 	return connect.NewError(connect.CodeResourceExhausted, limitErr.Error()).
 		WithCause(errors.Join(limitErr, errNothingToRecover))
@@ -253,6 +269,81 @@ func markNothingToRecover(ctx context.Context, err error) {
 	}
 }
 
+// minRegistrationKeyLength refuses a key that somebody could guess. The Worker sends
+// 48 random characters.
+const minRegistrationKeyLength = 40
+
+// registrationKeyOf returns the registration key that the caller presents as its bearer
+// credential.
+func registrationKeyOf(ctx context.Context) (string, error) {
+	key, ok := auth.BearerToken(serverCallInfo(ctx).RequestHeader().Get("Authorization"))
+	if !ok {
+		return "", connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	}
+	return key, nil
+}
+
+// RequestRegistrationApproval gives the caller a code for the registration key that it
+// generated. The key admits nothing until a user approves the code.
+func (s *WorkerConnectorService) RequestRegistrationApproval(ctx context.Context, _ *leapmuxv1.RequestRegistrationApprovalRequest) (*leapmuxv1.RequestRegistrationApprovalResponse, error) {
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(regKey) < minRegistrationKeyLength {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "the registration key must have at least %d characters", minRegistrationKeyLength)
+	}
+	entry, err := s.approvals.request(s.hasher.Hash(regKey), registrationOrigin{ipAddress: peer.ClientIP(ctx), hubComputer: peer.IsLocalIPC(ctx)})
+	if err != nil {
+		return nil, connect.NewError(connect.CodeResourceExhausted, err.Error()+"; try again in a few minutes")
+	}
+	code := verifycode.Format(entry.userCode)
+	return &leapmuxv1.RequestRegistrationApprovalResponse{
+		UserCode:            code,
+		ApprovalUrl:         s.approvals.url(ctx, code),
+		ExpiresInSeconds:    int32(max(entry.expiresAt.Sub(s.clock.Now()), 0) / time.Second),
+		PollIntervalSeconds: int32(RegistrationApprovalPollInterval / time.Second),
+	}, nil
+}
+
+// PollRegistrationApproval tells the holder of a registration key what a user decided.
+func (s *WorkerConnectorService) PollRegistrationApproval(ctx context.Context, _ *leapmuxv1.PollRegistrationApprovalRequest) (*leapmuxv1.PollRegistrationApprovalResponse, error) {
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keyHash := s.hasher.Hash(regKey)
+	machine, listed := s.approvals.withKey(keyHash)
+	if listed && machine.denied {
+		return &leapmuxv1.PollRegistrationApprovalResponse{
+			State: leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_DENIED,
+		}, nil
+	}
+	// The row of the key is the approval, so the answer is right also after a restart of
+	// the Hub, which forgets the list.
+	key, err := s.store.RegistrationKeys().GetByKeyHash(ctx, keyHash)
+	if errors.Is(err, store.ErrNotFound) && listed {
+		return &leapmuxv1.PollRegistrationApprovalResponse{
+			State: leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_PENDING,
+		}, nil
+	}
+	// The store compares the expiry of a key with the system clock, also when s.clock is a
+	// test clock.
+	if err == nil && time.Now().Before(key.ExpiresAt) {
+		var approver *store.User
+		if approver, err = s.store.Users().GetByID(ctx, key.CreatedBy); err == nil {
+			return &leapmuxv1.PollRegistrationApprovalResponse{
+				State:      leapmuxv1.RegistrationApprovalState_REGISTRATION_APPROVAL_STATE_APPROVED,
+				ApprovedBy: approver.Username,
+			}, nil
+		}
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("read the approval of a registration: %w", err))
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "this registration waits for no approval; its code or its approval ended, or the hub restarted")
+}
+
 // Register handles the worker → hub registration RPC.
 //
 // The session-cookie auth interceptor lets this RPC through (it's in the
@@ -265,10 +356,9 @@ func (s *WorkerConnectorService) Register(
 	req *leapmuxv1.RegisterRequest,
 ) (resp *leapmuxv1.RegisterResponse, err error) {
 	defer func() { markNothingToRecover(ctx, err) }()
-	info := serverCallInfo(ctx)
-	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	// Before the registration key is read, let alone consumed: a malformed key
@@ -319,6 +409,7 @@ func (s *WorkerConnectorService) Register(
 		return nil, connect.NewError(connect.CodeInternal, "registration key has a blank creator")
 	}
 	var rev uint64
+	var owner *store.User
 	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
 		// Acquire user_sync_heads before users (RunInUserAuthTransaction) to
 		// preserve strict global lock ordering across Hub services.
@@ -362,10 +453,20 @@ func (s *WorkerConnectorService) Register(
 			}); err != nil {
 				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create worker: %w", err))
 			}
+			// Read the recipient of the notice before the commit. After it, the
+			// client can end the request, and a failed read would suppress the
+			// notice about a Worker that exists.
+			owner, err = tx.Users().GetByID(ctx, registeredBy)
+			if err != nil {
+				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("read the owner of the worker: %w", err))
+			}
 			rev = nextRev
 			return nil
 		})
 	})
+	if store.CommitOutcomeUnknown(err) && s.registrationCommitted(ctx, registrantUID, workerID) {
+		err = nil
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nothingToRecover(connect.CodeUnauthenticated, "registration key creator no longer exists")
@@ -375,7 +476,6 @@ func (s *WorkerConnectorService) Register(
 		if errors.As(err, &limitError) {
 			slog.Warn("refusing worker registration: user is at its worker cap",
 				"user_id", registeredBy, "limit", limitError.limit)
-			metrics.CountWorkerAdmissionRefused(metrics.WorkerStageRegister)
 		}
 		return nil, err
 	}
@@ -387,6 +487,9 @@ func (s *WorkerConnectorService) Register(
 	// After the commit, never inside the transaction: a subscriber that
 	// reads the worker list at once must see the new worker.
 	s.announceWorkersChanged(registeredBy, rev)
+	// A Worker outlives the session that added it, so the owner must learn about one
+	// that they did not add.
+	s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))
 
 	// registered_by is deliberately NOT returned here. The worker learns its owner
 	// from WorkerIdentity on every connection instead: handing it over once at
@@ -396,6 +499,31 @@ func (s *WorkerConnectorService) Register(
 	return &leapmuxv1.RegisterResponse{
 		WorkerId: workerID, AuthToken: authToken, HubAuthorityId: s.hubAuthorityID,
 	}, nil
+}
+
+// registrationCommitTimeout limits the read of registrationCommitted.
+const registrationCommitTimeout = 10 * time.Second
+
+// registrationCommitTimerTag identifies the timer of registrationCommitTimeout in a test.
+const registrationCommitTimerTag = "worker-registration-commit"
+
+// registrationCommitted reports whether the Worker exists although the store could not
+// confirm the commit of its registration. A client that ends its request during the commit
+// causes this on PostgreSQL. It must not suppress the notice about its Worker that way.
+//
+// The transaction takes the lock of the owner, which the registration also held. So the
+// read waits until the database ended the registration, and its answer is final.
+func (s *WorkerConnectorService) registrationCommitted(ctx context.Context, owner userid.UserID, workerID string) bool {
+	ctx, release := s.workerStoreContext(context.WithoutCancel(ctx), registrationCommitTimeout, registrationCommitTimerTag)
+	defer release()
+	err := s.store.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
+		_, err := tx.Workers().GetByID(ctx, workerID)
+		return err
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.Warn("could not read whether a worker registration was committed", "worker_id", workerID, "error", err)
+	}
+	return err == nil
 }
 
 func registeredAttemptRefusal(ctx context.Context, workers store.WorkerStore, req *leapmuxv1.RegisterRequest, keyDigest []byte) error {
@@ -691,10 +819,8 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 			// the registry. The Worker retries a service-restart close.
 			return refuseWorkerStream(websocket.StatusServiceRestart, channelwire.WorkerCloseReasonHubShuttingDown, err)
 		case errors.Is(err, workermgr.ErrTooManyWorkers):
-			// Registration and connection refusals share this counter. The
-			// stage distinguishes the two. The credential is valid, and a
-			// live connection that ends releases the slot for another Worker.
-			metrics.CountWorkerAdmissionRefused(metrics.WorkerStageConnect)
+			// The credential is valid, and a live connection that ends
+			// releases the slot for another Worker.
 			return refuseWorkerStream(websocket.StatusTryAgainLater, channelwire.WorkerCloseReasonTooManyWorkers, err)
 		default:
 			return refuseWorkerStream(websocket.StatusInternalError, channelwire.WorkerCloseReasonHubInternalError, fmt.Errorf("greet worker: %w", err))
@@ -1018,7 +1144,6 @@ func (s *WorkerConnectorService) processWorkerMessage(
 				slog.Warn("channel relay: terminal worker-to-frontend failure",
 					"worker_id", workerID,
 					"channel_id", chMsg.GetChannelId(),
-					"correlation_id", chMsg.GetCorrelationId(),
 					"error", err,
 				)
 				s.closeWorkerChannel(conn, workerID, connID, chMsg.GetChannelId())
@@ -1028,7 +1153,6 @@ func (s *WorkerConnectorService) processWorkerMessage(
 			slog.Debug("relaying channel message from worker",
 				"worker_id", workerID,
 				"channel_id", chMsg.GetChannelId(),
-				"correlation_id", chMsg.GetCorrelationId(),
 			)
 		}
 		return nil
@@ -1086,7 +1210,7 @@ func (s *WorkerConnectorService) closeWorkerChannel(conn *workermgr.Conn, worker
 }
 
 // workerInventory belongs to one admitted connection. An incomplete upload
-// cannot delete tabs or trigger the Worker's orphan reconciler.
+// cannot delete tabs or receipts, or trigger the Worker's orphan reconciler.
 type workerInventory struct {
 	owner    userid.UserID
 	snapshot *layout.WorkerTabInventorySnapshot
@@ -1114,16 +1238,17 @@ func (s *WorkerConnectorService) handleWorkspaceTabsSync(ctx context.Context, co
 	if inventory == nil || inventory.complete {
 		return errors.New("worker sent inventory outside its initial synchronization")
 	}
-	if len(report.GetTabs()) == 0 && !report.GetComplete() {
+	if len(report.GetTabs()) == 0 && len(report.GetClosingTabs()) == 0 && !report.GetComplete() {
 		return errors.New("worker sent an empty incomplete inventory segment")
 	}
-	for _, tab := range report.GetTabs() {
+	for _, tab := range slices.Concat(report.GetTabs(), report.GetClosingTabs()) {
 		if _, known := leapmuxv1.TabType_name[int32(tab.GetTabType())]; tab == nil || tab.GetTabId() == "" || !known || tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 			return errors.New("worker sent an invalid inventory entry")
 		}
 	}
 	if inventory.snapshot != nil {
 		inventory.snapshot.RecordHostedTabs(report.GetTabs())
+		inventory.snapshot.RecordClosingTabs(report.GetClosingTabs())
 	}
 	if !report.GetComplete() {
 		return nil

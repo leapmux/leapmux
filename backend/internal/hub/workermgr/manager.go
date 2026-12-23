@@ -11,7 +11,6 @@ import (
 	"connectrpc.com/connect/v2"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/util/nilcheck"
 )
 
@@ -277,9 +276,6 @@ func (m *Manager) Register(c *Conn) (*Conn, error) {
 		}
 	}
 	m.conns[c.WorkerID] = c
-	if replaced == nil {
-		metrics.ActiveWorkers.Inc()
-	}
 	m.mu.Unlock()
 	if replaced != nil && replaced != c {
 		// Fence so a wedged predecessor cannot delay publication of the
@@ -304,7 +300,7 @@ func (m *Manager) Unregister(workerID string, conn *Conn) bool {
 	// A nil conn is refused up front because it MATCHES: reading an absent key
 	// out of conns yields nil too, so `m.conns[workerID] == conn` would be true
 	// for a worker that was never registered, and the body would then report
-	// success, decrement the live-worker gauge, and release a slot for a
+	// success and release a slot for a
 	// connection that never existed.
 	if conn == nil {
 		return false
@@ -320,7 +316,6 @@ func (m *Manager) Unregister(workerID string, conn *Conn) bool {
 		// account back a slot the replacement still occupies -- which is the cap
 		// leaking one slot per reconnect.
 		m.releaseOwnerLocked(conn.owner)
-		metrics.ActiveWorkers.Dec()
 		removed = true
 	}
 	m.mu.Unlock()

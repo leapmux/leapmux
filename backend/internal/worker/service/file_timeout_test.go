@@ -119,7 +119,7 @@ func testPreviewSpecialFile(t *testing.T, create func(*testing.T, string) func()
 					dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: path, RequireRegularFile: true}, w)
 					return
 				}
-				request := &leapmuxv1.ReadFileRequest{Path: path, IncludePreviewDigest: kind != "range", RequireRegularFile: kind == "range", Limit: 1}
+				request := &leapmuxv1.ReadFileRequest{Path: path, IncludePreviewDigest: kind != "range", Limit: 1}
 				if kind == "prefix" {
 					request.PreviewPrefixBytes = 1
 				}

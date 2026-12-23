@@ -74,16 +74,24 @@ func countSessions(t *testing.T, st store.Store, userID string) int {
 	return len(page.Rows)
 }
 
+// reauthRequest is the request of the start leg as a browser sends it from the app: at
+// an HTTPS address, and at localhost.
+func reauthRequest(t *testing.T, server *httptest.Server, providerID string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
+	require.NoError(t, err)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	return req
+}
+
 // beginReauth walks the start leg and returns the state, the nonce cookie,
 // and the authorization URL the leg sent the browser to.
 func beginReauth(t *testing.T, server *httptest.Server, providerID string, cookie *http.Cookie, redirect string) (state string, nonce *http.Cookie, authURL *url.URL) {
 	t.Helper()
-	target := server.URL + "/auth/idp/" + providerID + "/reauth"
+	req := reauthRequest(t, server, providerID)
 	if redirect != "" {
-		target += "?redirect=" + url.QueryEscape(redirect)
+		req.URL.RawQuery = url.Values{"redirect": {redirect}}.Encode()
 	}
-	req, err := http.NewRequest(http.MethodGet, target, nil)
-	require.NoError(t, err)
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -109,8 +117,8 @@ func beginReauth(t *testing.T, server *httptest.Server, providerID string, cooki
 // verify -- and whoever else held a copy of that cookie then passed every
 // gate the window protects, the command-line credential mint included.
 //
-// This pins the three allowed shapes beside it, because a guard that also
-// refuses the app's own link is an outage rather than a fix.
+// This pins the allowed shapes beside it, because a guard that also refuses the
+// app's own link is an outage rather than a fix.
 func TestOAuthReauth_RefusesACrossSiteNavigation(t *testing.T) {
 	t.Parallel()
 
@@ -118,42 +126,40 @@ func TestOAuthReauth_RefusesACrossSiteNavigation(t *testing.T) {
 	providerID := createTestProvider(t, st, ks)
 	cookie, _, _ := reauthSession(t, st, providerID, "sub-1")
 
-	get := func(t *testing.T, fetchSite string, set bool) *http.Response {
-		t.Helper()
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-		require.NoError(t, err)
-		req.AddCookie(cookie)
-		if set {
-			req.Header.Set("Sec-Fetch-Site", fetchSite)
-		}
-		resp, err := noRedirectClient().Do(req)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = resp.Body.Close() })
-		return resp
-	}
+	for _, tc := range []struct {
+		name     string
+		header   string
+		value    string
+		admitted bool
+	}{
+		{name: "the app's own link", header: "Sec-Fetch-Site", value: "same-origin", admitted: true},
+		{name: "a typed or bookmarked address", header: "Sec-Fetch-Site", value: "none", admitted: true},
+		{name: "another site", header: "Sec-Fetch-Site", value: "cross-site"},
+		{name: "a sibling subdomain", header: "Sec-Fetch-Site", value: "same-site"},
+		// A browser sends no Sec-Fetch-Site to a plain-HTTP address other than localhost.
+		{name: "the app's own link at a plain-HTTP address", header: "Referer", value: server.URL + "/elevate", admitted: true},
+		{name: "another site at a plain-HTTP address", header: "Referer", value: "http://attacker.example/"},
+		{name: "a request without a source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := reauthRequest(t, server, providerID)
+			req.AddCookie(cookie)
+			req.Header.Del("Sec-Fetch-Site")
+			if tc.header != "" {
+				req.Header.Set(tc.header, tc.value)
+			}
+			resp, err := noRedirectClient().Do(req)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = resp.Body.Close() })
 
-	for _, site := range []string{"cross-site", "same-site"} {
-		t.Run("refuses "+site, func(t *testing.T) {
-			resp := get(t, site, true)
+			if tc.admitted {
+				assert.Equal(t, http.StatusFound, resp.StatusCode)
+				assert.NotEmpty(t, resp.Header.Get("Location"))
+				return
+			}
 			assert.Equal(t, http.StatusForbidden, resp.StatusCode,
 				"a navigation another document started must not begin a step-up")
 			assert.Empty(t, resp.Header.Get("Location"), "the browser must not reach the provider")
-		})
-	}
-
-	for _, tc := range []struct {
-		name string
-		site string
-		set  bool
-	}{
-		{name: "admits the app's own link", site: "same-origin", set: true},
-		{name: "admits a typed or bookmarked address", site: "none", set: true},
-		{name: "admits a browser that sends no fetch metadata", set: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resp := get(t, tc.site, tc.set)
-			assert.Equal(t, http.StatusFound, resp.StatusCode)
-			assert.NotEmpty(t, resp.Header.Get("Location"))
 		})
 	}
 }
@@ -164,7 +170,7 @@ func TestOAuthReauth_RequiresASession(t *testing.T) {
 	server, st, ks := setupOAuthTestServer(t)
 	providerID := createTestProvider(t, st, ks)
 
-	resp, err := noRedirectClient().Get(server.URL + "/auth/idp/" + providerID + "/reauth")
+	resp, err := noRedirectClient().Do(reauthRequest(t, server, providerID))
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode,
@@ -374,8 +380,7 @@ func TestOAuthReauth_RefusesAnAccountThatHoldsAPassword(t *testing.T) {
 		PasswordHash: "hash", ID: userID,
 	}))
 
-	req, err := http.NewRequest(http.MethodGet, env.server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-	require.NoError(t, err)
+	req := reauthRequest(t, env.server, providerID)
 	req.AddCookie(cookie)
 	resp, err := noRedirectClient().Do(req)
 	require.NoError(t, err)
@@ -396,8 +401,7 @@ func TestOAuthReauth_RefusesAnAccountThatHoldsAPasskey(t *testing.T) {
 	cookie, userID, _ := reauthSession(t, st, providerID, "sub-1")
 	seedPasskeyCredential(t, st, userID, "laptop")
 
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-	require.NoError(t, err)
+	req := reauthRequest(t, server, providerID)
 	req.AddCookie(cookie)
 	resp, err := noRedirectClient().Do(req)
 	require.NoError(t, err)
@@ -446,8 +450,7 @@ func TestOAuthReauth_RefusesAPasskeyEvenOnAHubThatCannotRunOne(t *testing.T) {
 			cookie, userID, _ := reauthSession(t, st, providerID, "sub-1")
 			seedPasskeyCredential(t, st, userID, "laptop")
 
-			req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-			require.NoError(t, err)
+			req := reauthRequest(t, server, providerID)
 			req.AddCookie(cookie)
 			resp, err := noRedirectClient().Do(req)
 			require.NoError(t, err)
@@ -474,8 +477,7 @@ func TestOAuthReauth_RefusesAPasswordEvenOnAHubThatCannotRunPasskeys(t *testing.
 		PasswordHash: "hash", ID: userID,
 	}))
 
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/auth/idp/"+providerID+"/reauth", nil)
-	require.NoError(t, err)
+	req := reauthRequest(t, server, providerID)
 	req.AddCookie(cookie)
 	resp, err := noRedirectClient().Do(req)
 	require.NoError(t, err)

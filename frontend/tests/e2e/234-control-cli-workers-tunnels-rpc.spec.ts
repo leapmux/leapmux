@@ -2,7 +2,7 @@
  * End-to-end coverage for worker, tunnel, events, and rpc CLI commands against
  * a live Hub, Workers, real TCP servers, and real SMTP capture:
  *
- *   worker list|get|info|ping|rename|deregister|key create|key extend|key revoke|key email|pins list|pins get|pins remove,
+ *   worker list|get|info|ping|rename|deregister|key create|key extend|key revoke|email-instructions|pins list|pins get|pins remove,
  *   tunnel forward|connect,
  *   events,
  *   rpc.
@@ -101,7 +101,7 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
         {
           password: mailPass,
           scopes: ['account:read', 'worker:read', 'worker:admin'],
-          elevate: false,
+          elevate: true,
         },
       )
 
@@ -120,13 +120,12 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
       const emailWait = smtp.waitForMessage()
       const emailed = await runCLI(mailCli, [
         'worker',
-        'key',
-        'email',
-        createdKey.key,
+        'email-instructions',
       ]) as { sent: boolean }
       expect(emailed.sent).toBe(true)
       const receivedMail = await emailWait
-      expect(receivedMail).toContain(createdKey.key)
+      expect(receivedMail).toContain('leapmux daemon worker register')
+      expect(receivedMail).not.toContain('registration-key')
 
       await runCLI(mailCli, [
         'worker',

@@ -3,7 +3,7 @@ title: "Einen Rechner über SSH hinzufügen"
 description: "Führen Sie Agents und Terminals auf einem per ssh erreichbaren Linux- oder Mac-Rechner aus. LeapMux kopiert sich dorthin, Sie müssen vorher nichts installieren."
 type: docs
 weight: 3
-source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
+source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
 ---
 
 Verbinden Sie einen Rechner, den Sie mit `ssh` erreichen können, und führen Sie dort Agents und Terminals aus. Sie müssen LeapMux dort nicht vorher installieren, denn LeapMux kopiert sich selbst auf den Rechner.
@@ -43,7 +43,7 @@ Wenn sich Ihr Computer noch nie mit diesem Rechner verbunden hat, öffnet sich *
 
 ### Verbinden {#connect}
 
-Klicken Sie auf **Save & Connect**. LeapMux kopiert sein Programm auf den Rechner und startet es. Der Rechner erscheint unter **Workers** mit einem grünen Punkt und dem Badge **SSH**.
+Klicken Sie auf **Save & Connect**. LeapMux kann Sie zuerst auffordern, [Ihre Identität nachzuweisen](/docs/security/authentication/#why-leapmux-asks-for-your-password-again). Danach kopiert es sein Programm auf den Rechner und startet es. Der Rechner erscheint unter **Workers** mit einem grünen Punkt und dem Badge **SSH**.
 
 ### Dort einen Agent öffnen {#open-an-agent-there}
 

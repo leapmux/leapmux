@@ -13,7 +13,6 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/wskeepalive"
 )
 
@@ -176,14 +175,13 @@ func newWebSocketAuthLease(registry *auth.AuthContextRegistry) webSocketAuthLeas
 // loop would only reach again. They differ in the REASON, which is what the
 // client reads to tell the user which one it was.
 //
-// That reason is the outcome's own Label(), the same token the metric counts
-// the refusal under, rather than a mapping beside it. The mapping this replaced
-// was an `if` over one outcome that defaulted everything else to credential
-// prose, so a THIRD refusal would have reached the wire claiming to be an
-// expired credential -- advice ("re-authenticate") that a client cannot act on
-// for a reason nobody wrote yet. Label()'s doc carries the constraints: every
-// value is a valid close reason at 123 bytes or fewer, and renaming one is a
-// wire change.
+// That reason is the outcome's own Label(), rather than a mapping beside it.
+// The mapping this replaced was an `if` over one outcome that defaulted
+// everything else to credential prose, so a THIRD refusal would have reached the
+// wire claiming to be an expired credential -- advice ("re-authenticate") that a
+// client cannot act on for a reason nobody wrote yet. Label()'s doc carries the
+// constraints: every value is a valid close reason at 123 bytes or fewer, and
+// renaming one is a wire change.
 func (l webSocketAuthLease) bind(
 	parent context.Context,
 	user *auth.UserInfo,
@@ -194,7 +192,6 @@ func (l webSocketAuthLease) bind(
 	// outlive this call (the derived ctx is the lease's own, cancelled on release).
 	release, outcome := l.registry.RegisterAuthenticatedLease(parent, user, cancel)
 	if outcome != auth.LeaseGranted {
-		metrics.ConnectionsRefusedTotal.WithLabelValues(outcome.Label()).Inc()
 		_ = conn.Close(websocket.StatusPolicyViolation, outcome.Label())
 		cancel()
 		return ctx, func() {}, outcome

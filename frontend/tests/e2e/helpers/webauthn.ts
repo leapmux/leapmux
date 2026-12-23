@@ -63,6 +63,36 @@ export async function enableVirtualAuthenticator(page: Page): Promise<VirtualAut
   return { cdp, authenticatorId }
 }
 
+/** The passkeys that the virtual authenticator stores. */
+export async function storedPasskeys({ cdp, authenticatorId }: VirtualAuthenticator) {
+  return (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials
+}
+
+/** Replace the passkeys of the virtual authenticator, so that the test decides which one the browser finds. */
+export async function replaceStoredPasskeys(
+  authenticator: VirtualAuthenticator,
+  passkeys: Awaited<ReturnType<typeof storedPasskeys>>,
+): Promise<void> {
+  const { cdp, authenticatorId } = authenticator
+  await cdp.send('WebAuthn.clearCredentials', { authenticatorId })
+  for (const credential of passkeys)
+    await cdp.send('WebAuthn.addCredential', { authenticatorId, credential })
+}
+
+/**
+ * Turn each passkey of the virtual authenticator into one that is not discoverable. Such a passkey still signs when the
+ * hub gives its ID, but the browser cannot offer it without that ID. A hub that does not ask for a discoverable passkey
+ * gets one of these from many security keys.
+ */
+export async function makePasskeysNonDiscoverable(authenticator: VirtualAuthenticator): Promise<void> {
+  const passkeys = await storedPasskeys(authenticator)
+  // Only a discoverable passkey keeps the user.
+  await replaceStoredPasskeys(authenticator, passkeys.map(({ userHandle: _handle, userName: _name, userDisplayName: _displayName, ...passkey }) => ({
+    ...passkey,
+    isResidentCredential: false,
+  })))
+}
+
 type CeremonyMethod = 'startRegistration' | 'startAuthentication'
 
 /**
@@ -187,17 +217,19 @@ export async function signUpWithPasskeyViaAPIInBrowser(
   return readSessionCookie(page, 'FinishPasskeySignUp')
 }
 
-/** Log in with a passkey via API while running WebAuthn inside `page`. */
+/**
+ * Log in with a passkey via API while running WebAuthn inside `page`. The passkey that the virtual authenticator holds
+ * selects the account.
+ */
 export async function loginWithPasskeyViaAPIInBrowser(
   page: Page,
   hubUrl: string,
-  username: string,
 ): Promise<string> {
   const captcha = await solveCaptchaViaAPI(hubUrl)
   await page.goto(`${hubUrl}/login`)
   await runCeremonyInPage(page, hubUrl, {
     beginProcedure: 'AuthService/BeginPasskeyLogin',
-    beginBody: { username, captcha },
+    beginBody: { captcha },
     ceremonyMethod: 'startAuthentication',
     finishProcedure: 'AuthService/FinishPasskeyLogin',
   })

@@ -6,6 +6,7 @@ import {
   resetWorkerStandIns,
   settleWorkerReplies,
 } from '~/test-support/fakeWorker'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import {
   _resetHighlightsWasmForTest,
   _setHighlightsWasmAvailableForTest,
@@ -69,6 +70,21 @@ describe('pierreWorkerPool', () => {
       contents: 'x',
       lang: 'typescript',
     })).toBe(false)
+  })
+
+  it('replaces the pool, and its caches, when the data of the account is deleted', async () => {
+    vi.resetModules()
+    const storage = await import('./browserStorage')
+    const { getPierreWorkerPool, resetPierreWorkerPoolForTests } = await import('./pierreWorkerPool')
+    storage.setStorageAccountForTests(TEST_USER_ID)
+    const pool = getPierreWorkerPool()!
+    const terminate = vi.spyOn(pool, 'terminate')
+
+    await storage.deleteAccountData(TEST_ACCOUNT)
+
+    expect(terminate).toHaveBeenCalledOnce()
+    expect(getPierreWorkerPool()).not.toBe(pool)
+    resetPierreWorkerPoolForTests()
   })
 
   it('registers vendored Zed light themes and syncs theme changes without blocking setSyntaxTheme', async () => {

@@ -21,6 +21,7 @@ import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
+import { forgetTerminalInput, installTerminalTestHooks, recordTerminalInput } from './terminalTestHooks'
 import * as styles from './TerminalView.css'
 import '@xterm/xterm/css/xterm.css'
 
@@ -75,14 +76,6 @@ const log = createLogger('terminalView')
 // one (the shared input gate below and the programmatic write path). The
 // encoder is stateless, so one instance serves every call site in this module.
 const utf8Encoder = new TextEncoder()
-const utf8Decoder = new TextDecoder()
-// What each terminal's input gate forwarded, most recent input last — the
-// send-side truth the e2e IME specs assert against, because the terminal
-// buffer cannot tell a doubled send from the shell's own echo of the same
-// text. Bounded so a terminal that types all day keeps only its recent
-// input; cleared with the instance.
-const INPUT_LOG_LIMIT = 4096
-const inputLogs = new Map<string, string>()
 // Tracks which terminals have already had their initial screen snapshot
 // applied. This must outlive TerminalContainer mount/unmount because the
 // container re-mounts whenever its surrounding tile is restructured —
@@ -172,7 +165,7 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
   instances.delete(id)
   screenApplied.delete(id)
   syncedPresenceEpoch.delete(id)
-  inputLogs.delete(id)
+  forgetTerminalInput(id)
 }
 
 export function getTerminalInstance(id: string): TerminalInstance | undefined {
@@ -276,105 +269,11 @@ if (import.meta.hot) {
   })
 }
 
-if (typeof window !== 'undefined') {
-  const getActiveInstance = () => (lastActiveTerminalId
-    ? instances.get(lastActiveTerminalId)
-    : undefined)
-
-  ;(window as any).__getActiveTerminalText = () => {
-    const instance = getActiveInstance()
-    if (!instance)
-      return ''
-    const buffer = instance.terminal.buffer.active
-    let text = ''
-    for (let i = 0; i < buffer.length; i++) {
-      const line = buffer.getLine(i)
-      if (line)
-        text += line.translateToString(true)
-    }
-    return text
-  }
-  // E2E hook: the same read, keyed by terminal ID.
-  //
-  // `__getActiveTerminalText` above resolves the module-global
-  // `lastActiveTerminalId`, which EVERY mounted view writes -- so with a tile
-  // terminal and the quake panel both up, last writer wins and a test asking
-  // about one can be answered about the other. A test that knows which shell it
-  // means asks for it.
-  ;(window as any).__getTerminalTextById = (id: string) => {
-    const instance = instances.get(id)
-    if (!instance)
-      return ''
-    const buffer = instance.terminal.buffer.active
-    let text = ''
-    for (let i = 0; i < buffer.length; i++) {
-      const line = buffer.getLine(i)
-      if (line)
-        text += line.translateToString(true)
-    }
-    return text
-  }
-  ;(window as any).__getActiveTerminalRows = () => getActiveInstance()?.terminal.rows ?? 0
-  ;(window as any).__getActiveTerminalBufferType = () => getActiveInstance()?.terminal.buffer.active.type ?? 'normal'
-  // E2E hook: the input the active terminal's gate FORWARDED, in order —
-  // the send-side counterpart of __getActiveTerminalText. Doubled or lost
-  // sends are exact here, whatever the shell redraws onto the screen.
-  ;(window as any).__getActiveTerminalInputLog = () =>
-    (lastActiveTerminalId
-      ? inputLogs.get(lastActiveTerminalId)
-      : undefined) ?? ''
-  // E2E hook: drive input through the same sendInput callback xterm's
-  // onData handler uses, so the test exercises the full handleTerminalInput
-  // routing (READY → SendInput RPC, EXITED → RestartTerminal RPC) without
-  // depending on Playwright's keyboard focusing xterm's hidden textarea.
-  ;(window as any).__sendActiveTerminalInput = (text: string) => {
-    const instance = getActiveInstance()
-    if (!instance?.sendInput)
-      return false
-    instance.sendInput(utf8Encoder.encode(text))
-    return true
-  }
-  // E2E hook: where on screen a piece of the active terminal's text sits, as
-  // viewport coordinates a real mouse click can use.
-  //
-  // A spec that clicks an OSC 8 hyperlink has no other way to find it. The
-  // WebGL renderer paints to a canvas and leaves `.xterm-rows` empty, so there
-  // is no element to target, and the link layer draws no element of its own
-  // either. Returning the POINT keeps xterm's own hit testing in the test --
-  // the click still goes through the mouse.
-  ;(window as any).__activeTerminalPointAt = (text: string) => {
-    const instance = getActiveInstance()
-    const screen = instance?.terminal.element?.querySelector('.xterm-screen')
-    if (!instance || !screen)
-      return null
-    const terminal = instance.terminal
-    const buffer = terminal.buffer.active
-    for (let row = 0; row < terminal.rows; row++) {
-      const line = buffer.getLine(buffer.viewportY + row)
-      const column = line?.translateToString(true).indexOf(text) ?? -1
-      if (column < 0)
-        continue
-      const rect = screen.getBoundingClientRect()
-      const rowHeight = rect.height / terminal.rows
-      return {
-        x: rect.left + ((column + text.length / 2) * rect.width) / terminal.cols,
-        y: rect.top + (row + 0.5) * rowHeight,
-        // A cell on another row, for a caller that has to make xterm ask for
-        // the link again. See `clickTerminalText`.
-        awayY: rect.top + (row === 0
-          ? 1.5
-          : 0.5) * rowHeight,
-      }
-    }
-    return null
-  }
-  // E2E hooks for the WebGL context pool: assert that the number of live
-  // contexts stays bounded and that hidden tabs hold none.
-  ;(window as any).__webglTerminalCount = () => webglPool.size()
-  ;(window as any).__terminalRendererFor = (id: string) => (instances.get(id)?.webglAddon
-    ? 'webgl'
-    : 'dom')
-}
+// This does nothing in a build without the test hooks (see terminalTestHooks.ts).
+installTerminalTestHooks({
+  instance: id => instances.get(id),
+  activeId: () => lastActiveTerminalId,
+})
 
 /**
  * Per-terminal container. The xterm Terminal is constructed once per id
@@ -543,8 +442,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // answer replayed output, and `onTerminalInput` drops those replies
       // before they reach it.
       const send = (data: Uint8Array) => {
-        const prev = inputLogs.get(id) ?? ''
-        inputLogs.set(id, (prev + utf8Decoder.decode(data)).slice(-INPUT_LOG_LIMIT))
+        recordTerminalInput(id, data)
         onInput(id, data)
       }
       const emit = (data: string) => send(utf8Encoder.encode(data))

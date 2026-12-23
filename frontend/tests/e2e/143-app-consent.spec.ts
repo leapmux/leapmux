@@ -9,13 +9,16 @@
  * browser that walks the whole round trip shows that.
  */
 
-import type { Page, Request } from '@playwright/test'
+import type { Browser, Page, Request } from '@playwright/test'
+import { createServer } from 'node:http'
 import { expect } from '@playwright/test'
 import { AppClientType, AppVisibility } from '../../src/generated/proto/leapmux/v1/app_pb'
 import { Scope } from '../../src/generated/proto/leapmux/v1/scope_pb'
 import { test } from './fixtures'
 import { elevatedAdminSessionViaAPI, elevateSessionViaAPI, freshAdminSessionViaAPI, signUpViaAPI, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
-import { authorizeURL, consentForm, issueControlCLICredentialViaAPI, LOOPBACK_REDIRECT_URI, registerAppViaAPI } from './helpers/oauthApps'
+import { E2E_HUB_HOST, fetchHub } from './helpers/hubTransport'
+import { authorizeURL, consentForm, CONTROL_CLI_CLIENT_ID, issueControlCLICredentialViaAPI, LOOPBACK_REDIRECT_URI, registerAppViaAPI } from './helpers/oauthApps'
+import { closeServer, listen, send } from './helpers/testPages'
 import { answerElevationPrompt, loginViaToken } from './helpers/ui'
 
 const APP_HOME_URL_RE = /\/$/
@@ -328,5 +331,92 @@ test.describe('consent page variants', () => {
     finally {
       page.off('request', recordNavigation)
     }
+  })
+})
+
+/** The host name of a Hub on a local network. Over plain HTTP, a browser trusts `localhost`, but not this name. */
+const UNTRUSTED_HUB_HOST = 'hub.leapmux.test'
+
+/**
+ * Run `use` with a page of a browser that reaches the Hub at {@link UNTRUSTED_HUB_HOST}, signed in with the session `cookie`.
+ *
+ * A browser sends no `Sec-Fetch-Site` to such an address, so the Hub can recognize its own forms only by the `Origin`
+ * header. The browser of the suite cannot show this, because it opens the Hub at `localhost`. The name needs a browser of
+ * its own: only an argument of the browser process can map it.
+ */
+async function withUntrustedHubAddress(
+  browser: Browser,
+  hubUrl: string,
+  cookie: string,
+  use: (page: Page, untrustedHubUrl: string) => Promise<void>,
+) {
+  const untrusted = new URL(hubUrl)
+  untrusted.hostname = UNTRUSTED_HUB_HOST
+  const separator = cookie.indexOf('=')
+  const ownBrowser = await browser.browserType().launch({
+    args: [`--host-resolver-rules=MAP ${UNTRUSTED_HUB_HOST} ${E2E_HUB_HOST}`],
+  })
+  try {
+    const context = await ownBrowser.newContext()
+    await context.addCookies([
+      {
+        name: cookie.slice(0, separator),
+        value: cookie.slice(separator + 1),
+        url: untrusted.origin,
+      },
+    ])
+    await use(await context.newPage(), untrusted.origin)
+  }
+  finally {
+    await ownBrowser.close()
+  }
+}
+
+test.describe('consent forms at a plain-HTTP address other than localhost', () => {
+  test('sends the code to the app after Allow, and hides the authorize URL from it', async ({ browser, leapmuxServer }) => {
+    const cookie = await elevatedAdminSessionViaAPI(leapmuxServer.hubUrl)
+    const callbackReferers: Array<string | undefined> = []
+    const app = createServer((request, response) => {
+      if (request.url?.startsWith('/callback?'))
+        callbackReferers.push(request.headers.referer)
+      send(response, 200, 'The app received the answer.')
+    })
+    const redirectUri = `http://127.0.0.1:${await listen(app)}/callback`
+    try {
+      await withUntrustedHubAddress(browser, leapmuxServer.hubUrl, cookie, async (page, hubUrl) => {
+        await page.goto(authorizeURL(hubUrl, { redirectUri, state: 'state-lan' }))
+        expect(await page.evaluate(() => window.isSecureContext)).toBe(false)
+        await page.getByRole('button', { name: 'Allow', exact: true }).click()
+
+        await expect(page).toHaveURL(url => url.href.startsWith(redirectUri))
+        const answer = new URL(page.url()).searchParams
+        expect(answer.get('code')).toBeTruthy()
+        expect(answer.get('state')).toBe('state-lan')
+      })
+      expect(callbackReferers).toEqual([undefined])
+    }
+    finally {
+      await closeServer(app)
+    }
+  })
+
+  test('authorizes a device, also after the page asks to confirm an admin permission', async ({ browser, leapmuxServer }) => {
+    const cookie = await elevatedAdminSessionViaAPI(leapmuxServer.hubUrl)
+    const started = await fetchHub(`${leapmuxServer.hubUrl}/oauth/device-authorization`, {
+      method: 'POST',
+      body: new URLSearchParams({ client_id: CONTROL_CLI_CLIENT_ID, scope: 'admin:read', installation_name: 'e2e-laptop' }),
+    })
+    expect(started.status).toBe(200)
+    const { user_code: userCode } = await started.json() as { user_code: string }
+
+    await withUntrustedHubAddress(browser, leapmuxServer.hubUrl, cookie, async (page, hubUrl) => {
+      await page.goto(`${hubUrl}/oauth/device?${new URLSearchParams({ user_code: userCode }).toString()}`)
+      expect(await page.evaluate(() => window.isSecureContext)).toBe(false)
+      const authorize = page.getByRole('button', { name: 'Authorize', exact: true })
+      await authorize.click()
+      await expect(page.getByText('This code asks for hub administration.')).toBeVisible()
+      await authorize.click()
+      await expect(page.getByRole('heading', { name: 'App authorized', exact: true })).toBeVisible()
+    })
   })
 })

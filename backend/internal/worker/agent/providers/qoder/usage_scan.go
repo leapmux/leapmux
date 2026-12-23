@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -135,7 +136,7 @@ func scanQoderTranscriptFile(
 		}
 	}
 
-	f, err := os.Open(path)
+	f, _, err := regularfile.Open(path)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, err
 	}

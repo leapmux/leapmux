@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
+source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
 ---
 
 表の中から該当する症状を探し、その横に書かれた確認を行ってください。次に、症状のリンクをクリックして対処方法を開いてください。どの確認を行っても、構成が変わることはありません。
@@ -126,6 +126,7 @@ SSHで追加したマシンの場合は、2番目と3番目の確認の代わり
 | [最初の管理者を作成するよう求められる](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | 新しいHubですか。新しくない場合、Hubは空のデータディレクトリで起動しています。 | サーバー |
 | [サインインページに**Sign Up**のリンクがない](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | 管理者のコンピューター |
 | [パスキーを使えない](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Hubのアドレスは、HTTPSで、IPアドレスではなくホスト名を使っていますか。 | アプリ |
+| [ブラウザーに自分のパスキーが表示されない](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | パスキーがあるのは、このデバイスですか。それとも、別のデバイスですか。 | ブラウザー |
 | [サインインプロバイダーでのサインインに失敗する、またはボタンがない](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理者のコンピューター |
 | [コマンドまたはアプリで`permission_denied`が表示される](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | コマンドを実行するコンピューター |
 | [アプリで`invalid_grant`が表示される](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | サインイン済みの任意のコンピューター |

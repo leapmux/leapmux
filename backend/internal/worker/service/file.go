@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -149,41 +150,20 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInvalidArgument(sender, "invalid file preview prefix length")
 			return
 		}
-		regular := r.GetIncludePreviewDigest() || r.GetRequireRegularFile()
-		var f *os.File
-		if regular {
-			f, err = os.OpenFile(filePath, previewReadFlags, 0)
-		} else {
-			f, err = os.Open(filePath)
+		f, info, err := regularfile.Open(filePath)
+		if errors.Is(err, regularfile.ErrDirectory) {
+			sendInvalidArgument(sender, "path is a directory")
+			return
+		}
+		if errors.Is(err, regularfile.ErrNotRegular) {
+			sendInvalidArgument(sender, regularfile.ErrNotRegular.Error())
+			return
 		}
 		if err != nil {
-			// Some platforms reject sockets before we can inspect the descriptor.
-			if regular && !errors.Is(err, fs.ErrPermission) && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-				if info, statErr := os.Stat(filePath); statErr == nil && !info.Mode().IsRegular() {
-					sendInvalidArgument(sender, "file preview requires a regular file")
-					return
-				}
-			}
 			sendReadFileError(sender, "failed to open file", err)
 			return
 		}
 		defer func() { _ = f.Close() }()
-
-		info, err := f.Stat()
-		if err != nil {
-			sendReadFileError(sender, "failed to stat file", err)
-			return
-		}
-
-		if info.IsDir() {
-			sendInvalidArgument(sender, "path is a directory")
-			return
-		}
-
-		if regular && !info.Mode().IsRegular() {
-			sendInvalidArgument(sender, "file preview requires a regular file")
-			return
-		}
 		totalSize := info.Size()
 
 		offset := r.GetOffset()
@@ -247,7 +227,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		}
 
 		if r.GetRequireRegularFile() && !info.Mode().IsRegular() {
-			sendInvalidArgument(sender, "file preview requires a regular file")
+			sendInvalidArgument(sender, regularfile.ErrNotRegular.Error())
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.StatFileResponse{
@@ -654,7 +634,7 @@ func readDirN(dirPath string, n int) ([]os.DirEntry, error) {
 }
 
 func openDirFile(dirPath string) (fs.ReadDirFile, error) {
-	return os.Open(dirPath)
+	return os.Open(dirPath) //nolint:forbidigo // A directory, and the caller waits only until the timeout.
 }
 
 // readDirNWithTimeout is readDirN with a caller-supplied timeout and open

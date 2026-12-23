@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
 	"github.com/stretchr/testify/assert"
@@ -131,6 +133,8 @@ type altchaSaltStoreOverride struct {
 
 func (s altchaSaltStoreOverride) AltchaSalts() store.AltchaSaltsStore { return s.salts }
 
+// A failed read of the used salts does not matter, because the write enforces the single
+// use. A failed write refuses the solution, and the operator must learn why.
 func TestManagerAltchaSaltStoreFailures(t *testing.T) {
 	failure := errors.New("salt ledger unavailable")
 	for _, lookupFails := range []bool{true, false} {
@@ -151,13 +155,54 @@ func TestManagerAltchaSaltStoreFailures(t *testing.T) {
 			challenge, err := e.m.AltchaChallengeJSON(t.Context())
 			require.NoError(t, err)
 			payload := solveChallenge(t, challenge)
+			logs := testutil.CaptureDefaultLogger(t)
 			err = e.m.Verify(t.Context(), "login", payload)
 			if lookupFails {
 				require.NoError(t, err)
+				assert.Empty(t, logs.String())
 			} else {
 				require.ErrorIs(t, err, ErrVerificationFailed)
+				assert.Equal(t, 1, strings.Count(logs.String(), failure.Error()), logs.String())
+
+				// A caller that left can make the write fail too, and that is no fault.
+				left, cancel := context.WithCancel(t.Context())
+				cancel()
+				require.ErrorIs(t, e.m.Verify(left, "login", payload), ErrVerificationFailed)
+				assert.Equal(t, 1, strings.Count(logs.String(), failure.Error()), logs.String())
 			}
 			assert.ErrorIs(t, e.m.Verify(t.Context(), "login", payload), ErrVerificationFailed)
 		})
 	}
+}
+
+// One derivation can hold 128 MiB, so a burst of submissions must wait for a slot instead
+// of allocating the memory of all of them at once.
+func TestAltchaDerivationWaitsForASlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		original := derivationSlots
+		defer func() { derivationSlots = original }()
+		derivationSlots = make(chan struct{}, 1)
+
+		e := newTestManager(t, false)
+		applyTestAltchaSettings(t, e, cheapAltchaSettings)
+		challenge, err := e.m.AltchaChallengeJSON(t.Context())
+		require.NoError(t, err)
+		payload := solveChallenge(t, challenge)
+
+		derivationSlots <- struct{}{}
+		var finished bool
+		var verifyErr error
+		go func() {
+			verifyErr = e.m.Verify(t.Context(), "login", payload)
+			finished = true
+		}()
+		synctest.Wait()
+		require.False(t, finished, "every slot is taken, so the derivation must wait")
+
+		<-derivationSlots
+		synctest.Wait()
+		require.True(t, finished, "a free slot must let the derivation run")
+		require.NoError(t, verifyErr)
+		assert.Empty(t, derivationSlots, "a finished derivation must free its slot")
+	})
 }

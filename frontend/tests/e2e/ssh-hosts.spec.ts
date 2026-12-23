@@ -428,7 +428,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
         const submissions = () => requests(options.output, mark, 'ApplySshWorkerLifecycle')
         await expect.poll(submissions).toHaveLength(1)
         const selected = submissions()[0]!
-        await expect.poll(() => replies.hasHeldReply(selected.channel, selected.correlation)).toBe(true)
+        await expect.poll(() => replies.hasHeldReply(selected.channel)).toBe(true)
         await replies.disconnect(selected)
         await expect(dialog).toContainText('Worker restarted.')
         expect(submissions()).toHaveLength(1)
@@ -1468,6 +1468,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
         errorMessage: '',
         instanceId: '',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       }
       const harness = { setEnabledCalls: [] as boolean[] }
       win.__desktopZeroWorkerHarness = harness
@@ -1525,6 +1526,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                   errorMessage: '',
                   instanceId: '',
                   resetEpoch: 1,
+                  refuseWorkerCalls: false,
                 }
               : {
                   enabled: false,
@@ -1533,6 +1535,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                   errorMessage: '',
                   instanceId: '',
                   resetEpoch: 1,
+                  refuseWorkerCalls: false,
                 }
             win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, { ...status })
             return Promise.resolve({ ...status })

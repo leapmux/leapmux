@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 )
 
 const elvishStartupFile = "elvish-startup.elv"
@@ -44,7 +46,7 @@ func (b *initialCommandBootstrap) elvishStartupSource(workingDir string, env []s
 		if !info.Mode().IsRegular() {
 			return "", fmt.Errorf("the Elvish profile %q is not a regular file", profile)
 		}
-		code, err = os.ReadFile(profile)
+		code, err = regularfile.Read(profile, regularfile.ConfigLimit)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read the Elvish profile: %w", err)
@@ -85,7 +87,7 @@ func removeElvishStartupLink(dir string) error {
 	if !info.Mode().IsRegular() {
 		return nil
 	}
-	linkBytes, err := os.ReadFile(record)
+	linkBytes, err := regularfile.Read(record, regularfile.ConfigLimit)
 	if err != nil {
 		return err
 	}

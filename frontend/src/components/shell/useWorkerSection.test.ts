@@ -809,6 +809,37 @@ describe('useWorkerSection', () => {
     }
   })
 
+  // A dialog compares each later list with the first one, so an empty list that says
+  // nothing about the account must not look like the first one.
+  it('states no workers until a list arrived, also after a failed first read', async () => {
+    mockListWorkers.mockRejectedValueOnce(new Error('unreachable'))
+    await createRoot(async (dispose) => {
+      const s = mount()
+      expect(s.listedWorkers()).toBeUndefined()
+      await flush()
+      expect(s.workersLoaded()).toBe(true)
+      expect(s.listedWorkers()).toBeUndefined()
+
+      await s.refetchWorkers()
+      expect(s.listedWorkers()?.map(w => w.id)).toEqual(['w1'])
+
+      mockListWorkers.mockRejectedValueOnce(new Error('unreachable'))
+      await s.refetchWorkers()
+      expect(s.listedWorkers()?.map(w => w.id)).toEqual(['w1'])
+      dispose()
+    })
+  })
+
+  it('states an empty list of an account that has no workers', async () => {
+    mockListWorkers.mockResolvedValue({ workers: [] })
+    await createRoot(async (dispose) => {
+      const s = mount()
+      await flush()
+      expect(s.listedWorkers()).toEqual([])
+      dispose()
+    })
+  })
+
   // A failed read keeps the last list, and says so in the log: the sidebar
   // shows nothing to explain a worker that is missing from it.
   it('logs a failed listing and keeps the last successful list', async () => {
@@ -1874,6 +1905,7 @@ describe('useWorkerSection', () => {
         workerId: 'w1',
         instanceId: 'run',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
         errorMessage: '',
       }
       setMockLocalWorkerStatus(connected)
@@ -1963,6 +1995,7 @@ describe('useWorkerSection', () => {
         errorMessage: '',
         instanceId: 'run-1',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       })
       await flush()
       expect(mockListWorkers).toHaveBeenCalledTimes(2)

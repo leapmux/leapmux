@@ -122,43 +122,18 @@ func (r Renderer) VerificationEmail(to, storedCode string, ttl time.Duration) Me
 	}
 }
 
-// RegistrationInstructions builds the email a user sends to themselves
-// when they want to set up a worker on another machine.
+// RegistrationInstructions builds the email a user sends to themselves from the
+// Register Worker dialog (WorkerManagementService.EmailRegistrationInstructions), so
+// that they can copy the command on the machine where the Worker should run.
 //
-// Sent when: the user clicks "Send email" in the worker registration
-// dialog (frontend → WorkerManagementService.EmailRegistrationInstructions).
-//
-// Inputs: `to` is the user's verified email address; `command` is the
-// full `leapmux worker register --hub … --registration-key …` shell command.
-//
-// Rendered body:
-//
-//	Here's the worker registration command you asked LeapMux to send.
-//
-//	Register on the machine where the worker should run:
-//
-//	    {command}
-//
-//	After registration succeeds, start the worker:
-//
-//	    leapmux daemon worker start
-//
-//	The registration key only works while the dialog stays open in
-//	your browser, so keep that tab open until registration completes.
-//
-//	-- ␠
-//	This is an automated message from your LeapMux hub at {hubURL}.
-//	Please do not reply.
-//
-// (The "␠" marker stands in for a literal trailing space on the "-- "
-// signature delimiter; see RFC 3676 §4.3.)
+// command is the full `leapmux daemon worker register --hub …` shell command. It holds
+// no secret: the machine prints a code, and the user approves that code in the app.
 func (r Renderer) RegistrationInstructions(to, command string) Message {
 	body := fmt.Sprintf(
-		"Here's the worker registration command you asked LeapMux to send.\n\n"+
-			"Register on the machine where the worker should run:\n\n    %s\n\n"+
-			"After registration succeeds, start the worker:\n\n    leapmux daemon worker start\n\n"+
-			"The registration key only works while the dialog stays open in your browser, "+
-			"so keep that tab open until registration completes.\n\n%s",
+		"Here's the Worker registration command you asked LeapMux to send.\n\n"+
+			"1. Run it on the machine where the Worker should run:\n\n    %s\n\n"+
+			"2. The command prints a code. Approve the code in LeapMux.\n\n"+
+			"3. Start the Worker:\n\n    leapmux daemon worker start\n\n%s",
 		command,
 		r.footer(),
 	)
@@ -166,6 +141,46 @@ func (r Renderer) RegistrationInstructions(to, command string) Message {
 		To:      to,
 		Subject: "[LeapMux] Your worker registration command",
 		Body:    body,
+	}
+}
+
+// WorkerRegisteredEmail tells the account owner that a machine registered as their
+// Worker. A Worker keeps its access after a sign-out and after a password change, so
+// the message says how to remove it.
+func (r Renderer) WorkerRegisteredEmail(to, workerID, ipAddress string) Message {
+	origin := ""
+	if ipAddress != "" {
+		origin = "    IP address: " + ipAddress + "\n"
+	}
+	return Message{
+		To:      to,
+		Subject: "[LeapMux] A new Worker was registered on your account",
+		Body: "A machine registered as a Worker of your LeapMux account.\n\n" +
+			"    Worker ID: " + workerID + "\n" + origin + "\n" +
+			"If this was you, nothing more is needed.\n\n" +
+			"If it was not, somebody else can use your account. A Worker can reach your\n" +
+			"workspaces and your other Workers, and it keeps this access when you change\n" +
+			"your password. So do both:\n\n" +
+			"1. Open the Workers section, and choose Deregister… in the menu of the Worker.\n" +
+			"2. Change your password.\n\n    " + r.hubURL() + "\n\n" + r.footer(),
+	}
+}
+
+// EmailAlreadyRegistered builds the email that replaces a verification code when
+// another account already owns the address.
+//
+// The Hub answers a sign-up, a resend, a sign-in, and an address change with such an
+// address as it answers any other, so the answer does not tell a stranger who has an
+// account. The owner of the address learns the reason here, because only they can
+// read this email.
+func (r Renderer) EmailAlreadyRegistered(to string) Message {
+	return Message{
+		To:      to,
+		Subject: "[LeapMux] You already have an account",
+		Body: "Somebody entered this address for a LeapMux account, but it already belongs to one.\n\n" +
+			"If this was you, sign in to the account that you have:\n\n    " + r.hubURL() + "/login\n\n" +
+			"If you cannot sign in, use \"Can't sign in?\" on that page. " +
+			"If this was not you, you can ignore this email.\n\n" + r.footer(),
 	}
 }
 

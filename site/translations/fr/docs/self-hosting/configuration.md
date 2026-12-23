@@ -3,7 +3,7 @@ title: "Configuration"
 description: "Définissez les options d’un Hub ou d’un Worker LeapMux : priorité des valeurs, adresses d’écoute, proxys de confiance, base de données et limites."
 type: docs
 weight: 5
-source_blob: 1d82b7682a87784989e3166c40a094e73c402f13
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 Ce guide indique où définir une option d’un Hub ou d’un Worker, et quelle valeur l’emporte lorsque vous la définissez à deux endroits. Il vous aide ensuite à choisir les adresses, la base de données et les limites d’un Hub. La page [Référence de configuration](/docs/self-hosting/configuration-reference/) répertorie toutes les options.
@@ -149,13 +149,15 @@ En mode `solo`, vous pouvez ajouter des adresses dans l’application sans redé
 
 Derrière un proxy inverse, toutes les connexions proviennent du proxy. Celui-ci indique au Hub l’adresse réelle de l’utilisateur dans un en-tête. N’importe quel client peut envoyer un tel en-tête : le Hub l’ignore donc tant que vous n’avez pas indiqué les proxys auxquels il doit faire confiance.
 
+Si votre proxy définit l’en-tête `Forwarded` au lieu de `X-Forwarded-For`, [sélectionnez cet en-tête](#how-the-hub-reads-the-headers) avant d’ajouter le proxy. Sinon, le Hub lit un en-tête `X-Forwarded-For` que le client a défini, et un client peut choisir sa propre adresse.
+
 Ajoutez l’adresse du proxy dans **Preferences → Administration → Network Access → Trusted reverse proxies**, ou au moyen d’une commande :
 
 ```bash
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-Le Hub utilise alors l’adresse réelle pour ses limitations de débit et dans la liste des sessions. Il sait aussi que l’utilisateur s’est connecté en HTTPS, et il définit des cookies sécurisés. Si **Secure cookies** est désactivé, toutes les personnes qui utilisent LeapMux par l’intermédiaire de ce proxy doivent par conséquent se reconnecter à leur compte. Activez donc d’abord ce paramètre, en suivant [l’ordre de la page consacrée au proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+Le Hub utilise alors l’adresse réelle pour ses limitations de débit et dans la liste des sessions. Il sait aussi que l’utilisateur s’est connecté en HTTPS, et il définit des cookies sécurisés. Toutes les personnes dont l’authentification ne repose pas encore sur un cookie sécurisé doivent alors se reconnecter à leur compte. Définissez donc d’abord l’adresse publique, en suivant [l’ordre de la page consacrée au proxy](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 Une entrée peut prendre les formes suivantes :
 
@@ -176,9 +178,10 @@ Les plages d’adresses des deux fournisseurs font partie de LeapMux. LeapMux n�
 
 ### Comment le Hub lit les en-têtes {#how-the-hub-reads-the-headers}
 
-- Le Hub lit `Forwarded` lorsque cet en-tête est présent. Sinon, il lit `X-Forwarded-For` et `X-Forwarded-Proto`.
-- Il lit la liste des adresses de droite à gauche, et retient la première adresse à laquelle vous ne faites pas confiance.
-- Si l’en-tête est mal formé, ou si vous faites confiance à toutes les adresses qu’il contient, le Hub ne connaît pas l’adresse de l’utilisateur. Il n’essaie pas l’autre en-tête.
+- Le Hub ne lit que l’en-tête que `trusted_proxy_header` sélectionne. Par défaut, il lit `X-Forwarded-For` et `X-Forwarded-Proto`, que la plupart des proxys définissent.
+- Si votre proxy définit plutôt `Forwarded`, sélectionnez cet en-tête dans **Preferences → Administration → Network Access → Header of the trusted proxies**, ou avec `leapmux admin settings set trusted_proxy_header forwarded`. Faites-le avant d’ajouter l’adresse du proxy. Votre proxy doit remplacer cet en-tête. Sinon, un client peut choisir sa propre adresse.
+- Le Hub lit la liste des adresses de droite à gauche, et retient la première adresse à laquelle vous ne faites pas confiance.
+- Si l’en-tête est mal formé, ou si vous faites confiance à toutes les adresses qu’il contient, le Hub ne connaît pas l’adresse de l’utilisateur. Il n’essaie jamais l’autre en-tête.
 
 ## Choisir une base de données {#choose-a-database}
 
@@ -212,13 +215,11 @@ Cette commande autorise 64 connexions. La valeur `0` désactive une limite.
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-Les métriques `leapmux_connections_refused_total` et `leapmux_worker_admissions_refused_total` comptent les refus.
-
 Le Hub limite aussi la mémoire que les connexions lentes peuvent utiliser. Il en détermine lui-même la quantité, et la section [Mémoire pour les connexions lentes](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) explique dans quels cas la modifier.
 
 ## Pages associées {#related}
 
-- [Référence de configuration](/docs/self-hosting/configuration-reference/) : l’ensemble des clés, options, paramètres et métriques.
+- [Référence de configuration](/docs/self-hosting/configuration-reference/) : l’ensemble des clés, options et paramètres.
 - [Proxy inverse](/docs/self-hosting/reverse-proxy/) : HTTPS devant le Hub, avec des fichiers testés.
 - [Exécuter en tant que service](/docs/self-hosting/services/) : démarrer, arrêter et modifier un service en arrière-plan.
 - [Modèle de confiance](/docs/security/trust-model/) : ce que le Hub peut voir.

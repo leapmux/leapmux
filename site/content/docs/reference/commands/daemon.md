@@ -27,7 +27,7 @@ leapmux up [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/solo) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux up
@@ -80,7 +80,7 @@ leapmux daemon solo start [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/solo) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon solo start
@@ -126,7 +126,7 @@ leapmux daemon solo restart [flags]
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 | `--timeout duration` | maximum wait for the operation, such as 30s, 5m, or 1d (default: 4m) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon solo restart
@@ -196,7 +196,7 @@ leapmux daemon solo enable [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/solo) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon solo enable
@@ -237,7 +237,7 @@ leapmux daemon solo run [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/solo) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Run in the foreground of a container.
@@ -654,7 +654,7 @@ leapmux daemon worker start [flags]
 | `--max-incomplete-chunked int` | maximum in-flight chunked sequences per channel (0 = 4) |
 | `--agent-startup-concurrency int` | how many agents to bring back at once after a restart (0 = 4, or the CPU count when that is lower); it never delays an agent you start yourself |
 
-_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--accept-worker-calls`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon worker start
@@ -722,7 +722,7 @@ leapmux daemon worker restart [flags]
 | `--max-incomplete-chunked int` | maximum in-flight chunked sequences per channel (0 = 4) |
 | `--agent-startup-concurrency int` | how many agents to bring back at once after a restart (0 = 4, or the CPU count when that is lower); it never delays an agent you start yourself |
 
-_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--accept-worker-calls`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon worker restart
@@ -809,7 +809,7 @@ leapmux daemon worker enable [flags]
 | `--max-incomplete-chunked int` | maximum in-flight chunked sequences per channel (0 = 4) |
 | `--agent-startup-concurrency int` | how many agents to bring back at once after a restart (0 = 4, or the CPU count when that is lower); it never delays an agent you start yourself |
 
-_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--accept-worker-calls`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon worker enable
@@ -866,7 +866,7 @@ leapmux daemon worker run [flags]
 | `--max-incomplete-chunked int` | maximum in-flight chunked sequences per channel (0 = 4) |
 | `--agent-startup-concurrency int` | how many agents to bring back at once after a restart (0 = 4, or the CPU count when that is lower); it never delays an agent you start yourself |
 
-_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--config`, `--data-dir`, `--log-level`, `--encryption-mode`, `--use-login-shell`, `--ssh-enabled`, `--accept-worker-calls`, `--max-message-size`, `--agent-startup-timeout`, `--api-timeout`, `--db-max-conns`, `--db-cache-size`, `--db-mmap-size` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Run in the foreground of a container.
@@ -877,7 +877,11 @@ leapmux daemon worker run --data-dir /data
 
 Register with a Hub and save the credentials (never starts the Worker).
 
-The command saves an attempt record before it sends the first request. When the command fails or stops after the Hub accepted the key, run the same command again: it finishes that registration instead of using a second key.
+The command prints an address and a code. Open the address in a browser, and approve the code. The Worker then belongs to the account that approved it. The command waits until you decide, for at most ten minutes.
+
+A script can register without an approval: create a key with `leapmux worker key create`, and pass it with `--registration-key-stdin`. The Hub can ask you to prove your identity in a browser before it creates a key.
+
+The command saves an attempt record before it uses the key. When the command fails or stops after that, run the same command again: it finishes a registration that the Hub accepted. When the command stops before the approval, the next run shows a new code.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -888,7 +892,6 @@ leapmux daemon worker register [flags]
 | Flag | Description |
 |---|---|
 | `--hub string` | URL of the Hub to register with: http[s]://..., unix:&lt;socket-path&gt;, or npipe:&lt;pipe-name&gt; (required) |
-| `--registration-key string` | registration key from the Register Worker dialog of the Hub |
 | `--name string` | Worker display name (default: hostname) |
 | `--timeout duration` | maximum wait for the Hub, such as 30s, 5m, or 1d (default: 5m) |
 | `--registration-key-stdin` | read one registration key from a pipe or file on standard input |
@@ -896,14 +899,17 @@ leapmux daemon worker register [flags]
 _Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-# Register with the key from the Register Worker dialog of the Hub.
-leapmux daemon worker register --hub https://hub.example.com --registration-key KEY
+# Register this machine, and approve it in the browser.
+leapmux daemon worker register --hub https://hub.example.com
 
 # Register with an explicit display name.
-leapmux daemon worker register --hub https://hub.example.com --registration-key KEY --name "GPU Box"
+leapmux daemon worker register --hub https://hub.example.com --name "GPU Box"
 
 # Register an instance in a data directory of its own.
-leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --registration-key KEY --data-dir /srv/leapmux-worker
+leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --data-dir /srv/leapmux-worker
+
+# Register from a script, with a key from a file.
+leapmux daemon worker register --hub https://hub.example.com --registration-key-stdin < registration.key
 ```
 
 #### `leapmux daemon worker deregister`
@@ -1090,7 +1096,7 @@ leapmux daemon dev start [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/dev) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--timeout`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon dev start
@@ -1136,7 +1142,7 @@ leapmux daemon dev restart [flags]
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 | `--timeout duration` | maximum wait for the operation, such as 30s, 5m, or 1d (default: 4m) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon dev restart
@@ -1206,7 +1212,7 @@ leapmux daemon dev enable [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/dev) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window`, `--startup`, `--yes`, `--environment-file` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux daemon dev enable
@@ -1247,7 +1253,7 @@ leapmux daemon dev run [flags]
 | `--data-dir string` | data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file (default: ~/.local/share/leapmux/dev) |
 | `--storage-sqlite-max-conns int` | SQLite maximum open connections (default: 4) |
 
-_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--listen`, `--dev-frontend`, `--log-level`, `--storage-sqlite-cache-size`, `--storage-sqlite-mmap-size`, `--encryption-mode`, `--use-login-shell`, `--accept-worker-calls`, `--max-incomplete-chunked`, `--agent-startup-concurrency`, `--browser-enabled`, `--browser-executable`, `--browser-download`, `--browser-idle-timeout`, `--browser-max-sessions`, `--browser-no-sandbox`, `--browser-window` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Run in the foreground of a container.
@@ -1275,6 +1281,7 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--log-level string` | log level (debug, info, warn, error) (default: info) |
 | `--encryption-mode string` | encryption mode (post-quantum) (default: post-quantum) |
 | `--use-login-shell` | wrap each agent invocation in the user's login shell (default: true) |
+| `--accept-worker-calls` | let the agents and terminals on your other Workers use this Worker (default: true) |
 | `--encryption-key-path string` | path to encryption key ring file (default: {data_dir}/encryption.key) |
 
 **SQLite storage options**

@@ -48,6 +48,7 @@ import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkC
 import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
+import { ApproveWorkerDialog } from '~/components/workers/ApproveWorkerDialog'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
 import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
@@ -97,6 +98,7 @@ import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
 import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
+import { stringParam } from '~/lib/searchParam'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { generateId } from '~/lib/sync/id'
 import { printConsoleBanner } from '~/lib/systemInfo'
@@ -830,6 +832,13 @@ export const AppShell: Component = () => {
       setSearchParams({ newWorkspace: undefined, workerId: undefined }, { replace: true })
     }
   })
+
+  // The code of the link that `leapmux daemon worker register` printed. It stays in the
+  // address until the user closes the dialog. An account that proves its identity at a
+  // provider leaves the app for that, and returns to this address.
+  const workerApprovalCode = () => auth.workerTrustScope().userId
+    ? stringParam(searchParams.registerWorker)
+    : undefined
 
   // The authenticated layout currently has one route, `/`. If it gains another
   // route, this check keeps the setup invitation, automatic workspace selection,
@@ -3646,6 +3655,15 @@ export const AppShell: Component = () => {
                   />
 
                   <workerSection.Dialogs />
+                  <Show when={workerApprovalCode()} keyed>
+                    {code => (
+                      <ApproveWorkerDialog
+                        code={code}
+                        workers={workerSection.listedWorkers()}
+                        onClose={() => setSearchParams({ registerWorker: undefined }, { replace: true })}
+                      />
+                    )}
+                  </Show>
                   <WorkerLifecycleDialog controller={workerLifecycle} />
 
                   <Show when={bootSplashMounted()}>

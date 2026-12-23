@@ -13,6 +13,7 @@ import { LocalStopConfirmHost } from '~/components/desktop/LocalStopConfirmHost'
 import { SshAuthDialogHost } from '~/components/desktop/SshAuthDialogHost'
 import { AboutDialog } from '~/components/shell/AboutDialog'
 import { DesktopMinimalChrome, DesktopRouteChrome } from '~/components/shell/DesktopChrome'
+import { LogOutDialogHost } from '~/components/shell/LogOutDialogHost'
 import { UserMenuDialogs } from '~/components/shell/UserMenu'
 import { openDevtoolsFromNativeMenu, openPreferences, PreferencesAddress, setShowAboutDialog, showAboutDialog } from '~/components/shell/UserMenuState'
 import { AuthProvider } from '~/context/AuthContext'
@@ -299,6 +300,9 @@ export default function App() {
                           to offer.
                         */}
                         <ElevationPromptHost />
+                        {/* Beside the outlet for the same reason: the menu of
+                            the app and the page of a recovery link both sign out. */}
+                        <LogOutDialogHost />
                       </>
                     )}
                     >

@@ -3,7 +3,7 @@ title: "Cuenta y aplicaciones conectadas"
 description: "Inicie sesión en LeapMux, añada una llave de acceso, cambie su contraseña o su correo, recupere su cuenta y controle qué aplicaciones pueden usarla."
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 Esta página explica cómo iniciar sesión, cómo proteger y recuperar su cuenta, y cómo controlar las aplicaciones que pueden usarla.
@@ -24,15 +24,17 @@ En modo Solo, **Preferences → Account** muestra solo **Password** y **Sessions
 
 ## Iniciar sesión {#sign-in}
 
-{{< screenshot src="login-page" alt="La página de inicio de sesión con el campo Username, la elección entre Password y Passkey, el campo Password y el botón para iniciar sesión" caption="La página de inicio de sesión de un Hub." >}}
+{{< screenshot src="login-page" alt="La página de inicio de sesión con la elección entre Password y Passkey, el campo Username, el campo Password y el botón para iniciar sesión" caption="La página de inicio de sesión de un Hub." >}}
 
 1. Abra la dirección de su Hub.
-2. Escriba su nombre de usuario y seleccione **Password** o **Passkey**. Si su Hub ofrece un proveedor, como GitHub o Google, puede usar en su lugar el botón del proveedor, en la parte superior.
-3. Haga clic en **Sign In** o en **Sign In with Passkey**.
+2. Seleccione **Password** o **Passkey**. Si su Hub ofrece un proveedor, como GitHub o Google, puede usar en su lugar el botón del proveedor, en la parte superior.
+3. Con una contraseña, escriba su nombre de usuario y su contraseña, y haga clic en **Sign In**. Con una llave de acceso, haga clic en **Sign In with Passkey** y seleccione la llave de acceso en su navegador. En este caso no necesita ningún nombre de usuario, porque una llave de acceso pertenece a una sola cuenta.
 
 En LeapMux Desktop, haga clic en **Sign In with Your Browser**. Se abre su navegador web para el inicio de sesión, y después usted vuelve a la aplicación.
 
-La sesión permanece abierta mientras use LeapMux al menos una vez cada 7 días. El administrador del Hub puede cambiar este período. Para cerrar sesión, haga clic en el botón **Menu** (☰) y seleccione **Log Out**. También puede [cerrar la sesión de otro dispositivo](#sign-out-another-device).
+La sesión permanece abierta mientras use LeapMux al menos una vez cada 7 días. El administrador del Hub puede cambiar este período. También puede [cerrar la sesión de otro dispositivo](#sign-out-another-device).
+
+Para cerrar sesión, haga clic en el botón **Menu** (☰) y seleccione **Log Out…**. LeapMux le pregunta si quiere también [eliminar sus datos de este navegador](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out), lo que resulta útil en un equipo compartido. Un mensaje no enviado existe solo en este navegador, así que lo pierde si elimina los datos.
 
 ### Crear una cuenta {#create-an-account}
 
@@ -51,6 +53,8 @@ Una llave de acceso le permite iniciar sesión con su huella dactilar, su rostro
 2. En **Passkeys**, haga clic en **Add Passkey**.
 3. Dé un nombre a la llave de acceso, como `Work laptop`, y haga clic en **Continue**.
 4. Siga los pasos de su navegador. Después, la nueva llave de acceso aparece en la lista.
+
+Cuando usted inicia sesión, su navegador muestra el nombre de usuario junto a cada llave de acceso. Si no le ofrece su llave de acceso, consulte [Mi navegador no ofrece mi llave de acceso](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey).
 
 Las llaves de acceso funcionan solo en un navegador web, y solo cuando la dirección del Hub tiene un nombre y usa HTTPS. Una dirección como `https://192.168.1.20` no puede usar llaves de acceso. `http://localhost` sí puede. En LeapMux Desktop, haga clic en **Open in Browser** para continuar en su navegador.
 
@@ -136,7 +140,7 @@ Cuando su dirección de correo electrónico está confirmada, el Hub le envía u
 
 ### Revocar el acceso de una aplicación {#end-the-access-of-an-app}
 
-Abra **Preferences → Apps**. **Connected apps** muestra cada aplicación y, debajo, las máquinas donde se ejecuta la aplicación. Para cada máquina verá los permisos y el último uso.
+Abra **Preferences → Apps**. **Connected apps** muestra cada aplicación y, debajo, las máquinas donde se ejecuta la aplicación. Para cada máquina verá un nombre, los permisos, el último uso y la fecha en que la añadió. El comando `leapmux` usa como nombre el del sistema operativo, a menos que usted haya ejecutado `leapmux auth login` con `--device-name`. Cuando dos máquinas tienen el mismo nombre, las fechas permiten distinguirlas.
 
 - **Revoke** revoca el acceso desde una sola máquina. La aplicación sigue funcionando en sus demás máquinas.
 - **Disconnect** revoca el acceso de la aplicación desde todas las máquinas.

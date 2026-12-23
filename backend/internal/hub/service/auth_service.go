@@ -104,6 +104,8 @@ type AuthService struct {
 	accountState atomic.Uint32
 	setupClaim   atomic.Bool
 
+	recoveryMail backgroundMail
+
 	// The clock GetCurrentUser reports the elevation deadline against. It
 	// must be the same seam UserService grants on, or a test that advances
 	// one reads a deadline the other never wrote.
@@ -247,6 +249,19 @@ func (s *AuthService) checkHasAnyUser(ctx context.Context) (bool, error) {
 	}
 }
 
+// HubClaimed reports whether somebody owns this Hub: the solo account holds a
+// password, or a multi-user Hub has an account.
+//
+// It returns the error of an unreadable state, so that the caller chooses the safe
+// answer. The two procedures that claim a Hub read the state again, and that later
+// read can succeed.
+func (s *AuthService) HubClaimed(ctx context.Context) (bool, error) {
+	if s.cfg.SoloMode {
+		return s.soloGate.ReadPasswordSet(ctx)
+	}
+	return s.checkHasAnyUser(ctx)
+}
+
 // sessionCookieHeaderValues replaces the session family while preserving other
 // cookies, including OAuth browser bindings and unparseable header values.
 func sessionCookieHeaderValues(existing []string, cookies ...*http.Cookie) []string {
@@ -297,7 +312,7 @@ func (s *AuthService) SetInitialSoloPassword(ctx context.Context, req *leapmuxv1
 
 	user, err := s.store.Users().GetByUsername(ctx, usernames.Solo)
 	// NOT FOUND is a precondition, not an internal fault, and the gate routes
-	// a caller here in exactly that state: SoloGate.accountHasPassword treats
+	// a caller here in exactly that state: SoloGate.ReadPasswordSet treats
 	// an absent row as "no password", so a hub whose row an administrator
 	// deleted reports SOLO_ACCESS_PASSWORD_SETUP and the browser renders the
 	// setup screen. Answering Internal there gives the operator a 500 from the
@@ -474,12 +489,6 @@ func (s *AuthService) SignUp(ctx context.Context, req *leapmuxv1.SignUpRequest) 
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
-	// This check rejects `solo` in every mode, and `admin` only outside setup
-	// mode.
-	// usernames.IsReservedForSignup states both rules and their reasons.
-	if usernames.IsReservedForSignup(username, isSetupMode) {
-		return nil, connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", username)
-	}
 	displayName, err := validate.SanitizeDisplayName(req.GetDisplayName(), username)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, fmt.Errorf("display name: %w", err))
@@ -489,8 +498,8 @@ func (s *AuthService) SignUp(ctx context.Context, req *leapmuxv1.SignUpRequest) 
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
 
-	if err := CheckUsernameAvailable(ctx, s.store, username); err != nil {
-		return nil, AvailabilityConnectError(err)
+	if err := s.validateSignupUsername(ctx, username, isSetupMode); err != nil {
+		return nil, err
 	}
 	if err := s.validateSignupEmail(ctx, req.GetEmail()); err != nil {
 		return nil, err
@@ -917,13 +926,13 @@ func mapSignupCommitError(err error) error {
 }
 
 // validateSignupUsername enforces the username rules (reserved names plus
-// availability) shared by the OAuth completion and both passkey sign-up
-// halves. `setupMode` says whether this sign-up creates the hub's first
-// account, which is what decides if `admin` is claimable; see
-// usernames.IsReservedForSignup.
+// availability) shared by every sign-up flavor: the password sign-up, the OAuth
+// completion, and both passkey sign-up halves. `setupMode` says whether this
+// sign-up creates the hub's first account, which is what decides if `admin` is
+// claimable; see usernames.IsReservedForSignup.
 func (s *AuthService) validateSignupUsername(ctx context.Context, username string, setupMode bool) error {
-	if usernames.IsReservedForSignup(username, setupMode) {
-		return connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", username)
+	if err := refuseReservedUsername(username, setupMode); err != nil {
+		return err
 	}
 	if err := CheckUsernameAvailable(ctx, s.store, username); err != nil {
 		return AvailabilityConnectError(err)
@@ -932,10 +941,14 @@ func (s *AuthService) validateSignupUsername(ctx context.Context, username strin
 }
 
 // validateSignupEmail enforces the email policy shared by every sign-up
-// flavor: the address is required and verified-available when the hub
-// requires email verification, validated and availability-checked whenever
-// present otherwise. One spelling of the policy, so the password, OAuth,
-// and passkey flavors cannot drift.
+// flavor. The address is required when the hub requires email verification. A
+// given address must be valid in every case, and it must be free when the hub
+// sends no verification email.
+//
+// With verification, a taken address passes here. A refusal would tell a stranger
+// that somebody with this address has an account. The sign-up instead looks like
+// any other one, and verificationMessage tells the owner of the address. One
+// spelling of the policy, so the password, OAuth, and passkey flavors cannot drift.
 func (s *AuthService) validateSignupEmail(ctx context.Context, email string) error {
 	if email == "" {
 		if s.emailVerificationRequired(ctx) {
@@ -945,6 +958,9 @@ func (s *AuthService) validateSignupEmail(ctx context.Context, email string) err
 	}
 	if err := validate.ValidateEmail(email); err != nil {
 		return wrappedConnectError(connect.CodeInvalidArgument, err)
+	}
+	if s.emailVerificationRequired(ctx) {
+		return nil
 	}
 	if err := CheckEmailAvailable(ctx, s.store, email, ""); err != nil {
 		return AvailabilityConnectError(err)
@@ -966,7 +982,7 @@ func (s *AuthService) validateSignupEmail(ctx context.Context, email string) err
 // unverified sessions — so only a double fault strands an account, and this
 // needs no outbox. A rollback that itself fails is logged, never surfaced.
 func (s *AuthService) deliverSignupVerification(ctx context.Context, userID, email, code string) error {
-	if err := s.mail.Send(ctx, s.renderer.VerificationEmail(email, code, pendingEmailExpiry)); err != nil {
+	if err := s.mail.Send(ctx, verificationMessage(ctx, s.store, s.renderer, userID, email, code)); err != nil {
 		slog.WarnContext(ctx, "verification email send failed; rolling back sign-up",
 			"user_id", userID, "err", err)
 		if rbErr := rollbackUnusableSignup(ctx, s.store, userID); rbErr != nil {

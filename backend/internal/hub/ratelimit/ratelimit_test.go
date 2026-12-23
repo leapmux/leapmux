@@ -241,8 +241,8 @@ var elevateSpec = procedureSpec{op: OpElevation, provesCredential: true}
 
 // beginElevationSpec is the routing entry BeginPasskeyElevation carries. It
 // mints assertion options and verifies no secret, so it takes an in-flight
-// slot and must NEVER reset the failure window.
-var beginElevationSpec = procedureSpec{op: OpElevation}
+// slot, a spent window does not refuse it, and it must NEVER reset the window.
+var beginElevationSpec = procedureSpec{op: OpElevation, slotOnly: true}
 
 // recordCredentialFailure runs one admitted try through complete with a
 // countable failure, the equivalent of one rejected ElevateSession.
@@ -505,8 +505,10 @@ func TestExpensiveMutationsAreRouted(t *testing.T) {
 		leapmuxv1connect.UserServiceDeactivatePasskeyAuthProcedure:     false,
 	}
 	// +3: the mail RPC, Login, and the solo first-password setup, each
-	// asserted on its own below.
-	assert.Len(t, procedureOperations, len(proving)+3,
+	// asserted on its own below. +4: the request for a Worker registration and the
+	// three procedures that look its code up. The service tests
+	// TestRegistrationApproval_Limits… drive those against their handlers.
+	assert.Len(t, procedureOperations, len(proving)+3+4,
 		"a procedure added to or removed from the routing map must be reflected here")
 	for procedure, provesCredential := range proving {
 		spec, ok := procedureOperations[procedure]
@@ -522,10 +524,8 @@ func TestExpensiveMutationsAreRouted(t *testing.T) {
 	require.True(t, routed, "RequestEmailChange drives an SMTP send per call; it must take a budget")
 	assert.Equal(t, OpEmailChange, emailChangeSpec.op)
 	assert.False(t, emailChangeSpec.provesCredential)
-	assert.True(t, defaults[OpEmailChange].countsProceededRequests,
+	assert.True(t, defaults[OpEmailChange].spends(nil),
 		"the email-change loop succeeds per request, so failures would never count it")
-	require.NotNil(t, defaults[OpEmailChange].proceedsToBudget,
-		"a proceeded-counting operation must classify its outcomes")
 
 	// The one UNAUTHENTICATED procedure with a secret to guess. It is the
 	// only routed procedure keyed by address, and it must stay that way: keyed
@@ -548,23 +548,20 @@ func TestExpensiveMutationsAreRouted(t *testing.T) {
 	assert.Equal(t, OpSoloPasswordSetup, setupSpec.op)
 	assert.False(t, setupSpec.provesCredential, "the caller chooses this password rather than guessing it")
 	assert.True(t, defaults[OpSoloPasswordSetup].keyByAddress, "an unauthenticated caller has no user to key on")
-	assert.True(t, defaults[OpSoloPasswordSetup].countsProceededRequests,
-		"no answer here can be wrong, so a failures window would never fill")
-	require.NotNil(t, defaults[OpSoloPasswordSetup].proceedsToBudget,
-		"a proceeded-counting operation must classify its outcomes")
 	assert.False(t, defaults[OpSoloPasswordSetup].hiddenInSolo,
 		"solo is the only mode that serves this procedure, so hiding the key in solo hides it everywhere")
 	// The pre-hash refusals cost nothing and must not spend the window, or a
 	// caller could exhaust the operator's budget with garbage that never
 	// hashed.
-	proceeds := defaults[OpSoloPasswordSetup].proceedsToBudget
-	assert.False(t, proceeds(connect.NewError(connect.CodeFailedPrecondition, "already set")),
+	spends := defaults[OpSoloPasswordSetup].spends
+	assert.False(t, spends(connect.NewError(connect.CodeFailedPrecondition, "already set")),
 		"a refusal before the hash costs nothing")
-	assert.False(t, proceeds(connect.NewError(connect.CodeInvalidArgument, "weak password")),
+	assert.False(t, spends(connect.NewError(connect.CodeInvalidArgument, "weak password")),
 		"a password the validator rejects never reaches the hash")
-	assert.True(t, proceeds(nil), "a success ran the hash")
-	assert.True(t, proceeds(connect.NewError(connect.CodeInternal, "store failed")),
+	assert.True(t, spends(nil), "a success ran the hash, and no answer here can be wrong")
+	assert.True(t, spends(connect.NewError(connect.CodeInternal, "store failed")),
 		"a failure after the hash still paid for it")
+	assert.True(t, spends(errHandlerPanicked), "a panic can follow the hash")
 
 	// The negative half, and it is the half OpElevation's doc has to keep
 	// true. UnlinkOAuthProvider is an elevation-admitted mutation, so a
@@ -681,7 +678,7 @@ func TestInterceptorDoesNotReserveWhileReceivingTheRequest(t *testing.T) {
 }
 
 func TestKnownOperationsSortedAndEffectiveLimitsOverlay(t *testing.T) {
-	assert.Equal(t, []Operation{OpElevation, OpEmailChange, OpLoginAnonymous, OpOAuthAnonymous, OpSoloPasswordSetup}, KnownOperations())
+	assert.Equal(t, []Operation{OpCaptcha, OpElevation, OpEmailChange, OpLoginAnonymous, OpOAuthAnonymous, OpSoloPasswordSetup, OpWorkerApproval, OpWorkerRegistration}, KnownOperations())
 
 	// No row: defaults, enabled.
 	m := newTestManager(t)
@@ -770,8 +767,9 @@ func TestLimiterUnauthenticatedCallsPassThrough(t *testing.T) {
 	}
 }
 
-// httpRoutedOperations are the operations reached through AllowHTTP rather than
-// through the Connect interceptor, each with the routes that spend them.
+// httpRoutedOperations are the operations reached through AllowHTTP or
+// ReserveCaptcha rather than through the Connect interceptor, each with what
+// spends them.
 //
 // They exist because procedureOperations cannot express them: the OAuth
 // authorization server's anonymous legs are MUX ROUTES, so no interceptor sees
@@ -780,6 +778,7 @@ func TestLimiterUnauthenticatedCallsPassThrough(t *testing.T) {
 // configures and nothing enforces.
 var httpRoutedOperations = map[Operation]string{
 	OpOAuthAnonymous: "/oauth/device-authorization, /oauth/token and /oauth/register, via AllowHTTP",
+	OpCaptcha:        "every captcha verification, via ReserveCaptcha",
 }
 
 // TestProcedureRoutingAndCatalogueAgree pins the two hand-maintained maps
@@ -803,16 +802,17 @@ func TestProcedureRoutingAndCatalogueAgree(t *testing.T) {
 		assert.Containsf(t, defaults, spec.op,
 			"procedure %q routes to operation %q with no defaults entry; every call would fail closed with CodeUnavailable", proc, spec.op)
 	}
-	for op := range defaults {
-		routed := false
+	for op, catalogued := range defaults {
+		assert.NotEmptyf(t, catalogued.unit, "operation %q does not say what it counts", op)
+		_, viaHTTP := httpRoutedOperations[op]
+		assert.Equalf(t, viaHTTP, catalogued.spends == nil,
+			"complete() asks operation %q what its outcomes spend, exactly when a procedure routes to it", op)
+		routed := viaHTTP
 		for _, spec := range procedureOperations {
 			if spec.op == op {
 				routed = true
 				break
 			}
-		}
-		if _, viaHTTP := httpRoutedOperations[op]; viaHTTP {
-			routed = true
 		}
 		assert.Truef(t, routed,
 			"operation %q is catalogued but nothing routes to it; the admin CLI configures it but nothing enforces it -- add a procedureOperations entry, or an httpRoutedOperations entry naming the routes", op)
@@ -899,7 +899,7 @@ var credentialWalkFiles = []string{"leapmux/v1/user.proto", "leapmux/v1/auth.pro
 // the same decision, and a NEW credential-bearing procedure still fails the
 // walk unless somebody adds it here on purpose.
 var ceremonyFinishExemptions = map[string]string{
-	leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:           "consumes a short-lived ceremony session; the captcha'd Begin did the expensive work",
+	leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:           "consumes a short-lived ceremony session that the captcha'd Begin minted, so each captcha pays for one signature check",
 	leapmuxv1connect.AuthServiceFinishPasskeySignUpProcedure:          "consumes a short-lived ceremony session; the captcha'd Begin did the expensive work",
 	leapmuxv1connect.AuthServiceFinishAccountRecoveryPasskeyProcedure: "consumes a short-lived ceremony session the captcha'd Begin minted",
 }
@@ -976,38 +976,23 @@ func TestElevationRefusalDoesNotSpendTheBudget(t *testing.T) {
 	assert.Equal(t, 5, *calls, "every attempt must reach the handler; none counted against the budget")
 }
 
-// TestSpentFailureWindowStillAdmitsTheProceduresThatVerifyNothing pins the
-// polarity of the DENIAL, which is the other half of what one shared
-// operation buys.
-//
-// One operation covers every path that can present a wrong secret, so an
-// attacker cannot alternate between the password and the passkey to double
-// their guess budget. But the same key routes the seven mutations an
-// elevation ADMITS, and those verify nothing: an un-elevated caller is
-// refused with FailedPrecondition, which is not a guess. Denying them on the
-// failure count handed an attacker the account owner's whole remedy surface
-// -- five wrong passwords locked the owner out of passkey elevation, passkey
-// management and the password change for the window, renewably, from a
-// stolen cookie the owner wants to defeat.
-//
-// The set comes from the live routing map, so a procedure added on either
-// side of provesCredential is covered without an edit here.
 // TestEmailChangeCountsProceededRequests pins the counting mode the
 // email-change budget needs: its abuse loop SUCCEEDS per request (mint,
 // send, clear), so the window must spend on the requests that reached the
 // mail machinery, and neither a handler success nor a pre-work refusal may
-// reset or skip it. The refusals that answer before anything mails -- the
-// elevation prompt, validation, a taken address -- spend nothing, which is
-// what keeps the step-up retry (the transport resends once on
-// FailedPrecondition) at one slot instead of two.
+// reset or skip it. The refusals that answer without a mail -- the elevation
+// prompt, validation, and a taken address where the change needs no
+// verification -- spend nothing, which is what keeps the step-up retry (the
+// transport resends once on FailedPrecondition) at one slot instead of two.
 func TestEmailChangeCountsProceededRequests(t *testing.T) {
 	m := newTestManager(t)
 	upsertLimit(t, m, OpEmailChange, true, 6, 900)
 	spec, ok := procedureOperations[leapmuxv1connect.UserServiceRequestEmailChangeProcedure]
 	require.True(t, ok)
 
-	// Pre-work refusals spend nothing: an elevation prompt, a malformed
-	// address, and a taken address, each answered before any mint or send.
+	// Pre-work refusals spend nothing: an elevation prompt, an unchanged
+	// address, and a taken address of an immediate change, each answered
+	// without a mint or a send.
 	for _, refusal := range []error{
 		connect.NewError(connect.CodeFailedPrecondition, "elevation required"),
 		connect.NewError(connect.CodeInvalidArgument, "address unchanged"),
@@ -1053,6 +1038,20 @@ func TestEmailChangeCountsProceededRequests(t *testing.T) {
 	assert.True(t, allowed)
 }
 
+// TestSpentFailureWindowStillAdmitsTheProceduresThatVerifyNothing pins the
+// polarity of the DENIAL, which is the other half of what one shared
+// operation buys.
+//
+// One operation covers every path that can present a wrong secret, so an
+// attacker cannot alternate between the password and the passkey to double
+// their guess budget. But the same key routes seven procedures that give no
+// answer to guess. Denying them on the failure count handed an attacker the
+// account owner's whole remedy surface -- five wrong passwords locked the owner
+// out of passkey elevation, passkey management and the password change for the
+// window, renewably, from a stolen cookie the owner wants to defeat.
+//
+// The set comes from the live routing map. The count below makes a route that
+// starts to escape the window visible in a review.
 func TestSpentFailureWindowStillAdmitsTheProceduresThatVerifyNothing(t *testing.T) {
 	m := newTestManager(t)
 	upsertLimit(t, m, OpElevation, true, 2, 900)
@@ -1066,20 +1065,22 @@ func TestSpentFailureWindowStillAdmitsTheProceduresThatVerifyNothing(t *testing.
 	require.False(t, allowed, "the budget must be spent before the admissions below mean anything")
 	require.Positive(t, retryAfter, "a failure-driven denial reports the window the caller must wait out")
 
-	nonProving := 0
+	slotOnly := 0
 	for procedure, spec := range procedureOperations {
-		if spec.provesCredential {
+		if !spec.slotOnly {
 			continue
 		}
-		nonProving++
+		slotOnly++
+		assert.Equalf(t, OpElevation, spec.op, "%s must obey its window: only elevation shares one with procedures that give no answer to guess", procedure)
+		assert.Falsef(t, spec.provesCredential, "%s gives an answer to guess, so a spent window must refuse it", procedure)
 		a, allowed, _, err := m.allow(context.Background(), spec, "usr_test123")
 		require.NoError(t, err)
 		assert.Truef(t, allowed,
 			"%s verifies no secret, so a wrong-password burst must not deny it", procedure)
 		m.complete(a, nil)
 	}
-	require.Equal(t, 9, nonProving,
-		"the routing map must still carry the seven mutations an elevation admits, plus email change and the solo first-password setup")
+	require.Equal(t, 7, slotOnly,
+		"only the Begin stage of the passkey elevation and the six mutations that an elevation admits escape a spent window")
 
 	// And the window is untouched by those admissions: a procedure that
 	// proves nothing must neither spend the budget nor clear it.
@@ -1125,21 +1126,47 @@ func TestSpentFailureWindowStillCapsConcurrency(t *testing.T) {
 
 // The settings summary states what one unit of the budget is: an operator
 // tuning email_change as a failures-only window would expect refused
-// guesses to count, when every admitted request really spends it (and
+// guesses to count, when every request that reaches the mail spends it (and
 // oauth_anonymous counts admissions through allowWindowed for the same
 // reason).
 func TestLimitKeySummaryStatesTheCountedQuantity(t *testing.T) {
 	t.Parallel()
 
-	for op, wantSubstring := range map[Operation]string{
-		OpElevation:      "failed attempts per window",
-		OpEmailChange:    "mail-driving requests per window",
-		OpOAuthAnonymous: "admitted requests per window",
-	} {
+	expected := map[Operation]string{
+		OpElevation:          "failed attempts per window",
+		OpEmailChange:        "mail-driving requests per window",
+		OpOAuthAnonymous:     "admitted requests per window",
+		OpWorkerRegistration: "admitted requests per window",
+		OpWorkerApproval:     "wrong codes per window",
+		OpCaptcha:            "captchas refused by reCAPTCHA v3 or Turnstile per window",
+		OpLoginAnonymous:     "failed attempts per window",
+		OpSoloPasswordSetup:  "attempts that reach the password hash per window",
+	}
+	for _, op := range KnownOperations() {
+		want, recorded := expected[op]
+		require.Truef(t, recorded, "state here what %q counts", op)
 		key, ok := LimitKey(op)
 		require.True(t, ok, "%s must have a settings key", op)
-		assert.Contains(t, key.UI().Summary, wantSubstring, string(op))
+		assert.Contains(t, key.UI().Summary, want, string(op))
 	}
+}
+
+// A route that states nothing about the window obeys it. A new route to an operation that
+// counts failures would otherwise record them and never refuse anybody.
+func TestSpentWindowRefusesARouteThatStatesNothing(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpWorkerApproval, true, 1, 900)
+	route := procedureSpec{op: OpWorkerApproval}
+
+	attempt, allowed, _, err := m.allow(t.Context(), route, "usr_test123")
+	require.NoError(t, err)
+	require.True(t, allowed)
+	m.complete(attempt, auth.ErrNoSuchRegistrationCode)
+
+	_, allowed, retryAfter, err := m.allow(t.Context(), route, "usr_test123")
+	require.NoError(t, err)
+	assert.False(t, allowed)
+	assert.Positive(t, retryAfter)
 }
 
 // TestBudgetKeyFor pins which budget an operation counts against, and which
@@ -1274,16 +1301,14 @@ func TestLoginAnonymousCountsFailuresAndClearsOnSuccess(t *testing.T) {
 // a shared address's budget without ever guessing.
 func TestLoginAnonymousCountsOnlyAWrongPassword(t *testing.T) {
 	spec := defaults[OpLoginAnonymous]
-	require.NotNil(t, spec.isCredentialFailure)
-
-	assert.True(t, spec.isCredentialFailure(
+	assert.True(t, spec.spends(
 		connect.NewError(connect.CodeUnauthenticated, "invalid credentials")))
-	assert.False(t, spec.isCredentialFailure(nil))
-	assert.False(t, spec.isCredentialFailure(
+	assert.False(t, spec.spends(nil))
+	assert.False(t, spec.spends(
 		connect.NewError(connect.CodeResourceExhausted, "captcha required")))
-	assert.False(t, spec.isCredentialFailure(
+	assert.False(t, spec.spends(
 		connect.NewError(connect.CodeUnavailable, "store down")))
-	assert.False(t, spec.isCredentialFailure(errors.New("plain error")))
+	assert.False(t, spec.spends(errors.New("plain error")))
 }
 
 func TestInterceptorAdmitsOnceAndReleasesAfterTheHandler(t *testing.T) {
@@ -1365,4 +1390,102 @@ func TestInterceptorPanicBeforeReceiveAcquiresNoReservation(t *testing.T) {
 	})
 	assert.Empty(t, m.inFlight)
 	assert.Zero(t, m.windows.Len())
+}
+
+// loginAs drives one sign-in through the real admission and completion. The
+// budget counts one address, whatever username the caller gives.
+func loginAs(t *testing.T, m *Manager, username string, outcome error) (allowed bool) {
+	t.Helper()
+	stream := admissionTestStream{receive: func(msg any) error {
+		msg.(*leapmuxv1.LoginRequest).Username = username
+		return nil
+	}}
+	err := callLimitedLogin(peer.WithClientIP(t.Context(), "192.0.2.24"), m, stream, func() error {
+		allowed = true
+		return outcome
+	})
+	if !allowed {
+		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+	}
+	return allowed
+}
+
+// An attacker with an account of their own must not buy new guesses at another
+// account by signing in between them.
+func TestLoginAnonymous_ASuccessForgivesOnlyItsOwnUsername(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpLoginAnonymous, true, 3, 900)
+	wrong := connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
+
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, "mallory", nil))
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, "mallory", nil))
+	require.True(t, loginAs(t, m, "alice", wrong))
+	assert.False(t, loginAs(t, m, "alice", nil), "three guesses at alice spend the budget, whatever mallory did between them")
+	assert.False(t, loginAs(t, m, "mallory", nil), "the budget belongs to the address")
+}
+
+func TestLoginAnonymous_ASuccessForgivesItsOwnFailures(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpLoginAnonymous, true, 3, 900)
+	wrong := connect.NewError(connect.CodeUnauthenticated, "invalid credentials")
+
+	require.True(t, loginAs(t, m, "bob", wrong))
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, " Alice", nil), "the letter case and the spaces around a username do not matter")
+	require.True(t, loginAs(t, m, "alice", wrong))
+	require.True(t, loginAs(t, m, "alice", wrong), "the failure before the sign-in is forgiven")
+	assert.False(t, loginAs(t, m, "alice", wrong), "the failure of bob still counts")
+}
+
+// The window keeps the username of each failure, so its size must not depend on
+// what the caller sends.
+func TestLoginSubject_HasAFixedSize(t *testing.T) {
+	t.Parallel()
+	long := loginSubject(&leapmuxv1.LoginRequest{Username: strings.Repeat("a", 1<<20)})
+	assert.Len(t, long, 32)
+	assert.NotEqual(t, long, loginSubject(&leapmuxv1.LoginRequest{Username: "a"}))
+	assert.Empty(t, loginSubject(&leapmuxv1.SignUpRequest{}))
+}
+
+func TestReserveCaptcha_LimitsFailuresOfOneAddress(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpCaptcha, true, 2, 900)
+	ctx := peer.WithClientIP(t.Context(), "192.0.2.24")
+	verify := func(ctx context.Context, failed bool) error {
+		done, err := m.ReserveCaptcha(ctx)
+		if err == nil {
+			done(failed)
+		}
+		return err
+	}
+	for range 5 {
+		require.NoError(t, verify(ctx, false), "a solved captcha never counts")
+	}
+	require.NoError(t, verify(ctx, true))
+	require.NoError(t, verify(ctx, false))
+	require.NoError(t, verify(ctx, true), "a solved captcha forgives nothing, so this is the second failure")
+	err := verify(ctx, false)
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+	require.NoError(t, verify(peer.WithClientIP(t.Context(), "192.0.2.25"), false), "another address has its own budget")
+}
+
+// A burst must not pass before its first failure lands.
+func TestReserveCaptcha_CountsVerificationsInFlight(t *testing.T) {
+	m := newTestManager(t)
+	upsertLimit(t, m, OpCaptcha, true, 2, 900)
+	ctx := peer.WithClientIP(t.Context(), "192.0.2.24")
+	first, err := m.ReserveCaptcha(ctx)
+	require.NoError(t, err)
+	second, err := m.ReserveCaptcha(ctx)
+	require.NoError(t, err)
+	_, err = m.ReserveCaptcha(ctx)
+	require.Error(t, err)
+	first(false)
+	second(false)
+	third, err := m.ReserveCaptcha(ctx)
+	require.NoError(t, err, "both slots are free again")
+	third(false)
 }

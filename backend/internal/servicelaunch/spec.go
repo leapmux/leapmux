@@ -58,7 +58,7 @@ func ValidateLaunchSpec(spec LaunchSpec) error {
 		}
 		key, _, inlineValue := strings.Cut(arg[2:], "=")
 		switch key {
-		case "config", "data-dir", "service-spec", "registration-key":
+		case "config", "data-dir", "service-spec":
 			return fmt.Errorf("servicelaunch: --%s cannot appear in saved runtime arguments", key)
 		}
 		if !inlineValue {

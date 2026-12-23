@@ -17,7 +17,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -57,7 +56,7 @@ type Client struct {
 	OnConnectionState func(connected bool, err error)
 
 	// OnReconcileNudge is called when the Hub asks this worker to run its
-	// orphan reconciler now, because a CRDT batch tombstoned a tab this worker
+	// orphan reconciler now, because the Hub closed or moved a tab this worker
 	// hosts. The notification is unsolicited.
 	OnReconcileNudge func()
 
@@ -803,16 +802,9 @@ func writerGiveUpCancelsConnection(reason sendq.GiveUpReason, err error) bool {
 }
 
 // connectWriterGiveUpHook builds the connect writer's OnGiveUp hook. It is a
-// method so a test can drive the production hook, and it counts every give-up
-// whether or not it cancels.
+// method so a test can drive the production hook.
 func (c *Client) connectWriterGiveUpHook(connCancel context.CancelCauseFunc) func(sendq.GiveUpReason, error) {
 	return func(reason sendq.GiveUpReason, err error) {
-		// Counted like every other sendq writer. The worker serves no /metrics
-		// of its own, but solo runs it in the Hub's process against the Hub's
-		// registry, so this is scrapeable there -- and an uncounted give-up is
-		// indistinguishable from one that never happened, which is the wrong
-		// answer to "why did that reconnect?"
-		metrics.CountSendqGiveUp(metrics.PoolWorkerClient, reason.Label())
 		if !writerGiveUpCancelsConnection(reason, err) {
 			slog.Debug("hub connect stream writer gave up because the hub ended the stream; the receive loop reports why",
 				"reason", reason.Label(), "error", err)

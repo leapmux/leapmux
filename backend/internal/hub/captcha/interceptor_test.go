@@ -2,22 +2,26 @@ package captcha
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/settings"
-	"github.com/leapmux/leapmux/internal/metrics"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
 )
 
@@ -42,18 +46,24 @@ func mountUnary[Req any, Resp any](server *connect.Server, procedure string) *bo
 	return &called
 }
 
-// newLoginClient wires a one-procedure Login handler behind the captcha
-// interceptor, so requests reach it with a fully populated Spec exactly as
-// the hub's mux would populate it. handlerCalled reports whether the
-// protected handler ran.
-func newLoginClient(t *testing.T, ic connect.ServerInterceptor) (leapmuxv1connect.AuthServiceClient, *bool) {
+// newLoginServer wires a one-procedure Login handler behind the interceptors,
+// so requests reach it with a fully populated Spec exactly as the hub's mux
+// would populate it. The flag reports whether the protected handler ran.
+func newLoginServer(t *testing.T, interceptors ...connect.ServerInterceptor) (*httptest.Server, *bool) {
 	t.Helper()
-	connectServer := connect.NewServer(ic)
+	connectServer := connect.NewServer(interceptors...)
 	called := mountUnary[leapmuxv1.LoginRequest, leapmuxv1.LoginResponse](connectServer, leapmuxv1connect.AuthServiceLoginProcedure)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
+	return server, called
+}
+
+// newLoginClient returns a client of the server that newLoginServer builds.
+func newLoginClient(t *testing.T, ic connect.ServerInterceptor) (leapmuxv1connect.AuthServiceClient, *bool) {
+	t.Helper()
+	server, called := newLoginServer(t, ic)
 	return leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0)))), called
 }
 
@@ -170,8 +180,6 @@ func TestInterceptorDeniesMissingOrInvalidPayload(t *testing.T) {
 	freshVerifiedPayload(t, e) // configure + provision
 	client, called := newLoginClient(t, NewInterceptor(e.m))
 
-	failedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed"))
-	replayedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed"))
 	for _, payload := range []string{"", "garbage"} {
 		_, err := client.Login(context.Background(), &leapmuxv1.LoginRequest{
 			Captcha: &leapmuxv1.CaptchaProof{Payload: payload},
@@ -185,10 +193,6 @@ func TestInterceptorDeniesMissingOrInvalidPayload(t *testing.T) {
 	require.Error(t, err, "an absent proof")
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	assert.False(t, *called)
-	// Unsolvable payloads count as plain failures, never as replays: the
-	// labels split exactly on salt reuse.
-	assert.Equal(t, failedBefore+3, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed")))
-	assert.Equal(t, replayedBefore, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed")))
 }
 
 func TestInterceptorDeniesHoneypotUniformly(t *testing.T) {
@@ -218,18 +222,13 @@ func TestInterceptorDeniesReplay(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	replayedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed"))
 	_, err = client.Login(context.Background(), &leapmuxv1.LoginRequest{
 		Captcha: &leapmuxv1.CaptchaProof{Payload: payload},
 	})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	// The denial itself stays uniform; only the counter splits replay out.
-	// The internal sentinel's text ("token or salt already used") must never reach
-	// the client — the uniform message is what keeps the no-oracle promise.
+	// The denial is uniform, so a client cannot tell a replay from a failure.
 	assert.Contains(t, err.Error(), ErrVerificationFailed.Error())
-	assert.NotContains(t, err.Error(), "token or salt already used")
-	assert.Equal(t, replayedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "replayed")))
 }
 
 func TestInterceptorPassesThroughWhenDisabled(t *testing.T) {
@@ -325,7 +324,6 @@ func TestInterceptorHoneypotRunsWhileCaptchaDisabled(t *testing.T) {
 	disableSelected(t, e)
 	client, called := newLoginClient(t, NewInterceptor(e.m))
 
-	failedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed"))
 	_, err := client.Login(context.Background(), &leapmuxv1.LoginRequest{
 		Captcha: &leapmuxv1.CaptchaProof{Honeypot: "http://spam.example"},
 	})
@@ -333,7 +331,6 @@ func TestInterceptorHoneypotRunsWhileCaptchaDisabled(t *testing.T) {
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	assert.Contains(t, err.Error(), ErrVerificationFailed.Error())
 	assert.False(t, *called)
-	assert.Equal(t, failedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues("altcha", "failed")))
 }
 
 func TestInterceptorIgnoresUnprotectedProcedures(t *testing.T) {
@@ -439,4 +436,251 @@ func TestInterceptorPassesVerificationProcedureActions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, *resendCalled)
+}
+
+// limitedTurnstileManager is a manager whose Turnstile provider is stub, with a limit of
+// two failed verifications for each address.
+func limitedTurnstileManager(t *testing.T, stub *siteverifyStub) *testEnv {
+	t.Helper()
+	limits := settings.NewManager(newTestManager(t, false).st, ratelimit.SettingsDescriptors())
+	require.NoError(t, limits.Load(t.Context()))
+	key, ok := ratelimit.LimitKey(ratelimit.OpCaptcha)
+	require.True(t, ok)
+	require.NoError(t, key.Set(t.Context(), limits, ratelimit.LimitValue{Enabled: true, MaxAttempts: 2, WindowSeconds: 900}))
+	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL), WithVerificationLimit(ratelimit.NewManager(limits).ReserveCaptcha))
+	activateExternal(t, e, ProviderTurnstile, `{"site_key":"site-key"}`, "secret-key")
+	return e
+}
+
+// limitedTurnstile is limitedTurnstileManager with a client that signs in through it.
+func limitedTurnstile(t *testing.T, stub *siteverifyStub) (*testEnv, leapmuxv1connect.AuthServiceClient) {
+	t.Helper()
+	e := limitedTurnstileManager(t, stub)
+	client, _ := newLoginClient(t, NewInterceptor(e.m))
+	return e, client
+}
+
+func loginWithToken(t *testing.T, client leapmuxv1connect.AuthServiceClient, token string) error {
+	t.Helper()
+	_, err := client.Login(t.Context(), &leapmuxv1.LoginRequest{Captcha: &leapmuxv1.CaptchaProof{Payload: token}})
+	return err
+}
+
+// Each bad token costs the operator a request to the provider, so the Hub must stop
+// asking after a few of them.
+func TestVerificationLimit_StopsTheProviderCalls(t *testing.T) {
+	t.Parallel()
+	stub := newSiteverifyStub(t)
+	stub.body = `{"success":false}`
+	e, client := limitedTurnstile(t, stub)
+	for range 2 {
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(loginWithToken(t, client, "bad")))
+	}
+	for range 5 {
+		err := loginWithToken(t, client, "bad")
+		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+		assert.ErrorContains(t, err, "try again in")
+	}
+	assert.EqualValues(t, 2, stub.requests.Load())
+
+	// An administrator who turns the captcha off lets everybody in again at once.
+	disableSelected(t, e)
+	require.NoError(t, loginWithToken(t, client, "bad"))
+}
+
+// An outage of the provider is not the fault of the caller.
+func TestVerificationLimit_DoesNotCountAnOutage(t *testing.T) {
+	t.Parallel()
+	stub := newSiteverifyStub(t)
+	stub.status = http.StatusInternalServerError
+	_, client := limitedTurnstile(t, stub)
+	for range siteverifyBreakerThreshold - 1 {
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(loginWithToken(t, client, "tok")))
+	}
+	stub.status = http.StatusOK
+	stub.body = `{"success":true,"action":"login"}`
+	require.NoError(t, loginWithToken(t, client, "tok"))
+}
+
+// A wrong secret refuses every token, also a good one. That is a fault of the operator:
+// it must lock out nobody, and the log must say what is wrong. Turnstile reports it with
+// status 400, and reCAPTCHA with status 200.
+func TestVerificationLimit_DoesNotCountAWrongSecret(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			logs := utiltest.CaptureDefaultLogger(t)
+			stub := newSiteverifyStub(t)
+			stub.status = status
+			stub.body = `{"success":false,"error-codes":["invalid-input-secret"]}`
+			_, client := limitedTurnstile(t, stub)
+			for range 3 {
+				assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(loginWithToken(t, client, "tok")))
+			}
+			assert.Contains(t, logs.String(), "invalid-input-secret")
+		})
+	}
+}
+
+// The caller chooses the token, so an answer that blames the token must count, whatever
+// its status. An uncounted answer would let the caller escape the limit, and five of them
+// would open the breaker for everybody.
+func TestVerificationLimit_CountsARefusedTokenWhateverTheStatus(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		for _, code := range []string{"invalid-input-response", "bad-request", "timeout-or-duplicate"} {
+			t.Run(http.StatusText(status)+" "+code, func(t *testing.T) {
+				t.Parallel()
+				stub := newSiteverifyStub(t)
+				stub.status = status
+				stub.body = `{"success":false,"error-codes":["` + code + `"]}`
+				e, client := limitedTurnstile(t, stub)
+				for range 2 {
+					assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(loginWithToken(t, client, "bad")))
+				}
+				assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(loginWithToken(t, client, "bad")))
+				assert.EqualValues(t, 2, stub.requests.Load())
+				assert.Zero(t, e.m.turnstile.faults, "a refusal is an answer of a healthy provider")
+			})
+		}
+	}
+}
+
+// A caller that leaves before the provider answers must not escape the limit. The Hub
+// waits for the answer, which then decides like any other one.
+func TestVerificationLimit_CountsACancelledVerification(t *testing.T) {
+	t.Parallel()
+	asked, answer := make(chan struct{}), make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		close(asked)
+		<-answer
+		_, _ = w.Write([]byte(`{"success":false}`))
+	}))
+	t.Cleanup(provider.Close)
+	var outcomes []bool
+	reserve := func(context.Context) (func(bool), error) {
+		return func(failed bool) { outcomes = append(outcomes, failed) }, nil
+	}
+	e := newTestManager(t, false, WithTurnstileEndpoint(provider.URL), WithVerificationLimit(reserve))
+	activateExternal(t, e, ProviderTurnstile, `{"site_key":"site-key"}`, "secret-key")
+	require.NoError(t, e.m.EnsureProvisioned(t.Context()))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-asked
+		cancel()
+		close(answer)
+	}()
+	require.ErrorIs(t, e.m.Verify(ctx, "login", "tok"), ErrVerificationFailed)
+	assert.Equal(t, []bool{true}, outcomes)
+	assert.Zero(t, e.m.turnstile.faults, "the provider answered")
+}
+
+// A caller chooses the deadline of a request with a header. A deadline that ends before
+// the provider answers must neither escape the limit nor look like an outage: five
+// outages in a row open the breaker, and nobody can sign in while it is open.
+func TestVerificationLimit_CountsAVerificationPastTheDeadlineOfTheCaller(t *testing.T) {
+	t.Parallel()
+	stub := newSiteverifyStub(t)
+	stub.body = `{"success":false,"error-codes":["invalid-input-response"]}`
+	stub.hold = make(chan struct{})
+	e := limitedTurnstileManager(t, stub)
+	// The provider answers each call only after the deadline of the caller.
+	answerAfterDeadline := func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			go func() {
+				<-ctx.Done()
+				select {
+				case stub.hold <- struct{}{}:
+				case <-t.Context().Done():
+				}
+			}()
+			return next(ctx, spec, stream)
+		}
+	}
+	server, called := newLoginServer(t,
+		auth.NewTimeoutInterceptor(func() time.Duration { return time.Minute }), answerAfterDeadline, NewInterceptor(e.m))
+
+	login := func() string {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+leapmuxv1connect.AuthServiceLoginProcedure,
+			strings.NewReader(`{"captcha":{"payload":"junk"}}`))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Connect-Protocol-Version", "1")
+		request.Header.Set("Connect-Timeout-Ms", "40")
+		response, err := server.Client().Do(request)
+		require.NoError(t, err)
+		defer func() { _ = response.Body.Close() }()
+		var answer struct {
+			Code string `json:"code"`
+		}
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&answer))
+		return answer.Code
+	}
+	for range 2 {
+		assert.Equal(t, "permission_denied", login())
+	}
+	for range siteverifyBreakerThreshold {
+		assert.Equal(t, "resource_exhausted", login())
+	}
+	assert.EqualValues(t, 2, stub.requests.Load())
+	assert.False(t, e.m.turnstile.breakerTripped(), "one caller must not stop the sign-in of everybody")
+	assert.False(t, *called)
+}
+
+// ALTCHA sends no request to a provider, so there is nothing to limit. A limit would only
+// refuse a person whose address sent junk before.
+func TestVerificationLimit_DoesNotApplyToAltcha(t *testing.T) {
+	t.Parallel()
+	e := newTestManager(t, false, WithVerificationLimit(func(context.Context) (func(bool), error) {
+		return nil, errors.New("the limit of this address is used up")
+	}))
+	payload := freshVerifiedPayload(t, e)
+	require.ErrorIs(t, e.m.Verify(t.Context(), "login", "junk"), ErrVerificationFailed)
+	require.NoError(t, e.m.Verify(t.Context(), "login", payload))
+}
+
+// A caller must not make the Hub upload a large token. A provider that refuses the size,
+// or that is still reading at the timeout, would count as an outage.
+func TestVerify_RefusesAnOversizedToken(t *testing.T) {
+	t.Parallel()
+	stub := newSiteverifyStub(t)
+	stub.body = `{"success":true,"action":"login"}`
+	_, client := limitedTurnstile(t, stub)
+	for range 3 {
+		err := loginWithToken(t, client, strings.Repeat("x", 8<<10+1))
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "it costs nothing, so it does not count")
+	}
+	assert.Zero(t, stub.requests.Load())
+
+	require.NoError(t, loginWithToken(t, client, strings.Repeat("x", 8<<10)))
+	assert.EqualValues(t, 1, stub.requests.Load())
+}
+
+// failingTransactionStore answers every transaction with err when err is set.
+type failingTransactionStore struct {
+	store.Store
+	err error
+}
+
+func (s *failingTransactionStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
+	if s.err != nil {
+		return s.err
+	}
+	return s.Store.RunInTransaction(ctx, fn)
+}
+
+// Only the answer of the limit may replace the uniform denial. An error of a lower layer
+// could tell the caller what is wrong inside the Hub, also when it is a Connect error.
+func TestInterceptorHidesAConnectErrorOfTheStore(t *testing.T) {
+	inner := newTestManager(t, false)
+	failing := &failingTransactionStore{Store: inner.st}
+	e := newTestManagerOver(t, failing, inner.ks, testPublicURL, false)
+	failing.err = connect.NewError(connect.CodeUnavailable, "the database at 10.0.0.1 is gone")
+	client, called := newLoginClient(t, NewInterceptor(e.m))
+
+	err := loginWithToken(t, client, "tok")
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	assert.ErrorContains(t, err, ErrVerificationFailed.Error())
+	assert.NotContains(t, err.Error(), "10.0.0.1")
+	assert.False(t, *called)
 }

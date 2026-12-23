@@ -226,14 +226,15 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 		}
 
 		params := db.UpsertTerminalParams{
-			ID:            terminalID,
-			WorkingDir:    plan.PlannedWorkingDir,
-			ShellStartDir: shellStartDir,
-			Shell:         shell,
-			Title:         terminalTitle,
-			Cols:          int64(cols),
-			Rows:          int64(rows),
-			Screen:        []byte{},
+			ID:             terminalID,
+			WorkingDir:     plan.PlannedWorkingDir,
+			ShellStartDir:  shellStartDir,
+			Shell:          shell,
+			Title:          terminalTitle,
+			Cols:           int64(cols),
+			Rows:           int64(rows),
+			Screen:         []byte{},
+			OpenedByAgents: caller.Agents,
 		}
 		var persistErr error
 		if op == nil {
@@ -405,7 +406,7 @@ func (svc *Service) finishTerminalCreation(op *creationOperation, caller channel
 			return
 		}
 	}
-	spawnInfo := TerminalSpawnInfo{UserID: caller.UserID, WorkerID: svc.WorkerID, TabID: runtime.Options.ID, IsQuake: isQuake, WorkingDir: runtime.Startup.Plan.PlannedWorkingDir}
+	spawnInfo := TerminalSpawnInfo{UserID: caller.UserID, WorkerID: svc.WorkerID, TabID: runtime.Options.ID, IsQuake: isQuake, WorkingDir: runtime.Startup.Plan.PlannedWorkingDir, Agents: caller.Agents}
 	termOpts := runtime.Options.terminalOptions(runtime.Title)
 	if termOpts.InitialCommand != "" {
 		termOpts.InitialCommandDir = svc.DataDir

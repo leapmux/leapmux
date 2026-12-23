@@ -18,6 +18,7 @@ import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
 import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { PasskeyCeremonyCancelledError } from '~/lib/webauthn'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred, settle, untilTrue } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/testAccount'
@@ -26,6 +27,13 @@ import { AuthProvider, useAuth } from './AuthContext'
 
 const mockGetCurrentUser = vi.fn()
 const mockLogin = vi.fn()
+const mockBeginPasskeyLogin = vi.fn()
+const mockFinishPasskeyLogin = vi.fn()
+const mockPasskeyPrompt = vi.fn()
+vi.mock('@simplewebauthn/browser', () => ({
+  startAuthentication: (...args: unknown[]) => mockPasskeyPrompt(...args),
+  startRegistration: vi.fn(),
+}))
 const mockPasswordSetupGate = vi.fn<() => boolean>(() => false)
 const nativeAuth = vi.hoisted(() => ({
   active: false,
@@ -33,19 +41,35 @@ const nativeAuth = vi.hoisted(() => ({
   end: vi.fn(),
   warning: vi.fn(),
 }))
+const toasts = vi.hoisted(() => ({
+  info: vi.fn(),
+  stickyWarn: vi.fn(),
+}))
 vi.mock('~/components/common/Toast', async original => ({
   ...await original<typeof import('~/components/common/Toast')>(),
+  showInfoToast: toasts.info,
+  showStickyWarnToast: toasts.stickyWarn,
   showWarnToast: nativeAuth.warning,
 }))
 vi.mock('~/lib/localStopConfirm', () => ({
   requestDesktopSwitchMode: vi.fn(),
-  requestLogoutConfirm: async () => true,
+}))
+vi.mock('~/hooks/useLogOut', () => ({
+  useLogOut: () => {
+    const auth = useAuth()
+    return {
+      run: async () => await auth.logout() === 'signed-out',
+      asks: () => false,
+    }
+  },
 }))
 const mockLogout = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({})
 vi.mock('~/api/clients', () => ({
   authClient: {
     getCurrentUser: (...args: unknown[]) => mockGetCurrentUser(...args),
     login: (...args: unknown[]) => mockLogin(...args),
+    beginPasskeyLogin: (...args: unknown[]) => mockBeginPasskeyLogin(...args),
+    finishPasskeyLogin: (...args: unknown[]) => mockFinishPasskeyLogin(...args),
     logout: (...args: unknown[]) => mockLogout(...args),
   },
   systemClient: {
@@ -166,6 +190,11 @@ vi.mock('~/api/platformBridge', () => ({
 }))
 
 const mockLoadSystemInfo = vi.fn<() => Promise<void>>(() => Promise.resolve())
+const mockSetArtifactOwner = vi.fn<(account: StorageAccount | null) => Promise<boolean>>().mockResolvedValue(true)
+vi.mock('~/lib/renderArtifactStore', async importOriginal => ({
+  ...await importOriginal<typeof import('~/lib/renderArtifactStore')>(),
+  setArtifactOwner: (account: StorageAccount | null) => mockSetArtifactOwner(account),
+}))
 vi.mock('~/lib/systemInfo', () => ({
   isDesktopApp: () => nativeAuth.active,
   isSoloMode: () => false,
@@ -187,10 +216,20 @@ vi.mock('~/lib/systemInfo', () => ({
  * account's rows. Unset, the hydration passes straight through.
  */
 let hydrationHold: { entered: () => void, release: Promise<void> } | null = null
+const mockDeleteAccountData = vi.fn<(account: StorageAccount) => Promise<boolean>>()
+/** Reports a deletion as `browserStorage` does when another tab made it. */
+let reportDeletionElsewhere: (account: StorageAccount) => void = () => {}
 vi.mock('~/lib/browserStorage', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/browserStorage')>()
   return {
     ...actual,
+    deleteAccountData: (account: StorageAccount) => mockDeleteAccountData(account),
+    onAccountDataDeletedElsewhere: (listener: (account: StorageAccount) => void) => {
+      reportDeletionElsewhere = listener
+      return () => {
+        reportDeletionElsewhere = () => {}
+      }
+    },
     prepareStorageAccount: async (userId: StorageAccount) => {
       const prepared = await actual.prepareStorageAccount(userId)
       const hold = hydrationHold
@@ -404,6 +443,11 @@ describe('AuthContext', () => {
     })
     expect(screen.getByTestId('username')).toHaveTextContent('none')
     expect(screen.getByTestId('bootstrap-error')).toHaveTextContent('none')
+    // The session ended while no page was open, so this answer is the only sign
+    // that the render cache must lose the text of its account.
+    await vi.waitFor(() => expect(mockSetArtifactOwner.mock.calls).toEqual([
+      [null],
+    ]))
   })
 
   it('records a bootstrap error when the hub is unreachable', async () => {
@@ -421,6 +465,8 @@ describe('AuthContext', () => {
     })
     expect(screen.getByTestId('bootstrap-error')).toHaveTextContent('connection refused')
     expect(screen.getByTestId('authenticated')).toHaveTextContent('no')
+    // No answer about the identity, so the text stays for the retry.
+    expect(mockSetArtifactOwner).not.toHaveBeenCalled()
   })
 
   // System info is a hard prerequisite, not an optional best-effort step: its
@@ -630,6 +676,8 @@ describe('AuthContext', () => {
     await vi.waitFor(() => expect(mockCloseAll).toHaveBeenCalledOnce())
     expect(mockResetTunnels).toHaveBeenCalledOnce()
     expect(screen.getByTestId('username')).toHaveTextContent('bob')
+    // The render cache holds the text of one account, and it moves to the new one.
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(storageAccountFor(window.location.origin, 'u2'))
   })
 
   // The elevation belongs to the identity that proved a factor, so an
@@ -1461,6 +1509,76 @@ async function bootSignedOut(): Promise<() => AuthState> {
   mockGetCurrentUser.mockReset()
   return auth
 }
+
+describe('AuthContext passkey sign-in', () => {
+  const challenge = {
+    sessionId: 'ceremony-1',
+    optionsJson: JSON.stringify({
+      publicKey: { challenge: 'abc' },
+    }),
+  }
+  const captcha = {
+    captcha: { payload: 'solved', honeypot: '' },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockLoadSystemInfo.mockResolvedValue(undefined)
+    mockPasswordSetupGate.mockReturnValue(false)
+    mockBeginPasskeyLogin.mockResolvedValue({ challenge })
+  })
+
+  // The hub answers the start of a sign-in for everybody alike, so the request
+  // must hold nothing about the account.
+  it('adopts the account of the passkey, and sends no username', async () => {
+    const auth = await bootSignedOut()
+    mockPasskeyPrompt.mockResolvedValue({ id: 'cred-1' })
+    mockFinishPasskeyLogin.mockResolvedValue({
+      sessionReport: {
+        user: { id: 'u1', username: 'alice', isAdmin: false },
+      },
+    })
+
+    await expect(auth().loginWithPasskey(captcha)).resolves.toEqual({ outcome: 'adopted', verificationRequired: false })
+
+    expect(mockBeginPasskeyLogin).toHaveBeenCalledExactlyOnceWith(captcha)
+    expect(mockPasskeyPrompt).toHaveBeenCalledExactlyOnceWith({
+      optionsJSON: { challenge: 'abc' },
+    })
+    expect(mockFinishPasskeyLogin).toHaveBeenCalledExactlyOnceWith({
+      credential: {
+        sessionId: 'ceremony-1',
+        credentialJson: JSON.stringify({ id: 'cred-1' }),
+      },
+    }, expect.any(Object))
+    expect(auth().user()?.username).toBe('alice')
+  })
+
+  it('reports a dismissed prompt to the caller, shows no error, and ends no ceremony', async () => {
+    const auth = await bootSignedOut()
+    mockPasskeyPrompt.mockRejectedValue(Object.assign(new Error('not allowed'), {
+      cause: { name: 'NotAllowedError' },
+    }))
+
+    await expect(auth().loginWithPasskey(captcha)).rejects.toBeInstanceOf(PasskeyCeremonyCancelledError)
+
+    expect(auth().error()).toBe('')
+    expect(auth().loading()).toBe(false)
+    expect(mockFinishPasskeyLogin).not.toHaveBeenCalled()
+  })
+
+  it('shows the answer of the hub to a refused passkey', async () => {
+    const auth = await bootSignedOut()
+    const answer = 'the Hub did not accept this passkey; try again, or sign in another way'
+    mockPasskeyPrompt.mockResolvedValue({ id: 'cred-1' })
+    mockFinishPasskeyLogin.mockRejectedValue(new ConnectError(answer, Code.Unauthenticated))
+
+    await expect(auth().loginWithPasskey(captcha)).rejects.toThrow(answer)
+
+    expect(auth().error()).toBe(`[unauthenticated] ${answer}`)
+    expect(auth().isAuthenticated()).toBe(false)
+  })
+})
 
 describe('AuthContext sign-in recovery', () => {
   beforeEach(() => {
@@ -2575,6 +2693,7 @@ describe('AuthContext openUserAdoption', () => {
 describe('AuthContext storage namespace', () => {
   beforeEach(() => {
     resetStorageAccountForTests()
+    mockSetArtifactOwner.mockClear()
   })
 
   afterEach(() => {
@@ -2785,11 +2904,15 @@ describe('AuthContext storage namespace', () => {
     const endedAccounts: StorageAccount[] = []
     const stop = auth().onAccountEnd(account => endedAccounts.push(account))
 
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(storageAccountFor(window.location.origin, 'alice'))
     await auth().logout()
 
     expect(endedAccounts).toEqual([
       storageAccountFor(window.location.origin, 'alice'),
     ])
+    // The render cache holds the text of the account's chats and files, and nobody
+    // may keep it.
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(null)
     expect(hasStorageAccount()).toBe(true)
     expect(storedKeyFor(KEY_BROWSER_PREFS)).toBe(accountStorageKey(storageAccountFor(window.location.origin, 'alice'), 'browser-prefs'))
     stop()
@@ -2812,6 +2935,7 @@ describe('AuthContext storage namespace', () => {
     expect(auth().isAuthenticated()).toBe(false)
     expect(auth().bootstrapError()).toBeNull()
     expect(error).toHaveBeenCalled()
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(null)
     error.mockRestore()
   })
 
@@ -2879,6 +3003,166 @@ describe('AuthContext storage namespace', () => {
       stopAccountListener?.()
       dispose()
     }
+  })
+})
+
+describe('AuthContext deletion of the account data', () => {
+  const alice = storageAccountFor(window.location.origin, 'alice')
+  const deletedToast = 'LeapMux deleted the data of your account from this browser.'
+  const notDeletedToast = 'LeapMux could not delete the data of your account from this browser. To try again, sign in and log out once more.'
+
+  function sessionOf(id: string) {
+    return {
+      sessionReport: {
+        user: { id, username: id, isAdmin: false },
+      },
+    }
+  }
+
+  async function bootAs(id: string) {
+    mockGetCurrentUser.mockResolvedValue(sessionOf(id))
+    const { auth } = renderWithAuthCapture()
+    await untilTrue(() => auth().user() !== null)
+    return auth
+  }
+
+  beforeEach(() => {
+    mockDeleteAccountData.mockReset().mockResolvedValue(true)
+    mockSetArtifactOwner.mockReset().mockResolvedValue(true)
+    mockLogout.mockReset().mockResolvedValue({})
+    toasts.info.mockClear()
+    toasts.stickyWarn.mockClear()
+  })
+
+  afterEach(() => {
+    mockLogout.mockReset().mockResolvedValue({})
+  })
+
+  it('deletes nothing in a sign-out that does not ask for it', async () => {
+    const auth = await bootAs('alice')
+    await expect(auth().logout()).resolves.toBe('signed-out')
+    await settle()
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+    expect(toasts.info).not.toHaveBeenCalled()
+  })
+
+  it('deletes nothing when the session expires', async () => {
+    const auth = await bootAs('alice')
+    await expect(sessionErrorInterceptor(async () => {
+      throw new ConnectError('the session expired', Code.Unauthenticated)
+    })({ stream: false } as never)).rejects.toThrow('the session expired')
+    await settle()
+    expect(auth().user()).toBeNull()
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+  })
+
+  it('deletes the data after the account ended, and says so', async () => {
+    const auth = await bootAs('alice')
+    const order: string[] = []
+    auth().onAccountEnd(() => order.push('the end of the account saves the drafts'))
+    mockDeleteAccountData.mockImplementation(async (account) => {
+      order.push(`delete ${account}`)
+      expect(auth().user()).toBeNull()
+      return true
+    })
+
+    await expect(auth().logout({ deleteData: true })).resolves.toBe('signed-out')
+    await settle()
+
+    expect(order).toEqual(['the end of the account saves the drafts', `delete ${alice}`])
+    expect(toasts.info).toHaveBeenCalledExactlyOnceWith(deletedToast)
+    expect(toasts.stickyWarn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'the storage',
+      () => mockDeleteAccountData.mockResolvedValue(false),
+    ],
+    [
+      'the render cache',
+      () => mockSetArtifactOwner.mockResolvedValue(false),
+    ],
+  ])('signs out and tells the user when %s keeps the data', async (_, fail) => {
+    const auth = await bootAs('alice')
+    fail()
+    await expect(auth().logout({ deleteData: true })).resolves.toBe('signed-out')
+    await settle()
+    expect(auth().user()).toBeNull()
+    expect(toasts.stickyWarn).toHaveBeenCalledExactlyOnceWith(notDeletedToast)
+    expect(toasts.info).not.toHaveBeenCalled()
+  })
+
+  it('does not hold the sign-out for a deletion that hangs', async () => {
+    const auth = await bootAs('alice')
+    mockDeleteAccountData.mockReturnValue(new Promise(() => {}))
+    await expect(auth().logout({ deleteData: true })).resolves.toBe('signed-out')
+    expect(auth().user()).toBeNull()
+  })
+
+  it('deletes the data when the Hub is not reachable', async () => {
+    const auth = await bootAs('alice')
+    mockLogout.mockRejectedValueOnce(new ConnectError('offline', Code.Unavailable))
+    await auth().logout({ deleteData: true })
+    expect(mockDeleteAccountData).toHaveBeenCalledExactlyOnceWith(alice)
+  })
+
+  // The Hub ends the session before it answers, so any other request of the page can
+  // meet the ended session first.
+  it('deletes the data when another request ends the account during the sign-out', async () => {
+    const auth = await bootAs('alice')
+    const reply = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(reply.promise)
+    const result = auth().logout({ deleteData: true })
+    await expect(sessionErrorInterceptor(async () => {
+      throw new ConnectError('the session ended', Code.Unauthenticated)
+    })({ stream: false } as never)).rejects.toThrow('the session ended')
+    expect(auth().user()).toBeNull()
+
+    reply.resolve({})
+    await expect(result).resolves.toBe('unchanged')
+    expect(mockDeleteAccountData).toHaveBeenCalledExactlyOnceWith(alice)
+  })
+
+  it('keeps the data of the same account that signed in again during the sign-out', async () => {
+    const auth = await bootAs('alice')
+    const reply = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(reply.promise)
+    const result = auth().logout({ deleteData: true })
+    mockLogin.mockResolvedValueOnce(sessionOf('alice'))
+    await auth().login('alice', 'pw')
+
+    reply.resolve({})
+    await expect(result).resolves.toBe('unchanged')
+    expect(auth().user()?.id).toBe('alice')
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+  })
+
+  it('leaves the render cache to an account that signed in during the sign-out', async () => {
+    const auth = await bootAs('alice')
+    const reply = deferred<unknown>()
+    mockLogout.mockReturnValueOnce(reply.promise)
+    const result = auth().logout({ deleteData: true })
+    mockLogin.mockResolvedValueOnce(sessionOf('bob'))
+    await auth().login('bob', 'pw')
+
+    reply.resolve({})
+    await result
+    expect(mockDeleteAccountData).toHaveBeenCalledExactlyOnceWith(alice)
+    expect(mockSetArtifactOwner).toHaveBeenLastCalledWith(storageAccountFor(window.location.origin, 'bob'))
+    expect(auth().user()?.id).toBe('bob')
+  })
+
+  it('ends the account when another tab deleted its data, and no other account', async () => {
+    const auth = await bootAs('alice')
+    reportDeletionElsewhere(storageAccountFor(window.location.origin, 'bob'))
+    expect(auth().user()?.id).toBe('alice')
+
+    reportDeletionElsewhere(alice)
+    expect(auth().user()).toBeNull()
+    // The other tab deletes the rows and reports the result.
+    expect(mockDeleteAccountData).not.toHaveBeenCalled()
+    expect(toasts.info).not.toHaveBeenCalled()
   })
 })
 

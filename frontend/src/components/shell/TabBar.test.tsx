@@ -1545,12 +1545,12 @@ describe('tabBar mobile variant', () => {
     attention.replace([], true)
     expect(devTools).not.toHaveAttribute('aria-description')
     const prefs = appMenu.getByRole('menuitem', { name: /Preferences/ })
-    expect(appMenu.getByRole('menuitem', { name: 'Log Out' })).toBeInTheDocument()
+    expect(appMenu.getByRole('menuitem', { name: 'Log Out…' })).toBeInTheDocument()
     expect(appMenu.queryByRole('menuitem', { name: /Switch Mode/ })).toBeNull()
 
     // The "+" menu keeps only new-tab and view items, not UserMenuItems.
     expect(screen.getAllByRole('menuitem', { name: /Preferences/ })).toHaveLength(1)
-    expect(screen.getAllByRole('menuitem', { name: 'Log Out' })).toHaveLength(1)
+    expect(screen.getAllByRole('menuitem', { name: 'Log Out…' })).toHaveLength(1)
 
     fireEvent.click(about)
     expect(setShowAboutDialog).toHaveBeenCalledWith(true)
@@ -1576,7 +1576,7 @@ describe('tabBar mobile variant', () => {
     const appMenu = within(screen.getByTestId('app-menu'))
     fireEvent.click(appMenu.getByRole('menuitem', { name: /Preferences/ }))
     expect(openPreferences).toHaveBeenCalledWith()
-    expect(appMenu.getByRole('menuitem', { name: 'Log Out' })).toBeInTheDocument()
+    expect(appMenu.getByRole('menuitem', { name: 'Log Out…' })).toBeInTheDocument()
   })
 
   it('keeps the mobile app menu reachable in an archived workspace with tabs', () => {
@@ -1597,7 +1597,7 @@ describe('tabBar mobile variant', () => {
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
     const appMenu = within(screen.getByTestId('app-menu'))
     expect(appMenu.getByRole('menuitem', { name: /Preferences/ })).toBeInTheDocument()
-    expect(appMenu.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
+    expect(appMenu.queryByRole('menuitem', { name: /Log Out/ })).toBeNull()
   })
 
   it('offers Switch Mode on the mobile app menu in the desktop app', () => {

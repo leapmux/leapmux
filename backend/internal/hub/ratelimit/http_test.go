@@ -105,7 +105,7 @@ func TestAllowHTTPWindowActuallyResets(t *testing.T) {
 func TestAnonymousBudgetKeyUsesVerifiedClientIP(t *testing.T) {
 	for clientIP, want := range map[string]string{
 		"203.0.113.7": "anonymous:203.0.113.7",
-		"2001:db8::1": "anonymous:2001:db8::1",
+		"2001:db8::1": "anonymous:2001:db8::/64",
 	} {
 		req := requestWithClientIP(http.MethodPost, "/oauth/token", clientIP)
 		assert.Equalf(t, want, anonymousBudgetKey(req.Context()), "client IP %q", clientIP)
@@ -124,7 +124,7 @@ func TestAnonymousBudgetKeyFallsBackToTheTransportPeer(t *testing.T) {
 		want string
 	}{
 		{"an IPv4 peer", &net.TCPAddr{IP: net.ParseIP("198.51.100.9"), Port: 51234}, "anonymous:198.51.100.9"},
-		{"an IPv6 peer", &net.TCPAddr{IP: net.ParseIP("2001:db8::9"), Port: 51234}, "anonymous:2001:db8::9"},
+		{"an IPv6 peer", &net.TCPAddr{IP: net.ParseIP("2001:db8::9"), Port: 51234}, "anonymous:2001:db8::/64"},
 		// The zone stays: two link-local peers on different interfaces are
 		// different callers and must not share one budget.
 		{"a link-local peer", &net.TCPAddr{IP: net.ParseIP("fe80::1"), Zone: "en0", Port: 51234}, "anonymous:fe80::1%en0"},
@@ -155,4 +155,22 @@ func TestAnonymousBudgetKeyIgnoresHeaders(t *testing.T) {
 	req.Header.Set("Forwarded", "for=10.0.0.2")
 	assert.Equal(t, "anonymous:198.51.100.9", anonymousBudgetKey(req.Context()),
 		"a forwarding header must not reach the fallback key")
+}
+
+// A caller with an IPv6 address controls at least its whole /64 network, so the network
+// is the caller.
+func TestAddressBudgetKey(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]string{
+		"":                     "anonymous:unknown",
+		"203.0.113.7":          "anonymous:203.0.113.7",
+		"::ffff:203.0.113.7":   "anonymous:203.0.113.7",
+		"2001:db8:0:1::1":      "anonymous:2001:db8:0:1::/64",
+		"2001:db8:0:1:ffff::2": "anonymous:2001:db8:0:1::/64",
+		"2001:db8:0:2::1":      "anonymous:2001:db8:0:2::/64",
+		"fe80::1%en0":          "anonymous:fe80::1%en0",
+		"fe80::2%en0":          "anonymous:fe80::2%en0",
+	} {
+		assert.Equal(t, want, AddressBudgetKey(host), host)
+	}
 }

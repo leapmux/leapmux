@@ -111,24 +111,14 @@ func (s *AuthService) loginVerificationOutcome(ctx context.Context, user *store.
 	if targetEmail == "" {
 		return out, false
 	}
-	if user.PendingEmail == "" {
-		sent, next, err := s.ensurePendingVerification(ctx, user.ID, targetEmail)
-		if err != nil {
-			slogWarnVerification(ctx, "ensure pending verification on login", user.ID, err)
-			return out, false
-		}
-		out.EmailSent = sent
-		out.NextResendAvailableAt = next
-		return out, true
-	}
 	if next := resendAvailableAt(user, s.now()); next != nil {
 		out.NextResendAvailableAt = next
 		return out, false
 	}
-	sent, next, err := issuePendingEmailVerification(ctx, s.store, s.mail, s.renderer, user.ID, user.PendingEmail, s.now,
+	sent, next, err := issuePendingEmailVerification(ctx, s.store, s.mail, s.renderer, user.ID, targetEmail, s.now,
 		mailFailureCooldown(ctx, s.set))
 	if err != nil {
-		slogWarnVerification(ctx, "resend verification on login", user.ID, err)
+		slog.WarnContext(ctx, "issue verification on login", "user_id", user.ID, "err", err)
 		return out, false
 	}
 	out.EmailSent = sent
@@ -154,20 +144,4 @@ func (s *AuthService) loginSessionReport(ctx context.Context, user *store.User, 
 		report.User = committedUserProto(ctx, s.store, user, "sign-in")
 	}
 	return report
-}
-
-func (s *AuthService) ensurePendingVerification(ctx context.Context, userID, email string) (sent bool, nextResend *time.Time, err error) {
-	if err := CheckEmailAvailable(ctx, s.store, email, userID); err != nil {
-		return false, nil, err
-	}
-	sent, nextResend, err = issuePendingEmailVerification(ctx, s.store, s.mail, s.renderer, userID, email, s.now,
-		mailFailureCooldown(ctx, s.set))
-	if err != nil {
-		return false, nil, err
-	}
-	return sent, nextResend, nil
-}
-
-func slogWarnVerification(ctx context.Context, msg, userID string, err error) {
-	slog.WarnContext(ctx, msg, "user_id", userID, "err", err)
 }

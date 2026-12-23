@@ -143,6 +143,11 @@ queue list --json" states the segment of each input as reorder_segment.`,
 			Short:   "Replace the text or schedule of a queued input",
 			Mutates: true,
 			Args:    map[string]string{"input": queuedInputArgHelp, "text": `Replacement message text, or "-" for stdin.`},
+			Long: `Replace the text or the schedule of a queued input.
+
+Only the user can edit a queued input, and nobody can edit a message that an
+agent sent. To change your own message or its time, remove it and send a new
+one.`,
 			Examples: []cli.Example{
 				{Command: `leapmux agent queue edit 87a19d5f 3kQ9xZ1b "Run only unit tests"`},
 				{Command: "leapmux agent queue edit 87a19d5f 3kQ9xZ1b --at +15m"},

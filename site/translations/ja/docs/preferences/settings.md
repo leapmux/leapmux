@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
+source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -138,6 +138,7 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 | **Start at login** | アカウント | オフ | コンピューターにログインしたときに、LeapMuxを起動します。 |
 | **Window at login** | アカウント | **Show the window** | ログイン時の自動起動で、ウィンドウを表示するか、隠すかを設定します。アイコンがオフの場合、隠す設定にしてもウィンドウは最小化された状態で開きます。**Start at login**がオンのときに表示されます。 |
 | **Run local Worker on this device** | このデバイス | オフ | リモートのHubを使用している間、このコンピューターでエージェントとターミナルを実行します。Distributedモードだけに表示されます。 |
+| **Let agents on your other machines use this computer** | このデバイス | オン | 同じアカウントのほかのマシンにあるエージェントとターミナルに、このコンピューターのローカルのWorkerの使用を許可します。Distributedモードだけに表示されます。 |
 | **Interactive SSH authentication** | このデバイス | オン | LeapMuxが、パスフレーズ、パスワード、セキュリティキーを求めることを許可します。 |
 
 {{< callout type="warning" >}}
@@ -149,12 +150,14 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 Workerは、マシンでエージェントとターミナルを実行するプログラムです。Distributedモードでは、LeapMux Desktopは別のマシンのHubに接続し、自身ではエージェントを実行しません。このコンピューターも使用するには、次の手順に従ってください。
 
 1. **Preferences → Desktop**を開きます。
-2. **Run local Worker on this device**をオンにします。
+2. **Run local Worker on this device**をオンにします。LeapMuxが、先に[本人確認](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)を求めることがあります。
 3. macOSで、LeapMuxがフルディスクアクセス（Full Disk Access）を求めた場合は、**Open Settings**をクリックし、アクセスを許可します。LeapMuxが保護されたフォルダーを読み取るには、この許可が必要です。その後、LeapMux Desktopを終了し、もう一度開きます。
 
 Workerが接続されたかどうかは、スイッチの横の状態表示でわかります。接続されると、このコンピューターが、サイドバーの**Workers**セクションに表示されます。
 
 ローカルのWorkerは、スイッチをオフにしたとき、サインアウトしたとき、モードを切り替えたとき、またはLeapMux Desktopを終了したときに停止します。エージェントまたはターミナルがまだ動作している場合は、LeapMuxが先に確認を求めます。Workerのメニューにある**Stop Worker…**\ を選択すると、Workerが停止し、スイッチもオフになります。
+
+ローカルのWorkerが動作している間は、同じアカウントのほかのマシンにあるエージェントとターミナルも、このコンピューターを使用できます。このコンピューターのファイルを読み取ったり、ターミナルを開いたり、エージェントを起動したりできます。こうした使用を拒否するには、**Let agents on your other machines use this computer**をオフにしてください。変更はすぐに適用され、このコンピューターのエージェントは動作し続けます。この設定は、ローカルのWorkerをオンにする前にも変更できます。この設定で防げないことについては、「[ほかのWorkerからのコマンドを拒否する](/docs/self-hosting/managing-workers/#refuse-your-other-workers)」を参照してください。
 
 ### LeapMuxがSSH鍵のロックを解除しておく時間を選ぶ {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
@@ -224,8 +227,11 @@ LeapMuxがパスフレーズまたはパスワードの入力を求めるダイ�
 | 設定 | 適用範囲 | デフォルト | 機能 |
 | --- | --- | --- | --- |
 | **Debug logging** | アカウント | オフ | ブラウザーまたはLeapMux Desktopのコンソールに、詳細なメッセージを書き込みます。 |
+| **When you log out** | このデバイス | **Ask** | サインアウトするときに、送信していないメッセージや閉じたタブなど、このデバイスにある自分のアカウントのデータを残すか、削除するか、毎回尋ねるかを設定します。 |
 | **Trusted Worker keys** | このデバイス | 空 | このデバイスが鍵を信頼しているマシンを、各鍵のSHA-256の値とともに一覧表示します。 |
 | **Reset all browser overrides** | このデバイス | なし | このデバイスで上書きした値を削除し、このブラウザーまたはアプリの設定をデフォルトに戻します。 |
+
+**When you log out**は、サインインが必要な環境でだけ表示されます。そのため、SoloモードのLeapMux Desktopには表示されません。この設定は、**Log Out**ダイアログの**Don't ask again**チェックボックスでも変更できます。LeapMuxが削除するものと残るものについては、「[暗号化とデータ](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out)」を参照してください。
 
 **Trusted Worker keys**から鍵を削除するのは、鍵が変更された理由がわかっている場合だけにしてください。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
@@ -233,7 +239,7 @@ LeapMuxがパスフレーズまたはパスワードの入力を求めるダイ�
 
 - アカウントの値
 - 信頼済みの鍵
-- LeapMux Desktopの**Run local Worker on this device**と**Interactive SSH authentication**
+- LeapMux Desktopの**Run local Worker on this device**、**Let agents on your other machines use this computer**、**Interactive SSH authentication**
 - LeapMuxがマシンに保存する値
 
 ## 管理（Administration） {#administration}

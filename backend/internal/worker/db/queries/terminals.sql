@@ -2,7 +2,7 @@
 -- Initial records retain the existing shell on conflict.
 -- A terminal keeps its shell for its entire lifetime.
 -- Later title and exit writes use dedicated UPDATE statements that preserve closed_at.
-INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, closed_at)
+INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, opened_by_agents, closed_at)
 VALUES (
   sqlc.arg(id),
   sqlc.arg(working_dir),
@@ -12,6 +12,7 @@ VALUES (
   sqlc.arg(cols),
   sqlc.arg(rows),
   sqlc.arg(screen),
+  sqlc.arg(opened_by_agents),
   -- Initial records can carry a persisted closed state.
   sqlc.narg(closed_at)
 )
@@ -78,7 +79,7 @@ SELECT closed_at, title, workspace_archived FROM terminals WHERE id = ?;
 -- in the common case (in-memory entry still present, Respawn carries
 -- the live buffer forward and length is ignored).
 SELECT working_dir, shell_start_dir, shell, cols, rows,
-       length(screen) AS screen_length, workspace_archived
+       length(screen) AS screen_length, workspace_archived, opened_by_agents
 FROM terminals WHERE id = ? AND closed_at IS NULL;
 
 -- name: CloseTerminal :execresult
@@ -197,7 +198,7 @@ LIMIT 1;
 -- Inserts a new terminal record; fails on primary-key conflict.
 -- A terminal keeps its shell for its entire lifetime.
 -- Later title and exit writes use dedicated UPDATE statements that preserve closed_at.
-INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, closed_at)
+INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, opened_by_agents, closed_at)
 VALUES (
   sqlc.arg(id),
   sqlc.arg(working_dir),
@@ -207,6 +208,7 @@ VALUES (
   sqlc.arg(cols),
   sqlc.arg(rows),
   sqlc.arg(screen),
+  sqlc.arg(opened_by_agents),
   -- Initial records can carry a persisted closed state.
   sqlc.narg(closed_at)
 );

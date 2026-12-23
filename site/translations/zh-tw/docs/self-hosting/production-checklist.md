@@ -3,7 +3,7 @@ title: "正式環境檢查清單"
 description: "在團隊使用 LeapMux Hub 之前進行檢查：帳號、資料庫、管理員、HTTPS、登入、Worker、備份與監控。"
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 在其他人使用您的 Hub 之前，請逐項檢查此清單。每個項目都說明必須符合的條件，並連結至說明該條件的頁面。
@@ -41,7 +41,7 @@ flowchart LR
 
 ## HTTPS {#https}
 
-- [ ] **代理伺服器：**\ Hub 有自己的主機名稱並使用 HTTPS，且代理伺服器會封鎖 `/metrics`。請參閱[反向代理](/docs/self-hosting/reverse-proxy/)。（指南已涵蓋）
+- [ ] **代理伺服器：**\ Hub 有自己的主機名稱並使用 HTTPS。請參閱[反向代理](/docs/self-hosting/reverse-proxy/)。（指南已涵蓋）
 - [ ] **Hub 的設定：**\ 您已[依照此順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)設定 **Public base URL**、**Secure cookies** 與 **Trusted reverse proxies**。如果沒有最後一項設定，Hub 看到的每位使用者位址都會是代理伺服器的位址，因此一個人多次輸入錯誤的密碼，就可能導致所有人遭到鎖定。（指南已涵蓋）
 
 ## 使用者 {#people}
@@ -57,10 +57,6 @@ flowchart LR
 
 - [ ] **備份：**\ 已有排程工作將資料庫與 `encryption.key` 一起複製，並以加密形式將副本儲存在另一台機器上。您已還原一份副本作為測試。代理程式的對話不在 Hub 上，因此也請備份 Worker。請參閱[升級、備份與移除](/docs/self-hosting/upgrade-backup-remove/)。
 - [ ] **運作狀態：**\ 監控工具會向 [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) 傳送請求，並在回應不是 `200` 時通知您。這項監控是必要的，因為[服務當機後，LeapMux 不會重新啟動該服務](/docs/self-hosting/services/#after-a-crash)。
-- [ ] **指標：**\ Prometheus 會在伺服器上讀取 `http://127.0.0.1:4327/metrics`。請優先觀察下列指標：
-  - `leapmux_active_workers`：已連線的 Worker 數量
-  - `leapmux_connections_refused_total`：遭 Hub 拒絕的連線，例如因為使用者已達到上限
-  - `leapmux_sendq_pool_overcommits_total`：如果持續增加，表示[慢速連線的記憶體](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)過小
 - [ ] **記錄檔：**\ Hub 會保留本次啟動與前 10 次啟動的記錄檔，且[每次啟動最多 12 MiB](/docs/self-hosting/services/#check-status-and-logs)。如果您需要保留更多內容，請將記錄檔收集到其他系統。
 
 ## 測試 Hub 是否正常運作 {#test-the-result}
@@ -69,15 +65,14 @@ flowchart LR
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-第一個命令會顯示 `ok`。第二個命令會顯示 `404` 或 `403`。最後一個命令會顯示訊息往返 Worker 所需的時間。
+第一個命令會顯示 `ok`。最後一個命令會顯示訊息往返 Worker 所需的時間。
 
 ## 相關頁面 {#related}
 
 - [解決服務與容器問題](/docs/troubleshooting/services-and-containers/)：Hub 無法啟動或無法存取。
 - [在容器中執行](/docs/self-hosting/containers/)：使用 Docker 或 Compose 執行相同的 Hub。
-- [設定選項參考資料](/docs/self-hosting/configuration-reference/)：所有設定鍵、健康檢查端點與指標。
+- [設定選項參考資料](/docs/self-hosting/configuration-reference/)：所有設定鍵與健康檢查端點。

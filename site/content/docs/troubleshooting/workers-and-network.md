@@ -34,7 +34,7 @@ The Worker tries again by itself, at least every four minutes. Do not restart it
 | `HTTP 426 Upgrade Required` | The proxy does not forward WebSocket connections. | Forward them below `/ws/`. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
 | `disconnected from hub, reconnecting...` after the same time again and again | The proxy closes quiet connections too early. | Set its timeout to one minute or more. |
 | `the hub refused this worker's public keys` | The Hub has other keys for this Worker. | See [The Hub refused the keys](#the-hub-refused-the-keys-of-a-worker). |
-| `the hub reports that this worker was deleted` | Somebody removed the Worker. | [Register it](/docs/machines/outbound-worker/) with a new key. |
+| `the hub reports that this worker was deleted` | Somebody removed the Worker. | [Register it again](/docs/machines/outbound-worker/). |
 
 If the log shows no new attempt for more than four minutes, restart the Worker with `leapmux daemon worker restart`. This stops its agents and shells. The agents then start again by themselves.
 
@@ -59,7 +59,7 @@ If the Hub does not know the token any more, register the Worker again:
 1. **In the app:** If the **Workers** list still shows the machine, choose **Deregister…** in its menu.
 2. **On the machine:** Run `leapmux daemon worker stop`.
 3. **On the machine:** Delete `credentials.json` in the data directory, `~/.local/share/leapmux/worker` by default.
-4. [Register the machine](/docs/machines/outbound-worker/) with a new key.
+4. [Register the machine](/docs/machines/outbound-worker/) again.
 
 ### The Worker is unregistered
 
@@ -139,7 +139,7 @@ On the server, look into the log of the Hub with `leapmux daemon hub logs`:
 
 ## I must sign in again and again behind a proxy
 
-1. Look at the address in your browser. If **Secure cookies** is on, sign-in works only at an address with `https://`. At `http://`, the browser refuses the cookie.
+1. Look at the address in your browser. If **Secure cookies** is on, or if **Public base URL** has the same host with `https://`, sign-in works only at an address with `https://`. At `http://`, the browser refuses the cookie.
 2. Do [the step for the three Hub settings](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Follow the order of that step. Everybody must sign in once more after it.
 3. If the sign-in ends only after some days without use, raise the [session duration](/docs/self-hosting/configuration-reference/#hub-settings).
 
@@ -147,8 +147,8 @@ On the server, look into the log of the Hub with `leapmux daemon hub logs`:
 
 The list of sessions shows one address for everybody, or a wrong password of one user blocks the others. The Hub does not trust your proxy yet.
 
-1. Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**. For a Hub in a container, this is [the gateway of the Docker network](/docs/self-hosting/reverse-proxy/#other-setups). If **Secure cookies** is off, everybody who uses LeapMux through this proxy must sign in again after this change.
-2. If nothing changes, check that the proxy sends no malformed `Forwarded` header. The Hub does not read `X-Forwarded-For` when `Forwarded` is there.
+1. Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**. For a Hub in a container, this is [the gateway of the Docker network](/docs/self-hosting/reverse-proxy/#other-setups). If **Secure cookies** is off and **Public base URL** has no `https://`, everybody who uses LeapMux through this proxy must sign in again after this change.
+2. If nothing changes, check which header the proxy writes. The Hub reads `X-Forwarded-For`, unless you select `Forwarded` in **Header of the trusted proxies** on the same page. If the proxy writes only the other header, the Hub does not know the address of any user.
 
 ## Related
 

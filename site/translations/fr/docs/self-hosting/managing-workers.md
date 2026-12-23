@@ -3,7 +3,7 @@ title: "Gérer les Workers"
 description: "Enregistrez un Worker par script, protégez ses fichiers, déplacez-le ou supprimez-le, contrôlez ses connexions SSH et listez tous les Workers (administrateur)."
 type: docs
 weight: 7
-source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 Cette page s’adresse à la personne qui gère un Hub, ou qui prépare des machines à l’aide d’un script. Elle explique comment enregistrer une machine depuis un script, quels fichiers un Worker conserve, comment déplacer ou supprimer un Worker, et ce qu’un administrateur peut voir.
@@ -13,14 +13,14 @@ Un Worker est le programme LeapMux présent sur une machine. Il y exécute les a
 Trois points vous aident à planifier votre installation :
 
 - **Le Worker se connecte au Hub.** Rien ne se connecte au Worker : la machine n’a donc besoin d’aucun port ouvert. Il fonctionne derrière un pare-feu et dans un réseau privé.
-- **Un Worker appartient à un seul compte.** Il s’agit du compte qui a créé sa clé d’enregistrement. Aucun autre utilisateur ne peut utiliser le Worker, pas même un administrateur. Dans une équipe, chaque personne enregistre ses propres Workers.
+- **Un Worker appartient à un seul compte.** Il s’agit du compte qui a approuvé son code, ou qui a créé sa clé d’enregistrement. Aucun autre utilisateur ne peut utiliser le Worker, pas même un administrateur. Dans une équipe, chaque personne enregistre ses propres Workers.
 - **Les agents s’exécutent sous le compte du système d’exploitation du Worker.** Ils peuvent lire et modifier tout ce que ce compte peut lire et modifier. Utilisez un compte distinct, qui n’est pas `root` et qui ne peut pas utiliser `sudo` sans mot de passe. La page [Modèle de confiance](/docs/security/trust-model/#what-an-agent-can-reach) indique comment le vérifier.
 
 LeapMux Desktop et `leapmux up` fournissent leur propre Worker, qui ne nécessite aucun enregistrement.
 
 ## Enregistrer un Worker à l’aide d’un script {#register-from-a-script}
 
-La commande `leapmux` doit être [installée](/docs/getting-started/installation/) sur la machine, ici `build-box`. Exécutez ces commandes sur votre propre ordinateur. Commencez par vous connecter à LeapMux, sur cet ordinateur, avec le compte qui utilisera le Worker :
+Une personne approuve une nouvelle machine dans le navigateur, tandis qu’un script utilise une clé d’enregistrement. La commande `leapmux` doit être [installée](/docs/getting-started/installation/) sur la machine, ici `build-box`. Exécutez ces commandes sur votre propre ordinateur. Commencez par vous connecter à LeapMux, sur cet ordinateur, avec le compte qui utilisera le Worker :
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -29,8 +29,9 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **La clé** ne fonctionne qu’une fois, et reste valide pendant cinq minutes. `--registration-key-stdin` la lit sur l’entrée standard : elle n’apparaît donc ni dans la liste des processus ni dans l’historique du shell.
-- **La deuxième commande** installe le service et le démarre. `--yes` confirme l’installation du service. Sous macOS et Linux, `sudo` peut tout de même demander un mot de passe, et `ssh -t` vous permet de le saisir.
+- **La première commande** vous demande de prouver votre identité dans le navigateur si vous ne l’avez pas fait récemment. Avant qu’un script s’exécute sans vous, exécutez une fois `leapmux worker key create` et prouvez votre identité. Cette preuve est valable pendant {{< duration elevation-window >}} : un script qui s’exécute plus tard en nécessite donc une nouvelle. Consultez la section consacrée à l’[élévation de privilèges](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+- **La clé** ne fonctionne qu’une fois, et reste valide pendant {{< duration registration-key-ttl >}}. `--registration-key-stdin` la lit sur l’entrée standard : elle n’apparaît donc ni dans la liste des processus ni dans l’historique du shell. Aucune option n’accepte la clé elle-même.
+- **La dernière commande** installe le service et le démarre. `--yes` confirme l’installation du service. Sous macOS et Linux, `sudo` peut tout de même demander un mot de passe, et `ssh -t` vous permet de le saisir.
 - **Si `ssh` ne trouve pas `leapmux`** sur la machine, écrivez le chemin complet du programme.
 
 Vérifiez ensuite la connexion avec `leapmux worker ping name:build-box`. Si la première commande affiche une erreur, consultez la section [Lorsque l’enregistrement échoue](/docs/machines/outbound-worker/#when-registration-fails).
@@ -65,12 +66,12 @@ La page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgr
 
 Suivez les mêmes étapes pour changer l’adresse du Hub, ou pour attribuer de nouvelles clés à un Worker. Le Worker devient un nouveau Worker, et ses anciens onglets ne le suivent pas. Ses agents et ses shells s’arrêtent.
 
-Commencez par [créer une clé d’enregistrement](/docs/machines/outbound-worker/#get-the-commands) sur le nouveau Hub. Exécutez ensuite ces commandes sur la machine :
+Exécutez ces commandes sur la machine. La troisième affiche une adresse. Ouvrez cette adresse et suivez les indications de la section [Approuver le code](/docs/machines/outbound-worker/#approve-the-code) avant de démarrer le Worker :
 
 ```bash
 leapmux daemon worker stop
 leapmux daemon worker deregister
-leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
@@ -106,6 +107,27 @@ Pour interdire ces connexions sur un Worker, démarrez-le avec `--ssh-enabled=fa
 | Un Worker que LeapMux a démarré via SSH | Non | Non |
 
 Définissez les variables `LEAPMUX_SSH_CONFIG` et `LEAPMUX_SSH_KNOWN_HOSTS` pour utiliser d’autres fichiers SSH. Dans un réseau sans accès à Internet, `LEAPMUX_SSH_WORKER_BINARY` indique le programme que LeapMux copie sur l’autre machine. La page [Référence de la CLI](/docs/reference/cli-reference/) répertorie ces variables. Pour un service en arrière-plan, placez-les dans son [fichier d’environnement](/docs/self-hosting/services/).
+
+## Refuser les commandes de vos autres Workers {#refuse-your-other-workers}
+
+Les agents et les terminaux de l’un de vos Workers peuvent utiliser tous les autres Workers de votre compte. Ils peuvent y lire des fichiers, y ouvrir des terminaux et y démarrer des agents. Si une machine doit rester hors de leur portée, désactivez cet accès sur cette machine :
+
+```bash
+leapmux daemon worker start --accept-worker-calls=false
+```
+
+Vous pouvez aussi ajouter `accept_worker_calls: false` au fichier de configuration du Worker, ou à `solo.yaml` pour [le Worker du mode `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev).
+
+Pour le Worker que LeapMux Desktop [exécute sur votre ordinateur pour un Hub distant](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub), désactivez **Preferences → Desktop → Let agents on your other machines use this computer**. LeapMux applique cette modification sans redémarrage : les agents de votre ordinateur restent donc actifs. Lorsque vous désactivez ce paramètre, LeapMux met immédiatement fin aux tunnels et aux connexions que vos autres Workers ont ouverts.
+
+Lorsque l’option est désactivée, le Worker refuse toutes les commandes que lui envoie un agent ou un terminal d’un autre Worker, y compris l’ouverture d’un tunnel. Il refuse aussi les onglets de navigateur d’un autre Worker qui [utilisent le réseau de ce Worker-ci](/docs/workspace/browser/#use-the-network-of-another-machine), même si vous les avez ouverts vous-même. L’option n’empêche pas ce qui suit :
+
+- **Votre propre utilisation :** vous pouvez toujours utiliser ce Worker dans l’application, et avec la commande `leapmux` en dehors de LeapMux.
+- **Un programme qui utilise votre propre authentification :** ce Worker ne peut pas distinguer un tel programme de vous. N’exécutez donc pas `leapmux auth login` sur une machine dont les agents ne doivent pas accéder à ce Worker.
+- **La fermeture d’un onglet :** le Hub se charge de fermer les onglets. Un agent ou un terminal d’un autre Worker peut donc toujours fermer un onglet de ce Worker. L’agent ou le shell de cet onglet s’arrête alors.
+- **L’autre sens :** les agents de ce Worker peuvent toujours utiliser vos autres Workers. Pour empêcher cela aussi, désactivez l’option sur ces autres Workers.
+
+Un Worker que LeapMux a démarré via SSH ne dispose pas de cette option.
 
 ## Comment un Worker maintient sa connexion {#how-a-worker-keeps-its-connection}
 

@@ -94,6 +94,8 @@ export interface WorkerSection {
   relayRefused: () => boolean
   workers: () => Worker[]
   workersLoaded: () => boolean
+  /** The workers, or undefined until the first list of the account arrived. */
+  listedWorkers: () => Worker[] | undefined
   workersRefreshing: () => boolean
   sshHosts: () => ManagedSshHost[]
   sshGatewayWorkers: () => SshGatewayWorker[]
@@ -147,6 +149,12 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [removeError, setRemoveError] = createSignal<string | null>(null)
   const [versionMismatchWorkerId, setVersionMismatchWorkerId] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
+
+  // A failed first read also counts as loaded, and it leaves the list empty. That empty
+  // list says nothing about the Workers of the account.
+  const listedWorkers = () => workersLoaded() && (workers().length > 0 || !workersError())
+    ? workers()
+    : undefined
 
   const sshGatewayWorkers = createMemo<SshGatewayWorker[]>(() => deriveCurrentSshGatewayWorkers(workers()))
 
@@ -732,7 +740,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
       <Show when={showRegisterWorker()}>
         <RegisterWorkerDialog
-          workers={workers()}
+          workers={listedWorkers()}
           sshGatewayWorkers={sshGatewayWorkers()}
           returnToSsh={registerReturnToSsh()}
           onContinueToSsh={openConnectSsh}
@@ -855,6 +863,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   return {
     workers,
     workersLoaded,
+    listedWorkers,
     workersRefreshing,
     refreshWorkerList,
     offlineGatewayFor: id => lostGateways().get(id),

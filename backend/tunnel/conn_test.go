@@ -1041,13 +1041,13 @@ func readPeerRequest(t *testing.T, peer *noiseutil.Session, peerWS *websocket.Co
 	t.Helper()
 	message, err := channelwire.ReadChannelMessage(testutil.DeadlineContext(t), peerWS)
 	require.NoError(t, err)
-	plaintext, err := channelwire.OpenChannelMessage(peer, message)
+	correlationID, plaintext, err := channelwire.OpenChannelMessage(peer, message)
 	require.NoError(t, err)
 	var envelope leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plaintext, &envelope))
 	request := envelope.GetRequest()
 	require.NotNil(t, request, "expected an inner RPC request, got %T", envelope.GetKind())
-	return message.GetCorrelationId(), request
+	return correlationID, request
 }
 
 // writePeerMessage sends one inner message from the peer of a

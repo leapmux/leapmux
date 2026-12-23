@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"github.com/leapmux/leapmux/util/drain"
 
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/mail"
@@ -278,27 +277,22 @@ type credentialNotice struct {
 	IssuedByAdmin bool
 }
 
-// CredentialNotices emails the account owner that an app credential was
-// minted. It is how somebody learns that a credential they did not create
-// exists -- the one signal that does not depend on them opening Preferences.
+// CredentialNotices emails the account owner that the Hub issued a credential for
+// their account: the token of an app, or the token of a new Worker. It is how somebody
+// learns that a credential they did not create exists -- the one signal that does not
+// depend on them opening Preferences.
 //
-// BOTH mint surfaces send it. The admin verb sent nothing, which left the one
-// surface a stolen administrator cookie reaches as the one surface that
-// minted a credential in silence.
+// BOTH mint surfaces of an app credential send it. The admin verb sent nothing, which
+// left the one surface a stolen administrator cookie reaches as the one surface that
+// minted a credential in silence. The registration of a Worker sends it too.
 //
 // Best-effort with a logged warning, NEVER an error. The token is already
 // committed by the time this runs, so failing here would leave the hub
 // holding a live credential the caller never received, which is the worst of
 // the two outcomes.
 //
-// It runs DETACHED, on its own goroutine and its own deadline, and this is
-// the only mail send in the hub that does. Every other one IS the request the
-// caller made -- an account-recovery link, a verification code -- so the caller
-// waits for it and reads its error. This one is incidental to a token the
-// caller is blocked on. An SMTP exchange is capped at CredentialNoticeTimeout,
-// so leaving it on the response path added up to that long to an authorization
-// a human waits for. context.WithoutCancel for the same reason handleTokenRefresh
-// uses it: the notice must not die because the client disconnected.
+// It runs in the background (see backgroundMail), because it is incidental to a
+// token that the caller waits for: an SMTP exchange can take BackgroundMailTimeout.
 //
 // Silent when the address is unverified: the hub does not know that an
 // unverified address belongs to the account, so sending an account notice to
@@ -309,47 +303,42 @@ type credentialNotice struct {
 // Refresh sends nothing. A rotation is the same credential continuing, and a
 // notice per rotation would train the recipient to ignore the one that
 // matters.
-//
-// The owner counts each send, and the Hub joins it up to a limit at
-// shutdown: a Hub exit inside CredentialNoticeTimeout would otherwise lose
-// the notice email.
 type CredentialNotices struct {
 	sender   mail.Sender
 	renderer mail.Renderer
-	inFlight drain.Counter
+	backgroundMail
 }
 
-// NewCredentialNotices creates the shared owner for both credential mint surfaces.
+// NewCredentialNotices creates the notices that every surface which issues a credential
+// shares.
 // A nil sender disables notices. The renderer's zero value is valid.
 func NewCredentialNotices(sender mail.Sender, renderer mail.Renderer) *CredentialNotices {
 	return &CredentialNotices{sender: sender, renderer: renderer}
 }
 
-// Wait joins admitted sends within the caller's shutdown budget.
-func (n *CredentialNotices) Wait(timeout time.Duration, warnMsg string) bool {
-	return n.inFlight.Wait(timeout, warnMsg)
-}
-
 // Notify sends a best-effort issuance notice independently of request cancellation.
 func (n *CredentialNotices) Notify(ctx context.Context, user *store.User, notice credentialNotice) {
-	sender, renderer := n.sender, n.renderer
+	n.send(ctx, user, func(to string) mail.Message {
+		return n.renderer.AppCredentialIssuedEmail(to, notice.AppName, notice.InstallationName, notice.Scopes, notice.IssuedByAdmin)
+	})
+}
 
+// NotifyWorkerRegistered tells the owner that a machine registered as their Worker.
+func (n *CredentialNotices) NotifyWorkerRegistered(ctx context.Context, owner *store.User, workerID, ipAddress string) {
+	n.send(ctx, owner, func(to string) mail.Message { return n.renderer.WorkerRegisteredEmail(to, workerID, ipAddress) })
+}
+
+// send delivers one notice in the background, under the rules that CredentialNotices
+// states.
+func (n *CredentialNotices) send(ctx context.Context, user *store.User, render func(to string) mail.Message) {
+	sender := n.sender
 	if sender == nil || user == nil || user.Email == "" || !user.EmailVerified {
 		return
 	}
-	msg := renderer.AppCredentialIssuedEmail(
-		user.Email, notice.AppName, notice.InstallationName, notice.Scopes, notice.IssuedByAdmin)
-	userID := user.ID
-	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CredentialNoticeTimeout)
-	n.inFlight.Add()
-	go func() {
-		defer cancel()
-		defer n.inFlight.Done()
-		if err := sender.Send(sendCtx, msg); err != nil {
-			if errors.Is(err, mail.ErrEmailDisabled) {
-				return
-			}
-			slog.WarnContext(sendCtx, "could not send the app credential notice", "user_id", userID, "err", err)
+	msg, userID := render(user.Email), user.ID
+	n.start(ctx, func(ctx context.Context) {
+		if err := sender.Send(ctx, msg); err != nil && !errors.Is(err, mail.ErrEmailDisabled) {
+			slog.WarnContext(ctx, "could not send an account notice", "user_id", userID, "err", err)
 		}
-	}()
+	})
 }

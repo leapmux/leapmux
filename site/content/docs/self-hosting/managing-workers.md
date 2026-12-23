@@ -12,14 +12,14 @@ A Worker is the LeapMux program on a machine. It runs the agents and terminals t
 Three facts help you to plan:
 
 - **The Worker connects to the Hub.** Nothing connects to the Worker, so the machine needs no open port. It works behind a firewall and in a private network.
-- **A Worker belongs to one account.** This is the account that created its registration key. No other user can use the Worker, not even an administrator. In a team, each person registers their own Workers.
+- **A Worker belongs to one account.** This is the account that approved its code, or that created its registration key. No other user can use the Worker, not even an administrator. In a team, each person registers their own Workers.
 - **Agents run as the OS account of the Worker.** They can read and change everything that this account can. Use a separate account that is not `root` and that cannot use `sudo` without a password. [Trust Model](/docs/security/trust-model/#what-an-agent-can-reach) shows how to check this.
 
 LeapMux Desktop and `leapmux up` bring their own Worker, which needs no registration.
 
 ## Register from a script
 
-The `leapmux` command must be [installed](/docs/getting-started/installation/) on the machine, here `build-box`. Run these commands on your own computer. Sign in there first, with the account that will use the Worker:
+A person approves a new machine in the browser. A script uses a registration key instead. The `leapmux` command must be [installed](/docs/getting-started/installation/) on the machine, here `build-box`. Run these commands on your own computer. Sign in there first, with the account that will use the Worker:
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -28,8 +28,9 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **The key** works once, and it is valid for five minutes. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell.
-- **The second command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
+- **The first command** asks you to prove your identity in the browser if you did not do it recently. Before a script runs without you, run `leapmux worker key create` once, and prove your identity. The proof is valid for {{< duration elevation-window >}}, so a script that runs later needs a new one. See [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+- **The key** works once, and it is valid for {{< duration registration-key-ttl >}}. `--registration-key-stdin` reads it from standard input, so it appears neither in the process list nor in the history of the shell. No flag takes the key itself.
+- **The last command** installs the service and starts it. `--yes` confirms the installation of the service. On macOS and Linux, `sudo` can still ask for a password, and `ssh -t` lets you type it.
 - **If `ssh` does not find `leapmux`** on the machine, write the full path of the program.
 
 Then check the connection with `leapmux worker ping name:build-box`. If the first command prints an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).
@@ -64,12 +65,12 @@ If you use another data directory, the state directory is `~/.local/state/leapmu
 
 Use the same steps to change the address of the Hub, or to give a Worker new keys. The Worker becomes a new Worker, and its old tabs do not move to it. Its agents and shells end.
 
-First [create a registration key](/docs/machines/outbound-worker/#get-the-commands) on the new Hub. Then run these commands on the machine:
+Run these commands on the machine. The third one prints an address. [Approve the code](/docs/machines/outbound-worker/#approve-the-code) there before you start the Worker:
 
 ```bash
 leapmux daemon worker stop
 leapmux daemon worker deregister
-leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
@@ -105,6 +106,27 @@ To forbid this on a Worker, start it with `--ssh-enabled=false`, or put `ssh_ena
 | A Worker that LeapMux started over SSH | No | No |
 
 Set the variables `LEAPMUX_SSH_CONFIG` and `LEAPMUX_SSH_KNOWN_HOSTS` to use other SSH files. In a network without internet, `LEAPMUX_SSH_WORKER_BINARY` gives the program that LeapMux copies to the other machine. [CLI Reference](/docs/reference/cli-reference/) lists these variables. For a background service, put them into its [environment file](/docs/self-hosting/services/).
+
+## Refuse your other Workers
+
+The agents and terminals on one of your Workers can use every other Worker of your account. They can read files there, open terminals, and start agents. If one machine must stay out of their reach, turn this off on that machine:
+
+```bash
+leapmux daemon worker start --accept-worker-calls=false
+```
+
+You can also put `accept_worker_calls: false` into the config file of the Worker, or into `solo.yaml` for [the Worker of `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev).
+
+For the Worker that LeapMux Desktop [runs on your computer for a remote Hub](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub), turn off **Preferences → Desktop → Let agents on your other machines use this computer**. LeapMux applies this change without a restart, so the agents on your computer keep running. When you turn it off, LeapMux immediately ends the tunnels and connections that your other Workers have open.
+
+With the option off, the Worker refuses every command and every tunnel from an agent or a terminal on another Worker. It also refuses a browser tab on another Worker that [uses the network of this one](/docs/workspace/browser/#use-the-network-of-another-machine), even when you opened the tab yourself. The option does not prevent the following:
+
+- **Your own use:** You can still use this Worker in the app, and with the `leapmux` command outside LeapMux.
+- **A program that uses your own sign-in:** This Worker cannot tell such a program from you. So do not run `leapmux auth login` on a machine whose agents must stay away from this Worker.
+- **The end of a tab:** The Hub closes tabs, so an agent or a terminal on another Worker can still close a tab of this Worker. The agent or the shell in that tab then ends.
+- **The other direction:** The agents on this Worker can still use your other Workers. To prevent that too, turn the option off there.
+
+A Worker that LeapMux started over SSH does not have this option.
 
 ## How a Worker keeps its connection
 

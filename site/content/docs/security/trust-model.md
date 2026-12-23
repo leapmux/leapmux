@@ -45,10 +45,7 @@ In this table, "the Hub" means everybody who can read its memory, its logs, or i
 | Your account preferences, and which of your clients is active | Your token usage and costs |
 | The time and the size of each encrypted message | The content of any encrypted message |
 
-Two of these can reveal more than you expect:
-
-- **Workspace titles.** Do not put a secret or the name of a confidential project into a title.
-- **The name of your computer.** `leapmux auth login` and LeapMux Desktop label a sign-in with `user@host`. For the command, `--device-name` chooses another label.
+Workspace titles can reveal more than you expect. Do not put a secret or the name of a confidential project into a title.
 
 ## What the encryption does not protect you from
 
@@ -96,9 +93,13 @@ In an agent or a terminal tab, the `leapmux` command needs no sign-in. The Worke
 
 - **It reaches** all workspaces of the owner, and the agents, terminals, files, and browser tabs on **every** Worker of the owner.
 - **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace.
+- **It does not let an agent decide about its own permissions.** An agent cannot answer its own prompts, change its permissions, or send itself a slash command that its provider runs. A terminal or an agent that it opened cannot do this for it either, on any Worker. But an agent can decide for every agent except the ones that opened it, directly or through another agent: it can answer the prompts and change the permissions of an agent that it opened, and also of an agent that you opened yourself.
+- **It lets an agent open another agent with wider permissions than its own,** such as **Bypass permissions**. The approval prompt of the `leapmux` command is your only chance to refuse this, so do not choose a permission that runs every `leapmux` command without a prompt.
 - **It ends** when the last agent or terminal on the Worker closes, or {{< duration access-token >}} after the Worker last renewed it. After you deregister this Worker, the token reaches no other Worker, and nobody can renew it.
 
-These limits prevent accidents. They do not stop a hostile program, because such a program can use a sign-in that you saved on the machine. Therefore, do not run `leapmux auth login` with `admin:` permissions under an operating system account that also runs agents.
+These limits prevent accidents. They do not stop a hostile program, because such a program can use a sign-in that you saved on the machine, or type into a terminal that you opened. Therefore, do not run `leapmux auth login` with `admin:` permissions under an operating system account that also runs agents.
+
+To keep the agents of your other Workers away from one machine, [turn off their access](/docs/self-hosting/managing-workers/#refuse-your-other-workers) on that machine.
 
 If two projects must not reach each other, give each one its own LeapMux account, and its own Worker under its own operating system account.
 
@@ -112,6 +113,8 @@ In solo mode, the Hub and one Worker run on your computer, and one account with 
 
 {{< callout type="warning" >}}
 Until the `solo` account has a password, everybody who can reach the port can choose it and own your LeapMux. Set the password before you add an address that other computers can reach.
+
+A web page that you open cannot use this: until the account has a password, LeapMux answers only at `localhost`, at an IP address, and at the addresses that you configured.
 {{< /callout >}}
 
 If another person set the password first, replace it on the computer that runs LeapMux. This signs out every browser. In LeapMux Desktop, open **Preferences → Account** and click **Change Password**. With `leapmux up`, use [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).

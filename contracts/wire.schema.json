@@ -107,7 +107,7 @@
         },
         "snapshotTooLarge": {
           "allOf": [{ "$ref": "#/$defs/closeReason" }],
-          "description": "Sent when a /ws/userevents subscriber's opening snapshot exceeds the whole queue budget. A frame bigger than the pool's capacity is refused at EVERY occupancy, so retry-later advice would loop forever rebuilding the same oversized snapshot; only an operator can fix it (raise userevents_queue_memory_budget), so the close is final and says so."
+          "description": "Sent when a /ws/userevents subscriber's opening snapshot exceeds the whole queue budget. A frame bigger than the pool's capacity is refused at EVERY occupancy, so retry-later advice would loop forever rebuilding the same oversized snapshot; only an operator can fix it (raise queue_budget.userevents_bytes), so the close is final and says so."
         },
         "forbidden": {
           "allOf": [{ "$ref": "#/$defs/closeReason" }],
@@ -275,13 +275,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "lengthPrefixBytes"
+        "lengthPrefixBytes",
+        "correlationIdBytes"
       ],
       "properties": {
         "lengthPrefixBytes": {
           "type": "integer",
           "const": 4,
           "description": "Pinned to 4: both framers (Go WriteFramedBytes/ReadFramedBytes, TS frameBytes/unframeBytes) write a big-endian uint32. The constant documents the width; it does not parameterize it."
+        },
+        "correlationIdBytes": {
+          "type": "integer",
+          "const": 8,
+          "description": "Pinned to 8: the plaintext of each channel frame starts with the correlation id as a big-endian uint64. It is inside the ciphertext, so the Hub cannot read it, and a chunk is shorter by this much."
         }
       }
     }

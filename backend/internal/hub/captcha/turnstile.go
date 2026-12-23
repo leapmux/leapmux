@@ -41,8 +41,7 @@ func (s TurnstileSettings) Validate() error {
 // reCAPTCHA action mismatch. Tokens are single-use and valid for five
 // minutes; both surface as timeout-or-duplicate.
 func (m *Manager) verifyTurnstile(ctx context.Context, secret, token, expectedAction string) error {
-	result, err := verifyWithClient(ctx, m.turnstile, ProviderTurnstile, secret, token, func(resp siteverifyResponse) bool {
+	return m.verifyWithClient(ctx, m.turnstile, secret, token, func(resp siteverifyResponse) bool {
 		return resp.Action == expectedAction
 	})
-	return m.counted(ProviderTurnstile, result, err)
 }

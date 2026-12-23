@@ -1,9 +1,9 @@
 ---
 title: "Probleme mit Anmeldung und Daten beheben"
-description: "Hilfe bei abgelehntem Passwort, fehlender Passkey-Option, gescheiterter Anmeldung über Anbieter, Apps ohne Zugriff, verlorenen Workspaces und Hub-Startfehlern."
+description: "Hilfe bei abgelehntem Passwort, Passkey-Fehlern, gescheiterter Anmeldung über Anbieter, Apps ohne Zugriff, verlorenen Workspaces und Hub-Startfehlern."
 type: docs
 weight: 4
-source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
+source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
 ---
 
 Diese Seite hilft, wenn Sie sich nicht anmelden können, wenn eine App ihren Zugriff verliert oder wenn Daten fehlen. Für einige Lösungen benötigen Sie den Administrator des Hubs. Der Administrator führt Befehle mit `leapmux admin` auf einem beliebigen Computer aus, wie die Seite [Einen laufenden Hub verwalten](/docs/self-hosting/admin-cli/) zeigt.
@@ -58,7 +58,28 @@ Der Administrator kann die Adresse auch selbst bestätigen: `leapmux admin user 
 | **Passkey** fehlt in LeapMux Desktop | Die Desktop-App kann keine Passkeys verwenden. | Klicken Sie auf **Sign In with Your Browser**. |
 | **Passkey** fehlt im Solo-Modus | Der Solo-Modus kennt nur ein Passwort. | Verwenden Sie das Passwort. |
 
+## Mein Browser bietet meinen Passkey nicht an {#my-browser-does-not-offer-my-passkey}
+
+Sie klicken auf **Sign In with Passkey**, aber Ihr Browser zeigt keinen Passkey für den Hub an, oder der Passkey Ihres Kontos fehlt.
+
+- **Der Passkey befindet sich auf einem anderen Gerät.** Wählen Sie im Fenster Ihres Browsers ein anderes Gerät aus, zum Beispiel Ihr Smartphone oder Ihren Sicherheitsschlüssel.
+- **Der Passkey wurde auf diesem Gerät oder Sicherheitsschlüssel erstellt.** Möglicherweise ist es ein Passkey, den der Browser erst nach der Eingabe eines Benutzernamens findet. LeapMux fragt aber nicht nach einem Benutzernamen. [Erstellen Sie den Passkey neu](#create-a-passkey-again).
+
+Wenn Sie keine andere Möglichkeit haben, sich anzumelden, verwenden Sie **Can't sign in?** auf der Anmeldeseite, oder bitten Sie den Administrator, Ihr Passwort zurückzusetzen. Beides löscht Ihre Passkeys.
+
+### Einen Passkey neu erstellen {#create-a-passkey-again}
+
+1. Melden Sie sich auf andere Weise an, zum Beispiel mit Ihrem Passwort.
+2. Öffnen Sie **Preferences → Account**. Klicken Sie unter **Passkeys** neben dem alten Passkey auf **Remove**. Wenn es Ihr einziger Passkey ist und Sie kein Passwort haben, fordert LeapMux Sie hier auf, ein neues Passwort festzulegen.
+3. Klicken Sie auf **Add Passkey** und folgen Sie den Anweisungen Ihres Browsers.
+
+Wenn Sie Schritt 2 überspringen, meldet LeapMux „This device or security key already has a passkey for your account“ (Dieses Gerät oder dieser Sicherheitsschlüssel hat bereits einen Passkey für Ihr Konto).
+
+Wenn LeapMux „This device or security key cannot create the passkey“ meldet, kann das Gerät keinen Passkey speichern, oder es fragt nicht nach einer PIN, einem Fingerabdruck oder Ihrem Gesicht. Legen Sie eine PIN für den Sicherheitsschlüssel fest oder verwenden Sie ein anderes Gerät.
+
 ## Mein Passkey funktioniert nicht mehr {#my-passkey-does-not-work-any-more}
+
+Wenn die Meldung `the Hub did not accept this passkey` lautet, versuchen Sie es zuerst noch einmal. Der Hub gibt Ihnen fünf Minuten Zeit, den Passkey auszuwählen. Wenn die Meldung erneut erscheint, hat Ihr Konto diesen Passkey nicht mehr. Löschen Sie ihn in der Passkey-Verwaltung Ihres Browsers oder Ihres Geräts, damit der Browser ihn nicht wieder anbietet.
 
 Die Wiederherstellung des Kontos und das Zurücksetzen des Passworts durch einen Administrator löschen jeden Passkey. Melden Sie sich mit dem neuen Passwort an und [fügen Sie den Passkey erneut hinzu](/docs/preferences/account/#add-a-passkey).
 

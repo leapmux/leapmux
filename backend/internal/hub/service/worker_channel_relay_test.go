@@ -37,10 +37,9 @@ func TestProcessWorkerMessage_RoutingFailureClosesChannelAndChunkState(t *testin
 	err := svc.processWorkerMessage(context.Background(), conn, "worker", &leapmuxv1.ConnectRequest{
 		Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{
 			ChannelMessageResp: &leapmuxv1.ChannelMessage{
-				ChannelId:     "channel",
-				CorrelationId: 1,
-				Ciphertext:    []byte("chunk"),
-				Flags:         leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE,
+				ChannelId:  "channel",
+				Ciphertext: []byte("chunk"),
+				Flags:      leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE,
 			},
 		},
 	}, nil)
@@ -55,8 +54,6 @@ func TestProcessWorkerMessage_RoutingFailureClosesChannelAndChunkState(t *testin
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, "channel", sent[0].GetChannelClose().GetChannelId())
-	require.NoError(t, channels.ChunkTracker.Track("channel", "w2fe", 2, 32, true),
-		"terminal close must remove the previous in-flight chunk sequence")
 }
 
 func TestProcessWorkerMessage_WorkerCloseRetiresTheBoundChannel(t *testing.T) {

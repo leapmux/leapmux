@@ -210,8 +210,13 @@ sender wrote it, so a slash command in it runs as a command, and LeapMux shows
 the sender beside it. The Worker states the sender from the tab's own
 credentials, so no flag sets or hides it. A message that an agent
 sends to itself, such as a reminder that --at holds, reaches it as its own
-message too. A message from a terminal tab, or from outside LeapMux, reaches
-the agent as the user's.
+message too. A terminal that an agent opened, or restarted with --command,
+sends as that agent. A message from another terminal, or from outside LeapMux,
+reaches the agent as the user's.
+
+An agent cannot send a slash command of a provider to itself, or to an agent
+that opened it, because such a command can change permissions. It can send
+/clear and /compact.
 
 --attach attaches a file, once for each file. A message with an attachment
 needs no text. The CLI refuses a file that it cannot read, and a message
@@ -378,7 +383,7 @@ When [request] is omitted and the agent has exactly one pending request, it
 approves that request automatically. A single globally unique request handle
 also resolves its owning agent automatically.
 
-An agent cannot answer its own requests.`,
+An agent cannot answer its own requests, or those of an agent that opened it.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent approve 87a19d5f 3kQ9xZ1b"},
 				{Comment: "Approve the agent's sole pending request.", Command: "leapmux agent approve 87a19d5f"},
@@ -411,7 +416,7 @@ When [request] is omitted and the agent has exactly one pending request, it
 refuses that request automatically. A single globally unique request handle
 also resolves its owning agent automatically.
 
-An agent cannot answer its own requests.`,
+An agent cannot answer its own requests, or those of an agent that opened it.`,
 			Examples: []cli.Example{
 				{Command: `leapmux agent deny 87a19d5f 3kQ9xZ1b --message "Run the unit tests only"`},
 			},
@@ -459,7 +464,7 @@ has exactly one pending request, it answers that request automatically.
     secret at a terminal prompt that does not echo it. No argument takes
     it, because a shell history and a process listing keep each argument.
 
-An agent cannot answer its own requests.`,
+An agent cannot answer its own requests, or those of an agent that opened it.`,
 			Examples: []cli.Example{
 				{Comment: "Choose the second option of a question.", Command: "leapmux agent answer 87a19d5f 3kQ9 --option 2"},
 				{Comment: "Choose an option and add typed text without specifying the sole request handle.", Command: `leapmux agent answer 87a19d5f --option 1 --text "Also check metrics"`},
@@ -504,6 +509,11 @@ An agent cannot answer its own requests.`,
 			Use:     "set <agent>",
 			Short:   "Change an agent's model, effort, permission mode or another option",
 			Mutates: true,
+			Long: `Change an agent's model, effort, permission mode or another option.
+
+An agent cannot change its own permissions or other options, or those of an
+agent that opened it. It can change its own model and effort, and every setting
+of another agent. A terminal that an agent opened has the same limits.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
 				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option permission_profile=:workspace"},

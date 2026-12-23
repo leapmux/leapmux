@@ -3,7 +3,7 @@ title: "Befehle auf einem anderen Rechner ausführen"
 description: "Programme auf einem anderen Rechner ausführen, Ausgabe und Exit-Code erhalten, Dateien kopieren und einen Rechner nutzen, den Sie nur über SSH erreichen."
 type: docs
 weight: 4
-source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
+source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
 ---
 
 Aus einer einzigen Shell können Sie auf jedem Ihrer Rechner ein Programm ausführen. Die Befehle auf dieser Seite benötigen keinen offenen Port und kein Login auf dem anderen Rechner, denn sie nutzen dieselbe verschlüsselte Verbindung wie die App. Ein Rechner, auf dem Agents für Sie laufen, heißt Worker.
@@ -85,6 +85,7 @@ Bei der ersten Verwendung kopiert LeapMux sein Programm auf den Rechner. Die Sei
 - Ein Befehl mit der Option `--worker` akzeptiert auch `--worker ssh:gpu-box`.
 - Um den Rechner in jedem Befehl zu verwenden, setzen Sie `LEAPMUX_SSH=gpu-box` oder führen Sie `leapmux context use --ssh gpu-box` aus. Ein `--worker` im Befehl hat Vorrang.
 - In einem Skript kann SSH Sie nicht fragen, ob Sie einem unbekannten Host-Schlüssel vertrauen. Prüfen Sie den Schlüssel und speichern Sie ihn einmalig: `leapmux ssh trust gpu-box`. Mit `--yes` fragt der Befehl nicht nach.
+- Wenn Ihr Hub eine Anmeldung erfordert, kann LeapMux Sie beim ersten Verbinden eines Rechners auffordern, [Ihre Identität nachzuweisen](/docs/security/authentication/#why-leapmux-asks-for-your-password-again). Ein Skript kann diesen Nachweis nicht erbringen. Verbinden Sie den Rechner deshalb einmal, bevor das Skript läuft.
 
 ### Wo die SSH-Verbindung beginnt {#where-the-ssh-connection-starts}
 

@@ -19,6 +19,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -158,7 +159,7 @@ func readDevinQuotaFile(path string) (devinQuota, error) {
 	if !info.Mode().IsRegular() || info.Size() > devinUserStatusReadLimit {
 		return devinQuota{}, errors.New("the account state is no regular file of a plausible size")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := regularfile.Read(path, devinUserStatusReadLimit)
 	if err != nil {
 		return devinQuota{}, err
 	}

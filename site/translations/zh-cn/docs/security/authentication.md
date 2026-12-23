@@ -3,7 +3,7 @@ title: "登录与权限提升"
 description: "谁可以登录 LeapMux Hub、Hub 为什么会再次要求输入密码、哪些凭据能以您的身份执行操作，以及每种凭据的有效期。"
 type: docs
 weight: 2
-source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
+source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 ---
 
 本页回答三个问题：谁可以登录，LeapMux 为什么有时会再次要求输入密码，以及哪些凭据能以您的身份执行操作、有效期多长。
@@ -42,10 +42,11 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 - 更改或设置密码、更改电子邮件地址，以及取消关联登录提供方
 - 添加、重命名和移除通行密钥
 - 允许应用使用您的账户
+- 注册 Worker：使用验证码批准注册、创建注册密钥、首次连接 SSH 机器，或开启 **Run local Worker on this device**
 - 注册应用、编辑应用、为应用担保，以及更改应用能否请求权限提升
 - 管理 Hub，包括仅查看管理信息
 
-有些操作只会撤销访问权限。这些操作无需权限提升，因为您必须能够迅速执行它们：针对应用的 **Revoke**、**Disconnect** 和 **Retire**，针对会话的 **Sign Out**，以及针对 Worker 的 **Deregister…**。
+有些操作只会撤销访问权限。这些操作无需权限提升，因为您必须能够迅速执行它们：针对应用的 **Revoke**、**Disconnect** 和 **Retire**，针对会话的 **Sign Out**，针对新 Worker 注册请求的 **Deny**，以及针对 Worker 的 **Deregister…**。
 
 ### 验证身份的方式 {#how-you-prove-your-identity}
 
@@ -88,7 +89,12 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 应用凭据包含两项机密信息。访问令牌的有效期为 {{< duration access-token >}}。刷新令牌用于获取新的访问令牌。如果有人在刷新令牌被替换超过 60 秒后仍使用旧的刷新令牌，Hub 会将其视为盗用，并使该凭据失效。
 
-有三种代码的有效期很短。应用的授权码有效期为 {{< duration authorization-code-ttl >}}，设备代码的有效期为 {{< duration device-code-ttl >}}。Worker 的注册密钥有效期为 5 分钟，只有在其对话框保持打开时才会延长。
+有些机密信息的有效期很短：
+
+- **应用的授权码**有效期为 {{< duration authorization-code-ttl >}}。
+- **设备代码**有效期为 {{< duration device-code-ttl >}}。
+- **新 Worker 的验证码**有效期为 {{< duration registration-code-ttl >}}。在您批准之前，它不授予任何访问权限。
+- **Worker 的注册密钥**有效期为 {{< duration registration-key-ttl >}}。
 
 ### 应用永远无法执行的操作 {#what-an-app-can-never-do}
 
@@ -104,18 +110,20 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 密码不在上述列表中。如果应用具有 `account:write` 权限，其注册信息允许权限提升，并且您在浏览器中进行了确认，该应用就可以更改您的密码。撤销该应用的访问权限后，新密码仍然有效。只有当您愿意将整个账户托付给某个应用时，才应同时授予该应用 `account:write` 和权限提升。
 
-如果 Hub 能够发送电子邮件，且您的地址已通过验证，则每当有应用获得您账户的凭据时，Hub 都会向您发送邮件。
+如果 Hub 能够发送电子邮件，且您的地址已通过验证，则每当有应用获得您账户的凭据，或有 Worker 注册时，Hub 都会向您发送邮件。更改密码后，Worker 仍会保留其访问权限，因此请[取消注册](/docs/machines/workers/#remove-a-machine)您不认识的 Worker。
 
 ## 防范猜测攻击 {#protection-against-guessing}
 
-- **速率限制：**\ Hub 会限制密码错误、身份验证失败、更改电子邮件地址以及未登录请求的次数。部分限制按 IP 地址计数。如果 Hub 位于反向代理之后，请设置 `trusted_proxy_ranges`。否则，在 Hub 看来所有用户都使用同一个地址，一个人多次输错密码就可能导致所有人都无法登录。
+- **速率限制：**\ Hub 会限制密码错误、人机验证被 reCAPTCHA v3 或 Turnstile 拒绝、身份验证失败、更改电子邮件地址、新 Worker 的验证码输入错误以及未登录请求的次数。部分限制按 IP 地址计数。对于 IPv6，每个 /64 网络计为一个地址。如果 Hub 位于反向代理之后，请设置 `trusted_proxy_ranges`。否则，在 Hub 看来所有用户都使用同一个地址，一个人多次输错密码就可能导致所有人都无法登录。
+- **用户名和电子邮件地址：**\ 登录被拒绝时，无论用户名是否存在，所需的时间都相同。如果 Hub 能够发送电子邮件，则注册账户时，无论所用的地址是否已有账户，得到的响应都相同。如果该地址已有账户，Hub 会向该地址的所有者发送邮件。但如果用户名已被占用，注册账户时仍会提示。
+- **通行密钥：**\ 使用通行密钥登录时不需要输入用户名，因此陌生人无法借此查明哪些账户有通行密钥。对于未知的通行密钥、已移除的通行密钥和已删除账户的通行密钥，Hub 都会以相同的消息拒绝。具体原因记录在 Hub 的日志中。
 - **人机验证（captcha）：**\ 登录、账户注册和账户恢复都受人机验证保护。内置的人机验证需要 HTTPS，因此请将 `public_url` 设置为 HTTPS 地址。如果未设置，Hub 会接受未经人机验证的登录，并在日志中写入警告。
 
 具体数值和确切规则，请参阅[配置参考](/docs/self-hosting/configuration-reference/#rate-limits)。
 
 ## 管理员检查清单 {#checklist-for-administrators}
 
-1. 通过 HTTPS 提供 Hub 服务，设置 `public_url`、`secure_cookies` 和 `trusted_proxy_ranges`，并在代理中屏蔽 `/metrics`。请参阅[反向代理](/docs/self-hosting/reverse-proxy/)。
+1. 通过 HTTPS 提供 Hub 服务，并设置 `public_url`、`secure_cookies` 和 `trusted_proxy_ranges`。请参阅[反向代理](/docs/self-hosting/reverse-proxy/)。
 2. 在其他人能够访问 Hub 之前创建管理员。
 3. 将数据库和 `encryption.key` 一起备份，并以加密形式存储备份。请参阅[升级、备份与移除](/docs/self-hosting/upgrade-backup-remove/)。
 4. 不要在同时用于运行智能体的操作系统账户下，保存具有 `admin:` 权限的登录信息。

@@ -113,7 +113,7 @@ type Config[T any] struct {
 	// up. A caller may end it by cancelling it, or, when the write failed because
 	// the peer already ended the stream, by leaving that stream to its reader,
 	// which reports the peer's status. The reason is separate from the error so a
-	// caller can count give-ups by cause without parsing a message: "this client
+	// caller can log or act on the cause without parsing a message: "this client
 	// was slow" and "the Hub was out of shared queue memory" look alike in a log
 	// line and have completely different fixes.
 	OnGiveUp func(GiveUpReason, error)
@@ -132,11 +132,16 @@ type Config[T any] struct {
 	// until ForgetLane. The owner closes that channel end to end and then calls
 	// ForgetLane.
 	//
+	// reason is GiveUpOverBudget when the writer itself held too much, because its
+	// peer is slow. It is GiveUpPoolPressure when no member of the pool held more
+	// than its guaranteed floor, so the pool is too small for its members. The
+	// owner logs it, because the two have different fixes.
+	//
 	// It runs with no lock of the writer held, on the goroutine that caused the
 	// shed -- an Enqueue, or another member's eviction scan -- so it must not
 	// block. It must not close the channel inline either: the caller of that
 	// Enqueue may hold the channel's own locks.
-	OnLaneShed func(lane string, frames int, bytes int64)
+	OnLaneShed func(lane string, reason GiveUpReason, frames int, bytes int64)
 	// Now is a seam so tests can advance the stall clock without sleeping.
 	// Nil means time.Now.
 	Now func() time.Time
@@ -172,8 +177,10 @@ func IsConcurrentDrainPanic(r any) bool {
 }
 
 // GiveUpReason classifies why a writer tore its connection down. The set is a
-// complete partition of the give-up paths, so a counter labelled by it accounts
-// for every disconnect rather than leaving an unexplained remainder.
+// complete partition of the give-up paths, so a log line that states it accounts
+// for every disconnect rather than leaving an unexplained remainder. A shed of one
+// lane states its reason with the two byte-budget values of this set (see
+// Config.OnLaneShed).
 type GiveUpReason int
 
 const (
@@ -191,8 +198,9 @@ const (
 	GiveUpWriteError
 )
 
-// Label returns the stable metric-label form. Callers must use this rather than
-// a literal so a renamed reason cannot silently split a time series.
+// Label returns the stable text of the reason in a log line. Callers must use this
+// rather than a literal, so that one search finds every line that states the
+// reason.
 func (r GiveUpReason) Label() string {
 	switch r {
 	case GiveUpOverBudget:
@@ -317,7 +325,7 @@ type Writer[T any] struct {
 	closed       bool
 	gaveUp       bool
 	// writePanicked is set when a Write panic latched the writer closed without
-	// giveUp. Distinct from gaveUp so the handler-drained Fence path can still
+	// GiveUp. Distinct from gaveUp so the handler-drained Fence path can still
 	// prove the watchdog disarmed without a give-up guard, while shutdown
 	// notify can still file the failure as Hub-side rather than "worker left".
 	writePanicked bool
@@ -435,7 +443,7 @@ func newWriter[T any](ctx context.Context, cfg Config[T]) *Writer[T] {
 		budgetFreed: make(chan struct{}),
 		drained:     make(chan struct{}),
 	}
-	// Assigned under w.mu, which giveUp also takes. attach publishes the member
+	// Assigned under w.mu, which GiveUp also takes. attach publishes the member
 	// into the pool BEFORE returning it, so another connection's eviction scan
 	// can reach this member -- and its evict closure -- while this line is still
 	// executing. Taking the lock the closure will need is what makes the
@@ -467,8 +475,8 @@ func (w *Writer[T]) expireWatchdog() {
 	// whose transport just returned can observe the claim, then defer Close.
 	// Close must wait until this transition records the timeout. A Close
 	// that already stopped the writer still suppresses the give-up.
-	w.abandonLocked(GiveUpWriteTimeout,
-		fmt.Errorf("write timed out after %s", w.cfg.WriteTimeout), false)
+	w.abandonLockedWithSheds(GiveUpWriteTimeout,
+		fmt.Errorf("write timed out after %s", w.cfg.WriteTimeout), false, nil)
 }
 
 // Enqueue appends item. When the data byte budget would be exceeded, a writer
@@ -566,7 +574,7 @@ func (w *Writer[T]) Enqueue(item T) error {
 		}
 		// The byte-budget verdict. A channel that holds the most closes alone;
 		// only the connection lane holding the most gives up on the writer.
-		switch w.applyPressureVerdict(item, lane, size, outcome == Unfittable) {
+		switch w.applyPressureVerdict(item, lane, size, reason, outcome == Unfittable) {
 		case laneVerdictAdmitted:
 			return nil
 		case laneVerdictShedOther:
@@ -576,7 +584,7 @@ func (w *Writer[T]) Enqueue(item T) error {
 			return ErrLaneShed
 		case laneVerdictGiveUp:
 		}
-		w.giveUp(reason, fmt.Errorf(
+		w.GiveUp(reason, fmt.Errorf(
 			"%w: queued %d frames / %d bytes, pool %d/%d bytes across %d members",
 			cause, frames, queued,
 			w.member.pool.Used(), w.member.pool.Capacity(), w.member.pool.Members()))
@@ -1021,31 +1029,19 @@ func (w *Writer[T]) isClosed() bool {
 	return w.closed
 }
 
-// giveUp tears the writer down and reports whether it actually reclaimed pool
-// bytes. The pool counts an eviction only when this says true: a writer that had
-// already given up, closed, or drained to nothing frees no memory, and counting
-// it inflated the eviction metric an operator sizes from.
+// GiveUp tears down an open writer for reason and reports whether this call
+// gave it up, so OnGiveUp fires at most once and never after Close.
 //
 // A writer that is already closed does not give up: OnGiveUp does not fire,
-// and GaveUp stays false. Each caller reaches here with no lock held after it
-// read the writer open -- Enqueue while it reclaims or sheds, the pool between
-// its nomination and its eviction, a Write that a Close interrupted, a
-// watchdog that fired after a Close -- so a Close in between already closed
-// the writer for a reason of its own. A give-up reported then counted a
-// connection that the sender never abandoned. The test of closed is under the
-// same lock as the teardown, so no Close can come between the two.
-// GiveUp tears down an open writer for reason and reports whether this call
-// gave it up. A writer that is already closed or has already given up is left
-// alone and returns false, so OnGiveUp fires at most once and never after
-// Close.
+// and GaveUp stays false. Each caller in this package reaches here with no lock
+// held after it read the writer open -- Enqueue while it reclaims or sheds, the
+// pool between its nomination and its eviction, a Write that a Close interrupted,
+// a watchdog that fired after a Close -- so a Close in between already closed
+// the writer for a reason of its own. A give-up reported then would state a
+// cause that did not end the connection. The test of closed is under the same
+// lock as the teardown, so no Close can come between the two.
 func (w *Writer[T]) GiveUp(reason GiveUpReason, err error) bool {
-	gaveUp, _ := w.abandon(reason, err, false)
-	return gaveUp
-}
-
-func (w *Writer[T]) giveUp(reason GiveUpReason, err error) bool {
-	_, reclaimed := w.abandon(reason, err, false)
-	return reclaimed
+	return w.abandon(reason, err, false)
 }
 
 // giveUpAfterPanic reports a panicking Write as a give-up. writeTurn latched
@@ -1057,30 +1053,23 @@ func (w *Writer[T]) giveUpAfterPanic(err error) {
 	w.abandon(GiveUpWriteError, err, true)
 }
 
-// abandon tears the writer down for giveUp and giveUpAfterPanic, and reports
-// whether this call gave the writer up and whether it reclaimed pool bytes.
+// abandon tears the writer down for GiveUp and giveUpAfterPanic, and reports
+// whether this call gave the writer up.
 // With afterPanic, it also gives up a writer that latchClosedAfterTransportFailure
 // closed, while no Close closed it since.
-func (w *Writer[T]) abandon(reason GiveUpReason, err error, afterPanic bool) (gaveUp, reclaimed bool) {
+func (w *Writer[T]) abandon(reason GiveUpReason, err error, afterPanic bool) (gaveUp bool) {
 	w.mu.Lock()
 	return w.abandonLockedWithSheds(reason, err, afterPanic, nil)
-}
-
-// abandonLocked records the give-up under w.mu, then releases the lock before
-// detaching the member and calling the owner's callbacks.
-func (w *Writer[T]) abandonLocked(reason GiveUpReason, err error, afterPanic bool) bool {
-	_, reclaimed := w.abandonLockedWithSheds(reason, err, afterPanic, nil)
-	return reclaimed
 }
 
 // abandonLockedWithSheds records the give-up under w.mu, releases the lock,
 // detaches the member, reports any lanes shed in the same lock acquisition, and
 // invokes OnDiscard and OnGiveUp.
-func (w *Writer[T]) abandonLockedWithSheds(reason GiveUpReason, err error, afterPanic bool, reports []laneShedReport) (gaveUp, reclaimed bool) {
+func (w *Writer[T]) abandonLockedWithSheds(reason GiveUpReason, err error, afterPanic bool, reports []laneShedReport) (gaveUp bool) {
 	latched := afterPanic && w.writePanicked && !w.closeCalled
 	if w.gaveUp || (w.closed && !latched) {
 		w.mu.Unlock()
-		return false, false
+		return false
 	}
 	w.gaveUp = true
 	var (
@@ -1104,7 +1093,7 @@ func (w *Writer[T]) abandonLockedWithSheds(reason GiveUpReason, err error, after
 	// guaranteed floor for the life of the process.
 	w.member.Detach()
 	for _, report := range reports {
-		onLaneShed(report.lane, report.frames, report.bytes)
+		onLaneShed(report.lane, report.reason, report.frames, report.bytes)
 	}
 	if onDiscard != nil && frames > 0 {
 		onDiscard(frames, bytes)
@@ -1112,7 +1101,7 @@ func (w *Writer[T]) abandonLockedWithSheds(reason GiveUpReason, err error, after
 	if onGiveUp != nil {
 		onGiveUp(reason, err)
 	}
-	return true, bytes > 0
+	return true
 }
 
 // GaveUp reports whether this writer was torn down because the SENDER abandoned
@@ -1204,7 +1193,7 @@ func (w *Writer[T]) DrainLimited(lim DrainLimits) error {
 		w.signalBudgetFreed()
 		if err := w.writeTurn(frame.item); err != nil {
 			// writeTurn owns give-up and finishWrite for this frame. Returning
-			// here avoids a second giveUp after writing has already cleared.
+			// here avoids a second GiveUp after writing has already cleared.
 			return err
 		}
 	}
@@ -1215,7 +1204,7 @@ func (w *Writer[T]) DrainLimited(lim DrainLimits) error {
 // writer until its deadline, and the deferred clear is what survives an unwind
 // -- including a re-panic after the latch, or a panic from OnDiscard during it.
 //
-// On a transport error, giveUp runs before finishWrite. The other order left a
+// On a transport error, GiveUp runs before finishWrite. The other order left a
 // window where the queue was empty, writing was false, and gaveUp was still
 // unset -- Flush returned nil and shutdown notify counted a delivered frame
 // the peer had already refused. On panic, closed is latched (without gaveUp /
@@ -1240,7 +1229,7 @@ func (w *Writer[T]) writeTurn(item T) (err error) {
 		}
 	}()
 	err = w.writeItem(item)
-	// A Write that a Close interrupted fails too, and giveUp refuses that
+	// A Write that a Close interrupted fails too, and GiveUp refuses that
 	// closed writer, so its failure is no give-up. A write that the watchdog
 	// cut off is the watchdog's to give up, as write_timeout: a give-up here
 	// could take the lock first and report it as write_error.
@@ -1249,7 +1238,7 @@ func (w *Writer[T]) writeTurn(item T) (err error) {
 		if errors.Is(err, errStalled) {
 			reason = GiveUpStall
 		}
-		w.giveUp(reason, err)
+		w.GiveUp(reason, err)
 	}
 	return err
 }
@@ -1258,7 +1247,7 @@ func (w *Writer[T]) writeTurn(item T) (err error) {
 // so Flush racing a panicking Write cannot observe idle+open while the
 // handler-drained recover still sees gaveUp false. Sets writePanicked so a
 // caller that maps ErrClosed can still tell Hub-side transport failure from a
-// worker that left. Does not Detach or call OnGiveUp -- Fence / Close / giveUp
+// worker that left. Does not Detach or call OnGiveUp -- Fence / Close / GiveUp
 // own those.
 func (w *Writer[T]) latchClosedAfterTransportFailure() {
 	w.mu.Lock()
@@ -1355,7 +1344,7 @@ func (w *Writer[T]) writeItem(item T) error {
 	err, disarmed := w.writeUnderWatchdog(item)
 	if !disarmed {
 		// The AfterFunc won the race, so it owns the teardown: it either calls
-		// giveUp, or finds the writer already closed and leaves it to Close.
+		// GiveUp, or finds the writer already closed and leaves it to Close.
 		// Either way this writer is finished and the frame's fate is decided
 		// elsewhere. That holds also for a Write that failed in the same
 		// instant: its failure is not the cause that the give-up reports.
@@ -1382,13 +1371,13 @@ func (w *Writer[T]) writeItem(item T) error {
 //
 // The disarm runs from a defer so it also happens when Write PANICS. On the
 // goroutine-drained path a timer left armed across the unwind was harmless by
-// defer ordering -- run's recover reaches giveUp first, so the late fire no-ops
+// defer ordering -- run's recover reaches GiveUp first, so the late fire no-ops
 // on the gaveUp guard -- but the handler-drained path recovers by calling
 // workermgr's Fence, which closes the queue WITHOUT setting gaveUp and never
-// calls giveUp. Up to WriteTimeout later the watchdog then fired a give-up
-// labelled write_timeout for a connection that had died of a panic, while the
-// panic itself was counted as nothing. GiveUpReason promises to partition the
-// give-up paths; a timer surviving an unwind breaks that promise.
+// calls GiveUp. Up to WriteTimeout later the watchdog then fired a give-up
+// labelled write_timeout for a connection that had died of a panic. GiveUpReason
+// promises to partition the give-up paths; a timer surviving an unwind breaks
+// that promise.
 func (w *Writer[T]) writeUnderWatchdog(item T) (err error, disarmed bool) {
 	w.watchdogArmed.Store(true)
 	w.watchdog.Reset(w.cfg.WriteTimeout)

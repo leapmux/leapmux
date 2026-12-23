@@ -3,7 +3,6 @@ package service_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"io"
 	"net/http"
@@ -70,7 +69,9 @@ func (w recoveryRetryWorkers) GetByIDIncludeDeleted(ctx context.Context, id stri
 
 func TestRegistrationRetryKeepsItsReturnedTokenAfterAnOlderRecoveryEnds(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+	// Register signs twice, and signedRecovery states why a signature gets no time limit.
+	// Each wait below has its own limit instead.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	barrier := &recoveryRetryBarrier{entered: make(chan struct{}), release: make(chan struct{}), completed: make(chan struct{})}
 	env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{connectorStore: func(st store.Store) store.Store { return recoveryRetryStore{st, barrier} }})
@@ -94,6 +95,9 @@ func TestRegistrationRetryKeepsItsReturnedTokenAfterAnOlderRecoveryEnds(t *testi
 		if strings.HasSuffix(r.URL.Path, "/RecoverRegistration") && recoveryCalls.Add(1) == 1 {
 			// A proxy can retain an upstream operation after finishing its downstream response.
 			upstream = upstream.Clone(ctx)
+			// The client limits an attempt to 30 seconds and sends that limit along. The
+			// held operation must outlive the second attempt, which signs again.
+			upstream.Header.Del("Connect-Timeout-Ms")
 			go func() {
 				response, err := http.DefaultTransport.RoundTrip(upstream)
 				if err == nil {
@@ -105,7 +109,7 @@ func TestRegistrationRetryKeepsItsReturnedTokenAfterAnOlderRecoveryEnds(t *testi
 			select {
 			case <-barrier.entered:
 				http.Error(w, "upstream response unavailable", http.StatusServiceUnavailable)
-			case <-ctx.Done():
+			case <-testutil.WallClockContext(t).Done():
 				http.Error(w, "upstream deadline", http.StatusGatewayTimeout)
 			}
 			return
@@ -138,16 +142,17 @@ func TestRegistrationRetryKeepsItsReturnedTokenAfterAnOlderRecoveryEnds(t *testi
 	_, err = auth.AuthenticateWorkerBearer(ctx, env.store, hubtestutil.TestSecretHasher(), "Bearer "+result.AuthToken)
 	require.NoError(t, err)
 	barrier.unblock()
+	waitCtx := testutil.WallClockContext(t)
 	select {
 	case err = <-upstreamDone:
 		require.NoError(t, err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	case <-waitCtx.Done():
+		t.Fatal(waitCtx.Err())
 	}
 	select {
 	case <-barrier.completed:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	case <-waitCtx.Done():
+		t.Fatal(waitCtx.Err())
 	}
 	require.True(t, barrier.contextLive.Load(), "the first handler must still have a live request context")
 	require.Equal(t, int32(2), recoveryCalls.Load())
@@ -199,8 +204,6 @@ func TestRecoveryChallengesFromOneDigestHaveOnlyOneWinner(t *testing.T) {
 	t.Parallel()
 	for _, winner := range []int{0, 1} {
 		t.Run([]string{"first proof wins", "second proof wins"}[winner], func(t *testing.T) {
-			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
-			defer cancel()
 			barrier := &recoveryPairBarrier{entered: [2]chan struct{}{make(chan struct{}), make(chan struct{})}, release: [2]chan struct{}{make(chan struct{}), make(chan struct{})}}
 			env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{connectorStore: func(st store.Store) store.Store { return recoveryPairStore{st, barrier} }})
 			t.Cleanup(func() { barrier.unblock(0); barrier.unblock(1) })
@@ -211,32 +214,25 @@ func TestRecoveryChallengesFromOneDigestHaveOnlyOneWinner(t *testing.T) {
 			}
 			results := [2]chan result{make(chan result, 1), make(chan result, 1)}
 			for index := range 2 {
-				issueCtx, issueInfo := connect.NewClientContext(ctx)
-				issueInfo.RequestHeader().Set("Authorization", "Bearer "+fixture.key)
-				challenge, err := env.connectorClient.GetRegistrationChallenge(issueCtx, &leapmuxv1.GetRegistrationChallengeRequest{AttemptId: fixture.attempt.attemptID})
-				require.NoError(t, err)
-				message := recoveryMessageBytes(fixture.attempt.attemptID, challenge.GetChallengeId(), challenge.GetNonce(), fixture.key)
-				signature, err := fixture.attempt.composite.SlhdsaPrivateKey.Sign(rand.Reader, message, nil)
-				require.NoError(t, err)
-				callCtx, callInfo := connect.NewClientContext(ctx)
-				callInfo.RequestHeader().Set("Authorization", "Bearer "+fixture.key)
-				request := &leapmuxv1.RecoverRegistrationRequest{AttemptId: fixture.attempt.attemptID, ChallengeId: challenge.GetChallengeId(), Signature: signature}
+				request := signedRecovery(t, env, fixture.key, fixture.attempt)
 				go func() {
-					response, err := env.connectorClient.RecoverRegistration(callCtx, request)
+					response, err := env.connectorClient.RecoverRegistration(bearerReq(t.Context(), request, fixture.key))
 					results[index] <- result{response, err}
 				}()
+				waitCtx := testutil.WallClockContext(t)
 				select {
 				case <-barrier.entered[index]:
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
+				case <-waitCtx.Done():
+					t.Fatal(waitCtx.Err())
 				}
 			}
 			receive := func(index int) result {
+				waitCtx := testutil.WallClockContext(t)
 				select {
 				case got := <-results[index]:
 					return got
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
+				case <-waitCtx.Done():
+					t.Fatal(waitCtx.Err())
 					return result{}
 				}
 			}
@@ -251,7 +247,7 @@ func TestRecoveryChallengesFromOneDigestHaveOnlyOneWinner(t *testing.T) {
 			assert.Equal(t, connect.CodeAborted, connect.CodeOf(lost.err))
 			assert.Nil(t, lost.response)
 			hubtestutil.RequireWorkerToken(t, env.store, fixture.original.GetWorkerId(), won.response.GetAuthToken())
-			fresh := recoverThroughChallenge(t, ctx, env, fixture.key, fixture.attempt)
+			fresh := recoverThroughChallenge(t, env, fixture.key, fixture.attempt)
 			hubtestutil.RequireWorkerToken(t, env.store, fixture.original.GetWorkerId(), fresh.GetAuthToken())
 			require.NotEqual(t, won.response.GetAuthToken(), fresh.GetAuthToken())
 		})

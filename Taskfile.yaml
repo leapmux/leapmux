@@ -55,6 +55,10 @@ vars:
       else
         printf 'false'
       fi
+  # A build contains the test hooks of the terminal only with LEAPMUX_TEST_HOOKS=true.
+  # The E2E suite and generate-site-media set it. Every other build leaves the hooks out.
+  TEST_HOOKS:
+    sh: printf '%s' "${LEAPMUX_TEST_HOOKS:-false}"
   COMMIT_HASH:
     sh: |
       if [ -n "${COMMIT_HASH:-}" ]; then
@@ -895,13 +899,14 @@ tasks:
     env:
       LEAPMUX_DEV: '{{.LEAPMUX_DEV | default ""}}'
       LEAPMUX_COMPRESS_ASSETS: '{{.COMPRESS_ASSETS}}'
+      LEAPMUX_TEST_HOOKS: '{{.TEST_HOOKS}}'
     vars:
       JS_CONTEXT:
         sh: *js_context_command
       # Do not include BUILD_CONTEXT (COMMIT_HASH, COMMIT_TIME, BRANCH, BUILD_TIME):
       # version metadata is served by the Go Hub (GetSystemInfo) and desktop sidecar,
       # so backend-only commits must not rebuild and re-embed the frontend bundle.
-      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{.LEAPMUX_DEV | default ""}}/{{.NODE_ENV | default ""}}/{{.COMPRESS_ASSETS}}'
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{.LEAPMUX_DEV | default ""}}/{{.NODE_ENV | default ""}}/{{.COMPRESS_ASSETS}}/{{.TEST_HOOKS}}'
       OUTPUTS: &outputs_build_frontend
         - frontend/.output/**/*
     generates: *outputs_build_frontend
@@ -2523,8 +2528,11 @@ tasks:
 
   generate-site-media:
     desc: Regenerate deterministic light and dark documentation screenshots and clips (pass `-- <targets>` or `-- --list` to filter)
-    deps: [build-backend, build-backend-linux, install-frontend-deps]
+    deps: [install-frontend-deps]
     cmds:
+      # The scripts read the terminals through the test hooks. A variable on a dependency does
+      # not reach the dependencies of that dependency, so a second Task process builds them.
+      - LEAPMUX_TEST_HOOKS=true {{.TASK_EXE | shellQuote}} build-backend build-backend-linux
       # Run explicitly when the UI or screenshot fixtures change. Do not attach
       # to `task site`, so CI and Cloudflare deploys stay fast and Chromium-free.
       - bun frontend/scripts/generate-site-media.ts {{.CLI_ARGS}}

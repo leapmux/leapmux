@@ -21,28 +21,37 @@ const (
 	xForwardedProtocolHeader = "X-Forwarded-Proto"
 )
 
-// TrustedRangesFunc supplies the configured trusted proxies for one request.
+// ProxyTrust says which transport peers are trusted reverse proxies, and which
+// header those proxies write. The zero value trusts nobody.
+type ProxyTrust struct {
+	Ranges TrustedRanges
+	// Header is ProxyHeaderXForwarded or ProxyHeaderForwarded.
+	Header string
+}
+
+// ProxyTrustFunc supplies the configured proxy trust for one request.
 //
 // It is a function rather than the settings manager itself so the middleware
 // depends on the ONE value it reads instead of the whole settings surface, and
-// so a test can state a trust set without opening a store. RangesFromSettings
+// so a test can state a trust set without opening a store. TrustFromSettings
 // is the production spelling.
-type TrustedRangesFunc func(context.Context) TrustedRanges
+type ProxyTrustFunc func(context.Context) ProxyTrust
 
-// RangesFromSettings reads the configured trusted proxies from a settings
-// manager. A nil manager trusts nothing, which is the shipped default.
-func RangesFromSettings(manager *settings.Manager) TrustedRangesFunc {
+// TrustFromSettings reads the configured proxy trust from a settings manager. A
+// nil manager trusts nothing, which is the shipped default.
+func TrustFromSettings(manager *settings.Manager) ProxyTrustFunc {
 	if manager == nil {
-		return func(context.Context) TrustedRanges { return TrustedRanges{} }
+		return func(context.Context) ProxyTrust { return ProxyTrust{} }
 	}
-	return func(ctx context.Context) TrustedRanges {
-		return KeyTrustedProxyRanges.Of(manager.Snapshot(ctx))
+	return func(ctx context.Context) ProxyTrust {
+		snapshot := manager.Snapshot(ctx)
+		return ProxyTrust{Ranges: KeyTrustedProxyRanges.Of(snapshot), Header: KeyTrustedProxyHeader.Of(snapshot)}
 	}
 }
 
-// Middleware records the verified client IP and protocol on the request
-// context. It leaves Request.RemoteAddr, Request.TLS and Request.URL
-// unchanged.
+// Middleware records the verified client IP and protocol, and the host that the
+// request asks for, on the request context. It leaves Request.RemoteAddr,
+// Request.TLS and Request.URL unchanged.
 //
 // Both answers go in the CONTEXT rather than onto the request, and the
 // protocol used to be written to `URL.Scheme` instead. Nothing read it there:
@@ -56,16 +65,16 @@ func RangesFromSettings(manager *settings.Manager) TrustedRangesFunc {
 // Clone deep-copies the header map, the trailer, the transfer encoding and the
 // parsed forms. Nothing here writes a field of the request itself, so
 // `r.WithContext` is the whole copy that is needed.
-func Middleware(trustedRanges TrustedRangesFunc, next http.Handler) http.Handler {
+func Middleware(proxyTrust ProxyTrustFunc, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		trusted := trustedRanges(r.Context())
-		clientIP, scheme := resolve(r, trusted)
+		clientIP, scheme := resolve(r, proxyTrust(r.Context()))
 		ctx := peer.WithHTTPS(peer.WithClientIP(r.Context(), clientIP), scheme == "https")
+		ctx = peer.WithRequestHost(ctx, r.Host)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-func resolve(r *http.Request, trusted TrustedRanges) (string, string) {
+func resolve(r *http.Request, trust ProxyTrust) (string, string) {
 	directScheme := "http"
 	if r.TLS != nil {
 		directScheme = "https"
@@ -91,19 +100,20 @@ func resolve(r *http.Request, trusted TrustedRanges) (string, string) {
 	// The zone stays on peerIP, which is what the caller reports as the
 	// client, because there it IS part of the identity: two peers on different
 	// interfaces can carry the same link-local address.
-	if !trusted.Contains(peerAddr.WithZone("")) {
+	if !trust.Ranges.Contains(peerAddr.WithZone("")) {
 		// Every forwarding header is caller-controlled here, so the peer
 		// itself is the rightmost untrusted address and the connection states
 		// its own protocol.
 		return peerIP, directScheme
 	}
-	// Forwarded WINS whenever it exists, and there is no fallback: a proxy
-	// that sends it owns the whole answer, so reading the X-Forwarded headers
-	// after a malformed one would let a second writer supply the client.
-	if _, exists := r.Header[forwardedHeader]; exists {
-		return resolveForwarded(r, trusted)
+	// Only the header that the operator's proxy writes counts. A proxy passes
+	// the OTHER one through unchanged unless its configuration removes it, so
+	// that one holds whatever the client sent. There is no fallback either: with
+	// one, a client could supply its own address wherever the proxy wrote none.
+	if trust.Header == ProxyHeaderForwarded {
+		return resolveForwarded(r, trust.Ranges)
 	}
-	return resolveXForwarded(r, trusted)
+	return resolveXForwarded(r, trust.Ranges)
 }
 
 // resolveForwarded answers from RFC 7239 Forwarded. A malformed header, or a

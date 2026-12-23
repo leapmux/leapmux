@@ -3,7 +3,7 @@ title: "權限與核准"
 description: "了解新的代理程式會在不詢問您的情況下做哪些事、如何增加或減少詢問，以及如何回應代理程式的核准要求、提問與計畫。"
 type: docs
 weight: 4
-source_blob: fdcfa30831737a7543b36f27c2c316a01d7ae616
+source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
 ---
 
 如果權限模式不允許某個動作，代理程式在執行之前會先詢問您。本頁說明新的代理程式不經詢問就會做哪些事、如何變更這項行為，以及如何回應代理程式。
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-代理程式無法核准自己的要求。若要回答問題或提供機密資訊，請使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。此命令會透過隱藏輸入內容的提示來要求機密資訊，並拒絕直接寫在命令中的機密資訊。
+代理程式無法核准自己的要求，也無法變更自己的權限。由該代理程式開啟的終端機與代理程式，也無法代為核准或變更。不過，除了開啟自己的那個代理程式以外，代理程式可以核准其他代理程式的要求，也可以變更其他代理程式的權限。代理程式還可以開啟權限比自己更寬鬆的代理程式。若要了解您可以如何拒絕這項操作，請參閱[信任模型](/docs/security/trust-model/#what-an-agent-can-reach)。若要回答問題或提供機密資訊，請使用 [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer)。此命令會透過隱藏輸入內容的提示來要求機密資訊，並拒絕直接寫在命令中的機密資訊。
 
 ## 如果發生問題 {#if-something-goes-wrong}
 

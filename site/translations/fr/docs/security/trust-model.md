@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+source_blob: 5e70dbfbc38040caad01c81cfff0505b9691e1d7
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -46,10 +46,7 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | L’heure et la taille de chaque message chiffré | Le contenu des messages chiffrés |
 
-Deux de ces éléments peuvent en révéler plus que vous ne le pensez :
-
-- **Les titres des espaces de travail.** N’indiquez ni secret ni nom de projet confidentiel dans un titre.
-- **Le nom de votre ordinateur.** `leapmux auth login` et LeapMux Desktop attribuent à chaque authentification le libellé `user@host`. Pour la commande, `--device-name` permet de choisir un autre libellé.
+Les titres des espaces de travail peuvent en révéler plus que vous ne le pensez. N’indiquez ni secret ni nom de projet confidentiel dans un titre.
 
 ## Ce contre quoi le chiffrement ne vous protège pas {#what-the-encryption-does-not-protect-you-from}
 
@@ -97,9 +94,13 @@ Dans un onglet d’agent ou de terminal, la commande `leapmux` ne nécessite auc
 
 - **Il donne accès à** tous les espaces de travail du propriétaire, ainsi qu’aux agents, aux terminaux, aux fichiers et aux onglets de navigateur de **tous** les Workers du propriétaire.
 - **Il ne peut pas** administrer le Hub, modifier le mot de passe ou le profil du compte, enregistrer un Worker ou annuler son enregistrement, configurer les outils de développement, ni créer, renommer, archiver ou supprimer un espace de travail.
+- **Il ne permet pas à un agent de décider de ses propres autorisations.** Un agent ne peut ni répondre à ses propres demandes, ni modifier ses autorisations, ni s’envoyer une commande slash que son fournisseur exécute. Un terminal ou un agent qu’il a ouvert ne peut pas non plus le faire à sa place, quel que soit le Worker. En revanche, un agent peut décider pour tous les autres agents, sauf pour ceux qui l’ont ouvert, directement ou par l’intermédiaire d’un autre agent : il peut répondre aux demandes d’un agent qu’il a ouvert et modifier les autorisations de cet agent, et il peut faire de même pour un agent que vous avez ouvert vous-même.
+- **Il permet à un agent d’ouvrir un autre agent avec des autorisations plus étendues que les siennes,** par exemple **Bypass permissions**. La demande d’approbation de la commande `leapmux` est votre seule occasion de le refuser : ne choisissez donc pas une autorisation qui laisse toutes les commandes `leapmux` s’exécuter sans demande d’approbation.
 - **Il perd sa validité** lorsque le dernier agent ou terminal du Worker se ferme, ou {{< duration access-token >}} après son dernier renouvellement par le Worker. Une fois l’enregistrement de ce Worker annulé, le jeton ne donne accès à aucun autre Worker, et personne ne peut le renouveler.
 
-Ces limites évitent les accidents. Elles n’arrêtent pas un programme hostile, car un tel programme peut utiliser des identifiants que vous avez enregistrés sur la machine. N’exécutez donc pas `leapmux auth login` avec des autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
+Ces limites évitent les accidents. Elles n’arrêtent pas un programme hostile, car un tel programme peut utiliser des identifiants que vous avez enregistrés sur la machine, ou saisir du texte dans un terminal que vous avez ouvert. N’exécutez donc pas `leapmux auth login` avec des autorisations `admin:` sous un compte du système d’exploitation qui exécute aussi des agents.
+
+Pour empêcher les agents de vos autres Workers d’accéder à une machine, [désactivez leur accès](/docs/self-hosting/managing-workers/#refuse-your-other-workers) sur cette machine.
 
 Si deux projets ne doivent pas pouvoir accéder l’un à l’autre, attribuez à chacun son propre compte LeapMux et son propre Worker, exécuté avec son propre compte du système d’exploitation.
 
@@ -113,6 +114,8 @@ En mode Solo, le Hub et un Worker s’exécutent sur votre ordinateur, et un seu
 
 {{< callout type="warning" >}}
 Tant que le compte `solo` n’a pas de mot de passe, toute personne qui peut atteindre le port peut choisir ce mot de passe et prendre le contrôle de votre LeapMux. Définissez le mot de passe avant d’ajouter une adresse que d’autres ordinateurs peuvent atteindre.
+
+Une page web que vous ouvrez ne peut pas en profiter : tant que le compte n’a pas de mot de passe, LeapMux ne répond qu’aux requêtes adressées à `localhost`, à une adresse IP ou aux adresses que vous avez configurées.
 {{< /callout >}}
 
 Si une autre personne a défini le mot de passe avant vous, remplacez-le sur l’ordinateur qui exécute LeapMux. Cette opération déconnecte tous les navigateurs. Dans LeapMux Desktop, ouvrez **Preferences → Account** et cliquez sur **Change Password**. Avec `leapmux up`, utilisez [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).

@@ -51,12 +51,8 @@ type Factory struct {
 	WorkerID    string
 	Dispatcher  *channel.Dispatcher
 	CrossWorker *crossworker.Client
-	// Sources is the worker service.Service wearing its DescribeCallSource
-	// hat. The router asks it to describe the calling tab of each call that
-	// it relays to a sibling Worker.
-	Sources    CallSources
-	HubBridge  HubBridge
-	HubStreams HubStreamer
+	HubBridge   HubBridge
+	HubStreams  HubStreamer
 	// Streams is the worker service.Service wearing its ReleaseLocalStream
 	// hat. The router uses it to retire the event subscriptions a local-IPC
 	// dispatch leaves behind.
@@ -153,6 +149,7 @@ type spawnCommon struct {
 	ControlLaunchID string
 	WorkingDir      string
 	AgentProvider   string
+	Agents          []channel.CallingAgent
 }
 
 func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func(), error) {
@@ -194,6 +191,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 		ControlLaunchID: sc.ControlLaunchID,
 		WorkingDir:      sc.WorkingDir,
 		AgentProvider:   sc.AgentProvider,
+		Agents:          sc.Agents,
 	}
 	// Derived from the socket KIND rather than carried as another spawnCommon
 	// field, because SocketID already IS the spawned entity's own id -- so for
@@ -239,6 +237,7 @@ func (f *Factory) AgentSpawning(info service.AgentSpawnInfo) ([]string, func(), 
 		ControlLaunchID: info.ControlLaunchID,
 		WorkingDir:      info.WorkingDir,
 		AgentProvider:   info.AgentProvider,
+		Agents:          info.Agents,
 	})
 }
 
@@ -270,6 +269,7 @@ func (f *Factory) TerminalSpawning(info service.TerminalSpawnInfo) ([]string, fu
 		TabType:         tabType,
 		ControlLaunchID: launchID,
 		WorkingDir:      info.WorkingDir,
+		Agents:          info.Agents,
 	})
 }
 
@@ -336,7 +336,6 @@ func (f *Factory) newRouter(userID userid.UserID) *Router {
 	r := &Router{
 		WorkerID:     f.WorkerID,
 		UserID:       userID,
-		Sources:      f.Sources,
 		HubStreams:   f.HubStreams,
 		Streams:      f.Streams,
 		LocalTunnels: f.LocalTunnels,

@@ -25,7 +25,7 @@ Start with [Host a Hub on Your Server](/docs/guides/host-a-hub/). It goes from a
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="Configuration" icon="cog" subtitle="Where to set an option, which value wins, and which database to choose." >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="Configuration Reference" icon="document-text" subtitle="Every option, setting, health endpoint, and metric." >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="Configuration Reference" icon="document-text" subtitle="Every option, setting, and health endpoint." >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="Reverse Proxy" icon="globe-alt" subtitle="HTTPS with Caddy, nginx, Traefik, HAProxy, or Apache." >}}
 {{< /cards >}}
 

@@ -1972,6 +1972,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
 
     untrack(() => vi.mocked(platformBridge.localWorkerStatus).mockImplementation(status))

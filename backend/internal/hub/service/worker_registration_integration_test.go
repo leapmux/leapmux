@@ -413,7 +413,7 @@ func TestRegisterRecoversAfterLostCommittedResponse(t *testing.T) {
 
 	// The recovery: fresh challenge, signature over the exact bytes,
 	// credentials back.
-	recovered := recoverThroughChallenge(t, ctx, env, key, attempt)
+	recovered := recoverThroughChallenge(t, env, key, attempt)
 	assert.Equal(t, worker.ID, recovered.GetWorkerId(), "the same worker comes back")
 	hubtestutil.RequireWorkerToken(t, env.store, worker.ID, recovered.GetAuthToken())
 
@@ -438,11 +438,14 @@ func recoveryMessageBytes(attemptID, challengeID string, nonce []byte, key strin
 	return append(message, digest[:]...)
 }
 
-// recoverThroughChallenge drives the two recovery RPCs and returns the
-// recovered credentials.
-func recoverThroughChallenge(t *testing.T, ctx context.Context, env *regKeyEnv, key string, attempt registerAttempt) *leapmuxv1.RegisterResponse {
+// signedRecovery gets a challenge and signs it.
+//
+// It has no time limit, and a test calls it before it starts one. The signature is real
+// work: the race detector makes one take seconds, and a loaded machine makes that longer
+// than the limits of these tests and the ten seconds in which the Hub expects a hello.
+func signedRecovery(t *testing.T, env *regKeyEnv, key string, attempt registerAttempt) *leapmuxv1.RecoverRegistrationRequest {
 	t.Helper()
-	challengeCtx, challengeInfo := connect.NewClientContext(ctx)
+	challengeCtx, challengeInfo := connect.NewClientContext(t.Context())
 	challengeInfo.RequestHeader().Set("Authorization", "Bearer "+key)
 	challenge, err := env.connectorClient.GetRegistrationChallenge(challengeCtx,
 		&leapmuxv1.GetRegistrationChallengeRequest{AttemptId: attempt.attemptID})
@@ -452,15 +455,26 @@ func recoverThroughChallenge(t *testing.T, ctx context.Context, env *regKeyEnv, 
 	signature, err := attempt.composite.SlhdsaPrivateKey.Sign(rand.Reader, message, nil)
 	require.NoError(t, err)
 
-	recoverCtx, recoverInfo := connect.NewClientContext(ctx)
-	recoverInfo.RequestHeader().Set("Authorization", "Bearer "+key)
-	recovered, err := env.connectorClient.RecoverRegistration(recoverCtx, &leapmuxv1.RecoverRegistrationRequest{
+	return &leapmuxv1.RecoverRegistrationRequest{
 		AttemptId:   attempt.attemptID,
 		ChallengeId: challenge.GetChallengeId(),
 		Signature:   signature,
-	})
+	}
+}
+
+// recoverWith presents a signed recovery and returns the recovered credentials.
+func recoverWith(t *testing.T, ctx context.Context, env *regKeyEnv, key string, request *leapmuxv1.RecoverRegistrationRequest) *leapmuxv1.RegisterResponse {
+	t.Helper()
+	recovered, err := env.connectorClient.RecoverRegistration(bearerReq(ctx, request, key))
 	require.NoError(t, err)
 	return recovered
+}
+
+// recoverThroughChallenge drives the two recovery RPCs and returns the
+// recovered credentials.
+func recoverThroughChallenge(t *testing.T, env *regKeyEnv, key string, attempt registerAttempt) *leapmuxv1.RegisterResponse {
+	t.Helper()
+	return recoverWith(t, t.Context(), env, key, signedRecovery(t, env, key, attempt))
 }
 
 // TestRegistrationRecoveryAcrossClientAndHubRestart restarts the client
@@ -485,7 +499,7 @@ func TestRegistrationRecoveryAcrossClientAndHubRestart(t *testing.T) {
 
 	// The "restarted client" reuses the SAME attempt identity and key
 	// material, which is what its durable pending record holds.
-	recovered := recoverThroughChallenge(t, ctx, env, key, attempt)
+	recovered := recoverThroughChallenge(t, env, key, attempt)
 	worker, rowErr := env.store.Workers().GetByRegistrationAttemptID(ctx, attempt.attemptID)
 	require.NoError(t, rowErr)
 	assert.Equal(t, worker.ID, recovered.GetWorkerId())

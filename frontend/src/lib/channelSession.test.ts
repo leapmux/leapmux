@@ -4,12 +4,13 @@ import type { HybridHandshakeState, RekeyPQOffer } from './noise-hybrid'
 import { fromBinary } from '@bufbuild/protobuf'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_REJECT_BACKOFF_MS, MAX_CHUNK_SIZE, P521_PUBLIC_KEY_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
+import { CORRELATION_ID_BYTES, DEFAULT_REJECT_BACKOFF_MS, MAX_CHUNK_SIZE, P521_PUBLIC_KEY_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS } from '~/generated/contracts/wire'
 import { ChannelMessageFlags, ChannelMessageSchema, EncryptionMode, InnerMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { openFrame } from '~/test-support/channelFrames'
 import { blankHybridHandshakeState } from '~/test-support/channelSessionDoubles'
 import { handshakeStateIsZero } from '~/test-support/noiseVectors'
 import { ChannelError } from './channelError'
-import { frameAssociatedData, unframeBytes } from './channelFraming'
+import { frameAssociatedData, framePlaintext, splitFramePlaintext, unframeBytes } from './channelFraming'
 import { ChannelSession, createSessionChannel, FIRST_REKEY_CORRELATION_ID } from './channelSession'
 import { CipherState, generateP521Ephemeral, p521SharedSecret } from './noise'
 import { offerRekeyPQ } from './noise-hybrid'
@@ -96,13 +97,17 @@ function harness(opts?: ChannelSessionOpts, beforePost?: (frame: Uint8Array) => 
   return { session, frames, ended }
 }
 
-/** The message of each posted frame. */
+/** The message of each posted frame, under the identity mock cipher. */
 function decodeMessages(frames: Uint8Array[]) {
   return frames.map((buf) => {
     const unframed = unframeBytes(buf)
     if (!unframed.ok)
       throw new Error(`a frame failed to unframe: ${unframed.failure.kind}`)
-    return fromBinary(ChannelMessageSchema, unframed.payload)
+    const message = fromBinary(ChannelMessageSchema, unframed.payload)
+    return {
+      ...message,
+      ...splitFramePlaintext(message.ciphertext),
+    }
   })
 }
 
@@ -116,7 +121,7 @@ function decodeFrames(frames: Uint8Array[]): Array<{ id: number, more: boolean }
 
 /** The InnerMessage kind of each posted frame, under the identity mock cipher. */
 function frameKinds(frames: Uint8Array[]): Array<string | undefined> {
-  return decodeMessages(frames).map(message => fromBinary(InnerMessageSchema, message.ciphertext).kind.case)
+  return decodeMessages(frames).map(message => fromBinary(InnerMessageSchema, message.chunk).kind.case)
 }
 
 /** Whether every byte of `bytes` is zero. */
@@ -246,10 +251,11 @@ describe('ChannelSession policy', () => {
   it('decrypt calls through to the receive cipher', () => {
     const cipher = mockCipher()
     const { session } = harness()
-    const ct = new Uint8Array([10, 11, 12])
+    const chunk = new Uint8Array([10, 11, 12])
+    const ct = framePlaintext(7n, chunk)
     const ch = makeChannel({ session: cipher })
-    expect(session.decrypt(ch, 7n, ChannelMessageFlags.UNSPECIFIED, ct)).toEqual(ct)
-    expect(cipher.receive.decrypt).toHaveBeenCalledWith(frameAssociatedData('ch-1', 7n, ChannelMessageFlags.UNSPECIFIED), ct)
+    expect(session.decrypt(ch, ChannelMessageFlags.UNSPECIFIED, ct)).toEqual({ correlationId: 7n, chunk })
+    expect(cipher.receive.decrypt).toHaveBeenCalledWith(frameAssociatedData('ch-1', ChannelMessageFlags.UNSPECIFIED), ct)
   })
 
   it('decrypt propagates cipher failures so the inbound path can end the session', () => {
@@ -258,7 +264,7 @@ describe('ChannelSession policy', () => {
       throw new Error('tag mismatch')
     })
     const { session } = harness()
-    expect(() => session.decrypt(makeChannel({ session: cipher }), 1n, ChannelMessageFlags.UNSPECIFIED, new Uint8Array([1]))).toThrow('tag mismatch')
+    expect(() => session.decrypt(makeChannel({ session: cipher }), ChannelMessageFlags.UNSPECIFIED, new Uint8Array([1]))).toThrow('tag mismatch')
   })
 
   it('returns true from shouldInitiateRekey on soft nonce or age', () => {
@@ -334,7 +340,7 @@ describe('ChannelSession send', () => {
       { id: 7, more: false },
     ])
     // One encryption for each chunk, in chunk order.
-    expect(cipher.send.encrypt.mock.calls.map(([, plaintext]) => plaintext.length)).toEqual([MAX_CHUNK_SIZE, MAX_CHUNK_SIZE, 10])
+    expect(cipher.send.encrypt.mock.calls.map(([, plaintext]) => plaintext.length)).toEqual([MAX_CHUNK_SIZE, MAX_CHUNK_SIZE, 10].map(bytes => bytes + CORRELATION_ID_BYTES))
   })
 
   // A stream sends its follow-ups and its cancel under its own correlation ID.
@@ -352,7 +358,7 @@ describe('ChannelSession send', () => {
     expect(decodeMessages(frames).map(message => ({
       id: Number(message.correlationId),
       more: message.flags === ChannelMessageFlags.MORE,
-      bytes: message.ciphertext.length,
+      bytes: message.chunk.length,
     }))).toEqual([
       { id: 7, more: true, bytes: MAX_CHUNK_SIZE },
       { id: 7, more: false, bytes: 10 },
@@ -852,7 +858,7 @@ describe('ChannelSession post-quantum rekey', () => {
 
   function requestFrom(frames: Uint8Array[]) {
     const frame = decodeMessages(frames)[0]!
-    const envelope = fromBinary(InnerMessageSchema, frame.ciphertext)
+    const envelope = fromBinary(InnerMessageSchema, frame.chunk)
     if (envelope.kind.case !== 'rekeyRequest')
       throw new Error('expected RekeyRequest')
     return {
@@ -1034,11 +1040,12 @@ describe('ChannelSession frame authentication', () => {
     expect(messages).toHaveLength(2)
     const reassembled: number[] = []
     for (const [index, frame] of messages.entries()) {
-      const ad = frameAssociatedData(frame.channelId, frame.correlationId, frame.flags)
-      reassembled.push(...pair.responder.receive.decrypt(ad, frame.ciphertext))
+      const opened = openFrame(pair.responder.receive, frame)
+      expect(opened.correlationId).toBe(7n)
+      reassembled.push(...opened.chunk)
       expect(frame.flags).toBe(index === 0
         ? ChannelMessageFlags.MORE
-        : ChannelMessageFlags.UNSPECIFIED)
+        : ChannelMessageFlags.LAST)
     }
     expect(new Uint8Array(reassembled)).toEqual(plaintext)
   })

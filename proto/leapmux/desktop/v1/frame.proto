@@ -82,6 +82,7 @@ message Request {
     EndDesktopSessionRequest end_desktop_session = 52;
     ClaimSetupSuggestionRequest claim_setup_suggestion = 53;
     WakeLocalWorkerReconnectRequest wake_local_worker_reconnect = 54;
+    SetLocalWorkerRefuseCallsRequest set_local_worker_refuse_calls = 55;
   }
 }
 
@@ -305,6 +306,7 @@ message Response {
     EndDesktopSessionResponse end_desktop_session = 35;
     ClaimSetupSuggestionResponse claim_setup_suggestion = 36;
     WakeLocalWorkerReconnectResponse wake_local_worker_reconnect = 37;
+    SetLocalWorkerRefuseCallsResponse set_local_worker_refuse_calls = 38;
   }
 }
 
@@ -612,6 +614,10 @@ message LocalWorkerStatus {
   string error_message = 4;
   uint64 reset_epoch = 5;
   string instance_id = 6;
+  // Whether the local Worker refuses the agents and terminals on the user's other
+  // Workers. While the local Worker runs, this is the rule that it applies.
+  // Otherwise, it is the stored choice, which the next start applies.
+  bool refuse_worker_calls = 7;
 }
 
 message GetLocalWorkerStatusRequest {
@@ -635,7 +641,11 @@ message LocalWorkerStopReview {
   string review_id = 3;
 }
 message SetLocalWorkerEnabledResponse {
+  // Absent when elevation_required is true.
   LocalWorkerStatus status = 1;
+  // The Hub refused to register this computer as a Worker until the user proves a factor.
+  // The webview then opens its step-up prompt, and sends the request again.
+  bool elevation_required = 2;
 }
 
 // Post-sign-in session-restore reconciliation: never writes desktop-worker.json;
@@ -655,6 +665,17 @@ message WakeLocalWorkerReconnectRequest {
   string instance_id = 4;
 }
 message WakeLocalWorkerReconnectResponse {
+  LocalWorkerStatus status = 1;
+}
+
+// Stores the choice in desktop-worker.json, and applies it to a local Worker that
+// runs, without a restart. It never starts or stops the local Worker.
+message SetLocalWorkerRefuseCallsRequest {
+  string expected_user_id = 1;
+  uint64 reset_epoch = 2;
+  bool refuse_worker_calls = 3;
+}
+message SetLocalWorkerRefuseCallsResponse {
   LocalWorkerStatus status = 1;
 }
 

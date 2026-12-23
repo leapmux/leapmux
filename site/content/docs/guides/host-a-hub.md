@@ -86,7 +86,6 @@ Write the name of your Hub in the first line of the file.
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -114,8 +113,8 @@ The Hub account cannot restart the service any more. When another page tells you
 
 Sign in as the administrator. Click the **Menu** button at the top left, and choose **Preferences…**. Then change three settings below **Administration**, in this order:
 
-1. In **General**, set **Public base URL** to `https://hub.example.com`.
-2. In **General**, turn on **Secure cookies**. LeapMux signs you out. Sign in again, and open **Preferences…** again.
+1. In **General**, set **Public base URL** to `https://hub.example.com`. LeapMux signs you out. Sign in again, and open **Preferences…** again.
+2. In **General**, turn on **Secure cookies**.
 3. In **Network Access**, find **Trusted reverse proxies**. Click **Add → IP Address or Range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**.
 
 If you do not see these pages, click **Unlock Administration…**, and type your password.
@@ -157,11 +156,10 @@ Do not run `leapmux up` here either.
 In LeapMux, click **+** in the **Workers** section of the left sidebar. Type a **Worker name**, such as `build-1`. Copy the first command from the dialog, and run it on the machine. It looks like this:
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-The command prints `Worker registered.` For an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).
+The command prints a code. Type it into the dialog, and click **Approve**. The command then prints `Worker registered.` For an error, see [When registration fails](/docs/machines/outbound-worker/#when-registration-fails).
 
 ### Start the Worker
 
@@ -171,7 +169,7 @@ Run the second command of the dialog on the machine:
 leapmux daemon worker start
 ```
 
-The command asks when LeapMux starts. Type `2`, so that the Worker also runs while nobody is logged in. Then type `y`, and your password if `sudo` asks for it. The dialog now says that the machine is online. Close it, and open it again for the next machine, because each key works once.
+The command asks when LeapMux starts. Type `2`, so that the Worker also runs while nobody is logged in. Then type `y`, and your password if `sudo` asks for it. The dialog now says that the machine is online. For the next machine, do the same steps again.
 
 {{% /steps %}}
 

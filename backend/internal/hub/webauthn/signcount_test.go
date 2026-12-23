@@ -145,3 +145,12 @@ func TestApplySignCountUpdate_ConcurrentSameTarget(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 11, row.SignCount)
 }
+
+// Somebody can remove a passkey while the hub checks its signature. The passkey is
+// then a refused one, and no failure of the hub.
+func TestApplySignCountUpdate_RejectsAPasskeyThatWasRemovedMeanwhile(t *testing.T) {
+	svc, st, userID, _, credID := newSignCountTestService(t)
+	require.NoError(t, st.PasskeyCredentials().DeleteAllByUser(context.Background(), userID))
+	err := svc.applySignCountUpdate(context.Background(), credID, userID, 11, time.Now().UTC())
+	assert.ErrorIs(t, err, ErrAssertionRejected)
+}

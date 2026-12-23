@@ -125,7 +125,7 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 
 	_, _ = fmt.Fprintln(out, "Worker deregistered.")
 	_, _ = fmt.Fprintf(out, "Credentials removed from %s; the Worker database is preserved\n", cfg.StatePath())
-	_, _ = fmt.Fprintln(out, "To register this Worker again, run `leapmux daemon worker register` with a new registration key.")
+	_, _ = fmt.Fprintf(out, "To register this Worker again, run `leapmux daemon worker register --hub %s`.\n", state.HubURL)
 	printWorkerNextCommands(out, cfg, commandOptions.configFile, nil, []string{"disable"})
 	return &workerDeregisterResult{
 		Status:    "deregistered",

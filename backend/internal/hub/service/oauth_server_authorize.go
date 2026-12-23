@@ -363,8 +363,7 @@ func redirectWithQuery(w http.ResponseWriter, r *http.Request, uri string, set f
 // the check derives that from the method: the PKCE challenge, the state, the
 // scope and the redirect URI arrive in the form body, so a redirect would drop
 // them and the user would return to a consent page that forgot what it
-// consented to. Cross-site forgery is not the exposure here either way -- the
-// session cookie is SameSite=Lax, so a cross-site POST carries no cookie.
+// consented to. consentLeg already refused a POST that another origin started.
 //
 // consentLeg runs the method check and the session check BEFORE this stage, and
 // before ParseForm. The check reads only the URL, the headers and the cookies,

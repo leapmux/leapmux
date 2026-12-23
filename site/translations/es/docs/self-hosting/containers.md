@@ -3,7 +3,7 @@ title: "Ejecutar en un contenedor"
 description: "Ejecute un Hub o un Worker con Docker o Compose: cree primero el administrador, añada un agente a la imagen, conserve los datos y defina el usuario."
 type: docs
 weight: 4
-source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
+source_blob: fcf8c4fd1244af2c9c78dc3829f3ccef842c0c2d
 ---
 
 Esta página muestra cómo ejecutar [un Hub, un Worker o ambos](/docs/self-hosting/run-modes/) en un contenedor. Las imágenes son públicas, para x64 y ARM64: `{{< container-image >}}`.
@@ -127,15 +127,14 @@ No use el modo `solo` en un contenedor. Escucha en `127.0.0.1` dentro del conten
 
 Un Worker se conecta a su Hub, así que su contenedor no publica ningún puerto.
 
-1. En LeapMux, haga clic en **+** en la sección **Workers**. Mantenga abierto el cuadro de diálogo, porque contiene la clave de registro.
-2. Registre el Worker en un contenedor temporal. Copie la dirección y la clave del cuadro de diálogo:
+1. Registre el Worker en un contenedor temporal:
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
-     leapmux daemon worker register --hub https://hub.example.com \
-     --registration-key <key> --name docker-1
+     leapmux daemon worker register --hub https://hub.example.com --name docker-1
    ```
 
+2. Abra la dirección que muestra el comando y haga clic en **Approve**.
 3. Inicie el Worker con el mismo volumen:
 
    ```bash

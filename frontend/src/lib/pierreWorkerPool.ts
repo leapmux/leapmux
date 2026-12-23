@@ -1,6 +1,7 @@
 import type { SyntaxThemePair } from './syntaxThemes'
 import { registerCustomTheme } from '@pierre/diffs'
 import { WorkerPoolManager } from '@pierre/diffs/worker'
+import { onAccountDataDeleted } from './browserStorage'
 import { highlightsStatus } from './highlightsEngine'
 import { canUsePierreWorkerPool, PIERRE_TOKENIZE_MAX_LINE_LENGTH } from './pierreConstants'
 import { _registerPierrePoolResetHookForTests } from './pierreSurfaceLoader'
@@ -71,18 +72,22 @@ export function getPierreWorkerPool(): WorkerPoolManager | undefined {
   return poolSingleton
 }
 
-/**
- * Test hook: terminate the worker pool, unsubscribe its theme listener, and
- * drop the singleton so Vitest tests never leak cached ASTs, timers, or rAF
- * callbacks across tests.
- */
-export function resetPierreWorkerPoolForTests(): void {
+/** Terminate the workers, and drop the pool with its caches. The next use creates a new pool. */
+function terminatePool(): void {
   unsubscribeThemeApplied?.()
   unsubscribeThemeApplied = undefined
   if (poolSingleton !== undefined) {
     poolSingleton.terminate()
     poolSingleton = undefined
   }
+}
+
+// The caches hold files of the account.
+onAccountDataDeleted(terminatePool)
+
+/** Test hook, so Vitest tests never leak cached ASTs, timers, or rAF callbacks across tests. */
+export function resetPierreWorkerPoolForTests(): void {
+  terminatePool()
 }
 
 _registerPierrePoolResetHookForTests(resetPierreWorkerPoolForTests)

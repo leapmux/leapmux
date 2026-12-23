@@ -14,7 +14,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/coder/websocket"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -39,7 +38,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
 	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
@@ -447,33 +445,6 @@ func TestUserEventsHandler_RejectsInvalidTopicsAndEnforcesAuthBeforeValidation(t
 	req.Header = noScopeBearer.authHeader()
 	noScopeHandler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusForbidden, rec.Code)
-}
-
-func TestUserEventsHandler_CountsLightweightConnectsAndRefusals(t *testing.T) {
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "lw-metrics-owner")
-	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
-	broadcaster := syncbus.NewMemoryBroadcaster()
-	t.Cleanup(broadcaster.Close)
-	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
-	t.Cleanup(engine.Close)
-
-	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	beforeOK := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_state"))
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
-	})
-	broadcaster.Publish(userid.MustNew(user.ID), syncbus.Notification{Rev: 1, Domains: syncbus.DomainWorkers})
-	evt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, evt.GetDelta().GetWorkers())
-	assert.Equal(t, beforeOK+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_state")))
 }
 
 func TestUserEvents_ClientIDValidation(t *testing.T) {
@@ -1399,6 +1370,7 @@ func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
 		env.store, hubtestutil.TestSecretHasher(), env.wMgr,
 		service.NewWorkerDeregisterEffects(nil, env.notifier, env.broadcaster),
 		env.mailer, mail.Renderer{}, servicetest.NewSettingsManager(t, env.store),
+		servicetest.RegistrationApprovals(),
 	)
 	tv, sessionCache := newBearerValidator(t, env.store)
 	ownerBearer := issueScopedAPIBearer(t, env.store, tv, sessionCache, ownerUser.ID, "workspace:read worker:read")

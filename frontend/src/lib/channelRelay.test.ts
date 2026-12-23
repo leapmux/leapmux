@@ -151,7 +151,6 @@ describe('channelRelay', () => {
     const workerMsg = create(ChannelMessageSchema, {
       channelId: 'ch-1',
       ciphertext: new Uint8Array([9]),
-      correlationId: 1n,
     })
     sock.emit('message', {
       data: frame(workerMsg),
@@ -309,7 +308,6 @@ describe('channelRelay', () => {
     const workerMsg = create(ChannelMessageSchema, {
       channelId: 'ch-1',
       ciphertext: new Uint8Array([9]),
-      correlationId: 1n,
     })
     onFrame.mockClear()
     sock1.emit('message', {
@@ -355,7 +353,6 @@ describe('channelRelay', () => {
     const workerMsg = create(ChannelMessageSchema, {
       channelId: 'ch-view',
       ciphertext: new Uint8Array([1]),
-      correlationId: 2n,
     })
     // Node/WS path: Buffer-like view rather than a bare ArrayBuffer.
     sock.emit('message', {
@@ -398,7 +395,6 @@ describe('channelRelay', () => {
     const workerMsg = create(ChannelMessageSchema, {
       channelId: 'ch-view',
       ciphertext: new Uint8Array([1]),
-      correlationId: 2n,
     })
     const framed = new Uint8Array(frame(workerMsg))
     const sliceSpy = vi.spyOn(ArrayBuffer.prototype, 'slice')

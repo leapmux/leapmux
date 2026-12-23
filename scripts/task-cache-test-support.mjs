@@ -183,6 +183,7 @@ export function createTaskCacheFixtures() {
       BUILD_TIME: '',
       BRANCH: 'main',
       COMPRESS_ASSETS: 'false',
+      TEST_HOOKS: 'false',
       LEAPMUX_DEV: '',
       NODE_ENV: '',
       FRONTEND_INSTALL_IGNORE_SCRIPTS: '',

@@ -5,10 +5,11 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 )
 
 // Local reads detect sign-in and built-in provider release changes even when
@@ -79,7 +80,7 @@ func (a *Agent) recheckStartPlans(state *zcodeAccountState) {
 				slog.Info("zcode built-in provider configuration changed", "agent_id", a.AgentID(), "based_on", basedOn)
 			}
 		} else {
-			data, err := os.ReadFile(trimmedPath)
+			data, err := regularfile.Read(trimmedPath, regularfile.ConfigLimit)
 			if err != nil {
 				slog.Warn("zcode built-in provider configuration is unreadable; keeping the current release", "agent_id", a.AgentID(), "error", err)
 			} else if digest := sha256.Sum256(data); !hasLastDigest || digest != lastRawDigest {

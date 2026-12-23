@@ -25,9 +25,12 @@ type creationRecoveryInputs struct {
 	Runtime  json.RawMessage
 	Scopes   []leapmuxv1.Scope
 	Unscoped bool
+	// Agents are channel.Caller.Agents of the call that opened the tab. Without
+	// them, a tab that an agent opened would run as the user's after a restart.
+	Agents []channel.CallingAgent `json:",omitempty"`
 }
 
-func encodeCreationRecoveryInputs(runtime creationRuntime, scopes authscope.ScopeSet) ([]byte, error) {
+func encodeCreationRecoveryInputs(runtime creationRuntime, caller channel.Caller) ([]byte, error) {
 	payload, err := json.Marshal(runtime)
 	if err != nil {
 		return nil, fmt.Errorf("encode tab creation recovery runtime: %w", err)
@@ -35,7 +38,9 @@ func encodeCreationRecoveryInputs(runtime creationRuntime, scopes authscope.Scop
 	if len(payload) == 0 || payload[0] != '{' {
 		return nil, errors.New("tab creation recovery runtime must be a non-null JSON object")
 	}
-	return json.Marshal(creationRecoveryInputs{Runtime: payload, Scopes: scopes.Scopes(), Unscoped: scopes.IsUnscoped()})
+	return json.Marshal(creationRecoveryInputs{
+		Runtime: payload, Scopes: caller.Scopes.Scopes(), Unscoped: caller.Scopes.IsUnscoped(), Agents: caller.Agents,
+	})
 }
 
 func decodeCreationRecoveryInputs(payload []byte) (creationRecoveryInputs, error) {
@@ -140,6 +145,7 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 		}
 	}
 	caller := channel.NewCaller(owner, scopes)
+	caller.Agents = inputs.Agents
 	publication := &leapmuxv1.TabPublication{}
 	if err := proto.Unmarshal(row.PublicationPayload, publication); err != nil {
 		return fmt.Errorf("decode pending tab publication: %w", err)

@@ -3,7 +3,7 @@ title: "マシンとネットワークの問題を解決する"
 description: "マシンがオフラインと表示される、Workerを登録できない、SSH接続に失敗する、Hubがリバースプロキシの背後で動作しないなどの問題の対処方法を説明します。"
 type: docs
 weight: 3
-source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
+source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
 ---
 
 LeapMuxがいずれかのマシンに接続できない場合、またはHubがリバースプロキシの背後で動作しない場合は、このページを参照してください。各セクションでは、最初に症状を示します。
@@ -35,7 +35,7 @@ Workerは、少なくとも4分に1回、自動的に再接続を試みます。
 | `HTTP 426 Upgrade Required` | プロキシがWebSocket接続を転送していません。 | `/ws/`以下のWebSocket接続を転送してください。「[リバースプロキシ](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)」を参照してください。 |
 | 一定の間隔で、`disconnected from hub, reconnecting...`が繰り返される | プロキシが、通信のない接続を早く閉じすぎています。 | プロキシのタイムアウトを1分以上に設定してください。 |
 | `the hub refused this worker's public keys` | Hubに保存されている、このWorkerの鍵が異なります。 | 「[HubがWorkerの鍵を拒否した](#the-hub-refused-the-keys-of-a-worker)」を参照してください。 |
-| `the hub reports that this worker was deleted` | 誰かがWorkerを削除しました。 | 新しい登録キーで[Workerを登録](/docs/machines/outbound-worker/)してください。 |
+| `the hub reports that this worker was deleted` | 誰かがWorkerを削除しました。 | [Workerをもう一度登録](/docs/machines/outbound-worker/)してください。 |
 
 4分を超えても新しい接続の試行がログに記録されない場合は、`leapmux daemon worker restart`でWorkerを再起動してください。再起動すると、Workerのエージェントとシェルが終了し、その後、エージェントは自動的に再び起動します。
 
@@ -60,7 +60,7 @@ Hubがトークンを認識しなくなった場合は、Workerをもう一度�
 1. **アプリで:** **Workers**の一覧にマシンがまだ表示されている場合は、マシンのメニューから**Deregister…**\ を選択します。
 2. **マシン上で:** `leapmux daemon worker stop`を実行します。
 3. **マシン上で:** データディレクトリ（デフォルトでは`~/.local/share/leapmux/worker`）の`credentials.json`を削除します。
-4. 新しい登録キーで[マシンを登録](/docs/machines/outbound-worker/)します。
+4. [マシンをもう一度登録](/docs/machines/outbound-worker/)します。
 
 ### Workerが登録されていない {#the-worker-is-unregistered}
 
@@ -140,7 +140,7 @@ LeapMuxが保存済みのパスワードを使用するのは、サーバーの�
 
 ## プロキシの背後で何度もサインインを求められる {#i-must-sign-in-again-and-again-behind-a-proxy}
 
-1. ブラウザーのアドレスを確認します。**Secure cookies**がオンの場合、サインインできるのは、`https://`で始まるアドレスだけです。`http://`では、ブラウザーがCookieを拒否します。
+1. ブラウザーのアドレスを確認します。**Secure cookies**がオンの場合、または**Public base URL**に同じホストの`https://`で始まるアドレスを設定している場合、サインインできるのは、`https://`で始まるアドレスだけです。`http://`では、ブラウザーがCookieを拒否します。
 2. [Hubの3つの設定に関する手順](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)を行います。その手順の順序に従ってください。その後、すべてのユーザーがもう一度サインインする必要があります。
 3. 数日間使用しなかったときにだけサインアウトされる場合は、[セッションの有効期間](/docs/self-hosting/configuration-reference/#hub-settings)を長くします。
 
@@ -148,8 +148,8 @@ LeapMuxが保存済みのパスワードを使用するのは、サーバーの�
 
 セッションの一覧で、すべてのユーザーに同じアドレスが表示されます。または、1人のユーザーがパスワードを間違えると、ほかのユーザーもブロックされます。Hubは、まだプロキシを信頼していません。
 
-1. **Preferences → Administration → Network Access → Trusted reverse proxies**に、プロキシのアドレスを追加します。コンテナー内のHubの場合、このアドレスは[Dockerネットワークのゲートウェイ](/docs/self-hosting/reverse-proxy/#other-setups)です。**Secure cookies**がオフの場合、この変更の後、このプロキシ経由でLeapMuxを使うすべてのユーザーが、もう一度サインインする必要があります。
-2. 何も変わらない場合は、プロキシが不正な形式の`Forwarded`ヘッダーを送信していないことを確認します。`Forwarded`がある場合、Hubは`X-Forwarded-For`を読み取りません。
+1. **Preferences → Administration → Network Access → Trusted reverse proxies**に、プロキシのアドレスを追加します。コンテナー内のHubの場合、このアドレスは[Dockerネットワークのゲートウェイ](/docs/self-hosting/reverse-proxy/#other-setups)です。**Secure cookies**がオフで、**Public base URL**が`https://`で始まらない場合、この変更の後、このプロキシ経由でLeapMuxを使うすべてのユーザーが、もう一度サインインする必要があります。
+2. 何も変わらない場合は、プロキシがどちらのヘッダーを書き込むかを確認します。同じページの**Header of the trusted proxies**で`Forwarded`を選択しない限り、Hubは`X-Forwarded-For`を読み取ります。プロキシがもう一方のヘッダーだけを書き込む場合、Hubはどのユーザーのアドレスも特定できません。
 
 ## 関連ページ {#related}
 

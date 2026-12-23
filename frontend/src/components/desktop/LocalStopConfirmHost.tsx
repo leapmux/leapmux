@@ -16,7 +16,8 @@ type ActivePrompt
 
 /**
  * App-root host for local-Worker and Solo-mode busy-work confirmation prompts
- * (quit, switch-mode, stop-worker, and logout).
+ * (quit, switch-mode, and stop-worker). `LogOutDialogHost` shows the work that a
+ * sign-out stops, because that dialog also asks about the data of the account.
  *
  * Mounts once outside the router and desktop state switch so quit events from
  * Rust are always acknowledged while the webview is alive, and owns modal

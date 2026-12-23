@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -493,6 +495,31 @@ func TestRoutedSessionIsSuspendedWhileItsNetworkWorkerIsOffline(t *testing.T) {
 	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY, s.State().GetStatus())
 	assert.Empty(t, s.State().GetStatusMessage())
 	assert.Empty(t, s.State().GetUnreachableNetworkWorkerId())
+}
+
+// A network Worker that refuses the route is not offline, so the message states the
+// refusal with its reason, and the state reports no unreachable Worker: the pane replaces
+// the message of an unreachable Worker with words of its own.
+func TestRoutedSessionStatesTheRefusalOfItsNetworkWorker(t *testing.T) {
+	t.Parallel()
+	router := newFakeRouter(t, nil)
+	const refusal = "worker rejected channel: this Worker accepts no calls (accept_worker_calls is off)"
+	router.setFail(fmt.Errorf("open channel: %w", connect.NewError(connect.CodePermissionDenied, refusal)))
+	f := routedFixture(t, router)
+	s := f.routedSession("tab-refused")
+	var routeErr *RouteError
+	require.ErrorAs(t, s.EnsureOpen(t.Context()), &routeErr)
+	assert.True(t, routeErr.Refused())
+	state := s.State()
+	assert.Equal(t, leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED, state.GetStatus())
+	assert.Contains(t, state.GetStatusMessage(), "the network Worker "+routeTestWorker+" refused the connection")
+	assert.Contains(t, state.GetStatusMessage(), "accept_worker_calls is off")
+	assert.NotContains(t, state.GetStatusMessage(), "offline")
+	assert.Empty(t, state.GetUnreachableNetworkWorkerId())
+
+	router.setFail(nil)
+	f.open(s)
+	assert.Empty(t, s.State().GetStatusMessage(), "the next use opens the route after the Worker accepts calls again")
 }
 
 // The tunnel wire form of a class reads back as the same class; UNSPECIFIED

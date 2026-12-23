@@ -3,7 +3,7 @@ title: "在自己的服务器上托管 Hub"
 description: "将一台全新的 Linux 服务器设置为使用 HTTPS 的 LeapMux Hub，安全地创建管理员账户，并连接两台运行编程智能体的机器。"
 type: docs
 weight: 7
-source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
+source_blob: 130318e74ca394326ec2425ca0582e2cfe13bbff
 ---
 
 本指南介绍如何将一台全新的 Linux 服务器设置为使用 HTTPS 的 Hub，然后将两台机器连接到该 Hub。Hub 是负责处理登录和转发消息的服务器。Worker 是在这些机器上运行智能体的程序。
@@ -87,7 +87,6 @@ LeapMux 会显示它将要安装的服务。输入 `y`。如果 `sudo` 随后要
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -115,8 +114,8 @@ Hub 账户不能再重启该服务。当其他页面要求您运行 `leapmux dae
 
 以管理员身份登录。点击左上角的 **Menu** 按钮，然后选择 **Preferences…**。然后按以下顺序更改 **Administration** 下方的三项设置：
 
-1. 在 **General** 中，将 **Public base URL** 设置为 `https://hub.example.com`。
-2. 在 **General** 中，开启 **Secure cookies**。LeapMux 会让您退出登录。重新登录，然后再次打开 **Preferences…**。
+1. 在 **General** 中，将 **Public base URL** 设置为 `https://hub.example.com`。LeapMux 会让您退出登录。重新登录，然后再次打开 **Preferences…**。
+2. 在 **General** 中，开启 **Secure cookies**。
 3. 在 **Network Access** 中，找到 **Trusted reverse proxies**。点击 **Add → IP Address or Range**，然后输入 `127.0.0.1`。以同样的方式添加 `::1`，然后点击 **Apply**。
 
 如果看不到这些页面，点击 **Unlock Administration…**，然后输入密码。
@@ -158,11 +157,10 @@ curl -fsSL https://leapmux.dev/install.sh \
 在 LeapMux 中，点击左侧边栏 **Workers** 分区中的 **+**。输入 **Worker name**，例如 `build-1`。从对话框中复制第一条命令，然后在该机器上运行。该命令类似于：
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-该命令会输出 `Worker registered.`。如果出现错误，请参阅[注册失败时](/docs/machines/outbound-worker/#when-registration-fails)。
+该命令会输出一个验证码。在对话框中输入该验证码，然后点击 **Approve**。命令随后会输出 `Worker registered.`。如果出现错误，请参阅[注册失败时](/docs/machines/outbound-worker/#when-registration-fails)。
 
 ### 启动 Worker {#start-the-worker}
 
@@ -172,7 +170,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' \
 leapmux daemon worker start
 ```
 
-该命令会询问 LeapMux 何时启动。输入 `2`，这样 Worker 在无人登录时也会运行。然后输入 `y`；如果 `sudo` 要求输入密码，再输入您的密码。对话框现在会显示该机器已在线。关闭对话框，并为下一台机器重新打开它，因为每个密钥只能使用一次。
+该命令会询问 LeapMux 何时启动。输入 `2`，这样 Worker 在无人登录时也会运行。然后输入 `y`；如果 `sudo` 要求输入密码，再输入您的密码。对话框现在会显示该机器已在线。对于下一台机器，请重复相同的步骤。
 
 {{% /steps %}}
 

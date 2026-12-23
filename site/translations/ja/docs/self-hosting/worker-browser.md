@@ -3,7 +3,7 @@ title: "Workerのブラウザー対応"
 description: "ブラウザータブを使えるようにマシンを準備する方法です。Workerが実行するブラウザー、各プラットフォームとコンテナーで必要なもの、ページの接続先、設定できる制限を説明します。"
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 [ブラウザータブ](/docs/workspace/browser/)を使うには、Workerにブラウザーが必要です。最初のブラウザータブを開いたときにWorkerがブラウザーをダウンロードするため、macOSとWindows（x64）では、準備は必要ありません。Linuxでは、ブラウザーにシステムライブラリも必要です。コンテナーには、ブラウザーを含むイメージが必要です。このページでは、そのようなマシンを準備する方法、ページから接続できる範囲、制限の設定方法を説明します。
@@ -106,7 +106,7 @@ Distributedモードでは、LeapMux Desktopがユーザーのコンピュータ
 
 ### 別のWorkerのネットワーク {#the-network-of-another-worker}
 
-ユーザーは、あるWorkerでブラウザーを実行し、その接続には自分の別のWorkerを使うこともできます。この場合、接続に使うWorkerが、このセクションの規則を適用します。そのWorkerにブラウザーは必要ありません。そのWorkerで`--browser-enabled=false`を設定しても、この使い方を防ぐことはできません。
+ユーザーは、あるWorkerでブラウザーを実行し、その接続には自分の別のWorkerを使うこともできます。この場合、接続に使うWorkerが、このセクションの規則を適用します。そのWorkerにブラウザーは必要ありません。そのWorkerで`--browser-enabled=false`を設定しても、この使い方を防ぐことはできません。これを防ぐには、そのWorkerで[ほかのWorkerからのアクセスをオフ](/docs/self-hosting/managing-workers/#refuse-your-other-workers)にしてください。
 
 ## ブラウザーが使うリソース {#what-a-browser-uses}
 

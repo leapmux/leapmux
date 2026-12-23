@@ -5,7 +5,7 @@ type: docs
 weight: 8
 sidebar:
   open: false
-source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
+source_blob: 68737c3f14eaf8338059704d289edaa16fb8d383
 ---
 
 이 섹션은 Hub를 운영하는 사람을 위한 내용입니다. Hub는 팀이나 내 컴퓨터가 연결하는 서버입니다. LeapMux Desktop이나 `leapmux up`으로 컴퓨터 한 대에서 LeapMux를 쓴다면 이 섹션은 필요 없습니다.
@@ -26,7 +26,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="설정" icon="cog" subtitle="옵션을 설정하는 위치, 우선 적용되는 값, 데이터베이스 선택을 다룹니다." >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="설정 참조" icon="document-text" subtitle="모든 옵션, 설정, 상태 확인 엔드포인트, 메트릭의 목록입니다." >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="설정 참조" icon="document-text" subtitle="모든 옵션, 설정, 상태 확인 엔드포인트의 목록입니다." >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="리버스 프록시" icon="globe-alt" subtitle="Caddy, nginx, Traefik, HAProxy, Apache로 HTTPS를 제공합니다." >}}
 {{< /cards >}}
 

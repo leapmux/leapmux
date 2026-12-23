@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -1126,11 +1127,16 @@ type WorkerTabInventorySnapshot struct {
 	owner      userid.UserID
 	workerID   string
 	candidates map[string]WorkerTabInventoryCandidate
-	finished   bool
+	// retiredReceipts holds the tab ID of each publication receipt that had no
+	// live tab at admission. The Hub refuses to publish a tab ID again while its
+	// receipt exists, so none of these tabs can become live before the
+	// inventory ends. A publication after admission is not in the set.
+	retiredReceipts map[string]struct{}
+	finished        bool
 }
 
-// BeginWorkerTabInventory snapshots current layout_tabs for (owner, workerID)
-// before publishing the Worker's connection.
+// BeginWorkerTabInventory snapshots the current layout_tabs and the receipts of
+// closed tabs for (owner, workerID) before publishing the Worker's connection.
 func (e *Engine) BeginWorkerTabInventory(ctx context.Context, owner userid.UserID, workerID string) (*WorkerTabInventorySnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -1149,19 +1155,39 @@ func (e *Engine) BeginWorkerTabInventory(ctx context.Context, owner userid.UserI
 			UpdatedRev: r.UpdatedRev,
 		}
 	}
+	retired, err := e.store.WorkerTabPublications().ListRetiredTabIDs(ctx, owner, workerID)
+	if err != nil {
+		return nil, err
+	}
+	retiredReceipts := make(map[string]struct{}, len(retired))
+	for _, tabID := range retired {
+		retiredReceipts[tabID] = struct{}{}
+	}
 	return &WorkerTabInventorySnapshot{
-		owner:      owner,
-		workerID:   workerID,
-		candidates: candidates,
+		owner:           owner,
+		workerID:        workerID,
+		candidates:      candidates,
+		retiredReceipts: retiredReceipts,
 	}, nil
 }
 
-// RecordHostedTabs removes Worker-reported tabs from the stale candidate set.
+// RecordHostedTabs removes Worker-reported tabs from the stale candidate set,
+// and keeps their receipts.
 func (s *WorkerTabInventorySnapshot) RecordHostedTabs(tabs []*leapmuxv1.TabIdent) {
 	for _, tab := range tabs {
 		if cand, ok := s.candidates[tab.GetTabId()]; ok && cand.TabType == tab.GetTabType() {
 			delete(s.candidates, tab.GetTabId())
 		}
+		delete(s.retiredReceipts, tab.GetTabId())
+	}
+}
+
+// RecordClosingTabs keeps the receipts of the tabs whose close the Worker did
+// not finish yet. It leaves these tabs in the stale candidate set, because the
+// Worker does not host them any more.
+func (s *WorkerTabInventorySnapshot) RecordClosingTabs(tabs []*leapmuxv1.TabIdent) {
+	for _, tab := range tabs {
+		delete(s.retiredReceipts, tab.GetTabId())
 	}
 }
 
@@ -1170,6 +1196,12 @@ func (s *WorkerTabInventorySnapshot) RecordHostedTabs(tabs []*leapmuxv1.TabIdent
 // admission snapshot. Surviving ordinary children across ALL Workers are
 // detached first; artifact_viewer_lifetimes are NEVER revoked here because
 // inventory absence carries no close proof.
+//
+// It also deletes the receipts that the Worker no longer needs: those of the
+// tabs that were closed at admission and that the Worker reported neither as
+// hosted nor as closing. Until then a receipt proves the retirement to the
+// Worker (CheckTabRetirement, RetireNativeAgentTabs) and answers a repeated
+// publication (PublishTab).
 func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerTabInventorySnapshot) error {
 	if snapshot == nil || snapshot.owner.IsZero() || snapshot.workerID == "" {
 		return errors.New("worker inventory snapshot is invalid")
@@ -1178,11 +1210,18 @@ func (e *Engine) FinishWorkerTabInventory(ctx context.Context, snapshot *WorkerT
 		return errors.New("worker inventory already finished")
 	}
 	snapshot.finished = true
-	if len(snapshot.candidates) == 0 {
+	if len(snapshot.candidates) == 0 && len(snapshot.retiredReceipts) == 0 {
 		return nil
 	}
+	finishedReceipts := slices.Sorted(maps.Keys(snapshot.retiredReceipts))
 
 	_, err := e.runUserLayoutTx(ctx, snapshot.owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
+		if err := tx.WorkerTabPublications().DeleteRetired(ctx, snapshot.owner, snapshot.workerID, finishedReceipts); err != nil {
+			return layoutTxResult{}, err
+		}
+		if len(snapshot.candidates) == 0 {
+			return layoutTxResult{}, nil
+		}
 		currentRows, err := tx.Layout().ListOwnedTabsByWorker(ctx, snapshot.owner, snapshot.workerID)
 		if err != nil {
 			return layoutTxResult{}, err

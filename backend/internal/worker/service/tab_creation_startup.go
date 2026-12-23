@@ -87,7 +87,7 @@ func (op *creationOperation) saveRuntime(ctx context.Context) error {
 	}
 	queryKey := op.dbKey()
 	queryKey.UserID = validatedOwner
-	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller.Scopes)
+	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller)
 	if err != nil {
 		return err
 	}
@@ -222,7 +222,7 @@ func (op *creationOperation) checkpointPhase0(ctx context.Context, result gitMod
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
-	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller.Scopes)
+	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller)
 	if err != nil {
 		return err
 	}
@@ -600,27 +600,31 @@ func (op *creationOperation) markLostResourceLocked(ctx context.Context, row db.
 }
 
 func (op *creationOperation) resourcePresent(ctx context.Context, q *db.Queries) (bool, error) {
-	ownerID, ownerOK := userid.New(op.key().owner)
+	return tabResourcePresent(ctx, q, op.caller.UserID, op.publication.GetTabType(), op.key().tabID)
+}
+
+// tabResourcePresent reports whether the Worker still has the open resource of
+// an ordinary tab: its agent, its terminal, or its payload.
+func tabResourcePresent(ctx context.Context, q *db.Queries, owner userid.UserID, tabType leapmuxv1.TabType, tabID string) (bool, error) {
+	validatedOwner, ownerOK := userid.OwnerFilter(owner)
 	if !ownerOK {
 		return false, errCreationOwnerMissing
 	}
-	validatedOwner := ownerID.String()
-	tabType := op.publication.GetTabType()
 	switch {
 	case tabType == leapmuxv1.TabType_TAB_TYPE_AGENT:
-		row, err := q.GetAgentByID(ctx, op.key().tabID)
+		row, err := q.GetAgentByID(ctx, tabID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return err == nil && !row.ParentAgentID.Valid && !row.ClosedAt.Valid, err
 	case tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-		row, err := q.GetTerminal(ctx, op.key().tabID)
+		row, err := q.GetTerminal(ctx, tabID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return err == nil && !row.ClosedAt.Valid, err
 	case isPayloadTabType(tabType):
-		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: validatedOwner, TabID: op.key().tabID})
+		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: validatedOwner, TabID: tabID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

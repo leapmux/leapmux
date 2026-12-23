@@ -3,7 +3,7 @@ title: "Hospedar um Hub no seu servidor"
 description: "Transforme um servidor Linux vazio em um Hub do LeapMux com HTTPS, crie sua conta de administrador com segurança e conecte duas máquinas que rodam seus agentes."
 type: docs
 weight: 7
-source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
+source_blob: 130318e74ca394326ec2425ca0582e2cfe13bbff
 ---
 
 Neste guia, você transforma um servidor Linux vazio em um Hub com HTTPS e, depois, conecta duas máquinas a ele. O Hub é o servidor que cuida do seu login e retransmite as mensagens. Um Worker é o programa que roda seus agentes em uma das máquinas.
@@ -87,7 +87,6 @@ Na primeira linha do arquivo, coloque o nome do seu Hub.
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -115,8 +114,8 @@ A conta do Hub não pode mais reiniciar o serviço. Quando outra página pedir q
 
 Faça login como administrador. Clique no botão **Menu**, no canto superior esquerdo, e escolha **Preferences…**. Depois, altere três configurações abaixo de **Administration**, nesta ordem:
 
-1. Em **General**, defina **Public base URL** como `https://hub.example.com`.
-2. Em **General**, ative **Secure cookies**. O LeapMux faz logout da sua conta. Faça login novamente e abra **Preferences…** outra vez.
+1. Em **General**, defina **Public base URL** como `https://hub.example.com`. O LeapMux faz logout da sua conta. Faça login novamente e abra **Preferences…** outra vez.
+2. Em **General**, ative **Secure cookies**.
 3. Em **Network Access**, localize **Trusted reverse proxies**. Clique em **Add → IP Address or Range** e digite `127.0.0.1`. Adicione `::1` da mesma forma e clique em **Apply**.
 
 Se você não vir essas páginas, clique em **Unlock Administration…** e digite a sua senha.
@@ -158,11 +157,10 @@ Também não rode `leapmux up` aqui.
 No LeapMux, clique em **+** na seção **Workers** da barra lateral esquerda. Digite um **Worker name**, como `build-1`. Copie o primeiro comando da caixa de diálogo e rode-o na máquina. Ele tem este formato:
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-O comando exibe `Worker registered.` Em caso de erro, consulte [Quando o registro falha](/docs/machines/outbound-worker/#when-registration-fails).
+O comando exibe um código. Digite-o na caixa de diálogo e clique em **Approve**. Em seguida, o comando exibe `Worker registered.` Em caso de erro, consulte [Quando o registro falha](/docs/machines/outbound-worker/#when-registration-fails).
 
 ### Iniciar o Worker {#start-the-worker}
 
@@ -172,7 +170,7 @@ Rode na máquina o segundo comando da caixa de diálogo:
 leapmux daemon worker start
 ```
 
-O comando pergunta quando o LeapMux deve ser iniciado. Digite `2`, para que o Worker também rode quando ninguém tiver feito login. Depois, digite `y` e a sua senha, se o `sudo` a pedir. A caixa de diálogo agora informa que a máquina está online. Feche-a e abra-a novamente para a próxima máquina, porque cada chave funciona uma única vez.
+O comando pergunta quando o LeapMux deve ser iniciado. Digite `2`, para que o Worker também rode quando ninguém tiver feito login. Depois, digite `y` e a sua senha, se o `sudo` a pedir. A caixa de diálogo agora informa que a máquina está online. Para a próxima máquina, repita as mesmas etapas.
 
 {{% /steps %}}
 

@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
@@ -482,17 +483,13 @@ func adoptCachedZCodeOutputFiles(outputFiles *zcodeOutputFileCache, references m
 }
 
 func readZCodeOutputFile(root *os.Root, name, mime string, maximum int) (value string, resultErr error) {
-	file, err := root.Open(name)
+	file, info, err := regularfile.OpenIn(root, name)
 	if err != nil {
 		return "", err
 	}
 	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Size() > int64(maximum) {
-		return "", fmt.Errorf("ZCode output file is not a regular file within the size limit")
+	if info.Size() > int64(maximum) {
+		return "", errors.New("ZCode output file exceeds the size limit")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, int64(maximum)+1))
 	if err != nil {

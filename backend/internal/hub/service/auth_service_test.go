@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	huboauth "github.com/leapmux/leapmux/internal/hub/oauth"
 	"github.com/leapmux/leapmux/internal/hub/password"
+	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -37,7 +38,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/util/verifycode"
 )
 
 // authTestSeed configures the settings manager before the server fields
@@ -823,112 +823,192 @@ func TestSignUp_DuplicateEmail_Rejected(t *testing.T) {
 	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 }
 
-func TestPromotePendingEmail_ClearsCompetingPendingEmails(t *testing.T) {
-	t.Parallel()
-
-	_, st, _ := setupAuthTestServer(t, testConfig(), enableSignup)
-	ctx := context.Background()
-
-	// Create two users, both with pending_email = "shared@example.com".
-	for _, username := range []string{"user-a", "user-b"} {
-		hash, err := password.Hash("testpass")
-		require.NoError(t, err)
-		userID := id.Generate()
-		err = st.Users().Create(ctx, store.CreateUserParams{
-			ID:                    userID,
-			Username:              username,
-			PasswordHash:          hash,
-			DisplayName:           username,
-			Email:                 "",
-			FirstCredentialExempt: true,
-			IsAdmin:               false,
-		})
-		require.NoError(t, err)
-		_, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-			PendingEmail:            "shared@example.com",
-			PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
-			PendingEmailToken:       verifycode.Generate(),
-			PendingEmailExpiresAt:   ptrTime(time.Now().Add(24 * time.Hour).UTC()),
-			ID:                      userID,
-			Now:                     time.Now().UTC(),
-		})
-		require.NoError(t, err)
-	}
-
-	// Verify both have pending_email set.
-	userA, err := st.Users().GetByUsername(ctx, "user-a")
-	require.NoError(t, err)
-	assert.Equal(t, "shared@example.com", userA.PendingEmail)
-	userB, err := st.Users().GetByUsername(ctx, "user-b")
-	require.NoError(t, err)
-	assert.Equal(t, "shared@example.com", userB.PendingEmail)
-
-	// User A promotes — this should also clear user B's pending_email.
-	err = st.Users().PromotePendingEmail(ctx, userA.ID)
-	require.NoError(t, err)
-	err = st.Users().ClearCompetingPendingEmails(ctx, store.ClearCompetingPendingEmailsParams{
-		PendingEmail: "shared@example.com",
-		ExcludeID:    userA.ID,
-	})
-	require.NoError(t, err)
-
-	// User A now has verified email.
-	userA, err = st.Users().GetByUsername(ctx, "user-a")
-	require.NoError(t, err)
-	assert.Equal(t, "shared@example.com", userA.Email)
-	assert.True(t, userA.EmailVerified)
-	assert.Empty(t, userA.PendingEmail)
-
-	// User B's pending_email should be cleared.
-	userB, err = st.Users().GetByUsername(ctx, "user-b")
-	require.NoError(t, err)
-	assert.Empty(t, userB.PendingEmail)
-	assert.Empty(t, userB.Email)
+// pendingAddressFixture is a hub that verifies email addresses and limits requests as
+// the real one does. The account "owner" owns taken@example.com.
+type pendingAddressFixture struct {
+	auth   leapmuxv1connect.AuthServiceClient
+	user   leapmuxv1connect.UserServiceClient
+	store  store.Store
+	sender *mailSenderDouble
 }
 
-func TestSignUp_DirectEmail_ClearsCompetingPendingEmails(t *testing.T) {
+func newPendingAddressFixture(t *testing.T) *pendingAddressFixture {
+	t.Helper()
+	st := hubtestutil.OpenTestStore(t)
+	hubtestutil.CreateTestAdmin(t, st)
+	require.NoError(t, st.Users().Create(t.Context(), store.CreateUserParams{
+		ID: id.Generate(), Username: "owner", PasswordHash: password.PlaceholderHash, Email: "taken@example.com", EmailVerified: true,
+	}))
+	set := servicetest.NewSettingsManager(t, st)
+	enableSignup(t, set)
+	enableEmailVerification(t, set)
+	sender := &mailSenderDouble{}
+	renderer := mail.Renderer{BaseURL: func() string { return "https://hub.example.test" }}
+	interceptor, sc := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{
+		SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Policy: servicetest.AuthPolicy(set),
+	})
+	t.Cleanup(sc.Stop)
+	lifecycle := auth.NewCredentialLifecycleEffects(sc, nil, nil)
+	authSvc := newInitializedAuthService(t, service.AuthServiceDeps{
+		SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Config: testConfig(), Settings: set,
+		Lifecycle: lifecycle, Mail: sender, Renderer: renderer,
+	})
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store: st, Config: testConfig(), Settings: set, Lifecycle: lifecycle, Mail: sender, Renderer: renderer,
+	})
+	connectServer := connect.NewServer(interceptor, ratelimit.NewInterceptor(ratelimit.NewManager(set)))
+	leapmuxv1connect.RegisterAuthServiceHandler(connectServer, authSvc)
+	leapmuxv1connect.RegisterUserServiceHandler(connectServer, userSvc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	transport := connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0))
+	return &pendingAddressFixture{
+		auth:   leapmuxv1connect.NewAuthServiceClient(connect.NewClient(transport)),
+		user:   leapmuxv1connect.NewUserServiceClient(connect.NewClient(transport)),
+		store:  st,
+		sender: sender,
+	}
+}
+
+// signUp creates an account and returns its answer and its session cookie.
+func (f *pendingAddressFixture) signUp(t *testing.T, username, email string) (pendingAddressAnswer, string) {
+	t.Helper()
+	ctx, info := connect.NewClientContext(t.Context())
+	resp, err := f.auth.SignUp(ctx, &leapmuxv1.SignUpRequest{Username: username, Password: "password123", Email: email})
+	require.NoError(t, err)
+	return answerOf(resp.GetSessionReport().GetEmailVerification(), nil),
+		sessionFromCookie(t, info.ResponseHeader().Get("Set-Cookie"))
+}
+
+// endCooldown lets the account ask for another message now.
+func (f *pendingAddressFixture) endCooldown(t *testing.T, username string) {
+	t.Helper()
+	user, err := f.store.Users().GetByUsername(t.Context(), username)
+	require.NoError(t, err)
+	past := time.Now().Add(-time.Minute).UTC()
+	require.NoError(t, f.store.Users().ClearPendingEmailCode(t.Context(), store.ClearPendingEmailCodeParams{
+		ID: user.ID, UnblockedAt: past, Now: past,
+	}))
+}
+
+// pendingAddressAnswer is what a caller learns from one call about a pending address. A
+// deadline reports only its presence, because two calls never give the same instant.
+type pendingAddressAnswer struct {
+	code        connect.Code
+	message     string
+	required    bool
+	sent        bool
+	hasDeadline bool
+}
+
+func answerOf(status *leapmuxv1.EmailVerificationStatus, err error) pendingAddressAnswer {
+	answer := pendingAddressAnswer{
+		required:    status.GetVerificationRequired(),
+		sent:        status.GetVerificationEmailSent(),
+		hasDeadline: status.GetNextResendAvailableAt() != nil,
+	}
+	if err != nil {
+		answer.code, answer.message = connect.CodeOf(err), err.Error()
+	}
+	return answer
+}
+
+// With email verification, a taken address must look like a free one to the person who
+// signs up, in every call that they can make afterward. The owner of the address learns
+// the reason by email.
+func TestSignUp_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
 	t.Parallel()
+	f := newPendingAddressFixture(t)
 
-	client, st, _ := setupAuthTestServer(t, testConfig(), enableSignup)
-	ctx := context.Background()
+	// run performs the calls of one new account, in order.
+	run := func(username, email string) []pendingAddressAnswer {
+		signedUp, token := f.signUp(t, username, email)
+		resend := func() pendingAddressAnswer {
+			resp, err := f.user.ResendVerificationEmail(authedReq(t.Context(), &leapmuxv1.ResendVerificationEmailRequest{}, token))
+			return answerOf(resp.GetEmailVerification(), err)
+		}
+		signIn := func() pendingAddressAnswer {
+			resp, err := f.auth.Login(t.Context(), &leapmuxv1.LoginRequest{Username: username, Password: "password123"})
+			return answerOf(resp.GetSessionReport().GetEmailVerification(), err)
+		}
+		_, verifyErr := f.user.VerifyEmail(authedReq(t.Context(), &leapmuxv1.VerifyEmailRequest{VerificationToken: "ABC-DEF"}, token))
+		answers := []pendingAddressAnswer{signedUp, answerOf(nil, verifyErr), resend(), signIn()}
+		f.endCooldown(t, username)
+		answers = append(answers, resend())
+		f.endCooldown(t, username)
+		return append(answers, signIn())
+	}
 
-	// User A sets pending_email = "race@example.com" (unverified).
-	hash, err := password.Hash("testpass")
-	require.NoError(t, err)
-	userAID := id.Generate()
-	err = st.Users().Create(ctx, store.CreateUserParams{
-		ID:                    userAID,
-		Username:              "racer",
-		PasswordHash:          hash,
-		DisplayName:           "Racer",
-		Email:                 "",
-		FirstCredentialExempt: true,
-		IsAdmin:               false,
-	})
-	require.NoError(t, err)
-	_, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-		PendingEmail:            "race@example.com",
-		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
-		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(24 * time.Hour).UTC()),
-		ID:                      userAID,
-		Now:                     time.Now().UTC(),
-	})
-	require.NoError(t, err)
+	free, taken := run("first", "free@example.com"), run("second", "taken@example.com")
+	assert.Equal(t, free, taken, "each call must give the same answer for both addresses")
+	sent := pendingAddressAnswer{required: true, sent: true, hasDeadline: true}
+	assert.Equal(t, sent, free[0], "the sign-up")
+	assert.Equal(t, connect.CodeNotFound, free[1].code, "a wrong code")
+	assert.Equal(t, connect.CodeResourceExhausted, free[2].code, "a resend inside the cooldown")
+	assert.Equal(t, pendingAddressAnswer{required: true, hasDeadline: true}, free[3], "a sign-in inside the cooldown")
+	assert.Equal(t, sent, free[4], "a resend after the cooldown")
+	assert.Equal(t, sent, free[5], "a sign-in after the cooldown")
 
-	// User B signs up with email = "race@example.com" directly (verification off).
-	_, err = client.SignUp(ctx, &leapmuxv1.SignUpRequest{
-		Username:    "winner",
-		Password:    "pass1234",
-		DisplayName: "Winner",
-		Email:       "race@example.com",
-	})
+	second, err := f.store.Users().GetByUsername(t.Context(), "second")
 	require.NoError(t, err)
+	require.NotEmpty(t, second.PendingEmailToken)
+	assert.Empty(t, second.Email)
+	messages := map[string][]mail.Message{}
+	for _, message := range f.sender.snapshot() {
+		messages[message.To] = append(messages[message.To], message)
+	}
+	require.Len(t, messages["free@example.com"], 3, "the sign-up, the resend, and the sign-in each send one")
+	for _, message := range messages["free@example.com"] {
+		assert.Contains(t, message.Subject, "Verify your email address")
+	}
+	require.Len(t, messages["taken@example.com"], 3, "the owner gets a message where another person gets one")
+	for _, message := range messages["taken@example.com"] {
+		assertNoticeOfTakenAddress(t, message)
+		assert.NotContains(t, message.Body, second.PendingEmailToken, "the email must carry no code for the new account")
+	}
+}
 
-	// User A's pending_email should be cleared.
-	userA, err := st.Users().GetByUsername(ctx, "racer")
-	require.NoError(t, err)
-	assert.Empty(t, userA.PendingEmail, "competing pending_email should be cleared when another user claims the email directly")
+// When the owner of an address confirms it, somebody else who waits for a code at the
+// same address must not notice.
+func TestSignUp_VerificationRequired_DoesNotRevealThatAnAddressGotAnOwner(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+
+	// run signs up an account and then makes the calls that show its pending address. When
+	// owned is true, the owner of the address signs up and confirms it before these calls.
+	run := func(username, email string, owned bool) []pendingAddressAnswer {
+		_, token := f.signUp(t, username, email)
+		if owned {
+			_, ownerToken := f.signUp(t, username+"-owner", email)
+			owner, err := f.store.Users().GetByUsername(t.Context(), username+"-owner")
+			require.NoError(t, err)
+			_, err = f.user.VerifyEmail(authedReq(t.Context(), &leapmuxv1.VerifyEmailRequest{VerificationToken: owner.PendingEmailToken}, ownerToken))
+			require.NoError(t, err)
+		}
+		current, err := f.auth.GetCurrentUser(authedReq(t.Context(), &leapmuxv1.GetCurrentUserRequest{}, token))
+		require.NoError(t, err)
+		assert.Equal(t, email, current.GetSessionReport().GetUser().GetPendingEmail(), username)
+		_, verifyErr := f.user.VerifyEmail(authedReq(t.Context(), &leapmuxv1.VerifyEmailRequest{VerificationToken: "ABC-DEF"}, token))
+		f.endCooldown(t, username)
+		resent, resendErr := f.user.ResendVerificationEmail(authedReq(t.Context(), &leapmuxv1.ResendVerificationEmailRequest{}, token))
+		return []pendingAddressAnswer{answerOf(nil, verifyErr), answerOf(resent.GetEmailVerification(), resendErr)}
+	}
+
+	free, owned := run("first", "free@example.com", false), run("second", "later@example.com", true)
+	assert.Equal(t, free, owned, "each call must give the same answer for both addresses")
+	assert.Equal(t, connect.CodeNotFound, free[0].code, "a wrong code")
+	assert.True(t, free[1].sent, "a resend after the cooldown")
+}
+
+// assertNoticeOfTakenAddress checks that message tells the owner of an address about
+// their account, and offers nothing that confirms the address for another account.
+func assertNoticeOfTakenAddress(t *testing.T, message mail.Message) {
+	t.Helper()
+	assert.Contains(t, message.Subject, "You already have an account")
+	assert.NotContains(t, message.Body, "verify-email")
+	assert.NotContains(t, message.Body, "code")
 }
 
 func TestSignUp_EmptyEmail_AllowedMultiple(t *testing.T) {
@@ -2056,7 +2136,7 @@ func TestFinishPasskeyLogin_ReturnsVerificationFlagsWhenVerificationRequired(t *
 	require.NoError(t, err)
 	assert.False(t, user.EmailVerified)
 
-	loginBegin := beginPasskeyLogin(t, env.client, "pkgated")
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	loginResp, err := finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), assertionJSON)
@@ -2087,7 +2167,7 @@ func TestFinishPasskeyLogin_ReportsThePendingAddressItsVerificationMinted(t *tes
 	require.Empty(t, before.PendingEmail, "precondition: the sign-up left no pending row")
 	enableEmailVerification(t, set)
 
-	loginBegin := beginPasskeyLogin(t, env.client, "pklate")
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	loginResp, err := finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), assertionJSON)
@@ -2183,7 +2263,7 @@ func TestPasskeySignUp_SetupModeCreatesFirstAdmin(t *testing.T) {
 	assert.False(t, infoResp.GetSetupRequired())
 
 	// And the credential works: the account can sign back in with it.
-	loginBegin := beginPasskeyLogin(t, env.client, usernames.Admin)
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	loginResp, err := finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), assertionJSON)
@@ -2331,31 +2411,6 @@ func TestBeginPasskeySignUp_PublicModeRefusesWhenSignupDisabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "sign-up is disabled")
 }
 
-func TestBeginPasskeyLogin_UnknownAndNoPasskeysShareError(t *testing.T) {
-	t.Parallel()
-
-	env := setupPasskeyAuthTestServer(t, enableSignup, nil)
-
-	unknownReq := &leapmuxv1.BeginPasskeyLoginRequest{Username: "nobody"}
-	_, errUnknown := env.client.BeginPasskeyLogin(passkeyCtx(context.Background()), unknownReq)
-	require.Error(t, errUnknown)
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(errUnknown))
-
-	_, err := env.client.SignUp(context.Background(), &leapmuxv1.SignUpRequest{
-		Username:    "nopasskeys",
-		Password:    "password123",
-		DisplayName: "No Keys",
-		Email:       "nopasskeys@example.com",
-	})
-	require.NoError(t, err)
-
-	noneReq := &leapmuxv1.BeginPasskeyLoginRequest{Username: "nopasskeys"}
-	_, errNone := env.client.BeginPasskeyLogin(passkeyCtx(context.Background()), noneReq)
-	require.Error(t, errNone)
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(errNone))
-	assert.Equal(t, errUnknown.Error(), errNone.Error())
-}
-
 func TestFinishPasskeyLogin_FailedAssertionConsumesCeremony(t *testing.T) {
 	t.Parallel()
 
@@ -2368,7 +2423,7 @@ func TestFinishPasskeyLogin_FailedAssertionConsumesCeremony(t *testing.T) {
 	_, err = finishPasskeySignUp(t, env.client, begin.GetChallenge().GetSessionId(), credentialJSON)
 	require.NoError(t, err)
 
-	loginBegin := beginPasskeyLogin(t, env.client, "pkburn")
+	loginBegin := beginPasskeyLogin(t, env.client)
 	_, err = finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), "not-a-credential")
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
@@ -2825,4 +2880,26 @@ func testSetupStatePresenceReadFault(t *testing.T, populatedRuntime bool) {
 	count, err := admin.st.Users().Count(context.Background())
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, count)
+}
+
+// The guard of an unowned Hub must learn that the state is unreadable. An answer in
+// place of the error would admit a web page, or refuse the owner.
+func TestHubClaimed_ReturnsTheErrorOfAnUnreadableState(t *testing.T) {
+	t.Parallel()
+	for name, solo := range map[string]bool{"multi-user": false, "solo": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := hubtestutil.OpenTestStore(t)
+			deps := servicetest.AuthServiceDeps(st, &config.Config{SoloMode: solo}, servicetest.NewSettingsManager(t, st), auth.NewCredentialLifecycleEffects(nil, nil, nil))
+			deps.SoloGate = auth.NewSoloGate(solo, st)
+			svc := newInitializedAuthService(t, deps)
+			claimed, err := svc.HubClaimed(t.Context())
+			require.NoError(t, err)
+			require.False(t, claimed)
+
+			require.NoError(t, st.Close())
+			_, err = svc.HubClaimed(t.Context())
+			assert.Error(t, err)
+		})
+	}
 }

@@ -464,3 +464,54 @@ func TestWorkerStream_InterruptedInventoryDoesNotDeleteTabs(t *testing.T) {
 	_, err = peer.Receive()
 	requireWorkerClose(t, err, websocket.StatusProtocolError, channelwire.WorkerCloseReasonInvalidMessage)
 }
+
+// The Hub ends a connection that a newer one replaces. A complete inventory
+// that the replaced connection still sends deletes no receipt, and the inventory
+// of the new connection decides.
+func TestWorkerStream_ReplacedInventoryDeletesNoReceipt(t *testing.T) {
+	t.Parallel()
+	env := setupRegKeyEnv(t)
+	worker := registerStreamWorker(t, env)
+	key := store.WorkerTabPublicationKey{UserID: userid.MustNew(worker.RegisteredBy), WorkerID: worker.ID, TabID: "closing"}
+	require.NoError(t, env.store.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
+		WorkerTabPublicationKey: key,
+		WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+	}))
+	open := func() *workerTestPeer {
+		peer := dialWorker(t, testutil.DeadlineContext(t), env.server, worker.token)
+		require.NoError(t, peer.Send(helloRequest(postQuantumHello(0x31))))
+		greeting, err := peer.Receive()
+		require.NoError(t, err)
+		require.NotNil(t, greeting.GetWorkerIdentity())
+		return peer
+	}
+	complete := func(closing ...*leapmuxv1.TabIdent) *leapmuxv1.ConnectRequest {
+		return &leapmuxv1.ConnectRequest{Payload: &leapmuxv1.ConnectRequest_WorkerTabInventory{
+			WorkerTabInventory: &leapmuxv1.WorkerTabInventory{ClosingTabs: closing, Complete: true},
+		}}
+	}
+	replaced, current := open(), open()
+	// The send fails when the Hub closed the socket already.
+	_ = replaced.Send(complete())
+	for {
+		message, err := replaced.Receive()
+		if err != nil {
+			break
+		}
+		require.Nil(t, message.GetWorkerTabInventoryResp(), "the Hub accepted the inventory of a replaced connection")
+	}
+	require.NoError(t, current.Send(complete(&leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: key.TabID})))
+	ack, err := current.Receive()
+	require.NoError(t, err)
+	require.NotNil(t, ack.GetWorkerTabInventoryResp())
+	_, err = env.store.WorkerTabPublications().Get(t.Context(), key)
+	require.NoError(t, err)
+
+	next := open()
+	require.NoError(t, next.Send(complete()))
+	ack, err = next.Receive()
+	require.NoError(t, err)
+	require.NotNil(t, ack.GetWorkerTabInventoryResp())
+	_, err = env.store.WorkerTabPublications().Get(t.Context(), key)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}

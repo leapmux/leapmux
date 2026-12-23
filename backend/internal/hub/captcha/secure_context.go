@@ -57,14 +57,13 @@ func isSecureContextURL(u *url.URL) bool {
 // range, and it folds the IPv4-mapped spelling (::ffff:127.0.0.1) as well,
 // so no list of literals appears here at all.
 //
-// The same rules grant every *.localhost name, and a trailing root dot
-// (`localhost.`) is the same name to a browser.
+// The same rules grant every *.localhost name. A trailing root dot
+// (`localhost.`, `127.0.0.1.`) is the same host to a browser.
 func isSecureContextHost(host string) bool {
-	h := strings.TrimSuffix(httpsec.NormalizeHost(host), ".")
-	if ip := net.ParseIP(h); ip != nil {
+	if ip := net.ParseIP(httpsec.HostnameOf(host)); ip != nil {
 		return ip.IsLoopback()
 	}
-	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+	return httpsec.IsLocalhostName(host)
 }
 
 // altchaCanProtect reports whether ALTCHA is worth requiring on this hub.

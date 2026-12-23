@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/generated/contracts"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -501,7 +502,7 @@ func TestVerifyMixedChannelBudgets(t *testing.T) {
 			f.ipc(t, verifyWorkerB, verifyWorkerC)
 			var oversized, seen atomic.Bool
 			f.verifyHook = func(ctx context.Context, worker string, req *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
-				if worker == small && (proto.Size(req)+128 > 65519 || req.Action == "start" && len(req.Run.Dispatch) != 0) {
+				if worker == small && (proto.Size(req)+128 > contracts.MaxPlaintextPerChunk || req.Action == "start" && len(req.Run.Dispatch) != 0) {
 					oversized.Store(true)
 					return nil, connect.NewError(connect.CodeResourceExhausted, "metadata too large")
 				}

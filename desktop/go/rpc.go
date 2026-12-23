@@ -792,6 +792,17 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			Result: &desktoppb.Response_WakeLocalWorkerReconnect{WakeLocalWorkerReconnect: resp},
 		})
 
+	case *desktoppb.Request_SetLocalWorkerRefuseCalls:
+		resp, err := s.app.SetLocalWorkerRefuseCalls(ctx, m.SetLocalWorkerRefuseCalls)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_SetLocalWorkerRefuseCalls{SetLocalWorkerRefuseCalls: resp},
+		})
+
 	case *desktoppb.Request_ResetLocalWorker:
 		resp, err := s.app.ResetLocalWorker(m.ResetLocalWorker)
 		if err != nil {

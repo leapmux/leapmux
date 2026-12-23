@@ -2,6 +2,7 @@ import type { ComputedDiff } from './diffCompute'
 import type { TextsDiffInput } from './diffTypes'
 import type { DiffRequest, DiffResponse } from './diffWorker'
 import type { WorkerDemand } from '~/lib/workerDemand'
+import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { lruGet, lruSet } from '~/lib/mapLru'
 import { memoizeByObject } from '~/lib/memoizeByObject'
 import { fnv1a32Hex } from '~/lib/stringDigest'
@@ -61,6 +62,9 @@ const diffCache = new Map<string, CachedDiff>()
 
 /** The diffs that the worker computes now, keyed like the cache, with the demand on each. */
 const inFlight = new Map<string, WorkerDemand>()
+
+// The entries hold files of the account.
+onAccountDataDeleted(() => diffCache.clear())
 
 /** Bumped when replies land, once for a burst, to re-run every waiting consumer. */
 const diffVersion = createCoalescedVersion()

@@ -234,7 +234,8 @@ message BrowserState {
   // no download.
   uint64 downloads_seq = 16;
   // The network Worker of the tab's route, while status_message reports
-  // that it is offline or unreachable; empty otherwise. The pane identifies it.
+  // that it is offline or unreachable; empty otherwise, also when that Worker
+  // refused the route. The pane identifies it.
   string unreachable_network_worker_id = 17;
   // The latest restart identifier, including after the session becomes ready.
   // A viewer can join after another client already reopened the session.

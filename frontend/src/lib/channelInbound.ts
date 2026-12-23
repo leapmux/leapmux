@@ -44,17 +44,13 @@ export class ChannelInbound<T extends InboundChannel = InboundChannel> {
 
     // Guard the payload build behind isDebug: handleMessage runs for every inbound
     // frame (RPC response, stream chunk, tunnel data/credit), and the debug args --
-    // a fresh object literal plus a bigint->string conversion -- are evaluated at the
-    // call site regardless of whether debug logging is on (see Logger.debug).
-    if (log.isDebug()) {
-      log.debug('received channel message', {
-        channel_id: channelId,
-        correlation_id: String(msg.correlationId),
-      })
-    }
+    // a fresh object literal -- are evaluated at the call site regardless of whether
+    // debug logging is on (see Logger.debug).
+    if (log.isDebug())
+      log.debug('received channel message', { channel_id: channelId })
 
     // Only the empty close notification bypasses the session cipher.
-    if (msg.flags === ChannelMessageFlags.CLOSE && msg.correlationId === 0n && msg.ciphertext.length === 0) {
+    if (msg.flags === ChannelMessageFlags.CLOSE && msg.ciphertext.length === 0) {
       this.deps.closedByPeer(channelId)
       return
     }

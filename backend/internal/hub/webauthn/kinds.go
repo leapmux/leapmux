@@ -12,6 +12,9 @@ import "fmt"
 // row carries the elevation -- so there is no second "proof" kind to expire,
 // consume, or leak.
 //
+// KindLogin is a sign-in. The hub knows no account until the assertion arrives, so
+// the ceremony belongs to nobody, like a sign-up.
+//
 // KindRecovery is a registration that runs on an EXISTING account but
 // without a signed-in session: the emailed account-recovery token replaces
 // the session as the ceremony's authorization. Like KindRegister it is
@@ -32,6 +35,11 @@ const (
 // IsValid reports whether k is one of the defined non-zero ceremony kinds.
 func (k Kind) IsValid() bool {
 	return k >= KindSignup && k <= KindRecovery
+}
+
+// anonymous reports whether a caller without an account starts this kind of ceremony.
+func (k Kind) anonymous() bool {
+	return k == KindSignup || k == KindLogin
 }
 
 // String returns a human-readable label for logging and errors.

@@ -649,7 +649,7 @@ func TestDeregisterImmediatelyDeletesAndRevokesBearerToken(t *testing.T) {
 		"owner": func(t *testing.T, st store.Store, effects *WorkerDeregisterEffects, ownerID, workerID string) error {
 			set := settingsregistry.NewManager(st)
 			require.NoError(t, set.Load(context.Background()))
-			svc := NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), workermgr.New(NewWorkerReachAuthorizer(st)), effects, mail.NewStubSender(), mail.Renderer{}, set)
+			svc := NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), workermgr.New(NewWorkerReachAuthorizer(st)), effects, mail.NewStubSender(), mail.Renderer{}, set, testRegistrationApprovals())
 			ownerCtx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(ownerID)})
 			_, err := svc.DeregisterWorker(ownerCtx, &leapmuxv1.DeregisterWorkerRequest{WorkerId: workerID})
 			return err

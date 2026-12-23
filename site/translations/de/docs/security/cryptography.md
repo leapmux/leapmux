@@ -4,7 +4,7 @@ description: "Das Protokoll zwischen der App und einem Worker für Prüfer: der 
 type: docs
 weight: 5
 llms_full: false
-source_blob: 29a87ee1d4697286c4d7f8eae2dc895ac986db26
+source_blob: 3856924334d956547be99a2195612644de140caa
 ---
 
 Diese Seite spezifiziert den verschlüsselten Kanal zwischen einem Client und einem Worker. Sie richtet sich an Personen, die das Protokoll prüfen. Wenn Sie wissen möchten, was der Kanal in der Praxis schützt, lesen Sie zuerst die Seite [Vertrauensmodell](/docs/security/trust-model/).
@@ -57,7 +57,13 @@ Der Handshake-Hash umfasst die folgenden Werte. Wenn sich einer davon ändert, s
 - Die drei statischen öffentlichen Schlüssel des Workers
 - Jede Handshake-Nachricht
 
-Der Worker signiert diesen Hash in einer eigenen Signaturdomäne. Der Client prüft die Signatur, bevor er die Sitzung verwendet. Jeder spätere Frame authentifiziert seine Kanal-ID, seine Korrelations-ID und seine Flags.
+Der Worker signiert diesen Hash in einer eigenen Signaturdomäne. Der Client prüft die Signatur, bevor er die Sitzung verwendet. Jeder spätere Frame authentifiziert seine Kanal-ID und seine Flags.
+
+### Was ein Frame verrät {#what-a-frame-shows}
+
+Der Hub liest zwei Teile jedes Frames: die Kanal-ID und ein Flag, das die Teile einer aufgeteilten Nachricht kennzeichnet. Er benötigt sie, um den Frame weiterzuleiten und die Größe einer Nachricht zu begrenzen.
+
+Die Korrelations-ID, die eine Anfrage mit ihrer Antwort verbindet, liegt im verschlüsselten Teil. Der Hub kann deshalb nicht erkennen, welche Antwort zu welcher Anfrage gehört. Die Größe und den Zeitpunkt jedes Frames sieht er weiterhin.
 
 ### Modus {#mode}
 
@@ -73,7 +79,7 @@ Der Handshake authentifiziert den Client nicht. Der Hub authentifiziert den Aufr
 
 | Eigenschaft | Wert | Wirkung |
 | --- | --- | --- |
-| Klartext in einem Frame | 65.519 Byte | LeapMux teilt eine größere Nachricht auf mehrere Frames auf. |
+| Nachrichtenbytes in einem Frame | 65.511 Byte | LeapMux teilt eine größere Nachricht auf mehrere Frames auf. |
 | Nachrichten mit einem Schlüssel, weicher Grenzwert | 2³¹ − 1 | Der Client ersetzt den Schlüssel. |
 | Nachrichten mit einem Schlüssel, harter Grenzwert | 2³² − 1 | Verschlüsselung und Entschlüsselung schlagen fehl. |
 | Alter eines Schlüssels | 1 Stunde | Der Client ersetzt den Schlüssel. |

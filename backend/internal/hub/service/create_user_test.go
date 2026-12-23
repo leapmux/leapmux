@@ -214,27 +214,45 @@ func TestCreateUser_DuplicateUsernameErrorIsNotDoublePrefixed(t *testing.T) {
 		"the store's error already carries the conflict prefix; wrapping adds a second one")
 }
 
-func TestSetPendingEmailWithToken_RejectsAlreadyVerifiedEmail(t *testing.T) {
+// recordingSender accepts every message and keeps it.
+type recordingSender struct{ messages []mail.Message }
+
+func (s *recordingSender) Send(_ context.Context, message mail.Message) error {
+	s.messages = append(s.messages, message)
+	return nil
+}
+
+// A pending address never reports a conflict: the mint succeeds for a taken address, and
+// the message tells the owner of the address instead of confirming it.
+func TestMintPendingEmailVerification_ATakenAddressGetsTheNotice(t *testing.T) {
 	t.Parallel()
 
 	st := setupCreateUserTestDB(t)
-	ctx := context.Background()
-
-	// User A has verified email.
 	createSimpleUser(t, st, "user-a", "taken@example.com")
-
-	// User B exists without email.
 	userB := createSimpleUser(t, st, "user-b", "")
+	sender := &recordingSender{}
 
-	// User B tries to set pending_email to the already-verified address.
-	_, _, err := mintPendingEmailVerification(ctx, st, userB.ID, "taken@example.com", time.Now())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already in use")
-
-	// Verify that the mint did NOT set user B's pending_email.
-	updated, err := st.Users().GetByID(ctx, userB.ID)
+	sent, nextResend, err := issuePendingEmailVerification(t.Context(), st, sender,
+		mail.Renderer{BaseURL: func() string { return "https://hub.example.test" }},
+		userB.ID, "taken@example.com", time.Now, 10*time.Second)
 	require.NoError(t, err)
-	assert.Empty(t, updated.PendingEmail)
+	assert.True(t, sent)
+	assert.NotNil(t, nextResend)
+
+	updated, err := st.Users().GetByID(t.Context(), userB.ID)
+	require.NoError(t, err)
+	assert.Empty(t, updated.Email)
+	assert.Equal(t, "taken@example.com", updated.PendingEmail)
+	require.NotEmpty(t, updated.PendingEmailToken, "a row without a code would answer VerifyEmail differently")
+
+	require.Len(t, sender.messages, 1)
+	assert.Contains(t, sender.messages[0].Subject, "You already have an account")
+	assert.NotContains(t, sender.messages[0].Body, updated.PendingEmailToken)
+
+	// The code exists only in the row. Even with it, the address stays with its owner.
+	_, err = verifyPendingEmailToken(t.Context(), st, userB.ID, updated.PendingEmailToken, time.Now())
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
 }
 
 func TestSetPendingEmailWithToken_StoresPendingForUnclaimedEmail(t *testing.T) {
@@ -273,100 +291,6 @@ func TestSetPendingEmailWithToken_StoresPendingForUnclaimedEmail(t *testing.T) {
 	assert.Equal(t, "free@example.com", updated.PendingEmail)
 	assert.Equal(t, verifycode.Length, len(updated.PendingEmailToken))
 	assert.Zero(t, updated.PendingEmailAttempts)
-}
-
-func TestCreateUser_ClearsCompetingPendingEmails(t *testing.T) {
-	t.Parallel()
-
-	st := setupCreateUserTestDB(t)
-	ctx := context.Background()
-
-	// User A sets pending_email.
-	userA := createSimpleUser(t, st, "user-a", "")
-	expiresAt := mustTime(t)
-	_, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-		ID:                      userA.ID,
-		PendingEmail:            "race@example.com",
-		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
-		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   &expiresAt,
-		Now:                     time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	// User B signs up with that email directly.
-	hash, _ := password.Hash("testpass")
-	_, err = CreateUser(ctx, st, CreateUserParams{
-		Username:              "user-b",
-		PasswordHash:          hash,
-		DisplayName:           "User B",
-		Email:                 "race@example.com",
-		FirstCredentialExempt: true,
-	})
-	require.NoError(t, err)
-
-	// CreateUser should clear user A's pending_email.
-	updatedA, err := st.Users().GetByID(ctx, userA.ID)
-	require.NoError(t, err)
-	assert.Empty(t, updatedA.PendingEmail)
-}
-
-func TestSetEmailAndClearCompeting(t *testing.T) {
-	t.Parallel()
-
-	st := setupCreateUserTestDB(t)
-	ctx := context.Background()
-
-	// User A has pending_email.
-	userA := createSimpleUser(t, st, "user-a", "")
-	expiresAt := mustTime(t)
-	_, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-		ID:                      userA.ID,
-		PendingEmail:            "target@example.com",
-		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
-		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   &expiresAt,
-		Now:                     time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	// User B gets verified email via SetEmailAndClearCompeting.
-	userB := createSimpleUser(t, st, "user-b", "")
-	err = SetEmailAndClearCompeting(ctx, st, userB.ID, "target@example.com", true)
-	require.NoError(t, err)
-
-	// User B has verified email.
-	updatedB, err := st.Users().GetByID(ctx, userB.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "target@example.com", updatedB.Email)
-	assert.True(t, updatedB.EmailVerified)
-
-	// SetEmailAndClearCompeting should clear user A's pending_email.
-	updatedA, err := st.Users().GetByID(ctx, userA.ID)
-	require.NoError(t, err)
-	assert.Empty(t, updatedA.PendingEmail)
-}
-
-func TestSetEmailAndClearCompeting_Unverified(t *testing.T) {
-	t.Parallel()
-
-	st := setupCreateUserTestDB(t)
-	ctx := context.Background()
-
-	user := createSimpleUser(t, st, "user-a", "")
-	err := SetEmailAndClearCompeting(ctx, st, user.ID, "new@example.com", false)
-	require.NoError(t, err)
-
-	updated, err := st.Users().GetByID(ctx, user.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "new@example.com", updated.Email)
-	assert.False(t, updated.EmailVerified)
-}
-
-// mustTime returns a future time for pending email expiry tests.
-func mustTime(t *testing.T) time.Time {
-	t.Helper()
-	return time.Now().Add(24 * time.Hour).UTC()
 }
 
 // TestCreateUserInTx_MintsThePendingExpiryFromTheCallerSeam pins the deadline
@@ -509,26 +433,4 @@ func TestCreateUserInTx_EnforcesTheAdminInvariants(t *testing.T) {
 	// The claim clears every other account's pending target for the same
 	// address, inside the same transaction. Without it the loser stays
 	// on /verify-email with a dead row for an address it can never take.
-	t.Run("claiming an address clears a competing pending row", func(t *testing.T) {
-		t.Parallel()
-		st := setupCreateUserTestDB(t)
-		loser, _, err := createUserInTx(ctx, st, createUserTxParams{
-			username: "loser", displayName: "Loser",
-			pendingEmail: "contested@example.com", passwordHash: "hash", firstCredentialExempt: true,
-		})
-		require.NoError(t, err)
-		require.Equal(t, "contested@example.com", loser.PendingEmail)
-
-		_, _, err = createUserInTx(ctx, st, createUserTxParams{
-			username: "winner", displayName: "Winner",
-			email: "contested@example.com", emailVerified: true,
-			passwordHash: "hash", firstCredentialExempt: true,
-		})
-		require.NoError(t, err)
-
-		after, err := st.Users().GetByID(ctx, loser.ID)
-		require.NoError(t, err)
-		assert.Empty(t, after.PendingEmail,
-			"a claimed address must not stay pending for anyone else")
-	})
 }

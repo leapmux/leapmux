@@ -1,9 +1,9 @@
 ---
 title: "Résoudre les problèmes d’authentification et de données"
-description: "Mot de passe refusé, clé d’accès absente, échec d’un fournisseur d’identité, application sans accès, espaces de travail perdus ou Hub qui ne démarre pas."
+description: "Mot de passe refusé, clé d’accès inopérante, échec d’un fournisseur d’identité, application sans accès, espaces de travail perdus ou Hub qui ne démarre pas."
 type: docs
 weight: 4
-source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
+source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
 ---
 
 Cette page vous aide lorsque vous ne pouvez pas vous connecter à votre compte, lorsqu’une application perd son accès ou lorsque des données sont absentes. Certaines solutions nécessitent l’intervention de l’administrateur du Hub. L’administrateur exécute les commandes `leapmux admin` sur n’importe quel ordinateur, comme l’indique la page [Administrer un Hub en cours d’exécution](/docs/self-hosting/admin-cli/).
@@ -58,7 +58,28 @@ L’administrateur peut aussi confirmer l’adresse : `leapmux admin user updat
 | **Passkey** est absent dans LeapMux Desktop | L’application de bureau ne peut pas utiliser de clés d’accès. | Cliquez sur **Sign In with Your Browser**. |
 | **Passkey** est absent en mode Solo | Le mode Solo ne propose qu’un mot de passe. | Utilisez le mot de passe. |
 
+## Mon navigateur ne propose pas ma clé d’accès {#my-browser-does-not-offer-my-passkey}
+
+Vous cliquez sur **Sign In with Passkey**, mais votre navigateur n’affiche aucune clé d’accès pour le Hub, ou n’affiche pas celle de votre compte.
+
+- **La clé d’accès se trouve sur un autre appareil.** Dans la fenêtre de votre navigateur, choisissez un autre appareil, comme votre téléphone ou votre clé de sécurité.
+- **La clé d’accès a été créée sur cet appareil ou sur cette clé de sécurité.** Il peut s’agir d’une clé d’accès que le navigateur ne trouve qu’après la saisie d’un nom d’utilisateur, et LeapMux n’en demande pas. [Créez-la de nouveau](#create-a-passkey-again).
+
+Si vous n’avez aucun autre moyen de vous connecter, utilisez **Can't sign in?** sur la page d’authentification, ou demandez à l’administrateur de réinitialiser votre mot de passe. Ces deux solutions suppriment vos clés d’accès.
+
+### Créer de nouveau une clé d’accès {#create-a-passkey-again}
+
+1. Connectez-vous d’une autre façon, par exemple avec votre mot de passe.
+2. Ouvrez **Preferences → Account**. Sous **Passkeys**, cliquez sur **Remove** à côté de l’ancienne clé d’accès. S’il s’agit de votre seule clé d’accès et que vous n’avez pas de mot de passe, LeapMux vous demande à cette étape de définir un nouveau mot de passe.
+3. Cliquez sur **Add Passkey**, puis suivez les instructions de votre navigateur.
+
+Si vous omettez l’étape 2, LeapMux affiche « This device or security key already has a passkey for your account ».
+
+Lorsque LeapMux affiche « This device or security key cannot create the passkey », l’appareil ne peut pas stocker de clé d’accès, ou il ne demande ni code PIN, ni empreinte digitale, ni reconnaissance faciale. Définissez un code PIN pour la clé de sécurité, ou utilisez un autre appareil.
+
 ## Ma clé d’accès ne fonctionne plus {#my-passkey-does-not-work-any-more}
+
+Si le message est `the Hub did not accept this passkey`, commencez par réessayer. Le Hub vous accorde cinq minutes pour choisir la clé d’accès. Si le message réapparaît, votre compte ne possède plus cette clé d’accès. Supprimez-la dans le gestionnaire de clés d’accès de votre navigateur ou de votre appareil, afin que le navigateur ne la propose plus.
 
 La récupération du compte et la réinitialisation du mot de passe par un administrateur suppriment toutes les clés d’accès. Connectez-vous avec le nouveau mot de passe, puis [ajoutez de nouveau la clé d’accès](/docs/preferences/account/#add-a-passkey).
 

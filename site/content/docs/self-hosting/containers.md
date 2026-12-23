@@ -126,15 +126,14 @@ Do not use the mode `solo` in a container. It listens on `127.0.0.1` inside the 
 
 A Worker connects to your Hub, so its container publishes no port.
 
-1. In LeapMux, click **+** in the **Workers** section. Keep the dialog open, because it holds the registration key.
-2. Register the Worker in a temporary container. Copy the address and the key from the dialog:
+1. Register the Worker in a temporary container:
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
-     leapmux daemon worker register --hub https://hub.example.com \
-     --registration-key <key> --name docker-1
+     leapmux daemon worker register --hub https://hub.example.com --name docker-1
    ```
 
+2. Open the address that the command prints, and click **Approve**.
 3. Start the Worker with the same volume:
 
    ```bash

@@ -29,33 +29,29 @@ func TestLoadWorkerRegisterCommandPreservesEveryHubScheme(t *testing.T) {
 		{"npipe full NT", `npipe:\\.\pipe\leapmux-hub`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, options, err := loadWorkerRegisterCommand([]string{"--hub", tc.url, "--registration-key", "key", "--data-dir", t.TempDir()})
+			_, options, err := loadWorkerRegisterCommand([]string{"--hub", tc.url, "--data-dir", t.TempDir()})
 			require.NoError(t, err)
 			assert.Equal(t, tc.url, options.hubURL)
-			assert.Equal(t, "key", options.registrationKey)
 		})
 	}
 }
 
-// The Hub URL and the key are flags only. A value from the config file or the
-// environment could register with a Hub that the operator never typed, so
-// neither source satisfies the command.
-func TestLoadWorkerRegisterCommandReadsTheEndpointAndKeyFromFlagsOnly(t *testing.T) {
+// The Hub URL is a flag only, and the key comes from standard input only. A value from
+// the config file or the environment could register with a Hub that the operator never
+// typed, so the command reads neither source.
+func TestLoadWorkerRegisterCommandIgnoresTheConfigFileAndTheEnvironment(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "worker.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte("hub: https://from-file.example\nregistration_key: from-file\n"), 0o600))
 	t.Setenv("LEAPMUX_WORKER_HUB", "https://from-env.example")
 	t.Setenv("LEAPMUX_WORKER_REGISTRATION_KEY", "from-env")
 
-	err := runWorkerRegister([]string{"--config", configPath, "--registration-key", "key"})
+	err := runWorkerRegister("key", []string{"--config", configPath})
 	require.ErrorContains(t, err, "missing required flag --hub")
 
-	err = runWorkerRegister([]string{"--config", configPath, "--hub", "https://hub.example"})
-	require.ErrorContains(t, err, "missing required flag --registration-key")
-
-	_, options, err := loadWorkerRegisterCommand([]string{"--config", configPath, "--hub", "https://hub.example", "--registration-key", "key"})
+	_, options, err := loadWorkerRegisterCommand([]string{"--config", configPath, "--hub", "https://hub.example"})
 	require.NoError(t, err)
 	assert.Equal(t, "https://hub.example", options.hubURL)
-	assert.Equal(t, "key", options.registrationKey)
+	assert.Empty(t, options.registrationKey, "without a key on standard input, a user approves the machine")
 }
 
 // Each credential command accepts only the data-directory selection and its
@@ -68,7 +64,8 @@ func TestWorkerCredentialCommandsRefuseOtherFlags(t *testing.T) {
 		args    []string
 		flag    string
 	}{
-		{"register", []string{"--hub", "https://hub.example", "--registration-key", "key", "--log-level", "debug"}, "--log-level"},
+		{"register", []string{"--hub", "https://hub.example", "--log-level", "debug"}, "--log-level"},
+		{"register", []string{"--hub", "https://hub.example", "--registration-key", "key"}, "--registration-key"},
 		{"deregister", []string{"--hub", "https://hub.example"}, "--hub"},
 		{"deregister", []string{"--registration-key", "key"}, "--registration-key"},
 		{"deregister", []string{"--name", "box"}, "--name"},
@@ -90,7 +87,7 @@ func TestWorkerCredentialCommandsRefuseOtherFlags(t *testing.T) {
 func TestWorkerCredentialCommandTimeouts(t *testing.T) {
 	t.Parallel()
 	t.Run("register waits five minutes by default", func(t *testing.T) {
-		_, options, err := loadWorkerRegisterCommand([]string{"--hub", "https://hub.example", "--registration-key", "key", "--data-dir", t.TempDir()})
+		_, options, err := loadWorkerRegisterCommand([]string{"--hub", "https://hub.example", "--data-dir", t.TempDir()})
 		require.NoError(t, err)
 		assert.Equal(t, hub.DefaultRegistrationDeadline, options.timeout)
 		assert.Equal(t, 5*time.Minute, options.timeout)
@@ -126,14 +123,14 @@ func TestWorkerCredentialCommandHelp(t *testing.T) {
 		{
 			command: "register",
 			summary: workerRegisterSummary,
-			present: []string{"--hub string", "--registration-key string", "--name string", "--timeout duration", "--data-dir string", "--config string", "(required)"},
+			present: []string{"--hub string", "--registration-key-stdin", "--name string", "--timeout duration", "--data-dir string", "--config string", "(required)"},
 			absent:  []string{"--log-level ", "--agent-startup-timeout ", "--db-max-conns ", "127.0.0.1:4327", "first run"},
 		},
 		{
 			command: "deregister",
 			summary: workerDeregisterSummary,
 			present: []string{"--timeout duration", "--data-dir string", "--config string"},
-			absent:  []string{"--hub ", "--registration-key ", "--name ", "--log-level "},
+			absent:  []string{"--hub ", "--registration-key-stdin", "--name ", "--log-level "},
 		},
 	} {
 		t.Run(tc.command, func(t *testing.T) {

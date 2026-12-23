@@ -3,7 +3,7 @@ title: "Lista de verificação para produção"
 description: "Verifique um Hub do LeapMux antes que a sua equipe o use: conta, banco de dados, administrador, HTTPS, login, Workers, backups e monitoramento."
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 Percorra esta lista antes que outras pessoas usem o seu Hub. Cada item diz o que precisa estar pronto e traz um link para a página que o explica.
@@ -41,7 +41,7 @@ Todos se conectam ao proxy, inclusive os Workers. Um Worker não precisa de nenh
 
 ## HTTPS {#https}
 
-- [ ] **Proxy:** O Hub tem um nome de host próprio com HTTPS, e o proxy bloqueia `/metrics`. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/). (No guia)
+- [ ] **Proxy:** O Hub tem um nome de host próprio com HTTPS. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/). (No guia)
 - [ ] **Configurações do Hub:** Você definiu **Public base URL**, **Secure cookies** e **Trusted reverse proxies**, [nesta ordem](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Sem a última, o Hub vê o endereço do proxy para todos os usuários; por isso, as senhas incorretas de uma pessoa podem bloquear o acesso de todas. (No guia)
 
 ## Pessoas {#people}
@@ -57,10 +57,6 @@ Todos se conectam ao proxy, inclusive os Workers. Um Worker não precisa de nenh
 
 - [ ] **Backup:** Um job copia o banco de dados e `encryption.key` juntos e armazena a cópia criptografada em outra máquina. Você restaurou uma cópia como teste. As conversas dos agentes não ficam no Hub, portanto faça backup dos Workers também. Consulte [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/).
 - [ ] **Disponibilidade:** Um sistema de monitoramento consulta [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) e avisa você quando a resposta não é `200`. Você precisa disso porque [o LeapMux não reinicia um serviço após uma falha inesperada](/docs/self-hosting/services/#after-a-crash).
-- [ ] **Métricas:** O Prometheus lê `http://127.0.0.1:4327/metrics` no servidor. Acompanhe primeiro estas métricas:
-  - `leapmux_active_workers`: o número de Workers conectados
-  - `leapmux_connections_refused_total`: conexões que o Hub recusou, por exemplo, porque um usuário atingiu o limite
-  - `leapmux_sendq_pool_overcommits_total`: um aumento constante significa que [a memória para conexões lentas](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) é insuficiente
 - [ ] **Logs:** O Hub mantém os logs da inicialização atual e das dez anteriores e [no máximo 12 MiB para cada inicialização](/docs/self-hosting/services/#check-status-and-logs). Colete-os em outro sistema se precisar de mais.
 
 ## Testar o resultado {#test-the-result}
@@ -69,15 +65,14 @@ Rode estes comandos no seu próprio computador, com o nome do seu Hub:
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-O primeiro comando exibe `ok`. O segundo exibe `404` ou `403`. O último exibe o tempo que uma mensagem leva para ir até o Worker e voltar.
+O primeiro comando exibe `ok`. O último exibe o tempo que uma mensagem leva para ir até o Worker e voltar.
 
 ## Páginas relacionadas {#related}
 
 - [Resolver problemas de serviços e contêineres](/docs/troubleshooting/services-and-containers/): o Hub não inicia ou não pode ser acessado.
 - [Rodar em um contêiner](/docs/self-hosting/containers/): o mesmo Hub com Docker ou Compose.
-- [Referência de configuração](/docs/self-hosting/configuration-reference/): todas as chaves, métricas e endpoints de verificação de integridade.
+- [Referência de configuração](/docs/self-hosting/configuration-reference/): todas as chaves e endpoints de verificação de integridade.

@@ -3,7 +3,7 @@ title: "登入與權限提升"
 description: "誰可以登入 LeapMux Hub、Hub 為何會再次要求輸入密碼、哪些認證資訊能以您的身分執行操作，以及每一種的有效期間。"
 type: docs
 weight: 2
-source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
+source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 ---
 
 本頁回答 3 個問題：誰可以登入、LeapMux 為何有時會再次要求輸入密碼，以及哪些認證資訊能以您的身分執行操作、有效期間多長。
@@ -42,10 +42,11 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 - 變更或設定密碼、變更電子郵件地址，以及解除登入提供者的連結
 - 新增、重新命名與移除密碼金鑰
 - 允許應用程式使用您的帳號
+- 註冊 Worker：核准其代碼、建立註冊金鑰、第一次連線至 SSH 機器，或啟用 **Run local Worker on this device**
 - 註冊應用程式、編輯應用程式、為應用程式擔保，以及變更應用程式是否可以要求權限提升
 - 管理 Hub，包括僅檢視管理資訊
 
-有些操作只會移除存取權。這些操作不需要權限提升，因為您必須能夠迅速執行：對應用程式執行 **Revoke**、**Disconnect** 與 **Retire**，對工作階段執行 **Sign Out**，以及對 Worker 執行 **Deregister…**。
+有些操作只會移除存取權。這些操作不需要權限提升，因為您必須能夠迅速執行：對應用程式執行 **Revoke**、**Disconnect** 與 **Retire**，對工作階段執行 **Sign Out**，對新 Worker 的代碼執行 **Deny**，以及對 Worker 執行 **Deregister…**。
 
 ### 證明身分的方式 {#how-you-prove-your-identity}
 
@@ -88,7 +89,12 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 應用程式認證資訊包含兩項機密資訊。存取權杖（access token）的有效期間為 {{< duration access-token >}}。重新整理權杖（refresh token）則用來取得新的存取權杖。如果有人在重新整理權杖被取代超過 60 秒後，仍使用舊的重新整理權杖，Hub 會視為遭竊，並讓該認證資訊失效。
 
-有 3 種代碼只在短時間內有效。應用程式的授權碼有效期間為 {{< duration authorization-code-ttl >}}，裝置代碼則為 {{< duration device-code-ttl >}}。Worker 的註冊金鑰有效期間為 5 分鐘，只有在其對話方塊保持開啟時才會延長。
+部分機密資訊只在短時間內有效：
+
+- **應用程式的授權碼**有效期間為 {{< duration authorization-code-ttl >}}。
+- **裝置代碼**的有效期間為 {{< duration device-code-ttl >}}。
+- **新 Worker 的代碼**有效期間為 {{< duration registration-code-ttl >}}。在您核准之前，此代碼不會提供任何存取權。
+- **Worker 的註冊金鑰**有效期間為 {{< duration registration-key-ttl >}}。
 
 ### 應用程式絕對無法執行的操作 {#what-an-app-can-never-do}
 
@@ -104,18 +110,20 @@ source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
 
 您的密碼不在此清單中。具備 `account:write` 權限的應用程式，如果其註冊設定允許權限提升，而且您在瀏覽器中確認，就可以變更密碼。即使您之後終止該應用程式的存取權，新密碼仍會保留。請只對您願意託付整個帳號的應用程式，同時授予 `account:write` 與權限提升。
 
-如果 Hub 能夠傳送電子郵件，且您的地址已通過驗證，每當有應用程式取得您帳號的認證資訊時，Hub 都會寄信通知您。
+如果 Hub 能夠傳送電子郵件，且您的地址已通過驗證，每當有應用程式取得您帳號的認證資訊，或有 Worker 註冊時，Hub 都會寄信通知您。變更密碼後，Worker 仍會保有存取權，因此請[取消註冊](/docs/machines/workers/#remove-a-machine)您不認得的 Worker。
 
 ## 防範猜測攻擊 {#protection-against-guessing}
 
-- **速率限制：**\ Hub 會限制密碼錯誤、證明身分失敗、變更電子郵件地址，以及未登入請求的次數。部分限制依 IP 位址計算。如果使用反向代理，請設定 `trusted_proxy_ranges`。否則，Hub 看到的所有使用者都來自同一個位址，一個人輸入錯誤的密碼就可能導致所有人無法登入。
+- **速率限制：**\ Hub 會限制密碼錯誤、reCAPTCHA v3 或 Turnstile 拒絕人機驗證、證明身分失敗、變更電子郵件地址、新 Worker 的代碼錯誤，以及未登入請求的次數。部分限制依 IP 位址計算。對於 IPv6，限制會將每個 /64 網路計為一個位址。如果使用反向代理，請設定 `trusted_proxy_ranges`。否則，Hub 看到的所有使用者都來自同一個位址，一個人輸入錯誤的密碼就可能導致所有人無法登入。
+- **使用者名稱與電子郵件地址：**\ 登入遭拒時，無論使用者名稱是否存在，所需的時間都相同。如果 Hub 能夠傳送電子郵件，使用已有帳號的地址註冊帳號時，收到的回應會與使用新地址時相同，而且 Hub 會寄信通知該地址的擁有者。不過，註冊帳號時，如果使用者名稱已有人使用，Hub 仍會告知。
+- **密碼金鑰：**\ 使用密碼金鑰登入時，不會要求輸入使用者名稱，因此陌生人無法藉此得知哪些帳號擁有密碼金鑰。對於未知的密碼金鑰、已移除的密碼金鑰，以及已刪除帳號的密碼金鑰，Hub 都會以相同的訊息拒絕。Hub 的記錄檔會記載原因。
 - **人機驗證：**\ 登入、註冊帳號與帳號復原都受到人機驗證保護。內建的人機驗證需要 HTTPS，因此請將 `public_url` 設定為 HTTPS 位址。如果沒有設定，Hub 會接受未經人機驗證的登入，並在記錄檔中寫入警告。
 
 如需具體數值與確切規則，請參閱[設定選項參考資料](/docs/self-hosting/configuration-reference/#rate-limits)。
 
 ## 管理員檢查清單 {#checklist-for-administrators}
 
-1. 讓 Hub 透過 HTTPS 提供服務，設定 `public_url`、`secure_cookies` 與 `trusted_proxy_ranges`，並在代理伺服器中封鎖 `/metrics`。請參閱[反向代理](/docs/self-hosting/reverse-proxy/)。
+1. 讓 Hub 透過 HTTPS 提供服務，並設定 `public_url`、`secure_cookies` 與 `trusted_proxy_ranges`。請參閱[反向代理](/docs/self-hosting/reverse-proxy/)。
 2. 在其他人能夠連線至 Hub 之前，先建立管理員。
 3. 將資料庫與 `encryption.key` 一起備份，並以加密方式儲存副本。請參閱[升級、備份與移除](/docs/self-hosting/upgrade-backup-remove/)。
 4. 如果某個作業系統帳號也會執行代理程式，請勿在該帳號下儲存具備 `admin:` 權限的登入資訊。

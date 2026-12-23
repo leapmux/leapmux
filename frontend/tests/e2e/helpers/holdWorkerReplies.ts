@@ -8,18 +8,16 @@ import { unframeBytes } from '../../../src/lib/channelFraming'
 // Leave Hub events connected so the real tab can arrive before its Worker receipt.
 export async function holdWorkerReplies(page: Page) {
   let holding = false
-  const ids = new Map<string, WebSocketRoute>()
+  // The frames of a channel hide which request they answer, also from this test. So a held
+  // reply is known by its channel only.
+  const channels = new Map<string, WebSocketRoute>()
   const held: Array<{ client: WebSocketRoute, send: () => void }> = []
   const clients = new Set<WebSocketRoute>()
-  const key = (channel: string, correlation: bigint | number) => JSON.stringify([
-    channel,
-    String(correlation),
-  ])
   function forget(client: WebSocketRoute) {
     clients.delete(client)
-    for (const [id, socket] of ids) {
+    for (const [channel, socket] of channels) {
       if (socket === client)
-        ids.delete(id)
+        channels.delete(channel)
     }
   }
   await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (client) => {
@@ -42,7 +40,7 @@ export async function holdWorkerReplies(page: Page) {
         if (frame.ok) {
           const envelope = fromBinary(ChannelMessageSchema, frame.payload)
           if (envelope.ciphertext.length)
-            ids.set(key(envelope.channelId, envelope.correlationId), client)
+            channels.set(envelope.channelId, client)
         }
       }
       clients.add(client)
@@ -54,7 +52,7 @@ export async function holdWorkerReplies(page: Page) {
   })
   function reset() {
     holding = false
-    ids.clear()
+    channels.clear()
     held.length = 0
     clients.clear()
   }
@@ -76,7 +74,7 @@ export async function holdWorkerReplies(page: Page) {
         window.addEventListener('leapmux:rpc-send', intercept)
       }, { binding, method })
     },
-    hasHeldReply: (channel: string, correlation: bigint | number) => ids.has(key(channel, correlation)),
+    hasHeldReply: (channel: string) => channels.has(channel),
     count: () => held.length,
     release() {
       for (const item of held) {
@@ -85,8 +83,8 @@ export async function holdWorkerReplies(page: Page) {
       }
       reset()
     },
-    async disconnect(expected?: { channel: string, correlation: bigint }) {
-      if (expected && !ids.has(key(expected.channel, expected.correlation)))
+    async disconnect(expected?: { channel: string }) {
+      if (expected && !channels.has(expected.channel))
         throw new Error('The reply socket closed before the test could disconnect it.')
       const sockets = Array.from(clients)
       reset()
@@ -95,19 +93,15 @@ export async function holdWorkerReplies(page: Page) {
   }
 }
 
-// Keep integer correlation IDs exact even when a log line exceeds JS number precision.
+// The channel of each request of `method` that the Worker logged after `from`.
 export function requests(output: ServerOutput, from: number, method: string) {
   return output.since(from).split('\n').flatMap((line) => {
     if (!line.includes('received inner RPC request') || !line.includes(`/${method}`))
       return []
     const channel = /channel_id"?[:=]\s*"?([\w-]+)/.exec(line)?.[1]
-    const correlation = /correlation_id"?[:=]\s*"?(\d+)/.exec(line)?.[1]
-    return channel && correlation
+    return channel
       ? [
-          {
-            channel,
-            correlation: BigInt(correlation),
-          },
+          { channel },
         ]
       : []
   })

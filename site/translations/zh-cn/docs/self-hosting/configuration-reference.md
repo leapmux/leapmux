@@ -1,17 +1,17 @@
 ---
 title: "配置参考"
-description: "LeapMux Hub 和 Worker 的所有配置键、标志和环境变量，所有 Hub 设置及其取值限制，以及健康检查端点和全部指标。"
+description: "LeapMux Hub 和 Worker 的所有配置键、标志和环境变量，所有 Hub 设置及其取值限制，以及健康检查端点。"
 type: docs
 weight: 14
 llms_full: false
-source_blob: 4e336c32b5f5b659c239b4d653d3dfdcd0e3b7eb
+source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
 ---
 
 本页列出 LeapMux Hub 和 Worker 的所有选项，以及各选项的默认值和限制。如需了解在哪里设置选项，以及哪个值生效，请参阅[配置](/docs/self-hosting/configuration/)。
 
 脚本可以从 [`/config-reference.json`](/config-reference.json) 以 JSON 格式读取相同的表格。
 
-{{< table-filter placeholder="按配置键、标志或指标筛选..." >}}
+{{< table-filter placeholder="按配置键或标志筛选..." >}}
 
 ## 如何阅读表格 {#how-to-read-the-tables}
 
@@ -65,17 +65,21 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | 设置键 | 值 | 默认值 | 规则 |
 | --- | --- | --- | --- |
 | `public_url` | 字符串 | *（空）* | 用户打开的地址，例如 `https://hub.example.com`。只包含协议、主机和端口，不带路径，末尾也不带斜杠。 |
-| `secure_cookies` | 布尔值 | `false` | 使用 `__Host-` Cookie，浏览器仅通过 HTTPS 接受这类 Cookie。 |
+| `secure_cookies` | 布尔值 | `false` | 对所有地址使用 `__Host-` Cookie。浏览器仅通过 HTTPS 接受这类 Cookie。 |
 | `trusted_proxy_ranges` | 字符串列表 | `[]` | 最多 32 个条目。请参阅[受信任的反向代理](/docs/self-hosting/configuration/#trusted-reverse-proxies)。 |
+| `trusted_proxy_header` | 字符串 | `x-forwarded` | `x-forwarded` 或 `forwarded`。请参阅 [Hub 如何读取标头](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。 |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *（空）* | 仅限 `solo`。最多 8 个带端口的地址，例如 `192.168.1.20:4327`，或用 `*:4327` 表示所有网络接口。不能使用主机名。 |
 | `signup_enabled` | 布尔值 | `false`，但在 `dev` 中为 `true` | 允许所有能够访问 Hub 的人创建账户。 |
 | `session_duration_seconds` | 整数 | `604800`（7 天） | 登录状态在闲置达到此时长后失效。取值范围为 `300` 到 `315360000`（10 年）。 |
 | `open_app_registration` | 布尔值 | `false` | 允许任何调用方注册 OAuth 应用。请参阅[应用授权](/docs/self-hosting/app-authorization/)。 |
 
-- **启用 `secure_cookies` 时：**\ 此前登录的所有用户都必须重新登录，但通过受信任的代理访问且该代理此前已报告 `https` 的用户除外。关闭该设置时，所有用户都会保持登录状态。
-- **向 `trusted_proxy_ranges` 添加条目时：**\ 如果 `secure_cookies` 为 `false`，且该代理报告 `https`，则通过该代理使用 LeapMux 的所有用户都必须重新登录。移除条目时，所有用户都会保持登录状态。
-- **未设置 `public_url` 时：**\ Hub 使用 `listen` 中的第一个 TCP 地址生成链接。对于 `:4327`、`0.0.0.0:4327` 和 `[::]:4327`，主机为 `localhost`。当 `secure_cookies` 为 `true`，或受信任的代理报告该请求使用 `https` 时，协议为 `https`。
-- **在 `solo` 中：**\ 没有 `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.elevation` 和 `rate_limit.email_change` 这些设置，因为该模式只有一个账户，也没有电子邮件功能。
+- **Hub 开始对某个地址使用 `__Host-` Cookie 时，**\ 此前在该地址登录的所有用户都必须重新登录。以下更改可能导致这种情况：
+  - 将 `public_url` 设置为以 `https://` 开头的地址。这会影响该地址。
+  - 启用 `secure_cookies`。这会影响所有地址。
+  - 向 `trusted_proxy_ranges` 添加条目。如果该代理报告 `https`，这会影响通过该代理使用 LeapMux 的所有用户。
+- **撤销其中任意一项更改时，**\ 所有用户都会保持登录状态。
+- **未设置 `public_url` 时：**\ Hub 使用 `listen` 中的第一个 TCP 地址生成链接。对于 `:4327`、`0.0.0.0:4327` 和 `[::]:4327`，主机为 `localhost`。当 `secure_cookies` 为 `true`，或受信任的代理报告该请求使用 `https` 时，协议为 `https`。但 `leapmux` 命令输出的用于登录、[权限提升](/docs/security/authentication/#elevation-on-the-command-line)或注册新 Worker 的地址例外：其中的主机就是该命令访问 Hub 时使用的主机。
+- **在 `solo` 中：**\ 没有 `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation`、`rate_limit.email_change` 和 `rate_limit.worker_approval` 这些设置，因为该模式只有一个账户，也没有电子邮件功能。
 
 ### 电子邮件设置 {#email-settings}
 
@@ -104,7 +108,7 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | `timeouts` | `agent_startup_seconds` | `300` | 取值范围为 `1` 到 `86400`。智能体启动的最长时间。 |
 | `limits` | `max_connections_per_user` | `32` | `0` 表示不限制，否则至少为 `4`。 |
 | `limits` | `max_workers_per_user` | `64` | `0` 表示不限制。 |
-| `max_message_size_bytes` | | `16777216`（16 MiB） | 取值范围为 `65519` 到 `67108864`（64 MiB）。重启后生效。 |
+| `max_message_size_bytes` | | `16777216`（16 MiB） | 取值范围为 `65511` 到 `67108864`（64 MiB）。重启后生效。 |
 | `queue_budget` | `relay_bytes` | `0` | `0` 表示自动，否则为 4 MiB 到 8 GiB。重启后生效。 |
 | `queue_budget` | `worker_bytes` | `0` | `0` 表示自动，否则为 4 MiB 到 8 GiB。重启后生效。 |
 | `queue_budget` | `userevents_bytes` | `0` | `0` 表示自动，否则为约 32 MiB 到 8 GiB。重启后生效。 |
@@ -125,10 +129,11 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 每份额度最多为 8 GiB。在确定可用内存时，Hub 首先采用变量 `GOMEMLIMIT` 的值；如果没有该变量，则采用所在容器的内存限制；如果也没有容器限制，则采用机器的内存。Hub 每次启动时都会将各项额度写入日志。
 
-只有当[指标](#outbound-queue-pool-metrics)显示有必要时，才应更改这些值：
+只有当 [Hub 的日志](/docs/self-hosting/services/#check-status-and-logs)显示有必要时，才应更改这些值：
 
-- **`leapmux_sendq_pool_overcommits_total` 持续增加：**\ 连接数量超出了内存的承受能力。请提高该队列池的值。
-- **`leapmux_sendq_lane_sheds_total` 持续增加：**\ 某个程序产生输出的速度超过了客户端的读取速度，例如终端正在打印一个大文件。增加内存只能短暂缓解。
+- **出现大量包含 `"reason":"pool_pressure"` 的行：**\ 连接数量超出了内存的承受能力。如果消息以 `channel relay` 开头，请提高 `relay_bytes`；如果以 `worker connect stream` 开头，请提高 `worker_bytes`。
+- **出现大量包含 `userevents: shared queue memory is full` 或 `"limit":"bytes"` 的行：**\ 用于实时更新的内存太小。请提高 `userevents_bytes`。
+- **出现大量包含 `"reason":"over_budget"` 或 `"limit":"frames"` 的行：**\ 客户端读取数据的速度低于数据到达的速度，例如终端正在打印一个大文件时。增加内存只能短暂缓解。
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -144,12 +149,15 @@ leapmux daemon hub restart
 | 设置键 | 计数内容 | 计数对象 | 默认值 |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 使用错误密码的登录 | 客户端地址 | 15 分钟内 10 次 |
+| `rate_limit.captcha` | 被 reCAPTCHA v3 或 Turnstile 拒绝的人机验证 | 客户端地址 | 15 分钟内 20 次 |
 | `rate_limit.elevation` | 进行敏感操作前验证身份时失败的尝试 | 用户 | 15 分钟内 5 次 |
 | `rate_limit.email_change` | 会向新地址发送电子邮件的请求 | 用户 | 15 分钟内 6 次 |
 | `rate_limit.oauth_anonymous` | 未登录时向 OAuth 端点发送的请求 | 客户端地址 | 10 分钟内 600 次 |
 | `rate_limit.solo_password_setup` | 设置首个密码的尝试（仅限 `solo`） | 客户端地址 | 15 分钟内 10 次 |
+| `rate_limit.worker_registration` | 请求验证码以注册为 Worker 的机器 | 客户端地址 | 10 分钟内 30 次 |
+| `rate_limit.worker_approval` | 在 **Register Worker** 中输入的错误验证码 | 用户 | 15 分钟内 10 次 |
 
-以上每项设置都包含字段 `enabled`（`true` 或 `false`）、`max_attempts`（`1` 到 `1000`）和 `window_seconds`（`60` 到 `86400`）。输入正确的密码后，`rate_limit.login_anonymous` 的计数会归零。
+以上每项设置都包含字段 `enabled`（`true` 或 `false`）、`max_attempts`（`1` 到 `1000`）和 `window_seconds`（`60` 到 `86400`）。输入正确的密码后，`rate_limit.login_anonymous` 的计数只会扣除同一用户名的密码错误次数。
 
 如果 Hub 位于代理之后，在您设置 `trusted_proxy_ranges` 之前，所有用户的地址都是代理的地址。此时，他们共用同一个限额。
 
@@ -174,7 +182,7 @@ leapmux daemon hub restart
 | `captcha.turnstile` | `secret_key` | *（空）* | 机密信息 |
 
 - **ALTCHA** 是 LeapMux 的一部分，不会与任何其他服务器通信。它要求页面使用 HTTPS。因此，只有当 `public_url` 是其他机器可以访问的 HTTPS 地址，或者 `public_url` 为空且 `secure_cookies` 为 `true` 时，Hub 才会使用它。在其他所有情况下，Hub 会接受未经人机验证的登录，并在日志中写入一条警告。
-- **reCAPTCHA v3 和 Turnstile** 需要先设置站点密钥（site key）和机密密钥（secret），然后才能选择。对于每次尝试，Hub 都会先向 Google 或 Cloudflare 查询，然后才应用速率限制。因此，发起大量尝试的脚本可能会耗尽您在这些服务上的配额。
+- **reCAPTCHA v3 和 Turnstile** 需要先设置站点密钥（site key）和机密密钥（secret），然后才能选择。对于每次尝试，Hub 都会向 Google 或 Cloudflare 查询。如果所选的服务在 15 分钟内拒绝了来自同一地址的 20 次人机验证，那么在这 15 分钟结束之前，Hub 会直接拒绝来自该地址的所有后续尝试（包括人机验证正确的尝试），不再查询。因此，脚本无法耗尽您在这些服务上的配额。可以通过 `rate_limit.captcha` 更改此限制。
 
 ## Worker 配置 {#worker-configuration}
 
@@ -191,6 +199,7 @@ Hub 的地址不是选项，而是由 `leapmux daemon worker register` 保存。
 | `log_level` | `--log-level` | `info` | 服务器选项 | `debug`、`info`、`warn` 或 `error` |
 | `use_login_shell` | `--use-login-shell` | `true` | 是 | 在您的登录 shell 中启动每个智能体，使其获得该 shell 的环境。 |
 | `ssh_enabled` | `--ssh-enabled` | `true` | 始终开启 | 允许用户[通过此 Worker 使用 SSH](/docs/self-hosting/managing-workers/#control-ssh-connections) 连接其他机器。 |
+| `accept_worker_calls` | `--accept-worker-calls` | `true` | 是 | 允许您的其他 Worker 上的智能体和终端使用此 Worker。请参阅[拒绝您的其他 Worker 发来的命令](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。 |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 是 | [端到端加密](/docs/security/cryptography/)的模式。只有一种模式。 |
 
 `register --name` 以及在应用中重命名都会保存名称。此后，Worker 会忽略 `name`、`--name` 和 `LEAPMUX_WORKER_NAME`。
@@ -216,8 +225,8 @@ Hub 的地址不是选项，而是由 `leapmux daemon worker register` 保存。
 | `agent_startup_timeout` | `--agent-startup-timeout` | `5m` | Hub 设置 `timeouts` | 智能体启动的最长时间。`0` 表示使用默认值。 |
 | `api_timeout` | `--api-timeout` | `10s` | Hub 设置 `timeouts` | 等待智能体响应单个请求的最长时间。`0` 表示使用默认值。 |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | 是 | Worker 重启后同时启动的智能体数量。`0` 表示 4；如果 CPU 数量小于 4，则表示 CPU 数量。 |
-| `max_message_size` | `--max-message-size` | `0` | Hub 设置 `max_message_size_bytes` | 单条消息的最大字节数，取值范围为 `65519` 到 `67108864`。`0` 表示 16 MiB。以 Hub 和 Worker 中较小的值为准。 |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 是 | 一个通道可以同时分段接收的大型消息数量。`0` 表示 4。Hub 每次只发送一条，因此无需更改。 |
+| `max_message_size` | `--max-message-size` | `0` | Hub 设置 `max_message_size_bytes` | 单条消息的最大字节数，取值范围为 `65511` 到 `67108864`。`0` 表示 16 MiB。以 Hub 和 Worker 中较小的值为准。 |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 是 | 一个通道可以同时分段接收的大型消息数量。`0` 表示 4。LeapMux 每次只发送一条，因此无需更改。 |
 
 ### Worker 的 SQLite 选项 {#worker-sqlite-options}
 
@@ -296,81 +305,6 @@ Hub 会响应对以下路径的 `GET` 和 `HEAD` 请求，无需登录。
 | `/version` | Hub 的版本和构建信息，格式为 JSON | 升级后的检查 |
 
 [代理示例](/docs/self-hosting/reverse-proxy/)也会将这些路径开放到互联网。它们只显示 Hub 的状态和版本。
-
-## Prometheus 指标 {#prometheus-metrics}
-
-Hub 在 `/metrics` 提供指标。该路径无需登录，且无法关闭。请在 Hub 所在的机器上通过 `http://127.0.0.1:4327/metrics` 读取指标，并在[反向代理](/docs/self-hosting/reverse-proxy/)中阻止访问该路径。独立 Worker 不提供指标。
-
-### HTTP 和 RPC 指标 {#http-and-rpc-metrics}
-
-| 指标 | 类型 | 标签 | 含义 |
-| --- | --- | --- | --- |
-| `leapmux_http_requests_total` | Counter | `method`、`path`、`status` | 已处理的 HTTP 请求总数 |
-| `leapmux_http_request_duration_seconds` | Histogram | `method`、`path` | HTTP 请求的耗时 |
-| `leapmux_rpc_requests_total` | Counter | `service`、`method`、`code` | 已处理的 API 调用总数 |
-| `leapmux_rpc_request_duration_seconds` | Histogram | `service`、`method` | API 调用的耗时 |
-
-只有对于 API 调用（`/leapmux.v1.…`）、`/metrics`、`/livez` 和 `/readyz`，标签 `path` 才包含实际路径。对于其他所有路径，例如 `/ws/channel` 或 Web 应用的文件，其值为 `/static`。
-
-### 运行时和 WebSocket 活动指标 {#runtime-and-websocket-activity-metrics}
-
-| 指标 | 类型 | 标签 | 含义 |
-| --- | --- | --- | --- |
-| `leapmux_active_workers` | Gauge | — | 当前已连接的 Worker 数量 |
-| `leapmux_captcha_verifications_total` | Counter | `provider`、`result` | 已检查的人机验证次数。当 Hub 无法读取其设置时，`provider` 为 `unknown`。 |
-| `leapmux_active_agents` | Gauge | — | 在此版本中始终为 0。 |
-| `leapmux_active_terminals` | Gauge | — | 在此版本中始终为 0。 |
-| `leapmux_ws_connections_active` | Gauge | — | 在此版本中始终为 0。请使用 `leapmux_sendq_pool_members`。 |
-| `leapmux_ws_messages_total` | Counter | — | 在此版本中始终为 0。 |
-
-### 用户事件同步指标 {#user-event-sync-metrics}
-
-Web 应用的每个打开的窗口都有一个用于用户事件的连接。Hub 会先通过该连接发送账户的快照，然后发送每一项更改。
-
-| 指标 | 类型 | 标签 | 含义 |
-| --- | --- | --- | --- |
-| `leapmux_userevents_subscribe_total` | Counter | `mode`、`reason` | 尝试打开此类连接的次数 |
-| `leapmux_userevents_subscribe_duration_seconds` | Histogram | `mode` | 生成快照所需的时间 |
-| `leapmux_userevents_frames_dropped_total` | Counter | `phase`、`bound` | 连接无法接收的消息数量。Hub 会关闭该连接，客户端会重新连接。 |
-
-这些标签的取值如下：
-
-- **`mode` 和 `reason`：**
-  - `initial` 和 `ok`：Hub 已发送快照。
-  - `initial` 和 `error`：快照失败。
-  - `lightweight` 和 `no_state`：客户端未请求快照。
-  - `invalid` 和 `invalid`：Hub 在生成快照之前拒绝了该尝试。
-- **`phase`：**\ `bootstrap` 表示快照，`live` 表示之后的更改。
-- **`bound`：**\ 使消息无法发送的限制：
-  - `frames`：客户端过慢。
-  - `bytes`：各连接共用的内存池当时已满。
-  - `capacity`：消息大于整个内存池的容量。将 `userevents_bytes` 设为有效值即可避免这种情况。
-
-### 出站队列池指标 {#outbound-queue-pool-metrics}
-
-Hub 将慢速连接的数据保存在三个池中。标签 `pool` 的值为 `relay`、`worker` 或 `userevents`。请参阅[慢速连接的内存](#memory-for-slow-connections)。
-
-| 指标 | 类型 | 标签 | 含义 |
-| --- | --- | --- | --- |
-| `leapmux_sendq_pool_capacity_bytes` | Gauge | `pool` | 池的大小 |
-| `leapmux_sendq_pool_used_bytes` | Gauge | `pool` | 已使用的内存 |
-| `leapmux_sendq_pool_members` | Gauge | `pool` | 使用该池的连接数量 |
-| `leapmux_sendq_pool_evictions_total` | Counter | `pool` | Hub 为释放内存而关闭的连接数量 |
-| `leapmux_sendq_pool_overcommits_total` | Counter | `pool` | 在池已满的情况下，连接仍获得其最低额度的次数。如果该值持续增加，说明池太小。 |
-| `leapmux_sendq_lane_sheds_total` | Counter | `pool` | Hub 为释放内存而关闭的通道数量，这些通道所属的连接仍保持打开。客户端会重新打开通道。 |
-| `leapmux_sendq_giveups_total` | Counter | `pool`、`reason` | 因队列出错而被 Hub 关闭的连接数量 |
-
-`leapmux_sendq_giveups_total` 还有两类标签值：
-
-- **`reason`：**\ `stall`、`write_timeout` 或 `write_error` 表示连接过慢或已中断，`over_budget` 表示连接的待发送数据过多，`pool_pressure` 表示池已满。
-- **`pool="worker_client"`：**\ `solo` 和 `dev` 中 Worker 的队列，该 Worker 在 Hub 的进程中运行。
-
-### 连接与接入拒绝指标 {#connection-and-admission-refusal-metrics}
-
-| 指标 | 类型 | 标签 | 含义 |
-| --- | --- | --- | --- |
-| `leapmux_connections_refused_total` | Counter | `reason` | 被拒绝的连接数量：`too_many_connections` 表示达到用户的限制，`credential` 表示登录已过期或已被撤销。 |
-| `leapmux_worker_admissions_refused_total` | Counter | `stage` | 超出 `max_workers_per_user` 的 Worker 数量：`register` 表示在注册时被拒绝，`connect` 表示在连接时被拒绝。 |
 
 ## 相关页面 {#related}
 

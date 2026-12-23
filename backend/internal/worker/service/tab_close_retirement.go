@@ -327,6 +327,9 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		unlock()
 		return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementDeferred, nil
 	}
+	// A second close of a tab repeats the local steps and reports their outcome.
+	// It needs no proof, and it admits no teardown.
+	finishedBefore := false
 	if proofKind == requirePublicationRejection {
 		if row.State != creationRejected || !row.TeardownPending {
 			unlock()
@@ -342,7 +345,13 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 			unlock()
 			return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementExcluded, nil
 		}
-		if !preproved {
+		finishedBefore, err = svc.tabCloseFinished(attemptCtx, row)
+		if err != nil {
+			unlock()
+			slog.Warn("read tab resource before retirement", "tab_id", tabID, "error", err)
+			return teardownResult(teardownPending, "The Worker could not verify the tab's resource"), retirementRetry, nil
+		}
+		if !finishedBefore && !preproved {
 			proofs, err := svc.CheckTabRetirement(attemptCtx, []*leapmuxv1.TabIdent{tab})
 			if err != nil {
 				unlock()
@@ -399,12 +408,14 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		}
 	}
 	params := db.SetTabTeardownPendingParams{UserID: userID, WorkerID: svc.WorkerID, TabID: tabID, TabType: int64(tabType)}
-	if err := svc.reserveOrdinaryTabTeardown(attemptCtx, params, row); err != nil {
-		if browserUnlock != nil {
-			browserUnlock()
+	if !finishedBefore {
+		if err := svc.reserveOrdinaryTabTeardown(attemptCtx, params, row); err != nil {
+			if browserUnlock != nil {
+				browserUnlock()
+			}
+			unlock()
+			return teardownResult(teardownFailed, err.Error()), retirementRetry, nil
 		}
-		unlock()
-		return teardownResult(teardownFailed, err.Error()), retirementRetry, nil
 	}
 	cancelAttempt()
 	// The stop and the process join share one budget, so a stop of up to the
@@ -441,6 +452,9 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 	if result.GetTeardownState() != teardownConfirmed {
 		return result, retirementRetry, nil
 	}
+	if finishedBefore {
+		return result, retirementComplete, nil
+	}
 	// The worktree removal of a REMOVE close ran inside the switch, on bgCtx and
 	// under no limit. The last two steps get a new attempt of their own, so a
 	// slow removal cannot expire them.
@@ -466,6 +480,24 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		return result, retirementRetry, nil
 	}
 	return result, retirementComplete, nil
+}
+
+// tabCloseFinished reports whether the Worker finished the close of the tab that
+// row records: no teardown is pending, and the resource of the tab is gone.
+//
+// The Hub can delete the publication receipt of such a tab at any time (see
+// WorkerTabInventory). A teardown that a second close admits would then wait
+// for a proof that never comes.
+func (svc *Service) tabCloseFinished(ctx context.Context, row db.TabCreation) (bool, error) {
+	if row.TeardownPending || (row.State != creationCommitted && row.State != creationCanceled) {
+		return false, nil
+	}
+	owner, ok := userid.New(row.UserID)
+	if !ok {
+		return false, errCreationOwnerMissing
+	}
+	present, err := tabResourcePresent(ctx, svc.Queries, owner, leapmuxv1.TabType(row.TabType), row.TabID)
+	return err == nil && !present, err
 }
 
 // reserveOrdinaryTabTeardown prevents a proved retirement from racing a second
@@ -603,12 +635,10 @@ func (svc *Service) closeRetiredTabs(ctx context.Context, userID string, tabs []
 		if results[i] != nil {
 			continue
 		}
-		if !proved[tabTypeIDKey{tabType: tab.GetTabType(), tabID: tab.GetTabId()}] {
-			results[i] = teardownResult(teardownPending, "The Hub has not confirmed this tab's retirement")
-			continue
-		}
 		g.Go(func() error {
-			res, _ := svc.closeRetiredTabWithPreproof(ctx, validatedOwner, tab, keepWorktreeChoice, nil, requireHubRetirement, true)
+			// A tab without a proof can still be one whose close finished before.
+			preproved := proved[tabTypeIDKey{tabType: tab.GetTabType(), tabID: tab.GetTabId()}]
+			res, _ := svc.closeRetiredTabWithPreproof(ctx, validatedOwner, tab, keepWorktreeChoice, nil, requireHubRetirement, preproved)
 			results[i] = res
 			return nil
 		})

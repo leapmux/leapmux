@@ -1,13 +1,10 @@
 import type { Component } from 'solid-js'
 import type { LocalBusyWork } from '~/api/platformBridge'
-import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
-import { createMemo, For } from 'solid-js'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
-import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
-import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
+import { countBusyTabs, LocalBusyWorkList } from '~/components/desktop/LocalBusyWorkList'
 import { pluralize } from '~/lib/plural'
 
-export type LocalStopIntent = 'quit' | 'switch-mode' | 'stop-worker' | 'logout'
+export type LocalStopIntent = 'quit' | 'switch-mode' | 'stop-worker'
 
 export interface LocalStopConfirmDialogProps {
   intent: LocalStopIntent
@@ -16,38 +13,7 @@ export interface LocalStopConfirmDialogProps {
   onCancel: () => void
 }
 
-interface BusyTabEntry {
-  title: string
-  reason: TabBusyReason
-}
-
 export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (props) => {
-  const items = createMemo<BusyTabEntry[]>(() => {
-    const out: BusyTabEntry[] = []
-    for (const agent of props.busyWork.agents) {
-      out.push({
-        title: agent.title || 'Agent',
-        reason: {
-          kind: 'agent-work',
-          activeBackgroundTasks: agent.activeBackgroundTasks,
-          activeChildAgents: agent.activeChildAgents,
-        },
-      })
-    }
-    for (const terminal of props.busyWork.terminals) {
-      out.push({
-        title: terminal.title || 'Terminal',
-        reason: {
-          kind: 'terminal-processes',
-          processes: terminal.processes,
-          totalCount: terminal.totalCount,
-        },
-      })
-    }
-    return out
-  })
-
-  const totalTabs = () => items().length
   const title = () => {
     switch (props.intent) {
       case 'quit':
@@ -56,8 +22,6 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
         return 'Switch Mode'
       case 'stop-worker':
         return 'Stop Local Worker'
-      case 'logout':
-        return 'Sign Out'
     }
   }
   const confirmLabel = () => {
@@ -68,12 +32,10 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
         return 'Switch Mode Anyway'
       case 'stop-worker':
         return 'Stop Local Worker Anyway'
-      case 'logout':
-        return 'Sign Out Anyway'
     }
   }
   const lead = () => {
-    const count = pluralize(totalTabs(), 'tab')
+    const count = pluralize(countBusyTabs(props.busyWork), 'tab')
     switch (props.intent) {
       case 'quit':
         return `Quitting stops work in ${count}:`
@@ -81,8 +43,6 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
         return `Switching mode stops work in ${count}:`
       case 'stop-worker':
         return `Stopping the local Worker stops work in ${count}:`
-      case 'logout':
-        return `Signing out stops work in ${count}:`
     }
   }
 
@@ -98,16 +58,7 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
       onCancel={() => props.onCancel()}
     >
       <p>{lead()}</p>
-      <div class={busyGroupList} data-testid="local-stop-busy-list">
-        <For each={items()}>
-          {item => (
-            <div>
-              <strong>{item.title}</strong>
-              <TabBusyDetails reason={item.reason} action={props.intent} />
-            </div>
-          )}
-        </For>
-      </div>
+      <LocalBusyWorkList busyWork={props.busyWork} action={props.intent} />
     </ConfirmDialog>
   )
 }

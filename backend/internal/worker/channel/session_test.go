@@ -192,9 +192,9 @@ func TestHandleMessage_ClosesTheChannelOnAChangedEnvelope(t *testing.T) {
 		change        func(*leapmuxv1.ChannelMessage)
 	}{
 		{
-			name: "correlation id",
+			name: "a complete message becomes a last chunk",
 			change: func(msg *leapmuxv1.ChannelMessage) {
-				msg.CorrelationId = 8
+				msg.Flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
 			},
 		},
 		{
@@ -205,7 +205,7 @@ func TestHandleMessage_ClosesTheChannelOnAChangedEnvelope(t *testing.T) {
 			},
 		},
 		{
-			name: "a final frame gains MORE",
+			name: "a complete message gains MORE",
 			change: func(msg *leapmuxv1.ChannelMessage) {
 				msg.Flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE
 			},
@@ -540,11 +540,18 @@ func sendRequest(t *testing.T, initiatorSession *noiseutil.Session, channelID st
 // decryptInnerResponse decrypts and unwraps a response from the sender.
 func decryptInnerResponse(t *testing.T, initiatorSession *noiseutil.Session, msg *leapmuxv1.ConnectRequest) *leapmuxv1.InnerRpcResponse {
 	t.Helper()
+	_, response := decryptInnerReply(t, initiatorSession, msg)
+	return response
+}
+
+// decryptInnerReply is decryptInnerResponse with the correlation id of the frame.
+func decryptInnerReply(t *testing.T, initiatorSession *noiseutil.Session, msg *leapmuxv1.ConnectRequest) (uint64, *leapmuxv1.InnerRpcResponse) {
+	t.Helper()
 
 	chMsg := msg.GetChannelMessageResp()
 	require.NotNil(t, chMsg)
 
-	respPlaintext, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
+	correlationID, respPlaintext, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
 	require.NoError(t, err)
 
 	var envelope leapmuxv1.InnerMessage
@@ -553,7 +560,7 @@ func decryptInnerResponse(t *testing.T, initiatorSession *noiseutil.Session, msg
 	resp, ok := envelope.GetKind().(*leapmuxv1.InnerMessage_Response)
 	require.True(t, ok, "expected InnerMessage_Response, got %T", envelope.GetKind())
 
-	return resp.Response
+	return correlationID, resp.Response
 }
 
 func TestHandleOpen_Success(t *testing.T) {
@@ -667,6 +674,43 @@ func TestHandleOpenAttemptCannotPublishAfterCloseOrCancelASuccessor(t *testing.T
 	mgr.CancelOpen(successor)
 }
 
+// A Worker whose owner turned accept_worker_calls off refuses the channels of the
+// owner's other Workers, and no other channel.
+func TestHandleOpen_RefusesRelaysWhenTurnedOff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		relay   func(workerID string) string
+		refuse  bool
+		refused bool
+	}{
+		{name: "another Worker", relay: func(string) string { return "another-worker" }, refuse: true, refused: true},
+		{name: "another Worker while the setting is on", relay: func(string) string { return "another-worker" }},
+		{name: "the user", relay: func(string) string { return "" }, refuse: true},
+		{name: "this Worker itself", relay: func(workerID string) string { return workerID }, refuse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mgr, ck, _ := setupTestManager(t)
+			mgr.SetRefuseRelays(tc.refuse)
+			_, msg1, err := startTestHandshake(t, ck)
+			require.NoError(t, err)
+			resp := mgr.HandleOpen(&leapmuxv1.ChannelOpenRequest{
+				ChannelId: "ch-1", UserId: "user-1", HandshakePayload: msg1, GrantedScopes: testChannelGrant,
+				MaxMessageSize: uint64(contracts.MaxMessageSize), RelayWorkerId: tc.relay(mgr.workerID),
+			})
+			if tc.refused {
+				assert.Equal(t, leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED, resp.GetErrorCode())
+				assert.Contains(t, resp.GetError(), "accept_worker_calls")
+				assert.Empty(t, mgr.sessions)
+				return
+			}
+			assert.Empty(t, resp.GetError())
+			assert.Len(t, mgr.sessions, 1)
+		})
+	}
+}
+
 // The Hub establishes channel identity and names it in the open request, so an
 // empty user id means the Hub failed to say who the caller is -- not that the
 // caller is anonymous. Installing the session anyway would run every
@@ -754,8 +798,8 @@ func TestHandleMessage_DispatchAndResponse(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	require.Greater(t, len(msgs), msgsBefore)
 
-	innerResp := decryptInnerResponse(t, initiatorSession, msgs[len(msgs)-1])
-	assert.Equal(t, uint64(42), msgs[len(msgs)-1].GetChannelMessageResp().GetCorrelationId())
+	correlationID, innerResp := decryptInnerReply(t, initiatorSession, msgs[len(msgs)-1])
+	assert.Equal(t, uint64(42), correlationID)
 	assert.Equal(t, []byte("hello"), innerResp.GetPayload())
 	assert.Nil(t, innerResp.GetError())
 }
@@ -909,9 +953,9 @@ func TestHandleMessage_CorrelationIdSurvivesAbove32Bits(t *testing.T) {
 
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	require.Greater(t, len(msgs), msgsBefore)
-	assert.Equal(t, wideID, msgs[len(msgs)-1].GetChannelMessageResp().GetCorrelationId(),
-		"the reply must carry the id it was sent with, not a truncated one")
-	assert.Equal(t, []byte("hello"), decryptInnerResponse(t, session, msgs[len(msgs)-1]).GetPayload())
+	correlationID, reply := decryptInnerReply(t, session, msgs[len(msgs)-1])
+	assert.Equal(t, wideID, correlationID, "the reply must carry the id it was sent with, not a truncated one")
+	assert.Equal(t, []byte("hello"), reply.GetPayload())
 }
 
 func TestHandleClose(t *testing.T) {
@@ -1002,10 +1046,10 @@ func TestHandleClose_WipesTransportKeysDuringAWrite(t *testing.T) {
 		t.Fatal("closing a session waited for its writer")
 	}
 
-	_, err = sess.Session.Encrypt(nil, []byte("after close"))
+	_, err = sess.Session.Encrypt(nil, nil, []byte("after close"))
 	assert.ErrorContains(t, err, "destroyed")
 	assert.True(t, IsTransportTeardown(fmt.Errorf("encrypt inner message: %w", err)))
-	ciphertext, err := initiator.Encrypt(nil, []byte("before close"))
+	ciphertext, err := initiator.Encrypt(nil, nil, []byte("before close"))
 	require.NoError(t, err)
 	_, err = sess.Session.Decrypt(nil, ciphertext)
 	assert.ErrorContains(t, err, "destroyed")
@@ -1233,13 +1277,13 @@ func TestMultipleChannels(t *testing.T) {
 }
 
 // decryptChannelMessage decrypts a ConnectRequest's ChannelMessage ciphertext.
-func decryptChannelMessage(t *testing.T, session *noiseutil.Session, msg *leapmuxv1.ConnectRequest) ([]byte, *leapmuxv1.ChannelMessage) {
+func decryptChannelMessage(t *testing.T, session *noiseutil.Session, msg *leapmuxv1.ConnectRequest) (uint64, []byte) {
 	t.Helper()
 	chMsg := msg.GetChannelMessageResp()
 	require.NotNil(t, chMsg)
-	pt, err := channelwire.OpenChannelMessage(session, chMsg)
+	correlationID, pt, err := channelwire.OpenChannelMessage(session, chMsg)
 	require.NoError(t, err)
-	return pt, chMsg
+	return correlationID, pt
 }
 
 func TestSendEncrypted_SingleChunk(t *testing.T) {
@@ -1298,7 +1342,7 @@ func TestSender_SealsEachChunkWithItsOwnEnvelope(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 2)
 	chunkMsgs := msgs[msgsBefore:]
 
-	// First chunk(s) should have Flags=MORE, last should have UNSPECIFIED.
+	// First chunk(s) should have Flags=MORE, last should have LAST.
 	for i, m := range chunkMsgs {
 		chMsg := m.GetChannelMessageResp()
 		require.NotNil(t, chMsg, "chunk %d: expected ChannelMessage", i)
@@ -1306,16 +1350,16 @@ func TestSender_SealsEachChunkWithItsOwnEnvelope(t *testing.T) {
 			assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, chMsg.GetFlags(),
 				"chunk %d: expected MORE flag", i)
 		} else {
-			assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, chMsg.GetFlags(),
-				"last chunk: expected UNSPECIFIED flag")
+			assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST, chMsg.GetFlags(),
+				"last chunk: expected LAST flag")
 		}
-		assert.Equal(t, uint64(1), chMsg.GetCorrelationId())
 	}
 
 	// Decrypt and concatenate all chunks.
 	var fullPlaintext []byte
 	for _, m := range chunkMsgs {
-		pt, _ := decryptChannelMessage(t, session, m)
+		correlationID, pt := decryptChannelMessage(t, session, m)
+		assert.Equal(t, uint64(1), correlationID)
 		fullPlaintext = append(fullPlaintext, pt...)
 	}
 
@@ -1605,10 +1649,10 @@ func TestReassembly_ErrorResponseContent(t *testing.T) {
 
 	chMsg := lastMsg.GetChannelMessageResp()
 	require.NotNil(t, chMsg)
-	assert.Equal(t, uint64(42), chMsg.GetCorrelationId())
 	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, chMsg.GetFlags())
 
-	resp := decryptInnerResponse(t, session, lastMsg)
+	correlationID, resp := decryptInnerReply(t, session, lastMsg)
+	assert.Equal(t, uint64(42), correlationID)
 	assert.NotNil(t, resp.GetError())
 	assert.Equal(t, int32(8), resp.GetError().GetCode()) // RESOURCE_EXHAUSTED
 	assert.Contains(t, resp.GetError().GetMessage(), "120 bytes exceeds 100 byte limit")
@@ -1696,9 +1740,8 @@ func TestHandleMessage_decryptFailureClosesChannel(t *testing.T) {
 
 	// Send a message with corrupted ciphertext.
 	mgr.HandleMessage(&leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-decrypt-fail",
-		Ciphertext:    []byte("this-is-not-valid-ciphertext"),
-		CorrelationId: 42,
+		ChannelId:  "ch-decrypt-fail",
+		Ciphertext: []byte("this-is-not-valid-ciphertext"),
 	})
 
 	// Verify a CLOSE notification was sent to the frontend.
@@ -2208,22 +2251,21 @@ func TestChannelSenderSmallResponseOvertakesMultiChunk(t *testing.T) {
 	got := append([]*leapmuxv1.ChannelMessage(nil), frames...)
 	mu.Unlock()
 	require.GreaterOrEqual(t, len(got), 3)
-	assert.Equal(t, uint64(1), got[0].GetCorrelationId())
 	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE, got[0].GetFlags())
-	assert.Equal(t, uint64(2), got[1].GetCorrelationId(),
-		"the small response must land between the big message's chunks")
 	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, got[1].GetFlags())
-	assert.Equal(t, uint64(1), got[2].GetCorrelationId())
 
 	// Peer decryptability in arrival order.
+	var order []uint64
 	for _, fr := range got {
-		_, err := channelwire.OpenChannelMessage(initiatorSession, fr)
+		correlationID, _, err := channelwire.OpenChannelMessage(initiatorSession, fr)
 		require.NoError(t, err, "peer must decrypt every frame in arrival order")
+		order = append(order, correlationID)
 	}
+	assert.Equal(t, []uint64{1, 2, 1}, order[:3], "the small response must land between the big message's chunks")
 }
 
-// Two concurrent multi-chunk sends must never overlap their MORE runs: the
-// Hub's chunk tracker admits at most one in-flight chunked sequence.
+// Two concurrent multi-chunk sends must never overlap their MORE runs: the Hub
+// cannot tell two chunked messages apart, so it counts their chunks as one message.
 func TestChannelSenderConcurrentMultiChunkNeverOverlapMORERuns(t *testing.T) {
 	t.Parallel()
 
@@ -2450,9 +2492,8 @@ func TestHandleMessage_DecryptFailureCLOSEBeforeHandleClose(t *testing.T) {
 	_ = performHandshake(t, mgr, ck, channelID, "user-1")
 
 	mgr.HandleMessage(&leapmuxv1.ChannelMessage{
-		ChannelId:     channelID,
-		Ciphertext:    []byte("not-valid-ciphertext"),
-		CorrelationId: 1,
+		ChannelId:  channelID,
+		Ciphertext: []byte("not-valid-ciphertext"),
 	})
 
 	mu.Lock()
@@ -2482,7 +2523,7 @@ func TestHandleMessage_RekeyPostQuantumRoundTrip(t *testing.T) {
 	mgr.HandleMessage(frame)
 	messages := sender.waitForMessages(1)
 	ackFrame := messages[0].GetChannelMessageResp()
-	plaintext, err := channelwire.OpenChannelMessage(initiator, ackFrame)
+	_, plaintext, err := channelwire.OpenChannelMessage(initiator, ackFrame)
 	require.NoError(t, err)
 	var ackEnvelope leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plaintext, &ackEnvelope))
@@ -2529,7 +2570,7 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 		t.Helper()
 		chMsg := msg.GetChannelMessageResp()
 		require.NotNil(t, chMsg)
-		pt, err := channelwire.OpenChannelMessage(initiator, chMsg)
+		_, pt, err := channelwire.OpenChannelMessage(initiator, chMsg)
 		require.NoError(t, err)
 		var envelope leapmuxv1.InnerMessage
 		require.NoError(t, proto.Unmarshal(pt, &envelope))
@@ -2737,7 +2778,7 @@ func TestHandleMessage_RekeySoftNonceBypassesMinInterval(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
-	plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
+	_, plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
 	require.NoError(t, err)
 	var resp leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plain, &resp))
@@ -2779,7 +2820,7 @@ func TestHandleMessage_RekeySendSoftNonceViaPeek(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
-	plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
+	_, plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
 	require.NoError(t, err)
 	var resp leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plain, &resp))
@@ -2854,7 +2895,7 @@ func TestHandleMessage_RekeySendHoldsFrameAcrossAck(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
-	plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
+	_, plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
 	require.NoError(t, err)
 	var resp leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plain, &resp))
@@ -2906,7 +2947,7 @@ func TestHandleMessage_RekeyUnderLoad(t *testing.T) {
 	msgs := sender.waitForMessages(msgsBefore + 1)
 	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
-	plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
+	_, plain, err := channelwire.OpenChannelMessage(initiator, chMsg)
 	require.NoError(t, err)
 	var resp leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plain, &resp))
@@ -3011,9 +3052,9 @@ func TestHandleMessage_StreamRequestWithNoActionFailsTheStream(t *testing.T) {
 	require.Eventually(t, func() bool { return len(sender.messages()) > 0 }, 30*time.Second, 10*time.Millisecond)
 	first := sender.messages()[0].GetChannelMessageResp()
 	require.NotNil(t, first)
-	assert.Equal(t, uint64(7), first.GetCorrelationId(), "the error answers the stream's correlation id")
-	plaintext, err := channelwire.OpenChannelMessage(initiatorSession, first)
+	correlationID, plaintext, err := channelwire.OpenChannelMessage(initiatorSession, first)
 	require.NoError(t, err)
+	assert.Equal(t, uint64(7), correlationID, "the error answers the stream's correlation id")
 	var envelope leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(plaintext, &envelope))
 	streamErr := envelope.GetStream().GetError()

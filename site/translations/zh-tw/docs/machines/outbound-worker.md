@@ -3,7 +3,7 @@ title: "新增無法透過 SSH 存取的機器"
 description: "在位於防火牆後方的機器、Windows 機器或全天候運作的伺服器上執行代理程式：向您的 Hub 註冊機器，並在該機器上啟動 LeapMux。"
 type: docs
 weight: 5
-source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
+source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
 ---
 
 您可以新增無法使用 `ssh` 連線的機器，例如辦公室的工作站或 Windows 電腦。您需要在該機器上安裝 LeapMux，然後由機器自行連線至您的 Hub。您不需要在該機器上開放任何連接埠。
@@ -45,21 +45,33 @@ curl -sI https://hub.example.com/
 
 在 LeapMux 中，按一下左側邊欄 **Workers** 區段中的 **+**，**Register Worker** 就會開啟。輸入 **Worker name**，例如 `gpu-box`。若為 Windows，請選取 **PowerShell**。
 
-{{< screenshot src="register-worker-dialog" alt="Register Worker 對話方塊，包含 Worker name 欄位、POSIX 與 PowerShell 的選項，以及用於註冊 Worker 與啟動 Worker 的命令各一個" caption="對話方塊會顯示要在新機器上執行的兩個命令。" >}}
+{{< screenshot src="register-worker-dialog" alt="Register Worker 對話方塊，包含 Worker name 欄位、POSIX 與 PowerShell 的選項、用於註冊機器的命令、用於輸入該命令所顯示代碼的欄位，以及用於啟動 Worker 的命令" caption="對話方塊會顯示設定新機器的 3 個步驟。" >}}
 
-在完成最後一個步驟之前，請讓對話方塊保持開啟。第一個命令包含註冊金鑰，該金鑰只能使用一次，有效期間為 5 分鐘。對話方塊開啟期間會延長此時間。關閉對話方塊之後，金鑰就會失效。
+第一個命令不包含任何機密資訊，因此您可以用任何方式將該命令傳送至該機器。
 
-### 註冊機器 {#register-the-machine}
+### 在機器上執行命令 {#run-the-command-on-the-machine}
 
 複製第一個命令，並在新機器上執行。PowerShell 的命令比較長。若為其他 shell，命令如下所示：
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'gpu-box'
 ```
 
 在 Solo 模式中，請檢查 `--hub` 後面的位址。如果其中包含 `127.0.0.1` 或 `localhost`，請替換為您電腦的網路位址，例如 `http://192.168.1.20:4327`。
 
-Hub 認得該機器後，命令會輸出 `Worker registered.`。如果無法連線至 Hub，命令會持續重試，最長 5 分鐘。
+命令會輸出一個位址與一組 6 個字元的代碼，然後等待核准。如果無法連線至 Hub，命令會持續重試，最長 5 分鐘。
+
+### 核准代碼 {#approve-the-code}
+
+在對話方塊中輸入代碼，或在您已登入的瀏覽器中開啟該位址。LeapMux 會顯示機器的 IP 位址與提出要求的時間。確認這些資訊與您的機器相符，然後按一下 **Approve**。LeapMux 可能會先要求您[證明身分](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
+
+{{< callout type="warning" >}}
+請只核准您自己執行的命令。絕不可核准其他人傳送給您的代碼。核准後，該機器會成為您的 Worker，並且可以存取您的工作空間與您的其他機器。
+{{< /callout >}}
+
+命令接著會輸出 `Approved by` 與您的使用者名稱，以及 `Worker registered.`。如果顯示的是其他使用者名稱，表示該使用者現在擁有此 Worker。請在該機器上執行 `leapmux daemon worker deregister`，且請勿啟動此 Worker。
+
+代碼的有效期間為 {{< duration registration-code-ttl >}}。如果 Hub 能夠傳送電子郵件，且您的地址已通過驗證，每當有新的 Worker 註冊時，Hub 也會寄信通知您。
 
 ### 在機器上啟動 LeapMux {#start-leapmux-on-the-machine}
 
@@ -94,33 +106,33 @@ LeapMux 中的對話方塊現在會顯示「gpu-box is online」。按一下 **C
 
 ## 從命令列操作 {#from-the-command-line}
 
-您也可以在自己電腦的 shell 中建立金鑰。請登入一次，然後建立金鑰。在 Solo 模式中，請省略第一個命令：
+您也可以不使用對話方塊。在新機器上執行上述步驟中的兩個命令，並開啟第一個命令輸出的位址。
+
+接著從您自己的電腦檢查連線，並啟動代理程式。請將資料夾替換為新機器上的儲存庫。如果您有多個工作空間，請加上 `--workspace <title>`。在 Solo 模式中，請省略第一個命令：
 
 ```bash
 leapmux auth login --hub https://hub.example.com
-leapmux worker key create
-```
-
-使用此金鑰，在新機器上執行上述步驟中的兩個命令。接著檢查連線，並啟動代理程式。請將資料夾替換為新機器上的儲存庫。如果您有多個工作空間，請加上 `--workspace <title>`：
-
-```bash
 leapmux worker ping name:gpu-box
 leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-project \
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-若要準備多台機器，請參閱[透過指令碼註冊](/docs/self-hosting/managing-workers/#register-from-a-script)。
+若要準備多台機器，而不必逐一核准，請參閱[透過指令碼註冊](/docs/self-hosting/managing-workers/#register-from-a-script)。
 
 ## 如果發生問題 {#if-something-goes-wrong}
 
 ### 註冊失敗時 {#when-registration-fails}
 
-如果第一個命令在輸出結果之前停止，例如在按下 `Ctrl+C` 或網路故障之後，請再次執行。使用相同的命令即可，使用含有新金鑰的命令也可以。如果 Hub 已經註冊該機器，LeapMux 會完成該次註冊，而不會使用新金鑰。
+如果第一個命令在輸出結果之前停止，例如在按下 `Ctrl+C` 或網路故障之後，請再次執行。如果 Hub 已經註冊該機器，LeapMux 會完成該次註冊。否則，命令會顯示新的代碼。
 
 | 訊息內容 | 原因 | 處理方式 |
 | --- | --- | --- |
-| 「registration key invalid or already consumed」 | 金鑰已有人使用、金鑰已過期，或對話方塊已關閉。 | 再次開啟對話方塊，並執行新的命令。 |
-| 「a pending registration for Hub … exists」 | 先前對另一個 Hub 的註冊嘗試沒有完成。 | 若要捨棄該次註冊，請刪除訊息中顯示的檔案，然後再次執行命令。若要完成該次註冊，請以另一個 Hub 的位址與金鑰執行命令。 |
+| 「no machine waits with this code」（在對話方塊中） | 代碼輸入錯誤，或代碼已過期。 | 檢查代碼，或再次執行命令。 |
+| 「A machine at an unknown address asked」（在對話方塊中） | Hub 位於反向代理後方，無法讀取該機器的位址。 | 確認提出要求的時間與您執行命令的時間相符，並且只核准您自己執行的命令。管理員可以修正[代理伺服器的標頭](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。 |
+| 「This LeapMux Hub has no owner yet」 | Hub 還沒有管理員，或在 Solo 模式中還沒有密碼。在設定完成之前，Hub 只會在訊息列出的位址上回應。 | 執行訊息列出的其中一項操作，然後再次執行命令。 |
+| 「nobody approved the registration before its code expired」 | 代碼的有效期間為 {{< duration registration-code-ttl >}}。 | 再次執行命令，並核准新的代碼。 |
+| 「registration key invalid or already consumed」 | 註冊金鑰僅供指令碼使用，只能使用一次，有效期間為 {{< duration registration-key-ttl >}}。 | 建立新的金鑰，並使用該金鑰執行命令。 |
+| 「a pending registration for Hub … exists」 | 先前對另一個 Hub 的註冊嘗試沒有完成。 | 若要捨棄該次註冊，請刪除訊息中顯示的檔案，然後再次執行命令。若要完成該次註冊，請以另一個 Hub 的位址執行命令。 |
 | 「this worker is already registered」 | 該機器已經註冊。 | 在該機器上啟動 LeapMux，或[重新註冊](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)。 |
 | 「this account already has … workers registered」 | 您已達到 Hub 的上限。 | [移除舊機器](/docs/machines/workers/#remove-a-machine)，或請管理員提高[上限](/docs/self-hosting/configuration/#limits-for-each-user)。 |
 

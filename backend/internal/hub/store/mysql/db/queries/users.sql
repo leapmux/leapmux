@@ -246,10 +246,6 @@ SET pending_email_expires_at = CASE
     updated_at = NOW(3)
 WHERE id = ? AND pending_email_token IS NOT NULL;
 
--- name: ClearCompetingPendingEmails :exec
-UPDATE users SET pending_email = '', pending_email_token = NULL, pending_email_expires_at = NULL, pending_email_unblocked_at = NULL, pending_email_updated_at = NULL, pending_email_attempts = 0, updated_at = NOW(3)
-WHERE pending_email = ? AND id != ?;
-
 -- name: ClearStalePendingEmails :execresult
 -- The second branch reaps a codeless row: a send the relay refused leaves the
 -- ADDRESS with no token and no expiry (ClearPendingEmailCode), so the

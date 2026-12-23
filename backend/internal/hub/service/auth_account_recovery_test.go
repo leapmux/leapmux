@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -78,7 +79,7 @@ func setupAccountRecoveryAuthServiceFull(t *testing.T, sender mail.Sender, confi
 		Renderer:         mail.Renderer{BaseURL: func() string { return "https://hub.example.com" }},
 		WebAuthnSessions: sessions,
 	})
-	connectServer := connect.NewServer(interceptor)
+	connectServer := connect.NewServer(interceptor, joinRecoveryMail(authSvc))
 	leapmuxv1connect.RegisterAuthServiceHandler(connectServer, authSvc)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	server := httptest.NewServer(mux)
@@ -86,6 +87,18 @@ func setupAccountRecoveryAuthServiceFull(t *testing.T, sender mail.Sender, confi
 
 	client := leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL, connecthttp.WithReadMaxBytes(0))))
 	return client, st, authSvc, sessions
+}
+
+// joinRecoveryMail makes a recovery request wait for the email that it started, so a
+// test can read the sender and the row right after the call.
+func joinRecoveryMail(authSvc *service.AuthService) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			err := next(ctx, spec, stream)
+			authSvc.WaitRecoveryMail(time.Minute, "")
+			return err
+		}
+	}
 }
 
 func extractAccountRecoveryToken(body string) string {
@@ -313,7 +326,7 @@ func TestCompleteAccountRecoveryPassword_Success_WipesPasskeysAndSessions(t *tes
 	now := time.Now().UTC()
 	require.NoError(t, sessions.Create(hubwebauthn.CeremonySession{
 		ID:                 ceremonyID,
-		Kind:               hubwebauthn.KindLogin,
+		Kind:               hubwebauthn.KindElevation,
 		UserID:             uid,
 		UserAuthGeneration: 0,
 		SessionData:        &gowebauthn.SessionData{Challenge: "dummy-ceremony"},
@@ -861,4 +874,40 @@ func TestSoloRefusesEveryPathThatCanClearAPassword(t *testing.T) {
 	assert.True(t, password.IsUsable(user.PasswordHash),
 		"no refused verb may have cleared the password on its way out")
 	assert.NotEqual(t, password.PlaceholderHash, user.PasswordHash)
+}
+
+// silentRelay accepts a connection and never answers, so a send ends with its context.
+type silentRelay struct{}
+
+func (silentRelay) Send(ctx context.Context, _ mail.Message) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Only an address with an account causes an email, so an answer that waits for the relay
+// tells a stranger which addresses have an account.
+func TestRequestAccountRecovery_AnswersBeforeTheRelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := hubtestutil.OpenTestStore(t)
+		authSvc := newInitializedAuthService(t, service.AuthServiceDeps{
+			SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Config: testConfig(),
+			Settings: servicetest.NewSettingsManager(t, st), Mail: silentRelay{},
+			Lifecycle: auth.NewCredentialLifecycleEffects(nil, nil, nil),
+		})
+		userID := id.Generate()
+		require.NoError(t, st.Users().Create(t.Context(), store.CreateUserParams{
+			ID: userID, Username: "known", PasswordHash: password.PlaceholderHash, Email: "known@example.com", EmailVerified: true,
+		}))
+
+		start := time.Now()
+		_, err := authSvc.RequestAccountRecovery(t.Context(), &leapmuxv1.RequestAccountRecoveryRequest{Identifier: "known@example.com"})
+		require.NoError(t, err)
+		assert.Zero(t, time.Since(start))
+
+		// The send ends early enough to clear the token of the link that nobody got.
+		require.True(t, authSvc.WaitRecoveryMail(service.BackgroundMailJoinTimeout, ""))
+		row, err := st.Users().GetByID(t.Context(), userID)
+		require.NoError(t, err)
+		assert.Empty(t, row.PendingRecoveryToken)
+	})
 }

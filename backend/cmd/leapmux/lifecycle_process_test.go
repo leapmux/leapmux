@@ -490,21 +490,16 @@ func TestConfigurationMetadataAndInvalidFlagsDoNotMutate(t *testing.T) {
 	}
 }
 
-func TestWorkerRunRefusesRegistrationFlags(t *testing.T) {
+func TestWorkerRunRefusesTheRegistrationHub(t *testing.T) {
 	t.Parallel()
-	for _, flag := range []string{"--hub", "--registration-key"} {
-		t.Run(flag, func(t *testing.T) {
-			t.Parallel()
-			cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
-			// A database obstruction makes the old accepting path exit,
-			// while the corrected parser must refuse before reaching it.
-			require.NoError(t, os.Mkdir(filepath.Join(cfg.DataDir, "worker.db"), 0o700))
-			result := invokeLifecycleCLI(t, t.TempDir(), "worker", "run", "--data-dir", cfg.DataDir, flag, "registration-only")
-			require.Equal(t, cli.ExitUsage, result.exitCode)
-			assert.Contains(t, result.stderr, "belongs to `leapmux daemon worker register`")
-			assert.NoFileExists(t, lifecycle.PathsOf(mustCanonicalDir(t, cfg.DataDir)).RuntimeRecord)
-		})
-	}
+	cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
+	// A database obstruction makes the old accepting path exit,
+	// while the corrected parser must refuse before reaching it.
+	require.NoError(t, os.Mkdir(filepath.Join(cfg.DataDir, "worker.db"), 0o700))
+	result := invokeLifecycleCLI(t, t.TempDir(), "worker", "run", "--data-dir", cfg.DataDir, "--hub", "registration-only")
+	require.Equal(t, cli.ExitUsage, result.exitCode)
+	assert.Contains(t, result.stderr, "belongs to `leapmux daemon worker register`")
+	assert.NoFileExists(t, lifecycle.PathsOf(mustCanonicalDir(t, cfg.DataDir)).RuntimeRecord)
 }
 
 func TestStoppedStatusPrintsJSON(t *testing.T) {

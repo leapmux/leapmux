@@ -94,3 +94,29 @@ func TestDeleteDropsOneEntry(t *testing.T) {
 	assert.Nil(t, w.Get("a", now))
 	assert.NotNil(t, w.Get("b", now))
 }
+
+// A part can leave the count only while its own entry lives. A part that outlived the
+// entry could take failures out of a later window that it never entered.
+func TestPartsLiveAndExpireWithTheirEntry(t *testing.T) {
+	t.Parallel()
+	var w Windows[string]
+	now := time.Date(2026, 8, 31, 9, 0, 0, 0, time.UTC)
+
+	e := w.Anchor("a", now, time.Minute)
+	e.AddPart("alice")
+	e.AddPart("bob")
+	e.AddPart("bob")
+	assert.Equal(t, int64(3), e.Count)
+	e.DropPart("bob")
+	assert.Equal(t, int64(1), e.Count)
+	e.DropPart("bob")
+	e.DropPart("nobody")
+	assert.Equal(t, int64(1), e.Count, "an absent part changes nothing")
+
+	later := now.Add(2 * time.Minute)
+	w.Sweep(later)
+	next := w.Anchor("a", later, time.Minute)
+	next.AddPart("carol")
+	next.DropPart("alice")
+	assert.Equal(t, int64(1), next.Count)
+}

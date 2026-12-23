@@ -239,10 +239,17 @@ CREATE INDEX idx_workers_live_created ON workers((deleted_at IS NOT NULL), creat
 CREATE INDEX idx_workers_registered_by_live_created ON workers(registered_by, (deleted_at IS NOT NULL), created_at DESC, id DESC);
 CREATE INDEX idx_workers_deleted_at ON workers(deleted_at);
 
+-- The enrollment revision survives the removal of the Worker's row.
+CREATE TABLE worker_enrollment_revisions (
+    user_id VARCHAR(255) NOT NULL PRIMARY KEY,
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) COLLATE=utf8mb4_bin;
+
 -- Active worker registration keys.
 --
--- Created by an authenticated user via the frontend. The worker presents
--- the registration key as a bearer credential (Authorization: Bearer <key>)
+-- A user creates one, or approves one that the machine generated. The worker
+-- presents the registration key as a bearer credential (Authorization: Bearer <key>)
 -- on the WorkerConnectorService.Register RPC. The public row id is generated
 -- independently. key_hash stores HMAC-SHA256 of the key, keyed by the token
 -- pepper. The hub finds the row by key_hash, then atomically consumes the row
@@ -251,13 +258,6 @@ CREATE INDEX idx_workers_deleted_at ON workers(deleted_at);
 -- The store implements soft-delete by setting expires_at to a past instant.
 -- The cleanup loop hard-deletes rows whose expires_at is older than the
 -- retention cutoff.
--- The enrollment revision survives the removal of the Worker's row.
-CREATE TABLE worker_enrollment_revisions (
-    user_id VARCHAR(255) NOT NULL PRIMARY KEY,
-    revision BIGINT NOT NULL CHECK (revision > 0),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-) COLLATE=utf8mb4_bin;
-
 CREATE TABLE worker_registration_keys (
     id          VARCHAR(255) PRIMARY KEY, -- public id; the key itself is never stored
     key_hash VARBINARY(32) NOT NULL UNIQUE CHECK (OCTET_LENGTH(key_hash) = 32),
@@ -801,7 +801,12 @@ CREATE TABLE altcha_used_salts (
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary command-receipt cleanup.
+-- A receipt answers a Worker that repeats its publication, and it is the only
+-- retirement proof that the Worker accepts. A receipt with no layout_tabs row
+-- belongs to a closed tab or to a creation that the Hub refused. The Hub deletes
+-- such a receipt when a complete inventory proves that the Worker finished the
+-- close, and never by age: the Worker can stay away for longer than any
+-- retention.
 CREATE TABLE worker_tab_publications (
     user_id VARCHAR(48) NOT NULL,
     worker_id VARCHAR(48) NOT NULL,
@@ -810,9 +815,12 @@ CREATE TABLE worker_tab_publications (
     response_payload LONGBLOB NOT NULL,
     PRIMARY KEY (user_id, worker_id, tab_id),
     UNIQUE (user_id, tab_id),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 
+-- Serves the worker_id foreign key, which MySQL requires an index for, and its
+-- ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
 
 CREATE TABLE artifact_viewer_lifetimes (

@@ -119,6 +119,7 @@ beforeEach(() => {
     errorMessage: '',
     instanceId: '',
     resetEpoch: 1,
+    refuseWorkerCalls: false,
   })
   mockSetEnabled.mockResolvedValue({
     enabled: true,
@@ -127,6 +128,7 @@ beforeEach(() => {
     errorMessage: '',
     instanceId: '',
     resetEpoch: 1,
+    refuseWorkerCalls: false,
   })
   mockFetchWorkerInfo.mockResolvedValue(null)
 })
@@ -159,6 +161,7 @@ describe('WorkerSetupPanel', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     const onEnableRequested = vi.fn()
     const onRegisterWorker = vi.fn()
@@ -201,6 +204,7 @@ describe('WorkerSetupPanel', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     setCompeting({ id: 'gw-2', name: 'VPC Bastion' })
     expect(await screen.findByTestId('local-worker-setup-starting')).toHaveTextContent('Starting local Worker…')
@@ -216,6 +220,7 @@ describe('WorkerSetupPanel', () => {
       errorMessage: 'sidecar exited',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     expect(await screen.findByTestId('local-worker-setup-error')).toHaveTextContent('sidecar exited')
     fireEvent.click(screen.getByTestId('worker-setup-enable-local'))
@@ -235,6 +240,7 @@ describe('WorkerSetupPanel', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
 
     render(() => (
@@ -344,6 +350,7 @@ describe('LocalWorkerOffer', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     render(() => <LocalWorkerOffer />)
     await flush()
@@ -359,6 +366,7 @@ describe('LocalWorkerOffer', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
 
     render(() => <LocalWorkerOffer />)
@@ -374,6 +382,7 @@ describe('LocalWorkerOffer', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     expect(await screen.findByTestId('register-local-offer-starting')).toHaveTextContent('Starting…')
 
@@ -384,6 +393,7 @@ describe('LocalWorkerOffer', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     expect(await screen.findByTestId('register-local-offer-connected')).toHaveTextContent('Local Worker running')
 
@@ -394,6 +404,7 @@ describe('LocalWorkerOffer', () => {
       errorMessage: 'failed to boot',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     expect(await screen.findByTestId('register-local-offer-error')).toHaveTextContent('failed to boot')
     expect(screen.getByTestId('register-local-offer-enable')).toHaveTextContent('Retry Local Worker')

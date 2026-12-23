@@ -12,7 +12,6 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +25,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -133,34 +133,16 @@ func (svc *Service) readArtifactSourceFile(rawPath string) ([]byte, string, erro
 		return nil, "", artifactInvalid("artifact source path must be a valid absolute path")
 	}
 	canonical := pathutil.Canonicalize(sanitized)
-	info, err := os.Stat(canonical)
-	if err != nil {
-		return nil, "", mapArtifactPathError(err)
-	}
-	if !info.Mode().IsRegular() {
+	data, err := regularfile.Read(canonical, contracts.MaxArtifactSourceBytes)
+	switch {
+	case errors.Is(err, regularfile.ErrNotRegular):
 		return nil, "", artifactInvalid("artifact source path must be a regular file")
-	}
-	if info.Size() > int64(contracts.MaxArtifactSourceBytes) {
-		return nil, "", artifactInvalid("artifact source exceeds the artifact size limit")
-	}
-	file, err := os.Open(canonical)
-	if err != nil {
+	case errors.Is(err, regularfile.ErrTooLarge):
+		return nil, "", artifactInvalid(fmt.Sprintf("artifact source exceeds the size limit of %d bytes", contracts.MaxArtifactSourceBytes))
+	case err != nil:
 		return nil, "", mapArtifactPathError(err)
-	}
-	defer func() { _ = file.Close() }()
-	fInfo, err := file.Stat()
-	if err != nil {
-		return nil, "", mapArtifactPathError(err)
-	}
-	if !fInfo.Mode().IsRegular() {
-		return nil, "", artifactInvalid("artifact source path must be a regular file")
-	}
-	data, err := io.ReadAll(io.LimitReader(file, contracts.MaxArtifactSourceBytes+1))
-	if err != nil {
-		return nil, "", mapArtifactPathError(err)
-	}
-	if len(data) == 0 || len(data) > contracts.MaxArtifactSourceBytes {
-		return nil, "", artifactInvalid("artifact source must have between 1 and the artifact size limit bytes")
+	case len(data) == 0:
+		return nil, "", artifactInvalid("artifact source is empty")
 	}
 	return data, canonical, nil
 }

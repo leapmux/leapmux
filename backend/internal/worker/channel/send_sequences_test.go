@@ -66,9 +66,8 @@ func TestSendStreamPreservesCompleteMessagesForOneCorrelation(t *testing.T) {
 				var messages []*leapmuxv1.InnerStreamMessage
 				for _, msg := range collector.messages() {
 					frame := msg.GetChannelMessageResp()
-					plain, err := channelwire.OpenChannelMessage(clientSession, frame)
+					id, plain, err := channelwire.OpenChannelMessage(clientSession, frame)
 					require.NoError(t, err)
-					id := frame.GetCorrelationId()
 					parts[id] = append(parts[id], plain...)
 					if frame.GetFlags() == leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE {
 						continue

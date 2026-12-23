@@ -63,8 +63,8 @@ const serviceDocumentationURL = "https://leapmux.dev/docs/reference/oauth-api/"
 // or a refusal.
 //
 // It REFUSES rather than publishing what it has, and that is the whole reason
-// it exists. A hub that cannot state its own address -- no public_url, and no
-// TCP listener to derive one from -- produced "http://", which the trim below
+// it exists. A hub that cannot state its own address -- no public_url, no host in
+// the request, and no TCP listener -- produced "http://", which the trim below
 // then cut to "http:". Every endpoint in the document became "http:/oauth/..."
 // and a conformant client failed somewhere unrelated, on a request it built
 // correctly from a document that was wrong.
@@ -74,8 +74,8 @@ const serviceDocumentationURL = "https://leapmux.dev/docs/reference/oauth-api/"
 //
 // TrimSuffix, not TrimRight: TrimRight cuts a RUN of slashes, which is what
 // turned "http://" into "http:" instead of leaving it recognisably empty.
-func (h *OAuthServerHandler) metadataBase(w http.ResponseWriter) (string, bool) {
-	base := strings.TrimSuffix(h.hubURL(), "/")
+func (h *OAuthServerHandler) metadataBase(w http.ResponseWriter, r *http.Request) (string, bool) {
+	base := strings.TrimSuffix(h.hubURL(r.Context()), "/")
 	if u, err := url.Parse(base); err != nil || u.Scheme == "" || u.Host == "" {
 		writeOAuthError(w, http.StatusServiceUnavailable, "server_error",
 			"this hub cannot state its own address; set the public_url setting")
@@ -88,7 +88,7 @@ func (h *OAuthServerHandler) handleAuthorizationServerMetadata(w http.ResponseWr
 	if !isMetadataRead(w, r) {
 		return
 	}
-	base, ok := h.metadataBase(w)
+	base, ok := h.metadataBase(w, r)
 	if !ok {
 		return
 	}
@@ -129,7 +129,7 @@ func (h *OAuthServerHandler) handleProtectedResourceMetadata(w http.ResponseWrit
 	if !isMetadataRead(w, r) {
 		return
 	}
-	base, ok := h.metadataBase(w)
+	base, ok := h.metadataBase(w, r)
 	if !ok {
 		return
 	}

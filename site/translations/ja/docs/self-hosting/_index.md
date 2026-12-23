@@ -5,7 +5,7 @@ type: docs
 weight: 8
 sidebar:
   open: false
-source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
+source_blob: 68737c3f14eaf8338059704d289edaa16fb8d383
 ---
 
 このセクションは、Hubを運用する人を対象としています。Hubは、チームのメンバーや自分のマシンが接続するサーバーです。LeapMux Desktopまたは`leapmux up`を使い、1台のコンピューターでLeapMuxを利用する場合は、読む必要はありません。
@@ -26,7 +26,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 {{< cards >}}
   {{< card link="/docs/self-hosting/configuration/" title="設定" icon="cog" subtitle="オプションを設定する場所、優先される値、データベースの選び方を説明します。" >}}
-  {{< card link="/docs/self-hosting/configuration-reference/" title="設定リファレンス" icon="document-text" subtitle="すべてのオプション、設定、ヘルスチェック用エンドポイント、メトリクスの一覧です。" >}}
+  {{< card link="/docs/self-hosting/configuration-reference/" title="設定リファレンス" icon="document-text" subtitle="すべてのオプション、設定、ヘルスチェック用エンドポイントの一覧です。" >}}
   {{< card link="/docs/self-hosting/reverse-proxy/" title="リバースプロキシ" icon="globe-alt" subtitle="Caddy、nginx、Traefik、HAProxy、ApacheのいずれかでHTTPSに対応します。" >}}
 {{< /cards >}}
 

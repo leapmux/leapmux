@@ -251,7 +251,7 @@ func (ss *symmetricState) encryptAndHash(plaintext []byte) ([]byte, error) {
 		copy(out, plaintext)
 		return out, nil
 	}
-	ct, err := aeadEncrypt(ss.k[:], ss.n, ss.h[:], plaintext)
+	ct, err := aeadEncrypt(nil, ss.k[:], ss.n, ss.h[:], plaintext)
 	if err != nil {
 		return nil, err
 	}
@@ -304,21 +304,26 @@ type CipherState struct {
 	prevTimer     *time.Timer
 }
 
-// Encrypt encrypts plaintext using the cipher key and associated data.
-func (cs *CipherState) Encrypt(ad, plaintext []byte) ([]byte, error) {
+// Encrypt encrypts plaintext using the cipher key and associated data, appends
+// the ciphertext to dst, and returns the result. The ciphertext is
+// contracts.NoiseAEADAuthTagSize bytes longer than plaintext.
+//
+// As for cipher.AEAD, pass plaintext[:0] as dst to encrypt in place. Otherwise the
+// spare capacity of dst must not overlap plaintext.
+func (cs *CipherState) Encrypt(dst, ad, plaintext []byte) ([]byte, error) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	if cs.destroyed {
 		return nil, ErrCipherDestroyed
 	}
-	if len(plaintext) > contracts.MaxPlaintextPerChunk {
-		return nil, fmt.Errorf("noise: plaintext too large (%d > %d)", len(plaintext), contracts.MaxPlaintextPerChunk)
+	if len(plaintext) > contracts.MaxFramePlaintext {
+		return nil, fmt.Errorf("noise: plaintext too large (%d > %d)", len(plaintext), contracts.MaxFramePlaintext)
 	}
 	n := cs.n.Load()
 	if n > contracts.HardNonceLimit {
 		return nil, fmt.Errorf("noise: send nonce exceeded hard limit")
 	}
-	ct, err := aeadEncrypt(cs.k[:], uint32(n), ad, plaintext)
+	ct, err := aeadEncrypt(dst, cs.k[:], uint32(n), ad, plaintext)
 	if err != nil {
 		return nil, err
 	}
@@ -471,9 +476,10 @@ type Session struct {
 	Receive *CipherState
 }
 
-// Encrypt encrypts plaintext using the send cipher and associated data.
-func (s *Session) Encrypt(ad, plaintext []byte) ([]byte, error) {
-	return s.Send.Encrypt(ad, plaintext)
+// Encrypt encrypts plaintext using the send cipher and associated data, and
+// appends the ciphertext to dst (see CipherState.Encrypt).
+func (s *Session) Encrypt(dst, ad, plaintext []byte) ([]byte, error) {
+	return s.Send.Encrypt(dst, ad, plaintext)
 }
 
 // Decrypt decrypts ciphertext using the receive cipher and associated data.
@@ -1146,8 +1152,8 @@ func noiseHKDF(chainingKey, inputKeyMaterial []byte) (out1 [hashLen]byte, out2 [
 	return
 }
 
-// aeadEncrypt encrypts with ChaCha20-Poly1305.
-func aeadEncrypt(key []byte, nonce uint32, ad, plaintext []byte) ([]byte, error) {
+// aeadEncrypt encrypts with ChaCha20-Poly1305 and appends the ciphertext to dst.
+func aeadEncrypt(dst, key []byte, nonce uint32, ad, plaintext []byte) ([]byte, error) {
 	aead, err := chacha20poly1305.New(key)
 	if err != nil {
 		return nil, err
@@ -1157,7 +1163,7 @@ func aeadEncrypt(key []byte, nonce uint32, ad, plaintext []byte) ([]byte, error)
 	nonceBytes[5] = byte(nonce >> 8)
 	nonceBytes[6] = byte(nonce >> 16)
 	nonceBytes[7] = byte(nonce >> 24)
-	return aead.Seal(nil, nonceBytes, plaintext, ad), nil
+	return aead.Seal(dst, nonceBytes, plaintext, ad), nil
 }
 
 // aeadDecrypt decrypts with ChaCha20-Poly1305.

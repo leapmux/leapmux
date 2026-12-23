@@ -3,7 +3,7 @@ title: "Worker의 브라우저 지원"
 description: "브라우저 탭을 위해 컴퓨터를 준비하는 방법입니다. Worker가 실행하는 브라우저, 플랫폼과 컨테이너별 준비 사항, 페이지가 접근할 수 있는 범위, 설정할 수 있는 한도를 설명합니다."
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 [브라우저 탭](/docs/workspace/browser/)을 쓰려면 탭이 속한 Worker에 브라우저가 있어야 합니다. 누군가 첫 브라우저 탭을 열 때 Worker가 브라우저를 다운로드하므로, macOS와 Windows(x64)에서는 아무것도 하지 않아도 됩니다. Linux에서는 브라우저에 시스템 라이브러리도 필요하고, 컨테이너에는 브라우저가 들어 있는 이미지가 필요합니다. 이 페이지에서는 이런 컴퓨터를 준비하는 방법, 페이지가 접근할 수 있는 범위, 한도를 설정하는 방법을 설명합니다.
@@ -106,7 +106,7 @@ Distributed 모드에서 LeapMux Desktop이 사용자의 컴퓨터에서 실행�
 
 ### 다른 Worker의 네트워크 {#the-network-of-another-worker}
 
-사용자는 한 Worker에서 브라우저를 실행하면서, 브라우저의 연결은 자신의 다른 Worker를 통해 나가게 할 수 있습니다. 그러면 그 다른 Worker가 이 섹션의 규칙을 적용합니다. 그 Worker에는 브라우저가 필요 없으며, 그곳에 `--browser-enabled=false`를 설정해도 이런 사용을 막지 못합니다.
+사용자는 한 Worker에서 브라우저를 실행하면서, 브라우저의 연결은 자신의 다른 Worker를 통해 나가게 할 수 있습니다. 그러면 그 다른 Worker가 이 섹션의 규칙을 적용합니다. 그 Worker에는 브라우저가 필요 없으며, 그곳에 `--browser-enabled=false`를 설정해도 이런 사용을 막지 못합니다. 막으려면 그 Worker에서 [내 다른 Worker의 접근을 차단하세요](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
 
 ## 브라우저가 사용하는 리소스 {#what-a-browser-uses}
 

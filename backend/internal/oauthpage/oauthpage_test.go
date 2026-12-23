@@ -94,7 +94,7 @@ func TestWrite_SetsSecurityHeadersAndRendersChrome(t *testing.T) {
 		assert.Contains(t, csp, "frame-ancestors 'none'")
 		assert.Contains(t, csp, "base-uri 'none'")
 		assert.Equal(t, "DENY", w.Header().Get("X-Frame-Options"))
-		assert.Equal(t, "no-referrer", w.Header().Get("Referrer-Policy"))
+		assert.Equal(t, "same-origin", w.Header().Get("Referrer-Policy"))
 		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 		assert.Equal(t, "text/html; charset=utf-8", w.Header().Get("Content-Type"))
 

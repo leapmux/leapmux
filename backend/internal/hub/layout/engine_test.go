@@ -114,8 +114,8 @@ func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, op
 		ws1Root:     ws1Root,
 		ws2:         ws2,
 		ws2Root:     ws2Root,
-		worker1:     id.Generate(),
-		worker2:     id.Generate(),
+		worker1:     storetest.SeedWorker(t, st, u.ID).ID,
+		worker2:     storetest.SeedWorker(t, st, u.ID).ID,
 		now:         time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC),
 	}
 	t.Cleanup(f.broadcaster.Close)
@@ -1584,6 +1584,201 @@ func TestEngine_PublicationAndInventory(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, retired, 1)
 	assert.Equal(t, "root-agent", retired[0].GetTabId())
+}
+
+// publishReceiptTab opens a tab on a Worker, and returns its publication and its
+// identity.
+func (f *layoutFixture) publishReceiptTab(t *testing.T, workerID, tabID string) (*leapmuxv1.TabPublication, *leapmuxv1.TabIdent) {
+	t.Helper()
+	publication := &leapmuxv1.TabPublication{
+		TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
+		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
+		Creation: &leapmuxv1.TabCreation{
+			TabId: tabID,
+			Placement: &leapmuxv1.TabPlacement{
+				WorkspaceId: f.ws1,
+				Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}},
+				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			},
+		},
+	}
+	response, err := f.engine.PublishTab(t.Context(), f.owner, workerID, publication, nil)
+	require.NoError(t, err)
+	require.NotNil(t, response.GetPublished(), response)
+	return publication, response.GetPublished().GetTab()
+}
+
+// closeReceiptTab closes tab the way a user does, without its Worker.
+func (f *layoutFixture) closeReceiptTab(t *testing.T, tab *leapmuxv1.TabIdent) {
+	t.Helper()
+	response, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+		Owner: f.owner, PrincipalID: f.owner.String(),
+		Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, "close-"+tab.GetTabId(), &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: &leapmuxv1.CloseTabsCommand{Tabs: []*leapmuxv1.TabIdent{tab}}},
+		})},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, response.GetResults()[0].GetCommitted(), response.GetResults()[0])
+}
+
+func (f *layoutFixture) receiptExists(t *testing.T, workerID, tabID string) bool {
+	t.Helper()
+	_, err := f.st.WorkerTabPublications().Get(t.Context(), store.WorkerTabPublicationKey{UserID: f.owner, WorkerID: workerID, TabID: tabID})
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	require.NoError(t, err)
+	return true
+}
+
+func (f *layoutFixture) beginInventory(t *testing.T) *layout.WorkerTabInventorySnapshot {
+	t.Helper()
+	snapshot, err := f.engine.BeginWorkerTabInventory(t.Context(), f.owner, f.worker1)
+	require.NoError(t, err)
+	return snapshot
+}
+
+type nudgeRecorder struct{ workers []string }
+
+func (r *nudgeRecorder) NudgeReconcile(workerID string) { r.workers = append(r.workers, workerID) }
+
+// The user closes a tab at the Hub first and on its Worker second. When the second call
+// fails, only the nudge tells the Worker before its hourly pass, and the agent keeps
+// running until then.
+func TestEngine_AClosedTabNudgesItsWorker(t *testing.T) {
+	t.Parallel()
+	nudges := &nudgeRecorder{}
+	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
+	_, first := f.publishReceiptTab(t, f.worker1, "first")
+	_, second := f.publishReceiptTab(t, f.worker1, "second")
+	_, elsewhere := f.publishReceiptTab(t, f.worker2, "elsewhere")
+	require.Empty(t, nudges.workers, "precondition: an open tab needs no nudge")
+
+	closeTabs := func(clientSeq uint64, tabs ...*leapmuxv1.TabIdent) *leapmuxv1.LayoutCommandResult {
+		response, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+			Owner: f.owner, PrincipalID: f.owner.String(),
+			Commands: []*leapmuxv1.LayoutCommandEnvelope{env(clientSeq, "close-"+tabs[0].GetTabId(), &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: &leapmuxv1.CloseTabsCommand{Tabs: tabs}},
+			})},
+		})
+		require.NoError(t, err)
+		return response.GetResults()[0]
+	}
+	require.NotNil(t, closeTabs(1, first, second).GetCommitted())
+	assert.Equal(t, []string{f.worker1}, nudges.workers, "one nudge for each Worker of the closed tabs")
+
+	require.NotNil(t, closeTabs(1, first, second).GetCommitted(), "precondition: the receipt answers the repeated command")
+	require.NotNil(t, closeTabs(2, &leapmuxv1.TabIdent{TabType: elsewhere.GetTabType(), TabId: "missing"}))
+	assert.Len(t, nudges.workers, 1, "a command that closes nothing sends no nudge")
+}
+
+// The receipt of a closed tab is the only retirement proof of its Worker, and it
+// answers a repeated publication. It stays until a complete inventory states
+// that the Worker neither hosts the tab nor still closes it.
+func TestEngine_InventoryDeletesTheReceiptsOfFinishedCloses(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a hosted and a closing tab keep their receipts", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		_, hosted := f.publishReceiptTab(t, f.worker1, "hosted")
+		repeated, closing := f.publishReceiptTab(t, f.worker1, "closing")
+		_, finished := f.publishReceiptTab(t, f.worker1, "finished")
+		_, elsewhere := f.publishReceiptTab(t, f.worker2, "elsewhere")
+		for _, tab := range []*leapmuxv1.TabIdent{hosted, closing, finished, elsewhere} {
+			f.closeReceiptTab(t, tab)
+		}
+		revision, err := f.st.UserSync().GetRev(t.Context(), f.owner)
+		require.NoError(t, err)
+
+		snapshot := f.beginInventory(t)
+		snapshot.RecordHostedTabs([]*leapmuxv1.TabIdent{hosted})
+		snapshot.RecordClosingTabs([]*leapmuxv1.TabIdent{closing})
+		assert.True(t, f.receiptExists(t, f.worker1, "finished"), "an inventory that is not complete deletes nothing")
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), snapshot))
+		assert.True(t, f.receiptExists(t, f.worker1, "hosted"))
+		assert.True(t, f.receiptExists(t, f.worker1, "closing"))
+		assert.False(t, f.receiptExists(t, f.worker1, "finished"))
+		assert.True(t, f.receiptExists(t, f.worker2, "elsewhere"), "the inventory states nothing about another Worker")
+
+		proofs, err := f.engine.CheckTabRetirement(t.Context(), f.owner, f.worker1, []*leapmuxv1.TabIdent{hosted, closing})
+		require.NoError(t, err)
+		assert.Len(t, proofs, 2, "the Worker can still prove both retirements")
+		_, err = f.engine.PublishTab(t.Context(), f.owner, f.worker1, repeated, nil)
+		require.NoError(t, err)
+		_, err = f.st.Layout().GetTab(t.Context(), f.owner, "closing")
+		require.ErrorIs(t, err, store.ErrNotFound, "a repeated publication does not open the closed tab again")
+
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), f.beginInventory(t)))
+		assert.False(t, f.receiptExists(t, f.worker1, "hosted"))
+		assert.False(t, f.receiptExists(t, f.worker1, "closing"))
+		after, err := f.st.UserSync().GetRev(t.Context(), f.owner)
+		require.NoError(t, err)
+		assert.Equal(t, revision, after, "a deleted receipt changes no layout")
+	})
+
+	t.Run("an open tab keeps its receipt until the next inventory after its close", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		f.publishReceiptTab(t, f.worker1, "lost")
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), f.beginInventory(t)))
+		_, err := f.st.Layout().GetTab(t.Context(), f.owner, "lost")
+		require.ErrorIs(t, err, store.ErrNotFound, "precondition: the inventory retired the tab that the Worker lost")
+		assert.True(t, f.receiptExists(t, f.worker1, "lost"))
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), f.beginInventory(t)))
+		assert.False(t, f.receiptExists(t, f.worker1, "lost"))
+	})
+
+	t.Run("a tab that opens and closes during the inventory keeps its receipt", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		_, open := f.publishReceiptTab(t, f.worker1, "open")
+		snapshot := f.beginInventory(t)
+		f.publishReceiptTab(t, f.worker1, "new-open")
+		_, brief := f.publishReceiptTab(t, f.worker1, "new-closed")
+		f.closeReceiptTab(t, brief)
+		f.closeReceiptTab(t, open)
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), snapshot))
+		for _, tabID := range []string{"open", "new-open", "new-closed"} {
+			assert.True(t, f.receiptExists(t, f.worker1, tabID), tabID)
+		}
+	})
+
+	t.Run("the fence of a canceled creation goes away", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		publication, tab := f.publishReceiptTab(t, f.worker1, "template")
+		fenced := proto.CloneOf(publication)
+		fenced.Creation.TabId = "fenced"
+		_, err := f.engine.CancelTabPublication(t.Context(), f.owner, f.worker1, fenced,
+			leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY)
+		require.NoError(t, err)
+		require.True(t, f.receiptExists(t, f.worker1, "fenced"))
+
+		snapshot := f.beginInventory(t)
+		snapshot.RecordHostedTabs([]*leapmuxv1.TabIdent{tab})
+		snapshot.RecordClosingTabs([]*leapmuxv1.TabIdent{{TabType: fenced.GetTabType(), TabId: "fenced"}})
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), snapshot))
+		assert.True(t, f.receiptExists(t, f.worker1, "fenced"), "the Worker has not finished the cancellation")
+
+		snapshot = f.beginInventory(t)
+		snapshot.RecordHostedTabs([]*leapmuxv1.TabIdent{tab})
+		require.NoError(t, f.engine.FinishWorkerTabInventory(t.Context(), snapshot))
+		assert.False(t, f.receiptExists(t, f.worker1, "fenced"))
+		assert.True(t, f.receiptExists(t, f.worker1, "template"))
+	})
+
+	t.Run("the inventory of an ended connection deletes nothing", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		_, tab := f.publishReceiptTab(t, f.worker1, "closed")
+		f.closeReceiptTab(t, tab)
+		snapshot := f.beginInventory(t)
+		ended, end := context.WithCancel(t.Context())
+		end()
+		require.Error(t, f.engine.FinishWorkerTabInventory(ended, snapshot))
+		assert.True(t, f.receiptExists(t, f.worker1, "closed"))
+	})
 }
 
 func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {

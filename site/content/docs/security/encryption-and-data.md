@@ -36,7 +36,7 @@ The Hub hashes a password with Argon2id before it encrypts the hash.
 - IDs, times, counters, and public keys of Workers
 - The current layout: the type, the Worker, and the place of each tab, the view of file and artifact tabs, and the size of tiles and windows
 
-Device codes and unfinished sign-ins exist only in memory, and a restart of the Hub ends them.
+Device codes, codes of new Workers, and unfinished sign-ins exist only in memory, and a restart of the Hub ends them.
 
 Two secrets that work only once have a digest without the pepper (SHA-256): the link for account recovery, and a registration key that a Worker already used. Both are long random values.
 
@@ -64,16 +64,31 @@ A machine on which LeapMux started a Worker over SSH stores the same files below
 
 ### In the browser
 
-Your web browser and LeapMux Desktop keep data so that the app opens fast. This data is not encrypted, and signing out does not delete it.
+Your web browser and LeapMux Desktop keep data so that the app opens fast. This data is not encrypted. Each account has its own data.
 
 | Data | How long it stays without use |
 | --- | --- |
-| Messages and code that you viewed | 7 days. This part is not separated by account. |
-| Messages that you wrote but did not send | 7 days |
-| Titles of tabs, closed tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
+| Messages and code that you viewed | 7 days, or until your session ends or another account signs in |
+| Unsent messages | 7 days |
+| Titles of tabs, closed tabs, drafts of new tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
-LeapMux deletes old entries when you open it, so it cannot delete them on time in a browser that you never open again. Before you give a shared computer to another person, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
+When your session ends or another account signs in, LeapMux deletes the messages and the code that you viewed. The other entries stay until their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer.
+
+### Delete the data when you log out
+
+When you choose **Log Out…**, LeapMux asks what happens to the data that stays. Turn on **Also delete this data from this browser** before you leave a shared computer. In LeapMux Desktop, the checkbox is **Also delete this data from this app**.
+
+- **What LeapMux deletes:** every entry of your account in the table, except the last row. You cannot get an unsent message back.
+- **What stays:** the keys of your Workers, because they protect your next connection, and the settings of this browser. If you pinned or unpinned a checkout and the Hub did not confirm it yet, that change stays too. The data of other accounts and of other Hubs does not change.
+- **Your other browser tabs:** every other tab of this browser with the same account signs out and deletes its data too.
+- **If the deletion fails:** LeapMux signs you out all the same, and a message says that the data is still there.
+
+With **Don't ask again**, LeapMux applies your choice to every later sign-out on this device. To change it, open **Preferences → Advanced → When you log out**.
+
+LeapMux asks only when you choose to sign out. A session that expires, or that you end from another device, deletes only the messages and the code that you viewed.
+
+To delete the keys and the settings too, clear the site data of the Hub in the browser. For LeapMux Desktop, delete the folders of its window, which [Remove](/docs/getting-started/installation/#remove) lists.
 
 ## The key file of the Hub
 
@@ -156,7 +171,7 @@ leapmux daemon hub restart
 Then bring everything back:
 
 1. Sign in again, in the browser and with `leapmux auth login`, and tell your users to do the same. Passwords and passkeys still work.
-2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it with a new registration key](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
+2. Register each Worker again. Remove its old entry with `leapmux admin worker deregister <worker>`, and stop the Worker. Delete `credentials.json` on its machine, and [register it again](/docs/machines/outbound-worker/). It gets a new ID. The Worker of solo mode and of LeapMux Desktop does this by itself.
 3. Issue new tokens for your scripts with [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Register each confidential app again, because its secret is invalid.
 

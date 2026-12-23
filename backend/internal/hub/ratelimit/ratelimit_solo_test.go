@@ -26,6 +26,7 @@ func TestHiddenInSoloIsADeliberatePerOperationAnswer(t *testing.T) {
 		OpElevation:      true,
 		OpEmailChange:    true, // solo refuses email changes outright (rejectSolo)
 		OpOAuthAnonymous: false,
+		OpCaptcha:        true, // a solo hub has no captcha
 		// Keyed by address, and the ONE thing that limits password guesses on a
 		// solo hub: captcha is off there by construction, so hiding this key
 		// would leave a published solo hub with no throttle an operator could
@@ -36,6 +37,10 @@ func TestHiddenInSoloIsADeliberatePerOperationAnswer(t *testing.T) {
 		// throttle on an unauthenticated Argon2 hash: captcha is off in solo
 		// by construction.
 		OpSoloPasswordSetup: false,
+		OpWorkerApproval:    true, // one user, whose machines are their own
+		// A solo hub registers Workers of other machines too, and anybody who
+		// reaches it can ask.
+		OpWorkerRegistration: false,
 	}
 	for _, op := range KnownOperations() {
 		want, recorded := expected[op]

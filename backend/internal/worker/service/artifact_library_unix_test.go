@@ -29,7 +29,7 @@ func testArtifactSourcePathPlatformGuards(t *testing.T, dispatcher *testServiceD
 		require.Len(t, res.errors, 1)
 		assert.EqualValues(t, codes.PermissionDenied, res.errors[0].code)
 	}
-	// Named pipe (FIFO) must be rejected via os.Stat before os.Open without deadlocking.
+	// The open of a FIFO does not wait for a writer, and the check of the descriptor refuses it.
 	fifoPath := filepath.Join(dir, "pipe.md")
 	require.NoError(t, syscall.Mkfifo(fifoPath, 0o600))
 	res := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,

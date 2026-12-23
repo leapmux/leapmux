@@ -73,16 +73,23 @@ function checkTableCoverage(file, where, keys, tables) {
  * (reassembler.ts); computing them HERE is what makes them single-sourced.
  */
 export function deriveWire(w) {
-  const maxPlaintextPerChunkBytes = w.maxCiphertextForChunkBytes - w.noiseAeadTagSizeBytes
+  const maxFramePlaintextBytes = w.maxCiphertextForChunkBytes - w.noiseAeadTagSizeBytes
+  const maxPlaintextPerChunkBytes = maxFramePlaintextBytes - w.framing.correlationIdBytes
   const maxReassembledMessageSizeBytes = w.maxMessageSizeBytes + w.innerEnvelopeHeadroomBytes
   const sessionKeyHardCeilingMs = w.sessionKey.maxAgeMs + w.sessionKey.hardCeilingOverrunMs
-  return { maxPlaintextPerChunkBytes, maxReassembledMessageSizeBytes, sessionKeyHardCeilingMs }
+  return {
+    maxFramePlaintextBytes,
+    maxPlaintextPerChunkBytes,
+    maxReassembledMessageSizeBytes,
+    sessionKeyHardCeilingMs,
+  }
 }
 
 /** JSON key -> the Go name channelwire already exports. */
 export const WIRE_GO_NAMES = {
   noiseAeadTagSizeBytes: 'NoiseAEADAuthTagSize',
   maxCiphertextForChunkBytes: 'MaxCiphertextForChunk',
+  maxFramePlaintextBytes: 'MaxFramePlaintext',
   maxPlaintextPerChunkBytes: 'MaxPlaintextPerChunk',
   maxMessageSizeBytes: 'MaxMessageSize',
   innerEnvelopeHeadroomBytes: 'InnerEnvelopeHeadroom',
@@ -119,11 +126,13 @@ export const WIRE_GO_NAMES = {
   handshakeContextLabel: 'NoiseHandshakeContextLabel',
   handshakeSignatureLabel: 'NoiseHandshakeSignatureLabel',
   lengthPrefixBytes: 'LengthPrefixBytes',
+  correlationIdBytes: 'CorrelationIDBytes',
 }
 
 /** JSON key -> the UPPER_SNAKE name the frontend already imports. */
 export const WIRE_TS_NAMES = {
   noiseAeadTagSizeBytes: 'AEAD_TAG_SIZE',
+  maxFramePlaintextBytes: 'MAX_FRAME_PLAINTEXT_SIZE',
   maxPlaintextPerChunkBytes: 'MAX_CHUNK_SIZE',
   maxMessageSizeBytes: 'DEFAULT_MAX_MESSAGE_SIZE',
   innerEnvelopeHeadroomBytes: 'INNER_ENVELOPE_HEADROOM',
@@ -160,12 +169,14 @@ export const WIRE_TS_NAMES = {
   handshakeContextLabel: 'NOISE_HANDSHAKE_CONTEXT_LABEL',
   handshakeSignatureLabel: 'NOISE_HANDSHAKE_SIGNATURE_LABEL',
   lengthPrefixBytes: 'LENGTH_PREFIX_BYTES',
+  correlationIdBytes: 'CORRELATION_ID_BYTES',
 }
 
 function flattenWire(w, d) {
   return {
     noiseAeadTagSizeBytes: w.noiseAeadTagSizeBytes,
     maxCiphertextForChunkBytes: w.maxCiphertextForChunkBytes,
+    maxFramePlaintextBytes: d.maxFramePlaintextBytes,
     maxPlaintextPerChunkBytes: d.maxPlaintextPerChunkBytes,
     maxMessageSizeBytes: w.maxMessageSizeBytes,
     innerEnvelopeHeadroomBytes: w.innerEnvelopeHeadroomBytes,
@@ -202,6 +213,7 @@ function flattenWire(w, d) {
     handshakeContextLabel: w.noise.handshakeContextLabel,
     handshakeSignatureLabel: w.noise.handshakeSignatureLabel,
     lengthPrefixBytes: w.framing.lengthPrefixBytes,
+    correlationIdBytes: w.framing.correlationIdBytes,
   }
 }
 
@@ -209,7 +221,7 @@ export function checkWire(w) {
   const d = deriveWire(w)
   mustBe(w.maxCiphertextForChunkBytes > 0, 'wire.json', 'maxCiphertextForChunkBytes must be positive')
   mustBe(w.noiseAeadTagSizeBytes > 0, 'wire.json', 'noiseAeadTagSizeBytes must be positive')
-  mustBe(d.maxPlaintextPerChunkBytes > 0, 'wire.json', `maxCiphertextForChunkBytes (${w.maxCiphertextForChunkBytes}) minus noiseAeadTagSizeBytes (${w.noiseAeadTagSizeBytes}) must stay positive`)
+  mustBe(d.maxPlaintextPerChunkBytes > 0, 'wire.json', `maxCiphertextForChunkBytes (${w.maxCiphertextForChunkBytes}) minus noiseAeadTagSizeBytes (${w.noiseAeadTagSizeBytes}) and framing.correlationIdBytes (${w.framing.correlationIdBytes}) must stay positive`)
   mustBe(w.maxMessageSizeBytes >= d.maxPlaintextPerChunkBytes, 'wire.json', 'maxMessageSizeBytes must be at least one chunk (maxPlaintextPerChunkBytes)')
   mustBe(w.maxConfigurableMessageSizeBytes >= w.maxMessageSizeBytes, 'wire.json', 'maxConfigurableMessageSizeBytes must be >= maxMessageSizeBytes')
   mustBe(w.sessionKey.minRekeyIntervalMs <= w.sessionKey.maxAgeMs, 'wire.json', 'sessionKey.minRekeyIntervalMs must be <= sessionKey.maxAgeMs (rekey must fit inside a key lifetime)')
@@ -226,6 +238,7 @@ export function checkWire(w) {
   const domains = [w.noise.handshakeContextLabel, w.noise.handshakeSignatureLabel]
   mustBe(domains.every(label => typeof label === 'string' && label.length > 0) && new Set(domains).size === domains.length, 'wire.json', 'noise domain labels must be present and distinct')
   mustBe(w.framing.lengthPrefixBytes === 4, 'wire.json', 'framing.lengthPrefixBytes must be 4 -- both framers (Go WriteFramedBytes/ReadFramedBytes, TS frameBytes/unframeBytes) write a big-endian uint32; the constant documents the width, it does not parameterize it')
+  mustBe(w.framing.correlationIdBytes === 8, 'wire.json', 'framing.correlationIdBytes must be 8 -- both ends write the id as a big-endian uint64')
   // Name-table coverage: a key listed in a table but missing from flattenWire
   // renders as the literal "undefined" in generated code, and a flattened key
   // no table lists is never emitted. Both directions must fail loudly here.
@@ -6361,6 +6374,7 @@ export function emitGoWire(w, d) {
   const sizeKeys = [
     'noiseAeadTagSizeBytes',
     'maxCiphertextForChunkBytes',
+    'maxFramePlaintextBytes',
     'maxPlaintextPerChunkBytes',
     'maxMessageSizeBytes',
     'innerEnvelopeHeadroomBytes',
@@ -6513,6 +6527,10 @@ ${goConstBlock([
 // LengthPrefixBytes is the big-endian length prefix on every multiplexed
 // channel and user-events WebSocket frame.
 const ${WIRE_GO_NAMES.lengthPrefixBytes} = ${flat.lengthPrefixBytes}
+
+// CorrelationIDBytes is the big-endian correlation id at the start of the
+// plaintext of every channel frame.
+const ${WIRE_GO_NAMES.correlationIdBytes} = ${flat.correlationIdBytes}
 `
 }
 
@@ -6524,8 +6542,9 @@ export function emitTsWire(w, d) {
       : jsonString(flat[k])} as const${extra}\n`
   return `${TS_HEADER('wire.json')}
 // Chunking and reassembly limits for the Noise-transport channel wire.
-// Derived values (MAX_CHUNK_SIZE, DEFAULT_MAX_REASSEMBLED_MESSAGE_SIZE,
+// Derived values (MAX_FRAME_PLAINTEXT_SIZE, MAX_CHUNK_SIZE, DEFAULT_MAX_REASSEMBLED_MESSAGE_SIZE,
 // SESSION_KEY_HARD_CEILING_MS) are computed by the generator.
+${line('maxFramePlaintextBytes')}
 ${line('maxPlaintextPerChunkBytes')}
 ${line('maxMessageSizeBytes')}
 ${line('innerEnvelopeHeadroomBytes')}
@@ -6582,6 +6601,7 @@ ${line('handshakeSignatureLabel')}
 
 // Big-endian length prefix on every multiplexed WebSocket frame.
 ${line('lengthPrefixBytes')}
+${line('correlationIdBytes')}
 `
 }
 

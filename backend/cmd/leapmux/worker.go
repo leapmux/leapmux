@@ -11,7 +11,7 @@ import (
 // reregistrationSteps states the one remedy for a Worker whose registration
 // must be replaced. `leapmux daemon worker deregister` removes the saved credentials
 // once the Hub confirms the deletion, so the remedy deletes no file by hand.
-const reregistrationSteps = "run `leapmux daemon worker deregister`, then `leapmux daemon worker register` with a new registration key"
+const reregistrationSteps = "run `leapmux daemon worker deregister`, then `leapmux daemon worker register --hub <url>`"
 
 // reregistrationAdvice adds the re-registration steps to an error that no
 // reconnect can fix: the Hub refused this worker's keys, or its saved keypair

@@ -15,9 +15,10 @@ func TestRecoveryRefusesAnOldTokenHelloAfterTheRecoveredStreamPublishes(t *testi
 	t.Parallel()
 	env := setupRegKeyEnv(t)
 	fixture := newRecoveryFixture(t, env)
-	ctx := testutil.DeadlineContext(t)
+	recovery := signedRecovery(t, env, fixture.key, fixture.attempt)
+	ctx := testutil.WallClockContext(t)
 	old := dialWorker(t, ctx, env.server, fixture.original.GetAuthToken())
-	replacement := recoverThroughChallenge(t, ctx, env, fixture.key, fixture.attempt)
+	replacement := recoverWith(t, ctx, env, fixture.key, recovery)
 	current := dialWorker(t, ctx, env.server, replacement.GetAuthToken())
 	hello := &leapmuxv1.WorkerHello{Keys: fixture.attempt.keys, EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}
 	require.NoError(t, current.Send(helloRequest(hello)))
@@ -42,7 +43,8 @@ func TestRecoveryEndsAnAlreadyPublishedStream(t *testing.T) {
 	t.Parallel()
 	env := setupRegKeyEnv(t)
 	fixture := newRecoveryFixture(t, env)
-	ctx := testutil.DeadlineContext(t)
+	recovery := signedRecovery(t, env, fixture.key, fixture.attempt)
+	ctx := testutil.WallClockContext(t)
 	peer := dialWorker(t, ctx, env.server, fixture.original.GetAuthToken())
 	hello := &leapmuxv1.WorkerHello{Keys: fixture.attempt.keys, EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}
 	require.NoError(t, peer.Send(helloRequest(hello)))
@@ -51,7 +53,7 @@ func TestRecoveryEndsAnAlreadyPublishedStream(t *testing.T) {
 	require.NotNil(t, greeting.GetWorkerIdentity())
 	established := env.wMgr.ConnForTrustedPath(fixture.original.GetWorkerId())
 	require.NotNil(t, established)
-	recovered := recoverThroughChallenge(t, ctx, env, fixture.key, fixture.attempt)
+	recovered := recoverWith(t, ctx, env, fixture.key, recovery)
 	require.Equal(t, fixture.original.GetWorkerId(), recovered.GetWorkerId())
 	select {
 	case <-established.Done():

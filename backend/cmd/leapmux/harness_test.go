@@ -28,7 +28,12 @@ import (
 // os.Stderr as they are when the call starts, so a test that replaces
 // os.Stdout captures what the command prints.
 func runLeapmux(ctx context.Context, runners cliRunners, args ...string) error {
-	return cli.Run(ctx, newRootCommand(runners), args, os.Stdin, os.Stdout, os.Stderr)
+	return runLeapmuxWithInput(ctx, runners, os.Stdin, args...)
+}
+
+// runLeapmuxWithInput is runLeapmux with stdin as standard input.
+func runLeapmuxWithInput(ctx context.Context, runners cliRunners, stdin io.Reader, args ...string) error {
+	return cli.Run(ctx, newRootCommand(runners), args, stdin, os.Stdout, os.Stderr)
 }
 
 // testCLIRunners returns the runners of the shipped binary with a fixed
@@ -130,17 +135,19 @@ func runForeground(mode string, invocation runInvocation, args ...string) error 
 	return runLeapmux(invocation.Context, runners, append([]string{"daemon", mode, "run"}, args...)...)
 }
 
-// runWorkerRegister runs `leapmux daemon worker register <args...>`.
-func runWorkerRegister(args []string) error {
-	return runWorkerRegisterWithFiles(context.Background(), args, configuredWorkerRegistrationFiles)
+// runWorkerRegister runs `leapmux daemon worker register <args...>` with key on standard
+// input.
+func runWorkerRegister(key string, args []string) error {
+	return runWorkerRegisterWithFiles(context.Background(), key, args, configuredWorkerRegistrationFiles)
 }
 
-// runWorkerRegisterWithFiles runs `leapmux daemon worker register <args...>` with
-// filesFor as the files of the registration.
-func runWorkerRegisterWithFiles(ctx context.Context, args []string, filesFor func(*config.Config) workerRegistrationFiles) error {
+// runWorkerRegisterWithFiles runs `leapmux daemon worker register <args...>` with key on
+// standard input and filesFor as the files of the registration.
+func runWorkerRegisterWithFiles(ctx context.Context, key string, args []string, filesFor func(*config.Config) workerRegistrationFiles) error {
 	runners := defaultCLIRunners()
 	runners.modes.registrationFiles = filesFor
-	return runLeapmux(ctx, runners, append([]string{"daemon", "worker", "register"}, args...)...)
+	args = append([]string{"daemon", "worker", "register", "--registration-key-stdin"}, args...)
+	return runLeapmuxWithInput(ctx, runners, strings.NewReader(key), args...)
 }
 
 // runWorkerDeregister runs `leapmux daemon worker deregister <args...>`.

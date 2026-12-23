@@ -20,6 +20,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	gowebauthn "github.com/go-webauthn/webauthn/webauthn"
 	"github.com/leapmux/leapmux/internal/hub/password"
+	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -420,6 +421,47 @@ func TestUserService_UpdateProfile_SameUsername(t *testing.T) {
 	published, err := env.store.RevocationEvents().PublishPending(context.Background(), 10)
 	require.NoError(t, err)
 	assert.Zero(t, published, "display-name-only profile edit must not emit a user_info event")
+}
+
+// A rename must not claim a name that a sign-up may not claim. An operator who later
+// opens the same data directory in solo mode hands the account `solo` the Hub.
+func TestUserService_UpdateProfile_ReservedUsername(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		admin    bool
+		username string
+		allowed  bool
+	}{
+		"a user takes solo":              {false, "solo", false},
+		"an administrator takes solo":    {true, "solo", false},
+		"a user takes admin":             {false, "admin", false},
+		"a user takes admin in capitals": {false, "ADMIN", false},
+		"an administrator takes admin":   {true, "admin", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := setupUserTest(t)
+			// The last administrator cannot lose the role, so another one exists.
+			require.NoError(t, env.store.Users().Create(t.Context(), store.CreateUserParams{
+				ID: id.Generate(), Username: "other-admin", PasswordHash: password.PlaceholderHash, IsAdmin: true,
+			}))
+			require.NoError(t, env.store.Users().UpdateAdmin(t.Context(), store.UpdateUserAdminParams{ID: env.userID, IsAdmin: tc.admin}))
+			// The change of the role ended the session of the fixture.
+			session, err := auth.CreateSession(t.Context(), env.store, hubtestutil.TestSecretHasher(), userid.MustNew(env.userID), auth.SessionCreationOptions{Lifetime: auth.DefaultSessionDuration, Proof: auth.SignInProvedNoFactor})
+			require.NoError(t, err)
+			_, err = env.client.UpdateProfile(authedReq(t.Context(), &leapmuxv1.UpdateProfileRequest{Username: tc.username, DisplayName: "Test User"}, session.Token))
+			user, readErr := env.store.Users().GetByID(t.Context(), env.userID)
+			require.NoError(t, readErr)
+			if tc.allowed {
+				require.NoError(t, err)
+				assert.Equal(t, tc.username, user.Username)
+				return
+			}
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+			assert.ErrorContains(t, err, "reserved username")
+			assert.Equal(t, "testuser", user.Username)
+		})
+	}
 }
 
 func TestUserService_UpdateProfile_DuplicateUsername(t *testing.T) {
@@ -1105,6 +1147,68 @@ func TestRequestEmailChange_CooldownRefusesASecondAddress(t *testing.T) {
 		"the refused mint must not overwrite the live code's address")
 }
 
+// When the hub verifies addresses, the reply to a change must not tell the caller who
+// has an account: a taken address gets the reply of a free one, and it waits as a
+// pending address that no code can confirm.
+func TestRequestEmailChange_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+
+	run := func(username, target string) []pendingAddressAnswer {
+		_, token := f.signUp(t, username, username+"@example.com")
+		change := func() pendingAddressAnswer {
+			resp, err := f.user.RequestEmailChange(authedReq(t.Context(), &leapmuxv1.RequestEmailChangeRequest{NewEmail: target}, token))
+			if err == nil {
+				assert.Equal(t, target, resp.GetUser().GetPendingEmail())
+			}
+			return answerOf(resp.GetEmailVerification(), err)
+		}
+		insideCooldown := change()
+		f.endCooldown(t, username)
+		return []pendingAddressAnswer{insideCooldown, change()}
+	}
+	free, taken := run("first", "free@example.com"), run("second", "taken@example.com")
+	assert.Equal(t, free, taken, "each call must give the same answer for both addresses")
+	assert.Equal(t, connect.CodeResourceExhausted, free[0].code, "a change inside the cooldown")
+	assert.Equal(t, pendingAddressAnswer{required: true, sent: true, hasDeadline: true}, free[1], "a change after the cooldown")
+
+	second, err := f.store.Users().GetByUsername(t.Context(), "second")
+	require.NoError(t, err)
+	assert.Empty(t, second.Email, "a pending address is not the address of the account")
+	assert.Equal(t, "taken@example.com", second.PendingEmail)
+	require.NotEmpty(t, second.PendingEmailToken)
+	last := f.sender.last()
+	require.NotNil(t, last)
+	assert.Equal(t, "taken@example.com", last.To)
+	assertNoticeOfTakenAddress(t, *last)
+	assert.NotContains(t, last.Body, second.PendingEmailToken)
+}
+
+// A taken address must spend the budget of a free one. An uncounted request would let
+// one session test any number of addresses.
+func TestRequestEmailChange_ATakenAddressSpendsTheBudget(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+	limits, ok := ratelimit.DefaultLimits(ratelimit.OpEmailChange)
+	require.True(t, ok)
+	_, token := f.signUp(t, "prober", "prober@example.com")
+
+	change := func() error {
+		f.endCooldown(t, "prober")
+		_, err := f.user.RequestEmailChange(authedReq(t.Context(), &leapmuxv1.RequestEmailChangeRequest{NewEmail: "taken@example.com"}, token))
+		return err
+	}
+	for i := range limits.MaxAttempts {
+		require.NoErrorf(t, change(), "request %d is inside the budget", i+1)
+	}
+	err := change()
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), "too many attempts")
+}
+
+// Without verification, the change writes the address of the account at once, so the
+// caller must learn that another account has it.
 func TestRequestEmailChange_DuplicateEmail_Rejected(t *testing.T) {
 	t.Parallel()
 
@@ -3707,7 +3811,7 @@ func TestUserRevokedObserver_EvictsOlderGenerationCeremoniesAndSparesNewer(t *te
 
 	require.NoError(t, env.webauthnSessions.Create(hubwebauthn.CeremonySession{
 		ID:                 "wa-gen-1",
-		Kind:               hubwebauthn.KindLogin,
+		Kind:               hubwebauthn.KindRegister,
 		UserID:             uid,
 		UserAuthGeneration: 1,
 		SessionData:        &gowebauthn.SessionData{Challenge: "c1"},

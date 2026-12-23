@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/util/imageheader"
 )
 
@@ -186,19 +186,15 @@ func (loader askPictureLoader) read(source string) ([]byte, error) {
 	} else if !filepath.IsAbs(path) {
 		path = filepath.Join(loader.workingDir, path)
 	}
-	file, err := os.OpenFile(path, askPictureReadFlags, 0)
+	file, _, err := regularfile.Open(path)
+	if errors.Is(err, regularfile.ErrNotRegular) {
+		return nil, errors.New("the picture is no regular file")
+	}
 	if err != nil {
 		return nil, err
 	}
 	// The file is only read, so closing it loses nothing.
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("the picture is no regular file")
-	}
 	return askReadPicture(file)
 }
 

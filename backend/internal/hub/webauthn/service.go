@@ -29,7 +29,8 @@ const (
 
 // SignupDraft holds pending account fields during a passkey signup ceremony.
 // BeginSignUp allocates UserID and reuses it as the WebAuthn user handle and
-// the users row primary key, so assertion userHandle matches on later logins.
+// the users row primary key, so the user handle of a later sign-in identifies
+// the account.
 type SignupDraft struct {
 	UserID      string
 	Username    string
@@ -73,13 +74,21 @@ func NewService(rp RPConfig, st store.Store, sessions *SessionStore) (*Service, 
 // it -- so New() on a COPY short-circuits and never checks the RP ID it
 // holds. A fresh literal leaves the flag false, which is what rejects an RP
 // ID that is not a valid domain string.
+//
+// AuthenticatorSelection applies to every registration, so each new passkey is
+// discoverable: the authenticator stores it with the user handle, and the browser can
+// offer it without a list of credential IDs. A sign-in depends on that, because it
+// starts without an account; see BeginLogin. RequireResidentKey states the same for a browser
+// that does not know ResidentKey.
 func newGoWebAuthn(rp RPConfig) (*gowebauthn.WebAuthn, error) {
 	return gowebauthn.New(&gowebauthn.Config{
 		RPID:          rp.RPID,
 		RPDisplayName: rp.RPDisplayName,
 		RPOrigins:     rp.RPOrigins,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
-			UserVerification: protocol.VerificationRequired,
+			ResidentKey:        protocol.ResidentKeyRequirementRequired,
+			RequireResidentKey: protocol.ResidentKeyRequired(),
+			UserVerification:   protocol.VerificationRequired,
 		},
 	})
 }
@@ -110,39 +119,89 @@ func (s *Service) BeginSignUp(_ context.Context, draft SignupDraft, origin strin
 	return sessionID, optionsJSON, err
 }
 
-// BeginLogin starts a passkey login for an existing user.
-func (s *Service) BeginLogin(ctx context.Context, userID, origin string) (sessionID string, optionsJSON string, err error) {
-	return s.beginAssertion(ctx, KindLogin, userID, origin)
-}
-
-// FinishLogin validates a passkey assertion and returns the authenticated
-// user plus the exact stored credential that proved it.
-func (s *Service) FinishLogin(ctx context.Context, sessionID, credentialJSON string) (*store.User, VerifiedCredentialIdentity, error) {
-	return s.validateAssertion(ctx, sessionID, KindLogin, "", credentialJSON)
-}
-
-// beginAssertion runs the shared begin flow for login and elevation: refuse
-// an origin the hub does not serve, refuse an account with no passkeys, mint
-// assertion options, and store the per-user ceremony session (persistSession
-// replaces any prior open session of the same kind, so repeated Begin calls
-// cannot accumulate entries until TTL sweep).
-func (s *Service) beginAssertion(ctx context.Context, kind Kind, userID, origin string) (sessionID string, optionsJSON string, err error) {
+// BeginLogin starts a passkey sign-in for a caller that the hub does not know yet. It
+// reads no account, and it takes no username that it could read one from. So the
+// options tell nobody which accounts exist, or which of them have a passkey. They list
+// no credential IDs, and the browser offers each passkey that it holds for this
+// relying party.
+func (s *Service) BeginLogin(origin string) (sessionID string, optionsJSON string, err error) {
 	if err = s.CheckOrigin(origin); err != nil {
 		return "", "", err
 	}
-	waUser, count, err := s.loadUser(ctx, userID)
+	assertion, session, err := s.w.BeginDiscoverableLogin()
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("begin login: %w", err)
 	}
-	if count == 0 {
-		return "", "", ErrNoPasskeys
-	}
-	assertion, session, err := s.w.BeginLogin(waUser)
+	return s.persistSession(KindLogin, "", 0, SignupDraft{}, "", session, assertion)
+}
+
+// FinishLogin validates a passkey assertion and returns the user that it
+// authenticates, plus the exact stored credential that proved it.
+//
+// A caller without an account reaches this, so every passkey that the hub refuses
+// returns ErrCeremonyInvalid or ErrAssertionRejected. The text behind the sentinel is
+// for the log. It must not reach the caller, because it tells which passkeys the hub
+// knows.
+func (s *Service) FinishLogin(ctx context.Context, sessionID, credentialJSON string) (*store.User, VerifiedCredentialIdentity, error) {
+	_, sessionData, err := s.consumeCeremonySession(sessionID, KindLogin, "")
 	if err != nil {
-		return "", "", fmt.Errorf("begin assertion: %w", err)
+		return nil, VerifiedCredentialIdentity{}, err
 	}
-	sessionID, optionsJSON, err = s.persistSession(kind, userID, waUser.source.AuthGeneration, SignupDraft{}, "", session, assertion)
-	return sessionID, optionsJSON, err
+	parsed, err := parseAssertion(credentialJSON)
+	if err != nil {
+		return nil, VerifiedCredentialIdentity{}, err
+	}
+	var owner *user
+	var ownerErr error
+	_, cred, err := s.w.ValidatePasskeyLogin(func(credentialID, userHandle []byte) (gowebauthn.User, error) {
+		if owner, ownerErr = s.loadLoginUser(ctx, credentialID, userHandle); ownerErr != nil {
+			return nil, ownerErr
+		}
+		return owner, nil
+	}, *sessionData, parsed)
+	if ownerErr != nil {
+		// The library reports this error as a rejected assertion. It can be a failure of
+		// the store.
+		return nil, VerifiedCredentialIdentity{}, ownerErr
+	}
+	if err != nil {
+		return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: %w", ErrAssertionRejected, err)
+	}
+	identity, err := s.acceptAssertion(ctx, owner, cred)
+	if err != nil {
+		return nil, VerifiedCredentialIdentity{}, err
+	}
+	return owner.source, identity, nil
+}
+
+// loadLoginUser returns the account of a sign-in with the one passkey that the
+// assertion identifies. The user handle selects the account and the credential ID
+// selects the passkey, and the two must belong together.
+//
+// It makes both reads before it decides, so every refusal costs the same store calls,
+// and its time does not tell which of the two the hub knows.
+func (s *Service) loadLoginUser(ctx context.Context, credentialID, userHandle []byte) (*user, error) {
+	userID := string(userHandle)
+	if !id.IsGenerated(userID) {
+		// PostgreSQL fails a read with text that is not UTF-8, which is no refusal.
+		return nil, fmt.Errorf("%w: the user handle is not a user ID", ErrAssertionRejected)
+	}
+	credential, credentialErr := s.store.PasskeyCredentials().GetByCredentialID(ctx, credentialID)
+	account, accountErr := s.store.Users().GetByID(ctx, userID)
+	for _, err := range []error{credentialErr, accountErr} {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("load the account of a passkey: %w", err)
+		}
+	}
+	switch {
+	case credentialErr != nil:
+		return nil, fmt.Errorf("%w: unknown credential", ErrAssertionRejected)
+	case accountErr != nil:
+		return nil, fmt.Errorf("%w: unknown account", ErrAssertionRejected)
+	case credential.UserID != account.ID:
+		return nil, fmt.Errorf("%w: the credential belongs to another account", ErrAssertionRejected)
+	}
+	return newUser(account, []store.PasskeyCredential{*credential}), nil
 }
 
 // CheckOrigin refuses an origin the hub does not serve, without starting
@@ -156,65 +215,32 @@ func (s *Service) CheckOrigin(origin string) error {
 	return nil
 }
 
-// validateAssertion runs the assertion pipeline shared by login and elevation:
-// consume the ceremony session, bind the session's user (an empty
-// expectedUserID derives it from the session row; otherwise the session must
-// belong to that user), load the credential set, parse and validate the
-// assertion, reject clone warnings, and persist the sign count.
-//
-// TWO callers, and each keeps what belongs to its own kind. FinishLogin takes
-// the user this returns, and its own caller mints the session. FinishElevation
-// returns the exact verified credential identity. The service layer checks
-// that identity under its grant lock and stamps the existing session row.
-//
-// A REGISTRATION ceremony never reaches here. It presents an attestation
-// rather than an assertion, so both of its paths -- FinishSignUp, which also
-// carries the signup draft, and VerifyRegistration -- run verifyAttestation
-// instead.
-func (s *Service) validateAssertion(ctx context.Context, sessionID string, wantKind Kind, expectedUserID, credentialJSON string) (*store.User, VerifiedCredentialIdentity, error) {
-	sess, sessionData, err := s.consumeCeremonySession(sessionID, wantKind, "")
-	if err != nil {
-		return nil, VerifiedCredentialIdentity{}, err
-	}
-	sessUserID := sess.UserID.String()
-	userID := expectedUserID
-	if userID == "" {
-		if sessUserID == "" {
-			return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: missing user", ErrCeremonyInvalid)
-		}
-		userID = sessUserID
-	} else if sessUserID != expectedUserID {
-		return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: session owner mismatch", ErrCeremonyInvalid)
-	}
-	if !bytes.Equal(sessionData.UserID, userIDBytes(userID)) {
-		return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: user mismatch", ErrCeremonyInvalid)
-	}
-	stored, _, err := s.loadUser(ctx, userID)
-	if err != nil {
-		return nil, VerifiedCredentialIdentity{}, err
-	}
-	if stored.source.AuthGeneration != sess.UserAuthGeneration {
-		return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: user auth generation changed", ErrCeremonyInvalid)
-	}
+func parseAssertion(credentialJSON string) (*protocol.ParsedCredentialAssertionData, error) {
 	parsed, err := protocol.ParseCredentialRequestResponseBody(strings.NewReader(credentialJSON))
 	if err != nil {
-		return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: parse: %w", ErrAssertionRejected, err)
+		return nil, fmt.Errorf("%w: parse: %w", ErrAssertionRejected, err)
 	}
-	cred, err := s.w.ValidateLogin(stored, *sessionData, parsed)
-	if err != nil {
-		return nil, VerifiedCredentialIdentity{}, fmt.Errorf("%w: %w", ErrAssertionRejected, err)
-	}
+	return parsed, nil
+}
+
+// acceptAssertion ends the assertion pipeline that sign-in and elevation share, after
+// the library verified the assertion of cred: it rejects a clone warning, stores the
+// sign count, and returns the exact stored registration.
+//
+// The sign-in then mints a session. The elevation checks the registration under its
+// grant lock, and stamps the existing session row.
+func (s *Service) acceptAssertion(ctx context.Context, owner *user, cred *gowebauthn.Credential) (VerifiedCredentialIdentity, error) {
 	if err := RejectIfCloneWarning(cred); err != nil {
-		return nil, VerifiedCredentialIdentity{}, err
+		return VerifiedCredentialIdentity{}, err
 	}
-	if err := s.applySignCountUpdate(ctx, cred.ID, userID, int64(cred.Authenticator.SignCount), time.Now().UTC()); err != nil {
-		return nil, VerifiedCredentialIdentity{}, err
+	if err := s.applySignCountUpdate(ctx, cred.ID, owner.source.ID, int64(cred.Authenticator.SignCount), time.Now().UTC()); err != nil {
+		return VerifiedCredentialIdentity{}, err
 	}
-	rowID := stored.credentialRowIDs[string(cred.ID)]
+	rowID := owner.credentialRowIDs[string(cred.ID)]
 	if rowID == "" {
-		return nil, VerifiedCredentialIdentity{}, errors.New("verified credential has no stored identity")
+		return VerifiedCredentialIdentity{}, errors.New("verified credential has no stored identity")
 	}
-	return stored.source, VerifiedCredentialIdentity{RowID: rowID, CredentialID: bytes.Clone(cred.ID)}, nil
+	return VerifiedCredentialIdentity{RowID: rowID, CredentialID: bytes.Clone(cred.ID)}, nil
 }
 
 // FinishedSignUpCredential is the credential material a finish call returns
@@ -373,9 +399,25 @@ func (s *Service) verifyRegistration(ctx context.Context, sessionID string, want
 	return userID, cred, nil
 }
 
-// BeginElevation starts a passkey assertion for step-up authentication.
+// BeginElevation starts a passkey assertion for step-up authentication. The session
+// identifies the account, so the options list the passkeys of that account, and the
+// browser offers no other one.
 func (s *Service) BeginElevation(ctx context.Context, userID, origin string) (sessionID string, optionsJSON string, err error) {
-	return s.beginAssertion(ctx, KindElevation, userID, origin)
+	if err = s.CheckOrigin(origin); err != nil {
+		return "", "", err
+	}
+	waUser, count, err := s.loadUser(ctx, userID)
+	if err != nil {
+		return "", "", err
+	}
+	if count == 0 {
+		return "", "", ErrNoPasskeys
+	}
+	assertion, session, err := s.w.BeginLogin(waUser)
+	if err != nil {
+		return "", "", fmt.Errorf("begin elevation: %w", err)
+	}
+	return s.persistSession(KindElevation, userID, waUser.source.AuthGeneration, SignupDraft{}, "", session, assertion)
 }
 
 // VerifiedCredentialIdentity identifies the exact stored registration that
@@ -391,8 +433,29 @@ type VerifiedCredentialIdentity struct {
 // and stamps the existing session. The identity carries no separate lifetime,
 // elevation state or consume operation.
 func (s *Service) FinishElevation(ctx context.Context, userID, sessionID, credentialJSON string) (VerifiedCredentialIdentity, error) {
-	_, identity, err := s.validateAssertion(ctx, sessionID, KindElevation, userID, credentialJSON)
-	return identity, err
+	sess, sessionData, err := s.consumeCeremonySession(sessionID, KindElevation, "")
+	if err != nil {
+		return VerifiedCredentialIdentity{}, err
+	}
+	if !sess.UserID.Matches(userID) {
+		return VerifiedCredentialIdentity{}, fmt.Errorf("%w: session owner mismatch", ErrCeremonyInvalid)
+	}
+	owner, _, err := s.loadUser(ctx, userID)
+	if err != nil {
+		return VerifiedCredentialIdentity{}, err
+	}
+	if owner.source.AuthGeneration != sess.UserAuthGeneration {
+		return VerifiedCredentialIdentity{}, fmt.Errorf("%w: user auth generation changed", ErrCeremonyInvalid)
+	}
+	parsed, err := parseAssertion(credentialJSON)
+	if err != nil {
+		return VerifiedCredentialIdentity{}, err
+	}
+	cred, err := s.w.ValidateLogin(owner, *sessionData, parsed)
+	if err != nil {
+		return VerifiedCredentialIdentity{}, fmt.Errorf("%w: %w", ErrAssertionRejected, err)
+	}
+	return s.acceptAssertion(ctx, owner, cred)
 }
 
 // StoreCredential persists a passkey credential row through the given store,
@@ -464,10 +527,9 @@ func verifyAttestation(w *gowebauthn.WebAuthn, waUser *user, sessionData gowebau
 }
 
 func (s *Service) persistSession(kind Kind, userID string, userAuthGeneration int64, draft SignupDraft, tokenHash string, session *gowebauthn.SessionData, options any) (sessionID, optionsJSON string, err error) {
-	// Every PER-USER ceremony replaces any prior open session of the same kind
-	// atomically inside SessionStore.Create, so repeated Begin calls cannot
-	// accumulate entries until TTL sweep. Signup is the one kind with no user
-	// yet, so it stores a zero UserID and allows concurrent anonymous entries.
+	// userID is empty for the two kinds that a caller without an account starts:
+	// sign-in and sign-up. SessionStore.Create limits both classes, so repeated
+	// Begin calls cannot accumulate entries.
 	sessionID = id.Generate()
 	var uid userid.UserID
 	if userID != "" {
@@ -535,37 +597,7 @@ func (s *Service) loadUser(ctx context.Context, userID string) (*user, int64, er
 	if err != nil {
 		return nil, 0, fmt.Errorf("list passkeys: %w", err)
 	}
-	waCreds := make([]gowebauthn.Credential, 0, len(creds))
-	credentialRowIDs := make(map[string]string, len(creds))
-	for _, c := range creds {
-		credentialRowIDs[string(c.CredentialID)] = c.ID
-		var transports []protocol.AuthenticatorTransport
-		if c.Transports != "" && c.Transports != "[]" {
-			_ = json.Unmarshal([]byte(c.Transports), &transports)
-		}
-		waCreds = append(waCreds, gowebauthn.Credential{
-			ID:        c.CredentialID,
-			PublicKey: c.PublicKey,
-			Transport: transports,
-			Flags: gowebauthn.CredentialFlags{
-				BackupEligible: c.BackupEligible,
-				BackupState:    c.BackupState,
-			},
-			Authenticator: gowebauthn.Authenticator{
-				AAGUID:    c.AAGUID,
-				SignCount: uint32(c.SignCount),
-			},
-		})
-	}
-	waUser := &user{
-		id:               userIDBytes(userID),
-		name:             u.Username,
-		displayName:      u.DisplayName,
-		credentials:      waCreds,
-		credentialRowIDs: credentialRowIDs,
-		source:           u,
-	}
-	return waUser, int64(len(creds)), nil
+	return newUser(u, creds), int64(len(creds)), nil
 }
 
 // loadUserIdentity loads the user row with no credential list. Recovery
@@ -581,12 +613,7 @@ func (s *Service) loadUserIdentity(ctx context.Context, userID string) (*user, e
 		}
 		return nil, fmt.Errorf("load user: %w", err)
 	}
-	return &user{
-		id:          userIDBytes(userID),
-		name:        u.Username,
-		displayName: u.DisplayName,
-		source:      u,
-	}, nil
+	return newUser(u, nil), nil
 }
 
 // ErrCloneDetected reports an authenticator sign count that indicates a
@@ -651,6 +678,9 @@ func (s *Service) applySignCountUpdate(ctx context.Context, credentialID []byte,
 	// No row advanced: the stored count already reached or passed the
 	// assertion count. Classify against the committed row.
 	fresh, freshErr := s.store.PasskeyCredentials().GetByCredentialID(ctx, credentialID)
+	if errors.Is(freshErr, store.ErrNotFound) {
+		return fmt.Errorf("%w: the passkey was removed during the verification", ErrAssertionRejected)
+	}
 	if freshErr != nil {
 		return fmt.Errorf("re-read credential after sign count update: %w", freshErr)
 	}

@@ -14,16 +14,17 @@ import { isRetiredDesktopSessionBinding, retireDesktopSessionBinding } from '~/a
 import { DESKTOP_SESSION_HEADER, isTauriApp, platformBridge } from '~/api/platformBridge'
 import { advanceAuthSessionEpoch, loadTimeouts, setElevationAdoptionOpener, setOnAuthError } from '~/api/transport'
 import { channelManager } from '~/api/workerRpc'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showStickyWarnToast, showWarnToast } from '~/components/common/Toast'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
 import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
-import { KEY_ARTIFACT_CONTINUATION, prepareStorageAccount, sessionStorageRemove, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
+import { deleteAccountData, KEY_ARTIFACT_CONTINUATION, onAccountDataDeletedElsewhere, prepareStorageAccount, sessionStorageRemove, setStorageAccount, storageAccountFor, storageAccountUserId } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { dropElevation as dropElevationRequest, elevateWithPasskey as elevateWithPasskeyRequest, elevateWithPassword as elevateWithPasswordRequest } from '~/lib/elevation'
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin } from '~/lib/hubSite'
 import { createLogger } from '~/lib/logger'
+import { setArtifactOwner } from '~/lib/renderArtifactStore'
 import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { isAutoAuthenticated, isPasswordSetupGate, loadSystemInfo } from '~/lib/systemInfo'
 import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
@@ -118,6 +119,24 @@ export interface AuthLoginResult {
    * context already seeded the resend cooldown from the same report.
    */
   verificationRequired: boolean
+}
+
+function dataDeletedMessage(): string {
+  return isTauriApp()
+    ? 'LeapMux deleted the data of your account from this app.'
+    : 'LeapMux deleted the data of your account from this browser.'
+}
+
+function dataNotDeletedMessage(): string {
+  return isTauriApp()
+    ? 'LeapMux could not delete the data of your account from this app. To try again, sign in and log out once more.'
+    : 'LeapMux could not delete the data of your account from this browser. To try again, sign in and log out once more.'
+}
+
+/** What a sign-out does besides ending the session. */
+export interface LogoutOptions {
+  /** Delete what this browser stores for the account. The settings of this device and the pinned Worker keys stay. */
+  deleteData?: boolean
 }
 
 /**
@@ -218,14 +237,15 @@ export interface AuthState {
   /** Retry the bootstrap session-restore after a `bootstrapError`. */
   retryBootstrap: () => Promise<void>
   login: (username: string, password: string, captcha?: CaptchaRequestFields, opts?: SignInOptions) => Promise<AuthLoginResult>
-  loginWithPasskey: (username: string, captcha?: CaptchaRequestFields, opts?: SignInOptions) => Promise<AuthLoginResult>
+  /** Sign in to the account that owns the passkey the user picks in the browser. */
+  loginWithPasskey: (captcha?: CaptchaRequestFields, opts?: SignInOptions) => Promise<AuthLoginResult>
   /**
    * Adopt the session the sidecar's jar already holds, after a successful
    * browser handoff. Reads the account through `GetCurrentUser`; a failed
    * read starts sign-in recovery.
    */
   adoptBrowserSignIn: (opts?: SignInOptions) => Promise<AuthLoginResult>
-  logout: () => Promise<'signed-out' | 'unchanged'>
+  logout: (opts?: LogoutOptions) => Promise<'signed-out' | 'unchanged'>
   /**
    * Adopt the session a sign-up, the OAuth completion or the first solo
    * password established, from its `SessionReport`.
@@ -549,6 +569,11 @@ export const AuthProvider: ParentComponent = (props) => {
       if (outgoing.userId)
         channelManager.closeAll()
     }
+    // The render cache holds the text of the chats and the files of one account.
+    // Nobody is an owner too: a session can end while the browser is closed, and
+    // the next person at this browser must not find its text. No await: the
+    // identity does not depend on the delete.
+    void setArtifactOwner(account)
     batch(() => {
       if (next && account)
         setStorageAccount(account, { newSession: advanceScope })
@@ -593,6 +618,26 @@ export const AuthProvider: ParentComponent = (props) => {
     // Reset the phase so any BootSplash during the next bootstrap does not
     // show a finished checklist left over from the previous shell session.
     setBootPhase('initializing')
+  }
+
+  /**
+   * Delete the stored data of the account that just ended, and report the result.
+   *
+   * No sign-out waits for this: a database that fails or hangs must not keep
+   * anybody signed in. A sign-in of the same account does wait for it (see
+   * `prepareStorageAccount`).
+   */
+  const deleteDataOfEndedAccount = async (account: StorageAccount) => {
+    // `setUser` already took the render cache away from this account, and ignored a
+    // failure. The second call reports it, and it keeps the owner that is live now.
+    const deleted = await Promise.all([
+      deleteAccountData(account),
+      setArtifactOwner(untrack(storageAccount)),
+    ])
+    if (deleted.every(Boolean))
+      showInfoToast(dataDeletedMessage())
+    else
+      showStickyWarnToast(dataNotDeletedMessage())
   }
 
   const retryDesktopReset = async () => {
@@ -998,6 +1043,13 @@ export const AuthProvider: ParentComponent = (props) => {
         clearAuthUser()
     })
     onCleanup(() => setOnAuthError(null))
+    // Another tab signed out and deleted the data of the account. That sign-out
+    // ended the session of this tab too, and this tab must not show or save the
+    // data any more.
+    onCleanup(onAccountDataDeletedElsewhere((account) => {
+      if (untrack(storageAccount) === account)
+        clearAuthUser()
+    }))
   })
 
   /**
@@ -1175,10 +1227,9 @@ export const AuthProvider: ParentComponent = (props) => {
       captcha: captcha?.captcha ?? { payload: '', honeypot: '' },
     }), options))
 
-  const loginWithPasskey = (username: string, captcha?: CaptchaRequestFields, opts: SignInOptions = {}): Promise<AuthLoginResult> =>
+  const loginWithPasskey = (captcha?: CaptchaRequestFields, opts: SignInOptions = {}): Promise<AuthLoginResult> =>
     runSignIn('Passkey login failed', opts, async (options) => {
       const begin = await authClient.beginPasskeyLogin({
-        username,
         captcha: captcha?.captcha ?? { payload: '', honeypot: '' },
       })
       return await authClient.finishPasskeyLogin({
@@ -1213,7 +1264,7 @@ export const AuthProvider: ParentComponent = (props) => {
     return runSignIn('Sign-in failed', opts, readDesktopSignIn)
   }
 
-  const logout = async (): Promise<'signed-out' | 'unchanged'> => {
+  const logout = async (opts: LogoutOptions = {}): Promise<'signed-out' | 'unchanged'> => {
     // A credential-free connection has no session to end; every other one,
     // solo or not, signs out normally.
     if (isAutoAuthenticated())
@@ -1267,10 +1318,19 @@ export const AuthProvider: ParentComponent = (props) => {
       }
       catch { /* End the local account when the Hub is unavailable. */ }
     }
-    if (!ownsLifetime())
-      return 'unchanged'
-    clearAuthUser()
-    return 'signed-out'
+    const endsHere = ownsLifetime()
+    if (endsHere)
+      clearAuthUser()
+    // After the account ended here, because the unmounting of the app saves drafts.
+    // The test is that the account ended, and not that this call ended it: another
+    // request can meet the ended session first and clear the user. A session of the
+    // same account that is still alive, or a new one, keeps its data.
+    const account = lifetime.storageAccount
+    if (opts.deleteData && account && untrack(storageAccount) !== account)
+      void deleteDataOfEndedAccount(account)
+    return endsHere
+      ? 'signed-out'
+      : 'unchanged'
   }
 
   const setAuth = async (report: SessionReport | undefined, opts: SignInOptions = {}): Promise<SignInOutcome> => {

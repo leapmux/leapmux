@@ -454,9 +454,9 @@ encryption_key_path: "/tmp/leapmux-enc.key"
 	})
 
 	t.Run("the hub does not define max-incomplete-chunked", func(t *testing.T) {
-		// The Hub has no chunk-count cap to tune: channelmgr's interleaving guard
-		// admits one in-flight chunked sequence per channel+direction, which is
-		// strictly stronger than any count cap. The flag is solo-only (worker-scoped);
+		// The Hub has no number of chunked messages to limit: it relays each chunk
+		// and reassembles nothing, and it cannot see which message a chunk belongs
+		// to. The Worker reassembles, so the flag is solo-only (worker-scoped);
 		// re-adding it to allFlags would resurrect a dead hub knob.
 		_, err := LoadWithOptions([]string{"--max-incomplete-chunked", "8"}, LoadOptions{})
 		assert.Error(t, err, "the hub must not accept a flag it cannot act on")

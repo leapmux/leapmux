@@ -9,48 +9,59 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
-// siteverifyTimeout limits one siteverify call. Verification sits on the
-// critical path of Login/SignUp, but the breaker below — not this
-// timeout — is what stops a provider brownout from piling up blocked
-// requests, so the per-call limit stays generous for slow-but-working
-// provider responses; the caller's context (the request deadline) is the
-// other bound.
-const siteverifyTimeout = 10 * time.Second
+// siteverifyTimeout limits one siteverify call, and nothing else does. verify
+// detaches the call from the request, so neither a deadline nor a disconnect of
+// the caller ends it sooner.
+//
+// It must stay below the default API timeout, so that a slow but correct
+// answer leaves time for the protected handler. It must also stay below
+// httpDrainTimeout of the hub server, because the call outlives the cancel
+// that a shutdown sends to the handlers.
+const siteverifyTimeout = 5 * time.Second
 
-// Breaker policy: once siteverifyBreakerThreshold consecutive calls fail
-// at the transport level (unreachable endpoint, non-200, undecodable
-// body, OR a deadline expiry — the request deadline fires before this
-// client's own timeout, so a provider that accepts connections and never
-// answers surfaces as a deadline and must still count as a fault), the
-// circuit opens for siteverifyBreakerCooldown and every verification
-// fails closed without dialing — a provider outage must not hold one
-// goroutine per in-flight login for the full timeout. After the cooldown
+// Breaker policy: once siteverifyBreakerThreshold consecutive calls end in a
+// fault, the circuit opens for siteverifyBreakerCooldown and every
+// verification fails closed without dialing — a provider outage must not hold
+// one goroutine per in-flight login for the full timeout. After the cooldown
 // the circuit half-opens for exactly one probe: the first caller dials
 // alone while every other caller still fails fast, a success closes it,
-// and a fault re-opens it without another threshold run — an unbounded
+// and a fault re-opens it without another threshold run — an unlimited
 // probe burst on a recovering-but-shaky provider would re-trip it and
-// stretch the outage. Decoded replies (even denials) count as successes —
-// the provider is healthy when it answers. A call that ends because the
-// CALLER cancelled it (client disconnect: context.Canceled) counts as
-// neither: the provider was never given a chance to fail, and aborted
-// requests must not open the circuit against a healthy provider.
+// stretch the outage.
+//
+// A fault is a call without a decision about the token: an unreachable
+// endpoint, a timeout, an unreadable answer, or an answer that blames the
+// operator or the provider (faultCodes). A decided answer counts as a success,
+// even a denial — the provider is healthy when it answers.
+//
+// Only the provider may decide between the two. Whatever a CALLER can choose,
+// such as a deadline, a disconnect, or the token, must never cause a fault:
+// five faults stop the sign-in of everybody, and a fault does not count
+// against the failure limit of the caller.
 const (
 	siteverifyBreakerThreshold = 5
 	siteverifyBreakerCooldown  = 30 * time.Second
 )
 
+// siteverifyResponseLimit is far more than the few hundred bytes of an answer.
+const siteverifyResponseLimit = 64 << 10
+
+// faultCodes are the error codes of an answer that blames the operator or the
+// provider. While one of them lasts, every token fails, so the operator must see
+// it in the log and nobody may be locked out for it.
+//
+// Every other code is a denial, also an unknown one: the caller chooses the
+// token, so the caller can be the reason for the code.
+var faultCodes = []string{"missing-input-secret", "invalid-input-secret", "internal-error"}
+
 // errBreakerOpen fails a verification fast while the circuit is open.
 var errBreakerOpen = errors.New("captcha siteverify breaker open")
-
-// errCodeTimeoutOrDuplicate is reCAPTCHA's and Turnstile's shared error
-// code for a token that is expired or was already verified once — the
-// external-providers' counterpart of a replayed ALTCHA salt.
-const errCodeTimeoutOrDuplicate = "timeout-or-duplicate"
 
 // siteverifyResponse is the reply shape shared by Google's and
 // Cloudflare's siteverify endpoints (identical field names; Score is
@@ -100,51 +111,41 @@ func newSiteverifyClient(provider Provider, endpoint string) *siteverifyClient {
 
 // verify submits secret + token and decodes the reply, shedding load
 // through the breaker while the circuit is open. A returned error is a
-// transport-level fault (unreachable endpoint, non-200, undecodable
-// body, deadline expiry) or errBreakerOpen; policy decisions on a
+// fault (see the breaker policy) or errBreakerOpen; policy decisions on a
 // decoded reply are the caller's.
+//
+// The call keeps the values of ctx, such as the ones for logging, but not its
+// deadline and its cancel. siteverifyTimeout ends it.
 func (c *siteverifyClient) verify(ctx context.Context, secret, token string) (siteverifyResponse, error) {
-	probe, err := c.enterCall()
-	if err != nil {
+	if err := c.enterCall(); err != nil {
 		return siteverifyResponse{}, err
 	}
-	resp, err := c.call(ctx, secret, token)
-	switch {
-	case err == nil:
-		c.recordSuccess()
-	case errors.Is(err, context.Canceled):
-		// The caller cancelled mid-flight (client disconnect): the
-		// provider was never given a chance to answer, so this counts as
-		// neither a fault nor a success. Only this call's own probe slot,
-		// if it held one, returns to open for the next caller to probe.
-		// A deadline expiry is NOT this arm: the provider had its chance
-		// and did not answer, so it stays a fault above.
-		c.abandon(probe)
-	default:
+	resp, err := c.call(context.WithoutCancel(ctx), secret, token)
+	if err != nil {
 		c.recordFault()
+		return siteverifyResponse{}, err
 	}
-	return resp, err
+	c.recordSuccess()
+	return resp, nil
 }
 
 // enterCall is the single admission gate. It returns errBreakerOpen while
 // the circuit is open or another caller holds the half-open probe. When
-// the cooldown has elapsed it admits exactly one caller as the probe;
-// the probe identity travels back to verify so only its holder can
-// abandon the slot.
-func (c *siteverifyClient) enterCall() (probe bool, err error) {
+// the cooldown has elapsed it admits exactly one caller as the probe,
+// whose outcome recordFault or recordSuccess settles.
+func (c *siteverifyClient) enterCall() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.halfOpen {
-		return false, errBreakerOpen
+		return errBreakerOpen
 	}
 	if !c.trippedAt.IsZero() {
 		if time.Since(c.trippedAt) < c.cooldown {
-			return false, errBreakerOpen
+			return errBreakerOpen
 		}
 		c.halfOpen = true
-		return true, nil
 	}
-	return false, nil
+	return nil
 }
 
 // breakerTripped reports whether the circuit currently denies calls
@@ -157,20 +158,6 @@ func (c *siteverifyClient) breakerTripped() bool {
 		return true
 	}
 	return !c.trippedAt.IsZero() && time.Since(c.trippedAt) < c.cooldown
-}
-
-// abandon returns the probe slot for a call that ended because the
-// CALLER cancelled it. Only the probe holder may abandon; the circuit
-// re-arms with a fresh cooldown — it stays open, because the provider
-// was never re-tested.
-func (c *siteverifyClient) abandon(probe bool) {
-	if !probe {
-		return
-	}
-	c.mu.Lock()
-	c.halfOpen = false
-	c.trippedAt = time.Now()
-	c.mu.Unlock()
 }
 
 func (c *siteverifyClient) recordFault() {
@@ -221,54 +208,61 @@ func (c *siteverifyClient) call(ctx context.Context, secret, token string) (site
 		return zero, fmt.Errorf("call %s siteverify: %w", c.provider, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		// Drain a limited amount so the connection can be reused.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return zero, fmt.Errorf("%s siteverify returned %s", c.provider, resp.Status)
+	// A complete read also lets the next call reuse the connection.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, siteverifyResponseLimit))
+	if err != nil {
+		return zero, fmt.Errorf("read %s siteverify response: %w", c.provider, err)
 	}
 
 	var out siteverifyResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
-		return zero, fmt.Errorf("decode %s siteverify response: %w", c.provider, err)
+	decodeErr := json.Unmarshal(body, &out)
+	for _, code := range out.ErrorCodes {
+		if slices.Contains(faultCodes, code) {
+			return zero, fmt.Errorf("%s siteverify answered %s with the error code %s", c.provider, resp.Status, code)
+		}
+	}
+	// Turnstile sends its error codes with status 400 also, so another status than
+	// 200 is an outage only when no code explains it.
+	if resp.StatusCode != http.StatusOK && (out.Success || len(out.ErrorCodes) == 0) {
+		return zero, fmt.Errorf("%s siteverify returned %s", c.provider, resp.Status)
+	}
+	if decodeErr != nil {
+		return zero, fmt.Errorf("decode %s siteverify response: %w", c.provider, decodeErr)
 	}
 	return out, nil
 }
 
 // verifyWithClient is the policy half shared by both external providers:
-// fail closed on transport faults, map the provider's duplicate-token
-// error to the replayed result for the metrics label, and leave the
+// limit the failures of one caller, fail closed on a fault, and leave the
 // success-path policy (action/score) to accept.
-func verifyWithClient(ctx context.Context, client *siteverifyClient, provider Provider, secret, token string, accept func(siteverifyResponse) bool) (Result, error) {
+//
+// The limit surrounds the provider call and nothing else, because the outbound
+// request is what it protects. ALTCHA sends none, so it has no limit, and a
+// person whose address sent junk before can still sign in.
+//
+// A fault does not count against the caller: it says nothing about the token.
+func (m *Manager) verifyWithClient(ctx context.Context, client *siteverifyClient, secret, token string, accept func(siteverifyResponse) bool) error {
+	done, err := m.reserve(ctx)
+	if err != nil {
+		return &limitRefusal{answer: err}
+	}
+	refused := true // A panic counts as a failure, and still releases the reservation.
+	defer func() { done(refused) }()
+
 	resp, err := client.verify(ctx, secret, token)
 	if err != nil {
-		if errors.Is(err, errBreakerOpen) {
-			// Fail closed without dialing; the breaker's trip already
-			// warned once, so an open circuit logs nothing per request.
-			return ResultFailed, ErrVerificationFailed
+		refused = false
+		// Fail closed, like every other captcha fault: an unreachable provider
+		// must not become an open door. The warn is the operator's only signal,
+		// since clients see the uniform denial. An open circuit logs nothing per
+		// request, because its trip already warned once.
+		if !errors.Is(err, errBreakerOpen) {
+			slog.WarnContext(ctx, "captcha siteverify request failed", "provider", ProviderAlias(client.provider), "error", err)
 		}
-		// Fail closed, like every other captcha fault: an unreachable
-		// provider must not become an open door. The warn is the
-		// operator's only signal, since clients see the uniform denial.
-		logSiteverifyFault(ctx, provider, err)
-		return ResultFailed, ErrVerificationFailed
+		return ErrVerificationFailed
 	}
-	if !resp.Success {
-		for _, code := range resp.ErrorCodes {
-			if code == errCodeTimeoutOrDuplicate {
-				return ResultReplayed, errReplayed
-			}
-		}
-		return ResultFailed, ErrVerificationFailed
+	if refused = !resp.Success || !accept(resp); refused {
+		return ErrVerificationFailed
 	}
-	if !accept(resp) {
-		return ResultFailed, ErrVerificationFailed
-	}
-	return ResultPassed, nil
-}
-
-// logSiteverifyFault records a transport-level verification fault. It is
-// the operator's only window into provider outages: clients receive the
-// uniform denial either way.
-func logSiteverifyFault(ctx context.Context, provider Provider, err error) {
-	slog.WarnContext(ctx, "captcha siteverify request failed", "provider", ProviderAlias(provider), "error", err)
+	return nil
 }

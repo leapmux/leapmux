@@ -173,6 +173,9 @@ type Manager struct {
 	// clear every open-channel ref in one shot.
 	onReleasedAllMaxMessageSizes func()
 	responderHandshake           func(*noiseutil.CompositeKeypair, string, leapmuxv1.EncryptionMode, []byte) ([]byte, *noiseutil.Session, error)
+	// refuseRelays is guarded by mu. SetRefuseRelays changes it, also while
+	// channels are open.
+	refuseRelays bool
 }
 
 // OpenAttempt is one reserved channel id. Its opaque generation prevents a
@@ -281,6 +284,40 @@ func (m *Manager) SetOnNegotiatedMaxMessageSize(cb func(channelID string, effect
 	m.onNegotiatedMaxMessageSize = cb
 }
 
+// SetRefuseRelays sets whether the Worker refuses every channel that another
+// Worker of the owner opens, and so every call of an agent or a terminal that
+// runs there. It can change while the Worker runs. A refusal also ends the
+// channels that the other Workers hold open, and no other channel: a stream, a
+// tunnel, or a browser route on such a channel ends with it. The agents and the
+// terminals of this Worker keep running, also those that such a channel started.
+func (m *Manager) SetRefuseRelays(refuse bool) {
+	var refused []*channelSession
+	m.mu.Lock()
+	m.refuseRelays = refuse
+	for _, sess := range m.sessions {
+		if m.refusesRelayLocked(sess.RelayWorkerID) {
+			refused = append(refused, sess)
+		}
+	}
+	m.mu.Unlock()
+	for _, sess := range refused {
+		slog.Info("ending channel: this worker accepts no more calls from other workers",
+			"channel_id", sess.ChannelID, "relay_worker_id", sess.RelayWorkerID,
+		)
+		m.endSession(sess)
+	}
+}
+
+// refusesRelayLocked reports whether the Worker refuses a channel that
+// relayWorkerID opened; "" is a channel that no Worker opened. The caller holds
+// m.mu.
+//
+// A Worker can relay to itself, when a process uses the delegation token of its
+// own Worker. That process already reaches this Worker without a channel.
+func (m *Manager) refusesRelayLocked(relayWorkerID string) bool {
+	return m.refuseRelays && relayWorkerID != "" && relayWorkerID != m.workerID
+}
+
 // SetOnReleasedMaxMessageSize registers a callback invoked when a channel
 // session is removed via HandleClose so producers can release that
 // channel's negotiated budget.
@@ -327,6 +364,19 @@ func (m *Manager) rejectInvalidHubMaxMessageSize(channelID string, hubMax any, e
 	)
 }
 
+// rejectRelay logs and builds the response for a channel of another Worker that
+// SetRefuseRelays refuses.
+func rejectRelay(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.ChannelOpenResponse {
+	slog.Info("rejecting channel open: this worker accepts no calls from other workers",
+		"channel_id", req.GetChannelId(), "relay_worker_id", req.GetRelayWorkerId(),
+	)
+	return channelwire.NewChannelOpenError(
+		req.GetChannelId(),
+		"this Worker accepts no calls from the agents and terminals of your other Workers (accept_worker_calls is off)",
+		leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_RELAY_REFUSED,
+	)
+}
+
 // HandleOpen processes a ChannelOpenRequest from the Hub.
 // It performs the Noise_NK responder handshake and returns the response.
 func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.ChannelOpenResponse {
@@ -346,6 +396,7 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 	}
 	m.mu.RLock()
 	current := m.pendingOpens[attempt.channelID] == attempt.generation
+	refusesRelay := m.refusesRelayLocked(req.GetRelayWorkerId())
 	m.mu.RUnlock()
 	if !current {
 		return channelwire.NewChannelOpenError(
@@ -400,6 +451,10 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 			"no granted scopes",
 			leapmuxv1.ChannelOpenErrorCode_CHANNEL_OPEN_ERROR_CODE_NO_AUTHENTICATED_USER,
 		)
+	}
+
+	if refusesRelay {
+		return rejectRelay(req)
 	}
 
 	hubMax, err := channelwire.IntFromUint64(req.GetMaxMessageSize())
@@ -457,6 +512,15 @@ func (m *Manager) HandleOpenAttempt(req *leapmuxv1.ChannelOpenRequest, attempt O
 		)
 	}
 	delete(m.pendingOpens, req.GetChannelId())
+	// SetRefuseRelays can run during the handshake. It ends only the sessions that
+	// it finds in the map, so this session must not enter the map after it.
+	if m.refusesRelayLocked(req.GetRelayWorkerId()) {
+		m.mu.Unlock()
+		stopSends()
+		cancel()
+		session.Zero()
+		return rejectRelay(req)
+	}
 	// Reject re-open of an already-active channel id rather than
 	// trying to swap the session in place. A swap-then-cancel sequence
 	// has two unsafe windows:
@@ -557,7 +621,7 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 
 	// Decrypt. This must remain sequential in the receive loop because
 	// the receive cipher state tracks a nonce counter.
-	decrypted, err := channelwire.OpenChannelMessage(sess.Session, msg)
+	requestID, decrypted, err := channelwire.OpenChannelMessage(sess.Session, msg)
 	if err != nil {
 		if sess.ctx.Err() != nil {
 			return
@@ -568,13 +632,12 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 			"ciphertext_len", len(msg.GetCiphertext()),
 			"error", err,
 		)
-		m.closeFailedSession(sess)
+		m.endSession(sess)
 		return
 	}
 
-	requestID := msg.GetCorrelationId()
 	// The flags read runs AFTER the decrypt so a dropped frame still advances
-	// the receive nonce; an out-of-spec value (e.g. MORE|CLOSE combined) is a
+	// the receive nonce; an out-of-spec value is a
 	// protocol violation dropped here rather than misread as a chunk boundary
 	// (see channelwire.ChunkContinuation).
 	more, validFlags := channelwire.ChunkContinuation(msg.GetFlags())
@@ -656,7 +719,7 @@ func (m *Manager) HandleMessage(msg *leapmuxv1.ChannelMessage) {
 
 	case *leapmuxv1.InnerMessage_RekeyRequest:
 		if !sess.handleRekeyRequest(requestID, kind.RekeyRequest) {
-			m.closeFailedSession(sess)
+			m.endSession(sess)
 		}
 
 	case *leapmuxv1.InnerMessage_StreamRequest:
@@ -874,10 +937,10 @@ func (m *Manager) reactToReassembly(
 	return nil, false
 }
 
-// closeFailedSession tells the peer that the session cannot continue and runs
-// the same local cleanup as a Hub-requested close. TrySendOrReset enqueues the
+// endSession tells the peer that this Worker ends the session and runs the same
+// local cleanup as a Hub-requested close. TrySendOrReset enqueues the
 // notification or resets a saturated connection so the Hub can clean it up.
-func (m *Manager) closeFailedSession(sess *channelSession) {
+func (m *Manager) endSession(sess *channelSession) {
 	if sess.ctx.Err() != nil {
 		return
 	}

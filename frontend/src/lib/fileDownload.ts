@@ -24,8 +24,7 @@ export type DownloadProgress = (received: number, total: number) => void
  *
  * File content traverses the Noise_NK encrypted channel established by
  * `ChannelService.OpenChannel`. The relay Hub sees only the outer
- * `ChannelMessage` envelopes (channel_id, correlation_id, flags,
- * ciphertext bytes). Hub cannot decrypt the file content, the file
+ * `ChannelMessage` envelopes (channel_id, flags, ciphertext bytes). Hub cannot decrypt the file content, the file
  * path inside `ReadFileRequest`, the RPC procedure (`WorkerFileService/ReadFile`), or
  * the `total_size` field in `ReadFileResponse`.
  *

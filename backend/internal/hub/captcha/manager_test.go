@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,8 +24,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // testEnv bundles a captcha manager with the settings manager and store
@@ -585,8 +586,7 @@ func TestVerifyTurnstile(t *testing.T) {
 	stub.body = `{"success":true,"action":"signup","hostname":"example.com"}`
 	assert.ErrorIs(t, e.m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
 
-	// The provider's duplicate-token error maps to the replayed metric
-	// label but stays uniform to clients.
+	// A token that somebody used before gets the uniform denial also.
 	stub.body = `{"success":false,"error-codes":["timeout-or-duplicate"]}`
 	assert.ErrorIs(t, e.m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
 
@@ -619,34 +619,6 @@ func TestVerifyRecaptcha(t *testing.T) {
 
 	stub.body = `{"success":true,"action":"login","score":0.9}`
 	assert.ErrorIs(t, e.m.Verify(context.Background(), "signup", "tok"), ErrVerificationFailed, "an action mismatch is denied")
-}
-
-// TestVerifyMetricsLabelByProvider pins the provider label split on the
-// captcha counter. The counter is process-global, so every assertion is
-// a before/after delta.
-func TestVerifyMetricsLabelByProvider(t *testing.T) {
-	stub := newSiteverifyStub(t)
-	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL))
-
-	altchaPassedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderAltcha), "passed"))
-	turnstilePassedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "passed"))
-
-	applyTestAltchaSettings(t, e, cheapAltchaSettings)
-	challengeJSON, err := e.m.AltchaChallengeJSON(context.Background())
-	require.NoError(t, err)
-	require.NoError(t, e.m.Verify(context.Background(), "login", solveChallenge(t, challengeJSON)))
-	assert.Equal(t, altchaPassedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderAltcha), "passed")))
-	assert.Equal(t, turnstilePassedBefore, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "passed")))
-
-	turnstileReplayedBefore := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "replayed"))
-	stub.body = `{"success":true,"action":"login"}`
-	activateExternal(t, e, ProviderTurnstile, `{"site_key":"1x00000000000000000000AA"}`, "secret-key")
-	require.NoError(t, e.m.Verify(context.Background(), "login", "tok"))
-	assert.Equal(t, turnstilePassedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "passed")))
-
-	stub.body = `{"success":false,"error-codes":["timeout-or-duplicate"]}`
-	assert.ErrorIs(t, e.m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
-	assert.Equal(t, turnstileReplayedBefore+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(ProviderAlias(ProviderTurnstile), "replayed")))
 }
 
 // TestSecretAADIsProviderScoped pins the key-scoped AAD: pasting one
@@ -997,19 +969,20 @@ func TestConfigValidate(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// TestVerifyCountsUnattributedDenials pins the outage signal: an
-// unreachable store fails every submission closed (first-use provisioning
-// cannot write), and the denial still counts under the "unknown" label so
-// the counter shows failed traffic during the outage instead of silence.
-// A corrupted secret half no longer drives this path — it self-heals.
-func TestVerifyCountsUnattributedDenials(t *testing.T) {
-	e := newTestManager(t, false)
-	ctx := context.Background()
-	require.NoError(t, e.st.Close())
+// TestVerifyDeniesWhileTheStoreIsUnreachable pins the fail-closed outage:
+// first-use provisioning cannot write, so every submission is denied.
+// A corrupted secret half does not drive this path — it self-heals.
+// The client sees the uniform denial, so the log is the only place that says
+// what is wrong.
+func TestVerifyDeniesWhileTheStoreIsUnreachable(t *testing.T) {
+	inner := newTestManager(t, false)
+	failing := &failingTransactionStore{Store: inner.st}
+	e := newTestManagerOver(t, failing, inner.ks, testPublicURL, false)
+	failing.err = errors.New("the database is unreachable")
+	logs := testutil.CaptureDefaultLogger(t)
 
-	before := testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(unknownProviderLabel, string(ResultFailed)))
-	require.Error(t, e.m.Verify(ctx, "login", "tok"))
-	assert.Equal(t, before+1, testutil.ToFloat64(metrics.CaptchaVerificationsTotal.WithLabelValues(unknownProviderLabel, string(ResultFailed))))
+	require.ErrorIs(t, e.m.Verify(t.Context(), "login", "tok"), failing.err)
+	assert.Equal(t, 1, strings.Count(logs.String(), failing.err.Error()), logs.String())
 }
 
 // TestSiteverifyBreakerShedsLoad pins the breaker: consecutive transport
@@ -1154,31 +1127,23 @@ func TestDescribeCoalescesConcurrentColdLoads(t *testing.T) {
 }
 
 // TestSiteverifyBreakerIgnoresCallerCancellation pins the fault
-// accounting: a call that ends because the CALLER is gone (client
-// disconnect, cancelled request) is neither a provider fault nor a
-// success, so any number of aborted requests must not open the circuit
-// against a healthy provider.
+// accounting: the hub waits for the answer also when the CALLER is gone
+// (client disconnect, cancelled request), so any number of aborted requests
+// must not open the circuit against a healthy provider.
 func TestSiteverifyBreakerIgnoresCallerCancellation(t *testing.T) {
 	stub := newSiteverifyStub(t)
 	stub.body = `{"success":true,"action":"login","hostname":"example.com"}`
 	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL))
 
-	// Drive the siteverify client directly: through Manager.Verify a
-	// cancelled context fails earlier, in the config resolve.
 	client := e.m.turnstile
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
 	for i := 0; i < siteverifyBreakerThreshold*3; i++ {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := client.verify(ctx, "secret-key", "tok")
-		require.Error(t, err)
+		resp, err := client.verify(ctx, "secret-key", "tok")
+		require.NoError(t, err)
+		assert.True(t, resp.Success)
 	}
-	assert.False(t, client.breakerTripped(), "aborted calls must not open the circuit")
-
-	// A healthy caller still dials and succeeds.
-	resp, err := client.verify(context.Background(), "secret-key", "tok")
-	require.NoError(t, err)
-	assert.True(t, resp.Success)
-	assert.Equal(t, 1, int(stub.requests.Load()), "aborted calls must not dial; only the healthy call dials")
+	assert.False(t, client.breakerTripped(), "aborted requests must not open the circuit")
 }
 
 // TestSiteverifyBreakerHalfOpenAdmitsOneProbe pins the single-probe gate:
@@ -1222,25 +1187,20 @@ func TestSiteverifyBreakerHalfOpenAdmitsOneProbe(t *testing.T) {
 	assert.Equal(t, requestsAtTrip+2, int(stub.requests.Load()))
 }
 
-// TestSiteverifyBreakerCountsDeadlineAsFault pins the outage mode the
-// caller-cancellation fix must not hide: the request deadline (which in
-// production wiring fires before the client's own timeout) ending every
-// call against a provider that accepts connections and never answers.
-// Those deadline expiries are faults — the breaker must open and shed the
-// load instead of classifying the outage away as caller-side cancels.
+// TestSiteverifyBreakerCountsDeadlineAsFault pins the outage mode of a
+// provider that accepts connections and never answers: every call then ends
+// at the timeout of the hub. Those expiries are faults, so the breaker must
+// open and shed the load.
 func TestSiteverifyBreakerCountsDeadlineAsFault(t *testing.T) {
 	stub := newSiteverifyStub(t)
 	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL))
 	client := e.m.turnstile
+	client.http.Timeout = 50 * time.Millisecond
 
-	// The provider accepts the request and never answers: every call ends
-	// at the caller's deadline.
 	stub.hold = make(chan struct{})
 	for i := 0; i < siteverifyBreakerThreshold; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		_, err := client.verify(ctx, "secret-key", "tok")
+		_, err := client.verify(context.Background(), "secret-key", "tok")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		cancel()
 	}
 	assert.True(t, client.breakerTripped(), "a hanging provider must open the circuit through its deadline expiries")
 
@@ -1249,46 +1209,6 @@ func TestSiteverifyBreakerCountsDeadlineAsFault(t *testing.T) {
 	_, err := client.verify(context.Background(), "secret-key", "tok")
 	assert.ErrorIs(t, err, errBreakerOpen)
 	assert.Equal(t, requestsAtTrip, int(stub.requests.Load()), "an open breaker must not dial the provider")
-	close(stub.hold)
-}
-
-// TestSiteverifyBreakerAbandonedProbeStaysOpen pins the probe-slot return
-// path: a probe whose caller disconnects mid-flight must hand the circuit
-// back OPEN (fresh cooldown), never closed — otherwise every concurrent
-// caller dials the struggling provider at once, the exact burst the
-// single-probe gate exists to prevent.
-func TestSiteverifyBreakerAbandonedProbeStaysOpen(t *testing.T) {
-	stub := newSiteverifyStub(t)
-	e := newTestManager(t, false, WithTurnstileEndpoint(stub.server.URL))
-	client := e.m.turnstile
-	client.cooldown = 250 * time.Millisecond
-
-	stub.status = http.StatusInternalServerError
-	for i := 0; i < siteverifyBreakerThreshold; i++ {
-		_, err := client.verify(context.Background(), "secret-key", "tok")
-		require.Error(t, err)
-	}
-	time.Sleep(300 * time.Millisecond)
-
-	// Hold the probe in flight, then disconnect its caller.
-	stub.hold = make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	probeDone := make(chan error, 1)
-	go func() {
-		_, err := client.verify(ctx, "secret-key", "tok")
-		probeDone <- err
-	}()
-	require.Eventually(t, func() bool {
-		return int(stub.requests.Load()) == siteverifyBreakerThreshold+1
-	}, 2*time.Second, 5*time.Millisecond, "the probe must be the one call that dials")
-	cancel()
-	require.ErrorIs(t, <-probeDone, context.Canceled)
-
-	assert.True(t, client.breakerTripped(), "an abandoned probe must leave the circuit open")
-	requestsAfterAbandon := int(stub.requests.Load())
-	_, err := client.verify(context.Background(), "secret-key", "tok")
-	assert.ErrorIs(t, err, errBreakerOpen, "post-abandon callers must fail fast, not dial concurrently")
-	assert.Equal(t, requestsAfterAbandon, int(stub.requests.Load()))
 	close(stub.hold)
 }
 

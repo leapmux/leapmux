@@ -1,9 +1,9 @@
 ---
 title: "로그인과 데이터 문제 해결하기"
-description: "비밀번호가 거부되거나, 패스키 옵션이 없거나, 제공자로 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, 워크스페이스가 사라졌거나, Hub가 시작되지 않을 때의 해결 방법을 설명합니다."
+description: "비밀번호가 거부되거나, 패스키가 작동하지 않거나, 제공자로 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, 워크스페이스가 사라졌거나, Hub가 시작되지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
+source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
 ---
 
 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, 데이터가 보이지 않을 때 이 페이지를 참고하세요. 일부 해결 방법은 Hub의 관리자가 실행해야 합니다. 관리자는 어느 컴퓨터에서나 `leapmux admin` 명령을 실행할 수 있으며, 방법은 [실행 중인 Hub 관리하기](/docs/self-hosting/admin-cli/)에 나와 있습니다.
@@ -58,7 +58,28 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 | LeapMux Desktop에 **Passkey**가 없음 | 데스크톱 앱은 패스키를 사용할 수 없습니다. | **Sign In with Your Browser**를 클릭하세요. |
 | Solo 모드에 **Passkey**가 없음 | Solo 모드에서는 비밀번호만 사용할 수 있습니다. | 비밀번호를 사용하세요. |
 
+## 브라우저에 패스키가 나타나지 않을 때 {#my-browser-does-not-offer-my-passkey}
+
+**Sign In with Passkey**를 클릭해도 브라우저에 Hub의 패스키가 하나도 나타나지 않거나, 나타난 목록에 내 계정의 패스키가 없는 경우입니다.
+
+- **패스키가 다른 기기에 있습니다.** 브라우저 창에서 휴대폰이나 보안 키 같은 다른 기기를 선택하세요.
+- **패스키를 이 기기나 보안 키에서 만들었습니다.** 이런 패스키 중에는 사용자 이름을 입력해야만 브라우저가 찾을 수 있는 것도 있는데, LeapMux는 사용자 이름을 묻지 않습니다. [패스키를 다시 만드세요](#create-a-passkey-again).
+
+로그인할 다른 방법이 없으면 로그인 페이지에서 **Can't sign in?**\ 을 사용하거나, 관리자에게 비밀번호 재설정을 요청하세요. 어느 쪽이든 내 패스키는 모두 삭제됩니다.
+
+### 패스키 다시 만들기 {#create-a-passkey-again}
+
+1. 비밀번호 같은 다른 방법으로 로그인하세요.
+2. **Preferences → Account**를 여세요. **Passkeys** 아래에서 이전 패스키 옆의 **Remove**를 클릭하세요. 패스키가 이것뿐이고 비밀번호가 없으면, 이때 LeapMux가 새 비밀번호를 설정하도록 요청합니다.
+3. **Add Passkey**를 클릭하고 브라우저의 안내를 따르세요.
+
+2단계를 건너뛰면 LeapMux에 "This device or security key already has a passkey for your account"가 표시됩니다.
+
+LeapMux에 "This device or security key cannot create the passkey"가 표시되면, 그 기기가 패스키를 저장할 수 없거나 PIN, 지문, 얼굴 인식 중 어느 것도 요구하지 않는 것입니다. 보안 키에 PIN을 설정하거나 다른 기기를 사용하세요.
+
 ## 패스키가 더는 작동하지 않을 때 {#my-passkey-does-not-work-any-more}
+
+메시지가 `the Hub did not accept this passkey`이면 먼저 한 번 더 시도하세요. 패스키는 5분 안에 선택해야 합니다. 같은 메시지가 다시 나오면 계정에 이 패스키가 더는 없는 것입니다. 이 패스키가 브라우저에 다시 나타나지 않도록, 브라우저나 기기의 패스키 관리 화면에서 삭제하세요.
 
 계정을 복구하거나 관리자가 비밀번호를 재설정하면 모든 패스키가 삭제됩니다. 새 비밀번호로 로그인하고 [패스키를 다시 추가](/docs/preferences/account/#add-a-passkey)하세요.
 

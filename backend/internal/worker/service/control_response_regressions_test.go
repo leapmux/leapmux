@@ -48,7 +48,7 @@ func TestAnswerControl_BlocksRootAgentFromAnsweringOwnChildSubagent(t *testing.T
 	})
 	require.NoError(t, err)
 	w := &testResponseWriter{}
-	dispatchTestRequest(d, ctx, tabCaller("root-1"), &leapmuxv1.InnerRpcRequest{
+	dispatchTestRequest(d, ctx, agentTabCaller("root-1"), &leapmuxv1.InnerRpcRequest{
 		Method:  leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure,
 		Payload: payload,
 	}, w)

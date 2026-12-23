@@ -663,11 +663,6 @@ func UnblockedAtPtr(blockedUntil time.Time) *time.Time {
 	return &blockedUntil
 }
 
-type ClearCompetingPendingEmailsParams struct {
-	PendingEmail string
-	ExcludeID    string
-}
-
 // ClearPendingEmailCodeParams clears an undelivered code while keeping the
 // pending address. UnblockedAt is the deadline this clear leaves: the
 // failure window a refused send arms (now plus the failure cooldown), so

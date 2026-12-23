@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
@@ -30,20 +31,12 @@ const (
 	testShortWriteTimeout = 500 * time.Millisecond
 )
 
-func testFrame(correlationID uint64) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-1",
-		CorrelationId: correlationID,
-		Ciphertext:    []byte("payload"),
-	}
+func testFrame(id uint64) *leapmuxv1.ChannelMessage {
+	return testFrameOfSize(id, 0)
 }
 
-func testFrameOfSize(correlationID uint64, n int) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-1",
-		CorrelationId: correlationID,
-		Ciphertext:    make([]byte, n),
-	}
+func testFrameOfSize(id uint64, n int) *leapmuxv1.ChannelMessage {
+	return channelwiretest.MarkedFrame("ch-1", id, n)
 }
 
 func frameSize(msg *leapmuxv1.ChannelMessage) int {
@@ -180,7 +173,7 @@ func TestWriterIdleConnectionIsNotTreatedAsStalled(t *testing.T) {
 
 	select {
 	case got := <-received:
-		assert.Equal(t, uint64(1), got.GetCorrelationId(),
+		assert.Equal(t, uint64(1), channelwiretest.MarkOf(got),
 			"the frame after an idle gap must be delivered")
 	case <-time.After(5 * time.Second):
 		t.Fatal("an idle connection was torn down instead of delivering its next frame")
@@ -236,7 +229,7 @@ func TestWriterPreservesFrameOrder(t *testing.T) {
 	for i := 0; i < frames; i++ {
 		select {
 		case got := <-received:
-			require.Equal(t, uint64(i), got.GetCorrelationId(), "frames must arrive in enqueue order")
+			require.Equal(t, uint64(i), channelwiretest.MarkOf(got), "frames must arrive in enqueue order")
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d of %d frames arrived", i, frames)
 		}
@@ -388,7 +381,7 @@ func TestWriterChargesPerFrameOverhead(t *testing.T) {
 	defer w.Close()
 	const frames = 10
 	for i := 0; i < frames; i++ {
-		require.NoError(t, w.Enqueue(testFrameOfSize(uint64(i), 0)))
+		require.NoError(t, w.Enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-1"}))
 	}
 	assert.Equal(t, int64(frames)*testFrameOverhead, w.QueuedBytes(),
 		"an empty-ciphertext frame must still cost its slot")
@@ -684,7 +677,7 @@ func TestWriterGiveUpReportsOnDiscard(t *testing.T) {
 
 	<-gaveUp
 	assert.Equal(t, int32(2), discardedFrames.Load(),
-		"giveUp must report the frames it discards via OnDiscard")
+		"GiveUp must report the frames it discards via OnDiscard")
 }
 
 func TestWriterControlReserveLetsControlThroughSaturatedData(t *testing.T) {
@@ -934,7 +927,7 @@ func TestWriterDrainWritesFIFOAndReturnsNilWhenEmpty(t *testing.T) {
 	var got []uint64
 	w := NewUnstarted(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(_ context.Context, m *leapmuxv1.ChannelMessage) error {
-			got = append(got, m.GetCorrelationId())
+			got = append(got, channelwiretest.MarkOf(m))
 			return nil
 		},
 		Size: frameSize, MaxBytes: testMaxBytes, FrameOverhead: testFrameOverhead,
@@ -986,7 +979,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 		Size:     func(s string) int { return len(s) },
 		MaxBytes: 1024,
 		OnGiveUp: func(GiveUpReason, error) {
-			// Pin the race: giveUp must observe writing still set. If
+			// Pin the race: GiveUp must observe writing still set. If
 			// finishWrite ran first, Flush can return nil on a refused frame.
 			w.mu.Lock()
 			saw := w.writing
@@ -1016,7 +1009,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 	go func() { flushed <- w.Flush(fctx) }()
 
 	// Write is in flight (writing=true). Releasing it fails the transport;
-	// giveUp must latch closed before finishWrite or Flush can return nil.
+	// GiveUp must latch closed before finishWrite or Flush can return nil.
 	close(release)
 
 	select {
@@ -1028,7 +1021,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 	}
 	assert.True(t, w.GaveUp(), "a write error must give up the writer")
 	assert.True(t, gaveUpSawWriting.Load(),
-		"giveUp must run before finishWrite clears writing (the Flush race)")
+		"GiveUp must run before finishWrite clears writing (the Flush race)")
 }
 
 // A panicking Write must still make Flush report ErrClosed, without setting
@@ -1328,15 +1321,14 @@ func TestWriterFlushStaysParkedAcrossMultiFrameDrain(t *testing.T) {
 // A panicking Write must leave the write watchdog DISARMED.
 //
 // GiveUpReason is documented as a complete partition of the give-up paths, so a
-// counter labelled by it accounts for every disconnect rather than leaving an
+// log line that states it accounts for every disconnect rather than leaving an
 // unexplained remainder. A timer that survives the unwind breaks that promise.
 // On the goroutine-drained path it was harmless only by defer ordering -- run's
-// recover reaches giveUp first, so the late fire no-ops on the gaveUp guard --
+// recover reaches GiveUp first, so the late fire no-ops on the gaveUp guard --
 // but the handler-drained path recovers by calling workermgr's Fence, which
-// Closes the queue WITHOUT setting gaveUp and never calls giveUp. Nothing then
+// Closes the queue WITHOUT setting gaveUp and never calls GiveUp. Nothing then
 // stood between the armed timer and a give-up labelled write_timeout, up to
-// WriteTimeout after a connection had already died of a panic -- while the panic
-// itself was counted as nothing.
+// WriteTimeout after a connection had already died of a panic.
 //
 // watchdogArmed is the whole guarantee rather than a proxy for it: the AfterFunc
 // gives up only if it wins CompareAndSwap(true, false), so a disarmed flag makes
@@ -1483,7 +1475,7 @@ func TestWriterGaveUpIsReadableBeforeTheClosureIsObservable(t *testing.T) {
 	})
 
 	assert.False(t, w.GaveUp(), "a healthy writer has not given up")
-	w.giveUp(GiveUpWriteError, errors.New("connection reset"))
+	w.GiveUp(GiveUpWriteError, errors.New("connection reset"))
 
 	assert.True(t, gaveUpAtCallback.Load(),
 		"the cause must be readable by the time the closure is observable")

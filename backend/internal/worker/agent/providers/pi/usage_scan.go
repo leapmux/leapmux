@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
@@ -303,7 +304,7 @@ func scanPiTranscriptFile(
 		subagentRole = cmp.Or(headerRole, sf.subagentDefault)
 	}
 
-	f, err := os.Open(sf.path)
+	f, _, err := regularfile.Open(sf.path)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, sessionID, nil
 	}

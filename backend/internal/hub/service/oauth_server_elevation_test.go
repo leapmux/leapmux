@@ -41,11 +41,13 @@ func startQuery(extra url.Values) url.Values {
 	return q
 }
 
+// getWithCookie opens an address as a browser does when a person or the CLI opened it.
 func getWithCookie(t *testing.T, target string, cookie *http.Cookie) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, target, nil)
 	require.NoError(t, err)
 	req.AddCookie(cookie)
+	req.Header.Set("Sec-Fetch-Site", "none")
 	resp, err := noRedirectClient().Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
@@ -198,6 +200,50 @@ func TestCLIConsent_SlidesTheWindowLikeEveryOtherRestrictedAction(t *testing.T) 
 	require.NotNil(t, before.ElevationProvenAt)
 	require.NotNil(t, after.ElevationProvenAt)
 	assert.WithinDuration(t, *before.ElevationProvenAt, *after.ElevationProvenAt, time.Second)
+}
+
+// The session cookie is SameSite=Lax, so a link of another site opens this page with the
+// session of the user. Such a site must not keep the elevation of the user alive.
+func TestCLIConsent_AnotherSiteDoesNotExtendTheWindow(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		headers map[string]string
+		extends bool
+	}{
+		"another site":                                {headers: map[string]string{"Sec-Fetch-Site": "cross-site"}},
+		"a sibling subdomain":                         {headers: map[string]string{"Sec-Fetch-Site": "same-site"}},
+		"another site at a plain-HTTP address":        {headers: map[string]string{"Referer": "http://attacker.example/"}},
+		"a site that hides its address":               {},
+		"the page of the Hub at a plain-HTTP address": {headers: map[string]string{"Referer": "<hub>/elevate"}, extends: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := setupAPIAuth(t)
+			cookie := env.elevatedAdminCookie(t)
+			sessionID := hubtestutil.SessionIDFromCookie(t, cookie.Value)
+			before, err := env.store.Sessions().GetByID(t.Context(), sessionID, time.Now().UTC())
+			require.NoError(t, err)
+			require.NotNil(t, before.ElevationExpiresAt, "precondition: the session is elevated")
+			env.advance(30 * time.Minute)
+
+			req, err := http.NewRequest(http.MethodGet, env.server.URL+"/oauth/authorize?"+startQuery(nil).Encode(), nil)
+			require.NoError(t, err)
+			req.AddCookie(cookie)
+			for header, value := range tc.headers {
+				req.Header.Set(header, strings.ReplaceAll(value, "<hub>", env.server.URL))
+			}
+			resp, err := noRedirectClient().Do(req)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = resp.Body.Close() })
+			assert.Equal(t, http.StatusOK, resp.StatusCode, "the page only reads, so it renders for each source")
+
+			after, err := env.store.Sessions().GetByID(t.Context(), sessionID, time.Now().UTC())
+			require.NoError(t, err)
+			require.NotNil(t, after.ElevationExpiresAt)
+			assert.Equal(t, tc.extends, after.ElevationExpiresAt.After(*before.ElevationExpiresAt))
+		})
+	}
 }
 
 // TestCLIConsent_ExpiredElevationClosesTheGate is the deterministic expiry
@@ -693,7 +739,7 @@ func TestIssuedToken_EmailsTheOwner(t *testing.T) {
 				Store:     env.store,
 				Validator: env.validator,
 				Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil),
-				HubURL:    func() string { return srv.URL },
+				HubURL:    func(context.Context) string { return srv.URL },
 				Notices:   service.NewCredentialNotices(sender, mail.Renderer{BaseURL: func() string { return srv.URL }}),
 			})
 			h.RegisterRoutes(mux)

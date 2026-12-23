@@ -18,5 +18,5 @@ func openInitialCommandMarker(path string) (*os.File, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, os.ErrInvalid
 	}
-	return os.Open(path)
+	return os.Open(path) //nolint:forbidigo // A regular file that LeapMux created.
 }

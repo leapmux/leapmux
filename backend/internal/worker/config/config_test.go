@@ -140,8 +140,8 @@ log_level: "warn"
 		assert.Equal(t, "from-flag", cfg.Name)
 	})
 
-	// The Hub URL and the registration key belong to `leapmux worker register`,
-	// which takes both as its own flags. The shared loader defines neither.
+	// The Hub URL belongs to `leapmux worker register`, which takes it as its own
+	// flag, and no command takes the registration key as a flag.
 	for _, name := range []string{"hub", "registration-key"} {
 		t.Run("rejects the registration flag "+name, func(t *testing.T) {
 			_, err := Load([]string{"--" + name, "value"})
@@ -207,40 +207,47 @@ log_level: "warn"
 	})
 }
 
-func TestSshEnabledConfig(t *testing.T) {
-	t.Run("defaults to true", func(t *testing.T) {
-		cfg, err := Load(nil)
-		require.NoError(t, err)
-		assert.True(t, cfg.SshEnabled)
-	})
+func TestBooleanOptions(t *testing.T) {
+	for _, option := range []struct {
+		flag, env, key string
+		value          func(*Config) bool
+	}{
+		{"ssh-enabled", "LEAPMUX_WORKER_SSH_ENABLED", "ssh_enabled", func(cfg *Config) bool { return cfg.SshEnabled }},
+		{"accept-worker-calls", "LEAPMUX_WORKER_ACCEPT_WORKER_CALLS", "accept_worker_calls", func(cfg *Config) bool { return cfg.AcceptWorkerCalls }},
+	} {
+		t.Run(option.flag, func(t *testing.T) {
+			load := func(t *testing.T, args ...string) bool {
+				t.Helper()
+				cfg, err := Load(args)
+				require.NoError(t, err)
+				return option.value(cfg)
+			}
 
-	t.Run("config file sets false", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "worker.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("ssh_enabled: false\n"), 0o644))
-		cfg, err := Load([]string{"--config", path})
-		require.NoError(t, err)
-		assert.False(t, cfg.SshEnabled)
-	})
+			t.Run("defaults to true", func(t *testing.T) {
+				assert.True(t, load(t))
+			})
 
-	t.Run("env var sets false", func(t *testing.T) {
-		t.Setenv("LEAPMUX_WORKER_SSH_ENABLED", "false")
-		cfg, err := Load(nil)
-		require.NoError(t, err)
-		assert.False(t, cfg.SshEnabled)
-	})
+			t.Run("config file sets false", func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "worker.yaml")
+				require.NoError(t, os.WriteFile(path, []byte(option.key+": false\n"), 0o644))
+				assert.False(t, load(t, "--config", path))
+			})
 
-	t.Run("CLI flag sets false", func(t *testing.T) {
-		cfg, err := Load([]string{"--ssh-enabled=false"})
-		require.NoError(t, err)
-		assert.False(t, cfg.SshEnabled)
-	})
+			t.Run("env var sets false", func(t *testing.T) {
+				t.Setenv(option.env, "false")
+				assert.False(t, load(t))
+			})
 
-	t.Run("CLI flag overrides env var", func(t *testing.T) {
-		t.Setenv("LEAPMUX_WORKER_SSH_ENABLED", "false")
-		cfg, err := Load([]string{"--ssh-enabled=true"})
-		require.NoError(t, err)
-		assert.True(t, cfg.SshEnabled)
-	})
+			t.Run("CLI flag sets false", func(t *testing.T) {
+				assert.False(t, load(t, "--"+option.flag+"=false"))
+			})
+
+			t.Run("CLI flag overrides env var", func(t *testing.T) {
+				t.Setenv(option.env, "false")
+				assert.True(t, load(t, "--"+option.flag+"=true"))
+			})
+		})
+	}
 }
 
 func TestBrowserConfig(t *testing.T) {
@@ -478,7 +485,7 @@ func TestWorkerHelpGroupsOptions(t *testing.T) {
 		assert.Equal(t, section, helpSectionOf(t, output, flagLine), "flag %q is in the wrong help section", flagLine)
 	}
 	assert.NotContains(t, output, "--hub ", "the Hub URL belongs to `leapmux worker register`")
-	assert.NotContains(t, output, "--registration-key ", "the key belongs to `leapmux worker register`")
+	assert.NotContains(t, output, "--registration-key", "the key belongs to `leapmux worker register`")
 }
 
 // A command that selects only the data directory shows and accepts only that

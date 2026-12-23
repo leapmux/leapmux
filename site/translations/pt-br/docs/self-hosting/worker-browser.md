@@ -3,7 +3,7 @@ title: "Navegador em um Worker"
 description: "Prepare uma máquina para abas de navegador: o navegador que um Worker roda, o que cada plataforma e contêiner exige, o que uma página acessa e os limites."
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 Uma [aba de navegador](/docs/workspace/browser/) precisa de um navegador no Worker dela. O Worker baixa um quando alguém abre a primeira aba de navegador; portanto, no macOS e no Windows (x64), você não precisa fazer nada. No Linux, o navegador também precisa de bibliotecas do sistema, e um contêiner precisa de uma imagem com um navegador. Esta página mostra como preparar uma máquina desse tipo, o que uma página pode acessar e como definir limites.
@@ -106,7 +106,7 @@ O navegador usa o proxy indicado na variável `HTTPS_PROXY` ou `HTTP_PROXY` do W
 
 ### A rede de outro Worker {#the-network-of-another-worker}
 
-Um usuário pode rodar o navegador em um Worker e fazer com que as conexões partam de outro Worker do mesmo usuário. Nesse caso, o outro Worker aplica as regras desta seção. Ele não precisa de um navegador, e `--browser-enabled=false` nele não impede esse uso.
+Um usuário pode rodar o navegador em um Worker e fazer com que as conexões partam de outro Worker do mesmo usuário. Nesse caso, o outro Worker aplica as regras desta seção. Ele não precisa de um navegador, e `--browser-enabled=false` nele não impede esse uso. Para impedi-lo, [desative o acesso dos seus outros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) nesse Worker.
 
 ## O que um navegador consome {#what-a-browser-uses}
 

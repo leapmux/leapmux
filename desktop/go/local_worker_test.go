@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -47,6 +50,8 @@ type fakeManagedWorker struct {
 	stopCalled        atomic.Int32
 	waitCalled        atomic.Int32
 	inspectHits       atomic.Int32
+	refusalsMu        sync.Mutex
+	refusals          []bool
 }
 
 func newFakeManagedWorker(workerID string, busy busywork.Snapshot) *fakeManagedWorker {
@@ -58,6 +63,19 @@ func newFakeManagedWorker(workerID string, busy busywork.Snapshot) *fakeManagedW
 }
 
 func (f *fakeManagedWorker) WakeReconnect() { f.wakeCount.Add(1) }
+
+func (f *fakeManagedWorker) SetRefuseWorkerCalls(refuse bool) {
+	f.refusalsMu.Lock()
+	defer f.refusalsMu.Unlock()
+	f.refusals = append(f.refusals, refuse)
+}
+
+// appliedRefusals returns each value that SetRefuseWorkerCalls received, in order.
+func (f *fakeManagedWorker) appliedRefusals() []bool {
+	f.refusalsMu.Lock()
+	defer f.refusalsMu.Unlock()
+	return slices.Clone(f.refusals)
+}
 
 func (f *fakeManagedWorker) WorkerID() string { return f.workerID }
 
@@ -2746,7 +2764,7 @@ func TestReviewedDisableGuards(t *testing.T) {
 			var writes, locks atomic.Int32
 			m := app.localWorker
 			m.lockSshCredentials = func() { locks.Add(1) }
-			m.saveDisabled = func(dir string, pref localWorkerPreference) error {
+			m.savePreference = func(dir string, pref localWorkerPreference) error {
 				writes.Add(1)
 				current, err := m.GetStatus(proxy, "usr")
 				assert.NoError(t, err)
@@ -2832,7 +2850,7 @@ func TestReviewedDisableResetOrdering(t *testing.T) {
 					handle.beforeWaitReturns = pause
 				}
 				commitWon := phase == "after preference commit decision"
-				manager.saveDisabled = func(dir string, pref localWorkerPreference) error {
+				manager.savePreference = func(dir string, pref localWorkerPreference) error {
 					if commitWon {
 						pause()
 					}
@@ -2883,4 +2901,89 @@ func TestReviewedDisableResetOrdering(t *testing.T) {
 			})
 		})
 	}
+}
+
+// refusedDesktopFixture is a Distributed app whose Hub refuses to create a registration
+// key, and whose local Worker needs one to start.
+func refusedDesktopFixture(t *testing.T) (*App, *fakeLocalWorkerHubHandler, *desktoppb.SetLocalWorkerEnabledRequest) {
+	t.Helper()
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	m := app.localWorker
+	dir := t.TempDir()
+	m.workersDir = func() (string, error) { return dir, nil }
+	proxy, fakeHub := newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr", "token")
+	m.startManaged = func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+		if _, err := cfg.MintRegistrationKey(ctx); err != nil {
+			return nil, fmt.Errorf("mint registration key: %w", err)
+		}
+		return newFakeManagedWorker("wrk", busywork.Snapshot{}), nil
+	}
+	fakeHub.onCreateKey = func(ctx context.Context, _ string) error {
+		info, ok := connect.CallInfoForServerContext(ctx)
+		require.True(t, ok)
+		info.ResponseHeader().Set(contracts.ElevationRequiredHeader, "1")
+		return connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
+	}
+	listed, err := m.GetStatus(proxy, "usr")
+	require.NoError(t, err)
+	return app, fakeHub, &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: "usr", ResetEpoch: listed.GetResetEpoch(), Enabled: true}
+}
+
+// The webview opens the step-up prompt only for its own requests. So a refusal of the
+// request that this app sends must reach it as data, and the second request must work.
+func TestDesktopLocalWorker_ReportsThatTheHubNeedsAProvenFactor(t *testing.T) {
+	t.Parallel()
+	app, fakeHub, req := refusedDesktopFixture(t)
+	var statuses []*desktoppb.LocalWorkerStatus
+	app.localWorker.onStatus = func(status *desktoppb.LocalWorkerStatus) { statuses = append(statuses, status) }
+
+	resp, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	require.NoError(t, err)
+	assert.True(t, resp.GetElevationRequired())
+	assert.Nil(t, resp.GetStatus())
+	// Preferences shows this text while the prompt is open.
+	require.NotEmpty(t, statuses)
+	last := statuses[len(statuses)-1]
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, last.GetState())
+	assert.Equal(t, elevationRequiredText, last.GetErrorMessage())
+
+	// The start of the app opens no prompt, so its request fails like for any other reason.
+	_, err = app.ReconcileLocalWorker(t.Context(), &desktoppb.ReconcileLocalWorkerRequest{ExpectedUserId: req.ExpectedUserId, ResetEpoch: req.ResetEpoch})
+	require.ErrorIs(t, err, errElevationRequired)
+
+	// Another refusal stays an error: a prompt cannot help.
+	fakeHub.onCreateKey = func(context.Context, string) error {
+		return connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
+	}
+	_, err = app.SetLocalWorkerEnabled(t.Context(), req)
+	require.ErrorContains(t, err, "needs a recent sign-in")
+	require.NotErrorIs(t, err, errElevationRequired)
+
+	fakeHub.onCreateKey = nil
+	resp, err = app.SetLocalWorkerEnabled(t.Context(), req)
+	require.NoError(t, err)
+	assert.False(t, resp.GetElevationRequired())
+	assert.NotEmpty(t, resp.GetStatus().GetInstanceId())
+}
+
+// A refusal that arrives after a reset belongs to the session that ended. The webview must
+// not open the step-up prompt of the next session for it.
+func TestDesktopLocalWorker_ARefusalAfterAResetAsksForNoFactor(t *testing.T) {
+	t.Parallel()
+	app, _, req := refusedDesktopFixture(t)
+	m := app.localWorker
+	reset := make(chan error, 1)
+	m.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
+		go func() {
+			_, err := m.ResetLocalWorker(req.ResetEpoch)
+			reset <- err
+		}()
+		<-ctx.Done() // The reset retires the session of this start.
+		return nil, fmt.Errorf("mint registration key: %w", errElevationRequired)
+	}
+	resp, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	require.ErrorContains(t, err, "local worker session was reset")
+	assert.Nil(t, resp)
+	require.NoError(t, <-reset)
 }

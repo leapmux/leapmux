@@ -157,7 +157,7 @@ describe('ChannelManager decrypt failure', () => {
     const corruptCiphertext = new Uint8Array(32)
     corruptCiphertext.fill(0xFF)
     const rejected = expect(callPromise).rejects.toThrow(/decrypt a channel message/)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, corruptCiphertext, { id: 1 }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, corruptCiphertext))
     await h.settle()
 
     // The channel should be closed and the pending request rejected.
@@ -172,7 +172,7 @@ describe('ChannelManager decrypt failure', () => {
     // Corrupt ciphertext on ch1.
     const corruptCiphertext = new Uint8Array(32)
     corruptCiphertext.fill(0xFF)
-    h.mockWs.simulateMessage(encodeWireMessage(ch1, corruptCiphertext, { id: 1 }))
+    h.mockWs.simulateMessage(encodeWireMessage(ch1, corruptCiphertext))
     await h.settle()
 
     expect(h.mgr.isOpen(ch1)).toBe(false)
@@ -191,7 +191,7 @@ describe('ChannelManager decrypt failure', () => {
 
     const corruptCiphertext = new Uint8Array(32)
     corruptCiphertext.fill(0xFF)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, corruptCiphertext, { id: 1 }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, corruptCiphertext))
     await h.settle()
 
     expect(errorFn).toHaveBeenCalledOnce()

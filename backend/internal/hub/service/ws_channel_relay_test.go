@@ -102,9 +102,8 @@ func TestWSReadLimit_AcceptsLargeChunk(t *testing.T) {
 	// Use 64KB of ciphertext — the maximum single Noise transport message.
 	ciphertext := []byte(strings.Repeat("X", 65535))
 	msg := &leapmuxv1.ChannelMessage{
-		ChannelId:     "test-channel",
-		CorrelationId: 1,
-		Ciphertext:    ciphertext,
+		ChannelId:  "test-channel",
+		Ciphertext: ciphertext,
 	}
 
 	data, err := proto.Marshal(msg)
@@ -154,7 +153,6 @@ func TestWSReadLimit_AcceptsLargeChunk(t *testing.T) {
 	select {
 	case got := <-received:
 		assert.Equal(t, msg.GetChannelId(), got.GetChannelId())
-		assert.Equal(t, msg.GetCorrelationId(), got.GetCorrelationId())
 		assert.Equal(t, len(msg.GetCiphertext()), len(got.GetCiphertext()))
 	case rerr := <-readErr:
 		t.Fatalf("server read failed: %v", rerr)
@@ -228,9 +226,8 @@ func TestWSReadLimit_DefaultRejectsLargeChunk(t *testing.T) {
 
 	ciphertext := []byte(strings.Repeat("X", 65535))
 	msg := &leapmuxv1.ChannelMessage{
-		ChannelId:     "test-channel",
-		CorrelationId: 1,
-		Ciphertext:    ciphertext,
+		ChannelId:  "test-channel",
+		Ciphertext: ciphertext,
 	}
 
 	data, err := proto.Marshal(msg)
@@ -558,9 +555,8 @@ func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
 	require.NoError(t, channelwire.WriteChannelMessage(ctx, conn, &leapmuxv1.ChannelMessage{
-		ChannelId:     unscopedChannelID,
-		CorrelationId: 1,
-		Ciphertext:    []byte("blocked"),
+		ChannelId:  unscopedChannelID,
+		Ciphertext: []byte("blocked"),
 	}))
 	select {
 	case msg := <-workerMsgs:
@@ -569,16 +565,15 @@ func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
 	}
 
 	require.NoError(t, channelwire.WriteChannelMessage(ctx, conn, &leapmuxv1.ChannelMessage{
-		ChannelId:     scopedChannelID,
-		CorrelationId: 2,
-		Ciphertext:    []byte("allowed"),
+		ChannelId:  scopedChannelID,
+		Ciphertext: []byte("allowed"),
 	}))
 	select {
 	case msg := <-workerMsgs:
 		got := msg.GetChannelMessage()
 		require.NotNil(t, got)
 		assert.Equal(t, scopedChannelID, got.GetChannelId())
-		assert.Equal(t, uint64(2), got.GetCorrelationId())
+		assert.Equal(t, []byte("allowed"), got.GetCiphertext())
 	case <-time.After(time.Second):
 		require.Fail(t, "expected scoped delegation channel message to reach worker")
 	}
@@ -626,12 +621,11 @@ func (r *toWorkerRecorder) closes() []string {
 
 // fromWorker relays one frame of channelID from the Worker to the frontend, as
 // the Worker stream's receive loop does.
-func fromWorker(ctx context.Context, svc *WorkerConnectorService, conn *workermgr.Conn, workerID, channelID string, correlationID uint64, ciphertext int) error {
+func fromWorker(ctx context.Context, svc *WorkerConnectorService, conn *workermgr.Conn, workerID, channelID string, ciphertext int) error {
 	return svc.processWorkerMessage(ctx, conn, workerID, &leapmuxv1.ConnectRequest{
 		Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{ChannelMessageResp: &leapmuxv1.ChannelMessage{
-			ChannelId:     channelID,
-			CorrelationId: correlationID,
-			Ciphertext:    make([]byte, ciphertext),
+			ChannelId:  channelID,
+			Ciphertext: make([]byte, ciphertext),
 		}},
 	}, nil)
 }
@@ -668,9 +662,9 @@ func TestChannelRelay_OverflowClosesOnlyTheOverflowingChannel(t *testing.T) {
 	conn.SetReadLimit(channelwire.WSReadLimit)
 
 	// A channel binds to the connection at its first frame from the frontend.
-	for i, channelID := range []string{channelA, channelB} {
+	for _, channelID := range []string{channelA, channelB} {
 		require.NoError(t, channelwire.WriteChannelMessage(ctx, conn, &leapmuxv1.ChannelMessage{
-			ChannelId: channelID, CorrelationId: uint64(i + 1), Ciphertext: []byte("bind"),
+			ChannelId: channelID, Ciphertext: []byte("bind"),
 		}))
 	}
 	require.Eventually(t, func() bool { return toWorker.channelMessages() == 2 }, 30*time.Second, time.Millisecond,
@@ -686,7 +680,7 @@ func TestChannelRelay_OverflowClosesOnlyTheOverflowingChannel(t *testing.T) {
 				flooded <- nil
 				return
 			}
-			if err := fromWorker(ctx, svc, wconn, fx.workerID, channelA, i, 32<<10); err != nil {
+			if err := fromWorker(ctx, svc, wconn, fx.workerID, channelA, 32<<10); err != nil {
 				flooded <- err
 				return
 			}
@@ -707,7 +701,7 @@ func TestChannelRelay_OverflowClosesOnlyTheOverflowingChannel(t *testing.T) {
 
 	// B still relays, and the socket is open: the frontend reads A's frames
 	// that left before the shed, then A's close, then B's frame.
-	require.NoError(t, fromWorker(ctx, svc, wconn, fx.workerID, channelB, 1, 16))
+	require.NoError(t, fromWorker(ctx, svc, wconn, fx.workerID, channelB, 16))
 	require.True(t, cm.Exists(channelB))
 	sawClose := false
 	for {
@@ -780,7 +774,7 @@ func TestChannelRelay_OverflowThatShedsAnotherChannelDoesNotDeadlock(t *testing.
 
 	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher(), channelMgr: cm}
 	relayed := make(chan error, 1)
-	go func() { relayed <- fromWorker(ctx, svc, wconn, workerID, channelA, 1, 16) }()
+	go func() { relayed <- fromWorker(ctx, svc, wconn, workerID, channelA, 16) }()
 	select {
 	case err := <-relayed:
 		require.NoError(t, err, "A's frame is admitted once B is shed")
@@ -892,9 +886,8 @@ func TestChannelRelay_AnswersAFrameForAnUnknownChannelWithItsClose(t *testing.T)
 
 	deadChannelID := id.Generate()
 	require.NoError(t, channelwire.WriteChannelMessage(ctx, conn, &leapmuxv1.ChannelMessage{
-		ChannelId:     deadChannelID,
-		CorrelationId: 1,
-		Ciphertext:    []byte("ping on a channel the Hub already closed"),
+		ChannelId:  deadChannelID,
+		Ciphertext: []byte("ping on a channel the Hub already closed"),
 	}))
 
 	reply, err := channelwire.ReadChannelMessage(ctx, conn)
@@ -912,7 +905,16 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 	t.Parallel()
 
 	msg := func(channelID string) *leapmuxv1.ChannelMessage {
-		return &leapmuxv1.ChannelMessage{ChannelId: channelID, CorrelationId: 1, Ciphertext: []byte("ct")}
+		return &leapmuxv1.ChannelMessage{ChannelId: channelID, Ciphertext: []byte("ct")}
+	}
+	// The read loop relays a frame inside an operation of its channel.
+	withChannels := func(t *testing.T, workerID string, channelIDs ...string) *channelmgr.Manager {
+		t.Helper()
+		channels := channelmgr.New(0)
+		for _, channelID := range channelIDs {
+			require.True(t, channels.RegisterForWorkerConn(channelID, workerID, 0, "user", channelmgr.AuthInfo{}, nil))
+		}
+		return channels
 	}
 
 	t.Run("empty worker id is a no-op", func(t *testing.T) {
@@ -922,7 +924,7 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 	})
 
 	t.Run("offline worker is terminal", func(t *testing.T) {
-		h := &ChannelRelayHandler{workerMgr: workermgr.New(workermgr.DenyAllReach()), channelMgr: channelmgr.New(0)}
+		h := &ChannelRelayHandler{workerMgr: workermgr.New(workermgr.DenyAllReach()), channelMgr: withChannels(t, "gone", "ch")}
 		err := h.relayFrontendMessageToWorker(
 			channelmgr.ChannelInfo{ChannelID: "ch", WorkerID: "gone"}, msg("ch"))
 		require.ErrorIs(t, err, errTerminalChannelRelay)
@@ -939,7 +941,7 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 			return nil
 		})
 		_, _ = wm.Register(conn)
-		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: channelmgr.New(0)}
+		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: withChannels(t, "w1", "ch", "other")}
 		err := h.relayFrontendMessageToWorker(
 			channelmgr.ChannelInfo{ChannelID: "ch", WorkerID: "w1"}, msg("ch"))
 		require.NoError(t, err)
@@ -968,12 +970,12 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 		})
 		t.Cleanup(conn.Fence)
 		_, _ = wm.Register(conn)
-		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: channelmgr.New(0)}
+		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: withChannels(t, "w1", "ch", "other")}
 
 		var err error
 		for i := uint64(1); err == nil && i < 2000; i++ {
 			err = h.relayFrontendMessageToWorker(channelmgr.ChannelInfo{ChannelID: "ch", WorkerID: "w1"},
-				&leapmuxv1.ChannelMessage{ChannelId: "ch", CorrelationId: i, Ciphertext: make([]byte, 60<<10)})
+				&leapmuxv1.ChannelMessage{ChannelId: "ch", Ciphertext: make([]byte, 60<<10)})
 		}
 		require.ErrorIs(t, err, errTerminalChannelRelay, "the read loop must close the shed channel")
 		select {

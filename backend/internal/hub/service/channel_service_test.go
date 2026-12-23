@@ -110,12 +110,14 @@ func setupChannelTestServer(t *testing.T) *channelTestEnv {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             clock,
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           servicetest.CredentialNotices(),
+		Approvals:         servicetest.RegistrationApprovals(),
 	})
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(connectServer, connector)
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connector).WithForcedKeepaliveProbesForTest(make(chan time.Time), time.Second))
 
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer,
-		service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, nil, mail.NewStubSender(), mail.Renderer{}, set))
+		service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, nil, mail.NewStubSender(), mail.Renderer{}, set, servicetest.RegistrationApprovals()))
 
 	channelSvc := service.NewChannelService(st, wMgr, cMgr, pendingReqs, sc)
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, channelSvc)
@@ -1076,26 +1078,29 @@ func TestOpenChannel_AdoptsWorkerLoweredMaxMessageSize(t *testing.T) {
 	channelID := resp.GetChannelId()
 	ceiling := channelwire.MaxReassembledMessageSize(lowered)
 	chunkCiphertext := func(plaintext int) int {
-		return plaintext + contracts.NoiseAEADAuthTagSize
+		return plaintext + contracts.CorrelationIDBytes + contracts.NoiseAEADAuthTagSize
 	}
-	const dir = "fe2w"
+	const (
+		more = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE
+		last = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
+	)
 	const piece = 40_000
 
-	trackAccum := func(corr uint64, target int, finalMore bool) error {
+	trackAccum := func(target int, final leapmuxv1.ChannelMessageFlags) error {
 		total := 0
 		for total+piece < target {
-			if err := env.channels.ChunkTracker.Track(channelID, dir, corr, chunkCiphertext(piece), true); err != nil {
+			if err := env.channels.AdmitFrame(channelID, channelmgr.FrontendToWorker, more, chunkCiphertext(piece)); err != nil {
 				return err
 			}
 			total += piece
 		}
 		remain := target - total
-		return env.channels.ChunkTracker.Track(channelID, dir, corr, chunkCiphertext(remain), finalMore)
+		return env.channels.AdmitFrame(channelID, channelmgr.FrontendToWorker, final, chunkCiphertext(remain))
 	}
 
-	require.NoError(t, trackAccum(1, lowered+1, false),
+	require.NoError(t, trackAccum(lowered+1, last),
 		"reassembled ceiling must include envelope headroom past the bare payload")
-	err = trackAccum(2, ceiling+1, true)
+	err = trackAccum(ceiling+1, more)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds max size")
 }

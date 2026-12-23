@@ -44,21 +44,33 @@ curl -sI https://hub.example.com/
 
 In LeapMux, click **+** in the **Workers** section of the left sidebar. **Register Worker** opens. Type a **Worker name**, for example `gpu-box`. For Windows, choose **PowerShell**.
 
-{{< screenshot src="register-worker-dialog" alt="The Register Worker dialog with a field for the Worker name, a choice between POSIX and PowerShell, and one command to register and one command to start the Worker" caption="The dialog shows two commands for the new machine." >}}
+{{< screenshot src="register-worker-dialog" alt="The Register Worker dialog with a field for the Worker name, a choice between POSIX and PowerShell, a command to register the machine, a field for the code that this command prints, and a command to start the Worker" caption="The dialog shows the three steps for the new machine." >}}
 
-Keep the dialog open until the last step. The first command contains a registration key, which works once and is valid for five minutes. The dialog extends this time while it is open. When you close it, the key stops working.
+The first command contains no secret, so you can send it to the machine in any way.
 
-### Register the machine
+### Run the command on the machine
 
 Copy the first command, and run it on the new machine. For PowerShell, the command is longer. For the other shells, it looks like this:
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'gpu-box'
 ```
 
 In solo mode, check the address after `--hub`. If it contains `127.0.0.1` or `localhost`, replace it with the network address of your computer, for example `http://192.168.1.20:4327`.
 
-The command prints `Worker registered.` when the Hub knows the machine. If it cannot reach the Hub, it tries again for up to five minutes.
+The command prints an address and a code of six characters, and waits. If it cannot reach the Hub, it tries again for up to five minutes.
+
+### Approve the code
+
+Type the code into the dialog, or open the address in a browser where you are signed in. LeapMux shows the IP address of the machine and the time of the request. Compare them with your machine, and click **Approve**. LeapMux can ask you to [prove your identity](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) first.
+
+{{< callout type="warning" >}}
+Approve only a command that you ran yourself. Never approve a code that another person sent to you. The machine becomes your Worker, and it can reach your workspaces and your other machines.
+{{< /callout >}}
+
+The command then prints `Approved by` with your username, and `Worker registered.` If it shows another username, that person owns the Worker now. Run `leapmux daemon worker deregister` on the machine, and do not start it.
+
+The code is valid for {{< duration registration-code-ttl >}}. When the Hub can send email and your address is verified, it also writes to you about each new Worker.
 
 ### Start LeapMux on the machine
 
@@ -93,33 +105,33 @@ The machine connects again by itself after a network failure or a restart.
 
 ## From the command line
 
-You can also create the key in a shell of your own computer. Sign in once, and create a key. In solo mode, leave out the first command:
+You do not need the dialog. Run the two commands of the steps above on the new machine, and open the address that the first one prints.
+
+Then check the connection from your own computer, and start an agent. Replace the folder with a repository on the new machine. If you have more than one workspace, add `--workspace <title>`. In solo mode, leave out the first command:
 
 ```bash
 leapmux auth login --hub https://hub.example.com
-leapmux worker key create
-```
-
-Run the two commands of the steps above on the new machine with this key. Then check the connection, and start an agent. Replace the folder with a repository on the new machine. If you have more than one workspace, add `--workspace <title>`:
-
-```bash
 leapmux worker ping name:gpu-box
 leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-project \
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-To prepare many machines, see [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
+To prepare many machines without an approval for each one, see [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## If something goes wrong
 
 ### When registration fails
 
-If the first command stopped before it printed a result, for example after `Ctrl+C` or a network failure, run it again. The same command works, and a command with a new key works also. If the Hub already registered the machine, LeapMux finishes that registration and does not use the new key.
+If the first command stopped before it printed a result, for example after `Ctrl+C` or a network failure, run it again. If the Hub already registered the machine, LeapMux finishes that registration. Otherwise it shows a new code.
 
 | The message says | Cause | What to do |
 | --- | --- | --- |
-| "registration key invalid or already consumed" | Somebody used the key, it expired, or the dialog was closed. | Open the dialog again, and run the new command. |
-| "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address and a key of the other Hub. |
+| "no machine waits with this code" (in the dialog) | The code has a typing error, or it expired. | Check the code, or run the command again. |
+| "A machine at an unknown address asked" (in the dialog) | The Hub is behind a reverse proxy, and it cannot read the address of the machine. | Check that the request came at the time of your command, and approve only a command that you ran yourself. The administrator can correct [the headers of the proxy](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
+| "This LeapMux Hub has no owner yet" | The Hub has no administrator yet, or no password in solo mode. Until it has one, it answers only at the addresses that the message lists. | Do one of the things that the message lists, and run the command again. |
+| "nobody approved the registration before its code expired" | The code is valid for {{< duration registration-code-ttl >}}. | Run the command again, and approve the new code. |
+| "registration key invalid or already consumed" | A registration key, which only a script uses, works once and for {{< duration registration-key-ttl >}}. | Create a new key, and run the command with it. |
+| "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address of the other Hub. |
 | "this worker is already registered" | The machine has a registration. | Start LeapMux on it, or [register it again](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | "this account already has … workers registered" | You reached the limit of your Hub. | [Remove an old machine](/docs/machines/workers/#remove-a-machine), or ask the administrator to raise [the limit](/docs/self-hosting/configuration/#limits-for-each-user). |
 

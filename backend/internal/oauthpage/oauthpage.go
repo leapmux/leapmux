@@ -179,7 +179,9 @@ func Write(w http.ResponseWriter, status int, tmpl *template.Template, data any,
 		"base-uri 'none'",
 	}, "; "))
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Not "no-referrer": a form of such a page sends "Origin: null", and the origin
+	// check of the Hub then refuses the page's own form.
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)

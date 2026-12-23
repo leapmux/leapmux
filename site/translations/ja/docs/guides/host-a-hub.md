@@ -3,7 +3,7 @@ title: "自分のサーバーでHubを運用する"
 description: "初期状態のLinuxサーバーに、HTTPSに対応したLeapMuxのHubを構築します。管理者アカウントを安全に作成し、コーディングエージェントを実行する2台のマシンを接続します。"
 type: docs
 weight: 7
-source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
+source_blob: 130318e74ca394326ec2425ca0582e2cfe13bbff
 ---
 
 このガイドでは、初期状態のLinuxサーバーに、HTTPSに対応したHubを構築し、2台のマシンを接続します。Hubは、サインインを処理し、メッセージを受け渡すサーバーです。Workerは、1台のマシンでエージェントを実行するプログラムです。
@@ -87,7 +87,6 @@ LeapMuxが、これからインストールするサービスを表示します�
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -115,8 +114,8 @@ Hubのアカウントでは、サービスを再起動できなくなります�
 
 管理者としてサインインします。左上の**Menu**ボタンをクリックし、**Preferences…**\ を選択します。次に、**Administration**の下にある3つの設定を、次の順序で変更します。
 
-1. **General**で、**Public base URL**を`https://hub.example.com`に設定します。
-2. **General**で、**Secure cookies**をオンにします。LeapMuxからサインアウトされます。もう一度サインインし、**Preferences…**\ をもう一度開きます。
+1. **General**で、**Public base URL**を`https://hub.example.com`に設定します。LeapMuxからサインアウトされます。もう一度サインインし、**Preferences…**\ をもう一度開きます。
+2. **General**で、**Secure cookies**をオンにします。
 3. **Network Access**にある**Trusted reverse proxies**で、**Add → IP Address or Range**をクリックし、`127.0.0.1`を入力します。同じ方法で`::1`を追加し、**Apply**をクリックします。
 
 これらのページが表示されない場合は、**Unlock Administration…**\ をクリックし、パスワードを入力してください。
@@ -158,11 +157,10 @@ curl -fsSL https://leapmux.dev/install.sh \
 LeapMuxで、左サイドバーの**Workers**セクションにある\ **+**\ をクリックします。**Worker name**に`build-1`のような名前を入力します。ダイアログに表示される最初のコマンドをコピーし、マシンで実行します。コマンドは次のような形式です。
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-`Worker registered.`と表示されます。エラーが表示された場合は、「[登録に失敗する場合](/docs/machines/outbound-worker/#when-registration-fails)」を参照してください。
+コマンドがコードを出力します。そのコードをダイアログに入力し、**Approve**をクリックします。すると、コマンドが`Worker registered.`と出力します。エラーが表示された場合は、「[登録に失敗する場合](/docs/machines/outbound-worker/#when-registration-fails)」を参照してください。
 
 ### Workerを起動する {#start-the-worker}
 
@@ -172,7 +170,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' \
 leapmux daemon worker start
 ```
 
-LeapMuxを起動するタイミングを尋ねられます。誰もログインしていない間もWorkerが動作するように、`2`を入力します。次に`y`を入力し、`sudo`からパスワードを求められた場合は入力します。ダイアログに、マシンがオンラインになったことが表示されます。登録キーは1回しか使えないため、ダイアログを閉じ、次のマシンを登録するときにもう一度開きます。
+LeapMuxを起動するタイミングを尋ねられます。誰もログインしていない間もWorkerが動作するように、`2`を入力します。次に`y`を入力し、`sudo`からパスワードを求められた場合は入力します。ダイアログに、マシンがオンラインになったことが表示されます。次のマシンでも、同じ手順を繰り返します。
 
 {{% /steps %}}
 

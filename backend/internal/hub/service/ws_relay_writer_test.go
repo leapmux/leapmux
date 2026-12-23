@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,29 +17,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
-	"github.com/prometheus/client_golang/prometheus"
-	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
-func relayTestFrame(correlationID uint64) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-1",
-		CorrelationId: correlationID,
-		Ciphertext:    []byte("payload"),
-	}
+func relayTestFrame(id uint64) *leapmuxv1.ChannelMessage {
+	return relayFrameOfSize(id, 0)
 }
 
-func relayFrameOfSize(correlationID uint64, n int) *leapmuxv1.ChannelMessage {
-	return &leapmuxv1.ChannelMessage{
-		ChannelId:     "ch-1",
-		CorrelationId: correlationID,
-		Ciphertext:    make([]byte, n),
-	}
+func relayFrameOfSize(id uint64, n int) *leapmuxv1.ChannelMessage {
+	return channelwiretest.MarkedFrame("ch-1", id, n)
 }
 
 // ignoreShedChannel is the shed handler of a test that never sheds a channel.
@@ -278,7 +271,7 @@ func TestRelayWriter_ShedsTheOverflowingChannelAndKeepsTheConnection(t *testing.
 	default:
 	}
 
-	require.NoError(t, w.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-2", CorrelationId: 1, Ciphertext: []byte("reply")}),
+	require.NoError(t, w.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-2", Ciphertext: []byte("reply")}),
 		"another channel of the connection must still be served")
 	assert.Equal(t, []string{"ch-1"}, sheds.waitFor(t, 1), "the owner is told to close the shed channel")
 
@@ -289,33 +282,45 @@ func TestRelayWriter_ShedsTheOverflowingChannelAndKeepsTheConnection(t *testing.
 	assert.Equal(t, []string{"ch-1"}, sheds.channels(), "the shed handler runs once")
 }
 
-// The relay counts each shed on its own pool's label, so an operator can tell a
-// relay that closes channels from a Worker connection that does. Not parallel:
-// the counters are process-wide, and no other test of this package may shed
-// while this one reads them.
-func TestRelayWriter_CountsEachShedOnTheRelayPool(t *testing.T) {
-	relaySheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolRelay)
-	workerSheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolWorker)
-	relayShedsBefore, workerShedsBefore := promtestutil.ToFloat64(relaySheds), promtestutil.ToFloat64(workerSheds)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sheds := &shedRecorder{}
-	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", "conn-1")
-	var err error
-	for i := 0; err == nil && i < 64; i++ {
-		err = w.enqueue(relayFrameOfSize(uint64(i), 1<<20))
-	}
-	require.ErrorIs(t, err, errRelayChannelShed)
-
-	assert.Equal(t, relayShedsBefore+1, promtestutil.ToFloat64(relaySheds), "the shed is counted once, on the relay pool")
-	assert.Equal(t, workerShedsBefore, promtestutil.ToFloat64(workerSheds), "a relay is not a Worker connection")
-	assert.Equal(t, []string{"ch-1"}, sheds.waitFor(t, 1))
-}
-
 // A frame with no channel id belongs to no channel, so its backlog has no
 // channel to blame: the connection lane is never shed, and the writer gives up
 // on the whole connection as it always did.
+// The configuration reference tells an operator to search the log for these reasons, and to
+// raise relay_bytes for the first one only.
+//
+// Not parallel, because the test captures the default logger.
+func TestRelayWriter_LogsWhyItShedAChannel(t *testing.T) {
+	budget := config.ResolveRelayQueueMemoryBudget(4<<20, memlimit.Basis{Bytes: 1 << 30})
+	for _, tt := range []struct {
+		name    string
+		clients int
+		reason  sendq.GiveUpReason
+	}{
+		{"too many connections for the memory", 16, sendq.GiveUpPoolPressure},
+		{"one slow client", 1, sendq.GiveUpOverBudget},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := testutil.CaptureDefaultLogger(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			pool := sendq.NewPool(budget.PoolConfig())
+			sheds := &shedRecorder{}
+			writers := make([]*relayWriter, tt.clients)
+			for i := range writers {
+				writers[i] = newRelayWriter(ctx, pool, parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", fmt.Sprintf("conn-%d", i))
+				parkTheDrain(t, writers[i])
+			}
+			// Every client falls behind at the same rate, until one channel is shed.
+			for i := 0; !strings.Contains(logs.String(), "channel relay shed a channel"); i++ {
+				_ = writers[i%len(writers)].enqueue(relayFrameOfSize(uint64(i), 64<<10))
+				require.Less(t, i, 1<<12, "no channel was shed")
+			}
+			sheds.waitFor(t, 1)
+			assert.Contains(t, logs.String(), "reason="+tt.reason.Label())
+		})
+	}
+}
+
 func TestRelayWriter_DisconnectsAClientWhoseBacklogHasNoChannel(t *testing.T) {
 	t.Parallel()
 
@@ -326,7 +331,7 @@ func TestRelayWriter_DisconnectsAClientWhoseBacklogHasNoChannel(t *testing.T) {
 	w := newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, sheds.closeShedChannel, "user-1", "conn-1")
 	var err error
 	for i := 0; err == nil && i < 64; i++ {
-		err = w.enqueue(&leapmuxv1.ChannelMessage{CorrelationId: uint64(i), Ciphertext: make([]byte, 1<<20)})
+		err = w.enqueue(&leapmuxv1.ChannelMessage{Ciphertext: make([]byte, 1<<20)})
 	}
 
 	require.ErrorIs(t, err, errRelayWriterClosed)
@@ -389,11 +394,9 @@ func TestRelayWriter_ClosesTheConnectionWhenBothBudgetsRefuseAClose(t *testing.T
 }
 
 // A close sentinel refused by both budgets tears the relay down as a give-up,
-// so the relay's OnGiveUp callback runs, counts the give-up metric, and marks
-// GaveUp. Not parallel: reads a process-wide Prometheus counter.
-func TestRelayWriter_ControlRefusalFiresOnGiveUpAndCountsMetric(t *testing.T) {
-	giveUps := metrics.SendqGiveUpsTotal.WithLabelValues(metrics.PoolRelay, sendq.GiveUpOverBudget.Label())
-	before := promtestutil.ToFloat64(giveUps)
+// so the relay's OnGiveUp callback runs and marks GaveUp.
+func TestRelayWriter_ControlRefusalFiresOnGiveUp(t *testing.T) {
+	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -410,7 +413,6 @@ func TestRelayWriter_ControlRefusalFiresOnGiveUpAndCountsMetric(t *testing.T) {
 	assert.True(t, w.inner.GaveUp(), "a refused close sentinel must record a give-up")
 	assert.True(t, w.inner.IsClosed())
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
-	assert.Equal(t, before+1, promtestutil.ToFloat64(giveUps), "a refused close sentinel must increment the give-up metric")
 }
 
 func TestRelayWriter_AdmitsACloseInTheSharedBudgetAfterSpendingTheReserve(t *testing.T) {
@@ -485,7 +487,7 @@ func TestRelayWriter_PreservesFrameOrder(t *testing.T) {
 	for i := 0; i < frames; i++ {
 		select {
 		case got := <-received:
-			require.Equal(t, uint64(i), got.GetCorrelationId(), "frames must arrive in enqueue order")
+			require.Equal(t, uint64(i), channelwiretest.MarkOf(got), "frames must arrive in enqueue order")
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d of %d frames arrived", i, frames)
 		}
@@ -625,7 +627,7 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 		gate:             gate,
 	})
 	reply := func(id uint64) *leapmuxv1.ChannelMessage {
-		return &leapmuxv1.ChannelMessage{ChannelId: "ch-2", CorrelationId: id, Ciphertext: []byte("reply")}
+		return channelwiretest.MarkedFrame("ch-2", id, 0)
 	}
 
 	// The drain takes the first frame and waits at the gate, so every later
@@ -642,7 +644,7 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 	for i := uint64(1); err == nil && i < 1000; i++ {
 		require.NoError(t, writer.enqueue(reply(i)))
 		last = i
-		err = writer.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: i, Ciphertext: make([]byte, 60<<10)})
+		err = writer.enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-1", Ciphertext: make([]byte, 60<<10)})
 	}
 	require.ErrorIs(t, err, errRelayChannelShed)
 	select {
@@ -664,8 +666,8 @@ func TestRelayWriter_CloseSentinelOfAShedChannelIsDelivered(t *testing.T) {
 		case msg := <-received:
 			switch msg.GetChannelId() {
 			case "ch-2":
-				replies = append(replies, msg.GetCorrelationId())
-				done = msg.GetCorrelationId() == after
+				replies = append(replies, channelwiretest.MarkOf(msg))
+				done = channelwiretest.MarkOf(msg) == after
 			case "ch-1":
 				require.True(t, channelwire.IsCloseNotification(msg),
 					"no data frame of the shed channel may reach the frontend")
@@ -777,7 +779,7 @@ func TestRelayWriter_AWedgedTabDoesNotDropAHealthyOne(t *testing.T) {
 		}
 	})
 	for pool.Used() < int64(8<<20) {
-		m := pool.AttachShared(func(error) bool { return true })
+		m := pool.AttachShared(func(error) {})
 		ballast = append(ballast, m)
 		if m.Admit(1<<20, 1<<20) != sendq.Admitted {
 			break
@@ -824,55 +826,4 @@ func TestRelayWriter_RefusesToBuildWithoutABudget(t *testing.T) {
 	assert.PanicsWithValue(t, "newRelayWriter: closeShedChannel is required", func() {
 		newRelayWriter(ctx, sendq.NewMaxBytesPoolForTest(), parkForeverWrite, cancel, nil, "user-1", "conn-1")
 	})
-}
-
-// The `pool` label on leapmux_sendq_giveups_total must use the SAME vocabulary
-// as leapmux_sendq_pool_*, because the two describe the same three classes of
-// connection and an operator correlating "which pool is under pressure" with
-// "which connections are being dropped" has to join them.
-//
-// They used to disagree: `writer="channel_relay"` against `pool="relay"`, and
-// `writer="worker_conn"` against `pool="worker"`. Only the third pair matched
-// literally, so a dashboard built on the obvious join silently produced no rows
-// for the two classes most likely to page someone. Bare literals at each call
-// site are how that happened, so this asserts the values themselves rather than
-// trusting the constants to be used.
-func TestRelayGiveUpsUseThePoolLabelVocabulary(t *testing.T) {
-
-	// Drive a real give-up so the series exists. Frames with no channel id are
-	// on the connection lane, which is never shed, so the writer gives up.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	pool := sendq.NewPool(sendq.PoolConfig{Capacity: 1 << 20})
-	w := newRelayWriter(ctx, pool, parkForeverWrite, cancel, ignoreShedChannel, "user-1", "conn-1")
-	for w.enqueue(&leapmuxv1.ChannelMessage{CorrelationId: 1, Ciphertext: make([]byte, 256<<10)}) == nil { //nolint:revive // filling to the ceiling is the point
-	}
-	require.True(t, w.inner.IsClosed(), "precondition: the writer must have given up")
-
-	families, err := prometheus.DefaultGatherer.Gather()
-	require.NoError(t, err)
-
-	allowed := map[string]bool{
-		metrics.PoolRelay:      true,
-		metrics.PoolWorker:     true,
-		metrics.PoolUserEvents: true,
-	}
-	seen := 0
-	for _, f := range families {
-		if f.GetName() != "leapmux_sendq_giveups_total" {
-			continue
-		}
-		for _, m := range f.GetMetric() {
-			for _, l := range m.GetLabel() {
-				if l.GetName() != "pool" {
-					continue
-				}
-				seen++
-				assert.True(t, allowed[l.GetValue()],
-					"give-up label %q is not one of the pool names, so it cannot be joined to leapmux_sendq_pool_*",
-					l.GetValue())
-			}
-		}
-	}
-	assert.Positive(t, seen, "the give-up series must exist for this assertion to mean anything")
 }

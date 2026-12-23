@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -90,6 +91,48 @@ func (e *inventoryTestEnv) seedTab(t *testing.T, owner userid.UserID, wsID, work
 		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabID,
 		WorkerID: workerID, Position: "a0", UpdatedRev: updatedRev,
 	}))
+}
+
+// seedReceipt stores the publication receipt of a tab of Alice's Worker. The tab
+// has no layout row, as after a close.
+func (e *inventoryTestEnv) seedReceipt(t *testing.T, tabID string) {
+	t.Helper()
+	require.NoError(t, e.st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
+		WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: e.aliceID, WorkerID: e.workerID, TabID: tabID},
+		WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+	}))
+}
+
+// retiredReceipts lists the receipts of Alice's Worker that have no layout row.
+func (e *inventoryTestEnv) retiredReceipts(t *testing.T) []string {
+	t.Helper()
+	tabIDs, err := e.st.WorkerTabPublications().ListRetiredTabIDs(t.Context(), e.aliceID, e.workerID)
+	require.NoError(t, err)
+	return tabIDs
+}
+
+// The Hub reads both lists of every segment, and a segment can hold closing tabs
+// only. The receipts change only after the final segment.
+func TestWorkerInventorySegments_KeepTheReceiptsOfReportedTabs(t *testing.T) {
+	t.Parallel()
+	env := newInventoryTestEnv(t)
+	all := []string{"closing", "finished", "hosted"}
+	for _, tabID := range all {
+		env.seedReceipt(t, tabID)
+	}
+	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher(), store: env.st, layoutEngine: env.engine}
+	inventory, err := svc.beginWorkerInventory(t.Context(), env.workerID, env.aliceID.String())
+	require.NoError(t, err)
+	conn := workermgrtest.NewConnWithWrite(t, env.workerID, func(*leapmuxv1.ConnectResponse) error { return nil })
+	tab := func(tabID string) []*leapmuxv1.TabIdent {
+		return []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}}
+	}
+	for _, segment := range []*leapmuxv1.WorkerTabInventory{{ClosingTabs: tab("closing")}, {Tabs: tab("hosted")}} {
+		require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", segment, inventory))
+		assert.ElementsMatch(t, all, env.retiredReceipts(t), "an incomplete inventory deletes nothing")
+	}
+	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
+	assert.ElementsMatch(t, []string{"closing", "hosted"}, env.retiredReceipts(t))
 }
 
 func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
@@ -165,6 +208,9 @@ func TestWorkerInventorySegments_RejectsMalformedReports(t *testing.T) {
 		{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType(-1), TabId: "tab"}}, Complete: true},
 		{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType(999), TabId: "tab"}}, Complete: true},
 		{Tabs: []*leapmuxv1.TabIdent{{TabType: lastDeclaredTabType() + 1, TabId: "tab"}}, Complete: true},
+		{ClosingTabs: []*leapmuxv1.TabIdent{nil}, Complete: true},
+		{ClosingTabs: []*leapmuxv1.TabIdent{{TabId: "tab"}}, Complete: true},
+		{ClosingTabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}}, Complete: true},
 	} {
 		t.Run(fmt.Sprint(report), func(t *testing.T) {
 			svc := &WorkerConnectorService{
@@ -263,6 +309,8 @@ func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 
 	cMgr.RegisterForWorkerConn("ch1", "w1", 0, "u1", channelmgr.AuthInfo{}, nil)
@@ -292,6 +340,8 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 		Store: st, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: workermgr.New(workermgr.DenyAllReach()),
 		ChannelManager: cm, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 
 	var (
@@ -315,7 +365,7 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 	var sendErr error
 	for i := uint64(1); sendErr == nil && i < 64; i++ {
 		sendErr = conn.Send(&leapmuxv1.ConnectResponse{Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: "ch-1", CorrelationId: i, Ciphertext: make([]byte, 1<<20)},
+			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: "ch-1", Ciphertext: make([]byte, 1<<20)},
 		}})
 	}
 	require.ErrorIs(t, sendErr, workermgr.ErrChannelShed)
@@ -421,6 +471,8 @@ func TestCloseWorkerChannels_IsSilentWhenThereIsNothingToClose(t *testing.T) {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 	buf := testutil.CaptureDefaultLogger(t)
 
@@ -764,6 +816,8 @@ func TestOwnerUsername_LogsWhyTheReadEnded(t *testing.T) {
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(context.DeadlineExceeded)
@@ -775,21 +829,28 @@ func TestOwnerUsername_LogsWhyTheReadEnded(t *testing.T) {
 	assert.Contains(t, logs.String(), "cause=\"context deadline exceeded\"")
 }
 
-func TestNewWorkerConnectorServiceRequiresDeregisterEffects(t *testing.T) {
+func TestNewWorkerConnectorServiceRequiresItsEffects(t *testing.T) {
 	t.Parallel()
-	assert.PanicsWithValue(t, "service: NewWorkerConnectorService requires deregistration effects", func() {
-		NewWorkerConnectorService(WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
-			Store:             nil,
-			WorkerManager:     nil,
-			ChannelManager:    nil,
-			PendingRequests:   nil,
-			Notifier:          nil,
-			LayoutEngine:      nil,
-			QueuePool:         sendq.NewMaxBytesPoolForTest(),
-			Clock:             quartz.NewReal(),
-			DeregisterEffects: nil,
+	deps := func(change func(*WorkerConnectorServiceDeps)) WorkerConnectorServiceDeps {
+		d := WorkerConnectorServiceDeps{
+			QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(),
+			DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+			Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+			Approvals:         testRegistrationApprovals(),
+		}
+		change(&d)
+		return d
+	}
+	require.NotPanics(t, func() { NewWorkerConnectorService(deps(func(*WorkerConnectorServiceDeps) {})) })
+	for missing, change := range map[string]func(*WorkerConnectorServiceDeps){
+		"deregistration effects":     func(d *WorkerConnectorServiceDeps) { d.DeregisterEffects = nil },
+		"the credential notices":     func(d *WorkerConnectorServiceDeps) { d.Notices = nil },
+		"the registration approvals": func(d *WorkerConnectorServiceDeps) { d.Approvals = nil },
+	} {
+		assert.PanicsWithValue(t, "service: NewWorkerConnectorService requires "+missing, func() {
+			NewWorkerConnectorService(deps(change))
 		})
-	})
+	}
 }
 
 func requireStreamRefusal(t *testing.T, err error, status websocket.StatusCode, reason string) {
@@ -859,6 +920,7 @@ func TestWorkerInventory_FailedCommitIsNotAcknowledged(t *testing.T) {
 	t.Parallel()
 	env := newInventoryTestEnv(t)
 	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "stale", 1)
+	env.seedReceipt(t, "finished")
 	faultStore := &failTxStore{Store: env.st}
 	engine := layout.NewEngine(faultStore, nil, NewLayoutAuthChecker(faultStore))
 	t.Cleanup(engine.Close)
@@ -878,6 +940,7 @@ func TestWorkerInventory_FailedCommitIsNotAcknowledged(t *testing.T) {
 	assert.Zero(t, sent.Load())
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
 	require.NoError(t, err)
+	assert.Equal(t, []string{"finished"}, env.retiredReceipts(t))
 }
 
 type noopAuthFreshness struct{}
@@ -907,6 +970,8 @@ func TestServeWorkerStream_ReplacementConnIsolatesChannels(t *testing.T) {
 		Clock:             quartz.NewReal(),
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+		Notices:           NewCredentialNotices(nil, mail.Renderer{}),
+		Approvals:         testRegistrationApprovals(),
 	})
 	chSvc := NewChannelService(st, wMgr, cMgr, pending, noopAuthFreshness{})
 	helloReq := &leapmuxv1.ConnectRequest{

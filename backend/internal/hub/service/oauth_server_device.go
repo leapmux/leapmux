@@ -76,7 +76,7 @@ func (h *OAuthServerHandler) handleDeviceAuthorization(w http.ResponseWriter, r 
 	// the insert would leave a pending grant nobody can ever poll, lingering
 	// until the sweep. Resolving first answers the same 503 with nothing
 	// written.
-	base, ok := h.metadataBase(w)
+	base, ok := h.metadataBase(w, r)
 	if !ok {
 		return
 	}

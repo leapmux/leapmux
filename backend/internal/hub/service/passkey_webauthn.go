@@ -93,11 +93,10 @@ func (s *AuthService) webauthnService(ctx context.Context) (*hubwebauthn.Service
 func (s *AuthService) passkeysRunnableForOrigin(ctx context.Context, origin string) bool {
 	// A solo account can never HOLD a passkey: rejectSoloPasskeyManagement
 	// refuses every management verb, and rejectSolo refuses sign-up and
-	// account recovery, so nothing there can register one. The sign-in verbs
-	// carry no refusal of their own and need none -- with no credential
-	// registered they answer "no passkeys registered" -- but reporting the
-	// configured answer offered that sign-in form a Passkey button whose only
-	// possible outcome was that message.
+	// account recovery, so nothing there can register one.
+	// rejectSoloPasskeySignIn refuses the sign-in for that reason, so reporting
+	// the configured answer would offer that sign-in form a Passkey button
+	// whose only possible outcome is the refusal.
 	//
 	// It was unreachable before this release, because a solo hub showed no
 	// sign-in form at all; a solo hub that holds a password now does.
@@ -139,10 +138,9 @@ func originFromRequest(ctx context.Context) string {
 // here changes which attempts count against a budget.
 //
 // Each surface keeps its own message, log payload, and error wrap, because
-// those genuinely differ:
-// login answers a missing account and a passkey-less account identically
-// so the error is not an enumeration oracle, and the elevation surface
-// re-labels a credential failure as auth.ErrInvalidElevationAssertion so the
+// those genuinely differ: login gives one text for every refused passkey, so
+// the error is not an enumeration oracle, and the elevation surface re-labels
+// a credential failure as auth.ErrInvalidElevationAssertion so the
 // interceptor can key on it.
 type webAuthnErrorClass int
 

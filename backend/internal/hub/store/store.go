@@ -168,7 +168,6 @@ type UserStore interface {
 	// countdown then agree that one more short window (the failure
 	// cooldown) must pass before the retry a failed send invites.
 	ClearPendingEmailCode(ctx context.Context, p ClearPendingEmailCodeParams) error
-	ClearCompetingPendingEmails(ctx context.Context, p ClearCompetingPendingEmailsParams) error
 	SetPendingRecovery(ctx context.Context, p SetPendingRecoveryParams) (bool, error)
 	// ClearPendingRecovery clears an uncompleted recovery link; see
 	// ClearPendingEmailCode for the stamp's meaning.

@@ -18,6 +18,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/machinelabel"
 )
 
 // The window mode (Design → Reach and fidelity → Open in window). On a Worker
@@ -79,20 +80,6 @@ func hostWindowPlatform() windowPlatform {
 	return windowPlatform{goos: runtime.GOOS, getenv: os.Getenv, verified: windowModeVerified(runtime.GOOS)}
 }
 
-// osName is the name of an OS for a person.
-func osName(goos string) string {
-	switch goos {
-	case "darwin":
-		return "macOS"
-	case "windows":
-		return "Windows"
-	case "linux":
-		return "Linux"
-	default:
-		return goos
-	}
-}
-
 // decideWindow decides whether the browser starts with windows. wanted is the
 // Worker's setting. It returns the --ozone-platform value of a windowed
 // browser on Linux, and, when wanted is true and the browser still runs
@@ -107,7 +94,7 @@ func decideWindow(wanted bool, p windowPlatform) (on bool, ozonePlatform, reason
 		return false, "", ""
 	}
 	if !p.verified {
-		return false, "", fmt.Sprintf("the browser window is not verified on %s yet", osName(p.goos))
+		return false, "", fmt.Sprintf("the browser window is not verified on %s yet", machinelabel.OSName(p.goos))
 	}
 	switch p.goos {
 	case "darwin", "windows":

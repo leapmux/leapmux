@@ -24,7 +24,7 @@ func registerThroughEnv(t *testing.T) (*registerEnv, *config.Config) {
 	t.Helper()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
-	require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}))
+	require.NoError(t, runWorkerRegister(env.key, []string{"--hub", env.url, "--data-dir", dataDir}))
 	cfg := workerConfigOf(t, dataDir)
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
@@ -164,15 +164,17 @@ func TestDeregisterPreservesUnresolvedCommittedAttempt(t *testing.T) {
 // A deregistered Worker cannot start, so the command tells how to register it
 // again, and gives the command that removes its service when one exists.
 func TestWorkerDeregisterPrintsTheNextSteps(t *testing.T) {
-	const registerAgain = "To register this Worker again, run `leapmux daemon worker register` with a new registration key.\n"
+	registerAgain := func(env *registerEnv) string {
+		return "To register this Worker again, run `leapmux daemon worker register --hub " + env.url + "`.\n"
+	}
 	t.Run("without a service", func(t *testing.T) {
-		_, cfg := registerThroughEnv(t)
+		env, cfg := registerThroughEnv(t)
 		output, err := captureStdout(t, func() error { return runWorkerDeregister([]string{"--data-dir", cfg.DataDir}) })
 		require.NoError(t, err)
-		assert.True(t, strings.HasSuffix(output, registerAgain), output)
+		assert.True(t, strings.HasSuffix(output, registerAgain(env)), output)
 	})
 	t.Run("with a service", func(t *testing.T) {
-		_, cfg := registerThroughEnv(t)
+		env, cfg := registerThroughEnv(t)
 		spec := managedTestSpec(t)
 		spec.Mode = lifecycle.RoleWorker
 		spec.DataDirectory = mustCanonicalDir(t, cfg.DataDir)
@@ -181,7 +183,7 @@ func TestWorkerDeregisterPrintsTheNextSteps(t *testing.T) {
 		saveManagedTestSpec(t, spec)
 		output, err := captureStdout(t, func() error { return runWorkerDeregister([]string{"--data-dir", cfg.DataDir}) })
 		require.NoError(t, err)
-		assert.Contains(t, output, registerAgain)
+		assert.Contains(t, output, registerAgain(env))
 		assertNextCommands(t, output, serviceSelection(spec), "disable")
 	})
 }
@@ -202,7 +204,7 @@ func TestWorkerDeregisterRefusedTokenHintsTheManualRemoval(t *testing.T) {
 
 func TestWorkerRegisterAndDeregisterJSONAndQuietFlags(t *testing.T) {
 	t.Run("quiet flag is rejected on register and deregister", func(t *testing.T) {
-		reg := runTestCLI(t, "daemon", "worker", "register", "--hub", "https://hub.example", "--registration-key", "key", "-q")
+		reg := runTestCLI(t, "daemon", "worker", "register", "--hub", "https://hub.example", "-q")
 		assert.Equal(t, cli.ExitUsage, reg.code)
 
 		dereg := runTestCLI(t, "daemon", "worker", "deregister", "--data-dir", t.TempDir(), "-q")
@@ -216,8 +218,8 @@ func TestWorkerRegisterAndDeregisterJSONAndQuietFlags(t *testing.T) {
 		var regOut, regErr bytes.Buffer
 		regCode := runCLI(
 			t.Context(),
-			[]string{"daemon", "worker", "register", "--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir, "--json"},
-			strings.NewReader(""),
+			[]string{"daemon", "worker", "register", "--hub", env.url, "--registration-key-stdin", "--data-dir", dataDir, "--json"},
+			strings.NewReader(env.key),
 			&regOut,
 			&regErr,
 			defaultCLIRunners(),
@@ -284,17 +286,17 @@ func TestWorkerRegisterAndDeregisterJSONAndQuietFlags(t *testing.T) {
 		}{
 			{
 				name:    "empty hub",
-				args:    []string{"daemon", "worker", "register", "--hub", "", "--registration-key", "key"},
+				args:    []string{"daemon", "worker", "register", "--hub", ""},
 				wantErr: "--hub is empty",
 			},
 			{
 				name:    "empty registration key",
-				args:    []string{"daemon", "worker", "register", "--hub", "https://hub.example", "--registration-key", ""},
-				wantErr: "--registration-key is empty",
+				args:    []string{"daemon", "worker", "register", "--hub", "https://hub.example", "--registration-key-stdin"},
+				wantErr: "supply one registration key",
 			},
 			{
 				name:    "register non-positive timeout",
-				args:    []string{"daemon", "worker", "register", "--hub", "https://hub.example", "--registration-key", "key", "--timeout", "0s"},
+				args:    []string{"daemon", "worker", "register", "--hub", "https://hub.example", "--timeout", "0s"},
 				wantErr: "--timeout must be positive",
 			},
 			{

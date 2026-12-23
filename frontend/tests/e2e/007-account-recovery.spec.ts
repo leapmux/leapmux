@@ -1,10 +1,8 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { solveCaptchaViaAPI } from './helpers/altcha'
 import {
   attemptLoginViaAPI,
   hubRefusal,
-  hubRequest,
   listPasskeysViaAPI,
   loginViaAPI,
   logoutViaAPI,
@@ -13,7 +11,7 @@ import {
 } from './helpers/api'
 import { solveCaptchaViaUI } from './helpers/captcha'
 import { extractAccountRecoveryToken, extractEmailVerificationCode, withCaptureSmtp } from './helpers/mail'
-import { loginViaUI, logoutViaUI, openAppAs } from './helpers/ui'
+import { loginViaUI, logoutViaUI, openAppAs, submitPasskeyLoginForm } from './helpers/ui'
 import {
   addPasskeyViaAPIInBrowser,
   enableVirtualAuthenticator,
@@ -32,7 +30,7 @@ test.describe('Account recovery', () => {
       const passkeyCookie = await signUpWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, username, email)
       const verifyToken = extractEmailVerificationCode(await verifyEmail)
       await verifyEmailViaAPI(leapmuxServer.hubUrl, passkeyCookie, verifyToken)
-      const verifiedCookie = await loginWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, username)
+      const verifiedCookie = await loginWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl)
       await openAppAs(page, verifiedCookie)
       await expect(page).toHaveURL(/\/$/)
       expect((await listPasskeysViaAPI(leapmuxServer.hubUrl, verifiedCookie)).length).toBeGreaterThan(0)
@@ -65,13 +63,11 @@ test.describe('Account recovery', () => {
 
       await logoutViaAPI(leapmuxServer.hubUrl, newCookie)
 
-      const captcha = await solveCaptchaViaAPI(leapmuxServer.hubUrl)
-      const passkeyBegin = await hubRequest(leapmuxServer.hubUrl, 'AuthService/BeginPasskeyLogin', {
-        username,
-        captcha,
-      })
-      const passkeyRefusal = await hubRefusal(passkeyBegin)
-      expect(`${passkeyRefusal.code}: ${passkeyRefusal.message}`).toMatch(/no passkeys|failed_precondition|not found/i)
+      // The browser still offers the passkey that the recovery removed from the account.
+      await page.goto('/login')
+      await submitPasskeyLoginForm(page)
+      await expect(page.getByText('the Hub did not accept this passkey; try again, or sign in another way')).toBeVisible()
+      await expect(page).toHaveURL(/\/login$/)
 
       await loginViaUI(page, username, newPassword)
     })
@@ -131,7 +127,7 @@ test.describe('Account recovery', () => {
         message: 'invalid credentials',
       })
 
-      const newCookie = await loginWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, username)
+      const newCookie = await loginWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl)
       expect(await listPasskeysViaAPI(leapmuxServer.hubUrl, newCookie)).toHaveLength(1)
     })
   })

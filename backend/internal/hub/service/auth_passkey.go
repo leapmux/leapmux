@@ -19,34 +19,27 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-func (s *AuthService) BeginPasskeyLogin(ctx context.Context, req *leapmuxv1.BeginPasskeyLoginRequest) (*leapmuxv1.BeginPasskeyLoginResponse, error) {
+// errPasskeySignInRefused is the one answer to every passkey that the hub does not sign
+// in: an unknown or removed one, one of a deleted account, a wrong or repeated
+// assertion, and an expired ceremony. A caller without an account reads it, so it must
+// not tell which passkeys and accounts the hub knows. The log has the reason.
+var errPasskeySignInRefused = errors.New("the Hub did not accept this passkey; try again, or sign in another way")
+
+// BeginPasskeyLogin starts a passkey sign-in. The answer depends on no account, and the
+// request identifies none; see hubwebauthn.Service.BeginLogin.
+func (s *AuthService) BeginPasskeyLogin(ctx context.Context, _ *leapmuxv1.BeginPasskeyLoginRequest) (*leapmuxv1.BeginPasskeyLoginResponse, error) {
+	if err := rejectSoloPasskeySignIn(s.cfg.SoloMode); err != nil {
+		return nil, err
+	}
 	wa, err := s.webauthnService(ctx)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
 	}
-	username, err := validate.SanitizeSlug("username", req.GetUsername())
-	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
+	sessionID, optionsJSON, err := wa.BeginLogin(originFromRequest(ctx))
+	if errors.Is(err, hubwebauthn.ErrOriginNotAllowed) {
+		return nil, connect.Errorf(connect.CodeFailedPrecondition, "passkey login is not available on this origin; open the hub through its configured URL")
 	}
-	user, err := s.store.Users().GetByUsername(ctx, username)
 	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			// Same code/message as "no passkeys" so callers cannot enumerate.
-			return nil, connect.Errorf(connect.CodeFailedPrecondition, "passkey login is not available for this account")
-		}
-		return nil, wrappedConnectError(connect.CodeInternal, err)
-	}
-	sessionID, optionsJSON, err := wa.BeginLogin(ctx, user.ID, originFromRequest(ctx))
-	if err != nil {
-		if classifyWebAuthnError(err) == webAuthnErrorUnavailable {
-			// An unserved origin gives the remediation. Everything else in
-			// this class answers with the same code and message as the
-			// missing-user path, so the error is not an enumeration oracle.
-			if errors.Is(err, hubwebauthn.ErrOriginNotAllowed) {
-				return nil, connect.Errorf(connect.CodeFailedPrecondition, "passkey login is not available on this origin; open the hub through its configured URL")
-			}
-			return nil, connect.Errorf(connect.CodeFailedPrecondition, "passkey login is not available for this account")
-		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	return &leapmuxv1.BeginPasskeyLoginResponse{
@@ -54,8 +47,12 @@ func (s *AuthService) BeginPasskeyLogin(ctx context.Context, req *leapmuxv1.Begi
 	}, nil
 }
 
+// FinishPasskeyLogin signs in the account that owns the passkey of the assertion.
 func (s *AuthService) FinishPasskeyLogin(ctx context.Context, req *leapmuxv1.FinishPasskeyLoginRequest) (*leapmuxv1.FinishPasskeyLoginResponse, error) {
 	info := serverCallInfo(ctx)
+	if err := rejectSoloPasskeySignIn(s.cfg.SoloMode); err != nil {
+		return nil, err
+	}
 	ceremonyID, credentialJSON, err := requireWebAuthnCredential(req.GetCredential())
 	if err != nil {
 		return nil, err
@@ -69,34 +66,18 @@ func (s *AuthService) FinishPasskeyLogin(ctx context.Context, req *leapmuxv1.Fin
 		switch classifyWebAuthnError(err) {
 		case webAuthnErrorClone:
 			// A clone warning is a security event, not a login failure: log
-			// it server-side and report it as itself, so it never counts
-			// against the login rate-limit budget.
+			// it server-side and report it as itself. The hub checks the counter
+			// after the signature, so only a holder of the key reads this answer.
 			slog.WarnContext(ctx, "passkey clone warning during login")
 			return nil, credentialRejectedError(ctx, err)
 		case webAuthnErrorCredential:
-			// The marker for the same reason the management surface carries
-			// it: the rejected credential is the assertion the REQUEST
-			// carried. It changes nothing on this endpoint today -- a visitor
-			// at /login holds no session to end -- and it is here so the rule
-			// is "a rejected credential always says so" rather than "except
-			// on the endpoints nobody checked".
-			return nil, credentialRejectedError(ctx, err)
-		case webAuthnErrorUnavailable:
-			// Same code Begin answers for the same state. These sentinels
-			// describe the hub and the origin, not the account, so the
-			// enumeration argument that collapses a credential failure into
-			// Unauthenticated does not reach them -- and reporting a hub
-			// misconfiguration as "authentication failed" tells the user to
-			// try another credential for something no credential can fix.
-			return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
-		case webAuthnErrorInfrastructure:
-			// Store and infrastructure failures (keystore decrypt, session
-			// consume, sign-count update) are not credential failures, so
-			// they must not read as one in the anonymous client's response
-			// body.
+			return nil, refusePasskeySignIn(ctx, err)
+		default:
+			// Store and infrastructure failures (keystore decrypt, sign-count
+			// update) are not credential failures, so they must not read as
+			// one in the anonymous client's response body.
 			return nil, wrappedConnectError(connect.CodeInternal, err)
 		}
-		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 	loginUID, mintErr := mintRowUserID(user.ID)
 	if mintErr != nil {
@@ -121,7 +102,7 @@ func (s *AuthService) FinishPasskeyLogin(ctx context.Context, req *leapmuxv1.Fin
 		return err
 	})
 	if errors.Is(err, errElevationProofChanged) || errors.Is(err, store.ErrNotFound) {
-		return nil, credentialRejectedError(ctx, errElevationProofChanged)
+		return nil, refusePasskeySignIn(ctx, err)
 	}
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("create session: %w", err))
@@ -129,6 +110,23 @@ func (s *AuthService) FinishPasskeyLogin(ctx context.Context, req *leapmuxv1.Fin
 	resp := &leapmuxv1.FinishPasskeyLoginResponse{SessionReport: s.loginSessionReport(ctx, user, session.Elevation)}
 	s.setSessionCookie(ctx, info.ResponseHeader(), session.Token, session.ExpiresAt)
 	return resp, nil
+}
+
+// rejectSoloPasskeySignIn refuses the passkey sign-in of a solo hub. No account there can
+// hold a passkey, so a ceremony could only fail after the prompt of the browser.
+func rejectSoloPasskeySignIn(solo bool) error {
+	return rejectSolo(solo, "passkey sign-in")
+}
+
+// refusePasskeySignIn logs the reason of a refused passkey, and returns the answer that
+// does not tell it.
+//
+// The answer carries the marker of a rejected credential, as every surface that checks
+// one does. It changes nothing here, because a caller that signs in holds no session to
+// lose.
+func refusePasskeySignIn(ctx context.Context, reason error) error {
+	slog.InfoContext(ctx, "refused a passkey sign-in", "reason", reason)
+	return credentialRejectedError(ctx, errPasskeySignInRefused)
 }
 
 func (s *AuthService) BeginPasskeySignUp(ctx context.Context, req *leapmuxv1.BeginPasskeySignUpRequest) (*leapmuxv1.BeginPasskeySignUpResponse, error) {

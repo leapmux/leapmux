@@ -91,3 +91,27 @@ func (s *workerTabPublicationStore) Insert(ctx context.Context, p store.InsertWo
 	err = s.conn.q.InsertWorkerTabPublication(ctx, gendb.InsertWorkerTabPublicationParams{UserID: userID, WorkerID: p.WorkerID, TabID: p.TabID, RequestHash: p.RequestHash, ResponsePayload: responsePayload})
 	return s.conn.queryError(err)
 }
+
+func (s *workerTabPublicationStore) ListRetiredTabIDs(ctx context.Context, userID userid.UserID, workerID string) ([]string, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || workerID == "" {
+		return nil, nil
+	}
+	tabIDs, err := s.conn.q.ListRetiredWorkerTabPublicationIDs(ctx, gendb.ListRetiredWorkerTabPublicationIDsParams{UserID: owner, WorkerID: workerID})
+	if err != nil {
+		return nil, s.conn.queryError(err)
+	}
+	return tabIDs, nil
+}
+
+func (s *workerTabPublicationStore) DeleteRetired(ctx context.Context, userID userid.UserID, workerID string, tabIDs []string) error {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || workerID == "" {
+		return store.ErrInvalidArgument
+	}
+	return sqlutil.ChunkRange(len(tabIDs), sqlutil.TabIDsPerDelete, func(start, end int) error {
+		return s.conn.queryError(s.conn.q.DeleteRetiredWorkerTabPublications(ctx, gendb.DeleteRetiredWorkerTabPublicationsParams{
+			UserID: owner, WorkerID: workerID, TabIds: tabIDs[start:end],
+		}))
+	})
+}

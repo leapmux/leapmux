@@ -422,31 +422,49 @@ func TestLogin_RejectsOldPasswordRotatedAtTransactionBoundary(t *testing.T) {
 	assert.Empty(t, sessions)
 }
 
-// A password rotation can commit between initial verification and acquisition of the transaction's write lock.
-// Login must verify the current hash inside the lock.
-// The new password must succeed even when initial verification used the old hash.
-func TestLogin_AcceptsNewPasswordRotatedAtTransactionBoundary(t *testing.T) {
+// beforeSecondReadStore runs before ahead of the second read of an account by its
+// username. Login makes that read after the first password check failed.
+type beforeSecondReadStore struct {
+	store.Store
+	before func() error
+	reads  int
+}
+
+func (s *beforeSecondReadStore) Users() store.UserStore {
+	return beforeSecondReadUsers{UserStore: s.Store.Users(), owner: s}
+}
+
+type beforeSecondReadUsers struct {
+	store.UserStore
+	owner *beforeSecondReadStore
+}
+
+func (u beforeSecondReadUsers) GetByUsername(ctx context.Context, username string) (*store.User, error) {
+	u.owner.reads++
+	if u.owner.reads == 2 {
+		if err := u.owner.before(); err != nil {
+			return nil, err
+		}
+	}
+	return u.UserStore.GetByUsername(ctx, username)
+}
+
+// A password change can commit while Login checks the old password. The new password
+// must then succeed, although the first check used the old hash.
+func TestLogin_AcceptsAPasswordThatChangedDuringTheCheck(t *testing.T) {
 	st := setupStore(t)
 	userID := createTestUser(t, st)
-	ctx := context.Background()
 	newHash, err := password.Hash("new-password123")
 	require.NoError(t, err)
 
-	hooked := &beforeTransactionStore{
-		Store: st,
-		before: func() error {
-			return st.Users().UpdatePassword(ctx, store.UpdateUserPasswordParams{
-				ID:           userID,
-				PasswordHash: newHash,
-			})
-		},
-	}
+	hooked := &beforeSecondReadStore{Store: st, before: func() error {
+		return st.Users().UpdatePassword(t.Context(), store.UpdateUserPasswordParams{ID: userID, PasswordHash: newHash})
+	}}
 
 	session, user := hubtestutil.LoginWithoutWindow(t, hooked, hubtestutil.TestSecretHasher(), "testuser", "new-password123", auth.DefaultSessionDuration)
 	assert.NotEmpty(t, session.Token)
 	assert.Equal(t, userID, user.ID)
-	sessions := storetest.ListAllSessions(t, st, userID)
-	require.Len(t, sessions, 1)
+	assert.Len(t, storetest.ListAllSessions(t, st, userID), 1)
 }
 
 func TestCredentialCreationOrdersAgainstUserRevocation(t *testing.T) {

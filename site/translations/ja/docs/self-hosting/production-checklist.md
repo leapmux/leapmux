@@ -3,7 +3,7 @@ title: "本番環境のチェックリスト"
 description: "チームで使い始める前にLeapMux Hubを確認します。アカウント、データベース、管理者、HTTPS、サインイン、Worker、バックアップ、監視の項目があります。"
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 ほかの人がHubを使い始める前に、このチェックリストを確認してください。各項目には、満たすべき条件と、説明ページへのリンクがあります。
@@ -41,7 +41,7 @@ Workerも含めて、すべての接続はプロキシを経由します。Worke
 
 ## HTTPS {#https}
 
-- [ ] **プロキシ:** HubにはHTTPS対応の専用のホスト名があり、プロキシは`/metrics`をブロックしています。「[リバースプロキシ](/docs/self-hosting/reverse-proxy/)」を参照してください。（ガイドに記載）
+- [ ] **プロキシ:** Hubには、HTTPS対応の専用のホスト名があります。「[リバースプロキシ](/docs/self-hosting/reverse-proxy/)」を参照してください。（ガイドに記載）
 - [ ] **Hubの設定:** **Public base URL**、**Secure cookies**、**Trusted reverse proxies**を、[この順序で](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)設定してあります。最後の設定がないと、Hubにはすべてのユーザーのアドレスがプロキシのアドレスに見えるため、1人がパスワードを間違え続けると、全員がサインインできなくなることがあります。（ガイドに記載）
 
 ## ユーザー {#people}
@@ -57,10 +57,6 @@ Workerも含めて、すべての接続はプロキシを経由します。Worke
 
 - [ ] **バックアップ:** ジョブが、データベースと`encryption.key`を一緒にコピーし、暗号化して別のマシンに保存しています。テストとして、コピーを1つ復元してあります。エージェントとの会話はHubにはないため、Workerもバックアップしてください。「[アップグレード、バックアップ、削除](/docs/self-hosting/upgrade-backup-remove/)」を参照してください。
 - [ ] **稼働状況:** 監視ツールが[`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints)にリクエストを送信し、応答が`200`でない場合に通知します。[LeapMuxはクラッシュ後にサービスを再起動しない](/docs/self-hosting/services/#after-a-crash)ため、この監視が必要です。
-- [ ] **メトリクス:** Prometheusが、サーバー上で`http://127.0.0.1:4327/metrics`を読み取っています。まず、次のメトリクスを監視してください。
-  - `leapmux_active_workers`: 接続中のWorkerの数
-  - `leapmux_connections_refused_total`: Hubが拒否した接続の数（ユーザーが上限に達した場合など）
-  - `leapmux_sendq_pool_overcommits_total`: 増え続ける場合は、[低速な接続のためのメモリ](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)が不足しています。
 - [ ] **ログ:** Hubは、現在の起動分と、その前の10回の起動分のログを保持します。保持するのは、[1回の起動につき最大12 MiB](/docs/self-hosting/services/#check-status-and-logs)です。それ以上必要な場合は、別のシステムにログを収集してください。
 
 ## 結果をテストする {#test-the-result}
@@ -69,15 +65,14 @@ Workerも含めて、すべての接続はプロキシを経由します。Worke
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-最初のコマンドは`ok`を出力します。2つ目のコマンドは`404`または`403`を出力します。最後のコマンドは、メッセージがWorkerとの間を往復する時間を出力します。
+最初のコマンドは`ok`を出力します。最後のコマンドは、メッセージがWorkerとの間を往復する時間を出力します。
 
 ## 関連ページ {#related}
 
 - [サービスとコンテナーの問題を解決する](/docs/troubleshooting/services-and-containers/): Hubが起動しない場合や、Hubに接続できない場合の対処方法です。
 - [コンテナーで実行する](/docs/self-hosting/containers/): 同じHubを、DockerまたはComposeで実行します。
-- [設定リファレンス](/docs/self-hosting/configuration-reference/): すべてのキー、ヘルスチェック用エンドポイント、メトリクスの一覧です。
+- [設定リファレンス](/docs/self-hosting/configuration-reference/): すべてのキーとヘルスチェック用エンドポイントの一覧です。

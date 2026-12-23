@@ -1,5 +1,6 @@
 import type { Table } from 'dexie'
 import type Dexie from 'dexie'
+import type { StorageAccount } from './browserStorage'
 import { createIdbConnection, isIndexedDbAvailable, selectSweepVictims } from './idb'
 import { fnv1a32Hex } from './stringDigest'
 
@@ -20,6 +21,15 @@ import { fnv1a32Hex } from './stringDigest'
 // would silently rot. Consumers guard this by folding a pipeline fingerprint
 // into their namespace (see RENDER_ARTIFACT_CACHE_VERSION below): a fingerprint
 // change orphans every old entry wholesale, and the TTL sweep deletes them.
+//
+// The store holds the text of chats and files, decrypted. So it holds the text of
+// at most ONE account, the one that is signed in, and the database itself stores
+// which account that is: the owner row. setArtifactOwner moves it, and deletes
+// everything when the owner changes. Every read and every write compares its
+// account with the owner row in its own transaction. IndexedDB runs the readwrite
+// transactions over the same stores one after the other, across all tabs. So a
+// write that a render finishes after a sign-out finds another owner and does
+// nothing, also in a tab that did not notice the sign-out.
 //
 // Every operation is best-effort and no-throw: without indexedDB (jsdom, SSR)
 // or when it fails (private browsing, quota), reads miss and writes drop.
@@ -57,7 +67,7 @@ import { fnv1a32Hex } from './stringDigest'
  *   merging): old artifacts still render correctly, just less optimally.
  *   Bumping anyway is a judgment call to re-render the population uniformly.
  */
-export const RENDER_ARTIFACT_CACHE_VERSION = 11
+export const RENDER_ARTIFACT_CACHE_VERSION = 12
 
 /** Entries older than this are dropped by the sweep (TTL since last use). */
 export const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -79,12 +89,21 @@ export const ARTIFACT_MAX_ENTRIES = 2000
 
 const DB_NAME = 'leapmux-render-cache'
 const STORE_NAME = 'artifacts'
+const OWNER_STORE_NAME = 'owner'
 // Dexie names an index by its key path, so this constant is the index name and
 // the key path at once.
 const AT_INDEX = 'at'
 
+/** Which entries a consumer reads and writes: those of one account, under one name. */
+export interface ArtifactNamespace {
+  /** The account whose text the entries hold. Only the owner of the store can read or write. */
+  readonly account: StorageAccount
+  /** Separates the consumers, and folds in whatever makes an old entry stale. */
+  readonly name: string
+}
+
 interface ArtifactRecord {
-  /** `${ns}:${digest}:${length}` — see artifactKey. */
+  /** `${name of the namespace}:${digest}:${length}` — see artifactKey. */
   k: string
   /** The exact source input, for collision verification on read. */
   source: string
@@ -93,8 +112,17 @@ interface ArtifactRecord {
   at: number
 }
 
+/** The key of the only row in the owner store. No row means that nobody owns the store. */
+const OWNER_KEY = 'owner'
+
+interface OwnerRecord {
+  k: typeof OWNER_KEY
+  account: StorageAccount
+}
+
 type ArtifactDb = Dexie & {
   artifacts: Table<ArtifactRecord, string>
+  owner: Table<OwnerRecord, string>
 }
 
 /** Whether persistence can work here at all — callers short-circuit synchronously on false. */
@@ -105,10 +133,11 @@ export function isArtifactStoreAvailable(): boolean {
 /**
  * The record key. The 32-bit digest alone could collide across distinct
  * sources; the length term makes that rarer and the stored `source` check on
- * read makes it harmless (a mismatch is a miss, never a wrong artifact).
+ * read makes it harmless (a mismatch is a miss, never a wrong artifact). The
+ * account is no part of the key, because every entry belongs to the owner.
  */
-function artifactKey(ns: string, source: string): string {
-  return `${ns}:${fnv1a32Hex(source)}:${source.length.toString(36)}`
+function artifactKey(ns: ArtifactNamespace, source: string): string {
+  return `${ns.name}:${fnv1a32Hex(source)}:${source.length.toString(36)}`
 }
 
 /**
@@ -123,11 +152,58 @@ function artifactKey(ns: string, source: string): string {
  */
 const STORES = {
   [STORE_NAME]: `k, ${AT_INDEX}`,
+  [OWNER_STORE_NAME]: 'k',
 }
 
-const connection = createIdbConnection<ArtifactDb>(DB_NAME, STORES)
+/**
+ * Deadline for opening the store (milliseconds). A browser can leave an open
+ * pending for ever, and a sign-out that deletes the data of the account must then
+ * report that the text is still here.
+ */
+const OPEN_TIMEOUT_MS = 5_000
+
+const connection = createIdbConnection<ArtifactDb>(DB_NAME, STORES, { openTimeoutMs: OPEN_TIMEOUT_MS })
 
 const openDb = connection.open
+
+/** Whether the store belongs to `account`. Call it in the transaction that reads or writes the artifacts. */
+async function isOwner(db: ArtifactDb, account: StorageAccount): Promise<boolean> {
+  return (await db.owner.get(OWNER_KEY))?.account === account
+}
+
+/**
+ * Give the store to `account`, or to nobody. A new owner deletes every artifact,
+ * because each one holds the text of the previous owner. The same owner keeps
+ * them all, so a reload is a warm start. Resolves false when the database did not
+ * confirm it, and never rejects.
+ *
+ * Call it for every answer about the identity, "nobody" included. A session can
+ * end while no page is open, and then the first answer of the next load is the
+ * only sign of it.
+ */
+export async function setArtifactOwner(account: StorageAccount | null): Promise<boolean> {
+  if (!isArtifactStoreAvailable())
+    return true
+  try {
+    const db = await openDb()
+    await db.transaction('rw', db.artifacts, db.owner, async () => {
+      const current = await db.owner.get(OWNER_KEY)
+      if ((current?.account ?? null) === account)
+        return
+      await db.artifacts.clear()
+      if (account === null)
+        await db.owner.delete(OWNER_KEY)
+      else
+        await db.owner.put({ k: OWNER_KEY, account })
+    })
+    return true
+  }
+  catch {
+    // Nothing changed: the previous owner keeps the store, and no other account can
+    // read or write it. The next answer about the identity tries again.
+    return false
+  }
+}
 
 /** Visible for testing: forget the cached connection (e.g. after swapping the IDBFactory). */
 export function _resetArtifactStoreForTest(): void {
@@ -135,14 +211,14 @@ export function _resetArtifactStoreForTest(): void {
 }
 
 /**
- * Read an artifact. Resolves undefined on any miss, mismatch, or failure. A hit
- * refreshes the record's recency stamp so hot entries outlive the TTL sweep --
- * but only when the stored stamp is already at least `touchIntervalMs` stale, so
- * a hot entry read repeatedly isn't rewritten (full payload and all) on every
- * access (see ARTIFACT_TOUCH_INTERVAL_MS).
+ * Read an artifact. Resolves undefined on any miss, mismatch, or failure, and for
+ * an account that does not own the store. A hit refreshes the record's recency
+ * stamp so hot entries outlive the TTL sweep -- but only when the stored stamp is
+ * already at least `touchIntervalMs` stale, so a hot entry read repeatedly isn't
+ * rewritten (full payload and all) on every access (see ARTIFACT_TOUCH_INTERVAL_MS).
  */
 export async function getArtifact<V>(
-  ns: string,
+  ns: ArtifactNamespace,
   source: string,
   now = Date.now(),
   touchIntervalMs = ARTIFACT_TOUCH_INTERVAL_MS,
@@ -151,7 +227,11 @@ export async function getArtifact<V>(
     return undefined
   try {
     const db = await openDb()
-    const record = await db.artifacts.get(artifactKey(ns, source))
+    const key = artifactKey(ns, source)
+    const record = await db.transaction('r', db.artifacts, db.owner, async () =>
+      await isOwner(db, ns.account)
+        ? await db.artifacts.get(key)
+        : undefined)
     // Digest collision or corruption: the stored source must match EXACTLY,
     // or the artifact belongs to some other input — a miss, never a serve.
     if (record === undefined || record.source !== source)
@@ -163,10 +243,11 @@ export async function getArtifact<V>(
     // new stamp -- but a FAILED refresh (quota, a blocked write) must not turn
     // this valid hit into a miss, so its rejection is swallowed here and the read
     // still serves the artifact read above. (A dropped touch only risks the entry
-    // aging out sooner.)
+    // aging out sooner.) An `update` and never a `put`: a sign-out or a sweep can
+    // delete the record after the read above, and a `put` would bring it back.
     if (now - record.at >= touchIntervalMs) {
       try {
-        await db.artifacts.put({ ...record, at: now })
+        await db.artifacts.update(key, { at: now })
       }
       catch {
         // Recency refresh is best-effort; the artifact was already read successfully.
@@ -179,17 +260,24 @@ export async function getArtifact<V>(
   }
 }
 
-/** Write (or refresh) an artifact. Best-effort; failures drop silently. */
-export async function putArtifact(ns: string, source: string, value: unknown, now = Date.now()): Promise<void> {
+/**
+ * Write (or refresh) an artifact. An account that does not own the store writes
+ * nothing. Best-effort; failures drop silently.
+ */
+export async function putArtifact(ns: ArtifactNamespace, source: string, value: unknown, now = Date.now()): Promise<void> {
   if (!isArtifactStoreAvailable())
     return
   try {
     const db = await openDb()
-    await db.artifacts.put({
-      k: artifactKey(ns, source),
-      source,
-      value,
-      at: now,
+    await db.transaction('rw', db.artifacts, db.owner, async () => {
+      if (!await isOwner(db, ns.account))
+        return
+      await db.artifacts.put({
+        k: artifactKey(ns, source),
+        source,
+        value,
+        at: now,
+      })
     })
   }
   catch {

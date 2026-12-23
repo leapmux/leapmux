@@ -3,7 +3,7 @@ title: "設定"
 description: "LeapMux HubまたはWorkerのオプションの設定方法と、優先される値を説明します。待ち受けアドレス、信頼済みプロキシ、データベース、上限の選び方も扱います。"
 type: docs
 weight: 5
-source_blob: 1d82b7682a87784989e3166c40a094e73c402f13
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 このガイドでは、HubまたはWorkerのオプションを設定する場所と、同じオプションを2か所で設定した場合に優先される値を説明します。続いて、Hubのアドレス、データベース、上限の選び方を説明します。すべてのオプションの一覧は、「[設定リファレンス](/docs/self-hosting/configuration-reference/)」にあります。
@@ -149,13 +149,15 @@ listen:
 
 リバースプロキシの背後では、すべての接続がプロキシから届きます。プロキシは、ユーザーの実際のアドレスをヘッダーでHubに伝えます。このようなヘッダーはどのクライアントでも送信できるため、信頼済みプロキシを指定するまで、Hubはヘッダーを無視します。
 
+プロキシが`X-Forwarded-For`ではなく`Forwarded`ヘッダーを書き込む場合は、プロキシを追加する前に、[そのヘッダーを選択](#how-the-hub-reads-the-headers)してください。先に選択しないと、Hubはクライアントが書き込んだ`X-Forwarded-For`を読み取るため、クライアントが自分のアドレスを自由に決められてしまいます。
+
 プロキシのアドレスを、**Preferences → Administration → Network Access → Trusted reverse proxies**で追加するか、次のコマンドで追加します。
 
 ```bash
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-これにより、Hubは、レート制限とセッションの一覧で実際のアドレスを使います。また、ユーザーがHTTPSで接続したことを認識し、Secure属性付きのCookieを設定します。そのため、**Secure cookies**がオフの場合、このプロキシを経由してLeapMuxを使う全員が、もう一度サインインする必要があります。[プロキシのページにある順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)に従って、先にこの設定をオンにしてください。
+これにより、Hubは、レート制限とセッションの一覧で実際のアドレスを使います。また、ユーザーがHTTPSで接続したことを認識し、Secure属性付きのCookieを設定します。その時点で、Secure属性付きのCookieをまだ持たずにサインインしている人は全員、もう一度サインインする必要があります。そのため、[プロキシのページにある順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)に従って、先に公開アドレスを設定してください。
 
 項目は、次の形式で指定できます。
 
@@ -176,7 +178,8 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 ### Hubがヘッダーを読み取る方法 {#how-the-hub-reads-the-headers}
 
-- `Forwarded`があれば、Hubはそれを読み取ります。なければ、`X-Forwarded-For`と`X-Forwarded-Proto`を読み取ります。
+- Hubは、`trusted_proxy_header`で選択したヘッダーだけを読み取ります。デフォルトは、`X-Forwarded-For`と`X-Forwarded-Proto`の組み合わせで、ほとんどのプロキシがこの2つを書き込みます。
+- プロキシが代わりに`Forwarded`を書き込む場合は、**Preferences → Administration → Network Access → Header of the trusted proxies**で選択するか、`leapmux admin settings set trusted_proxy_header forwarded`を実行してください。この操作は、プロキシのアドレスを追加する前に行ってください。プロキシは、このヘッダーを必ず置き換える必要があります。そうしないと、クライアントが自分のアドレスを自由に決められてしまいます。
 - アドレスの一覧は右から左へ読み取り、信頼していない最初のアドレスを使います。
 - ヘッダーの形式が正しくない場合や、ヘッダー内のすべてのアドレスを信頼している場合、Hubはユーザーのアドレスを特定できません。その場合に、もう一方のヘッダーを試すことはありません。
 
@@ -212,13 +215,11 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-メトリクス`leapmux_connections_refused_total`と`leapmux_worker_admissions_refused_total`は、拒否した回数を示します。
-
 Hubは、低速な接続が使えるメモリも制限します。制限する量はHubが自動的に決めます。変更が必要になる場合については、「[低速な接続のためのメモリ](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)」で説明しています。
 
 ## 関連ページ {#related}
 
-- [設定リファレンス](/docs/self-hosting/configuration-reference/): すべてのキー、フラグ、設定、メトリクスの一覧です。
+- [設定リファレンス](/docs/self-hosting/configuration-reference/): すべてのキー、フラグ、設定の一覧です。
 - [リバースプロキシ](/docs/self-hosting/reverse-proxy/): Hubの前段でHTTPSに対応する方法と、テスト済みの設定ファイルを紹介しています。
 - [サービスとして実行する](/docs/self-hosting/services/): バックグラウンドサービスを起動、停止、変更します。
 - [信頼モデル](/docs/security/trust-model/): Hubから見える情報を説明しています。

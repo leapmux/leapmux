@@ -1444,9 +1444,9 @@ func TestRunAuthLogin_RefusesWithoutAHub(t *testing.T) {
 	assert.Equal(t, []string{"pass --hub <url> to choose the Hub to sign in to"}, f.Hints)
 }
 
-// The device name defaults to <user>@<host> of this machine, computed when
-// the login runs: a declared default would print this machine's name in the
-// help, in `leapmux commands` and in the generated docs. A blank value takes
+// The device name defaults to the operating system, computed when the login
+// runs: a declared default would print this machine's system in the help, in
+// `leapmux commands` and in the generated docs. A blank value takes
 // the default too.
 func TestRunAuthLogin_ComputesTheDefaultDeviceNameWhenItRuns(t *testing.T) {
 	for _, args := range [][]string{nil, {"--device-name", "  "}} {
@@ -1725,7 +1725,6 @@ func TestRunWhoami_OverTabIPCDoesNotCallGetCurrentUserAndEnrichesConcurrently(t 
 			UserID:          userid.MustNew("u-spawn"),
 			Hub:             hub,
 			LocalDispatcher: worker,
-			Sources:         spawnTabSources{},
 		},
 	})
 	require.NoError(t, err)
@@ -1845,7 +1844,6 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
 				LocalDispatcher: worker,
-				Sources:         spawnTabSources{},
 			},
 		})
 		require.NoError(t, err)
@@ -1904,7 +1902,6 @@ func TestRunWhoami_OverTabIPCWithEmptyWorkerID(t *testing.T) {
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
 				LocalDispatcher: worker,
-				Sources:         spawnTabSources{},
 			},
 		})
 		require.NoError(t, err)

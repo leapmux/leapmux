@@ -13,7 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
 )
@@ -128,10 +127,9 @@ func (s *WorkerConnectorService) GetRegistrationChallenge(
 	req *leapmuxv1.GetRegistrationChallengeRequest,
 ) (resp *leapmuxv1.GetRegistrationChallengeResponse, err error) {
 	defer func() { markNothingToRecover(ctx, err) }()
-	info := serverCallInfo(ctx)
-	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
 	}
 	attemptID := req.GetAttemptId()
 	if !validateAttemptIdentity(attemptID) {
@@ -170,10 +168,9 @@ func (s *WorkerConnectorService) RecoverRegistration(
 	req *leapmuxv1.RecoverRegistrationRequest,
 ) (resp *leapmuxv1.RegisterResponse, err error) {
 	defer func() { markNothingToRecover(ctx, err) }()
-	info := serverCallInfo(ctx)
-	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeUnauthenticated, "registration key required")
+	regKey, err := registrationKeyOf(ctx)
+	if err != nil {
+		return nil, err
 	}
 	attemptID, challengeID := req.GetAttemptId(), req.GetChallengeId()
 	if !validateAttemptIdentity(attemptID) || !validateAttemptIdentity(challengeID) {

@@ -6,27 +6,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 )
 
 func TestDropLabelVocabularyIsStable(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "bootstrap", dropPhaseBootstrap.Label())
-	assert.Equal(t, "live", dropPhaseLive.Label())
-
 	assert.Equal(t, "frames", dropBoundFrames.Label())
 	assert.Equal(t, "bytes", dropBoundBytes.Label())
 	assert.Equal(t, "capacity", dropBoundCapacity.Label())
 
-	assert.Equal(t, "unknown", dropPhase(99).Label())
 	assert.Equal(t, "unknown", dropBound(99).Label())
 }
 
@@ -64,9 +58,8 @@ func roomyPool(t *testing.T) *sendq.Pool {
 
 func newTestQueue(t *testing.T, pool *sendq.Pool) *subscriberQueue {
 	t.Helper()
-	q := newSubscriberQueue(pool, func(error) bool {
+	q := newSubscriberQueue(pool, func(error) {
 		t.Error("unexpected eviction")
-		return false
 	})
 	t.Cleanup(q.Close)
 	return q
@@ -152,14 +145,13 @@ func TestSubscriberQueue(t *testing.T) {
 		require.ErrorIs(t, err, errSubscriberSlow)
 		var refusal queueRefusal
 		require.ErrorAs(t, err, &refusal)
-		assert.Equal(t, dropPhaseLive, refusal.phase)
 		assert.Equal(t, dropBoundFrames, refusal.bound)
 	})
 
 	t.Run("reports errQueueClosed after Close and drains charges", func(t *testing.T) {
 		t.Parallel()
 		pool := roomyPool(t)
-		q := newSubscriberQueue(pool, func(error) bool { return false })
+		q := newSubscriberQueue(pool, func(error) {})
 		require.NoError(t, q.Send(ctx, frameOfSize(t, 2048)))
 		assert.Positive(t, pool.Used())
 
@@ -231,16 +223,15 @@ func TestSubscriberQueue(t *testing.T) {
 	})
 }
 
-func TestSubscriberQueue_RefusalIncrementsDropMetric(t *testing.T) {
+func TestSubscriberQueue_RefusalStatesItsLimit(t *testing.T) {
+	t.Parallel()
 	pool := newTestPool(t, 1024, 1024)
 	q := newTestQueue(t, pool)
 
-	before := testutil.ToFloat64(metrics.UserEventsFramesDroppedTotal.WithLabelValues("live", "capacity"))
 	err := q.Send(context.Background(), frameOfSize(t, 2048))
 	require.Error(t, err)
 	var refusal queueRefusal
 	require.True(t, errors.As(err, &refusal))
-	assert.Equal(t, dropPhaseLive, refusal.phase)
 	assert.Equal(t, dropBoundCapacity, refusal.bound)
-	assert.Equal(t, before+1, testutil.ToFloat64(metrics.UserEventsFramesDroppedTotal.WithLabelValues("live", "capacity")))
+	assert.ErrorContains(t, err, "limit=capacity")
 }

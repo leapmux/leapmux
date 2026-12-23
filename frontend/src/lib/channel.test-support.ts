@@ -24,12 +24,13 @@ import {
   RekeyRejectSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
 import { deferred } from '~/test-support/async'
-import { blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
+import { openFrame, sealFrame } from '~/test-support/channelFrames'
+import { blankHybridHandshakeState, createTestSession, sealedCorrelationId } from '~/test-support/channelSessionDoubles'
 import { makeIdentitySession } from '~/test-support/identitySession'
 import { testWorkerKeyBundle } from '~/test-support/keyPins'
 import { storageAccountFor, TEST_HUB } from './browserStorage'
 import { ChannelManager } from './channel'
-import { frameAssociatedData, frameBytes, unframeBytes } from './channelFraming'
+import { frameBytes, framePlaintext, splitFramePlaintext, unframeBytes } from './channelFraming'
 import { CHANNEL_OVERFLOW_EVENT } from './channelRelay'
 import { createInProcessSessionHost } from './channelSessionInProcess'
 import { FIRST_REQUEST_ID } from './channelSessionProtocol'
@@ -235,24 +236,15 @@ export function agePastHardCeiling(ch: { lastRekeyAt: number }): void {
 // ---- Test helpers ----
 
 /** Encode a ChannelMessage into the wire format (4-byte length prefix + protobuf). */
-export function encodeWireMessage(channelId: string, ciphertext: Uint8Array, opts?: { close?: boolean, id?: number | bigint, flags?: number }): ArrayBuffer {
+export function encodeWireMessage(channelId: string, ciphertext: Uint8Array, opts?: { close?: boolean, flags?: number }): ArrayBuffer {
   const msg = create(ChannelMessageSchema, {
     channelId,
     ciphertext,
     flags: opts?.close
-      ? 2
-      : (opts?.flags ?? 0),
-    correlationId: BigInt(opts?.id ?? 0),
+      ? ChannelMessageFlags.CLOSE
+      : (opts?.flags ?? ChannelMessageFlags.UNSPECIFIED),
   })
   return frameBytes(toBinary(ChannelMessageSchema, msg)).buffer as ArrayBuffer
-}
-
-/**
- * Encode a wire message with an arbitrary uint64 correlation id, including ones
- * outside the range this client's own allocator can produce.
- */
-export function encodeWireMessageWithBigIntId(channelId: string, ciphertext: Uint8Array, id: bigint): ArrayBuffer {
-  return encodeWireMessage(channelId, ciphertext, { id })
 }
 
 /** Encode a close notification. */
@@ -260,13 +252,18 @@ export function encodeCloseMessage(channelId: string): ArrayBuffer {
   return encodeWireMessage(channelId, new Uint8Array(), { close: true })
 }
 
-/** Parse a sent wire-format buffer back into a ChannelMessage. */
+/**
+ * Parse a sent wire-format buffer back into a ChannelMessage, with the correlation
+ * id that the client sealed into it (see sealedCorrelationId), or -1 for a frame
+ * that no test cipher sealed.
+ */
 export function decodeWireMessage(buf: ArrayBuffer) {
   const framed = unframeBytes(new Uint8Array(buf))
   if (!framed.ok) {
     throw new Error(`decodeWireMessage: framing failure ${framed.failure.kind}`)
   }
-  return fromBinary(ChannelMessageSchema, framed.payload)
+  const message = fromBinary(ChannelMessageSchema, framed.payload)
+  return { ...message, correlationId: sealedCorrelationId(message.ciphertext) ?? -1n }
 }
 
 /**
@@ -562,16 +559,14 @@ export class ChannelManagerTestHarness {
       throw new Error('the open-time Ping never reached the wire')
     answered.add(sentMsg.channelId)
     const pair = sessionMap.get(sentMsg.channelId)!
-    const inner = fromBinary(InnerMessageSchema, pair.responder.receive.decrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), sentMsg.ciphertext))
+    const inner = fromBinary(InnerMessageSchema, openFrame(pair.responder.receive, sentMsg).chunk)
     expect(inner.kind.case).toBe('request')
     const resp = create(InnerRpcResponseSchema, {})
     const envelope = create(InnerMessageSchema, {
       kind: { case: 'response', value: resp },
     })
-    const ciphertext = pair.responder.send.encrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), toBinary(InnerMessageSchema, envelope))
-    ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext, {
-      id: Number(sentMsg.correlationId),
-    }))
+    const ciphertext = sealFrame(pair.responder.send, sentMsg.channelId, sentMsg.correlationId, ChannelMessageFlags.UNSPECIFIED, toBinary(InnerMessageSchema, envelope))
+    ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext))
     await settleChannelSessions()
   }
 
@@ -580,7 +575,7 @@ export class ChannelManagerTestHarness {
     await settleChannelSessions()
     const sentMsg = decodeWireMessage(ws.sent.at(-1)!)
     const pair = sessionMap.get(sentMsg.channelId)!
-    const inner = fromBinary(InnerMessageSchema, pair.responder.receive.decrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), sentMsg.ciphertext))
+    const inner = fromBinary(InnerMessageSchema, openFrame(pair.responder.receive, sentMsg).chunk)
     expect(inner.kind.case).toBe('rekeyRequest')
     // Fresh-DH rekey: the test double ignores the secret bytes, but production
     // derives them from the request's dhPub + a responder ephemeral. Use a real
@@ -606,11 +601,9 @@ export class ChannelManagerTestHarness {
         }),
       },
     })
-    const ciphertext = pair.responder.send.encrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), toBinary(InnerMessageSchema, envelope))
+    const ciphertext = sealFrame(pair.responder.send, sentMsg.channelId, sentMsg.correlationId, ChannelMessageFlags.UNSPECIFIED, toBinary(InnerMessageSchema, envelope))
     pair.responder.send.rekeyWithSecret(placeholderSecret, new Uint8Array(64), false)
-    ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext, {
-      id: Number(sentMsg.correlationId),
-    }))
+    ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext))
     await settleChannelSessions()
   }
 
@@ -619,7 +612,7 @@ export class ChannelManagerTestHarness {
     await settleChannelSessions()
     const sentMsg = decodeWireMessage(ws.sent.at(-1)!)
     const pair = sessionMap.get(sentMsg.channelId)!
-    const inner = fromBinary(InnerMessageSchema, pair.responder.receive.decrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), sentMsg.ciphertext))
+    const inner = fromBinary(InnerMessageSchema, openFrame(pair.responder.receive, sentMsg).chunk)
     expect(inner.kind.case).toBe('rekeyRequest')
     const envelope = create(InnerMessageSchema, {
       kind: {
@@ -631,10 +624,8 @@ export class ChannelManagerTestHarness {
           : {}),
       },
     })
-    const ciphertext = pair.responder.send.encrypt(frameAssociatedData(sentMsg.channelId, sentMsg.correlationId, sentMsg.flags), toBinary(InnerMessageSchema, envelope))
-    ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext, {
-      id: Number(sentMsg.correlationId),
-    }))
+    const ciphertext = sealFrame(pair.responder.send, sentMsg.channelId, sentMsg.correlationId, ChannelMessageFlags.UNSPECIFIED, toBinary(InnerMessageSchema, envelope))
+    ws.simulateMessage(encodeWireMessage(sentMsg.channelId, ciphertext))
     await settleChannelSessions()
   }
 
@@ -659,8 +650,8 @@ export class ChannelManagerTestHarness {
   private async injectFromWorker(channelId: string, requestId: number, envelope: MessageInitShape<typeof InnerMessageSchema>): Promise<void> {
     const pair = sessions.get(channelId)!
     const plaintext = toBinary(InnerMessageSchema, create(InnerMessageSchema, envelope))
-    const ciphertext = pair.responder.send.encrypt(frameAssociatedData(channelId, BigInt(requestId), ChannelMessageFlags.UNSPECIFIED), plaintext)
-    this.mockWs.simulateMessage(encodeWireMessage(channelId, ciphertext, { id: requestId }))
+    const ciphertext = sealFrame(pair.responder.send, channelId, requestId, ChannelMessageFlags.UNSPECIFIED, plaintext)
+    this.mockWs.simulateMessage(encodeWireMessage(channelId, ciphertext))
     await settleChannelSessions()
   }
 
@@ -760,7 +751,8 @@ export class AutoOpenMockWebSocket extends EventTarget {
       ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
       : data
     const frame = decodeWireMessage(wire)
-    if (frame.correlationId === BigInt(FIRST_REQUEST_ID))
+    // The identity cipher leaves the correlation id readable.
+    if (splitFramePlaintext(frame.ciphertext).correlationId === BigInt(FIRST_REQUEST_ID))
       this.firstRequest(frame.channelId).resolve()
   }
 
@@ -815,7 +807,7 @@ async function simulatePingResponseOnWs(
   })
   const plaintext = toBinary(InnerMessageSchema, envelope)
   ws.dispatchEvent(new MessageEvent('message', {
-    data: encodeWireMessage(channelId, plaintext, { id: FIRST_REQUEST_ID }),
+    data: encodeWireMessage(channelId, framePlaintext(BigInt(FIRST_REQUEST_ID), plaintext)),
   }))
   await settleChannelSessions()
 }

@@ -342,7 +342,7 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	}
 	state.ActivitySeq = s.activity.lastSeq()
 	state.DownloadsSeq = s.downloadsSeq
-	if e := s.routeError; e != nil {
+	if e := s.routeError; e != nil && !e.Refused() {
 		state.UnreachableNetworkWorkerId = e.NetworkWorkerID
 	}
 	if s.recording != nil {

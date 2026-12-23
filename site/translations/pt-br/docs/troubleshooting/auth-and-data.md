@@ -1,9 +1,9 @@
 ---
 title: "Resolver problemas de login e dados"
-description: "Resolva problemas de senha recusada, chave de acesso ausente, falha no login com um provedor, aplicativo sem acesso, workspaces perdidos e Hub que não inicia."
+description: "Resolva problemas de senha recusada, chave de acesso que falha, erro no login com um provedor, aplicativo sem acesso, workspaces perdidos e Hub que não inicia."
 type: docs
 weight: 4
-source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
+source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
 ---
 
 Esta página ajuda quando você não consegue fazer login, quando um aplicativo perde o acesso ou quando há dados ausentes. Para algumas soluções, você precisa do administrador do Hub. O administrador roda os comandos `leapmux admin` em qualquer computador, como mostra a página [Administrar um Hub em execução](/docs/self-hosting/admin-cli/).
@@ -58,7 +58,28 @@ O administrador também pode confirmar o endereço: `leapmux admin user update <
 | A opção **Passkey** não aparece no LeapMux Desktop | O aplicativo para desktop não pode usar chaves de acesso. | Clique em **Sign In with Your Browser**. |
 | A opção **Passkey** não aparece no modo Solo | No modo Solo, o login é feito somente com a senha. | Use a senha. |
 
+## Meu navegador não oferece a minha chave de acesso {#my-browser-does-not-offer-my-passkey}
+
+Você clica em **Sign In with Passkey**, mas o seu navegador não mostra nenhuma chave de acesso para o Hub ou não mostra a da sua conta.
+
+- **A chave de acesso está em outro dispositivo.** Na janela do seu navegador, escolha outro dispositivo, como o seu celular ou a sua chave de segurança.
+- **A chave de acesso foi criada neste dispositivo ou nesta chave de segurança.** Ela pode ser uma chave de acesso que o navegador encontra somente depois que você digita um nome de usuário, e o LeapMux não solicita um. [Crie-a novamente](#create-a-passkey-again).
+
+Se você não tem outra forma de fazer login, use **Can't sign in?** na página de login ou peça ao administrador que redefina a sua senha. As duas opções excluem as suas chaves de acesso.
+
+### Criar uma chave de acesso novamente {#create-a-passkey-again}
+
+1. Faça login de outra forma, por exemplo, com a sua senha.
+2. Abra **Preferences → Account**. Em **Passkeys**, clique em **Remove** ao lado da chave de acesso antiga. Se ela for a sua única chave de acesso e você não tiver uma senha, o LeapMux pedirá uma nova senha nesta etapa.
+3. Clique em **Add Passkey** e siga as etapas do seu navegador.
+
+Se você pular a etapa 2, o LeapMux mostrará “This device or security key already has a passkey for your account” (este dispositivo ou esta chave de segurança já tem uma chave de acesso para a sua conta).
+
+Quando o LeapMux mostra “This device or security key cannot create the passkey” (este dispositivo ou esta chave de segurança não pode criar a chave de acesso), o dispositivo não consegue armazenar uma chave de acesso ou não pede PIN, impressão digital nem reconhecimento facial. Defina um PIN para a chave de segurança ou use outro dispositivo.
+
 ## Minha chave de acesso não funciona mais {#my-passkey-does-not-work-any-more}
+
+Se a mensagem for `the Hub did not accept this passkey`, primeiro tente novamente. O Hub dá a você cinco minutos para escolher a chave de acesso. Se a mensagem aparecer de novo, a sua conta não tem mais essa chave de acesso. Exclua-a no gerenciador de chaves de acesso do seu navegador ou do seu dispositivo, para que o navegador não a ofereça novamente.
 
 A recuperação da conta e a redefinição da senha por um administrador excluem todas as chaves de acesso. Faça login com a nova senha e [adicione a chave de acesso novamente](/docs/preferences/account/#add-a-passkey).
 

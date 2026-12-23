@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -248,4 +250,33 @@ func TestNewServerCountsTheNoticesOfBothMintSurfaces(t *testing.T) {
 			assert.True(t, hub.srv.credentialNotices.Wait(30*time.Second, ""), "an ended send must leave the count")
 		})
 	}
+}
+
+// `leapmux auth login` prints the address that this answer holds, and the person can
+// open it on another machine than the one that the Hub listens on. The CLI already
+// reached the Hub at the host of its request, so that host works there too.
+func TestNewServerGivesADeviceTheAddressThatItUsed(t *testing.T) {
+	t.Parallel()
+	h := startWiringHub(t)
+
+	verificationURI := func(host string) string {
+		form := url.Values{"client_id": {oauthapp.ControlCLIClientID}}
+		req, err := http.NewRequest(http.MethodPost, h.url+"/oauth/device-authorization", strings.NewReader(form.Encode()))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Host = host
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var answer struct {
+			VerificationURI string `json:"verification_uri"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&answer))
+		return answer.VerificationURI
+	}
+	assert.True(t, strings.HasPrefix(verificationURI("192.168.1.20:4327"), "http://192.168.1.20:4327/"), "the host of the request")
+
+	require.NoError(t, settings.KeyPublicURL.Set(t.Context(), h.srv.settings, "https://hub.example.test"))
+	assert.True(t, strings.HasPrefix(verificationURI("192.168.1.20:4327"), "https://hub.example.test/"), "public_url comes first")
 }

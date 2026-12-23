@@ -179,13 +179,13 @@ func awaitRekeyRequest(t *testing.T, peer *noiseutil.Session, peerWS *websocket.
 	defer cancel()
 	msg, err := channelwire.ReadChannelMessage(ctx, peerWS)
 	require.NoError(t, err)
-	pt, err := channelwire.OpenChannelMessage(peer, msg)
+	correlationID, pt, err := channelwire.OpenChannelMessage(peer, msg)
 	require.NoError(t, err)
 	var envelope leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(pt, &envelope))
 	req, ok := envelope.GetKind().(*leapmuxv1.InnerMessage_RekeyRequest)
 	require.True(t, ok, "expected RekeyRequest, got %T", envelope.GetKind())
-	return msg.GetCorrelationId(), req.RekeyRequest
+	return correlationID, req.RekeyRequest
 }
 
 func sendRekeyOutcome(t *testing.T, peer *noiseutil.Session, peerWS *websocket.Conn, corr uint64, request *leapmuxv1.RekeyRequest, accept bool) {
@@ -283,7 +283,7 @@ func TestChannelRekeyAcceptSurvivesLiveConn(t *testing.T) {
 	defer cancel()
 	msg, err := channelwire.ReadChannelMessage(ctx, peerWS)
 	require.NoError(t, err)
-	_, err = channelwire.OpenChannelMessage(peer, msg)
+	_, _, err = channelwire.OpenChannelMessage(peer, msg)
 	require.NoError(t, err, "peer must decrypt post-rekey frames under the new receive key")
 }
 
@@ -1185,7 +1185,7 @@ func TestChannelRekeyPostQuantumRoundTrip(t *testing.T) {
 	defer cancel()
 	frame, err := channelwire.ReadChannelMessage(ctx, peerWS)
 	require.NoError(t, err)
-	_, err = channelwire.OpenChannelMessage(peer, frame)
+	_, _, err = channelwire.OpenChannelMessage(peer, frame)
 	require.NoError(t, err, "the Worker must decrypt under the new receive key")
 
 	response := make(chan *leapmuxv1.InnerRpcResponse, 1)

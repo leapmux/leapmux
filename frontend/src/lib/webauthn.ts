@@ -87,6 +87,23 @@ export function passkeyBlockerMessage(blocker: PasskeyBlocker): string {
 }
 
 /**
+ * What a person reads for a registration that the authenticator refuses, by the
+ * library's code. The library's own texts are for a developer, and these failures
+ * have a remedy.
+ *
+ * The library reports a missing PIN, fingerprint or face check under the second code
+ * too, because the hub requires that check and a stored passkey. So the text gives both.
+ */
+const REFUSED_REGISTRATION_TEXT: Record<string, string> = {
+  ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED:
+    'This device or security key already has a passkey for your account. '
+    + 'To create it again, remove that passkey first.',
+  ERROR_AUTHENTICATOR_MISSING_DISCOVERABLE_CREDENTIAL_SUPPORT:
+    'This device or security key cannot create the passkey. '
+    + 'It must store the passkey, and ask for a PIN, a fingerprint, or your face. Use another one.',
+}
+
+/**
  * Classify a rejected ceremony at the ONE boundary that knows the
  * SimpleWebAuthn error shape.
  *
@@ -107,6 +124,9 @@ function classifyCeremonyError(err: unknown): never {
     || causeName === 'NotAllowedError') {
     throw new PasskeyCeremonyCancelledError(err)
   }
+  const refusal = code && REFUSED_REGISTRATION_TEXT[code]
+  if (refusal)
+    throw new Error(refusal, { cause: err })
   throw err
 }
 
@@ -181,8 +201,8 @@ function publicKeyCredentialSignal(): PublicKeyCredentialSignal | undefined {
 }
 
 /**
- * Encode a LeapMux user UUID as the WebAuthn Signal API userId.
- * Server user handles are `[]byte(uuid)` — base64url of those UTF-8 bytes.
+ * Encode a LeapMux user ID as the WebAuthn Signal API userId.
+ * The user handle of the hub is the bytes of that ID, and the API takes them as base64url.
  */
 export function encodeWebAuthnUserId(userId: string): string {
   return arrayBufferToBase64(userId).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

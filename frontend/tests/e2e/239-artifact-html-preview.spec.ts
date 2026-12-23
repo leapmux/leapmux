@@ -8,7 +8,7 @@ import process from 'node:process'
 import { fromBinary, fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
-import { MAX_CHUNK_SIZE, WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
+import { CORRELATION_ID_BYTES, MAX_CHUNK_SIZE, WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
@@ -710,7 +710,7 @@ for (const timing of ['before', 'after']) {
 
     let watchFirstPage = false
     let selectedChannelId: string | undefined
-    let observedPage: { channelId: string, correlationId: bigint, bytes: number } | undefined
+    let observedPage: { bytes: number } | undefined
     let holdFirstRequest = false
     const held: Array<() => void> = []
     await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (browser) => {
@@ -719,19 +719,17 @@ for (const timing of ['before', 'after']) {
         const outer = watchFirstPage
           ? channelMessage(message)
           : undefined
-        if (outer && outer.channelId === selectedChannelId && outer.correlationId !== 0n && outer.ciphertext.length > MAX_CHUNK_SIZE / 2) {
-          observedPage = { channelId: outer.channelId, correlationId: outer.correlationId, bytes: outer.ciphertext.length }
+        if (outer && outer.channelId === selectedChannelId && outer.ciphertext.length > MAX_CHUNK_SIZE / 2) {
+          observedPage = { bytes: outer.ciphertext.length }
           watchFirstPage = false
         }
         browser.send(message)
       })
       browser.onMessage((message) => {
-        const firstPage = observedPage
         const outer = channelMessage(message)
-        // Keep the channel in order while the index changes. A continuation
-        // after a large reply proves the browser accepted the first page.
-        if (outer && outer.channelId === selectedChannelId && (holdFirstRequest || held.length
-          || (firstPage && outer.correlationId > firstPage.correlationId))) {
+        // Keep the channel in order while the index changes. The browser asks for the
+        // next page only after it accepted the first one.
+        if (outer && outer.channelId === selectedChannelId && (holdFirstRequest || held.length || observedPage)) {
           held.push(() => worker.send(message))
           return
         }
@@ -785,7 +783,7 @@ for (const timing of ['before', 'after']) {
           await visibleOnly(page.getByTestId('file-actions-download-button')).click()
           await expect.poll(() => held.length).toBeGreaterThan(0)
           if (timing === 'after')
-            expect(observedPage!.bytes).toBeLessThanOrEqual(MAX_CHUNK_SIZE + 16)
+            expect(observedPage!.bytes).toBeLessThanOrEqual(CORRELATION_ID_BYTES + MAX_CHUNK_SIZE + 16)
           const changed = largerSource.replace('Large committed copy', 'Updated staged copy')
           await writeFile(path, changed)
           git(agentWorkingDir, ['add', '--', 'large.html'])

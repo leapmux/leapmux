@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -43,10 +44,9 @@ func trimJSONLLineEnding(line []byte) []byte {
 	return line
 }
 
-// openRegularFile opens path only after confirming it is a regular file via
-// os.Lstat (rejecting symlinks, directories, FIFOs, and devices before opening)
-// and re-checking the opened descriptor with f.Stat().
-func openRegularFile(path string) (*os.File, error) {
+// openForkSource opens the regular file at path. It refuses a symbolic link,
+// which regularfile.Open follows.
+func openForkSource(path string) (*os.File, error) {
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -54,20 +54,8 @@ func openRegularFile(path string) (*os.File, error) {
 	if !linfo.Mode().IsRegular() {
 		return nil, fmt.Errorf("source file %q is not a regular file", path)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	finfo, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !finfo.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, fmt.Errorf("source file %q is not a regular file", path)
-	}
-	return f, nil
+	f, _, err := regularfile.Open(path)
+	return f, err
 }
 
 // StreamForkJSONL opens srcPath as a regular file, lets rewriteHeader read and
@@ -88,7 +76,7 @@ func StreamForkJSONL(
 	if rewriteHeader == nil {
 		return errors.New("providerkit: rewriteHeader callback is nil")
 	}
-	f, err := openRegularFile(srcPath)
+	f, err := openForkSource(srcPath)
 	if err != nil {
 		return err
 	}
@@ -133,7 +121,7 @@ func StreamForkJSONL(
 // directory of dstPath (0o700), and atomically streams srcPath verbatim into
 // dstPath via atomicfile.WriteStream and io.Copy.
 func StreamCopyRegularFile(srcPath, dstPath string, mode os.FileMode) error {
-	f, err := openRegularFile(srcPath)
+	f, err := openForkSource(srcPath)
 	if err != nil {
 		return err
 	}

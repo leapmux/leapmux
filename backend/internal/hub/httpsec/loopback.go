@@ -59,8 +59,9 @@ func NormalizeHost(host string) string {
 	return strings.Trim(strings.ToLower(strings.TrimSpace(host)), "[]")
 }
 
-// SplitBindHostPort splits a bind address into its host and its port, where
-// the port keeps its leading colon so `host + port` rebuilds the input.
+// SplitBindHostPort splits a bind address, or the authority of a request, into
+// its host and its port. The port keeps its leading colon, so `host + port`
+// rebuilds the input.
 //
 // net.SplitHostPort is not usable here. It rejects an address with no port
 // ("hub.example.com"), and every caller must still report that host: they
@@ -77,12 +78,10 @@ func NormalizeHost(host string) string {
 // After that test the split is the last colon outside an IPv6 literal's
 // brackets, so "[::1]:8080" and "0:0:0:0:0:0:0:0:4327" both keep their port.
 //
-// It lives HERE, beside the host predicates, because it applies one of them:
-// NormalizeHost folds the brackets that the IP test must not see. The result
-// then goes straight into IsWildcardHost or IsLoopbackHost, so the parse and
-// the tests that read it share one file and one notion of a host. There is
-// one production caller today -- settings.BaseURL. The passkey relying party
-// reaches the same answer through that function rather than through this one.
+// It lives HERE, beside the host predicates, because NormalizeHost folds the
+// brackets that the IP test must not see, and because the host that it returns
+// is the input of the predicates of this file. So the parse and the tests share
+// one notion of a host.
 func SplitBindHostPort(listen string) (host, port string) {
 	l := strings.TrimSpace(listen)
 	if net.ParseIP(NormalizeHost(l)) != nil {
@@ -133,4 +132,20 @@ func CSPCannotStateHost(host string) bool {
 // answers those two questions differently.
 func IsLoopbackHost(host string) bool {
 	return slices.Contains(LoopbackHosts, NormalizeHost(host))
+}
+
+// HostnameOf returns the host of a request authority or of a bind address,
+// without its port, in the form that the predicates here compare. It drops the
+// root dot, because `localhost.` and `localhost` are one name to a browser.
+func HostnameOf(authority string) string {
+	host, _ := SplitBindHostPort(authority)
+	return strings.TrimSuffix(NormalizeHost(host), ".")
+}
+
+// IsLocalhostName reports whether host is `localhost` or a name below it. A
+// browser resolves these names to the loopback interface itself and asks no DNS
+// server, so no other machine can choose where they lead. host can carry a port.
+func IsLocalhostName(host string) bool {
+	h := HostnameOf(host)
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }

@@ -9,7 +9,7 @@ export function isLocalBusyWorkEmpty(busy: LocalBusyWork): boolean {
   return busy.agents.length === 0 && busy.terminals.length === 0
 }
 
-export type LocalStopPromptIntent = 'switch-mode' | 'stop-worker' | 'logout'
+export type LocalStopPromptIntent = 'switch-mode' | 'stop-worker'
 
 /** Opens the busy-work confirmation dialog for `intent` and resolves with the user's choice. */
 export type LocalStopPrompter = (intent: LocalStopPromptIntent, busy: LocalBusyWork) => Promise<boolean>
@@ -55,27 +55,36 @@ async function runConfirmDesktopSwitchMode(): Promise<number | null> {
 
 export const confirmDesktopSwitchMode: () => Promise<number | null> = singleFlight(runConfirmDesktopSwitchMode)
 
-async function runConfirmLocalBusyAction(intent: 'stop-worker' | 'logout'): Promise<boolean> {
+/**
+ * The active agents and terminal processes of Desktop Distributed's local Worker,
+ * which `action` would stop. Null when there are none, when this app runs no local
+ * Worker, and when the inspection fails, because a failure must not block the action.
+ */
+export async function inspectBusyWorkOfLocalWorker(action: 'stop-worker' | 'logout'): Promise<LocalBusyWork | null> {
   if (!getCapabilities().localWorker)
-    return true
-  let busy: LocalBusyWork
+    return null
   try {
-    busy = await platformBridge.inspectLocalBusyWork()
+    const busy = await platformBridge.inspectLocalBusyWork()
+    return isLocalBusyWorkEmpty(busy)
+      ? null
+      : busy
   }
   catch (err) {
-    log.warn(`${intent} busy-work inspection failed; proceeding fail-open`, err)
-    return true
+    log.warn(`${action} busy-work inspection failed; proceeding fail-open`, err)
+    return null
   }
-  if (isLocalBusyWorkEmpty(busy))
-    return true
+}
+
+async function runConfirmStopLocalWorker(): Promise<boolean> {
+  const busy = await inspectBusyWorkOfLocalWorker('stop-worker')
   const currentPrompter = prompter
-  if (!currentPrompter)
+  if (busy === null || !currentPrompter)
     return true
   try {
-    return await currentPrompter(intent, busy)
+    return await currentPrompter('stop-worker', busy)
   }
   catch (err) {
-    log.warn(`${intent} confirmation prompt failed; proceeding fail-open`, err)
+    log.warn('stop-worker confirmation prompt failed; proceeding fail-open', err)
     return true
   }
 }
@@ -84,17 +93,7 @@ async function runConfirmLocalBusyAction(intent: 'stop-worker' | 'logout'): Prom
  * Inspects Desktop Distributed's local Worker for active agents or terminal
  * processes and prompts before stopping it. Coalesces concurrent calls.
  */
-export const requestStopLocalWorkerConfirm: () => Promise<boolean> = singleFlight(
-  () => runConfirmLocalBusyAction('stop-worker'),
-)
-
-/**
- * Inspects Desktop Distributed's local Worker for active agents or terminal
- * processes and prompts before signing out. Coalesces concurrent calls.
- */
-export const requestLogoutConfirm: () => Promise<boolean> = singleFlight(
-  () => runConfirmLocalBusyAction('logout'),
-)
+export const requestStopLocalWorkerConfirm: () => Promise<boolean> = singleFlight(runConfirmStopLocalWorker)
 
 async function runDesktopSwitchMode(): Promise<void> {
   const switchId = await confirmDesktopSwitchMode()

@@ -3,7 +3,7 @@ title: "解决机器与网络问题"
 description: "解决机器显示为离线、Worker 无法注册、SSH 连接失败，以及 Hub 在反向代理后面无法正常工作等问题。"
 type: docs
 weight: 3
-source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
+source_blob: fa1680b6655763a0f4f9675ea203a7581120f19b
 ---
 
 如果 LeapMux 无法访问您的某台机器，或者 Hub 在反向代理后面无法正常工作，请参阅本页。每一节都从您看到的现象开始。
@@ -35,7 +35,7 @@ Worker 会自动重试，间隔最长为 4 分钟。请勿立即重启 Worker，
 | `HTTP 426 Upgrade Required` | 代理没有转发 WebSocket 连接。 | 转发 `/ws/` 下的 WebSocket 连接。请参阅[反向代理](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)。 |
 | `disconnected from hub, reconnecting...` 每隔相同的时间反复出现 | 代理过早关闭了没有数据传输的连接。 | 将代理的超时时间设置为 1 分钟或更长。 |
 | `the hub refused this worker's public keys` | Hub 保存的该 Worker 的密钥与实际不同。 | 请参阅 [Hub 拒绝了 Worker 的密钥](#the-hub-refused-the-keys-of-a-worker)。 |
-| `the hub reports that this worker was deleted` | 有人移除了该 Worker。 | 使用新的注册密钥[注册该 Worker](/docs/machines/outbound-worker/)。 |
+| `the hub reports that this worker was deleted` | 有人移除了该 Worker。 | [重新注册该 Worker](/docs/machines/outbound-worker/)。 |
 
 如果日志在超过 4 分钟的时间内没有显示新的连接尝试，请使用 `leapmux daemon worker restart` 重启 Worker。此操作会停止它的智能体和 shell，之后这些智能体会自动重新启动。
 
@@ -60,7 +60,7 @@ Worker 会保留其注册信息并重试。首先确定是谁拒绝了它。
 1. **在应用中：**\ 如果 **Workers** 列表中仍显示该机器，请在其菜单中选择 **Deregister…**。
 2. **在该机器上：**\ 运行 `leapmux daemon worker stop`。
 3. **在该机器上：**\ 删除数据目录中的 `credentials.json`。数据目录默认为 `~/.local/share/leapmux/worker`。
-4. 使用新的注册密钥[注册该机器](/docs/machines/outbound-worker/)。
+4. 重新[注册该机器](/docs/machines/outbound-worker/)。
 
 ### Worker 未注册 {#the-worker-is-unregistered}
 
@@ -140,7 +140,7 @@ ssh -o BatchMode=yes <machine> true
 
 ## Hub 在代理后面时，我需要反复登录 {#i-must-sign-in-again-and-again-behind-a-proxy}
 
-1. 查看浏览器中的地址。如果 **Secure cookies** 已开启，则只能在以 `https://` 开头的地址上登录。在 `http://` 地址上，浏览器会拒绝 cookie。
+1. 查看浏览器中的地址。如果 **Secure cookies** 已开启，或者 **Public base URL** 是同一主机的 `https://` 地址，则只能在以 `https://` 开头的地址上登录。在 `http://` 地址上，浏览器会拒绝 cookie。
 2. 执行[配置三项 Hub 设置的步骤](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)。请遵循该步骤中的顺序。完成后，所有人都必须重新登录一次。
 3. 如果登录状态只在几天未使用后才失效，请延长[会话时长](/docs/self-hosting/configuration-reference/#hub-settings)。
 
@@ -148,8 +148,8 @@ ssh -o BatchMode=yes <machine> true
 
 会话列表中所有人显示的都是同一个地址，或者某个用户输入错误密码后，其他用户也被阻止登录。这说明 Hub 尚未信任您的代理。
 
-1. 在 **Preferences → Administration → Network Access → Trusted reverse proxies** 中添加代理的地址。对于容器中的 Hub，该地址是 [Docker 网络的网关](/docs/self-hosting/reverse-proxy/#other-setups)。如果 **Secure cookies** 已关闭，则在此更改之后，所有通过该代理使用 LeapMux 的人都必须重新登录。
-2. 如果没有任何变化，请确认代理没有发送格式错误的 `Forwarded` 标头。如果存在 `Forwarded`，Hub 就不会读取 `X-Forwarded-For`。
+1. 在 **Preferences → Administration → Network Access → Trusted reverse proxies** 中添加代理的地址。对于容器中的 Hub，该地址是 [Docker 网络的网关](/docs/self-hosting/reverse-proxy/#other-setups)。如果 **Secure cookies** 已关闭，且 **Public base URL** 不使用 `https://`，则在此更改之后，所有通过该代理使用 LeapMux 的人都必须重新登录。
+2. 如果没有任何变化，请检查代理写入的是哪种标头。Hub 会读取 `X-Forwarded-For`，除非您在同一页面的 **Header of the trusted proxies** 中选择了 `Forwarded`。如果代理只写入另一种标头，Hub 就无法得知任何用户的地址。
 
 ## 相关页面 {#related}
 

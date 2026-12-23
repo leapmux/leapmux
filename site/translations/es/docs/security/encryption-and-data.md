@@ -3,7 +3,7 @@ title: "Cifrado y datos"
 description: "Qué datos almacena LeapMux en el Hub, en un Worker y en el navegador, cuáles cifra, cómo proteger el archivo de claves y cómo rotar las claves."
 type: docs
 weight: 4
-source_blob: fe55cdc4846913b82079e5d16355c7f17932ed06
+source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
 ---
 
 Esta página enumera los datos que LeapMux almacena en disco, indica cómo se protege cada parte y muestra cómo cambiar las claves de un Hub. Para los datos en tránsito por el Hub, consulte [Modelo de confianza](/docs/security/trust-model/).
@@ -37,7 +37,7 @@ El Hub calcula el hash de una contraseña con Argon2id antes de cifrar ese hash.
 - ID, fechas y horas, contadores y claves públicas de los Workers
 - La disposición actual: el tipo, el Worker y el lugar de cada pestaña, la vista de las pestañas de archivo y de artefacto, y el tamaño de los tiles y las ventanas
 
-Los códigos de dispositivo y los inicios de sesión sin terminar existen solo en la memoria, y un reinicio del Hub los invalida.
+Los códigos de dispositivo, los códigos de Workers nuevos y los inicios de sesión sin terminar existen solo en la memoria, y un reinicio del Hub los invalida.
 
 Dos secretos de un solo uso tienen un resumen criptográfico sin el pepper (SHA-256): el enlace para recuperar una cuenta y una clave de registro que un Worker ya usó. Ambos son valores aleatorios largos.
 
@@ -65,16 +65,31 @@ Una máquina en la que LeapMux inició un Worker por SSH almacena los mismos arc
 
 ### En el navegador {#in-the-browser}
 
-Su navegador web y LeapMux Desktop conservan datos para que la aplicación se abra con rapidez. Estos datos no están cifrados, y cerrar la sesión no los elimina.
+Su navegador web y LeapMux Desktop conservan datos para que la aplicación se abra con rapidez. Estos datos no están cifrados. Cada cuenta tiene sus propios datos.
 
 | Datos | Cuánto tiempo se conservan sin uso |
 | --- | --- |
-| Los mensajes y el código que ha visto | 7 días. Esta parte no está separada por cuenta. |
+| Los mensajes y el código que ha visto | 7 días, o hasta que termine su sesión u otra cuenta inicie sesión |
 | Los mensajes que escribió pero no envió | 7 días |
-| Títulos de pestañas, pestañas cerradas, nombres de Workers, carpetas que abrió y cifras de uso | 30 días |
+| Títulos de pestañas, pestañas cerradas, borradores de pestañas nuevas, nombres de Workers, carpetas que abrió y cifras de uso | 30 días |
 | Las claves de sus Workers y los ajustes de este navegador | 1 año |
 
-LeapMux elimina las entradas antiguas cuando usted lo abre, por lo que no puede eliminarlas a tiempo en un navegador que nunca vuelve a abrir. Antes de entregar un equipo compartido a otra persona, borre en el navegador los datos del sitio del Hub. En el caso de LeapMux Desktop, elimine las carpetas de su ventana, que se enumeran en [Desinstalar](/docs/getting-started/installation/#remove).
+Cuando termina su sesión u otra cuenta inicia sesión, LeapMux elimina los mensajes y el código que ha visto. Las demás entradas se conservan hasta que transcurra su plazo. LeapMux puede eliminar datos solo mientras está abierto. Por lo tanto, en un navegador en el que nunca vuelva a abrir LeapMux, todo permanece más tiempo.
+
+### Eliminar los datos al cerrar sesión {#delete-the-data-when-you-log-out}
+
+Cuando usted selecciona **Log Out…**, LeapMux le pregunta qué hacer con los datos que se conservan. Marque **Also delete this data from this browser** antes de dejar un equipo compartido. En LeapMux Desktop, la casilla es **Also delete this data from this app**.
+
+- **Qué elimina LeapMux:** todas las entradas de su cuenta que figuran en la tabla, excepto la última fila. No puede recuperar un mensaje no enviado.
+- **Qué se conserva:** las claves de sus Workers, porque protegen su próxima conexión, y los ajustes de este navegador. Si ancló o desancló un checkout y el Hub todavía no ha confirmado esa acción, el cambio también se conserva. Los datos de otras cuentas y de otros Hubs no cambian.
+- **Sus otras pestañas del navegador:** en todas las demás pestañas de este navegador con la misma cuenta, también se cierra la sesión y se eliminan los datos.
+- **Si falla la eliminación:** LeapMux cierra la sesión de todos modos, y un mensaje indica que los datos siguen ahí.
+
+Con **Don't ask again**, LeapMux aplica su elección a todos los cierres de sesión posteriores en este dispositivo. Para cambiarla, abra **Preferences → Advanced → When you log out**.
+
+LeapMux pregunta solo cuando usted decide cerrar la sesión. Cuando una sesión caduca, o cuando usted la termina desde otro dispositivo, se eliminan solo los mensajes y el código que ha visto.
+
+Para eliminar también las claves y los ajustes, borre en el navegador los datos del sitio del Hub. En el caso de LeapMux Desktop, elimine las carpetas de su ventana, que se enumeran en [Desinstalar](/docs/getting-started/installation/#remove).
 
 ## El archivo de claves del Hub {#the-key-file-of-the-hub}
 
@@ -157,7 +172,7 @@ leapmux daemon hub restart
 A continuación, vuelva a ponerlo todo en funcionamiento:
 
 1. Inicie sesión de nuevo, en el navegador y con `leapmux auth login`, e indique a sus usuarios que hagan lo mismo. Las contraseñas y las llaves de acceso siguen funcionando.
-2. Registre de nuevo cada Worker. Elimine su entrada antigua con `leapmux admin worker deregister <worker>` y detenga el Worker. Elimine `credentials.json` en la máquina del Worker y [regístrelo con una nueva clave de registro](/docs/machines/outbound-worker/). El Worker recibe un nuevo ID. El Worker del modo Solo y el de LeapMux Desktop hacen todo esto automáticamente.
+2. Registre de nuevo cada Worker. Elimine su entrada antigua con `leapmux admin worker deregister <worker>` y detenga el Worker. Elimine `credentials.json` en la máquina del Worker y [regístrelo de nuevo](/docs/machines/outbound-worker/). El Worker recibe un nuevo ID. El Worker del modo Solo y el de LeapMux Desktop hacen todo esto automáticamente.
 3. Emita tokens nuevos para sus scripts con [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
 4. Registre de nuevo cada aplicación Confidential, porque su secreto ya no es válido.
 

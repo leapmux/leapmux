@@ -68,7 +68,7 @@ func TestElevationResponseInterceptorIsMounted(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cookie", auth.CookieName+"="+session.Token)
 	rec := httptest.NewRecorder()
-	srv.server.Handler.ServeHTTP(rec, req)
+	localHandler(srv).ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	reported := rec.Header().Get(service.ElevationExpiresAtHeader)

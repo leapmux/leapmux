@@ -3,7 +3,7 @@ title: "Navigateur sur un Worker"
 description: "Préparez un Worker pour les onglets de navigateur : navigateur utilisé, besoins de chaque plateforme, accès réseau d’une page et limites à définir."
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 Un [onglet de navigateur](/docs/workspace/browser/) a besoin d’un navigateur sur son Worker. Le Worker en télécharge un lorsque quelqu’un ouvre le premier onglet de navigateur : sous macOS et sous Windows (x64), vous n’avez donc rien à faire. Sous Linux, le navigateur nécessite aussi des bibliothèques système, et un conteneur nécessite une image avec un navigateur. Cette page indique comment préparer une telle machine, ce à quoi une page peut accéder et comment définir des limites.
@@ -106,7 +106,7 @@ C’est le proxy, et non le Worker, qui résout l’adresse de chaque nom. Le Wo
 
 ### Le réseau d’un autre Worker {#the-network-of-another-worker}
 
-Un utilisateur peut exécuter le navigateur sur un Worker et faire partir ses connexions d’un autre Worker qui lui appartient. L’autre Worker applique alors les règles de cette section. Il n’a pas besoin de navigateur, et `--browser-enabled=false` sur ce Worker n’empêche pas cette utilisation.
+Un utilisateur peut exécuter le navigateur sur un Worker et faire partir ses connexions d’un autre Worker qui lui appartient. L’autre Worker applique alors les règles de cette section. Il n’a pas besoin de navigateur, et `--browser-enabled=false` sur ce Worker n’empêche pas cette utilisation. Pour l’empêcher, [désactivez l’accès de vos autres Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) sur ce Worker.
 
 ## Ce qu’un navigateur consomme {#what-a-browser-uses}
 

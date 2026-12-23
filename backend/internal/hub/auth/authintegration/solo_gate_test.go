@@ -135,6 +135,9 @@ func TestSoloGate_AStoreFailureAsksForCredentials(t *testing.T) {
 	gate := auth.NewSoloGate(true, st)
 	assert.False(t, gate.CredentialFree(tcpCtx("127.0.0.1")),
 		"an unreadable store must refuse the credential-free path")
+	assert.True(t, gate.PasswordSet(context.Background()), "the caller must sign in while the account is unreadable")
+	_, err := gate.ReadPasswordSet(context.Background())
+	assert.Error(t, err, "a caller with another safe answer must learn about the failure")
 	// The local socket answers before the store is consulted at all, so a
 	// broken database cannot lock the desktop app out of its own hub.
 	assert.True(t, gate.CredentialFree(ipcCtx()))

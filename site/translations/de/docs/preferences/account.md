@@ -3,7 +3,7 @@ title: "Konto und verbundene Apps"
 description: "Bei LeapMux anmelden, einen Passkey hinzufügen, Passwort oder E-Mail-Adresse ändern, ein Konto wiederherstellen und den Zugriff von Apps steuern."
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie festlegen, welche Apps es verwenden dürfen.
@@ -24,15 +24,17 @@ Im Solo-Modus zeigt **Preferences → Account** nur **Password** und **Sessions*
 
 ## Anmelden {#sign-in}
 
-{{< screenshot src="login-page" alt="Die Anmeldeseite mit dem Feld Username, der Auswahl zwischen Password und Passkey, dem Feld Password und der Schaltfläche zum Anmelden" caption="Die Anmeldeseite eines Hubs." >}}
+{{< screenshot src="login-page" alt="Die Anmeldeseite mit der Auswahl zwischen Password und Passkey, dem Feld Username, dem Feld Password und der Schaltfläche zum Anmelden" caption="Die Anmeldeseite eines Hubs." >}}
 
 1. Öffnen Sie die Adresse Ihres Hubs.
-2. Geben Sie Ihren Benutzernamen ein und wählen Sie **Password** oder **Passkey** aus. Wenn Ihr Hub einen Anbieter wie GitHub oder Google zur Auswahl stellt, können Sie stattdessen dessen Schaltfläche oben auf der Seite verwenden.
-3. Klicken Sie auf **Sign In** oder auf **Sign In with Passkey**.
+2. Wählen Sie **Password** oder **Passkey** aus. Wenn Ihr Hub einen Anbieter wie GitHub oder Google zur Auswahl stellt, können Sie stattdessen dessen Schaltfläche oben auf der Seite verwenden.
+3. Wenn Sie ein Passwort verwenden, geben Sie Ihren Benutzernamen und Ihr Passwort ein und klicken Sie auf **Sign In**. Wenn Sie einen Passkey verwenden, klicken Sie auf **Sign In with Passkey** und wählen Sie den Passkey in Ihrem Browser aus. Einen Benutzernamen benötigen Sie dafür nicht, weil ein Passkey zu einem einzigen Konto gehört.
 
 Klicken Sie in LeapMux Desktop auf **Sign In with Your Browser**. Ihr Webbrowser öffnet sich für die Anmeldung, und danach kehren Sie zur App zurück.
 
-Sie bleiben angemeldet, solange Sie LeapMux mindestens einmal in 7 Tagen verwenden. Der Administrator des Hubs kann diese Dauer ändern. Um sich abzumelden, klicken Sie auf die Schaltfläche **Menu** (☰) und wählen Sie **Log Out** aus. Sie können auch [ein anderes Gerät abmelden](#sign-out-another-device).
+Sie bleiben angemeldet, solange Sie LeapMux mindestens einmal in 7 Tagen verwenden. Der Administrator des Hubs kann diese Dauer ändern. Sie können auch [ein anderes Gerät abmelden](#sign-out-another-device).
+
+Um sich abzumelden, klicken Sie auf die Schaltfläche **Menu** (☰) und wählen Sie **Log Out…** aus. LeapMux fragt, ob es auch [Ihre Daten aus diesem Browser löschen](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) soll. Das ist auf einem gemeinsam genutzten Computer nützlich. Eine nicht gesendete Nachricht existiert nur in diesem Browser. Beim Löschen geht sie deshalb verloren.
 
 ### Ein Konto erstellen {#create-an-account}
 
@@ -51,6 +53,8 @@ Mit einem Passkey melden Sie sich mit Ihrem Fingerabdruck, Ihrem Gesicht oder ei
 2. Klicken Sie unter **Passkeys** auf **Add Passkey**.
 3. Geben Sie dem Passkey einen Namen, zum Beispiel `Work laptop`, und klicken Sie auf **Continue**.
 4. Folgen Sie den Anweisungen Ihres Browsers. Der neue Passkey erscheint dann in der Liste.
+
+Bei der Anmeldung zeigt Ihr Browser neben jedem Passkey den Benutzernamen an. Wenn Ihr Browser Ihren Passkey nicht anbietet, siehe [Mein Browser bietet meinen Passkey nicht an](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey).
 
 Passkeys funktionieren nur in einem Webbrowser und nur, wenn die Adresse des Hubs einen Hostnamen enthält und HTTPS verwendet. Mit einer Adresse wie `https://192.168.1.20` können Sie keine Passkeys verwenden, mit `http://localhost` dagegen schon. Klicken Sie in LeapMux Desktop auf **Open in Browser**, um in Ihrem Browser fortzufahren.
 
@@ -136,7 +140,7 @@ Wenn Ihre E-Mail-Adresse bestätigt ist, sendet Ihnen der Hub jedes Mal eine E-M
 
 ### Den Zugriff einer App beenden {#end-the-access-of-an-app}
 
-Öffnen Sie **Preferences → Apps**. **Connected apps** zeigt jede App und darunter die Rechner, auf denen die App läuft. Zu jedem Rechner sehen Sie die Berechtigungen und die letzte Verwendung.
+Öffnen Sie **Preferences → Apps**. **Connected apps** zeigt jede App und darunter die Rechner, auf denen die App läuft. Zu jedem Rechner sehen Sie einen Namen, die Berechtigungen, die letzte Verwendung und das Datum, an dem Sie den Rechner hinzugefügt haben. Der Befehl `leapmux` verwendet das Betriebssystem als Namen, es sei denn, Sie haben `leapmux auth login` mit `--device-name` ausgeführt. Wenn zwei Rechner denselben Namen haben, unterscheiden Sie die beiden am Datum.
 
 - **Revoke** beendet den Zugriff, den die App von einem bestimmten Rechner aus hat. Auf Ihren anderen Rechnern funktioniert die App weiterhin.
 - **Disconnect** beendet den Zugriff, den die App von allen Rechnern aus hat.

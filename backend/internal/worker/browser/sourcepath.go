@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 )
 
 const (
@@ -140,12 +141,11 @@ type sourceCandidate struct {
 }
 
 func (c sourceCandidate) open(root *os.Root) (sourceFile, bool) {
-	file, err := root.OpenFile(c.rel, sourceReadFlags, 0)
+	file, info, err := regularfile.OpenIn(root, c.rel)
 	if err != nil {
 		return sourceFile{}, false
 	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(c.info, info) {
+	if !os.SameFile(c.info, info) {
 		_ = file.Close()
 		return sourceFile{}, false
 	}

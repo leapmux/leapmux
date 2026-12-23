@@ -3,7 +3,7 @@ title: "Lista de comprobación para producción"
 description: "Compruebe un Hub antes de que lo usen otras personas: cuenta, base de datos, administrador, HTTPS, inicio de sesión, Workers, copias de seguridad y supervisión."
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 Repase esta lista antes de que otras personas usen su Hub. Cada elemento indica qué debe cumplirse y enlaza a la página que lo explica.
@@ -41,7 +41,7 @@ Todas las conexiones llegan al proxy, también las de los Workers. Un Worker no 
 
 ## HTTPS {#https}
 
-- [ ] **Proxy:** El Hub tiene su propio nombre de host con HTTPS, y el proxy bloquea `/metrics`. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/). (Incluido en la guía)
+- [ ] **Proxy:** El Hub tiene su propio nombre de host con HTTPS. Consulte [Proxy inverso](/docs/self-hosting/reverse-proxy/). (Incluido en la guía)
 - [ ] **Ajustes del Hub:** Usted definió **Public base URL**, **Secure cookies** y **Trusted reverse proxies**, [en este orden](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Sin el último, el Hub ve la dirección del proxy para todos los usuarios, por lo que las contraseñas incorrectas de un solo usuario pueden bloquear el acceso de todos. (Incluido en la guía)
 
 ## Usuarios {#people}
@@ -57,10 +57,6 @@ Todas las conexiones llegan al proxy, también las de los Workers. Un Worker no 
 
 - [ ] **Copia de seguridad:** Un trabajo programado copia juntos la base de datos y `encryption.key`, y guarda la copia cifrada y en otra máquina. Usted restauró una copia como prueba. Las conversaciones de los agentes no están en el Hub, así que haga también copias de seguridad de los Workers. Consulte [Actualizar, hacer copias de seguridad y desinstalar](/docs/self-hosting/upgrade-backup-remove/).
 - [ ] **Disponibilidad:** Una herramienta de supervisión solicita [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) y le avisa cuando la respuesta no es `200`. Es necesaria, porque [LeapMux no vuelve a iniciar un servicio después de un cierre inesperado](/docs/self-hosting/services/#after-a-crash).
-- [ ] **Métricas:** Prometheus lee `http://127.0.0.1:4327/metrics` en el servidor. Vigile primero estas:
-  - `leapmux_active_workers`: el número de Workers conectados
-  - `leapmux_connections_refused_total`: conexiones que el Hub rechazó, por ejemplo, porque un usuario alcanzó el límite
-  - `leapmux_sendq_pool_overcommits_total`: un aumento constante significa que [la memoria para conexiones lentas](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) es insuficiente
 - [ ] **Logs:** El Hub conserva los logs del inicio actual y de los diez anteriores, y [como máximo 12 MiB de cada inicio](/docs/self-hosting/services/#check-status-and-logs). Recopílelos en otro sistema si necesita más.
 
 ## Probar el resultado {#test-the-result}
@@ -69,15 +65,14 @@ Ejecute estos comandos en su propio equipo, con el nombre de su Hub:
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-El primer comando muestra `ok`. El segundo muestra `404` o `403`. El último muestra el tiempo que tarda un mensaje en llegar al Worker y volver.
+El primer comando muestra `ok`. El último muestra el tiempo que tarda un mensaje en llegar al Worker y volver.
 
 ## Páginas relacionadas {#related}
 
 - [Resolver problemas de servicios y contenedores](/docs/troubleshooting/services-and-containers/): el Hub no se inicia o no se puede acceder a él.
 - [Ejecutar en un contenedor](/docs/self-hosting/containers/): el mismo Hub con Docker o Compose.
-- [Referencia de configuración](/docs/self-hosting/configuration-reference/): todas las claves, los endpoints de comprobación de estado y las métricas.
+- [Referencia de configuración](/docs/self-hosting/configuration-reference/): todas las claves y los endpoints de comprobación de estado.

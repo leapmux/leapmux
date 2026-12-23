@@ -3,7 +3,7 @@ title: "다른 컴퓨터에서 명령 실행하기"
 description: "다른 컴퓨터에서 프로그램을 실행해 출력과 종료 코드를 받고, 파일을 주고받고, SSH로만 접속할 수 있는 컴퓨터를 사용하는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
+source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
 ---
 
 셸 하나에서 모든 컴퓨터의 프로그램을 실행할 수 있습니다. 이 페이지의 명령은 앱과 같은 암호화된 연결을 사용하므로, 다른 컴퓨터에 포트를 열거나 로그인할 필요가 없습니다. 에이전트를 실행하는 컴퓨터를 Worker라고 부릅니다.
@@ -85,6 +85,7 @@ leapmux file list /srv/app --ssh gpu-box
 - `--worker`를 받는 명령에는 `--worker ssh:gpu-box`도 쓸 수 있습니다.
 - 모든 명령에서 그 컴퓨터를 쓰려면 `LEAPMUX_SSH=gpu-box`를 설정하거나 `leapmux context use --ssh gpu-box`를 실행하세요. 명령에 `--worker`가 있으면 그 값이 우선합니다.
 - 스크립트에서는 SSH가 모르는 호스트 키를 어떻게 할지 물어볼 수 없습니다. 키를 확인하고 `leapmux ssh trust gpu-box`로 한 번 저장하세요. `--yes`를 쓰면 명령이 묻지 않습니다.
+- 로그인이 필요한 Hub를 쓴다면, 컴퓨터를 처음 연결할 때 LeapMux가 [본인 확인](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 요청할 수 있습니다. 스크립트는 본인 확인을 할 수 없으므로, 스크립트를 실행하기 전에 그 컴퓨터를 한 번 연결해 두세요.
 
 ### SSH 연결이 시작되는 위치 {#where-the-ssh-connection-starts}
 

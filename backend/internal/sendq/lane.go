@@ -160,6 +160,7 @@ func preferredOnTie(lane, current string) bool {
 // laneShedReport is what one shed removed, for Config.OnLaneShed.
 type laneShedReport struct {
 	lane   string
+	reason GiveUpReason
 	frames int
 	bytes  int64
 }
@@ -206,8 +207,8 @@ func (w *Writer[T]) ForgetLane(lane string) {
 // charge, and marks the lane shed. Control frames stay: a control frame is how
 // the owner closes the channel, and no shed may remove it. The frames of every
 // other lane keep their order. Caller holds mu.
-func (w *Writer[T]) shedLaneLocked(lane string) laneShedReport {
-	report := laneShedReport{lane: lane}
+func (w *Writer[T]) shedLaneLocked(lane string, reason GiveUpReason) laneShedReport {
+	report := laneShedReport{lane: lane, reason: reason}
 	kept := w.queue[:0]
 	for _, f := range w.queue {
 		if f.lane == lane && !f.admission.isControl() {
@@ -228,8 +229,9 @@ func (w *Writer[T]) shedLaneLocked(lane string) laneShedReport {
 
 // applyPressureVerdict retries admission before choosing a victim. A drain
 // may have freed memory while the enqueue waited for a pool verdict. An
-// unfittable frame sheds its own lane because no occupancy can admit it.
-func (w *Writer[T]) applyPressureVerdict(item T, asker string, size int64, unfittable bool) laneVerdict {
+// unfittable frame sheds its own lane because no occupancy can admit it. reason is
+// what Enqueue found for the refusal, and a shed reports it.
+func (w *Writer[T]) applyPressureVerdict(item T, asker string, size int64, reason GiveUpReason, unfittable bool) laneVerdict {
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
@@ -254,7 +256,7 @@ func (w *Writer[T]) applyPressureVerdict(item T, asker string, size int64, unfit
 		w.mu.Unlock()
 		return laneVerdictGiveUp
 	}
-	report := w.shedLaneLocked(victim)
+	report := w.shedLaneLocked(victim, reason)
 	w.mu.Unlock()
 	w.afterShed([]laneShedReport{report})
 	if victim == asker {
@@ -268,16 +270,17 @@ func (w *Writer[T]) applyPressureVerdict(item T, asker string, size int64, unfit
 // and reports what was shed and whether the writer reached the floor. It never
 // sheds the connection lane, so a writer whose connection lane alone holds
 // more than the floor sheds every channel and still reports survived=false.
-// Caller holds mu.
-func (w *Writer[T]) shedToFloorLocked() (reports []laneShedReport, shedBytes int64, survived bool) {
+// The reason of each shed is this writer's own backlog, because the pool nominates
+// only a member that holds more than its floor. Caller holds mu.
+func (w *Writer[T]) shedToFloorLocked() (reports []laneShedReport, survived bool) {
 	floor := w.member.pool.floor()
 	remaining := w.member.Charged()
 	if remaining <= floor {
-		return nil, 0, true
+		return nil, true
 	}
 	channels := w.lanes.rankedChannels()
 	if len(channels) == 0 {
-		return nil, 0, false
+		return nil, false
 	}
 	picked := make(map[string]int, len(channels))
 	for _, ch := range channels {
@@ -285,12 +288,13 @@ func (w *Writer[T]) shedToFloorLocked() (reports []laneShedReport, shedBytes int
 			break
 		}
 		picked[ch.lane] = len(reports)
-		reports = append(reports, laneShedReport{lane: ch.lane})
+		reports = append(reports, laneShedReport{lane: ch.lane, reason: GiveUpOverBudget})
 		remaining -= ch.bytes
 	}
 	if len(reports) == 0 {
-		return nil, 0, remaining <= floor
+		return nil, remaining <= floor
 	}
+	var shedBytes int64
 	kept := w.queue[:0]
 	for _, f := range w.queue {
 		if !f.admission.isControl() {
@@ -311,7 +315,7 @@ func (w *Writer[T]) shedToFloorLocked() (reports []laneShedReport, shedBytes int
 		w.lanes.markShed(report.lane)
 	}
 	w.member.Release(shedBytes)
-	return reports, shedBytes, w.member.Charged() <= floor
+	return reports, w.member.Charged() <= floor
 }
 
 // evict is this writer's answer to a pool nomination. A writer with lanes
@@ -319,25 +323,26 @@ func (w *Writer[T]) shedToFloorLocked() (reports []laneShedReport, shedBytes int
 // its connection. When channels alone cannot get it there, or the writer has
 // no lanes, it gives up atomically under the same lock acquisition, so Close,
 // Enqueue, or Flush cannot interleave between shedding and giving up.
-func (w *Writer[T]) evict(err error) EvictOutcome {
+func (w *Writer[T]) evict(err error) (survived bool) {
 	if w.cfg.Lane == nil {
-		return EvictOutcome{Reclaimed: w.giveUp(GiveUpPoolPressure, err)}
+		w.GiveUp(GiveUpPoolPressure, err)
+		return false
 	}
 	// w.member is read under mu: newWriter assigns it under mu, and the pool
 	// can reach this eviction before that assignment returns.
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
-		return EvictOutcome{}
+		return false
 	}
-	reports, shedBytes, survived := w.shedToFloorLocked()
+	reports, survived := w.shedToFloorLocked()
 	if survived {
 		w.mu.Unlock()
 		w.afterShed(reports)
-		return EvictOutcome{Reclaimed: shedBytes > 0, Survived: true}
+		return true
 	}
-	_, reclaimed := w.abandonLockedWithSheds(GiveUpPoolPressure, err, false, reports)
-	return EvictOutcome{Reclaimed: reclaimed || shedBytes > 0}
+	w.abandonLockedWithSheds(GiveUpPoolPressure, err, false, reports)
+	return false
 }
 
 // afterShed wakes what a shed can unblock and reports each shed to the owner,
@@ -352,6 +357,6 @@ func (w *Writer[T]) afterShed(reports []laneShedReport) {
 	w.signalBudgetFreed()
 	w.signalDrained()
 	for _, report := range reports {
-		w.cfg.OnLaneShed(report.lane, report.frames, report.bytes)
+		w.cfg.OnLaneShed(report.lane, report.reason, report.frames, report.bytes)
 	}
 }

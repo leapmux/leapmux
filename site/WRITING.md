@@ -85,7 +85,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | Registration from a script, files of a Worker, and the commands of the administrator | `self-hosting/managing-workers.md` |
 | Options for an SSH machine, and host keys | `machines/ssh-options.md` |
 | Network access of a solo instance | `machines/phone-and-other-devices.md` |
-| Keys, flags, and variables of the Hub and the Worker, and metrics | `self-hosting/configuration-reference.md` |
+| Keys, flags, and variables of the Hub and the Worker | `self-hosting/configuration-reference.md` |
 | Exit codes, Hub resolution order, CLI variables, file locations | `reference/cli-reference.md` |
 | Arguments and flags of a command | The generated pages under `reference/commands/` |
 | What the Hub can see, and what encryption does not cover | `security/trust-model.md` |

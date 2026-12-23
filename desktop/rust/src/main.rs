@@ -400,6 +400,20 @@ struct LocalWorkerStatusResponse {
     worker_id: String,
     error_message: String,
     reset_epoch: u64,
+    refuse_worker_calls: bool,
+}
+
+/// The answer to a request that turns the local Worker on or off: its new status, or the
+/// refusal of the Hub until the user proves a factor. No other request has the second
+/// answer, so the status does not hold it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum SetLocalWorkerEnabledOutcome {
+    Status(LocalWorkerStatusResponse),
+    #[serde(rename_all = "camelCase")]
+    ElevationRequired {
+        elevation_required: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -705,7 +719,7 @@ impl SidecarSession {
         reset_epoch: u64,
         enabled: bool,
         stop_review: Option<LocalWorkerStopReviewInput>,
-    ) -> Result<LocalWorkerStatusResponse, String> {
+    ) -> Result<SetLocalWorkerEnabledOutcome, String> {
         let stop_review = stop_review
             .map(|review| review.validate(enabled, reset_epoch))
             .transpose()?;
@@ -721,8 +735,14 @@ impl SidecarSession {
             .await?,
         )?;
         match resp.result {
+            Some(proto::response::Result::SetLocalWorkerEnabled(r)) if r.elevation_required => {
+                Ok(SetLocalWorkerEnabledOutcome::ElevationRequired {
+                    elevation_required: true,
+                })
+            }
             Some(proto::response::Result::SetLocalWorkerEnabled(r)) => {
                 local_worker_status_response(r.status, "set_local_worker_enabled")
+                    .map(SetLocalWorkerEnabledOutcome::Status)
             }
             _ => Err("unexpected response for set_local_worker_enabled".to_string()),
         }
@@ -773,6 +793,30 @@ impl SidecarSession {
                 local_worker_status_response(r.status, "wake_local_worker_reconnect")
             }
             _ => Err("unexpected response for wake_local_worker_reconnect".to_string()),
+        }
+    }
+
+    async fn set_local_worker_refuse_calls(
+        &self,
+        expected_user_id: String,
+        reset_epoch: u64,
+        refuse_worker_calls: bool,
+    ) -> Result<LocalWorkerStatusResponse, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::SetLocalWorkerRefuseCalls(
+                proto::SetLocalWorkerRefuseCallsRequest {
+                    expected_user_id,
+                    reset_epoch,
+                    refuse_worker_calls,
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::SetLocalWorkerRefuseCalls(r)) => {
+                local_worker_status_response(r.status, "set_local_worker_refuse_calls")
+            }
+            _ => Err("unexpected response for set_local_worker_refuse_calls".to_string()),
         }
     }
 
@@ -1130,6 +1174,7 @@ fn local_worker_status_from_proto(status: &proto::LocalWorkerStatus) -> LocalWor
         worker_id: status.worker_id.clone(),
         error_message: status.error_message.clone(),
         reset_epoch: status.reset_epoch,
+        refuse_worker_calls: status.refuse_worker_calls,
     }
 }
 
@@ -2274,7 +2319,7 @@ async fn set_local_worker_enabled(
     reset_epoch: u64,
     enabled: bool,
     stop_review: Option<LocalWorkerStopReviewInput>,
-) -> Result<LocalWorkerStatusResponse, String> {
+) -> Result<SetLocalWorkerEnabledOutcome, String> {
     shell
         .session
         .set_local_worker_enabled(expected_user_id, reset_epoch, enabled, stop_review)
@@ -2304,6 +2349,19 @@ async fn wake_local_worker_reconnect(
     shell
         .session
         .wake_local_worker_reconnect(expected_user_id, reset_epoch, worker_id, instance_id)
+        .await
+}
+
+#[tauri::command]
+async fn set_local_worker_refuse_calls(
+    shell: State<'_, Arc<DesktopShell>>,
+    expected_user_id: String,
+    reset_epoch: u64,
+    refuse_worker_calls: bool,
+) -> Result<LocalWorkerStatusResponse, String> {
+    shell
+        .session
+        .set_local_worker_refuse_calls(expected_user_id, reset_epoch, refuse_worker_calls)
         .await
 }
 
@@ -3505,6 +3563,7 @@ fn main() {
             set_local_worker_enabled,
             reconcile_local_worker,
             wake_local_worker_reconnect,
+            set_local_worker_refuse_calls,
             reset_local_worker,
             inspect_local_busy_work,
             list_external_apps,
@@ -4857,6 +4916,7 @@ mod tests {
                     String::new()
                 },
                 reset_epoch: 7,
+                refuse_worker_calls: want_running,
             };
             apply_local_worker_status(&state, &status);
             let guard = state.lock().unwrap();
@@ -4875,10 +4935,9 @@ mod tests {
             assert_eq!(name, contracts_generated::EVENT_LOCAL_WORKER_STATUS_CHANGED);
             assert_eq!(payload.state, want_token);
             assert_eq!(payload.reset_epoch, 7);
-            assert_eq!(
-                serde_json::to_value(payload).unwrap()["instanceId"],
-                status.instance_id
-            );
+            let json = serde_json::to_value(payload).unwrap();
+            assert_eq!(json["instanceId"], status.instance_id);
+            assert_eq!(json["refuseWorkerCalls"], want_running);
         }
     }
 
@@ -4893,6 +4952,7 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 2,
+            refuse_worker_calls: false,
         };
         assert!(apply_local_worker_status(&state, &epoch2_disabled));
 
@@ -4904,6 +4964,7 @@ mod tests {
             worker_id: "wrk-stale-1".to_string(),
             error_message: String::new(),
             reset_epoch: 1,
+            refuse_worker_calls: false,
         };
         assert!(!apply_local_worker_status(&state, &stale_epoch1_connected));
         {
@@ -4927,6 +4988,7 @@ mod tests {
             worker_id: "wrk-epoch-2".to_string(),
             error_message: String::new(),
             reset_epoch: 2,
+            refuse_worker_calls: false,
         };
         assert!(apply_local_worker_status(&state, &epoch2_connected));
         {
@@ -4944,6 +5006,7 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 3,
+            refuse_worker_calls: false,
         };
         assert!(apply_local_worker_status(&state, &epoch3_disabled));
 
@@ -4954,6 +5017,7 @@ mod tests {
             worker_id: "wrk-stale-0".to_string(),
             error_message: String::new(),
             reset_epoch: 0,
+            refuse_worker_calls: false,
         };
         assert!(!apply_local_worker_status(&state, &stale_epoch0_starting));
         {
@@ -5022,6 +5086,52 @@ mod tests {
         assert_eq!(guard.review_id, "review");
     }
 
+    fn status_of(outcome: SetLocalWorkerEnabledOutcome) -> LocalWorkerStatusResponse {
+        match outcome {
+            SetLocalWorkerEnabledOutcome::Status(status) => status,
+            refused => panic!("expected a status, got {refused:?}"),
+        }
+    }
+
+    // The webview reads exactly this object, and opens its step-up prompt for it.
+    #[test]
+    fn set_local_worker_enabled_reports_that_the_hub_needs_a_proven_factor() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+        runtime.block_on(async {
+            let (session, mut writer_rx) = distributed_sidecar_session(false, "");
+            let mut fut = std::pin::pin!(session.set_local_worker_enabled(
+                "usr-1".to_string(),
+                1,
+                true,
+                None
+            ));
+            let initial =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx))).await;
+            assert!(initial.is_pending());
+            resolve_test_request(
+                &session,
+                &mut writer_rx,
+                proto::Response {
+                    id: 0,
+                    error: String::new(),
+                    result: Some(proto::response::Result::SetLocalWorkerEnabled(
+                        proto::SetLocalWorkerEnabledResponse {
+                            status: None,
+                            elevation_required: true,
+                        },
+                    )),
+                },
+            );
+            let outcome = fut.await.expect("a refusal is an answer, not an error");
+            assert_eq!(
+                serde_json::to_value(outcome).unwrap(),
+                json!({ "elevationRequired": true })
+            );
+        });
+    }
+
     // Reproduces the stale-response race between async local Worker commands
     // and wire-ordered LocalWorkerStatusChangedEvent frames. The sidecar reader
     // thread resolves the command's oneshot from Frame 1 and synchronously
@@ -5041,6 +5151,7 @@ mod tests {
             worker_id: "wrk-live".to_string(),
             error_message: String::new(),
             reset_epoch: 1,
+            refuse_worker_calls: true,
         };
         let newer_disabled = proto::LocalWorkerStatus {
             instance_id: String::new(),
@@ -5049,6 +5160,7 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 2,
+            refuse_worker_calls: false,
         };
 
         let reviewed_instance = "82b4c19a-11ac-42fb-b484-de26a1a45a56";
@@ -5060,6 +5172,7 @@ mod tests {
                 "set_local_worker_enabled_guarded",
                 "reconcile_local_worker",
                 "wake_local_worker_reconnect",
+                "set_local_worker_refuse_calls",
             ] {
                 let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-live");
                 let fut = async {
@@ -5067,25 +5180,23 @@ mod tests {
                         "get_local_worker_status" => {
                             session.get_local_worker_status("usr-1".to_string()).await
                         }
-                        "set_local_worker_enabled" => {
-                            session
-                                .set_local_worker_enabled("usr-1".to_string(), 1, true, None)
-                                .await
-                        }
-                        "set_local_worker_enabled_guarded" => {
-                            session
-                                .set_local_worker_enabled(
-                                    "usr-1".into(),
-                                    1,
-                                    false,
-                                    Some(LocalWorkerStopReviewInput {
-                                        worker_id: "wrk-live".into(),
-                                        instance_id: reviewed_instance.into(),
-                                        review_id: review_id.into(),
-                                    }),
-                                )
-                                .await
-                        }
+                        "set_local_worker_enabled" => session
+                            .set_local_worker_enabled("usr-1".to_string(), 1, true, None)
+                            .await
+                            .map(status_of),
+                        "set_local_worker_enabled_guarded" => session
+                            .set_local_worker_enabled(
+                                "usr-1".into(),
+                                1,
+                                false,
+                                Some(LocalWorkerStopReviewInput {
+                                    worker_id: "wrk-live".into(),
+                                    instance_id: reviewed_instance.into(),
+                                    review_id: review_id.into(),
+                                }),
+                            )
+                            .await
+                            .map(status_of),
                         "reconcile_local_worker" => {
                             session.reconcile_local_worker("usr-1".to_string(), 1).await
                         }
@@ -5097,6 +5208,11 @@ mod tests {
                                     "wrk-live".into(),
                                     "run-1".into(),
                                 )
+                                .await
+                        }
+                        "set_local_worker_refuse_calls" => {
+                            session
+                                .set_local_worker_refuse_calls("usr-1".into(), 1, true)
                                 .await
                         }
                         _ => unreachable!(),
@@ -5124,6 +5240,7 @@ mod tests {
                         proto::response::Result::SetLocalWorkerEnabled(
                             proto::SetLocalWorkerEnabledResponse {
                                 status: Some(stale_connected.clone()),
+                                elevation_required: false,
                             },
                         )
                     }
@@ -5139,6 +5256,13 @@ mod tests {
                             status: Some(stale_connected.clone()),
                         },
                     ),
+                    "set_local_worker_refuse_calls" => {
+                        proto::response::Result::SetLocalWorkerRefuseCalls(
+                            proto::SetLocalWorkerRefuseCallsResponse {
+                                status: Some(stale_connected.clone()),
+                            },
+                        )
+                    }
                     _ => unreachable!(),
                 };
                 let request = resolve_test_request(
@@ -5173,6 +5297,16 @@ mod tests {
                         assert!(set.enabled);
                         assert!(set.stop_review.is_none());
                     }
+                }
+                if case == "set_local_worker_refuse_calls" {
+                    let Some(proto::request::Method::SetLocalWorkerRefuseCalls(set)) =
+                        &request.method
+                    else {
+                        panic!("expected a request that changes the refusal");
+                    };
+                    assert_eq!(set.expected_user_id, "usr-1");
+                    assert_eq!(set.reset_epoch, 1);
+                    assert!(set.refuse_worker_calls);
                 }
                 if case == "wake_local_worker_reconnect" {
                     let Some(proto::request::Method::WakeLocalWorkerReconnect(wake)) =
@@ -5211,6 +5345,10 @@ mod tests {
                 );
                 assert_eq!(serde_json::to_value(&resp).unwrap()["instanceId"], "run-1");
                 assert_eq!(resp.reset_epoch, 1, "{case}: RPC payload retains epoch");
+                assert!(
+                    resp.refuse_worker_calls,
+                    "{case}: RPC payload retains refuse_worker_calls"
+                );
 
                 let after_resume = session.runtime_state();
                 assert!(
@@ -5241,6 +5379,7 @@ mod tests {
                 "set_local_worker_enabled",
                 "reconcile_local_worker",
                 "wake_local_worker_reconnect",
+                "set_local_worker_refuse_calls",
             ] {
                 let expected_missing = format!("{case} response missing status");
                 let expected_unexpected = format!("unexpected response for {case}");
@@ -5258,7 +5397,7 @@ mod tests {
                                 }
                                 "set_local_worker_enabled" => {
                                     proto::response::Result::SetLocalWorkerEnabled(
-                                        proto::SetLocalWorkerEnabledResponse { status: None },
+                                        proto::SetLocalWorkerEnabledResponse::default(),
                                     )
                                 }
                                 "wake_local_worker_reconnect" => {
@@ -5269,6 +5408,11 @@ mod tests {
                                 "reconcile_local_worker" => {
                                     proto::response::Result::ReconcileLocalWorker(
                                         proto::ReconcileLocalWorkerResponse { status: None },
+                                    )
+                                }
+                                "set_local_worker_refuse_calls" => {
+                                    proto::response::Result::SetLocalWorkerRefuseCalls(
+                                        proto::SetLocalWorkerRefuseCallsResponse { status: None },
                                     )
                                 }
                                 _ => unreachable!(),
@@ -5303,11 +5447,10 @@ mod tests {
                             "get_local_worker_status" => {
                                 session.get_local_worker_status("usr-1".to_string()).await
                             }
-                            "set_local_worker_enabled" => {
-                                session
-                                    .set_local_worker_enabled("usr-1".to_string(), 1, false, None)
-                                    .await
-                            }
+                            "set_local_worker_enabled" => session
+                                .set_local_worker_enabled("usr-1".to_string(), 1, false, None)
+                                .await
+                                .map(status_of),
                             "reconcile_local_worker" => {
                                 session.reconcile_local_worker("usr-1".to_string(), 1).await
                             }
@@ -5319,6 +5462,11 @@ mod tests {
                                         "wrk-live".into(),
                                         "run-1".into(),
                                     )
+                                    .await
+                            }
+                            "set_local_worker_refuse_calls" => {
+                                session
+                                    .set_local_worker_refuse_calls("usr-1".into(), 1, true)
                                     .await
                             }
                             _ => unreachable!(),

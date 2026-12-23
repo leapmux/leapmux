@@ -84,7 +84,7 @@ function pathOf(target: string): string {
  *
  * INVERTED, and that is the whole point. It used to hold a hand-written list
  * of the hub's prefixes, which held `/auth/` alone while the Go mux also serves
- * `/ws/channel`, `/ws/userevents`, `/metrics`, `/version`,
+ * `/ws/channel`, `/ws/userevents`, `/version`,
  * `/worker/delegation-tokens/*` and every Connect RPC path. Each of those took
  * the client-side branch and rendered the SPA's own 404 page -- the exact
  * failure this module exists to prevent -- and nothing linked the list to the

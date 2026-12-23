@@ -3,7 +3,7 @@ title: "Worker 관리하기"
 description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
 type: docs
 weight: 7
-source_blob: d915bd6f8b8164799f2dfeac1ed02ece6df54384
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
@@ -13,14 +13,14 @@ Worker는 컴퓨터에서 실행되는 LeapMux 프로그램으로, 그곳에서 
 계획을 세울 때 다음 세 가지를 알아 두세요.
 
 - **Worker가 Hub에 연결합니다.** Worker로 들어오는 연결은 없으므로 컴퓨터에 열린 포트가 필요하지 않습니다. 방화벽 뒤나 사설 네트워크에서도 작동합니다.
-- **Worker는 계정 하나에 속합니다.** 등록 키를 만든 계정입니다. 다른 사용자는 관리자라도 그 Worker를 쓸 수 없습니다. 팀에서는 각자 자신의 Worker를 등록합니다.
+- **Worker는 계정 하나에 속합니다.** Worker를 등록할 때 코드를 승인했거나 등록 키를 만든 계정입니다. 다른 사용자는 관리자라도 그 Worker를 쓸 수 없습니다. 팀에서는 각자 자신의 Worker를 등록합니다.
 - **에이전트는 Worker의 운영체제 계정으로 실행됩니다.** 그 계정이 읽고 변경할 수 있는 모든 것을 에이전트도 읽고 변경할 수 있습니다. `root`가 아니고, 비밀번호 없이는 `sudo`를 쓸 수 없는 별도의 계정을 사용하세요. 확인하는 방법은 [신뢰 모델](/docs/security/trust-model/#what-an-agent-can-reach)에 나와 있습니다.
 
 LeapMux Desktop과 `leapmux up`에는 자체 Worker가 있으며, 이 Worker는 등록할 필요가 없습니다.
 
 ## 스크립트로 등록하기 {#register-from-a-script}
 
-등록할 컴퓨터에 `leapmux` 명령이 [설치](/docs/getting-started/installation/)되어 있어야 합니다. 여기서는 `build-box`가 그 컴퓨터입니다. 다음 명령은 자신의 컴퓨터에서 실행하세요. 먼저 자신의 컴퓨터에서, Worker를 사용할 계정으로 로그인하세요.
+새 컴퓨터는 사람이 브라우저에서 승인합니다. 스크립트에서는 그 대신 등록 키를 사용합니다. 등록할 컴퓨터에 `leapmux` 명령이 [설치](/docs/getting-started/installation/)되어 있어야 합니다. 여기서는 `build-box`가 그 컴퓨터입니다. 다음 명령은 자신의 컴퓨터에서 실행하세요. 먼저 자신의 컴퓨터에서, Worker를 사용할 계정으로 로그인하세요.
 
 ```bash
 leapmux worker key create --json | jq -r .data.key \
@@ -29,8 +29,9 @@ leapmux worker key create --json | jq -r .data.key \
 ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
-- **키**는 한 번만 쓸 수 있고 5분 동안 유효합니다. `--registration-key-stdin`은 키를 표준 입력에서 읽으므로, 키가 프로세스 목록이나 셸 기록에 나타나지 않습니다.
-- **두 번째 명령**은 서비스를 설치하고 시작합니다. `--yes`는 서비스 설치에 동의한다는 뜻입니다. macOS와 Linux에서는 그래도 `sudo`가 비밀번호를 물을 수 있으며, `ssh -t`를 쓰면 비밀번호를 입력할 수 있습니다.
+- **첫 번째 명령**은 최근에 본인 확인을 하지 않았으면 브라우저에서 본인 확인을 요청합니다. 스크립트를 무인으로 실행하려면, 그 전에 `leapmux worker key create`를 한 번 실행하고 본인 확인을 마치세요. 본인 확인은 {{< duration elevation-window >}} 동안 유효하므로, 그보다 나중에 실행되는 스크립트에는 새 본인 확인이 필요합니다. [권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 참고하세요.
+- **키**는 한 번만 쓸 수 있고 {{< duration registration-key-ttl >}} 동안 유효합니다. `--registration-key-stdin`은 키를 표준 입력에서 읽으므로, 키가 프로세스 목록이나 셸 기록에 나타나지 않습니다. 키 자체를 값으로 받는 플래그는 없습니다.
+- **마지막 명령**은 서비스를 설치하고 시작합니다. `--yes`는 서비스 설치에 동의한다는 뜻입니다. macOS와 Linux에서는 그래도 `sudo`가 비밀번호를 물을 수 있으며, `ssh -t`를 쓰면 비밀번호를 입력할 수 있습니다.
 - **`ssh`가 등록할 컴퓨터에서 `leapmux`를 찾지 못하면** 프로그램의 전체 경로를 쓰세요.
 
 그런 다음 `leapmux worker ping name:build-box`로 연결을 확인하세요. 첫 번째 명령이 오류를 출력하면 [등록에 실패할 때](/docs/machines/outbound-worker/#when-registration-fails)를 참고하세요.
@@ -65,12 +66,12 @@ Worker는 다음 파일을 데이터 디렉터리에 보관합니다. 기본 위
 
 Hub의 주소를 바꾸거나 Worker에 새 키를 줄 때도 같은 단계를 따르세요. 이 Worker는 새 Worker가 되며, 이전 탭은 새 Worker로 옮겨지지 않습니다. 실행 중인 에이전트와 셸은 종료됩니다.
 
-먼저 새 Hub에서 [등록 키를 만드세요](/docs/machines/outbound-worker/#get-the-commands). 그런 다음 Worker가 있는 컴퓨터에서 다음 명령을 실행하세요.
+Worker가 있는 컴퓨터에서 다음 명령을 실행하세요. 세 번째 명령이 주소를 출력합니다. Worker를 시작하기 전에 그 주소에서 코드를 승인하세요. 자세한 내용은 [코드 승인하기](/docs/machines/outbound-worker/#approve-the-code)에 나와 있습니다.
 
 ```bash
 leapmux daemon worker stop
 leapmux daemon worker deregister
-leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
@@ -106,6 +107,27 @@ Worker에서 이 기능을 금지하려면 `--ssh-enabled=false`로 시작하거
 | LeapMux가 SSH로 시작한 Worker | 불가 | 변경 불가 |
 
 다른 SSH 파일을 쓰려면 `LEAPMUX_SSH_CONFIG`와 `LEAPMUX_SSH_KNOWN_HOSTS` 변수를 설정하세요. 인터넷이 없는 네트워크에서는 LeapMux가 다른 컴퓨터로 복사할 프로그램을 `LEAPMUX_SSH_WORKER_BINARY`로 지정합니다. 이 변수들은 [CLI 참조](/docs/reference/cli-reference/)에 나와 있습니다. 백그라운드 서비스라면 변수를 서비스의 [환경 파일](/docs/self-hosting/services/)에 넣으세요.
+
+## 내 다른 Worker의 접근 차단하기 {#refuse-your-other-workers}
+
+한 Worker의 에이전트와 터미널은 같은 계정의 다른 모든 Worker를 사용할 수 있습니다. 그곳에서 파일을 읽고, 터미널을 열고, 에이전트를 시작할 수 있습니다. 이런 접근을 막아야 하는 컴퓨터가 있다면 그 컴퓨터에서 이 기능을 끄세요.
+
+```bash
+leapmux daemon worker start --accept-worker-calls=false
+```
+
+Worker의 설정 파일에 `accept_worker_calls: false`를 넣어도 됩니다. [`solo`의 Worker](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev)라면 `solo.yaml`에 넣으세요.
+
+LeapMux Desktop이 [원격 Hub를 사용하는 동안 내 컴퓨터에서 실행하는 Worker](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)라면 **Preferences → Desktop → Let agents on your other machines use this computer**를 끄세요. 이 변경은 다시 시작하지 않아도 적용되므로, 내 컴퓨터의 에이전트는 계속 실행됩니다. 이 설정을 끄면 LeapMux는 내 다른 Worker가 열어 둔 터널과 연결을 즉시 끊습니다.
+
+이 옵션이 꺼져 있으면, 이 Worker는 다른 Worker의 에이전트나 터미널에서 오는 모든 명령과 터널을 거부합니다. 다른 Worker의 브라우저 탭이 [이 Worker의 네트워크를 사용하는 것](/docs/workspace/browser/#use-the-network-of-another-machine)도 거부하며, 사용자가 직접 연 탭도 마찬가지입니다. 다음은 이 옵션으로 막을 수 없습니다.
+
+- **사용자 본인의 접근:** 앱에서는 이 Worker를 계속 사용할 수 있으며, LeapMux 밖에서 실행하는 `leapmux` 명령으로도 사용할 수 있습니다.
+- **내 로그인 정보를 사용하는 프로그램:** 이 Worker는 그런 프로그램을 사용자 본인과 구별할 수 없습니다. 따라서 이 Worker에 접근하면 안 되는 에이전트가 있는 컴퓨터에서는 `leapmux auth login`을 실행하지 마세요.
+- **탭 닫기:** 탭은 Hub가 닫으므로, 다른 Worker의 에이전트나 터미널이 여전히 이 Worker의 탭을 닫을 수 있습니다. 그러면 그 탭의 에이전트나 셸이 종료됩니다.
+- **반대 방향의 접근:** 이 Worker의 에이전트는 여전히 내 다른 Worker를 사용할 수 있습니다. 이 접근도 막으려면 그 Worker에서도 이 옵션을 끄세요.
+
+LeapMux가 SSH로 시작한 Worker에는 이 옵션이 없습니다.
 
 ## Worker가 연결을 유지하는 방법 {#how-a-worker-keeps-its-connection}
 

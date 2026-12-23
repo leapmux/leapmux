@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -237,19 +238,11 @@ func SortAndCapEntries(found []Entry, limit int) []Entry {
 // working directory and disappeared from the picker.
 // JSONLTail uses a strict size comparison.
 func JSONLHead(path string, maxBytes int64) (lines [][]byte, atEOF bool, err error) {
-	f, err := openJSONLHead(path)
+	f, _, err := regularfile.Open(path)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, false, &os.PathError{Op: "read session header", Path: path, Err: errors.New("the selected session is not a regular file")}
-	}
 
 	buf := make([]byte, maxBytes+1)
 	n, err := io.ReadFull(f, buf)
@@ -267,16 +260,12 @@ func JSONLHead(path string, maxBytes int64) (lines [][]byte, atEOF bool, err err
 // It checks the byte before the window to distinguish a complete first line from a partial line.
 // A shorter file needs no leading-line removal.
 func JSONLTail(path string, maxBytes int64) ([][]byte, error) {
-	f, err := os.Open(path)
+	f, info, err := regularfile.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
 
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
 	size := info.Size()
 	start := int64(0)
 	truncated := false
@@ -330,16 +319,12 @@ const MaxSidecarBytes = 256 * 1024
 // ReadSidecarFile reads a limited metadata file and passes the bytes to the caller's decoder.
 // The caller selects the format because stores use both JSON and YAML.
 //
-// The limit prevents a mislabeled large file from consuming unrestricted memory.
+// The limit prevents a mislabeled large file from consuming unrestricted memory. A longer file is
+// an error, and its first bytes never reach the decoder.
 // When this function returns an error, the caller must discard everything that the decoder wrote.
 // A decoder can populate earlier fields before it rejects a later field.
 func ReadSidecarFile(path string, maxBytes int64, unmarshal func([]byte) error) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	data, err := regularfile.Read(path, maxBytes)
 	if err != nil {
 		return err
 	}

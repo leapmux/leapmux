@@ -23,9 +23,18 @@ func TestSessionStore_LifecycleReplacementAndConsumption(t *testing.T) {
 	t.Run("validation and defensive cloning", func(t *testing.T) {
 		s := NewSessionStore()
 
-		assert.ErrorIs(t, s.Create(CeremonySession{Kind: KindLogin, SessionData: &gowebauthn.SessionData{Challenge: "c"}}), store.ErrInvalidArgument)
-		assert.ErrorIs(t, s.Create(CeremonySession{ID: "s1", Kind: KindUnspecified, SessionData: &gowebauthn.SessionData{Challenge: "c"}}), store.ErrInvalidArgument)
+		data := &gowebauthn.SessionData{Challenge: "c"}
+		assert.ErrorIs(t, s.Create(CeremonySession{Kind: KindLogin, SessionData: data}), store.ErrInvalidArgument)
+		assert.ErrorIs(t, s.Create(CeremonySession{ID: "s1", Kind: KindUnspecified, SessionData: data}), store.ErrInvalidArgument)
 		assert.ErrorIs(t, s.Create(CeremonySession{ID: "s1", Kind: KindLogin}), store.ErrInvalidArgument)
+		// Only a per-user ceremony has a user. One without a user would escape the
+		// replacement that limits its kind.
+		for _, kind := range []Kind{KindSignup, KindLogin} {
+			assert.ErrorIs(t, s.Create(CeremonySession{ID: "s1", Kind: kind, UserID: alice, SessionData: data}), store.ErrInvalidArgument, kind)
+		}
+		for _, kind := range []Kind{KindRegister, KindElevation, KindRecovery} {
+			assert.ErrorIs(t, s.Create(CeremonySession{ID: "s1", Kind: kind, SessionData: data}), store.ErrInvalidArgument, kind)
+		}
 
 		srcData := &gowebauthn.SessionData{
 			Challenge:            "chal-1",
@@ -34,7 +43,7 @@ func TestSessionStore_LifecycleReplacementAndConsumption(t *testing.T) {
 		}
 		require.NoError(t, s.Create(CeremonySession{
 			ID:          "s1",
-			Kind:        KindLogin,
+			Kind:        KindElevation,
 			UserID:      alice,
 			SessionData: srcData,
 			ExpiresAt:   now.Add(time.Minute),
@@ -56,49 +65,50 @@ func TestSessionStore_LifecycleReplacementAndConsumption(t *testing.T) {
 		assert.Equal(t, []byte("alice-handle"), again.SessionData.UserID)
 	})
 
-	t.Run("atomic per-user kind replacement and concurrent anonymous signups", func(t *testing.T) {
+	t.Run("atomic per-user kind replacement and concurrent anonymous ceremonies", func(t *testing.T) {
 		s := NewSessionStore()
 
 		// Per-user replacement for same (user, kind), keeping other kinds and other users.
 		require.NoError(t, s.Create(CeremonySession{
-			ID: "alice-login-1", Kind: KindLogin, UserID: alice,
+			ID: "alice-elevation-1", Kind: KindElevation, UserID: alice,
 			SessionData: &gowebauthn.SessionData{Challenge: "1"}, ExpiresAt: now.Add(time.Minute),
 		}))
 		require.NoError(t, s.Create(CeremonySession{
-			ID: "alice-elev-1", Kind: KindElevation, UserID: alice,
+			ID: "alice-recovery", Kind: KindRecovery, UserID: alice,
 			SessionData: &gowebauthn.SessionData{Challenge: "e1"}, ExpiresAt: now.Add(time.Minute),
 		}))
 		require.NoError(t, s.Create(CeremonySession{
-			ID: "bob-login-1", Kind: KindLogin, UserID: bob,
+			ID: "bob-elevation-1", Kind: KindElevation, UserID: bob,
 			SessionData: &gowebauthn.SessionData{Challenge: "b1"}, ExpiresAt: now.Add(time.Minute),
 		}))
 		require.NoError(t, s.Create(CeremonySession{
-			ID: "alice-login-2", Kind: KindLogin, UserID: alice,
+			ID: "alice-elevation-2", Kind: KindElevation, UserID: alice,
 			SessionData: &gowebauthn.SessionData{Challenge: "2"}, ExpiresAt: now.Add(time.Minute),
 		}))
 
-		_, ok := s.Get("alice-login-1")
-		assert.False(t, ok, "prior (alice, KindLogin) must be replaced atomically")
-		_, ok = s.Get("alice-login-2")
+		_, ok := s.Get("alice-elevation-1")
+		assert.False(t, ok, "prior (alice, KindElevation) must be replaced atomically")
+		_, ok = s.Get("alice-elevation-2")
 		assert.True(t, ok)
-		_, ok = s.Get("alice-elev-1")
+		_, ok = s.Get("alice-recovery")
 		assert.True(t, ok, "other kinds for same user must survive")
-		_, ok = s.Get("bob-login-1")
+		_, ok = s.Get("bob-elevation-1")
 		assert.True(t, ok, "same kind for another user must survive")
 
-		// Anonymous KindSignup ceremonies coexist.
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "signup-a", Kind: KindSignup,
-			SessionData: &gowebauthn.SessionData{Challenge: "sa"}, ExpiresAt: now.Add(time.Minute),
-		}))
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "signup-b", Kind: KindSignup,
-			SessionData: &gowebauthn.SessionData{Challenge: "sb"}, ExpiresAt: now.Add(time.Minute),
-		}))
-		_, ok = s.Get("signup-a")
-		assert.True(t, ok)
-		_, ok = s.Get("signup-b")
-		assert.True(t, ok)
+		// Anonymous ceremonies of one kind coexist: they can belong to different people.
+		for _, kind := range []Kind{KindSignup, KindLogin} {
+			first, second := kind.String()+"-a", kind.String()+"-b"
+			for _, id := range []string{first, second} {
+				require.NoError(t, s.Create(CeremonySession{
+					ID: id, Kind: kind,
+					SessionData: &gowebauthn.SessionData{Challenge: id}, ExpiresAt: now.Add(time.Minute),
+				}))
+			}
+			_, ok = s.Get(first)
+			assert.True(t, ok, kind)
+			_, ok = s.Get(second)
+			assert.True(t, ok, kind)
+		}
 	})
 
 	t.Run("consume expiry boundary, wrong kind, and token mismatch leave ceremony unconsumed", func(t *testing.T) {
@@ -138,154 +148,71 @@ func TestSessionStore_LifecycleReplacementAndConsumption(t *testing.T) {
 		assert.ErrorIs(t, err, ErrCeremonyInvalid)
 	})
 
-	t.Run("capacity cap lazy eviction and delete expired boundaries", func(t *testing.T) {
-		cur := now
+	t.Run("delete expired boundary", func(t *testing.T) {
 		s := NewSessionStore()
-		s.maxEntries = 2
-		s.now = func() time.Time { return cur }
-
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "c1", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "1"},
-			ExpiresAt: cur.Add(time.Second),
-		}))
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "c2", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "2"},
-			ExpiresAt: cur.Add(time.Hour),
-		}))
-		assert.ErrorIs(t, s.Create(CeremonySession{
-			ID: "c3", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "3"},
-			ExpiresAt: cur.Add(time.Hour),
-		}), errWebAuthnSessionCapacity)
-
-		cur = cur.Add(2 * time.Second)
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "c3", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "3"},
-			ExpiresAt: cur.Add(time.Hour),
-		}))
-		_, ok := s.Get("c1")
+		for id, expiry := range map[string]time.Time{
+			"expired": now.Add(-time.Millisecond), "boundary": now, "live": now.Add(time.Millisecond),
+		} {
+			require.NoError(t, s.Create(CeremonySession{
+				ID: id, Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: id}, ExpiresAt: expiry,
+			}))
+		}
+		assert.EqualValues(t, 1, s.DeleteExpired(now))
+		_, ok := s.Get("expired")
 		assert.False(t, ok)
-		_, ok = s.Get("c3")
+		_, ok = s.Get("boundary")
 		assert.True(t, ok)
-
-		// Strict < boundary on DeleteExpired.
-		s2 := NewSessionStore()
-		require.NoError(t, s2.Create(CeremonySession{ID: "e1", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "1"}, ExpiresAt: now.Add(-time.Millisecond)}))
-		require.NoError(t, s2.Create(CeremonySession{ID: "e2", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "2"}, ExpiresAt: now}))
-		require.NoError(t, s2.Create(CeremonySession{ID: "e3", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "3"}, ExpiresAt: now.Add(time.Millisecond)}))
-		assert.EqualValues(t, 1, s2.DeleteExpired(now))
-		_, ok = s2.Get("e1")
-		assert.False(t, ok)
-		_, ok = s2.Get("e2")
-		assert.True(t, ok)
-		_, ok = s2.Get("e3")
+		_, ok = s.Get("live")
 		assert.True(t, ok)
 	})
+}
 
-	t.Run("out-of-order expiry at capacity", func(t *testing.T) {
-		cur := now
-		s := NewSessionStore()
-		s.maxEntries = 2
-		s.now = func() time.Time { return cur }
-
+// A stranger starts sign-ins and sign-ups without an account. They must not use up the
+// memory of the hub, and they must not stop the ceremonies of other people.
+func TestSessionStore_AnonymousCeremoniesReplaceOnlyTheOldestAnonymousOnes(t *testing.T) {
+	t.Parallel()
+	expiry := time.Date(2030, 5, 1, 12, 5, 0, 0, time.UTC)
+	alice := userid.MustNew("user-alice")
+	s := NewSessionStore()
+	s.maxAnonymous = 3
+	create := func(id string, kind Kind, owner userid.UserID) {
 		require.NoError(t, s.Create(CeremonySession{
-			ID: "c1", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "1"},
-			ExpiresAt: cur.Add(time.Hour),
+			ID: id, Kind: kind, UserID: owner,
+			SessionData: &gowebauthn.SessionData{Challenge: id}, ExpiresAt: expiry,
 		}))
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "c2", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "2"},
-			ExpiresAt: cur.Add(time.Second),
-		}))
+	}
+	stored := func(id string) bool {
+		_, ok := s.Get(id)
+		return ok
+	}
+	create("alice-elevation", KindElevation, alice)
+	create("alice-recovery", KindRecovery, alice)
+	create("sign-in-1", KindLogin, userid.UserID{})
+	create("sign-up-2", KindSignup, userid.UserID{})
+	create("sign-in-3", KindLogin, userid.UserID{})
+	assert.True(t, stored("sign-in-1"), "every place is free until the limit")
 
-		cur = now.Add(time.Second)
-		assert.ErrorIs(t, s.Create(CeremonySession{
-			ID: "c3", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "3"},
-			ExpiresAt: cur.Add(time.Hour),
-		}), errWebAuthnSessionCapacity)
+	create("sign-in-4", KindLogin, userid.UserID{})
+	assert.False(t, stored("sign-in-1"), "the oldest one ends first")
+	assert.True(t, stored("sign-up-2"))
 
-		cur = now.Add(2 * time.Second)
-		require.NoError(t, s.Create(CeremonySession{
-			ID: "c3", Kind: KindSignup, SessionData: &gowebauthn.SessionData{Challenge: "3"},
-			ExpiresAt: cur.Add(time.Hour),
-		}))
-		_, ok := s.Get("c2")
-		assert.False(t, ok)
-		_, ok = s.Get("c1")
-		assert.True(t, ok)
-		_, ok = s.Get("c3")
-		assert.True(t, ok)
-	})
+	// A finished ceremony keeps its place, so its place is the next one to give away.
+	_, err := s.Consume("sign-up-2", KindSignup, "", expiry.Add(-time.Minute))
+	require.NoError(t, err)
+	create("sign-in-5", KindLogin, userid.UserID{})
+	for _, id := range []string{"sign-in-3", "sign-in-4", "sign-in-5"} {
+		assert.True(t, stored(id), id)
+	}
 
-	t.Run("per-user replacement at capacity", func(t *testing.T) {
-		charlie := userid.MustNew("user-charlie")
-
-		t.Run("maxEntries=2", func(t *testing.T) {
-			cur := now
-			s := NewSessionStore()
-			s.maxEntries = 2
-			s.now = func() time.Time { return cur }
-
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "alice-1", Kind: KindLogin, UserID: alice,
-				SessionData: &gowebauthn.SessionData{Challenge: "a1"}, ExpiresAt: cur.Add(time.Hour),
-			}))
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "bob-1", Kind: KindLogin, UserID: bob,
-				SessionData: &gowebauthn.SessionData{Challenge: "b1"}, ExpiresAt: cur.Add(2 * time.Hour),
-			}))
-
-			// Replacing (alice, KindLogin) at capacity must succeed and track the shorter expiry.
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "alice-2", Kind: KindLogin, UserID: alice,
-				SessionData: &gowebauthn.SessionData{Challenge: "a2"}, ExpiresAt: cur.Add(time.Second),
-			}))
-			_, ok := s.Get("alice-1")
-			assert.False(t, ok)
-			_, ok = s.Get("alice-2")
-			assert.True(t, ok)
-
-			cur = cur.Add(2 * time.Second)
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "charlie-1", Kind: KindLogin, UserID: charlie,
-				SessionData: &gowebauthn.SessionData{Challenge: "c1"}, ExpiresAt: cur.Add(time.Hour),
-			}))
-			_, ok = s.Get("alice-2")
-			assert.False(t, ok)
-			_, ok = s.Get("charlie-1")
-			assert.True(t, ok)
-			_, ok = s.Get("bob-1")
-			assert.True(t, ok)
-		})
-
-		t.Run("maxEntries=1", func(t *testing.T) {
-			cur := now
-			s := NewSessionStore()
-			s.maxEntries = 1
-			s.now = func() time.Time { return cur }
-
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "alice-1", Kind: KindLogin, UserID: alice,
-				SessionData: &gowebauthn.SessionData{Challenge: "a1"}, ExpiresAt: cur.Add(time.Hour),
-			}))
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "alice-2", Kind: KindLogin, UserID: alice,
-				SessionData: &gowebauthn.SessionData{Challenge: "a2"}, ExpiresAt: cur.Add(time.Second),
-			}))
-			_, ok := s.Get("alice-1")
-			assert.False(t, ok)
-			_, ok = s.Get("alice-2")
-			assert.True(t, ok)
-
-			cur = cur.Add(2 * time.Second)
-			require.NoError(t, s.Create(CeremonySession{
-				ID: "bob-1", Kind: KindLogin, UserID: bob,
-				SessionData: &gowebauthn.SessionData{Challenge: "b1"}, ExpiresAt: cur.Add(time.Hour),
-			}))
-			_, ok = s.Get("alice-2")
-			assert.False(t, ok)
-			_, ok = s.Get("bob-1")
-			assert.True(t, ok)
-		})
-	})
+	for i := range 100 {
+		create(fmt.Sprintf("flood-%d", i), KindLogin, userid.UserID{})
+	}
+	assert.False(t, stored("flood-96"))
+	for _, id := range []string{"flood-97", "flood-98", "flood-99", "alice-elevation", "alice-recovery"} {
+		assert.True(t, stored(id), id)
+	}
+	assert.Len(t, s.byID, 5, "the flood must leave nothing behind")
+	assert.Len(t, s.anonymous, 3)
 }
 
 func TestSessionStore_DeleteByUserBeforeGeneration(t *testing.T) {
@@ -295,7 +222,7 @@ func TestSessionStore_DeleteByUserBeforeGeneration(t *testing.T) {
 
 	s := NewSessionStore()
 	require.NoError(t, s.Create(CeremonySession{
-		ID: "a-gen1", Kind: KindLogin, UserID: userA, UserAuthGeneration: 1,
+		ID: "a-gen1", Kind: KindRegister, UserID: userA, UserAuthGeneration: 1,
 		SessionData: &gowebauthn.SessionData{Challenge: "a1"}, ExpiresAt: now.Add(time.Minute),
 	}))
 	require.NoError(t, s.Create(CeremonySession{
@@ -303,7 +230,7 @@ func TestSessionStore_DeleteByUserBeforeGeneration(t *testing.T) {
 		SessionData: &gowebauthn.SessionData{Challenge: "a2"}, ExpiresAt: now.Add(time.Minute),
 	}))
 	require.NoError(t, s.Create(CeremonySession{
-		ID: "b-gen1", Kind: KindLogin, UserID: userB, UserAuthGeneration: 1,
+		ID: "b-gen1", Kind: KindRegister, UserID: userB, UserAuthGeneration: 1,
 		SessionData: &gowebauthn.SessionData{Challenge: "b1"}, ExpiresAt: now.Add(time.Minute),
 	}))
 
@@ -331,7 +258,7 @@ func TestSessionStore_ConcurrentCreateAndConsume(t *testing.T) {
 
 	// 16 goroutines racing Consume on a shared session: at most 1 wins.
 	require.NoError(t, s.Create(CeremonySession{
-		ID: "shared", Kind: KindLogin, UserID: alice,
+		ID: "shared", Kind: KindLogin,
 		SessionData: &gowebauthn.SessionData{Challenge: "shared"}, ExpiresAt: now.Add(time.Minute),
 	}))
 

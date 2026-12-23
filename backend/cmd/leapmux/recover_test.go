@@ -1436,4 +1436,6 @@ func TestRecoverCommandsRenderTextFormatting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Regenerated the token pepper.")
 	assert.Contains(t, out, "Restart the Hub to apply the new pepper.")
+	assert.Contains(t, out, "4. Register it again.")
+	assert.NotContains(t, out, "a new registration key", "the user approves the Worker in the browser")
 }

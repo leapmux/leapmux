@@ -380,13 +380,6 @@ describe('docImageSizeErrors', () => {
 
 describe('verifyBuiltSiteArtifacts', () => {
   function createMockConfigReference() {
-    const metrics = Array.from({ length: 22 }, (_, index) => ({
-      name: `leapmux_metric_${index + 1}`,
-      type: 'Counter',
-      labels: [],
-      meaning: `Metric ${index + 1}.`,
-      group: 'HTTP and RPC metrics',
-    }))
     return {
       schema_version: 1,
       source: '/docs/self-hosting/configuration-reference/',
@@ -433,22 +426,7 @@ describe('verifyBuiltSiteArtifacts', () => {
             },
           ],
         },
-        {
-          id: 'prometheus-metrics',
-          title: 'Prometheus metrics',
-          groups: [
-            {
-              id: 'http-and-rpc-metrics',
-              title: 'HTTP and RPC metrics',
-              columns: ['metric'],
-              entries: [
-                { metric: 'leapmux_metric_1' },
-              ],
-            },
-          ],
-        },
       ],
-      metrics,
     }
   }
 
@@ -506,7 +484,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       '### Bind the Hub to loopback',
       '### Configure the proxy',
       '### Set the public URL, secure cookies, and trusted proxies',
-      '### Verify HTTPS, HTTP/2, and `/metrics` protection',
+      '### Verify HTTPS and HTTP/2',
       '### Register and start a Worker through the proxy',
       '',
       '```nginx',
@@ -645,7 +623,7 @@ describe('verifyBuiltSiteArtifacts', () => {
     const dir = createMockPublicDir()
     try {
       writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n{{% steps %}}\n')
-      writeFileSync(join(dir, 'config-reference.json'), JSON.stringify({ schema_version: 1, sections: [], metrics: [] }))
+      writeFileSync(join(dir, 'config-reference.json'), JSON.stringify({ schema_version: 1, sections: [] }))
       writeFileSync(join(dir, 'pagefind/pagefind-ui.js'), '// unused stock UI')
       writeFileSync(join(dir, 'docs/self-hosting/configuration/index.html'), '<meta property="article:section" content="Documentation">')
       writeFileSync(join(dir, 'docs/guides/parallel-agents/index.html'), '<meta property="article:section" content="Documentation">')
@@ -653,7 +631,6 @@ describe('verifyBuiltSiteArtifacts', () => {
       expect(errors).toContain('llms-full.txt: contains unexpanded Hugo shortcode')
       expect(errors).toContain('llms-full.txt: missing core guide heading "# Troubleshooting"')
       expect(errors).toContain('config-reference.json: missing populated section "hub-configuration"')
-      expect(errors).toContain('config-reference.json: found 0 unique leapmux_ metrics (0 total), expected 22')
       expect(errors).toContain('site/public/pagefind/pagefind-ui.js: unused Pagefind stock UI asset should be pruned')
       expect(errors).toContain('docs/self-hosting/configuration/index.html: article:section is "Documentation", expected "Self-Hosting"')
       expect(errors).toContain('docs/guides/parallel-agents/index.html: article:section is "Documentation", expected "Guides"')
@@ -666,7 +643,7 @@ describe('verifyBuiltSiteArtifacts', () => {
   it('rejects mangled nginx variables, broken callouts, raw HTML in Markdown, escaped entities in llms.txt, overlapping _headers, missing SRI, autoplay video, and wrong section JSON-LD', () => {
     const dir = createMockPublicDir()
     try {
-      writeFileSync(join(dir, 'docs/self-hosting/reverse-proxy/index.md'), '# Reverse Proxy\n\n### Bind the Hub to loopback\n### Set the public URL, secure cookies, and trusted proxies\n### Configure the proxy\n### Verify HTTPS, HTTP/2, and `/metrics` protection\n### Register and start a Worker through the proxy\n\nproxy_set_header Upgrade ;\n')
+      writeFileSync(join(dir, 'docs/self-hosting/reverse-proxy/index.md'), '# Reverse Proxy\n\n### Bind the Hub to loopback\n### Set the public URL, secure cookies, and trusted proxies\n### Configure the proxy\n### Verify HTTPS and HTTP/2\n### Register and start a Worker through the proxy\n\nproxy_set_header Upgrade ;\n')
       writeFileSync(join(dir, 'docs/self-hosting/recover/index.md'), '# Recovery\n\n> **Warning:** First paragraph.\n\nThe directory above it.\n')
       writeFileSync(join(dir, 'download/index.md'), '# Download\n<div class="hero"><script>alert(1)</script></div>\n')
       writeFileSync(join(dir, 'llms.txt'), '# LeapMux\n- [Concepts &amp; Topologies](https://leapmux.dev/docs/reference/commands/index.md)\n')
@@ -968,16 +945,16 @@ describe('docs content regression guards', () => {
     ])
   })
 
-  it('verifies shipped reverse-proxy sample configs strip Forwarded and decode HAProxy /metrics', () => {
+  it('verifies shipped reverse-proxy sample configs strip the forwarding headers of the client', () => {
     const dir = resolve(import.meta.dirname, '../site/content/docs/self-hosting/reverse-proxy')
     expect(verifyReverseProxySamples(dir)).toEqual([])
   })
 
-  it('rejects reverse-proxy configs that omit Forwarded stripping, append X-Forwarded-For, or skip HAProxy url_dec', () => {
+  it('rejects reverse-proxy configs that omit Forwarded stripping or append X-Forwarded-For', () => {
     const dir = mkdtempSync(join(tmpdir(), 'leapmux-proxy-test-'))
     try {
       writeFileSync(join(dir, 'nginx.conf'), 'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n')
-      writeFileSync(join(dir, 'haproxy.cfg'), 'option forwardfor\nhttp-request deny deny_status 404 if { path /metrics }\n')
+      writeFileSync(join(dir, 'haproxy.cfg'), 'option forwardfor\n')
       writeFileSync(join(dir, 'apache.conf'), 'RequestHeader set X-Forwarded-Proto "https"\n')
       writeFileSync(join(dir, 'Caddyfile'), 'reverse_proxy 127.0.0.1:4327\n')
       writeFileSync(join(dir, 'traefik-dynamic.yml'), 'http:\n  routers:\n    leapmux:\n      service: leapmux\n')
@@ -986,7 +963,6 @@ describe('docs content regression guards', () => {
       expect(errors).toContain('reverse-proxy/nginx.conf: must set X-Forwarded-For from $remote_addr instead of $proxy_add_x_forwarded_for')
       expect(errors).toContain('reverse-proxy/haproxy.cfg: must strip client-supplied Forwarded header')
       expect(errors).toContain('reverse-proxy/haproxy.cfg: must set X-Forwarded-For from %[src] instead of appending with option forwardfor')
-      expect(errors).toContain('reverse-proxy/haproxy.cfg: must decode percent-encoded paths (path,url_dec /metrics) before denying /metrics')
       expect(errors).toContain('reverse-proxy/apache.conf: must unset client-supplied Forwarded header')
       expect(errors).toContain('reverse-proxy/apache.conf: must unset client-supplied X-Forwarded-For header')
       expect(errors).toContain('reverse-proxy/Caddyfile: must strip client-supplied Forwarded header with header_up -Forwarded')

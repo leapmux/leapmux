@@ -45,8 +45,8 @@ func TestUnixInstallValidatesNativeFieldsBeforeMutation(t *testing.T) {
 		"relative executable": func(spec *LaunchSpec) { spec.Executable = "leapmux" },
 		"invalid identity":    func(spec *LaunchSpec) { spec.InstanceID = "../other" },
 		"missing account":     func(spec *LaunchSpec) { spec.AccountID = "" },
-		"registration argument": func(spec *LaunchSpec) {
-			spec.RuntimeArguments = []string{"--registration-key", "private-fixture-value"}
+		"selection argument": func(spec *LaunchSpec) {
+			spec.RuntimeArguments = []string{"--data-dir", "private-fixture-value"}
 		},
 	} {
 		t.Run(kind, func(t *testing.T) {

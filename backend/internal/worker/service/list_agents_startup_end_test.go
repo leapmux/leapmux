@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -23,7 +24,7 @@ func TestListAgentLineageSkipsGitStatus(t *testing.T) {
 	svc, d, w := setupTestService(t)
 	dir := initRepo(t)
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
-		ID: "child", WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, SpawnedByAgentID: "coordinator",
+		ID: "child", WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, OpenedByAgents: channel.CallingAgents{claudeAgent("coordinator")},
 	}))
 	started, release := installBlockingGit(t)
 	require.NoError(t, os.WriteFile(release, nil, 0o600))

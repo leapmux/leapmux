@@ -92,6 +92,7 @@ At the first use, LeapMux copies its program to the machine. [Add a Machine over
 - A command that takes `--worker` also takes `--worker ssh:gpu-box`.
 - To use the machine in each command, set `LEAPMUX_SSH=gpu-box`, or run `leapmux context use --ssh gpu-box`. A `--worker` in the command wins.
 - In a script, SSH cannot ask you about an unknown host key. Check the key, and save it once: `leapmux ssh trust gpu-box`. With `--yes`, the command does not ask.
+- If your Hub needs a sign-in, LeapMux can ask you to [prove your identity](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) at the first connection of a machine. A script cannot give this proof, so connect the machine once before the script runs.
 
 ### Where the SSH connection starts
 

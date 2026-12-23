@@ -3,7 +3,7 @@ title: "In einem Container ausführen"
 description: "Führen Sie einen LeapMux-Hub oder -Worker mit Docker oder Compose aus: Administrator erstellen, Coding-Agent hinzufügen, Daten behalten, Benutzer wählen."
 type: docs
 weight: 4
-source_blob: 595d65fc3909a202a95414c720f42279ea031bb9
+source_blob: fcf8c4fd1244af2c9c78dc3829f3ccef842c0c2d
 ---
 
 Diese Seite zeigt, wie Sie einen [Hub, einen Worker oder beides](/docs/self-hosting/run-modes/) in einem Container ausführen. Die Images sind öffentlich, für x64 und ARM64: `{{< container-image >}}`.
@@ -127,15 +127,14 @@ Verwenden Sie den Modus `solo` nicht in einem Container. LeapMux nimmt dann nur 
 
 Ein Worker verbindet sich mit Ihrem Hub. Sein Container veröffentlicht daher keinen Port.
 
-1. Klicken Sie in LeapMux im Abschnitt **Workers** auf **+**. Lassen Sie den Dialog geöffnet, weil er den Registrierungsschlüssel enthält.
-2. Registrieren Sie den Worker in einem temporären Container. Kopieren Sie die Adresse und den Schlüssel aus dem Dialog:
+1. Registrieren Sie den Worker in einem temporären Container:
 
    ```bash
    docker run --rm -v leapmux-worker:/home/leapmux my-leapmux \
-     leapmux daemon worker register --hub https://hub.example.com \
-     --registration-key <key> --name docker-1
+     leapmux daemon worker register --hub https://hub.example.com --name docker-1
    ```
 
+2. Öffnen Sie die Adresse, die der Befehl ausgibt, und klicken Sie auf **Approve**.
 3. Starten Sie den Worker mit demselben Volume:
 
    ```bash

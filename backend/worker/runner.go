@@ -80,6 +80,10 @@ type RunConfig struct {
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
+	// RefuseWorkerCalls refuses the calls of the agents and terminals that run on
+	// the owner's other Workers (accept_worker_calls: false). It is the value at the
+	// start; see OnWorkerCallsHandler.
+	RefuseWorkerCalls bool
 	// SshAuthBroker, when non-nil, supplies Desktop interactive SSH sign-in
 	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
 	// keyring credentials. Nil on headless/remote Workers.
@@ -131,6 +135,11 @@ type RunConfig struct {
 	// the wired Worker service before OnReady runs. In-process launchers use it
 	// to check whether quitting or switching mode would stop local work.
 	OnBusyWorkInspector func(busywork.Inspector)
+	// OnWorkerCallsHandler, when non-nil, receives a callback before OnReady runs.
+	// The callback replaces RefuseWorkerCalls while the Worker runs, and a refusal
+	// also ends the channels that the other Workers hold open. The callback does not
+	// wait for the Hub. A call after Run returned finds no channel to end.
+	OnWorkerCallsHandler func(func(refuse bool))
 	// SetupAccount optionally overrides OS account discovery for developer tools
 	// (used by tests to isolate startup refresh from the real host $HOME).
 	SetupAccount func(context.Context) (devtools.Account, error)
@@ -373,6 +382,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
+		RefuseWorkerCalls:       cfg.RefuseWorkerCalls,
 		SshAuthBroker:           cfg.SshAuthBroker,
 		Browser:                 cfg.Browser,
 		HubBridgeDial:           cfg.HubBridgeDial,
@@ -429,6 +439,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 			defer cancelLinked()
 			return wiring.Service.InspectBusyWork(linkedCtx)
 		})
+	}
+
+	if cfg.OnWorkerCallsHandler != nil {
+		cfg.OnWorkerCallsHandler(wiring.Service.Channels.SetRefuseRelays)
 	}
 
 	if cfg.OnDisplayNameHandler != nil {

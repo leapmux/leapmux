@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
@@ -554,7 +555,7 @@ func zcodeReadOSSourceMarker(absCredentialsPath string) (bool, error) {
 		return false, nil
 	}
 	sourcePath := filepath.Join(filepath.Dir(absCredentialsPath), zcodeCredentialSourceFile)
-	f, err := os.Open(sourcePath)
+	f, _, err := regularfile.Open(sourcePath)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -573,24 +574,17 @@ func zcodeReadOSSourceMarker(absCredentialsPath string) (bool, error) {
 }
 
 func zcodeReadSecretFile(path string, requirePrivate bool) (string, bool, error) {
-	info, err := os.Stat(path)
+	f, info, err := regularfile.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, err
 	}
-	if !info.Mode().IsRegular() {
-		return "", false, errors.New("credential secret path is not a regular file")
-	}
+	defer func() { _ = f.Close() }()
 	if requirePrivate && runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		return "", false, errors.New("credential secret file has unsafe permissions")
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, zcodeCredentialSecretMaxBytes+1))
 	if err != nil {
 		return "", false, err

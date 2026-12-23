@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/sections"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/usernames"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
@@ -97,9 +98,8 @@ func (p createUserTxParams) clock() time.Time {
 //
 // Every atomic account-row invariant belongs HERE, not in one caller. A rule
 // that a caller applies is a rule the next flavor omits: the admin
-// pending-email promotion and the competing-pending-email clear both lived
-// in CreateUser, and the OAuth and passkey sign-ups that call this routine
-// directly went past both.
+// pending-email promotion lived in CreateUser, and the OAuth and passkey
+// sign-ups that call this routine directly went past it.
 func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams) (*store.User, string, error) {
 	// An admin never waits behind a pending verification row: the address
 	// moves to the email column instead, which is what /setup already does
@@ -179,10 +179,6 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 				return fmt.Errorf("set pending email: %w", err)
 			}
 		}
-		// The account claimed this address, so no other user may keep it as
-		// a pending verification target. Inside the transaction, so the
-		// claim and the clear commit together.
-		ClearCompetingPendingEmails(ctx, tx, opt.email, userID)
 		u, err := tx.Users().GetByID(ctx, userID)
 		if err != nil {
 			return err
@@ -205,8 +201,8 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 // missing for pre-existing users (idempotently under
 // idx_workspace_sections_user_default_type), staying a pure read once present.
 func CreateUser(ctx context.Context, st store.Store, p CreateUserParams) (*store.User, error) {
-	// The admin pending-email promotion and the competing-pending-email
-	// clear both live in createUserInTx, so every sign-up flavor gets them.
+	// The admin pending-email promotion lives in createUserInTx, so every sign-up
+	// flavor gets it.
 	user, _, err := createUserInTx(ctx, st, createUserTxParams{
 		username:              p.Username,
 		displayName:           p.DisplayName,
@@ -222,28 +218,17 @@ func CreateUser(ctx context.Context, st store.Store, p CreateUserParams) (*store
 	return user, nil
 }
 
-// SetEmailAndClearCompeting updates a user's email and clears competing
-// pending_email entries from other users. Use this instead of calling
-// UpdateUserEmail + ClearCompetingPendingEmails separately.
-func SetEmailAndClearCompeting(ctx context.Context, st store.Store, userID, email string, verified bool) error {
-	if err := st.Users().UpdateEmail(ctx, store.UpdateUserEmailParams{
-		ID:            userID,
-		Email:         email,
-		EmailVerified: verified,
-	}); err != nil {
-		return err
-	}
-	ClearCompetingPendingEmails(ctx, st, email, userID)
-	return nil
-}
-
 // CheckEmailAvailable checks that no other user has the given email in their
-// verified email column. An empty email always passes. Use excludeUserID
-// to skip the current user (for email changes).
+// email column. An empty email always passes. Use excludeUserID to skip the
+// current user (for email changes).
 //
-// Multiple users may have the same pending_email concurrently — this checks
-// only the verified email column. When a user promotes their
-// pending_email, promotePendingEmail clears competing pending_email entries.
+// It guards a write into users.email, and nothing else. A pending address must
+// never report a conflict, because the person who entered it did not prove that
+// it is theirs: a refusal would tell them that somebody with this address has an
+// account. mintPendingEmailVerification states the rule for such an address.
+//
+// Multiple users may have the same pending_email concurrently, and each one keeps
+// it when another user promotes it: see promotePendingEmail.
 func CheckEmailAvailable(ctx context.Context, st store.Store, email, excludeUserID string) error {
 	if email == "" {
 		return nil
@@ -271,6 +256,17 @@ func CheckUsernameAvailable(ctx context.Context, st store.Store, username string
 	}
 	if taken {
 		return &FieldTakenError{Field: "username", Value: username}
+	}
+	return nil
+}
+
+// refuseReservedUsername refuses a name that nobody may claim by themselves, in a
+// sign-up or in a rename. mayTakeAdmin admits `admin`: for the first administrator at
+// setup, and for an administrator who takes a new name.
+// usernames.IsReservedForSignup states the rules and their reasons.
+func refuseReservedUsername(username string, mayTakeAdmin bool) error {
+	if usernames.IsReservedForSignup(username, mayTakeAdmin) {
+		return connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", username)
 	}
 	return nil
 }
@@ -388,9 +384,9 @@ func verifyPendingEmailToken(ctx context.Context, st store.Store, userID, submit
 }
 
 // promotePendingEmail moves pending_email to email with email_verified=true.
-// It checks that no other user claimed the verified email, then clears
-// any other users' pending_email with the same value so they do not attempt
-// to verify a now-taken address.
+// It checks that no other user claimed the verified email. Another account can keep
+// the same pending address: a clear would tell its owner that the address now has an
+// account.
 func promotePendingEmail(ctx context.Context, st store.Store, userID, email string) error {
 	if err := CheckEmailAvailable(ctx, st, email, userID); err != nil {
 		return fmt.Errorf("email was claimed by another user: %w", err)
@@ -398,21 +394,7 @@ func promotePendingEmail(ctx context.Context, st store.Store, userID, email stri
 	if err := st.Users().PromotePendingEmail(ctx, userID); err != nil {
 		return fmt.Errorf("promote pending email: %w", err)
 	}
-	ClearCompetingPendingEmails(ctx, st, email, userID)
 	return nil
-}
-
-// ClearCompetingPendingEmails clears pending_email from all other users who
-// have the same value. Call this whenever an email address is claimed — either
-// by promotion or by direct assignment to the email column.
-func ClearCompetingPendingEmails(ctx context.Context, st store.Store, email, ownerUserID string) {
-	if email == "" {
-		return
-	}
-	_ = st.Users().ClearCompetingPendingEmails(ctx, store.ClearCompetingPendingEmailsParams{
-		PendingEmail: email,
-		ExcludeID:    ownerUserID,
-	})
 }
 
 // issuePendingEmailVerification stores a fresh pending_email row and
@@ -428,7 +410,8 @@ func ClearCompetingPendingEmails(ctx context.Context, st store.Store, email, own
 // the window behind, so the retry loop a failure invites still waits out
 // one short window.
 //
-// Returns (sent, nextResend, err): err signals a check or storage failure;
+// Returns (sent, nextResend, err): err signals the resend cooldown or a storage
+// failure;
 // sent=false means the mail send failed. nextResend is the deadline the
 // mint gate enforces, non-nil in BOTH outcomes -- the mint's own
 // unblocked_at after a successful send, and the failure window the clear
@@ -441,8 +424,8 @@ func ClearCompetingPendingEmails(ctx context.Context, st store.Store, email, own
 // account must verify -- a sign-up that requires verification leaves
 // users.email empty, so deleting the whole row leaves
 // ResendVerificationEmail with nothing to re-send to and the account
-// permanently unverifiable. Email-change callers that surface the failure
-// to the user inline can use issuePendingEmailVerificationOrFail instead.
+// permanently unverifiable. RequestEmailChange calls the two halves itself,
+// because it mints inside a transaction.
 func issuePendingEmailVerification(ctx context.Context, st store.Store, sender mail.Sender, renderer mail.Renderer, userID, email string, now func() time.Time, failureCooldown time.Duration) (bool, *time.Time, error) {
 	storedCode, blockedUntil, err := mintPendingEmailVerification(ctx, st, userID, email, now())
 	if err != nil {
@@ -476,10 +459,17 @@ type pendingEmailDelivery struct {
 	now             func() time.Time
 }
 
-// mintPendingEmailVerification performs the two STORE steps and nothing
-// else, and returns the code it minted together with the blocked-until
-// deadline the mint armed, so callers report the same deadline the gate
-// compares.
+// mintPendingEmailVerification performs the STORE step and nothing else, and
+// returns the code it minted together with the blocked-until deadline the mint
+// armed, so callers report the same deadline the gate compares.
+//
+// It does NOT ask whether another account owns the address, and no caller may ask
+// on its behalf: the answer would tell the caller who has an account. A taken
+// address gets a row with a code like any other, because a row without a code
+// makes VerifyEmail give a different answer. That code never leaves the hub:
+// verificationMessage alone decides which email goes out, and it sends the owner
+// of the address a notice in place of the code. promotePendingEmail still refuses
+// the address.
 //
 // Split from the send so a caller that needs the mint INSIDE a transaction
 // can take one. RequestEmailChange does: it moves the account's recovery
@@ -493,9 +483,6 @@ type pendingEmailDelivery struct {
 // so an unconditional mint sends a message per request to any address the
 // caller specifies.
 func mintPendingEmailVerification(ctx context.Context, st store.Store, userID, email string, now time.Time) (string, time.Time, error) {
-	if err := CheckEmailAvailable(ctx, st, email, userID); err != nil {
-		return "", time.Time{}, err
-	}
 	storedCode := verifycode.Generate()
 	blockedUntil := mintUnblockedAt(now)
 	expiresAt := now.UTC().Add(pendingEmailExpiry)
@@ -537,7 +524,7 @@ func mintPendingEmailVerification(ctx context.Context, st store.Store, userID, e
 // commits, so the repair is its own write on the failure path rather than a
 // rollback of a mint the caller may want to keep.
 func deliverPendingEmailVerification(ctx context.Context, st store.Store, sender mail.Sender, renderer mail.Renderer, d pendingEmailDelivery) (bool, *time.Time) {
-	if err := sender.Send(ctx, renderer.VerificationEmail(d.email, d.code, pendingEmailExpiry)); err != nil {
+	if err := sender.Send(ctx, verificationMessage(ctx, st, renderer, d.userID, d.email, d.code)); err != nil {
 		now := d.now()
 		blockedUntil := failedSendUnblockedAt(now, d.failureCooldown)
 		if clearErr := clearUndeliveredVerificationCode(ctx, st, d.userID, blockedUntil, now); clearErr != nil {
@@ -582,4 +569,21 @@ func clearUndeliveredVerificationCode(ctx context.Context, st store.Store, userI
 		UnblockedAt: blockedUntil,
 		Now:         now,
 	})
+}
+
+// verificationMessage is the email for a pending address of the account userID: its
+// verification code, or a notice when another account owns the address. The notice
+// carries no code, because no code can confirm the address of another account.
+//
+// A failed lookup sends the code. The unique index still refuses the address when
+// the user enters it.
+func verificationMessage(ctx context.Context, st store.Store, renderer mail.Renderer, userID, email, code string) mail.Message {
+	taken, err := st.Users().ExistsByEmail(ctx, email, userID)
+	if err != nil {
+		slog.WarnContext(ctx, "could not check whether another account owns a pending address", "user_id", userID, "error", err)
+	}
+	if taken {
+		return renderer.EmailAlreadyRegistered(email)
+	}
+	return renderer.VerificationEmail(email, code, pendingEmailExpiry)
 }

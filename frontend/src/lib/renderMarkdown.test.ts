@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
 import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { raiseStackOverflowFor } from '~/test-support/markdownParseOverflow'
+import { storageAccountId } from './browserStorage'
 import { plainMarkdownProcessor } from './markdownProcessor'
 import { collectRenderedMarkdownHtml, plainRenderedMarkdown } from './markdownSegments'
-import { _resetArtifactStoreForTest, getArtifact } from './renderArtifactStore'
+import { _resetArtifactStoreForTest, getArtifact, setArtifactOwner } from './renderArtifactStore'
 import { _getMarkdownCacheSize, _resetMarkdownCache, markdownArtifactNs, requestMarkdownDocument } from './renderMarkdown'
 import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
 import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
@@ -200,11 +201,12 @@ describe('renderMarkdown cache and gfm', () => {
 })
 
 describe('renderMarkdown rich document persistence', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     _resetMarkdownCache()
     _resetSyntaxStyleClassesForTest()
     vi.stubGlobal('indexedDB', new IDBFactory())
     _resetArtifactStoreForTest()
+    await setArtifactOwner(storageAccountId())
   })
 
   afterEach(() => {
@@ -244,7 +246,7 @@ describe('renderMarkdown rich document persistence', () => {
     expect(usedClasses.size).toBeGreaterThan(0)
 
     await vi.waitFor(async () => {
-      const stored = await getArtifact(markdownArtifactNs(), text) as { d: unknown, s: Record<string, string> } | undefined
+      const stored = await getArtifact(markdownArtifactNs()!, text) as { d: unknown, s: Record<string, string> } | undefined
       expect(stored?.d).toEqual(doc)
       for (const cls of usedClasses)
         expect(stored?.s[cls]).toBeTypeOf('string')
@@ -297,7 +299,7 @@ describe('renderMarkdown rich document persistence', () => {
 
     await vi.waitFor(async () => {
       for (let i = 0; i < combos.length; i++) {
-        const stored = await getArtifact(markdownArtifactNs(combos[i]!.suffix), body) as { d: unknown } | undefined
+        const stored = await getArtifact(markdownArtifactNs(combos[i]!.suffix)!, body) as { d: unknown } | undefined
         expect(stored?.d).toEqual(expectedDocs[i])
       }
     })

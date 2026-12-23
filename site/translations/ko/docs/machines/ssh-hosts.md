@@ -3,7 +3,7 @@ title: "SSH로 컴퓨터 추가하기"
 description: "ssh로 접속할 수 있는 Linux 또는 Mac 컴퓨터에서 에이전트와 터미널을 실행합니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로 미리 설치할 것이 없습니다."
 type: docs
 weight: 3
-source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
+source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
 ---
 
 `ssh`로 접속할 수 있는 컴퓨터를 연결하고, 그곳에서 에이전트와 터미널을 실행하는 방법입니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로, 미리 LeapMux를 설치할 필요가 없습니다.
@@ -43,7 +43,7 @@ LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사
 
 ### 연결하기 {#connect}
 
-**Save & Connect**를 클릭하세요. LeapMux가 자신의 프로그램을 그 컴퓨터에 복사하고 시작합니다. **Workers**에 그 컴퓨터가 초록색 점, **SSH** 배지와 함께 나타납니다.
+**Save & Connect**를 클릭하세요. LeapMux가 먼저 [본인 확인](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 요청할 수 있습니다. 그런 다음 LeapMux가 자신의 프로그램을 그 컴퓨터에 복사하고 시작합니다. **Workers**에 그 컴퓨터가 초록색 점, **SSH** 배지와 함께 나타납니다.
 
 ### 새 컴퓨터에서 에이전트 열기 {#open-an-agent-there}
 

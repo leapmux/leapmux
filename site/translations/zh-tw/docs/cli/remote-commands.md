@@ -3,7 +3,7 @@ title: "在另一台機器上執行命令"
 description: "在另一台機器上執行程式並取得輸出與結束代碼、與該機器互相複製檔案，以及使用只能透過 SSH 連線的機器。"
 type: docs
 weight: 4
-source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
+source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
 ---
 
 您可以從單一 shell 在每台機器上執行程式。本頁的命令不需要開放連接埠，也不需要登入另一台機器，因為這些命令使用與應用程式相同的加密連線。為您執行代理程式的機器稱為 Worker。
@@ -85,6 +85,7 @@ leapmux file list /srv/app --ssh gpu-box
 - 接受 `--worker` 的命令也接受 `--worker ssh:gpu-box`。
 - 若要在每個命令中使用該機器，請設定 `LEAPMUX_SSH=gpu-box`，或執行 `leapmux context use --ssh gpu-box`。命令中的 `--worker` 優先。
 - 在指令碼中，SSH 無法詢問您如何處理未知的主機金鑰。請檢查金鑰，並儲存一次：`leapmux ssh trust gpu-box`。使用 `--yes` 時，命令不會詢問。
+- 如果您的 Hub 需要登入，在第一次連線至某台機器時，LeapMux 可能會要求您[證明身分](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。指令碼無法證明身分，因此請在執行指令碼之前，先連線至該機器一次。
 
 ### SSH 連線的起點 {#where-the-ssh-connection-starts}
 

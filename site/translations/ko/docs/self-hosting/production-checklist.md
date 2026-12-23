@@ -3,7 +3,7 @@ title: "운영 환경 점검 목록"
 description: "팀이 LeapMux Hub를 쓰기 전에 계정, 데이터베이스, 관리자, HTTPS, 로그인, Worker, 백업, 모니터링을 점검하세요."
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 다른 사람이 Hub를 쓰기 전에 이 목록을 점검하세요. 각 항목은 갖춰야 할 조건을 설명하고, 자세한 내용이 있는 페이지로 연결합니다.
@@ -41,7 +41,7 @@ Worker를 포함해 모두가 프록시에 연결합니다. Worker에는 열린 
 
 ## HTTPS {#https}
 
-- [ ] **프록시:** Hub에는 HTTPS를 쓰는 전용 호스트 이름이 있고, 프록시는 `/metrics`를 차단합니다. [리버스 프록시](/docs/self-hosting/reverse-proxy/)를 참고하세요. (가이드에 있음)
+- [ ] **프록시:** Hub에는 HTTPS를 쓰는 전용 호스트 이름이 있습니다. [리버스 프록시](/docs/self-hosting/reverse-proxy/)를 참고하세요. (가이드에 있음)
 - [ ] **Hub의 설정:** **Public base URL**, **Secure cookies**, **Trusted reverse proxies**를 [이 순서대로](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies) 설정했습니다. 마지막 설정이 없으면 Hub에는 모든 사용자의 주소가 프록시의 주소로 보이므로, 한 사람이 비밀번호를 여러 번 틀리면 모두가 로그인하지 못할 수 있습니다. (가이드에 있음)
 
 ## 사용자 {#people}
@@ -57,10 +57,6 @@ Worker를 포함해 모두가 프록시에 연결합니다. Worker에는 열린 
 
 - [ ] **백업:** 정기 작업이 데이터베이스와 `encryption.key`를 함께 복사하고, 사본을 암호화해 다른 컴퓨터에 저장합니다. 시험 삼아 사본 하나를 복원해 보았습니다. 에이전트와 나눈 대화는 Hub에 없으므로 Worker도 백업하세요. [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/)를 참고하세요.
 - [ ] **가동 상태:** 모니터링 도구가 [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints)에 요청을 보내고, 응답이 `200`이 아니면 알려 줍니다. [LeapMux는 비정상 종료된 서비스를 다시 시작하지 않으므로](/docs/self-hosting/services/#after-a-crash) 이 모니터링이 필요합니다.
-- [ ] **메트릭:** Prometheus가 서버에서 `http://127.0.0.1:4327/metrics`를 읽습니다. 다음 메트릭을 먼저 살펴보세요.
-  - `leapmux_active_workers`: 연결된 Worker의 수
-  - `leapmux_connections_refused_total`: Hub가 거부한 연결의 수(예: 사용자가 한도에 도달한 경우)
-  - `leapmux_sendq_pool_overcommits_total`: 꾸준히 증가하면 [느린 연결을 위한 메모리](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)가 너무 작다는 뜻입니다.
 - [ ] **로그:** Hub는 이번 실행과 그 이전 10회 실행의 로그를 [실행 한 번마다 최대 12 MiB](/docs/self-hosting/services/#check-status-and-logs)까지 보관합니다. 더 필요하면 다른 시스템에 로그를 수집하세요.
 
 ## 결과 확인하기 {#test-the-result}
@@ -69,15 +65,14 @@ Worker를 포함해 모두가 프록시에 연결합니다. Worker에는 열린 
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-첫 번째 명령은 `ok`를 출력합니다. 두 번째 명령은 `404` 또는 `403`을 출력합니다. 마지막 명령은 메시지가 Worker까지 갔다가 돌아오는 데 걸리는 시간을 출력합니다.
+첫 번째 명령은 `ok`를 출력합니다. 마지막 명령은 메시지가 Worker까지 갔다가 돌아오는 데 걸리는 시간을 출력합니다.
 
 ## 관련 문서 {#related}
 
 - [서비스와 컨테이너 문제 해결하기](/docs/troubleshooting/services-and-containers/): Hub가 시작되지 않거나 Hub에 접속할 수 없는 경우
 - [컨테이너에서 실행하기](/docs/self-hosting/containers/): 같은 Hub를 Docker나 Compose로 실행하기
-- [설정 참조](/docs/self-hosting/configuration-reference/): 모든 키, 상태 확인 엔드포인트, 메트릭
+- [설정 참조](/docs/self-hosting/configuration-reference/): 모든 키와 상태 확인 엔드포인트

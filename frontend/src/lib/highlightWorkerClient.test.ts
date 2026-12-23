@@ -5,6 +5,12 @@ import { syntaxStyleClassName } from './syntaxStyleClass'
 
 async function importClient() {
   vi.resetModules()
+  // The fresh module graph has no account, and the store keeps nothing without one
+  // that owns it.
+  const { setStorageAccountForTests, storageAccountId } = await import('./browserStorage')
+  const { setArtifactOwner } = await import('./renderArtifactStore')
+  setStorageAccountForTests('user-1')
+  await setArtifactOwner(storageAccountId())
   return await import('./highlightWorkerClient')
 }
 
@@ -212,7 +218,7 @@ describe('highlightWorkerClient', () => {
       const store = await import('./renderArtifactStore')
       const { makeKey } = await import('./tokenCache')
       await store.putArtifact(
-        tokenArtifactNs(),
+        tokenArtifactNs()!,
         makeKey('bash', 'echo persisted'),
         {
           styles: [
@@ -251,7 +257,7 @@ describe('highlightWorkerClient', () => {
       const store = await import('./renderArtifactStore')
       const { makeKey } = await import('./tokenCache')
       await store.putArtifact(
-        tokenArtifactNs(),
+        tokenArtifactNs()!,
         makeKey('bash', 'echo fallback'),
         {
           styles: [],
@@ -311,7 +317,7 @@ describe('highlightWorkerClient', () => {
       ])
 
       await vi.waitFor(async () => {
-        await expect(store.getArtifact(tokenArtifactNs(), makeKey('bash', 'echo save-me')))
+        await expect(store.getArtifact(tokenArtifactNs()!, makeKey('bash', 'echo save-me')))
           .resolves
           .toEqual(wire)
       })
@@ -431,10 +437,10 @@ describe('highlightWorkerClient', () => {
         answerPlain(worker, 1)
         await persisted
         await vi.waitFor(async () => {
-          await expect(store.getArtifact(tokenArtifactNs(), makeKey('bash', 'echo save-me'))).resolves.toBeDefined()
+          await expect(store.getArtifact(tokenArtifactNs()!, makeKey('bash', 'echo save-me'))).resolves.toBeDefined()
         })
 
-        await expect(store.getArtifact(tokenArtifactNs(), makeKey('bash', 'echo skip-store'))).resolves.toBeUndefined()
+        await expect(store.getArtifact(tokenArtifactNs()!, makeKey('bash', 'echo skip-store'))).resolves.toBeUndefined()
       }
       finally {
         vi.unstubAllGlobals()

@@ -144,7 +144,7 @@ func TestStartInitiatorHandshakeFinishesWithTheSelectedMode(t *testing.T) {
 	client, err := state.Finish(reply)
 	require.NoError(t, err)
 	defer client.Zero()
-	ciphertext, err := client.Encrypt(nil, []byte("ping"))
+	ciphertext, err := client.Encrypt(nil, nil, []byte("ping"))
 	require.NoError(t, err)
 	plaintext, err := worker.Decrypt(nil, ciphertext)
 	require.NoError(t, err)
@@ -3307,7 +3307,7 @@ func TestCallRequestSendsTheWholeRequest(t *testing.T) {
 	want := &leapmuxv1.InnerRpcRequest{
 		Method:  leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
 		Payload: []byte("payload"),
-		Source:  &leapmuxv1.CallSource{TabId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+		Source:  &leapmuxv1.CallSource{TabId: "agent-on-A", Agents: []*leapmuxv1.CallingAgent{{AgentId: "agent-on-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}}},
 	}
 	called := make(chan *leapmuxv1.InnerRpcResponse, 1)
 	go func() {
@@ -3349,15 +3349,15 @@ func TestRecvLoopClosesOnAChangedEnvelope(t *testing.T) {
 	}()
 	requestFrame, err := channelwire.ReadChannelMessage(ctx, peerWS)
 	require.NoError(t, err)
-	_, err = channelwire.OpenChannelMessage(peer, requestFrame)
+	correlationID, _, err := channelwire.OpenChannelMessage(peer, requestFrame)
 	require.NoError(t, err)
 	plaintext, err := proto.Marshal(&leapmuxv1.InnerMessage{Kind: &leapmuxv1.InnerMessage_Response{
 		Response: channelwire.NewPayloadResponse([]byte("response")),
 	}})
 	require.NoError(t, err)
-	responseFrame, err := channelwire.SealChannelMessage(peer, ch.channelID, requestFrame.GetCorrelationId(), leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, plaintext)
+	responseFrame, err := channelwire.SealChannelMessage(peer, ch.channelID, correlationID, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, plaintext)
 	require.NoError(t, err)
-	responseFrame.CorrelationId++
+	responseFrame.Flags = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
 	require.NoError(t, channelwire.WriteChannelMessage(context.Background(), peerWS, responseFrame))
 	select {
 	case err := <-callResult:

@@ -9,14 +9,13 @@ import (
 
 // ReconcileNudger tells a worker to reconcile tab deletion and workspace
 // archive state now, over the Connect stream it already holds. It implements
-// crdt.ReconcileNudger.
+// layout.ReconcileNudger.
 //
-// Why this exists: closing a tab is a CRDT op, and the worker learns of it
-// either through the E2EE close RPC or -- when that never arrives -- through its
-// reconciler, which otherwise runs hourly and is triggered only by the worker's
-// own reconnect handshake. That leaves a close whose RPC failed against a
-// still-connected worker, and any CRDT-only close (a peer client, `leapmux
-// remote tab close`), converging up to an hour later, with the agent subprocess
+// Why this exists: a layout command closes a tab at the Hub, and the worker learns
+// of it either through the E2EE close RPC or -- when that never arrives -- through
+// its reconciler, which otherwise runs hourly and is triggered only by the worker's
+// own reconnect handshake. Without the nudge, a close whose RPC failed against a
+// still-connected worker converges up to an hour later, with the agent subprocess
 // still running the whole time.
 type ReconcileNudger struct {
 	workers *workermgr.Manager
@@ -37,11 +36,11 @@ func NewReconcileNudger(workers *workermgr.Manager, logger *slog.Logger) *Reconc
 // own tick or reconnect still converges it.
 //
 // Uses ConnForTrustedPath, not ConnForUser: workerID never comes from the
-// request. The CRDT commit path takes it from the projection of the batch's own
+// request. The layout engine takes it from the row of a tab that it closed for its
 // owner, and WorkspaceService.MoveWorkspace takes it from a tab row that the
 // store read for the caller. So there is no user-supplied id to authorize, and
 // a swallowed send error leaks no liveness. The signature carries no principal
-// for the same reason -- see crdt.ReconcileNudger.
+// for the same reason.
 func (n *ReconcileNudger) NudgeReconcile(workerID string) {
 	if n == nil || n.workers == nil || workerID == "" {
 		return

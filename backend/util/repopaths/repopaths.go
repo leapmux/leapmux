@@ -18,6 +18,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
@@ -92,7 +93,7 @@ func findGitLocation(dir string) (gitLocation, bool) {
 }
 
 func parseGitDirFile(toplevel, gitFilePath string) (string, bool) {
-	raw, err := os.ReadFile(gitFilePath)
+	raw, err := regularfile.Read(gitFilePath, regularfile.ConfigLimit)
 	if err != nil {
 		return "", false
 	}
@@ -138,7 +139,7 @@ func GitInfoExcludePath(dir string) (string, bool) {
 func gitInfoExcludePathForLocation(loc gitLocation) (string, bool) {
 	excludeRoot := loc.gitDir
 	commonDirFile := filepath.Join(loc.gitDir, "commondir")
-	raw, err := os.ReadFile(commonDirFile)
+	raw, err := regularfile.Read(commonDirFile, regularfile.ConfigLimit)
 	if err == nil {
 		common := strings.TrimSpace(string(raw))
 		if common != "" {
@@ -263,7 +264,7 @@ func ensureExcludedAt(excludePath string) error {
 			mode = perm
 		}
 		var readErr error
-		existing, readErr = os.ReadFile(targetPath)
+		existing, readErr = regularfile.Read(targetPath, regularfile.ConfigLimit)
 		if readErr != nil {
 			return fmt.Errorf("read git exclude file %s: %w", targetPath, readErr)
 		}

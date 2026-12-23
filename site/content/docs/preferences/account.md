@@ -23,15 +23,17 @@ In solo mode, **Preferences → Account** shows only **Password** and **Sessions
 
 ## Sign in
 
-{{< screenshot src="login-page" alt="The sign-in page with the Username field, the choice between Password and Passkey, the Password field, and the sign-in button" caption="The sign-in page of a Hub." >}}
+{{< screenshot src="login-page" alt="The sign-in page with the choice between Password and Passkey, the Username field, the Password field, and the sign-in button" caption="The sign-in page of a Hub." >}}
 
 1. Open the address of your Hub.
-2. Enter your username, and choose **Password** or **Passkey**. When your Hub offers a provider, such as GitHub or Google, you can use its button at the top instead.
-3. Click **Sign In**, or **Sign In with Passkey**.
+2. Choose **Password** or **Passkey**. When your Hub offers a provider, such as GitHub or Google, you can use its button at the top instead.
+3. With a password, enter your username and your password, and click **Sign In**. With a passkey, click **Sign In with Passkey**, and choose the passkey in your browser. You need no username for this, because a passkey belongs to one account.
 
 In LeapMux Desktop, click **Sign In with Your Browser**. Your web browser opens for the sign-in, and then you return to the app.
 
-You stay signed in as long as you use LeapMux at least once in 7 days. The administrator of the Hub can change this time. To sign out, open the **Menu** button (☰) and choose **Log Out**. You can also [sign out another device](#sign-out-another-device).
+You stay signed in as long as you use LeapMux at least once in 7 days. The administrator of the Hub can change this time. You can also [sign out another device](#sign-out-another-device).
+
+To sign out, open the **Menu** button (☰) and choose **Log Out…**. LeapMux asks whether to [delete your data from this browser](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) too, which is useful on a shared computer. An unsent message exists only in this browser, so the deletion loses it.
 
 ### Create an account
 
@@ -54,6 +56,8 @@ A passkey lets you sign in with your fingerprint, your face, or a security key i
 2. Under **Passkeys**, click **Add Passkey**.
 3. Give the passkey a name, such as `Work laptop`, and click **Continue**.
 4. Follow the steps of your browser. The new passkey then appears in the list.
+
+When you sign in, your browser shows the username beside each passkey. If it does not offer your passkey, see [My browser does not offer my passkey](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey).
 
 Passkeys work only in a web browser, and only when the address of the Hub has a name and uses HTTPS. An address such as `https://192.168.1.20` cannot use passkeys. `http://localhost` can. In LeapMux Desktop, click **Open in Browser** to continue in your browser.
 
@@ -155,7 +159,7 @@ When your email address is confirmed, the Hub sends you an email each time an ap
 Do you not use an app any more? Open Preferences → Apps and click Disconnect. Its access ends immediately on every machine.
 {{< /tip-of-the-day >}}
 
-Open **Preferences → Apps**. **Connected apps** shows each app, and below it the machines where the app runs. For each machine you see the permissions and the last use.
+Open **Preferences → Apps**. **Connected apps** shows each app, and below it the machines where the app runs. For each machine you see a name, the permissions, the last use, and the date when you added it. The `leapmux` command uses the operating system as the name, unless you ran `leapmux auth login` with `--device-name`. When two machines have the same name, the dates tell them apart.
 
 - **Revoke** ends the access from one machine. The app keeps working on your other machines.
 - **Disconnect** ends the access of the app from every machine.

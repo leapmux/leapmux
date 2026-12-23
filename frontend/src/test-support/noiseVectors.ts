@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { expect } from 'vitest'
-import { frameAssociatedData } from '~/lib/channelFraming'
+import { openFrame, sealFrame } from '~/test-support/channelFrames'
 
 export interface EntropyVector {
   p521_scalar_hex?: string
@@ -88,12 +88,16 @@ export function expectHandshakeFrames(session: Session, vector: HandshakeVector)
   const decoder = new TextDecoder()
   try {
     for (const frame of vector.initiatorFrames) {
-      const ad = frameAssociatedData(vector.channelId, BigInt(frame.correlationId), frame.flags)
-      expect(bytesToHex(session.send.encrypt(ad, encoder.encode(frame.plaintext)))).toBe(frame.ciphertextHex)
+      expect(bytesToHex(sealFrame(session.send, vector.channelId, BigInt(frame.correlationId), frame.flags, encoder.encode(frame.plaintext)))).toBe(frame.ciphertextHex)
     }
     for (const frame of vector.responderFrames) {
-      const ad = frameAssociatedData(vector.channelId, BigInt(frame.correlationId), frame.flags)
-      expect(decoder.decode(session.receive.decrypt(ad, hexToBytes(frame.ciphertextHex)))).toBe(frame.plaintext)
+      const { correlationId, chunk } = openFrame(session.receive, {
+        channelId: vector.channelId,
+        flags: frame.flags,
+        ciphertext: hexToBytes(frame.ciphertextHex),
+      })
+      expect(correlationId).toBe(BigInt(frame.correlationId))
+      expect(decoder.decode(chunk)).toBe(frame.plaintext)
     }
   }
   finally {

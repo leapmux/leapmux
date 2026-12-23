@@ -1,7 +1,8 @@
+import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { ELEVATION_REQUIRED_HEADER } from '~/generated/contracts/headers'
 import { test } from './fixtures'
-import { deletePasskeyResponse, deletePasskeyViaAPI, dropElevationViaAPI, elevateSessionViaAPI, freshAdminSessionViaAPI, listPasskeysViaAPI, loginViaAPI, signUpViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
+import { deletePasskeyResponse, deletePasskeyViaAPI, dropElevationViaAPI, elevateSessionViaAPI, freshAdminSessionViaAPI, getCurrentUser, listPasskeysViaAPI, loginViaAPI, signUpViaAPI, TEST_ADMIN_PASSWORD } from './helpers/api'
 import {
   answerElevationPrompt,
   elevationPrompt,
@@ -10,14 +11,20 @@ import {
   logoutViaUI,
   openAccountSettings,
   openAppAs,
+  readSessionCookie,
   signUpWithPasskeyViaUI,
+  submitPasskeyLoginForm,
 } from './helpers/ui'
 import {
   addPasskeyViaAPIInBrowser,
   deactivatePasskeyAuthViaAPIInBrowser,
+  elevateWithPasskeyViaAPIInBrowser,
   enableVirtualAuthenticator,
   loginWithPasskeyViaAPIInBrowser,
+  makePasskeysNonDiscoverable,
+  replaceStoredPasskeys,
   signUpWithPasskeyViaAPIInBrowser,
+  storedPasskeys,
 } from './helpers/webauthn'
 
 const APP_HOME_URL_RE = /\/$/
@@ -32,7 +39,7 @@ test.describe('Passkey authentication', () => {
     await expect(page).toHaveURL(APP_HOME_URL_RE)
 
     await logoutViaUI(page)
-    await loginWithPasskeyViaUI(page, username)
+    await loginWithPasskeyViaUI(page)
     await expect(page).toHaveURL(APP_HOME_URL_RE)
   })
 
@@ -46,9 +53,99 @@ test.describe('Passkey authentication', () => {
     await expect(page).toHaveURL(APP_HOME_URL_RE)
 
     await logoutViaUI(page)
-    const loginCookie = await loginWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, username)
+    const loginCookie = await loginWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl)
     await openAppAs(page, loginCookie)
     await expect(page).toHaveURL(APP_HOME_URL_RE)
+  })
+
+  test('registers a discoverable passkey whose user handle is the account ID', async ({ page, leapmuxServer }) => {
+    const authenticator = await enableVirtualAuthenticator(page)
+    const username = `handle-${Date.now()}`
+    const cookie = await signUpWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, username, `${username}@test.local`)
+
+    const passkeys = await storedPasskeys(authenticator)
+    expect(passkeys).toHaveLength(1)
+    expect(passkeys[0]!.isResidentCredential).toBe(true)
+    const userHandle = Buffer.from(passkeys[0]!.userHandle ?? '', 'base64').toString()
+    expect(userHandle).toBe((await getCurrentUser(leapmuxServer.hubUrl, cookie)).id)
+    expect(userHandle).not.toContain(username)
+  })
+
+  // The page asks for no username, so the passkey alone must select the account.
+  test('signs in to the account of the passkey that the browser finds', async ({ page, leapmuxServer }) => {
+    const authenticator = await enableVirtualAuthenticator(page)
+    const accounts: Array<{ username: string, passkeys: Awaited<ReturnType<typeof storedPasskeys>> }> = []
+    for (const name of ['first', 'second']) {
+      await replaceStoredPasskeys(authenticator, [])
+      const username = `${name}-${Date.now()}`
+      await signUpWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, username, `${username}@test.local`)
+      accounts.push({ username, passkeys: await storedPasskeys(authenticator) })
+      await page.context().clearCookies()
+    }
+
+    for (const { username, passkeys } of accounts) {
+      await replaceStoredPasskeys(authenticator, passkeys)
+      await loginWithPasskeyViaUI(page)
+      const cookie = await readSessionCookie(page, 'the passkey sign-in')
+      expect((await getCurrentUser(leapmuxServer.hubUrl, cookie)).username).toBe(username)
+      await logoutViaUI(page)
+    }
+  })
+
+  test('says what to do when the browser has no passkey for the Hub', async ({ page }) => {
+    await enableVirtualAuthenticator(page)
+    await page.goto('/login')
+    await submitPasskeyLoginForm(page)
+    await expect(page.getByText(
+      'You did not choose a passkey. If your browser did not offer yours, sign in another way, and add a passkey in Preferences → Account. If you have no other way, ask an administrator to reset your password.',
+    )).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign In with Passkey' })).toBeVisible()
+    await expect(page).toHaveURL(/\/login$/)
+  })
+
+  // The browser cannot offer such a passkey at the sign-in. Its owner must still be able to confirm with it, find out
+  // what is wrong, and replace it.
+  test('replaces a passkey that is not discoverable', async ({ page, leapmuxServer }) => {
+    const authenticator = await enableVirtualAuthenticator(page)
+    const username = `not-discoverable-${Date.now()}`
+    const password = 'password123'
+    const cookie = await signUpViaAPI(leapmuxServer.hubUrl, username, password, '', `${username}@test.local`)
+    await openAppAs(page, cookie)
+    await addPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, cookie, password)
+    await makePasskeysNonDiscoverable(authenticator)
+
+    // The step-up knows the account, so the hub gives the ID of the passkey to the browser.
+    await dropElevationViaAPI(leapmuxServer.hubUrl, cookie)
+    await elevateWithPasskeyViaAPIInBrowser(page, leapmuxServer.hubUrl, cookie)
+
+    await logoutViaUI(page)
+    await submitPasskeyLoginForm(page)
+    await expect(page.getByText('You did not choose a passkey.')).toBeVisible()
+
+    await loginViaUI(page, username, password)
+    const prefs = await openAccountSettings(page)
+    const addPasskey = async () => {
+      await prefs.getByRole('button', { name: 'Add Passkey' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Add Passkey' })
+      await dialog.getByRole('button', { name: 'Continue' }).click()
+      return dialog
+    }
+    const refused = await addPasskey()
+    await expect(refused.getByText('This device or security key already has a passkey for your account. To create it again, remove that passkey first.')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(refused).toHaveCount(0)
+
+    await prefs.getByRole('button', { name: 'Remove', exact: true }).click()
+    const removal = page.getByRole('dialog', { name: 'Remove Passkey' })
+    await removal.getByRole('button', { name: 'Remove Passkey' }).click()
+    await removal.getByRole('button', { name: 'Confirm?' }).click()
+    await expect(prefs.getByText('Passkey removed.')).toBeVisible()
+    await addPasskey()
+    await expect(prefs.getByText('Passkey added.')).toBeVisible()
+
+    await page.context().clearCookies()
+    await loginWithPasskeyViaUI(page)
+    expect((await getCurrentUser(leapmuxServer.hubUrl, await readSessionCookie(page, 'the passkey sign-in'))).username).toBe(username)
   })
 
   test('adds a passkey to a password account and signs in with it', async ({ page, leapmuxServer }) => {
@@ -71,7 +168,7 @@ test.describe('Passkey authentication', () => {
     expect((await listPasskeysViaAPI(leapmuxServer.hubUrl, cookie)).length).toBeGreaterThan(0)
 
     await logoutViaUI(page)
-    await loginWithPasskeyViaUI(page, username)
+    await loginWithPasskeyViaUI(page)
     await expect(page).toHaveURL(APP_HOME_URL_RE)
   })
 

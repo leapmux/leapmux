@@ -23,6 +23,22 @@ service WorkerConnectorService {
   rpc Register(RegisterRequest) returns (RegisterResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
+  // Ask a user to approve a registration key that this worker generated. The key
+  // travels in the Authorization: Bearer header. The hub answers with a short code,
+  // and the key is worth nothing until a user approves that code in the app (see
+  // WorkerManagementService.ApproveRegistration). Then the worker calls Register
+  // with the key. So no person ever handles the key itself.
+  //
+  // A repeated call with the same key returns the same code.
+  rpc RequestRegistrationApproval(RequestRegistrationApprovalRequest) returns (RequestRegistrationApprovalResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
+  // Read whether a user decided about the key in the Authorization: Bearer header.
+  // Answers NotFound for a key that waits for no decision, for example after the
+  // code expired or the hub restarted.
+  rpc PollRegistrationApproval(PollRegistrationApprovalRequest) returns (PollRegistrationApprovalResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
   // Obtain a one-time recovery challenge for a registration attempt the
   // Hub already committed but whose response the worker lost. The
   // original registration key travels in the Authorization: Bearer
@@ -239,8 +255,9 @@ message WorkerTabState {
 // API credentials with the scope required by each method below.
 service WorkerManagementService {
   option (leapmux.v1.host) = SERVICE_HOST_HUB;
-  // Mint a new registration key. The key expires in 5 minutes and is
-  // automatically extended by the frontend dialog while it stays open.
+  // Mint a new registration key. The key expires in 5 minutes. The caller must
+  // have proven a factor recently: a worker outlives the session that registered
+  // it, and it acts for the account.
   rpc CreateRegistrationKey(CreateRegistrationKeyRequest) returns (CreateRegistrationKeyResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
@@ -251,8 +268,21 @@ service WorkerManagementService {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
   // Revoke a registration key (soft delete: sets expires_at into the past).
-  // The dialog calls this on close so the key cannot be used afterwards.
   rpc RevokeRegistrationKey(RevokeRegistrationKeyRequest) returns (RevokeRegistrationKeyResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  // Read the machine that waits for a decision about a code, so the user can check
+  // that it is their own before they approve it.
+  rpc GetRegistrationApproval(GetRegistrationApprovalRequest) returns (GetRegistrationApprovalResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  // Let the machine that shows a code register as a worker of this account. The
+  // caller must have proven a factor recently, as for CreateRegistrationKey.
+  rpc ApproveRegistration(ApproveRegistrationRequest) returns (ApproveRegistrationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  // Refuse the machine that shows a code.
+  rpc DenyRegistration(DenyRegistrationRequest) returns (DenyRegistrationResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
   // Email the registration command to the current user's verified email.
@@ -298,6 +328,37 @@ message RegisterResponse {
   string worker_id = 1;
   string auth_token = 2;
   string hub_authority_id = 3;
+}
+
+message RequestRegistrationApprovalRequest {}
+
+message RequestRegistrationApprovalResponse {
+  // The code that the user approves, in its display form (XXX-XXX).
+  string user_code = 1;
+  // The address that opens the app with the code filled in. Empty when the Hub has no
+  // network address, as in LeapMux Desktop. The user then types the code.
+  string approval_url = 2;
+  // How long the code stays valid, in seconds.
+  int32 expires_in_seconds = 3;
+  // How long the worker waits between two polls, in seconds.
+  int32 poll_interval_seconds = 4;
+}
+
+enum RegistrationApprovalState {
+  REGISTRATION_APPROVAL_STATE_UNSPECIFIED = 0;
+  REGISTRATION_APPROVAL_STATE_PENDING = 1;
+  REGISTRATION_APPROVAL_STATE_APPROVED = 2;
+  REGISTRATION_APPROVAL_STATE_DENIED = 3;
+}
+
+message PollRegistrationApprovalRequest {}
+
+message PollRegistrationApprovalResponse {
+  RegistrationApprovalState state = 1;
+  // approved_by is the username of the account that approved the code. The machine shows
+  // it, so that its user sees whose Worker the machine becomes. Set only in the state
+  // APPROVED.
+  string approved_by = 2;
 }
 
 // GetRegistrationChallengeRequest identifies the committed registration
@@ -361,12 +422,39 @@ message RevokeRegistrationKeyRequest {
 
 message RevokeRegistrationKeyResponse {}
 
+message GetRegistrationApprovalRequest {
+  // With or without the hyphen, in any case.
+  string user_code = 1;
+}
+
+message GetRegistrationApprovalResponse {
+  // The address that the machine asked from, as the hub sees it. Empty when the hub
+  // does not know it: for a request over the local socket, and for one that a
+  // trusted proxy forwarded without a readable address.
+  string ip_address = 1;
+  google.protobuf.Timestamp requested_at = 2;
+  // The machine asked over the local socket of the hub, so it is the computer that
+  // runs the hub.
+  bool from_hub_computer = 3;
+}
+
+message ApproveRegistrationRequest {
+  string user_code = 1;
+}
+
+message ApproveRegistrationResponse {}
+
+message DenyRegistrationRequest {
+  string user_code = 1;
+}
+
+message DenyRegistrationResponse {}
+
 message EmailRegistrationInstructionsRequest {
-  string registration_key = 1;
   // Pre-rendered command line built by the frontend. The backend embeds
   // this into the email body verbatim so the user can copy-paste straight
-  // into a terminal on the worker host.
-  string command = 2;
+  // into a terminal on the worker host. One line of at most 4096 characters.
+  string command = 1;
 }
 
 message EmailRegistrationInstructionsResponse {}
@@ -463,10 +551,20 @@ message ConnectRequest {
 // The Hub reconciles only after the final segment. It tombstones unchanged
 // admission-time candidates that the complete report omits. BuildTabSync must
 // enumerate every hosted tab; an interrupted report deletes nothing.
+//
+// The complete report also states which publication receipts the worker no
+// longer needs. The hub deletes the receipt of a tab that was already closed at
+// admission when neither list holds the tab. That receipt is the only
+// retirement proof that the worker accepts, so a worker that omits a tab whose
+// close still runs can never finish that close.
 message WorkerTabInventory {
+  // The tabs that the worker hosts.
   repeated TabIdent tabs = 1;
   // Only the final segment permits reconciliation and acknowledgment.
   bool complete = 2;
+  // The tabs whose close the worker did not finish yet. An entry keeps only the
+  // receipt of its tab. It does not keep the tab in the layout.
+  repeated TabIdent closing_tabs = 3;
 }
 
 // WorkerTabInventoryResponse acknowledges a tab-sync. It is deliberately EMPTY:

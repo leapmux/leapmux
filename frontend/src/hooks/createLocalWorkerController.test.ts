@@ -10,6 +10,7 @@ import { createLocalWorkerController, formatLocalWorkerStatus } from './createLo
 const mockGetStatus = vi.hoisted(() => vi.fn())
 const mockReviewed = vi.hoisted(() => vi.fn())
 const mockSetEnabled = vi.hoisted(() => vi.fn())
+const mockSetRefuseCalls = vi.hoisted(() => vi.fn())
 const mockConfirmStop = vi.hoisted(() => vi.fn())
 const mockStatusState = vi.hoisted(() => ({
   get: (): LocalWorkerStatus | null => null,
@@ -35,6 +36,7 @@ vi.mock('~/api/platformBridge', () => ({
     getLocalWorkerStatus: (...a: unknown[]) => mockGetStatus(...a),
     stopReviewedLocalWorker: mockReviewed,
     setLocalWorkerEnabled: (...a: unknown[]) => mockSetEnabled(...a),
+    setLocalWorkerRefuseCalls: (...a: unknown[]) => mockSetRefuseCalls(...a),
   },
 }))
 
@@ -65,6 +67,7 @@ beforeEach(() => {
     errorMessage: '',
     instanceId: '',
     resetEpoch: 1,
+    refuseWorkerCalls: false,
   })
   mockSetEnabled.mockResolvedValue({
     enabled: true,
@@ -73,6 +76,7 @@ beforeEach(() => {
     errorMessage: '',
     instanceId: '',
     resetEpoch: 1,
+    refuseWorkerCalls: false,
   })
   mockConfirmStop.mockResolvedValue(true)
 })
@@ -92,6 +96,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }).label).toBe('Disabled')
     expect(formatLocalWorkerStatus({
       enabled: true,
@@ -100,6 +105,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }).label).toBe('Starting…')
     expect(formatLocalWorkerStatus({
       enabled: true,
@@ -108,6 +114,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }).label).toBe('Connected')
     expect(formatLocalWorkerStatus({
       enabled: true,
@@ -116,6 +123,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }).label).toBe('Reconnecting…')
     expect(formatLocalWorkerStatus({
       enabled: false,
@@ -124,6 +132,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }).label).toBe('Stopping…')
     expect(formatLocalWorkerStatus({
       enabled: true,
@@ -132,6 +141,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: 'port busy',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }).label).toBe('Error: port busy')
   })
 })
@@ -203,6 +213,7 @@ describe('createLocalWorkerController', () => {
         errorMessage: '',
         instanceId: '',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       })
       await flush()
       expect(ctrl.error()).toBeNull()
@@ -230,6 +241,42 @@ describe('createLocalWorkerController', () => {
       mockConfirmStop.mockResolvedValueOnce(true)
       expect(await ctrl.setEnabled(false)).toBe(true)
       expect(mockSetEnabled).toHaveBeenCalledExactlyOnceWith(scope, false)
+      dispose()
+    })
+  })
+
+  it('changes the access of the other Workers without a confirmation, and one change at a time', async () => {
+    const { scope } = makeScope()
+    const reply = deferred<void>()
+    mockSetRefuseCalls.mockReturnValueOnce(reply.promise)
+    await createRoot(async (dispose) => {
+      const ctrl = createLocalWorkerController({
+        scope: () => scope,
+      })
+      await flush()
+      expect(ctrl.acceptsWorkerCalls()).toBe(true)
+
+      const refusing = ctrl.setAcceptsWorkerCalls(false)
+      expect(ctrl.pending()).toBe(true)
+      expect(await ctrl.setAcceptsWorkerCalls(true)).toBe(false)
+      expect(await ctrl.setEnabled(false)).toBe(false)
+      expect(mockSetRefuseCalls).toHaveBeenCalledExactlyOnceWith(scope, true)
+      reply.resolve()
+      expect(await refusing).toBe(true)
+      expect(ctrl.pending()).toBe(false)
+      expect(mockConfirmStop).not.toHaveBeenCalled()
+
+      setMockStatus({
+        ...await mockGetStatus(),
+        refuseWorkerCalls: true,
+      })
+      await flush()
+      expect(ctrl.acceptsWorkerCalls()).toBe(false)
+
+      mockSetRefuseCalls.mockRejectedValueOnce(new Error('disk full'))
+      expect(await ctrl.setAcceptsWorkerCalls(true)).toBe(false)
+      expect(ctrl.error()).toBe('disk full')
+      expect(ctrl.acceptsWorkerCalls()).toBe(false)
       dispose()
     })
   })

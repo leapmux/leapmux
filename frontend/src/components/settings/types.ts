@@ -35,6 +35,7 @@ export const CUSTOM_EDITOR_IDS = [
   'syntaxTheme',
   'devtools',
   'desktopLocalWorker',
+  'desktopLocalWorkerCalls',
   'desktopSshAuth',
   'usageWorkerConfig',
   'usagePriceOverrides',

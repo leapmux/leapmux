@@ -31,10 +31,8 @@ func Run(ctx context.Context, st store.Store, soloMode bool) error {
 
 	// Route through the same CreateUser path every other create path uses
 	// (SignUp, OAuth signup, admin user create) rather than re-inlining it:
-	// conflict wrapping and pending-email cleanup stay in one place.
-	// usernames.Solo is a routable slug, so the store-level
-	// CreateUserParams.Validate accepts it; the empty email makes the helper's
-	// ClearCompetingPendingEmails a no-op.
+	// conflict wrapping stays in one place. usernames.Solo is a routable slug,
+	// so the store-level CreateUserParams.Validate accepts it.
 	user, err := service.CreateUser(ctx, st, service.CreateUserParams{
 		Username:              usernames.Solo,
 		DisplayName:           "Solo",

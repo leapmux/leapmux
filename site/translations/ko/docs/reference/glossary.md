@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
+source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -202,7 +202,7 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ### Registration key(등록 키) {#registration-key}
 
-컴퓨터 한 대가 Hub에 등록할 수 있게 하는 키입니다. 한 번만 쓸 수 있으며, 5분 동안 유효합니다. 키를 보여 주는 대화 상자가 열려 있는 동안에는 이 시간이 연장됩니다. [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/#get-the-commands)를 참고하세요.
+브라우저에서 승인하지 않고도 컴퓨터 한 대를 Hub에 등록할 수 있게 하는 키입니다. 스크립트에서 사용합니다. 한 번만 쓸 수 있으며, {{< duration registration-key-ttl >}} 동안 유효합니다. [스크립트로 등록하기](/docs/self-hosting/managing-workers/#register-from-a-script)를 참고하세요.
 
 ## S {#s}
 

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 
@@ -53,7 +54,7 @@ type SoloGate struct {
 	// latch that never clears cannot go stale.
 	//
 	// The STORE is the only thing that sets it. Nothing tells the gate a
-	// password landed: accountHasPassword reads the row while the latch is
+	// password landed: ReadPasswordSet reads the row while the latch is
 	// false, so a password committed by any path -- this process, the admin
 	// CLI, another hub on the same database -- is honored on the very next
 	// request. A setter beside that read would be a second way in for a value
@@ -104,36 +105,34 @@ func (g *SoloGate) CredentialFree(ctx context.Context) bool {
 	return peer.IsLocalIPC(ctx)
 }
 
-// accountHasPassword reads the latch, falling back to the store.
-//
-// A store failure answers TRUE -- "the account has a password" -- so the
-// caller is asked to sign in. Failing the other way would hand an
-// unauthenticated TCP caller the administrator whenever the database hiccuped.
+// ReadPasswordSet reports whether the solo account holds a password. It reads the
+// latch, falling back to the store, and returns the error of a read that failed.
 //
 // NOT FOUND is not a failure, and separating the two is what keeps the answer
 // honest in the two deployments where the row is absent. `leapmux hub` and
-// `leapmux dev` never create it -- the username is reserved everywhere -- so
-// the fail-closed branch would log an authentication warning about a decision
-// those hubs never make, on every call of the administration surface, and
-// report a password on an account that does not exist. And a solo hub whose
-// row an administrator deleted would demand a password no account holds, with
-// no way back short of a restart. An absent account holds no password, which
-// is what this answers.
-func (g *SoloGate) accountHasPassword(ctx context.Context) bool {
+// `leapmux dev` never create it -- the username is reserved everywhere -- so an
+// error there would log an authentication warning about a decision those hubs
+// never make, on every call of the administration surface, and report a
+// password on an account that does not exist. And a solo hub whose row an
+// administrator deleted would demand a password no account holds, with no way
+// back short of a restart. An absent account holds no password, which is what
+// this answers.
+func (g *SoloGate) ReadPasswordSet(ctx context.Context) (bool, error) {
+	if g == nil || !g.solo {
+		return false, nil
+	}
 	if g.passwordSet.Load() {
-		return true
+		return true, nil
 	}
 	if g.store == nil {
-		return false
+		return false, nil
 	}
 	user, err := g.store.Users().GetByUsername(ctx, usernames.Solo)
 	if errors.Is(err, store.ErrNotFound) {
-		return false
+		return false, nil
 	}
 	if err != nil {
-		slog.Warn("could not read the solo account while deciding whether a caller must sign in; asking for credentials",
-			"error", err)
-		return true
+		return false, fmt.Errorf("read the solo account: %w", err)
 	}
 	// HasUsablePassword, not FirstCredentialExempt. That column is a claim the
 	// creating flow makes, and the solo bootstrap sets it TRUE with an empty
@@ -141,17 +140,23 @@ func (g *SoloGate) accountHasPassword(ctx context.Context) bool {
 	// satisfy, on a hub whose owner never set one. The hash is the fact.
 	if user.HasUsablePassword() {
 		g.passwordSet.Store(true)
-		return true
+		return true, nil
 	}
-	return false
+	return false, nil
 }
 
 // PasswordSet reports whether the solo account holds a password, for the
-// administration surface and for GetSystemInfo. It reads the same latch the
-// gate decides on, so the two can never disagree.
+// administration surface and for GetSystemInfo.
+//
+// A store failure answers TRUE -- "the account has a password" -- so the
+// caller is asked to sign in. Failing the other way would hand an
+// unauthenticated TCP caller the administrator whenever the database hiccuped.
 func (g *SoloGate) PasswordSet(ctx context.Context) bool {
-	if g == nil || !g.solo {
-		return false
+	set, err := g.ReadPasswordSet(ctx)
+	if err != nil {
+		slog.Warn("could not read the solo account while deciding whether a caller must sign in; asking for credentials",
+			"error", err)
+		return true
 	}
-	return g.accountHasPassword(ctx)
+	return set
 }

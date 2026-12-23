@@ -2,6 +2,7 @@ package captcha
 
 import (
 	"context"
+	"errors"
 
 	"connectrpc.com/connect/v2"
 
@@ -151,7 +152,6 @@ func (s *captchaVerificationStream) Receive(msg any) error {
 	// widget for the same reason.
 	proof := req.GetCaptcha()
 	if proof.GetHoneypot() != "" {
-		s.manager.NoteHoneypotDenial(s.ctx)
 		return connect.NewError(connect.CodePermissionDenied, ErrVerificationFailed.Error()).WithCause(ErrVerificationFailed)
 	}
 	// Verify alone decides: it no-ops when verification is
@@ -159,9 +159,14 @@ func (s *captchaVerificationStream) Receive(msg any) error {
 	// an Enabled pre-check would — without resolving the config a
 	// second time per protected request.
 	if err := s.manager.Verify(s.ctx, s.proc.action, proof.GetPayload()); err != nil {
-		// Uniform denial: the manager already recorded the
-		// outcome (passed/failed/replayed) under the selected
-		// provider's metric label; clients see only this error.
+		// The failure limit answers with its own code and message; see
+		// limitRefusal.
+		var limited *limitRefusal
+		if errors.As(err, &limited) {
+			return limited.answer
+		}
+		// Uniform denial: a client cannot tell a replayed token from a
+		// failed check or from an outage.
 		return connect.NewError(connect.CodePermissionDenied, ErrVerificationFailed.Error()).WithCause(ErrVerificationFailed)
 	}
 	return nil

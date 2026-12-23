@@ -2,6 +2,7 @@ package authintegration_test
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,8 +42,14 @@ import (
 func mintAPIToken(t *testing.T, st store.Store, v *auth.TokenValidator, userID string) (tokenID, currentSecret, refreshSecret string) {
 	t.Helper()
 	tokenID = id.Generate()
-	currentSecret = auth.MintAccessSecret()
-	refreshSecret = auth.MintAccessSecret()
+	pair := v.MintBearerPair(auth.BearerKindAPI, tokenID, time.Now(), auth.AccessTokenTTL, auth.RefreshTokenTTL)
+	createAPIToken(t, st, userID, tokenID, pair)
+	return tokenID, secretOf(t, pair.AccessBearer), secretOf(t, pair.RefreshBearer)
+}
+
+// createAPIToken stores a credential whose current secrets are those of pair.
+func createAPIToken(t *testing.T, st store.Store, userID, tokenID string, pair auth.MintedBearerPair) {
+	t.Helper()
 	require.NoError(t, st.APITokens().Create(context.Background(), store.CreateAPITokenParams{
 		Issuance:         store.APITokenIssuanceAuthorizationCode,
 		ID:               tokenID,
@@ -50,10 +57,17 @@ func mintAPIToken(t *testing.T, st store.Store, v *auth.TokenValidator, userID s
 		ClientID:         oauthapp.ControlCLIClientID,
 		InstallationName: "test",
 		GrantedScopes:    authscope.NonAdminGrant().String(),
-		SecretHash:       v.HashSecret(currentSecret),
-		RefreshHash:      v.HashSecret(refreshSecret),
+		SecretHash:       pair.AccessHash,
+		RefreshHash:      pair.RefreshHash,
 	}))
-	return
+}
+
+// secretOf returns the secret that a bearer carries.
+func secretOf(t *testing.T, bearer string) string {
+	t.Helper()
+	_, _, secret, err := auth.ParseBearer(bearer)
+	require.NoError(t, err)
+	return secret
 }
 
 func TestRefreshReuse_CompromiseRevocationCascadesToAccessBearer(t *testing.T) {
@@ -174,4 +188,82 @@ func TestRefreshReuse_ConcurrentRefreshDoesNotTearRow(t *testing.T) {
 		"all racers must observe the current refresh as valid")
 	assert.Zero(t, retries.Load(),
 		"none of these should hit the previous-hash grace path")
+}
+
+// rotateRefresh rotates the refresh token with the digest current, as the token endpoint
+// does: each pair derives from the digest before it. It returns the new pair.
+func rotateRefresh(t *testing.T, st store.Store, v *auth.TokenValidator, tokenID string, current []byte) auth.MintedBearerPair {
+	t.Helper()
+	pair := v.DeriveRefreshBearerPair(auth.BearerKindAPI, tokenID, current, time.Now(), auth.AccessTokenTTL, auth.RefreshTokenTTL)
+	grace := time.Now().Add(auth.RefreshReuseGrace)
+	rows, err := st.APITokens().RotateRefresh(t.Context(), store.RotateAPITokenRefreshParams{
+		ID: tokenID, NewSecretHash: pair.AccessHash, NewRefreshHash: pair.RefreshHash,
+		PreviousRefreshHash: current, PreviousRefreshExpiresAt: &grace,
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows)
+	return pair
+}
+
+// A thief can rotate a stolen token as often as they like. The token that the victim
+// still holds proves the theft, however many rotations ago it was current.
+func TestRefreshReuse_AnOlderRotationRevokes(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	v := newValidator(t, st)
+	tokenID := id.Generate()
+	first := v.MintBearerPair(auth.BearerKindAPI, tokenID, time.Now(), auth.AccessTokenTTL, auth.RefreshTokenTTL)
+	stolen := secretOf(t, first.RefreshBearer)
+
+	// More rotations than a client makes in the whole life of a credential, twice over.
+	// The row holds the digests of the last two refresh tokens only, so the test derives
+	// the others without a write for each.
+	current := first
+	for range 2 * int(auth.AbsoluteTokenLifetime/auth.AccessTokenTTL) {
+		current = v.DeriveRefreshBearerPair(auth.BearerKindAPI, tokenID, current.RefreshHash, time.Now(), auth.AccessTokenTTL, auth.RefreshTokenTTL)
+	}
+	createAPIToken(t, st, seedUser(t, st), tokenID, current)
+	rotateRefresh(t, st, v, tokenID, current.RefreshHash)
+
+	_, _, err := v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, stolen))
+	require.ErrorIs(t, err, auth.ErrRefreshReused)
+	row, err := st.APITokens().GetByID(t.Context(), tokenID)
+	require.NoError(t, err)
+	assert.NotNil(t, row.RevokedAt)
+
+	_, _, err = v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, stolen))
+	assert.ErrorIs(t, err, auth.ErrInvalidToken, "the credential is already revoked")
+}
+
+// Only a refresh token that the hub issued for this credential proves a theft. A token ID
+// is not a secret, so a caller who knows only that must not be able to end the credential.
+func TestRefreshReuse_ASecretThatIsNoRefreshTokenOfTheCredentialRevokesNothing(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	v := newValidator(t, st)
+	userID := seedUser(t, st)
+	tokenID, mintedAccess, first := mintAPIToken(t, st, v, userID)
+	_, _, otherRefresh := mintAPIToken(t, st, v, userID)
+	second := rotateRefresh(t, st, v, tokenID, v.HashSecret(first))
+	third := rotateRefresh(t, st, v, tokenID, second.RefreshHash)
+
+	for name, secret := range map[string]string{
+		"a random secret":                       auth.MintAccessSecret(),
+		"an empty secret with a seal of zeros":  strings.Repeat("A", 43),
+		"a refresh token of another credential": otherRefresh,
+		"the first access token":                mintedAccess,
+		"the current access token":              secretOf(t, third.AccessBearer),
+		"an older refresh token, shortened":     first[:len(first)-1],
+		"an older refresh token, extended":      first + "A",
+		"an older refresh token, altered":       "~" + first[1:],
+	} {
+		_, _, err := v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, secret))
+		require.ErrorIs(t, err, auth.ErrInvalidToken, name)
+	}
+	row, err := st.APITokens().GetByID(t.Context(), tokenID)
+	require.NoError(t, err)
+	require.Nil(t, row.RevokedAt, "no secret above proves a theft")
+
+	_, _, err = v.ValidateAPIRefresh(t.Context(), auth.FormatBearer(auth.BearerKindAPI, tokenID, first))
+	require.ErrorIs(t, err, auth.ErrRefreshReused, "the unaltered older token does")
 }

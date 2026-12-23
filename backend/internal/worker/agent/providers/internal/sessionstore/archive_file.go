@@ -10,8 +10,8 @@ import (
 )
 
 // RegularFileRoot checks and opens a path relative to one archive root.
-// Production callers use os.Root. A test can wrap that root to change a path
-// between Lstat and Open.
+// Production callers use OpenArchiveRoot. A test can wrap that root to change a
+// path between Lstat and Open.
 type RegularFileRoot interface {
 	Lstat(string) (os.FileInfo, error)
 	Open(string) (*os.File, error)

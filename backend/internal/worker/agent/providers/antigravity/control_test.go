@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -410,29 +411,6 @@ func TestAntigravityControlReplyRefusesAnInstanceThatItsCancelStillFollows(t *te
 	assert.NotNil(t, agenttest.ControlPromptOf(antigravityProvider{}, sink.LastPublishedControl().Payload).GetQuestion())
 }
 
-func TestAntigravityPlanReadUsesCheckedDescriptor(t *testing.T) {
-	directory := t.TempDir()
-	original := filepath.Join(directory, "original.md")
-	replacement := filepath.Join(directory, "replacement.md")
-	path := filepath.Join(directory, "plan.md")
-	require.NoError(t, os.WriteFile(original, []byte("checked plan"), 0o600))
-	require.NoError(t, os.WriteFile(replacement, []byte("replacement plan"), 0o600))
-	require.NoError(t, os.Symlink(original, path))
-	file, err := os.Open(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	// Replacing the alias works on Windows, where an ordinary open handle
-	// prevents replacing its target. Reopening the alias must read other bytes.
-	require.NoError(t, os.Remove(path))
-	require.NoError(t, os.Symlink(replacement, path))
-	current, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "replacement plan", string(current))
-	content, err := readPlanContent(file)
-	require.NoError(t, err)
-	assert.Equal(t, "checked plan", string(content))
-}
-
 // An answer reaches the language server only while its control is current.
 // Every other answer reached nothing, so it returns ErrControlRequestNotPending
 // rather than nil, which would make the Worker record it as delivered. None of
@@ -686,7 +664,7 @@ func TestAntigravitySteerBindingRecoversViaBackgroundOutputQueueTimer(t *testing
 	assert.False(t, queue.HasPending())
 }
 
-func TestAntigravityReadPlanFileAndContentBoundaries(t *testing.T) {
+func TestAntigravityReadPlanFileBoundaries(t *testing.T) {
 	a, _ := testControlAgent(t)
 	a.homeDir = t.TempDir()
 	brainDir := filepath.Join(a.homeDir, ".gemini", "antigravity-cli", "brain", "cascade")
@@ -715,31 +693,17 @@ func TestAntigravityReadPlanFileAndContentBoundaries(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 
 	exactPath := filepath.Join(brainDir, "exact.md")
-	exactBytes := bytes.Repeat([]byte("a"), antigravityMaxPlanBytes)
+	exactBytes := bytes.Repeat([]byte("a"), providerkit.PlanReadLimit)
 	require.NoError(t, os.WriteFile(exactPath, exactBytes, 0o600))
 	got, err := a.readPlanFile("cascade", exactPath)
 	require.NoError(t, err)
 	assert.Equal(t, exactBytes, got)
 
 	overPath := filepath.Join(brainDir, "over.md")
-	overBytes := bytes.Repeat([]byte("b"), antigravityMaxPlanBytes+1)
+	overBytes := bytes.Repeat([]byte("b"), providerkit.PlanReadLimit+1)
 	require.NoError(t, os.WriteFile(overPath, overBytes, 0o600))
 	_, err = a.readPlanFile("cascade", overPath)
-	assert.ErrorContains(t, err, "exceeds")
-
-	// Also exercise readPlanContent directly on exact vs +1 files.
-	exactFile, err := os.Open(exactPath)
-	require.NoError(t, err)
-	defer func() { _ = exactFile.Close() }()
-	got, err = readPlanContent(exactFile)
-	require.NoError(t, err)
-	assert.Len(t, got, antigravityMaxPlanBytes)
-
-	overFile, err := os.Open(overPath)
-	require.NoError(t, err)
-	defer func() { _ = overFile.Close() }()
-	_, err = readPlanContent(overFile)
-	assert.ErrorContains(t, err, "exceeds")
+	assert.ErrorIs(t, err, regularfile.ErrTooLarge)
 }
 
 func TestAntigravityExecuteControlReplyValidationAndStepZero(t *testing.T) {

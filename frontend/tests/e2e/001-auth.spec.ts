@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
-import { loginViaUI, logoutViaUI, submitLoginForm } from './helpers/ui'
+import { confirmLogOut, loginViaUI, logoutViaUI, submitLoginForm } from './helpers/ui'
 
 // Where a successful login lands, and stays: `/` is the whole app, and
 // activating a workspace no longer changes the URL.
@@ -76,6 +76,7 @@ test.describe('Authentication', () => {
 
     // Signing out re-renders the form at the SAME address, token intact.
     await page.getByTestId('signed-out-only-sign-out').click()
+    await confirmLogOut(page)
     await expect(page.getByTestId('signed-out-only-explain')).toBeHidden()
     await expect(page).toHaveURL(/\/recover-account\/complete\?token=not-a-real-token$/)
   })

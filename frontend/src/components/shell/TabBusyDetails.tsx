@@ -15,7 +15,7 @@ function actionPhraseFor(action: TabBusyAction): string {
     case 'stop-worker':
       return 'Stopping the local Worker'
     case 'logout':
-      return 'Signing out'
+      return 'Logging out'
     case 'close-tab':
       return 'Closing the tab'
   }

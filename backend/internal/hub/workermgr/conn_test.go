@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire/channelwiretest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -123,7 +122,7 @@ func ignoreChannelShed(string) {}
 func channelFrame(channelID string, id uint64, n int) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: channelID, CorrelationId: id, Ciphertext: make([]byte, n)},
+			ChannelMessage: channelwiretest.MarkedFrame(channelID, id, n),
 		},
 	}
 }
@@ -186,17 +185,9 @@ func TestConnSendShedsTheOverflowingChannelWithoutFencing(t *testing.T) {
 		Hello:         testHello(),
 	})
 	t.Cleanup(conn.Fence)
-	// This test is not parallel, so no other shed of this package moves the
-	// counters while it runs.
-	workerSheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolWorker)
-	relaySheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolRelay)
-	workerShedsBefore, relayShedsBefore := promtestutil.ToFloat64(workerSheds), promtestutil.ToFloat64(relaySheds)
 
 	err := floodChannel(conn, "ch-1")
 	require.ErrorIs(t, err, ErrChannelShed, "the flooding channel is shed, not the connection")
-	assert.Equal(t, workerShedsBefore+1, promtestutil.ToFloat64(workerSheds),
-		"the shed is counted once, on the worker pool")
-	assert.Equal(t, relayShedsBefore, promtestutil.ToFloat64(relaySheds), "a Worker connection is not a relay")
 	select {
 	case <-conn.Done():
 		t.Fatal("one channel's backlog must not fence the Worker connection")
@@ -502,7 +493,7 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 		Write: func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
 			<-gate
 			mu.Lock()
-			wrote = append(wrote, int(msg.GetChannelMessage().GetCorrelationId()))
+			wrote = append(wrote, int(channelwiretest.MarkOf(msg.GetChannelMessage())))
 			mu.Unlock()
 			return nil
 		},
@@ -924,7 +915,7 @@ func TestSendPumpRePanicsConcurrentDrain(t *testing.T) {
 func channelMsg(id uint64) *leapmuxv1.ConnectResponse {
 	return &leapmuxv1.ConnectResponse{
 		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
-			ChannelMessage: &leapmuxv1.ChannelMessage{CorrelationId: id},
+			ChannelMessage: channelwiretest.MarkedFrame("", id, 0),
 		},
 	}
 }
@@ -988,8 +979,6 @@ func TestConnectionCancellationEndsAWriteWithoutAGiveUp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := testutil.CaptureDefaultLogger(t)
-			counter := metrics.SendqGiveUpsTotal.WithLabelValues(metrics.PoolWorker, sendq.GiveUpWriteError.Label())
-			before := promtestutil.ToFloat64(counter)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			started := make(chan struct{})
@@ -1017,7 +1006,6 @@ func TestConnectionCancellationEndsAWriteWithoutAGiveUp(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("cancellation did not release the write")
 			}
-			assert.Equal(t, before, promtestutil.ToFloat64(counter))
 			assert.NotContains(t, logs.String(), "writer gave up; fencing")
 			select {
 			case <-conn.Done():

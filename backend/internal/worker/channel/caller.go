@@ -2,8 +2,11 @@ package channel
 
 import (
 	"context"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -35,8 +38,7 @@ const (
 // admits. The one site that legitimately has no limit says so explicitly; see
 // LocalAgentCaller.
 //
-// It is a VALUE, comparable and copyable, so a handler can hold one without a
-// lifetime question.
+// It is a VALUE that a handler can copy and hold without a lifetime question.
 type Caller struct {
 	// UserID is the identity the HUB established. A worker never derives it
 	// from anything the E2EE client sent; see ChannelOpenRequest.user_id.
@@ -59,12 +61,16 @@ type Caller struct {
 	// (TAB_TYPE_AGENT or TAB_TYPE_TERMINAL). Unspecified for direct E2EE,
 	// relayed, and quake-terminal callers.
 	SourceTabType leapmuxv1.TabType
-	// SourceProvider is the provider of the agent of SourceTabID when a
-	// sibling Worker relayed the call and stated it, and UNSPECIFIED otherwise,
-	// as for a terminal tab. This Worker holds no row for an agent of another
-	// Worker, so it reads the provider from here; for a local call it reads
-	// its own row.
-	SourceProvider leapmuxv1.AgentProvider
+	// Agents are the agents that the call acts for, the nearest one first: the
+	// agent of an agent tab, then the agent that opened the tab, and so on. A
+	// terminal that an agent opened, or restarted with a command, acts for that
+	// agent, because the agent chose what runs in it. Empty for a call of the
+	// user: from the browser, from the CLI outside a tab, or from any other
+	// terminal.
+	//
+	// Like SourceTabID, it comes from the token store or from a sibling Worker,
+	// and never from the client.
+	Agents []CallingAgent
 	// RelayWorkerID is the sibling Worker that opened this channel to relay
 	// the calls of the processes in its tabs, as the Hub announced it at the
 	// handshake (ChannelOpenRequest.relay_worker_id). It is empty for every
@@ -115,16 +121,70 @@ func (c Caller) withSource(source *leapmuxv1.CallSource) (Caller, error) {
 	if c.RelayWorkerID == "" {
 		return Caller{}, errors.New("only a sibling Worker that relays a call may state its source")
 	}
-	if source.GetTabId() == "" {
-		return Caller{}, errors.New("the call source states no tab")
+	if source.GetTabId() == "" && len(source.GetAgents()) == 0 {
+		return Caller{}, errors.New("the call source states no tab and no agent")
 	}
-	provider := source.GetAgentProvider()
-	if _, known := leapmuxv1.AgentProvider_name[int32(provider)]; !known {
-		return Caller{}, fmt.Errorf("the call source states no known provider: %d", provider)
+	agents := make([]CallingAgent, 0, len(source.GetAgents()))
+	for _, stated := range source.GetAgents() {
+		provider := stated.GetAgentProvider()
+		if _, known := leapmuxv1.AgentProvider_name[int32(provider)]; !known || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || stated.GetAgentId() == "" {
+			return Caller{}, fmt.Errorf("the call source states an unusable agent: %q with provider %d", stated.GetAgentId(), provider)
+		}
+		agents = append(agents, CallingAgent{ID: stated.GetAgentId(), Provider: provider})
 	}
-	// UNSPECIFIED states a terminal tab, which no agent runs in.
-	c.SourceTabID, c.SourceProvider = source.GetTabId(), provider
+	c.SourceTabID, c.Agents = source.GetTabId(), agents
 	return c, nil
+}
+
+// CallingAgent is one agent that a call acts for; see Caller.Agents.
+type CallingAgent struct {
+	ID       string                  `json:"id"`
+	Provider leapmuxv1.AgentProvider `json:"provider"`
+}
+
+// CallingAgents is the form of Caller.Agents that the Worker stores with each tab that
+// such a call opens: a JSON array in the columns opened_by_agents.
+type CallingAgents []CallingAgent
+
+// Value renders the agents. No agent is an empty array, which is the one form of a tab
+// that the user opened.
+func (a CallingAgents) Value() (driver.Value, error) {
+	if len(a) == 0 {
+		return "[]", nil
+	}
+	raw, err := json.Marshal([]CallingAgent(a))
+	return string(raw), err
+}
+
+// Scan reads the agents.
+func (a *CallingAgents) Scan(stored any) error {
+	text, ok := stored.(string)
+	if !ok {
+		return fmt.Errorf("read the agents that opened a tab: the column holds a %T", stored)
+	}
+	if err := json.Unmarshal([]byte(text), (*[]CallingAgent)(a)); err != nil {
+		return fmt.Errorf("read the agents that opened a tab: %w", err)
+	}
+	return nil
+}
+
+// CallSourceOf states a tab and the agents that it acts for, for a call that is
+// relayed to a sibling Worker. It returns nil when there is nothing to state.
+func CallSourceOf(tabID string, agents []CallingAgent) *leapmuxv1.CallSource {
+	if tabID == "" && len(agents) == 0 {
+		return nil
+	}
+	source := &leapmuxv1.CallSource{TabId: tabID}
+	for _, a := range agents {
+		source.Agents = append(source.Agents, &leapmuxv1.CallingAgent{AgentId: a.ID, AgentProvider: a.Provider})
+	}
+	return source
+}
+
+// ActsFor reports whether the call comes from the agent agentID: from its own tab,
+// or from a tab that it opened, directly or through other tabs.
+func (c Caller) ActsFor(agentID string) bool {
+	return slices.ContainsFunc(c.Agents, func(a CallingAgent) bool { return a.ID == agentID })
 }
 
 // NewCaller pairs a direct account identity with a grant.

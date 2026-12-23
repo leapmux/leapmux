@@ -58,7 +58,7 @@ func TestSessionCookieFamilyPolicyTransition(t *testing.T) {
 					mountAuthAndSystem(t, server, svc, set)
 					mux := http.NewServeMux()
 					connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
-					upstream := httptest.NewServer(requestsource.Middleware(requestsource.RangesFromSettings(set), mux))
+					upstream := httptest.NewServer(requestsource.Middleware(requestsource.TrustFromSettings(set), mux))
 					t.Cleanup(upstream.Close)
 					target, err := url.Parse(upstream.URL)
 					require.NoError(t, err)

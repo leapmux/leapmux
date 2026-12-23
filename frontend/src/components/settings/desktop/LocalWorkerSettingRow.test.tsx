@@ -88,6 +88,7 @@ beforeEach(() => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     }
     setMockStatus(status)
     return status
@@ -118,6 +119,7 @@ describe('LocalWorkerSettingRow', () => {
         errorMessage: '',
         instanceId: '',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       }
       setMockStatus(next)
       return next
@@ -144,6 +146,7 @@ describe('LocalWorkerSettingRow', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     await waitFor(() => {
       expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Connected')
@@ -160,6 +163,7 @@ describe('LocalWorkerSettingRow', () => {
         errorMessage: '',
         instanceId: 'run-1',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       }
       setMockStatus(next)
       return next
@@ -187,6 +191,7 @@ describe('LocalWorkerSettingRow', () => {
         errorMessage: '',
         instanceId: '',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       }
       setMockStatus(next)
       return next
@@ -230,6 +235,7 @@ describe('LocalWorkerSettingRow', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     await waitFor(() => {
       expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Connected')
@@ -255,6 +261,7 @@ describe('LocalWorkerSettingRow', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 2,
+      refuseWorkerCalls: false,
     })
     await waitFor(() => {
       expect(screen.queryByTestId('local-worker-error')).not.toBeInTheDocument()

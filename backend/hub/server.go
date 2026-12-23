@@ -48,7 +48,6 @@ import (
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/logging"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
@@ -61,7 +60,6 @@ import (
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/errwrap"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // handlerGrace is how long the server gives in-flight HTTP handlers to finish on
@@ -131,8 +129,7 @@ func mountConnect(mux connecthttp.ServeMux, server *connect.Server) {
 // basis and when the probe ran fine and found none, so an unconfined machine
 // gains no new line, and a warning that is always on is not one.
 //
-// Each budget is keyed by its own Name, the string that also labels its
-// /metrics series, so the log and the metric cannot drift apart.
+// Each budget is keyed by its own Name.
 func logQueueMemoryBudgets(logger *slog.Logger, basis memlimit.Basis, budgets ...config.QueueMemoryBudget) {
 	attrs := make([]any, 0, 2+2*len(budgets))
 	attrs = append(attrs, "basis", basis.Figure())
@@ -197,6 +194,9 @@ type serverOptions struct {
 	// mailSender, when set, replaces the Hub's sender, so a test can hold a
 	// send open and observe what the shutdown joins.
 	mailSender mail.Sender
+	// turnstileEndpoint, when set, replaces the address of Cloudflare, so a test
+	// can count the requests of the captcha check and never leaves the machine.
+	turnstileEndpoint string
 }
 
 // WithFrontendHandler overrides the default frontend handler.
@@ -211,6 +211,14 @@ func WithFrontendHandler(h http.Handler) ServerOption {
 func withMailSender(sender mail.Sender) ServerOption {
 	return func(o *serverOptions) {
 		o.mailSender = sender
+	}
+}
+
+// withTurnstileEndpoint sends the captcha checks of Turnstile to endpoint for a test.
+// It is unexported on purpose: production asks Cloudflare.
+func withTurnstileEndpoint(endpoint string) ServerOption {
+	return func(o *serverOptions) {
+		o.turnstileEndpoint = endpoint
 	}
 }
 
@@ -525,8 +533,12 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 
 	// Bot-protection managers, shared between the interceptor chain and the
 	// auth service so issuance and enforcement cannot disagree.
-	captchaMgr := captcha.NewManager(st, setMgr, cfg.SoloMode)
 	rateLimitMgr := ratelimit.NewManager(setMgr)
+	captchaOptions := []captcha.Option{captcha.WithVerificationLimit(rateLimitMgr.ReserveCaptcha)}
+	if so.turnstileEndpoint != "" {
+		captchaOptions = append(captchaOptions, captcha.WithTurnstileEndpoint(so.turnstileEndpoint))
+	}
+	captchaMgr := captcha.NewManager(st, setMgr, cfg.SoloMode, captchaOptions...)
 
 	// Provision the default captcha row at startup so the request path
 	// never writes: a first Login on a fresh install must not depend on a
@@ -586,16 +598,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// always place one legitimate message. Built with sendq's generic defaults
 	// instead, a merely-full user-events pool refused every 16 MiB bootstrap
 	// against a 4 MiB floor.
-	// newQueuePool is the one place a budget becomes a pool AND gets published,
-	// so a fourth class cannot arrive with its metrics registration forgotten.
-	// The name travels on the budget (see queueClass.name) rather than being
-	// spelled here, which is what keeps the config key, the metric label and the
-	// startup log's key for this pool from drifting apart.
-	newQueuePool := func(budget config.QueueMemoryBudget) *sendq.Pool {
-		pool := sendq.NewPool(budget.PoolConfig())
-		metrics.SetSendqPool(budget.Name, pool)
-		return pool
-	}
+	//
 	// Probed ONCE, here, and handed to all three: the three shares divide one
 	// number because there is one number, not because three accessors agreed.
 	queueBasis := memlimit.Detect()
@@ -606,13 +609,13 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// deployments.
 	startupBudgets := settings.KeyQueueBudget.Of(startupSnap)
 	relayBudget := config.ResolveRelayQueueMemoryBudget(startupBudgets.RelayBytes, queueBasis)
-	relayQueuePool := newQueuePool(relayBudget)
+	relayQueuePool := sendq.NewPool(relayBudget.PoolConfig())
 
 	workerBudget := config.ResolveWorkerQueueMemoryBudget(startupBudgets.WorkerBytes, queueBasis)
-	workerQueuePool := newQueuePool(workerBudget)
+	workerQueuePool := sendq.NewPool(workerBudget.PoolConfig())
 
 	userEventsBudget := config.ResolveUserEventsQueueMemoryBudget(startupBudgets.UserEventsBytes, queueBasis)
-	userEventsQueuePool := newQueuePool(userEventsBudget)
+	userEventsQueuePool := sendq.NewPool(userEventsBudget.PoolConfig())
 
 	logQueueMemoryBudgets(slog.Default(), queueBasis,
 		relayBudget, workerBudget, userEventsBudget)
@@ -665,7 +668,6 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// omits the cap, because there is no per-handler option list to write.
 	connectServer := connect.NewServer(
 		auth.NewShutdownInterceptor(shutdownCh),
-		metrics.NewInterceptor(),
 		auth.NewTimeoutInterceptor(apiTimeout),
 		authInterceptor,
 		// AFTER the auth interceptor, because it reports state that belongs to
@@ -738,6 +740,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	if err != nil {
 		return nil, acquired.close(err)
 	}
+	registrationApprovals := service.NewRegistrationApprovals(hubClock, service.NewRegistrationApprovalURL(setMgr, listenReports.PrimaryListenAddr))
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{
 		HubAuthorityID:    hubAuthorityID,
 		Hasher:            hasher,
@@ -751,6 +754,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		QueuePool:         workerQueuePool,
 		Clock:             hubClock,
 		DeregisterEffects: workerEffects,
+		Notices:           credentialNotices,
+		Approvals:         registrationApprovals,
 	})
 	// The worker pool's count term. Its members take no lease, so the per-user
 	// connection cap cannot see them, and nothing else keeps the floors this
@@ -798,7 +803,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	})
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(connectServer, connectorSvc)
 	mux.Handle(channelwire.WSRouteWorker, trackWebSocket(webSockets, service.NewWorkerStreamHandler(connectorSvc)))
-	mgmtSvc := service.NewWorkerManagementService(st, hasher, wMgr, workerEffects, mailSender, mailRenderer, setMgr)
+	mgmtSvc := service.NewWorkerManagementService(st, hasher, wMgr, workerEffects, mailSender, mailRenderer, setMgr, registrationApprovals)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
 
 	// Short-lived ceremony stores held in memory and swept periodically in Serve.
@@ -869,7 +874,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Validator:     tokenValidator,
 		Lifecycle:     lifecycle,
 		Settings:      setMgr,
-		HubURL:        hubBaseURL,
+		HubURL: func(ctx context.Context) string {
+			return settings.BrowserURLFor(ctx, setMgr.Snapshot(ctx), listenReports.PrimaryListenAddr())
+		},
 		// The three anonymous legs share the interceptor's budget table; see
 		// ratelimit.AllowHTTP.
 		Limiter:              rateLimitMgr,
@@ -1023,18 +1030,6 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// fall through to the catch-all below.
 	mountConnect(mux, connectServer)
 
-	// Prometheus metrics endpoint.
-	mux.Handle("/metrics", promhttp.Handler())
-
-	// Unauthenticated /version endpoint. Exposes the hub's build
-	// identity so `leapmux control version` can report both CLI and
-	// hub versions without needing an authenticated session.
-	mux.HandleFunc("/version", versionHandler)
-
-	// Unauthenticated Kubernetes-style liveness and readiness probes.
-	mux.HandleFunc("/livez", livezHandler)
-	mux.HandleFunc("/readyz", readyzHandler(ready, shutdownCh, st))
-
 	// Frontend handler.
 	frontendHandler, csp, frontendErr := resolveFrontend(so.frontendHandler, cfg.DevFrontend)
 	if frontendErr != nil {
@@ -1046,6 +1041,22 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// the page every provider sign-up redirects to, and answers 400.
 	mux.Handle(service.IdPCompleteSignupPath, frontendHandler)
 	mux.Handle("/", frontendHandler)
+
+	// The routes of outerMux answer for every host name, also while nobody owns
+	// this Hub. An orchestrator can address a probe by a service name, so each
+	// route here must grant nothing. Every other route belongs to mux, behind
+	// the guard.
+	outerMux := http.NewServeMux()
+	outerMux.Handle("/", unclaimedHostGuard(cfg.SoloMode, authSvc.HubClaimed, knownHubHosts(setMgr, cfg), mux))
+
+	// Unauthenticated /version endpoint. Exposes the hub's build
+	// identity so `leapmux control version` can report both CLI and
+	// hub versions without needing an authenticated session.
+	outerMux.HandleFunc("/version", versionHandler)
+
+	// Unauthenticated Kubernetes-style liveness and readiness probes.
+	outerMux.HandleFunc("/livez", livezHandler)
+	outerMux.HandleFunc("/readyz", readyzHandler(ready, shutdownCh, st))
 
 	protocols := &http.Protocols{}
 	protocols.SetHTTP1(true)
@@ -1074,8 +1085,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		// and Referrer-Policy protect every response, and the hub renders HTML
 		// outside the frontend handler (the device-code and PKCE callback
 		// pages), which deserve the same treatment as the app document.
-		Handler: requestsource.Middleware(requestsource.RangesFromSettings(setMgr),
-			logging.HTTPMiddleware(metrics.HTTPMiddleware(httpsec.Middleware(csp, mux)))),
+		Handler: requestsource.Middleware(requestsource.TrustFromSettings(setMgr),
+			logging.HTTPMiddleware(httpsec.Middleware(csp, outerMux))),
 		// Limits reading request HEADERS on HTTP/1.1 connections (the
 		// slowloris guard). It must NOT govern h2c connections, whose streams
 		// outlive any header deadline. net/http disarms this deadline itself at
@@ -1790,13 +1801,13 @@ func (s *Server) Serve(ctx context.Context) error {
 	// wait is the pass that already started.
 	joinLoops(s.shutdownDeadline.Cap(backgroundLoopDrainTimeout), s.backgroundLoops)
 
-	// Join the detached credential-notice emails: each is capped at
-	// service.CredentialNoticeTimeout on its own detached budget, and the
-	// notice a mint just queued is the one an exit in this window would
-	// lose. The budget below is that send budget plus a scheduling margin,
-	// so one full SMTP exchange fits.
-	s.credentialNotices.Wait(s.shutdownDeadline.Cap(service.CredentialNoticeJoinTimeout),
-		"hub: credential notice sends did not finish in the shutdown budget; abandoning the emails")
+	// Join the emails that run in the background: an exit in this window would lose
+	// the ones that a request just started. The budget of each wait is the limit of one
+	// task and a margin for scheduling, so one complete SMTP exchange fits.
+	s.credentialNotices.Wait(s.shutdownDeadline.Cap(service.BackgroundMailJoinTimeout),
+		"hub: account notices did not finish in the shutdown budget; abandoning the emails")
+	s.authService.WaitRecoveryMail(s.shutdownDeadline.Cap(service.BackgroundMailJoinTimeout),
+		"hub: account recovery emails did not finish in the shutdown budget; abandoning them")
 
 	// 5b. End the hub's own lifetime context: every piece of detached work it
 	// carries, such as the refresh flight and the bearer-validation flight,

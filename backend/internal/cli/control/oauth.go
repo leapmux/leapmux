@@ -198,7 +198,8 @@ func DeviceFlowError(resp *http.Response) error {
 }
 
 // DefaultDeviceName is the label that a login records on its credential when
-// --device-name gives no other one. The account's credential list and the
+// --device-name gives no other one: the operating system, and nothing that
+// identifies the machine. The account's credential list and the
 // approval page of a step-up show it, both from the Hub's record. A step-up
 // sends no label of its own.
 func DefaultDeviceName() string {

@@ -3,12 +3,12 @@ package hermes
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
@@ -80,7 +80,7 @@ func profileHome(q agent.StoredSessionQuery) string {
 	if root == "" || filepath.Base(filepath.Dir(root)) == "profiles" {
 		return root
 	}
-	raw, err := os.ReadFile(filepath.Join(root, "active_profile"))
+	raw, err := regularfile.Read(filepath.Join(root, "active_profile"), regularfile.ConfigLimit)
 	if err != nil {
 		return root
 	}

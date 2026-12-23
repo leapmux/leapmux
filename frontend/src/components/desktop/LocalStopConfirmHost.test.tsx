@@ -6,7 +6,6 @@ import { Dialog } from '~/components/common/Dialog'
 import { TAURI_EVENT_APP_CONFIRM_QUIT } from '~/generated/contracts/desktop'
 import {
   confirmDesktopSwitchMode,
-  requestLogoutConfirm,
   requestStopLocalWorkerConfirm,
   setLocalStopPrompter,
 } from '~/lib/localStopConfirm'
@@ -238,7 +237,7 @@ describe('LocalStopConfirmHost', () => {
     expect(screen.getByRole('heading', { name: 'Quit LeapMux' })).toBeInTheDocument()
   })
 
-  it('supports stop-worker and logout prompts and resolves them false when superseded by a quit event', async () => {
+  it('supports a stop-worker prompt and resolves it false when a quit event supersedes it', async () => {
     localWorkerCap.value = true
     render(() => <LocalStopConfirmHost />)
     await settle()
@@ -254,18 +253,7 @@ describe('LocalStopConfirmHost', () => {
     fireEvent.click(screen.getByTestId('local-stop-confirm-cancel'))
     expect(resolveQuitConfirmation).toHaveBeenCalledWith(81, false)
 
-    // (2) logout prompt superseded by quit event resolves false.
-    const logoutPromise = requestLogoutConfirm()
-    const logoutDialog = await screen.findByTestId('local-stop-confirm-dialog')
-    expect(within(logoutDialog).getByRole('heading', { name: 'Sign Out' })).toBeInTheDocument()
-
-    emitQuitEvent({ promptId: 82, busyWork: BUSY_WORK })
-    await expect(logoutPromise).resolves.toBe(false)
-    expect(screen.getByRole('heading', { name: 'Quit LeapMux' })).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('local-stop-confirm-cancel'))
-    expect(resolveQuitConfirmation).toHaveBeenCalledWith(82, false)
-
-    // (3) stop-worker prompt confirmed with two clicks resolves true.
+    // (2) stop-worker prompt confirmed with two clicks resolves true.
     const confirmedStop = requestStopLocalWorkerConfirm()
     await screen.findByTestId('local-stop-confirm-dialog')
     const btn = screen.getByTestId('local-stop-confirm-confirm')

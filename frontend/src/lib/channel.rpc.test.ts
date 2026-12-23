@@ -16,6 +16,7 @@ import { StatFileRequestSchema, StatFileResponseSchema, WorkerFileService } from
 import { WatchEventsRequestSchema, WatchEventsResponseSchema, WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { settle } from '~/test-support/async'
+import { openFrame, sealFrame } from '~/test-support/channelFrames'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import {
@@ -26,7 +27,6 @@ import {
   decodeWireMessage,
   encodeCloseMessage,
   encodeWireMessage,
-  encodeWireMessageWithBigIntId,
   FIRST_TEST_REQUEST_ID,
   mockHandshake1,
   mockHandshake2,
@@ -36,15 +36,14 @@ import {
   sessionStateOf,
 } from './channel.test-support'
 import { ChannelError } from './channelError'
-import { frameAssociatedData } from './channelFraming'
 import { readWorkerKeyPin } from './keyPinStore'
 
 function sealWorker(session: Session, channelId: string, correlationId: bigint, flags: number, plaintext: Uint8Array): Uint8Array {
-  return session.send.encrypt(frameAssociatedData(channelId, correlationId, flags), plaintext)
+  return sealFrame(session.send, channelId, correlationId, flags, plaintext)
 }
 
-function openWorker(session: Pick<Session, 'receive'>, frame: ChannelMessage): Uint8Array {
-  return session.receive.decrypt(frameAssociatedData(frame.channelId, frame.correlationId, frame.flags), frame.ciphertext)
+function openWorker(session: Pick<Session, 'receive'>, frame: Pick<ChannelMessage, 'channelId' | 'flags' | 'ciphertext'>): Uint8Array {
+  return openFrame(session.receive, frame).chunk
 }
 
 // The pin decisions these opens make commit through the pin gateway, which
@@ -92,7 +91,7 @@ describe('ChannelManager call', () => {
     }, () => {
       settled = true
     })
-    h.mockWs.simulateMessage(encodeWireMessageWithBigIntId(channelId, ct, unsafeId))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct))
     await h.settle()
 
     // The pending call is untouched: not resolved, not rejected.
@@ -1094,8 +1093,8 @@ describe('ChannelManager late frames', () => {
       kind: { case: 'response', value: resp },
     }))
     const mid = Math.floor(plaintext.length / 2)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, plaintext.slice(0, mid)), { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 0, plaintext.slice(mid)), { id: FIRST_TEST_REQUEST_ID, flags: 0 }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, plaintext.slice(0, mid)), { flags: ChannelMessageFlags.MORE }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.LAST, plaintext.slice(mid)), { flags: ChannelMessageFlags.LAST }))
     await h.settle()
 
     expect(capture.messages('warn', 'channel')).toEqual([])
@@ -1201,7 +1200,7 @@ describe('ChannelManager chunking', () => {
     }))).toEqual([
       { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.MORE },
       { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.MORE },
-      { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.UNSPECIFIED },
+      { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.LAST },
     ])
     // The Worker decrypts them in wire order and joins them into the request.
     const chunks = frames.map(frame => openWorker(pair.responder, frame))
@@ -1238,7 +1237,7 @@ describe('ChannelManager chunking', () => {
       flags: frame.flags,
     }))).toEqual([
       { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.MORE },
-      { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.UNSPECIFIED },
+      { id: FIRST_TEST_REQUEST_ID, flags: ChannelMessageFlags.LAST },
       { id: FIRST_TEST_REQUEST_ID + 1, flags: ChannelMessageFlags.UNSPECIFIED },
     ])
     // A frame out of nonce order would fail to decrypt here.
@@ -1275,21 +1274,20 @@ describe('ChannelManager chunking', () => {
     const chunk2 = plaintext.slice(mid)
 
     // Encrypt each chunk separately.
-    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, chunk1)
-    const ct2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 0, chunk2)
+    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, chunk1)
+    const ct2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.LAST, chunk2)
 
     // Send chunk1 with flags=MORE.
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { flags: ChannelMessageFlags.MORE }))
 
-    // Send chunk2 with flags=UNSPECIFIED (final).
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct2, { id: FIRST_TEST_REQUEST_ID, flags: 0 }))
+    // Send chunk2 with flags=LAST.
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct2, { flags: ChannelMessageFlags.LAST }))
 
     const result = await callPromise
     expect(result).toEqual(new Uint8Array([10, 20, 30, 40, 50]))
   })
 
-  // An out-of-spec flags value (e.g. MORE|CLOSE combined, which no conformant
-  // sender emits) must be dropped -- not read as "final chunk" and delivered
+  // An out-of-spec flags value, which no conformant sender emits, must be dropped -- not read as "final chunk" and delivered
   // truncated -- and the drop must come AFTER the decrypt so the receive
   // nonce stays in step with the peer (mirrors the Go receivers'
   // channelwire.ChunkContinuation).
@@ -1307,8 +1305,8 @@ describe('ChannelManager chunking', () => {
     const envelope = create(InnerMessageSchema, {
       kind: { case: 'response', value: resp },
     })
-    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 3, toBinary(InnerMessageSchema, envelope))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { id: FIRST_TEST_REQUEST_ID, flags: 3 }))
+    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 9, toBinary(InnerMessageSchema, envelope))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { flags: 9 }))
 
     // The dropped frame advanced the receive nonce: the peer's NEXT
     // ciphertext still decrypts and resolves the call.
@@ -1340,13 +1338,13 @@ describe('ChannelManager chunking', () => {
 
     // Send a chunk that's within limits.
     const chunk1Data = new Uint8Array(30)
-    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, chunk1Data)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, chunk1Data)
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { flags: ChannelMessageFlags.MORE }))
 
     // Send another chunk that exceeds the 50-byte limit (total 60 > 50).
     const chunk2Data = new Uint8Array(30)
-    const ct2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, chunk2Data)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct2, { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+    const ct2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, chunk2Data)
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct2, { flags: ChannelMessageFlags.MORE }))
 
     // The call should be rejected with an error about the size limit.
     await expect(callPromise).rejects.toThrow('exceeds')
@@ -1379,12 +1377,12 @@ describe('ChannelManager chunking', () => {
     const callPromise = smallMgr.call(channelId, 'Test', new Uint8Array())
 
     // A MORE chunk within limits.
-    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, new Uint8Array(30))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+    const ct1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, new Uint8Array(30))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct1, { flags: ChannelMessageFlags.MORE }))
 
-    // The FINAL chunk (flags: 0) pushes the total to 60 > 50.
-    const ct2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 0, new Uint8Array(30))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct2, { id: FIRST_TEST_REQUEST_ID, flags: 0 }))
+    // The LAST chunk pushes the total to 60 > 50.
+    const ct2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.LAST, new Uint8Array(30))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct2, { flags: ChannelMessageFlags.LAST }))
 
     await expect(callPromise).rejects.toThrow('exceeds')
 
@@ -1398,14 +1396,14 @@ describe('ChannelManager chunking', () => {
     // Start MAX_INCOMPLETE_CHUNKED (4) chunked sequences.
     for (let i = 1; i <= 4; i++) {
       const chunk = new Uint8Array([i])
-      const ct = sealWorker(pair.responder, channelId, BigInt(i), 1, chunk)
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, ct, { id: i, flags: 1 }))
+      const ct = sealWorker(pair.responder, channelId, BigInt(i), ChannelMessageFlags.MORE, chunk)
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, ct, { flags: ChannelMessageFlags.MORE }))
     }
 
     // 5th should be dropped (exceeded MAX_INCOMPLETE_CHUNKED).
     const chunk5 = new Uint8Array([5])
-    const ct5 = sealWorker(pair.responder, channelId, 5n, 1, chunk5)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct5, { id: 5, flags: 1 }))
+    const ct5 = sealWorker(pair.responder, channelId, 5n, ChannelMessageFlags.MORE, chunk5)
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct5, { flags: ChannelMessageFlags.MORE }))
     await h.settle()
     expect(h.mgr.isOpen(channelId)).toBe(true)
 
@@ -1458,12 +1456,12 @@ describe('ChannelManager chunking', () => {
     const callPromise = smallMgr.call(channelId, 'Test', new Uint8Array())
 
     // Send a first chunk within limits (30 bytes).
-    const chunk1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, new Uint8Array(30))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk1, { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+    const chunk1 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, new Uint8Array(30))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk1, { flags: ChannelMessageFlags.MORE }))
 
     // Send a final chunk that pushes over (30 + 30 = 60 > 50).
-    const chunk2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 0, new Uint8Array(30))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk2, { id: FIRST_TEST_REQUEST_ID, flags: 0 }))
+    const chunk2 = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.LAST, new Uint8Array(30))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk2, { flags: ChannelMessageFlags.LAST }))
 
     await expect(callPromise).rejects.toThrow('exceeds')
 
@@ -1493,11 +1491,11 @@ describe('ChannelManager chunking', () => {
     handle.onError(errorFn)
 
     // Send chunks that exceed the limit, targeted at the stream's requestId.
-    const chunk1 = sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk1, { id: handle.requestId, flags: 1 }))
+    const chunk1 = sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk1, { flags: ChannelMessageFlags.MORE }))
 
-    const chunk2 = sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk2, { id: handle.requestId, flags: 1 }))
+    const chunk2 = sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, chunk2, { flags: ChannelMessageFlags.MORE }))
     await h.settle()
 
     expect(errorFn).toHaveBeenCalledOnce()
@@ -1513,8 +1511,8 @@ describe('ChannelManager chunking', () => {
 
     // Start a chunked sequence for the live call.
     const chunk = new Uint8Array([1, 2, 3])
-    const ct = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, chunk)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct, { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+    const ct = sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, chunk)
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, ct, { flags: ChannelMessageFlags.MORE }))
     await h.settle()
     const session = sessionStateOf(channelId)
     expect(session.reassembly.size()).toBe(1)
@@ -1706,15 +1704,15 @@ describe('ChannelManager reassembly lifetime', () => {
       handle.onError(errorFn)
 
       // 30 + 30 > 50: the breach.
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
       await h.settle()
       expect(errorFn).toHaveBeenCalledOnce()
 
       // The peer keeps shovelling. Not one byte may be buffered, and the failure is
       // not re-reported.
       for (let i = 0; i < 200; i++) {
-        h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
+        h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
       }
       await h.settle()
       expect(errorFn).toHaveBeenCalledOnce()
@@ -1729,7 +1727,7 @@ describe('ChannelManager reassembly lifetime', () => {
       expect(ch.reassembly.liveCount()).toBe(0)
 
       // The message's final chunk reaps the tombstone.
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 0, new Uint8Array(30)), { id: handle.requestId, flags: 0 }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.LAST, new Uint8Array(30)), { flags: ChannelMessageFlags.LAST }))
       await h.settle()
       expect(ch.reassembly.size()).toBe(0)
       expect(errorFn).toHaveBeenCalledOnce()
@@ -1757,8 +1755,8 @@ describe('ChannelManager reassembly lifetime', () => {
 
       // 30 + 30 > 50: the breach. The throwing onError must not escape the message
       // dispatch.
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
       await h.settle()
       expect(errorCalls).toBe(1)
 
@@ -1769,7 +1767,7 @@ describe('ChannelManager reassembly lifetime', () => {
       expect(ch.reassembly.liveCount()).toBe(0)
 
       for (let i = 0; i < 50; i++)
-        h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
+        h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
       await h.settle()
       expect(errorCalls).toBe(1)
     }
@@ -1787,7 +1785,7 @@ describe('ChannelManager reassembly lifetime', () => {
     const pair = sessions.get(channelId)!
 
     for (let id = 100; id < 104; id++) {
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(id), 1, new Uint8Array(30)), { id, flags: 1 }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(id), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
     }
     await h.settle()
 
@@ -1808,8 +1806,8 @@ describe('ChannelManager reassembly lifetime', () => {
     })
     const plaintext = toBinary(InnerMessageSchema, envelope)
     const mid = Math.floor(plaintext.length / 2)
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, plaintext.slice(0, mid)), { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 0, plaintext.slice(mid)), { id: FIRST_TEST_REQUEST_ID, flags: 0 }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, plaintext.slice(0, mid)), { flags: ChannelMessageFlags.MORE }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.LAST, plaintext.slice(mid)), { flags: ChannelMessageFlags.LAST }))
 
     await expect(callPromise).resolves.toEqual(new Uint8Array([9, 9]))
   })
@@ -1826,7 +1824,7 @@ describe('ChannelManager reassembly lifetime', () => {
       const pair = sessions.get(channelId)!
       const callPromise = cm.call(channelId, 'Test', new Uint8Array(), 1_000)
 
-      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), 1, new Uint8Array(30)), { id: FIRST_TEST_REQUEST_ID, flags: 1 }))
+      h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(FIRST_TEST_REQUEST_ID), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
       await h.settle()
       const ch = sessionStateOf(channelId)
       expect(ch.reassembly.size()).toBe(1)
@@ -1851,7 +1849,7 @@ describe('ChannelManager reassembly lifetime', () => {
     const pair = sessions.get(channelId)!
     const handle = h.mgr.stream(channelId, WorkerWatchService.method.watchEvents, {})
 
-    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), 1, new Uint8Array(30)), { id: handle.requestId, flags: 1 }))
+    h.mockWs.simulateMessage(encodeWireMessage(channelId, sealWorker(pair.responder, channelId, BigInt(handle.requestId), ChannelMessageFlags.MORE, new Uint8Array(30)), { flags: ChannelMessageFlags.MORE }))
     await h.settle()
     const ch = sessionStateOf(channelId)
     expect(ch.reassembly.size()).toBe(1)

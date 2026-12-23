@@ -23,6 +23,7 @@ const {
 } = await import('~/lib/renderMarkdown')
 const { syntaxThemePair } = await import('~/lib/syntaxThemeState')
 const { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE } = await import('~/lib/markdownSourceFallback')
+const { storageAccountId } = await import('~/lib/browserStorage')
 const artifactStore = await import('~/lib/renderArtifactStore')
 const syntaxStyleClass = await import('~/lib/syntaxStyleClass')
 const { readInjectedSyntaxRules } = await import('~/lib/syntaxStyleClass.testkit')
@@ -556,11 +557,12 @@ describe('requestMarkdownDocument render priority', () => {
 })
 
 describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-start)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     _resetMarkdownCache()
     mockWorker.mockReset()
     vi.stubGlobal('indexedDB', new IDBFactory())
     artifactStore._resetArtifactStoreForTest()
+    await artifactStore.setArtifactOwner(storageAccountId())
   })
 
   afterEach(() => {
@@ -574,7 +576,7 @@ describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-sta
     const doc = plainRenderedMarkdown('<pre class="highlights">PERSISTED</pre>')
     // The persisted shape is {d: document, s: styles}: the shared token-style class
     // dictionary must travel with the document (see syntaxStyleClass).
-    await artifactStore.putArtifact(markdownArtifactNs(), text, { d: doc, s: {} })
+    await artifactStore.putArtifact(markdownArtifactNs()!, text, { d: doc, s: {} })
 
     // Pending while the store resolves.
     expect(requestMarkdownDocument(text)).toBeUndefined()
@@ -602,7 +604,7 @@ describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-sta
 
   it('caches the escaped source, and starts no render, when serving the persisted render fails', async () => {
     const text = 'persisted body that fails to serve'
-    await artifactStore.putArtifact(markdownArtifactNs(), text, {
+    await artifactStore.putArtifact(markdownArtifactNs()!, text, {
       d: plainRenderedMarkdown('<p>PERSISTED</p>'),
       s: {},
     })
@@ -625,7 +627,7 @@ describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-sta
   it('ignores malformed persisted renders and falls back to the worker', async () => {
     const text = '```js\nconst fallback = 1\n```'
     const workerDoc = plainRenderedMarkdown('<pre class="highlights">WORKER</pre>')
-    await artifactStore.putArtifact(markdownArtifactNs(), text, {
+    await artifactStore.putArtifact(markdownArtifactNs()!, text, {
       d: plainRenderedMarkdown('<pre class="highlights">CORRUPT</pre>'),
       s: { 'not a generated class': 42 },
     })
@@ -656,7 +658,7 @@ describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-sta
     requestMarkdownDocument(text)
 
     await vi.waitFor(async () => {
-      await expect(artifactStore.getArtifact(markdownArtifactNs(), text))
+      await expect(artifactStore.getArtifact(markdownArtifactNs()!, text))
         .resolves
         .toEqual({
           d: doc,
@@ -690,7 +692,7 @@ describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-sta
     })
 
     expect(put.mock.calls[0]?.[1]).toBe('a short body')
-    await expect(artifactStore.getArtifact(markdownArtifactNs(), longText)).resolves.toBeUndefined()
+    await expect(artifactStore.getArtifact(markdownArtifactNs()!, longText)).resolves.toBeUndefined()
   })
 
   it('never persists a retryable (transiently degraded) render', async () => {
@@ -713,7 +715,7 @@ describe('requestMarkdownDocument persisted render artifacts (indexeddb warm-sta
       expect(mockWorker.mock.calls.length).toBeGreaterThanOrEqual(4)
     })
     // Exhaustion caches the degraded document in MEMORY only — nothing durable.
-    await expect(artifactStore.getArtifact(markdownArtifactNs(), text)).resolves.toBeUndefined()
+    await expect(artifactStore.getArtifact(markdownArtifactNs()!, text)).resolves.toBeUndefined()
     dispose?.()
   })
 })

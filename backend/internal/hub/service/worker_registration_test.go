@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -24,7 +25,6 @@ import (
 	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 	"github.com/leapmux/leapmux/channelwire"
-	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -40,6 +40,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
+	"github.com/leapmux/leapmux/internal/hub/ratelimit"
+	"github.com/leapmux/leapmux/internal/hub/requestsource"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
@@ -49,7 +51,6 @@ import (
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
@@ -74,6 +75,7 @@ type regKeyEnv struct {
 	// test that drives one of its Hub-internal entry points.
 	connector *service.WorkerConnectorService
 	probes    chan time.Time
+	notices   *service.CredentialNotices
 }
 
 // regKeySeed configures the settings a registration-key env runs under;
@@ -113,7 +115,9 @@ func setupRegKeyEnvWithCfg(t *testing.T, cfg *config.Config, seed regKeySeed) *r
 type regKeyEnvOptions struct {
 	workerProbeTimeout time.Duration
 	connectorStore     func(store.Store) store.Store
-	deregisterEffects  func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects
+	// rateLimits adds the rate limits of the Hub.
+	rateLimits        bool
+	deregisterEffects func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects
 }
 
 func newRegKeyEnv(t *testing.T, cfg *config.Config, seed regKeySeed, options regKeyEnvOptions) *regKeyEnv {
@@ -148,7 +152,11 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	mux := http.NewServeMux()
 	interceptor, sc := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: st})
 	t.Cleanup(sc.Stop)
-	connectServer := connect.NewServer(interceptor)
+	interceptors := []connect.ServerInterceptor{interceptor, service.NewElevationResponseInterceptor()}
+	if options.rateLimits {
+		interceptors = append(interceptors, ratelimit.NewInterceptor(ratelimit.NewManager(set)))
+	}
+	connectServer := connect.NewServer(interceptors...)
 
 	mailer := &mailSenderDouble{}
 	authSvc := service.NewAuthService(servicetest.AuthServiceDeps(st, cfg, set, auth.NewCredentialLifecycleEffects(sc, nil, nil)))
@@ -171,6 +179,8 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	if options.deregisterEffects != nil {
 		effects = options.deregisterEffects(notif, broadcaster)
 	}
+	notices := service.NewCredentialNotices(mailer, mail.Renderer{})
+	approvals := service.NewRegistrationApprovals(clock, service.NewRegistrationApprovalURL(set, func() string { return "listen.test:4327" }))
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 		Store:             connectorSt,
 		WorkerManager:     wMgr,
@@ -182,6 +192,8 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             clock,
 		DeregisterEffects: effects,
+		Notices:           notices,
+		Approvals:         approvals,
 	})
 	// Both halves of max_workers_per_user, wired from one value exactly as
 	// hub/server.go does: the service caps registered ROWS, the registry caps
@@ -195,11 +207,11 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	probes := make(chan time.Time)
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connectorSvc).WithForcedKeepaliveProbesForTest(probes, probeTimeout))
 
-	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, broadcaster), mailer, mail.Renderer{}, set)
+	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, broadcaster), mailer, mail.Renderer{}, set, approvals)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 
-	server := httptest.NewServer(mux)
+	server := httptest.NewServer(requestsource.Middleware(requestsource.TrustFromSettings(set), mux))
 	t.Cleanup(server.Close)
 
 	return &regKeyEnv{
@@ -217,6 +229,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		layoutEngine:    layoutEngine,
 		connector:       connectorSvc,
 		probes:          probes,
+		notices:         notices,
 	}
 }
 
@@ -399,18 +412,8 @@ func TestRegister_RefusesBeyondThePerUserWorkerCap(t *testing.T) {
 		return err
 	}
 
-	registrationsBefore := workerAdmissionsRefused(metrics.WorkerStageRegister)
 	require.NoError(t, register(t), "the first worker must register")
 	require.NoError(t, register(t), "and so must the second, up to the cap")
-	assert.Equal(t, registrationsBefore, workerAdmissionsRefused(metrics.WorkerStageRegister),
-		"successful registrations must not count as refusals")
-
-	// One cap, two stages, one counter. The `stage` label is what an operator
-	// reads to tell "deregister something" from "an existing stream is still
-	// holding the slot"; the counter itself is the number that answers "is this
-	// cap biting at all", which is why the two stages are not two series.
-	before := workerAdmissionsRefused(metrics.WorkerStageRegister)
-	connectBefore := workerAdmissionsRefused(metrics.WorkerStageConnect)
 
 	err := register(t)
 	require.Error(t, err, "the third must be refused")
@@ -418,16 +421,6 @@ func TestRegister_RefusesBeyondThePerUserWorkerCap(t *testing.T) {
 		"a cap is exhausted resources, not a bad request: the caller did nothing wrong")
 	assert.Contains(t, err.Error(), "max_workers_per_user",
 		"the operator-facing key has to be in the message, or nobody knows what to raise")
-
-	assert.Equal(t, before+1, workerAdmissionsRefused(metrics.WorkerStageRegister),
-		"the refusal must increment the registration stage exactly once")
-	assert.Equal(t, connectBefore, workerAdmissionsRefused(metrics.WorkerStageConnect),
-		"...under the stage that actually refused it, not the other one")
-}
-
-// workerAdmissionsRefused reads one stage of leapmux_worker_admissions_refused_total.
-func workerAdmissionsRefused(stage string) float64 {
-	return promtestutil.ToFloat64(metrics.WorkerAdmissionsRefusedTotal.WithLabelValues(stage))
 }
 
 // Deregistering frees a slot, or the cap is a lifetime quota rather than a bound
@@ -718,14 +711,10 @@ func TestEmailRegistrationInstructions_RequiresVerifiedEmail(t *testing.T) {
 	env := setupRegKeyEnv(t)
 	token := env.login(t, "admin", "admin123")
 
-	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
-	require.NoError(t, err)
-
 	// admin user is created without a verified email by CreateTestAdmin,
 	// so the precondition check should reject.
-	_, err = env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: createResp.GetRegistrationKey(),
-		Command:         "leapmux worker --hub http://x --registration-key abc",
+	_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
+		Command: "leapmux daemon worker register --hub http://x",
 	}, token))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -751,12 +740,8 @@ func TestEmailRegistrationInstructions_RejectsWhenSMTPUnconfigured(t *testing.T)
 		ID:            env.adminID(t),
 	}))
 
-	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
-	require.NoError(t, err)
-
-	_, err = env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: createResp.GetRegistrationKey(),
-		Command:         "leapmux worker --hub http://x --registration-key abc",
+	_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
+		Command: "leapmux daemon worker register --hub http://x",
 	}, token))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -777,13 +762,9 @@ func TestEmailRegistrationInstructions_SendsToVerifiedAddress(t *testing.T) {
 		ID:            env.adminID(t),
 	}))
 
-	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
-	require.NoError(t, err)
-
-	cmd := "leapmux worker --hub http://x --registration-key abc"
-	_, err = env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: createResp.GetRegistrationKey(),
-		Command:         cmd,
+	cmd := "leapmux daemon worker register --hub http://x"
+	_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(context.Background(), &leapmuxv1.EmailRegistrationInstructionsRequest{
+		Command: cmd,
 	}, token))
 	require.NoError(t, err)
 
@@ -791,6 +772,48 @@ func TestEmailRegistrationInstructions_SendsToVerifiedAddress(t *testing.T) {
 	require.NotNil(t, last)
 	assert.Equal(t, "admin@example.com", last.To)
 	assert.True(t, strings.Contains(last.Body, cmd), "email body should contain the rendered command")
+}
+
+// The Hub sends the text in its own name, so a stolen session must not be able to send a
+// whole letter to the user.
+func TestEmailRegistrationInstructions_SendsOneShortLine(t *testing.T) {
+	t.Parallel()
+
+	const command = "leapmux daemon worker register --hub 'http://x' --name '한글 😀'"
+	atLimit := command + strings.Repeat("é", 4096-utf8.RuneCountInString(command))
+	for name, tc := range map[string]struct {
+		command string
+		sent    bool
+	}{
+		"a command with every kind of letter": {command: command, sent: true},
+		"the longest command":                 {command: atLimit, sent: true},
+		"one character more":                  {command: atLimit + "é"},
+		"a line feed":                         {command: command + "\n\nYour account is locked."},
+		"a carriage return":                   {command: command + "\rYour account is locked."},
+		"a line separator of Unicode":         {command: command + "\u2028Your account is locked."},
+		"a paragraph separator of Unicode":    {command: command + "\u2029Your account is locked."},
+		"an escape sequence":                  {command: "\x1b[2J" + command},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := setupRegKeyEnv(t)
+			token := env.login(t, "admin", "admin123")
+			require.NoError(t, env.store.Users().UpdateEmail(t.Context(), store.UpdateUserEmailParams{
+				Email: "admin@example.com", EmailVerified: true, ID: env.adminID(t),
+			}))
+
+			_, err := env.mgmtClient.EmailRegistrationInstructions(authedReq(t.Context(),
+				&leapmuxv1.EmailRegistrationInstructionsRequest{Command: tc.command}, token))
+			if tc.sent {
+				require.NoError(t, err)
+				require.NotNil(t, env.mailer.last())
+				assert.Contains(t, env.mailer.last().Body, tc.command)
+				return
+			}
+			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+			assert.Nil(t, env.mailer.last(), "a refused text reaches nobody")
+		})
+	}
 }
 
 func TestDeregisterWorker_AllowsManuallyRegisteredWorker(t *testing.T) {
@@ -1941,17 +1964,9 @@ func TestConnect_RefusesWhenTheAccountIsAtItsLiveWorkerCap(t *testing.T) {
 
 	// Its CONNECTION is what must be refused, because the first worker is still
 	// holding a member of the pool.
-	//
-	// Counted on the same series as a refused registration, under the stage that
-	// says WHERE it bit -- an operator asking "is this cap biting?" gets one
-	// number, and a refusal here means an existing stream is holding the slot
-	// rather than that a row has to be deregistered.
-	refusalsBefore := workerAdmissionsRefused(metrics.WorkerStageConnect)
 	secondStream, _, err := openStream(t, second.GetAuthToken())
 	require.Error(t, err, "cycling registrations must not grow live worker-pool membership")
 	requireWorkerClose(t, err, websocket.StatusTryAgainLater, channelwire.WorkerCloseReasonTooManyWorkers)
-	assert.GreaterOrEqual(t, workerAdmissionsRefused(metrics.WorkerStageConnect), refusalsBefore+1,
-		"a Worker refused at Connect must be counted, under the connect stage")
 	assert.Contains(t, err.Error(), "max_workers_per_user",
 		"the operator-facing key has to be in the message, or nobody knows what to raise")
 	assert.Nil(t, env.wMgr.ConnForTrustedPath(second.GetWorkerId()),

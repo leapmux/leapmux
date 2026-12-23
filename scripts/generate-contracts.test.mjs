@@ -193,16 +193,19 @@ function expectContractError(fn, fragment) {
 describe('deriveWire', () => {
   it('computes the chunk, reassembly, and ceiling derivations', () => {
     const d = deriveWire(WIRE)
-    expect(d.maxPlaintextPerChunkBytes).toBe(65535 - 16)
+    expect(d.maxFramePlaintextBytes).toBe(65535 - 16)
+    expect(d.maxPlaintextPerChunkBytes).toBe(65535 - 16 - 8)
     expect(d.maxReassembledMessageSizeBytes).toBe(WIRE.maxMessageSizeBytes + WIRE.innerEnvelopeHeadroomBytes)
     expect(d.sessionKeyHardCeilingMs).toBe(WIRE.sessionKey.maxAgeMs + WIRE.sessionKey.hardCeilingOverrunMs)
   })
 
   it('matches the values both sides shipped before contracts existed', () => {
-    // Freeze the values from the Go and TypeScript sources before the contract.
+    // Freeze the values from the Go and TypeScript sources before the contract. The
+    // chunk is 8 bytes shorter, because each frame also holds its correlation id.
     // A migration that changes one value must also update this assertion.
     const d = deriveWire(WIRE)
-    expect(d.maxPlaintextPerChunkBytes).toBe(65519)
+    expect(d.maxFramePlaintextBytes).toBe(65519)
+    expect(d.maxPlaintextPerChunkBytes).toBe(65511)
     expect(d.maxReassembledMessageSizeBytes).toBe(16842752)
     expect(d.sessionKeyHardCeilingMs).toBe(4200000)
   })
@@ -248,9 +251,19 @@ describe('checkWire', () => {
     expectContractError(
       () => checkWire({
         ...WIRE,
-        framing: { lengthPrefixBytes: 8 },
+        framing: { ...WIRE.framing, lengthPrefixBytes: 8 },
       }),
       'must be 4',
+    )
+  })
+
+  it('rejects a correlation id other than the uint64 both ends write', () => {
+    expectContractError(
+      () => checkWire({
+        ...WIRE,
+        framing: { ...WIRE.framing, correlationIdBytes: 4 },
+      }),
+      'must be 8',
     )
   })
 

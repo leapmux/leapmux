@@ -43,7 +43,7 @@ const (
 // accessor, and verification all follow.
 type providerSpec interface {
 	// alias is the provider's human-facing name — the admin CLI's
-	// --provider flag, the `captcha show` output, the metrics label, and
+	// --provider flag, the `captcha show` output, and
 	// the keystore AAD all use it, never the CAPS proto names
 	// (the AgentProvider/agentlabels pattern).
 	alias() string
@@ -171,7 +171,7 @@ func specFor(p Provider) (providerSpec, bool) {
 
 // ProviderAlias returns the provider's human-facing alias. An enum value
 // outside the known set degrades to its number, which decrypts against no
-// real secret and never reaches the metric labels.
+// real secret.
 func ProviderAlias(p Provider) string {
 	if spec, ok := specFor(p); ok {
 		return spec.alias()

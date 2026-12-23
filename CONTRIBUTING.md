@@ -190,10 +190,10 @@ Each daemon mode takes a lifecycle subcommand:
 - `enable` / `disable` — Configure automatic startup without starting, or remove it from a stopped instance.
 - `run` — Run in the foreground (used by container images and `task dev`).
 
-Register a standalone Worker before starting it:
+Register a standalone Worker before starting it. The first command prints a code to approve in the browser:
 
 ```sh
-leapmux daemon worker register --hub https://hub.example.com --registration-key YOUR_KEY
+leapmux daemon worker register --hub https://hub.example.com
 leapmux daemon worker start
 ```
 
@@ -374,6 +374,8 @@ task run-desktop-dev    # Launch the unbundled debug desktop build
 - macOS: `.dmg`
 - Linux: `.AppImage` and `.deb`
 - Windows: `.msi`
+
+A build contains the test hooks of the terminal only with `LEAPMUX_TEST_HOOKS=true`. `task test-e2e` and `task generate-site-media` set the variable for their own builds. A switch between such a build and another one repeats the frontend build, which takes about a minute. To avoid that while you work on E2E tests, export the variable in your shell. Do not give a build with the hooks to a user: a script in its page can read and type in each terminal.
 
 Clean build outputs and generated directories:
 
@@ -670,12 +672,13 @@ Write for the person who uses the app, with the words of [site/WRITING.md](site/
   - Use `<SelectMenu>` (`~/components/common/SelectMenu`) for all other one-of-N pickers (`variant="field" | "chip"`). It supplies the Warm Precision frosted popover surface (`13px` inset pill rows, `--primary` / `--primary-foreground` hover, `--secondary` selected row with a trailing teal `Check`, and non-uppercase semibold section headers), lazy-mounts rows on first open, and automatically adds a sticky top search header with `ArrowDown`/`ArrowUp`/`Enter`/`Escape` keyboard navigation when options exceed seven (or when `filter` is set explicitly).
   - Use `<DropdownMenu>` (`~/components/common/DropdownMenu`) directly only for action/context menus and custom structured pickers (such as `LauncherModelPicker` and `ArtifactVersionMenu`). Compose structured panels with `as="div" structured`, `DropdownMenuHeader`, `DropdownMenuList`, `DropdownMenuSectionHeader`, `DropdownMenuDivider`, `DropdownMenuEmpty`, `DropdownMenuFooter`, and `DropdownMenuCheckableItem`.
   - **Disabled menu items (`<DisabledReasonMenuItem>`):** Explain why a menu item is disabled through `<DisabledReasonMenuItem>` (`~/components/common/DisabledReasonMenuItem`), which attaches the explanation via `<Tooltip>` and `aria-describedby` on the disabled `role="menuitem"` button. Never insert inline status or explanation rows between menu items; non-action rows in a menu are reserved for section headers (`menuSectionHeader`), top copy-to-clipboard info blocks (`MenuInfoButton`), and empty-list placeholders (`DropdownMenuEmpty`).
-- **Browser storage:** Never call `localStorage`, `sessionStorage`, or `indexedDB` directly. Route all reads, writes, and deletes through `~/lib/browserStorage`, and open databases through `~/lib/idb` (`createIdbConnection`). Pass a logical name (such as `'key-pins'` or `'worker-info:w-1'`); the module composes the physical key. Reset stores in tests via `localStorageClearForTests` / `sessionStorageClearForTests` / `resetBrowserStorageForTests`, not `.clear()`. Modules that mirror an account-scoped key in memory must subscribe to `onStorageAccountChange`.
+- **Browser storage:** Never call `localStorage`, `sessionStorage`, or `indexedDB` directly. Route all reads, writes, and deletes through `~/lib/browserStorage`, and open databases through `~/lib/idb` (`createIdbConnection`). Pass a logical name (such as `'key-pins'` or `'worker-info:w-1'`); the module composes the physical key. Reset stores in tests via `localStorageClearForTests` / `sessionStorageClearForTests` / `resetBrowserStorageForTests`, not `.clear()`. Modules that mirror an account-scoped key in memory must subscribe to `onStorageAccountChange`. A cache in memory that holds text of the account beyond the end of a session must subscribe to `onAccountDataDeleted`, because Log Out can delete the data of the account.
 
   To add a browser storage key:
   1. Add the `KEY_*` constant or `PREFIX_*` prefix in `browserStorage.ts`.
   2. Register it in `LOCAL_KEY_SPECS` (IndexedDB) or `SESSION_KEY_SPECS` (sessionStorage). For local keys, choose `access` (`'sync'` only when callers cannot `await`, such as a `createSignal` initializer, `createMemo`, or constructor; `'async'` for everything else and any unbounded key family) and `scope` (`'account'` for user-owned state; `'device'` only for origin-wide state shared across accounts).
   3. Use the matching tier's helpers (`SyncLocalKey` / `AsyncLocalKey` reject mismatches at compile time; unregistered names throw).
+  4. Leave out `survivesDataDeletion`, so that a deletion at Log Out takes the key. Set it only for a setting of the device or a decision about trust.
 
   Guards: `no-restricted-globals` / `no-restricted-properties` in `eslint.config.ts` reject raw storage globals and direct `dexie` imports outside `~/lib/idb`; `src/test-support/storageKeysAreRegistered.test.ts` fails on any unregistered or double-registered key constant.
 
@@ -731,7 +734,7 @@ Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`, o
 ### Go Testing Conventions
 
 - **Assertions:** Use `testify/assert` and `testify/require`.
-- **Call `t.Parallel()` by default** on every top-level test (and table-driven subtest that builds its own harness or database) that does not mutate process-wide state. Keep a test serial when it calls `t.Setenv`, `t.Chdir`, swaps `os.Stdout`/`os.Stderr`, captures global logs (`slog.SetDefault`, `testutil.CaptureDefaultLogger`), reads/writes global Prometheus metrics counters, mutates package-level variables, or calls `testutil.RequireDocker` (which calls `t.Setenv("DOCKER_HOST", ...)`).
+- **Call `t.Parallel()` by default** on every top-level test (and table-driven subtest that builds its own harness or database) that does not mutate process-wide state. Keep a test serial when it calls `t.Setenv`, `t.Chdir`, swaps `os.Stdout`/`os.Stderr`, captures global logs (`slog.SetDefault`, `testutil.CaptureDefaultLogger`), mutates package-level variables, or calls `testutil.RequireDocker` (which calls `t.Setenv("DOCKER_HOST", ...)`).
 - **Avoid process-global state in new tests.** Inject dependencies via structs (for example, `modeDependencies` in `cmd/leapmux`) and pass subprocess env overrides via `cmd.Env` rather than `t.Setenv` so new tests can run in parallel.
 - **Keep a test out of the home directory of the developer.** In a package whose tests start or inspect an instance, end `TestMain` with `os.Exit(accountpathstest.Run(m))`, which gives the tests a private state root. Give each test that uses the developer tools an account of its own through `SetupAccount` or `devtools.Config.Account`. Two guards enforce this: `accountpaths.StateDirForDataDir` panics in a test binary that selects the state root of the real account, and `devtools` refuses the real account there. `HOME` alone does not isolate `devtools`, because the account record holds the home directory.
 - **Call `testutil.ProtectDefaultHTTPPool` from `TestMain`** in a package whose parallel tests close an `httptest.Server` and also send plain HTTP requests through a client without its own `Transport` (`http.Get`, `http.DefaultClient`, `&http.Client{}`), directly or in the code under test. `httptest.Server.Close` closes the idle connections of `http.DefaultTransport`, and without this call it can fail the request of another test with `http: CloseIdleConnections called`.
@@ -859,7 +862,7 @@ The documentation is part of each change that a user can notice. It has these pa
 | --- | --- |
 | A command, a flag, or a help text | The help text in the Go code. Then run `cd backend && go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden`, which writes `site/content/docs/reference/commands/`. Never edit these pages by hand. |
 | How an agent must use a command | `skills/leapmux/SKILL.md` or a file in its `references/` |
-| An option, a setting, or a metric of the Hub or the Worker | `self-hosting/configuration-reference.md`. The `TestConfigReference…` test of the package that defines it fails until the page has the same names and defaults. No test reads the descriptions and the allowed values. |
+| An option or a setting of the Hub or the Worker | `self-hosting/configuration-reference.md`. The `TestConfigReference…` test of the package that defines it fails until the page has the same names and defaults. No test reads the descriptions and the allowed values. |
 | A user setting | `preferences/settings.md` |
 | A default shortcut | `preferences/keyboard-shortcuts.md` |
 | What an agent can do in LeapMux | `frontend/tests/e2e/feature-matrix/checklist.json`, or `site/data/agent_notes.yaml` for a fact that belongs to no feature. See [Coding Agent Feature Matrix](#coding-agent-feature-matrix). |
@@ -900,8 +903,8 @@ task test-scripts -- scripts/ui-labels.test.mjs scripts/site-prose.test.mjs scri
 # Every leapmux command and flag in the pages and the skills, and the generated pages
 task test-backend-fast -- -run 'TestSitePages|TestAgentGuides|TestBundledSkills|TestControlReference' ./cmd/leapmux
 
-# Every option, setting, and metric of the Hub and the Worker in the configuration reference
-task test-backend-fast -- -run TestConfigReference ./internal/hub/... ./internal/worker/config ./internal/metrics ./solo
+# Every option and setting of the Hub and the Worker in the configuration reference
+task test-backend-fast -- -run TestConfigReference ./internal/hub/... ./internal/worker/config ./solo
 
 # The build, every internal link and anchor, and the Markdown export
 task site

@@ -56,6 +56,9 @@ type channel struct {
 	onExpire      func(ClosedChannel)
 	unboundTimer  *quartz.Timer
 	cancel        context.CancelFunc
+	// chunks limits the size of the chunked messages of this channel. It ends with the
+	// channel, so no close can leave its state behind.
+	chunks chunkBudget
 }
 
 // userConn represents a single multiplexed WebSocket connection for a user.
@@ -81,13 +84,12 @@ type Manager struct {
 	expiries          channelExpiryHeap
 	expiryTimer       *quartz.Timer
 	clock             quartz.Clock
-	ChunkTracker      *chunkTracker // chunk-aware relay enforcement
 	// maxMessageSize is the Hub's resolved application payload budget
 	// (from config max_message_size, or the protocol default). Announced
 	// on ChannelOpenRequest; the effective per-channel budget is
-	// min(this, worker). The ChunkTracker default ceiling is the
-	// corresponding reassembled size; open negotiation may lower it
-	// per channel via SetChannelMaxMessageSize.
+	// min(this, worker). Each channel starts with the corresponding
+	// reassembled size as its limit; open negotiation may lower it
+	// through SetChannelMaxMessageSize.
 	maxMessageSize int
 }
 
@@ -106,9 +108,8 @@ func WithClock(clock quartz.Clock) Option {
 
 // New creates a new channel Manager. maxMessageSize is the configured
 // application payload budget; non-positive values resolve to the protocol
-// default. The ChunkTracker starts with MaxReassembledMessageSize of that
-// budget; successful opens may lower the per-channel ceiling to the
-// negotiated effective size.
+// default. Each channel starts with MaxReassembledMessageSize of that budget;
+// a successful open may lower its limit to the negotiated effective size.
 func New(maxMessageSize int, opts ...Option) *Manager {
 	payloadMax := channelwire.ResolveMaxMessageSize(maxMessageSize)
 	m := &Manager{
@@ -119,7 +120,6 @@ func New(maxMessageSize int, opts ...Option) *Manager {
 		channelsByBearer:  make(map[auth.BearerRef]map[string]struct{}),
 		userSenders:       make(map[string]map[string]*userConn),
 		clock:             quartz.NewReal(),
-		ChunkTracker:      newChunkTracker(channelwire.MaxReassembledMessageSize(payloadMax)),
 		maxMessageSize:    payloadMax,
 	}
 	for _, opt := range opts {
@@ -135,21 +135,32 @@ func (m *Manager) MaxMessageSize() int {
 	return m.maxMessageSize
 }
 
-// SetChannelMaxMessageSize sets the ChunkTracker reassembled-message
-// ceiling for channelID from the negotiated effective payload budget
-// (min(hub, worker)). Call after a successful ChannelOpenResponse.
-// When the negotiated ceiling matches the hub default, ChunkTracker
-// stores no per-channel entry. No-ops when the channel is no longer
-// registered, so a concurrent CloseByID cannot leave an orphan
-// channelMax entry after the open path's failed-registration defer
-// tears the channel down.
+// SetChannelMaxMessageSize sets the reassembled-message limit of channelID
+// from the negotiated effective payload budget (min(hub, worker)). Call after
+// a successful ChannelOpenResponse. No-ops when the channel is no longer
+// registered.
 func (m *Manager) SetChannelMaxMessageSize(channelID string, effectivePayload int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.channels[channelID]; !ok {
-		return
+	if ch := m.registeredChannel(channelID); ch != nil {
+		ch.chunks.setMaxSize(channelwire.MaxReassembledMessageSize(effectivePayload))
 	}
-	m.ChunkTracker.SetChannelMax(channelID, channelwire.MaxReassembledMessageSize(effectivePayload))
+}
+
+// AdmitFrame counts one data frame of channelID toward the limits of its chunked
+// messages. It returns an error if the Hub must not relay the frame. Call it from the
+// operation of UseAuthorizedChannel, which keeps the channel registered.
+func (m *Manager) AdmitFrame(channelID string, direction Direction, flags leapmuxv1.ChannelMessageFlags, ciphertextLen int) error {
+	ch := m.registeredChannel(channelID)
+	if ch == nil {
+		return fmt.Errorf("channel %q is not registered", channelID)
+	}
+	return ch.chunks.admit(direction, flags, ciphertextLen)
+}
+
+// registeredChannel returns the channel with channelID, or nil.
+func (m *Manager) registeredChannel(channelID string) *channel {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.channels[channelID]
 }
 
 type AuthInfo struct {
@@ -202,6 +213,7 @@ func (m *Manager) RegisterForWorkerConn(
 		AuthInfo:     authInfo,
 		expiryIndex:  -1,
 		cancel:       cancel,
+		chunks:       chunkBudget{maxSize: channelwire.MaxReassembledMessageSize(m.maxMessageSize)},
 	}
 	m.channels[channelID] = ch
 	m.indexChannel(ch)
@@ -360,9 +372,7 @@ func (m *Manager) UseChannelIf(
 // the opMu-before-m.mu ordering identical across every routed operation (open,
 // relay, send, close), so a new operation cannot acquire the locks out of order.
 func (m *Manager) acquireChannelOp(channelID string) (*channel, bool) {
-	m.mu.RLock()
-	ch := m.channels[channelID]
-	m.mu.RUnlock()
+	ch := m.registeredChannel(channelID)
 	if ch == nil {
 		return nil, false
 	}
@@ -622,9 +632,9 @@ func (m *Manager) expireDueChannels() {
 	// liveness and due-ness under m.mu, so a channel that a concurrent
 	// slide/rotation rescheduled (pushed back into the heap) between the Phase 1
 	// pop and here is left alone. drainRemoved's close notification is a
-	// coder/websocket write (serialized internally) and ChunkTracker is
-	// self-locked, and drainRemoved already runs concurrently across the revocation
-	// and disconnect paths, so per-channel concurrent teardown adds no new hazard.
+	// coder/websocket write (serialized internally), and drainRemoved already runs
+	// concurrently across the revocation and disconnect paths, so per-channel
+	// concurrent teardown adds no new hazard.
 	// The bounded fan-out (see fanOutTeardown) caps the goroutine + m.mu-contention
 	// burst for a large simultaneously-expiring cohort and recovers each teardown's
 	// panic; it waits for the slowest single channel, not their sum.
@@ -772,7 +782,6 @@ func (m *Manager) drainRemoved(removed []removedChannel) []ClosedChannel {
 	for i, item := range removed {
 		closed[i] = item.closed
 		sendCloseNotification(item.sender, item.closed.ChannelID)
-		m.ChunkTracker.RemoveChannel(item.closed.ChannelID)
 		if item.cancel != nil {
 			item.cancel()
 		}
@@ -1088,8 +1097,8 @@ func (m *Manager) SendToFrontendIf(msg *leapmuxv1.ChannelMessage, authorize func
 }
 
 // RelayWorkerMessage validates worker ownership and chunk constraints, then
-// sends to the bound frontend while holding the channel operation lock. This
-// keeps teardown from clearing chunk state between validation and delivery.
+// sends to the bound frontend while holding the channel operation lock, so no
+// teardown can come between validation and delivery.
 func (m *Manager) RelayWorkerMessage(msg *leapmuxv1.ChannelMessage, workerID string) (bool, string, error) {
 	ch, ok := m.acquireChannelOp(msg.GetChannelId())
 	if !ok {
@@ -1108,16 +1117,7 @@ func (m *Manager) RelayWorkerMessage(msg *leapmuxv1.ChannelMessage, workerID str
 	sender := m.getConnSender(ch.UserID, connID)
 	m.mu.RUnlock()
 
-	// An out-of-spec flags value is a protocol violation refused like any
-	// other chunk-tracking failure, not misread as a final chunk (see
-	// channelwire.ChunkContinuation).
-	more, validFlags := channelwire.ChunkContinuation(msg.GetFlags())
-	if !validFlags {
-		return true, connID, fmt.Errorf("out-of-spec channel message flags: %d", msg.GetFlags())
-	}
-	if err := m.ChunkTracker.Track(
-		msg.GetChannelId(), "w2fe", msg.GetCorrelationId(), len(msg.GetCiphertext()), more,
-	); err != nil {
+	if err := ch.chunks.admit(WorkerToFrontend, msg.GetFlags(), len(msg.GetCiphertext())); err != nil {
 		return true, connID, err
 	}
 	if sender == nil {

@@ -61,10 +61,12 @@ FROM tab_creations
 WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
   AND tab_type = sqlc.arg(tab_type) AND tab_id IN (sqlc.slice('ids'));
 
--- name: ListTabInventoryExclusions :many
-SELECT tab_type, tab_id FROM tab_creations
+-- name: ListUnfinishedTabCloses :many
+-- admitted is FALSE for a cancellation that the Hub did not confirm yet.
+SELECT tab_type, tab_id, CAST(teardown_pending OR cancel_admitted AS BOOLEAN) AS admitted
+FROM tab_creations
 WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
-  AND (teardown_pending OR (state = sqlc.arg(cancel_requested_state) AND cancel_admitted));
+  AND (teardown_pending OR state = sqlc.arg(cancel_requested_state));
 
 -- name: ListPendingTabTeardowns :many
 SELECT * FROM tab_creations

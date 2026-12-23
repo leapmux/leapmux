@@ -44,3 +44,21 @@ export function ownedBytes(view: Uint8Array): Uint8Array<ArrayBuffer> {
     return view as Uint8Array<ArrayBuffer>
   return view.slice()
 }
+
+/**
+ * Return `view` on an `ArrayBuffer`, so that a transfer of the whole buffer
+ * behind it moves the bytes of `view` without a copy. The receiver gets a view at
+ * the same offset, and also the other bytes of the buffer.
+ *
+ * Nothing else may read that buffer afterwards, because the transfer detaches it
+ * from every view on it. Use ownedBytes for a view on a buffer that another
+ * reader still holds.
+ *
+ * Returns `view` itself, unless it lies on a `SharedArrayBuffer`, which a transfer
+ * cannot move. Then it returns a copy.
+ */
+export function movableBytes(view: Uint8Array): Uint8Array<ArrayBuffer> {
+  return view.buffer instanceof ArrayBuffer
+    ? view as Uint8Array<ArrayBuffer>
+    : view.slice()
+}

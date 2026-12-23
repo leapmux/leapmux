@@ -12,7 +12,6 @@ import (
 
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/settings"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/util/memlimit"
 )
 
@@ -140,9 +139,8 @@ func TestLogQueueMemoryBudgetsAccountsForEveryBudget(t *testing.T) {
 		// rendering it would show up here as four occurrences of one figure.
 		assert.Equal(t, 1, strings.Count(out, basis.Figure()),
 			"the figure is the process's, stated once, not once per share of it")
-		for _, pool := range []string{metrics.PoolRelay, metrics.PoolWorker, metrics.PoolUserEvents} {
-			assert.Contains(t, out, pool+"=",
-				"%s: keyed by the same name that labels its /metrics series", pool)
+		for _, pool := range []string{config.QueuePoolRelay, config.QueuePoolWorker, config.QueuePoolUserEvents} {
+			assert.Contains(t, out, pool+"=")
 		}
 		assert.Contains(t, out, "source=auto", "an operator must be able to tell a guess from a setting")
 		assert.Contains(t, out, "of basis", "and to derive the figure from the basis on the same line")

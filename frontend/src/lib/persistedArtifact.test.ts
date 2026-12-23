@@ -1,3 +1,4 @@
+import type { ArtifactNamespace } from './renderArtifactStore'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Declared BEFORE the `vi.mock` factories that close over them. `vi.mock` is
@@ -6,19 +7,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // are `let` rather than `const` because each test drives them.
 let storeAvailable = true
 let themeKey = 'light-a,dark-a'
-let writes: Array<{ ns: string, source: string, value: unknown }> = []
-let getArtifactMock: (ns: string, source: string) => Promise<unknown>
+let account: string | null = 'account-a'
+let writes: Array<{ ns: ArtifactNamespace, source: string, value: unknown }> = []
+let getArtifactMock: (ns: ArtifactNamespace, source: string) => Promise<unknown>
 
 // The store and the theme module are both module state, so each test imports a
 // fresh copy of the adapter and drives them through mocks.
 vi.mock('./renderArtifactStore', () => ({
   RENDER_ARTIFACT_CACHE_VERSION: 1,
   isArtifactStoreAvailable: () => storeAvailable,
-  getArtifact: (ns: string, source: string) => getArtifactMock(ns, source),
-  putArtifact: (ns: string, source: string, value: unknown) => {
+  getArtifact: (ns: ArtifactNamespace, source: string) => getArtifactMock(ns, source),
+  putArtifact: (ns: ArtifactNamespace, source: string, value: unknown) => {
     writes.push({ ns, source, value })
     return Promise.resolve()
   },
+}))
+
+vi.mock('./browserStorage', () => ({
+  storageAccountId: () => account,
 }))
 
 vi.mock('./syntaxThemeState', () => ({
@@ -43,6 +49,7 @@ function makeArtifact(createPersistedArtifact: typeof import('./persistedArtifac
 describe('createPersistedArtifact', () => {
   beforeEach(() => {
     storeAvailable = true
+    account = 'account-a'
     themeKey = 'light-a,dark-a'
     writes = []
     getArtifactMock = () => Promise.resolve(undefined)
@@ -51,10 +58,43 @@ describe('createPersistedArtifact', () => {
   it('folds the cache version and the theme key into the namespace', async () => {
     const { createPersistedArtifact } = await importAdapter()
     const artifact = makeArtifact(createPersistedArtifact)
-    expect(artifact.ns()).toBe('test@1|light-a,dark-a')
+    expect(artifact.ns()).toEqual({ account: 'account-a', name: 'test@1|light-a,dark-a' })
 
     themeKey = 'light-b,dark-b'
-    expect(artifact.ns()).toBe('test@1|light-b,dark-b')
+    expect(artifact.ns()).toEqual({ account: 'account-a', name: 'test@1|light-b,dark-b' })
+  })
+
+  it('separates the accounts of one browser', async () => {
+    const { createPersistedArtifact } = await importAdapter()
+    const artifact = makeArtifact(createPersistedArtifact)
+    account = 'account-b'
+    expect(artifact.ns()).toEqual({ account: 'account-b', name: 'test@1|light-a,dark-a' })
+  })
+
+  it('neither reads nor writes before an account is known', async () => {
+    const lookup = vi.fn(() => Promise.resolve({ v: 'html' }))
+    getArtifactMock = lookup
+    const { createPersistedArtifact } = await importAdapter()
+    const artifact = makeArtifact(createPersistedArtifact)
+    account = null
+    expect(artifact.ns()).toBeUndefined()
+    expect(artifact.read('source')).toBeUndefined()
+    artifact.write(artifact.ns(), 'source', { v: 'html' })
+    expect(lookup).not.toHaveBeenCalled()
+    expect(writes).toEqual([])
+  })
+
+  it('answers a miss when another account signed in while the lookup was in flight', async () => {
+    let release: (value: unknown) => void = () => {}
+    getArtifactMock = () => new Promise((resolve) => {
+      release = resolve
+    })
+    const { createPersistedArtifact } = await importAdapter()
+    const artifact = makeArtifact(createPersistedArtifact)
+    const pending = artifact.read('source')
+    account = 'account-b'
+    release({ v: 'html' })
+    await expect(pending).resolves.toBeUndefined()
   })
 
   it('serves a hit read under the namespace that is still live', async () => {
@@ -119,7 +159,7 @@ describe('createPersistedArtifact', () => {
 
     expect(writes).toEqual([
       {
-        ns: 'test@1|light-a,dark-a',
+        ns: { account: 'account-a', name: 'test@1|light-a,dark-a' },
         source: 'source',
         value: { v: 'html' },
       },
@@ -140,7 +180,7 @@ describe('createPersistedArtifact', () => {
 
   it('supports a custom namespaceKey and optional per-call suffix with stale-read rejection', async () => {
     let customKey = 'v1|fontA'
-    const queriedNamespaces: string[] = []
+    const queriedNamespaces: ArtifactNamespace[] = []
     let release: (value: unknown) => void = () => {}
     getArtifactMock = (ns) => {
       queriedNamespaces.push(ns)
@@ -159,11 +199,13 @@ describe('createPersistedArtifact', () => {
       decode: stored => stored.v,
     })
 
-    expect(artifact.ns()).toBe('mmd@1|v1|fontA')
-    expect(artifact.ns('2026-01-15|-540')).toBe('mmd@1|v1|fontA|2026-01-15|-540')
+    expect(artifact.ns()).toEqual({ account: 'account-a', name: 'mmd@1|v1|fontA' })
+    expect(artifact.ns('2026-01-15|-540')).toEqual({ account: 'account-a', name: 'mmd@1|v1|fontA|2026-01-15|-540' })
 
     const pendingHit = artifact.read('gantt', '2026-01-15|-540')
-    expect(queriedNamespaces).toEqual(['mmd@1|v1|fontA|2026-01-15|-540'])
+    expect(queriedNamespaces).toEqual([
+      { account: 'account-a', name: 'mmd@1|v1|fontA|2026-01-15|-540' },
+    ])
     release({ v: '<svg/>' })
     await expect(pendingHit).resolves.toBe('<svg/>')
 

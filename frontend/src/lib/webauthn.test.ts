@@ -52,6 +52,27 @@ describe('startRegistration', () => {
   })
 })
 
+// The text of the library is for a developer. A person who adds a passkey must read
+// what to do, and both failures have a remedy.
+describe('a registration that the authenticator refuses', () => {
+  it.each([
+    {
+      code: 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED',
+      text: 'This device or security key already has a passkey for your account. To create it again, remove that passkey first.',
+    },
+    {
+      code: 'ERROR_AUTHENTICATOR_MISSING_DISCOVERABLE_CREDENTIAL_SUPPORT',
+      text: 'This device or security key cannot create the passkey. It must store the passkey, and ask for a PIN, a fingerprint, or your face. Use another one.',
+    },
+  ])('explains $code', async ({ code, text }) => {
+    const failure = Object.assign(new Error('The text of the library'), { code })
+    mockStartRegistration.mockRejectedValue(failure)
+    const err = await startRegistration(JSON.stringify({ challenge: 'abc' })).catch((e: unknown) => e)
+    expect(passkeyErrorMessage(err, 'Failed to add passkey')).toBe(text)
+    expect((err as Error).cause).toBe(failure)
+  })
+})
+
 describe('startAuthentication', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -164,7 +185,7 @@ describe('signal helpers', () => {
     })
   })
 
-  it('base64url-encodes the UTF-8 bytes of the UUID string in encodeWebAuthnUserId', () => {
+  it('base64url-encodes the UTF-8 bytes of the user ID in encodeWebAuthnUserId', () => {
     // btoa("user-1") with URL-safe alphabet and no padding
     expect(encodeWebAuthnUserId('user-1')).toBe('dXNlci0x')
   })

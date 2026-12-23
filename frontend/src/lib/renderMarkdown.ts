@@ -3,6 +3,7 @@ import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderResult } from './markdownWorkerClient'
 import type { WorkerDemand } from './workerDemand'
 import { createBudgetedLru, lruSet } from '~/lib/mapLru'
+import { onAccountDataDeleted } from './browserStorage'
 import {
   collectRenderedMarkdownHtml,
   isValidRenderedMarkdown,
@@ -151,6 +152,9 @@ onSyntaxThemeChange(() => {
   // unrelated body's completion bumped the version.
   markdownVersion.bump()
 })
+
+// The keys hold text of the account.
+onAccountDataDeleted(clearRenderState)
 
 /** Visible for testing: drop all cached entries and in-flight tracking. */
 export function _resetMarkdownCache(): void {

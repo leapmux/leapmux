@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -26,7 +27,7 @@ func TestRouterEnqueueFromAnAgentTokenQueuesAnAgentMessage(t *testing.T) {
 	}{
 		{
 			name:       "an agent tab",
-			info:       controlipc.TokenInfo{UserID: userid.MustNew("router-owner"), WorkerID: "router-worker", TabID: "sender", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+			info:       controlipc.TokenInfo{UserID: userid.MustNew("router-owner"), WorkerID: "router-worker", TabID: "sender", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, Agents: []channel.CallingAgent{{ID: "sender", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}}},
 			wantKind:   leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE,
 			wantSender: "sender",
 		},

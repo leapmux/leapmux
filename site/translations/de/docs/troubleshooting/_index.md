@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
+source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
 ---
 
 Suchen Sie in einer der Tabellen, was Sie auf dem Bildschirm sehen, und führen Sie die Prüfung daneben aus. Klicken Sie dann auf das Symptom, um die Lösung zu öffnen. Keine Prüfung ändert Ihr Setup.
@@ -126,6 +126,7 @@ Alle Lösungen finden Sie auf der Seite [Probleme mit Anmeldung und Daten behebe
 | [LeapMux fordert Sie auf, den ersten Administrator anzulegen](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | Ist der Hub neu? Wenn nicht, wurde der Hub mit einem leeren Datenverzeichnis gestartet. | Auf dem Server |
 | [Auf der Anmeldeseite fehlt der Link **Sign Up**](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | Auf dem Computer eines Administrators |
 | [Sie können keinen Passkey verwenden](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Verwendet die Adresse des Hubs HTTPS, und enthält sie einen Namen statt einer IP-Adresse? | In der App |
+| [Ihr Browser bietet Ihren Passkey nicht an](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | Befindet sich der Passkey auf diesem Gerät oder auf einem anderen? | Im Browser |
 | [Ein Anmeldeanbieter funktioniert nicht, oder seine Schaltfläche fehlt](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | Auf dem Computer eines Administrators |
 | [Ein Befehl oder eine App meldet `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | Auf dem Computer, der den Befehl ausführt |
 | [Eine App meldet `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Auf einem beliebigen Computer, auf dem Sie angemeldet sind |

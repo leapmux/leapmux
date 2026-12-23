@@ -129,7 +129,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-An agent cannot approve its own requests. For questions and for secrets, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). It asks for a secret at a prompt that hides it, and it refuses a secret in the command.
+An agent cannot approve its own requests or change its own permissions. A terminal or an agent that it opened cannot do this for it either. But an agent can do both for another agent that did not open it. It can also open an agent with wider permissions than its own, and [Trust Model](/docs/security/trust-model/#what-an-agent-can-reach) explains how you refuse that. For questions and for secrets, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). It asks for a secret at a prompt that hides it, and it refuses a secret in the command.
 
 ## If something goes wrong
 

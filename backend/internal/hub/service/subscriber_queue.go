@@ -12,7 +12,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
-	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 )
 
@@ -112,23 +111,6 @@ func (m *marshaledUserEvent) Release() int64 {
 	return 0
 }
 
-type dropPhase int
-
-const (
-	dropPhaseBootstrap dropPhase = iota
-	dropPhaseLive
-)
-
-func (p dropPhase) Label() string {
-	switch p {
-	case dropPhaseBootstrap:
-		return "bootstrap"
-	case dropPhaseLive:
-		return "live"
-	}
-	return "unknown"
-}
-
 type dropBound int
 
 const (
@@ -149,29 +131,24 @@ func (b dropBound) Label() string {
 	return "unknown"
 }
 
+// queueRefusal is the error of a refused live frame. It states the limit that
+// refused it.
 type queueRefusal struct {
-	phase dropPhase
 	bound dropBound
 }
 
 func (r queueRefusal) Error() string {
-	return fmt.Sprintf("%s (phase=%s, bound=%s)", errSubscriberSlow, r.phase.Label(), r.bound.Label())
+	return fmt.Sprintf("%s (limit=%s)", errSubscriberSlow, r.bound.Label())
 }
 
 func (r queueRefusal) Unwrap() error { return errSubscriberSlow }
 
-func refuseFrame(phase dropPhase, bound dropBound) queueRefusal {
-	metrics.UserEventsFramesDroppedTotal.WithLabelValues(phase.Label(), bound.Label()).Inc()
-	return queueRefusal{phase: phase, bound: bound}
-}
-
 func refuseLiveFrame(ctx context.Context, bound dropBound) error {
-	refusal := refuseFrame(dropPhaseLive, bound)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
-		return refusal
+		return queueRefusal{bound: bound}
 	}
 }
 
@@ -203,7 +180,7 @@ type subscriberQueue struct {
 	member    *sendq.SharedMember
 }
 
-func newSubscriberQueue(pool *sendq.Pool, evict func(error) bool) *subscriberQueue {
+func newSubscriberQueue(pool *sendq.Pool, evict func(error)) *subscriberQueue {
 	return &subscriberQueue{
 		notify: make(chan struct{}, 1),
 		member: pool.AttachShared(evict),
@@ -235,15 +212,13 @@ func (q *subscriberQueue) AdmitBootstrap(evt *marshaledUserEvent) bootstrapAdmis
 	if q.closed || q.bootstrap != nil {
 		return bootstrapNotAdmissible
 	}
-	switch outcome := q.admitLocked(evt, size); outcome {
+	switch q.admitLocked(evt, size) {
 	case sendq.Admitted:
 		q.bootstrap = evt
 		return bootstrapAdmitted
 	case sendq.Unfittable:
-		_ = refuseFrame(dropPhaseBootstrap, dropBoundFor(outcome))
 		return bootstrapUnfittable
 	default:
-		_ = refuseFrame(dropPhaseBootstrap, dropBoundFor(outcome))
 		return bootstrapPoolFull
 	}
 }

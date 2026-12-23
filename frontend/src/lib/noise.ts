@@ -9,7 +9,7 @@ import { randomBytes } from '@noble/post-quantum/utils.js'
 import {
   HANDSHAKE_MODE_SIZE,
   HARD_NONCE_LIMIT,
-  MAX_CHUNK_SIZE,
+  MAX_FRAME_PLAINTEXT_SIZE,
   NOISE_HANDSHAKE_CONTEXT_LABEL,
   P521_PRIVATE_KEY_SIZE,
   P521_SHARED_SECRET_SIZE,
@@ -23,10 +23,10 @@ import { requireP521Encoding } from './workerKeyBundle'
 
 /**
  * Noise spec transport message size limit minus auth tag -- the same
- * derivation contracts/wire.json single-sources as MAX_CHUNK_SIZE, so
+ * derivation contracts/wire.json single-sources as MAX_FRAME_PLAINTEXT_SIZE, so
  * retuning the ciphertext cap or the AEAD tag size moves this limit with it.
  */
-const MAX_PLAINTEXT_SIZE = MAX_CHUNK_SIZE
+const MAX_PLAINTEXT_SIZE = MAX_FRAME_PLAINTEXT_SIZE
 
 // ---- Low-level crypto primitives ----
 

@@ -51,7 +51,7 @@ func (r recoverPepperRotateResult) RenderText(w io.Writer) error {
 		"1. Remove the Worker in the Hub's Worker list.\n"+
 		"2. Stop the Worker.\n"+
 		"3. Delete its credentials.json.\n"+
-		"4. Register it with a new registration key. It receives a new Worker ID.\n"+
+		"4. Register it again. It receives a new Worker ID.\n"+
 		"Re-issue API tokens with: leapmux admin api-token issue <user> --installation-name <name> --hub <url>\n")
 	return err
 }

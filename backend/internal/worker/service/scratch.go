@@ -79,7 +79,7 @@ func (svc *Service) inspectScratchInventory(ctx context.Context) {
 		slog.Warn("Keeping an unverified Scratch directory", "path", base)
 		return
 	}
-	dir, err := os.Open(base)
+	dir, err := os.Open(base) //nolint:forbidigo // A directory that LeapMux created.
 	if err != nil {
 		slog.Warn("Cannot check the Scratch directory", "path", base, "error", err)
 		return

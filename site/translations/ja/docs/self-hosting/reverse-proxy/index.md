@@ -3,7 +3,7 @@ title: "リバースプロキシ"
 description: "Caddy、nginx、Traefik、HAProxy、Apacheのいずれかで、LeapMux HubにHTTPSアドレスを設定する方法です。テスト済みの設定ファイル、Hubの設定、確認方法を紹介します。"
 type: docs
 weight: 6
-source_blob: ef8155070b768edc7f93e088bc9bc412db17026b
+source_blob: 56609361bec54441496fe0d9041f360f2ce87078
 ---
 
 Hub自体は、HTTPSに対応していません。Hubの前段にリバースプロキシを置き、ユーザーとWorkerが`https://hub.example.com`に接続するようにします。このページでは、5種類のプロキシ用に、テスト済みの設定ファイルを紹介します。
@@ -13,6 +13,7 @@ Hub自体は、HTTPSに対応していません。Hubの前段にリバースプ
 ## 始める前に {#before-you-start}
 
 - **Hubが稼働していて、管理者がいることを確認してください。** 新しいHubを最初に開いた人が、そのHubの管理者になります。Hubを公開する前に、[`leapmux recover create-admin`](/docs/self-hosting/recover/)などで自分のアカウントを作成してください。
+- **Hubに管理者がいない間:** Hubが応答するのは、IPアドレス、`localhost`、`listen`オプションに指定したホスト名、またはHubの公開アドレスへのリクエストだけです。それ以外のホスト名へのリクエストには、ステータス`421`を返します。
 - **`hub.example.com`のような、Hub専用のホスト名が必要です。** DNSエントリは、サーバーを指している必要があります。`https://example.com/leapmux`のようなパスでは動作しません。
 - **サーバーのファイアウォールで、ポート80と443を開いておく必要があります。**
 
@@ -109,11 +110,11 @@ sudo apache2ctl configtest && sudo systemctl restart apache2
 
 `https://hub.example.com`を開き、管理者としてサインインします。左上の**Menu**ボタンをクリックし、**Preferences…**\ を選択します。続いて、**Administration**の下にある3つの設定を、次の順序で変更します。
 
-1. **General**で、**Public base URL**を`https://hub.example.com`に設定します。Hubは、この値をメールと、Workerを登録するコマンドで使います。
-2. **General**で、**Secure cookies**をオンにします。これにより、自分も含めて全員がサインアウトされます。もう一度サインインし、環境設定を開き直します。
+1. **General**で、**Public base URL**を`https://hub.example.com`に設定します。Hubは、この値をメールと、Workerを登録するコマンドで使います。また、これ以降、HubはこのアドレスでSecure属性付きのCookieを使います。これにより、自分も含めて全員がサインアウトされます。もう一度サインインし、環境設定を開き直します。
+2. **General**で、**Secure cookies**をオンにします。これで、Hubは、ほかのすべてのアドレスでもSecure属性付きのCookieを使います。
 3. **Network Access**で、**Trusted reverse proxies**を探します。**Add → IP Address or Range**をクリックし、`127.0.0.1`と入力します。同じ方法で`::1`を追加し、**Apply**をクリックします。これで、Hubが各ユーザーの実際のアドレスを認識できるようになります。Hubがコンテナーで動作する場合や、プロキシが別のマシンにある場合は、「[そのほかの構成](#other-setups)」に記載したアドレスを使います。
 
-信頼済みプロキシから設定を始めないでください。**Secure cookies**がオフの状態でこの手順を行うと、ほかの2つの設定を保存する前に、プロキシを経由してLeapMuxを使っている全員が、自分も含めてサインアウトされます。
+信頼済みプロキシから設定を始めないでください。この手順を先に行うと、ほかの2つの設定を保存する前に、プロキシを経由してLeapMuxを使っている全員が、自分も含めてサインアウトされます。
 
 これらのページが表示されない場合は、**Unlock Administration…**\ をクリックし、本人確認を行ってください。
 
@@ -127,13 +128,14 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-### HTTPS、HTTP/2、`/metrics`の保護を確認する {#verify-https-http2-and-metrics-protection}
+このページの設定ファイルは`X-Forwarded-For`を書き込みます。Hubは、デフォルトでこのヘッダーを読み取ります。プロキシが`Forwarded`を書き込む場合は、信頼済みプロキシを追加する前に、そのヘッダーを選択してください。「[Hubがヘッダーを読み取る方法](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)」を参照してください。
 
-別のコンピューターで、次のコマンドを実行します。最初のコマンドは`2 200`を出力します。これは、WebアプリがHTTP/2で応答していることを示します。2つ目のコマンドは`404`または`403`を出力します。これは、外部からは誰もメトリクスを読み取れないことを示します。
+### HTTPSとHTTP/2を確認する {#verify-https-and-http2}
+
+別のコンピューターで、次のコマンドを実行します。コマンドは`2 200`を出力します。これは、WebアプリがHTTP/2で応答していることを示します。
 
 ```bash
 curl -s -o /dev/null -w '%{http_version} %{http_code}\n' https://hub.example.com/
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 ```
 
 ### プロキシ経由でWorkerを登録して起動する {#register-and-start-a-worker-through-the-proxy}
@@ -150,7 +152,6 @@ curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 - **通信のない接続は、1分以上経過するまで閉じないでください。** Hubは10秒ごとにpingを送信するため、正常な接続でそれほど長く通信が途絶えることはありません。
 - **`Host`ヘッダーを維持してください。** Hubは、WebSocketの`Host`がブラウザーのアドレスと異なる場合、そのWebSocketを拒否します。
 - **クライアントから届いた`Forwarded`ヘッダーと`X-Forwarded-*`ヘッダーを削除してください。** そのうえで、実際の接続に基づいて設定し直してください。そうしないと、クライアントが偽のアドレスを送信できてしまいます。
-- **`/metrics`をブロックしてください。** Hubはこのパスで、サインインなしでメトリクスを公開します。監視ツールには、サーバー上で`http://127.0.0.1:4327/metrics`を読み取らせてください。
 - **最大16 MiBのリクエストを許可してください。** nginxのデフォルトは1 MiBのため、設定ファイルではこの制限を無効にしています。Hubには独自の上限があります。
 - **Hubへの接続にはHTTP/1.1を使ってください。** ブラウザーからプロキシへの接続には、HTTP/2を使えます。
 

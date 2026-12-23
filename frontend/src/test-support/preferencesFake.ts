@@ -100,5 +100,7 @@ export function makeFakePrefs() {
     setUsagePaceMode: vi.fn(),
     usageRedactPii: () => false,
     setUsageRedactPii: vi.fn(),
+    dataAtLogOut: () => 'ask' as const,
+    setDataAtLogOut: vi.fn(),
   }
 }

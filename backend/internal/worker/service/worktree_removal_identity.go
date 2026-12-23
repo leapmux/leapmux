@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -48,7 +49,7 @@ func readRemovalMarker(path string) (string, error) {
 	if !info.Mode().IsRegular() || info.Size() != 48 {
 		return "", errors.New("the worktree removal marker is invalid")
 	}
-	payload, err := os.ReadFile(path)
+	payload, err := regularfile.Read(path, 48)
 	if err != nil {
 		return "", err
 	}

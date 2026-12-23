@@ -14,7 +14,7 @@ type WorkerTabPublicationKey struct {
 	TabID    string
 }
 
-// WorkerTabPublication is the durable result, committed with its CRDT change.
+// WorkerTabPublication is the durable result, committed with its layout change.
 type WorkerTabPublication struct {
 	RequestHash     []byte
 	ResponsePayload []byte
@@ -42,4 +42,10 @@ type WorkerTabPublicationStore interface {
 	GetByTabID(context.Context, userid.UserID, string) (*LocatedWorkerTabPublication, error)
 	ListByTabIDs(context.Context, userid.UserID, []string) (map[string]*LocatedWorkerTabPublication, error)
 	Insert(context.Context, InsertWorkerTabPublicationParams) error
+	// ListRetiredTabIDs returns the tab ID of each receipt of the owner's Worker
+	// that has no live tab: the tab closed, or the Hub refused its creation.
+	ListRetiredTabIDs(ctx context.Context, owner userid.UserID, workerID string) ([]string, error)
+	// DeleteRetired deletes the receipts of tabIDs that belong to the owner's
+	// Worker. It keeps the receipt of a live tab.
+	DeleteRetired(ctx context.Context, owner userid.UserID, workerID string, tabIDs []string) error
 }

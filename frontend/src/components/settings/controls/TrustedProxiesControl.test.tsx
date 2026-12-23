@@ -91,7 +91,7 @@ describe('TrustedProxiesControl', () => {
       fireEvent.input(inputs[inputs.length - 1]!, {
         target: { value: '192.0.2.2' },
       })
-      expect(warning()).toHaveTextContent('While Secure cookies is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS.')
+      expect(warning()).toHaveTextContent('While Secure cookies is off and Public base URL does not start with https://, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS.')
       expect(warning()!.compareDocumentPosition(screen.getByRole('button', { name: 'Apply' })))
         .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
       expect(current.write).not.toHaveBeenCalled()

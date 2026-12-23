@@ -463,3 +463,11 @@ params:
     device-code-ttl:
       words: ten minutes
       digits: 10 minutes
+    # How long the code of a new Worker waits for its approval.
+    registration-code-ttl:
+      words: ten minutes
+      digits: 10 minutes
+    # How long a registration key works.
+    registration-key-ttl:
+      words: five minutes
+      digits: 5 minutes

@@ -845,19 +845,6 @@ export async function installRegisterWorkerRoutes(page: Page): Promise<void> {
     body.workerHubUrl = 'https://hub.example.com'
     await route.fulfill({ response, json: body })
   })
-  await page.route('**/leapmux.v1.WorkerManagementService/CreateRegistrationKey', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        registrationKey: 'lmx_reg_example_7f8a2c9e4b1d',
-        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-      }),
-    })
-  })
-  await page.route('**/leapmux.v1.WorkerManagementService/RevokeRegistrationKey', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
-  })
 }
 
 /**

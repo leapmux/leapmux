@@ -28,7 +28,7 @@ func registerAutoReviewApprovalHandler(d ownerOnlyRegistrar, svc *Service) {
 	// The handler refuses subagent approvals. A review belongs to the subagent's thread,
 	// so the approval must never reach its root instead.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceApproveAutoReviewDenialProcedure,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.ApproveAutoReviewDenialRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.ApproveAutoReviewDenialRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
 			if r.GetMessageId() == "" || r.GetReviewId() == "" {
 				sendInvalidArgument(sender, "an approval needs a message ID and a review ID")
 				return

@@ -3,7 +3,7 @@ title: "Anmeldung und erhöhte Berechtigung"
 description: "Wer sich an einem LeapMux-Hub anmelden kann, warum er erneut nach Ihrem Passwort fragt, welche Zugangsdaten in Ihrem Namen handeln und wie lange sie gelten."
 type: docs
 weight: 2
-source_blob: ebb645296d0e916998533774f93ac2b1e3ef0c0f
+source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 ---
 
 Diese Seite beantwortet drei Fragen: Wer kann sich anmelden? Warum fragt LeapMux manchmal erneut nach Ihrem Passwort? Und was kann in Ihrem Namen handeln, und wie lange?
@@ -42,10 +42,11 @@ Ein Nachweis gilt **{{< duration elevation-window >}}** lang. Jede sicherheitsre
 - Ein Passwort ändern oder festlegen, die E-Mail-Adresse ändern und die Verknüpfung mit einem Anmeldeanbieter aufheben
 - Einen Passkey hinzufügen, umbenennen und entfernen
 - Einer App erlauben, Ihr Konto zu verwenden
+- Einen Worker registrieren: seinen Code genehmigen, einen Registrierungsschlüssel erstellen, einen SSH-Rechner zum ersten Mal verbinden oder **Run local Worker on this device** einschalten
 - Eine App registrieren, sie bearbeiten, für sie bürgen und ändern, ob sie eine erhöhte Berechtigung anfordern kann
 - Die Verwaltung des Hubs, auch der reine Lesezugriff darauf
 
-Einige Aktionen entziehen nur Zugriff. Sie erfordern keine erhöhte Berechtigung, weil sie schnell möglich sein müssen: **Revoke**, **Disconnect** und **Retire** für eine App, **Sign Out** für eine Sitzung und **Deregister…** für einen Worker.
+Einige Aktionen entziehen nur Zugriff. Sie erfordern keine erhöhte Berechtigung, weil sie schnell möglich sein müssen: **Revoke**, **Disconnect** und **Retire** für eine App, **Sign Out** für eine Sitzung, **Deny** für den Code eines neuen Workers und **Deregister…** für einen Worker.
 
 ### So weisen Sie Ihre Identität nach {#how-you-prove-your-identity}
 
@@ -88,7 +89,12 @@ Diensttoken und andere Apps lehnt der Hub dort ab, auch mit erhöhter Berechtigu
 
 Die Zugangsdaten einer App bestehen aus zwei Secrets. Das Zugriffstoken gilt {{< duration access-token >}} lang. Mit dem Refresh-Token erhält die App ein neues Zugriffstoken. Wenn jemand ein altes Refresh-Token mehr als 60 Sekunden nach dessen Ersetzung verwendet, geht der Hub von einem Diebstahl aus und macht die Zugangsdaten ungültig.
 
-Drei Codes gelten nur kurze Zeit. Der Autorisierungscode einer App gilt {{< duration authorization-code-ttl >}} lang und ein Gerätecode {{< duration device-code-ttl >}} lang. Der Registrierungsschlüssel eines Workers gilt fünf Minuten lang, und länger nur, solange der zugehörige Dialog geöffnet bleibt.
+Einige Secrets gelten nur kurze Zeit:
+
+- **Der Autorisierungscode** einer App gilt {{< duration authorization-code-ttl >}} lang.
+- **Ein Gerätecode** gilt {{< duration device-code-ttl >}} lang.
+- **Der Code eines neuen Workers** gilt {{< duration registration-code-ttl >}} lang. Er gewährt keinen Zugriff, bevor Sie ihn genehmigen.
+- **Der Registrierungsschlüssel** eines Workers gilt {{< duration registration-key-ttl >}} lang.
 
 ### Was eine App nie tun kann {#what-an-app-can-never-do}
 
@@ -104,18 +110,20 @@ Eine App mit einer `admin:`-Berechtigung handelt für einen Administrator und ka
 
 Ihr Passwort steht nicht auf dieser Liste. Eine App mit der Berechtigung `account:write` kann es ändern, wenn ihre Registrierung eine erhöhte Berechtigung zulässt und Sie im Browser bestätigen. Wenn Sie den Zugriff der App beenden, bleibt das neue Passwort bestehen. Erlauben Sie `account:write` zusammen mit einer erhöhten Berechtigung nur einer App, der Sie Ihr gesamtes Konto anvertrauen.
 
-Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, schreibt er Ihnen jedes Mal, wenn eine App Zugangsdaten für Ihr Konto erhält.
+Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, schreibt er Ihnen jedes Mal, wenn eine App Zugangsdaten für Ihr Konto erhält, und jedes Mal, wenn ein Worker registriert wird. Ein Worker behält seinen Zugriff, auch wenn Sie Ihr Passwort ändern. [Melden Sie daher jeden Worker ab](/docs/machines/workers/#remove-a-machine), den Sie nicht kennen.
 
 ## Schutz vor Rateversuchen {#protection-against-guessing}
 
-- **Ratenlimits:** Der Hub begrenzt falsche Passwörter, fehlgeschlagene Identitätsnachweise, Änderungen der E-Mail-Adresse und Anfragen ohne Anmeldung. Einige Limits gelten pro IP-Adresse. Legen Sie hinter einem Reverse-Proxy `trusted_proxy_ranges` fest. Andernfalls sieht der Hub für alle Benutzer dieselbe Adresse, und die falschen Passwörter einer einzigen Person können alle aussperren.
+- **Ratenlimits:** Der Hub begrenzt falsche Passwörter, von reCAPTCHA v3 oder Turnstile abgelehnte Captchas, fehlgeschlagene Identitätsnachweise, Änderungen der E-Mail-Adresse, falsche Codes neuer Worker und Anfragen ohne Anmeldung. Einige Limits gelten pro IP-Adresse. Bei IPv6 zählt ein Limit jedes /64-Netzwerk als eine Adresse. Legen Sie hinter einem Reverse-Proxy `trusted_proxy_ranges` fest. Andernfalls sieht der Hub für alle Benutzer dieselbe Adresse, und die falschen Passwörter einer einzigen Person können alle aussperren.
+- **Benutzernamen und E-Mail-Adressen:** Eine abgelehnte Anmeldung dauert bei einem Benutzernamen, den es nicht gibt, genauso lange wie bei einem vorhandenen. Wenn der Hub E-Mails senden kann, führt eine Registrierung mit einer Adresse, die bereits zu einem Konto gehört, zur selben Antwort wie eine mit einer neuen Adresse, und der Hub schreibt dem Inhaber der Adresse eine E-Mail. Ob ein Benutzername vergeben ist, zeigt die Registrierung weiterhin an.
+- **Passkeys:** Eine Anmeldung mit einem Passkey fragt nicht nach einem Benutzernamen. Eine fremde Person kann damit also nicht herausfinden, welche Konten einen Passkey haben. Der Hub lehnt einen unbekannten Passkey, einen entfernten Passkey und den Passkey eines gelöschten Kontos mit derselben Meldung ab. Der Grund steht im Log des Hubs.
 - **Captcha:** Ein Captcha schützt die Anmeldung, die Registrierung und die Kontowiederherstellung. Das eingebaute Captcha benötigt HTTPS. Setzen Sie `public_url` daher auf die HTTPS-Adresse. Andernfalls akzeptiert der Hub eine Anmeldung ohne Captcha und schreibt eine Warnung in sein Log.
 
 Die Werte und die genauen Regeln finden Sie in der [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/#rate-limits).
 
 ## Checkliste für Administratoren {#checklist-for-administrators}
 
-1. Stellen Sie den Hub über HTTPS bereit, legen Sie `public_url`, `secure_cookies` und `trusted_proxy_ranges` fest und blockieren Sie `/metrics` im Proxy. Siehe [Reverse-Proxy](/docs/self-hosting/reverse-proxy/).
+1. Stellen Sie den Hub über HTTPS bereit und legen Sie `public_url`, `secure_cookies` und `trusted_proxy_ranges` fest. Siehe [Reverse-Proxy](/docs/self-hosting/reverse-proxy/).
 2. Erstellen Sie den Administrator, bevor andere Personen den Hub erreichen können.
 3. Sichern Sie die Datenbank und `encryption.key` zusammen und bewahren Sie die Kopie verschlüsselt auf. Siehe [Aktualisieren, sichern und entfernen](/docs/self-hosting/upgrade-backup-remove/).
 4. Speichern Sie keine Anmeldung mit `admin:`-Berechtigungen unter einem Betriebssystemkonto, unter dem auch Agents laufen.

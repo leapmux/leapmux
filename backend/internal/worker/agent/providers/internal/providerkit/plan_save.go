@@ -2,16 +2,15 @@ package providerkit
 
 import (
 	"errors"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
-// PlanReadLimit is the longest plan file that ReadPlanFile reads, in bytes.
+// PlanReadLimit is the longest plan file that LeapMux reads, in bytes.
 const PlanReadLimit = 1 << 20
 
 // SavePlan saves plan as the current plan of the agent of sink: its file, and its title. A provider
@@ -31,24 +30,6 @@ func ReadPlanFile(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", errors.New("the request states no plan file")
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("the plan file is no regular file")
-	}
-	plan, err := io.ReadAll(io.LimitReader(file, PlanReadLimit+1))
-	if err != nil {
-		return "", err
-	}
-	if len(plan) > PlanReadLimit {
-		return "", errors.New("the plan file is too long")
-	}
-	return string(plan), nil
+	plan, err := regularfile.Read(path, PlanReadLimit)
+	return string(plan), err
 }

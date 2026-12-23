@@ -205,10 +205,16 @@ CREATE INDEX idx_workers_registered_by_deleted_created ON workers(registered_by,
 CREATE INDEX idx_workers_deleted_created ON workers(created_at DESC, id DESC) WHERE deleted_at IS NOT NULL;
 CREATE INDEX idx_workers_deleted_at ON workers(deleted_at) WHERE deleted_at IS NOT NULL;
 
+-- The enrollment revision survives the removal of the Worker's row.
+CREATE TABLE worker_enrollment_revisions (
+    user_id TEXT COLLATE "C" NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL CHECK (revision > 0)
+);
+
 -- Active worker registration keys.
 --
--- Created by an authenticated user via the frontend. The worker presents
--- the registration key as a bearer credential (Authorization: Bearer <key>)
+-- A user creates one, or approves one that the machine generated. The worker
+-- presents the registration key as a bearer credential (Authorization: Bearer <key>)
 -- on the WorkerConnectorService.Register RPC. The public row id is generated
 -- independently. key_hash stores HMAC-SHA256 of the key, keyed by the token
 -- pepper. The hub finds the row by key_hash, then atomically consumes the row
@@ -217,12 +223,6 @@ CREATE INDEX idx_workers_deleted_at ON workers(deleted_at) WHERE deleted_at IS N
 -- The store implements soft-delete by setting expires_at to a past instant.
 -- The cleanup loop hard-deletes rows whose expires_at is older than the
 -- retention cutoff.
--- The enrollment revision survives the removal of the Worker's row.
-CREATE TABLE worker_enrollment_revisions (
-    user_id TEXT COLLATE "C" NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    revision BIGINT NOT NULL CHECK (revision > 0)
-);
-
 CREATE TABLE worker_registration_keys (
     id          TEXT COLLATE "C" PRIMARY KEY, -- public id; the key itself is never stored
     key_hash BYTEA NOT NULL UNIQUE CHECK (octet_length(key_hash) = 32),
@@ -729,10 +729,15 @@ CREATE TABLE altcha_used_salts (
 );
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary command-receipt cleanup.
+-- A receipt answers a Worker that repeats its publication, and it is the only
+-- retirement proof that the Worker accepts. A receipt with no layout_tabs row
+-- belongs to a closed tab or to a creation that the Hub refused. The Hub deletes
+-- such a receipt when a complete inventory proves that the Worker finished the
+-- close, and never by age: the Worker can stay away for longer than any
+-- retention.
 CREATE TABLE worker_tab_publications (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    worker_id TEXT COLLATE "C" NOT NULL,
+    worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     tab_id TEXT COLLATE "C" NOT NULL,
     request_hash BYTEA NOT NULL CHECK (octet_length(request_hash) = 32),
     -- Encrypted payload carries 44 bytes of XChaCha20-Poly1305 envelope overhead
@@ -742,6 +747,7 @@ CREATE TABLE worker_tab_publications (
     UNIQUE (user_id, tab_id)
 );
 
+-- Serves the worker_id foreign key and its ON DELETE CASCADE.
 CREATE INDEX idx_worker_tab_publications_worker ON worker_tab_publications(worker_id);
 
 CREATE TABLE artifact_viewer_lifetimes (

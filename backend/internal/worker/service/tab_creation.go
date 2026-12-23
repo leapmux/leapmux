@@ -243,7 +243,7 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	if err := c.ctx.Err(); err != nil {
 		return err
 	}
-	envelope, err := encodeCreationRecoveryInputs(runtime, op.caller.Scopes)
+	envelope, err := encodeCreationRecoveryInputs(runtime, op.caller)
 	if err != nil {
 		return err
 	}

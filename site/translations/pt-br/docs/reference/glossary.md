@@ -3,7 +3,7 @@ title: "Glossário"
 description: "O significado dos termos do LeapMux e da documentação, de agent a worktree. Cada verbete tem uma definição curta e um link para a página que o explica."
 type: docs
 weight: 6
-source_blob: dd8d42f7fcac924eee494aedc36c69a4ede5af7b
+source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 ---
 
 Esta página define os termos usados no LeapMux e na documentação. Cada verbete contém um link para a página com os detalhes.
@@ -202,7 +202,7 @@ Um shell que você abre e fecha sobre qualquer aba com ``⌃` `` / ``Ctrl+` ``. 
 
 ### Registration key (chave de registro) {#registration-key}
 
-Uma chave que permite que uma única máquina ingresse em um Hub. Ela funciona uma única vez e é válida por cinco minutos. A caixa de diálogo que mostra a chave prolonga esse tempo enquanto está aberta. Consulte [Adicionar uma máquina sem acesso SSH](/docs/machines/outbound-worker/#get-the-commands).
+Uma chave que permite que uma única máquina ingresse em um Hub sem aprovação no navegador. Ela se destina a scripts, funciona uma única vez e é válida por {{< duration registration-key-ttl >}}. Consulte [Registrar a partir de um script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## S {#s}
 

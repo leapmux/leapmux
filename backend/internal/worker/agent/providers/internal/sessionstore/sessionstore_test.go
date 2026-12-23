@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -538,6 +539,23 @@ func TestEpochMillis(t *testing.T) {
 	// the epoch and sort ahead of a real timestamp.
 	assert.True(t, EpochMillis(0).IsZero())
 	assert.True(t, EpochMillis(-1).IsZero())
+}
+
+// A decoder never gets the first bytes of a longer file, because it could take them for
+// the whole one.
+func TestReadSidecarFileRefusesALongerFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "sidecar.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("a: 1\nb: 2\n"), 0o600))
+	var got []byte
+	keep := func(data []byte) error { got = data; return nil }
+	require.NoError(t, ReadSidecarFile(path, 10, keep))
+	assert.Equal(t, "a: 1\nb: 2\n", string(got))
+
+	got = nil
+	err := ReadSidecarFile(path, 9, keep)
+	require.ErrorIs(t, err, regularfile.ErrTooLarge)
+	assert.Nil(t, got)
 }
 
 func TestJSONLHeadRejectsNonRegularFile(t *testing.T) {

@@ -19,7 +19,9 @@ type cmdOutcome struct {
 	rejectedMessage          string
 	closedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 	facts                    []*leapmuxv1.LayoutEventFact
-	lostWorkerClosedTabs     []store.LayoutTab
+	// closedTabs holds every tab that the command closed. Its Workers get a nudge.
+	closedTabs           []store.LayoutTab
+	lostWorkerClosedTabs []store.LayoutTab
 }
 
 func rejectOutcome(reason leapmuxv1.LayoutCommandRejectionReason, msg string) cmdOutcome {
@@ -1811,6 +1813,7 @@ func (c *batchExecContext) applyValidatedTabCloseOutcome(ctx context.Context, v 
 	return cmdOutcome{
 		closedArtifactPlacements: closedArtifacts,
 		facts:                    facts,
+		closedTabs:               v.closedTabs,
 		lostWorkerClosedTabs:     v.lostWorkerClosedTabs,
 	}, nil
 }

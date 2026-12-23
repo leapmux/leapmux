@@ -2,12 +2,13 @@
 // answer two questions the request body cannot: did this arrive on the hub's
 // local IPC listener, and what address is it from?
 //
-// The package holds FOUR marks, and they have two writers. The http.Server
+// The package holds FIVE marks, and they have two writers. The http.Server
 // places the local-IPC mark and the transport address, one per listener and
 // one per connection. The request-source middleware places the verified client
 // IP and the verified protocol, per request, because both answers need the
 // forwarding headers and the trusted-proxy setting, which the server knows
-// nothing about.
+// nothing about. It also places the host that the request asks for, because a
+// Connect handler sees the headers and not the authority.
 //
 // Every consumer reads them from the context. That is what lets the ConnectRPC
 // interceptor and the WebSocket authenticator answer alike: a Connect handler
@@ -34,6 +35,8 @@ type transportAddrKey struct{}
 type clientIPKey struct{}
 
 type httpsKey struct{}
+
+type requestHostKey struct{}
 
 // WithLocalIPC marks the context as belonging to the local IPC listener --
 // the unix domain socket on Unix, the named pipe on Windows.
@@ -113,5 +116,22 @@ func WithHTTPS(ctx context.Context, https bool) context.Context {
 // the hub over TLS.
 func IsHTTPS(ctx context.Context) bool {
 	value, _ := ctx.Value(httpsKey{}).(bool)
+	return value
+}
+
+// WithRequestHost records the authority that the request asks for: its Host
+// header, or :authority in HTTP/2.
+//
+// The CLIENT chooses this value, and nothing verifies it. A browser sends the
+// host of the address bar, and a page cannot change it. Any other client can
+// send any host, so never let it grant something to its sender.
+func WithRequestHost(ctx context.Context, authority string) context.Context {
+	return context.WithValue(ctx, requestHostKey{}, authority)
+}
+
+// RequestHost returns the authority that WithRequestHost recorded, or an empty
+// string for an unmarked context.
+func RequestHost(ctx context.Context) string {
+	value, _ := ctx.Value(requestHostKey{}).(string)
 	return value
 }

@@ -11,6 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
@@ -185,7 +186,7 @@ func readProfileConfig(profileHome string) (profileConfig, error) {
 	if profileHome == "" {
 		return config, errors.New("the Hermes gateway states no profile home")
 	}
-	raw, err := os.ReadFile(filepath.Join(profileHome, "config.yaml"))
+	raw, err := regularfile.Read(filepath.Join(profileHome, "config.yaml"), regularfile.ConfigLimit)
 	if errors.Is(err, fs.ErrNotExist) {
 		return config, nil
 	}

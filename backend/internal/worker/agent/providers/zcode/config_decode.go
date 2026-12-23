@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
 
@@ -207,7 +208,7 @@ func loadZCodeCatalog(homeDir string) (zcodeCatalog, error) {
 		return zcodeCatalog{}, fmt.Errorf("no home directory to read ZCode's configuration from")
 	}
 	selection, _ := loadZCodeAccountSelection(homeDir)
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return zcodeCatalog{accountSelection: selection}, fmt.Errorf("%w: %s", errZCodeConfigMissing, path)
@@ -234,7 +235,7 @@ func loadZCodeAccountSelection(homeDir string) (zcodeAccountSelection, error) {
 		return zcodeAccountSelection{}, errors.New("no home directory for account selection")
 	}
 	path := filepath.Join(append([]string{homeDir}, zcodeDesktopSettingsRelPath...)...)
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		return zcodeAccountSelection{}, err
 	}
@@ -276,7 +277,7 @@ func loadZCodeCodingPlanEntitlements(homeDir string) (map[string]zcodeAccountEnt
 		return nil, errors.New("no home directory for coding-plan entitlements")
 	}
 	path := filepath.Join(append([]string{homeDir}, zcodeCodingPlanCacheRelPath...)...)
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +314,7 @@ func loadZCodeRegistryProviders(homeDir string) ([]zcodeRegistryProvider, error)
 	if path == "" {
 		return nil, errors.New("no home directory for ZCode providers")
 	}
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, errZCodeConfigMissing
@@ -380,7 +381,7 @@ func loadZCodeBuiltinProviderFile(path string) (zcodeBuiltinProviderFile, string
 	}
 	// Native code normalizes for its revision hash, but reads the original path.
 	// Cleaning symlink/../file before the read can select a different release.
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		return zcodeBuiltinProviderFile{}, "", fmt.Errorf("read ZCode built-in provider configuration %s: %w", path, err)
 	}

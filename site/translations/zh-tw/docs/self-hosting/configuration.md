@@ -3,7 +3,7 @@ title: "設定"
 description: "設定 LeapMux Hub 或 Worker 的選項，了解哪個值優先，並選擇接聽位址、受信任的代理伺服器、資料庫與各項限制。"
 type: docs
 weight: 5
-source_blob: 1d82b7682a87784989e3166c40a094e73c402f13
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 本指南說明在哪裡設定 Hub 或 Worker 的選項，以及重複設定同一個選項時哪個值優先。接著協助您選擇 Hub 的位址、資料庫與各項限制。如需所有選項的清單，請參閱[設定選項參考資料](/docs/self-hosting/configuration-reference/)。
@@ -149,13 +149,15 @@ listen:
 
 當 Hub 位於反向代理後方時，每個連線都來自該代理伺服器。代理伺服器會透過標頭告知 Hub 使用者的真實位址。任何用戶端都可以傳送這種標頭，因此在您指定要信任哪些代理伺服器之前，Hub 會忽略該標頭。
 
+如果您的代理伺服器寫入的標頭是 `Forwarded`，而不是 `X-Forwarded-For`，請先[選取該標頭](#how-the-hub-reads-the-headers)，再新增該代理伺服器。否則，Hub 會讀取由用戶端寫入的 `X-Forwarded-For`，用戶端就可以自行指定自己的位址。
+
 在 **Preferences → Administration → Network Access → Trusted reverse proxies** 中新增代理伺服器的位址，或使用命令：
 
 ```bash
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-之後，Hub 會在速率限制與工作階段清單中使用真實位址。Hub 也會知道使用者是透過 HTTPS 連線，並設定安全 cookie。如果 **Secure cookies** 處於停用狀態，所有透過此代理伺服器使用 LeapMux 的人因此都必須重新登入。所以請依照[反向代理頁面中的順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)，先啟用此設定。
+之後，Hub 會在速率限制與工作階段清單中使用真實位址。Hub 也會知道使用者是透過 HTTPS 連線，並設定安全 cookie。此時，登入狀態尚未使用安全 cookie 的所有人都必須重新登入。所以請依照[反向代理頁面中的順序](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies)，先設定公開位址。
 
 項目可以採用下列形式：
 
@@ -176,9 +178,10 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 
 ### Hub 如何讀取標頭 {#how-the-hub-reads-the-headers}
 
-- 如果有 `Forwarded`，Hub 會讀取該標頭。否則，Hub 會讀取 `X-Forwarded-For` 與 `X-Forwarded-Proto`。
+- Hub 只會讀取 `trusted_proxy_header` 所選取的標頭。預設為 `X-Forwarded-For` 搭配 `X-Forwarded-Proto`，大多數代理伺服器都會寫入這兩個標頭。
+- 如果您的代理伺服器寫入的是 `Forwarded`，請在 **Preferences → Administration → Network Access → Header of the trusted proxies** 中選取該標頭，或使用 `leapmux admin settings set trusted_proxy_header forwarded`。請在新增代理伺服器的位址之前完成這項設定。您的代理伺服器必須取代用戶端傳送的這個標頭。否則，用戶端可以自行指定自己的位址。
 - Hub 會由右至左讀取位址清單，並採用第一個您未信任的位址。
-- 如果標頭格式錯誤，或您信任其中的所有位址，Hub 就無法得知使用者的位址，也不會改用另一種標頭。
+- 如果標頭格式錯誤，或您信任其中的所有位址，Hub 就無法得知使用者的位址，也絕不會改用另一種標頭。
 
 ## 選擇資料庫 {#choose-a-database}
 
@@ -212,13 +215,11 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 leapmux admin settings set limits '{"max_connections_per_user": 64}'
 ```
 
-指標 `leapmux_connections_refused_total` 與 `leapmux_worker_admissions_refused_total` 會計算遭拒絕的次數。
-
 Hub 也會限制慢速連線可以使用的記憶體，並自行決定額度。若要了解何時該變更此限制，請參閱[慢速連線的記憶體](/docs/self-hosting/configuration-reference/#memory-for-slow-connections)。
 
 ## 相關頁面 {#related}
 
-- [設定選項參考資料](/docs/self-hosting/configuration-reference/)：所有設定鍵、旗標、設定與指標。
+- [設定選項參考資料](/docs/self-hosting/configuration-reference/)：所有設定鍵、旗標與設定。
 - [反向代理](/docs/self-hosting/reverse-proxy/)：在 Hub 前方提供 HTTPS，並附上經過測試的設定檔。
 - [以服務方式執行](/docs/self-hosting/services/)：啟動、停止與變更背景服務。
 - [信任模型](/docs/security/trust-model/)：Hub 看得到哪些內容。

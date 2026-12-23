@@ -3,7 +3,7 @@ title: "Ajouter une machine via SSH"
 description: "Exécutez des agents et des terminaux sur une machine Linux ou un Mac accessible avec ssh. LeapMux s’y copie automatiquement, sans installation préalable."
 type: docs
 weight: 3
-source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
+source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
 ---
 
 Connectez une machine accessible avec `ssh`, et exécutez-y des agents et des terminaux. Vous n’avez pas besoin d’y installer LeapMux au préalable, car LeapMux se copie automatiquement sur la machine.
@@ -43,7 +43,7 @@ Si votre ordinateur ne s’est jamais connecté à cette machine, **Verify SSH H
 
 ### Établir la connexion {#connect}
 
-Cliquez sur **Save & Connect**. LeapMux copie son programme sur la machine et le démarre. La machine apparaît dans **Workers** avec un point vert et un badge **SSH**.
+Cliquez sur **Save & Connect**. LeapMux peut d’abord vous demander de [prouver votre identité](/docs/security/authentication/#why-leapmux-asks-for-your-password-again). Il copie ensuite son programme sur la machine et le démarre. La machine apparaît dans **Workers** avec un point vert et un badge **SSH**.
 
 ### Ouvrir un agent sur cette machine {#open-an-agent-there}
 

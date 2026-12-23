@@ -1,3 +1,5 @@
+import type { ArtifactNamespace } from './renderArtifactStore'
+import { storageAccountId } from './browserStorage'
 import { getArtifact, isArtifactStoreAvailable, putArtifact, RENDER_ARTIFACT_CACHE_VERSION } from './renderArtifactStore'
 import { syntaxThemeKey } from './syntaxThemeState'
 
@@ -25,11 +27,14 @@ import { syntaxThemeKey } from './syntaxThemeState'
  * caller.
  */
 export interface PersistedArtifact<S, R> {
-  /** The namespace for the key that is live NOW (plus optional per-call suffix). Capture at dispatch. */
-  ns: (suffix?: string) => string
+  /**
+   * The namespace for the account and the key that are live NOW (plus optional
+   * per-call suffix), or undefined before an account is known. Capture at dispatch.
+   */
+  ns: (suffix?: string) => ArtifactNamespace | undefined
   /**
    * Look up an artifact. Returns undefined SYNCHRONOUSLY when the store cannot
-   * serve here (no indexedDB, oversized source), so a caller keeps its
+   * serve here (no indexedDB, no account, oversized source), so a caller keeps its
    * same-frame dispatch timing rather than paying an async hop for nothing.
    *
    * It answers a MISS when the namespace moved while the lookup was in flight,
@@ -37,8 +42,8 @@ export interface PersistedArtifact<S, R> {
    * that is live now.
    */
   read: (source: string, suffix?: string) => Promise<R | undefined> | undefined
-  /** Store an artifact under the namespace its value was produced for. */
-  write: (ns: string, source: string, value: S) => void
+  /** Store an artifact under the namespace its value was produced for. Undefined stores nothing. */
+  write: (ns: ArtifactNamespace | undefined, source: string, value: S) => void
 }
 
 export interface PersistedArtifactOptions<S, R> {
@@ -57,16 +62,24 @@ export interface PersistedArtifactOptions<S, R> {
 export function createPersistedArtifact<S, R>(
   opts: PersistedArtifactOptions<S, R>,
 ): PersistedArtifact<S, R> {
-  // The namespace folds in the cache version AND the live key (and optional
+  // The namespace carries the account, because the artifacts hold its text.
+  // Its name folds in the cache version AND the live key (and optional
   // per-call suffix): a persisted artifact outlives the bundle that produced
   // it, so a wire-shape or key change must ORPHAN the old entries rather than
   // serve them. Orphaned entries are never looked up again and the store's TTL
   // sweep collects them, so nothing has to delete them.
   const baseKey = opts.namespaceKey ?? syntaxThemeKey
-  const ns = (suffix?: string): string =>
-    `${opts.prefix}@${RENDER_ARTIFACT_CACHE_VERSION}|${baseKey()}${suffix
-      ? `|${suffix}`
-      : ''}`
+  const ns = (suffix?: string): ArtifactNamespace | undefined => {
+    const account = storageAccountId()
+    if (account === null)
+      return undefined
+    return {
+      account,
+      name: `${opts.prefix}@${RENDER_ARTIFACT_CACHE_VERSION}|${baseKey()}${suffix
+        ? `|${suffix}`
+        : ''}`,
+    }
+  }
 
   return {
     ns,
@@ -76,11 +89,14 @@ export function createPersistedArtifact<S, R>(
       // The namespace this lookup asks under, held so the answer can be tested
       // against the one that is live when it arrives.
       const asked = ns(suffix)
+      if (asked === undefined)
+        return undefined
       return getArtifact<unknown>(asked, source).then((stored) => {
-        // The key moved during the round trip. This value carries the
-        // abandoned key's output, so it is a miss: the caller re-derives under
+        // The account or the key moved during the round trip. This value carries
+        // the abandoned one's output, so it is a miss: the caller re-derives under
         // the key that is live now.
-        if (ns(suffix) !== asked)
+        const live = ns(suffix)
+        if (live?.account !== asked.account || live.name !== asked.name)
           return undefined
         if (!opts.isValid(stored))
           return undefined
@@ -88,7 +104,7 @@ export function createPersistedArtifact<S, R>(
       })
     },
     write: (namespace, source, value) => {
-      if (!isArtifactStoreAvailable() || source.length > opts.maxSourceLength)
+      if (namespace === undefined || !isArtifactStoreAvailable() || source.length > opts.maxSourceLength)
         return
       void putArtifact(namespace, source, value)
     },

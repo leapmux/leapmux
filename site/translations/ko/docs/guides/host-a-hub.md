@@ -3,7 +3,7 @@ title: "내 서버에서 Hub 운영하기"
 description: "빈 Linux 서버를 HTTPS를 사용하는 LeapMux Hub로 만들고, 관리자 계정을 안전하게 만든 다음, 코딩 에이전트를 실행할 컴퓨터 두 대를 연결합니다."
 type: docs
 weight: 7
-source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
+source_blob: 130318e74ca394326ec2425ca0582e2cfe13bbff
 ---
 
 이 가이드에서는 빈 Linux 서버를 HTTPS를 사용하는 Hub로 만들고, 컴퓨터 두 대를 연결합니다. Hub는 로그인을 처리하고 메시지를 전달하는 서버입니다. Worker는 각 컴퓨터에서 에이전트를 실행하는 프로그램입니다.
@@ -87,7 +87,6 @@ LeapMux가 설치할 서비스를 보여 줍니다. `y`를 입력하세요. 그�
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -115,8 +114,8 @@ Hub 계정은 더 이상 서비스를 다시 시작할 수 없습니다. 다른 
 
 관리자로 로그인하세요. 왼쪽 위의 **Menu** 버튼을 클릭하고 **Preferences…**\ 를 선택하세요. 그런 다음 **Administration** 아래에서 다음 순서대로 세 가지 설정을 변경하세요.
 
-1. **General**에서 **Public base URL**을 `https://hub.example.com`으로 설정하세요.
-2. **General**에서 **Secure cookies**를 켜세요. LeapMux에서 로그아웃됩니다. 다시 로그인하고 **Preferences…**\ 를 다시 여세요.
+1. **General**에서 **Public base URL**을 `https://hub.example.com`으로 설정하세요. LeapMux에서 로그아웃됩니다. 다시 로그인하고 **Preferences…**\ 를 다시 여세요.
+2. **General**에서 **Secure cookies**를 켜세요.
 3. **Network Access**에서 **Trusted reverse proxies**를 찾으세요. **Add → IP Address or Range**를 클릭하고 `127.0.0.1`을 입력하세요. 같은 방법으로 `::1`을 추가하고 **Apply**를 클릭하세요.
 
 이 페이지가 보이지 않으면 **Unlock Administration…**\ 을 클릭하고 비밀번호를 입력하세요.
@@ -158,11 +157,10 @@ curl -fsSL https://leapmux.dev/install.sh \
 LeapMux에서 왼쪽 사이드바의 **Workers** 섹션에 있는 **+**\ 를 클릭하세요. `build-1` 같은 **Worker name**을 입력하세요. 대화 상자의 첫 번째 명령을 복사해 그 컴퓨터에서 실행하세요. 명령은 다음과 같은 형태입니다.
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-명령이 `Worker registered.`를 출력합니다. 오류가 발생하면 [등록에 실패할 때](/docs/machines/outbound-worker/#when-registration-fails)를 참고하세요.
+명령이 코드를 출력합니다. 대화 상자에 그 코드를 입력하고 **Approve**를 클릭하세요. 그러면 명령이 `Worker registered.`를 출력합니다. 오류가 발생하면 [등록에 실패할 때](/docs/machines/outbound-worker/#when-registration-fails)를 참고하세요.
 
 ### Worker 시작하기 {#start-the-worker}
 
@@ -172,7 +170,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' \
 leapmux daemon worker start
 ```
 
-이 명령은 LeapMux를 언제 시작할지 묻습니다. 아무도 로그인하지 않은 동안에도 Worker가 실행되도록 `2`를 입력하세요. 그런 다음 `y`를 입력하고, `sudo`가 물으면 비밀번호를 입력하세요. 이제 대화 상자에 컴퓨터가 온라인이라고 표시됩니다. 키는 한 번만 사용할 수 있으므로, 대화 상자를 닫고, 다음 컴퓨터를 등록할 때 다시 여세요.
+이 명령은 LeapMux를 언제 시작할지 묻습니다. 아무도 로그인하지 않은 동안에도 Worker가 실행되도록 `2`를 입력하세요. 그런 다음 `y`를 입력하고, `sudo`가 물으면 비밀번호를 입력하세요. 이제 대화 상자에 컴퓨터가 온라인이라고 표시됩니다. 다음 컴퓨터에서도 같은 단계를 진행하세요.
 
 {{% /steps %}}
 

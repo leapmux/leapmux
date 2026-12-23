@@ -546,10 +546,7 @@ func (*localSoloWorkerHub) RevokeRegistrationKey(context.Context, *leapmuxv1.Rev
 
 func (h *localSoloWorkerHub) EmailRegistrationInstructions(_ context.Context, req *leapmuxv1.EmailRegistrationInstructionsRequest) (*leapmuxv1.EmailRegistrationInstructionsResponse, error) {
 	h.mu.Lock()
-	h.emailReqs = append(h.emailReqs, &leapmuxv1.EmailRegistrationInstructionsRequest{
-		RegistrationKey: req.GetRegistrationKey(),
-		Command:         req.GetCommand(),
-	})
+	h.emailReqs = append(h.emailReqs, &leapmuxv1.EmailRegistrationInstructionsRequest{Command: req.GetCommand()})
 	h.mu.Unlock()
 	return &leapmuxv1.EmailRegistrationInstructionsResponse{}, nil
 }
@@ -592,12 +589,11 @@ func TestRunWorkerDirectCommands_LocalIPCHubWorksWithoutStoredCredentials(t *tes
 	extended := runControl(t, "worker", "key", "extend", "--hub", sockURL, "lmx_reg_solo").Data(t)
 	assert.Equal(t, "lmx_reg_solo", extended["key"])
 
-	emailed := runControl(t, "worker", "key", "email", "--hub", sockURL, "lmx_reg_solo").Data(t)
+	emailed := runControl(t, "worker", "email-instructions", "--hub", sockURL).Data(t)
 	assert.Equal(t, true, emailed["sent"])
 	emailReqs := hub.emailRequests()
 	require.Len(t, emailReqs, 1)
-	assert.Equal(t, "lmx_reg_solo", emailReqs[0].GetRegistrationKey())
-	assert.Equal(t, "leapmux daemon worker register --hub "+sockURL+" --registration-key lmx_reg_solo", emailReqs[0].GetCommand())
+	assert.Equal(t, "leapmux daemon worker register --hub "+sockURL, emailReqs[0].GetCommand())
 
 	revoked := runControl(t, "worker", "key", "revoke", "--hub", sockURL, "lmx_reg_solo").Data(t)
 	assert.Equal(t, true, revoked["revoked"])
@@ -841,7 +837,7 @@ func TestRunWorkerList_WkAliasRoutesToWorkerList(t *testing.T) {
 
 func TestRunWorkerKeyCommands_RejectEmptyKeyBeforeDialing(t *testing.T) {
 	isolateCLIEnv(t)
-	for _, verb := range []string{"extend", "revoke", "email"} {
+	for _, verb := range []string{"extend", "revoke"} {
 		t.Run(verb, func(t *testing.T) {
 			f := runControl(t, "worker", "key", verb, "   ").requireFailure(t, cli.CodeUsage)
 			assert.Contains(t, f.Message, "<key> is empty")

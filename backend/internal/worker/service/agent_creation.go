@@ -233,19 +233,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		sendInvalidArgument(sender, "initial_message_id requires initial_message or initial_attachments")
 		return
 	}
-	spawner, err := svc.agentMessageSender(caller)
-	if err != nil {
-		slog.Error("failed to resolve calling agent", "error", err)
-		sendInternalError(sender, "failed to resolve calling agent")
-		return
-	}
+	spawner := agentMessageSender(caller)
 	var initialSender *inputqueue.AgentSender
 	if hasInitialInput {
 		initialSender = spawner
-	}
-	var spawnedByAgentID string
-	if spawner != nil {
-		spawnedByAgentID = spawner.TabID
 	}
 
 	// Through the PROVIDER, because a resume handle is not one shape.
@@ -545,7 +536,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			AgentProvider:         agentProvider,
 			Resumed:               resumed,
 			SelectedFileSessionID: selectedFileSessionID,
-			SpawnedByAgentID:      spawnedByAgentID,
+			OpenedByAgents:        caller.Agents,
 		}
 		if forkPrep != nil {
 			if err := svc.createAgentRecordForForkUsing(ctx, q, params, forkPrep.source); err != nil {
@@ -725,11 +716,10 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	remoteEnvs, _, ipcErr := svc.spawnControlIPC(string(tabKindAgent), row.ID, "", func(tabID string, cleanup func()) bool {
 		return svc.agentCleanups.registerResource(tabID, controlIPCResource{cleanup: cleanup, launchID: launchID})
 	}, func() ([]string, func(), error) {
-		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
-			UserID: op.caller.UserID, WorkerID: svc.WorkerID, TabID: row.ID,
-			WorkingDir: runtime.Startup.Plan.PlannedWorkingDir, AgentProvider: agentlabels.CLIAlias(row.AgentProvider),
-			ControlLaunchID: launchID,
-		})
+		info := agentSpawnInfo(row)
+		info.UserID, info.WorkerID = op.caller.UserID, svc.WorkerID
+		info.WorkingDir, info.ControlLaunchID = runtime.Startup.Plan.PlannedWorkingDir, launchID
+		return svc.ControlIPC.AgentSpawning(info)
 	})
 	if ipcErr != nil {
 		svc.failAgentStartup(&row, gitModeResult{}, ipcErr, nil, handle)

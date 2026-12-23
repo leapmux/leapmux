@@ -3,7 +3,7 @@ title: "在自己的伺服器上架設 Hub"
 description: "將全新的 Linux 伺服器設定為支援 HTTPS 的 LeapMux Hub，安全地建立管理員帳號，並連接兩台執行程式開發代理程式的機器。"
 type: docs
 weight: 7
-source_blob: 6673ab5f099024ae760bd70dfcb5f6ddec04c59e
+source_blob: 130318e74ca394326ec2425ca0582e2cfe13bbff
 ---
 
 本指南會將一台全新的 Linux 伺服器設定為支援 HTTPS 的 Hub，然後將兩台機器連接到該 Hub。Hub 是負責處理登入並傳遞訊息的伺服器。Worker 則是在每台機器上負責執行代理程式的程式。
@@ -87,7 +87,6 @@ LeapMux 會顯示即將安裝的服務。輸入 `y`。如果 `sudo` 接著要求
 ```bash
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 hub.example.com {
-	respond /metrics 404
 	reverse_proxy 127.0.0.1:4327 {
 		header_up -Forwarded
 	}
@@ -115,8 +114,8 @@ Hub 帳號無法再重新啟動服務。如果其他頁面指示您執行 `leapm
 
 以管理員身分登入。按一下左上角的 **Menu** 按鈕，然後選擇 **Preferences…**。接著依序變更 **Administration** 下方的 3 項設定：
 
-1. 在 **General** 中，將 **Public base URL** 設為 `https://hub.example.com`。
-2. 在 **General** 中，啟用 **Secure cookies**。LeapMux 會將您登出。請重新登入，並再次開啟 **Preferences…**。
+1. 在 **General** 中，將 **Public base URL** 設為 `https://hub.example.com`。LeapMux 會將您登出。請重新登入，並再次開啟 **Preferences…**。
+2. 在 **General** 中，啟用 **Secure cookies**。
 3. 在 **Network Access** 中，找到 **Trusted reverse proxies**。按一下 **Add → IP Address or Range**，然後輸入 `127.0.0.1`。以相同方式新增 `::1`，然後按一下 **Apply**。
 
 如果沒有看到這些頁面，請按一下 **Unlock Administration…**，然後輸入您的密碼。
@@ -158,11 +157,10 @@ curl -fsSL https://leapmux.dev/install.sh \
 在 LeapMux 中，按一下左側邊欄 **Workers** 區段中的 **+**。輸入 **Worker name**，例如 `build-1`。從對話方塊複製第一個命令，並在該機器上執行。命令類似下列內容：
 
 ```bash
-leapmux daemon worker register --hub 'https://hub.example.com' \
-  --registration-key '<key>' --name 'build-1'
+leapmux daemon worker register --hub 'https://hub.example.com' --name 'build-1'
 ```
 
-命令會顯示 `Worker registered.`。如果發生錯誤，請參閱[註冊失敗時](/docs/machines/outbound-worker/#when-registration-fails)。
+命令會顯示一組代碼。在對話方塊中輸入該代碼，然後按一下 **Approve**。命令接著會顯示 `Worker registered.`。如果發生錯誤，請參閱[註冊失敗時](/docs/machines/outbound-worker/#when-registration-fails)。
 
 ### 啟動 Worker {#start-the-worker}
 
@@ -172,7 +170,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' \
 leapmux daemon worker start
 ```
 
-命令會詢問 LeapMux 的啟動時機。輸入 `2`，讓 Worker 在無人登入時也能執行。然後輸入 `y`，並在 `sudo` 要求時輸入您的密碼。對話方塊現在會顯示該機器已上線。關閉對話方塊，並為下一台機器重新開啟，因為每個金鑰只能使用一次。
+命令會詢問 LeapMux 的啟動時機。輸入 `2`，讓 Worker 在無人登入時也能執行。然後輸入 `y`，並在 `sudo` 要求時輸入您的密碼。對話方塊現在會顯示該機器已上線。若要連接下一台機器，請重複相同的步驟。
 
 {{% /steps %}}
 

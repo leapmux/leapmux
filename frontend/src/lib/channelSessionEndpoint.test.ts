@@ -6,7 +6,7 @@ import type { HybridHandshakeState } from './noise-hybrid'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_CHUNK_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS, SESSION_VERIFY_TIMEOUT_MS } from '~/generated/contracts/wire'
+import { CORRELATION_ID_BYTES, MAX_CHUNK_SIZE, SESSION_KEY_HARD_CEILING_MS, SESSION_KEY_MAX_AGE_MS, SESSION_VERIFY_TIMEOUT_MS } from '~/generated/contracts/wire'
 import {
   ChannelMessageFlags,
   ChannelMessageSchema,
@@ -16,9 +16,10 @@ import {
   RekeyAckSchema,
   RekeyRejectSchema,
 } from '~/generated/proto/leapmux/v1/channel_pb'
+import { openFrame, sealFrame } from '~/test-support/channelFrames'
 import { blankHybridHandshakeState, createTestSession } from '~/test-support/channelSessionDoubles'
 import { allZero, handshakeStateIsZero } from '~/test-support/noiseVectors'
-import { frameAssociatedData, unframeBytes } from './channelFraming'
+import { unframeBytes } from './channelFraming'
 import { FIRST_REKEY_CORRELATION_ID } from './channelSession'
 import { createChannelSessionEndpoint } from './channelSessionEndpoint'
 import { isDebugEnabled, setDebugEnabled } from './logger'
@@ -118,19 +119,20 @@ function messageOf(frame: Uint8Array) {
 /** Decrypt a posted wire frame the way the Worker does, in the order of the calls. */
 function workerReads(h: Harness, frame: Uint8Array) {
   const message = messageOf(frame)
+  const { correlationId, chunk } = openFrame(h.pair.responder.receive, message)
   return {
     message,
-    plaintext: h.pair.responder.receive.decrypt(frameAssociatedData(message.channelId, message.correlationId, message.flags), message.ciphertext),
+    correlationId,
+    plaintext: chunk,
   }
 }
 
 /** Send `envelope` from the Worker under `correlationId`. */
 function workerSends(h: Harness, correlationId: number, envelope: MessageInitShape<typeof InnerMessageSchema>, flags = ChannelMessageFlags.UNSPECIFIED, channelId = 'ch-1'): void {
-  const ciphertext = h.pair.responder.send.encrypt(frameAssociatedData(channelId, BigInt(correlationId), flags), toBinary(InnerMessageSchema, create(InnerMessageSchema, envelope)))
+  const ciphertext = sealFrame(h.pair.responder.send, channelId, correlationId, flags, toBinary(InnerMessageSchema, create(InnerMessageSchema, envelope)))
   h.endpoint.handleCommand({
     type: 'inbound',
     channelId,
-    correlationId: BigInt(correlationId),
     flags,
     ciphertext,
   })
@@ -141,9 +143,8 @@ function workerSendsChunk(h: Harness, correlationId: number, chunk: Uint8Array, 
   h.endpoint.handleCommand({
     type: 'inbound',
     channelId: 'ch-1',
-    correlationId: BigInt(correlationId),
     flags,
-    ciphertext: h.pair.responder.send.encrypt(frameAssociatedData('ch-1', BigInt(correlationId), flags), chunk),
+    ciphertext: sealFrame(h.pair.responder.send, 'ch-1', correlationId, flags, chunk),
   })
 }
 
@@ -162,7 +163,7 @@ const response: MessageInitShape<typeof InnerMessageSchema> = {
 /** Answer the latest RekeyRequest on the wire with an Ack, the way the Worker does. */
 function workerAcksRekey(h: Harness): void {
   const frames = eventsOf(h.posted, 'wire')
-  const { message, plaintext } = workerReads(h, frames.at(-1)!.frame)
+  const { correlationId, plaintext } = workerReads(h, frames.at(-1)!.frame)
   const requestEnvelope = fromBinary(InnerMessageSchema, plaintext)
   expect(requestEnvelope.kind.case).toBe('rekeyRequest')
   const request = requestEnvelope.kind.case === 'rekeyRequest'
@@ -174,7 +175,7 @@ function workerAcksRekey(h: Harness): void {
     ? null
     : ml_kem1024.encapsulate(request.mlkemEphemeralPub)
   h.pair.responder.receive.rekeyWithSecret(new Uint8Array(32), new Uint8Array(64), true)
-  const ciphertext = h.pair.responder.send.encrypt(frameAssociatedData('ch-1', message.correlationId, ChannelMessageFlags.UNSPECIFIED), toBinary(InnerMessageSchema, create(InnerMessageSchema, {
+  const ciphertext = sealFrame(h.pair.responder.send, 'ch-1', correlationId, ChannelMessageFlags.UNSPECIFIED, toBinary(InnerMessageSchema, create(InnerMessageSchema, {
     kind: {
       case: 'rekeyAck',
       value: create(RekeyAckSchema, {
@@ -187,7 +188,6 @@ function workerAcksRekey(h: Harness): void {
   h.endpoint.handleCommand({
     type: 'inbound',
     channelId: 'ch-1',
-    correlationId: message.correlationId,
     flags: ChannelMessageFlags.UNSPECIFIED,
     ciphertext,
   })
@@ -580,7 +580,7 @@ describe('createChannelSessionEndpoint send', () => {
       expect(transfer).toEqual([(event as Extract<SessionEvent, { type: 'wire' }>).frame.buffer])
     // The Worker decrypts them in wire order, so the nonces match that order.
     const read = wires.map(({ event }) => workerReads(h, (event as Extract<SessionEvent, { type: 'wire' }>).frame))
-    expect(read.map(({ message }) => message.flags)).toEqual([ChannelMessageFlags.MORE, ChannelMessageFlags.MORE, ChannelMessageFlags.UNSPECIFIED])
+    expect(read.map(({ message }) => message.flags)).toEqual([ChannelMessageFlags.MORE, ChannelMessageFlags.MORE, ChannelMessageFlags.LAST])
     const joined = new Uint8Array(read.reduce((total, { plaintext: chunk }) => total + chunk.length, 0))
     let offset = 0
     for (const { plaintext: chunk } of read) {
@@ -609,7 +609,7 @@ describe('createChannelSessionEndpoint send', () => {
       startsRequest: true,
     })
 
-    const ids = eventsOf(h.posted, 'wire').map(({ frame }) => Number(workerReads(h, frame).message.correlationId))
+    const ids = eventsOf(h.posted, 'wire').map(({ frame }) => Number(workerReads(h, frame).correlationId))
     expect(ids).toEqual([2, 2, 3, 3])
   })
 
@@ -660,8 +660,10 @@ describe('createChannelSessionEndpoint inbound', () => {
     expect(event.correlationId).toBe(2)
     expect(fromBinary(InnerMessageSchema, event.plaintext).kind.case).toBe('response')
     expect(delivers[0]!.transfer).toEqual([event.plaintext.buffer])
-    expect(event.plaintext.byteOffset).toBe(0)
-    expect(event.plaintext.byteLength).toBe(event.plaintext.buffer.byteLength)
+    // The buffer of the decrypt result moves without a copy, so it still holds
+    // the correlation id before the message.
+    expect(event.plaintext.byteOffset).toBe(CORRELATION_ID_BYTES)
+    expect(event.plaintext.buffer.byteLength).toBe(CORRELATION_ID_BYTES + event.plaintext.byteLength)
   })
 
   it('keeps a tombstone after a release of a poisoned id', async () => {
@@ -689,7 +691,7 @@ describe('createChannelSessionEndpoint inbound', () => {
     // The main thread fails the request, which releases its id.
     h.endpoint.handleCommand({ type: 'release', channelId: 'ch-1', correlationId: 2 })
     workerSendsChunk(h, 2, new Uint8Array(30), ChannelMessageFlags.MORE)
-    workerSendsChunk(h, 2, new Uint8Array(1), ChannelMessageFlags.UNSPECIFIED)
+    workerSendsChunk(h, 2, new Uint8Array(1), ChannelMessageFlags.LAST)
 
     expect(eventsOf(h.posted, 'reassemblyFailed')).toHaveLength(1)
     expect(eventsOf(h.posted, 'deliver')).toEqual([])
@@ -705,7 +707,6 @@ describe('createChannelSessionEndpoint inbound', () => {
     h.endpoint.handleCommand({
       type: 'inbound',
       channelId: 'ch-1',
-      correlationId: 2n,
       flags: ChannelMessageFlags.UNSPECIFIED,
       ciphertext: new Uint8Array(20),
     })
@@ -756,10 +757,10 @@ describe('createChannelSessionEndpoint ensureReady', () => {
     age(h)
     h.endpoint.handleCommand({ type: 'ensureReady', requestId: 10, channelId: 'ch-1' })
     await yieldToEventLoop()
-    const { message } = workerReads(h, eventsOf(h.posted, 'wire').at(-1)!.frame)
+    const { correlationId } = workerReads(h, eventsOf(h.posted, 'wire').at(-1)!.frame)
     const before = performance.now()
 
-    workerSends(h, Number(message.correlationId), {
+    workerSends(h, Number(correlationId), {
       kind: {
         case: 'rekeyReject',
         value: create(RekeyRejectSchema, { retryAfterMs: 30_000n }),
@@ -911,7 +912,7 @@ describe('createChannelSessionEndpoint lifecycle', () => {
 
     const wires = eventsOf(h.posted, 'wire')
     expect(wires).toHaveLength(1)
-    expect(Number(workerReads(h, wires[0]!.frame).message.correlationId)).toBe(FIRST_REKEY_CORRELATION_ID)
+    expect(Number(workerReads(h, wires[0]!.frame).correlationId)).toBe(FIRST_REKEY_CORRELATION_ID)
   })
 
   it('rekeys an aged session on checkRekey, and leaves a fresh one alone', async () => {

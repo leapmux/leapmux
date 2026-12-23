@@ -101,23 +101,20 @@ func pairedSendChannelWithClient(t *testing.T, httpClient *http.Client) (ch *Cha
 			if readErr != nil {
 				return
 			}
-			pt, decErr := channelwire.OpenChannelMessage(peerSession, msg)
+			correlationID, pt, decErr := channelwire.OpenChannelMessage(peerSession, msg)
 			if decErr != nil {
 				// A reorder or encrypt-bug surfaces as a decrypt failure; surface
-				// it as a zero-plaintext frame with the correlation id so the
+				// it as a zero-plaintext frame so the
 				// test can fail loudly rather than hang.
 				select {
-				case frameCh <- recordedFrame{
-					correlationID: msg.GetCorrelationId(),
-					flags:         msg.GetFlags(),
-				}:
+				case frameCh <- recordedFrame{flags: msg.GetFlags()}:
 				case <-ctx.Done():
 				}
 				return
 			}
 			select {
 			case frameCh <- recordedFrame{
-				correlationID: msg.GetCorrelationId(),
+				correlationID: correlationID,
 				flags:         msg.GetFlags(),
 				plaintext:     pt,
 			}:

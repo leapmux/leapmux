@@ -5,6 +5,7 @@ import type {
   SshAuthDiagnostics,
   SshAuthSettings,
 } from '../../src/api/platformBridge'
+import { join } from 'node:path'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import {
@@ -21,13 +22,16 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { startDesktopSidecarFixture } from './helpers/desktopSidecarFixture'
+import { openEchoConnection, startEchoServer } from './helpers/echoServer'
+import { readTextIfPresent } from './helpers/fileText'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
+import { findFreePort, getGlobalState } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
 import { waitForWorkerPin } from './helpers/storage'
-import { expandSidebarSection, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { chooseLogOut, expandSidebarSection, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -583,6 +587,7 @@ async function addDistributedDesktopMockInitScript(
     errorMessage: '',
     instanceId: '',
     resetEpoch: 1,
+    refuseWorkerCalls: false,
   }
   const initialBusyWork = options.initialBusyWork ?? EMPTY_BUSY_WORK
   const fdaGranted = options.fdaGranted ?? true
@@ -708,6 +713,7 @@ async function addDistributedDesktopMockInitScript(
                 errorMessage: '',
                 instanceId: '',
                 resetEpoch: harness.status.resetEpoch,
+                refuseWorkerCalls: false,
               }
             : {
                 enabled: false,
@@ -716,6 +722,7 @@ async function addDistributedDesktopMockInitScript(
                 errorMessage: '',
                 instanceId: '',
                 resetEpoch: harness.status.resetEpoch,
+                refuseWorkerCalls: false,
               }
           win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
           return Promise.resolve({ ...harness.status })
@@ -735,6 +742,7 @@ async function addDistributedDesktopMockInitScript(
             errorMessage: '',
             instanceId: '',
             resetEpoch: nextEpoch,
+            refuseWorkerCalls: false,
           }
           win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
           return Promise.resolve({ resetEpoch: nextEpoch })
@@ -824,20 +832,21 @@ async function emitDistributedQuitConfirm(page: Page, promptId: number, busyWork
   }, { promptId, busyWork })
 }
 
+async function openDesktopPreferences(page: Page) {
+  await page.getByTestId('app-menu-trigger').click()
+  await page.getByRole('menuitem', { name: 'Preferences…' }).click()
+  await page.getByTestId('preferences-nav-desktop').click()
+}
+
 test.describe('desktop Distributed local worker', () => {
   test('stops the reviewed local instance once and preserves the remote shell through a bridge loss', async ({ page, browser, leapmuxServer: hub }) => {
     const fixture = await startDesktopSidecarFixture({ distributedHubUrl: hub.hubUrl })
     try {
       await fixture.attachPage(page)
       await page.goto(fixture.frontendUrl)
-      const preferences = async () => {
-        await page.getByTestId('app-menu-trigger').click()
-        await page.getByRole('menuitem', { name: 'Preferences…' }).click()
-        await page.getByTestId('preferences-nav-desktop').click()
-      }
       const toggle = page.getByTestId('local-worker-toggle')
       const id = page.getByTestId('local-worker-id')
-      await preferences()
+      await openDesktopPreferences(page)
       await toggle.click()
       await expect(id).toBeVisible()
       const workerId = (await id.textContent())!.replace(/[()]/g, '')
@@ -909,6 +918,7 @@ test.describe('desktop Distributed local worker', () => {
                 workerId,
                 enabled: true,
                 resetEpoch: 781,
+                refuseWorkerCalls: false,
                 instanceId: 'wrong-device',
                 errorMessage: '',
               },
@@ -937,7 +947,7 @@ test.describe('desktop Distributed local worker', () => {
         expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(remoteId)
       })
       expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(hub.workerId)
-      await preferences()
+      await openDesktopPreferences(page)
       await expect(toggle).not.toBeChecked()
       await toggle.click()
       await expect(id).toContainText(workerId)
@@ -970,7 +980,106 @@ test.describe('desktop Distributed local worker', () => {
     }
   })
 
-  test('wakes the displayed local Worker from both sidebar controls and reconciles a failed run', async ({ page, emptyWorkspace, leapmuxServer }, testInfo) => {
+  // A terminal on the Worker of the suite stands for an agent on another machine of the user.
+  // Its commands reach the local Worker through a channel that the Worker of the suite opens.
+  test('refuses and accepts the terminals of other Workers without a restart of the local Worker', async ({ page, leapmuxServer: hub }) => {
+    const fixture = await startDesktopSidecarFixture({ distributedHubUrl: hub.hubUrl })
+    const echo = await startEchoServer()
+    try {
+      await fixture.attachPage(page)
+      await page.goto(fixture.frontendUrl)
+      await openDesktopPreferences(page)
+      const calls = page.getByRole('switch', { name: 'Let agents on your other machines use this computer' })
+      await expect(calls).toBeEnabled()
+      await expect(calls).toBeChecked()
+      await page.getByTestId('local-worker-toggle').click()
+      const id = page.getByTestId('local-worker-id')
+      await expect(id).toBeVisible()
+      const workerId = (await id.textContent())!.replace(/[()]/g, '')
+      expect(workerId).not.toBe(hub.workerId)
+
+      const cli = await mintCLITokenForAdmin(hub)
+      const workspace = await createWorkspaceViaAPI(hub.hubUrl, hub.adminToken, 'Other machines')
+      const { binaryPath } = getGlobalState()
+      const outputDir = createTestDirectory('leapmux-refuse-calls-')
+      const openTerminal = async (worker: string) => (await runCLI(cli, [
+        'terminal',
+        'open',
+        '--workspace',
+        workspace,
+        '--worker',
+        worker,
+      ]) as { id: string }).id
+      const runIn = (terminal: string, command: string) => runCLI(cli, [
+        'terminal',
+        'run',
+        terminal,
+        command,
+      ])
+      const own = await openTerminal(workerId)
+      await runIn(own, 'export CHECK=42')
+      const other = await openTerminal(hub.workerId)
+      // Asks the local Worker for its system info from the other machine, and returns the answer.
+      const askFromOtherMachine = async (name: string) => {
+        const out = join(outputDir, name)
+        await runIn(other, `${binaryPath} worker info ${workerId} --json > ${out} 2>&1; echo DONE >> ${out}`)
+        await expect.poll(() => readTextIfPresent(out)).toContain('DONE')
+        return readTextIfPresent(out)
+      }
+      expect(await askFromOtherMachine('accepted')).toContain('"os"')
+
+      // A tunnel keeps a channel of the other machine open.
+      const tunnelTerminal = await openTerminal(hub.workerId)
+      const localPort = await findFreePort('127.0.0.1')
+      const forwardOut = join(outputDir, 'forward')
+      await runIn(tunnelTerminal, `${binaryPath} tunnel forward ${localPort}:127.0.0.1:${echo.port} --worker ${workerId} > ${forwardOut} 2>&1`)
+      await expect.poll(() => readTextIfPresent(forwardOut)).toContain(String(localPort))
+      const held = await openEchoConnection(localPort, 'THROUGH_THE_LOCAL_WORKER')
+      try {
+        await expect.poll(() => echo.openConnections()).toBe(1)
+
+        await calls.click()
+        await expect(calls).toBeEnabled()
+        await expect(calls).not.toBeChecked()
+        await expect.poll(() => echo.openConnections()).toBe(0)
+      }
+      finally {
+        held.socket.destroy()
+      }
+      expect(await askFromOtherMachine('refused')).toContain('accept_worker_calls is off')
+
+      // The local Worker did not restart: its shell still has the variable. The user still reaches it.
+      await runIn(own, 'echo KEPT_$CHECK')
+      await runCLI(cli, [
+        'terminal',
+        'wait',
+        own,
+        '--regex',
+        '^KEPT_42$',
+        '--timeout',
+        '20s',
+      ])
+      await expect(id).toContainText(workerId)
+      await expect(page.getByTestId('local-worker-status')).toHaveAttribute('data-status', 'connected')
+
+      await page.keyboard.press('Escape')
+      await openDesktopPreferences(page)
+      await expect(calls).toBeEnabled()
+      await expect(calls).not.toBeChecked()
+      await calls.click()
+      await expect(calls).toBeEnabled()
+      await expect(calls).toBeChecked()
+      expect(await askFromOtherMachine('accepted-again')).toContain('"os"')
+    }
+    finally {
+      await finishCleanup([
+        fixture.stop(),
+        echo.stop(),
+      ])
+    }
+  })
+
+  test('wakes the displayed local Worker from both sidebar controls and starts a failed run again', async ({ page, emptyWorkspace, leapmuxServer }, testInfo) => {
     const expectedUserId = await getUserId(leapmuxServer.hubUrl, leapmuxServer.adminToken)
     await loginViaToken(page, leapmuxServer.adminToken)
     await addDistributedDesktopMockInitScript(page, {})
@@ -990,6 +1099,7 @@ test.describe('desktop Distributed local worker', () => {
       workerId,
       instanceId: wake.instanceId,
       resetEpoch: 1,
+      refuseWorkerCalls: false,
       enabled: true,
       state: 'reconnecting',
       errorMessage: '',
@@ -1016,14 +1126,14 @@ test.describe('desktop Distributed local worker', () => {
       instanceId: '',
     }
     await emitDistributedLocalWorkerStatus(page, failed)
-    const reconcile = section.getByRole('button', { name: /Retry Local Worker/ })
-    await expect(reconcile).toHaveCount(1)
-    await reconcile.click()
-    await expect.poll(async () => (await readDistributedHarnessState(page)).reconcileCalls).toBe(before.reconcileCalls + 1)
+    const start = section.getByRole('button', { name: /Retry Local Worker/ })
+    await expect(start).toHaveCount(1)
+    await start.click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).setEnabledCalls).toEqual([true])
     await emitDistributedLocalWorkerStatus(page, { ...failed, enabled: false, state: 'disabled' })
-    await expect(reconcile).toHaveCount(0)
+    await expect(start).toHaveCount(0)
     await expect(section.getByTestId('sidebar-register-worker')).toBeFocused()
-    expect((await readDistributedHarnessState(page)).setEnabledCalls).toEqual([])
+    expect((await readDistributedHarnessState(page)).reconcileCalls).toBe(before.reconcileCalls)
   })
 
   test('toggles local Worker in Preferences Desktop, shows FDA prompt, and confirms stop when busy', async ({ page, emptyWorkspace, leapmuxServer }) => {
@@ -1035,10 +1145,7 @@ test.describe('desktop Distributed local worker', () => {
     await openWorkspace(page, emptyWorkspace.workspaceId)
     await expect(page.getByTestId('app-menu-trigger')).toBeVisible()
 
-    // Open Preferences -> Desktop.
-    await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Preferences…' }).click()
-    await page.getByTestId('preferences-nav-desktop').click()
+    await openDesktopPreferences(page)
 
     const settingRow = page.getByTestId('local-worker-setting')
     await expect(settingRow).toBeVisible()
@@ -1065,6 +1172,7 @@ test.describe('desktop Distributed local worker', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     await expect(statusLine).toHaveAttribute('data-status', 'connected')
     await expect(statusLine).toContainText('Connected')
@@ -1112,6 +1220,7 @@ test.describe('desktop Distributed local worker', () => {
       errorMessage: '',
       instanceId: 'run-other',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     await expect(page.getByTestId('open-in-app')).toHaveCount(0)
 
@@ -1123,6 +1232,7 @@ test.describe('desktop Distributed local worker', () => {
       errorMessage: '',
       instanceId: 'run-1',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     const openInApp = page.getByTestId('open-in-app')
     await expect(openInApp).toBeVisible()
@@ -1146,6 +1256,7 @@ test.describe('desktop Distributed local worker', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     await expect(page.getByTestId('open-in-app')).toHaveCount(0)
   })
@@ -1165,6 +1276,7 @@ test.describe('desktop Distributed local worker', () => {
         errorMessage: '',
         instanceId: 'run-1',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       },
       initialBusyWork: SAMPLE_BUSY_WORK,
       failFirstLocalWorkerReset: 'local worker sidecar reset refused',
@@ -1184,21 +1296,21 @@ test.describe('desktop Distributed local worker', () => {
     ])
 
     // 2. Logout prompts before signing out and respects Cancel.
-    await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Log Out' }).click()
-    await expect(confirmDialog).toBeVisible()
-    await expect(confirmDialog.getByRole('heading', { name: 'Sign Out' })).toBeVisible()
-    await expect(confirmDialog).toContainText('Signing out stops work in 2 tabs:')
-    await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
-    await expect(confirmDialog).not.toBeVisible()
+    // One dialog lists the work and asks about the data of the account.
+    const logOutDialog = page.getByRole('dialog', { name: 'Log Out' })
+    await chooseLogOut(page)
+    await expect(logOutDialog).toBeVisible()
+    await expect(logOutDialog).toContainText('Logging out stops work in 2 tabs:')
+    await expect(logOutDialog.getByRole('checkbox', { name: 'Also delete this data from this app' })).not.toBeChecked()
+    await logOutDialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(logOutDialog).not.toBeVisible()
     expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(0)
 
     // 3. Confirmed Logout signs out, surfaces failed reset_local_worker on /login, and retries cleanly.
-    await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Log Out' }).click()
-    await expect(confirmDialog).toBeVisible()
-    const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
-    await expect(confirmBtn).toHaveAccessibleName('Sign Out Anyway')
+    await chooseLogOut(page)
+    await expect(logOutDialog).toBeVisible()
+    const confirmBtn = logOutDialog.getByTestId('log-out-confirm')
+    await expect(confirmBtn).toHaveAccessibleName('Log Out Anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
     await confirmBtn.click()

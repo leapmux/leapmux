@@ -20,6 +20,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -838,7 +839,7 @@ func (grokProvider) ScanUsageHistory(
 func readGrokSessionMeta(sessionDir string) grokSessionMeta {
 	meta := grokSessionMeta{SessionID: filepath.Base(sessionDir)}
 	for _, name := range []string{"session.json", "metadata.json", "state.json"} {
-		raw, err := os.ReadFile(filepath.Join(sessionDir, name))
+		raw, err := regularfile.Read(filepath.Join(sessionDir, name), regularfile.ConfigLimit)
 		if err != nil || len(raw) == 0 {
 			continue
 		}
@@ -901,7 +902,7 @@ func scanGrokJSONLFile(
 		}
 	}
 
-	f, err := os.Open(path)
+	f, _, err := regularfile.Open(path)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, err
 	}
@@ -1014,7 +1015,7 @@ func scanGrokJSONFile(
 	if cursor.SourcePath == path && cursor.FileMtimeNS == mtimeNS && cursor.GuardHash == guardHash {
 		return cursor, false, nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := regularfile.Read(path, grokJSONLMaxLineBytes)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, err
 	}

@@ -164,18 +164,57 @@ var KeyTrustedProxyRanges = settings.NewKey[TrustedRanges]("trusted_proxy_ranges
 		Title:    "Trusted reverse proxies",
 		// TrustedProxiesControl.tsx shows the same warning beside its Apply
 		// button.
-		Summary: "transport peers whose Forwarded or X-Forwarded headers can identify the client; " +
-			"while secure_cookies is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS",
+		Summary: "transport peers whose forwarding header can identify the client; " +
+			"while secure_cookies is off and public_url does not start with https://, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS",
 		Fields: []settings.Field{{
 			Name: "", Label: "Trusted reverse proxies", Kind: settings.FieldCustom,
 			CustomID: "trustedProxies",
-			Help:     "Trust only reverse proxies that remove client-supplied forwarding headers or append verified values.",
+			Help:     "Trust only reverse proxies that replace the forwarding header of the client, or append verified values to it.",
+		}},
+	})
+
+// The headers in which a trusted proxy can state the client.
+const (
+	// ProxyHeaderXForwarded is X-Forwarded-For with X-Forwarded-Proto. An empty
+	// value means the same.
+	ProxyHeaderXForwarded = "x-forwarded"
+	// ProxyHeaderForwarded is Forwarded (RFC 7239).
+	ProxyHeaderForwarded = "forwarded"
+)
+
+// proxyHeaderEnumValues is the one source of the allowed values.
+var proxyHeaderEnumValues = []settings.EnumValue{
+	{Value: ProxyHeaderXForwarded, Label: "X-Forwarded-For", Help: "X-Forwarded-For and X-Forwarded-Proto. Most proxies write these."},
+	{Value: ProxyHeaderForwarded, Label: "Forwarded", Help: "The header of RFC 7239."},
+}
+
+// KeyTrustedProxyHeader selects the ONE header that the Hub reads from a trusted
+// proxy.
+//
+// The operator states it, because the Hub cannot detect it. A proxy that writes
+// X-Forwarded-For usually passes a Forwarded header of the client on. A Hub that
+// read whichever is present would let that client choose its own address, and so
+// escape each limit that counts by address.
+var KeyTrustedProxyHeader = settings.NewKey[string]("trusted_proxy_header").
+	WithDefault(ProxyHeaderXForwarded).
+	WithValidate(func(v string) error {
+		if !settings.EnumAllowed(proxyHeaderEnumValues, v) {
+			return fmt.Errorf("unsupported trusted_proxy_header %q (supported: %s, %s)", v, ProxyHeaderXForwarded, ProxyHeaderForwarded)
+		}
+		return nil
+	}).
+	WithUI(settings.UIMeta{
+		Category: "network",
+		Title:    "Header of the trusted proxies",
+		Summary:  "the header in which the trusted reverse proxies state the client; the Hub ignores the other one",
+		Fields: []settings.Field{{
+			Name: "", Label: "Header of the trusted proxies", Kind: settings.FieldEnum, EnumValues: proxyHeaderEnumValues,
 		}},
 	})
 
 // SettingsDescriptors lists the request-source settings.
 func SettingsDescriptors() []settings.Descriptor {
-	return []settings.Descriptor{KeyTrustedProxyRanges}
+	return []settings.Descriptor{KeyTrustedProxyRanges, KeyTrustedProxyHeader}
 }
 
 func parseSelector(raw string) (string, *netipx.IPSet, error) {

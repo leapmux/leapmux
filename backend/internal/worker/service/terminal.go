@@ -435,6 +435,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				WorkerID:   svc.WorkerID,
 				TabID:      terminalID,
 				WorkingDir: dbTerm.WorkingDir,
+				Agents:     restartedShellAgents(caller, command, dbTerm.OpenedByAgents),
 			}
 			restartOpts := terminal.Options{
 				ID:                terminalID,

@@ -87,11 +87,11 @@ var workerReachSites = map[string]workerReachKind{
 	// state.
 	"internal/hub/notifier.(*Notifier).SendDeregister": reachServerInitiated,
 	// The reconcile nudge has two sources, and neither takes a worker id from
-	// the request. The CRDT commit path takes each id from the projection of the
-	// committing batch's OWN owner. WorkspaceService.MoveWorkspace runs on a user
+	// the request. The layout engine takes each id from the row of a tab that it
+	// closed for its OWN owner. WorkspaceService.MoveWorkspace runs on a user
 	// request, but it takes each id from a tab row that the store read for the
 	// caller (ListOwnedTabsByWorkspace matches user_id to the caller). The nudge
-	// carries no principal at all (crdt.ReconcileNudger takes only a worker id),
+	// carries no principal at all (layout.ReconcileNudger takes only a worker id),
 	// and a send failure is swallowed, so the call discloses nothing about
 	// liveness either.
 	"internal/hub/service.(*ReconcileNudger).NudgeReconcile": reachServerInitiated,

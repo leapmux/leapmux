@@ -98,6 +98,7 @@ import {
   RespondSshAuthPromptRequestSchema,
   SendChannelMessageRequestSchema,
   SetLocalWorkerEnabledRequestSchema,
+  SetLocalWorkerRefuseCallsRequestSchema,
   ShutdownRequestSchema,
   SshAgentSource,
   SshAuthPromptCloseReason,
@@ -454,6 +455,7 @@ export function localWorkerStatusFromProto(status: ProtoWorkerStatus | undefined
     workerId: status.workerId,
     instanceId: status.instanceId,
     resetEpoch,
+    refuseWorkerCalls: status.refuseWorkerCalls,
     enabled: status.enabled,
     state: LocalWorkerState[status.state]!.toLowerCase(),
     errorMessage: status.errorMessage,
@@ -728,6 +730,7 @@ export async function startDesktopSidecarFixture(
         }
       case 'get_local_worker_status':
       case 'set_local_worker_enabled':
+      case 'set_local_worker_refuse_calls':
       case 'reconcile_local_worker':
       case 'reset_local_worker':
       case 'wake_local_worker_reconnect': {
@@ -750,6 +753,16 @@ export async function startDesktopSidecarFixture(
             }
             if (request.value.stopReview)
               stopCount++
+            break
+          case 'set_local_worker_refuse_calls':
+            request = {
+              case: 'setLocalWorkerRefuseCalls',
+              value: create(SetLocalWorkerRefuseCallsRequestSchema, {
+                expectedUserId,
+                resetEpoch,
+                refuseWorkerCalls: args.refuseWorkerCalls,
+              }),
+            }
             break
           case 'reconcile_local_worker':
             request = {
@@ -784,6 +797,9 @@ export async function startDesktopSidecarFixture(
           localStatus = undefined
           return { resetEpoch: epoch }
         }
+        // The shell answers a refused request with this object; see SetLocalWorkerEnabledOutcome.
+        if (resp.result.case === 'setLocalWorkerEnabled' && resp.result.value.elevationRequired)
+          return { elevationRequired: true }
         return localWorkerStatusFromProto(resp.result.value.status)
       }
       case 'proxy_http': {

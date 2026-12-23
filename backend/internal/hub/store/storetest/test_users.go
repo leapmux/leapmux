@@ -884,41 +884,6 @@ func (s *Suite) testUsers(t *testing.T) {
 		assert.Empty(t, updated.PendingEmailToken)
 	})
 
-	t.Run("clear competing pending emails", func(t *testing.T) {
-		st := s.NewStore(t)
-		user1 := SeedUser(t, st, "compete1")
-		user2 := SeedUser(t, st, "compete2")
-
-		expires := time.Now().Add(1 * time.Hour)
-		// Both users request the same pending email.
-		for _, u := range []*store.User{user1, user2} {
-			_, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-				ID:                      u.ID,
-				PendingEmail:            "contested@example.com",
-				PendingEmailToken:       verifycode.Generate(),
-				PendingEmailExpiresAt:   &expires,
-				PendingEmailUnblockedAt: time.Now().UTC().Add(time.Minute),
-				Now:                     time.Now().UTC(),
-			})
-			require.NoError(t, err)
-		}
-
-		// Clear competing pending emails for user1 (keep user1, clear user2).
-		err := st.Users().ClearCompetingPendingEmails(ctx, store.ClearCompetingPendingEmailsParams{
-			PendingEmail: "contested@example.com",
-			ExcludeID:    user1.ID,
-		})
-		require.NoError(t, err)
-
-		u1, err := st.Users().GetByID(ctx, user1.ID)
-		require.NoError(t, err)
-		assert.Equal(t, "contested@example.com", u1.PendingEmail)
-
-		u2, err := st.Users().GetByID(ctx, user2.ID)
-		require.NoError(t, err)
-		assert.Empty(t, u2.PendingEmail)
-	})
-
 	t.Run("delete (soft)", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "deleteme")

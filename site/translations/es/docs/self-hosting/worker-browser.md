@@ -3,7 +3,7 @@ title: "Navegador en un Worker"
 description: "Prepare una máquina para las pestañas de navegador: qué navegador ejecuta un Worker, qué necesita cada plataforma, a qué accede una página y qué límites hay."
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 Una [pestaña de navegador](/docs/workspace/browser/) necesita un navegador en su Worker. El Worker descarga uno cuando alguien abre la primera pestaña de navegador, por lo que en macOS y en Windows (x64) usted no tiene que hacer nada. En Linux, el navegador necesita además bibliotecas del sistema, y un contenedor necesita una imagen con navegador. Esta página muestra cómo preparar una máquina de este tipo, a qué puede acceder una página y cómo establecer límites.
@@ -106,7 +106,7 @@ El proxy, y no el Worker, resuelve la dirección de cada nombre. El Worker no pu
 
 ### La red de otro Worker {#the-network-of-another-worker}
 
-Un usuario puede ejecutar el navegador en un Worker y enviar sus conexiones desde otro Worker del mismo usuario. En ese caso, el otro Worker aplica las reglas de esta sección. No necesita ningún navegador, y `--browser-enabled=false` en él no impide este uso.
+Un usuario puede ejecutar el navegador en un Worker y enviar sus conexiones desde otro Worker del mismo usuario. En ese caso, el otro Worker aplica las reglas de esta sección. No necesita ningún navegador, y `--browser-enabled=false` en él no impide este uso. Para impedirlo, [desactive en ese Worker el acceso desde sus otros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers).
 
 ## Qué recursos usa un navegador {#what-a-browser-uses}
 

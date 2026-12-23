@@ -197,15 +197,16 @@ func TestCreationRecoveryInputs_EncodingPreservesRuntimeAndGrant(t *testing.T) {
 	t.Parallel()
 	for _, scopes := range []authscope.ScopeSet{authscope.UnscopedGrant(), authscope.NonAdminGrant(), {}} {
 		payload := `{"nested":{"text":"한글\n\"","zero":0},"large":"` + strings.Repeat("x", 65536) + `"}`
-		encoded, err := encodeCreationRecoveryInputs(&testCreationRuntime{payload: payload}, scopes)
+		encoded, err := encodeCreationRecoveryInputs(&testCreationRuntime{payload: payload}, channel.Caller{Scopes: scopes, Agents: []channel.CallingAgent{claudeAgent("opener")}})
 		require.NoError(t, err)
 		inputs, err := decodeCreationRecoveryInputs(encoded)
 		require.NoError(t, err)
 		assert.JSONEq(t, payload, string(inputs.Runtime))
 		assert.Equal(t, scopes.Scopes(), inputs.Scopes)
 		assert.Equal(t, scopes.IsUnscoped(), inputs.Unscoped)
+		assert.Equal(t, []channel.CallingAgent{claudeAgent("opener")}, inputs.Agents)
 	}
-	encoded, err := encodeCreationRecoveryInputs(&payloadCreationRuntime{}, authscope.UnscopedGrant())
+	encoded, err := encodeCreationRecoveryInputs(&payloadCreationRuntime{}, channel.Caller{Scopes: authscope.UnscopedGrant()})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"Runtime":{},"Scopes":[2],"Unscoped":true}`, string(encoded))
 }

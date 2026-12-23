@@ -318,17 +318,18 @@ func TestDefaultCLIFlagsCarryTheBindBootstrapFlags(t *testing.T) {
 
 // TestDefaultExtraFlagsCarryWorkerScopedKnobs pins that solo's extra flags are the
 // worker-scoped settings the embedded worker needs. max-incomplete-chunked is the
-// load-bearing case: it is NOT a hub setting (the Hub's chunk-count cap is
-// unreachable -- channelmgr admits one in-flight sequence per channel+direction),
-// so solo is the only place it can be tuned for the embedded worker. If it ever
-// drops out of this list again, `leapmux solo run --max-incomplete-chunked=N`
-// starts failing with "unknown flag" while the docs still advertise it.
+// load-bearing case: it is NOT a hub setting (the Hub relays each chunk without
+// reassembling it, and cannot see which message a chunk belongs to, so it has no
+// number of messages to limit), so solo is the only place it can be tuned for the
+// embedded worker. If it ever drops out of this list again,
+// `leapmux solo run --max-incomplete-chunked=N` starts failing with "unknown flag"
+// while the docs still advertise it.
 func TestDefaultExtraFlagsCarryWorkerScopedKnobs(t *testing.T) {
 	t.Parallel()
 
 	fs := pflag.NewFlagSet("solo", pflag.ContinueOnError)
 	Flags(Config{}).Register(fs)
-	for _, name := range []string{"encryption-mode", "use-login-shell", "max-incomplete-chunked", "agent-startup-concurrency"} {
+	for _, name := range []string{"encryption-mode", "use-login-shell", "accept-worker-calls", "max-incomplete-chunked", "agent-startup-concurrency"} {
 		require.NotNil(t, fs.Lookup(name), "solo must expose the worker-scoped %q flag", name)
 	}
 
@@ -359,14 +360,19 @@ func TestDefaultExtraFlagsCarryWorkerScopedKnobs(t *testing.T) {
 	loginShell := fs.Lookup("use-login-shell")
 	assert.Equal(t, "bool", loginShell.Value.Type())
 	assert.Equal(t, "true", loginShell.DefValue)
+	acceptCalls := fs.Lookup("accept-worker-calls")
+	assert.Equal(t, "bool", acceptCalls.Value.Type())
+	assert.Equal(t, "true", acceptCalls.DefValue)
 
 	opts, _ := soloLoadOptions(Config{})
 	opts.DefaultConfigFile = filepath.Join(t.TempDir(), "nonexistent.yaml")
 	cfg, err := hubconfig.LoadWithOptions([]string{
 		"--agent-startup-concurrency", "7",
 		"--max-incomplete-chunked", "9",
+		"--accept-worker-calls=false",
 	}, opts)
 	require.NoError(t, err)
+	assert.False(t, cfg.ExtraBool("accept_worker_calls", true))
 	assert.Equal(t, 7, cfg.ExtraInt("agent_startup_concurrency", 0),
 		"the koanf key is what bringUpLocalWorker reads out of Extras")
 	assert.Equal(t, 9, cfg.ExtraInt("max_incomplete_chunked", 0),

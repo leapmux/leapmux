@@ -1325,6 +1325,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
 			Browser:                 browserSettings,
 			SshEnabled:              true,
+			RefuseWorkerCalls:       !p.hubCfg.ExtraBool("accept_worker_calls", true),
 			SshAuthBroker:           p.sshAuthBroker,
 			HubBridgeDial:           p.server.BridgeDial,
 			DirectHubURL:            func(context.Context) string { return p.server.AdvertisedNetworkURL() },
@@ -1683,15 +1684,16 @@ func shouldWarnNonLoopback(cfg Config, exposed bool) bool {
 // because they are not hub settings and must not appear on `leapmux hub`.
 //
 // max-incomplete-chunked is here rather than in the hub's flag table because the
-// Hub has no chunk-count cap to tune: channelmgr's interleaving guard admits only
-// ONE in-flight chunked sequence per channel+direction, which is strictly stronger
-// than any count cap. The cap is real on the WORKER (channel.NewManager -> the
-// reassembly budget in session.go), which is what this forwards to. Do not "restore"
-// it as a hub flag -- it would be dead there.
+// Hub has no number of chunked messages to limit: it relays each chunk and
+// reassembles nothing, and it cannot see which message a chunk belongs to. The cap
+// is real on the WORKER, which reassembles (channel.NewManager -> the reassembly
+// budget in session.go), and that is what this forwards to. Do not "restore" it as
+// a hub flag -- it would be dead there.
 func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 	flags := []hubconfig.ExtraFlagDef{
 		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (post-quantum)", workerconfig.DefaultEncryptionMode),
 		hubconfig.BoolExtraFlag("use-login-shell", "use_login_shell", "", "wrap each agent invocation in the user's login shell", true),
+		hubconfig.BoolExtraFlag("accept-worker-calls", "accept_worker_calls", "", workerconfig.AcceptWorkerCallsUsage, true),
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded Worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded Worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),
 	}

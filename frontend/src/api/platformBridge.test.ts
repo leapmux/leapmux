@@ -27,6 +27,7 @@ import {
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { setElevationPrompter } from '~/lib/elevationPrompt'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen, windowSetTitle } from './platformBridge'
@@ -2653,6 +2654,7 @@ describe('desktop local worker', () => {
       instanceId: overrides.workerId
         ? `run-${overrides.workerId}`
         : '',
+      refuseWorkerCalls: false,
       ...overrides,
     }
   }
@@ -2707,10 +2709,12 @@ describe('desktop local worker', () => {
         workerId: '',
         errorMessage: '',
         resetEpoch: 0,
+        refuseWorkerCalls: false,
         instanceId: '',
       })
       await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')).rejects.toThrow(/only in LeapMux Desktop/)
       await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/only in LeapMux Desktop/)
+      await expect(platformBridge.setLocalWorkerRefuseCalls(scope, true)).rejects.toThrow(/only in LeapMux Desktop/)
       await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/only in LeapMux Desktop/)
       expect(invoked.filter(cmd => !cmd.startsWith('plugin:event|'))).toEqual(['get_runtime_state'])
 
@@ -2868,6 +2872,7 @@ describe('desktop local worker', () => {
         ['resetEpoch', -1, invalidSession],
         ['resetEpoch', 1.5, invalidSession],
         ['resetEpoch', Number.MAX_SAFE_INTEGER + 1, invalidSession],
+        ['refuseWorkerCalls', undefined, invalidSession],
       ] as const) {
         listing = {
           ...live(),
@@ -3188,6 +3193,107 @@ describe('desktop local worker', () => {
     finally {
       disposeScope()
     }
+  })
+
+  it('sends the choice about the other Workers, shows the answer, and follows later events', async () => {
+    const requests: unknown[] = []
+    const running = makeStatus({ enabled: true, state: 'connected', workerId: 'wrk-1' })
+    mockIPC((cmd, args) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status')
+        return running
+      if (cmd === 'set_local_worker_refuse_calls') {
+        requests.push(args)
+        return { ...running, refuseWorkerCalls: (args as { refuseWorkerCalls: boolean }).refuseWorkerCalls }
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
+    try {
+      expect((await platformBridge.getLocalWorkerStatus(scope)).refuseWorkerCalls).toBe(false)
+      const refusing = { ...running, refuseWorkerCalls: true }
+      expect(await platformBridge.setLocalWorkerRefuseCalls(scope, true)).toEqual(refusing)
+      expect(localWorkerStatus()).toEqual(refusing)
+      expect(requests).toEqual([
+        { expectedUserId: 'user-a', resetEpoch: 1, refuseWorkerCalls: true },
+      ])
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, running)
+      expect(localWorkerStatus()).toEqual(running)
+    }
+    finally {
+      disposeScope()
+    }
+  })
+
+  // The app outside the webview registers the Worker, so the transport never sees the
+  // refusal of the Hub.
+  describe('when the Hub needs a proven factor', () => {
+    const refused = { elevationRequired: true }
+    const started = makeStatus({ enabled: true, state: 'starting', instanceId: 'run-1' })
+
+    async function enableWith(answers: object[], prove: (switchAccount: () => void) => boolean) {
+      let requests = 0
+      mockIPC((cmd) => {
+        if (cmd === 'get_runtime_state')
+          return distributedRuntimeState
+        if (cmd === 'get_local_worker_status')
+          return makeStatus()
+        if (cmd === 'set_local_worker_enabled')
+          return answers[requests++]
+        return undefined
+      })
+      const scope = makeScope('user-a')
+      let current = scope
+      const prompt = vi.fn(async () => prove(() => {
+        current = makeScope('user-b')
+      }))
+      setElevationPrompter(prompt)
+      const disposeScope = platformBridge.setWorkerTrustScope(() => current)
+      try {
+        const result = await platformBridge.setLocalWorkerEnabled(scope, true).then(
+          status => ({ status }),
+          (err: Error) => ({ error: err.message }),
+        )
+        return { ...result, prompts: prompt.mock.calls.length, requests }
+      }
+      finally {
+        disposeScope()
+        setElevationPrompter(null)
+      }
+    }
+
+    it('asks for the factor and repeats the request', async () => {
+      expect(await enableWith([refused, started], () => true)).toEqual({ status: started, prompts: 1, requests: 2 })
+    })
+
+    it('explains the refusal after the user dismissed the prompt', async () => {
+      expect(await enableWith([refused], () => false)).toEqual({
+        error: 'Verify your identity to use this computer as a Worker.',
+        prompts: 1,
+        requests: 1,
+      })
+    })
+
+    it('asks only once', async () => {
+      expect(await enableWith([refused, refused], () => true)).toEqual({
+        error: 'Verify your identity to use this computer as a Worker.',
+        prompts: 1,
+        requests: 2,
+      })
+    })
+
+    it('sends no second request for an account that signed out while the prompt was open', async () => {
+      const result = await enableWith([refused, started], (switchAccount) => {
+        switchAccount()
+        return true
+      })
+      expect(result).toMatchObject({
+        error: expect.stringContaining('The account changed'),
+        requests: 1,
+      })
+    })
   })
 
   it('updates reactive localWorkerId and localWorkerStatus on getRuntimeState and status events', async () => {

@@ -41,10 +41,11 @@ One proof is valid for **{{< duration elevation-window >}}**. Each sensitive act
 - Changing or setting a password, changing the email address, and unlinking a sign-in provider
 - Adding, renaming, and removing a passkey
 - Allowing an app to use your account
+- Registering a Worker: approving its code, creating a registration key, connecting an SSH machine for the first time, or turning on **Run local Worker on this device**
 - Registering an app, editing it, vouching for it, and changing whether it can ask for elevation
 - The administration of the Hub, also reading it
 
-Some actions only take access away. They need no elevation, because you must be able to do them fast: **Revoke**, **Disconnect**, and **Retire** for an app, **Sign Out** for a session, and **Deregister…** for a Worker.
+Some actions only take access away. They need no elevation, because you must be able to do them fast: **Revoke**, **Disconnect**, and **Retire** for an app, **Sign Out** for a session, **Deny** for the code of a new Worker, and **Deregister…** for a Worker.
 
 ### How you prove your identity
 
@@ -87,7 +88,12 @@ The Hub refuses service tokens and other apps there, even with elevation.
 
 An app credential has two secrets. The access token works for {{< duration access-token >}}. The refresh token gets a new one. If somebody uses an old refresh token more than 60 seconds after its replacement, the Hub sees a theft and ends the credential.
 
-Three codes live only for a short time. The authorization code of an app works for {{< duration authorization-code-ttl >}}, and a device code for {{< duration device-code-ttl >}}. The registration key of a Worker works for five minutes, and longer only while its dialog stays open.
+Some secrets live only for a short time:
+
+- **The authorization code** of an app works for {{< duration authorization-code-ttl >}}.
+- **A device code** works for {{< duration device-code-ttl >}}.
+- **The code of a new Worker** works for {{< duration registration-code-ttl >}}. It gives no access before you approve it.
+- **The registration key** of a Worker works for {{< duration registration-key-ttl >}}.
 
 ### What an app can never do
 
@@ -103,18 +109,20 @@ An app with an `admin:` permission acts for an administrator, so it can do more 
 
 Your password is not on this list. An app with the permission `account:write` can change it if its registration allows elevation and you confirm in the browser. When you end the access of the app, the new password stays. Give `account:write` and elevation together only to an app that you trust with your whole account.
 
-When the Hub can send email and your address is verified, it writes to you each time an app gets a credential for your account.
+When the Hub can send email and your address is verified, it writes to you each time an app gets a credential for your account, and each time a Worker registers. A Worker keeps its access when you change your password, so [deregister](/docs/machines/workers/#remove-a-machine) one that you do not know.
 
 ## Protection against guessing
 
-- **Rate limits:** The Hub limits wrong passwords, failed proofs of identity, changes of the email address, and requests without a sign-in. Some limits count by IP address. Behind a reverse proxy, set `trusted_proxy_ranges`. Otherwise, the Hub sees one address for all users, and the wrong passwords of one person can lock out everybody.
+- **Rate limits:** The Hub limits wrong passwords, captchas that reCAPTCHA v3 or Turnstile refuses, failed proofs of identity, changes of the email address, wrong codes of new Workers, and requests without a sign-in. Some limits count by IP address. For IPv6, a limit counts each /64 network as one address. Behind a reverse proxy, set `trusted_proxy_ranges`. Otherwise, the Hub sees one address for all users, and the wrong passwords of one person can lock out everybody.
+- **Usernames and email addresses:** A refused sign-in takes the same time, whether or not the username exists. When the Hub can send email, a sign-up with an address that already has an account gives the same answer as a new one, and the Hub writes to the owner of the address. A sign-up still says when a username is taken.
+- **Passkeys:** A sign-in with a passkey asks for no username, so a stranger cannot use it to find out which accounts have a passkey. The Hub refuses an unknown passkey, a removed passkey, and the passkey of a deleted account with the same message. Its log has the reason.
 - **Captcha:** A captcha protects sign-in, sign-up, and account recovery. The built-in one needs HTTPS, so set `public_url` to the HTTPS address. Without it, the Hub accepts a sign-in without a captcha and writes a warning to its log.
 
 The [Configuration Reference](/docs/self-hosting/configuration-reference/#rate-limits) has the values and the exact rules.
 
 ## Checklist for administrators
 
-1. Serve the Hub over HTTPS, set `public_url`, `secure_cookies`, and `trusted_proxy_ranges`, and block `/metrics` in the proxy. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/).
+1. Serve the Hub over HTTPS, and set `public_url`, `secure_cookies`, and `trusted_proxy_ranges`. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/).
 2. Create the administrator before other people can reach the Hub.
 3. Back up the database and `encryption.key` together, and store the copy encrypted. See [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/).
 4. Do not save a sign-in with `admin:` permissions under an operating system account that also runs agents.

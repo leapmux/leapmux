@@ -1,5 +1,6 @@
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
-import { frameAssociatedData, frameBytes, unframeBytes } from './channelFraming'
+import { frameAssociatedData, frameBytes, framePlaintext, splitFramePlaintext, unframeBytes } from './channelFraming'
 
 describe('channelFraming', () => {
   it('round-trips a payload through frameBytes and unframeBytes', () => {
@@ -45,33 +46,58 @@ describe('frameAssociatedData', () => {
     {
       name: 'channel and MORE',
       channelId: 'abc',
-      correlationId: 5n,
       flags: 1,
-      want: '000000000000000500000001616263',
+      want: '00000001616263',
     },
     {
-      name: 'largest uint64',
+      name: 'channel and LAST',
       channelId: 'abc',
-      correlationId: 0xFFFFFFFFFFFFFFFFn,
-      flags: 0,
-      want: 'ffffffffffffffff00000000616263',
+      flags: 2,
+      want: '00000002616263',
     },
     {
       name: 'out-of-spec flags',
       channelId: '',
-      correlationId: 5n,
-      flags: 3,
-      want: '000000000000000500000003',
+      flags: 9,
+      want: '00000009',
     },
     {
       name: 'empty channel id',
       channelId: '',
-      correlationId: 0n,
       flags: 0,
-      want: '000000000000000000000000',
+      want: '00000000',
     },
-  ])('encodes $name', ({ channelId, correlationId, flags, want }) => {
-    const expected = Uint8Array.from(want.match(/../g)!.map(byte => Number.parseInt(byte, 16)))
-    expect(frameAssociatedData(channelId, correlationId, flags)).toEqual(expected)
+  ])('encodes $name', ({ channelId, flags, want }) => {
+    expect(bytesToHex(frameAssociatedData(channelId, flags))).toBe(want)
+  })
+})
+
+describe('framePlaintext', () => {
+  it.each([
+    {
+      name: 'an id and a chunk',
+      correlationId: 5n,
+      chunk: [1, 2],
+      want: '00000000000000050102',
+    },
+    {
+      name: 'the largest uint64',
+      correlationId: 0xFFFFFFFFFFFFFFFFn,
+      chunk: [],
+      want: 'ffffffffffffffff',
+    },
+  ])('encodes $name, and splits it again', ({ correlationId, chunk, want }) => {
+    const plaintext = framePlaintext(correlationId, Uint8Array.from(chunk))
+    expect(bytesToHex(plaintext)).toBe(want)
+    // A decrypt can return a view into a larger buffer.
+    const view = Uint8Array.from([0xAA, ...plaintext]).subarray(1)
+    expect(splitFramePlaintext(view)).toEqual({
+      correlationId,
+      chunk: Uint8Array.from(chunk),
+    })
+  })
+
+  it('refuses a plaintext that holds no complete id', () => {
+    expect(() => splitFramePlaintext(new Uint8Array(7))).toThrow('no complete correlation id')
   })
 })

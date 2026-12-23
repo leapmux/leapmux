@@ -2,7 +2,7 @@ import type { Accessor, ParentComponent } from 'solid-js'
 import type { WorkerTrustScope } from './AuthContext'
 import type { SettingQuakeOrientation } from '~/generated/contracts/user-settings'
 import type { SettingDescriptor, SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
-import type { BrowserPreferences, BrowserPrefValue, EnterKeyMode, TerminalRendererPreference, UsagePaceMode } from '~/lib/browserPreferences'
+import type { BrowserPreferences, BrowserPrefValue, DataAtLogOut, EnterKeyMode, TerminalRendererPreference, UsagePaceMode } from '~/lib/browserPreferences'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { SyncDispatchOutcome } from '~/lib/sync/syncEngine'
@@ -229,6 +229,9 @@ export interface PreferencesState {
   /** Whether account emails and org identifiers are redacted across Usage views (browser-only, default off). */
   usageRedactPii: () => boolean
   setUsageRedactPii: (value: boolean) => void
+  /** What Log Out does with the data of the account in this browser (browser-only, default `'ask'`). */
+  dataAtLogOut: () => DataAtLogOut
+  setDataAtLogOut: (value: DataAtLogOut) => void
 
   /**
    * Every dual-tier preference, addressed by name.
@@ -727,6 +730,20 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const setUsagePaceMode = (value: UsagePaceMode) => {
     setUsagePaceModeSignal(value)
     updateBrowserPref('usagePaceMode', value === 'workday'
+      ? undefined
+      : value)
+  }
+
+  const [dataAtLogOut, setDataAtLogOutSignal] = createSignal<DataAtLogOut>('ask')
+  deviceTier.push({
+    storageName: KEY_BROWSER_PREFS,
+    seed: prefs => setDataAtLogOutSignal(
+      oneOf<DataAtLogOut>('keep', 'delete')(prefs?.dataAtLogOut) ?? 'ask',
+    ),
+  })
+  const setDataAtLogOut = (value: DataAtLogOut) => {
+    setDataAtLogOutSignal(value)
+    updateBrowserPref('dataAtLogOut', value === 'ask'
       ? undefined
       : value)
   }
@@ -1483,7 +1500,13 @@ export const PreferencesProvider: ParentComponent = (props) => {
   // `deviceTier`.
   if (hasStorageAccount())
     reseedBrowserTier()
-  onCleanup(onStorageAccountChange(() => {
+  onCleanup(onStorageAccountChange((change) => {
+    // A deletion of the account's data keeps every key that the device tier reads.
+    // Nobody is signed in then, and `resetForSignOut` already restored the
+    // defaults, so a seed would paint the sign-in page with the theme of the
+    // account that left.
+    if (change === 'deleted')
+      return
     reseedBrowserTier()
     if (auth === undefined)
       resetAccountSettings()
@@ -1564,6 +1587,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setUsagePaceMode,
       usageRedactPii,
       setUsageRedactPii,
+      dataAtLogOut,
+      setDataAtLogOut,
       showComposerStatusBar: dualSettings.showComposerStatusBar.resolved,
       setShowComposerStatusBar,
       steerOnSend: dualSettings.steerOnSend.resolved,

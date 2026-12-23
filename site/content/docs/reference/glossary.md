@@ -201,7 +201,7 @@ A shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. All t
 
 ### Registration key
 
-A key that allows one machine to join a Hub. It works once, and it is valid for five minutes. The dialog that shows the key extends this time while it is open. See [Add a Machine without SSH Access](/docs/machines/outbound-worker/#get-the-commands).
+A key that allows one machine to join a Hub without an approval in the browser. It is for scripts. It works once, and it is valid for {{< duration registration-key-ttl >}}. See [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## S
 

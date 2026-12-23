@@ -34,6 +34,10 @@
  * `onStorageAccountChange`, so the mirror moves with the namespace instead of
  * serving the previous account's copy.
  *
+ * `deleteAccountData` deletes everything that this browser stores for one account,
+ * except the keys whose registration says `survivesDataDeletion`. No tab can
+ * bring a deleted value back (see that function).
+ *
  * TWO BACKENDS, AND THE SPLIT IS NOT ARBITRARY.
  *
  * The `localStorage` family moved to IndexedDB (see `~/lib/browserStorageDb`).
@@ -73,6 +77,7 @@ import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } fro
 import { browserPrefBatchOpen } from './browserPreferences'
 import {
   applyKvPendingTransforms,
+  dropPendingKvWrites,
   enqueueKvDelete,
   enqueueKvPut,
   enqueueKvTransform,
@@ -89,10 +94,13 @@ import {
   readKvRowStrict,
   REFUSED_WRITE,
   resetKvForTests,
+  setKvWriteFence,
   sweepKv,
   sweepTrustKv,
+  updateKvTransaction,
   updateTrustTransaction,
 } from './browserStorageDb'
+import { isIndexedDbAvailable } from './idb'
 import { cancelIdle, requestIdle } from './idleCallback'
 import { createLogger } from './logger'
 import { isCompositeWorkerKeyHex } from './workerKeyBundle'
@@ -157,6 +165,14 @@ export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
 export const KEY_COLLAPSED_WORKERS = 'collapsed-workers'
 /** User-confirmed cross-Worker usage account identity links per account. See usage.store. */
 export const KEY_USAGE_ACCOUNT_LINKS = 'usage-account-links'
+/**
+ * How often this browser deleted the data of the account. A page keeps the
+ * number that it read together with the data, and may write only while nobody
+ * deleted that generation. See `deleteAccountData`.
+ */
+export const KEY_DATA_GENERATION = 'data-generation'
+/** One row for each deleted generation (`<generation>`). While it exists, no write of that generation lands. */
+export const PREFIX_DELETED_DATA_GENERATION = 'deleted-data-generation:'
 
 /** Dynamic key prefixes — single source of truth for all consumers. */
 export const PREFIX_EDITOR_DRAFT = 'editor-draft:'
@@ -288,13 +304,13 @@ export type KeyAccess = 'sync' | 'async'
  * sessionStorage keys carry no `access`. They are still on the Web Storage API,
  * which is synchronous by nature, so the tier is a property of this store alone.
  */
-export type LocalKeySpec
+export type LocalKeySpec = LocalKeyRetention & (
   /**
    * A `sync` key MAY declare `monotonic`: merge the value as a HIGH-WATER MARK
    * rather than last-write-wins. Only the two relay sequence marks do. See
    * `KvWriteOptions.monotonic` in `~/lib/browserStorageDb` for what it prevents.
    */
-  = | (KeySpec & { readonly access: 'sync', readonly monotonic?: true })
+    | (KeySpec & { readonly access: 'sync', readonly monotonic?: true })
   /**
    * An `async` key MAY NOT, and the union is what makes that a COMPILE error
    * rather than a silent nothing. Only `localStorageSet` forwards the flag;
@@ -303,6 +319,20 @@ export type LocalKeySpec
    * relay wedge the flag exists to prevent, arriving through the registry.
    */
     | (KeySpec & { readonly access: 'async', readonly monotonic?: never })
+)
+
+/** What happens to a key when the user deletes the data of the account at Log Out. */
+interface LocalKeyRetention {
+  /**
+   * Keep the row in `deleteAccountData`. A new key omits this, so the deletion
+   * takes it: a row that stays by mistake is a leak that nobody notices.
+   *
+   * These may stay: the settings that the user made for this device, a decision
+   * about trust, a change that the Hub did not confirm and that holds no text of
+   * the user, and the records of the deletion itself.
+   */
+  readonly survivesDataDeletion?: true
+}
 
 /**
  * Every localStorage key, by logical name.
@@ -339,6 +369,7 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: YEAR_MS,
     access: 'sync',
+    survivesDataDeletion: true,
   },
   // `sync`: read from `useMruProviders.mruProviders()`, a plain accessor the
   // render path calls, and from the synchronous `pickDefaultProvider`.
@@ -366,6 +397,7 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: YEAR_MS,
     access: 'async',
+    survivesDataDeletion: true,
   },
   // The removal revision that guards pin commits (see the constant's doc).
   // `async`, pin-gateway-only, like the map beside it. The TTL is the
@@ -378,6 +410,7 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: Number.POSITIVE_INFINITY,
     access: 'async',
+    survivesDataDeletion: true,
   },
   // Last selected launch directory per Worker, keyed by `<workerId>`. `sync`
   // so `createWorkerDialogContext` and the launcher read it synchronously on
@@ -402,18 +435,22 @@ export const LOCAL_KEY_SPECS = {
   },
   // Pending checkout-pin commands awaiting Hub confirmation or retry across
   // reloads or offline periods. Account-scoped sync tier so `useLayoutRuntime`
-  // can hydrate and reconcile them synchronously on bootstrap.
+  // can hydrate and reconcile them synchronously on bootstrap. A deletion of the
+  // data keeps them: they hold random IDs only, and dropping one would undo a pin
+  // that the user sees as done.
   [KEY_PENDING_PIN_COMMANDS]: {
     match: 'exact',
     scope: 'account',
     ttlMs: 30 * DAY_MS,
     access: 'sync',
+    survivesDataDeletion: true,
   },
   [KEY_PREFERRED_EXTERNAL_APP]: {
     match: 'exact',
     scope: 'account',
     ttlMs: YEAR_MS,
     access: 'sync',
+    survivesDataDeletion: true,
   },
   // Most-recently-used workspaces for this account (most recent first, capped
   // at 100). Head [0] is where the app reopens; [1..n] provide the fallback
@@ -469,6 +506,7 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: YEAR_MS,
     access: 'sync',
+    survivesDataDeletion: true,
   },
   // High-water mark for the desktop userevents relay ids (see useUserEvents).
   // Device-scoped: see the note above the table. `sync` because the allocator is
@@ -644,6 +682,25 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: 30 * DAY_MS,
     access: 'async',
+  },
+  // The two records of `deleteAccountData`. The number is nonexpiring, like the
+  // removal revision of the pins: a number that restarted would meet the row of a
+  // generation that was deleted before, and every write would then be refused. The
+  // row of one deleted generation serves only the tabs that were open during the
+  // deletion, so it may expire.
+  [KEY_DATA_GENERATION]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: Number.POSITIVE_INFINITY,
+    access: 'async',
+    survivesDataDeletion: true,
+  },
+  [PREFIX_DELETED_DATA_GENERATION]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'async',
+    survivesDataDeletion: true,
   },
 } as const satisfies Record<string, LocalKeySpec>
 
@@ -856,6 +913,25 @@ let syncHydration: {
 /** Which account's rows the mirror holds, or null before the first hydration. */
 let mirroredAccount: StorageAccount | null = null
 
+/**
+ * The account whose data was deleted while this page uses its namespace. It holds
+ * no data and accepts none until the page loads the account again, which a
+ * sign-in does. See `deleteAccountData`.
+ */
+let deletedAccount: StorageAccount | null = null
+
+/**
+ * Which generation of its data this page loaded for each account. An account is
+ * absent when the read failed, and then only `deletedAccount` refuses its writes.
+ */
+const loadedGenerations = new Map<StorageAccount, number>()
+
+/** The newest generation of each account that this page knows to be deleted. */
+const deletedGenerations = new Map<StorageAccount, number>()
+
+/** The deletions that this page runs now, so that a sign-in reads after them. */
+const runningDeletions = new Map<StorageAccount, Promise<boolean>>()
+
 /** Bumped by every hydration; one whose token went stale discards its rows. */
 let hydrationToken = 0
 
@@ -925,11 +1001,23 @@ function deviceStorageKey(name: string): string {
   return `${NAMESPACE}${name}`
 }
 
-/** Listeners that `setStorageAccount` notifies after it moves the namespace. */
-const accountListeners = new Set<() => void>()
+/**
+ * What moved an account's data under a mirror of it.
+ *
+ * - `adopted`: the page now uses another account, or a new session of the same one.
+ * - `deleted`: the user signed out and deleted the data of the account. Nobody is
+ *   signed in, and the rows that survive are the only ones left to read.
+ */
+export type StorageAccountChange = 'adopted' | 'deleted'
+
+type StorageAccountListener = (change: StorageAccountChange) => void
+
+/** Listeners that `setStorageAccount` and `deleteAccountData` notify. */
+const accountListeners = new Set<StorageAccountListener>()
 
 /**
- * Notify a listener when the storage account changes or starts a new session.
+ * Notify a listener when the storage account changes or starts a new session, and
+ * when its data is deleted.
  *
  * For a cache that MIRRORS an account-scoped key in memory. The mirror belongs
  * to the account it was read for, so it has to be dropped or re-read when the
@@ -941,7 +1029,7 @@ const accountListeners = new Set<() => void>()
  * step, before the signal that carries the identity notifies, so no render effect
  * can observe one without the other.
  */
-export function onStorageAccountChange(listener: () => void): () => void {
+export function onStorageAccountChange(listener: StorageAccountListener): () => void {
   accountListeners.add(listener)
   return () => accountListeners.delete(listener)
 }
@@ -970,7 +1058,7 @@ export function setStorageAccount(account: StorageAccount, options: { newSession
   if (account === storageAccount) {
     if (options.newSession === true) {
       for (const listener of accountListeners)
-        listener()
+        listener('adopted')
     }
     return
   }
@@ -993,7 +1081,7 @@ export function setStorageAccount(account: StorageAccount, options: { newSession
   }
   storageAccount = account
   for (const listener of accountListeners)
-    listener()
+    listener('adopted')
 }
 
 /** The account whose namespace synchronous storage operations currently use. */
@@ -1053,6 +1141,7 @@ export function setStorageAccountForTests(hubUserId: string): void {
   preferenceHydration = undefined
   syncHydration = undefined
   mirroredAccount = account
+  deletedAccount = null
   setStorageAccount(account)
 }
 
@@ -1390,6 +1479,25 @@ export interface PreparedStorageAccount {
   cancel: () => void
 }
 
+/** What a hydration read: the rows of the mirror, and the generation that they belong to. */
+interface AccountRows {
+  readonly rows: readonly KvRow[]
+  /** Null when the database did not answer. */
+  readonly generation: number | null
+}
+
+const NO_ACCOUNT_ROWS: AccountRows = { rows: [], generation: null }
+
+function splitGeneration(account: StorageAccount, rows: readonly KvRow[] | null): AccountRows {
+  if (rows === null)
+    return NO_ACCOUNT_ROWS
+  const generationKey = accountStorageKey(account, KEY_DATA_GENERATION)
+  return {
+    rows: rows.filter(row => row.k !== generationKey),
+    generation: parseDataGeneration(rows.find(row => row.k === generationKey)),
+  }
+}
+
 /**
  * Deadline for hydrating the synchronous mirror during sign-in and session
  * restore (milliseconds).
@@ -1402,15 +1510,15 @@ export interface PreparedStorageAccount {
  */
 export const STORAGE_HYDRATION_TIMEOUT_MS = 10_000
 
-function readSyncRowsWithTimeout(account: StorageAccount, timeoutMs: number): Promise<KvRow[]> {
-  return new Promise<KvRow[]>((resolve, reject) => {
+function readSyncRowsWithTimeout(account: StorageAccount, timeoutMs: number): Promise<KvRow[] | null> {
+  return new Promise<KvRow[] | null>((resolve, reject) => {
     let settled = false
     const timer = setTimeout(() => {
       if (settled)
         return
       settled = true
       log.warn('browser storage hydration timed out; this session runs on defaults', { timeoutMs })
-      resolve([])
+      resolve(null)
     }, timeoutMs)
     readSyncRows(account).then(
       (rows) => {
@@ -1444,7 +1552,10 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
   // mirror from disk, discarding any write this tab issued but has not flushed.
   // The BroadcastChannel keeps the mirror current across tabs, and the sweep
   // publishes its own evictions, so a re-read buys nothing.
-  if (mirroredAccount === account) {
+  //
+  // An account whose data was deleted is the exception: the mirror holds what
+  // survived, and the page needs the new generation before it may write.
+  if (mirroredAccount === account && deletedAccount !== account) {
     preferenceHydration = undefined
     syncHydration = undefined
     return {
@@ -1459,9 +1570,18 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
   const syncMutations = new Map<string, { entry: MirrorEntry | null, monotonic: boolean }>()
   preferenceHydration = preferences
   syncHydration = { account, mutations: syncMutations }
-  let rows: KvRow[] = []
+  let loaded: AccountRows = NO_ACCOUNT_ROWS
   try {
-    rows = await readSyncRowsWithTimeout(account, STORAGE_HYDRATION_TIMEOUT_MS)
+    await runningDeletions.get(account)
+    // Another tab can delete the data while this read runs. Its message then
+    // arrives before the read ends, and the rows of this read are gone. Only a
+    // message that arrived meanwhile repeats the read, so a database that lost its
+    // records cannot repeat it for ever.
+    let known: number | undefined
+    do {
+      known = deletedGenerations.get(account)
+      loaded = splitGeneration(account, await readSyncRowsWithTimeout(account, STORAGE_HYDRATION_TIMEOUT_MS))
+    } while (deletedGenerations.get(account) !== known)
   }
   catch (err) {
     log.warn('browser storage hydration failed; this session runs on defaults', err)
@@ -1475,7 +1595,13 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
         return false
       preferenceHydration = undefined
       syncHydration = undefined
-      installMirror(account, rows, syncMutations)
+      installMirror(account, loaded.rows, syncMutations)
+      if (deletedAccount === account)
+        deletedAccount = null
+      if (loaded.generation === null)
+        loadedGenerations.delete(account)
+      else
+        loadedGenerations.set(account, loaded.generation)
       if (preferences.changed)
         void reloadBrowserPreferenceMirror(preferences.key)
       return true
@@ -1496,8 +1622,9 @@ export async function hydrateStorageAccount(account: StorageAccount): Promise<vo
 }
 
 /**
- * The rows the mirror needs: one keyed lookup for the exact names, one bound
- * range per synchronous prefix family.
+ * The rows the mirror needs, and the generation of the data: one keyed lookup for
+ * the exact names, one bound range per synchronous prefix family. Null when the
+ * database did not answer.
  *
  * Deliberately NOT one scan of `accountStorageKeyPrefix(account)`. That would
  * also materialize every `chat-row-heights:` and `local-messages:` row -- the
@@ -1505,11 +1632,12 @@ export async function hydrateStorageAccount(account: StorageAccount): Promise<vo
  * tier split exists to avoid. A handful of index ranges is cheap; reading a
  * megabyte of drafts is not.
  */
-async function readSyncRows(account: StorageAccount): Promise<KvRow[]> {
+async function readSyncRows(account: StorageAccount): Promise<KvRow[] | null> {
   // The two lists are disjoint by construction, so each name composes under the
   // one function that answers for its scope and no key is requested twice.
   const exactKeys = [
     ...SYNC_EXACT_ACCOUNT_NAMES.map(name => accountStorageKey(account, name)),
+    accountStorageKey(account, KEY_DATA_GENERATION),
     ...DEVICE_NAMES.map(name => deviceStorageKey(name)),
   ]
   const accountPrefix = accountStorageKeyPrefix(account)
@@ -1920,6 +2048,8 @@ export function localStorageHas(name: SyncLocalKey): boolean {
  */
 export function localStorageSet(name: SyncLocalKey, value: unknown): StorageWrite {
   const { key, ttl, spec } = resolveLocalKey(name, 'sync')
+  if (isDeleted(key, spec))
+    return REFUSED_WRITE
   const snapshot = snapshotValue(name, value)
   if (!snapshot.ok)
     return REFUSED_WRITE
@@ -2009,7 +2139,9 @@ export function localStorageRemove(name: SyncLocalKey): StorageWrite {
  * tier has none, and two of its callers do a read-modify-write over a list.
  */
 export async function localStorageLoad<T>(name: AsyncLocalKey): Promise<T | undefined> {
-  const { key, ttl } = resolveLocalKey(name, 'async')
+  const { key, ttl, spec } = resolveLocalKey(name, 'async')
+  if (isDeleted(key, spec))
+    return undefined
   const now = Date.now()
   const epoch = kvWriteEpoch()
   const queued = peekKvPending(key)
@@ -2028,6 +2160,10 @@ export async function localStorageLoad<T>(name: AsyncLocalKey): Promise<T | unde
   // issued for this key, whichever side of the drain it sits on. Waiting for a
   // commit could therefore only ever be a wait for OTHER keys.
   const row = await readKvRow(key)
+  // The user deleted the data of the account while this read was awaiting. The
+  // refresh below must not queue the row again.
+  if (isDeleted(key, spec))
+    return undefined
   // A WRITE LANDED WHILE THIS READ WAS AWAITING, so none of the housekeeping
   // below may run. `enqueue` supersedes by key, so a refresh put or an expiry
   // delete issued now would REPLACE the caller's row -- and its settle is
@@ -2066,7 +2202,9 @@ export async function localStorageLoad<T>(name: AsyncLocalKey): Promise<T | unde
 
 /** Write an unmirrored value. See {@link localStorageSet} for the shared contract. */
 export function localStorageStore(name: AsyncLocalKey, value: unknown): StorageWrite {
-  const { key, ttl } = resolveLocalKey(name, 'async')
+  const { key, ttl, spec } = resolveLocalKey(name, 'async')
+  if (isDeleted(key, spec))
+    return REFUSED_WRITE
   const snapshot = snapshotValue(name, value)
   if (!snapshot.ok)
     return REFUSED_WRITE
@@ -2088,7 +2226,9 @@ export function localStorageStoreMany(entries: readonly StorageEntryWrite[]): St
   const account = storageAccount
   const rows = []
   for (const { name, value } of entries) {
-    const { key, ttl } = resolveLocalKey(name, 'async')
+    const { key, ttl, spec } = resolveLocalKey(name, 'async')
+    if (isDeleted(key, spec))
+      return REFUSED_WRITE
     const snapshot = snapshotValue(name, value)
     if (!snapshot.ok)
       return REFUSED_WRITE
@@ -2653,6 +2793,10 @@ export function resetBrowserStorageForTests(): void {
   syncHydration = undefined
   mirror.clear()
   mirroredAccount = null
+  deletedAccount = null
+  loadedGenerations.clear()
+  deletedGenerations.clear()
+  runningDeletions.clear()
   hydrationToken++
 }
 
@@ -2672,7 +2816,9 @@ export function sessionStorageGet<T>(name: string): T | undefined {
 
 /** Stringify and write a value to sessionStorage wrapped with a TTL. Write errors are logged, not thrown. */
 export function sessionStorageSet(name: string, value: unknown): void {
-  const { key, ttl } = resolveKey(name, SESSION_INDEX)
+  const { key, ttl, spec } = resolveKey(name, SESSION_INDEX)
+  if (isDeleted(key, spec))
+    return
   try {
     writeWrapped(sessionStorage, key, value, ttl)
   }
@@ -2711,6 +2857,265 @@ export function sessionStorageClearForTests(): void {
   }
   catch { /* ignore errors */ }
 }
+
+// ---------------------------------------------------------------------------
+// Deleting the data of an account
+// ---------------------------------------------------------------------------
+
+/**
+ * How long `deleteAccountData` waits for the database before it reports that the
+ * data is still there. The same limit as a hydration, for the same reason: a
+ * browser can leave an IndexedDB request pending for ever.
+ */
+export const STORAGE_DELETION_TIMEOUT_MS = 10_000
+
+function survivesDataDeletion(stored: string): boolean {
+  return localSpecForStoredKey(stored)?.survivesDataDeletion === true
+}
+
+/** Whether the row at `key` belongs to data that was deleted and that this page did not load again. */
+function isDeleted(key: string, spec: KeySpec & LocalKeyRetention): boolean {
+  return deletedAccount !== null
+    && spec.scope === 'account'
+    && spec.survivesDataDeletion !== true
+    && key.startsWith(accountStorageKeyPrefix(deletedAccount))
+}
+
+/** The stored generation. A missing row and a corrupt one are both generation 0, in every tab. */
+function parseDataGeneration(row: KvRow | undefined): number {
+  return typeof row?.v === 'number' && Number.isSafeInteger(row.v) && row.v >= 0
+    ? row.v
+    : 0
+}
+
+/** The row that exists once `generation` of the account's data is deleted. */
+function deletedGenerationKey(account: StorageAccount, generation: number): string {
+  return accountStorageKey(account, `${PREFIX_DELETED_DATA_GENERATION}${generation}`)
+}
+
+/** The inverse of `deletedGenerationKey`, or null for every other key. */
+function parseDeletedGenerationKey(stored: string): { account: StorageAccount, generation: number } | null {
+  const parsed = parseStoredKey(stored)
+  if (parsed?.scope !== 'account' || !parsed.name.startsWith(PREFIX_DELETED_DATA_GENERATION))
+    return null
+  const generation = Number(parsed.name.slice(PREFIX_DELETED_DATA_GENERATION.length))
+  if (!Number.isSafeInteger(generation))
+    return null
+  const encodedAccount = stored.slice(NAMESPACE.length + ACCOUNT_SEGMENT.length, -(parsed.name.length + 1))
+  return {
+    account: decodeURIComponent(encodedAccount) as StorageAccount,
+    generation,
+  }
+}
+
+/**
+ * Run `forget` when this tab or another one deleted the data of the account that
+ * this page uses.
+ *
+ * For a cache in memory that holds text of the account and survives the end of a
+ * session on purpose, such as rendered Markdown or the files of an unsent message.
+ * A mirror of a stored key subscribes to `onStorageAccountChange` instead, which
+ * reports a deletion too.
+ */
+export function onAccountDataDeleted(forget: () => void): () => void {
+  return onStorageAccountChange((change) => {
+    if (change === 'deleted')
+      forget()
+  })
+}
+
+/** Subscribers to a deletion that another tab made. */
+const dataDeletionListeners = new Set<(account: StorageAccount) => void>()
+
+/**
+ * Run `listener` when another tab deleted the data of the account that this page
+ * uses. The page still holds the data then, so a listener can end the session and
+ * unmount what shows it. This module forgets the data afterwards.
+ */
+export function onAccountDataDeletedElsewhere(listener: (account: StorageAccount) => void): () => void {
+  dataDeletionListeners.add(listener)
+  return () => dataDeletionListeners.delete(listener)
+}
+
+/**
+ * Delete every row that this browser stores for `account`, except the ones whose
+ * registration says `survivesDataDeletion`. Resolves false when the database did
+ * not confirm it, and never rejects.
+ *
+ * Call it AFTER the account ended in this page. The unmounting of the app saves
+ * the open drafts on purpose, and this deletes what it saved. From the call on,
+ * the page refuses every write for the account until it loads the account again,
+ * so a late save of an editor changes nothing.
+ *
+ * NO OTHER TAB CAN BRING THE DATA BACK, and no tab has to be reachable for that.
+ * The transaction that deletes the rows also marks their generation as deleted.
+ * Each tab writes under the generation that it loaded, and a write of a deleted
+ * generation does not commit (see `KvWriteFence`). The message to the other tabs
+ * only makes them notice at once. A message that arrives late, when somebody
+ * signed in again, identifies an older generation and changes nothing.
+ *
+ * The rows of `sessionStorage` belong to one tab each, so each open tab deletes
+ * its own when the message arrives.
+ */
+export function deleteAccountData(account: StorageAccount): Promise<boolean> {
+  forgetAccountData(account)
+  const deletion = deleteAccountRows(account).finally(() => {
+    if (runningDeletions.get(account) === deletion)
+      runningDeletions.delete(account)
+  })
+  runningDeletions.set(account, deletion)
+  return deletion
+}
+
+/** Drop what this page holds of the account outside the database, and refuse its writes. */
+function forgetAccountData(account: StorageAccount): void {
+  deletedAccount = account
+  const prefix = accountStorageKeyPrefix(account)
+  const isGone = (key: string) => key.startsWith(prefix) && !survivesDataDeletion(key)
+  dropPendingKvWrites(isGone)
+  for (const key of mirror.keys()) {
+    if (isGone(key))
+      mirror.delete(key)
+  }
+  removeSessionRows(prefix)
+  if (account !== storageAccount)
+    return
+  for (const listener of accountListeners) {
+    try {
+      listener('deleted')
+    }
+    catch (err) {
+      // One mirror that fails must not stop the deletion of the rows.
+      log.warn('a mirror of the deleted account data did not reset', err)
+    }
+  }
+}
+
+/** Remove the rows of one account from this tab's `sessionStorage`. None of them survives a deletion. */
+function removeSessionRows(prefix: string): void {
+  try {
+    // From the end, because a removal moves the keys after it.
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(prefix))
+        sessionStorage.removeItem(key)
+    }
+  }
+  catch { /* no such store here (Node, SSR): nothing to remove */ }
+}
+
+async function deleteAccountRows(account: StorageAccount): Promise<boolean> {
+  if (!isIndexedDbAvailable())
+    return true
+  const deadline = new AbortController()
+  const timer = setTimeout(
+    () => deadline.abort(new Error('The database did not answer in time.')),
+    STORAGE_DELETION_TIMEOUT_MS,
+  )
+  try {
+    const generation = await Promise.race([
+      deleteAccountRowsBefore(account, deadline.signal),
+      new Promise<never>((_, reject) => {
+        deadline.signal.addEventListener('abort', () => reject(deadline.signal.reason), { once: true })
+      }),
+    ])
+    recordDeletedGeneration(account, generation)
+    publishDeletedGeneration(account, generation)
+    return true
+  }
+  catch (err) {
+    log.warn('the data of the account could not be deleted from this browser', err)
+    return false
+  }
+  finally {
+    clearTimeout(timer)
+  }
+}
+
+function publishDeletedGeneration(account: StorageAccount, generation: number): void {
+  try {
+    publishKvInvalidations([
+      deletedGenerationKey(account, generation),
+    ])
+  }
+  catch (err) {
+    // The rows are gone all the same. A tab that misses the message notices at its next write.
+    log.warn('failed to tell the other tabs about the deleted account data', err)
+  }
+}
+
+/** Delete the rows in one transaction, and resolve the generation that it deleted. */
+async function deleteAccountRowsBefore(account: StorageAccount, deadline: AbortSignal): Promise<number> {
+  // A batch that already started can hold rows of the account, and it can still wait
+  // for the database to open. It must finish first, so that the transaction below
+  // finds its rows, and so that the other tabs hear of them before they hear of the
+  // deletion.
+  await flushKvWrites()
+  return updateKvTransaction(async (tx) => {
+    const generationKey = accountStorageKey(account, KEY_DATA_GENERATION)
+    const [row, keys] = await Promise.all([
+      tx.get(generationKey),
+      tx.keysWithPrefix(accountStorageKeyPrefix(account)),
+    ])
+    const generation = parseDataGeneration(row)
+    await Promise.all([
+      ...keys.filter(key => !survivesDataDeletion(key)).map(key => tx.delete(key)),
+      tx.put({
+        k: deletedGenerationKey(account, generation),
+        v: null,
+        e: Date.now() + LOCAL_KEY_SPECS[PREFIX_DELETED_DATA_GENERATION].ttlMs,
+      }),
+      tx.put({
+        k: generationKey,
+        v: generation + 1,
+        e: Number.POSITIVE_INFINITY,
+      }),
+    ])
+    return generation
+  }, deadline)
+}
+
+function recordDeletedGeneration(account: StorageAccount, generation: number): void {
+  deletedGenerations.set(account, Math.max(generation, deletedGenerations.get(account) ?? -1))
+}
+
+/** Another tab deleted `generation` of the account's data. End the account here when this page holds it. */
+function noticeDeletedGeneration(marker: string): void {
+  const deletion = parseDeletedGenerationKey(marker)
+  if (deletion === null)
+    return
+  const { account, generation } = deletion
+  recordDeletedGeneration(account, generation)
+  if (account !== storageAccount || account === deletedAccount)
+    return
+  const loaded = loadedGenerations.get(account)
+  if (loaded !== undefined && loaded > generation)
+    return
+  // Refuse the writes before anything unmounts, because an unmount saves drafts.
+  deletedAccount = account
+  for (const listener of dataDeletionListeners) {
+    try {
+      listener(account)
+    }
+    catch (err) {
+      log.warn('an account whose data was deleted did not end', err)
+    }
+  }
+  forgetAccountData(account)
+}
+
+setKvWriteFence({
+  markerFor: (key) => {
+    if (survivesDataDeletion(key))
+      return null
+    for (const [account, generation] of loadedGenerations) {
+      if (key.startsWith(accountStorageKeyPrefix(account)))
+        return deletedGenerationKey(account, generation)
+    }
+    return null
+  },
+  onRefused: noticeDeletedGeneration,
+})
 
 // ---------------------------------------------------------------------------
 // Cleanup
@@ -2958,10 +3363,12 @@ onKvBroadcast((changes) => {
       void reloadBrowserPreferenceMirror(change.k)
       continue
     }
-    // A key-only variant for any other row is not something this build reads
-    // into the mirror; skip rather than install a value-less entry.
-    if ('invalidate' in change)
+    // A key-only variant for any other row carries no value for the mirror. The
+    // one that this build knows says that another tab deleted the account's data.
+    if ('invalidate' in change) {
+      noticeDeletedGeneration(change.k)
       continue
+    }
     const forCurrentMirror = mirror.has(change.k) || isMirroredKey(change.k)
     const forHydratingAccount = syncHydration !== undefined && isMirroredKey(change.k, syncHydration.account)
     // Only rows THIS tab mirrors (now or once the open hydration commits). An
@@ -2985,7 +3392,8 @@ onKvBroadcast((changes) => {
         enforceMonotonic,
       )
     }
-    if (!forCurrentMirror)
+    // A value that a tab published before the deletion can arrive after it.
+    if (!forCurrentMirror || (spec !== null && isDeleted(change.k, spec)))
       continue
     if ('removed' in change) {
       mirror.delete(change.k)

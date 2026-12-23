@@ -3,7 +3,7 @@ title: "Liste de contrôle pour la production"
 description: "Vérifiez un Hub LeapMux avant que votre équipe l’utilise : compte, base de données, administrateur, HTTPS, authentification, Workers, sauvegardes, supervision."
 type: docs
 weight: 1
-source_blob: 012b5a3d01f5e59465236c749513cd6993371bc0
+source_blob: 453e0dba2278989708a1a8592dbf2353b9592615
 ---
 
 Parcourez cette liste avant que d’autres personnes utilisent votre Hub. Chaque élément énonce une condition à remplir et renvoie à la page qui l’explique.
@@ -41,7 +41,7 @@ Tout le monde se connecte au proxy, y compris les Workers. Un Worker n’a besoi
 
 ## HTTPS {#https}
 
-- [ ] **Proxy :** le Hub a son propre nom d’hôte avec HTTPS, et le proxy bloque `/metrics`. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/). (Dans le guide)
+- [ ] **Proxy :** le Hub a son propre nom d’hôte avec HTTPS. Consultez la page [Proxy inverse](/docs/self-hosting/reverse-proxy/). (Dans le guide)
 - [ ] **Paramètres du Hub :** vous avez défini **Public base URL**, **Secure cookies** et **Trusted reverse proxies**, [dans cet ordre](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies). Sans le dernier, le Hub voit l’adresse du proxy pour tous les utilisateurs : les mots de passe erronés d’une seule personne peuvent donc bloquer l’accès de tous. (Dans le guide)
 
 ## Utilisateurs {#people}
@@ -57,10 +57,6 @@ Tout le monde se connecte au proxy, y compris les Workers. Un Worker n’a besoi
 
 - [ ] **Sauvegarde :** une tâche copie ensemble la base de données et `encryption.key`, et stocke la copie sous forme chiffrée sur une autre machine. Vous avez restauré une copie à titre de test. Les conversations des agents ne se trouvent pas sur le Hub : sauvegardez donc aussi les Workers. Consultez la page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/).
 - [ ] **Disponibilité :** un outil de supervision interroge [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) et vous alerte lorsque la réponse n’est pas `200`. Cette surveillance est nécessaire, car [LeapMux ne redémarre pas un service après un plantage](/docs/self-hosting/services/#after-a-crash).
-- [ ] **Métriques :** Prometheus lit `http://127.0.0.1:4327/metrics` sur le serveur. Surveillez d’abord les métriques suivantes :
-  - `leapmux_active_workers` : le nombre de Workers connectés
-  - `leapmux_connections_refused_total` : les connexions que le Hub a refusées, par exemple parce qu’un utilisateur a atteint la limite
-  - `leapmux_sendq_pool_overcommits_total` : une hausse constante signifie que [la mémoire pour les connexions lentes](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) est insuffisante
 - [ ] **Journaux :** le Hub conserve les journaux du démarrage actuel et des dix démarrages précédents, et [12 Mio au maximum pour chaque démarrage](/docs/self-hosting/services/#check-status-and-logs). Collectez-les sur un autre système si vous avez besoin de plus.
 
 ## Tester le résultat {#test-the-result}
@@ -69,15 +65,14 @@ Exécutez ces commandes sur votre propre ordinateur, avec le nom de votre Hub :
 
 ```bash
 curl -s https://hub.example.com/readyz
-curl -s -o /dev/null -w '%{http_code}\n' https://hub.example.com/metrics
 leapmux auth login --hub https://hub.example.com
 leapmux worker ping name:<worker>
 ```
 
-La première commande affiche `ok`. La deuxième affiche `404` ou `403`. La dernière affiche le temps nécessaire à un message pour aller jusqu’au Worker et revenir.
+La première commande affiche `ok`. La dernière affiche le temps nécessaire à un message pour aller jusqu’au Worker et revenir.
 
 ## Pages associées {#related}
 
 - [Résoudre les problèmes de services et de conteneurs](/docs/troubleshooting/services-and-containers/) : le Hub ne démarre pas ou est inaccessible.
 - [Exécuter dans un conteneur](/docs/self-hosting/containers/) : le même Hub avec Docker ou Compose.
-- [Référence de configuration](/docs/self-hosting/configuration-reference/) : toutes les clés, tous les points de terminaison de contrôle d’état et toutes les métriques.
+- [Référence de configuration](/docs/self-hosting/configuration-reference/) : toutes les clés et tous les points de terminaison de contrôle d’état.

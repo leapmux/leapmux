@@ -81,7 +81,7 @@ func TestDispatcher_RegisterAndDispatch(t *testing.T) {
 	chMsg := msgs[0].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
 
-	respPt, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
+	correlationID, respPt, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
 	require.NoError(t, err)
 
 	var envelope leapmuxv1.InnerMessage
@@ -89,7 +89,7 @@ func TestDispatcher_RegisterAndDispatch(t *testing.T) {
 	respKind, ok := envelope.GetKind().(*leapmuxv1.InnerMessage_Response)
 	require.True(t, ok, "expected InnerMessage_Response, got %T", envelope.GetKind())
 	resp := respKind.Response
-	assert.Equal(t, uint64(7), chMsg.GetCorrelationId())
+	assert.Equal(t, uint64(7), correlationID)
 	assert.Equal(t, []byte("ok"), resp.GetPayload())
 }
 
@@ -127,7 +127,7 @@ func TestDispatcher_PanicRecovery(t *testing.T) {
 	chMsg := msgs[0].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
 
-	respPt, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
+	_, respPt, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
 	require.NoError(t, err)
 
 	var envelope leapmuxv1.InnerMessage
@@ -167,7 +167,7 @@ func TestDispatcher_UnknownMethod(t *testing.T) {
 	chMsg := msgs[0].GetChannelMessageResp()
 	require.NotNil(t, chMsg)
 
-	respPt, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
+	_, respPt, err := channelwire.OpenChannelMessage(initiatorSession, chMsg)
 	require.NoError(t, err)
 
 	var envelope leapmuxv1.InnerMessage
@@ -1121,7 +1121,7 @@ func TestResponseWriter_SendErrorWithDetailsPreservesDomainAndReason(t *testing.
 		&leapmuxv1.InnerRpcRequest{Method: "unary-domain"}, 11, cs)
 	msgs := collect.messages()
 	require.Len(t, msgs, 1)
-	pt, err := channelwire.OpenChannelMessage(initiatorSession, msgs[0].GetChannelMessageResp())
+	_, pt, err := channelwire.OpenChannelMessage(initiatorSession, msgs[0].GetChannelMessageResp())
 	require.NoError(t, err)
 	var env leapmuxv1.InnerMessage
 	require.NoError(t, proto.Unmarshal(pt, &env))

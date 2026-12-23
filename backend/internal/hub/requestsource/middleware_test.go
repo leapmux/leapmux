@@ -28,18 +28,31 @@ type observedRequest struct {
 	tlsActive bool
 }
 
+// observeRequest runs one request through the middleware of a Hub whose proxies
+// write X-Forwarded-For, which is the default.
 func observeRequest(t *testing.T, trusted requestsource.TrustedRanges, configure func(*http.Request)) observedRequest {
+	t.Helper()
+	return observeTrust(t, requestsource.ProxyTrust{Ranges: trusted}, configure)
+}
+
+// observeForwarded is observeRequest for proxies that write Forwarded.
+func observeForwarded(t *testing.T, trusted requestsource.TrustedRanges, configure func(*http.Request)) observedRequest {
+	t.Helper()
+	return observeTrust(t, requestsource.ProxyTrust{Ranges: trusted, Header: requestsource.ProxyHeaderForwarded}, configure)
+}
+
+func observeTrust(t *testing.T, trust requestsource.ProxyTrust, configure func(*http.Request)) observedRequest {
 	t.Helper()
 	var observed observedRequest
 	// The trust set is stated DIRECTLY. The middleware takes the one value it
 	// reads rather than a settings manager, so a test that only needs a trust
 	// set does not open a store to say so. TestMiddleware_AppliesHotSettingChanges
 	// covers the settings-backed path.
-	ranges := func(context.Context) requestsource.TrustedRanges { return trusted }
+	configured := func(context.Context) requestsource.ProxyTrust { return trust }
 
 	request := httptest.NewRequest(http.MethodGet, "http://hub.example.test/", nil)
 	configure(request)
-	requestsource.Middleware(ranges, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	requestsource.Middleware(configured, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		observed = observedRequest{
 			clientIP:  peer.ClientIP(r.Context()),
 			remote:    r.RemoteAddr,
@@ -91,7 +104,7 @@ func TestMiddleware_WalksTrustedProxyChainFromTheRight(t *testing.T) {
 
 func TestMiddleware_UsesSelectedForwardedElementProtocol(t *testing.T) {
 	t.Parallel()
-	observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+	observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 		r.RemoteAddr = "10.0.0.3:4327"
 		r.Header.Set("Forwarded", "for=198.51.100.7;proto=https, for=10.0.0.2;proto=http")
 	})
@@ -111,7 +124,7 @@ func TestMiddleware_ForwardedProtocolDefaultsToHTTP(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+			observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 				r.RemoteAddr = "10.0.0.3:4327"
 				r.Header.Set("Forwarded", "for=198.51.100.7"+test.protocol+", for=10.0.0.2")
 			})
@@ -123,7 +136,7 @@ func TestMiddleware_ForwardedProtocolDefaultsToHTTP(t *testing.T) {
 
 func TestMiddleware_AcceptsQuotedForwardedIPv6(t *testing.T) {
 	t.Parallel()
-	observed := observeRequest(t, mustTrusted(t, "2001:db8:1::/64"), func(r *http.Request) {
+	observed := observeForwarded(t, mustTrusted(t, "2001:db8:1::/64"), func(r *http.Request) {
 		r.RemoteAddr = "[2001:db8:1::3]:4327"
 		r.Header.Set("Forwarded", `for="[2001:db8:2::7]:4711";proto="HTTPS", for="[2001:db8:1::2]"`)
 	})
@@ -133,7 +146,7 @@ func TestMiddleware_AcceptsQuotedForwardedIPv6(t *testing.T) {
 
 func TestMiddleware_ForwardedParserKeepsQuotedDelimitersInsideAnElement(t *testing.T) {
 	t.Parallel()
-	observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+	observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 		r.RemoteAddr = "10.0.0.3:4327"
 		r.Header.Set("Forwarded", `for=198.51.100.7;host="hub,edge;one";proto=https, for=10.0.0.2`)
 	})
@@ -162,7 +175,7 @@ func TestMiddleware_ReadsRepeatedHeaderLinesAsOneChain(t *testing.T) {
 
 	t.Run("Forwarded", func(t *testing.T) {
 		t.Parallel()
-		observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+		observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 			r.RemoteAddr = "10.0.0.3:4327"
 			r.Header.Add("Forwarded", "for=198.51.100.7;proto=https")
 			r.Header.Add("Forwarded", "for=10.0.0.2;proto=http")
@@ -187,7 +200,7 @@ func TestMiddleware_RefusesARepeatedForwardedParameter(t *testing.T) {
 	} {
 		t.Run(header, func(t *testing.T) {
 			t.Parallel()
-			observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+			observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 				r.RemoteAddr = "10.0.0.3:4327"
 				r.Header.Set("Forwarded", header)
 			})
@@ -197,16 +210,66 @@ func TestMiddleware_RefusesARepeatedForwardedParameter(t *testing.T) {
 	}
 }
 
-func TestMiddleware_PrefersForwardedWithoutFallback(t *testing.T) {
+// A proxy that writes one header passes the other one on as the client sent it,
+// so the Hub must read the configured header alone.
+func TestMiddleware_ReadsOnlyTheConfiguredProxyHeader(t *testing.T) {
 	t.Parallel()
-	observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+	both := func(r *http.Request) {
 		r.RemoteAddr = "10.0.0.3:4327"
-		r.Header.Set("Forwarded", `for="[2001:db8::1]`)
+		r.Header.Set("Forwarded", "for=203.0.113.1;proto=https")
 		r.Header.Set("X-Forwarded-For", "198.51.100.7")
-		r.Header.Set("X-Forwarded-Proto", "https")
-	})
-	assert.Empty(t, observed.clientIP)
+		r.Header.Set("X-Forwarded-Proto", "http")
+	}
+	trusted := mustTrusted(t, "10.0.0.0/8")
+
+	observed := observeRequest(t, trusted, both)
+	assert.Equal(t, "198.51.100.7", observed.clientIP, "a Forwarded header of the client must not choose the address")
 	assert.Equal(t, "http", observed.scheme)
+
+	observed = observeForwarded(t, trusted, both)
+	assert.Equal(t, "203.0.113.1", observed.clientIP)
+	assert.Equal(t, "https", observed.scheme)
+}
+
+// A proxy that wrote no usable header leaves the client unknown. The other header
+// is no fallback, because the client could have sent it.
+func TestMiddleware_NeverFallsBackToTheOtherProxyHeader(t *testing.T) {
+	t.Parallel()
+	trusted := mustTrusted(t, "10.0.0.0/8")
+	for name, tc := range map[string]struct {
+		observe   func(*testing.T, requestsource.TrustedRanges, func(*http.Request)) observedRequest
+		configure func(*http.Request)
+	}{
+		"X-Forwarded-For is absent": {observeRequest, func(r *http.Request) { r.Header.Set("Forwarded", "for=203.0.113.1;proto=https") }},
+		"Forwarded is absent": {observeForwarded, func(r *http.Request) {
+			r.Header.Set("X-Forwarded-For", "198.51.100.7")
+			r.Header.Set("X-Forwarded-Proto", "https")
+		}},
+		"Forwarded is malformed": {observeForwarded, func(r *http.Request) {
+			r.Header.Set("Forwarded", `for="[2001:db8::1]`)
+			r.Header.Set("X-Forwarded-For", "198.51.100.7")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			observed := tc.observe(t, trusted, func(r *http.Request) {
+				r.RemoteAddr = "10.0.0.3:4327"
+				tc.configure(r)
+			})
+			assert.Empty(t, observed.clientIP)
+			assert.Equal(t, "http", observed.scheme)
+		})
+	}
+}
+
+func TestKeyTrustedProxyHeader_RefusesAnUnknownHeader(t *testing.T) {
+	t.Parallel()
+	manager := settings.NewManager(hubtestutil.OpenTestStore(t), requestsource.SettingsDescriptors())
+	require.NoError(t, manager.Load(t.Context()))
+	assert.Equal(t, requestsource.ProxyHeaderXForwarded, requestsource.KeyTrustedProxyHeader.Of(manager.Snapshot(t.Context())))
+	require.ErrorContains(t, manager.Update(t.Context(), requestsource.KeyTrustedProxyHeader, []byte(`"x-real-ip"`)), "unsupported trusted_proxy_header")
+	require.NoError(t, manager.Update(t.Context(), requestsource.KeyTrustedProxyHeader, []byte(`"forwarded"`)))
+	assert.Equal(t, requestsource.ProxyHeaderForwarded, requestsource.TrustFromSettings(manager)(t.Context()).Header)
 }
 
 func TestMiddleware_MalformedXForwardedForProducesUnknownClient(t *testing.T) {
@@ -298,7 +361,7 @@ func TestMiddleware_LeavesTheCallersRequestAlone(t *testing.T) {
 	originalScheme := request.URL.Scheme
 
 	var seen *http.Request
-	requestsource.Middleware(requestsource.RangesFromSettings(nil), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	requestsource.Middleware(requestsource.TrustFromSettings(nil), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		seen = r
 	})).ServeHTTP(httptest.NewRecorder(), request)
 
@@ -348,7 +411,7 @@ func TestMiddleware_AppliesHotSettingChanges(t *testing.T) {
 	require.NoError(t, manager.Load(context.Background()))
 
 	var clientIP string
-	handler := requestsource.Middleware(requestsource.RangesFromSettings(manager), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	handler := requestsource.Middleware(requestsource.TrustFromSettings(manager), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		clientIP = peer.ClientIP(r.Context())
 	}))
 	request := func() *http.Request {
@@ -365,6 +428,10 @@ func TestMiddleware_AppliesHotSettingChanges(t *testing.T) {
 		json.RawMessage(`["10.0.0.0/8"]`)))
 	handler.ServeHTTP(httptest.NewRecorder(), request())
 	assert.Equal(t, "198.51.100.7", clientIP)
+
+	require.NoError(t, manager.Update(context.Background(), requestsource.KeyTrustedProxyHeader, json.RawMessage(`"forwarded"`)))
+	handler.ServeHTTP(httptest.NewRecorder(), request())
+	assert.Empty(t, clientIP, "the Hub no longer reads X-Forwarded-For")
 }
 
 // The chain walk is this package's own, so these pin the rule it implements
@@ -411,7 +478,7 @@ func TestMiddleware_ObfuscatedNodeStopsTheWalk(t *testing.T) {
 	for _, node := range []string{"unknown", "_hidden"} {
 		t.Run(node, func(t *testing.T) {
 			t.Parallel()
-			observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+			observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 				r.RemoteAddr = "10.0.0.3:4327"
 				r.Header.Set("Forwarded", "for=198.51.100.7, for="+node+", for=10.0.0.2")
 			})
@@ -426,7 +493,7 @@ func TestMiddleware_ObfuscatedNodeStopsTheWalk(t *testing.T) {
 // directly, so the escaped form and the plain form name the same client.
 func TestMiddleware_AcceptsAQuotedPairEscapeInAForNode(t *testing.T) {
 	t.Parallel()
-	observed := observeRequest(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
+	observed := observeForwarded(t, mustTrusted(t, "10.0.0.0/8"), func(r *http.Request) {
 		r.RemoteAddr = "10.0.0.3:4327"
 		r.Header.Set("Forwarded", `for="\1\9\8.51.100.7", for=10.0.0.2`)
 	})
@@ -484,7 +551,7 @@ func TestMiddleware_RecordsTheVerifiedProtocolOnTheContext(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "http://hub.example.test/", nil)
 			test.configure(request)
 			requestsource.Middleware(
-				func(context.Context) requestsource.TrustedRanges { return trusted },
+				func(context.Context) requestsource.ProxyTrust { return requestsource.ProxyTrust{Ranges: trusted} },
 				http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 					https = peer.IsHTTPS(r.Context())
 				}),

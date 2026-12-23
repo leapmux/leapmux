@@ -1534,7 +1534,7 @@ func TestAppService_RevokeAppInvalidatesOrPreservesDeviceGrants(t *testing.T) {
 		Validator:            env.validator,
 		Lifecycle:            auth.NewCredentialLifecycleEffects(nil, nil, nil),
 		DeviceAuthorizations: env.deviceAuths,
-		HubURL:               func() string { return srv.URL },
+		HubURL:               func(context.Context) string { return srv.URL },
 	}).RegisterRoutes(mux)
 
 	resp, err := srv.Client().PostForm(srv.URL+"/oauth/token", url.Values{

@@ -308,7 +308,6 @@ func TestRunVersion_TabIPCProbesHubAndWorkerConcurrently(t *testing.T) {
 			UserID:          userid.MustNew("u-spawn"),
 			Hub:             hub,
 			LocalDispatcher: worker,
-			Sources:         spawnTabSources{},
 		},
 	})
 	require.NoError(t, err)
@@ -349,7 +348,6 @@ func TestRunVersion_TabIPCPartialPeerFailure(t *testing.T) {
 				UserID:          userid.MustNew("u-spawn"),
 				Hub:             hub,
 				LocalDispatcher: worker,
-				Sources:         spawnTabSources{},
 			},
 		})
 		require.NoError(t, err)
