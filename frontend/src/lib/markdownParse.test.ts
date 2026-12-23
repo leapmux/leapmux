@@ -64,6 +64,9 @@ describe('createMarkdownParser', () => {
     ['가 * 나 * 다', '가 * 나 * 다'],
     ['가 ** 나 ** 다', '가 ** 나 ** 다'],
     ['snake_case_이름_x', 'snake_case_이름_x'],
+    ['_강조(x)_는 __굵게(b)__은', '_강조(x)_는 __굵게(b)__은'],
+    // Signs that nothing closes.
+    ['**굵게(b)은, 가 **** 나, 가 ~~~~ 나', '**굵게(b)은, 가 **** 나, 가 ~~~~ 나'],
     ['cp ~/가(1) ~/나', 'cp ~/가(1) ~/나'],
     ['~~gone~~ b', 's(gone) b'],
     // An escape and code.
