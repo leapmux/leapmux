@@ -226,6 +226,12 @@ CREATE INDEX idx_workers_registered_by_deleted_created ON workers(registered_by,
 CREATE INDEX idx_workers_deleted_created ON workers(created_at DESC, id DESC) WHERE deleted_at IS NOT NULL;
 CREATE INDEX idx_workers_deleted_at ON workers(deleted_at) WHERE deleted_at IS NOT NULL;
 
+-- The enrollment revision survives the removal of the Worker's row.
+CREATE TABLE worker_enrollment_revisions (
+    user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    revision BIGINT NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0)
+);
+
 -- Active worker registration keys.
 --
 -- A user creates one, or approves one that the machine generated. The worker
@@ -238,12 +244,6 @@ CREATE INDEX idx_workers_deleted_at ON workers(deleted_at) WHERE deleted_at IS N
 -- The store implements soft-delete by setting expires_at to a past instant.
 -- The cleanup loop hard-deletes rows whose expires_at is older than the
 -- retention cutoff.
--- The enrollment revision survives the removal of the Worker's row.
-CREATE TABLE worker_enrollment_revisions (
-    user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    revision BIGINT NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0)
-);
-
 CREATE TABLE worker_registration_keys (
     id          TEXT PRIMARY KEY, -- public id; the key itself is never stored
     key_hash BLOB NOT NULL UNIQUE CHECK (typeof(key_hash) = 'blob' AND length(key_hash) = 32),
