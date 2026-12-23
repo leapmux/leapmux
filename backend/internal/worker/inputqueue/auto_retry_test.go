@@ -120,6 +120,47 @@ func TestAutoRetryMessageDescribesItsCauseThroughDispatchAndTranscript(t *testin
 	}
 }
 
+// A turn can end with a retryable failure while its background work is still
+// open. The provider then schedules the retry during a pending wakeup.
+func TestAutoRetryScheduledDuringAPendingWakeupWaitsForTheWakeupAndItsDeadline(t *testing.T) {
+	t.Parallel()
+	for _, kind := range autoRetryKinds {
+		for _, wakeupEndsFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/wakeupEndsFirst=%t", kind, wakeupEndsFirst), func(t *testing.T) {
+				t.Parallel()
+				clock, _, store := newPriorityFixture(t)
+				endWakeup := func() {
+					_, _, err := store.setTurnState(t.Context(), "agent-1", agent.TurnState{}, false)
+					require.NoError(t, err)
+				}
+				requireHeld := func() {
+					prepared, _, err := store.PrepareDispatch(t.Context(), "agent-1", false)
+					require.NoError(t, err)
+					require.Nil(t, prepared)
+				}
+				_, _, err := store.setTurnState(t.Context(), "agent-1", agent.TurnState{WakeupPending: true}, false)
+				require.NoError(t, err)
+				snapshot := scheduleRetry(t, store, kind, clock.Now().Add(time.Hour), nil)
+				require.Len(t, snapshot.Items, 1, "the user sees the retry at once")
+				require.NotNil(t, snapshot.Items[0].ScheduledAt)
+				due := *snapshot.Items[0].ScheduledAt
+				requireHeld()
+
+				if wakeupEndsFirst {
+					endWakeup()
+					requireHeld()
+					clock.Set(due)
+				} else {
+					clock.Set(due)
+					requireHeld()
+					endWakeup()
+				}
+				assert.Equal(t, snapshot.Items[0].ID, acceptDueRetry(t, clock, store, due).Item.ID)
+			})
+		}
+	}
+}
+
 func TestAutoRetryReschedulingPreservesEditedMessageText(t *testing.T) {
 	t.Parallel()
 	for _, kind := range autoRetryKinds {

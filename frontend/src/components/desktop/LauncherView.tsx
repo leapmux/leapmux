@@ -51,10 +51,14 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
     }
   }
 
+  const needsFullDiskAccess = () => mode() === 'solo' && !fdaGranted()
+
   const canConnect = () => {
+    if (loading())
+      return false
     if (mode() === 'distributed')
       return isValidHubUrl(hubUrl())
-    return fdaGranted()
+    return !needsFullDiskAccess()
   }
 
   const stopFDAPoll = () => {
@@ -126,6 +130,16 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
       setError(formatErrorMessage(err))
       setLoading(false)
     }
+  }
+
+  const handleHubUrlKeyDown = (e: KeyboardEvent) => {
+    // An Enter that commits the text of an IME must not connect. WebKit reports
+    // that Enter with keyCode 229 and without isComposing.
+    if (e.key !== 'Enter' || e.isComposing || e.repeat || e.keyCode === 229)
+      return
+    e.preventDefault()
+    if (canConnect())
+      void connect()
   }
 
   onMount(async () => {
@@ -249,10 +263,15 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
         </button>
       </div>
 
-      {/* Collapsible hub URL input — animated height via grid 0fr → 1fr */}
-      <div class={`${styles.collapsible} ${mode() === 'distributed'
-        ? styles.collapsibleVisible
-        : ''}`}
+      {/*
+        Collapsible hub URL input — animated height via grid 0fr → 1fr. A
+        collapsed section is inert, so the Tab key does not reach its controls.
+      */}
+      <div
+        class={`${styles.collapsible} ${mode() === 'distributed'
+          ? styles.collapsibleVisible
+          : ''}`}
+        inert={mode() !== 'distributed'}
       >
         <div class={styles.collapsibleInner}>
           <label class={styles.label} for="hubUrl">Hub URL</label>
@@ -266,6 +285,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
               setHubUrl(e.currentTarget.value)
               setError('')
             }}
+            onKeyDown={handleHubUrlKeyDown}
             autocomplete="off"
             autocorrect="off"
             autocapitalize="off"
@@ -275,9 +295,11 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
       </div>
 
       {/* Collapsible Full Disk Access notice */}
-      <div class={`${styles.collapsible} ${mode() === 'solo' && !fdaGranted()
-        ? styles.collapsibleVisible
-        : ''}`}
+      <div
+        class={`${styles.collapsible} ${needsFullDiskAccess()
+          ? styles.collapsibleVisible
+          : ''}`}
+        inert={!needsFullDiskAccess()}
       >
         <div class={styles.collapsibleInner}>
           <div class={styles.fdaCard}>
@@ -305,7 +327,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
       <div class={styles.connectSection}>
         <button
           class={styles.connectBtn}
-          disabled={!canConnect() || loading()}
+          disabled={!canConnect()}
           onClick={connect}
         >
           {loading() && <Spinner />}

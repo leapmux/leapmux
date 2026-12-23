@@ -73,19 +73,123 @@ func TestQuotaRecoveryMatchesOnlyTheAffectedModel(t *testing.T) {
 
 func TestAntigravityDoesNotScheduleARecoveredOrInterruptedQuotaFailure(t *testing.T) {
 	t.Parallel()
-	for _, interrupted := range []bool{false, true} {
-		a, sink := testAgent(t)
-		failure := quotaStep(t, quotaInfo, quotaDelay)
-		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{failure}))
-		if interrupted {
-			a.Mu.Lock()
-			a.root.interrupted = true
-			a.Mu.Unlock()
-		} else {
-			feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "resumed")}))
+	for _, fullyIdle := range []bool{true, false} {
+		for _, interrupted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("interrupted=%t/fullyIdle=%t", interrupted, fullyIdle), func(t *testing.T) {
+				t.Parallel()
+				a, sink := testAgent(t)
+				failure := quotaStep(t, quotaInfo, quotaDelay)
+				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{failure}))
+				if interrupted {
+					a.Mu.Lock()
+					a.root.interrupted = true
+					a.Mu.Unlock()
+				} else {
+					feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{plannerStep(contracts.AntigravityStepStatusDone, "resumed")}))
+				}
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: fullyIdle})
+				require.Zero(t, sink.AutoScheduleCount())
+			})
 		}
-		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: true})
+	}
+}
+
+// The language server reports fullyIdle=false when a turn ends while background
+// work, a subagent, or a timer is still open. That turn is over, so its quota
+// failure schedules the retry at once. No later frame repeats the failure.
+func TestAntigravityUsageLimitRetrySurvivesOpenBackgroundWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		label string
+		later []agentStateUpdate
+	}{
+		{"background work stays open", nil},
+		{"idle frame reports the end", []agentStateUpdate{{Status: cascadeStatusIdle, FullyIdle: true}}},
+		{"delta frame reports the end", []agentStateUpdate{{FullyIdle: true}}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
+			a, sink := testAgent(t)
+			feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{quotaStep(t, quotaInfo, quotaDelay)}))
+			require.Zero(t, sink.AutoScheduleCount())
+			feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: false})
+			state, published := sink.LatestTurnState()
+			require.True(t, published)
+			require.True(t, state.WakeupPending)
+			require.Equal(t, 1, sink.AutoScheduleCount())
+			for _, update := range tc.later {
+				feedUpdate(t, a, update)
+			}
+			require.Equal(t, 1, sink.AutoScheduleCount(), "one failure schedules one retry")
+			require.Zero(t, sink.AutoCancelCount(), "the end of background work is no recovery")
+			retry := sink.LastAutoSchedule()
+			require.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, retry.Kind)
+			require.Equal(t, "2026-12-19T23:43:15Z", retry.ResetAt.UTC().Format(time.RFC3339Nano))
+		})
+	}
+}
+
+// A subagent reports its failure to its parent, which owns the continuation. A
+// teardown ends the turn without a native idle frame, so its outcome is unknown.
+func TestAntigravityUsageLimitRetryNeedsTheNativeEndOfARootTurn(t *testing.T) {
+	t.Parallel()
+	for _, fullyIdle := range []bool{true, false} {
+		t.Run(fmt.Sprintf("subagent/fullyIdle=%t", fullyIdle), func(t *testing.T) {
+			t.Parallel()
+			a, sink := testAgent(t)
+			feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning})
+			child := attachRunningChild(t, a, a.root, "child", "Worker")
+			require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{quotaStep(t, quotaInfo, quotaDelay)}), false))
+			require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: fullyIdle}, false))
+			require.Equal(t, cascadeTurnIdle, child.turnPhase)
+			require.Zero(t, sink.AutoScheduleCount())
+			require.Zero(t, sink.Child(child.childAgentID).AutoScheduleCount())
+		})
+	}
+	t.Run("teardown", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{quotaStep(t, quotaInfo, quotaDelay)}))
+		require.NoError(t, a.finishCascadeOutput(a.root, agent.MessageCompletionError))
+		require.Equal(t, cascadeTurnIdle, a.root.turnPhase)
 		require.Zero(t, sink.AutoScheduleCount())
+	})
+}
+
+// Background work can start a new turn after the quota failure. The result of
+// that turn decides whether the retry stays.
+func TestAntigravityWakeupTurnSettlesTheUsageLimitRetry(t *testing.T) {
+	t.Parallel()
+	for _, fullyIdle := range []bool{true, false} {
+		for _, recovered := range []bool{true, false} {
+			t.Run(fmt.Sprintf("recovered=%t/fullyIdle=%t", recovered, fullyIdle), func(t *testing.T) {
+				t.Parallel()
+				a, sink := testAgent(t)
+				a.catalog = buildAntigravityCatalog(antigravityCatalogReply{ClientModelConfigs: []antigravityModelConfig{{
+					ModelID: "gemini-4-neon-high", Label: "Gemini 4 Neon",
+					ModelOrAlias: struct {
+						Model string `json:"model"`
+					}{Model: "HIGH"},
+				}}})
+				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{quotaStep(t, quotaInfo, quotaDelay)}))
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: false})
+				require.Equal(t, 1, sink.AutoScheduleCount())
+				source := sink.LastAutoSchedule().SourcePayload
+
+				step := quotaStep(t, quotaInfo, quotaDelay)
+				if recovered {
+					step = plannerStep(contracts.AntigravityStepStatusDone, "resumed")
+				}
+				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{step}))
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusIdle, FullyIdle: fullyIdle})
+				require.Equal(t, recovered, sink.UsageCancellationMatches(source, time.Time{}))
+				if recovered {
+					require.Equal(t, 1, sink.AutoScheduleCount())
+				} else {
+					require.Equal(t, 2, sink.AutoScheduleCount())
+				}
+			})
+		}
 	}
 }
 

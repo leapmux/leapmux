@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -651,34 +650,41 @@ const mergeReadTimeout = 500 * time.Millisecond
 // readDirN reads at most n entries from a directory within mergeReadTimeout.
 // Returns an error if the directory cannot be opened or read in time.
 func readDirN(dirPath string, n int) ([]os.DirEntry, error) {
-	return readDirNWithTimeout(dirPath, n, mergeReadTimeout)
+	return readDirNWithTimeout(dirPath, n, mergeReadTimeout, openDirFile)
 }
 
-// readDirNWithTimeout is readDirN with a caller-supplied timeout, exposed
-// for tests.
-func readDirNWithTimeout(dirPath string, n int, timeout time.Duration) ([]os.DirEntry, error) {
+func openDirFile(dirPath string) (fs.ReadDirFile, error) {
+	return os.Open(dirPath)
+}
+
+// readDirNWithTimeout is readDirN with a caller-supplied timeout and open
+// function, exposed for tests.
+func readDirNWithTimeout(
+	dirPath string,
+	n int,
+	timeout time.Duration,
+	open func(string) (fs.ReadDirFile, error),
+) ([]os.DirEntry, error) {
 	type result struct {
 		entries []os.DirEntry
 		err     error
 	}
 	ch := make(chan result, 1)
 
-	// fd is populated once os.Open returns successfully. On timeout we close
-	// it to release the descriptor and, on platforms where a concurrent
-	// close unblocks a pending read, to let the goroutine exit promptly.
-	// If os.Open is still in flight when the timeout fires, the goroutine
-	// keeps running until the syscall returns — Go has no portable way to
-	// cancel an in-flight syscall — but it will close the fd itself before
-	// exiting, so nothing is permanently leaked.
-	var fd atomic.Pointer[os.File]
-
+	// Only this goroutine uses the open directory. The timeout below cannot
+	// close it to end a slow read: os.File.Close discards the buffer of a
+	// ReadDir that is still in progress, without the lock that ReadDir holds.
+	// ReadDir then panics here, where nothing recovers, and the Worker exits.
+	//
+	// After a timeout, the goroutine keeps running until its syscall returns,
+	// because Go has no portable way to cancel a syscall in flight. It then
+	// closes the directory itself.
 	go func() {
-		f, err := os.Open(dirPath)
+		f, err := open(dirPath)
 		if err != nil {
 			ch <- result{nil, err}
 			return
 		}
-		fd.Store(f)
 		entries, err := f.ReadDir(n)
 		_ = f.Close()
 		ch <- result{entries, err}
@@ -688,9 +694,6 @@ func readDirNWithTimeout(dirPath string, n int, timeout time.Duration) ([]os.Dir
 	case r := <-ch:
 		return r.entries, r.err
 	case <-time.After(timeout):
-		if f := fd.Load(); f != nil {
-			_ = f.Close()
-		}
 		return nil, fmt.Errorf("readDirN timed out for %s", dirPath)
 	}
 }

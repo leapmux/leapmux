@@ -52,7 +52,7 @@ func TestReadDirNWithTimeout_OpenHang(t *testing.T) {
 	}
 	done := make(chan dirResult, 1)
 	go func() {
-		entries, err := readDirNWithTimeout(fifo, 10, 50*time.Millisecond)
+		entries, err := readDirNWithTimeout(fifo, 10, 50*time.Millisecond, openDirFile)
 		done <- dirResult{entries, err}
 	}()
 	select {
@@ -63,6 +63,29 @@ func TestReadDirNWithTimeout_OpenHang(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("readDirNWithTimeout blocked past its timeout instead of returning")
 	}
+}
+
+// The merge of single-child directories is optional, so a directory that the
+// merge cannot read stays in the listing under its own name.
+func TestListDirectory_KeepsADirectoryThatTheMergeCannotRead(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the directory permissions")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	require.NoError(t, os.MkdirAll(filepath.Join(locked, "only-child"), 0o755))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(locked, 0o755)) })
+
+	entries, truncated, total, err := listDirectory(dir, dir, 5, 0, false)
+	require.NoError(t, err)
+	assert.False(t, truncated)
+	assert.Equal(t, 1, total)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "locked", entries[0].GetName())
+	assert.Equal(t, locked, entries[0].GetPath())
+	assert.True(t, entries[0].GetIsDir())
 }
 
 func TestReadFilePreviewFIFO(t *testing.T) {
