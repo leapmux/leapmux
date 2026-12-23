@@ -64,9 +64,9 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
 | Setting key | Value | Default | Rules |
 | --- | --- | --- | --- |
 | `public_url` | String | *(empty)* | The address that people open, such as `https://hub.example.com`. Scheme, host, and port only, without a path or a slash at the end. |
-| `secure_cookies` | Boolean | `false` | Uses `__Host-` cookies for every address. A browser accepts them over HTTPS only. The Hub also uses them when `public_url` starts with `https://` and somebody opens that address. |
+| `secure_cookies` | Boolean | `false` | Uses `__Host-` cookies, which a browser accepts over HTTPS only, for every address. |
 | `trusted_proxy_ranges` | List of strings | `[]` | At most 32 entries. See [Trusted reverse proxies](/docs/self-hosting/configuration/#trusted-reverse-proxies). |
-| `trusted_proxy_header` | String | `x-forwarded` | The header that your proxies write: `x-forwarded` for `X-Forwarded-For` and `X-Forwarded-Proto`, or `forwarded` for `Forwarded`. The Hub ignores the other one. |
+| `trusted_proxy_header` | String | `x-forwarded` | `x-forwarded` or `forwarded`, as [How the Hub reads the headers](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers) explains. |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *(empty)* | `solo` only. At most 8 addresses with a port, such as `192.168.1.20:4327`, or `*:4327` for all interfaces. No host names. |
 | `signup_enabled` | Boolean | `false`, but `true` in `dev` | Lets everybody who reaches the Hub create an account. |
 | `session_duration_seconds` | Integer | `604800` (7 days) | A sign-in ends after this time without use. From `300` to `315360000` (10 years). |
@@ -78,7 +78,7 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
   - You add an entry to `trusted_proxy_ranges`. This applies to everybody who uses LeapMux through that proxy, if the proxy reports `https`.
 - **When you undo one of these changes,** everybody stays signed in.
 - **Without `public_url`:** The Hub builds its links from the first TCP address in `listen`. For `:4327`, `0.0.0.0:4327`, and `[::]:4327`, the host is `localhost`. The scheme is `https` when `secure_cookies` is `true`, or when a trusted proxy reports `https` for the request.
-- **In `solo`:** The settings `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation`, and `rate_limit.email_change` do not exist, because there is only one account and no email.
+- **In `solo`:** The settings `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation`, `rate_limit.email_change`, and `rate_limit.worker_approval` do not exist, because there is only one account and no email.
 
 ### Email settings
 

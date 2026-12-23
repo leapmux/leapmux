@@ -568,6 +568,17 @@ func writeProtoResponse(w channel.ResponseWriter, resp proto.Message) {
 	_ = w.SendResponse(channelwire.NewPayloadResponse(payload))
 }
 
+// spawnedIPC is the tab socket that startSpawnIPC started, with the store of
+// its tunnel sessions and the bus that the store publishes on. StopWorker ends
+// the lifetime of the socket, as a stop of the Worker does before the socket
+// closes.
+type spawnedIPC struct {
+	Server     *controlipc.Server
+	TabTunnels *service.TabTunnelStore
+	Events     *service.PrivateEventsBus
+	StopWorker context.CancelFunc
+}
+
 // startSpawnIPC stands up the per-agent local-IPC server a worker
 // gives every process it spawns and points LEAPMUX_CONTROL_SOCK /
 // LEAPMUX_CONTROL_TOKEN at it. `hub` receives the `hub.*` calls the
@@ -580,18 +591,6 @@ func writeProtoResponse(w channel.ResponseWriter, resp proto.Message) {
 //
 // Each configure function adjusts the router before the server starts, for a
 // test that needs a part of it the arguments do not state.
-
-// spawnedIPC is the tab socket that startSpawnIPC started, with the store of
-// its tunnel sessions and the bus that the store publishes on. StopWorker ends
-// the lifetime of the socket, as a stop of the Worker does before the socket
-// closes.
-type spawnedIPC struct {
-	Server     *controlipc.Server
-	TabTunnels *service.TabTunnelStore
-	Events     *service.PrivateEventsBus
-	StopWorker context.CancelFunc
-}
-
 func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, configure ...func(*controlipc.Router)) spawnedIPC {
 	t.Helper()
 	if runtime.GOOS == "windows" {

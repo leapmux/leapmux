@@ -47,7 +47,7 @@ Outside a tab, `leapmux context use` saves the default Hub, Worker, workspace, a
 
 Your tab gives each command its own credentials. They do not cover everything:
 
-- **Account and Workers:** `settings`, `auth`, `worker key`, `worker rename`, `worker deregister`, and `artifact close-view` do not use these credentials. They need `leapmux auth login` from the user, or LeapMux in solo mode on the same machine.
+- **Account and Workers:** `settings`, `auth`, `worker key`, `worker email-instructions`, `worker rename`, `worker deregister`, and `artifact close-view` do not use these credentials. They need `leapmux auth login` from the user, or LeapMux in solo mode on the same machine.
 - **SSH hosts:** in a tab, only `ssh list` and `ssh get` work.
 - **Workspaces:** a tab cannot create, rename, archive, or delete a workspace.
 - **Administration:** `admin` commands never run in a tab.
