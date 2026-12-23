@@ -642,6 +642,24 @@ describe('useAvailableProviders', () => {
       })
     })
 
+    it('refreshes no catalog when the last consumer leaves during the scan', async () => {
+      const first = listResponse(providerRecord(AgentProvider.CODEX, 'codex-old'))
+      const scan = deferred<ListAvailableProvidersResponse>()
+      listAvailableProviders.mockResolvedValueOnce(first).mockReturnValueOnce(scan.promise)
+      await createRoot(async (dispose) => {
+        const [open, setOpen] = createSignal(true)
+        const hook = useAvailableProviders(() => 'A', open, createAvailableProvidersStore())
+        await flush()
+        const refresh = hook.refreshWithCatalogs()
+        setOpen(false)
+        scan.resolve(first)
+        await refresh
+        expect(requested()).toEqual([])
+        expect(hook.loading()).toBe(false)
+        dispose()
+      })
+    })
+
     it('refreshes nothing when the worker has no providers', async () => {
       await withLoadedStore([], async (hook) => {
         listAvailableProviders.mockResolvedValueOnce(listResponse())

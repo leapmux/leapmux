@@ -1,4 +1,4 @@
-import type { SidebarSectionDef } from './CollapsibleSidebar'
+import type { SectionContentContext, SidebarSectionDef } from './CollapsibleSidebar'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import Folder from 'lucide-solid/icons/folder'
 import { createSignal } from 'solid-js'
@@ -59,6 +59,24 @@ describe('CollapsibleSidebar', () => {
 
     expect(screen.getByText('Section A')).toBeInTheDocument()
     expect(screen.getByText('Section B')).toBeInTheDocument()
+  })
+
+  it('gives a section body the box that scrolls it', () => {
+    let pane: SectionContentContext | undefined
+    renderSidebar({
+      sections: [
+        makeSection({
+          id: 'a',
+          title: 'Section A',
+          content: (ctx) => {
+            pane = ctx
+            return <div data-testid="body" />
+          },
+        }),
+      ],
+    })
+    expect(pane?.scroller()).toBe(screen.getByTestId('sidebar-section-scroll'))
+    expect(pane?.scroller()).toContainElement(screen.getByTestId('body'))
   })
 
   it('shows resize handle between 2 expanded sections', () => {

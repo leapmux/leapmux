@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js'
 import type { CurrentTabRevealOptions } from './revealCurrentTabOnLoad'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { LayoutCommandOutcome } from '~/lib/layout'
-import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
+import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { render, screen, within } from '@solidjs/testing-library'
@@ -628,6 +628,34 @@ describe('WorkspaceSectionContent current tab on load', () => {
     expect(options().loaded()).toBe(true)
     setSynced(false)
     expect(options().loaded()).toBe(false)
+  })
+
+  it('is not loaded while the Worker of a pinned folder still resolves it', () => {
+    const [state, setState] = createSignal<ResolvedPin['state']>('loading')
+    const pins: CheckoutPinsStore = {
+      ...createCheckoutPinsStore({
+        online: () => true,
+        visible: () => true,
+        repoGit: createRepoGitStore(),
+        retryPinEdit: vi.fn(),
+        retryablePinEdits: () => [],
+      }),
+      forWorkspace: () => [
+        {
+          pinId: 'pin',
+          workerId: 'worker',
+          path: '/repo',
+          state: state(),
+        },
+      ],
+    }
+    renderContent({
+      pins,
+      activeWorkspaceId: () => 'ws-1',
+    })
+    expect(options().loaded()).toBe(false)
+    setState('unknown')
+    expect(options().loaded()).toBe(true)
   })
 
   it('is not loaded before a workspace is active', () => {

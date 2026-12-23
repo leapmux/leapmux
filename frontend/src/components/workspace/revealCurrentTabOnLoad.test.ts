@@ -182,6 +182,23 @@ describe('revealCurrentTabOnLoad', () => {
     await expect.poll(() => list.scroller.scrollTop).toBe(centered(650))
   })
 
+  it('does not wait for an animation that moves no row', async () => {
+    const list = mount({ loaded: true, top: 300 })
+    list.row.parentElement!.getAnimations = () => [
+      {
+        transitionProperty: 'opacity',
+        finished: new Promise(() => {}),
+      } as unknown as CSSTransition,
+    ]
+    await triggerResizeObservers()
+    expect(list.scroller.scrollTop).toBe(centered(300))
+
+    // The reveal is complete, so the next change of the layout moves nothing.
+    list.placeRow(900)
+    await triggerResizeObservers()
+    expect(list.scroller.scrollTop).toBe(centered(300))
+  })
+
   it('does nothing after its owner is disposed', async () => {
     const list = mount({ loaded: true, top: 500 })
     dispose?.()
