@@ -77,7 +77,7 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
   - You turn on `secure_cookies`. This applies to every address.
   - You add an entry to `trusted_proxy_ranges`. This applies to everybody who uses LeapMux through that proxy, if the proxy reports `https`.
 - **When you undo one of these changes,** everybody stays signed in.
-- **Without `public_url`:** The Hub builds its links from the first TCP address in `listen`. For `:4327`, `0.0.0.0:4327`, and `[::]:4327`, the host is `localhost`. The scheme is `https` when `secure_cookies` is `true`, or when a trusted proxy reports `https` for the request. The link that `leapmux daemon worker register` prints is an exception: its host is the one that the new machine used to reach the Hub.
+- **Without `public_url`:** The Hub builds its links from the first TCP address in `listen`. For `:4327`, `0.0.0.0:4327`, and `[::]:4327`, the host is `localhost`. The scheme is `https` when `secure_cookies` is `true`, or when a trusted proxy reports `https` for the request. The addresses that a `leapmux` command prints for a sign-in, an [elevation](/docs/security/authentication/#elevation-on-the-command-line), or a new Worker are an exception: their host is the one that the command used to reach the Hub.
 - **In `solo`:** The settings `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation`, `rate_limit.email_change`, and `rate_limit.worker_approval` do not exist, because there is only one account and no email.
 
 ### Email settings

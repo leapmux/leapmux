@@ -303,7 +303,7 @@ func stepUpHandlerOn(t *testing.T, env *apiAuthEnv, st store.Store) *http.ServeM
 		Validator:            env.validator,
 		Lifecycle:            auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil),
 		DeviceAuthorizations: env.deviceAuths,
-		HubURL:               func() string { return env.server.URL },
+		HubURL:               func(context.Context) string { return env.server.URL },
 	})
 	h.Now = env.now
 	h.RegisterRoutes(mux)

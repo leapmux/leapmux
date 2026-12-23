@@ -874,7 +874,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Validator:     tokenValidator,
 		Lifecycle:     lifecycle,
 		Settings:      setMgr,
-		HubURL:        hubBaseURL,
+		HubURL: func(ctx context.Context) string {
+			return settings.BrowserURLFor(ctx, setMgr.Snapshot(ctx), listenReports.PrimaryListenAddr())
+		},
 		// The three anonymous legs share the interceptor's budget table; see
 		// ratelimit.AllowHTTP.
 		Limiter:              rateLimitMgr,

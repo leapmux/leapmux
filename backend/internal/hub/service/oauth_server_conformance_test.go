@@ -710,7 +710,7 @@ func TestAuthorizationServer_RevocationTreatsAVanishedRowAsAlreadyEnded(t *testi
 		},
 		Validator: env.validator,
 		Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil),
-		HubURL:    func() string { return srv.URL },
+		HubURL:    func(context.Context) string { return srv.URL },
 	}).RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/revoke", url.Values{

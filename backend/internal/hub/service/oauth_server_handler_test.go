@@ -94,7 +94,7 @@ func TestNewOAuthServerHandlerRequiresCredentialLifecycleEffects(t *testing.T) {
 	t.Parallel()
 
 	require.Panics(t, func() {
-		newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), HubURL: func() string { return "" }})
+		newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), HubURL: func(context.Context) string { return "" }})
 	})
 }
 
@@ -211,7 +211,7 @@ func setupAPIAuthWithStoreAndSessionResolver(
 		Lifecycle:            auth.NewCredentialLifecycleEffects(sc, closer, closer),
 		Settings:             set,
 		DeviceAuthorizations: deviceAuths,
-		HubURL:               func() string { return srv.URL },
+		HubURL:               func(context.Context) string { return srv.URL },
 		IssuesSession:        issuesSession,
 	})
 	h.Now = now
@@ -903,7 +903,7 @@ func TestAPIAuth_Refresh_FlightFollowsTheHubsLifetime(t *testing.T) {
 		Store:      env.store,
 		Validator:  env.validator,
 		Lifecycle:  auth.NewCredentialLifecycleEffects(env.cache, env.closer, env.closer),
-		HubURL:     func() string { return env.server.URL },
+		HubURL:     func(context.Context) string { return env.server.URL },
 		ServingCtx: servingCtx,
 	}).RegisterRoutes(mux)
 	form := url.Values{
@@ -997,7 +997,7 @@ func TestAPIAuth_Refresh_DoesNotPoisonFlightWithCanceledLeaderContext(t *testing
 	tokenID, currentRefresh := seedRefreshableToken(t, env)
 
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, env.closer, env.closer), HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, env.closer, env.closer), HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 	form := url.Values{
 		"grant_type":    {service.GrantTypeRefreshToken},
 		"client_id":     {oauthapp.ControlCLIClientID},
@@ -1140,7 +1140,7 @@ func TestAPIAuth_Refresh_RetryAcrossHandlersReturnsSamePair(t *testing.T) {
 	t.Cleanup(otherServer.Close)
 	otherValidator, err := auth.NewTokenValidator(env.store, []byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store, Validator: otherValidator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return otherServer.URL }}).RegisterRoutes(otherMux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store, Validator: otherValidator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return otherServer.URL }}).RegisterRoutes(otherMux)
 
 	retry, err := http.PostForm(otherServer.URL+"/oauth/token", url.Values{
 		"grant_type":    {service.GrantTypeRefreshToken},
@@ -1174,7 +1174,7 @@ func TestAPIAuth_Refresh_CASMissDoesNotReturnDerivedPairWithoutRotation(t *testi
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return srv.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return srv.URL }}).RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/token", url.Values{
 		"grant_type":    {service.GrantTypeRefreshToken},
@@ -1215,7 +1215,7 @@ func TestAPIAuth_Refresh_CASRecoveryReportsWinnerRemainingLifetime(t *testing.T)
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapper, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return srv.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapper, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return srv.URL }}).RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/token", url.Values{
 		"grant_type":    {service.GrantTypeRefreshToken},
@@ -1264,7 +1264,7 @@ func TestAPIAuth_Refresh_CASMissAfterRevocationRejectsRefresh(t *testing.T) {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return srv.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return srv.URL }}).RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/token", url.Values{
 		"grant_type":    {service.GrantTypeRefreshToken},
@@ -1457,7 +1457,7 @@ func TestAPIAuth_Refresh_DetachedWorkHasDeadline(t *testing.T) {
 	validator, err := auth.NewTokenValidator(wrapped, []byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 
 	form := url.Values{"grant_type": {service.GrantTypeRefreshToken}, "client_id": {oauthapp.ControlCLIClientID}, "refresh_token": {auth.FormatBearer(auth.BearerKindAPI, id.Generate(), auth.MintAccessSecret())}}
 	req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
@@ -1493,7 +1493,7 @@ func TestAPIAuth_Token_UserLookupFailureDoesNotLeaveToken(t *testing.T) {
 		users: getByIDFailUsers{UserStore: env.store.Users()},
 	}
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 
 	before, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50}})
 	require.NoError(t, err)
@@ -1538,7 +1538,7 @@ func TestAPIAuth_DeviceCode_UserLookupFailureLeavesGrantRetryable(t *testing.T) 
 
 	failing := userLookupFailStore{Store: env.store, users: getByIDFailUsers{UserStore: env.store.Users()}}
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), DeviceAuthorizations: env.deviceAuths, HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), DeviceAuthorizations: env.deviceAuths, HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 	form := url.Values{
 		"grant_type":  {service.GrantTypeDeviceCode},
 		"client_id":   {oauthapp.ControlCLIClientID},
@@ -1584,7 +1584,7 @@ func TestAPIAuth_DeviceCode_ConsumeRequiresOneRow(t *testing.T) {
 		return service.DeviceGrantReservation{}, false
 	}}
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), DeviceAuthorizations: device, HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), DeviceAuthorizations: device, HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 	form := url.Values{
 		"grant_type":  {service.GrantTypeDeviceCode},
 		"client_id":   {oauthapp.ControlCLIClientID},
@@ -1630,7 +1630,7 @@ func TestAPIAuth_DeviceCode_ApprovedPollAdvancesThrottleDespiteIssuanceFailure(t
 	// must survive.
 	failing := userLookupFailStore{Store: env.store, users: getByIDFailUsers{UserStore: env.store.Users()}}
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), DeviceAuthorizations: env.deviceAuths, HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), DeviceAuthorizations: env.deviceAuths, HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 	form := url.Values{
 		"grant_type":  {service.GrantTypeDeviceCode},
 		"client_id":   {oauthapp.ControlCLIClientID},
@@ -1729,7 +1729,7 @@ func TestAPIAuth_Refresh_InternalFailureDoesNotLeakDetails(t *testing.T) {
 	validator, err := auth.NewTokenValidator(wrapped, []byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
 	mux := http.NewServeMux()
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return env.server.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 
 	form := url.Values{"grant_type": {service.GrantTypeRefreshToken}, "client_id": {oauthapp.ControlCLIClientID}, "refresh_token": {
 		auth.FormatBearer(auth.BearerKindAPI, id.Generate(), auth.MintAccessSecret()),
@@ -1757,7 +1757,7 @@ func TestAPIAuth_Revoke_StoreFailureReturnsServerError(t *testing.T) {
 		Store: env.store,
 		api:   apiRevokeFailTokens{APITokenStore: env.store.APITokens()},
 	}
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return srv.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return srv.URL }}).RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/revoke", url.Values{
 		"token":     {bearer},
@@ -1795,7 +1795,7 @@ func TestAPIAuth_Revoke_VerifyLookupFailureReturnsServerError(t *testing.T) {
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func() string { return srv.URL }}).RegisterRoutes(mux)
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return srv.URL }}).RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/revoke", url.Values{"token": {bearer}})
 	require.NoError(t, err)
@@ -2235,7 +2235,7 @@ func TestAPIAuth_AuthorizationCode_BlankUserIDIsInvalidGrantNotPanic(t *testing.
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	closer := &recordingBearerCloser{}
-	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: tv, Lifecycle: auth.NewCredentialLifecycleEffects(sc, closer, closer), HubURL: func() string { return srv.URL }}).
+	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: wrapped, Validator: tv, Lifecycle: auth.NewCredentialLifecycleEffects(sc, closer, closer), HubURL: func(context.Context) string { return srv.URL }}).
 		RegisterRoutes(mux)
 
 	resp, err := http.PostForm(srv.URL+"/oauth/token", url.Values{
@@ -2330,7 +2330,7 @@ func TestAPIAuth_DeviceCode_CollidingUserCodeIsRedrawn(t *testing.T) {
 				Validator:            env.validator,
 				Lifecycle:            auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil),
 				DeviceAuthorizations: device,
-				HubURL:               func() string { return env.server.URL },
+				HubURL:               func(context.Context) string { return env.server.URL },
 			})
 			h.Now = env.now
 			h.RegisterRoutes(mux)
@@ -2592,7 +2592,7 @@ func TestAPIAuth_TheRevokeLegCarriesTheAnonymousBudget(t *testing.T) {
 	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(),
 		Store: env.store, Validator: env.validator,
 		Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, env.closer, env.closer),
-		HubURL:    func() string { return env.server.URL },
+		HubURL:    func(context.Context) string { return env.server.URL },
 		Limiter:   limiter,
 	}).RegisterRoutes(mux)
 
@@ -2704,7 +2704,7 @@ func TestAPIAuth_CodeExchange_MarkMintedSharesTheIssuanceTransaction(t *testing.
 				Store:      markMintedSpyStore{Store: env.store, contextErrs: contextErrs},
 				Validator:  env.validator,
 				Lifecycle:  auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil),
-				HubURL:     func() string { return env.server.URL },
+				HubURL:     func(context.Context) string { return env.server.URL },
 				ServingCtx: servingCtx,
 			}).RegisterRoutes(mux)
 
@@ -2782,7 +2782,7 @@ func codeExchangeServer(t *testing.T, env *apiAuthEnv, st store.Store) *httptest
 	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(),
 		Store: st, Validator: env.validator,
 		Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, env.closer, nil),
-		HubURL:    func() string { return env.server.URL },
+		HubURL:    func(context.Context) string { return env.server.URL },
 	}).RegisterRoutes(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -2902,7 +2902,7 @@ func TestAPIAuth_RequestCancellationDuringLinkRollsBackIssuance(t *testing.T) {
 	mux := http.NewServeMux()
 	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(),
 		Store: authorizationTransactionStore{Store: env.store, beforeLink: cancel}, Validator: env.validator,
-		Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, env.closer, nil), HubURL: func() string { return env.server.URL },
+		Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, env.closer, nil), HubURL: func(context.Context) string { return env.server.URL },
 	}).RegisterRoutes(mux)
 	form := url.Values{"grant_type": {service.GrantTypeAuthorizationCode}, "client_id": {oauthapp.ControlCLIClientID}, "redirect_uri": {"http://127.0.0.1:54321/callback"}, "code": {code}, "code_verifier": {verifier}}
 	request := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode())).WithContext(ctx)
@@ -3634,7 +3634,7 @@ func TestAPIAuth_DeviceCode_InTransactionClientRevokedOrUserDeletedRejectsExchan
 				Validator:            env.validator,
 				Lifecycle:            auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil),
 				DeviceAuthorizations: env.deviceAuths,
-				HubURL:               func() string { return env.server.URL },
+				HubURL:               func(context.Context) string { return env.server.URL },
 			})
 			h.Now = env.now
 			h.RegisterRoutes(mux)

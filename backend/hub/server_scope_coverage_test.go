@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"go/ast"
 	"go/token"
@@ -86,58 +87,56 @@ func TestScopeClassificationMatchesTheMountedMux(t *testing.T) {
 // conformant client can talk to at all. They are easy to lose: they hang off
 // the OAuth handler's RegisterRoutes rather than off a Connect service, so no
 // descriptor walk covers them.
+//
+// The documents hold the address that the client used, because RFC 8414 makes the client
+// refuse an issuer that differs from the address of its request. A request without a
+// host gets the listen address.
 func TestWellKnownMetadataIsMounted(t *testing.T) {
-	// A LISTEN address, because the documents are built from the hub's own
-	// address and a hub that has none refuses to publish them at all. See
-	// TestWellKnownMetadataRefusesWithoutAnAddress.
 	srv := startTestServer(t, &config.Config{Listen: []string{"127.0.0.1:0"}})
-	handler := localHandler(srv)
-	address := srv.PrimaryListenAddr()
-	require.Regexp(t, `^127\.0\.0\.1:[1-9][0-9]*$`, address)
+	newWiringIdentity(t, srv, "") // A Hub without an owner refuses a request without a host.
+	listen := srv.PrimaryListenAddr()
+	require.Regexp(t, `^127\.0\.0\.1:[1-9][0-9]*$`, listen)
 
 	for _, path := range []string{
 		"/.well-known/oauth-authorization-server",
 		"/.well-known/oauth-protected-resource",
 	} {
-		t.Run(path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
+		for requestHost, want := range map[string]string{"192.168.1.20:4327": "192.168.1.20:4327", "": listen} {
+			t.Run(path+" at "+want, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req.Host = requestHost
+				rec := httptest.NewRecorder()
+				srv.server.Handler.ServeHTTP(rec, req)
 
-			require.Equalf(t, http.StatusOK, rec.Code, "%s must be served anonymously: %s", path, rec.Body.String())
-			assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
-			// A DOCUMENT, not the SPA. The "/" fallback answers 200 too, so
-			// the status alone proves nothing: decode the body, and on the
-			// RFC 8414 document parse the issuer a client library derives
-			// every endpoint from.
-			var doc struct {
-				Issuer   string `json:"issuer"`
-				Resource string `json:"resource"`
-			}
-			require.NoErrorf(t, json.Unmarshal(rec.Body.Bytes(), &doc),
-				"%s must be a JSON document, not a page: %s", path, rec.Body.String())
-			if path == "/.well-known/oauth-authorization-server" {
-				parsed, err := url.Parse(doc.Issuer)
-				require.NoErrorf(t, err, "%s carries an unparseable issuer %q", path, doc.Issuer)
-				assert.Equalf(t, "http", parsed.Scheme, "%s issuer must be absolute: %q", path, doc.Issuer)
-				assert.Equal(t, address, parsed.Host)
-			} else {
+				require.Equalf(t, http.StatusOK, rec.Code, "%s must be served anonymously: %s", path, rec.Body.String())
+				assert.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+				// A DOCUMENT, not the SPA. The "/" fallback answers 200 too, so
+				// the status alone proves nothing: decode the body, and parse the
+				// address that a client library derives every endpoint from.
+				var doc struct {
+					Issuer   string `json:"issuer"`
+					Resource string `json:"resource"`
+				}
+				require.NoErrorf(t, json.Unmarshal(rec.Body.Bytes(), &doc),
+					"%s must be a JSON document, not a page: %s", path, rec.Body.String())
 				// RFC 9728 has no issuer; its address-bearing field is the
 				// resource itself, and it must parse just as absolutely.
-				parsed, err := url.Parse(doc.Resource)
-				require.NoErrorf(t, err, "%s carries an unparseable resource %q", path, doc.Resource)
-				assert.Equalf(t, "http", parsed.Scheme, "%s resource must be absolute: %q", path, doc.Resource)
-				assert.Equal(t, address, parsed.Host)
-			}
-			assert.Contains(t, rec.Body.String(), "\"scopes_supported\"")
-		})
+				address := cmp.Or(doc.Issuer, doc.Resource)
+				parsed, err := url.Parse(address)
+				require.NoErrorf(t, err, "%s carries an unparseable address %q", path, address)
+				assert.Equalf(t, "http", parsed.Scheme, "%s must hold an absolute address: %q", path, address)
+				assert.Equal(t, want, parsed.Host)
+				assert.Contains(t, rec.Body.String(), "\"scopes_supported\"")
+			})
+		}
 	}
 }
 
 // A hub that cannot state its own address publishes NOTHING rather than a
 // document with a broken one.
 //
-// With no public_url and no TCP listener, the derived base is "http://" -- and
+// With no public_url, no TCP listener, and a request without a host, the derived base
+// is "http://" -- and
 // a document built from it names every endpoint "http:/oauth/...". A
 // conformant client builds exactly what the document said and fails somewhere
 // unrelated, on a request it made correctly.
@@ -146,7 +145,7 @@ func TestWellKnownMetadataIsMounted(t *testing.T) {
 // and it names the setting that fixes it.
 func TestWellKnownMetadataRefusesWithoutAnAddress(t *testing.T) {
 	srv := startTestServer(t, &config.Config{})
-	handler := localHandler(srv)
+	newWiringIdentity(t, srv, "") // A Hub without an owner refuses a request without a host.
 
 	for _, path := range []string{
 		"/.well-known/oauth-authorization-server",
@@ -154,8 +153,9 @@ func TestWellKnownMetadataRefusesWithoutAnAddress(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Host = ""
 			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
+			srv.server.Handler.ServeHTTP(rec, req)
 
 			assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 			assert.Contains(t, rec.Body.String(), "public_url",

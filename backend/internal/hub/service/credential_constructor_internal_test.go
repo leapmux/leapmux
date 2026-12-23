@@ -75,7 +75,7 @@ func TestWorkerConnector_StorelessChannelCleanupNeedsNoHasher(t *testing.T) {
 
 func TestOAuthServer_MetadataNeedsNeitherStoreNorHasher(t *testing.T) {
 	t.Parallel()
-	handler := NewOAuthServerHandler(OAuthServerDeps{Lifecycle: auth.NewCredentialLifecycleEffects(nil, nil, nil), ServingCtx: context.Background(), Notices: NewCredentialNotices(nil, mail.Renderer{}), HubURL: func() string { return "https://hub.example.test" }})
+	handler := NewOAuthServerHandler(OAuthServerDeps{Lifecycle: auth.NewCredentialLifecycleEffects(nil, nil, nil), ServingCtx: context.Background(), Notices: NewCredentialNotices(nil, mail.Renderer{}), HubURL: func(context.Context) string { return "https://hub.example.test" }})
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 	for _, path := range []string{"/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource"} {

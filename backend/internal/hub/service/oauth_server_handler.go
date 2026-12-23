@@ -106,9 +106,9 @@ type OAuthServerDeps struct {
 	// safe reading for a handler wired without it: it widens nothing, because
 	// the prefixed name is still tried first.
 	Settings *settings.Manager
-	// HubURL builds the device-code verification URLs and the metadata
-	// documents' issuer.
-	HubURL func() string
+	// HubURL is the address of the hub for the client of one request. It builds the
+	// device-code verification URLs and the issuer of the metadata documents.
+	HubURL func(ctx context.Context) string
 	// Limiter throttles the authorization server's ANONYMOUS endpoints -- every
 	// route mounted through anonymousLeg: device authorization, the token
 	// exchange, revocation, dynamic registration, step-up, and the app icons.
@@ -145,7 +145,7 @@ type OAuthServerHandler struct {
 	soloGate      *auth.SoloGate
 	lifecycle     *auth.CredentialLifecycleEffects
 	broadcaster   syncbus.SyncBroadcaster
-	hubURL        func() string
+	hubURL        func(ctx context.Context) string
 	notices       *CredentialNotices
 	// servingCtx is the hub's lifetime, canceled just before the store
 	// closes; see OAuthServerDeps.ServingCtx.

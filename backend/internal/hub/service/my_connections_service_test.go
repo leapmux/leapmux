@@ -592,7 +592,7 @@ func TestDisconnectApp_ConcurrentWithDeviceTokenMintLeavesNoLiveToken(t *testing
 			Lifecycle:            lifecycle,
 			Settings:             set,
 			DeviceAuthorizations: deviceAuths,
-			HubURL:               func() string { return srv.URL },
+			HubURL:               func(context.Context) string { return srv.URL },
 		}).RegisterRoutes(mux)
 
 		for range 20 {

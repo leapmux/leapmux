@@ -111,7 +111,7 @@ func (h *OAuthServerHandler) handleStepUpAuthorization(w http.ResponseWriter, r 
 	// The hub's address is resolved BEFORE the grant row is inserted, for the
 	// same reason the device-code stage states there: a refusal after the
 	// insert would leave a pending grant nobody can ever poll.
-	base, ok := h.metadataBase(w)
+	base, ok := h.metadataBase(w, r)
 	if !ok {
 		return
 	}

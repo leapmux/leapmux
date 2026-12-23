@@ -105,7 +105,7 @@ func oauthAuthenticationServer(t *testing.T, env *apiAuthEnv, faults *oauthAuthe
 		SessionHasher: hubtestutil.TestSecretHasher(), Store: st, Validator: validator,
 		Lifecycle: auth.NewCredentialLifecycleEffects(nil, nil, nil), Settings: env.set,
 		DeviceAuthorizations: oauthAuthenticationDevices{env.deviceAuths, faults},
-		HubURL:               func() string { return env.server.URL },
+		HubURL:               func(context.Context) string { return env.server.URL },
 	})
 	h.Now = env.now
 	mux := http.NewServeMux()
@@ -385,7 +385,7 @@ func TestOAuthAppStepUp_OtherIssuancesAllowed(t *testing.T) {
 			Store: admin.st, Validator: admin.validator, SessionHasher: hubtestutil.TestSecretHasher(),
 			Lifecycle:            auth.NewCredentialLifecycleEffects(nil, nil, nil),
 			DeviceAuthorizations: deviceAuths,
-			HubURL:               func() string { return server.URL },
+			HubURL:               func(context.Context) string { return server.URL },
 		}).RegisterRoutes(mux)
 
 		stepUp := startStepUpAt(t, server, issued.GetAccessToken(), "admin-issued")
