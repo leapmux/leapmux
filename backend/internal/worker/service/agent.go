@@ -1196,6 +1196,11 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInvalidArgument(sender, "a session goal needs an objective")
 				return
 			}
+			// A runtime can read the objective as an input of its own, and then run the
+			// slash command that it holds.
+			if isProviderCommand(objective) && svc.refuseSelfInput(caller, agentID, sender, msgSelfCommand) {
+				return
+			}
 			if len(objective) > contracts.GoalObjectiveByteLimit {
 				sendInvalidArgument(sender, fmt.Sprintf(
 					"a session goal is limited to %d bytes", contracts.GoalObjectiveByteLimit))

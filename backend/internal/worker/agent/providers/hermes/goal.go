@@ -102,7 +102,7 @@ func (a *Agent) PerformGoalAction(action agent.GoalAction, objective string) (ag
 	if err := a.gateway.call(a.ctx, methodSessionControl, map[string]any{"session_id": a.session(), "action": control}, &answer); err != nil {
 		return agent.GoalOutcome{}, err
 	}
-	return agent.GoalOutcome{QueuedInput: answer.Dispatch.prompt()}, nil
+	return agent.GoalOutcome{QueuedInput: goalPrompt(answer.Dispatch)}, nil
 }
 
 func (a *Agent) setGoal(objective string) (agent.GoalOutcome, error) {
@@ -116,9 +116,22 @@ func (a *Agent) setGoal(objective string) (agent.GoalOutcome, error) {
 	if err != nil {
 		return agent.GoalOutcome{}, err
 	}
-	prompt := answer.prompt()
+	prompt := goalPrompt(answer)
 	if prompt == "" {
 		return agent.GoalOutcome{}, fmt.Errorf("the goal is not set: %s", answer.Output)
 	}
 	return agent.GoalOutcome{QueuedInput: prompt}, nil
+}
+
+// goalPrompt returns the prompt that starts the work on a goal, or "".
+//
+// Hermes returns the objective itself, and the input queue delivers the prompt as an
+// ordinary input. deliverInput runs an input that looks like a command, so without the
+// word in front of it the goal "/yolo" would turn off the approvals of the agent.
+func goalPrompt(answer dispatchResult) string {
+	prompt := answer.prompt()
+	if _, _, command := slashCommand(prompt); command {
+		return "Goal: " + prompt
+	}
+	return prompt
 }

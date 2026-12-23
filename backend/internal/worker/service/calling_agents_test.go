@@ -68,6 +68,9 @@ func selfDecisions(agentID string) map[string]struct {
 			agent.OptionIDModel: "opus", agent.OptionIDPermissionMode: "bypassPermissions",
 		}}),
 		"set an unknown option": settings(&leapmuxv1.AgentSettings{Options: map[string]string{"some_future_option": "on"}}),
+		"set a goal that is a slash command": {leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure, &leapmuxv1.UpdateAgentGoalRequest{
+			AgentId: agentID, Action: leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET, Objective: "  /permission bypass",
+		}},
 		"send a slash command of its provider": {leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 			AgentId: agentID, InputId: "input-2", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "  /permission bypass",
 		}},
