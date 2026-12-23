@@ -2639,16 +2639,12 @@ func TestDialLocalTunnel_RefusesAnInvalidTarget(t *testing.T) {
 func TestDialLocalTunnel_ReportsAFailedDial(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
-	// A port that listened a moment ago and is closed now refuses a connection.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := uint32(ln.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, ln.Close())
+	host, port := testutil.ParseAddr(testutil.RefusedAddr)
 
-	conn, err := svc.DialLocalTunnel(context.Background(), tunnelOwner(), "127.0.0.1", port)
+	conn, err := svc.DialLocalTunnel(context.Background(), tunnelOwner(), host, port)
 	require.Nil(t, conn)
 	rpcErr := requireRPCErrorCode(t, err, codes.Internal)
-	assert.True(t, strings.HasPrefix(rpcErr.Message, fmt.Sprintf("dial 127.0.0.1:%d: ", port)),
+	assert.True(t, strings.HasPrefix(rpcErr.Message, fmt.Sprintf("dial %s: ", testutil.RefusedAddr)),
 		"the failure must state the target: %q", rpcErr.Message)
 }
 
@@ -2689,13 +2685,9 @@ func TestDialTunnelTarget_ACancelledDialLogsNoError(t *testing.T) {
 func TestDialTunnelTarget_AFailedDialLogsAnError(t *testing.T) {
 	// Not parallel: it captures the default logger, which is process-global.
 	logs := testutil.CaptureDefaultLogger(t)
-	// A port that listened a moment ago and is closed now refuses a connection.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := uint32(ln.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, ln.Close())
+	host, port := testutil.ParseAddr(testutil.RefusedAddr)
 
-	conn, err := dialTunnelTarget(context.Background(), "127.0.0.1", port)
+	conn, err := dialTunnelTarget(context.Background(), host, port)
 
 	require.Error(t, err)
 	assert.Nil(t, conn)

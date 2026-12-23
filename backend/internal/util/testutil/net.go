@@ -58,6 +58,12 @@ func StartWriteThenCloseServer(t *testing.T, data []byte) string {
 	return ln.Addr().String()
 }
 
+// RefusedAddr is a loopback address that refuses each connection, on every
+// platform that CI runs. Do not close a listener and dial its port instead: the
+// system can give that port to a listener of a parallel test before the dial. It
+// never gives out port 1, and an ordinary account cannot listen on it.
+const RefusedAddr = "127.0.0.1:1"
+
 // ParseAddr splits an address string into host and port components. A
 // bracketed IPv6 host comes back unbracketed ("[::1]:80" -> "::1", 80).
 //
