@@ -34,7 +34,7 @@ Hub 是在您的应用与智能体所在机器之间传递消息的服务器。�
 
 ### 哪些电脑可以运行 LeapMux？ {#which-computers-can-run-leapmux}
 
-LeapMux 可以在搭载 Apple 芯片的 Mac 上运行，也可以在 Windows 和 Linux 上运行。搭载 Intel 处理器的 Mac 没有可用的下载版本。[安装 LeapMux](/docs/getting-started/installation/)列出了支持的系统和处理器。
+LeapMux 可以在搭载 Apple 芯片的 Mac 上运行，也可以在 Windows 和 Linux 上运行。搭载 Intel 处理器的 Mac 没有可用的下载版本。[安装 LeapMux](/docs/getting-started/installation/) 列出了支持的系统和处理器。
 
 ### 我应该使用桌面应用还是浏览器？ {#should-i-use-the-desktop-app-or-a-browser}
 
@@ -68,7 +68,7 @@ LeapMux 没有相应的设置，因为每个智能体都使用其自身程序的
 
 ### 如何更新或卸载 LeapMux？ {#how-do-i-update-or-remove-leapmux}
 
-LeapMux Desktop 不会自动更新。请直接安装新版本以覆盖旧版本；如果是通过 Homebrew 安装的，请运行 `brew upgrade`。[安装 LeapMux](/docs/getting-started/installation/)提供了各个系统的步骤，也包括卸载步骤。
+LeapMux Desktop 不会自动更新。请直接安装新版本以覆盖旧版本；如果是通过 Homebrew 安装的，请运行 `brew upgrade`。[安装 LeapMux](/docs/getting-started/installation/) 提供了各个系统的步骤，也包括卸载步骤。
 
 ## 使用智能体 {#work-with-agents}
 

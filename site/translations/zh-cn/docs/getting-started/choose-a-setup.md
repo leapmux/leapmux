@@ -57,7 +57,7 @@ LeapMux Desktop 和 `leapmux up` 都使用 Solo 模式。两者显示相同的�
 
 如果该机器位于防火墙或家用路由器之后、运行 Windows，或者必须在您自己的电脑关闭期间也能访问，请选择出站连接。该机器会连接到以下 Hub 之一：
 
-- **服务器上的 Hub：**\ 您可以随时从任何设备使用该机器。[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)介绍了完整的设置过程。
+- **服务器上的 Hub：**\ 您可以随时从任何设备使用该机器。[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 介绍了完整的设置过程。
 - **您自己电脑上以 Solo 模式运行的 LeapMux：**\ 该机器必须能够访问您电脑的某个网络地址，例如两者位于同一家庭网络或 VPN 中。请先[添加该地址](/docs/machines/phone-and-other-devices/)。只有当 LeapMux 在您的电脑上运行时，才能使用该机器。
 
 LeapMux Desktop 连接到 Hub 时，还可以在您自己的电脑上运行智能体。请在 **Preferences → Desktop** 中开启 **Run local Worker on this device**。
@@ -73,7 +73,7 @@ LeapMux Desktop 连接到 Hub 时，还可以在您自己的电脑上运行智�
 
 在服务器上运行一个 Hub。每个人都有一个账户，并添加自己使用的机器。LeapMux 将各个账户相互隔离：任何人都看不到他人的 workspace、智能体或终端，也没有任何方式可以共享它们。
 
-1. 首先按照[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)操作。
+1. 首先按照[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 操作。
 2. 在其他人开始使用之前，逐项完成[生产环境检查清单](/docs/self-hosting/production-checklist/)。
 
 新的 Hub 是空的。Solo 部署中的 workspace 不会转移到该 Hub。

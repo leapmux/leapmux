@@ -2,7 +2,7 @@
 
 Each section gives the tone, the punctuation, and the mistakes to avoid. The rules of `SKILL.md` come first.
 
-Every language uses the formal, professional tone of technical documentation. Do not switch to a casual form of address, also in the landing page.
+Every language uses the formal, professional tone of technical documentation. Do not switch to a casual form of address, also in the landing page. The user decides on each exception, and the section of the language states it.
 
 The headlines of the landing page are the titles in `site/data/home.yaml`. In Spanish, Portuguese, and French, a headline that says what the visitor can do is an imperative: "Reoriente al agente sin esperar a que termine", "Responda aos seus agentes pelo celular", "Répondez à vos agents depuis votre téléphone". The headings of the manual keep the infinitive. The other languages use the form of their headings in both places.
 
@@ -10,6 +10,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 
 - **Close bold text.** `task test-site` reports this one. Markdown does not close `**` when the last character inside is a punctuation mark and a letter follows. `**New Agent…**를` shows its asterisks. Write `\ ` between them: `**New Agent…**\ 를`. The separator is invisible. The same holds after `)` and `"`.
 - **Write each paragraph on one line**, as English does.
+- **Give a headline a place to break.** A browser breaks a Chinese line between any two characters, also inside a word: "大约 5 分钟即可运 / 行…". When a headline of the landing page does this at 360 or 390 px, add a comma or change its length, and look at it again in both engines: "只需约 5 分钟，即可运行您的前两个智能体".
 - **Keep Latin words as they are**, without a plural "s": "Workers" becomes "Worker". A product term in lowercase stays in lowercase at the start of a sentence, "worktree는…", and has a capital letter only at the start of a title, a heading, or a table cell.
 
 ## Korean (`ko`)
@@ -142,7 +143,7 @@ The headlines of the landing page are the titles in `site/data/home.yaml`. In Sp
 - Put "A página" in front of a title that is the subject of a sentence, and translate "See X" with Consulte: "A página [Iniciar um agente](…) explica…", "Consulte [Iniciar um agente](…)".
 - Name a type of LeapMux tab without an article: aba de agente, aba de terminal, aba de navegador. "Aba do navegador" is a tab of the reader's own browser.
 - Write "turno em andamento" for the running turn. Use orientar only with the agent as its object: "Oriente o agente", but "Envie a mensagem para o turno em andamento".
-- "Run" is rodar, with an object and without one: "rode o comando", "o agente roda no Worker". The user chose this word of the developers as the one exception to the formal tone. Keep em execução for a state, and executar for an action, a step, a request, or a change: "o agente executa a tarefa".
+- "Run" is rodar, with an object and without one: "rode o comando", "o agente roda no Worker". The user chose this word of the developers as an exception to the formal tone. Keep em execução for a state, and executar for an action, a step, a request, or a change: "o agente executa a tarefa".
 - Use one verb for each action: excluir for delete (never deletar or apagar), remover for remove, ativar and desativar for turn on and off, fazer login and fazer logout.
 - Use seu and sua only for the reader, and dele or dela for an agent, a Worker, or a tab. Write "você pode" for "you can", and "não é possível" for "cannot" when the subject does not matter.
 - In a step, put the purpose or the condition first, and give a label no article: "Para fechar a aba, clique em **Close Anyway**." A table cell about a button uses the third person: "Fecha a aba."

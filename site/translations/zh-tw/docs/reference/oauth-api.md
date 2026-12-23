@@ -287,7 +287,7 @@ Hub 會使該認證資訊失效，因此存取權杖與重新整理權杖都無�
 
 敏感操作需要[權限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)，也就是使用者必須在瀏覽器中再次證明身分。如果沒有權限提升，API 會回應 `400`，並附上代碼 `failed_precondition` 與標頭 `Leapmux-Elevation-Required: 1`。如果[註冊允許 step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation)，應用程式就可以要求權限提升。應用程式不會取得新的權杖，而是由現有的認證資訊取得權限提升，為期 {{< duration elevation-window >}}。每次執行敏感操作都會延長這段時間，總計最多 {{< duration elevation-cap >}}。
 
-即使使用 step-up，應用程式也無法執行[6 項管理員操作](/docs/security/authentication/#elevation-on-the-command-line)，例如建立帳號。此時，回應中不會有這個標頭。
+即使使用 step-up，應用程式也無法執行 [6 項管理員操作](/docs/security/authentication/#elevation-on-the-command-line)，例如建立帳號。此時，回應中不會有這個標頭。
 
 執行方式取決於應用程式取得認證資訊的方式。
 

@@ -10,7 +10,7 @@ source_blob: 3fcbb30ac09e3cadf91c7a047167f437c51d579a
 
 本部分面向负责运行 Hub 的人员。Hub 是供团队或您自己的多台机器连接的服务器。如果您通过 LeapMux Desktop 或 `leapmux up` 在单台电脑上使用 LeapMux，则无需阅读本部分。
 
-请从[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/)开始。该指南从一台空服务器起步，最终部署好一个启用 HTTPS 的 Hub 和两个 Worker。然后，在其他人登录之前，对照[生产环境检查清单](/docs/self-hosting/production-checklist/)进行检查。
+请从[在自己的服务器上托管 Hub](/docs/guides/host-a-hub/) 开始。该指南从一台空服务器起步，最终部署好一个启用 HTTPS 的 Hub 和两个 Worker。然后，在其他人登录之前，对照[生产环境检查清单](/docs/self-hosting/production-checklist/)进行检查。
 
 ## 部署并运行 Hub {#set-up-and-run-the-hub}
 

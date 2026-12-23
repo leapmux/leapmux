@@ -178,4 +178,4 @@ leapmux admin rate-limit set login_anonymous --max-attempts 5 --window 900
 - [`leapmux admin`](/docs/reference/commands/admin/) 列出了所有命令和标志。
 - [恢复访问权限](/docs/self-hosting/recover/)中的命令无需 Hub 处于运行状态。
 - [登录与权限提升](/docs/security/authentication/)说明了命令为什么会打开浏览器。
-- [管理 Worker](/docs/self-hosting/managing-workers/)介绍如何通过脚本注册 Worker，以及如何移除 Worker。
+- [管理 Worker](/docs/self-hosting/managing-workers/) 介绍如何通过脚本注册 Worker，以及如何移除 Worker。

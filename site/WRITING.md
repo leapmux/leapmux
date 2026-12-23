@@ -106,6 +106,7 @@ Write a value that the build can supply with its shortcode, never by hand:
 ## Sentences
 
 - **Short sentences, one meaning each.** Keep most sentences under 25 words.
+  [One reading](#one-reading) shows how a short sentence gets a second meaning.
 - **Say who acts.** "The Worker saves the file", not "The file is saved".
 - **Give an instruction as a command**, one instruction for each sentence.
 - **Use a list when you have a list.** Three or more clauses or long phrases
@@ -123,6 +124,23 @@ Write a value that the build can supply with its shortcode, never by hand:
   earlier version did.
 - **Do not hide a limit.** State what LeapMux does not do, in one sentence, where
   the reader looks for it.
+
+### One reading
+
+A translator must choose when a sentence has two readings, and eight languages
+can choose differently. Each of these sentences had two:
+
+| Do not write | Write | Why |
+| --- | --- | --- |
+| "Write your own name in the first line." | "Write the name of your Hub in the first line." | The page used "your own name" for the name of a person before. |
+| "The Hub refuses the key." | "The Hub refuses the registration." | The sentence before is about other keys. |
+| "It locks all keys at once." | "It locks all keys immediately." | "At once" also means "together". |
+| "You removed this right afterwards." | "You removed this permission afterwards." | "Right" also belongs to "afterwards". |
+| "Who can control a LeapMux without a password" | "Who can control LeapMux without entering a password" | The person or LeapMux can be without a password. |
+| The column header "What it does" for a component | "Role" | The other tables use this header for the effect of a control or a command. |
+
+So name the thing again when "it", "this", or "the key" can point at two things,
+and use one phrase for one thing on a page.
 
 A routine confirmation message that disappears needs no documentation. Document
 such a message only when it holds an action that the reader loses with it, such
@@ -142,6 +160,7 @@ of the last column. Run it with `bun test scripts/site-prose.test.mjs`.
 | launcher | The form that opens an agent, a terminal, or a browser tab | |
 | composer | The message box below a chat. Define it where a new reader meets it first | "prompt box", "chat box" |
 | workspace, tab, tile, floating window | The parts of the window | "canvas", "tab kind" |
+| project folder | The folder in which an agent works, also when the vendor of the agent calls it a workspace | "workspace" for a folder |
 | checkout | A directory with a working copy of a repository: the main checkout or a linked worktree | |
 | turn | The work of an agent from your message to its last reply | |
 | config file | The YAML file of a Hub or a Worker | "configuration file" |

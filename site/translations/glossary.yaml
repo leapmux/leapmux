@@ -379,6 +379,16 @@ terms:
     pt-br: "chave de host"
     fr: "clé d’hôte"
     de: "Host-Schlüssel"
+  - en: project folder
+    means: "The folder in which an agent works. Some vendors call it a workspace, but a workspace of LeapMux is no folder."
+    ko: "프로젝트 폴더"
+    ja: "プロジェクトフォルダー"
+    zh-cn: "项目文件夹"
+    zh-tw: "專案資料夾"
+    es: "carpeta del proyecto"
+    pt-br: "pasta do projeto"
+    fr: "dossier du projet"
+    de: "Projektordner"
   - en: config file
     means: "The YAML file of a Hub or a Worker."
     ko: "설정 파일"
@@ -2322,12 +2332,12 @@ register:
     - not: "你"
       pattern: "你"
     - not: "a number or a Latin letter directly beside a Chinese character (put a space between them)"
-      pattern: "\\p{Script=Han}[0-9A-Za-z]|[0-9A-Za-z]\\p{Script=Han}"
+      pattern: "\\p{Script=Han}\\[?[0-9A-Za-z]|[0-9A-Za-z]\\]?\\p{Script=Han}"
   zh-tw:
     - not: "你"
       pattern: "你"
     - not: "a number or a Latin letter directly beside a Chinese character (put a space between them)"
-      pattern: "\\p{Script=Han}[0-9A-Za-z]|[0-9A-Za-z]\\p{Script=Han}"
+      pattern: "\\p{Script=Han}\\[?[0-9A-Za-z]|[0-9A-Za-z]\\]?\\p{Script=Han}"
     - not: "a word of mainland China"
       pattern: "默認|服務器|網絡|軟件|硬件|文件夾|屏幕|鼠標|信息|登錄|命令行|文檔|智能體|線程|用戶(?!端)|(?<![營航])運行|視頻(?!率)"
   es:
@@ -2340,7 +2350,7 @@ register:
     - not: "tu"
       pattern: "(?<![\\p{L}_])(?:(?:tu|te|toi|tes|ton|ta)(?!\\p{L})|t['’](?=\\p{L}))"
     - not: "an ordinary space beside « or before a high mark (put a no-break space, U+00A0)"
-      pattern: "[\\p{L}\\p{N})»] [:;?!»](?!\\S)|« "
+      pattern: " [:;?!%»](?=[\\s.,)»]|$)|« "
   de:
     # `prompts` lets a prompt that the reader sends to an agent use this form, in a `copy-prompt` or in quotation marks.
     - not: "du"

@@ -233,9 +233,12 @@ describe('pageErrors', () => {
     // The reader writes this text to an agent: in a `copy-prompt`, or quoted in a sentence.
     expect(errors(prompt('Ask', 'Read it.'), prompt('Fragen', 'Lies es.'))).toEqual([])
     expect(errors('Send “Go on.”', 'Senden Sie „Mach weiter, wo du aufgehört hast.“')).toEqual([])
-    // The label of the prompt and the text around it speak to the reader.
+    // The label of the prompt and the text around it speak to the reader, also between two prompts.
     expect(errors(prompt('Ask', 'Read it.'), prompt('Lies es', 'Lies es.'))).toEqual([tone])
     expect(errors(`${prompt('Ask', 'Read it.')}\n\nStart it.`, `${prompt('Fragen', 'Lies es.')}\n\nStarte es.`)).toEqual([tone])
+    const twice = (label, text, between) => `${prompt(label, text)}\n\n${between}\n\n${prompt(label, text)}`
+    expect(errors(twice('Ask', 'Read it.', 'Start it.'), twice('Fragen', 'Lies es.', 'Starten Sie es.'))).toEqual([])
+    expect(errors(twice('Ask', 'Read it.', 'Start it.'), twice('Fragen', 'Lies es.', 'Starte es.'))).toEqual([tone])
     // The other rules of the tone hold for a prompt too.
     expect(errors('Start “the agents”.', 'Starten Sie „die Agenten“.')).toEqual([
       expect.stringContaining('do not write Agenten'),
@@ -245,20 +248,37 @@ describe('pageErrors', () => {
   it('wants a space between Chinese and a number or a Latin letter', () => {
     for (const language of ['zh-cn', 'zh-tw']) {
       const errors = text => pageErrors(page('Text.'), page(text), language, GLOSSARY).filter(error => error.includes('style of the language'))
-      expect(errors('在 3 台 Mac 上，用 `leapmux` 命令。'), language).toEqual([])
-      expect(errors('在3 台 Mac 上。').join(), language).toMatch(/put a space between them/)
-      expect(errors('在 3 台Mac 上。').join(), language).toMatch(/put a space between them/)
+      // A full-width mark needs no space, and code is no Latin text of the sentence.
+      for (const text of ['在 3 台 Mac 上，用 `leapmux`命令。', '（Hub）、Worker。', '安装 [Hub](/a/) 之后，[安装](/a/)它。'])
+        expect(errors(text), `${language}: ${text}`).toEqual([])
+      for (const text of [
+        '在3 台机器上。',
+        '共 3台机器。',
+        '一台Mac。',
+        '用 Mac工作。',
+        '安装[Hub](/a/)。',
+        '[安装 Hub](/a/)之后。',
+      ])
+        expect(errors(text).join(), `${language}: ${text}`).toMatch(/put a space between them/)
     }
   })
 
   it('wants a no-break space before a high mark in French', () => {
     const errors = text => pageErrors(page('Text.'), page(text), 'fr', GLOSSARY).filter(error => error.includes('style of the language'))
-    expect(errors('Exécutez-le\u00A0: «\u00A0oui\u00A0».')).toEqual([])
+    for (const text of [
+      'Exécutez-le\u00A0: «\u00A0oui\u00A0».',
+      'Exécutez `a ; b`\u00A0: à 10:30, 50\u00A0% est fait.',
+      '| Oui |\n| :--- |\n| Non |',
+    ])
+      expect(errors(text), text).toEqual([])
     for (const text of [
       'Exécutez-le : maintenant.',
+      'Exécutez `a` : maintenant.',
+      'Consultez [la page](/a/) : elle aide.',
       'Est-ce fini ?',
+      'Il reste 50 %.',
       '« oui\u00A0»',
-      '«\u00A0oui »',
+      '«\u00A0oui ».',
     ])
       expect(errors(text).join(), text).toMatch(/no-break space/)
   })
@@ -498,6 +518,24 @@ params: {tagline: Run agents., description: Run agents., card_font: fonts/font.t
     expect(out).toContain('site/i18n/ko.yaml: "Docs" has no translation (hugo.yaml)')
     expect(out).not.toContain('commands')
     expect(out).not.toContain('/de')
+  })
+
+  it('lets a text of the catalog use the casual form only when a page has it as a prompt', () => {
+    write('site/translations/glossary.yaml', 'keep: []\nterms: []\nsystem: []\nphrases: []\nregister: {ko: [{not: casual, pattern: 해줘, prompts: true}], de: []}\n')
+    write('site/content/docs/tabs.md', page('{{< copy-prompt label="Ask" >}}\nMux.\n{{< /copy-prompt >}}\n'))
+    const add = (texts) => {
+      write('new.json', JSON.stringify(texts))
+      return command('add-strings', 'ko', join(root, 'new.json'))
+    }
+    expect(add({ 'Mux.': '해줘' })).toEqual({ out: '1 texts added to site/i18n/ko.yaml.', status: 0 })
+    expect(add({ 'Run agents.': '해줘' })).toEqual({
+      out: expect.stringContaining('do not write casual'),
+      status: 1,
+    })
+    expect(command('check', 'ko').out).not.toContain('do not write casual')
+    // Without the prompt on a page, the same text speaks to the reader.
+    write('site/content/docs/tabs.md', page('Text.\n'))
+    expect(command('check', 'ko').out).toContain('site/i18n/ko.yaml: "Mux.": "해줘" breaks the style of the language: do not write casual')
   })
 
   it('leads from an empty language to a passing check, and notices each later change', () => {
