@@ -87,6 +87,17 @@ describe('native CI validation', () => {
     expect(dockerfile).toMatch(/GOFLAGS="\$\{GOFLAGS:\+\$\{GOFLAGS\} \}-trimpath"/)
   })
 
+  // The desktop app needs the glibc of the runner that builds it. Read the
+  // version of a new runner with `ldd --version`, and add it here.
+  it('states the glibc version of the Linux desktop runner on the pages about LeapMux Desktop', () => {
+    const glibcOfRunner = { 'ubuntu-24.04': '2.39' }
+    const runner = readYaml('.github/workflows/desktop-artifacts.yaml').jobs.linux['runs-on'].split('$')[0]
+    expect(Object.keys(glibcOfRunner)).toContain(runner)
+    const page = name => readFileSync(resolve(root, 'site/content/docs', name), 'utf8')
+    expect(page('getting-started/installation.md')).toContain(`needs version ${glibcOfRunner[runner]} or later of glibc`)
+    expect(page('troubleshooting/desktop-app.md')).toContain(`version \`GLIBC_${glibcOfRunner[runner]}' not found`)
+  })
+
   it('keeps cross-platform Go vet in full lint and Linux arm64 CI instead of repeating it during local tests', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
     for (const name of ['test-backend', 'test-backend-no-docker-run', 'test-desktop-run']) {

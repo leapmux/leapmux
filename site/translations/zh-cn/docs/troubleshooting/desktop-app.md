@@ -3,7 +3,7 @@ title: "解决 LeapMux Desktop 问题"
 description: "解决 LeapMux Desktop 中 Connect 始终不可点击、启动界面显示错误、智能体随窗口一起停止，或缺少 leapmux 命令等问题。"
 type: docs
 weight: 1
-source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
+source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 ---
 
 如果 LeapMux Desktop 无法启动、无法连接，或者使您的智能体停止运行，请参阅本页。所有检查都要在出现问题的电脑上执行。
@@ -110,6 +110,8 @@ leapmux-desktop
 ```
 
 对于 `.AppImage` 文件，请直接运行该文件。如果输出提示找不到 `fusermount`，请添加选项 `--appimage-extract-and-run`。
+
+如果输出包含 ``version `GLIBC_2.39' not found``，则说明您的系统版本过旧，无法运行 LeapMux Desktop。如需了解支持哪些系统，以及在较旧的系统上可以使用什么，请参阅[安装 LeapMux](/docs/getting-started/installation/#install-leapmux-desktop)。
 {{< /tab >}}
 {{< tab name="Windows" >}}
 在 Windows 上，该应用不会在终端中输出任何内容。请改为阅读其[日志文件](#where-the-log-of-leapmux-desktop-is)。然后重新运行[安装程序](/download/#windows)。该应用需要 Microsoft Edge WebView2，如果缺少该组件，安装程序会添加它。

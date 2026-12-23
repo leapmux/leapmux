@@ -3,7 +3,7 @@ title: "Probleme mit LeapMux Desktop beheben"
 description: "Hilfe, wenn Connect deaktiviert bleibt, der Startbildschirm einen Fehler zeigt, Agents mit dem Fenster beendet werden oder der Befehl leapmux fehlt."
 type: docs
 weight: 1
-source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
+source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 ---
 
 Diese Seite hilft, wenn LeapMux Desktop nicht startet, keine Verbindung herstellt oder Ihre Agents beendet. Führen Sie jede Prüfung auf dem Computer aus, auf dem das Problem auftritt.
@@ -110,6 +110,8 @@ leapmux-desktop
 ```
 
 Bei der `.AppImage`-Datei führen Sie die Datei selbst aus. Wenn sie meldet, dass sie kein `fusermount` findet, fügen Sie die Option `--appimage-extract-and-run` hinzu.
+
+Wenn die Ausgabe ``version `GLIBC_2.39' not found`` enthält, ist Ihr System zu alt für LeapMux Desktop. Die Seite [LeapMux installieren](/docs/getting-started/installation/#install-leapmux-desktop) zeigt, welche Systeme unterstützt werden und was Sie auf einem älteren System verwenden können.
 {{< /tab >}}
 {{< tab name="Windows" >}}
 Unter Windows gibt die App in einem Terminal nichts aus. Lesen Sie stattdessen ihre [Logdatei](#where-the-log-of-leapmux-desktop-is). Führen Sie dann das [Installationsprogramm](/download/#windows) erneut aus. Die App benötigt Microsoft Edge WebView2, und das Installationsprogramm installiert diese Komponente, wenn sie fehlt.

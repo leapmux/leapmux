@@ -3,7 +3,7 @@ title: "安裝 LeapMux"
 description: "在 macOS、Windows 與 Linux 上安裝 LeapMux Desktop 或 leapmux 命令。了解系統需求，以及首次開啟、更新與移除的步驟。"
 type: docs
 weight: 3
-source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
+source_blob: 1cc0752c8dee6448631d6b6ac4f33970a7ad0640
 ---
 
 本頁涵蓋在電腦上安裝 LeapMux 的所有方式。若要安裝並立即啟動第一批代理程式，請依照[快速入門](/docs/getting-started/quick-start/)操作。
@@ -54,6 +54,8 @@ source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
+LeapMux Desktop 需要 2.39 或更新版本的 glibc（系統的 C 函式庫）。Ubuntu 24.04、Debian 13 及其後續版本皆符合此需求。若要查看系統的 glibc 版本，請執行 `ldd --version`。在較舊的系統上，請改為[安裝 `leapmux` 命令](#install-the-leapmux-command)，並在網頁瀏覽器中使用 LeapMux。此命令不需要 glibc。
+
 LeapMux 提供兩種套件，[兩種都可以下載](/download/#linux)：
 
 - **`.deb`，適用於 Debian 與 Ubuntu：**\ 此套件也會安裝 `leapmux` 命令。請在下載資料夾中執行：

@@ -3,7 +3,7 @@ title: "LeapMux Desktop 문제 해결하기"
 description: "Connect가 계속 비활성화되어 있거나, 시작 화면에 오류가 표시되거나, 창을 닫으면 에이전트가 종료되거나, leapmux 명령이 없을 때 LeapMux Desktop의 문제를 해결하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
+source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 ---
 
 LeapMux Desktop이 시작되지 않거나, 연결되지 않거나, 에이전트를 종료시킬 때 이 페이지를 참고하세요. 모든 확인은 문제가 나타나는 컴퓨터에서 하세요.
@@ -110,6 +110,8 @@ leapmux-desktop
 ```
 
 `.AppImage` 파일이라면 파일 자체를 실행하세요. `fusermount`를 찾지 못한다고 출력되면 `--appimage-extract-and-run` 옵션을 추가하세요.
+
+출력에 ``version `GLIBC_2.39' not found``가 있으면 시스템이 너무 오래되어 LeapMux Desktop을 실행할 수 없습니다. LeapMux Desktop이 어떤 시스템을 지원하는지, 오래된 시스템에서는 무엇을 대신 사용할 수 있는지는 [LeapMux 설치하기](/docs/getting-started/installation/#install-leapmux-desktop)를 참고하세요.
 {{< /tab >}}
 {{< tab name="Windows" >}}
 Windows에서는 앱이 터미널에 아무것도 출력하지 않습니다. 대신 앱의 [로그 파일](#where-the-log-of-leapmux-desktop-is)을 읽으세요. 그다음 [설치 프로그램](/download/#windows)을 다시 실행하세요. 앱에는 Microsoft Edge WebView2가 필요하며, 없으면 설치 프로그램이 추가합니다.

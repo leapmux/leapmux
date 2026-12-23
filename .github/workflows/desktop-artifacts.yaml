@@ -30,8 +30,8 @@ on:
 
 jobs:
   linux:
-    # The desktop app needs the glibc of this runner or a later one. When the runner changes, correct the version in
-    # site/content/docs/getting-started/installation.md and site/content/docs/troubleshooting/desktop-app.md.
+    # The desktop app needs the glibc of this runner or a later one. The installation page and the troubleshooting page
+    # of LeapMux Desktop state the version, and scripts/ci-native.test.mjs fails when it does not match the runner.
     runs-on: ubuntu-24.04${{ matrix.runner_suffix }}
     permissions:
       contents: read

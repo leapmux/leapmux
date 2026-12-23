@@ -3,7 +3,7 @@ title: "컴퓨터와 네트워크 문제 해결하기"
 description: "컴퓨터가 오프라인으로 표시되거나, Worker를 등록할 수 없거나, SSH 연결이 실패하거나, Hub가 리버스 프록시 뒤에서 작동하지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
+source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
 ---
 
 LeapMux가 컴퓨터에 연결하지 못하거나 Hub가 리버스 프록시 뒤에서 작동하지 않을 때 이 페이지를 참고하세요. 각 섹션은 겪고 있는 증상으로 시작합니다.
@@ -29,6 +29,7 @@ Worker는 적어도 4분에 한 번씩 스스로 다시 연결을 시도합니�
 | 로그의 메시지 | 원인 | 조치 |
 | --- | --- | --- |
 | `connection refused`, `no such host` 또는 시간 초과 | 컴퓨터가 Hub에 접속하지 못합니다. | 위의 4단계를 실행하세요. Hub가 `127.0.0.1`에서만 연결을 받는다면 다른 컴퓨터는 Hub의 [프록시 주소](/docs/self-hosting/reverse-proxy/)를 사용해야 합니다. |
+| `no such host` 또는 시간 초과(Linux에서 Hub의 주소가 `.local`로 끝나는 경우) | Linux에서 `leapmux` 명령은 `/etc/hosts`와 DNS에서만 이름을 찾습니다. `.local` 이름은 보통 로컬 네트워크의 이름 조회 방식인 mDNS로 제공되는데, 이 명령은 mDNS를 사용하지 않습니다. | 해당 컴퓨터의 `/etc/hosts`에 Hub의 IP 주소와 이름을 추가하세요. 예: `192.168.1.20 nas.local` |
 | `x509: certificate …` | 컴퓨터가 Hub의 인증서를 신뢰하지 않습니다. | 공인 인증서를 사용하거나, 자체 인증 기관을 컴퓨터의 시스템에 추가하세요. |
 | `HTTP 401` 또는 `HTTP 403` | Hub가 이 Worker를 알지 못하거나 프록시가 Worker를 거부합니다. | [HTTP 401 또는 HTTP 403](#http-401-or-http-403)을 참고하세요. |
 | `HTTP 426 Upgrade Required` | 프록시가 WebSocket 연결을 전달하지 않습니다. | `/ws/` 아래의 WebSocket 연결을 전달하게 하세요. [리버스 프록시](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do)를 참고하세요. |

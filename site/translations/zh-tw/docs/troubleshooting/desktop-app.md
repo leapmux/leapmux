@@ -3,7 +3,7 @@ title: "解決 LeapMux Desktop 問題"
 description: "解決 LeapMux Desktop 的下列問題：Connect 一直停用、啟動畫面顯示錯誤、代理程式隨視窗關閉而停止，或缺少 leapmux 命令。"
 type: docs
 weight: 1
-source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
+source_blob: 4e3e5fc670d8ecc6278343ab4fced998ed59a90e
 ---
 
 如果 LeapMux Desktop 無法啟動、無法連線，或會停止您的代理程式，請參閱本頁。請在發生問題的電腦上進行所有檢查。
@@ -110,6 +110,8 @@ leapmux-desktop
 ```
 
 如果使用 `.AppImage` 檔案，請直接執行該檔案。如果輸出內容指出找不到 `fusermount`，請加上 `--appimage-extract-and-run` 選項。
+
+如果輸出內容包含 ``version `GLIBC_2.39' not found``，表示您的系統版本過舊，無法執行 LeapMux Desktop。若要了解支援哪些系統，以及在較舊的系統上可以使用什麼，請參閱[安裝 LeapMux](/docs/getting-started/installation/#install-leapmux-desktop)。
 {{< /tab >}}
 {{< tab name="Windows" >}}
 在 Windows 上，應用程式不會在終端機中輸出任何內容。請改為查看應用程式的[記錄檔](#where-the-log-of-leapmux-desktop-is)。接著再次執行[安裝程式](/download/#windows)。應用程式需要 Microsoft Edge WebView2，如果缺少該元件，安裝程式會加以安裝。

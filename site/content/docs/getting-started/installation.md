@@ -53,7 +53,7 @@ The installer also adds the `leapmux` command to your `PATH`.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
-LeapMux Desktop needs version 2.39 or later of glibc, the C library of the system. Ubuntu 24.04, Debian 13, and later versions have it. To see your version, run `ldd --version`. On an older system, [install the `leapmux` command](#install-the-leapmux-command) instead, and use LeapMux in your web browser. The command does not need glibc.
+LeapMux Desktop needs version 2.39 or later of glibc, the C library of the system. Ubuntu 24.04, Debian 13, and later versions have it. To see the glibc version of your system, run `ldd --version`. On an older system, [install the `leapmux` command](#install-the-leapmux-command) instead, and use LeapMux in your web browser. The command does not need glibc.
 
 Two packages exist, and you can [download both](/download/#linux):
 

@@ -3,7 +3,7 @@ title: "Installer LeapMux"
 description: "Installez LeapMux Desktop ou la commande leapmux sous macOS, Windows et Linux : prérequis, première ouverture, mise à jour et désinstallation."
 type: docs
 weight: 3
-source_blob: e2e6dda047177acea71a3bcdf5d306edfb8ede96
+source_blob: 1cc0752c8dee6448631d6b6ac4f33970a7ad0640
 ---
 
 Cette page présente toutes les façons d’installer LeapMux sur un ordinateur. Pour l’installer et démarrer immédiatement vos premiers agents, suivez les instructions de la page [Démarrage rapide](/docs/getting-started/quick-start/).
@@ -54,6 +54,8 @@ Le programme d’installation ajoute aussi la commande `leapmux` à votre `PATH`
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
+LeapMux Desktop nécessite la version 2.39 ou ultérieure de glibc, la bibliothèque C du système. Ubuntu 24.04, Debian 13 et les versions ultérieures remplissent cette condition. Pour connaître la version de glibc de votre système, exécutez `ldd --version`. Sur un système plus ancien, [installez plutôt la commande `leapmux`](#install-the-leapmux-command) et utilisez LeapMux dans votre navigateur web. La commande n’a pas besoin de glibc.
+
 Il existe deux paquets, et vous pouvez [télécharger l’un ou l’autre](/download/#linux) :
 
 - **`.deb`, pour Debian et Ubuntu :** ce paquet installe aussi la commande `leapmux`. Dans le dossier du téléchargement, exécutez :

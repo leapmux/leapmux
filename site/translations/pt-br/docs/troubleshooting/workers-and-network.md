@@ -3,7 +3,7 @@ title: "Resolver problemas de máquinas e rede"
 description: "Resolva problemas de uma máquina offline, um Worker que não pode ser registrado, uma conexão SSH que falha e um Hub que não funciona atrás de um proxy reverso."
 type: docs
 weight: 3
-source_blob: aacb4b1df8c4b10f017dde7c042cb9fb0f485887
+source_blob: c3eac12ceae5ca39ef9a0150f84a6da83e52ccc2
 ---
 
 Use esta página quando o LeapMux não consegue acessar uma das suas máquinas ou quando um Hub não funciona atrás de um proxy reverso. Cada seção começa com o que você vê.
@@ -29,6 +29,7 @@ O Worker tenta se conectar novamente sozinho, pelo menos a cada quatro minutos. 
 | O que o log informa | Causa | O que fazer |
 | --- | --- | --- |
 | `connection refused`, `no such host` ou tempo limite esgotado | A máquina não consegue acessar o Hub. | Faça a verificação 4. Se o Hub escuta somente em `127.0.0.1`, as outras máquinas precisam do [endereço do proxy](/docs/self-hosting/reverse-proxy/) dele. |
+| `no such host` ou tempo limite esgotado, no Linux, quando o endereço do Hub termina em `.local` | No Linux, o comando `leapmux` procura nomes apenas em `/etc/hosts` e no DNS. Um nome `.local` geralmente vem do mDNS, o sistema de nomes da rede local. O comando não usa o mDNS. | Adicione o endereço IP e o nome do Hub ao `/etc/hosts` da máquina, por exemplo, `192.168.1.20 nas.local`. |
 | `x509: certificate …` | A máquina não confia no certificado do Hub. | Use um certificado público ou adicione a sua própria autoridade certificadora ao sistema da máquina. |
 | `HTTP 401` ou `HTTP 403` | O Hub não conhece o Worker, ou um proxy o recusa. | Consulte [HTTP 401 ou HTTP 403](#http-401-or-http-403). |
 | `HTTP 426 Upgrade Required` | O proxy não encaminha conexões WebSocket. | Encaminhe as conexões sob `/ws/`. Consulte [Proxy reverso](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |
