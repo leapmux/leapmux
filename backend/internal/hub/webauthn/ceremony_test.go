@@ -135,7 +135,7 @@ func TestBeginSignUp_AllocatesStableUserID(t *testing.T) {
 	assert.Equal(t, "newuser", sess.SignupDraft.Username)
 	assert.Equal(t, "new@example.com", sess.SignupDraft.Email)
 
-	// Options embed the same user id as the WebAuthn user handle (base64url of the UUID bytes).
+	// Options embed the same user id as the WebAuthn user handle (base64url of its bytes).
 	var options map[string]any
 	require.NoError(t, json.Unmarshal([]byte(optionsJSON), &options))
 	publicKey, ok := options["publicKey"].(map[string]any)
@@ -177,31 +177,6 @@ func TestBeginElevation_ReplacesPriorCeremony(t *testing.T) {
 	firstID, _, err := svc.BeginElevation(context.Background(), userID, "")
 	require.NoError(t, err)
 	secondID, _, err := svc.BeginElevation(context.Background(), userID, "")
-	require.NoError(t, err)
-	assert.NotEqual(t, firstID, secondID)
-
-	_, ok := sessions.Get(firstID)
-	assert.False(t, ok)
-	_, ok = sessions.Get(secondID)
-	require.True(t, ok)
-}
-
-func TestBeginLogin_ReplacesPriorCeremony(t *testing.T) {
-	svc, st, sessions := newMigratedWebAuthnService(t)
-	userID := seedUser(t, st)
-
-	credID := []byte{0x11, 0x22, 0x33, 0x44}
-	rowID := id.Generate()
-	now := time.Now().UTC()
-	require.NoError(t, st.PasskeyCredentials().Create(context.Background(), store.CreatePasskeyCredentialParams{
-		ID: rowID, UserID: userID, CredentialID: credID, PublicKey: []byte("cose-public-key"),
-		SignCount: 1, Transports: `["internal"]`, FriendlyName: "Phone",
-		CreatedAt: now,
-	}))
-
-	firstID, _, err := svc.BeginLogin(context.Background(), userID, "")
-	require.NoError(t, err)
-	secondID, _, err := svc.BeginLogin(context.Background(), userID, "")
 	require.NoError(t, err)
 	assert.NotEqual(t, firstID, secondID)
 
@@ -451,7 +426,7 @@ func TestCeremonyRejectsStaleUserAuthGeneration(t *testing.T) {
 	userID := seedUser(t, st)
 	rp := virtualwebauthn.RelyingParty{Name: "LeapMux", ID: "localhost", Origin: "http://localhost"}
 
-	// Register one passkey so login and elevation ceremonies can be started.
+	// Register one passkey so an elevation ceremony can be started.
 	authenticator := virtualwebauthn.NewAuthenticator()
 	credential := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
 	regID, regOpts, err := svc.BeginRegistration(t.Context(), userID, rp.Origin)
@@ -465,13 +440,8 @@ func TestCeremonyRejectsStaleUserAuthGeneration(t *testing.T) {
 	require.NoError(t, err)
 	authenticator.AddCredential(credential)
 
-	// Start login, elevation, registration, and recovery ceremonies at the current auth_generation.
-	loginID, loginOpts, err := svc.BeginLogin(t.Context(), userID, rp.Origin)
-	require.NoError(t, err)
-	parsedLogin, err := virtualwebauthn.ParseAssertionOptions(loginOpts)
-	require.NoError(t, err)
-	loginAssertion := virtualwebauthn.CreateAssertionResponse(rp, authenticator, credential, *parsedLogin)
-
+	// Start elevation, registration, and recovery ceremonies at the current auth_generation.
+	// A login ceremony belongs to no account, so it records no generation.
 	elevID, elevOpts, err := svc.BeginElevation(t.Context(), userID, rp.Origin)
 	require.NoError(t, err)
 	parsedElev, err := virtualwebauthn.ParseAssertionOptions(elevOpts)
@@ -498,9 +468,6 @@ func TestCeremonyRejectsStaleUserAuthGeneration(t *testing.T) {
 	n, err := st.Users().RevokeUserTokens(t.Context(), userid.MustNew(userID))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, n)
-
-	_, _, err = svc.FinishLogin(t.Context(), loginID, loginAssertion)
-	require.ErrorIs(t, err, ErrCeremonyInvalid, "FinishLogin must reject a ceremony from an older auth_generation")
 
 	_, err = svc.FinishElevation(t.Context(), userID, elevID, elevAssertion)
 	require.ErrorIs(t, err, ErrCeremonyInvalid, "FinishElevation must reject a ceremony from an older auth_generation")

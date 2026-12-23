@@ -16,6 +16,7 @@ import { createCaptchaForm } from '~/lib/captchaForm'
 import { followDestination, postSignInDestination } from '~/lib/postAuthNavigate'
 import { stringParam } from '~/lib/searchParam'
 import { isEmailEnabled, isSignupEnabled, isSoloMode, loadOAuthProviders } from '~/lib/systemInfo'
+import { isPasskeyCeremonyCancelled } from '~/lib/webauthn'
 import { errorText, pageCard } from '~/styles/shared.css'
 import * as styles from './LoginPage.css'
 
@@ -42,6 +43,9 @@ export const LoginPage: Component = () => {
   const methodSelection = createAuthMethodSelection('login')
   const effectiveMethod = methodSelection.effectiveMethod
   const [submitting, setSubmitting] = createSignal(false)
+  // The last passkey prompt ended without a passkey: the user dismissed it, or the
+  // browser had none to offer. A browser does not say which, so the text below fits both.
+  const [passkeyPromptDismissed, setPasskeyPromptDismissed] = createSignal(false)
   const [oauthProviders, setOAuthProviders] = createSignal<OAuthProviderInfo[]>([])
   const captcha = createCaptchaForm()
   let usernameRef!: HTMLInputElement
@@ -94,11 +98,10 @@ export const LoginPage: Component = () => {
   })
 
   const canSubmit = () => {
-    if (!username() || captcha.blocksSubmit())
+    if (captcha.blocksSubmit())
       return false
-    if (effectiveMethod() === 'passkey')
-      return true
-    return !!password()
+    // The passkey selects the account, so this method asks for nothing.
+    return effectiveMethod() === 'passkey' || (!!username() && !!password())
   }
 
   /** Whether a submit must not start a sign-in now. The button and the handler both read it. */
@@ -113,13 +116,14 @@ export const LoginPage: Component = () => {
     if (submitBlocked())
       return
     setSubmitting(true)
+    setPasskeyPromptDismissed(false)
     try {
       // The redirect rides the sign-in, because a sign-in that could not
       // report its account recovers, and recovery owns the navigation then.
       const redirect = stringParam(searchParams.redirect)
       const opts = { redirect }
       const result = effectiveMethod() === 'passkey'
-        ? await auth.loginWithPasskey(username(), captcha.fields(), opts)
+        ? await auth.loginWithPasskey(captcha.fields(), opts)
         : await auth.login(username(), password(), captcha.fields(), opts)
       // Only an adopted account is this page's to route. A recovering one
       // belongs to SignInRecoveryGate, which has replaced this page, and a
@@ -139,6 +143,7 @@ export const LoginPage: Component = () => {
       // solve, replay) must not linger: force a fresh challenge. Pass
       // the error so PermissionDenied refreshes captcha system-info.
       captcha.reset(err)
+      setPasskeyPromptDismissed(isPasskeyCeremonyCancelled(err))
     }
     finally {
       setSubmitting(false)
@@ -170,32 +175,39 @@ export const LoginPage: Component = () => {
           />
         </Show>
         <form class="vstack gap-4" onSubmit={handleSubmit}>
-          <label>
-            Username
-            {/*
-              * READ-ONLY on a solo hub. It has exactly one account, named
-              * "solo", so a free field could only be filled in with a name
-              * that cannot sign in -- and the person typing it has no way to
-              * discover the right one.
-              *
-              * `readOnly` rather than `disabled`: a disabled input is dropped
-              * from the form and skipped by the keyboard, and this value is
-              * the one the request needs.
-              */}
-            <input
-              ref={usernameRef}
-              type="text"
-              value={username()}
-              readOnly={isSoloMode()}
-              onInput={e => setTypedUsername(e.currentTarget.value)}
-              autocomplete="username"
-            />
-          </label>
           <AuthMethodPillGroup
             label="Sign-in method"
             selection={methodSelection}
           />
-          <Show when={effectiveMethod() === 'password'}>
+          <Show
+            when={effectiveMethod() === 'password'}
+            fallback={(
+              <p class={styles.passkeyHint}>
+                Your browser asks you to choose a passkey. You do not need your username.
+              </p>
+            )}
+          >
+            <label>
+              Username
+              {/*
+                * READ-ONLY on a solo hub. It has exactly one account, named
+                * "solo", so a free field could only be filled in with a name
+                * that cannot sign in -- and the person typing it has no way to
+                * discover the right one.
+                *
+                * `readOnly` rather than `disabled`: a disabled input is dropped
+                * from the form and skipped by the keyboard, and this value is
+                * the one the request needs.
+                */}
+              <input
+                ref={usernameRef}
+                type="text"
+                value={username()}
+                readOnly={isSoloMode()}
+                onInput={e => setTypedUsername(e.currentTarget.value)}
+                autocomplete="username"
+              />
+            </label>
             <label>
               Password
               <input
@@ -210,6 +222,16 @@ export const LoginPage: Component = () => {
           <CaptchaSection action={captchaAction()} captcha={captcha} />
           <Show when={auth.error()}>
             <div class={errorText}>{auth.error()}</div>
+          </Show>
+          <Show when={effectiveMethod() === 'passkey' && passkeyPromptDismissed()}>
+            <p class={styles.passkeyHint} role="status">
+              You did not choose a passkey. If your browser did not offer yours, sign in
+              another way, and add a passkey in Preferences → Account.
+              {' '}
+              {isEmailEnabled()
+                ? 'If you have no other way, click “Can\'t sign in?”.'
+                : 'If you have no other way, ask an administrator to reset your password.'}
+            </p>
           </Show>
           <div class={actionsFooter}>
             <button

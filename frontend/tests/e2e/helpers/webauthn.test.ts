@@ -86,13 +86,12 @@ afterEach(() => {
 })
 
 describe('loginWithPasskeyViaAPIInBrowser', () => {
-  it('sends the captcha proof to Begin, and the ceremony credential to Finish in one nested field', async () => {
+  it('sends only the captcha proof to Begin, and the ceremony credential to Finish in one nested field', async () => {
     const requests = hub(AuthService.method.beginPasskeyLogin, { challenge })
-    await expect(loginWithPasskeyViaAPIInBrowser(fakePage(), hubUrl, 'alice')).resolves.toBe('leapmux-session=passkey')
+    await expect(loginWithPasskeyViaAPIInBrowser(fakePage(), hubUrl)).resolves.toBe('leapmux-session=passkey')
     expect(requests).toHaveLength(2)
     expectRequest(requests[0], AuthService.method.beginPasskeyLogin)
     expect(requests[0]?.body).toEqual({
-      username: 'alice',
       captcha: { payload: 'solved-captcha', honeypot: '' },
     })
     expect(ceremonies.startAuthentication).toHaveBeenCalledExactlyOnceWith({
@@ -123,7 +122,7 @@ describe('loginWithPasskeyViaAPIInBrowser', () => {
     },
   ])('refuses a Begin reply with $label, and runs no ceremony and no Finish', async ({ begin }) => {
     const requests = hub(AuthService.method.beginPasskeyLogin, begin)
-    await expect(loginWithPasskeyViaAPIInBrowser(fakePage(), hubUrl, 'alice')).rejects.toThrow('AuthService/BeginPasskeyLogin returned incomplete payload')
+    await expect(loginWithPasskeyViaAPIInBrowser(fakePage(), hubUrl)).rejects.toThrow('AuthService/BeginPasskeyLogin returned incomplete payload')
     expect(requests).toHaveLength(1)
     expect(ceremonies.startAuthentication).not.toHaveBeenCalled()
   })

@@ -2136,7 +2136,7 @@ func TestFinishPasskeyLogin_ReturnsVerificationFlagsWhenVerificationRequired(t *
 	require.NoError(t, err)
 	assert.False(t, user.EmailVerified)
 
-	loginBegin := beginPasskeyLogin(t, env.client, "pkgated")
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	loginResp, err := finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), assertionJSON)
@@ -2167,7 +2167,7 @@ func TestFinishPasskeyLogin_ReportsThePendingAddressItsVerificationMinted(t *tes
 	require.Empty(t, before.PendingEmail, "precondition: the sign-up left no pending row")
 	enableEmailVerification(t, set)
 
-	loginBegin := beginPasskeyLogin(t, env.client, "pklate")
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	loginResp, err := finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), assertionJSON)
@@ -2263,7 +2263,7 @@ func TestPasskeySignUp_SetupModeCreatesFirstAdmin(t *testing.T) {
 	assert.False(t, infoResp.GetSetupRequired())
 
 	// And the credential works: the account can sign back in with it.
-	loginBegin := beginPasskeyLogin(t, env.client, usernames.Admin)
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	loginResp, err := finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), assertionJSON)
@@ -2411,31 +2411,6 @@ func TestBeginPasskeySignUp_PublicModeRefusesWhenSignupDisabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "sign-up is disabled")
 }
 
-func TestBeginPasskeyLogin_UnknownAndNoPasskeysShareError(t *testing.T) {
-	t.Parallel()
-
-	env := setupPasskeyAuthTestServer(t, enableSignup, nil)
-
-	unknownReq := &leapmuxv1.BeginPasskeyLoginRequest{Username: "nobody"}
-	_, errUnknown := env.client.BeginPasskeyLogin(passkeyCtx(context.Background()), unknownReq)
-	require.Error(t, errUnknown)
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(errUnknown))
-
-	_, err := env.client.SignUp(context.Background(), &leapmuxv1.SignUpRequest{
-		Username:    "nopasskeys",
-		Password:    "password123",
-		DisplayName: "No Keys",
-		Email:       "nopasskeys@example.com",
-	})
-	require.NoError(t, err)
-
-	noneReq := &leapmuxv1.BeginPasskeyLoginRequest{Username: "nopasskeys"}
-	_, errNone := env.client.BeginPasskeyLogin(passkeyCtx(context.Background()), noneReq)
-	require.Error(t, errNone)
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(errNone))
-	assert.Equal(t, errUnknown.Error(), errNone.Error())
-}
-
 func TestFinishPasskeyLogin_FailedAssertionConsumesCeremony(t *testing.T) {
 	t.Parallel()
 
@@ -2448,7 +2423,7 @@ func TestFinishPasskeyLogin_FailedAssertionConsumesCeremony(t *testing.T) {
 	_, err = finishPasskeySignUp(t, env.client, begin.GetChallenge().GetSessionId(), credentialJSON)
 	require.NoError(t, err)
 
-	loginBegin := beginPasskeyLogin(t, env.client, "pkburn")
+	loginBegin := beginPasskeyLogin(t, env.client)
 	_, err = finishPasskeyLogin(t, env.client, loginBegin.GetChallenge().GetSessionId(), "not-a-credential")
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))

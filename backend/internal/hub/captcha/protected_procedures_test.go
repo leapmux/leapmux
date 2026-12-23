@@ -59,7 +59,7 @@ var captchaExemptRationale = map[string]string{
 	leapmuxv1connect.AuthServiceGetOAuthProvidersProcedure:                         "cheap pre-login read",
 	leapmuxv1connect.AuthServiceGetPendingOAuthSignupProcedure:                     "read keyed by a single-use pending id; no expensive action",
 	leapmuxv1connect.AuthServiceGetAltchaChallengeProcedure:                        "issues the ALTCHA challenges themselves; protecting it would be circular",
-	leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:                        "consumes a short-lived ceremony session; expensive work is in Begin",
+	leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:                        "consumes a short-lived ceremony session that the captcha'd Begin minted, so each captcha pays for one signature check",
 	leapmuxv1connect.AuthServiceFinishPasskeySignUpProcedure:                       "consumes a short-lived ceremony session; expensive work is in Begin",
 	leapmuxv1connect.AuthServiceFinishAccountRecoveryPasskeyProcedure:              "consumes a short-lived ceremony session the captcha'd Begin minted",
 	leapmuxv1connect.WorkerConnectorServiceRegisterProcedure:                       "caller is a worker process with a registration key, not a human form",

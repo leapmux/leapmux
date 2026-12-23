@@ -899,7 +899,7 @@ var credentialWalkFiles = []string{"leapmux/v1/user.proto", "leapmux/v1/auth.pro
 // the same decision, and a NEW credential-bearing procedure still fails the
 // walk unless somebody adds it here on purpose.
 var ceremonyFinishExemptions = map[string]string{
-	leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:           "consumes a short-lived ceremony session; the captcha'd Begin did the expensive work",
+	leapmuxv1connect.AuthServiceFinishPasskeyLoginProcedure:           "consumes a short-lived ceremony session that the captcha'd Begin minted, so each captcha pays for one signature check",
 	leapmuxv1connect.AuthServiceFinishPasskeySignUpProcedure:          "consumes a short-lived ceremony session; the captcha'd Begin did the expensive work",
 	leapmuxv1connect.AuthServiceFinishAccountRecoveryPasskeyProcedure: "consumes a short-lived ceremony session the captcha'd Begin minted",
 }

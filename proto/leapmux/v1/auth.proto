@@ -63,7 +63,10 @@ service AuthService {
   rpc GetAltchaChallenge(GetAltchaChallengeRequest) returns (GetAltchaChallengeResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
-  // Begin/finish passkey login.
+  // Begin/finish passkey login. Begin takes no username, so its answer tells
+  // nobody which accounts exist or have a passkey. The browser lists the
+  // passkeys that it holds for the hub, and the one that the user picks
+  // selects the account in Finish.
   rpc BeginPasskeyLogin(BeginPasskeyLoginRequest) returns (BeginPasskeyLoginResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
@@ -345,8 +348,7 @@ message CompleteOAuthSignupResponse {
 }
 
 message BeginPasskeyLoginRequest {
-  string username = 1;
-  CaptchaProof captcha = 2;
+  CaptchaProof captcha = 1;
 }
 
 message BeginPasskeyLoginResponse {

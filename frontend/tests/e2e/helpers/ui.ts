@@ -1376,16 +1376,22 @@ export async function signUpWithPasskeyViaUI(
   await expect(page).not.toHaveURL(/\/signup(?:\?.*)?$/)
 }
 
-/** Log in with a passkey via the login form (virtual authenticator must be enabled). */
-export async function loginWithPasskeyViaUI(page: Page, username: string) {
-  await page.goto('/login')
-  await page.getByLabel('Username').fill(username)
-  await page.getByLabel('Username').blur()
-  const passkeyRadio = page.getByRole('radio', { name: 'Passkey' })
-  if (await passkeyRadio.isVisible().catch(() => false))
-    await passkeyRadio.click()
+/**
+ * Choose the passkey method on the sign-in page, solve its captcha, and submit it (virtual authenticator must be
+ * enabled). The page asks for no username: the passkey of the authenticator selects the account. The caller asserts the
+ * outcome, as for {@link submitLoginForm}.
+ */
+export async function submitPasskeyLoginForm(page: Page): Promise<void> {
+  await page.getByRole('radio', { name: 'Passkey' }).click()
+  await expect(page.getByLabel('Username'), 'a passkey sign-in asks for no username').toHaveCount(0)
   await solveCaptchaViaUI(page)
-  await page.getByRole('button', { name: /Sign In with Passkey/i }).click()
+  await page.getByRole('button', { name: 'Sign In with Passkey' }).click()
+}
+
+/** Log in with a passkey via the login form (virtual authenticator must be enabled). */
+export async function loginWithPasskeyViaUI(page: Page) {
+  await page.goto('/login')
+  await submitPasskeyLoginForm(page)
   await expect(page).toHaveURL(/\/$/)
   await appMenuTrigger(page).waitFor({ state: 'visible' })
 }

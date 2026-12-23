@@ -101,9 +101,7 @@ func TestFinishAccountRecoveryPasskey_ReplacesEverythingWithTheNewPasskey(t *tes
 	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	// The enrolled credential signs in: same ceremony, assertion half.
-	loginReq := &leapmuxv1.BeginPasskeyLoginRequest{Username: "pkrecover"}
-	loginBegin, err := env.client.BeginPasskeyLogin(passkeyCtx(context.Background()), loginReq)
-	require.NoError(t, err)
+	loginBegin := beginPasskeyLogin(t, env.client)
 	assertionJSON, err := ceremony.assertionResponse(loginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	_, err = env.client.FinishPasskeyLogin(context.Background(), &leapmuxv1.FinishPasskeyLoginRequest{
@@ -128,9 +126,7 @@ func TestFinishAccountRecoveryPasskey_ReplacesEverythingWithTheNewPasskey(t *tes
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, count, "the previous recovery's passkey must be revoked")
 
-	reloginReq := &leapmuxv1.BeginPasskeyLoginRequest{Username: "pkrecover"}
-	reloginBegin, err := env.client.BeginPasskeyLogin(passkeyCtx(context.Background()), reloginReq)
-	require.NoError(t, err)
+	reloginBegin := beginPasskeyLogin(t, env.client)
 	oldAssertion, err := ceremony.assertionResponse(reloginBegin.GetChallenge().GetOptionsJson())
 	require.NoError(t, err)
 	_, err = env.client.FinishPasskeyLogin(context.Background(), &leapmuxv1.FinishPasskeyLoginRequest{

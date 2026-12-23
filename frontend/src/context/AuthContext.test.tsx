@@ -18,6 +18,7 @@ import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
 import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { PasskeyCeremonyCancelledError } from '~/lib/webauthn'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred, settle, untilTrue } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/testAccount'
@@ -26,6 +27,13 @@ import { AuthProvider, useAuth } from './AuthContext'
 
 const mockGetCurrentUser = vi.fn()
 const mockLogin = vi.fn()
+const mockBeginPasskeyLogin = vi.fn()
+const mockFinishPasskeyLogin = vi.fn()
+const mockPasskeyPrompt = vi.fn()
+vi.mock('@simplewebauthn/browser', () => ({
+  startAuthentication: (...args: unknown[]) => mockPasskeyPrompt(...args),
+  startRegistration: vi.fn(),
+}))
 const mockPasswordSetupGate = vi.fn<() => boolean>(() => false)
 const nativeAuth = vi.hoisted(() => ({
   active: false,
@@ -46,6 +54,8 @@ vi.mock('~/api/clients', () => ({
   authClient: {
     getCurrentUser: (...args: unknown[]) => mockGetCurrentUser(...args),
     login: (...args: unknown[]) => mockLogin(...args),
+    beginPasskeyLogin: (...args: unknown[]) => mockBeginPasskeyLogin(...args),
+    finishPasskeyLogin: (...args: unknown[]) => mockFinishPasskeyLogin(...args),
     logout: (...args: unknown[]) => mockLogout(...args),
   },
   systemClient: {
@@ -1475,6 +1485,76 @@ async function bootSignedOut(): Promise<() => AuthState> {
   mockGetCurrentUser.mockReset()
   return auth
 }
+
+describe('AuthContext passkey sign-in', () => {
+  const challenge = {
+    sessionId: 'ceremony-1',
+    optionsJson: JSON.stringify({
+      publicKey: { challenge: 'abc' },
+    }),
+  }
+  const captcha = {
+    captcha: { payload: 'solved', honeypot: '' },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockLoadSystemInfo.mockResolvedValue(undefined)
+    mockPasswordSetupGate.mockReturnValue(false)
+    mockBeginPasskeyLogin.mockResolvedValue({ challenge })
+  })
+
+  // The hub answers the start of a sign-in for everybody alike, so the request
+  // must hold nothing about the account.
+  it('adopts the account of the passkey, and sends no username', async () => {
+    const auth = await bootSignedOut()
+    mockPasskeyPrompt.mockResolvedValue({ id: 'cred-1' })
+    mockFinishPasskeyLogin.mockResolvedValue({
+      sessionReport: {
+        user: { id: 'u1', username: 'alice', isAdmin: false },
+      },
+    })
+
+    await expect(auth().loginWithPasskey(captcha)).resolves.toEqual({ outcome: 'adopted', verificationRequired: false })
+
+    expect(mockBeginPasskeyLogin).toHaveBeenCalledExactlyOnceWith(captcha)
+    expect(mockPasskeyPrompt).toHaveBeenCalledExactlyOnceWith({
+      optionsJSON: { challenge: 'abc' },
+    })
+    expect(mockFinishPasskeyLogin).toHaveBeenCalledExactlyOnceWith({
+      credential: {
+        sessionId: 'ceremony-1',
+        credentialJson: JSON.stringify({ id: 'cred-1' }),
+      },
+    }, expect.any(Object))
+    expect(auth().user()?.username).toBe('alice')
+  })
+
+  it('reports a dismissed prompt to the caller, shows no error, and ends no ceremony', async () => {
+    const auth = await bootSignedOut()
+    mockPasskeyPrompt.mockRejectedValue(Object.assign(new Error('not allowed'), {
+      cause: { name: 'NotAllowedError' },
+    }))
+
+    await expect(auth().loginWithPasskey(captcha)).rejects.toBeInstanceOf(PasskeyCeremonyCancelledError)
+
+    expect(auth().error()).toBe('')
+    expect(auth().loading()).toBe(false)
+    expect(mockFinishPasskeyLogin).not.toHaveBeenCalled()
+  })
+
+  it('shows the answer of the hub to a refused passkey', async () => {
+    const auth = await bootSignedOut()
+    const answer = 'the Hub did not accept this passkey; try again, or sign in another way'
+    mockPasskeyPrompt.mockResolvedValue({ id: 'cred-1' })
+    mockFinishPasskeyLogin.mockRejectedValue(new ConnectError(answer, Code.Unauthenticated))
+
+    await expect(auth().loginWithPasskey(captcha)).rejects.toThrow(answer)
+
+    expect(auth().error()).toBe(`[unauthenticated] ${answer}`)
+    expect(auth().isAuthenticated()).toBe(false)
+  })
+})
 
 describe('AuthContext sign-in recovery', () => {
   beforeEach(() => {

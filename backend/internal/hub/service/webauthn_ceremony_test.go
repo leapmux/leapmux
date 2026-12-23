@@ -49,6 +49,8 @@ func (c *passkeyCeremony) registrationResponse(optionsJSON string) (string, erro
 	}
 	resp := virtualwebauthn.CreateAttestationResponse(c.rp, c.authenticator, c.credential, *parsed)
 	c.authenticator.AddCredential(c.credential)
+	// A discoverable passkey keeps the user handle, and returns it with each assertion.
+	c.authenticator.Options.UserHandle = []byte(parsed.UserID)
 	return resp, nil
 }
 
@@ -63,6 +65,7 @@ func (c *passkeyCeremony) assertionResponse(optionsJSON string) (string, error) 
 type passkeyAuthTestEnv struct {
 	client authTestClient
 	store  store.Store
+	url    string
 }
 
 // setupPasskeyAuthTestServer builds a passkey-capable auth server whose
@@ -120,6 +123,7 @@ func setupEmptyPasskeyAuthTestServerWithStore(t *testing.T, st store.Store, seed
 	return passkeyAuthTestEnv{
 		client: newAuthTestClient(server.Client(), server.URL),
 		store:  st,
+		url:    server.URL,
 	}
 }
 
@@ -161,9 +165,9 @@ func finishPasskeySignUp(t *testing.T, client leapmuxv1connect.AuthServiceClient
 	})
 }
 
-func beginPasskeyLogin(t *testing.T, client leapmuxv1connect.AuthServiceClient, username string) *leapmuxv1.BeginPasskeyLoginResponse {
+func beginPasskeyLogin(t *testing.T, client leapmuxv1connect.AuthServiceClient) *leapmuxv1.BeginPasskeyLoginResponse {
 	t.Helper()
-	resp, err := client.BeginPasskeyLogin(passkeyCtx(context.Background()), &leapmuxv1.BeginPasskeyLoginRequest{Username: username})
+	resp, err := client.BeginPasskeyLogin(passkeyCtx(context.Background()), &leapmuxv1.BeginPasskeyLoginRequest{})
 	require.NoError(t, err)
 	return resp
 }

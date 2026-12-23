@@ -143,6 +143,6 @@ test.describe('First-admin setup', () => {
     // this page asked for one -- so a passkey that signs up but cannot sign in
     // would lock the hub's only administrator out of it.
     await logoutViaUI(page)
-    await loginWithPasskeyViaUI(page, 'admin')
+    await loginWithPasskeyViaUI(page)
   })
 })

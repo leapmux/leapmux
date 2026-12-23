@@ -219,7 +219,8 @@ export interface AuthState {
   /** Retry the bootstrap session-restore after a `bootstrapError`. */
   retryBootstrap: () => Promise<void>
   login: (username: string, password: string, captcha?: CaptchaRequestFields, opts?: SignInOptions) => Promise<AuthLoginResult>
-  loginWithPasskey: (username: string, captcha?: CaptchaRequestFields, opts?: SignInOptions) => Promise<AuthLoginResult>
+  /** Sign in to the account that owns the passkey the user picks in the browser. */
+  loginWithPasskey: (captcha?: CaptchaRequestFields, opts?: SignInOptions) => Promise<AuthLoginResult>
   /**
    * Adopt the session the sidecar's jar already holds, after a successful
    * browser handoff. Reads the account through `GetCurrentUser`; a failed
@@ -1181,10 +1182,9 @@ export const AuthProvider: ParentComponent = (props) => {
       captcha: captcha?.captcha ?? { payload: '', honeypot: '' },
     }), options))
 
-  const loginWithPasskey = (username: string, captcha?: CaptchaRequestFields, opts: SignInOptions = {}): Promise<AuthLoginResult> =>
+  const loginWithPasskey = (captcha?: CaptchaRequestFields, opts: SignInOptions = {}): Promise<AuthLoginResult> =>
     runSignIn('Passkey login failed', opts, async (options) => {
       const begin = await authClient.beginPasskeyLogin({
-        username,
         captcha: captcha?.captcha ?? { payload: '', honeypot: '' },
       })
       return await authClient.finishPasskeyLogin({

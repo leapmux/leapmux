@@ -57,6 +57,12 @@ export const providerHint = style({
   margin: '0 0 var(--space-4)',
 })
 
+export const passkeyHint = style({
+  fontSize: 'var(--text-7)',
+  color: 'var(--muted-foreground)',
+  margin: 0,
+})
+
 export const divider = style({
   'display': 'flex',
   'alignItems': 'center',

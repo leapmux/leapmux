@@ -7,6 +7,7 @@ import { createSignal } from 'solid-js'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CaptchaProvider } from '~/generated/proto/leapmux/v1/system_pb'
+import { PasskeyCeremonyCancelledError } from '~/lib/webauthn'
 import { settle } from '~/test-support/async'
 import { fireCaptchaUnavailable, resetCaptchaMocks, setMockCaptchaPayload } from '~/test-support/captchaMocks'
 import { mockLoadOAuthProviders, mockLoadSystemInfo, resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
@@ -671,18 +672,89 @@ describe('LoginPage', () => {
     expect(await screen.findByTestId('verify-email-page')).toBeInTheDocument()
   })
 
-  it('forwards the redirect to a passkey sign-in', async () => {
+  // The passkey itself selects the account. A username field would ask for a
+  // name that the hub never reads, and an answer about that name would tell a
+  // stranger which accounts have a passkey.
+  it('signs in with a passkey without a username, and forwards the redirect', async () => {
     renderLoginPage(`/login?redirect=${encodeURIComponent('/?from=cli')}`)
 
-    fireEvent.input(await screen.findByLabelText('Username'), {
-      target: { value: 'alice' },
-    })
-    fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Passkey' }))
+    expect(screen.queryByLabelText('Username')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    expect(screen.getByText('Your browser asks you to choose a passkey. You do not need your username.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Sign In with Passkey' }))
 
     expect(await screen.findByTestId('app-home')).toBeInTheDocument()
-    expect(mockLoginWithPasskey).toHaveBeenCalledExactlyOnceWith('alice', expect.any(Object), { redirect: '/?from=cli' })
+    expect(mockLoginWithPasskey).toHaveBeenCalledExactlyOnceWith({
+      captcha: { payload: '', honeypot: '' },
+    }, { redirect: '/?from=cli' })
     expect(mockLogin).not.toHaveBeenCalled()
+  })
+
+  it('keeps the typed username and password while the passkey method is selected', async () => {
+    renderLoginPage()
+    fireEvent.input(await screen.findByLabelText('Username'), {
+      target: { value: 'alice' },
+    })
+    fireEvent.input(screen.getByLabelText('Password'), {
+      target: { value: 'secret' },
+    })
+    fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Password' }))
+    expect(screen.getByLabelText('Username')).toHaveValue('alice')
+    expect(screen.getByLabelText('Password')).toHaveValue('secret')
+  })
+
+  it('requires a solved captcha before Sign In with Passkey unlocks', async () => {
+    setSystemInfoMock({ captchaEnabled: true })
+    setMockCaptchaPayload(null)
+    renderLoginPage()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Passkey' }))
+    expect(screen.getByRole('button', { name: 'Sign In with Passkey' })).toBeDisabled()
+
+    setMockCaptchaPayload('ZmFrZS1wYXlsb2Fk')
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Sign In with Passkey' })).toBeEnabled()
+    })
+  })
+
+  // A browser gives one answer to a dismissed prompt and to a prompt that had no
+  // passkey to offer. So the page must tell the second reader what to do, and it
+  // must not call it an error.
+  it.each([
+    { emailEnabled: true, remedy: 'If you have no other way, click “Can\'t sign in?”.' },
+    { emailEnabled: false, remedy: 'If you have no other way, ask an administrator to reset your password.' },
+  ])('says what to do when the browser offered no passkey (email: $emailEnabled)', async ({ emailEnabled, remedy }) => {
+    setSystemInfoMock({ emailEnabled })
+    mockLoginWithPasskey.mockRejectedValueOnce(new PasskeyCeremonyCancelledError(new Error('NotAllowedError')))
+    renderLoginPage()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Passkey' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In with Passkey' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      `You did not choose a passkey. If your browser did not offer yours, sign in another way, and add a passkey in Preferences → Account. ${remedy}`,
+    )
+
+    // The text belongs to the attempt that ended, and to the passkey method.
+    fireEvent.click(screen.getByRole('radio', { name: 'Password' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
+    mockLoginWithPasskey.mockReturnValueOnce(new Promise(() => {}))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In with Passkey' }))
+    await vi.waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
+  // The auth context shows the answer of the hub. This text is only for a prompt
+  // that ended without a passkey.
+  it('does not say that no passkey was chosen when the hub refused one', async () => {
+    mockLoginWithPasskey.mockRejectedValueOnce(new ConnectError('the Hub did not accept this passkey', Code.Unauthenticated))
+    renderLoginPage()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In with Passkey' }))
+    await vi.waitFor(() => expect(mockLoginWithPasskey).toHaveBeenCalledOnce())
+    expect(await screen.findByRole('button', { name: 'Sign In with Passkey' })).toBeEnabled()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 
   // A newer auth operation replaced this one, so the route belongs to it. The
