@@ -3,7 +3,7 @@ title: "解决 LeapMux Desktop 问题"
 description: "解决 LeapMux Desktop 中 Connect 始终不可点击、启动界面显示错误、智能体随窗口一起停止，或缺少 leapmux 命令等问题。"
 type: docs
 weight: 1
-source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
+source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
 ---
 
 如果 LeapMux Desktop 无法启动、无法连接，或者使您的智能体停止运行，请参阅本页。所有检查都要在出现问题的电脑上执行。
@@ -84,7 +84,7 @@ LeapMux Desktop 启动时，会按照您上次的选择进行连接。如需重�
 
 启动器是用于打开标签页的表单。LeapMux Desktop 不会安装智能体，而是查找在这台电脑上您自己的 shell 中可用的智能体。在 Windows 上，此 shell 是 PowerShell，因此 LeapMux 找不到仅安装在 WSL 中的智能体。
 
-在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。如果可以启动，请在启动器的智能体菜单中点击 **Refresh Available Agents**。如果 shell 找不到该命令，请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)。
+在 LeapMux 中打开终端标签页，并在其中启动您的智能体，例如运行 `claude`。如果可以启动，请在启动器的智能体菜单中点击 **Refresh Agents and Models**。如果 shell 找不到该命令，请参阅[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)。
 
 ## 终端提示找不到 `leapmux` {#a-terminal-says-that-leapmux-is-not-found}
 

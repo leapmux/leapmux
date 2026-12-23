@@ -3,7 +3,7 @@ title: "解決代理程式與終端機問題"
 description: "解決代理程式未列出、無法啟動或沒有回應，終端機已結束，缺少 shell，以及分頁中出現「no Hub selected」錯誤等問題。"
 type: docs
 weight: 2
-source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
+source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
 ---
 
 如果代理程式或終端機無法啟動、沒有回應，或行為與在您自己的 shell 中不同，請參閱本頁。請在執行該代理程式的機器上進行所有檢查。最快的方式是使用該機器上的 LeapMux 終端機分頁，但步驟要求使用您自己的終端機時除外。
@@ -17,7 +17,7 @@ source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
 1. 在啟動器中，查看訊息輸入框上方的第一個按鈕。該按鈕必須顯示您安裝代理程式的機器。
 2. 在該機器上開啟終端機分頁，並執行代理程式的命令，例如 `claude --version`。
 3. 如果 shell 找不到該命令，請在該機器上安裝代理程式。如果已安裝代理程式，請在 shell 設定檔（例如 `~/.zshrc` 或 `~/.bashrc`）中，將代理程式所在的目錄加入 `PATH`。
-4. 在啟動器中，開啟代理程式與模型的選單，然後按一下 **Refresh Available Agents**。
+4. 在啟動器中，開啟代理程式與模型的選單，然後按一下 **Refresh Agents and Models**。
 
 選單現在會列出該代理程式。`leapmux agent providers` 會輸出相同的清單。
 

@@ -101,6 +101,7 @@ export interface LauncherModelPickerProps {
   catalogs: Accessor<readonly AvailableAgentProvider[]>
   availableProviders: Accessor<readonly AgentProvider[] | undefined>
   loading?: boolean | undefined
+  /** Refresh the provider list and the catalog of each provider that the menu shows. */
   onRefresh?: (() => void) | undefined
   refreshingProvider?: ((provider: AgentProvider) => boolean) | undefined
   onRefreshProviderCatalog?: ((provider: AgentProvider) => void) | undefined
@@ -657,7 +658,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
             <RefreshButton
               onClick={() => props.onRefresh?.()}
               loading={props.loading ?? false}
-              title="Refresh Available Agents"
+              title="Refresh Agents and Models"
             />
           )}
         />

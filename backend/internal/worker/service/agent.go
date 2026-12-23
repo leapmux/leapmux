@@ -1479,10 +1479,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInvalidArgument(sender, fmt.Sprintf("unknown provider %v", provider))
 			return
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, svc.agentStartupTimeout())
-		defer cancel()
+		// opts carries the startup timeout. The Manager starts it when the probe
+		// runs, because the probe can first wait for the probes of other providers.
 		opts := svc.baseAgentOptions("", "", provider)
-		groups, err := svc.Agents.ProbeProviderOptionCatalog(probeCtx, provider, opts)
+		groups, err := svc.Agents.ProbeProviderOptionCatalog(ctx, provider, opts)
 		if err != nil {
 			switch {
 			case errors.Is(err, context.Canceled) && ctx.Err() != nil:
