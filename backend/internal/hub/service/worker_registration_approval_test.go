@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
 func bearerContext(t *testing.T, key string) context.Context {
@@ -203,6 +204,48 @@ func TestRegister_EmailsTheOwnerAboutTheNewWorker(t *testing.T) {
 			assert.Contains(t, sent[0].Body, "127.0.0.1")
 		})
 	}
+}
+
+// dropAfterCommitStore ends the request of the client as soon as a transaction commits.
+type dropAfterCommitStore struct {
+	store.Store
+	dropClient context.CancelFunc
+}
+
+func (s dropAfterCommitStore) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	if err := s.Store.RunInTransaction(ctx, fn); err != nil {
+		return err
+	}
+	s.dropClient()
+	<-ctx.Done()
+	return nil
+}
+
+// Whoever took over the account must not suppress the notice about their Worker by
+// ending the request when the Worker exists.
+func TestRegister_EmailsTheOwnerAlsoWhenTheClientDrops(t *testing.T) {
+	t.Parallel()
+	ctx, dropClient := context.WithCancel(context.Background())
+	defer dropClient()
+	env := newRegKeyEnv(t, testConfig(), seedSMTP, regKeyEnvOptions{connectorStore: func(st store.Store) store.Store {
+		return dropAfterCommitStore{Store: st, dropClient: dropClient}
+	}})
+	require.NoError(t, env.store.Users().UpdateEmail(context.Background(), store.UpdateUserEmailParams{
+		Email: "admin@example.com", EmailVerified: true, ID: env.adminID(t),
+	}))
+	created, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, env.login(t, "admin", "admin123")))
+	require.NoError(t, err)
+
+	_, err = env.connectorClient.Register(bearerReq(ctx, &leapmuxv1.RegisterRequest{
+		Keys: workerkeystest.Keys(0x31), AttemptId: testAttemptID(t),
+	}, created.GetRegistrationKey()))
+	require.Equal(t, connect.CodeCanceled, connect.CodeOf(err))
+	env.server.Close() // Waits until the handler returns.
+	require.True(t, env.notices.Wait(10*time.Second, "the notice did not end"))
+
+	sent := env.mailer.snapshot()
+	require.Len(t, sent, 1)
+	assert.Equal(t, "admin@example.com", sent[0].To)
 }
 
 // A connector without the list, as in a test Hub, says so instead of a panic.

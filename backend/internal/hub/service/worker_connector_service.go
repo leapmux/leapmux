@@ -384,6 +384,7 @@ func (s *WorkerConnectorService) Register(
 		return nil, connect.NewError(connect.CodeInternal, "registration key has a blank creator")
 	}
 	var rev uint64
+	var owner *store.User
 	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
 		// Acquire user_sync_heads before users (RunInUserAuthTransaction) to
 		// preserve strict global lock ordering across Hub services.
@@ -427,6 +428,13 @@ func (s *WorkerConnectorService) Register(
 			}); err != nil {
 				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create worker: %w", err))
 			}
+			// Read the recipient of the notice before the commit. After it, the
+			// client can end the request, and a failed read would suppress the
+			// notice about a Worker that exists.
+			owner, err = tx.Users().GetByID(ctx, registeredBy)
+			if err != nil {
+				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("read the owner of the worker: %w", err))
+			}
 			rev = nextRev
 			return nil
 		})
@@ -451,7 +459,11 @@ func (s *WorkerConnectorService) Register(
 	// After the commit, never inside the transaction: a subscriber that
 	// reads the worker list at once must see the new worker.
 	s.announceWorkersChanged(registeredBy, rev)
-	s.noticeWorkerRegistered(ctx, registeredBy, workerID)
+	// A Worker outlives the session that added it, so the owner must learn about one
+	// that they did not add.
+	if s.notices != nil {
+		s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))
+	}
 
 	// registered_by is deliberately NOT returned here. The worker learns its owner
 	// from WorkerIdentity on every connection instead: handing it over once at
@@ -461,20 +473,6 @@ func (s *WorkerConnectorService) Register(
 	return &leapmuxv1.RegisterResponse{
 		WorkerId: workerID, AuthToken: authToken, HubAuthorityId: s.hubAuthorityID,
 	}, nil
-}
-
-// noticeWorkerRegistered emails the owner of a new Worker. A Worker outlives the session
-// that added it, so the owner must learn about one that they did not add.
-func (s *WorkerConnectorService) noticeWorkerRegistered(ctx context.Context, ownerID, workerID string) {
-	if s.notices == nil {
-		return
-	}
-	owner, err := s.store.Users().GetByID(ctx, ownerID)
-	if err != nil {
-		slog.WarnContext(ctx, "could not read the owner of a new worker for its notice", "worker_id", workerID, "error", err)
-		return
-	}
-	s.notices.NotifyWorkerRegistered(ctx, owner, workerID, peer.ClientIP(ctx))
 }
 
 func registeredAttemptRefusal(ctx context.Context, workers store.WorkerStore, req *leapmuxv1.RegisterRequest, keyDigest []byte) error {

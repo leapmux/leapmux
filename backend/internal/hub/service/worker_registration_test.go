@@ -180,12 +180,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	if options.deregisterEffects != nil {
 		effects = options.deregisterEffects(notif, broadcaster)
 	}
-	// A test that wraps the connector's store observes the reads of the Worker stream.
-	// The notice of a registration reads the owner too, so it stays off there.
-	var notices *service.CredentialNotices
-	if options.connectorStore == nil {
-		notices = service.NewCredentialNotices(mailer, mail.Renderer{})
-	}
+	notices := service.NewCredentialNotices(mailer, mail.Renderer{})
 	approvals := service.NewRegistrationApprovals(clock, service.NewRegistrationApprovalURL(set, func() string { return "http://listen.test" }))
 	connectorApprovals := approvals
 	if options.withoutApprovals {
