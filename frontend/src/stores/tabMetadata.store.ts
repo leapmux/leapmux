@@ -1037,14 +1037,20 @@ export function createTabMetadataStore() {
    * Whether `tabId` is a subagent that its Worker still reports as open.
    *
    * The Worker ends that report with `AgentStateRemoved`, or by leaving the
-   * agent out of its next bootstrap. See `dropTabs`.
+   * agent out of its next bootstrap. See `endedTabs`.
+   *
+   * Reads the raw row, because the sweep calls this from inside its effect. A
+   * tracked read would run the sweep again for each later change of the row.
    */
   const isOpenSubagent = (tabId: string): boolean => {
     const workerId = ownerWorkerByTabId.get(tabId)
     return workerId !== undefined
-      && Boolean(state.byTabId[tabId]?.parentAgentId)
+      && Boolean(unwrap(state).byTabId[tabId]?.parentAgentId)
       && workerAgents.get(workerId)?.has(tabId) === true
   }
+
+  const endedTabs = (retired: ReadonlySet<string>): Set<string> =>
+    new Set([...retired].filter(tabId => !isOpenSubagent(tabId)))
 
   const clearWorkerTrackingForFlatRemoval = (tabIds: Iterable<string>) => {
     for (const tabId of tabIds) {
@@ -1317,8 +1323,22 @@ export function createTabMetadataStore() {
     },
 
     /**
+     * The tabs of `retired` whose Worker state ends with them.
+     *
+     * It leaves out a subagent that its Worker still reports as open. Its tab id
+     * is its agent id, so the same id can return to the layout, and closing its
+     * tab leaves the agent open. The Worker sends an agent's state and its
+     * status when they change, never because a tab returned. A client that drops
+     * them with the view therefore shows the returned tab without them, with the
+     * generic `Agent` label. The Worker's own removal ends them. Every other tab
+     * id leaves the layout for good.
+     */
+    endedTabs,
+
+    /**
      * Drop metadata for every tab id in `retired`, except the Worker-sourced
-     * state of a subagent that is still open.
+     * state of a subagent that is still open (see `endedTabs`). Such a subagent
+     * loses only the fields of the closed view.
      *
      * States what to DELETE, not what to keep, and that direction is the point:
      * a row the caller has formed no opinion about is never collateral. The one
@@ -1334,28 +1354,19 @@ export function createTabMetadataStore() {
      * so it could still say "already answered" for a row that is gone -- and
      * the FILE hydrator, reading that, would never ask again, stranding the tab
      * with no path for the life of the page.
-     *
-     * A subagent that its Worker still reports as open keeps its row and loses
-     * only the fields of the closed view. Its tab id is its agent id, so the
-     * same id can return to the layout, and closing its tab leaves the agent
-     * open. The Worker sends an agent's state when the state changes, never
-     * because a tab returned, so a dropped row would leave the returned tab
-     * with the generic `Agent` label. The Worker's own removal ends the row.
-     * Every other tab id leaves the layout for good.
      */
     dropTabs(retired: Set<string>) {
       if (retired.size === 0)
         return
-      const openSubagents = [...retired].filter(isOpenSubagent)
-      const ended = new Set(retired)
-      for (const tabId of openSubagents)
-        ended.delete(tabId)
+      const ended = endedTabs(retired)
       clearWorkerTrackingForFlatRemoval(ended)
       batch(() => {
         setState(produce((s) => {
-          for (const tabId of ended)
-            delete s.byTabId[tabId]
-          for (const tabId of openSubagents) {
+          for (const tabId of retired) {
+            if (ended.has(tabId)) {
+              delete s.byTabId[tabId]
+              continue
+            }
             const row = s.byTabId[tabId]!
             delete row.mru
             delete row.attentionEvent
@@ -1366,7 +1377,8 @@ export function createTabMetadataStore() {
       })
       for (const tabId of ended)
         forgetLiveEpochs(tabId)
-      persistMru.persist(state.byTabId)
+      // The raw rows, for the reason `isOpenSubagent` states.
+      persistMru.persist(unwrap(state).byTabId)
     },
 
     /**
@@ -1480,6 +1492,9 @@ export function recordTabAttentionEvent(
  *
  * `onRetire` lets sibling per-tab stores use this same proven lifecycle edge.
  * It runs before metadata drops the rows and only when at least one tab left.
+ * `retired` holds every tab that left, for a store of view state. `ended` holds
+ * the tabs whose Worker state ends with them, for a store of what a Worker
+ * reports (see `endedTabs`).
  *
  * Must be called inside a SolidJS reactive root.
  */
@@ -1488,7 +1503,7 @@ export function useMetadataSweep(
   metadata: TabMetadataStore,
   opts: {
     isBootstrapped: () => boolean
-    onRetire?: (tabIds: ReadonlySet<string>) => void
+    onRetire?: (retired: ReadonlySet<string>, ended: ReadonlySet<string>) => void
   },
 ): void {
   const liveTabIdSet = createMemo<{ userId: string, live: Set<string> } | null>(
@@ -1555,7 +1570,7 @@ export function useMetadataSweep(
     for (const tabId of live)
       seen.add(tabId)
     if (retired.size > 0)
-      opts.onRetire?.(retired)
+      opts.onRetire?.(retired, metadata.endedTabs(retired))
     metadata.dropTabs(retired)
   })
 }

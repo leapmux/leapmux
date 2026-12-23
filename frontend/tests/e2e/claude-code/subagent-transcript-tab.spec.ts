@@ -181,7 +181,7 @@ claudeTest.describe('subagent background tasks for Claude', () => {
     await expect.poll(() => floatingWindowIds(cli, workspaceId)).toEqual([])
   })
 
-  claudeTest('a transcript tab keeps its title in another browser when it closes and returns', async ({ authenticatedWorkspace, browser, page, leapmuxServer, modelScript }) => {
+  claudeTest('a transcript tab keeps its title and status in another browser when it closes and returns', async ({ authenticatedWorkspace, browser, page, leapmuxServer, modelScript }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const { workspaceId } = authenticatedWorkspace
     const { parentTabId, childTabId } = await openScriptedTranscript({ page, modelScript, leapmuxServer }, 'title')
@@ -192,6 +192,14 @@ claudeTest.describe('subagent background tasks for Claude', () => {
       await openWorkspace(second, workspaceId)
       await tabById(second, parentTabId).click()
       await expect(tabById(second, childTabId)).toContainText('Write about the title')
+      await runCLI(cli, [
+        'tab',
+        'status',
+        'set',
+        childTabId,
+        'Proofreading',
+      ])
+      await expect(tabById(second, childTabId).getByTestId('tab-status-text')).toHaveText('Proofreading')
 
       // Neither browser may show the transcript when it returns. A browser that
       // shows it advances its read position, and the Worker answers with the
@@ -211,6 +219,7 @@ claudeTest.describe('subagent background tasks for Claude', () => {
       ])
       for (const client of [page, second]) {
         await expect(tabById(client, childTabId)).toContainText('Write about the title')
+        await expect(tabById(client, childTabId).getByTestId('tab-status-text')).toHaveText('Proofreading')
         await expect(tabById(client, childTabId)).toHaveAttribute('aria-selected', 'false')
       }
     })

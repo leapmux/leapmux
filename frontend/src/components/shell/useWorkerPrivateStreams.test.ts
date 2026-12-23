@@ -1050,6 +1050,8 @@ describe('useWorkerPrivateStreams subagent views', () => {
     publishView()
     useMetadataSweep(() => getLayoutBridge()?.speculativeState() ?? null, stores.metadata, {
       isBootstrapped: () => true,
+      // As the shell wires it.
+      onRetire: (_retired, ended) => stores.statuses.dropTabs(ended),
     })
     useWorkerPrivateStreams({
       state: () => getLayoutBridge()?.speculativeState() ?? null,
@@ -1133,6 +1135,68 @@ describe('useWorkerPrivateStreams subagent views', () => {
         s.publishView()
         await flush()
         expect(s.label()).toBe('Review the parser')
+      }
+      finally { dispose() }
+    })
+  })
+
+  const status = (text: string): TabStatusView => ({ text, progressPercent: undefined, tone: 'neutral' })
+
+  it('keeps the status when the view closes and returns, and follows a change in between', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        const stream = firstOpened()
+        stream.onAgentState(childState('Review the parser'))
+        stream.onTabStatusChanged({
+          tabId: 'child',
+          status: status('Reading'),
+        })
+
+        s.publisher.remove('child')
+        await flush()
+        s.publishView()
+        await flush()
+        expect(s.view.getAgentTab('child')?.tabStatus?.text).toBe('Reading')
+
+        s.publisher.remove('child')
+        await flush()
+        stream.onTabStatusChanged({
+          tabId: 'child',
+          status: status('Writing'),
+        })
+        s.publishView()
+        await flush()
+        expect(s.view.getAgentTab('child')?.tabStatus?.text).toBe('Writing')
+
+        s.publisher.remove('child')
+        await flush()
+        stream.onTabStatusChanged({ tabId: 'child', status: undefined })
+        s.publishView()
+        await flush()
+        expect(s.view.getAgentTab('child')?.tabStatus).toBeUndefined()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('drops the status of an ordinary agent with its tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountSubagent()
+        await flush()
+        const stream = firstOpened()
+        stream.onAgentState(create(AgentStateLevelSchema, { agentId: 'root', title: 'Root' }))
+        stream.onTabStatusChanged({
+          tabId: 'root',
+          status: status('Reading'),
+        })
+        expect(s.statuses.get('root')?.text).toBe('Reading')
+
+        s.publisher.remove('root')
+        await flush()
+        expect(s.statuses.get('root')).toBeUndefined()
       }
       finally { dispose() }
     })

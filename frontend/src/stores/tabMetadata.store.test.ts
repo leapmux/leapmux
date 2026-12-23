@@ -708,6 +708,36 @@ describe('tabMetadata', () => {
         expect(m.get('child')).toBeUndefined()
       })
 
+      it('reports only the tabs that ended', () => {
+        const m = createTabMetadataStore()
+        m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'root', title: 'Root' }))
+        m.applyAgentStateLevel('w1', child('Review'))
+        expect(m.endedTabs(new Set(['root', 'child', 'unknown']))).toEqual(new Set(['root', 'unknown']))
+        m.removeAgentState('w1', 'child')
+        expect(m.endedTabs(new Set(['child']))).toEqual(new Set(['child']))
+      })
+
+      // The sweep calls both from inside its effect. A tracked read of the row
+      // would run the sweep again for each later change of that row.
+      it('does not subscribe the caller to the row', () => {
+        const m = createTabMetadataStore()
+        m.applyAgentStateLevel('w1', child('Review'))
+        let runs = 0
+        const dispose = createRoot((dispose) => {
+          createEffect(() => {
+            runs++
+            m.endedTabs(new Set(['child']))
+            m.dropTabs(new Set(['child']))
+          })
+          return dispose
+        })
+        expect(runs).toBe(1)
+        m.patch('child', { parentAgentId: 'other-root' })
+        m.removeAgentState('w1', 'child')
+        expect(runs).toBe(1)
+        dispose()
+      })
+
       it('drops an ordinary agent in the same call', () => {
         const m = createTabMetadataStore()
         m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'root', title: 'Root' }))
