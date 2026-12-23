@@ -34,7 +34,7 @@ leapmux artifact publish [file] [flags]
 | `--kind string` | source format (default: the file extension decides for publish, and the base revision for revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
 | `--input string` | path of the source, or "-" to read from standard input |
 | `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
-| `--title string` | title of the artifact (default: the title of a Markdown or HTML document, or else the file name) |
+| `--title string` | title of the artifact (default: the "# " heading that a Markdown document starts with, or else the file name) |
 | `--summary string` | short description of the artifact |
 | `--file-name string` | file name that a download of the artifact suggests |
 | `--media-type string` | media type of the source bytes |
@@ -71,7 +71,7 @@ leapmux artifact revise <artifact> [file] [flags]
 | Flag | Description |
 |---|---|
 | `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
-| `--title string` | title of the artifact (default: the title of a Markdown or HTML document, or else the file name) |
+| `--title string` | title of the artifact (default: the "# " heading that a Markdown document starts with, or else the file name) |
 | `--summary string` | short description of the artifact |
 | `--file-name string` | file name that a download of the artifact suggests |
 

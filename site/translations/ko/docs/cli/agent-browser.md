@@ -3,7 +3,7 @@ title: "에이전트가 브라우저를 사용하게 하기"
 description: "leapmux browser 명령으로 에이전트나 스크립트가 페이지를 열어 텍스트로 읽고, 클릭하고, 입력하고, 결과를 확인하고, 사용자에게 로그인을 요청하는 방법을 설명합니다."
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 `leapmux browser`를 쓰면 에이전트나 스크립트가 웹 페이지를 열고, 읽고, 조작하고, 결과를 확인할 수 있습니다. 페이지는 사용자가 지켜볼 수 있는 [브라우저 탭](/docs/workspace/browser/)에 표시됩니다. 주된 용도는 에이전트가 자신의 작업을 확인하는 것입니다. 에이전트가 페이지를 수정하고, 열어 보고, 제대로 작동하는지 확인합니다.
@@ -65,7 +65,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 ref는 해당 페이지나 프레임이 다른 주소로 이동하기 전까지 유효합니다. 이동한 뒤에 이전 ref로 명령을 실행하면 종료 코드 `4`로 종료됩니다. 이때는 스냅샷을 새로 만드세요.
 
-ref 대신 `css=.save-bar` 같은 CSS 선택자나, 화면에 보이는 페이지의 한 지점을 나타내는 `120,340` 같은 좌표를 지정할 수도 있습니다.
+`click`이나 `fill`처럼 요소를 조작하는 명령에는 `css=.save-bar` 같은 CSS 선택자나, 화면에 보이는 페이지의 한 지점을 나타내는 `120,340` 같은 좌표도 지정할 수 있습니다. `screenshot`, `get`, `is`, `snapshot --ref` 명령에는 ref만 지정할 수 있습니다.
 
 ## 필요한 부분만 읽기 {#read-only-what-you-need}
 

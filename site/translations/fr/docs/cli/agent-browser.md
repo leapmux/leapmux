@@ -3,7 +3,7 @@ title: "Laisser un agent utiliser le navigateur"
 description: "Avec leapmux browser, un agent ou un script ouvre une page, la lit sous forme de texte, clique, écrit, vérifie le résultat et vous demande de vous connecter."
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 Avec `leapmux browser`, un agent ou un script ouvre une page web, la lit, l’utilise et vérifie le résultat. La page s’affiche dans un [onglet de navigateur](/docs/workspace/browser/) que l’utilisateur peut observer. Ces commandes servent principalement à un agent pour vérifier son propre travail : il modifie une page, l’ouvre et regarde si elle fonctionne.
@@ -65,7 +65,7 @@ Exécutez ces commandes depuis un onglet d’agent ou de terminal dans LeapMux. 
 
 Une référence est valable jusqu’à ce que sa page ou son cadre passe à une autre adresse. Ensuite, une commande qui utilise l’ancienne référence se termine avec le code `4`. Prenez alors un nouvel instantané.
 
-À la place d’une référence, vous pouvez indiquer un sélecteur CSS, comme `css=.save-bar`, ou un point de la page visible, comme `120,340`.
+Une commande qui agit sur un élément, comme `click` ou `fill`, accepte aussi un sélecteur CSS, comme `css=.save-bar`, ou un point de la page visible, comme `120,340`. Les commandes `screenshot`, `get`, `is` et `snapshot --ref` n’acceptent qu’une référence.
 
 ## Lire uniquement le nécessaire {#read-only-what-you-need}
 

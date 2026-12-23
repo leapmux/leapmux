@@ -3,7 +3,7 @@ title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
 weight: 10
-source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.
@@ -111,7 +111,7 @@ Die Skill-Referenz [Ein Artefakt veröffentlichen](/skills/leapmux-artifacts/ref
 
 Ein Agent verwendet diese Befehle während seines Durchgangs, und Sie können sie in einem Terminal-Tab verwenden. Im Quake-Terminal funktionieren sie nicht.
 
-1. Veröffentlichen Sie eine Datei. LeapMux erkennt die Art am Namen der Datei. Der Titel einer Markdown-Datei ist ihre erste Überschrift.
+1. Veröffentlichen Sie eine Datei. LeapMux erkennt die Art am Namen der Datei. Wenn eine Markdown-Datei mit einer `# `-Überschrift beginnt, wird diese Überschrift zum Titel des Artefakts.
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -133,7 +133,7 @@ Ein Agent verwendet diese Befehle während seines Durchgangs, und Sie können si
 
 Drei Regeln sind in einem Skript nützlich:
 
-- **Titel:** Ein Bild oder eine Binärdatei enthält keinen Titel. Geben Sie einen mit `--title` an, auch bei jeder neuen Version.
+- **Titel:** Eine HTML-Seite, ein Bild oder eine Binärdatei liefert keinen Titel. Geben Sie einen mit `--title` an, auch bei jeder neuen Version. Ohne diese Angabe wird der Dateiname zum Titel.
 - **Urheber:** Nur der Agent oder das Terminal, das ein Artefakt veröffentlicht hat, kann ihm eine Version hinzufügen. Wenn ein anderer Agent oder ein anderes Terminal `revise` ausführt, erstellt LeapMux ein neues Artefakt mit Version 1.
 - **Zwei Bearbeiter:** Übergeben Sie `--base-revision` mit der `revisionId` der letzten Antwort. Der Befehl schlägt dann fehl, wenn jemand anderes nach Ihrer Version eine weitere veröffentlicht hat.
 

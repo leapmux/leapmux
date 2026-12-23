@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 10
-source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -111,7 +111,7 @@ A referência da skill [Publicar um artefato](/skills/leapmux-artifacts/referenc
 
 Um agente usa estes comandos durante o próprio turno, e você pode usá-los em uma aba de terminal. Eles não funcionam no terminal Quake.
 
-1. Publique um arquivo. O LeapMux identifica o tipo pelo nome do arquivo. O título de um arquivo Markdown é o primeiro cabeçalho dele.
+1. Publique um arquivo. O LeapMux identifica o tipo pelo nome do arquivo. Se um arquivo Markdown começa com um cabeçalho `# `, esse cabeçalho é o título do artefato.
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -133,7 +133,7 @@ Um agente usa estes comandos durante o próprio turno, e você pode usá-los em 
 
 Três regras são úteis em um script:
 
-- **Título:** Uma imagem ou um arquivo binário não contém título. Informe um com `--title`, inclusive para cada nova versão.
+- **Título:** Uma página HTML, uma imagem ou um arquivo binário não fornece título. Informe um com `--title`, inclusive para cada nova versão. Sem essa opção, o título é o nome do arquivo.
 - **Autor:** Somente o agente ou o terminal que publicou um artefato pode adicionar uma versão a ele. Quando outro agente ou outro terminal roda `revise`, o LeapMux cria um novo artefato com a versão 1.
 - **Duas gravações simultâneas:** Passe `--base-revision` com o `revisionId` da última resposta. Nesse caso, o comando falha se alguém tiver publicado uma versão depois da sua.
 
