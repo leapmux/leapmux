@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/execfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -113,7 +115,12 @@ func newControlCLI(ctx context.Context, opts agent.Options) (*controlCLI, error)
 		}
 	}
 	for _, name := range []string{"leapmux", "lmx"} {
-		if err := atomicfile.WriteFile(filepath.Join(shared, controlBinDir, name), []byte(controlLauncher), controlLauncherMode); err != nil {
+		// Not atomicfile.WriteFile: the commands of another agent can start the
+		// launcher at this moment, and that start would fail (execfile states why).
+		if err := execfile.Replace(filepath.Join(shared, controlBinDir, name), controlLauncherMode, func(w io.Writer) error {
+			_, err := io.WriteString(w, controlLauncher)
+			return err
+		}); err != nil {
 			return nil, fmt.Errorf("write the leapmux launcher: %w", err)
 		}
 	}

@@ -126,6 +126,88 @@ func TestOverwrite_AFailedFillKeepsTheFile(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// onlyFile checks that dir holds the file name and nothing else, such as a
+// staged file.
+func onlyFile(t *testing.T, dir, name string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, name, entries[0].Name())
+}
+
+func TestReplace_PutsTheProgramInPlaceWithItsMode(t *testing.T) {
+	t.Parallel()
+	for name, existing := range map[string]bool{"new file": false, "existing file": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "program")
+			if existing {
+				require.NoError(t, os.WriteFile(path, []byte("a much longer original"), 0o600))
+			}
+			require.NoError(t, Replace(path, 0o700, writeString("short")))
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "short", string(data))
+			if runtime.GOOS != "windows" {
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+			}
+			onlyFile(t, dir, "program")
+		})
+	}
+}
+
+// Not parallel, for the reason of the same test of CreateExclusive.
+//
+// The old program also stays whole at its path until the new one is complete.
+func TestReplace_KeepsEveryForkOutAndTheOldProgramInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "program")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
+	forkWaited := false
+	require.NoError(t, Replace(path, 0o700, func(w io.Writer) error {
+		if syscall.ForkLock.TryLock() {
+			syscall.ForkLock.Unlock()
+		} else {
+			forkWaited = true
+		}
+		data, err := os.ReadFile(path)
+		assert.NoError(t, err)
+		assert.Equal(t, "original", string(data))
+		_, err = io.WriteString(w, "replacement")
+		return err
+	}))
+	assert.True(t, forkWaited, "a fork could start while the file was open for writing")
+}
+
+func TestReplace_AFailureKeepsTheOldProgramAlone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "program")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))
+	failure := errors.New("the source ended early")
+	require.ErrorIs(t, Replace(path, 0o700, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "partial")
+		return failure
+	}), failure)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(data))
+	onlyFile(t, dir, "program")
+}
+
+func TestReplace_AFailedRenameLeavesNoStagedFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// A file cannot take the place of a directory.
+	path := filepath.Join(dir, "program")
+	require.NoError(t, os.Mkdir(path, 0o700))
+	require.Error(t, Replace(path, 0o700, writeString("x")))
+	onlyFile(t, dir, "program")
+}
+
 func TestCreateExclusive_RefusesAPathInAMissingDirectory(t *testing.T) {
 	t.Parallel()
 	err := CreateExclusive(filepath.Join(t.TempDir(), "missing", "program"), 0o700, writeString("x"))
