@@ -4117,12 +4117,9 @@ func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 				receipt, err := a.SendInput("first", nil)
 				reply <- response{receipt, err}
 			}()
-			var line []byte
-			select {
-			case line = <-input:
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			}
+			// Do not wait for ctx here: the agent ends it after a partial write,
+			// which can come before this test reads the line.
+			line := testutil.Receive(t, input, "the first input")
 			if result == "zero write" || result == "partial write" {
 				got := testutil.Receive(t, reply, "write result")
 				assert.Empty(t, got.receipt)
