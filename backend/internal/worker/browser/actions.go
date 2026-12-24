@@ -709,7 +709,7 @@ func (p *Page) pointer(ctx context.Context, a *leapmuxv1.BrowserPointerAction, c
 	}
 	defer release()
 	modifiers := int64(a.GetModifiers())
-	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseMoved, target, input.MouseButtonNone, 0, 0, modifiers); err != nil {
+	if err := p.movePointer(ctx, target, modifiers); err != nil {
 		return err
 	}
 	if !click {
@@ -938,7 +938,7 @@ func (p *Page) check(ctx context.Context, a *leapmuxv1.BrowserCheckAction) error
 	if err != nil {
 		return err
 	}
-	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseMoved, at, input.MouseButtonNone, 0, 0, 0); err != nil {
+	if err := p.movePointer(ctx, at, 0); err != nil {
 		return err
 	}
 	if err := e.verifyPointerTargetWithPlacements(ctx, at, placements); err != nil {
@@ -990,6 +990,9 @@ func (p *Page) scroll(ctx context.Context, a *leapmuxv1.BrowserScrollAction) err
 			}
 			at = p.clampPointToViewport(box)
 		}
+	}
+	if err := p.composeFrames(ctx, at); err != nil {
+		return err
 	}
 	return p.dispatchActionInput(ctx, input.CommandDispatchMouseEvent, &wheelEventParams{
 		Type: input.DispatchMouseEventTypeMouseWheel, X: at.x, Y: at.y, DeltaX: a.GetDeltaX(), DeltaY: a.GetDeltaY(),
@@ -1070,7 +1073,7 @@ func (p *Page) drag(ctx context.Context, a *leapmuxv1.BrowserDragAction) error {
 		}
 		_ = p.call(cleanupCtx, input.CommandSetInterceptDrags, &input.SetInterceptDragsParams{Enabled: false}, nil)
 	}()
-	if err := p.mouse(ctx, input.DispatchMouseEventTypeMouseMoved, from, input.MouseButtonNone, 0, 0, 0); err != nil {
+	if err := p.movePointer(ctx, from, 0); err != nil {
 		return err
 	}
 	if source != nil {
@@ -1086,6 +1089,9 @@ func (p *Page) drag(ctx context.Context, a *leapmuxv1.BrowserDragAction) error {
 		if to, err = p.dropPoint(ctx, a.GetTo()); err != nil {
 			return err
 		}
+	}
+	if err := p.composeFrames(ctx, to); err != nil {
+		return err
 	}
 	return p.withAgentInput(ctx, func() error {
 		dragOverSent := false

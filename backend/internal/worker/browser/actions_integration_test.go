@@ -3,6 +3,8 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,6 +197,67 @@ func TestBackThroughAFragmentReturnsWithTheUpdatedURL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, srv.URL+"/", response.GetTarget().GetUrl())
 	assert.True(t, response.GetEffects().GetNavigated())
+}
+
+// Chromium sends a mouse event to the frame that its last composed frame shows
+// at the point, which can be older than the page's layout after a scroll. Here
+// each button comes to the place that the other frame had before the scroll, so
+// a click with an old frame presses the other button. A page that just loaded
+// has the oldest frames, so each round opens one.
+func TestClickReachesTheFrameUnderThePointerAfterAScroll(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePagesOnPort(t, func(port string) map[string]string {
+		parent := func(child string) string {
+			return `<title>Two frames</title><style>body{margin:0;height:4000px}
+iframe{position:absolute; left:500px; top:300px; width:300px; height:200px; border:0}
+button{position:absolute; left:600px; top:2000px}</style>
+<iframe title="Child" src="http://localhost:` + port + child + `"></iframe>
+<button onclick="console.log('top clicked')">Top action</button>`
+		}
+		const child = `<title>Child</title><button style="position:absolute; left:110px; top:80px" onclick="console.log('child clicked')">Child action</button>`
+		return map[string]string{
+			"/standard": "<!doctype html>" + parent("/child"), "/child": "<!doctype html>" + child,
+			"/quirks": parent("/quirks-child"), "/quirks-child": child,
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	for round := range 8 {
+		// Without a doctype, a document is in quirks mode, where a bare :hover
+		// matches links only.
+		page := []string{"/standard", "/quirks"}[round%2]
+		s := h.open(fmt.Sprintf("tab-frame-routing-%d", round), srv.URL+page)
+		clicked := func() []string {
+			var out []string
+			for _, line := range consoleTexts(t, s, "") {
+				if _, text, ok := strings.Cut(line, " "); ok && strings.HasSuffix(text, " clicked") {
+					out = append(out, text)
+				}
+			}
+			return out
+		}
+		integrationEventually(t, "the button of the iframe", func() bool {
+			found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Child action", Role: "button"})
+			return err == nil && len(found.GetElements()) == 1
+		})
+		var want []string
+		for _, target := range []struct {
+			locator *leapmuxv1.BrowserLocator
+			text    string
+		}{
+			{selectorLocator("button"), "top clicked"},
+			// The button of the iframe is in the center of the iframe element.
+			{selectorLocator("iframe"), "child clicked"},
+		} {
+			_, err := s.Act(ctx, Actor{User: true}, clickRequestAt(target.locator), ActionOptions{})
+			require.NoError(t, err)
+			want = append(want, target.text)
+			require.Eventually(t, func() bool { return len(clicked()) >= len(want) }, 5*time.Second, 20*time.Millisecond, "round %d: no button got the click for %q", round, target.text)
+			require.Equal(t, want, clicked(), "round %d", round)
+		}
+		h.manager.CloseSession(s.key.UserID, s.key.TabID)
+	}
 }
 
 func TestClickOnAnIframeRefUsesItsCurrentPositionAndParentHit(t *testing.T) {

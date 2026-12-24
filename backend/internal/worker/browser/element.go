@@ -288,11 +288,6 @@ func sameBox(a, b *leapmuxv1.BrowserRect) bool {
 		math.Abs(a.GetWidth()-b.GetWidth()) < tolerance && math.Abs(a.GetHeight()-b.GetHeight()) < tolerance
 }
 
-// compositorSyncExpr waits for two animation frames so Chromium commits any
-// post-scroll layout and publishes updated OOPIF hit-test regions to Viz, with
-// a 250ms timeout fallback so a throttled hidden tab cannot stall.
-const compositorSyncExpr = `new Promise(r => { const t = setTimeout(() => r(false), 250); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); })`
-
 // scrollIntoView scrolls the element into the viewport, and reports an
 // element that has no layout box.
 func (e *element) scrollIntoView(ctx context.Context) error {
@@ -302,54 +297,7 @@ func (e *element) scrollIntoView(ctx context.Context) error {
 		// element that display:none or a detached tree hides.
 		return &ActionError{Message: "the element is not rendered: it has no layout box"}
 	}
-	if err != nil {
-		return err
-	}
-	if e.sessionID != e.p.sessionID {
-		// Scrolling an out-of-process iframe updates parent layout asynchronously
-		// and Viz routes pointer input using the last committed HitTestRegionList.
-		// DOM.getNodeForLocation reads the layout tree, so it can already name the
-		// element while the pointer event still hits the pre-scroll region. Two
-		// animation frames ask the renderers to flush, and that wait gives up
-		// after 250ms when no frame was painted. A screenshot asks the browser
-		// process for a composite and returns only after the list is the one the
-		// next pointer event uses.
-		if err := e.p.syncFrameCompositor(ctx, e.sessionID); err != nil {
-			return err
-		}
-		if err := e.p.syncFrameCompositor(ctx, e.p.sessionID); err != nil {
-			return err
-		}
-		if err := e.p.commitPointerHitRegions(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// commitPointerHitRegions waits until the browser process has activated a
-// compositor frame, which publishes the OOPIF hit-test regions Viz uses for
-// Input.dispatchMouseEvent.
-func (p *Page) commitPointerHitRegions(ctx context.Context) error {
-	resume, err := p.pauseScreencastForCrop(ctx)
-	if err != nil {
-		return err
-	}
-	defer resume()
-	_, err = p.capture(ctx, &cdppage.CaptureScreenshotParams{
-		Format:  cdppage.CaptureScreenshotFormatJpeg,
-		Quality: new(int64(1)),
-		Clip:    &cdppage.Viewport{X: 0, Y: 0, Width: 1, Height: 1, Scale: 1},
-	})
 	return err
-}
-
-func (p *Page) syncFrameCompositor(ctx context.Context, sessionID string) error {
-	return p.callOn(ctx, sessionID, runtime.CommandEvaluate, &runtime.EvaluateParams{
-		Expression:    compositorSyncExpr,
-		ReturnByValue: new(true),
-		AwaitPromise:  new(true),
-	}, nil)
 }
 
 // ---- DOM JavaScript helpers ------------------------------------------------

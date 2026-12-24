@@ -544,26 +544,6 @@ func TestActClickWaitsUntilTheElementHoldsStill(t *testing.T) {
 	}, actionMouseEvents(t, f.server, 0))
 }
 
-// Scrolling an out-of-process iframe commits a compositor frame before the
-// caller reads a box or dispatches a pointer event. A frame of the main
-// document does not: its hit testing and its layout are one renderer.
-func TestScrollIntoViewOfAnOOPIFCommitsThePointerHitRegions(t *testing.T) {
-	t.Parallel()
-	f := newSessionFixture(t, nil)
-	s := f.session("tab-oopif-scroll", "")
-	f.open(s)
-	p := pageOf(t, s, "p1")
-	f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
-		return map[string]any{"data": ""}, nil
-	})
-
-	require.NoError(t, (&element{p: p, sessionID: "frame-child", objectID: "btn"}).scrollIntoView(t.Context()))
-	assert.Equal(t, 1, f.server.called("Page.captureScreenshot"), "the browser process must activate a frame before the pointer event")
-
-	require.NoError(t, (&element{p: p, sessionID: p.sessionID, objectID: "btn"}).scrollIntoView(t.Context()))
-	assert.Equal(t, 1, f.server.called("Page.captureScreenshot"), "the main frame's layout and hit testing are one renderer")
-}
-
 // A pointer action retries its checks every 100 ms for 5 s, then fails with
 // the reason of the last check, and presses nothing.
 func TestActClickGivesUpWhenTheElementStaysUnactionable(t *testing.T) {
@@ -1392,7 +1372,11 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 	f := newSessionFixture(t, nil)
 	s := f.session("tab-oopif-ref", "")
 	f.open(s)
-	scriptActionTarget(f, &actionTarget{quads: [][][]float64{{boxQuad(10, 10, 20, 20)}}})
+	scriptActionTarget(f, &actionTarget{quads: [][][]float64{{boxQuad(10, 10, 20, 20)}}, functions: map[string][]any{hoveredFn: {true}}})
+	attachIframe(t, f, s, "oopif-session", "frame-oopif")
+	f.server.hook("DOM.describeNode", func(json.RawMessage) (any, error) {
+		return map[string]any{"node": map[string]any{"nodeId": 1, "backendNodeId": 9, "nodeName": "IFRAME", "frameId": "frame-oopif"}}, nil
+	})
 	f.server.hook("DOM.getFrameOwner", func(json.RawMessage) (any, error) {
 		return map[string]any{"backendNodeId": 9}, nil
 	})
@@ -1435,14 +1419,12 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 	for _, c := range f.server.callLog("DOM.getFrameOwner", "DOM.getBoxModel") {
 		assert.Equal(t, pageOf(t, s, "p1").sessionID, c.sessionID, "the page's session places the iframe")
 	}
-	var syncedSessions []string
-	for _, c := range f.server.callLog("Runtime.evaluate") {
-		if strings.Contains(string(c.params), "requestAnimationFrame") {
-			syncedSessions = append(syncedSessions, c.sessionID)
+	assert.Equal(t, []string{pageOf(t, s, "p1").sessionID, "oopif-session"}, composedSessions(f), "the page and the iframe compose their layout before the pointer moves")
+	for _, c := range f.server.callLog("Runtime.callFunctionOn") {
+		if strings.Contains(string(c.params), ":hover") {
+			assert.Equal(t, "oopif-session", c.sessionID, "the iframe's own document reports whether it has the pointer")
 		}
 	}
-	assert.Contains(t, syncedSessions, "oopif-session", "scroll syncs the OOPIF compositor before pointer dispatch")
-	assert.Contains(t, syncedSessions, pageOf(t, s, "p1").sessionID, "scroll syncs the top-level page compositor before pointer dispatch")
 	resolved := f.server.callLog("DOM.resolveNode")
 	require.NotEmpty(t, resolved)
 	assert.Equal(t, "oopif-session", resolved[0].sessionID)
