@@ -2,6 +2,8 @@ package ohmypi
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -494,4 +496,43 @@ func TestOhMyPiScanUsageHistoryJSONLAndClientUsage(t *testing.T) {
 		keys2 = append(keys2, r.DedupKey)
 	}
 	assert.ElementsMatch(t, []string{"omp-root-3", "omp-client-only-2"}, keys2)
+}
+
+// A read that stops early must report nothing, as a query that fails does. A part of the
+// rows looks complete, and it hides a rate limit or an account.
+func TestOMPReadersReportNothingAfterAReadThatStopsEarly(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	// Each view keeps the row order of its table, so SQLite returns one row and then fails.
+	open := func(t *testing.T, views string) *sql.DB {
+		return agenttest.NewFixtureDB(t, filepath.Join(t.TempDir(), "agent.db"), `
+			CREATE TABLE raw (id INTEGER PRIMARY KEY, provider TEXT NOT NULL);
+			INSERT INTO raw VALUES (1, 'anthropic'), (2, 'openai-codex'), (3, 'google');
+		`+views)
+	}
+	const provider = `CASE WHEN id = %d THEN json('{') ELSE provider END AS provider`
+
+	for _, test := range []struct {
+		name   string
+		broken int
+	}{{"complete", 0}, {"stops early", 2}} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			db := open(t, fmt.Sprintf(`
+				CREATE VIEW auth_credentials AS SELECT id AS rowid, id, `+provider+` FROM raw;
+				CREATE VIEW auth_credential_blocks AS SELECT id AS rowid, id AS credential_id, `+provider+` FROM raw;
+				CREATE VIEW usage_history AS SELECT id AS rowid, id AS credential_id, 'five_hour' AS window_id, 44.0 AS used_percent, `+provider+` FROM raw;
+			`, test.broken, test.broken, test.broken))
+			want := 3
+			if test.broken != 0 {
+				want = 0
+			}
+			byID, byProvider, accounts := readOMPCredentials(t.Context(), db)
+			assert.Len(t, byID, want)
+			assert.Len(t, byProvider, want)
+			assert.Len(t, accounts, want)
+			assert.Len(t, readOMPCredentialBlocks(t.Context(), db, nil, now), want)
+			assert.Len(t, readOMPUsageHistory(t.Context(), db, nil, nil, now), want)
+		})
+	}
 }

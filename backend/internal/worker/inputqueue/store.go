@@ -3767,7 +3767,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		item.ReservedSeq = ephem.reservedSeqOf(item.ID)
 		items = append(items, item)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return Snapshot{}, err
 	}
 	// ONE priority rule: the snapshot sorts with the same comparator every

@@ -4759,3 +4759,34 @@ func TestStorePrepareDispatch_MultipleControlResponseSources(t *testing.T) {
 		})
 	}
 }
+
+// brokenRowDB makes SQLite fail at one queue item, after it returned the items before it.
+type brokenRowDB struct {
+	gendb.DBTX
+	itemID string
+}
+
+func (d brokenRowDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	const columns = "SELECT id, kind, sender_tab_id"
+	broken := "SELECT CASE WHEN id = '" + d.itemID + "' THEN json('{') ELSE id END, kind, sender_tab_id"
+	return d.DBTX.QueryContext(ctx, strings.Replace(query, columns, broken, 1), args...)
+}
+
+// A read that stops before the last item must fail. A shorter queue looks
+// complete, so the client would drop the inputs that it does not contain.
+func TestSnapshotReportsAReadThatStopsEarly(t *testing.T) {
+	t.Parallel()
+	database, store := newStoreFixture(t)
+	for _, id := range []string{"first", "second", "third"} {
+		_, err := store.Enqueue(t.Context(), NewItem{ID: id, AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: id})
+		require.NoError(t, err)
+	}
+
+	snapshot, err := snapshotTx(t.Context(), brokenRowDB{DBTX: database, itemID: "second"}, "agent-1", store.now(), nil, store.currentCreationScope())
+	require.ErrorContains(t, err, "malformed JSON")
+	assert.Empty(t, snapshot.Items)
+
+	snapshot, err = snapshotTx(t.Context(), brokenRowDB{DBTX: database, itemID: "absent"}, "agent-1", store.now(), nil, store.currentCreationScope())
+	require.NoError(t, err)
+	assert.Len(t, snapshot.Items, 3)
+}
