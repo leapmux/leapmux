@@ -24,7 +24,7 @@ import (
 // sendControlAndWait blocks until that response arrives, so omitting the response would deadlock.
 //
 // The fixture also runs normal output handling for every line that the pending-control handler does not consume, as readOutputLoop does.
-// beforeAck supplies lines before the acknowledgement, so a case can verify the native event order.
+// beforeAck supplies lines before the acknowledgement of a stop, so a case can verify the native event order.
 type claudeInterruptRig struct {
 	agent    *Agent
 	sink     *outputTestSink
@@ -37,7 +37,7 @@ func newClaudeInterruptRig(t *testing.T) *claudeInterruptRig {
 }
 
 // newClaudeInterruptRigWithPreamble is newClaudeInterruptRig whose responder
-// writes `beforeAck` to stdout before it answers the control request it captured.
+// writes `beforeAck` to stdout before it answers a stop.
 func newClaudeInterruptRigWithPreamble(t *testing.T, beforeAck []string) *claudeInterruptRig {
 	t.Helper()
 	return newClaudeInterruptRigResponding(t, beforeAck, claudeControlSuccessResponse)
@@ -74,7 +74,7 @@ func claudeControlSuccessResponse(rec recordedClaudeControl) map[string]any {
 }
 
 // newClaudeInterruptRigResponding creates the fixture described by claudeInterruptRig.
-// respond constructs each captured request's control_response, and beforeAck lines reach the reader first.
+// respond constructs each captured request's control_response, and the beforeAck lines of a stop reach the reader first.
 func newClaudeInterruptRigResponding(t *testing.T, beforeAck []string, respond func(recordedClaudeControl) map[string]any) *claudeInterruptRig {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -120,9 +120,19 @@ func newClaudeInterruptRigResponding(t *testing.T, beforeAck []string, respond f
 			captured = append(captured, rec)
 			mu.Unlock()
 
-			// Whatever the CLI says before it answers. An abort that ends the
-			// turn on its way to the acknowledgement is written here.
-			for _, line := range beforeAck {
+			// Whatever the CLI says before it answers a stop. An abort that ends the
+			// turn on its way to the acknowledgement is written here. The end of a
+			// turn makes the agent ask for the context usage, and the CLI does not
+			// repeat the result for that request.
+			var request struct {
+				Subtype string `json:"subtype"`
+			}
+			_ = json.Unmarshal(rec.Request, &request)
+			var preamble []string
+			if request.Subtype == "interrupt" || request.Subtype == "stop_task" {
+				preamble = beforeAck
+			}
+			for _, line := range preamble {
 				if _, err := stdoutWriter.Write(append([]byte(line), '\n')); err != nil {
 					return
 				}

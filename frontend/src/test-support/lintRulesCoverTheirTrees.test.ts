@@ -432,8 +432,10 @@ describe('the lint rules of the project reach the trees that they guard', () => 
   // sized so that only a hang trips it, not the load of the machine.
   beforeAll(() => {
     // Inside node_modules, so that Node resolves the packages of the configuration, and so
-    // that Git, Vite and the lint itself ignore the probes.
-    root = mkdtempSync(join(frontendRoot, 'node_modules/.cache/lint-probes-'))
+    // that Git, Vite and the lint itself ignore the probes. A fresh install has no `.cache`.
+    const cache = join(frontendRoot, 'node_modules/.cache')
+    mkdirSync(cache, { recursive: true })
+    root = mkdtempSync(join(cache, 'lint-probes-'))
     inspection = inspectProbes(root, [...REJECTED.flatMap(({ samples }) => samples), ...ALLOWED])
   }, 180_000)
 
