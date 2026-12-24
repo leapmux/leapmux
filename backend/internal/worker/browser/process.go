@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	"github.com/leapmux/leapmux/util/accountpaths"
@@ -197,6 +198,10 @@ func launchArgs(cfg processConfig, proxyServer, goos string) []string {
 	return args
 }
 
+// userDataDirFlag gives a Chromium process its user data directory. The browser
+// passes it to each of its children.
+const userDataDirFlag = "--user-data-dir="
+
 // startBrowser starts one browser process and waits for its first CDP
 // answer. A process that exits first is a start failure, which reports the
 // sandbox remedy when the browser refused to start for its sandbox.
@@ -247,7 +252,7 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 		return nil, err
 	}
 	cmd.Args = append(cmd.Args, pipeArgs...)
-	cmd.Args = append(cmd.Args, "--user-data-dir="+runDir)
+	cmd.Args = append(cmd.Args, userDataDirFlag+runDir)
 	cmd.Args = append(cmd.Args, launchArgs(cfg, proxyServer, runtime.GOOS)...)
 	cmd.Env = browserEnv()
 	tail := newTailBuffer(stderrTailBytes)
@@ -405,8 +410,86 @@ func (p *browserProcess) release() {
 		_ = p.refuse.Close()
 	}
 	if p.runDir != "" {
-		removeRunDir(p.runDir)
+		p.releaseRunDir()
 	}
+}
+
+// releaseRunDir ends the processes that still have the run directory, and then
+// deletes it.
+//
+// The process owner stops the tree of the browser. It cannot know a child that
+// the browser started just before it died: that child lost its parent, so
+// nothing links it to the tree. Each Chromium process creates its user data
+// directory when it starts, so the child would create the directory again after
+// the delete. The job object of the owner already holds such a child on Windows.
+func (p *browserProcess) releaseRunDir() {
+	if runtime.GOOS != "windows" {
+		endRunDirProcesses(p.runDir)
+	}
+	removeRunDir(p.runDir)
+}
+
+const (
+	// runDirProcessTimeout limits the wait for the processes of a run
+	// directory, and runDirProcessInterval spaces its looks at them.
+	runDirProcessTimeout  = 5 * time.Second
+	runDirProcessInterval = 10 * time.Millisecond
+)
+
+// endRunDirProcesses kills the processes of the run directory dir until none
+// runs. The name of dir is random, so the browser's own flag with that name in
+// a command line proves that the process belongs to it.
+func endRunDirProcesses(dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), runDirProcessTimeout)
+	defer cancel()
+	for {
+		identities, err := runDirProcesses(ctx, dir)
+		if err != nil {
+			slog.Warn("list the processes of the browser's run directory", "dir", dir, "error", err)
+			return
+		}
+		if len(identities) == 0 {
+			return
+		}
+		for _, identity := range identities {
+			if _, err := identity.Kill(); err != nil {
+				slog.Warn("end a process that outlived the browser", "pid", identity.PID, "error", err)
+			}
+		}
+		time.Sleep(runDirProcessInterval)
+	}
+}
+
+// runDirProcesses lists the running processes with the user data directory dir.
+func runDirProcesses(ctx context.Context, dir string) ([]procutil.ProcessIdentity, error) {
+	candidates, err := process.ProcessesWithContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []procutil.ProcessIdentity
+	for _, candidate := range candidates {
+		if !hasUserDataDir(ctx, candidate, dir) {
+			continue
+		}
+		// Read the command line again after the identity: another process can
+		// have taken the PID in between.
+		if identity, ok := procutil.IdentifyProcess(int(candidate.Pid)); ok && hasUserDataDir(ctx, candidate, dir) {
+			out = append(out, identity)
+		}
+	}
+	return out, ctx.Err()
+}
+
+// hasUserDataDir reports whether the command line of a process has the flag for
+// the user data directory dir. It searches the whole line: a Chromium child on
+// Linux writes its arguments again as one string.
+func hasUserDataDir(ctx context.Context, candidate *process.Process, dir string) bool {
+	line, err := candidate.CmdlineWithContext(ctx)
+	if err != nil {
+		return false
+	}
+	_, rest, found := strings.Cut(line, userDataDirFlag+dir)
+	return found && (rest == "" || rest[0] == ' ')
 }
 
 // removeRunDir deletes the browser's user-data directory. Windows keeps
