@@ -212,7 +212,7 @@ func claimControlResponseForTest(t *testing.T, output *OutputHandler, agentID, r
 	deliveryID, err := output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken, RequestPayload: []byte(requestPayload),
 	}, false, "")
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return deliveryID != ""
 }
 

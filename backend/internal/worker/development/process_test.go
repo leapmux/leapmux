@@ -644,7 +644,7 @@ func TestProcessLateDeadline(t *testing.T) {
 	require.NoError(t, owned.owner.Wait())
 	cancel(context.DeadlineExceeded)
 	result, cause := owned.wait(ctx, nil)
-	require.Nil(t, cause)
+	require.NoError(t, cause)
 	require.False(t, result.TimedOut)
 	require.NotNil(t, result.ExitCode)
 	require.Zero(t, *result.ExitCode)

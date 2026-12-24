@@ -2,7 +2,6 @@ package agentintegration_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -117,7 +116,7 @@ func TestStopTargetRejectsAnAbsentRegistration(t *testing.T) {
 	m.PutAgentForTest("no-child", agenttest.IdleAgent{})
 	target, err = m.CaptureStopTarget("no-child")
 	require.NoError(t, err)
-	assert.True(t, errors.Is(target.InterruptChild("child", agent.StopContext{}), agent.ErrChildOperationUnsupported))
+	assert.ErrorIs(t, target.InterruptChild("child", agent.StopContext{}), agent.ErrChildOperationUnsupported)
 }
 
 func TestLiveCatalogRejectsAReplacedNonComparableRegistration(t *testing.T) {

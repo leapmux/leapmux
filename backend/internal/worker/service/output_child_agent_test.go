@@ -1073,7 +1073,7 @@ func TestRetiredChildCapturedOperationsKeepOriginalSessionAndGeometry(t *testing
 		assert.True(t, row.TranscriptOnly)
 	}
 	assert.Equal(t, "original-span", rows[0].SpanID)
-	assert.Greater(t, rows[0].Depth, int64(0))
+	assert.Positive(t, rows[0].Depth)
 	assert.Equal(t, beforeProgress, currentChild.progress.snapshotInfo())
 	assertHistoricalChildReplay(t, svc, childID, 3)
 }

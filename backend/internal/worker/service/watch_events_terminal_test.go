@@ -78,7 +78,7 @@ func TestWatchEvents_Terminal_ResubscribeWithCurrentOffset_NoDuplicate(t *testin
 		return false
 	}, "first subscribe delivered the catch-up screen")
 	require.NotNil(t, firstCatchUp)
-	assert.Greater(t, firstCatchUp.GetEndOffset(), int64(0),
+	assert.Positive(t, firstCatchUp.GetEndOffset(),
 		"catch-up frame must carry the current screen offset")
 	assert.True(t, firstCatchUp.GetReplayComplete(),
 		"catch-up frame with bytes must set replay_complete=true")
@@ -87,7 +87,7 @@ func TestWatchEvents_Terminal_ResubscribeWithCurrentOffset_NoDuplicate(t *testin
 	// emitting prompt-setup bytes (alt-screen, title bar, cursor toggles) for
 	// hundreds of ms after start, so any wall-clock "settle" is racy on slow CI.
 	currentOffset := testutil.FreezeTerminalOutput(t, svc.Terminals, "t-resub")
-	require.Greater(t, currentOffset, int64(0))
+	require.Positive(t, currentOffset)
 
 	w2 := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{

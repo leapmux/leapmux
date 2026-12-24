@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,7 +63,7 @@ func TestWrapRetryReceipt_PreservesHubHintsAndAvoidsDuplicateHints(t *testing.T)
 		})
 
 		var eager *cli.Error
-		assert.False(t, errors.As(wrapped, &eager), "wrapRetryReceipt must not eagerly convert to *cli.Error")
+		assert.NotErrorAs(t, wrapped, &eager, "wrapRetryReceipt must not eagerly convert to *cli.Error")
 
 		withHint := withHubHintForPeer(peer, wrapped)
 		e := cli.FromError(withHint)

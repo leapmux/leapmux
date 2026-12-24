@@ -3,7 +3,6 @@ package opencode
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sync/atomic"
@@ -803,7 +802,7 @@ func TestOpenCodeCatalogFailsImmediatelyWhenModelOrAgentDataIsNull(t *testing.T)
 			_, err := awaitOpenCodeCatalog(testutil.DeadlineContext(t), rpc, testutil.NewQuartzMock(t), time.Minute)
 			require.ErrorIs(t, err, errOpenCodeNoData)
 			var pending *openCodeDefaultModelPendingError
-			assert.False(t, errors.As(err, &pending), "a null model or agent list is not a default model that is not ready yet")
+			assert.NotErrorAs(t, err, &pending, "a null model or agent list is not a default model that is not ready yet")
 			assert.EqualValues(t, 1, defaultReads.Load())
 			assert.EqualValues(t, 1, targetReads.Load())
 		})

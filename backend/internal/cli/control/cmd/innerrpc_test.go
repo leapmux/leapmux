@@ -45,7 +45,7 @@ func TestCodedRPCError_ErrorsAsUnwrapsThroughChain(t *testing.T) {
 	wrapped := fmt.Errorf("context: %w", inner)
 
 	var found *codedRPCError
-	require.True(t, errors.As(wrapped, &found))
+	require.ErrorAs(t, wrapped, &found)
 	assert.Equal(t, stageRPCFailed, found.Code)
 }
 
@@ -55,7 +55,7 @@ func TestCodedRPCError_ErrorsIsThroughChain(t *testing.T) {
 	cause := errors.New("not found")
 	e := &codedRPCError{Code: stageRPCError, Cause: cause}
 
-	assert.True(t, errors.Is(e, cause), "errors.Is should descend into Cause")
+	assert.ErrorIs(t, e, cause, "errors.Is should descend into Cause")
 }
 
 // Formatting an absent cause must preserve the code without a nil dereference.
@@ -74,12 +74,12 @@ func TestCodedRPCError_NilCauseUsesCode(t *testing.T) {
 			var message string
 			require.NotPanics(t, func() { message = e.Error() })
 			assert.Equal(t, tc.want, message)
-			assert.Nil(t, e.Unwrap())
+			assert.NoError(t, e.Unwrap())
 
 			wrapped := fmt.Errorf("context: %w", e)
 			assert.Equal(t, "context: "+tc.want, wrapped.Error())
 			var found *codedRPCError
-			require.True(t, errors.As(wrapped, &found))
+			require.ErrorAs(t, wrapped, &found)
 			assert.Same(t, e, found)
 		})
 	}
@@ -339,7 +339,7 @@ func TestLocalIPCCall_KeepsTheCodeOfAnInBandRefusal(t *testing.T) {
 	require.Error(t, err)
 
 	var coded *codedRPCError
-	require.True(t, errors.As(err, &coded), "unexpected error type %T", err)
+	require.ErrorAs(t, err, &coded, "unexpected error type %T", err)
 	assert.Equal(t, stageRPCError, coded.Code)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "the in-band code must survive the router")
 	assert.Contains(t, err.Error(), "no such terminal")
@@ -487,7 +487,7 @@ func TestPeerDispatch_HubClientWorkerIPCAndUnsupportedPeer(t *testing.T) {
 		require.NoError(t, err)
 		var hubCallErr error
 		err = withBestEffortWorkerChannel(t.Context(), hubClient, "", func(w workerCall) error {
-			assert.NotNil(t, w.openErr)
+			assert.Error(t, w.openErr)
 			assert.Nil(t, w.ipc)
 			hubCallErr = w.Call(t.Context(), leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure, &leapmuxv1.ListAvailableShellsRequest{}, nil)
 			return nil

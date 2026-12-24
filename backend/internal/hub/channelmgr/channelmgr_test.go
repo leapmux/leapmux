@@ -363,7 +363,7 @@ func TestUseAuthorizedChannelOrdersCloseAfterInFlightOperation(t *testing.T) {
 			return nil
 		})
 		assert.True(t, ok)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		close(operationDone)
 	}()
 	<-started

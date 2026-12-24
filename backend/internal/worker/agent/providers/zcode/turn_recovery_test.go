@@ -125,7 +125,7 @@ func TestZCodeTurnRecovery_ProvisionalOwnerAdoptsNativeTurnID(t *testing.T) {
 
 	// The provisional owner exists with a synthetic ID.
 	a.Mu.Lock()
-	require.Equal(t, 1, len(a.turns), "a provisional owner must exist")
+	require.Len(t, a.turns, 1, "a provisional owner must exist")
 	var provisional *zcodeTurnState
 	for _, turn := range a.turns {
 		provisional = turn

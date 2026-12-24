@@ -978,7 +978,7 @@ func validWatchFramePayload(t *testing.T) []byte {
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsResponse{
 		Event: &leapmuxv1.WatchEventsResponse_UpdateAck{UpdateAck: &leapmuxv1.WatchUpdateAck{UpdateId: 1}},
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return payload
 }
 

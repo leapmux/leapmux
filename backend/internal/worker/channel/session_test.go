@@ -1255,7 +1255,7 @@ func TestMultipleChannels(t *testing.T) {
 
 	// Wait for both async handlers to complete.
 	msgs := sender.waitForMessages(msgsBefore + 2)
-	require.Equal(t, msgsBefore+2, len(msgs))
+	require.Len(t, msgs, msgsBefore+2)
 
 	// Responses may arrive in either order due to async dispatch.
 	// Collect both and match by channel.
@@ -1401,7 +1401,7 @@ func TestSendEncrypted_ExactBoundary(t *testing.T) {
 
 	// Payload that fits in exactly 1 chunk.
 	exactPayloadSize := findPayloadSize(contracts.MaxPlaintextPerChunk)
-	require.Greater(t, exactPayloadSize, 0)
+	require.Positive(t, exactPayloadSize)
 
 	dispatcher.Handle("exact", Registration{}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, s ResponseWriter) {
 		_ = s.SendResponse(channelwire.NewPayloadResponse(make([]byte, exactPayloadSize)))
@@ -1413,7 +1413,7 @@ func TestSendEncrypted_ExactBoundary(t *testing.T) {
 
 	// Should fit in 1 chunk.
 	msgs := sender.waitForMessages(msgsBefore + 1)
-	assert.Equal(t, msgsBefore+1, len(msgs))
+	assert.Len(t, msgs, msgsBefore+1)
 	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
 	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, chMsg.GetFlags())
 
@@ -1428,7 +1428,7 @@ func TestSendEncrypted_ExactBoundary(t *testing.T) {
 
 	// Should produce exactly 2 chunks.
 	msgs = sender.waitForMessages(msgsBefore + 2)
-	assert.Equal(t, msgsBefore+2, len(msgs))
+	assert.Len(t, msgs, msgsBefore+2)
 }
 
 func TestReassembly_E2E(t *testing.T) {
@@ -2209,7 +2209,7 @@ func TestChannelSenderSmallResponseOvertakesMultiChunk(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		require.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
+		assert.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
 	}()
 
 	select {
@@ -2311,7 +2311,7 @@ func TestChannelSenderConcurrentMultiChunkNeverOverlapMORERuns(t *testing.T) {
 		wg.Add(1)
 		go func(id uint64) {
 			defer wg.Done()
-			require.NoError(t, cs.sendStream(id, &leapmuxv1.InnerStreamMessage{Payload: big}))
+			assert.NoError(t, cs.sendStream(id, &leapmuxv1.InnerStreamMessage{Payload: big}))
 		}(id)
 	}
 	wg.Wait()
@@ -2579,7 +2579,7 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 			return "ack", 0, k.RekeyAck
 		case *leapmuxv1.InnerMessage_RekeyReject:
 			ms := k.RekeyReject.GetRetryAfterMs()
-			assert.Greater(t, ms, int64(0), "age-only Reject must advertise retry_after_ms")
+			assert.Positive(t, ms, "age-only Reject must advertise retry_after_ms")
 			return "reject", ms, nil
 		default:
 			t.Fatalf("unexpected kind %T", envelope.GetKind())
@@ -2883,7 +2883,7 @@ func TestHandleMessage_RekeySendHoldsFrameAcrossAck(t *testing.T) {
 	}
 	assert.Equal(t, sendNonceBefore, sess.Session.Send.Nonce(),
 		"RekeySend must not run before the frame permit is available")
-	assert.Equal(t, msgsBefore, len(sender.messages()), "Ack must not be on the wire yet")
+	assert.Len(t, sender.messages(), msgsBefore, "Ack must not be on the wire yet")
 
 	close(release)
 	select {

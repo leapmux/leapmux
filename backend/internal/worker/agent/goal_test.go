@@ -24,11 +24,11 @@ func TestGoalStatusWire_RoundTripsEveryStatus(t *testing.T) {
 func TestGoalUnknownStatusKeepsItsOwnTokenAndDormantOrdinal(t *testing.T) {
 	t.Parallel()
 	const unknown = GoalStatusUnknown
-	assert.Equal(t, GoalStatus(5), unknown)
+	assert.Equal(t, unknown, GoalStatus(5))
 	assert.Equal(t, "unknown", GoalStatusWire(unknown))
 	assert.Equal(t, unknown, GoalStatusFromWire("unknown"))
 	assert.Equal(t, leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_UNKNOWN, GoalStatusToProto(unknown))
-	assert.Equal(t, GoalStatus(6), GoalStatusDormant)
+	assert.Equal(t, GoalStatusDormant, GoalStatus(6))
 	assert.Equal(t, "dormant", GoalStatusWire(GoalStatus(6)))
 	assert.Equal(t, GoalStatus(6), GoalStatusFromWire("dormant"))
 	assert.Equal(t, unknown, (GoalUpdate{Objective: "Native objective", Status: unknown, StatusDetail: "futureState"}).Clean().Status)

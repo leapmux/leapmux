@@ -300,7 +300,7 @@ func TestPolicyResolvedOncePerRequest(t *testing.T) {
 	_ = callWrap(t, inc.wrap, "", &connect.CallInfo{}, func(context.Context, connect.Spec, connect.ServerStream) error {
 		return nil
 	})
-	assert.EqualValues(t, 1, calls, "one request resolves the policy exactly once")
+	assert.Equal(t, 1, calls, "one request resolves the policy exactly once")
 }
 
 func TestSessionRetentionCutoffPreservesMaximumDuration(t *testing.T) {

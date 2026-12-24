@@ -77,7 +77,7 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 				require.NoError(t, os.WriteFile(filepath.Join(workingDir, "actor.txt"), []byte("actor's committed work\n"), 0o600))
 				require.ErrorContains(t, svc.pushBranch(t.Context(), workingDir), "push: ")
 				expectedHead = strings.TrimSpace(run(t, workingDir, "git", "rev-parse", "HEAD"))
-				require.NotEqual(t, initial, expectedHead)
+				require.NotEqual(t, expectedHead, initial)
 				assert.Equal(t, "refs/heads/"+branch, strings.TrimSpace(run(t, repo, "git", "for-each-ref", "--contains", expectedHead, "--format=%(refname)", "refs/heads/")))
 			case "tracked change":
 				require.NoError(t, os.WriteFile(filepath.Join(workingDir, "tracked.txt"), []byte("actor's tracked edits\n"), 0o600))

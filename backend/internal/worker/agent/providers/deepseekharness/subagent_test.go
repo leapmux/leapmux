@@ -268,7 +268,7 @@ func TestIdleContinuableChildInterruptClosesPendingToolsAndResetsSpans(t *testin
 	}, childSink.TurnStates(), "continuable child turn start and end must publish SetTurnState")
 	seqs := childSink.TurnSeqs()
 	require.Len(t, seqs, 2)
-	assert.Greater(t, seqs[0], uint64(0))
+	assert.Positive(t, seqs[0])
 	assert.Greater(t, seqs[1], seqs[0])
 	require.Empty(t, childSink.ClosedSpans())
 

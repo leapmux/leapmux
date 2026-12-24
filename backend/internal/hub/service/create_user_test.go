@@ -289,7 +289,7 @@ func TestSetPendingEmailWithToken_StoresPendingForUnclaimedEmail(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, updated.Email)
 	assert.Equal(t, "free@example.com", updated.PendingEmail)
-	assert.Equal(t, verifycode.Length, len(updated.PendingEmailToken))
+	assert.Len(t, updated.PendingEmailToken, verifycode.Length)
 	assert.Zero(t, updated.PendingEmailAttempts)
 }
 

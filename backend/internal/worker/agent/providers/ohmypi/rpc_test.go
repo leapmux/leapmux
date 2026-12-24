@@ -2,7 +2,6 @@ package ohmypi
 
 import (
 	"encoding/json"
-	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,7 +45,7 @@ func TestSendCommandReturnsOmpsRefusal(t *testing.T) {
 	})
 	_, err := r.agent.sendCommand(CommandSetModel, nil, 10*time.Second)
 	var refusal *commandError
-	require.True(t, errors.As(err, &refusal))
+	require.ErrorAs(t, err, &refusal)
 	assert.Equal(t, CommandSetModel, refusal.Command)
 	assert.Equal(t, "omp set_model failed: Model not found: mock/x", err.Error())
 	assert.Equal(t, "omp abort failed", (&commandError{Command: "abort"}).Error(), "a refusal with no message still reads")
@@ -56,7 +55,7 @@ func TestSendCommandKeepsTheRefusalCode(t *testing.T) {
 	t.Parallel()
 	_, err := parseResponse(CommandPrompt, json.RawMessage(`{"type":"response","id":"x","command":"prompt","success":false,"error":"busy","code":"agent_busy"}`))
 	var refusal *commandError
-	require.True(t, errors.As(err, &refusal))
+	require.ErrorAs(t, err, &refusal)
 	assert.Equal(t, "agent_busy", refusal.Code)
 
 	_, err = parseResponse(CommandPrompt, json.RawMessage(`{`))

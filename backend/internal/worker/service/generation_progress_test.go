@@ -366,7 +366,11 @@ func TestPublisherTailAssertionReleasesItsLockOnFailure(t *testing.T) {
 	recorder := &fatalAssertionRecorder{}
 	done := make(chan struct{})
 	returned := false
-	go func() { defer close(done); requirePublisherTailCount(recorder, publisher, 1); returned = true }()
+	go func() {
+		defer close(done)
+		requirePublisherTailCount(recorder, publisher, 1) //nolint:testifylint // The fatal failure of this goroutine is the test.
+		returned = true
+	}()
 	<-done
 	acquired := publisher.mu.TryLock()
 	// Reclaim the lock even when the old assertion abandoned it.

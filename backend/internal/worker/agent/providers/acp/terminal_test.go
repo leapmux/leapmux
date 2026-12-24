@@ -259,7 +259,7 @@ func TestACPTerminal_OutputByteLimitTruncates(t *testing.T) {
 	assert.Equal(t, true, outResult["truncated"])
 	out := outResult["output"].(string)
 	assert.LessOrEqual(t, len(out), limit)
-	assert.True(t, len(out) > 0)
+	assert.Positive(t, len(out))
 
 	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
 		"sessionId":  "sess-1",

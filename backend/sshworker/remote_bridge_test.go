@@ -129,7 +129,7 @@ func TestHelperRemoteBridgeWorker(t *testing.T) {
 func helperWorkerCommand(t *testing.T, extraEnv ...string) func(dataDir, workerName, encryptionMode, configPath string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return func(dataDir, _, _, _ string) *exec.Cmd {
 		cmd := exec.Command(exe, "-test.run=^TestHelperRemoteBridgeWorker$")
 		env := append(os.Environ(), "LEAPMUX_TEST_BRIDGE_HELPER_DIR="+dataDir)
@@ -489,7 +489,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		require.NoError(t, <-ephemDone)
 
 		_, statEphem := os.Stat(ephemDir)
-		assert.True(t, errors.Is(statEphem, os.ErrNotExist), "ephemeral/<run-id> must be removed on disconnect")
+		assert.ErrorIs(t, statEphem, os.ErrNotExist, "ephemeral/<run-id> must be removed on disconnect")
 		_, statPersistent := os.Stat(wcfg.StatePath())
 		assert.NoError(t, statPersistent, "persistent hubs/<hub_key>/credentials.json must stay untouched")
 	})
@@ -976,7 +976,7 @@ func TestRemoteBridgeTeardownClosesStalledLocalUnixPeers(t *testing.T) {
 		clientMux.Wait()
 
 		_, statErr := os.Stat(ephemDir)
-		assert.True(t, errors.Is(statErr, os.ErrNotExist), "ephemeral dir must be removed after closing stalled Unix peer")
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "ephemeral dir must be removed after closing stalled Unix peer")
 	})
 
 	t.Run("setup error cancels muxCtx and closes active Unix peers before acceptWG.Wait", func(t *testing.T) {
@@ -1103,7 +1103,7 @@ func TestRemoteBridgeEphemeralCleansUpOnEarlySetupErrors(t *testing.T) {
 		require.ErrorContains(t, runErr, "registration boom")
 
 		_, statErr := os.Stat(ephemDir)
-		assert.True(t, errors.Is(statErr, os.ErrNotExist), "ephemeral dir must be removed when registration fails")
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "ephemeral dir must be removed when registration fails")
 	})
 
 	t.Run("stops timed-out detached worker and removes ephemeral dir when startup observe times out", func(t *testing.T) {
@@ -1153,7 +1153,7 @@ func TestRemoteBridgeEphemeralCleansUpOnEarlySetupErrors(t *testing.T) {
 		assert.Contains(t, runErr.Error(), "timed out waiting")
 
 		_, statErr := os.Stat(ephemDir)
-		assert.True(t, errors.Is(statErr, os.ErrNotExist), "ephemeral dir must be removed when detached worker startup times out")
+		assert.ErrorIs(t, statErr, os.ErrNotExist, "ephemeral dir must be removed when detached worker startup times out")
 	})
 }
 

@@ -18,6 +18,7 @@ linters:
     - gosec
     - bidichk
     - nolintlint
+    - testifylint
     # These find nothing today. Each one reports code that never works as written.
     - asasalint
     - durationcheck
@@ -54,6 +55,20 @@ linters:
         - G502
         - G503
         - G505
+    testifylint:
+      enable-all: true
+      disable:
+        # `assert` lets a test report every wrong value and not only the first one.
+        - require-error
+        # Reports two calls that must return the same value, such as `<-frames, <-frames`.
+        - useless-assert
+        # `assert.Empty` also passes for a JSON field that is absent, and `Equal(t, "", v)` does not.
+        - empty
+        # `assert.True(t, a == b)` proves that two pointers are the same object. `Equal` accepts a copy.
+        - compares
+        # The exact value is the point of these tests: a rate, a ratio, or a fixed JSON text.
+        - float-compare
+        - encoded-compare
     nolintlint:
       require-explanation: true
       require-specific: true

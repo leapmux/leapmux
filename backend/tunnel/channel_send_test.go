@@ -390,7 +390,7 @@ func TestChannelPendingEmptyAfterWritesAndAcks(t *testing.T) {
 		require.NoError(t, err)
 	}
 	ch.mu.Lock()
-	require.Equal(t, n, len(ch.pending), "each Write registers one pending ack handler")
+	require.Len(t, ch.pending, n, "each Write registers one pending ack handler")
 	ids := make([]uint64, 0, n)
 	for id := range ch.pending {
 		ids = append(ids, id)
@@ -443,7 +443,7 @@ func TestStreamFramesSelectTheirActionOnTheWire(t *testing.T) {
 			assert.Equal(t, uint64(7), frame.correlationID, "the frame addresses the open stream")
 			request := decodeAction(t, frame)
 			require.IsType(t, &leapmuxv1.InnerStreamRequest_Payload{}, request.GetAction())
-			assert.Equal(t, len(payload), len(request.GetPayload()))
+			assert.Len(t, request.GetPayload(), len(payload))
 		})
 	}
 

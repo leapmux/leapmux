@@ -50,7 +50,7 @@ func testAgentWithCancel(t *testing.T, clock quartz.Clock) (*Agent, *agenttest.S
 func feed(t *testing.T, a *Agent, method string, params any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	a.HandleOutput(raw)
 	return raw
 }
@@ -994,7 +994,7 @@ func TestMuseTurnTwoInterruptAndIdleInterruptCloseTurnOneToolsAndSuppressLateRev
 			},
 		})
 		assert.Equal(t, msgsBefore, sink.MessageCount(), "late revisions must not persist duplicate closing rows")
-		assert.Equal(t, progressBefore, len(sink.ProgressUpdates()), "late deltas must not revive progress")
+		assert.Len(t, sink.ProgressUpdates(), progressBefore, "late deltas must not revive progress")
 		bgRow, found = sink.BackgroundTask(bgKey)
 		require.True(t, found)
 		assert.Equal(t, bgtask.StatusSucceeded, bgRow.Status, "late completed revision must still close background tool bgtask row via observeChildOrTask")
@@ -1078,9 +1078,9 @@ func TestMuseTurnTwoInterruptAndIdleInterruptCloseTurnOneToolsAndSuppressLateRev
 
 		require.NoError(t, a.Interrupt(agent.StopContext{}))
 		assert.Empty(t, sink.ClosedSpans())
-		assert.Equal(t, lifecycleBefore, len(sink.TurnLifecycle()))
+		assert.Len(t, sink.TurnLifecycle(), lifecycleBefore)
 		assert.NotContains(t, sink.TurnLifecycle(), "reset_spans")
-		assert.Equal(t, progressBefore, len(sink.ProgressUpdates()))
+		assert.Len(t, sink.ProgressUpdates(), progressBefore)
 		assert.NotContains(t, sink.ProgressUpdates(), agent.ResetProgress())
 		assert.Equal(t, msgsBefore, sink.MessageCount())
 	})

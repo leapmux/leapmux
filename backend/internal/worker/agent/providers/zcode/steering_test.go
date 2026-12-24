@@ -44,8 +44,8 @@ func zcodeSentCommands(t *testing.T, stdin *zcodeRecordedStdin) []zcodeTestComma
 			continue
 		}
 		var command zcodeTestCommand
-		require.NoError(t, json.Unmarshal(req.Params, &command))
-		require.NoError(t, json.Unmarshal(req.ID, &command.ID))
+		assert.NoError(t, json.Unmarshal(req.Params, &command))
+		assert.NoError(t, json.Unmarshal(req.ID, &command.ID))
 		commands = append(commands, command)
 	}
 	return commands

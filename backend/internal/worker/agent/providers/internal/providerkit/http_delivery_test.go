@@ -1,7 +1,6 @@
 package providerkit
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,5 +23,5 @@ func TestClassifyHTTPDeliveryError(t *testing.T) {
 	require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 	assert.ErrorIs(t, err, io.EOF)
 	assert.Contains(t, err.Error(), "approval")
-	assert.False(t, errors.Is(err, refusal))
+	assert.NotErrorIs(t, err, refusal)
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 
@@ -74,7 +73,7 @@ func TestSaveConfigAtomicAndPrivateDirPerms(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	for _, entry := range entries {
-		assert.False(t, strings.Contains(entry.Name(), ".tmp"),
+		assert.NotContains(t, entry.Name(), ".tmp",
 			"atomic SaveConfig must leave zero temporary files behind: found %q", entry.Name())
 	}
 

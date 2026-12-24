@@ -81,11 +81,13 @@ func TestMuxRoundTripAndConcurrency(t *testing.T) {
 			defer wg.Done()
 			payload := make([]byte, payloadSize)
 			_, err := rand.Read(payload)
-			require.NoError(t, err)
+			assert.NoError(t, err)
 
 			ctx := testutil.DeadlineContext(t)
 			conn, err := client.Open(ctx)
-			require.NoError(t, err)
+			if !assert.NoError(t, err) {
+				return
+			}
 			defer func() { _ = conn.Close() }()
 
 			writeErr := make(chan error, 1)
@@ -98,8 +100,8 @@ func TestMuxRoundTripAndConcurrency(t *testing.T) {
 			}()
 
 			got, err := io.ReadAll(conn)
-			require.NoError(t, err)
-			require.NoError(t, <-writeErr)
+			assert.NoError(t, err)
+			assert.NoError(t, <-writeErr)
 			assert.Equal(t, payload, got)
 		}()
 	}

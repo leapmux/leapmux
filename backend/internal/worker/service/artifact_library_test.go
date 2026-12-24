@@ -924,7 +924,7 @@ func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
 		UserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID, TabID: pendingTabID,
 	})
 	require.NoError(t, err)
-	assert.EqualValues(t, creationPending, pendingRow.State)
+	assert.Equal(t, creationPending, pendingRow.State)
 
 	// The rejected close must leave the payload row intact.
 	storedType, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), tabID)

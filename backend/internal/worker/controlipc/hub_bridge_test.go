@@ -571,7 +571,7 @@ func TestHubEventStreamer_PropagatesUnclassifiedCloseAndCallbackErrors(t *testin
 		assert.Equal(t, "hub internal failure", closeErr.Reason)
 
 		var connectErr *connect.Error
-		assert.False(t, errors.As(err, &connectErr), "unclassified WebSocket close must not be wrapped as a Connect error")
+		assert.NotErrorAs(t, err, &connectErr, "unclassified WebSocket close must not be wrapped as a Connect error")
 	})
 
 	t.Run("onPayload sentinel error returns unchanged without mapping to nil or Connect", func(t *testing.T) {
@@ -589,6 +589,6 @@ func TestHubEventStreamer_PropagatesUnclassifiedCloseAndCallbackErrors(t *testin
 		require.ErrorIs(t, err, sentinelErr)
 
 		var connectErr *connect.Error
-		assert.False(t, errors.As(err, &connectErr), "onPayload error must not be mapped to a Connect error")
+		assert.NotErrorAs(t, err, &connectErr, "onPayload error must not be mapped to a Connect error")
 	})
 }

@@ -277,7 +277,7 @@ func TestFormatPickBlockConformanceCorpus(t *testing.T) {
 
 			block := formatPickBlock(tc.TabID, pick)
 			firstNL := strings.IndexByte(block, '\n')
-			require.Greater(t, firstNL, 0)
+			require.Positive(t, firstNL)
 			openLine := block[:firstNL]
 			require.True(t, strings.HasSuffix(openLine, contracts.BrowserPickFenceInfo), "open line %q", openLine)
 			fence := strings.TrimSuffix(openLine, contracts.BrowserPickFenceInfo)
@@ -287,7 +287,7 @@ func TestFormatPickBlockConformanceCorpus(t *testing.T) {
 			rest := block[firstNL+1:]
 			content, instruction, closed := strings.Cut(rest, "\n"+fence+"\n")
 			require.True(t, closed, "closing fence must match opening fence %q", fence)
-			assert.Equal(t, max(3, longestBacktickRun(content)+1), len(fence), "fence outgrows any inner backtick run")
+			assert.Len(t, fence, max(3, longestBacktickRun(content)+1), "fence outgrows any inner backtick run")
 			assert.True(t, strings.HasPrefix(instruction, contracts.BrowserPickInstructionPrefix), "instruction %q", instruction)
 
 			want := tc.ExpectedParsed

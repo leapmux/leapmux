@@ -320,7 +320,7 @@ func TestStripHubHintError_UnwrapsDirectAndWrappedHubHints(t *testing.T) {
 	cause := connect.NewError(connect.CodeUnauthenticated, "rejected")
 	hinted := &hubHintError{cause: cause, hints: []string{"generic login hint"}}
 
-	assert.Nil(t, stripHubHintError(nil))
+	assert.NoError(t, stripHubHintError(nil))
 	assert.Same(t, cause, stripHubHintError(cause))
 	assert.Same(t, cause, stripHubHintError(hinted))
 

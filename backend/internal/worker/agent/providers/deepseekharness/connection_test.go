@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,7 +50,9 @@ func TestAuthenticateNativeUsesHostBoundCookie(t *testing.T) {
 		assert.Equal(t, testToken, r.URL.Query().Get("token"))
 		assert.Equal(t, "/", r.URL.Path)
 		u, err := url.Parse(server.URL)
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return
+		}
 		digest := sha256.Sum256([]byte(u.Host))
 		http.SetCookie(w, &http.Cookie{Name: "dsh-auth-" + base64.RawURLEncoding.EncodeToString(digest[:]), Value: "private-session", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 100})
 		w.Header().Set("Location", "./")
@@ -102,7 +103,7 @@ func TestAuthenticateNativeRefusesInvalidCookieAndRedirect(t *testing.T) {
 			endpoint, err := authenticateNative(context.Background(), server.URL+"/?token="+testToken)
 			require.Error(t, err)
 			assert.Nil(t, endpoint)
-			assert.False(t, strings.Contains(err.Error(), testToken))
+			assert.NotContains(t, err.Error(), testToken)
 		})
 	}
 }

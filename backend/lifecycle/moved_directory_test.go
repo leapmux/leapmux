@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -143,7 +142,7 @@ func TestUnlockedReadersAcceptAMovedDirectory(t *testing.T) {
 	assert.Nil(t, status.Attempt.ID, "the attempt of the old path is not this instance's")
 
 	spec, err := ReadServiceSpecOf(pathsFor(mustCanonical(t, t.TempDir())))
-	require.True(t, errors.Is(err, os.ErrNotExist), "a missing specification still reads as absent")
+	require.ErrorIs(t, err, os.ErrNotExist, "a missing specification still reads as absent")
 	assert.Empty(t, spec.DataDirectory)
 }
 

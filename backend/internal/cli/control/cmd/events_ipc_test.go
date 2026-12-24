@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -666,8 +665,8 @@ func TestEventsOverIPC_PrintsTextLines(t *testing.T) {
 		LastSettleToolUses:     &three,
 	}))
 	stamp := `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(Z|[+-]\d{2}:\d{2})`
-	assert.Regexp(t, regexp.MustCompile(`^`+stamp+` agent\.activity workspace=workspac tab=agent-ta worker=worker-A working$`), receive(t, ctx, run.out.lines))
-	assert.Regexp(t, regexp.MustCompile(`^`+stamp+` agent\.activity workspace=workspac tab=agent-ta worker=worker-A idle \(3 tool calls\)$`), receive(t, ctx, run.out.lines))
+	assert.Regexp(t, `^`+stamp+` agent\.activity workspace=workspac tab=agent-ta worker=worker-A working$`, receive(t, ctx, run.out.lines))
+	assert.Regexp(t, `^`+stamp+` agent\.activity workspace=workspac tab=agent-ta worker=worker-A idle \(3 tool calls\)$`, receive(t, ctx, run.out.lines))
 	assert.Equal(t, cli.ExitOK, receive(t, ctx, run.code))
 	select {
 	case line := <-run.out.lines:

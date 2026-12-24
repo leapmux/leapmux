@@ -85,7 +85,7 @@ func TestZCodeSharedCalls_TheTimeoutLimitsTheCall(t *testing.T) {
 			<-ctx.Done()
 			return 0, ctx.Err()
 		})
-		require.True(t, errors.Is(err, context.DeadlineExceeded), "the error is %v", err)
+		require.ErrorIs(t, err, context.DeadlineExceeded, "the error is %v", err)
 	})
 }
 

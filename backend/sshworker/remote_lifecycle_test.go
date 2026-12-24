@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,7 +38,7 @@ func TestRemoteLifecycle(t *testing.T) {
 		require.ErrorIs(t, checkPromotionSelection(env, dir), ErrWorkerPaused)
 		require.ErrorIs(t, wakeOrSpawnDetachedWorker(t.Context(), env, dir, lifecycle.PathsOf(dir), RemoteBridgeOptions{}), ErrWorkerPaused)
 		require.NoFileExists(t, lifecycle.PathsOf(dir).RuntimeRecord)
-		require.True(t, errors.Is(controlEventError(BridgeControlEvent{ErrorCode: classifyBridgeError(ErrWorkerPaused, BridgeErrorInvalidRequest)}), ErrWorkerPaused))
+		require.ErrorIs(t, controlEventError(BridgeControlEvent{ErrorCode: classifyBridgeError(ErrWorkerPaused, BridgeErrorInvalidRequest)}), ErrWorkerPaused)
 	}
 	require.Error(t, clearPause(dir, "other", ""))
 	require.NoError(t, clearPause(dir, "current", marker.AttemptID))

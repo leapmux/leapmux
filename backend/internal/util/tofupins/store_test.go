@@ -525,7 +525,7 @@ func TestStore_ResolveFirstContactAlwaysWritesEvenWithThrottle(t *testing.T) {
 	// File must exist after first contact even under heavy throttle.
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Greater(t, info.Size(), int64(0))
+	assert.Positive(t, info.Size())
 }
 
 func TestStore_CommitRefusesWhenTheMatchingPinIsRemovedDuringTheHeldOpen(t *testing.T) {

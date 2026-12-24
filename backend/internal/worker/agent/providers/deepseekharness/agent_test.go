@@ -402,7 +402,7 @@ func TestNativeModelErrorKeepsTheRemoteConnectionAndWaitsForTheDurableTurnEnd(t 
 	frame := []byte(`{"type":"item","streamId":"events","value":{"type":"emit","event":"api-session/error","args":["native-root","The native model request failed."]}}`)
 	require.NoError(t, a.handleFrame(frame), "a native model error does not break its healthy Remote transport")
 	assert.True(t, a.active, "the model error must not release the queue before its durable turn end")
-	assert.Nil(t, a.streamFailure)
+	assert.NoError(t, a.streamFailure)
 	assert.Empty(t, sink.TurnActiveCalls)
 	require.NoError(t, a.handleFrame([]byte(`{"type":"item","streamId":"root","value":{"type":"event","event":{"type":"turn/end","seq":17,"time":1000,"data":{"turn":1,"reason":{"kind":"error","error":{"message":"The native model request failed.","code":"HTTP_400","status":400}}}}}}`)))
 	assert.False(t, a.active)
@@ -595,8 +595,8 @@ func TestDeepSeekIdleInterruptStopAndStreamFailureCloseToolsAndWorkflows(t *test
 
 		require.NoError(t, a.Wait())
 
-		assert.Equal(t, lifecycleAfterStop, len(sink.TurnLifecycle()), "Wait after Stop must not duplicate teardown lifecycle events")
-		assert.Equal(t, progressAfterStop, len(sink.ProgressUpdates()), "Wait after Stop must not duplicate progress resets")
+		assert.Len(t, sink.TurnLifecycle(), lifecycleAfterStop, "Wait after Stop must not duplicate teardown lifecycle events")
+		assert.Len(t, sink.ProgressUpdates(), progressAfterStop, "Wait after Stop must not duplicate progress resets")
 		assert.Equal(t, messagesAfterStop, sink.MessageCount())
 		assert.False(t, a.active)
 		assert.Contains(t, sink.TurnLifecycle(), "turn_active:false")

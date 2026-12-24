@@ -507,7 +507,7 @@ func TestIPCTunnelOpenError_KeepsOnlyARefusalOfTheWorker(t *testing.T) {
 
 	local := ipcTunnelOpenError(connect.NewError(connect.CodeInvalidArgument, "unmarshal message: bad"))
 	var localRefusal *channelwire.RPCError
-	assert.False(t, errors.As(local, &localRefusal), "a failure on this side is no refusal of the Worker")
+	assert.NotErrorAs(t, local, &localRefusal, "a failure on this side is no refusal of the Worker")
 	var coded *codedRPCError
 	require.ErrorAs(t, local, &coded)
 	assert.Equal(t, stageChannelOpenFailed, coded.Code)

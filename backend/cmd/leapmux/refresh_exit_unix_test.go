@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -145,7 +144,7 @@ func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
 
 	// The hang-up still takes effect, after the write.
 	var exitErr *exec.ExitError
-	require.True(t, errors.As(waitErr, &exitErr), "the command must end by the signal, got: %v\nstderr: %s", waitErr, stderr.String())
+	require.ErrorAs(t, waitErr, &exitErr, "the command must end by the signal, got: %v\nstderr: %s", waitErr, stderr.String())
 	status, ok := exitErr.Sys().(syscall.WaitStatus)
 	require.True(t, ok)
 	require.True(t, status.Signaled(), "the command exited with code %d before SIGHUP ended it\nstderr: %s", status.ExitStatus(), stderr.String())

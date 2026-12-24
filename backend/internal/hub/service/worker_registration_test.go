@@ -318,7 +318,7 @@ func testAttemptID(t *testing.T) string {
 	t.Helper()
 	var buf [16]byte
 	_, err := rand.Read(buf[:])
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return hex.EncodeToString(buf[:])
 }
 
@@ -771,7 +771,7 @@ func TestEmailRegistrationInstructions_SendsToVerifiedAddress(t *testing.T) {
 	last := env.mailer.last()
 	require.NotNil(t, last)
 	assert.Equal(t, "admin@example.com", last.To)
-	assert.True(t, strings.Contains(last.Body, cmd), "email body should contain the rendered command")
+	assert.Contains(t, last.Body, cmd, "email body should contain the rendered command")
 }
 
 // The Hub sends the text in its own name, so a stolen session must not be able to send a

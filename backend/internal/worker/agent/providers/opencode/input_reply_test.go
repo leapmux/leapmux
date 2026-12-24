@@ -314,7 +314,7 @@ func TestOpenCodeSteerInputReturnsEmptyReceiptAndAllowsEmptyAttemptID(t *testing
 	require.NoError(t, err)
 	assert.Zero(t, controlReplyReceipt)
 	assert.Len(t, submitted, 4)
-	assert.Equal(t, beforeReplies, len(a.root.pendingInputReplies()), "empty-AttemptID steer must not be tracked in replyInputs")
+	assert.Len(t, a.root.pendingInputReplies(), beforeReplies, "empty-AttemptID steer must not be tracked in replyInputs")
 }
 
 func TestOpenCodeInputReplyRetiresOnShutdownIdleRestoreAndMissingEnding(t *testing.T) {

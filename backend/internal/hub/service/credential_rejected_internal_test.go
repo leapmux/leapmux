@@ -144,8 +144,8 @@ func TestIssueAPIToken_PreservesTheScopeParserCause(t *testing.T) {
 	require.ErrorAs(t, err, &rpcErr)
 	assert.Equal(t, `app corrupt-app carries an unreadable scope ceiling: unknown scope "unknown:scope"`, rpcErr.Message())
 	formatted := errors.Unwrap(rpcErr)
-	require.NotNil(t, formatted)
+	require.Error(t, formatted)
 	parsed := errors.Unwrap(formatted)
-	require.NotNil(t, parsed)
+	require.Error(t, parsed)
 	assert.EqualError(t, parsed, `unknown scope "unknown:scope"`)
 }

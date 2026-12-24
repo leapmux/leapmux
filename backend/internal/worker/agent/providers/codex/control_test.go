@@ -2,7 +2,6 @@ package codex
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -385,7 +384,7 @@ func TestCodexApproveAutoReviewDenialStatesACodexRefusal(t *testing.T) {
 	err := a.ApproveAutoReviewDenial([]json.RawMessage{json.RawMessage(codexDeniedReviewLine)}, "review-1")
 	require.Error(t, err)
 	var refusal *providerkit.JSONRPCResponseError
-	assert.True(t, errors.As(err, &refusal), "the Codex refusal stays readable: %v", err)
+	assert.ErrorAs(t, err, &refusal, "the Codex refusal stays readable: %v", err)
 	assert.Contains(t, err.Error(), "direct input is not allowed")
 }
 

@@ -219,7 +219,7 @@ func TestExtractPlanTitleCapsBytes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := ExtractPlanTitle(tt.content)
-			assert.Equal(t, tt.wantBytes, len(got), "byte length")
+			assert.Len(t, got, tt.wantBytes, "byte length")
 			assert.Equal(t, tt.wantRunes, utf8.RuneCountInString(got), "rune count")
 			assert.True(t, utf8.ValidString(got), "the cut must land on a rune boundary")
 		})
@@ -254,7 +254,7 @@ func TestExtractPlanTitleKeepsTheWholeBudgetBehindAPrefix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := ExtractPlanTitle(tc.content)
-			assert.Equal(t, tc.wantBytes, len(got), "byte length")
+			assert.Len(t, got, tc.wantBytes, "byte length")
 			assert.Equal(t, tc.wantRunes, utf8.RuneCountInString(got), "rune count")
 			assert.NotContains(t, got, "Plan", "the prefix must be gone")
 			assert.NotContains(t, got, "Design", "the prefix must be gone")

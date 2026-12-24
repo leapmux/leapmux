@@ -573,7 +573,7 @@ func TestFinalizeStartupCauseKeepsEarlierFailuresAfterActualCleanup(t *testing.T
 		}
 		reported := process.FormatStartupError("initialize", cause)
 		assert.ErrorIs(t, reported, cause)
-		assert.False(t, errors.As(reported, &exit), "the cleanup-generated status must stay out of the startup error")
+		assert.NotErrorAs(t, reported, &exit, "the cleanup-generated status must stay out of the startup error")
 	}
 }
 

@@ -122,7 +122,11 @@ func TestRootSessionSetterSerializesRootSinkSourceAllocation(t *testing.T) {
 		t.Fatal("the root setter did not reach its held database write")
 	}
 	replacementFinished := make(chan agent.ProviderServices, 1)
-	go func() { replacementFinished <- newTestRootOutputSink(t, svc.Output, root.agentID, root.agentProvider) }()
+	go func() {
+		replacement, err := svc.Output.NewRootSink(root.agentID, root.agentProvider)
+		assert.NoError(t, err)
+		replacementFinished <- replacement
+	}()
 	mutation := svc.Output.transcriptMutationMutex(root.agentID)
 	testutil.RequireEventually(t, func() bool { return mutation.writerAdmissions.Load() == 2 })
 	readCrossed := false

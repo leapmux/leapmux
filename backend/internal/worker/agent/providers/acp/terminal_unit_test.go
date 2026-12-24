@@ -229,7 +229,7 @@ func TestMergeACPTerminalEnv_AllGOOS(t *testing.T) {
 	})
 	// PinEnv drops overridden keys then appends assignments.
 	assert.Equal(t, []string{"PATH=/bin", "BAR=2", "FOO=9", "BAZ=z"}, out)
-	assert.Equal(t, base, []string{"PATH=/bin", "FOO=1", "BAR=2"}, "base must not be mutated")
+	assert.Equal(t, []string{"PATH=/bin", "FOO=1", "BAR=2"}, base, "base must not be mutated")
 
 	same := mergeACPTerminalEnv(base, nil)
 	assert.Equal(t, base, same)

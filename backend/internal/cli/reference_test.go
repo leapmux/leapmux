@@ -362,8 +362,8 @@ func TestWriteReferenceForGroups_CommonMinHelpLenAndMixedOwnAndCommon(t *testing
 	const userHelp58 = "A username, id:<id>, username:<name>, or a user ID prefix."
 	const shortHelp44 = "Exactly forty-four characters stay inline!!."
 	const workspaceFlagHelp = "Narrow target lookup to this workspace (id, prefix, or self)"
-	require.Equal(t, 58, len(userHelp58))
-	require.Equal(t, 44, len(shortHelp44))
+	require.Len(t, userHelp58, 58)
+	require.Len(t, shortHelp44, 44)
 
 	noop := func(*Invocation) (any, error) { return nil, nil }
 	addCommonFlag := func(fs *pflag.FlagSet) {

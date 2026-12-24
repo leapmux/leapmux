@@ -55,9 +55,11 @@ func TestNotificationProviderPreparationPermitsReentry(t *testing.T) {
 			provider.reenter = func() {
 				go func() {
 					if operation == "publisher replacement" {
-						replacement := newTestRootOutputSink(t, svc.Output, ownerID, providerID)
-						replacement.SetTurnState(agent.TurnState{Active: true}, 1)
-						nestedFinished <- nil
+						replacement, err := svc.Output.NewRootSink(ownerID, providerID)
+						if err == nil {
+							replacement.SetTurnState(agent.TurnState{Active: true}, 1)
+						}
+						nestedFinished <- err
 						return
 					}
 					_, nestedErr := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,

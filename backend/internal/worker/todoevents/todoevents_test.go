@@ -161,8 +161,8 @@ func TestMergeAndSnapshotCarryTheirRowsApart(t *testing.T) {
 // keeps both halves. Re-adding a variant before KindDetail shifts these two
 // ordinals, and this test fails.
 func TestEventKind_HasNoVariantWithoutAProducer(t *testing.T) {
-	assert.Equal(t, EventKind(3), KindDetail)
-	assert.Equal(t, EventKind(4), KindMerge)
+	assert.Equal(t, KindDetail, EventKind(3))
+	assert.Equal(t, KindMerge, EventKind(4))
 }
 
 // --- SnapshotToProto -------------------------------------------------

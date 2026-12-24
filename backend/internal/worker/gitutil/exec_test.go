@@ -3,7 +3,6 @@ package gitutil
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,7 +139,7 @@ func TestDiffToWriterAndRunCombinedWithStdin(t *testing.T) {
 	// Failing RunCombinedWithStdin must return a *CommandError wrapping *exec.ExitError.
 	_, err = RunCombinedWithStdin(ctx, dir, strings.NewReader("empty\n"), "commit", "-F", "-")
 	var cmdErr *CommandError
-	require.True(t, errors.As(err, &cmdErr))
+	require.ErrorAs(t, err, &cmdErr)
 	var exitErr *exec.ExitError
-	assert.True(t, errors.As(err, &exitErr))
+	assert.ErrorAs(t, err, &exitErr)
 }

@@ -975,7 +975,7 @@ func TestHandleZCodeOutput_ToolInputIsCachedFromTheStreamAndConsumedByScheduled(
 	assert.Equal(t, "model_stream", *env.Payload.InputRef)
 	assert.JSONEq(t, `{"type":"tool.updated","payload":{"kind":"scheduled","toolCallId":"call-1","input":{"command":"ls -1"}}}`, string(sink.Messages()[0].SupplementalContent))
 
-	assert.Equal(t, 1, len(sink.OpenSpans()))
+	assert.Len(t, sink.OpenSpans(), 1)
 	assert.Equal(t, "Bash", sink.GetSpanType(zcodeTestSpanID(t, sink, "call-1")))
 }
 
@@ -1216,7 +1216,7 @@ func TestHandleZCodeOutput_ToolUpdated_IgnoresAnIdlessOrUnknownKind(t *testing.T
 	a.HandleOutput(zcodeEventLine(t, 4, contracts.ZCodeEventToolUpdated, `{"toolCallId":"c1"}`))
 
 	assert.Equal(t, 0, sink.MessageCount())
-	assert.Equal(t, 0, len(sink.OpenSpans()))
+	assert.Len(t, sink.OpenSpans(), 0)
 }
 
 // --- subagents ---
@@ -1257,7 +1257,7 @@ func TestHandleZCodeOutput_SubagentSpawnOpensNoSpanAndRemembersThePrompt(t *test
 		  "input":{"prompt":"investigate the flake","description":"flake hunt"}}`))
 
 	require.Equal(t, 1, sink.MessageCount())
-	assert.Equal(t, 0, len(sink.OpenSpans()),
+	assert.Len(t, sink.OpenSpans(), 0,
 		"a subagent spawn holds no rail: its output lands in a child transcript")
 	rows := sink.BackgroundTasks()
 	require.Len(t, rows, 1)
@@ -1446,7 +1446,7 @@ func TestHandleZCodeOutput_SessionUpdated_TelemetryVariantsAreIgnored(t *testing
 
 	assert.Equal(t, 0, sink.MessageCount())
 	assert.Equal(t, 0, sink.NotificationCount())
-	assert.Equal(t, 0, len(sink.BackgroundTasks()))
+	assert.Len(t, sink.BackgroundTasks(), 0)
 }
 
 // --- goal lifecycle (session.updated) ---
@@ -2792,7 +2792,7 @@ func TestHandleZCodeOutput_BackgroundTaskWithoutAnIDIsIgnored(t *testing.T) {
 	// No taskId, so the shape reads as telemetry rather than as a task.
 	a.HandleOutput(zcodeEventLine(t, 1, contracts.ZCodeEventSessionUpdated, `{"taskKind":"bash","status":"running"}`))
 
-	assert.Equal(t, 0, len(sink.BackgroundTasks()))
+	assert.Len(t, sink.BackgroundTasks(), 0)
 }
 
 // --- permission.resolved ---
@@ -2905,7 +2905,7 @@ func TestHandleZCodeOutput_IgnoredEventTypesProduceNothing(t *testing.T) {
 
 	assert.Equal(t, 0, sink.MessageCount())
 	assert.Equal(t, 0, sink.NotificationCount())
-	assert.Equal(t, 0, len(sink.BackgroundTasks()))
+	assert.Len(t, sink.BackgroundTasks(), 0)
 }
 
 // An unknown event remains available in the current session's transcript.

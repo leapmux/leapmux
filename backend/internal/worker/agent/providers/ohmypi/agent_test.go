@@ -2,7 +2,6 @@ package ohmypi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -134,7 +133,7 @@ func TestSendInputReturnsARefusal(t *testing.T) {
 	err := agenttest.SendInput(r.agent, "hello", nil)
 	require.Error(t, err)
 	var refused *commandError
-	require.True(t, errors.As(err, &refused))
+	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, "No models available.", refused.Message)
 	active, _ := r.sink.LastTurnActive()
 	assert.False(t, active, "a refused prompt releases its arm")

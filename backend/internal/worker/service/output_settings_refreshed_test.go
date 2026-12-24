@@ -903,14 +903,17 @@ func replaceSettingsSource(t *testing.T, svc *Service) agent.ProviderServices {
 	t.Helper()
 	svc.Agents.StopAndWaitAgent("agent-1")
 	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
-	sink := newTestRootOutputSink(t, svc.Output, "agent-1", provider)
+	sink, err := svc.Output.NewRootSink("agent-1", provider)
+	if !assert.NoError(t, err) {
+		return nil
+	}
 	options := map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"}
-	require.NoError(t, svc.Queries.SetAgentOptions(t.Context(), db.SetAgentOptionsParams{ID: "agent-1", Options: marshalOptions(options)}))
+	assert.NoError(t, svc.Queries.SetAgentOptions(t.Context(), db.SetAgentOptionsParams{ID: "agent-1", Options: marshalOptions(options)}))
 	starter := &switchingStarter{models: fixtureModels()}
-	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
+	_, err = svc.Agents.StartAgentWith(t.Context(), agent.Options{
 		AgentID: "agent-1", AgentProvider: provider, WorkingDir: t.TempDir(), Options: options,
 	}, sink, starter.start)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return sink
 }
 

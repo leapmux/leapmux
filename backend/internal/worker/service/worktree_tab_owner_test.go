@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -80,7 +79,7 @@ func TestWorktreeTabs_FileLinksAreOwnerScoped(t *testing.T) {
 		TabID:   sharedTabID,
 		UserID:  "user-b",
 	})
-	assert.True(t, errors.Is(err, sql.ErrNoRows), "user-b's link must be gone (err=%v)", err)
+	assert.ErrorIs(t, err, sql.ErrNoRows, "user-b's link must be gone (err=%v)", err)
 
 	// user-a's file_tab row is untouched too.
 	loc, err := svc.TabPayloads.Get(ctx, "user-a", sharedTabID)

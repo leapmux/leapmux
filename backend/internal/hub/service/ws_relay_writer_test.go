@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -466,7 +465,7 @@ func TestRelayWriter_MapsSendqClosedToHubSentinel(t *testing.T) {
 	w.close()
 	err := w.enqueue(relayTestFrame(1))
 	require.ErrorIs(t, err, errRelayWriterClosed)
-	assert.False(t, errors.Is(err, sendq.ErrClosed),
+	assert.NotErrorIs(t, err, sendq.ErrClosed,
 		"enqueue must map sendq.ErrClosed to errRelayWriterClosed, not wrap it")
 }
 

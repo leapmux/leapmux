@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -273,7 +272,7 @@ func TestAuthInterceptor_NothingToRefreshDoesNotAttachRepairFailureHint(t *testi
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 
 	var he *hintedError
-	assert.False(t, errors.As(err, &he), "errNothingToRefresh must return the hub error directly without a repair-failed hint")
+	assert.NotErrorAs(t, err, &he, "errNothingToRefresh must return the hub error directly without a repair-failed hint")
 	classified := cli.FromError(err)
 	assert.NotContains(t, strings.Join(classified.Hints, "\n"), "automatic session repair failed")
 }

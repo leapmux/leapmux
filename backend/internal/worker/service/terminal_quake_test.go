@@ -42,11 +42,13 @@ func openQuakeTerminal(t *testing.T, svc *Service, d testRPCDispatcher, workingD
 		Cols:       200,
 		Rows:       24,
 	}, w)
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
+	if !assert.Empty(t, w.errors) || !assert.Len(t, w.responses, 1) {
+		return "", ""
+	}
 	var resp leapmuxv1.OpenTerminalResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-	require.NotEmpty(t, resp.GetTerminalId())
+	if !assert.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp)) || !assert.NotEmpty(t, resp.GetTerminalId()) {
+		return "", ""
+	}
 	testutil.RegisterTerminalCleanup(t, svc.Terminals, resp.GetTerminalId())
 	return resp.GetTerminalId(), resp.GetTitle()
 }

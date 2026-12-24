@@ -1,7 +1,6 @@
 package authintegration_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -198,7 +197,7 @@ func TestRequireElevationForDurableAuthority_CredentialClasses(t *testing.T) {
 		err := auth.RequireElevationForDurableAuthority(user, now)
 		require.Error(t, err, name)
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), name)
-		assert.True(t, errors.Is(err, auth.ErrElevationRequired), "%s must wrap ErrElevationRequired", name)
+		assert.ErrorIs(t, err, auth.ErrElevationRequired, "%s must wrap ErrElevationRequired", name)
 	}
 
 	// Disallowed credential classes are refused WITHOUT ErrElevationRequired,
@@ -223,6 +222,6 @@ func TestRequireElevationForDurableAuthority_CredentialClasses(t *testing.T) {
 		err := auth.RequireElevationForDurableAuthority(user, now)
 		require.Error(t, err, name)
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), name)
-		assert.False(t, errors.Is(err, auth.ErrElevationRequired), "%s must not wrap ErrElevationRequired", name)
+		assert.NotErrorIs(t, err, auth.ErrElevationRequired, "%s must not wrap ErrElevationRequired", name)
 	}
 }

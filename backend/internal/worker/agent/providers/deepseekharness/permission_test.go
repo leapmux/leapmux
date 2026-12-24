@@ -40,8 +40,8 @@ func publishPermission(t *testing.T, a *Agent, id string) {
 	t.Helper()
 	request := json.RawMessage(`{"toolName":"bash","callId":"call"}`)
 	raw, err := json.Marshal(map[string]any{"type": "waterfall", "event": contracts.DeepseekHarnessControlEventApproval, "eventId": id, "agentId": "native-root", "request": request})
-	require.NoError(t, err)
-	require.NoError(t, a.publishNativeControl(contracts.DeepseekHarnessControlEventApproval, id, "native-root", request, raw))
+	assert.NoError(t, err)
+	assert.NoError(t, a.publishNativeControl(contracts.DeepseekHarnessControlEventApproval, id, "native-root", request, raw))
 }
 
 func controlAnswer(id string) []byte {

@@ -1361,7 +1361,7 @@ func TestZCodeSendMessageFastJob2CompletesBeforeSendMessageResult(t *testing.T) 
 		`{"kind":"scheduled","toolCallId":"child-tool-job2","toolName":"Read","source":"subagent","agentId":"agent_1","childSessionId":"sess_subagent_agent_1","parentToolCallId":"spawn-1","input":{"path":"a.go"}}`))
 	a.HandleOutput(zcodeEventLine(t, 10, contracts.ZCodeEventToolUpdated,
 		`{"kind":"result","toolCallId":"child-tool-job2","source":"subagent","agentId":"agent_1","childSessionId":"sess_subagent_agent_1","parentToolCallId":"spawn-1","result":{"success":true,"content":"ok"}}`))
-	assert.Equal(t, parentMessagesAfterScheduled, len(sink.Messages()), "child tool call must not leak into parent transcript")
+	assert.Len(t, sink.Messages(), parentMessagesAfterScheduled, "child tool call must not leak into parent transcript")
 	assert.Greater(t, len(sink.Child(childID).Messages()), childMessagesBefore, "child tool call must route into child transcript")
 
 	// Job 2 finishes before SendMessage result arrives.

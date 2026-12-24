@@ -1719,7 +1719,7 @@ func TestRestart_PreservesScreenBufferOffset(t *testing.T) {
 	assertShellEventually(t, func() bool { return m.IsExited(id) }, "exit")
 	preTerm, _ := m.currentTerminalLocked(id)
 	_, preTotal, _, _ := m.ScreenSnapshotSince(id, 0)
-	require.Greater(t, preTotal, int64(0), "should have written some bytes pre-restart")
+	require.Positive(t, preTotal, "should have written some bytes pre-restart")
 
 	require.NoError(t, m.RestartTerminal(context.Background(), opts, 0, func(Output) {}, nil), "RestartTerminal")
 	testutil.RegisterTerminalCleanup(t, m, id)

@@ -1011,7 +1011,7 @@ func TestSshConnect_RegistrationKeyKeepaliveMultiTickAndDeferredRevoke(t *testin
 	}
 	resCh := make(chan cmdResult, 1)
 	go func() {
-		resCh <- cmdResult{out: runControl(t, "ssh", "connect", "slow-upload-box", "--hub", h.url)}
+		resCh <- cmdResult{out: runControl(t, "ssh", "connect", "slow-upload-box", "--hub", h.url)} //nolint:testifylint // Only a setup command reaches the assertion of runTree.
 	}()
 
 	// Wait for the initial keepalive timer and EnsureSshHost entry.

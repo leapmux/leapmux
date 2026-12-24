@@ -5,7 +5,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -91,7 +90,7 @@ func TestMainKeepsALifecycleCommandInsideATab(t *testing.T) {
 	code, stdout, stderr := runMain(t, []string{"daemon", "worker", "--help"}, tabMainEnv(cli)...)
 
 	assert.Zero(t, code, "stderr: %s", stderr)
-	assert.False(t, strings.Contains(stdout, "handed-off"), "stdout: %s", stdout)
+	assert.NotContains(t, stdout, "handed-off", "stdout: %s", stdout)
 	assert.Contains(t, stdout, "leapmux daemon worker")
 	assert.Empty(t, stderr)
 }

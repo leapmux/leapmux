@@ -311,14 +311,14 @@ func TestCancelMarkersSweepReleasesPoppedBackingArray(t *testing.T) {
 	// slice is append-ordered by deadline; the sweep pops the expired prefix).
 	c.mark("conn-drop", base.Add(10*time.Millisecond))
 	c.mark("conn-keep", base.Add(time.Hour))
-	require.Equal(t, 2, len(c.expiry))
+	require.Len(t, c.expiry, 2)
 	capBefore := cap(c.expiry)
 
 	c.sweep(base.Add(time.Second))
 
 	assert.False(t, c.has("conn-drop"), "the expired marker must be swept")
 	assert.True(t, c.has("conn-keep"), "the live marker must survive")
-	assert.Equal(t, 1, len(c.expiry), "the expiry slice shrinks by the swept count")
+	assert.Len(t, c.expiry, 1, "the expiry slice shrinks by the swept count")
 
 	// Every backing slot beyond the live tail must be nil, so the dead entries'
 	// pointers (and the struct + conn_id string each pins) are GC-eligible. A

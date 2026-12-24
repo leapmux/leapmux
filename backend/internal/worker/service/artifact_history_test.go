@@ -84,7 +84,7 @@ func TestArtifactHistoryUsesExclusiveCursorAndEncodedBudget(t *testing.T) {
 		require.NotEmpty(t, page.GetRevisions())
 		assert.Less(t, len(page.GetRevisions()), 100)
 		for _, revision := range page.GetRevisions() {
-			require.Greater(t, next, 0)
+			require.Positive(t, next)
 			assert.EqualValues(t, next, revision.GetRevision().GetOrdinal())
 			assert.True(t, proto.Equal(versions[next-1].GetRevision().GetRef(), revision.GetRevision().GetRef()))
 			next--

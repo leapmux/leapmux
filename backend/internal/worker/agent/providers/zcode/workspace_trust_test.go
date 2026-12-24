@@ -95,7 +95,7 @@ func zcodeCompleteWireLine(t *testing.T, topic string, frame map[string]any) []b
 		"wireVersion": 3, "kind": zcodeWireComplete, "deliveryKind": "online", "logicalFrameId": "lf-complete",
 		"logicalFrameOrdinal": 1, "topic": topic, "subscriptionId": "sub-1", "frame": frame,
 	}})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -128,7 +128,7 @@ func zcodeFragmentWireLines(t *testing.T, logicalFrameID string, frame map[strin
 func waitZCodeRequestNumber(t *testing.T, stdin *zcodeRecordedStdin, method string, n int) zcodeSentRequest {
 	t.Helper()
 	var found zcodeSentRequest
-	require.Eventually(t, func() bool {
+	assert.Eventually(t, func() bool {
 		seen := 0
 		for _, request := range stdin.Requests(t) {
 			if request.Method != method {
@@ -149,11 +149,11 @@ func waitZCodeRequestNumber(t *testing.T, stdin *zcodeRecordedStdin, method stri
 func zcodeCommandOf(t *testing.T, request zcodeSentRequest) (zcodeCommandEnvelope, map[string]any) {
 	t.Helper()
 	var envelope zcodeCommandEnvelope
-	require.NoError(t, json.Unmarshal(request.Params, &envelope))
+	assert.NoError(t, json.Unmarshal(request.Params, &envelope))
 	var payload struct {
 		Payload map[string]any `json:"payload"`
 	}
-	require.NoError(t, json.Unmarshal(request.Params, &payload))
+	assert.NoError(t, json.Unmarshal(request.Params, &payload))
 	return envelope, payload.Payload
 }
 
@@ -162,7 +162,7 @@ func ackZCodeHookCommand(t *testing.T, a *Agent, request zcodeSentRequest, statu
 	t.Helper()
 	envelope, _ := zcodeCommandOf(t, request)
 	ack, err := json.Marshal(map[string]any{"commandId": envelope.CommandID, "status": status, "revisionAtDecision": 9})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, request), ack))
 }
 
@@ -256,7 +256,7 @@ func zcodeTrustAnswer(t *testing.T, decision string) []byte {
 		"subtype": "success", "request_id": providerkit.WorkspaceTrustRequestID("sess-1"),
 		"response": map[string]string{contracts.WorkspaceTrustFieldDecision: decision},
 	}})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return raw
 }
 
@@ -404,7 +404,7 @@ func TestZCodeResolvesTheTrustAnswer(t *testing.T) {
 			}})
 			require.NoError(t, err)
 			result := agenttest.ResolveAnswerInSession(zcodeProvider{}, payload, "sess-1", requestID, agent.ControlAnswer{Content: content})
-			require.Empty(t, result.Refusal())
+			require.NoError(t, result.Refusal())
 			var answer struct {
 				Response struct {
 					RequestID string            `json:"request_id"`

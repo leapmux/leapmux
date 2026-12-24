@@ -714,7 +714,7 @@ func TestNativeFixtureAdminPassword(t *testing.T) {
 	cmd, _, err := root.Find([]string{"recover", "create-admin"})
 	require.NoError(t, err)
 	require.False(t, cmd.Flags().Lookup("password").Value.String() == password, "stdin persisted in flag state")
-	require.False(t, strings.Contains(out.String(), password))
+	require.NotContains(t, out.String(), password)
 	require.Equal(t, cli.ExitOK, code, out.String())
 }
 

@@ -132,7 +132,7 @@ func TestRecoverySignedMessageShape(t *testing.T) {
 		digest[i] = byte(255 - i)
 	}
 	message := recoverySignedMessage(attempt, challenge, nonce, digest)
-	assert.Equal(t, len(recoveryContextPrefix)+16+16+32+32, len(message))
+	assert.Len(t, message, len(recoveryContextPrefix)+16+16+32+32)
 	assert.Equal(t, recoveryContextPrefix, string(message[:len(recoveryContextPrefix)]))
 	assert.Equal(t, nonce, message[len(recoveryContextPrefix)+32:len(recoveryContextPrefix)+32+32])
 	assert.Equal(t, digest, message[len(message)-32:])

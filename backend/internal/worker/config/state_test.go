@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -26,7 +25,7 @@ func TestSaveState_HubURLIsFirstAndNoPid(t *testing.T) {
 
 	raw, err := os.ReadFile(cfg.StatePath())
 	require.NoError(t, err)
-	assert.Regexp(t, regexp.MustCompile(`^\{\s*"hub_url"`), string(raw),
+	assert.Regexp(t, `^\{\s*"hub_url"`, string(raw),
 		"hub_url must be the first JSON key")
 	assert.NotContains(t, string(raw), `"pid"`,
 		"a credentials file states no process identifier")

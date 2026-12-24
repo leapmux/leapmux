@@ -283,7 +283,7 @@ func zcodeRequestLine(t *testing.T, id int64, method, params string) []byte {
 		"method": method,
 		"params": json.RawMessage(params),
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -1075,7 +1075,7 @@ func zcodeRuntimeHeadersCancelLine(t *testing.T, requestID, sessionID, workspace
 			"workspace": json.RawMessage(workspace),
 		},
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 

@@ -156,7 +156,7 @@ func TestRevocationCorePublishesAndFencesLeaseInOneTransaction(t *testing.T) {
 	_, err = core.AcquireHubRuntimeLease(context.Background(), AcquireHubRuntimeLeaseParams{
 		HolderID: "other", PublishLimit: 1, LeaseDuration: time.Second,
 	})
-	assert.True(t, errors.Is(err, ErrHubAlreadyRunning))
+	assert.ErrorIs(t, err, ErrHubAlreadyRunning)
 	assert.Equal(t, int64(5), conn.sequence, "lease conflict must roll back sequence allocation")
 	assert.Equal(t, int64(2), conn.pending, "lease conflict must roll back event publication")
 
@@ -189,7 +189,7 @@ func TestRevocationCoreReacquireReplacesOwnLiveRow(t *testing.T) {
 	err := core.ReacquireHubRuntimeLease(context.Background(), ReacquireHubRuntimeLeaseParams{
 		HolderID: "other", CursorSeq: 0, LeaseDuration: time.Second,
 	})
-	assert.True(t, errors.Is(err, ErrHubAlreadyRunning))
+	assert.ErrorIs(t, err, ErrHubAlreadyRunning)
 	assert.True(t, conn.leasePresent, "a rival reacquire must not delete the live row")
 	assert.Equal(t, "holder", conn.lease.HolderID, "a rival reacquire must leave the live row in place")
 }

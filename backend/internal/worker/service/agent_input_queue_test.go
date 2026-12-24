@@ -2229,8 +2229,8 @@ func TestQueueReadErrorLeavesAMissingRowPermanent(t *testing.T) {
 
 	err := queueReadError(sql.ErrNoRows)
 	var delivery *inputqueue.DeliveryError
-	assert.NotErrorIs(t, err, nil)
-	assert.False(t, errors.As(err, &delivery), "a missing row must not become a transient delivery error")
+	assert.Error(t, err)
+	assert.NotErrorAs(t, err, &delivery, "a missing row must not become a transient delivery error")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
 

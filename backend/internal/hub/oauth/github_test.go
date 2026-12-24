@@ -205,7 +205,7 @@ func TestGitHub_Exchange_PKCE(t *testing.T) {
 	for _, verifier := range []string{originalVerifier, "wrong-verifier", ""} {
 		t.Run(verifier, func(t *testing.T) {
 			tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.NoError(t, r.ParseForm())
+				assert.NoError(t, r.ParseForm())
 				w.Header().Set("Content-Type", "application/json")
 				if r.Form.Get("code_verifier") != originalVerifier {
 					w.WriteHeader(http.StatusBadRequest)

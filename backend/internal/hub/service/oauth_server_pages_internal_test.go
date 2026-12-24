@@ -402,8 +402,8 @@ func TestEveryPageSharesOneChrome(t *testing.T) {
 		// The chrome prefix now carries the shared <style> block; the suffix
 		// still closes the card, body and html the chrome opens.
 		assert.Truef(t, strings.HasPrefix(page, "<!doctype html><html><head>"), "page %q", tc.name)
-		assert.Truef(t, strings.Contains(page, oauthpage.FaviconDataURI), "page %q carries the official favicon", tc.name)
-		assert.Truef(t, strings.Contains(page, "<style>"), "page %q carries the one stylesheet", tc.name)
+		assert.Containsf(t, page, oauthpage.FaviconDataURI, "page %q carries the official favicon", tc.name)
+		assert.Containsf(t, page, "<style>", "page %q carries the one stylesheet", tc.name)
 		assert.Truef(t, strings.HasSuffix(strings.TrimSpace(page), "</main>\n</body></html>"), "page %q", tc.name)
 	}
 }

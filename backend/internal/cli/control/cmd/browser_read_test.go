@@ -310,12 +310,12 @@ func TestBrowserDownloadsSave_LeavesNoFileWhenTheCopyFails(t *testing.T) {
 				f := runControl(t, args...).requireFailure(t, tc.want)
 				assert.Contains(t, f.Message, tc.message)
 				_, err := os.Stat(out)
-				assert.True(t, errors.Is(err, os.ErrNotExist), "no chosen file: %v", err)
+				assert.ErrorIs(t, err, os.ErrNotExist, "no chosen file: %v", err)
 				entries, err := os.ReadDir(filepath.Join(repo, ".leapmux", "tmp", "browser"))
 				if err == nil {
 					assert.Empty(t, entries, "no file in the output directory")
 				} else {
-					assert.True(t, errors.Is(err, os.ErrNotExist), err)
+					assert.ErrorIs(t, err, os.ErrNotExist, err)
 				}
 				if tc.read == nil {
 					assert.Empty(t, recordedDownloadReads(t, w), "an unknown download reads nothing")
@@ -391,7 +391,7 @@ func TestPlaceBrowserStream(t *testing.T) {
 	})
 	assert.Same(t, refusal, err, "the writer's error keeps its code")
 	_, err = os.Stat(filepath.Join(filepath.Dir(first), "browser0-y.bin"))
-	assert.True(t, errors.Is(err, os.ErrNotExist), "the reserved name is released: %v", err)
+	assert.ErrorIs(t, err, os.ErrNotExist, "the reserved name is released: %v", err)
 
 	chosen := filepath.Join(t.TempDir(), "chosen.bin")
 	require.NoError(t, os.WriteFile(chosen, []byte("old"), 0o600))

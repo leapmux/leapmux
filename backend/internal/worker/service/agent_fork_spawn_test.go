@@ -57,7 +57,7 @@ func (a forkCapableTestAgent) SupportsNativeFork() bool { return a.supportsFork 
 func openAgentAs(t *testing.T, d testRPCDispatcher, caller channel.Caller, req *leapmuxv1.OpenAgentRequest) *testResponseWriter {
 	t.Helper()
 	payload, err := proto.Marshal(req)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	writer := newTestWriter()
 	dispatchTestRequest(d, context.Background(), caller, &leapmuxv1.InnerRpcRequest{
 		Method:  leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,

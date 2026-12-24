@@ -40,7 +40,7 @@ func TestIdentifiedSteerEchoCanPrecedeDispatchReturn(t *testing.T) {
 		SELECT m.agent_session_id, m.native_input_id, binding.native_turn_id
 		FROM messages m JOIN native_agent_inputs binding USING (agent_id, agent_session_id, native_input_id)
 		WHERE m.id = 'steer'`).Scan(&session, &nativeID, &turn))
-	assert.Equal(t, receipt, agent.NativeInputReceipt{SessionID: session, InputID: nativeID, TurnID: turn})
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: session, InputID: nativeID, TurnID: turn}, receipt)
 }
 
 func TestIdentifiedSteerDropCanPrecedeDispatchReturn(t *testing.T) {
@@ -280,7 +280,7 @@ func TestRowAtEchoSteerControlRepliesAcceptNativeReceiptDirectly(t *testing.T) {
 				SELECT m.agent_session_id, m.native_input_id, binding.native_turn_id
 				FROM messages m JOIN native_agent_inputs binding USING (agent_id, agent_session_id, native_input_id)
 				WHERE m.id = 'reply-1'`).Scan(&session, &nativeID, &turn))
-			assert.Equal(t, receipt, agent.NativeInputReceipt{SessionID: session, InputID: nativeID, TurnID: turn})
+			assert.Equal(t, agent.NativeInputReceipt{SessionID: session, InputID: nativeID, TurnID: turn}, receipt)
 		})
 	}
 }
@@ -403,7 +403,7 @@ func TestConfirmedNativeReceiptAcceptsNonRowAtEchoSteerAfterTurnEnd(t *testing.T
 		SELECT m.agent_session_id, m.native_input_id, binding.native_turn_id
 		FROM messages m JOIN native_agent_inputs binding USING (agent_id, agent_session_id, native_input_id)
 		WHERE m.id = 's1'`).Scan(&session, &nativeID, &turn))
-	assert.Equal(t, receipt, agent.NativeInputReceipt{SessionID: session, InputID: nativeID, TurnID: turn})
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: session, InputID: nativeID, TurnID: turn}, receipt)
 }
 
 func TestPartialNativeReceiptRequeuesNonRowAtEchoSteerAfterTurnEnd(t *testing.T) {

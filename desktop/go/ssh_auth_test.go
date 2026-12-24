@@ -164,7 +164,7 @@ func TestSshAuthRpcRoundTrip(t *testing.T) {
 	require.Empty(t, beginResp.GetError())
 	grantID := beginResp.GetBeginSshSignIn().GetGrantId()
 	require.NotEmpty(t, grantID)
-	assert.Greater(t, beginResp.GetBeginSshSignIn().GetExpiresAtMs(), int64(0))
+	assert.Positive(t, beginResp.GetBeginSshSignIn().GetExpiresAtMs())
 	assert.True(t, broker.HasValidGrant(grantID, "gw-1", "host-a",
 		&leapmuxv1.SshHostConfig{Target: "prodbox.internal", User: "alice", Port: 2222},
 		[]sshworker.SignInAction{sshworker.SignInActionConnect}))

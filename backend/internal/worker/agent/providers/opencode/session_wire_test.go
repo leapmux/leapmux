@@ -170,7 +170,7 @@ func TestOpenCodeProjectedMessagesReduceOversizedMediaPages(t *testing.T) {
 			var limits, offsets []int
 			rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 				limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
-				if !assert.NoError(t, err) || !assert.Greater(t, limit, 0) {
+				if !assert.NoError(t, err) || !assert.Positive(t, limit) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}

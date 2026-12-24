@@ -212,7 +212,7 @@ func TestIntegrationPackPagesAndBadSecondTarget(t *testing.T) {
 		}
 		require.NotEmpty(t, part.Chunk)
 	}
-	require.EqualValues(t, newSnapshot.Size, len(pack))
+	require.Len(t, pack, int(newSnapshot.Size))
 	require.Greater(t, len(pack), pageBudget)
 	req := verificationRequest(newSnapshot)
 	req.Run.Targets = []string{"first", "second"}

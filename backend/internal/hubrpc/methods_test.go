@@ -2,7 +2,6 @@ package hubrpc_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -225,7 +224,7 @@ func TestInvoke_PropagatesHubErrors(t *testing.T) {
 	err = desc.Invoke(context.Background(), client, in, out)
 	require.Error(t, err)
 	var connectErr *connect.Error
-	require.True(t, errors.As(err, &connectErr), "hub-side error must surface as connect.Error so callers can inspect Code()")
+	require.ErrorAs(t, err, &connectErr, "hub-side error must surface as connect.Error so callers can inspect Code()")
 	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
 }
 

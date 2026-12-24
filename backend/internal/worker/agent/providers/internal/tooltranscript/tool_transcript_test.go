@@ -829,7 +829,7 @@ func TestToolTranscriptChildSourceReadsItsOwnDelegateForAReusedSpan(t *testing.T
 	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	rows := sink.Child("child-1").Messages()
 	require.Len(t, rows, 2)
-	require.True(t, len(rows[1].SupplementalContent) > 0, "the child delegate must supply its actual stored opener")
+	require.Positive(t, len(rows[1].SupplementalContent), "the child delegate must supply its actual stored opener")
 	var extra map[string]any
 	require.NoError(t, json.Unmarshal(rows[1].SupplementalContent, &extra))
 	assert.Equal(t, "child", extra["lookupOwner"], "the child source must read the child span when the root holds the same native call ID")

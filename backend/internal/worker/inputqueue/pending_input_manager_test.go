@@ -1,7 +1,6 @@
 package inputqueue
 
 import (
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,7 +88,7 @@ func TestPendingInputReadinessResumesAutomaticDispatch(t *testing.T) {
 			if timing == "before acceptance" {
 				expected = 1
 			}
-			assert.Equal(t, expected, nextAttempts.Load(), fmt.Sprintf("the %s readiness must survive its dispatch round", timing))
+			assert.Equal(t, expected, nextAttempts.Load(), "the %s readiness must survive its dispatch round", timing)
 		})
 	}
 }

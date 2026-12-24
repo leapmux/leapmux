@@ -126,7 +126,7 @@ func TestCallRPCPreservesWebSocketCloseReasonWhileInFlight(t *testing.T) {
 		require.ErrorAs(t, err, &closeErr)
 		assert.Equal(t, websocket.StatusPolicyViolation, closeErr.Code)
 		assert.Equal(t, contracts.CloseReasonTooManyConnections, closeErr.Reason)
-		assert.False(t, errors.Is(err, context.Canceled), "transport close error should replace bare context.Canceled")
+		assert.NotErrorIs(t, err, context.Canceled, "transport close error should replace bare context.Canceled")
 	case <-time.After(eventWaitLimit):
 		t.Fatal("CallRPC did not wake up after peer closed WebSocket")
 	}
@@ -159,7 +159,7 @@ func assertPolicyCloseError(t *testing.T, err error) {
 	require.ErrorAs(t, err, &closeErr)
 	assert.Equal(t, websocket.StatusPolicyViolation, closeErr.Code)
 	assert.Equal(t, contracts.CloseReasonTooManyConnections, closeErr.Reason)
-	assert.False(t, errors.Is(err, context.Canceled), "transport close error must not collapse to context.Canceled")
+	assert.NotErrorIs(t, err, context.Canceled, "transport close error must not collapse to context.Canceled")
 }
 
 func TestChannelPostCloseSendAndStreamMethodsPreserveWebSocketCloseError(t *testing.T) {
@@ -215,7 +215,7 @@ func TestChannelLocalCloseKeepsNilTransportCloseErrAndReturnsContextCanceled(t *
 			err := call()
 			require.ErrorIs(t, err, context.Canceled)
 			var closeErr websocket.CloseError
-			assert.False(t, errors.As(err, &closeErr), "local Close must not report a WebSocket CloseError")
+			assert.NotErrorAs(t, err, &closeErr, "local Close must not report a WebSocket CloseError")
 		})
 	}
 }
@@ -327,7 +327,7 @@ func TestSendInnerRaw_WriteFailureWithRecordedTransportCloseErr(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			var closeErr websocket.CloseError
-			assert.False(t, errors.As(err, &closeErr), "a canceled caller ctx must not be replaced by transportCloseErr")
+			assert.NotErrorAs(t, err, &closeErr, "a canceled caller ctx must not be replaced by transportCloseErr")
 			assert.NoError(t, ch.Context().Err(), "a caller abort before the first frame must not cancel the channel")
 		})
 	})
@@ -375,7 +375,7 @@ func TestCallRPCKeepsCallerCancellationDistinctFromPeerClose(t *testing.T) {
 	err := testutil.Receive(t, done, "the canceled RPC")
 	require.ErrorIs(t, err, context.Canceled)
 	var closed *TransportClosedError
-	require.False(t, errors.As(err, &closed))
+	require.NotErrorAs(t, err, &closed)
 }
 
 func TestChannelBufferedPeerResponse(t *testing.T) {

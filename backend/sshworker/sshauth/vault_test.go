@@ -609,8 +609,9 @@ func TestVaultOnStateChangeSerializedAndNeverOverwritesWithStaleCounts(t *testin
 	})
 
 	storeDone := make(chan error, 1)
+	serialKey := generateTestEd25519Key(t)
 	go func() {
-		_, err := v.StoreKey("key-serial", "/k/serial", generateTestEd25519Key(t))
+		_, err := v.StoreKey("key-serial", "/k/serial", serialKey)
 		storeDone <- err
 	}()
 

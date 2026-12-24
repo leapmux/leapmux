@@ -397,7 +397,7 @@ func TestChildFollowRetriesWhileTheNativeDescriptorIsNotWritten(t *testing.T) {
 	default:
 		t.Fatal("the retried follow did not deliver its snapshot")
 	}
-	assert.Nil(t, a.streamFailure, "the agent keeps running")
+	assert.NoError(t, a.streamFailure, "the agent keeps running")
 }
 
 func TestChildFollowGivesUpWhenTheNativeDescriptorStaysUnwritten(t *testing.T) {

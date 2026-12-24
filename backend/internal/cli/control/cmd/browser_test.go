@@ -1444,7 +1444,7 @@ func TestBrowserScreenshot_FailsWhenTheWorkerReturnsNoImage(t *testing.T) {
 	f := runControl(t, "browser", "screenshot").requireFailure(t, cli.CodeInternal)
 	assert.Equal(t, "the Worker returned no image", f.Message)
 	_, err := os.Stat(filepath.Join(dir, ".leapmux"))
-	assert.True(t, errors.Is(err, os.ErrNotExist), "no output directory or file: %v", err)
+	assert.ErrorIs(t, err, os.ErrNotExist, "no output directory or file: %v", err)
 }
 
 // The text form prints the file and the size of the image, and the quiet form

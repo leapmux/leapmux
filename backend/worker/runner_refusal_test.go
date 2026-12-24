@@ -390,10 +390,11 @@ func TestRunGracefulShutdown_HubCloseOnDrainedReportsNoConnectionError(t *testin
 	var connectOnce sync.Once
 
 	done := make(chan error, 1)
+	directory := workerLeaseForTest(t)
 	go func() {
 		done <- worker.Run(ctx, worker.RunConfig{
 			HubURL:         hubURL,
-			Directory:      workerLeaseForTest(t),
+			Directory:      directory,
 			AuthToken:      "token",
 			CompositeKey:   key,
 			WorkerID:       "worker-1",

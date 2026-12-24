@@ -1316,7 +1316,7 @@ func TestRecoverCommandsTypedJSONResults(t *testing.T) {
 		Data recoverDBVersionResult `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &verEnv), out)
-	assert.Greater(t, verEnv.Data.CurrentVersion, int64(0))
+	assert.Positive(t, verEnv.Data.CurrentVersion)
 	assert.Equal(t, verEnv.Data.LatestVersion, verEnv.Data.CurrentVersion)
 
 	// 5. db migrate (already at latest)

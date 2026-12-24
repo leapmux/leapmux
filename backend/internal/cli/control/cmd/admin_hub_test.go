@@ -912,7 +912,7 @@ func TestAdminCaptchaSet_ExpiresPassedAsZeroRestoresTheFixedDefault(t *testing.T
 	for _, algorithm := range captcha.SupportedAltchaAlgorithms() {
 		family, err := captcha.DefaultAltchaSettingsFor(algorithm)
 		require.NoError(t, err)
-		require.EqualValuesf(t, fixed, family.ChallengeExpirySeconds,
+		require.Equalf(t, fixed, family.ChallengeExpirySeconds,
 			"%s carries its own challenge expiry, so --expires 0 must take the FAMILY default", algorithm)
 	}
 
@@ -958,7 +958,7 @@ func TestAdminCaptchaSet_MinScorePassedAsZeroRestoresTheFixedDefault(t *testing.
 // raises to under attack, and a substitution here would silently return
 // the site to the default.
 func TestAdminCaptchaSet_KeepsANonZeroMinScore(t *testing.T) {
-	require.NotEqualValues(t, 0.7, captcha.DefaultRecaptchaV3Settings().MinScore,
+	require.NotEqual(t, 0.7, captcha.DefaultRecaptchaV3Settings().MinScore,
 		"the value under test must differ from the default, or a substitution would pass unseen")
 
 	hub := &fakeAdminHub{values: captchaHubValues("altcha", "{}",

@@ -321,7 +321,7 @@ func TestWorkspaceApplyPartialError_PreservesCauseMetadata(t *testing.T) {
 	}, e.Hints)
 	assert.Contains(t, e.Message, "tabs[2] failed")
 	assert.Contains(t, e.Message, "multiple providers installed")
-	assert.True(t, errors.Is(wrapped, cause))
+	assert.ErrorIs(t, wrapped, cause)
 }
 
 func TestCollectSubtreeNodeIDs_IncludesAllLiveNodes(t *testing.T) {

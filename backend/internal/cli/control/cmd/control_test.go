@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"testing"
@@ -129,7 +128,7 @@ func TestWorkerWatchTransport_Call(t *testing.T) {
 		err = wt.Call(t.Context(), leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{}, &resp)
 		require.Error(t, err)
 		var coded *codedRPCError
-		require.True(t, errors.As(err, &coded))
+		require.ErrorAs(t, err, &coded)
 		assert.Equal(t, stageRPCError, coded.Code)
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)

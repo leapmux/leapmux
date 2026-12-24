@@ -1375,7 +1375,7 @@ func TestNativeShellOutputIsNotAStoredRow(t *testing.T) {
 				if nativeAgentID != "" {
 					target, other = child, root
 				}
-				require.Equal(t, 1, len(target.Messages()), "the known stream type must not suppress an unknown event")
+				require.Len(t, target.Messages(), 1, "the known stream type must not suppress an unknown event")
 				assert.JSONEq(t, string(future), string(target.Messages()[0].Content))
 				assert.Empty(t, other.Messages())
 			})
@@ -1398,7 +1398,7 @@ func TestLateShellOutputPreservesCanonicalToolRows(t *testing.T) {
 		"toolCallId": "shell", "stream": "stdout", "text": "late output\n", "sequence": 1,
 	}))
 	rows := sink.Messages()
-	require.Equal(t, 2, len(rows))
+	require.Len(t, rows, 2)
 	assert.JSONEq(t, string(start), string(rows[0].Content))
 	assert.JSONEq(t, string(completed), string(rows[1].Content))
 	assert.Equal(t, "shell", rows[1].SpanID)
@@ -1493,7 +1493,7 @@ func TestNativeCopilotInterruptedTurnAndIdleInterruptSuppressLateOutputAndComple
 		}))
 
 		assert.Equal(t, msgsBefore, sink.MessageCount(), "late completion must not duplicate closing row")
-		assert.Equal(t, progressBefore, len(sink.ProgressUpdates()), "late output deltas must not revive progress")
+		assert.Len(t, sink.ProgressUpdates(), progressBefore, "late output deltas must not revive progress")
 	})
 
 	t.Run("idle interrupt closes root tool and suppresses late completion", func(t *testing.T) {
@@ -1528,7 +1528,7 @@ func TestNativeCopilotInterruptedTurnAndIdleInterruptSuppressLateOutputAndComple
 			"toolCallId": "tool-idle", "success": true,
 		}))
 		assert.Equal(t, msgsBefore, h.sink.MessageCount())
-		assert.Equal(t, progressBefore, len(h.sink.ProgressUpdates()))
+		assert.Len(t, h.sink.ProgressUpdates(), progressBefore)
 	})
 }
 

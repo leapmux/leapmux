@@ -653,7 +653,7 @@ func TestConnectionStateRequiresAcceptedIdentityAndReportsDisconnection(t *testi
 			require.ErrorIs(t, err, ErrKeysRefused)
 			if accept {
 				assert.Equal(t, []bool{true, false}, transitions)
-				assert.Nil(t, causes[0])
+				assert.NoError(t, causes[0])
 			} else {
 				assert.Equal(t, []bool{false}, transitions)
 			}

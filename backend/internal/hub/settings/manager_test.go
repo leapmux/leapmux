@@ -768,7 +768,7 @@ func TestManagerWriteErrorsAreTyped(t *testing.T) {
 		err := m.Update(ctx, k, json.RawMessage(`{"port":70000}`))
 		require.ErrorAs(t, err, &invalid)
 		assert.Contains(t, err.Error(), "port out of range", "the cause stays readable")
-		assert.NotNil(t, invalid.Unwrap(), "and reachable through Unwrap")
+		assert.Error(t, invalid.Unwrap(), "and reachable through Unwrap")
 	})
 
 	t.Run("a partial document that will not merge", func(t *testing.T) {

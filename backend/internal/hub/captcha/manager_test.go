@@ -753,7 +753,7 @@ func TestEffectiveFallsBackOnInvalidRow(t *testing.T) {
 	assert.False(t, got.Enabled)
 	require.NotNil(t, got.Altcha)
 	assert.Equal(t, family.Algorithm, got.Altcha.Algorithm)
-	assert.EqualValues(t, family.Cost, got.Altcha.Cost)
+	assert.Equal(t, family.Cost, got.Altcha.Cost)
 	assert.EqualValues(t, 600, got.Altcha.ChallengeExpirySeconds)
 
 	// A valid external row round-trips, with partial JSON filling from

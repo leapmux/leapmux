@@ -753,8 +753,7 @@ func TestAgentProviderColumnChecksMatchProto(t *testing.T) {
 func TestClearAgentGoalWritesTheUnspecifiedOrdinal(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, leapmuxv1.AgentGoalStatus(0),
-		leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_UNSPECIFIED)
+	require.Equal(t, leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_UNSPECIFIED, leapmuxv1.AgentGoalStatus(0))
 	data, err := os.ReadFile(filepath.Join("queries", "agents.sql"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "goal_status = 0",

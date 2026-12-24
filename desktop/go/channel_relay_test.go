@@ -274,7 +274,7 @@ func TestUserEventsRelayCancelsBeforeEmittingClose(t *testing.T) {
 	}
 	<-relay.done
 
-	require.NotNil(t, ctxErrAtEmit, "the close event must have been emitted")
+	require.Error(t, ctxErrAtEmit, "the close event must have been emitted")
 	assert.ErrorIs(t, ctxErrAtEmit, context.Canceled,
 		"the relay lifetime must be cancelled BEFORE the close event is emitted")
 }

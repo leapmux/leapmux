@@ -182,7 +182,7 @@ func TestSubagentBackgroundedSetsBackgroundFlagWithoutPersistingRawRow(t *testin
 	childSpawn(t, a, false)
 	beforeMessages := len(sink.Messages())
 	feedEvent(t, a, map[string]any{"type": "subagent_backgrounded", "toolCallId": "spawn"})
-	assert.Equal(t, beforeMessages, len(sink.Messages()), "subagent_backgrounded must not persist a raw transcript row")
+	assert.Len(t, sink.Messages(), beforeMessages, "subagent_backgrounded must not persist a raw transcript row")
 	a.Mu.Lock()
 	state := a.children["spawn"]
 	require.NotNil(t, state)

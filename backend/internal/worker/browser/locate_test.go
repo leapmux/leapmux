@@ -182,7 +182,7 @@ func TestLocateReportsAnInstallThatFails(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
 	_, err = Locate(t.Context(), LocateConfig{DataDir: t.TempDir(), CacheDir: file, AllowDownload: true, HTTPClient: &http.Client{Transport: failingTransport{t}}, pin: pin})
 	require.ErrorContains(t, err, "create the browser directory")
-	assert.False(t, errors.As(err, &unavailable), "a local failure is not a reason that the browser is unavailable")
+	assert.NotErrorAs(t, err, &unavailable, "a local failure is not a reason that the browser is unavailable")
 }
 
 func TestProbeOfAnExplicitExecutable(t *testing.T) {

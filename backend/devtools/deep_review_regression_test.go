@@ -433,7 +433,7 @@ func TestBackupFile_ReturnsErrorInsteadOfLoopingOnNonExistError(t *testing.T) {
 
 	_, err := backupFile(a, fixed, src)
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, os.ErrNotExist))
+	assert.NotErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestWithAdmission_BlocksMutationUnderLockAndRead(t *testing.T) {

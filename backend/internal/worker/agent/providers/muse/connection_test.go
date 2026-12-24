@@ -352,7 +352,7 @@ func TestChildBookkeepingRecognizesTurnModelAttemptStarted(t *testing.T) {
 
 	require.NoError(t, a.applyChildProjectionSegment("child", state, segment))
 	assert.Empty(t, p.frames)
-	assert.Nil(t, p.failed)
+	assert.NoError(t, p.failed)
 	assert.Empty(t, root.Messages())
 	assert.Empty(t, root.LeapMuxNotifications())
 	assert.Empty(t, child.Messages())

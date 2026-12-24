@@ -1371,7 +1371,7 @@ func TestRequestEmailChange_ConfigOn_PendingEmail(t *testing.T) {
 	assert.Equal(t, "old@example.com", user.Email)
 	assert.True(t, user.EmailVerified)
 	assert.Equal(t, "pending@example.com", user.PendingEmail)
-	assert.Equal(t, verifycode.Length, len(user.PendingEmailToken))
+	assert.Len(t, user.PendingEmailToken, verifycode.Length)
 	require.NotNil(t, user.PendingEmailExpiresAt)
 	assert.True(t, user.PendingEmailExpiresAt.After(time.Now()),
 		"expires_at should be in the future for a fresh code")
@@ -3011,7 +3011,7 @@ func TestUserService_DeletePasskey_WhenElevated(t *testing.T) {
 
 	_, err = env.store.PasskeyCredentials().GetByID(context.Background(), pkID)
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, store.ErrNotFound))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
 func TestUserService_DeletePasskey_PasswordlessAccountElevates(t *testing.T) {
@@ -3029,7 +3029,7 @@ func TestUserService_DeletePasskey_PasswordlessAccountElevates(t *testing.T) {
 
 	_, err = env.store.PasskeyCredentials().GetByID(context.Background(), pk2)
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, store.ErrNotFound))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	_, err = env.store.PasskeyCredentials().GetByID(context.Background(), pk1)
 	require.NoError(t, err)

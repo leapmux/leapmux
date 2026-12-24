@@ -4286,7 +4286,7 @@ func TestParkedTestSessionAdoptedBySaveAndConnectAndFallback(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, testRes.GetReachable(), testRes.GetErrorMessage())
 		assert.True(t, testRes.GetParkedSessionReady())
-		assert.Greater(t, testRes.GetParkedSessionExpiresAtMs(), int64(0))
+		assert.Positive(t, testRes.GetParkedSessionExpiresAtMs())
 		assert.Equal(t, int32(1), srv.AuthAttempts())
 		assert.Equal(t, 1, broker.refCount("key-park-1"), "parked Test must hold AcquireBridgeUse refcount")
 
@@ -4891,7 +4891,7 @@ cat >/dev/null
 		require.NoError(t, readErr)
 		pid, convErr := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 		require.NoError(t, convErr)
-		require.Greater(t, pid, 0)
+		require.Positive(t, pid)
 		// session.Close() waits/reaps the process synchronously before Connect returns.
 		aliveErr := exec.CommandContext(ctx, "/bin/sh", "-c", "kill -0 "+strconv.Itoa(pid)).Run()
 		assert.Error(t, aliveErr, "SingleSession child process must be closed and reaped when ExecBridge rejects remoteBin")

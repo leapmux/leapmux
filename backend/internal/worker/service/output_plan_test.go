@@ -213,7 +213,7 @@ func TestUpdatePlan_RewriteSameTitleAndContent_IsNoOp(t *testing.T) {
 
 	dirEntries, err := os.ReadDir(filepath.Dir(rowAfter.PlanFilePath))
 	require.NoError(t, err)
-	assert.Equal(t, 1, len(dirEntries), "no snapshot file should exist after a no-op rewrite")
+	assert.Len(t, dirEntries, 1, "no snapshot file should exist after a no-op rewrite")
 }
 
 func TestUpdatePlan_RewriteSameTitleNewContent_SnapshotsPriorAndWritesCanonical(t *testing.T) {
@@ -243,7 +243,7 @@ func TestUpdatePlan_RewriteSameTitleNewContent_SnapshotsPriorAndWritesCanonical(
 	// the v1 content. Its name embeds the timestamp from the second write.
 	entries, err := os.ReadDir(filepath.Dir(canonicalPath))
 	require.NoError(t, err)
-	require.Equal(t, 2, len(entries))
+	require.Len(t, entries, 2)
 	var snapshotName string
 	for _, e := range entries {
 		if e.Name() != "rendering-fixes.md" {
@@ -278,7 +278,7 @@ func TestUpdatePlan_RewriteWithDifferentTitle_SnapshotsUnderOldNameAndWritesNew(
 
 	entries, err := os.ReadDir(filepath.Dir(expectedNewPath))
 	require.NoError(t, err)
-	require.Equal(t, 2, len(entries))
+	require.Len(t, entries, 2)
 	var snapshotName string
 	for _, e := range entries {
 		if e.Name() != "renamed.md" {
@@ -576,7 +576,7 @@ func TestUpdatePlan_EmptyTitleStillNotifiesWhenPriorTitleExists(t *testing.T) {
 	updatePlanHelper(t, h, "agent-1", "", []byte("# anything\n"))
 
 	notifs := findNotificationsByType(readAllNotifications(t, queries, "agent-1"), "plan_updated")
-	require.Equal(t, 1, len(notifs), "an empty caller title that resolves to the prior plan_title still notifies")
+	require.Len(t, notifs, 1, "an empty caller title that resolves to the prior plan_title still notifies")
 	assert.Equal(t, "First Title", notifs[0]["plan_title"])
 }
 
@@ -645,7 +645,7 @@ func TestUpdatePlan_NotificationEmittedWithoutAutoRename(t *testing.T) {
 	require.NoError(t, err)
 
 	notifs := findNotificationsByType(readAllNotifications(t, queries, "agent-1"), "plan_updated")
-	require.Equal(t, 1, len(notifs), "exactly one plan_updated notification expected")
+	require.Len(t, notifs, 1, "exactly one plan_updated notification expected")
 	assert.Equal(t, "Plan Title", notifs[0]["plan_title"])
 	assert.Equal(t, row.PlanFilePath, notifs[0]["plan_file_path"])
 	_, hasFlag := notifs[0]["update_agent_title"]
@@ -661,7 +661,7 @@ func TestUpdatePlan_NotificationEmittedWithUpdateAgentTitleFlag(t *testing.T) {
 	updatePlanHelper(t, h, "agent-1", "Auth Refactor", []byte("# Auth Refactor\n"))
 
 	notifs := findNotificationsByType(readAllNotifications(t, queries, "agent-1"), "plan_updated")
-	require.Equal(t, 1, len(notifs))
+	require.Len(t, notifs, 1)
 	assert.Equal(t, "Auth Refactor", notifs[0]["plan_title"])
 	assert.Equal(t, true, notifs[0]["update_agent_title"], "auto-rename branch must set update_agent_title:true")
 }
@@ -771,7 +771,7 @@ func TestUpdatePlan_SnapshotCollisionAppendsCounterSuffix(t *testing.T) {
 	dir := filepath.Join(workDir, ".leapmux", "plans")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	require.Equal(t, 3, len(entries), "one canonical + two snapshots expected")
+	require.Len(t, entries, 3, "one canonical + two snapshots expected")
 
 	canonicalCount := 0
 	snapshotCount := 0

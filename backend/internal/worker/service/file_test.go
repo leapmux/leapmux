@@ -742,7 +742,7 @@ func TestReadFile_ClampsAnOversizeLimit(t *testing.T) {
 
 	var resp leapmuxv1.ReadFileResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-	assert.EqualValues(t, totalSize, resp.GetTotalSize())
+	assert.Equal(t, totalSize, resp.GetTotalSize())
 	assert.Empty(t, resp.GetContent(),
 		"a limit above the producer ceiling must be clamped, which makes this file truncated")
 }
@@ -782,7 +782,7 @@ func TestReadFile_ZeroLimitReadsTheDefault(t *testing.T) {
 
 			assert.EqualValues(t, totalSize, resp.GetTotalSize())
 			// Compared as numbers, so a failure does not print the content.
-			assert.Equal(t, contracts.FileReadLimitBytes, len(resp.GetContent()))
+			assert.Len(t, resp.GetContent(), contracts.FileReadLimitBytes)
 		})
 	}
 }
@@ -797,7 +797,7 @@ func TestReadFile_ZeroLimitReadsAtMostThePayloadBudget(t *testing.T) {
 
 	assert.EqualValues(t, totalSize, resp.GetTotalSize())
 	// Compared as numbers, so a failure does not print the content.
-	assert.Equal(t, budget, len(resp.GetContent()))
+	assert.Len(t, resp.GetContent(), budget)
 }
 
 func TestPayloadBudget_UsesConfiguredMaxMessageSize(t *testing.T) {

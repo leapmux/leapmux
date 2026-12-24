@@ -871,7 +871,8 @@ func TestWorkerReportsConnectingDuringFirstHandshake(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	done := make(chan error, 1)
-	go func() { done <- runWorkerForeground(ctx, runtime, preparedWorkerConfig(t, cfg.DataDir)) }()
+	prepared := preparedWorkerConfig(t, cfg.DataDir)
+	go func() { done <- runWorkerForeground(ctx, runtime, prepared) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = listener.Close()

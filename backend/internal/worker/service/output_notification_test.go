@@ -613,7 +613,7 @@ func TestZCodeBackgroundOutcomesRetainIndependentCompletionsAfterConsolidation(t
 		assert.Equal(t, outcome.original, record.Payload.Original)
 		assert.EqualValues(t, outcome.completion, record.Payload.Completion)
 	}
-	assert.EqualValues(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED, workerdb.StorageEnumValue(rows[0].Completion))
+	assert.Equal(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED, workerdb.StorageEnumValue(rows[0].Completion))
 }
 
 func TestNotificationThreadEndsAtAQueuedUserMessage(t *testing.T) {

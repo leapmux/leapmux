@@ -2,7 +2,6 @@ package storetest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -701,7 +700,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 
 			require.NoError(t, revokeErr, "iteration %d: Revoke transaction must succeed", i)
 			if mintErr != nil {
-				assert.Truef(t, errors.Is(mintErr, store.ErrNotFound),
+				assert.ErrorIsf(t, mintErr, store.ErrNotFound,
 					"iteration %d: mint must succeed or fail with ErrNotFound, got %v", i, mintErr)
 			}
 			live, err := st.OAuthClients().CountLiveTokens(raceCtx, appID)

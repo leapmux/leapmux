@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -377,7 +376,7 @@ func TestResolve_RpcErrorPropagates(t *testing.T) {
 		resolve.Inputs{TabID: "tab-1", FixedTabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 	)
 	require.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "locate tab tab-1"),
+	assert.Contains(t, err.Error(), "locate tab tab-1",
 		"transport error must be wrapped with the input that triggered it")
 }
 

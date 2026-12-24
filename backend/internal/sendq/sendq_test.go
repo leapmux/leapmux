@@ -509,7 +509,7 @@ func TestWriterOnDiscard(t *testing.T) {
 	require.NoError(t, w.Enqueue(testFrame(2)))
 	w.Close()
 	assert.Equal(t, int32(2), discardedFrames.Load())
-	assert.Greater(t, discardedBytes.Load(), int32(0))
+	assert.Positive(t, discardedBytes.Load())
 }
 
 // newWSWritePair stands up a loopback websocket pair and returns the Write

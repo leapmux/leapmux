@@ -182,7 +182,7 @@ func TestDeepSeekLiveQuotaRefresherBalanceProfileAndRace(t *testing.T) {
 			ID     string `json:"rpcId"`
 			Method string `json:"method"`
 		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		calledMu.Lock()
 		calledMethods = append(calledMethods, req.Method)
 		calledMu.Unlock()
@@ -208,7 +208,7 @@ func TestDeepSeekLiveQuotaRefresherBalanceProfileAndRace(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"type":   "server-response",
 			"rpcId":  req.ID,
 			"result": map[string]any{"ok": true, "value": value},

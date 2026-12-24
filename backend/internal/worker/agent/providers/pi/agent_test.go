@@ -267,7 +267,7 @@ func TestPi_SendPiCommand_RoundTripsResponse(t *testing.T) {
 	assert.JSONEq(t, `{"hello":"world"}`, string(data))
 
 	reqs := rig.requests()
-	require.Equal(t, 1, len(reqs))
+	require.Len(t, reqs, 1)
 	assert.Equal(t, "ping", reqs[0].Type)
 	assert.NotEmpty(t, reqs[0].ID, "command must mint a non-empty id")
 	assert.Equal(t, float64(1), reqs[0].Payload["x"])
@@ -572,7 +572,7 @@ func TestPi_SendInput_WithImageAttachment_BuildsImagesArray(t *testing.T) {
 	case payload := <-gotPayload:
 		images, ok := payload["images"].([]interface{})
 		require.True(t, ok, "images must be an array")
-		require.Equal(t, 1, len(images))
+		require.Len(t, images, 1)
 		image, ok := images[0].(map[string]interface{})
 		require.True(t, ok)
 		assert.Equal(t, "image", image["type"])
@@ -715,7 +715,7 @@ func TestPi_ApplyAvailableModels_BuildsCatalog(t *testing.T) {
 	}`)
 	a.applyAvailableModels(raw)
 
-	require.Equal(t, 2, len(a.availableModels))
+	require.Len(t, a.availableModels, 2)
 	assert.Equal(t, "gpt-5.5", a.availableModels[0].Id)
 	assert.Equal(t, "GPT 5.5", a.availableModels[0].DisplayName)
 	assert.Equal(t, int64(272000), a.availableModels[0].ContextWindow)
@@ -746,11 +746,11 @@ func TestPi_ApplyAvailableModels_EmptyResponseKeepsCatalog(t *testing.T) {
 
 	a := &Agent{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent"})}
 	a.applyAvailableModels(json.RawMessage(`{"models":[{"id":"gpt-5.5","name":"GPT 5.5","provider":"openai-codex","reasoning":true}]}`))
-	require.Equal(t, 1, len(a.availableModels), "the first non-empty response builds the catalog")
+	require.Len(t, a.availableModels, 1, "the first non-empty response builds the catalog")
 
 	for _, raw := range []string{`{"models":[]}`, `{"models":[{"id":"","name":"No ID"}]}`, `{}`} {
 		a.applyAvailableModels(json.RawMessage(raw))
-		require.Equal(t, 1, len(a.availableModels), "an empty/all-empty-id response %q leaves the catalog intact", raw)
+		require.Len(t, a.availableModels, 1, "an empty/all-empty-id response %q leaves the catalog intact", raw)
 		assert.Equal(t, "gpt-5.5", a.availableModels[0].Id)
 	}
 }

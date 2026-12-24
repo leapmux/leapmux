@@ -3,8 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -29,7 +27,7 @@ func TestRequestScopedID(t *testing.T) {
 	derived := requestScopedID("nightly-1", requestScopeAgentSend, "agent-1")
 	assert.Equal(t, derived, requestScopedID("nightly-1", requestScopeAgentSend, "agent-1"), "a retry derives the same id")
 	assert.Len(t, derived, id.GeneratedLength, "a derived id has the length of a generated id")
-	assert.Regexp(t, regexp.MustCompile(`^[0-9a-f]+$`), derived, "a derived id uses only the characters that every id uses")
+	assert.Regexp(t, `^[0-9a-f]+$`, derived, "a derived id uses only the characters that every id uses")
 
 	for name, other := range map[string]string{
 		"another request id": requestScopedID("nightly-2", requestScopeAgentSend, "agent-1"),
@@ -105,7 +103,7 @@ func TestWithRequestIDHint(t *testing.T) {
 
 	wrapped := withRequestIDHint(&codedRPCError{Code: stageRPCError, Cause: conflict}, "nightly-1")
 	var eager *cli.Error
-	assert.False(t, errors.As(wrapped, &eager), "withRequestIDHint must not eagerly convert to *cli.Error")
+	assert.NotErrorAs(t, wrapped, &eager, "withRequestIDHint must not eagerly convert to *cli.Error")
 
 	e := cli.FromError(wrapped)
 	assert.Equal(t, cli.CodeConflict, e.Code)

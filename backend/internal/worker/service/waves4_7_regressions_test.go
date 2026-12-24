@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -324,7 +323,7 @@ func TestAgentInputQueueAdapter_SteerRejectsDeadChildOwnerAsNotReady(t *testing.
 		Text:    "hello child",
 	})
 	var deliveryErr *inputqueue.DeliveryError
-	require.True(t, errors.As(err, &deliveryErr))
+	require.ErrorAs(t, err, &deliveryErr)
 	assert.Equal(t, inputqueue.DispatchNotReady, deliveryErr.Outcome)
 	assert.ErrorIs(t, err, agent.ErrAgentNotFound)
 }

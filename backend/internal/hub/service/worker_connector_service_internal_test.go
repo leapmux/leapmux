@@ -182,7 +182,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	require.NotNil(t, moveResp.GetResults()[0].GetCommitted(), moveResp.GetResults()[0])
 	movedAfter, err := env.st.Layout().GetTab(t.Context(), env.aliceID, "moved")
 	require.NoError(t, err)
-	require.Greater(t, movedAfter.UpdatedRev, uint64(0), "MoveTab must advance updated_rev past admission snapshot")
+	require.Positive(t, movedAfter.UpdatedRev, "MoveTab must advance updated_rev past admission snapshot")
 
 	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")

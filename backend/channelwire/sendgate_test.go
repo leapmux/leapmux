@@ -235,7 +235,7 @@ func TestSendGateConcurrentMultiChunkNeverOverlapMORERuns(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			require.NoError(t, gate.Send(context.Background(), nil, uint64(i), big, send))
+			assert.NoError(t, gate.Send(context.Background(), nil, uint64(i), big, send))
 		}()
 	}
 	wg.Wait()
@@ -266,7 +266,7 @@ func TestSendGateSerializesSendChunkInvocations(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			payload := []byte{byte(i)}
-			require.NoError(t, gate.Send(context.Background(), nil, uint64(i), payload, send))
+			assert.NoError(t, gate.Send(context.Background(), nil, uint64(i), payload, send))
 		}(i)
 	}
 	wg.Wait()
@@ -422,7 +422,7 @@ func TestSendGateWithFrameSerializesAgainstSend(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		require.NoError(t, gate.WithFrame(context.Background(), nil, func() error {
+		assert.NoError(t, gate.WithFrame(context.Background(), nil, func() error {
 			close(started)
 			<-release
 			return nil

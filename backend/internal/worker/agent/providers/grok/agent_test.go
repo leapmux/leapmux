@@ -2,7 +2,6 @@ package grok
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -213,7 +212,7 @@ func TestGrokSteerInputRefusesAnAttachmentThatTheInterjectionCannotCarry(t *test
 
 			require.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the queue keeps the input and sends it as the next turn")
 			assert.Contains(t, err.Error(), attachment.Filename)
-			assert.False(t, errors.Is(err, agent.ErrNoActiveTurn), "the turn still runs")
+			assert.NotErrorIs(t, err, agent.ErrNoActiveTurn, "the turn still runs")
 			syncPeer(t, a)
 			assert.Empty(t, requestsFor(requests(), grokInterjectMethod), "a steer that loses a file is not sent")
 		})
@@ -254,7 +253,7 @@ func TestGrokSteerInputReportsAnotherFailure(t *testing.T) {
 
 	err := agenttest.SteerInput(a, agent.SteerRequest{Content: "late"})
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, agent.ErrNoActiveTurn), "an internal error is not an ended turn")
+	assert.NotErrorIs(t, err, agent.ErrNoActiveTurn, "an internal error is not an ended turn")
 }
 
 func TestGrokCompactContextSendsTheCompactCommand(t *testing.T) {
@@ -291,7 +290,7 @@ func TestGrokSteerInputRefusesAnImageWithoutText(t *testing.T) {
 
 	require.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the queue keeps the input and sends it as the next turn")
 	assert.Contains(t, err.Error(), "needs text")
-	assert.False(t, errors.Is(err, agent.ErrNoActiveTurn), "the turn still runs")
+	assert.NotErrorIs(t, err, agent.ErrNoActiveTurn, "the turn still runs")
 	syncPeer(t, a)
 	assert.Empty(t, requestsFor(requests(), grokInterjectMethod))
 }

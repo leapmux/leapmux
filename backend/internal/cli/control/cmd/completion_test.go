@@ -751,7 +751,7 @@ func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
 		} {
 			done := make(chan cliOutcome, 1)
 			go func() {
-				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word)
+				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word) //nolint:testifylint // Only a setup command reaches the assertion of runTree.
 			}()
 			ctx := testutil.DeadlineContext(t)
 			select {
