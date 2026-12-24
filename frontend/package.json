@@ -65,7 +65,7 @@
     "micromark-extension-cjk-friendly": "^2.0.3",
     "micromark-extension-cjk-friendly-gfm-strikethrough": "^2.0.2",
     "parse5": "8.1.1",
-    "pdfjs-dist": "6.2.108",
+    "pdfjs-dist": "6.5.438",
     "pele": "1.13.0",
     "quickjs-emscripten": "0.32.0",
     "rehype-stringify": "^10.0.1",

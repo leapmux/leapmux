@@ -685,7 +685,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [micromark-extension-cjk-friendly 2.0.3 (MIT)](#micromark-extension-cjk-friendly-203-mit)
 - [micromark-extension-cjk-friendly-gfm-strikethrough 2.0.2 (MIT)](#micromark-extension-cjk-friendly-gfm-strikethrough-202-mit)
 - [parse5 8.1.1 (MIT)](#parse5-811-mit)
-- [pdfjs-dist 6.2.108 (Apache-2.0)](#pdfjs-dist-62108-apache-20)
+- [pdfjs-dist 6.5.438 (Apache-2.0)](#pdfjs-dist-65438-apache-20)
 - [pele 1.13.0 (MIT)](#pele-1130-mit)
 - [quickjs-emscripten 0.32.0 (MIT)](#quickjs-emscripten-0320-mit)
 - [rehype-stringify 10.0.1 (MIT)](#rehype-stringify-1001-mit)
@@ -94997,7 +94997,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pdfjs-dist 6.2.108 (Apache-2.0)
+### pdfjs-dist 6.5.438 (Apache-2.0)
 
 ```
                                  Apache License
