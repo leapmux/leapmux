@@ -249,7 +249,13 @@ func cloneFrame(f *leapmuxv1.BrowserFrame) *leapmuxv1.BrowserFrame {
 
 // screencastState holds the session's screencast viewers, active stream, and
 // debounce timer. viewers, cast, castScheduled, castTimer, and windowFrameSeed
-// are guarded by Session.mu; castMu serializes screencast start/stop updates.
+// are guarded by Session.mu.
+//
+// castMu serializes everything that changes the picture of a page as Chromium
+// composes it: the start and the stop of a screencast, each capture, and each
+// change of the device metrics of an open page. A capture must not overlap a
+// change of the metrics: Chromium ends each capture with the metrics that the
+// page had when the capture started. Lock castMu after actionMu and before mu.
 type screencastState struct {
 	castMu          sync.Mutex
 	viewers         map[*Viewer]struct{}
@@ -340,27 +346,21 @@ func (s *Session) scheduleScreencast() {
 // (wantedScreencastLocked). castMu serializes the updates, so the start and
 // the stop calls of two updates never interleave.
 func (s *Session) updateScreencast() {
-	s.applyScreencast(false)
-}
-
-// restartScreencast stops and starts the wanted screencast, so Chromium sends
-// a frame of the page as it is now. A change of the device metrics needs it:
-// Chromium does not always send a frame after one, and a page that changes
-// nothing by itself then shows a frame of the old size.
-func (s *Session) restartScreencast() {
-	s.applyScreencast(true)
-}
-
-// applyScreencast makes the screencast match the wanted one. With force, it
-// restarts a screencast that already matches. A page runs one screencast at a
-// time, so a viewer's screencast replaces the page's keep-alive screencast,
-// and the keep-alive one starts again when the viewers leave (window.go).
-func (s *Session) applyScreencast(force bool) {
 	s.castMu.Lock()
 	defer s.castMu.Unlock()
-	s.applyScreencastLocked(force)
+	s.applyScreencastLocked(false)
 }
 
+// applyScreencastLocked makes the screencast match the wanted one. A page runs
+// one screencast at a time, so a viewer's screencast replaces the page's
+// keep-alive screencast, and the keep-alive one starts again when the viewers
+// leave (window.go).
+//
+// With force, it restarts a screencast that already matches, so Chromium sends
+// a frame of the page as it is now. A change of the device metrics needs it:
+// Chromium does not always send a frame after one, and a page that changes
+// nothing by itself then shows a frame of the old size. The caller holds
+// castMu.
 func (s *Session) applyScreencastLocked(force bool) {
 	defer s.applyKeepAliveLocked()
 	s.mu.Lock()
@@ -441,6 +441,8 @@ func (p *Page) pauseScreencastForCrop(ctx context.Context) (func(), error) {
 	s.mu.Unlock()
 	return func() {
 		defer s.castMu.Unlock()
+		// A capture that nobody waits for any more can still show the crop.
+		_ = p.waitForCapture(s.m.ctx)
 		s.applyScreencastLocked(false)
 	}, nil
 }
@@ -451,17 +453,8 @@ func (s *Session) seedWindowFrame(seed *screencast) {
 	if err := sleep(seed.page.ctx, s.m.clock, windowFrameSeedDelay, "browser", "first-window-frame"); err != nil {
 		return
 	}
-	s.mu.Lock()
-	needed := s.windowFrameSeed == seed && s.readyPageLocked(s.active) == seed.page && len(s.viewers) > 0
-	s.mu.Unlock()
-	if !needed {
-		return
-	}
-	ctx, cancel := context.WithTimeout(seed.page.ctx, pageCallTimeout)
-	defer cancel()
-	frame, err := seed.page.captureWindowFrame(ctx, seed.width, seed.height)
-	if err != nil {
-		slog.Debug("browser: capture the initial window frame", "error", err)
+	frame := s.captureSeedFrame(seed)
+	if frame == nil {
 		return
 	}
 	s.mu.Lock()
@@ -473,6 +466,27 @@ func (s *Session) seedWindowFrame(seed *screencast) {
 	for viewer := range s.viewers {
 		viewer.offer(frame)
 	}
+}
+
+// captureSeedFrame captures the still image of seed; nil when no viewer needs
+// it any more, or when the capture fails.
+func (s *Session) captureSeedFrame(seed *screencast) *leapmuxv1.BrowserFrame {
+	s.castMu.Lock()
+	defer s.castMu.Unlock()
+	s.mu.Lock()
+	needed := s.windowFrameSeed == seed && s.readyPageLocked(s.active) == seed.page && len(s.viewers) > 0
+	s.mu.Unlock()
+	if !needed {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(seed.page.ctx, pageCallTimeout)
+	defer cancel()
+	frame, err := seed.page.captureWindowFrame(ctx, seed.width, seed.height)
+	if err != nil {
+		slog.Debug("browser: capture the initial window frame", "error", err)
+		return nil
+	}
+	return frame
 }
 
 // onScreencastFrame acknowledges a frame to Chromium at once, offers it to

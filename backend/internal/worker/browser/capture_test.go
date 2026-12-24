@@ -912,8 +912,15 @@ func TestScreenshotBeyondTheViewportMeasuresThePageWithoutScrollbars(t *testing.
 		s, sp := open(t, "tab-shot-bar-cancel")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		sp.onCapture = cancel
+		// The answer waits for the end of the screenshot. Otherwise it can
+		// reach the request before the cancellation does.
+		returned := make(chan struct{})
+		sp.onCapture = func() {
+			cancel()
+			<-returned
+		}
 		_, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
+		close(returned)
 		require.ErrorIs(t, err, context.Canceled)
 		assert.True(t, sp.layoutHasScrollbar(), "the restore does not depend on the request")
 	})

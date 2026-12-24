@@ -336,11 +336,12 @@ func (p *Page) commitPointerHitRegions(ctx context.Context) error {
 		return err
 	}
 	defer resume()
-	return p.call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
+	_, err = p.capture(ctx, &cdppage.CaptureScreenshotParams{
 		Format:  cdppage.CaptureScreenshotFormatJpeg,
 		Quality: ptrconv.Ptr(int64(1)),
 		Clip:    &cdppage.Viewport{X: 0, Y: 0, Width: 1, Height: 1, Scale: 1},
-	}, new(cdppage.CaptureScreenshotResult))
+	})
+	return err
 }
 
 func (p *Page) syncFrameCompositor(ctx context.Context, sessionID string) error {

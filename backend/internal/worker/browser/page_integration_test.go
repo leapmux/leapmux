@@ -275,6 +275,80 @@ func TestScreenshotOfARealPageHidesTheScrollbarsOfItsElements(t *testing.T) {
 	assert.Equal(t, "500", evalJSONOn(t, ctx, s, "document.getElementById('scroller').scrollTop"), "the element keeps its scroll position")
 }
 
+// Chromium ends a capture with the size that the page had when the capture
+// started. A viewport change that comes during the capture must still win.
+func TestViewportChangeDuringAScreenshotOfARealPageStays(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Resize</title><body style="margin:0"><div style="height:3000px"></div>`})
+	s := h.open("tab-real-resize-shot", srv.URL+"/")
+	waitState(t, s, "the page", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "Resize"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	width := int32(900)
+	for name, query := range map[string]*leapmuxv1.BrowserScreenshotQuery{
+		"viewport":  {},
+		"full page": {FullPage: true},
+	} {
+		// The delays spread the changes over the time that a capture takes.
+		for _, delay := range []time.Duration{0, 20 * time.Millisecond, 40 * time.Millisecond, 60 * time.Millisecond} {
+			width++
+			shot := make(chan error, 1)
+			go func() {
+				_, _, err := s.Screenshot(ctx, "", query, Actor{User: true})
+				shot <- err
+			}()
+			<-time.After(delay)
+			_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: width, Height: 700, DeviceScaleFactor: 1}}}, ActionOptions{})
+			require.NoError(t, err)
+			require.NoError(t, <-shot)
+			assert.JSONEq(t, fmt.Sprintf("[%d, 700]", width), evalJSONOn(t, ctx, s, "[innerWidth, innerHeight]"), "%s, viewport change after %v", name, delay)
+		}
+	}
+}
+
+// Chromium runs a capture to its end after its request was cancelled. That end
+// must undo neither the next viewport nor the return of the scrollbars.
+func TestViewportChangeAfterACancelledScreenshotOfARealPageStays(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Cancel</title><body style="margin:0"><div style="height:3000px"></div>`})
+	s := h.open("tab-real-cancelled-shot", srv.URL+"/")
+	waitState(t, s, "the page", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "Cancel"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	const state = "[innerWidth, innerHeight, innerWidth - document.documentElement.clientWidth]"
+	var before [3]int32
+	require.NoError(t, json.Unmarshal([]byte(evalJSONOn(t, ctx, s, state)), &before))
+	require.NotZero(t, before[2], "the page has a vertical scrollbar that takes space")
+	width := int32(900)
+	for name, query := range map[string]*leapmuxv1.BrowserScreenshotQuery{
+		"viewport":  {},
+		"full page": {FullPage: true},
+	} {
+		for _, limit := range []time.Duration{15 * time.Millisecond, 30 * time.Millisecond, 45 * time.Millisecond, 60 * time.Millisecond} {
+			width++
+			shotCtx, stop := context.WithTimeout(ctx, limit)
+			_, _, err := s.Screenshot(shotCtx, "", query, Actor{User: true})
+			stop()
+			if err != nil {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			}
+			_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: width, Height: 700, DeviceScaleFactor: 1}}}, ActionOptions{})
+			require.NoError(t, err)
+			// A capture that still ran would end in this time.
+			<-time.After(200 * time.Millisecond)
+			assert.JSONEq(t, fmt.Sprintf("[%d, 700, %d]", width, before[2]), evalJSONOn(t, ctx, s, state), "%s, cancelled after %v", name, limit)
+		}
+	}
+}
+
 // A dialog that opens while the scrollbars are hidden blocks the restore. The
 // restore does not wait for it, and Chromium shows the scrollbars when the
 // dialog closes.

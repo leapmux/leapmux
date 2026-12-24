@@ -85,17 +85,23 @@ type Page struct {
 	// dialogSignal is closed while a JavaScript dialog is open, which ends
 	// every page call in flight.
 	dialogSignal chan struct{}
-	// pendingViewport holds a viewport restoration skipped because a JavaScript
-	// dialog blocked this page; applied asynchronously when the dialog closes.
-	pendingViewport *leapmuxv1.BrowserViewport
+	// pendingViewport and pendingScrollbars hold the changes of the device
+	// metrics that an open JavaScript dialog blocked: a viewport to restore,
+	// and scrollbars to show again. applyPendingMetrics makes them when the
+	// dialog closes.
+	pendingViewport   *leapmuxv1.BrowserViewport
+	pendingScrollbars bool
 	// metricsOverride is the last Emulation.setDeviceMetricsOverride of this
 	// page. A screenshot beyond the viewport changes the scrollbar type and the
 	// height for a moment, and this value never holds those changes.
 	metricsOverride *emulation.SetDeviceMetricsOverrideParams
-	console         *ring[*leapmuxv1.BrowserConsoleEntry]
-	network         *ring[*networkEntry]
-	requests        map[network.RequestID]*networkEntry
-	children        map[string]*childTarget
+	// captureEnded is closed when Chromium ended the last capture of this page;
+	// nil when no capture can still run. castMu guards it.
+	captureEnded chan struct{}
+	console      *ring[*leapmuxv1.BrowserConsoleEntry]
+	network      *ring[*networkEntry]
+	requests     map[network.RequestID]*networkEntry
+	children     map[string]*childTarget
 	// preparing is true for an attached popup whose setup has not yet finished.
 	preparing bool
 	stopped   bool
@@ -262,14 +268,19 @@ func (p *Page) callOn(ctx context.Context, sessionID, method string, params, res
 		return p.ctx.Err()
 	}
 	defer cancel()
-	p.s.mu.Lock()
-	signal := p.dialogSignal
-	p.s.mu.Unlock()
-	err := p.proc.conn.CallUntil(ctx, signal, sessionID, method, params, result)
+	err := p.proc.conn.CallUntil(ctx, p.openDialogSignal(), sessionID, method, params, result)
 	if errors.Is(err, cdpconn.ErrStopped) {
 		return errDialogOpen
 	}
 	return err
+}
+
+// openDialogSignal is closed while a JavaScript dialog is open on the page, or
+// when the next one opens.
+func (p *Page) openDialogSignal() <-chan struct{} {
+	p.s.mu.Lock()
+	defer p.s.mu.Unlock()
+	return p.dialogSignal
 }
 
 // start enables what the session reads from the page and starts its event
@@ -465,7 +476,7 @@ func (p *Page) retireLocked() func() {
 		return func() {}
 	}
 	p.stopped = true
-	p.pendingViewport = nil
+	p.pendingViewport, p.pendingScrollbars = nil, false
 	if p.inputLiftsDone != nil {
 		close(p.inputLiftsDone)
 		p.inputLiftsDone = nil
@@ -905,55 +916,75 @@ func (p *Page) setDialog(dialog *leapmuxv1.BrowserDialog) {
 	p.s.mu.Lock()
 	closed := dialog == nil && p.dialog != nil
 	p.setDialogLocked(dialog)
-	applyPendingViewport := closed && !p.stopped && p.pendingViewport != nil
+	pendingMetrics := closed && !p.stopped && (p.pendingViewport != nil || p.pendingScrollbars)
 	p.s.mu.Unlock()
 	if closed {
 		p.syncWorldModes()
-		if applyPendingViewport {
-			go p.applyPendingViewport()
+		if pendingMetrics {
+			go p.applyPendingMetrics()
 		}
 	}
 	p.s.changed()
 }
 
-// applyPendingViewport restores a deferred viewport recorded when
-// restoreViewport skipped this page while a JavaScript dialog was open.
-// Serialized under actionMu so it cannot race an explicit setViewport or
-// CaptureViewportMatrixImages call.
-func (p *Page) applyPendingViewport() {
-	p.s.actionMu.Lock()
-	defer p.s.actionMu.Unlock()
-	for {
-		p.s.mu.Lock()
-		if p.stopped || p.s.readyPageLocked(p.id) != p || p.pendingViewport == nil || p.dialog != nil {
-			p.s.mu.Unlock()
+// deferMetrics records a change of the device metrics that a dialog blocked.
+// The dialog can close before the record exists. The close then started
+// nothing, so deferMetrics starts applyPendingMetrics itself.
+func (p *Page) deferMetrics(record func()) {
+	p.s.mu.Lock()
+	record()
+	closed := p.dialog == nil
+	p.s.mu.Unlock()
+	if closed {
+		go p.applyPendingMetrics()
+	}
+}
+
+// applyPendingMetrics makes the changes of the device metrics that a dialog
+// blocked. When another dialog opens, the rest waits for the close of that one.
+func (p *Page) applyPendingMetrics() {
+	s := p.s
+	s.actionMu.Lock()
+	defer s.actionMu.Unlock()
+	s.castMu.Lock()
+	defer s.castMu.Unlock()
+	s.mu.Lock()
+	ready := !p.stopped && s.readyPageLocked(p.id) == p && p.dialog == nil
+	viewport, scrollbars := proto.CloneOf(p.pendingViewport), p.pendingScrollbars
+	s.mu.Unlock()
+	if !ready {
+		return
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
+	defer cancel()
+	if viewport != nil {
+		params := deviceMetrics(viewport)
+		err := p.overrideMetrics(ctx, params)
+		if errors.Is(err, errDialogOpen) {
 			return
 		}
-		target := proto.CloneOf(p.pendingViewport)
-		p.s.mu.Unlock()
-
-		ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
-		params := deviceMetrics(target)
-		err := p.call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
-		cancel()
 		if err != nil {
-			if errors.Is(err, errDialogOpen) {
-				// Another dialog opened; keep pendingViewport for the next close.
-				return
-			}
-			slog.Debug("browser: apply pending viewport restoration", "tab_id", p.s.tabID, "page_id", p.id, "error", err)
-			return
-		}
-		p.rememberMetricsOverride(params)
-
-		p.s.mu.Lock()
-		if p.pendingViewport != nil && proto.Equal(p.pendingViewport, target) {
+			// The viewport stays pending for the close of the next dialog.
+			slog.Debug("browser: apply pending viewport restoration", "tab_id", s.tabID, "page_id", p.id, "error", err)
+		} else {
+			p.rememberMetricsOverride(params)
+			s.mu.Lock()
 			p.pendingViewport = nil
-			p.s.mu.Unlock()
-			p.s.restartScreencast()
+			s.mu.Unlock()
+			s.applyScreencastLocked(true)
+		}
+	}
+	if scrollbars {
+		err := p.setScrollbarsHidden(ctx, false)
+		if errors.Is(err, errDialogOpen) {
 			return
 		}
-		p.s.mu.Unlock()
+		if err != nil {
+			slog.Debug("browser: show the scrollbars after a dialog", "tab_id", s.tabID, "page_id", p.id, "error", err)
+		}
+		s.mu.Lock()
+		p.pendingScrollbars = false
+		s.mu.Unlock()
 	}
 }
 

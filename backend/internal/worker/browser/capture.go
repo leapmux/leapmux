@@ -12,6 +12,7 @@ import (
 	_ "image/png"
 	"log/slog"
 	"math"
+	"time"
 
 	"github.com/chromedp/cdproto/emulation"
 	cdppage "github.com/chromedp/cdproto/page"
@@ -52,6 +53,7 @@ const (
 	captureScreencastAlreadyPaused
 	// captureDuringScreencast captures without pausing the active screencast
 	// (e.g. seeding an initial static window frame while screencast starts).
+	// The caller holds castMu.
 	captureDuringScreencast
 )
 
@@ -75,6 +77,83 @@ type captureClipOptions struct {
 	withinViewport bool
 }
 
+// captureEndLimit is how long a page waits for the end of a capture that nobody
+// waits for any more, before it changes its metrics anyway.
+const captureEndLimit = 5 * time.Second
+
+// capture runs one Page.captureScreenshot. The caller holds castMu.
+//
+// Chromium ends a capture by giving the page the metrics that it had when the
+// capture started. It does so even when ctx ended or a dialog opened, and
+// capture returned early. So the page remembers the capture until its real
+// end, and waitForCapture keeps each later change of the metrics behind it.
+func (p *Page) capture(ctx context.Context, params *cdppage.CaptureScreenshotParams) ([]byte, error) {
+	if err := p.waitForCapture(ctx); err != nil {
+		return nil, err
+	}
+	dialog := p.openDialogSignal()
+	select {
+	case <-dialog:
+		return nil, errDialogOpen
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	default:
+	}
+	var shot cdppage.CaptureScreenshotResult
+	var err error
+	ended := make(chan struct{})
+	p.captureEnded = ended
+	go func() {
+		defer close(ended)
+		err = p.callDirect(p.ctx, cdppage.CommandCaptureScreenshot, params, &shot)
+	}()
+	select {
+	case <-ended:
+		return shot.Data, err
+	case <-dialog:
+		return nil, errDialogOpen
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// waitForCapture waits until Chromium ended the last capture of the page, at
+// most for captureEndLimit. It fails when ctx ends or a dialog opens first: a
+// dialog can hold a capture back until it closes. The caller holds castMu.
+func (p *Page) waitForCapture(ctx context.Context) error {
+	if p.captureEnded == nil {
+		return nil
+	}
+	select {
+	case <-p.captureEnded:
+		p.captureEnded = nil
+		return nil
+	default:
+	}
+	limit := p.s.m.clock.NewTimer(captureEndLimit, "browser", "capture-end")
+	defer limit.Stop()
+	select {
+	case <-p.captureEnded:
+	case <-p.openDialogSignal():
+		return errDialogOpen
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-limit.C:
+		slog.Warn("browser: a capture did not end in time", "tab_id", p.s.tabID, "page_id", p.id)
+	}
+	p.captureEnded = nil
+	return nil
+}
+
+// overrideMetrics changes the device metrics of an open page after the last
+// capture of the page ended. The caller holds castMu.
+func (p *Page) overrideMetrics(ctx context.Context, params *emulation.SetDeviceMetricsOverrideParams) error {
+	if err := p.waitForCapture(ctx); err != nil {
+		return err
+	}
+	return p.call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
+}
+
 // errCaptureScaleExhausted reports that captureClip could not satisfy its
 // pixel or byte limits within maxAttempts (or minScaledSide).
 var errCaptureScaleExhausted = errors.New("capture scale exhausted")
@@ -84,6 +163,13 @@ var errCaptureScaleExhausted = errors.New("capture scale exhausted")
 // set), explicit screencast pause handling, and an area-based shrink loop
 // until pixel and byte limits are satisfied.
 func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte, image.Config, error) {
+	if opts.pauseMode == capturePauseScreencast {
+		resume, err := p.pauseScreencastForCrop(ctx)
+		if err != nil {
+			return nil, image.Config{}, err
+		}
+		defer resume()
+	}
 	clip := *opts.clip
 	dsf := opts.dsfOverride
 	if dsf <= 0 {
@@ -106,30 +192,21 @@ func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte
 	}
 	clip.Scale = scale
 
-	if opts.pauseMode == capturePauseScreencast {
-		resume, err := p.pauseScreencastForCrop(ctx)
-		if err != nil {
-			return nil, image.Config{}, err
-		}
-		defer resume()
-	}
-
 	var captureBeyondViewport *bool
 	if !opts.withinViewport {
 		captureBeyondViewport = ptrconv.Ptr(true)
 	}
 	maxAttempts := max(1, opts.maxAttempts)
 	for attempt := 1; ; attempt++ {
-		var shot cdppage.CaptureScreenshotResult
-		if err := p.call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
+		data, err := p.capture(ctx, &cdppage.CaptureScreenshotParams{
 			Format:                opts.format,
 			Quality:               opts.quality,
 			Clip:                  &clip,
 			CaptureBeyondViewport: captureBeyondViewport,
-		}, &shot); err != nil {
+		})
+		if err != nil {
 			return nil, image.Config{}, err
 		}
-		data := shot.Data
 		var config image.Config
 		if opts.decodeDimensions {
 			var err error
@@ -250,7 +327,21 @@ func (s *Session) screenshotWithOptions(ctx context.Context, pageID string, q *l
 		}
 		defer e.release(ctx)
 	}
-	clip, withinViewport, err := p.screenshotClip(ctx, q, e, actor)
+	if e != nil {
+		if err := p.scrollToCapture(ctx, q, e, actor); err != nil {
+			return nil, target, err
+		}
+	}
+	// The lock of the paused screencast keeps the viewport as it is from here
+	// to the end of the capture, so the clip fits the image.
+	if pauseMode == capturePauseScreencast {
+		resume, pauseErr := p.pauseScreencastForCrop(ctx)
+		if pauseErr != nil {
+			return nil, target, fmt.Errorf("capture the screenshot: %w", pauseErr)
+		}
+		defer resume()
+	}
+	clip, withinViewport, err := p.measureClip(ctx, q, e)
 	if err != nil {
 		return nil, target, err
 	}
@@ -258,15 +349,7 @@ func (s *Session) screenshotWithOptions(ctx context.Context, pageID string, q *l
 		// CaptureBeyondViewport hides the scrollbars, which lays the page out
 		// again. Hide them before the clip is measured, so that the clip and
 		// the image have the same layout. The paused screencast keeps the
-		// change from the viewers, and its lock keeps two captures apart.
-		if pauseMode == capturePauseScreencast {
-			resume, pauseErr := p.pauseScreencastForCrop(ctx)
-			if pauseErr != nil {
-				return nil, target, fmt.Errorf("capture the screenshot: %w", pauseErr)
-			}
-			defer resume()
-			pauseMode = captureScreencastAlreadyPaused
-		}
+		// change from the viewers.
 		showScrollbars, hideErr := p.hideScrollbars(ctx)
 		if hideErr != nil {
 			return nil, target, fmt.Errorf("hide the scrollbars: %w", hideErr)
@@ -287,7 +370,7 @@ func (s *Session) screenshotWithOptions(ctx context.Context, pageID string, q *l
 		maxBytes:         maxBytes,
 		maxAttempts:      maxScreenshotAttempts,
 		decodeDimensions: true,
-		pauseMode:        pauseMode,
+		pauseMode:        captureScreencastAlreadyPaused,
 		fullPage:         q.GetFullPage(),
 		withinViewport:   withinViewport,
 	})
@@ -401,7 +484,7 @@ func (s *Session) CaptureViewportMatrixImages(
 		shots := make([]ViewportShot, 0, len(validated))
 		for _, vp := range validated {
 			params := deviceMetrics(vp)
-			if resizeErr := p.call(actx, emulation.CommandSetDeviceMetricsOverride, params, nil); resizeErr != nil {
+			if resizeErr := p.overrideMetrics(actx, params); resizeErr != nil {
 				mayHaveMutated, classified := classifyViewportResizeError(p.id, resizeErr)
 				if mayHaveMutated {
 					mutated = true
@@ -488,15 +571,14 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 	show = func() {
 		showCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
 		defer cancel()
-		err := p.setScrollbarsHidden(showCtx, p.call, false)
+		err := p.setScrollbarsHidden(showCtx, false)
 		if errors.Is(err, errDialogOpen) {
-			// Chromium runs the commands when the dialog closes.
-			go func() { _ = p.setScrollbarsHidden(p.ctx, p.callDirect, false) }()
+			p.deferMetrics(func() { p.pendingScrollbars = true })
 		} else if err != nil {
 			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
 		}
 	}
-	if err := p.setScrollbarsHidden(ctx, p.call, true); err != nil {
+	if err := p.setScrollbarsHidden(ctx, true); err != nil {
 		// Chromium can run a command whose answer the caller did not wait for.
 		show()
 		return nil, err
@@ -505,7 +587,7 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 }
 
 // setScrollbarsHidden hides or shows the scrollbars of the page and of its
-// elements through call.
+// elements. The caller holds castMu.
 //
 // Emulation.setScrollbarsHidden changes a setting but causes no layout, so the
 // page keeps its present scrollbars until something lays it out. A change of
@@ -517,25 +599,25 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 // not overflow, and Chromium does not correct that after the capture. So the
 // page also needs a view of another size, and a layout at that size: Chromium
 // can combine two size changes without a layout between them.
-func (p *Page) setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, hidden bool) error {
-	err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: hidden}, nil)
+func (p *Page) setScrollbarsHidden(ctx context.Context, hidden bool) error {
+	err := p.call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: hidden}, nil)
 	override := p.currentMetricsOverride()
 	if hidden {
 		if err != nil {
 			return err
 		}
 		override.ScrollbarType = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
-		return call(ctx, emulation.CommandSetDeviceMetricsOverride, override, nil)
+		return p.overrideMetrics(ctx, override)
 	}
 	override.Height++
 	// Send each command also after an error, so that a failed one leaves the
 	// page neither the overlay type nor the other height.
 	return errors.Join(
 		err,
-		call(ctx, emulation.CommandSetDeviceMetricsOverride, override, nil),
+		p.overrideMetrics(ctx, override),
 		// Chromium lays the page out to answer this command.
-		call(ctx, cdppage.CommandGetLayoutMetrics, nil, nil),
-		call(ctx, emulation.CommandSetDeviceMetricsOverride, p.currentMetricsOverride(), nil),
+		p.call(ctx, cdppage.CommandGetLayoutMetrics, nil, nil),
+		p.overrideMetrics(ctx, p.currentMetricsOverride()),
 	)
 }
 
@@ -576,32 +658,20 @@ func (p *Page) measureClip(ctx context.Context, q *leapmuxv1.BrowserScreenshotQu
 	}
 }
 
-// screenshotClip is measureClip after it scrolled the element e into view. An
-// agent's screenshot of an element that lies inside the viewport does not
-// scroll, so it also works while the user controls the browser.
-func (p *Page) screenshotClip(ctx context.Context, q *leapmuxv1.BrowserScreenshotQuery, e *element, actor Actor) (clip *cdppage.Viewport, withinViewport bool, err error) {
-	if e == nil || !actor.User {
-		clip, withinViewport, err = p.measureClip(ctx, q, e)
-		if err != nil || withinViewport || e == nil {
-			return clip, withinViewport, err
-		}
-	}
-	err = p.s.withActionLock(ctx, actor, actor.User, func(actx context.Context) (err error) {
-		if err := e.scrollIntoView(actx); err != nil {
+// scrollToCapture scrolls the element e of a screenshot into view. An agent's
+// screenshot of an element that lies inside the viewport does not scroll, so
+// it also works while the user controls the browser.
+func (p *Page) scrollToCapture(ctx context.Context, q *leapmuxv1.BrowserScreenshotQuery, e *element, actor Actor) error {
+	if !actor.User {
+		_, withinViewport, err := p.measureClip(ctx, q, e)
+		if err != nil || withinViewport {
 			return err
 		}
-		// The page may have scrolled: read the box and the viewport's offset again.
-		clip, withinViewport, err = p.measureClip(actx, q, e)
-		return err
-	})
-	if err != nil {
-		if !actor.User {
-			var refused *RefusedError
-			if errors.As(err, &refused) && refused.Message == msgUserControls {
-				return nil, false, &RefusedError{Message: "cannot scroll the page to capture an element while the user controls the browser"}
-			}
-		}
-		return nil, false, err
 	}
-	return clip, withinViewport, nil
+	err := p.s.withActionLock(ctx, actor, actor.User, e.scrollIntoView)
+	var refused *RefusedError
+	if !actor.User && errors.As(err, &refused) && refused.Message == msgUserControls {
+		return &RefusedError{Message: "cannot scroll the page to capture an element while the user controls the browser"}
+	}
+	return err
 }

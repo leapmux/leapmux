@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/chromedp/cdproto/emulation"
 	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
@@ -238,8 +237,19 @@ func classifyViewportResizeError(pageID string, err error) (mayHaveMutated bool,
 	return mayHaveMutated, fmt.Errorf("resize page %s: %w", pageID, err)
 }
 
-// setViewport applies a viewport to every ready page of the session.
+// setViewport applies a viewport to every ready page of the session, after the
+// captures that run now.
 func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport) error {
+	if err := s.applyViewport(ctx, v); err != nil {
+		return err
+	}
+	s.changed()
+	return nil
+}
+
+func (s *Session) applyViewport(ctx context.Context, v *leapmuxv1.BrowserViewport) error {
+	s.castMu.Lock()
+	defer s.castMu.Unlock()
 	viewport := proto.CloneOf(v)
 	if viewport.GetDeviceScaleFactor() == 0 {
 		viewport.DeviceScaleFactor = 1
@@ -283,7 +293,7 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 		}
 		s.mu.Unlock()
 		params := deviceMetrics(viewport)
-		if err := next.call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
+		if err := next.overrideMetrics(ctx, params); err != nil {
 			s.mu.Lock()
 			stillOpen := s.readyPageLocked(next.id) == next
 			s.mu.Unlock()
@@ -305,11 +315,13 @@ func (s *Session) setViewport(ctx context.Context, v *leapmuxv1.BrowserViewport)
 		applied[next] = true
 		appliedPages = append(appliedPages, next)
 	}
-	s.restartScreencast()
-	s.changed()
+	// Chromium does not always send a frame after a change of the metrics.
+	s.applyScreencastLocked(true)
 	return nil
 }
 
+// restoreViewport gives pages their previous viewport after updateErr. The
+// caller holds castMu.
 func (s *Session) restoreViewport(ctx context.Context, proc *browserProcess, previous *leapmuxv1.BrowserViewport, pages []*Page, updateErr error) error {
 	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
 	defer cancel()
@@ -325,13 +337,9 @@ func (s *Session) restoreViewport(ctx context.Context, proc *browserProcess, pre
 			continue
 		}
 		params := deviceMetrics(previous)
-		if err := p.call(restoreCtx, emulation.CommandSetDeviceMetricsOverride, params, nil); err != nil {
+		if err := p.overrideMetrics(restoreCtx, params); err != nil {
 			if errors.Is(err, errDialogOpen) {
-				s.mu.Lock()
-				if s.readyPageLocked(p.id) == p && p.proc == proc {
-					p.pendingViewport = proto.CloneOf(previous)
-				}
-				s.mu.Unlock()
+				p.deferMetrics(func() { p.pendingViewport = proto.CloneOf(previous) })
 				continue
 			}
 			s.mu.Lock()
