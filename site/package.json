@@ -5,6 +5,6 @@
   "devDependencies": {
     "asciinema-player": "3.19.0",
     "pagefind": "1.6.0",
-    "wrangler": "4.173.1"
+    "wrangler": "4.176.0"
   }
 }
