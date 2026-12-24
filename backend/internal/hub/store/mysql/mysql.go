@@ -421,7 +421,7 @@ func (c *mysqlConn) runTransaction(ctx context.Context, adminMembershipLocked bo
 		return nil
 	}
 	result := sqlutil.WithTransactionCancellation(ctx, commitErr)
-	if (commitErr == sql.ErrTxDone && ctx.Err() != nil) || isRetryableConflict(commitErr) {
+	if (errors.Is(commitErr, sql.ErrTxDone) && ctx.Err() != nil) || isRetryableConflict(commitErr) {
 		return result
 	}
 	return store.TransactionCommitResult(result)

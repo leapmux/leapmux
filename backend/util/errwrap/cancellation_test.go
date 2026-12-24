@@ -46,6 +46,8 @@ func TestIsCancellationWithPreservesEveryIndependentLeaf(t *testing.T) {
 		{sql.ErrTxDone, false},
 		{nil, false},
 	} {
-		assert.Equal(t, test.want, IsCancellationWith(test.err, func(err error) bool { return err == interrupted }))
+		assert.Equal(t, test.want, IsCancellationWith(test.err, func(err error) bool {
+			return err == interrupted //nolint:errorlint // The function under test calls this for each leaf.
+		}))
 	}
 }

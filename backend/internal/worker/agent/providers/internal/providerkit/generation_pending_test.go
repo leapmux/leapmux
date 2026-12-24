@@ -60,6 +60,18 @@ func TestGenerationPersistenceReportsRetainedAndRefusedWritesSeparately(t *testi
 	assert.Equal(t, []string{"scope"}, invalid.ScopeIDs())
 }
 
+// A flush returns the bare ErrOutputInFlight when another flush owns the rows. A write that
+// fails with the same error has no other owner, so the caller must learn about it.
+func TestGenerationPersistenceReportsAWriteThatIsItselfInFlight(t *testing.T) {
+	t.Parallel()
+	var buffer GenerationBuffer
+	buffer.Append("scope", agent.AssembledMessageKindText, "answer", JoinVerbatim)
+	_, err := buffer.PersistScope("scope", agent.MessageCompletionComplete, func([]byte) error { return agent.ErrOutputInFlight })
+	require.ErrorIs(t, err, agent.ErrOutputInFlight)
+	assert.True(t, agent.OutputRetained(err))
+	assert.True(t, buffer.HasPendingWrites())
+}
+
 func TestGenerationPendingBatchFreezesEverySelectedScopeBeforeTheFirstWrite(t *testing.T) {
 	t.Parallel()
 	var buffer GenerationBuffer

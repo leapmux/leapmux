@@ -132,7 +132,7 @@ func (deepseekHarnessProvider) ExtractTodoEvent(_ string, raw []byte, _ func() [
 	}
 	items := make([]todoevents.Item, 0, len(*event.Data.Todos))
 	for index, row := range *event.Data.Todos {
-		status := todoevents.StatusUnspecified
+		var status todoevents.Status
 		switch row.Status {
 		case "pending":
 			status = todoevents.StatusPending

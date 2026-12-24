@@ -1972,7 +1972,7 @@ func (e *PruneError) Paths() []string {
 }
 
 func (e *PruneError) add(path string, err error) {
-	if cause, ok := err.(*os.PathError); ok {
+	if cause, ok := err.(*os.PathError); ok { //nolint:errorlint // Removes the path of this level only, and keeps the text of a wrapper.
 		err = cause.Err
 	}
 	e.failures = append(e.failures, &os.PathError{Op: "remove", Path: path, Err: err})

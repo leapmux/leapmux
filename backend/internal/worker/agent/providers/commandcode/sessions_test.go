@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -18,7 +19,7 @@ func TestCommandCodeReadsItsSessionStore(t *testing.T) {
 		require.NoError(t, os.MkdirAll(project, 0o700))
 		header, err := json.Marshal(map[string]any{"type": "session", "version": 3, "id": id, "cwd": dir})
 		require.NoError(t, err)
-		content := append(header, []byte("\n"+`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Native session title"}]}}`+"\n")...)
+		content := slices.Concat(header, []byte("\n"+`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"Native session title"}]}}`+"\n"))
 		require.NoError(t, os.WriteFile(filepath.Join(project, id+".jsonl"), content, 0o600))
 		return id
 	})

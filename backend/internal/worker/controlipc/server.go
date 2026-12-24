@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -110,9 +111,12 @@ func Listen(opts Options) (*Server, error) {
 	protocols.SetUnencryptedHTTP2(true)
 	baseCtx, cancel := context.WithCancel(context.Background())
 	srv := &http.Server{
-		Handler:     mux,
-		Protocols:   protocols,
-		BaseContext: func(net.Listener) context.Context { return baseCtx },
+		Handler:   mux,
+		Protocols: protocols,
+		// Limits an HTTP/1.1 client that never finishes its headers. It does not limit the
+		// streams of HTTP/2: see TestH2CStreamSurvivesHeaderTimeout in backend/hub.
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		// See http2ConnReceiveBuffer. The configuration applies to every RPC
 		// of the socket.
 		HTTP2: &http.HTTP2Config{

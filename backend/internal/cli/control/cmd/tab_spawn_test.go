@@ -268,7 +268,7 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 				runControl(t, append(slices.Clone(base), flags...)...).requireFailure(t, cli.CodeUsage)
 			}
 			require.Empty(t, dispatcher.recorded(), "invalid placement must not register a payload")
-			args := append(base, "--parent", "id:"+parentID, "--dir", "/private", "--display-mode", "source", "--view-mode", "head", "--first")
+			args := append(slices.Clone(base), "--parent", "id:"+parentID, "--dir", "/private", "--display-mode", "source", "--view-mode", "head", "--first")
 			o := runControl(t, args...)
 			require.Len(t, o.lines(), 1, "exactly one envelope: %s", o.Stdout)
 			data := o.Data(t)

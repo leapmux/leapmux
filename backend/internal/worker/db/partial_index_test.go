@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -536,7 +537,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 			terms[table] = append(terms[table], indexTerm{index: name, column: match[1], predicate: match[0]})
 		}
 	}
-	require.NoError(t, rows.Close())
+	require.NoError(t, errors.Join(rows.Err(), rows.Close()))
 	require.Len(t, terms, 8, "the schema declares inequality-family partial indexes on eight tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))

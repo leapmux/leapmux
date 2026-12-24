@@ -542,7 +542,7 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 			ephemeralSecret := decodeVectorHex(t, v.EphemeralSecretHex)
 			require.Len(t, staticSecret, keyLen)
 			require.Len(t, ephemeralSecret, keyLen)
-			pqSecret := append(staticSecret, ephemeralSecret...)
+			pqSecret := slices.Concat(staticSecret, ephemeralSecret)
 			var key [keyLen]byte
 			copy(key[:], keyBytes)
 			var dhSecret [contracts.P521SharedSecretSize]byte

@@ -1,7 +1,7 @@
 package testutil
 
 import (
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // The WebSocket handshake of RFC 6455 requires SHA-1.
 	"encoding/base64"
 	"net"
 	"net/http"

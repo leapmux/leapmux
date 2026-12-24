@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestProviderReadsTheNativeSessionStore(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 		header, err := json.Marshal(map[string]any{"type": "session", "version": 4, "id": id, "cwd": workingDir})
 		require.NoError(t, err)
-		log := append(header, '\n')
+		log := append(slices.Clone(header), '\n')
 		log = append(log, []byte(`{"type":"session/title","time":2000,"data":{"title":"Native conformance"}}`)...)
 		log = append(log, '\n')
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "session.v4.jsonl"), log, 0o600))

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -646,7 +647,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		envDLine := append(envD, '\n')
+		envDLine := append(slices.Clone(envD), '\n')
 		var wg sync.WaitGroup
 		replies := make([]BridgeSingleShotReply, 2)
 		errs := make([]error, 2)
@@ -1384,7 +1385,7 @@ func TestConfirmedResetPreservesReplacement(t *testing.T) {
 			require.NoError(t, waitForSpawnedWorkerReady(cmd, dir, 10*time.Second, false))
 			raw, err := json.Marshal(env)
 			require.NoError(t, err)
-			request := append(raw, '\n')
+			request := append(slices.Clone(raw), '\n')
 			err = RunRemoteBridge(t.Context(), bytes.NewReader(request), io.Discard, RemoteBridgeOptions{
 				RegisterFunc: func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
 					return nil, errors.New("unexpected registration")

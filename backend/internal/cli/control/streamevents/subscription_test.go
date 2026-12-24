@@ -1789,7 +1789,6 @@ func TestSubscription_ConcurrentUpdatesAreLifecycleSingleFlight(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(updates)
 	for i := 0; i < updates; i++ {
-		i := i
 		go func() {
 			defer wg.Done()
 			<-start

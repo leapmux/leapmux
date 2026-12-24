@@ -7,6 +7,7 @@ package servicelaunch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -143,7 +144,7 @@ func parseServiceAccountFixture(data []byte, current *user.User, platform string
 		return fixture, fmt.Errorf("the account fixture must contain one YAML map")
 	}
 	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return fixture, fmt.Errorf("the account fixture must contain exactly one YAML document")
 	}
 	seen := make(map[string]bool)

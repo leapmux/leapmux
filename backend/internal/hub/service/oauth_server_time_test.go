@@ -52,9 +52,7 @@ func TestPreTouchPollOAuthError_ThrottleUsesSuppliedNow(t *testing.T) {
 // injected clock while the shipped handler stamps garbage.
 func TestOAuthServerHandlerNow_DefaultsToTheWallClock(t *testing.T) {
 	t.Parallel()
-	h := &OAuthServerHandler{
-		sessionHasher: hubtestutil.TestSecretHasher(),
-	}
+	h := &OAuthServerHandler{}
 
 	before := time.Now()
 	got := h.now()

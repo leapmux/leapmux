@@ -113,7 +113,6 @@ func kindMatches(k settings.FieldKind, typ reflect.Type) bool {
 // embedded structs, scalars, and slices are all handled uniformly.
 func TestSchemaMatchesValueTypes(t *testing.T) {
 	for _, desc := range allDescriptors(t) {
-		desc := desc
 		t.Run(desc.Name(), func(t *testing.T) {
 			ui := desc.UI()
 			require.NotEmpty(t, ui.Category, "category is required")

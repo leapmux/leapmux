@@ -96,7 +96,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // polls a state that a real process changes
+		time.Sleep(10 * time.Millisecond) // Polls a state that a real process changes
 	}
 }
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -603,7 +604,7 @@ func TestPersistCatalogIfChanged(t *testing.T) {
 	require.NoError(t, err)
 
 	// The running provider discovered a richer catalog (model + a server-driven config option).
-	grown := append(narrow,
+	grown := append(slices.Clone(narrow),
 		&leapmuxv1.AvailableOptionGroup{Id: "reasoning_effort", Mutable: true, Options: []*leapmuxv1.AvailableOption{{Id: "high"}, {Id: "low"}}})
 	sink.persistCatalogIfChanged(existing, grown)
 
@@ -621,7 +622,7 @@ func TestPersistCatalogIfChanged(t *testing.T) {
 
 	// [S3] A live catalog with an UNMARSHALABLE group (invalid-UTF-8 label) must NOT overwrite the
 	// persisted catalog with a truncated one -- the marshal error skips the write entirely.
-	unmarshalable := append(grown,
+	unmarshalable := append(slices.Clone(grown),
 		&leapmuxv1.AvailableOptionGroup{Id: "broken", Label: "\xff\xfe", Options: []*leapmuxv1.AvailableOption{{Id: "x"}}})
 	sink.persistCatalogIfChanged(after, unmarshalable)
 	stillThere, err := svc.Queries.GetAgentByID(ctx, "agent-1")

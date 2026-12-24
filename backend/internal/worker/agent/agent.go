@@ -1140,7 +1140,6 @@ func ConfirmedSettings(options map[string]string) SettingsApplyResult {
 	surfaced := make(optionmap.Map, len(options))
 	for id, value := range options {
 		surfaced[id] = value
-		value := value
 		settlements[id] = OptionSettlement{State: OptionSettlementConfirmed, Value: &value}
 	}
 	return SettingsApplyResult{AppliedLive: true, Settlements: settlements, SurfacedOptions: surfaced}

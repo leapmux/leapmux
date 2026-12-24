@@ -724,7 +724,7 @@ func TestNativeStartupSelectionPreservesPrecedenceAndReadErrors(t *testing.T) {
 		assert.Equal(t, 1, calls)
 		if test.failure {
 			require.Error(t, err)
-			if test.readErr == assert.AnError {
+			if errors.Is(test.readErr, assert.AnError) {
 				assert.ErrorIs(t, err, assert.AnError)
 			} else {
 				assert.ErrorContains(t, err, "--startup is required")

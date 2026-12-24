@@ -3520,7 +3520,6 @@ func TestCodexCollabStatusToRegistry_ResumableInterrupted(t *testing.T) {
 		{"interrupted", bgtask.StatusPaused, false, true},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.status, func(t *testing.T) {
 			t.Parallel()
 			transition := codexCollabTransition(tc.status)
@@ -3555,7 +3554,6 @@ func TestCodexChildTurnRegistryStatus(t *testing.T) {
 		{providerStatus: "futureStatus", wantStatus: bgtask.StatusEndedWithUnknownOutcome, wantFinished: true},
 	}
 	for _, test := range tests {
-		test := test
 		t.Run(test.providerStatus, func(t *testing.T) {
 			t.Parallel()
 			params := json.RawMessage(`{"turn":{"status":"` + test.providerStatus + `"}}`)

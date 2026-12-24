@@ -1102,7 +1102,7 @@ func tunnelReadLoop(mgr *tunnelManager, connID string, tc *tunnelConn) {
 				// Connection was closed by the client side; no need to send EOF.
 				break
 			}
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				// The target half-closed its write side (sent a FIN); it can still
 				// RECEIVE. Forward the read-EOF to the client, then stop this read
 				// goroutine WITHOUT full-closing the conn: the client->target

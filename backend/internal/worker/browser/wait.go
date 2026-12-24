@@ -74,11 +74,11 @@ func (s *Session) Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest
 		if met && err == nil {
 			return s.waitResult(p, true, elapsed), nil
 		}
-		isTimeoutErr := errors.Is(err, context.DeadlineExceeded) || (errors.Is(err, context.Canceled) && context.Cause(waitCtx) == context.DeadlineExceeded)
+		isTimeoutErr := errors.Is(err, context.DeadlineExceeded) || (errors.Is(err, context.Canceled) && errors.Is(context.Cause(waitCtx), context.DeadlineExceeded))
 		if err != nil && !isTimeoutErr {
 			return nil, err
 		}
-		if elapsed >= timeout || context.Cause(waitCtx) == context.DeadlineExceeded {
+		if elapsed >= timeout || errors.Is(context.Cause(waitCtx), context.DeadlineExceeded) {
 			return s.waitResult(p, false, elapsed), nil
 		}
 		if err != nil {

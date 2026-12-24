@@ -307,7 +307,7 @@ func collectProvidedHints(err error) []string {
 	if hp, ok := err.(HintProvider); ok {
 		out = append(out, hp.CLIHints()...)
 	}
-	switch u := err.(type) {
+	switch u := err.(type) { //nolint:errorlint // Walks the tree one level at a time: errors.As would skip the levels between.
 	case interface{ Unwrap() error }:
 		out = append(out, collectProvidedHints(u.Unwrap())...)
 	case interface{ Unwrap() []error }:
@@ -324,7 +324,7 @@ func extractEnvelope(err error) *Error {
 	if err == nil {
 		return nil
 	}
-	if e, ok := err.(*Error); ok {
+	if e, ok := err.(*Error); ok { //nolint:errorlint // Reads this level only. A Classifier above an *Error comes first.
 		return e
 	}
 	if c, ok := err.(Classifier); ok {
@@ -344,7 +344,7 @@ func extractEnvelope(err error) *Error {
 			}
 		}
 	}
-	switch u := err.(type) {
+	switch u := err.(type) { //nolint:errorlint // Walks the tree one level at a time: errors.As would skip the levels between.
 	case interface{ Unwrap() error }:
 		return extractEnvelope(u.Unwrap())
 	case interface{ Unwrap() []error }:

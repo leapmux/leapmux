@@ -431,13 +431,6 @@ func TestResolveChildAgents_FallsBackToLocalIPCWhoami(t *testing.T) {
 			{Id: childID, ParentAgentId: parentID, Title: "Child", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
 		},
 	}
-	hub := &recordingHub{
-		workers: workerRows("worker-A"),
-		tabs: []*leapmuxv1.WorkspaceTab{
-			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: parentID}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
-			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: childID}, TileId: "tile-1", WorkerId: "worker-A", WorkspaceId: "ws-1"},
-		},
-	}
 	ipc := &scriptedIPC{
 		callInner: func(req *leapmuxv1.CallInnerRequest) (*leapmuxv1.InnerRpcResponse, error) {
 			if req.GetMethod() == "worker."+leapmuxv1connect.WorkerAgentServiceListAgentsProcedure {
@@ -446,7 +439,6 @@ func TestResolveChildAgents_FallsBackToLocalIPCWhoami(t *testing.T) {
 			return nil, connect.NewError(connect.CodeUnimplemented, req.GetMethod())
 		},
 	}
-	_ = hub
 	c := startScriptedIPCWithWhoami(t, ipc, &leapmuxv1.WhoamiResponse{
 		TabId:    parentID,
 		TabType:  leapmuxv1.TabType_TAB_TYPE_AGENT,

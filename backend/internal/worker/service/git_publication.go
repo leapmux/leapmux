@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -84,7 +85,7 @@ func inspectGitPublication(ctx context.Context, dir, branch string) *leapmuxv1.G
 
 // exactRefFields ignores slash descendants that for-each-ref can also return.
 func exactRefFields(ctx context.Context, dir, ref, format string, configArgs ...string) (string, error) {
-	args := append(configArgs, "for-each-ref", "--format=%(refname)%09"+format, "--", ref)
+	args := append(slices.Clone(configArgs), "for-each-ref", "--format=%(refname)%09"+format, "--", ref)
 	out, err := gitutil.Output(ctx, dir, args...)
 	if err != nil {
 		return "", err

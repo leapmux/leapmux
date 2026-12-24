@@ -191,10 +191,10 @@ func (r zcodeSupplementRead) retryAllowed() bool {
 
 // A joined read failure must contain no unrelated cause, even when one cause is a deadline.
 func onlyZCodeDeadlineErrors(err error) bool {
-	if err == nil || err == context.DeadlineExceeded {
+	if err == nil || err == context.DeadlineExceeded { //nolint:errorlint // Accepts the leaf only. The switch below reads each wrapper.
 		return true
 	}
-	switch wrapped := err.(type) {
+	switch wrapped := err.(type) { //nolint:errorlint // Walks the tree one level at a time: errors.As would skip the levels between.
 	case interface{ Unwrap() []error }:
 		children := wrapped.Unwrap()
 		if len(children) == 0 {

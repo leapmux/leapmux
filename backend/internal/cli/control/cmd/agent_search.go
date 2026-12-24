@@ -209,7 +209,6 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 	g.SetLimit(detailFanoutLimit)
 
 	for wid, agentIDs := range targets {
-		wid, agentIDs := wid, agentIDs
 		g.Go(func() error {
 			req := &leapmuxv1.SearchAgentMessagesRequest{
 				Query:         query,

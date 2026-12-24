@@ -242,8 +242,8 @@ func (a *Agent) applyNativeSettings(requested optionmap.Map) agent.SettingsApply
 	result := agent.SettingsApplyResult{AppliedLive: true, Settlements: make(agent.OptionSettlements)}
 	// Mode changes can select a plan model. Apply an explicit model and effort after that change.
 	order := []string{copilotOptionSessionMode, agent.OptionIDModel, agent.OptionIDEffort, agent.OptionIDPermissionMode}
-	keys := slices.Sorted(maps.Keys(requested))
-	keys = append(order, slices.DeleteFunc(keys, func(key string) bool { return slices.Contains(order, key) })...)
+	others := slices.DeleteFunc(slices.Sorted(maps.Keys(requested)), func(key string) bool { return slices.Contains(order, key) })
+	keys := slices.Concat(order, others)
 	// running is the model that the session runs: the model step below moves it, and the
 	// effort step applies to it.
 	a.stateMu.Lock()

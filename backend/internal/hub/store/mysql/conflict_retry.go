@@ -95,7 +95,7 @@ func (d conflictRetryDBTX) QueryContext(ctx context.Context, query string, args 
 	var rows *sql.Rows
 	err := store.RetryOnConflict(ctx, isRetryableConflict, func() error {
 		var queryErr error
-		rows, queryErr = d.inner.QueryContext(ctx, query, args...)
+		rows, queryErr = d.inner.QueryContext(ctx, query, args...) //nolint:rowserrcheck // The caller reads the rows and their error.
 		return queryErr
 	})
 	return rows, err

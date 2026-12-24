@@ -118,7 +118,7 @@ func TestNewManagerUsesRealClockByDefault(t *testing.T) {
 func TestStartRejectsNilClock(t *testing.T) {
 	t.Parallel()
 	assert.Panics(t, func() {
-		//nolint:errcheck // the panic is the assertion; Start never returns here.
+		// The panic is the assertion; Start never returns here.
 		_, _ = Start(t.Context(), Options{
 			ID:         "nil-clock",
 			Shell:      testutil.TestShell(),

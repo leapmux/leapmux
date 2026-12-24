@@ -93,7 +93,7 @@ func TestConflictRetryDBTXRetriesTheWrappedShapes(t *testing.T) {
 
 	t.Run("query", func(t *testing.T) {
 		inner := &scriptedDBTX{errs: []error{abortErr(tidbErrWriteConflict)}}
-		_, err := conflictRetryDBTX{inner: inner}.QueryContext(ctx, "SELECT 1")
+		_, err := conflictRetryDBTX{inner: inner}.QueryContext(ctx, "SELECT 1") //nolint:rowserrcheck // The scripted query returns no rows.
 		require.NoError(t, err)
 		assert.Equal(t, 2, inner.calls)
 	})

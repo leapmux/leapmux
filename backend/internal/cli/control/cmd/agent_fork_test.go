@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -33,7 +34,7 @@ func (w *codedWorkerDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 			code = int32(connect.CodeInternal)
 		}
 		var ce *connect.Error
-		if connectErr, ok := err.(*connect.Error); ok {
+		if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			ce = connectErr
 		}
 		text := err.Error()

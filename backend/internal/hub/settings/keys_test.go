@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -505,7 +506,7 @@ func TestValidateExtraListenCapsTheCount(t *testing.T) {
 	}
 	require.NoError(t, validateExtraListen(ExtraListenValue{Addresses: atCap}), "the cap itself is allowed")
 
-	overCap := append(atCap, "127.0.0.1:9999")
+	overCap := append(slices.Clone(atCap), "127.0.0.1:9999")
 	err := validateExtraListen(ExtraListenValue{Addresses: overCap})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at most")

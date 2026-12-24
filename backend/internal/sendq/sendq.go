@@ -173,7 +173,8 @@ var (
 // IsConcurrentDrainPanic reports whether a recovered panic value is the
 // intentional concurrent-Drain ownership panic.
 func IsConcurrentDrainPanic(r any) bool {
-	return r == errConcurrentDrain
+	err, ok := r.(error)
+	return ok && errors.Is(err, errConcurrentDrain)
 }
 
 // GiveUpReason classifies why a writer tore its connection down. The set is a

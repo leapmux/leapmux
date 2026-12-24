@@ -23,7 +23,7 @@ func noEvict(tb testing.TB) func(error) {
 // bytes the member ended up holding -- read back from the member's own ledger,
 // which is the same one the admission rule consults.
 func fillFrom(m *PoolMember, size int64) int64 {
-	for m.charge(size, 0) == Admitted { //nolint:revive // filling to the ceiling is the point
+	for m.charge(size, 0) == Admitted { // Filling to the ceiling is the point
 	}
 	return m.Charged()
 }
@@ -241,7 +241,7 @@ func TestPoolGuaranteesTheFloorUnderFullPressure(t *testing.T) {
 	// else, or the guarantee would be an unbounded second budget. Filled for
 	// real rather than asserted, so the ceiling is reached through the same
 	// ledger the admission rule reads.
-	for newcomer.charge(64<<10, 0) == Admitted { //nolint:revive // filling to the ceiling is the point
+	for newcomer.charge(64<<10, 0) == Admitted { // Filling to the ceiling is the point
 	}
 	assert.Equal(t, int64(floor), newcomer.Charged(),
 		"the guarantee is exactly the floor, no more and no less")

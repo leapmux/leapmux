@@ -840,7 +840,6 @@ func runAgentInterrupt(inv *cli.Invocation) (any, error) {
 	eg, gctx := errgroup.WithContext(s.ctx)
 	eg.SetLimit(detailFanoutLimit)
 	for _, grp := range groups {
-		grp := grp
 		eg.Go(func() error {
 			return withWorkerChannel(gctx, s.c, grp.workerID, func(w workerCall) error {
 				for _, id := range grp.agentIDs {

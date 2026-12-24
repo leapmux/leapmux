@@ -102,7 +102,7 @@ func askElicitationPrompt(form askForm, instruction string) *leapmuxv1.Elicitati
 			for _, picture := range card.Pictures {
 				rule.Pictures = append(rule.Pictures, &leapmuxv1.ElicitationPicture{
 					MimeType: picture.MIMEType, Data: picture.Data, Alt: picture.Alt,
-					Width: uint32(picture.Width), Height: uint32(picture.Height), //nolint:gosec // readAskPicture caps each side at askPictureMaxSide.
+					Width: uint32(picture.Width), Height: uint32(picture.Height), // readAskPicture caps each side at askPictureMaxSide.
 				})
 			}
 			rules = append(rules, rule)

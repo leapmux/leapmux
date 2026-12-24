@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -579,7 +580,7 @@ func processStateFromWait(waitErr error, state *os.ProcessState) *os.ProcessStat
 	if state != nil {
 		return state
 	}
-	if exitErr, ok := waitErr.(*exec.ExitError); ok {
+	if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); ok {
 		return exitErr.ProcessState
 	}
 	return nil

@@ -1061,7 +1061,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	if err := g.Wait(); err != nil {
 		failedIdx := 0
 		for _, f := range failures {
-			if f.err == err {
+			if f.err == err { //nolint:errorlint // Finds the tab of this very error. Another tab can wrap the same cause.
 				failedIdx = f.tabIdx
 				break
 			}

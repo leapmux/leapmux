@@ -1148,7 +1148,7 @@ func waitStateTimeout(s *Session, d time.Duration, ok func(*leapmuxv1.BrowserSta
 		if state := s.State(); ok(state) {
 			return state
 		}
-		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // polls a real browser
+		time.Sleep(50 * time.Millisecond) // Polls a real browser
 	}
 	return nil
 }

@@ -122,7 +122,7 @@ func (b *GenerationBuffer) prepareAndFlush(pending []*generationPreparation, pre
 	}
 	err := b.OutputQueue().FlushAfterReady(tickets...)
 	// The other drainer owns every submitted row. It will reach this batch in order.
-	if err == agent.ErrOutputInFlight {
+	if err == agent.ErrOutputInFlight { //nolint:errorlint // Only the bare value means that another flush runs. A failed write returns a wrapped one.
 		return nil
 	}
 	if err != nil {

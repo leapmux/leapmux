@@ -85,15 +85,13 @@ func (op *creationOperation) saveRuntime(ctx context.Context) error {
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
-	queryKey := op.dbKey()
-	queryKey.UserID = validatedOwner
 	payload, err := encodeCreationRecoveryInputs(op.runtime, op.caller)
 	if err != nil {
 		return err
 	}
 	unlock := op.coordinator.lock(op.key())
 	defer unlock()
-	changed, err := op.coordinator.svc.Queries.SaveTabCreationRuntime(ctx, db.SaveTabCreationRuntimeParams{RuntimePayload: payload, UserID: validatedOwner, WorkerID: queryKey.WorkerID, TabID: op.key().tabID, State: creationPublished})
+	changed, err := op.coordinator.svc.Queries.SaveTabCreationRuntime(ctx, db.SaveTabCreationRuntimeParams{RuntimePayload: payload, UserID: validatedOwner, WorkerID: op.dbKey().WorkerID, TabID: op.key().tabID, State: creationPublished})
 	if err != nil {
 		return err
 	}

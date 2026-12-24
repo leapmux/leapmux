@@ -275,7 +275,7 @@ func runWorkerChildEntry(args []string) (result error) {
 				done <- nil
 				return
 			}
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				done <- nil
 				return
 			}

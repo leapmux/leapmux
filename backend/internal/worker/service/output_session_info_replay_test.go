@@ -495,7 +495,6 @@ func TestCleanupAgentClosesNestedProgressPublishers(t *testing.T) {
 	t.Parallel()
 
 	for _, cleanupID := range []string{"agent-1", "child-1"} {
-		cleanupID := cleanupID
 		t.Run(cleanupID, func(t *testing.T) {
 			t.Parallel()
 			svc, _, _ := newSessionInfoServiceFixture(t)

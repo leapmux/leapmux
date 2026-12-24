@@ -39,7 +39,7 @@ func TestQuakeTerminalStore_LifecycleAndConcurrency(t *testing.T) {
 		require.Equal(t, registered.generation, winner.generation)
 
 		// Mutating returned copies must not alter store state.
-		registered.Title = "Caller Mutated"
+		registered.Title = "Caller Mutated" //nolint:govet // The store must not see this write.
 		got, ok := store.Get("quake-1")
 		require.True(t, ok)
 		assert.Equal(t, "Initial", got.Title)

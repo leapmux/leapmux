@@ -3217,7 +3217,7 @@ func nativeGitExit(err error) *exec.ExitError {
 	if !errors.As(err, &commandError) || commandError.CleanupError != nil {
 		return nil
 	}
-	native, _ := commandError.RunError.(*exec.ExitError)
+	native, _ := errors.AsType[*exec.ExitError](commandError.RunError)
 	return native
 }
 

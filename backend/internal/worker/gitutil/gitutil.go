@@ -806,7 +806,7 @@ func HasRefs(ctx context.Context, dir string, refs ...string) (map[string]bool, 
 		var commandError *CommandError
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &commandError) && commandError.CleanupError == nil {
-			exitErr, _ = commandError.RunError.(*exec.ExitError)
+			_ = errors.As(commandError.RunError, &exitErr)
 		}
 		if exitErr != nil && exitErr.ExitCode() == 1 && len(exitErr.Stderr) == 0 {
 			return found, nil
@@ -1046,10 +1046,11 @@ func NewReviewedGitCmd(ctx context.Context, configHome string, args ...string) *
 			env = append(env, name+"="+value)
 		}
 	}
-	cmd.Env = append(env,
+	env = append(env,
 		"HOME="+configHome, "USERPROFILE="+configHome, "XDG_CONFIG_HOME="+configHome,
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_ALLOW_PROTOCOL=https",
 	)
+	cmd.Env = env
 	return cmd
 }

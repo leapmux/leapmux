@@ -2,6 +2,7 @@ package servicelaunch
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -127,7 +128,7 @@ func (s LaunchSpec) loadEnvironmentSources(caseInsensitive bool) (EnvironmentSou
 			values[name] = value.Value
 		}
 		var extra yaml.Node
-		if err := decoder.Decode(&extra); err != io.EOF {
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 			return EnvironmentSources{}, fmt.Errorf("servicelaunch: the environment file %q must contain exactly one YAML document", path)
 		}
 	}

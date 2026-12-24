@@ -490,7 +490,6 @@ func TestMuseQuestionSettlementRequiresAReadableNativeOutcome(t *testing.T) {
 		{label: "empty input", field: "userInputId", value: ""},
 		{label: "foreign input", field: "userInputId", value: "foreign-input"},
 	} {
-		identity := identity
 		cases = append(cases, outcomeCase{
 			label: identity.label, value: "answered", present: true,
 			mutateParams: func(params map[string]any) {
@@ -865,7 +864,6 @@ func TestMuseApprovalSettlementRejectsMalformedStageEvidence(t *testing.T) {
 		{label: "empty approval", field: "approvalId", value: ""},
 		{label: "foreign approval", field: "approvalId", value: "foreign-approval"},
 	} {
-		identity := identity
 		cases = append(cases, evidenceCase{
 			label: identity.label, value: []any{}, present: true,
 			decision: contracts.MuseApprovalDecisionAbort,

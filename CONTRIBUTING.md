@@ -463,6 +463,14 @@ Rules for working with the linter:
 - **Keep each TypeScript file in a `tsconfig.json`.** The type-aware rules see `any` for each import of a file that no project includes. `frontend/tests/e2e/` has its own project for that reason.
 - **Keep `eslint` out of the lockfile.** Some plugins of oxlint declare it as a peer, and Bun installs a peer. `packageExtensions` in `frontend/package.json` makes each of those peers optional. Add an entry there when you add such a plugin.
 
+#### Go
+
+[`.golangci.yml`](.golangci.yml) enables each linter by name, with the reason for each option.
+
+- **Suppress a finding on its line, with a reason:** `//nolint:<linter> // <reason>`. `nolintlint` rejects a suppression without a reason, and one that suppresses nothing.
+- **Read each change of `task lint-fix-backend`.** `errorlint` replaces `err == ErrX` with `errors.Is(err, ErrX)`, which is wrong where a bare value and a wrapped value mean different things. It also breaks a function that walks an error tree one level at a time. Keep the comparison there, and state the reason.
+- **Check `rows.Err()` after each loop over `rows.Next()`.** The loop ends in the same way at the last row and at a failed read.
+
 Always lint Rust/desktop through `task lint-desktop`, never `cargo clippy` directly: the task first builds the Go sidecar that Tauri's bundle resources expect (`../go/bin/*`), and also runs `cargo fmt --check`. Without the sidecar, `cargo clippy` fails with a misleading build error.
 
 ### Documentation Site

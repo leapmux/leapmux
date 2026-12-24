@@ -196,7 +196,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		buf := make([]byte, limit)
 		n, err := io.ReadFull(f, buf)
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			sendReadFileError(sender, "failed to read file", err)
 			return
 		}

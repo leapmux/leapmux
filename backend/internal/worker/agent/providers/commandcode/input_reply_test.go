@@ -276,7 +276,7 @@ func (s *commandCodeLifecycleOrderSink) SetTurnState(state agent.TurnState, seq 
 func (s *commandCodeLifecycleOrderSink) CaptureSteerResolution(resolution agent.SteerResolution) func() error {
 	run := s.Sink.CaptureSteerResolution(resolution)
 	return func() error {
-		label := "steer:other"
+		var label string
 		switch resolution.Outcome {
 		case agent.SteerOutcomePending:
 			label = "steer:pending"

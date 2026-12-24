@@ -782,7 +782,7 @@ func (h *Host) resolveNotes(ctx context.Context, a Account, state AccountState, 
 
 // Keep each failed restoration separate, even when the state save also failed.
 func collectRestores(res *pb.SetDevtoolsResponse, err error) {
-	switch cause := err.(type) {
+	switch cause := err.(type) { //nolint:errorlint // Walks the tree one level at a time: errors.As would skip the levels between.
 	case *restoreError:
 		res.RestoreFailures = append(res.RestoreFailures, &pb.SetupRestoreFailure{SourcePath: cause.source, DestinationPath: cause.destination, Instruction: cause.instruction})
 	case interface{ Unwrap() []error }:

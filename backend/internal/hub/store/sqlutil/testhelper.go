@@ -53,7 +53,7 @@ func CopyWorkspaceTitleCiphertext(ctx context.Context, db DBQuery, exec func(con
 	if err := validateDialect(dialect); err != nil {
 		return err
 	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT title FROM workspaces WHERE id = %s", paramPlaceholder(dialect, 1)), srcWorkspaceID)
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT title FROM workspaces WHERE id = %s", paramPlaceholder(dialect, 1)), srcWorkspaceID) //nolint:rowserrcheck // closeRows checks the error.
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func CopySettingSecretCiphertext(ctx context.Context, db DBQuery, exec func(cont
 		return err
 	}
 	keyCol := quoteIdent(dialect, "key")
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT secret FROM hub_settings WHERE %s = %s", keyCol, paramPlaceholder(dialect, 1)), srcKey)
+	rows, err := db.QueryContext(ctx, fmt.Sprintf("SELECT secret FROM hub_settings WHERE %s = %s", keyCol, paramPlaceholder(dialect, 1)), srcKey) //nolint:rowserrcheck // closeRows checks the error.
 	if err != nil {
 		return err
 	}

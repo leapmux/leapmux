@@ -180,7 +180,7 @@ func Start(req Request) (*Flow, error) {
 	f.timer = clock.AfterFunc(clock.Until(f.deadline), func() {
 		f.finish(callbackResult{err: ErrTimeout})
 	}, timeoutTag)
-	f.srv = &http.Server{Handler: f.callbackHandler()}
+	f.srv = &http.Server{Handler: f.callbackHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := f.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			f.finish(callbackResult{err: fmt.Errorf("serve the browser callback: %w", err)})
@@ -308,7 +308,7 @@ func (f *Flow) Close() {
 func (f *Flow) recordCallback(result callbackResult) error {
 	f.callbackMu.Lock()
 	defer f.callbackMu.Unlock()
-	if f.result.err == ErrClosed {
+	if errors.Is(f.result.err, ErrClosed) {
 		return ErrClosed
 	}
 	if !f.clock.Now().Before(f.deadline) {
