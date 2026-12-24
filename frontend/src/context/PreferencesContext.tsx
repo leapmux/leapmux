@@ -1525,7 +1525,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
   // Standalone consumers have no identity trigger. The app waits for auth.
   if (auth === undefined) {
     onMount(() => {
-      reload().catch(err => log.debug('account settings load failed', err))
+      reload().catch((err: unknown) => log.debug('account settings load failed', err))
     })
   }
 

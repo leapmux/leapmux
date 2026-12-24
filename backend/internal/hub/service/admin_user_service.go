@@ -564,8 +564,7 @@ func (s *AdminUserService) UpdateUser(ctx context.Context, req *leapmuxv1.Update
 		return nil
 	}, targetUID)
 	if err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
+		if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, connectErr
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
@@ -649,8 +648,7 @@ func (s *AdminUserService) DeleteUser(ctx context.Context, req *leapmuxv1.Delete
 		return nil
 	}, delUID)
 	if err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
+		if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, connectErr
 		}
 		return nil, storeConnectError(err, "delete user")
@@ -833,8 +831,7 @@ func (s *AdminUserService) ResetPassword(ctx context.Context, req *leapmuxv1.Res
 		return err
 	}, uid)
 	if err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
+		if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, connectErr
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)

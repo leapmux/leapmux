@@ -101,7 +101,7 @@ func PrintBanner(mode string) {
 	}
 
 	fmt.Fprintln(os.Stderr)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if color {
 			fmt.Fprintf(os.Stderr, "%s%s%s%s%s%s\n",
 				bold+lColor, logoLines[i], reset,

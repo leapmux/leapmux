@@ -33,7 +33,7 @@ export const TurnstileField: Component<TurnstileFieldProps> = (props) => {
   let widgetId: string | undefined
   // props.onPayload is a stable callback the base only invokes from
   // user-driven callbacks and cleanup; it is not a tracked read.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   const base = createCaptchaFieldBase(props.onPayload, clearWidget)
 
   function clearWidget() {
@@ -94,7 +94,7 @@ export const TurnstileField: Component<TurnstileFieldProps> = (props) => {
   // The first run only records the initial key; arm() below handles the
   // initial render. onSiteKeyChange runs the callback inside its own
   // createEffect, so the reactive reads in arm() are tracked.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   base.onSiteKeyChange(() => {
     clearWidget()
     void arm()

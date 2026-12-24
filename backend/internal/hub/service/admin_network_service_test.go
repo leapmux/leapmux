@@ -186,7 +186,7 @@ func TestAdminNetworkService_ListsTheMachineInterfaces(t *testing.T) {
 
 	second, err := svc.GetListenStatus(context.Background(), &leapmuxv1.GetListenStatusRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, len(resp.GetInterfaces()), len(second.GetInterfaces()))
+	assert.Len(t, second.GetInterfaces(), len(resp.GetInterfaces()))
 }
 
 // stripZone removes an interface zone so net.ParseIP can read the literal.

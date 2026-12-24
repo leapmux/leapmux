@@ -9,7 +9,6 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
@@ -114,7 +113,7 @@ func adminCommitVerbs() map[string]adminCommitVerb {
 		"UpdateUser": {
 			call: func(ctx context.Context, env *adminUserEnv, subjectID, _, token string) error {
 				_, err := env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
-					User: service.SelectUserByID(subjectID), DisplayName: proto.String("Renamed"),
+					User: service.SelectUserByID(subjectID), DisplayName: new("Renamed"),
 				}, token))
 				return err
 			},
@@ -135,7 +134,7 @@ func adminCommitVerbs() map[string]adminCommitVerb {
 			landed: func(t *testing.T, env *adminUserEnv, subjectID, _ string) bool {
 				t.Helper()
 				page, err := env.st.APITokens().ListAll(context.Background(), store.ListAllAPITokensParams{
-					UserID: &subjectID, IncludeRevoked: true, PageParams: store.PageParams{Limit: 10},
+					UserID: &subjectID, IncludeRevoked: true, Limit: 10,
 				})
 				require.NoError(t, err)
 				return len(page.Rows) > 0
@@ -274,7 +273,7 @@ func TestAdminUserService_CommitRefusesMovedBearerAuthority(t *testing.T) {
 
 			_, err = env.client.UpdateUser(adminBearerReq(ctx, &leapmuxv1.UpdateUserRequest{
 				User:        service.SelectUserByID(subjectID),
-				DisplayName: proto.String("Must not land"),
+				DisplayName: new("Must not land"),
 			}, issued.GetAccessToken()))
 			require.Error(t, err)
 			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -55,7 +56,7 @@ func (b *initialCommandBootstrap) elvishStartupSource(workingDir string, env []s
 		return "", fmt.Errorf("the Elvish profile %q is not valid UTF-8", profile)
 	}
 	source := filepath.Join(b.dir, elvishStartupFile)
-	next := append(code, elvishInitialCommand...)
+	next := slices.Concat(code, []byte(elvishInitialCommand))
 	if err := os.WriteFile(source, next, 0o600); err != nil {
 		return "", fmt.Errorf("write the Elvish startup source: %w", err)
 	}

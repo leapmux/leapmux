@@ -223,7 +223,7 @@ func (publication *transcriptPublication) ReportProgress(update agent.ProgressUp
 	}
 }
 
-func (owner *transcriptOwner) PublishSessionInfo(info map[string]interface{}) bool {
+func (owner *transcriptOwner) PublishSessionInfo(info map[string]any) bool {
 	return owner.publishSessionInfo(info, false)
 }
 
@@ -238,7 +238,7 @@ func isGenerationProgressKey(key string) bool {
 	return false
 }
 
-func (owner *transcriptOwner) publishSessionInfo(info map[string]interface{}, sessionScoped bool) bool {
+func (owner *transcriptOwner) publishSessionInfo(info map[string]any, sessionScoped bool) bool {
 	encoded := make(map[string][]byte, len(info))
 	for key, value := range info {
 		data, err := json.Marshal(value)
@@ -263,7 +263,7 @@ func (owner *transcriptOwner) publishSessionInfo(info map[string]interface{}, se
 		return false
 	}
 	sink.sessionInfoMu.Lock()
-	changed := make(map[string]interface{}, len(info))
+	changed := make(map[string]any, len(info))
 	for key, data := range encoded {
 		_, exempt := dedupExemptSessionInfoKeys[key]
 		progress := isGenerationProgressKey(key)

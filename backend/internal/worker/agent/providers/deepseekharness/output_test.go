@@ -123,7 +123,7 @@ func TestLlmRetryResolvesAtRootOutput(t *testing.T) {
 			}
 			require.Len(t, sink.PersistedNotifications(), 5)
 			require.NoError(t, a.handleSessionEvent(stream, []byte(output)))
-			assert.Equal(t, []map[string]interface{}{{contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved}}, sink.LeapMuxNotifications())
+			assert.Equal(t, []map[string]any{{contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved}}, sink.LeapMuxNotifications())
 		})
 	}
 }
@@ -168,14 +168,14 @@ func TestCompactionIsLiveThenOneEndOnItsStreamSink(t *testing.T) {
 				if command != "" {
 					trigger = "manual"
 				}
-				assert.Equal(t, []map[string]interface{}{{"compaction": map[string]interface{}{"trigger": trigger}}}, sink.SessionInfos())
+				assert.Equal(t, []map[string]any{{"compaction": map[string]any{"trigger": trigger}}}, sink.SessionInfos())
 				assert.Empty(t, sink.Messages())
 				assert.Empty(t, sink.PersistedNotifications())
 				require.NoError(t, a.handleSessionEvent(stream, []byte(`{"type":"compaction/end","seq":1,"time":1000,"data":{"error":"failed"}}`)))
 				require.Len(t, sink.PersistedNotifications(), 1)
 				assert.Equal(t, stream.sessionID, sink.PersistedNotifications()[0].AgentSessionID)
 				require.Len(t, sink.SessionInfos(), 2)
-				assert.Equal(t, map[string]interface{}{"compaction": nil}, sink.SessionInfos()[1])
+				assert.Equal(t, map[string]any{"compaction": nil}, sink.SessionInfos()[1])
 			})
 		}
 	}

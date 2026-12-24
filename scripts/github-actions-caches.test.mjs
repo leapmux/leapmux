@@ -1361,7 +1361,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     let checked = 0
     for (const { where, steps, step, index } of cliToolsCallers()) {
       const tools = canonicalToolNames(step.with?.tools ?? defaultTools)
-      const runsTask = steps.slice(index + 1).some(later => /^\s*task\s/m.test(String(later.run ?? '')))
+      const runsTask = steps.slice(index + 1).some(later => /^[ \t]*task\s/m.test(String(later.run ?? '')))
       if (runsTask) {
         checked++
         expect(tools, where).toContain('task')

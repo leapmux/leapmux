@@ -751,11 +751,9 @@ func runBridgeMode(
 	}
 	// Forward every accepted Unix connection on bridgeSocket over mux streams.
 	var acceptWG sync.WaitGroup
-	acceptWG.Add(1)
-	go func() {
-		defer acceptWG.Done()
+	acceptWG.Go(func() {
 		serveBridgeAcceptLoop(muxCtx, bridgeLn, sess)
-	}()
+	})
 
 	stopAcceptLoop := func() {
 		cancelMux()

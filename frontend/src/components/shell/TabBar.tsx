@@ -205,7 +205,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   // Expose editing state to parent so it can avoid stealing focus during rename.
   // This is intentionally called once during setup (not reactive).
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   const deregisterEditing = props.isEditingRef?.(() => editingTabKey() !== null)
   // Deregister on the way out. Without this a closed tile leaves an accessor
   // over a disposed signal, which keeps answering whatever it last held -- and
@@ -427,7 +427,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // May fail if DragDropProvider context isn't available (e.g. during rapid tab creation)
   let zoneDroppable: ReturnType<typeof createDroppable> | undefined
   try {
-    // eslint-disable-next-line solid/reactivity -- stable identifier for createDroppable
+    // oxlint-disable-next-line solid/reactivity -- stable identifier for createDroppable
     zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`)
   }
   catch { /* DragDropProvider context not available */ }
@@ -732,7 +732,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
         e.preventDefault()
         if (!canCloseTab(props.archived) || props.closingTabKeys?.has(tabKey(tab())))
           return
-        props.onClose(tab())
+        void props.onClose(tab())
       }
     },
     onDblClick: (e: MouseEvent) => {

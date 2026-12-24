@@ -653,7 +653,7 @@ func TestConnectionStateRequiresAcceptedIdentityAndReportsDisconnection(t *testi
 			require.ErrorIs(t, err, ErrKeysRefused)
 			if accept {
 				assert.Equal(t, []bool{true, false}, transitions)
-				assert.Nil(t, causes[0])
+				assert.NoError(t, causes[0])
 			} else {
 				assert.Equal(t, []bool{false}, transitions)
 			}
@@ -802,8 +802,7 @@ func TestWatchForIdentity_ForceCancelsWhenIdentityMissing(t *testing.T) {
 	var cancelled atomic.Bool
 	cancelCause := func(cause error) { assert.ErrorIs(t, cause, errNoWorkerIdentity); cancelled.Store(true) }
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go c.watchForIdentity(ctx, cancelCause)
 
 	delay := testutil.WaitForTimer(t, testCtx, newTimer)
@@ -872,8 +871,7 @@ func TestWatchForIdentity_DoesNotCancelWhenIdentityReceived(t *testing.T) {
 	var cancelled atomic.Bool
 	cancelCause := func(cause error) { assert.ErrorIs(t, cause, errNoWorkerIdentity); cancelled.Store(true) }
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go c.watchForIdentity(ctx, cancelCause)
 
 	delay := testutil.WaitForTimer(t, testCtx, newTimer)
@@ -911,8 +909,7 @@ func TestWatchForIdentity_ARefusedIdentityForcesAReconnectOnlyWithNoOwner(t *tes
 				return tc.holdsOwner
 			}
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 			go c.watchForIdentity(ctx, cancelCause)
 			delay := testutil.WaitForTimer(t, testCtx, newTimer)
 

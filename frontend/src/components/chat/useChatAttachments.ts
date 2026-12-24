@@ -116,7 +116,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
 
   const handleFileInputChange = (input: HTMLInputElement | undefined) => {
     if (input?.files?.length) {
-      addFiles(input.files)
+      void addFiles(input.files)
       input.value = ''
     }
   }

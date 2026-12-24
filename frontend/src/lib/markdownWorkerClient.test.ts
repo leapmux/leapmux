@@ -92,7 +92,7 @@ describe('markdownWorkerClient', () => {
 
     const second = renderMarkdownInWorker('second', PAIR)
     let settled = false
-    second.then(() => {
+    void second.then(() => {
       settled = true
     })
     captured(workers, 0).onerror?.()

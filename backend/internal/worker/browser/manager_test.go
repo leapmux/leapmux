@@ -96,7 +96,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // polls a state that a real process changes
+		time.Sleep(10 * time.Millisecond) // Polls a state that a real process changes
 	}
 }
 
@@ -106,11 +106,9 @@ func TestManagerStartsOneProcessForConcurrentFirstUses(t *testing.T) {
 	a, b := f.session("tab-a"), f.session("tab-b")
 	var wg sync.WaitGroup
 	for _, s := range []*Session{a, b} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			f.open(s)
-		}()
+		})
 	}
 	wg.Wait()
 	assert.Len(t, f.runs(), 1, "two first uses share one start")

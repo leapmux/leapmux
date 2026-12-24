@@ -562,9 +562,9 @@ func TestShutdownResponseSurvivesSlowTeardownThroughRunLoop(t *testing.T) {
 	wantErr := errors.New("lease release failed")
 	app := NewApp("")
 	cleanup := controlledWorkerCleanup{
-		blockingSoloInstance: blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})},
-		finished:             make(chan struct{}),
-		err:                  wantErr,
+		entered: make(chan struct{}), release: make(chan struct{}),
+		finished: make(chan struct{}),
+		err:      wantErr,
 	}
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(cleanup.release) }) }
@@ -758,7 +758,7 @@ func TestRPCSessionClosesRelayOnUndeliverableEventFrame(t *testing.T) {
 	relayCtx, relayCancel := context.WithCancel(app.ctx)
 	t.Cleanup(relayCancel)
 	relay := &ChannelRelay{
-		wsRelay: wsRelay{ws: ws, ctx: relayCtx, cancel: relayCancel, done: make(chan struct{}), emit: app.EmitEvent},
+		ws: ws, ctx: relayCtx, cancel: relayCancel, done: make(chan struct{}), emit: app.EmitEvent,
 	}
 	relay.stampOwner(1) // the wrapper id this relay was installed under
 	go relay.runReadLoop()
@@ -818,13 +818,11 @@ func TestCloseRelayForUndeliverableEvent_LeavesSuccessorRelayAlone(t *testing.T)
 	// emitter (owner 1) is no longer installed -- its undeliverable close runs
 	// AFTER the supersede, exactly the race the gate exists for.
 	successor := &ChannelRelay{
-		wsRelay: wsRelay{
-			ws:     nil, // no real socket; this relay only needs to survive the gate
-			ctx:    app.ctx,
-			cancel: func() {},
-			done:   make(chan struct{}),
-			emit:   app.EmitEvent,
-		},
+		ws:     nil, // no real socket; this relay only needs to survive the gate
+		ctx:    app.ctx,
+		cancel: func() {},
+		done:   make(chan struct{}),
+		emit:   app.EmitEvent,
 	}
 	successor.stampOwner(2)
 	app.lifecycleMu.Lock()
@@ -935,7 +933,7 @@ func TestRPCSessionBurstDoesNotHidePeerDisconnect(t *testing.T) {
 	// the session from observing a peer disconnect. There is no admission cap,
 	// so every request is admitted; Run still returns when the peer closes.
 	const burst = 65
-	for i := 0; i < burst; i++ {
+	for i := range burst {
 		require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 			Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
 				RequestId: fmt.Sprintf("burst-%d", i),
@@ -977,7 +975,7 @@ func TestRPCSessionShutdownProceedsWithInFlightProxyHandlers(t *testing.T) {
 	go func() { runDone <- NewRPCSession(app, serverConn, serverConn, nil).Run() }()
 
 	const inFlight = 65
-	for i := 0; i < inFlight; i++ {
+	for i := range inFlight {
 		require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 			Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
 				RequestId: fmt.Sprintf("shutdown-%d", i),
@@ -1327,7 +1325,7 @@ func TestRPCSessionAdmitsEveryRequestWithoutExhaustion(t *testing.T) {
 	})
 
 	const burst = 128
-	for i := 0; i < burst; i++ {
+	for i := range burst {
 		require.NoError(t, WriteFrame(clientConn, &desktoppb.Frame{
 			Message: &desktoppb.Frame_Request{Request: &desktoppb.Request{
 				RequestId: fmt.Sprintf("admit-%d", i),
@@ -1344,7 +1342,7 @@ func TestRPCSessionAdmitsEveryRequestWithoutExhaustion(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < burst; i++ {
+		for i := range burst {
 			frame, err := ReadFrame(reader)
 			if err != nil {
 				t.Errorf("read response %d: %v", i, err)

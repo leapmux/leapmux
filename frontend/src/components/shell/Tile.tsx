@@ -174,7 +174,7 @@ export const Tile: Component<TileProps> = (props) => {
             // The DropdownMenu auto-closes on click; defer the popover open
             // so the menu unmount completes first and the size popover
             // anchors against the persistent overflow trigger.
-            // eslint-disable-next-line solid/reactivity -- queueMicrotask runs the callback synchronously off the event handler; we don't depend on signal tracking inside it.
+            // oxlint-disable-next-line solid/reactivity -- queueMicrotask runs the callback synchronously off the event handler; we don't depend on signal tracking inside it.
             onMakeGridClick={() => queueMicrotask(() => requestOpenGridPopover(tinyGridAnchorRef))}
             makeGridLabel="Make a Grid…"
             // Omitted when the tile cannot pop: the prop takes no explicit undefined.

@@ -1821,13 +1821,13 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     // Pre-condition: the branch group renders.
-    expect(screen.getAllByTestId('tab-tree-branch-group').length).toBe(1)
+    expect(screen.getAllByTestId('tab-tree-branch-group')).toHaveLength(1)
     // Swap to an empty tabs array — every group disappears in lock-step
     // with the keys list. With the non-null assertion this re-render
     // would TypeError out of the row body; the Show guard drops the row
     // cleanly instead.
     setTabs([])
-    expect(screen.queryAllByTestId('tab-tree-branch-group').length).toBe(0)
+    expect(screen.queryAllByTestId('tab-tree-branch-group')).toHaveLength(0)
   })
 
   // ----- Live rows behind the cached tree --------------------------------

@@ -2401,10 +2401,10 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 	// ErrNoRows. Using GetWorktreeByID would still return the
 	// tombstone row.
 	_, err = svc.Queries.GetWorktreeByPath(context.Background(), pathutil.Canonicalize(wtDir))
-	assert.True(t, errors.Is(err, sql.ErrNoRows), "worktree DB row must be soft-deleted after REMOVE (err=%v)", err)
+	assert.ErrorIs(t, err, sql.ErrNoRows, "worktree DB row must be soft-deleted after REMOVE (err=%v)", err)
 	// And so is the worktree directory.
 	_, statErr := os.Stat(wtDir)
-	assert.True(t, errors.Is(statErr, os.ErrNotExist), "worktree directory must be removed from disk (err=%v)", statErr)
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "worktree directory must be removed from disk (err=%v)", statErr)
 	// The worktree_tabs row is also gone — symmetric to the AGENT/
 	// TERMINAL last-close path.
 	remaining, err := svc.Queries.CountWorktreeTabs(context.Background(), wtID)
@@ -2435,7 +2435,7 @@ func TestTabPayloadStore_RegisterOutsideWorktreeSkipsLink(t *testing.T) {
 		TabID:   "loose-file",
 		UserID:  "user-1",
 	})
-	assert.True(t, errors.Is(err, sql.ErrNoRows),
+	assert.ErrorIs(t, err, sql.ErrNoRows,
 		"file tab outside any worktree must not create a worktree_tabs row (got wt=%+v, err=%v)", wt, err)
 }
 
@@ -2515,7 +2515,7 @@ func TestTabPayloadStore_BackfillLinksWorktreeContainingTheFile(t *testing.T) {
 	_, err := svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
 		TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-backfill", UserID: "user-1",
 	})
-	require.True(t, errors.Is(err, sql.ErrNoRows), "control: untracked worktree leaves the tab unlinked")
+	require.ErrorIs(t, err, sql.ErrNoRows, "control: untracked worktree leaves the tab unlinked")
 
 	wtID, err := svc.ensureTrackedWorktree(ctx, wtDir)
 	require.NoError(t, err)
@@ -5708,13 +5708,13 @@ func TestInspectBranchDeletion_Concurrent(t *testing.T) {
 		err  error
 	}
 	results := make(chan result, N)
-	for i := 0; i < N; i++ {
+	for range N {
 		go func() {
 			resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 			results <- result{resp, err}
 		}()
 	}
-	for i := 0; i < N; i++ {
+	for range N {
 		r := <-results
 		require.NoError(t, r.err)
 		assert.True(t, r.resp.GetGitState().GetHasUncommittedChanges())
@@ -5768,7 +5768,7 @@ func TestPushBranch_CleanTreeSkipsWIPCommit(t *testing.T) {
 	// reachable from main).
 	log, err := gitutil.Output(context.Background(), repoDir, "log", "--pretty=%s", "origin/main..HEAD")
 	require.NoError(t, err)
-	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
 		assert.NotEqual(t, "WIP", strings.TrimSpace(line), "no WIP commit must be inserted on a clean tree")
 	}
 
@@ -6570,7 +6570,7 @@ func assertGitReadPrefix(t *testing.T, resp *leapmuxv1.ReadGitFileResponse, whol
 	t.Helper()
 	assert.True(t, resp.GetExists())
 	assert.Equal(t, int64(len(whole)), resp.GetTotalSize())
-	require.Equal(t, n, len(resp.GetContent()), "the length of the content")
+	require.Len(t, resp.GetContent(), n, "the length of the content")
 	assert.True(t, whole[:n] == string(resp.GetContent()), "the content must be the start of the blob")
 }
 
@@ -7453,7 +7453,7 @@ func TestBranchInfoProbe_CoalescesConcurrentMisses(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(n)
 	start := make(chan struct{})
-	for i := 0; i < n; i++ {
+	for i := range n {
 		go func(i int) {
 			defer wg.Done()
 			<-start
@@ -7587,7 +7587,7 @@ func TestBranchInfoProbe_AllCallersCancelledPropagates(t *testing.T) {
 	select {
 	case err := <-done:
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, context.Canceled),
+		assert.ErrorIs(t, err, context.Canceled,
 			"a caller with a dead ctx must get a ctx error, not spin in the retry loop")
 	case <-time.After(2 * time.Second):
 		t.Fatal("lookup did not return on a pre-cancelled ctx — retry loop probably looped forever")
@@ -7844,7 +7844,7 @@ func TestQueryGitPathInfo_CtxCanceledDoesNotMasqueradeAsNotARepo(t *testing.T) {
 	cancel()
 	_, err := queryGitPathInfo(ctx, repoDir)
 	require.Error(t, err, "cancelled ctx must surface as an error from queryGitPathInfo")
-	assert.False(t, errors.Is(err, errNotGitRepo),
+	assert.NotErrorIs(t, err, errNotGitRepo,
 		"ctx cancellation must NOT be conflated with errNotGitRepo; got %v", err)
 }
 
@@ -8150,7 +8150,7 @@ func assertUnconfirmedWorktreePreserved(t *testing.T, svc *Service, ctx context.
 		require.NoError(t, err)
 		files, err := gitutil.Output(ctx, wt.WorktreePath, "ls-files", "--others", "--exclude-standard", "-z")
 		require.NoError(t, err)
-		for _, name := range strings.Split(files, "\x00") {
+		for name := range strings.SplitSeq(files, "\x00") {
 			if name == "" {
 				continue
 			}
@@ -8318,7 +8318,7 @@ func TestGitFileStatusModTimeIsFixedWidthWithSubsecondPrecision(t *testing.T) {
 
 	// Fixed width, so `<` on the strings is `<` on the instants.
 	assert.Len(t, first, len("2006-01-02T15:04:05.000000000Z"))
-	assert.Equal(t, len(first), len(second))
+	assert.Len(t, second, len(first))
 	// Still RFC3339, so any ordinary consumer can parse it.
 	_, err := time.Parse(time.RFC3339, first)
 	assert.NoError(t, err, "mod_time must stay RFC3339: %q", first)

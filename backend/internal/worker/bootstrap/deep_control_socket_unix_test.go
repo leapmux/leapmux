@@ -50,11 +50,11 @@ func TestWireDeepDataDirectoryRetainsAgentAndTerminalControl(t *testing.T) {
 	for _, envs := range [][]string{agent, terminal} {
 		var socket, token string
 		for _, entry := range envs {
-			if strings.HasPrefix(entry, "LEAPMUX_CONTROL_SOCK=") {
-				socket = strings.TrimPrefix(entry, "LEAPMUX_CONTROL_SOCK=")
+			if after, ok0 := strings.CutPrefix(entry, "LEAPMUX_CONTROL_SOCK="); ok0 {
+				socket = after
 			}
-			if strings.HasPrefix(entry, "LEAPMUX_CONTROL_TOKEN=") {
-				token = strings.TrimPrefix(entry, "LEAPMUX_CONTROL_TOKEN=")
+			if after, ok0 := strings.CutPrefix(entry, "LEAPMUX_CONTROL_TOKEN="); ok0 {
+				token = after
 			}
 		}
 		require.NotEmpty(t, socket)

@@ -855,7 +855,7 @@ func TestWorkerChildCommitAcknowledgment(t *testing.T) {
 				}
 			}
 			child := &workerChildSession{
-				lifetime: ctx, workerPipe: workerPipe{output: wr}, replies: make(chan string, 1), phase: "ready",
+				lifetime: ctx, output: wr, replies: make(chan string, 1), phase: "ready",
 			}
 			type preparation struct {
 				reservation *lifecycle.WorkerReservation

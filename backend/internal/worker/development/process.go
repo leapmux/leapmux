@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -78,8 +79,8 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 	}
 	program := spec.Argv[0]
 	if filepath.Base(program) == program {
-		for i := len(spec.Env) - 1; i >= 0; i-- {
-			key, path, _ := strings.Cut(spec.Env[i], "=")
+		for _, v := range slices.Backward(spec.Env) {
+			key, path, _ := strings.Cut(v, "=")
 			if key != "PATH" && (runtime.GOOS != "windows" || !strings.EqualFold(key, "PATH")) {
 				continue
 			}

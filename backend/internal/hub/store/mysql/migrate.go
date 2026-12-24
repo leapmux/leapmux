@@ -69,14 +69,8 @@ func (l *mysqlSessionLocker) resolvedLockName() string {
 }
 
 func (l *mysqlSessionLocker) SessionLock(ctx context.Context, conn *sql.Conn) error {
-	timeoutSec := l.attemptTimeoutSec
-	if timeoutSec < 1 {
-		timeoutSec = 1
-	}
-	attempts := l.maxAttempts
-	if attempts < 1 {
-		attempts = 1
-	}
+	timeoutSec := max(l.attemptTimeoutSec, 1)
+	attempts := max(l.maxAttempts, 1)
 	lockName := l.resolvedLockName()
 	for range attempts {
 		if err := ctx.Err(); err != nil {

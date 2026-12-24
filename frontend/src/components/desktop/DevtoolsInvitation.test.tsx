@@ -120,7 +120,7 @@ describe('DevtoolsInvitation', () => {
     }))
     render(() => <DevtoolsInvitation ready={true} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
-    await screen.findByText('Set up with 1 issue.')
+    expect(await screen.findByText('Set up with 1 issue.')).toBeInTheDocument()
   })
 
   it('shows both restore paths and rechecks the destination on retry', async () => {

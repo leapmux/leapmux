@@ -15,7 +15,7 @@ function postInitFailure(event: MessageEvent, error: unknown): void {
     return
   const id = (data as { id?: unknown }).id
   if (typeof id === 'string') {
-    self.postMessage({
+    globalThis.postMessage({
       type: 'error',
       id,
       error: error instanceof Error

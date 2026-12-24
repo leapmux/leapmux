@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/pflag"
@@ -190,7 +191,7 @@ func (r *recoverSelection) compareWithInstance(inv *cli.Invocation, cfg *config.
 // reach a log, and the command asks for the password when it is absent.
 func repeatRecoverCommand(inv *cli.Invocation, options []string) string {
 	words := strings.Fields(inv.Command.CommandPath())
-	args := append(words[1:], inv.Command.Flags().Args()...)
+	args := slices.Concat(words[1:], inv.Command.Flags().Args())
 	args = append(args, options...)
 	inv.Command.Flags().Visit(func(flag *pflag.Flag) {
 		switch flag.Name {

@@ -265,9 +265,9 @@ describe('withModelReceipt', () => {
       },
     }, report, async () => {
       throw operationFailure
-    }).catch(error => error)
+    }).catch((error: unknown) => error)
     expect(outcome).toBeInstanceOf(AggregateError)
-    expect(outcome.errors).toEqual([operationFailure, receiptFailure])
+    expect((outcome as AggregateError).errors).toEqual([operationFailure, receiptFailure])
   })
 
   it('keeps concurrent script records in separate private output paths', async () => {

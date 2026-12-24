@@ -3,6 +3,7 @@ package envutil
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -407,12 +408,7 @@ func TestScrubAppImageEnv_PreservesCallerSetEnv(t *testing.T) {
 	ScrubAppImageEnv(cmd)
 
 	hasEntry := func(env []string, want string) bool {
-		for _, e := range env {
-			if e == want {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(env, want)
 	}
 	assert.True(t, hasEntry(cmd.Env, "TERM=xterm-256color"), "caller's pre-seeded env must survive the scrub")
 	assert.False(t, HasKey(cmd.Env, "ARGV0"), "ARGV0 must be scrubbed")

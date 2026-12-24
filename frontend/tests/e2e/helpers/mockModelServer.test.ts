@@ -541,7 +541,7 @@ describe('createMockModelServer', () => {
           },
         ],
       }),
-    }).catch(error => error)
+    }).catch((error: unknown) => error)
     await waitForGate(server, 'atomic-cancelled-cleanup', 'native-cancelled')
     controller.abort()
     await response
@@ -753,7 +753,7 @@ describe('createMockModelServer', () => {
           },
         ],
       }),
-    }).catch(error => error)
+    }).catch((error: unknown) => error)
     await waitForGate(server, 'cancel-response-receipt', 'cancel-response')
     controller.abort()
     await response

@@ -304,8 +304,7 @@ func AvailabilityConnectError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var taken *FieldTakenError
-	if errors.As(err, &taken) {
+	if taken, ok := errors.AsType[*FieldTakenError](err); ok {
 		return wrappedConnectError(connect.CodeAlreadyExists, taken)
 	}
 	// A refused conditional mint is the resend cooldown, not a fault: the

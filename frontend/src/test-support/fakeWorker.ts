@@ -252,7 +252,7 @@ function loadHandler({ path, load }: WorkerRoute): Promise<AnswerRequest> {
   if (loaded !== undefined)
     return loaded
   const handler = load()
-    .catch((error) => {
+    .catch((error: unknown) => {
       if (loadedHandlers.get(path) === handler)
         loadedHandlers.delete(path)
       throw error

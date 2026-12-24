@@ -415,7 +415,7 @@ func TestManagerRootPIDsOmitAnAgentWhoseProcessExited(t *testing.T) {
 	m := agent.NewManager(testRegistry, nil)
 	duringExit := make(chan map[string]int32, 1)
 	m.SetOnExit(func(agent.ProcessExit) { duringExit <- m.RootPIDs() })
-	provider := &rootPIDStub{blockingStub: blockingStub{waitCh: make(chan struct{})}, pid: 4242}
+	provider := &rootPIDStub{waitCh: make(chan struct{}), pid: 4242}
 	_, err := m.StartAgentWith(context.Background(), agent.Options{
 		AgentID: "exiting", WorkingDir: t.TempDir(),
 	}, agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
@@ -600,7 +600,7 @@ func TestManagerKeepsTheStderrOfAnAgentOutOfTheLogFile(t *testing.T) {
 	m := agent.NewManager(testRegistry, func(agent.ProcessExit) { close(exited) })
 	_, err := m.StartAgentWith(t.Context(), agent.Options{AgentID: "noisy", WorkingDir: t.TempDir()}, agenttest.Nop(),
 		func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
-			return &noisyExitStub{exitedStub: exitedStub{err: exitStatusError(t, 3)}, stderr: "the user asked about payroll"}, nil
+			return &noisyExitStub{err: exitStatusError(t, 3), stderr: "the user asked about payroll"}, nil
 		})
 	require.NoError(t, err)
 
@@ -657,8 +657,8 @@ func TestManager_ExitGoroutineHonorsIdentityGuard(t *testing.T) {
 
 	// Provider A blocks in Wait until released; it is registered with a cache entry.
 	old := &blockingStub{
-		stubProvider: stubProvider{groups: []*leapmuxv1.AvailableOptionGroup{{Id: agent.OptionIDModel, CurrentValue: "a"}}},
-		waitCh:       make(chan struct{}),
+		groups: []*leapmuxv1.AvailableOptionGroup{{Id: agent.OptionIDModel, CurrentValue: "a"}},
+		waitCh: make(chan struct{}),
 	}
 	_, err := m.StartAgentWith(context.Background(), agent.Options{
 		AgentID:    "r",
@@ -671,8 +671,8 @@ func TestManager_ExitGoroutineHonorsIdentityGuard(t *testing.T) {
 	// Simulate a restart that already replaced A with a new provider B (and its cache)
 	// while A's Wait goroutine is still blocked.
 	newProvider := &blockingStub{
-		stubProvider: stubProvider{groups: []*leapmuxv1.AvailableOptionGroup{{Id: agent.OptionIDModel, CurrentValue: "b"}}},
-		waitCh:       make(chan struct{}),
+		groups: []*leapmuxv1.AvailableOptionGroup{{Id: agent.OptionIDModel, CurrentValue: "b"}},
+		waitCh: make(chan struct{}),
 	}
 	m.PutAgentForTest("r", newProvider)
 	m.SeedCachedCatalogForTest("r", newProvider.groups, "b")
@@ -722,8 +722,8 @@ func TestManager_StopAndWaitWaitsForOnExit(t *testing.T) {
 	})
 
 	old := &stopSignalStub{
-		blockingStub: blockingStub{waitCh: make(chan struct{})},
-		stopped:      make(chan struct{}),
+		waitCh:  make(chan struct{}),
+		stopped: make(chan struct{}),
 	}
 	_, err := m.StartAgentWith(context.Background(), agent.Options{
 		AgentID:    "w",

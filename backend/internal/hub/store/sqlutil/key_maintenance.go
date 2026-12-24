@@ -60,7 +60,7 @@ func NewSQLQueryExec(db sqlDBTX) QueryExec {
 }
 
 func (e sqlQueryExec) QueryRows(ctx context.Context, query string, args ...any) (QueryRows, error) {
-	return e.db.QueryContext(ctx, query, args...)
+	return e.db.QueryContext(ctx, query, args...) //nolint:rowserrcheck // The caller reads the rows and their error.
 }
 
 func (e sqlQueryExec) ScanRow(ctx context.Context, query string, args []any, dest ...any) error {
@@ -281,7 +281,7 @@ func VerifyKeyring(
 			aadVals = nil
 			found = false
 			aadDests, extractAAD := newKeyScanners(spec.AADColumns)
-			scanDests := append(aadDests, &raw)
+			scanDests := append(slices.Clone(aadDests), &raw)
 			err := qe.ScanRow(ctx, sampleSQL, []any{verBytes}, scanDests...)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
@@ -508,7 +508,7 @@ func reencryptRowTx(
 	}
 
 	updateSQL := buildUpdateRowQuery(dialect, spec, updateCols)
-	allArgs := append(updateArgs, pk...)
+	allArgs := slices.Concat(updateArgs, pk)
 	if err := tx.Exec(ctx, updateSQL, allArgs...); err != nil {
 		return false, fmt.Errorf("reencrypt: update %s: %w", spec.Table, err)
 	}

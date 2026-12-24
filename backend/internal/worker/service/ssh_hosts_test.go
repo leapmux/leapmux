@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -95,7 +96,7 @@ func dispatchSshRPC(t *testing.T, d *channel.Dispatcher, procedure string, req p
 func dispatchSshRPCAs(t *testing.T, ctx context.Context, d *channel.Dispatcher, userID, procedure string, req proto.Message) *testResponseWriter {
 	t.Helper()
 	payload, err := proto.Marshal(req)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	w := newTestWriter()
 	d.DispatchWith(ctx, channel.LocalAgentCaller(userid.MustNew(userID)), &leapmuxv1.InnerRpcRequest{
 		Method:  procedure,
@@ -639,8 +640,8 @@ func TestSshHostService_HubBridgeDialTakesStrictPrecedenceOverHubEndpoint(t *tes
 	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, connResp.GetHost().GetStatus().GetState())
 	assert.Equal(t, "wrk-bridge-dial", connResp.GetHost().GetWorkerId())
 
-	assert.Greater(t, bridgeDials.Load(), int32(0), "bridge traffic must dial HubBridgeDial")
-	assert.Greater(t, bridgeRegisterHits.Load(), int32(0), "allowlisted Worker route must reach HubBridgeDial upstream")
+	assert.Positive(t, bridgeDials.Load(), "bridge traffic must dial HubBridgeDial")
+	assert.Positive(t, bridgeRegisterHits.Load(), "allowlisted Worker route must reach HubBridgeDial upstream")
 	assert.Zero(t, endpointAccepts.Load(), "HubEndpoint unix listener must accept 0 connections")
 }
 
@@ -2435,7 +2436,7 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(connW.responses[0].GetPayload(), &connResp))
 	require.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, connResp.GetHost().GetStatus().GetState())
 	gen1 := connResp.GetHost().GetStatus().GetGeneration()
-	require.Greater(t, gen1, uint64(0))
+	require.Positive(t, gen1)
 	require.Equal(t, 1, launchCount())
 
 	owner := userid.MustNew("user-1")
@@ -2661,7 +2662,7 @@ func TestSshHostService_CreateConnectNowHonorsConnectOptions(t *testing.T) {
 	require.NotNil(t, host)
 	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, host.GetStatus().GetState())
 	assert.Equal(t, "wrk-old-a", host.GetWorkerId())
-	assert.Greater(t, host.GetLastConnectedAtMs(), int64(0))
+	assert.Positive(t, host.GetLastConnectedAtMs())
 
 	rawEnvelope, err := os.ReadFile(envelopeFile)
 	require.NoError(t, err)
@@ -2718,12 +2719,7 @@ func (b *recordingServiceAuthBroker) HasValidGrant(grantID, gatewayWorkerID, hos
 	if g.HostID != "" && g.HostID != hostID {
 		return false
 	}
-	for _, a := range allowedActions {
-		if a == g.Action {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedActions, g.Action)
 }
 
 func (b *recordingServiceAuthBroker) ConsumeGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []sshworker.SignInAction) (*sshworker.ClaimedGrant, bool) {
@@ -2743,13 +2739,7 @@ func (b *recordingServiceAuthBroker) ConsumeGrant(grantID, gatewayWorkerID, host
 	if g.HostID != "" && g.HostID != hostID {
 		return nil, false
 	}
-	matched := false
-	for _, a := range allowedActions {
-		if a == g.Action {
-			matched = true
-			break
-		}
-	}
+	matched := slices.Contains(allowedActions, g.Action)
 	if !matched {
 		return nil, false
 	}

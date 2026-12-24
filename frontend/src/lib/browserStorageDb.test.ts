@@ -487,7 +487,7 @@ describe('hydrateStorageAccount', () => {
     await hydrateStorageAccount(ACCOUNT)
     setStorageAccount(ACCOUNT)
 
-    expect(sessionStorage.length).toBe(0)
+    expect(sessionStorage).toHaveLength(0)
     expect(localStorageGet(KEY_WORKSPACE_MRU)).toEqual([wsId, 'ws-prev'])
     expect(localStorageGet(KEY_TAB_MRU)).toEqual({ a1: 1, a2: 2 })
     expect(localStorageGet(activeTabKey(wsId))).toBe('1:a2')
@@ -650,9 +650,9 @@ describe('hydrateStorageAccount', () => {
   })
 })
 
-// The tier is a COMPILE error before it is a runtime one, and `tsc --noEmit`
-// runs in `bun run typecheck`, so a `@ts-expect-error` that stops erroring
-// fails the build. That makes this block a real guard rather than a comment.
+// The tier is a COMPILE error before it is a runtime one, and
+// `bun run typecheck` compiles this file, so a `@ts-expect-error` that stops erroring
+// fails the lint. That makes this block a real guard rather than a comment.
 describe('the tier is enforced by the types', () => {
   it('refuses an asynchronous key to a synchronous accessor', () => {
     // @ts-expect-error `editor-draft:` is registered as access: 'async'.
@@ -1227,7 +1227,7 @@ describe('the write queue', () => {
     try {
       localStorageSet(SYNC_KEY, 'v-visible')
       document.dispatchEvent(new Event('visibilitychange'))
-      expect(putSpy.mock.calls.length).toBe(0)
+      expect(putSpy).toHaveBeenCalledTimes(0)
 
       visibility = 'hidden'
       document.dispatchEvent(new Event('visibilitychange'))
@@ -1239,7 +1239,7 @@ describe('the write queue', () => {
 
       localStorageSet(SYNC_KEY, 'v-after-stop')
       document.dispatchEvent(new Event('visibilitychange'))
-      expect(putSpy.mock.calls.length).toBe(0)
+      expect(putSpy).toHaveBeenCalledTimes(0)
       await flushStorageWrites()
     }
     finally {

@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -57,7 +56,7 @@ func TestDeregistrationKeepsCredentialsOnUncertainOutcomes(t *testing.T) {
 		err := deregisterWithClient(ctx, mock, "token")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, context.Canceled)
-		assert.True(t, errors.As(err, new(*connect.Error)), "the hub's own failure rides along")
+		assert.ErrorAs(t, err, new(*connect.Error), "the hub's own failure rides along")
 	})
 }
 

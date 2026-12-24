@@ -46,7 +46,7 @@ func TestBuildOpenCodePromptBlocks_pdfIncluded(t *testing.T) {
 	resourceBlock := blocks[0]
 	assert.Equal(t, "resource", resourceBlock["type"])
 
-	resource := resourceBlock["resource"].(map[string]interface{})
+	resource := resourceBlock["resource"].(map[string]any)
 	assert.Equal(t, "application/pdf", resource["mimeType"])
 	assert.Equal(t, "doc.pdf", resource["uri"])
 	assert.Equal(t, base64.StdEncoding.EncodeToString(data), resource["blob"])
@@ -64,7 +64,7 @@ func TestBuildOpenCodePromptBlocks_textAttachment(t *testing.T) {
 	resourceBlock := blocks[0]
 	assert.Equal(t, "resource", resourceBlock["type"])
 
-	resource := resourceBlock["resource"].(map[string]interface{})
+	resource := resourceBlock["resource"].(map[string]any)
 	assert.Equal(t, "text/css", resource["mimeType"])
 	assert.Equal(t, "app.css", resource["uri"])
 	assert.Equal(t, "body {}\n", resource["text"])

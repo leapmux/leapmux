@@ -2,7 +2,7 @@ import type { ContentBlock } from '~/lib/contentBlocks'
 import { ACP_SUPPLEMENT } from '~/generated/contracts/acp-protocol'
 import { joinContentParagraphs } from '~/lib/contentBlocks'
 import { prettifyJson } from '~/lib/jsonFormat'
-import { isObject, pickObject, pickString } from '~/lib/jsonPick'
+import { isObject, pickObject, pickString, scalarText } from '~/lib/jsonPick'
 
 /** Extract the nested metadata that command, search, and fetch results share. */
 export function pickAcpRawOutputMetadata(toolUse: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
@@ -54,7 +54,7 @@ export function collectAcpToolTextFromContent(content: ContentBlock[], rawOutput
     ? ''
     : typeof value === 'object'
       ? prettifyJson(value)
-      : String(value)
+      : scalarText(value)
   if (!isObject(rawOutput))
     return format(rawOutput)
   if ('output' in rawOutput || 'error' in rawOutput) {

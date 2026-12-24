@@ -50,7 +50,7 @@ func (s *Suite) testOAuthUserLinks(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "oul-list-user")
 
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			prov := SeedOAuthProvider(t, st, fmt.Sprintf("oul-list-prov-%d", i))
 			err := st.OAuthUserLinks().Create(ctx, store.CreateOAuthUserLinkParams{
 				UserID:          userid.MustNew(user.ID),

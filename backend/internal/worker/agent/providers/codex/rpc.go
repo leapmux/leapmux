@@ -20,7 +20,7 @@ import (
 // Agent.Mu protects these fields. The channels retain their identities.
 type codexPendingTurnStart struct {
 	threadID         string
-	input            []map[string]interface{}
+	input            []map[string]any
 	settings         turnSettings
 	settingRevisions map[string]uint64
 	retry            *codexTurnRetry
@@ -37,7 +37,7 @@ type codexPendingTurnStart struct {
 	reply            *codexTrackedReply
 }
 
-func newCodexTurnStart(threadID string, input []map[string]interface{}, settings turnSettings) *codexPendingTurnStart {
+func newCodexTurnStart(threadID string, input []map[string]any, settings turnSettings) *codexPendingTurnStart {
 	return &codexPendingTurnStart{
 		threadID: threadID, input: slices.Clone(input), settings: settings,
 		done: make(chan struct{}), responseError: make(chan error, 1),
@@ -76,7 +76,7 @@ func errCodexInputRecoveryRequired() error {
 
 // dispatchInputForSession captures settings and sends the request under one dispatch lock.
 // The caller waits for acceptance after this method releases that lock.
-func (a *Agent) dispatchInputForSession(expected *string, input []map[string]interface{}, tracked bool) (*codexPendingTurnStart, error) {
+func (a *Agent) dispatchInputForSession(expected *string, input []map[string]any, tracked bool) (*codexPendingTurnStart, error) {
 	a.turnDispatchMu.Lock()
 	defer a.turnDispatchMu.Unlock()
 	a.Mu.Lock()
@@ -90,7 +90,7 @@ func (a *Agent) dispatchInputForSession(expected *string, input []map[string]int
 }
 
 // sendTurnStart sends explicit settings. Runtime input dispatch captures current settings separately.
-func (a *Agent) sendTurnStart(threadID string, input []map[string]interface{}, settings turnSettings) error {
+func (a *Agent) sendTurnStart(threadID string, input []map[string]any, settings turnSettings) error {
 	a.turnDispatchMu.Lock()
 	pending, err := a.beginCodexTurnStart(threadID, input, settings, nil)
 	a.turnDispatchMu.Unlock()
@@ -106,12 +106,12 @@ func (a *Agent) sendTurnStart(threadID string, input []map[string]interface{}, s
 // beginCodexTurnStart registers and writes one request. The caller holds turnDispatchMu.
 // SendDetachedRequest writes synchronously, then waits for its response separately.
 // Do not hold Mu during the write, because the process transport acquires it.
-func (a *Agent) beginCodexTurnStart(threadID string, input []map[string]interface{}, settings turnSettings, retry *codexTurnRetry) (*codexPendingTurnStart, error) {
+func (a *Agent) beginCodexTurnStart(threadID string, input []map[string]any, settings turnSettings, retry *codexTurnRetry) (*codexPendingTurnStart, error) {
 	return a.beginCodexTurnStartWithTracking(threadID, input, settings, retry, false)
 }
 
-func (a *Agent) beginCodexTurnStartWithTracking(threadID string, input []map[string]interface{}, settings turnSettings, retry *codexTurnRetry, tracked bool) (*codexPendingTurnStart, error) {
-	params := map[string]interface{}{"threadId": threadID, "input": input}
+func (a *Agent) beginCodexTurnStartWithTracking(threadID string, input []map[string]any, settings turnSettings, retry *codexTurnRetry, tracked bool) (*codexPendingTurnStart, error) {
+	params := map[string]any{"threadId": threadID, "input": input}
 	addCodexTurnSettingsParams(params, settings)
 	raw, err := json.Marshal(params)
 	if err != nil {
@@ -363,13 +363,13 @@ const codexSteerClientIDPrefix = "leapmux-steer-"
 // sessionValidated marks a steer whose session the Worker already validated --
 // a recorded question's answer. It joins no echo ledger and stays deliverable
 // during input recovery, so the turn that asked the question can finish.
-func (a *Agent) sendTurnSteer(threadID, turnID string, input []map[string]interface{}, request agent.SteerRequest, sessionValidated bool) (providerkit.SteerTicket, error) {
+func (a *Agent) sendTurnSteer(threadID, turnID string, input []map[string]any, request agent.SteerRequest, sessionValidated bool) (providerkit.SteerTicket, error) {
 	clientID := request.AttemptID
 	if clientID == "" {
 		clientID = id.Short()
 	}
 	clientID = codexSteerClientIDPrefix + clientID
-	raw, err := json.Marshal(map[string]interface{}{"threadId": threadID, "expectedTurnId": turnID, "input": input, "clientUserMessageId": clientID})
+	raw, err := json.Marshal(map[string]any{"threadId": threadID, "expectedTurnId": turnID, "input": input, "clientUserMessageId": clientID})
 	if err != nil {
 		return 0, fmt.Errorf("marshal turn/steer params: %w", err)
 	}

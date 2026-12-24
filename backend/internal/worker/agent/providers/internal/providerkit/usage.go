@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"strconv"
@@ -90,7 +91,7 @@ func FileGuardHashPrefix(path string, maxBytes int64) (string, error) {
 		limit = maxBytes
 	}
 	h := sha256.New()
-	if _, err := io.CopyN(h, f, limit); err != nil && err != io.EOF {
+	if _, err := io.CopyN(h, f, limit); err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

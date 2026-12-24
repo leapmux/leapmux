@@ -178,7 +178,7 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
         ...prev,
         [key]: { loading: false, turns },
       }))
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       showWarnToast('Failed to load session turns', err)
       setTurnsByKey(prev => ({
         ...prev,

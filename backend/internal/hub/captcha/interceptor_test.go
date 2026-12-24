@@ -107,7 +107,7 @@ func TestInterceptorVerificationPrecedesRateLimitAdmission(t *testing.T) {
 	var releaseOnce sync.Once
 	finishVerification := func() { releaseOnce.Do(func() { close(release) }) }
 	verification := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
+		assert.NoError(t, r.ParseForm())
 		w.Header().Set("Content-Type", "application/json")
 		if r.FormValue("response") == "slow" {
 			close(started)

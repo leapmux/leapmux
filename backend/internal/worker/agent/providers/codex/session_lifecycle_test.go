@@ -69,7 +69,7 @@ func armRetryableTurn(t *testing.T, a *Agent, sink *agenttest.Sink) {
 	a.threadID = "main-thread"
 	a.turnRetrySupported = true
 	sink.UpdateSessionID("main-thread")
-	a.pendingStart = newCodexTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "Hello."}}, a.turnSettingsLocked())
+	a.pendingStart = newCodexTurnStart("main-thread", []map[string]any{{"type": "text", "text": "Hello."}}, a.turnSettingsLocked())
 	a.Mu.Unlock()
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"turn/started","params":{"threadId":"main-thread","turn":{"id":"turn-1"}}}`)))
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"model/safetyBuffering/updated","params":{"threadId":"main-thread","turnId":"turn-1","model":"gpt-5.4","showBufferingUi":true,"fasterModel":"gpt-5.5"}}`)))
@@ -171,7 +171,7 @@ func TestCodexTurnRetrySendsTheRetainedInputAfterRevert(t *testing.T) {
 	a.turnRetrySupported = true
 
 	// The turn carries a message and one steer, so the retry sends both again.
-	require.NoError(t, a.sendTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "Hello."}},
+	require.NoError(t, a.sendTurnStart("main-thread", []map[string]any{{"type": "text", "text": "Hello."}},
 		turnSettings{model: "gpt-5.4", effort: "high", collaborationMode: contracts.CodexOptionDefaultCollaborationMode}))
 	require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "guide"}))
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"model/safetyBuffering/updated","params":{"threadId":"main-thread","turnId":"turn-1","model":"gpt-5.4","showBufferingUi":true,"fasterModel":"gpt-5.5"}}`)))
@@ -204,20 +204,20 @@ func TestCodexTurnRetrySendsTheRetainedInputAfterRevert(t *testing.T) {
 	assert.Equal(t, "turn-1", sent[2].Params["turnId"])
 
 	revert := sent[3]
-	assert.Equal(t, map[string]interface{}{"threadId": "main-thread", "beforeTurnId": "turn-1"}, revert.Params)
+	assert.Equal(t, map[string]any{"threadId": "main-thread", "beforeTurnId": "turn-1"}, revert.Params)
 
 	turn := sent[4]
 	assert.Equal(t, "main-thread", turn.Params["threadId"])
 	assert.Equal(t, "gpt-5.5", turn.Params["model"])
 	assert.Equal(t, "low", turn.Params["effort"])
-	assert.Equal(t, []interface{}{
-		map[string]interface{}{"type": "text", "text": "Hello."},
-		map[string]interface{}{"type": "text", "text": "\n"},
-		map[string]interface{}{"type": "text", "text": "guide"},
+	assert.Equal(t, []any{
+		map[string]any{"type": "text", "text": "Hello."},
+		map[string]any{"type": "text", "text": "\n"},
+		map[string]any{"type": "text", "text": "guide"},
 	}, turn.Params["input"])
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"mode": "default",
-		"settings": map[string]interface{}{
+		"settings": map[string]any{
 			"model":                  "gpt-5.5",
 			"reasoning_effort":       "low",
 			"developer_instructions": nil,
@@ -733,7 +733,7 @@ func TestCodexTurnRetryUnconfirmedStartSaysTheRetryCanStillStart(t *testing.T) {
 	a.Mu.Lock()
 	retained := a.mainTurn.input
 	a.Mu.Unlock()
-	assert.Equal(t, []map[string]interface{}{{"type": "text", "text": "Hello."}}, retained)
+	assert.Equal(t, []map[string]any{{"type": "text", "text": "Hello."}}, retained)
 }
 
 // The wait for the stopped turn has a limit. A turn/completed that never
@@ -1045,7 +1045,7 @@ func TestCodexClearContextDropsThePendingTurnInput(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"fresh-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 	})
 	a.threadID = "old-1"
-	a.pendingStart = newCodexTurnStart("old-1", []map[string]interface{}{{"type": "text", "text": "stale"}}, turnSettings{})
+	a.pendingStart = newCodexTurnStart("old-1", []map[string]any{{"type": "text", "text": "stale"}}, turnSettings{})
 
 	_, err := a.ClearContext()
 	require.NoError(t, err)
@@ -1108,7 +1108,7 @@ func TestCodexUnconfirmedTurnStartKeepsItsPendingInput(t *testing.T) {
 
 	sent := make(chan error, 1)
 	go func() {
-		sent <- a.sendTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "Hello."}}, turnSettings{})
+		sent <- a.sendTurnStart("main-thread", []map[string]any{{"type": "text", "text": "Hello."}}, turnSettings{})
 	}()
 	assert.Equal(t, turnStartAckTimeout, testutil.WaitForTimer(t, ctx, ackTimer))
 	clock.Advance(turnStartAckTimeout).MustWait(ctx)
@@ -1118,18 +1118,18 @@ func TestCodexUnconfirmedTurnStartKeepsItsPendingInput(t *testing.T) {
 
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	assert.Equal(t, []map[string]interface{}{{"type": "text", "text": "Hello."}}, a.mainTurn.input)
+	assert.Equal(t, []map[string]any{{"type": "text", "text": "Hello."}}, a.mainTurn.input)
 }
 
 // codexLeapMuxNotices reads worker notices from both sink entry points.
-func codexLeapMuxNotices(t *testing.T, sink *agenttest.Sink) []map[string]interface{} {
+func codexLeapMuxNotices(t *testing.T, sink *agenttest.Sink) []map[string]any {
 	t.Helper()
 	notices := sink.LeapMuxNotifications()
 	for _, message := range sink.PersistedNotifications() {
 		if message.Source != leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
 			continue
 		}
-		var notice map[string]interface{}
+		var notice map[string]any
 		require.NoError(t, json.Unmarshal(message.Content, &notice))
 		notices = append(notices, notice)
 	}
@@ -1140,7 +1140,7 @@ func TestCodexAudioRetryRefusesAnUnsupportedModelBeforeHistoryChanges(t *testing
 	t.Parallel()
 	a, sink, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply { return agenttest.RPCReply{Result: json.RawMessage(`{}`)} })
 	armRetryableTurn(t, a, sink)
-	a.mainTurn.input = []map[string]interface{}{{"type": "audio", "url": "data:audio/wav;base64,AAE="}}
+	a.mainTurn.input = []map[string]any{{"type": "audio", "url": "data:audio/wav;base64,AAE="}}
 	a.availableModels = []*agent.ModelInfo{{Id: "gpt-5.5"}}
 	retry, err := a.BeginTurnRetry("turn-1", "gpt-5.5")
 	require.ErrorIs(t, err, agent.ErrTurnRetryUnavailable)
@@ -1157,7 +1157,7 @@ func TestCodexAudioDoesNotOfferRetryOnAnUnsupportedModel(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply { return agenttest.RPCReply{Result: json.RawMessage(`{}`)} })
 	armRetryableTurn(t, a, sink)
-	a.mainTurn.input = []map[string]interface{}{{"type": "audio", "url": "data:audio/wav;base64,AAE="}}
+	a.mainTurn.input = []map[string]any{{"type": "audio", "url": "data:audio/wav;base64,AAE="}}
 	a.availableModels = []*agent.ModelInfo{{Id: "gpt-5.5"}}
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"model/safetyBuffering/updated","params":{"threadId":"main-thread","turnId":"turn-1","model":"gpt-5.4","showBufferingUi":true,"fasterModel":"gpt-5.5"}}`)))
 	assert.Nil(t, a.retryOffer)

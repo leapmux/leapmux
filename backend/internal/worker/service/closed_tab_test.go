@@ -587,7 +587,7 @@ func openTerminalViaRPC(t *testing.T, svc *Service, d testRPCDispatcher, w *test
 func sendShellLine(t *testing.T, d testRPCDispatcher, terminalID string, line []byte) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		for i := 0; i < len(line); i++ {
+		for i := range line {
 			dispatch(d, leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, &leapmuxv1.SendInputRequest{
 				TerminalId: terminalID,
 				Data:       []byte{line[i]},
@@ -1149,7 +1149,7 @@ func TestShutdown_PersistsTerminalScreenSnapshots(t *testing.T) {
 	// Verify screen data was saved to DB.
 	dbTerm, err := svc.Queries.GetTerminal(ctx, "term-1")
 	require.NoError(t, err)
-	assert.True(t, len(dbTerm.Screen) > 0, "screen should be persisted after Shutdown")
+	assert.Positive(t, len(dbTerm.Screen), "screen should be persisted after Shutdown")
 	assert.Contains(t, string(dbTerm.Screen), "shutdown_test")
 	assert.Contains(t, string(dbTerm.Screen), "[Worker disconnected - Press Enter to restart or Ctrl+D to close]")
 	assert.Equal(t, "user@host: ~/dir", dbTerm.Title, "title should be persisted after Shutdown")
@@ -2148,7 +2148,7 @@ func TestResizeTerminalRejectsInvalidDimensionsWithoutReplacingPendingResize(t *
 			require.Len(t, w.errors, 1)
 			assert.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
 			assert.Empty(t, w.responses)
-			assert.Equal(t, 1, len(h.resizeSignal), "rejected dimensions must retain the pending wake-up")
+			assert.Len(t, h.resizeSignal, 1, "rejected dimensions must retain the pending wake-up")
 			cols, rows, pending := svc.TerminalStartup.takePendingResize(h)
 			require.True(t, pending)
 			assert.Equal(t, uint16(100), cols)
@@ -2268,6 +2268,7 @@ func TestSuccessfulTerminalExitHelperJoinsItsCallback(t *testing.T) {
 
 func waitForTerminalExit(t *testing.T, manager *terminal.Manager, id string) {
 	t.Helper()
-	require.Eventually(t, func() bool { return manager.IsExited(id) }, 30*time.Second, 10*time.Millisecond, "terminal process must exit before joining its handler")
-	manager.WaitForExit(id)
+	if assert.Eventually(t, func() bool { return manager.IsExited(id) }, 30*time.Second, 10*time.Millisecond, "terminal process must exit before joining its handler") {
+		manager.WaitForExit(id)
+	}
 }

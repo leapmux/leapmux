@@ -49,7 +49,7 @@ func TestAgentErrorDeduplicatesTheTurnEndInEitherOrder(t *testing.T) {
 				if same {
 					assert.Empty(t, sink.LeapMuxNotifications())
 				} else {
-					assert.Equal(t, []map[string]interface{}{{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: cause}}, sink.LeapMuxNotifications())
+					assert.Equal(t, []map[string]any{{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: cause}}, sink.LeapMuxNotifications())
 				}
 				require.Len(t, sink.Messages(), 1)
 				assert.True(t, sink.Messages()[0].TurnEnd)
@@ -63,7 +63,7 @@ func TestAgentErrorOutsideATurnIsWrittenAndClearsTheTurn(t *testing.T) {
 	sink := &agenttest.Sink{}
 	a := newOfflineAgent(t, sink)
 	require.NoError(t, a.handleRemoteEvent([]byte(`{"type":"emit","event":"api-session/error","args":["native-root","startup error"]}`)))
-	assert.Equal(t, []map[string]interface{}{{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: "startup error"}}, sink.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: "startup error"}}, sink.LeapMuxNotifications())
 	assert.Equal(t, []string{"turn_active:false"}, sink.TurnLifecycle())
 }
 
@@ -82,7 +82,7 @@ type errorOrderSink struct {
 	writes []string
 }
 
-func (s *errorOrderSink) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *errorOrderSink) PersistLeapMuxNotification(content map[string]any) {
 	s.writes = append(s.writes, content[contracts.NotificationFieldError].(string))
 	s.Sink.PersistLeapMuxNotification(content)
 }
@@ -397,7 +397,7 @@ func TestChildFollowRetriesWhileTheNativeDescriptorIsNotWritten(t *testing.T) {
 	default:
 		t.Fatal("the retried follow did not deliver its snapshot")
 	}
-	assert.Nil(t, a.streamFailure, "the agent keeps running")
+	assert.NoError(t, a.streamFailure, "the agent keeps running")
 }
 
 func TestChildFollowGivesUpWhenTheNativeDescriptorStaysUnwritten(t *testing.T) {

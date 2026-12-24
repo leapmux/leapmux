@@ -90,14 +90,12 @@ func (c SQLContainer) startManaged(ctx context.Context) (host, port string, term
 	exposed := strconv.Itoa(c.Port) + "/tcp"
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        c.Image,
-			ExposedPorts: []string{exposed},
-			Env:          c.Env,
-			Cmd:          c.Cmd,
-			WaitingFor:   wait.ForSQL(exposed, c.Driver, bareNumericPort(c.ReadyDSN)),
-		},
-		Started: true,
+		Image:        c.Image,
+		ExposedPorts: []string{exposed},
+		Env:          c.Env,
+		Cmd:          c.Cmd,
+		WaitingFor:   wait.ForSQL(exposed, c.Driver, bareNumericPort(c.ReadyDSN)),
+		Started:      true,
 	})
 	if err != nil {
 		return "", "", nil, err

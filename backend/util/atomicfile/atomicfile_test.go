@@ -88,13 +88,11 @@ func TestWriteFile_ConcurrentWritersEachLandAWholeDocument(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for _, payload := range []string{first, second} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 20 {
 				assert.NoError(t, WriteFile(path, []byte(payload), 0o600))
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

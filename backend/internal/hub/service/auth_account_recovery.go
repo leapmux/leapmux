@@ -368,8 +368,7 @@ func (s *AuthService) spendRecoveryToken(
 }
 
 func recoveryTxError(err error) error {
-	var connectErr *connect.Error
-	if errors.As(err, &connectErr) {
+	if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 		return connectErr
 	}
 	return wrappedConnectError(connect.CodeInternal, err)

@@ -211,7 +211,7 @@ func TestSQLiteEnumColumnsStoreIntegersOnly(t *testing.T) {
 			declaration, _, found = strings.Cut(declaration, "\n);")
 			require.True(t, found)
 			var columnDeclaration string
-			for _, line := range strings.Split(declaration, "\n") {
+			for line := range strings.SplitSeq(declaration, "\n") {
 				if fields := strings.Fields(line); len(fields) > 1 && fields[0] == column {
 					columnDeclaration = line
 					break
@@ -234,8 +234,7 @@ func TestSQLiteEnumColumnsStoreIntegersOnly(t *testing.T) {
 func TestRevocationEventKindNumbering(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, leapmuxv1.RevocationEventKind(2),
-		leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_SESSION_REVOKED,
+	require.Equal(t, leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_SESSION_REVOKED, leapmuxv1.RevocationEventKind(2),
 		"the partial index below spells this number; renumbering it needs a migration, not just a proto edit")
 
 	// SQLite and PostgreSQL carry it; MySQL has no partial index and filters at

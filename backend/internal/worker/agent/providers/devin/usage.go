@@ -394,34 +394,15 @@ type devinSessionSchemaCols struct {
 }
 
 func inspectDevinSessionsSchema(ctx context.Context, db *sql.DB) devinSessionSchemaCols {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(sessions)`)
+	cols, err := sqlitedb.TableColumns(ctx, db, "sessions")
 	if err != nil {
 		return devinSessionSchemaCols{}
 	}
-	defer func() { _ = rows.Close() }()
-	var cols devinSessionSchemaCols
-	for rows.Next() {
-		var (
-			cid       int
-			name      string
-			colType   string
-			notnull   int
-			dfltValue sql.NullString
-			pk        int
-		)
-		if err := rows.Scan(&cid, &name, &colType, &notnull, &dfltValue, &pk); err != nil {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(name)) {
-		case "total_acu_cost":
-			cols.hasTotalACUCost = true
-		case "subagent_heads":
-			cols.hasSubagentHeads = true
-		case "head_node_id":
-			cols.hasHeadNodeID = true
-		}
+	return devinSessionSchemaCols{
+		hasTotalACUCost:  cols["total_acu_cost"],
+		hasSubagentHeads: cols["subagent_heads"],
+		hasHeadNodeID:    cols["head_node_id"],
 	}
-	return cols
 }
 
 type devinSessionInfoRow struct {
@@ -525,15 +506,17 @@ func parseDevinSubagentHeads(raw string) []devinSubagentHeadSpec {
 
 // resolveDevinSubagentOwners builds a node_id -> subagent owner map for one
 // session by walking parent_node_id links from sessions.subagent_heads while
-// keeping nodes on the root spine owned by the root session.
-func resolveDevinSubagentOwners(ctx context.Context, db *sql.DB, sess devinSessionInfoRow) map[int64]devinSubagentOwner {
+// keeping nodes on the root spine owned by the root session. It fails when it
+// cannot read every link: a missing link moves a node to another owner, and the
+// caller records each node once.
+func resolveDevinSubagentOwners(ctx context.Context, db *sql.DB, sess devinSessionInfoRow) (map[int64]devinSubagentOwner, error) {
 	specs := parseDevinSubagentHeads(sess.subagentHeads)
 	if len(specs) == 0 {
-		return nil
+		return nil, nil
 	}
 	rows, err := db.QueryContext(ctx, `SELECT node_id, parent_node_id FROM message_nodes WHERE session_id = ?`, sess.id)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read the parent links of the Devin nodes: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -551,6 +534,9 @@ func resolveDevinSubagentOwners(ctx context.Context, db *sql.DB, sess devinSessi
 			parentOf[nodeID] = parentID.Int64
 			hasChild[parentID.Int64] = true
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the parent links of the Devin nodes: %w", err)
 	}
 
 	subHeads := make(map[int64]bool, len(specs))
@@ -588,7 +574,7 @@ func resolveDevinSubagentOwners(ctx context.Context, db *sql.DB, sess devinSessi
 			cur = parentOf[cur]
 		}
 	}
-	return owners
+	return owners, nil
 }
 
 func loadDevinSessionInfo(ctx context.Context, db *sql.DB, cols devinSessionSchemaCols, sessionID string) devinSessionInfoRow {
@@ -728,7 +714,10 @@ func readDevinLiveSessionNodes(
 
 	cols := inspectDevinSessionsSchema(ctx, db)
 	sess := loadDevinSessionInfo(ctx, db, cols, sessionID)
-	subagentOwners := resolveDevinSubagentOwners(ctx, db, sess)
+	subagentOwners, err := resolveDevinSubagentOwners(ctx, db, sess)
+	if err != nil {
+		return nil, afterNodeID, err
+	}
 
 	rows, err := db.QueryContext(ctx, `
 SELECT node_id, COALESCE(created_at, 0), COALESCE(metadata, ''), COALESCE(chat_message, '')
@@ -863,15 +852,18 @@ ORDER BY row_id ASC`, lastRowID)
 
 	sessionCache := make(map[string]devinSessionInfoRow)
 	subagentCache := make(map[string]map[int64]devinSubagentOwner)
-	getSession := func(sessionID string) (devinSessionInfoRow, map[int64]devinSubagentOwner) {
+	getSession := func(sessionID string) (devinSessionInfoRow, map[int64]devinSubagentOwner, error) {
 		if s, ok := sessionCache[sessionID]; ok {
-			return s, subagentCache[sessionID]
+			return s, subagentCache[sessionID], nil
 		}
 		s := loadDevinSessionInfo(ctx, db, cols, sessionID)
-		owners := resolveDevinSubagentOwners(ctx, db, s)
+		owners, err := resolveDevinSubagentOwners(ctx, db, s)
+		if err != nil {
+			return devinSessionInfoRow{}, nil, err
+		}
 		sessionCache[sessionID] = s
 		subagentCache[sessionID] = owners
-		return s, owners
+		return s, owners, nil
 	}
 
 	type pendingBatch struct {
@@ -886,7 +878,10 @@ ORDER BY row_id ASC`, lastRowID)
 		if ctx.Err() != nil {
 			return agent.UsageScanResult{}, ctx.Err()
 		}
-		sess, owners := getSession(n.sessionID)
+		sess, owners, err := getSession(n.sessionID)
+		if err != nil {
+			return agent.UsageScanResult{}, err
+		}
 		rec, ok := parseDevinMessageNode(n.sessionID, n.nodeID, n.createdAt, n.metadata, n.chatMessage, sess, owners, "", accountIdentityKey)
 		if !ok {
 			continue
@@ -928,9 +923,9 @@ ORDER BY row_id ASC`, lastRowID)
 			}
 			if !hasEarlierACU {
 				lastRoot := b.records[len(b.records)-1]
-				for i := len(b.records) - 1; i >= 0; i-- {
-					if b.records[i].ParentSessionID == "" {
-						lastRoot = b.records[i]
+				for _, v := range slices.Backward(b.records) {
+					if v.ParentSessionID == "" {
+						lastRoot = v
 						break
 					}
 				}

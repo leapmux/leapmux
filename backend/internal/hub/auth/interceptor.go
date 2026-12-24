@@ -487,7 +487,7 @@ func (c *AuthContextRegistry) EvictBearersAtPolicyGeneration(refs []BearerRef, p
 		now := time.Now()
 		for _, ref := range toUpdate {
 			c.state.bearerPolicyGenerations.Store(ref, bearerPolicyMark{
-				revocationMark:   revocationMark{generation: gen, recordedAt: now},
+				generation: gen, recordedAt: now,
 				policyGeneration: policyGen,
 			})
 			leases = append(leases, c.state.removeIndexedLeasesLocked(func(lease *authenticatedLease) bool {
@@ -700,7 +700,7 @@ func (c *AuthContextRegistry) RevokeUserAuthContextAtGeneration(userID string, u
 	}
 	gen := c.state.bumpGeneration()
 	c.state.userRevocations.Store(userID, userRevocationMark{
-		revocationMark:     revocationMark{generation: gen, recordedAt: time.Now()},
+		generation: gen, recordedAt: time.Now(),
 		userAuthGeneration: effectiveGeneration,
 	})
 	leases := c.state.removeIndexedLeasesLocked(func(lease *authenticatedLease) bool {

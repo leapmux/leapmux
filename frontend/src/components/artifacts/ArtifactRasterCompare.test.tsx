@@ -190,7 +190,7 @@ describe('ArtifactRasterCompare', () => {
 
     await waitFor(() => expect(screen.getByTestId('artifact-compare-swipe')).toBeVisible())
     const images = container.querySelectorAll('img[src="blob:svg-compare"]')
-    expect(images.length).toBe(2)
+    expect(images).toHaveLength(2)
   })
 
   it('restores comparison pan only after the larger SVG has loaded', async ({ onTestFinished }) => {

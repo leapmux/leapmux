@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/textproto"
@@ -194,7 +195,7 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 			os.Exit(2)
 		}
 		header, err := headers.ReadMIMEHeader()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		require.NoError(t, err)

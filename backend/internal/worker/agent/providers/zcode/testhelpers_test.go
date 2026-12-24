@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -356,12 +357,12 @@ func zcodeEventLine(t *testing.T, seq int64, eventType string, payload string) [
 		body["payload"] = json.RawMessage(payload)
 	}
 	params, err := json.Marshal(body)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	line, err := json.Marshal(map[string]any{
 		"method": NotifySessionEvent,
 		"params": json.RawMessage(params),
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -387,12 +388,12 @@ func zcodeTurnEventLineForSession(t *testing.T, sessionID string, seq int64, tur
 		body["payload"] = json.RawMessage(payload)
 	}
 	params, err := json.Marshal(body)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	line, err := json.Marshal(map[string]any{
 		"method": NotifySessionEvent,
 		"params": json.RawMessage(params),
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -473,7 +474,7 @@ func zcodeFetchedEvent(t *testing.T, seq int64, eventType, payload string) json.
 		body["payload"] = json.RawMessage(payload)
 	}
 	raw, err := json.Marshal(body)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return raw
 }
 
@@ -482,7 +483,7 @@ func zcodeFetchedEvent(t *testing.T, seq int64, eventType, payload string) json.
 func zcodeEventsReply(t *testing.T, eventSeq int64, events ...json.RawMessage) json.RawMessage {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"eventSeq": eventSeq, "events": events})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return raw
 }
 
@@ -510,7 +511,7 @@ func zcodeReplyLine(t *testing.T, id int64, result json.RawMessage) []byte {
 		result = json.RawMessage(`{}`)
 	}
 	line, err := json.Marshal(map[string]any{"id": id, "result": result})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -522,7 +523,7 @@ func zcodeErrorReplyLine(t *testing.T, id int64, code int, message string) []byt
 		"id":    id,
 		"error": map[string]any{"code": code, "message": message},
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -580,7 +581,7 @@ func waitZCodeRequest(t *testing.T, stdin *zcodeRecordedStdin, method string) zc
 func zcodeSentRequestID(t *testing.T, req zcodeSentRequest) int64 {
 	t.Helper()
 	var id int64
-	require.NoError(t, json.Unmarshal(req.ID, &id))
+	assert.NoError(t, json.Unmarshal(req.ID, &id))
 	return id
 }
 

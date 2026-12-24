@@ -76,6 +76,7 @@ export function discoverJsonFiles(root) {
     const glob = new Bun.Glob(rule.include)
     for (const raw of glob.scanSync({ cwd: root, onlyFiles: true, dot: false })) {
       const rel = toPosixRel(raw)
+      // oxlint-disable-next-line unicorn/prefer-regexp-test -- `SCHEMA_FILE` is a Bun.Glob, which has no `test`
       if (SCHEMA_FILE.match(posix.basename(rel)))
         continue
       if (seen.has(rel))

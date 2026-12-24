@@ -174,7 +174,7 @@ describe('digestFieldsOffThread', () => {
         encoder.encode('silent'),
       ]
       const budgetMs = fieldDigestBudgetMs(fields[0]!.byteLength)
-      let digest: string | 'pending' = 'pending'
+      let digest: string = 'pending'
       const done = digestFieldsOffThread(fields).then((value) => {
         digest = value
       })
@@ -201,7 +201,7 @@ describe('digestFieldsOffThread', () => {
       ]
       const budgetMs = fieldDigestBudgetMs(2 * 768 * 1024)
       expect(budgetMs).toBe(FIELD_DIGEST_BASE_BUDGET_MS + 2 * FIELD_DIGEST_BUDGET_MS_PER_MIB)
-      let digest: string | 'pending' = 'pending'
+      let digest: string = 'pending'
       const done = digestFieldsOffThread(fields).then((value) => {
         digest = value
       })

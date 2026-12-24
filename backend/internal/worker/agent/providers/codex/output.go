@@ -872,12 +872,12 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 			if superseded != "" && superseded != requestID {
 				a.sink.CancelControlRequest(superseded)
 			}
-			payload, err := json.Marshal(map[string]interface{}{
+			payload, err := json.Marshal(map[string]any{
 				"type":       "control_request",
 				"request_id": requestID,
-				"request": map[string]interface{}{
+				"request": map[string]any{
 					"tool_name": contracts.CodexControlToolPlanModePrompt,
-					"input":     map[string]interface{}{},
+					"input":     map[string]any{},
 				},
 			})
 			if err == nil {
@@ -1099,7 +1099,7 @@ func (a *Agent) handleTokenUsageUpdated(params json.RawMessage) {
 			usage[contracts.ContextUsageFieldContextWindow] = cw
 		}
 	}
-	a.sink.BroadcastSessionInfo(map[string]interface{}{
+	a.sink.BroadcastSessionInfo(map[string]any{
 		contracts.SessionInfoKeyContextUsage: usage,
 	})
 }
@@ -1575,15 +1575,15 @@ func (a *Agent) broadcastTurnRetryOffer(offer *codexTurnRetryOffer) {
 	if a.sink == nil {
 		return
 	}
-	value := interface{}(nil)
+	value := any(nil)
 	if offer != nil {
-		value = map[string]interface{}{
+		value = map[string]any{
 			contracts.TurnRetryOfferFieldTurnId:       offer.turnID,
 			contracts.TurnRetryOfferFieldModel:        offer.model,
 			contracts.TurnRetryOfferFieldLearnMoreUrl: codexTurnRetryLearnMoreURL,
 		}
 	}
-	a.sink.BroadcastSessionInfo(map[string]interface{}{
+	a.sink.BroadcastSessionInfo(map[string]any{
 		contracts.SessionInfoKeyTurnRetryOffer: value,
 	})
 }

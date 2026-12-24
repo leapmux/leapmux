@@ -2,7 +2,6 @@ package providerkit
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -56,7 +55,7 @@ func TestJSONRPCResponseReadsAnErrorBesideANullResult(t *testing.T) {
 			require.ErrorAs(t, err, &responseError)
 			require.Equal(t, -32600, responseError.Code)
 			require.True(t, HasJSONRPCErrorCode(err, -32600, -32602))
-			require.False(t, errors.Is(ClassifyJSONRPCDeliveryError("steer", err), agent.ErrDeliveryUncertain),
+			require.NotErrorIs(t, ClassifyJSONRPCDeliveryError("steer", err), agent.ErrDeliveryUncertain,
 				"an error the provider reported is a refusal, not an unconfirmed delivery")
 		})
 	}

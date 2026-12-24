@@ -119,7 +119,7 @@ describe('waitForSyntaxColors', () => {
   it('stops at the first error of the page, and passes it to the caller', async () => {
     const page: SyntaxColorPage = {
       locator: () => ({
-        count: async () => Promise.reject(new Error('Target page, context or browser has been closed')),
+        count: async () => { throw new Error('Target page, context or browser has been closed') },
       }),
       waitForTimeout: async () => {},
     }

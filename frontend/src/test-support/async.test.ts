@@ -33,7 +33,7 @@ describe('inRoot', () => {
   it('rejects with an Error that states a thrown value that is not an Error', async () => {
     await expect(inRoot(async () => {
       await flush()
-      // eslint-disable-next-line no-throw-literal -- the case under test is a non-Error throw
+      // oxlint-disable-next-line no-throw-literal -- the case under test is a non-Error throw
       throw 'not an error'
     })).rejects.toThrow(new Error('not an error'))
   })

@@ -3,7 +3,6 @@ package zcode
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -512,7 +511,7 @@ func TestZCodeFetchStartPlanEntitlement_ACancelledContextIsUnknown(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	got, err := fetchZCodeStartPlanEntitlement(ctx, client, server.URL, "key", zcodeTestIdentity, nil)
-	require.True(t, errors.Is(err, context.Canceled), "the error is %v", err)
+	require.ErrorIs(t, err, context.Canceled, "the error is %v", err)
 	assert.Equal(t, zcodeUnknownEntitlement, got)
 }
 

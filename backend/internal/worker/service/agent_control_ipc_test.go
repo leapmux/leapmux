@@ -478,10 +478,11 @@ func TestApplySettingsViaRestart_MintsUnderTheLifecycleLock(t *testing.T) {
 	// Hold the lock the mint must wait for, and prove it waits.
 	unlock := svc.Agents.LockAgent("agent-1")
 	done := make(chan struct{})
+	row := requireAgentRow(t, svc, "agent-1")
 	go func() {
 		defer close(done)
 		settings := OptionMap{"model": "opus"}
-		svc.applySettingsViaRestart(requireAgentRow(t, svc, "agent-1"), settings, settings, nil)
+		svc.applySettingsViaRestart(row, settings, settings, nil)
 	}()
 
 	select {

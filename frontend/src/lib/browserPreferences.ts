@@ -12,15 +12,10 @@
  * document. Stating them here rather than at each caller is what keeps a writer
  * from drifting from the reader beside it.
  *
- * THIS MODULE AND THE GATEWAY IMPORT EACH OTHER, deliberately.
- * `setStorageAccount` has to refuse an account move while a batch is open, and
- * that guard is a direct call to `browserPrefBatchOpen` rather than a
- * registration this module performs on load. A registry would make a
- * CORRECTNESS guard depend on this module having been evaluated -- and only leaf
- * consumers import it, so the gateway could move the namespace with the guard
- * silently absent. Both sides are hoisted function declarations, so the cycle
- * resolves at call time.
+ * The open batch itself lives in `~/lib/browserPrefBatch`, because the gateway reads it too:
+ * `setStorageAccount` refuses an account move while a batch is open.
  */
+import { collectBrowserPrefChanges, openBrowserPrefBatch } from './browserPrefBatch'
 import {
   KEY_BROWSER_PREFS,
   localStorageGet,
@@ -196,38 +191,23 @@ export function loadBrowserPrefs(): BrowserPreferences {
 /** Any value a browser preference field can hold. */
 export type BrowserPrefValue = NonNullable<BrowserPreferences[keyof BrowserPreferences]>
 
-/** The fields to commit when the outermost batch closes. */
-let batchedChanges: BrowserPreferences | null = null
-
-/** Whether a preference batch is open, for the storage account switch guard. */
-export function browserPrefBatchOpen(): boolean {
-  return batchedChanges !== null
-}
-
 /** Update one device preference. Undefined removes the override. */
 export function updateBrowserPref<K extends keyof BrowserPreferences>(key: K, value: BrowserPreferences[K]): void {
-  if (batchedChanges === null) {
+  const batch = openBrowserPrefBatch()
+  if (batch === null)
     patchBrowserPreferences({ [key]: value })
-  }
-  else {
-    batchedChanges[key] = value
-  }
+  else
+    batch[key] = value
 }
 
 /** Apply the collected changes together, including any made before a throw. */
 export function batchBrowserPrefWrites(body: () => void): void {
-  if (batchedChanges !== null) {
+  if (openBrowserPrefBatch() !== null) {
     body()
     return
   }
-  batchedChanges = {}
-  try {
-    body()
-  }
-  finally {
-    const changes = batchedChanges
-    batchedChanges = null
+  collectBrowserPrefChanges(body, (changes) => {
     if (Object.keys(changes).length > 0)
       patchBrowserPreferences(changes)
-  }
+  })
 }

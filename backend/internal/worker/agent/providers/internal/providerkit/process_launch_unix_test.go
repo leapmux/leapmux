@@ -429,7 +429,7 @@ func TestWrappedProcessCancelsAfterAGenuineFramingError(t *testing.T) {
 	var exit *exec.ExitError
 	require.ErrorAs(t, process.Wait(), &exit)
 	assert.Equal(t, 37, exit.ExitCode())
-	if cause := process.FinalizeStartupCause(io.ErrUnexpectedEOF); cause != io.ErrUnexpectedEOF {
+	if cause := process.FinalizeStartupCause(io.ErrUnexpectedEOF); cause != io.ErrUnexpectedEOF { //nolint:errorlint // The cause must stay the same value, without a wrapper.
 		t.Errorf("the framing-triggered cancellation replaced the original cause with %v", cause)
 	}
 }
@@ -543,7 +543,7 @@ func TestProcessExitErrorPreservesCleanupFailureAfterNativeSuccess(t *testing.T)
 	require.EqualError(t, exitErr, "agent process exited unexpectedly")
 	assert.ErrorIs(t, exitErr, cleanupErr)
 	assert.ErrorIs(t, process.FormatStartupError("initialize", exitErr), cleanupErr)
-	if cause := process.FinalizeStartupCause(io.ErrUnexpectedEOF); cause != io.ErrUnexpectedEOF {
+	if cause := process.FinalizeStartupCause(io.ErrUnexpectedEOF); cause != io.ErrUnexpectedEOF { //nolint:errorlint // The cause must stay the same value, without a wrapper.
 		t.Errorf("the observer's status replaced the original cause with %v", cause)
 	}
 }
@@ -568,12 +568,12 @@ func TestFinalizeStartupCauseKeepsEarlierFailuresAfterActualCleanup(t *testing.T
 	require.Equal(t, 37, exit.ExitCode())
 	require.Equal(t, agent.MessageCompletionInterrupted, process.ProcessExitCompletion())
 	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, errors.New("the provider refused to resume the session")} {
-		if finalized := process.FinalizeStartupCause(cause); finalized != cause {
+		if finalized := process.FinalizeStartupCause(cause); finalized != cause { //nolint:errorlint // The cause must stay the same value, without a wrapper.
 			t.Errorf("cleanup changed the original cause %v to %v", cause, finalized)
 		}
 		reported := process.FormatStartupError("initialize", cause)
 		assert.ErrorIs(t, reported, cause)
-		assert.False(t, errors.As(reported, &exit), "the cleanup-generated status must stay out of the startup error")
+		assert.NotErrorAs(t, reported, &exit, "the cleanup-generated status must stay out of the startup error")
 	}
 }
 

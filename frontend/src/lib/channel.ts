@@ -221,6 +221,7 @@ export class ChannelManager {
    * Test seam: channel.*.test.ts reaches through `(mgr as any).channels`. The live
    * map lives on ChannelPool; this getter keeps that access path working.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- see above: only a test reads it
   private get channels(): Map<string, ActiveChannel> {
     return this.pool.asMap()
   }

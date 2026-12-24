@@ -407,8 +407,7 @@ func restartStoreFailure(message string, err error) error {
 }
 
 func replacementDiagnostic(err error) string {
-	var fault *replacementStoreFault
-	if errors.As(err, &fault) {
+	if fault, ok := errors.AsType[*replacementStoreFault](err); ok {
 		return fault.message
 	}
 	return err.Error()
@@ -428,8 +427,7 @@ func sendReplacementError(sender channel.ResponseWriter, err error) bool {
 		return false
 	}
 	code := codes.FailedPrecondition
-	var fault *replacementStoreFault
-	if errors.As(err, &fault) {
+	if _, ok := errors.AsType[*replacementStoreFault](err); ok {
 		code = codes.Internal
 		slog.Error("agent replacement storage failed", "error", err)
 	}
@@ -589,8 +587,7 @@ func (op *manualRestart) holdQueue(ctx context.Context, id string, late bool) er
 func (op *manualRestart) releaseQueues(reason leapmuxv1.AgentInputQueuePauseReason, replacementReady bool) ([]string, error) {
 	var paused []string
 	var result error
-	for i := len(op.queues) - 1; i >= 0; i-- {
-		q := op.queues[i]
+	for _, q := range slices.Backward(op.queues) {
 		child := q.id != op.original.row.ID
 		queueReason := reason
 		if child && op.stopped && (!replacementReady || !q.ready) {

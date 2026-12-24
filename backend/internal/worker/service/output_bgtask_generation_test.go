@@ -258,7 +258,7 @@ func TestBackgroundTaskExitPreservesOnlyWorkingReplacementRowsInHiddenActivity(t
 		require.NoError(t, err)
 		require.NoError(t, replacement.UpdateBackgroundTaskStatus(row.key, row.status, "Replacement native activity"))
 	}
-	for i := int32(0); i < bgtask.MaxTasks; i++ {
+	for i := range int32(bgtask.MaxTasks) {
 		require.NoError(t, replacement.UpsertBackgroundTask(bgtask.Upsert{
 			RowKey: fmt.Sprintf("replacement-filler-%03d", i), Kind: bgtask.KindSubagent,
 			Title: "Paused replacement assignment", Status: bgtask.StatusPaused,
@@ -622,7 +622,7 @@ func TestBackgroundTaskExitRechecksShutdownAfterAdmission(t *testing.T) {
 func TestBackgroundTaskCapWarningAllowsSynchronousSourceReplacement(t *testing.T) {
 	t.Parallel()
 	svc, source := setupRootSink(t, "cap-warning-generation")
-	for i := int32(0); i < bgtask.MaxTasks; i++ {
+	for i := range int32(bgtask.MaxTasks) {
 		require.NoError(t, source.UpsertBackgroundTask(bgtask.Upsert{RowKey: fmt.Sprintf("active-%d", i), Kind: bgtask.KindShell, Title: "Active native command", Status: bgtask.StatusRunning}))
 	}
 	require.NoError(t, source.UpsertBackgroundTask(bgtask.Upsert{RowKey: "last-active", Kind: bgtask.KindShell, Title: "Last native command", Status: bgtask.StatusRunning}))

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,8 +78,8 @@ func (q StoredSessionQuery) LookupEnv(key string) (string, bool) {
 		if key == "" {
 			return "", false
 		}
-		for index := len(q.EnvEntries) - 1; index >= 0; index-- {
-			entryKey, value, valid := strings.Cut(q.EnvEntries[index], "=")
+		for _, v := range slices.Backward(q.EnvEntries) {
+			entryKey, value, valid := strings.Cut(v, "=")
 			if !valid || entryKey == "" {
 				continue
 			}

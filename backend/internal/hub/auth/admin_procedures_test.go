@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -260,7 +259,7 @@ func TestEnforceAdminDeniesByPrefix(t *testing.T) {
 		require.Errorf(t, err, "an administrator without a current window must be refused %s", procedure)
 		assert.Equalf(t, connect.CodeFailedPrecondition, connect.CodeOf(err),
 			"%s must answer FailedPrecondition to an un-elevated administrator", procedure)
-		assert.Truef(t, errors.Is(err, ErrElevationRequired),
+		assert.ErrorIsf(t, err, ErrElevationRequired,
 			"%s must wrap ErrElevationRequired for an un-elevated administrator, got %v", procedure, err)
 		assert.NoErrorf(t, enforceAdmin(procedure, elevatedAdmin, now),
 			"an administrator with a current window passes %s", procedure)

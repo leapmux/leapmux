@@ -294,7 +294,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         if (read === downloadsRead && workerId === props.workerId && tabId === props.tabId && response.result.case === 'downloads')
           setDownloads(response.result.value.downloads)
       })
-      .catch(err => log.debug('the downloads did not answer; the menu keeps the last list', { err }))
+      .catch((err: unknown) => log.debug('the downloads did not answer; the menu keeps the last list', { err }))
   }
 
   createEffect(on([stableWorkerId, stableTabId], () => {
@@ -343,7 +343,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       target: { tabId: props.tabId },
       action,
     })
-      .catch(err => showWarnToast(errorTitle, err))
+      .catch((err: unknown) => showWarnToast(errorTitle, err))
       .finally(() => setBusy(false))
   }
 
@@ -494,7 +494,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const setControl = (next: BrowserController) => {
     setControlBusy(true)
     void workerBrowser.setBrowserControl(props.workerId, { tabId: props.tabId, controller: next })
-      .catch(err => showWarnToast(next === BrowserController.USER
+      .catch((err: unknown) => showWarnToast(next === BrowserController.USER
         ? 'Cannot take control of the browser'
         : 'Cannot hand the browser back', err))
       .finally(() => setControlBusy(false))
@@ -570,7 +570,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     const workerId = networkWorkerId()
     if (props.boundAgentId || !workerId)
       return
-    listDevServers(workerId).catch(err => log.debug('the dev servers did not answer; the menu suggests no server owner', { err }))
+    listDevServers(workerId).catch((err: unknown) => log.debug('the dev servers did not answer; the menu suggests no server owner', { err }))
   }
 
   const activePageUrl = createMemo(() => activePage()?.url)
@@ -600,7 +600,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     if (agentId === props.boundAgentId)
       return
     void workerBrowser.bindBrowserTab(props.workerId, { tabId: props.tabId, agentId })
-      .catch(err => showWarnToast('Cannot send the picks of this browser to that agent', err))
+      .catch((err: unknown) => showWarnToast('Cannot send the picks of this browser to that agent', err))
   }
 
   /** The start page shows for `about:blank`, on screen, while the browser is ready. */

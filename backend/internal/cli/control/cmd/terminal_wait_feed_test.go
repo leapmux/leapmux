@@ -181,7 +181,7 @@ func TestScreenFeed_ReportsATerminalThatTheWorkerNoLongerHolds(t *testing.T) {
 	ackTerminals(tr, &leapmuxv1.WatchRejection{EntityId: "t-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_NOT_FOUND})
 	item := receive(t, ctx, items)
 	assert.Nil(t, item.event)
-	assert.Nil(t, item.err)
+	assert.NoError(t, item.err)
 	assert.False(t, item.overflow)
 	require.NotNil(t, item.rejected)
 	assert.Equal(t, "t-1", item.rejected.GetEntityId())
@@ -421,7 +421,7 @@ func TestScreenReplayForwarder_ReportsOverflowNeutrally(t *testing.T) {
 	require.Len(t, out, 1)
 	item := <-out
 	assert.True(t, item.overflow)
-	assert.Nil(t, item.err)
+	assert.NoError(t, item.err)
 	assert.Nil(t, item.event)
 	assert.Nil(t, item.rejected)
 }
@@ -561,7 +561,7 @@ func TestOutputReplayForwarder_ReportsOverflowNeutrally(t *testing.T) {
 	require.Len(t, out, 1)
 	item := <-out
 	assert.True(t, item.overflow)
-	assert.Nil(t, item.err)
+	assert.NoError(t, item.err)
 	assert.Nil(t, item.event)
 	assert.Nil(t, item.rejected)
 }

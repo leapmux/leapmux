@@ -48,19 +48,19 @@ func TestAgentCursor_Advance(t *testing.T) {
 func TestAgentCursor_Advance_AtomicSingleWinner(t *testing.T) {
 	c := NewAgentCursor()
 	const goroutines = 32
-	var winners int64
+	var winners atomic.Int64
 	wg := &sync.WaitGroup{}
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for range goroutines {
 		go func() {
 			defer wg.Done()
 			if c.Advance("a", 7) {
-				atomic.AddInt64(&winners, 1)
+				winners.Add(1)
 			}
 		}()
 	}
 	wg.Wait()
-	assert.Equal(t, int64(1), atomic.LoadInt64(&winners),
+	assert.Equal(t, int64(1), winners.Load(),
 		"exactly one racing Advance for the same seq may forward; the rest are duplicates")
 }
 
@@ -161,10 +161,10 @@ func TestAgentCursor_ConcurrentUpdate(t *testing.T) {
 	const iterations = 200
 	wg := &sync.WaitGroup{}
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		go func(seq int64) {
 			defer wg.Done()
-			for j := int64(0); j < iterations; j++ {
+			for j := range int64(iterations) {
 				c.Update("a", seq*int64(iterations)+j)
 			}
 		}(int64(i))
@@ -423,10 +423,10 @@ func TestTerminalCursor_ConcurrentUpdate(t *testing.T) {
 	const iterations = 100
 	wg := &sync.WaitGroup{}
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		go func(off int64) {
 			defer wg.Done()
-			for j := int64(0); j < iterations; j++ {
+			for j := range int64(iterations) {
 				c.Update("t", off*int64(iterations)+j)
 			}
 		}(int64(i))

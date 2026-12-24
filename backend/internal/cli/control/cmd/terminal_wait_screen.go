@@ -372,12 +372,10 @@ func startScreenWatch(info *leapmuxv1.TerminalInfo, match lineMatcher, boundary 
 		return nil, cli.Newf(cli.CodeInternal, "screen watch requires a line matcher for terminal %s", info.GetTerminalId())
 	}
 	w := &screenWatch{
-		screenEmulator: screenEmulator{
-			id:       info.GetTerminalId(),
-			boundary: boundary,
-			run:      run,
-		},
-		match: match,
+		id:       info.GetTerminalId(),
+		boundary: boundary,
+		run:      run,
+		match:    match,
 	}
 	if err := w.init(info); err != nil {
 		return nil, err

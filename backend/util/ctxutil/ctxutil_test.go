@@ -102,7 +102,7 @@ func TestWithLinkedCancelNilOtherIsPlainCancel(t *testing.T) {
 func TestWithLinkedCancelNilParentDefaultsToBackground(t *testing.T) {
 	var nilCtx context.Context // deliberately nil to exercise the parent==nil guard
 	require.NotPanics(t, func() {
-		ctx, cancel := WithLinkedCancel(nilCtx, nilCtx) //nolint:staticcheck // testing the nil-parent default
+		ctx, cancel := WithLinkedCancel(nilCtx, nilCtx) // Tests the nil-parent default.
 		defer cancel()
 		assert.NoError(t, ctx.Err())
 	})

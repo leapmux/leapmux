@@ -51,7 +51,7 @@ func MigrationFiles(fsys fs.FS) ([]MigrationFile, error) {
 // "...issued; force-expires...") would split a CREATE TABLE body.
 func StripSQLLineComments(s string) string {
 	var b strings.Builder
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if i := strings.Index(line, "--"); i >= 0 {
 			line = line[:i]
 		}
@@ -123,7 +123,7 @@ var createTableRe = regexp.MustCompile(`CREATE[ \t]+TABLE`)
 // Docker-free suite still guards the decltype spelling.
 func WalkCreateTableColumns(migrationSQL string, fn func(table, column, typeTok string)) {
 	table := ""
-	for _, line := range strings.Split(StripSQLLineComments(migrationSQL), "\n") {
+	for line := range strings.SplitSeq(StripSQLLineComments(migrationSQL), "\n") {
 		trimmed := strings.TrimSpace(line)
 		upper := strings.ToUpper(trimmed)
 		// Match "CREATE TABLE" tolerant of the whitespace between the keywords

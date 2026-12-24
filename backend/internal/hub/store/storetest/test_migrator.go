@@ -18,7 +18,7 @@ func (s *Suite) testMigrator(t *testing.T) {
 
 	t.Run("latest version is positive", func(t *testing.T) {
 		st := s.NewStore(t)
-		assert.Greater(t, st.Migrator().LatestVersion(), int64(0))
+		assert.Positive(t, st.Migrator().LatestVersion())
 	})
 
 	t.Run("migrate is idempotent", func(t *testing.T) {

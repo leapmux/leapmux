@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -92,9 +93,7 @@ func testSnapshot() map[string]any {
 // snapshotWith returns the snapshot with other values.
 func snapshotWith(values map[string]any) map[string]any {
 	snapshot := testSnapshot()
-	for name, value := range values {
-		snapshot[name] = value
-	}
+	maps.Copy(snapshot, values)
 	return snapshot
 }
 
@@ -445,9 +444,7 @@ func (r *rig) acceptPrompts() {
 func (r *rig) finish(admission, outcome string, values object) {
 	r.t.Helper()
 	payload := object{"admission_id": admission, "outcome": outcome, "text": ""}
-	for name, value := range values {
-		payload[name] = value
-	}
+	maps.Copy(payload, values)
 	r.emit("message.complete", admission, payload)
 }
 

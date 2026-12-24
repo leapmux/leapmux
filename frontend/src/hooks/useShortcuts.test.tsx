@@ -689,7 +689,7 @@ describe('useShortcuts', () => {
       press(']', 'BracketRight', mod)
       expect(drafts.selected('tile')?.id).toBe(draft.id)
       press('w', 'KeyW', mod)
-      expect(close.mock.calls).toHaveLength(1)
+      expect(close).toHaveBeenCalledTimes(1)
       expect(props.tabOps.handleTabClose).not.toHaveBeenCalled()
       expect(props.advanceFocusedInputQueue).not.toHaveBeenCalled()
     })

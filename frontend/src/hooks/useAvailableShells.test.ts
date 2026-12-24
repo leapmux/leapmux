@@ -1,7 +1,7 @@
 import type { ListAvailableShellsResponse } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { createRoot, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { deferred, flush } from '~/test-support/async'
+import { deferred, flush, inRoot } from '~/test-support/async'
 
 const listAvailableShells = vi.fn<(workerId: string) => Promise<ListAvailableShellsResponse>>()
 
@@ -27,96 +27,76 @@ beforeEach(() => {
 
 describe('useAvailableShells', () => {
   it('does not fetch while there is no worker', async () => {
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, _setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        await flush()
-        expect(listAvailableShells).not.toHaveBeenCalled()
-        expect(hook.loading()).toBe(false)
-        expect(hook.shells()).toEqual([])
-        expect(hook.shell()).toBe('')
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, _setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      await flush()
+      expect(listAvailableShells).not.toHaveBeenCalled()
+      expect(hook.loading()).toBe(false)
+      expect(hook.shells()).toEqual([])
+      expect(hook.shell()).toBe('')
     })
   })
 
   it('fetches once a worker arrives, populates shells, and uses the server default', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh', '/bin/bash'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        expect(listAvailableShells.mock.calls[0]).toEqual(['A'])
-        expect(hook.shells()).toEqual(['/bin/zsh', '/bin/bash'])
-        expect(hook.defaultShell()).toBe('/bin/zsh')
-        expect(hook.shell()).toBe('/bin/zsh')
-        expect(hook.loading()).toBe(false)
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
+      expect(listAvailableShells.mock.calls[0]).toEqual(['A'])
+      expect(hook.shells()).toEqual(['/bin/zsh', '/bin/bash'])
+      expect(hook.defaultShell()).toBe('/bin/zsh')
+      expect(hook.shell()).toBe('/bin/zsh')
+      expect(hook.loading()).toBe(false)
     })
   })
 
   it('falls back to the first shell when the server-reported default is empty', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/fish', '/bin/zsh'], ''))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.defaultShell()).toBe('/bin/fish')
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.defaultShell()).toBe('/bin/fish')
     })
   })
 
   it('returns empty defaultShell when both server default and shells list are empty', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp([], ''))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.defaultShell()).toBe('')
-        expect(hook.shell()).toBe('')
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.defaultShell()).toBe('')
+      expect(hook.shell()).toBe('')
     })
   })
 
   it('latches: the gate closing and re-opening does not re-fetch and keeps shells', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [open, setOpen] = createSignal(true)
-        const hook = useAvailableShells(() => 'A', open)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
+    await inRoot(async () => {
+      const [open, setOpen] = createSignal(true)
+      const hook = useAvailableShells(() => 'A', open)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
 
-        // Caller drops the gate. Cached shells must survive the toggle.
-        setOpen(false)
-        await flush()
-        expect(hook.shells()).toEqual(['/bin/zsh'])
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
+      // Caller drops the gate. Cached shells must survive the toggle.
+      setOpen(false)
+      await flush()
+      expect(hook.shells()).toEqual(['/bin/zsh'])
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
 
-        // Re-toggle for the same worker. Still no refetch -- this is the
-        // regression guard for the ChangeBranchDialog "fires once even after
-        // Open-as toggles" case.
-        setOpen(true)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        dispose()
-        done()
-      })
+      // Re-toggle for the same worker. Still no refetch -- this is the
+      // regression guard for the ChangeBranchDialog "fires once even after
+      // Open-as toggles" case.
+      setOpen(true)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -124,86 +104,70 @@ describe('useAvailableShells', () => {
   // whose answer this could be, so the list must go.
   it('clears when the worker goes away', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('A')
-        const hook = useAvailableShells(workerId, () => true)
-        await flush()
-        expect(hook.shells()).toEqual(['/bin/zsh'])
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('A')
+      const hook = useAvailableShells(workerId, () => true)
+      await flush()
+      expect(hook.shells()).toEqual(['/bin/zsh'])
 
-        setWorkerId('')
-        await flush()
-        expect(hook.shells()).toEqual([])
-        dispose()
-        done()
-      })
+      setWorkerId('')
+      await flush()
+      expect(hook.shells()).toEqual([])
     })
   })
   it('re-fetches when workerId changes and resets any prior user override', async () => {
     listAvailableShells
       .mockResolvedValueOnce(shellsResp(['/bin/zsh', '/bin/bash'], '/bin/zsh'))
       .mockResolvedValueOnce(shellsResp(['/usr/bin/pwsh'], '/usr/bin/pwsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
 
-        // User overrides to /bin/bash.
-        hook.setShell('/bin/bash')
-        expect(hook.shell()).toBe('/bin/bash')
+      // User overrides to /bin/bash.
+      hook.setShell('/bin/bash')
+      expect(hook.shell()).toBe('/bin/bash')
 
-        // User picks a different worker. The override must clear so
-        // we don't send a shell path that doesn't exist on worker B.
-        setWorkerId('B')
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(2)
-        expect(hook.shells()).toEqual(['/usr/bin/pwsh'])
-        expect(hook.shell()).toBe('/usr/bin/pwsh')
-        dispose()
-        done()
-      })
+      // User picks a different worker. The override must clear so
+      // we don't send a shell path that doesn't exist on worker B.
+      setWorkerId('B')
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(2)
+      expect(hook.shells()).toEqual(['/usr/bin/pwsh'])
+      expect(hook.shell()).toBe('/usr/bin/pwsh')
     })
   })
 
   it('clears the override when setShell(null) runs, and the effective shell follows the default again', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh', '/bin/bash'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.shell()).toBe('/bin/zsh')
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.shell()).toBe('/bin/zsh')
 
-        hook.setShell('/bin/bash')
-        expect(hook.shell()).toBe('/bin/bash')
+      hook.setShell('/bin/bash')
+      expect(hook.shell()).toBe('/bin/bash')
 
-        hook.setShell(null)
-        expect(hook.shell()).toBe('/bin/zsh')
-        dispose()
-        done()
-      })
+      hook.setShell(null)
+      expect(hook.shell()).toBe('/bin/zsh')
     })
   })
 
   it('loading flips true during the in-flight fetch and false on resolve', async () => {
     const d = deferred<ListAvailableShellsResponse>()
     listAvailableShells.mockImplementationOnce(() => d.promise)
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.loading()).toBe(true)
-        d.resolve(shellsResp(['/bin/zsh'], '/bin/zsh'))
-        await flush()
-        expect(hook.loading()).toBe(false)
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.loading()).toBe(true)
+      d.resolve(shellsResp(['/bin/zsh'], '/bin/zsh'))
+      await flush()
+      expect(hook.loading()).toBe(false)
     })
   })
 
@@ -213,42 +177,34 @@ describe('useAvailableShells', () => {
   // re-issue the RPC.
   it('re-evaluating the gate to the same value does not refire the fetch', async () => {
     listAvailableShells.mockResolvedValue(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [tick, setTick] = createSignal(0)
-        const enabled = () => tick() >= 0
-        useAvailableShells(() => 'A', enabled)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
+    await inRoot(async () => {
+      const [tick, setTick] = createSignal(0)
+      const enabled = () => tick() >= 0
+      useAvailableShells(() => 'A', enabled)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
 
-        setTick(1)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
+      setTick(1)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
 
-        setTick(2)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        dispose()
-        done()
-      })
+      setTick(2)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
     })
   })
   it('on RPC failure: invokes onError, clears shells, and turns loading off', async () => {
     const onError = vi.fn()
     listAvailableShells.mockRejectedValueOnce(new Error('worker offline'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true, onError)
-        setWorkerId('A')
-        await flush()
-        expect(onError).toHaveBeenCalledTimes(1)
-        expect((onError.mock.calls[0]?.[0] as Error).message).toBe('worker offline')
-        expect(hook.shells()).toEqual([])
-        expect(hook.loading()).toBe(false)
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true, onError)
+      setWorkerId('A')
+      await flush()
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect((onError.mock.calls[0]![0] as Error).message).toBe('worker offline')
+      expect(hook.shells()).toEqual([])
+      expect(hook.loading()).toBe(false)
     })
   })
 
@@ -262,33 +218,29 @@ describe('useAvailableShells', () => {
     listAvailableShells
       .mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
       .mockImplementationOnce(() => d.promise)
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.shells()).toEqual(['/bin/zsh'])
-        expect(hook.shell()).toBe('/bin/zsh')
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.shells()).toEqual(['/bin/zsh'])
+      expect(hook.shell()).toBe('/bin/zsh')
 
-        // Switch workers — the new worker's fetch is in flight.
-        setWorkerId('B')
-        await flush()
-        // While the new fetch is pending, the OLD worker's shell must
-        // not be reported — otherwise downstream gates would accept it.
-        expect(hook.shells()).toEqual([])
-        expect(hook.defaultShell()).toBe('')
-        expect(hook.shell()).toBe('')
-        expect(hook.loading()).toBe(true)
+      // Switch workers — the new worker's fetch is in flight.
+      setWorkerId('B')
+      await flush()
+      // While the new fetch is pending, the OLD worker's shell must
+      // not be reported — otherwise downstream gates would accept it.
+      expect(hook.shells()).toEqual([])
+      expect(hook.defaultShell()).toBe('')
+      expect(hook.shell()).toBe('')
+      expect(hook.loading()).toBe(true)
 
-        // Settle the new worker's fetch — values now reflect worker B.
-        d.resolve(shellsResp(['/usr/bin/pwsh'], '/usr/bin/pwsh'))
-        await flush()
-        expect(hook.shells()).toEqual(['/usr/bin/pwsh'])
-        expect(hook.shell()).toBe('/usr/bin/pwsh')
-        dispose()
-        done()
-      })
+      // Settle the new worker's fetch — values now reflect worker B.
+      d.resolve(shellsResp(['/usr/bin/pwsh'], '/usr/bin/pwsh'))
+      await flush()
+      expect(hook.shells()).toEqual(['/usr/bin/pwsh'])
+      expect(hook.shell()).toBe('/usr/bin/pwsh')
     })
   })
 
@@ -302,34 +254,26 @@ describe('useAvailableShells', () => {
     listAvailableShells
       .mockRejectedValueOnce(new Error('transient'))
       .mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const hook = useAvailableShells(() => 'A', () => true, onError)
-        await flush()
-        expect(onError).toHaveBeenCalledTimes(1)
-        expect(hook.shells()).toEqual([])
+    await inRoot(async () => {
+      const hook = useAvailableShells(() => 'A', () => true, onError)
+      await flush()
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(hook.shells()).toEqual([])
 
-        await hook.refresh()
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(2)
-        expect(hook.shells()).toEqual(['/bin/zsh'])
-        expect(hook.shell()).toBe('/bin/zsh')
-        dispose()
-        done()
-      })
+      await hook.refresh()
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(2)
+      expect(hook.shells()).toEqual(['/bin/zsh'])
+      expect(hook.shell()).toBe('/bin/zsh')
     })
   })
 
   it('refresh() is a no-op when there is no worker', async () => {
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const hook = useAvailableShells(() => '', () => true)
-        await hook.refresh()
-        await flush()
-        expect(listAvailableShells).not.toHaveBeenCalled()
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const hook = useAvailableShells(() => '', () => true)
+      await hook.refresh()
+      await flush()
+      expect(listAvailableShells).not.toHaveBeenCalled()
     })
   })
 
@@ -338,19 +282,15 @@ describe('useAvailableShells', () => {
   // "do not fetch on your own" is not a refusal to answer a direct request.
   it('refresh() fetches even while the gate is shut', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const hook = useAvailableShells(() => 'A', () => false)
-        await flush()
-        expect(listAvailableShells).not.toHaveBeenCalled()
+    await inRoot(async () => {
+      const hook = useAvailableShells(() => 'A', () => false)
+      await flush()
+      expect(listAvailableShells).not.toHaveBeenCalled()
 
-        await hook.refresh()
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        expect(hook.shells()).toEqual(['/bin/zsh'])
-        dispose()
-        done()
-      })
+      await hook.refresh()
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
+      expect(hook.shells()).toEqual(['/bin/zsh'])
     })
   })
 
@@ -361,21 +301,17 @@ describe('useAvailableShells', () => {
   // worker's shells stayed on offer for the new one.
   it('clears on a worker change even when the gate shuts at the same moment', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('A')
-        const hook = useAvailableShells(workerId, () => workerId() === 'A')
-        await flush()
-        expect(hook.shells()).toEqual(['/bin/zsh'])
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('A')
+      const hook = useAvailableShells(workerId, () => workerId() === 'A')
+      await flush()
+      expect(hook.shells()).toEqual(['/bin/zsh'])
 
-        setWorkerId('B')
-        await flush()
-        expect(hook.shells()).toEqual([])
-        expect(hook.shell()).toBe('')
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        dispose()
-        done()
-      })
+      setWorkerId('B')
+      await flush()
+      expect(hook.shells()).toEqual([])
+      expect(hook.shell()).toBe('')
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -384,29 +320,25 @@ describe('useAvailableShells', () => {
   // will not fire again for it.
   it('fetches when the gate opens for a worker it has not loaded', async () => {
     listAvailableShells.mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [open, setOpen] = createSignal(false)
-        const hook = useAvailableShells(() => 'A', open)
-        await flush()
-        expect(listAvailableShells).not.toHaveBeenCalled()
+    await inRoot(async () => {
+      const [open, setOpen] = createSignal(false)
+      const hook = useAvailableShells(() => 'A', open)
+      await flush()
+      expect(listAvailableShells).not.toHaveBeenCalled()
 
-        setOpen(true)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        expect(hook.shells()).toEqual(['/bin/zsh'])
+      setOpen(true)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
+      expect(hook.shells()).toEqual(['/bin/zsh'])
 
-        // Closing keeps the cached list, so re-opening the same worker's menu
-        // costs no second round trip.
-        setOpen(false)
-        await flush()
-        expect(hook.shells()).toEqual(['/bin/zsh'])
-        setOpen(true)
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(1)
-        dispose()
-        done()
-      })
+      // Closing keeps the cached list, so re-opening the same worker's menu
+      // costs no second round trip.
+      setOpen(false)
+      await flush()
+      expect(hook.shells()).toEqual(['/bin/zsh'])
+      setOpen(true)
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -420,29 +352,25 @@ describe('useAvailableShells', () => {
     listAvailableShells
       .mockRejectedValueOnce(new Error('transient worker error'))
       .mockResolvedValueOnce(shellsResp(['/bin/zsh'], '/bin/zsh'))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableShells(workerId, () => true, onError)
-        setWorkerId('A')
-        await flush()
-        expect(onError).toHaveBeenCalledTimes(1)
-        expect(hook.shells()).toEqual([])
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableShells(workerId, () => true, onError)
+      setWorkerId('A')
+      await flush()
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(hook.shells()).toEqual([])
 
-        // Caller drops the gate, then re-emits with the same workerId —
-        // the simplest model of "toggle the mode that gates the source
-        // and toggle back" without involving a worker swap. The retry
-        // must fire and succeed.
-        setWorkerId('')
-        await flush()
-        setWorkerId('A')
-        await flush()
-        expect(listAvailableShells).toHaveBeenCalledTimes(2)
-        expect(hook.shells()).toEqual(['/bin/zsh'])
-        expect(hook.shell()).toBe('/bin/zsh')
-        dispose()
-        done()
-      })
+      // Caller drops the gate, then re-emits with the same workerId —
+      // the simplest model of "toggle the mode that gates the source
+      // and toggle back" without involving a worker swap. The retry
+      // must fire and succeed.
+      setWorkerId('')
+      await flush()
+      setWorkerId('A')
+      await flush()
+      expect(listAvailableShells).toHaveBeenCalledTimes(2)
+      expect(hook.shells()).toEqual(['/bin/zsh'])
+      expect(hook.shell()).toBe('/bin/zsh')
     })
   })
 })

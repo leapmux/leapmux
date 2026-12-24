@@ -76,9 +76,9 @@ func NewAgentForRPCWithRequestResponder[T any, P acpTestPeer](
 		scanner := bufio.NewScanner(readPipe)
 		for scanner.Scan() {
 			var req struct {
-				ID     json.RawMessage        `json:"id"`
-				Method string                 `json:"method"`
-				Params map[string]interface{} `json:"params"`
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params map[string]any  `json:"params"`
 			}
 			if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
 				continue

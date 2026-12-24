@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,8 +46,8 @@ func TestDeliveredStopKeepsDistinctClaimsThatReuseOneRequestID(t *testing.T) {
 	requireNoControlRequest(t, t.Context(), svc.Output, agentID, "same")
 	require.Eventually(t, func() bool {
 		events := privateRec.snapshot()
-		for i := len(events) - 1; i >= 0; i-- {
-			if ac := events[i].GetStateUpdate().GetAgentControls(); ac != nil && ac.GetAgentId() == agentID {
+		for _, event := range slices.Backward(events) {
+			if ac := event.GetStateUpdate().GetAgentControls(); ac != nil && ac.GetAgentId() == agentID {
 				return len(ac.GetRequests()) == 0
 			}
 		}

@@ -3890,8 +3890,8 @@ describe('StartupPromptDialog', () => {
         noteReaderInput,
       })
 
-      editorPanelState.props!.onDeleteQueueItem?.('a1', { inputId: 'q1' } as never)
-      editorPanelState.props!.onInterrupt?.()
+      void editorPanelState.props!.onDeleteQueueItem?.('a1', { inputId: 'q1' } as never)
+      void editorPanelState.props!.onInterrupt?.()
       expect(deleteSpy).toHaveBeenCalledTimes(1)
       expect(interruptSpy).toHaveBeenCalledTimes(1)
       expect(noteReaderInput).not.toHaveBeenCalled()

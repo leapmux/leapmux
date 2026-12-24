@@ -142,7 +142,7 @@ func TestNewStdoutScanner_MultiLineBufferBelowCeilingScans(t *testing.T) {
 	// ErrTooLong applies per token / incomplete line, not to the whole
 	// buffer before ScanLines runs.
 	var b strings.Builder
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		b.WriteString(strings.Repeat("a", 12))
 		b.WriteByte('\n')
 	}

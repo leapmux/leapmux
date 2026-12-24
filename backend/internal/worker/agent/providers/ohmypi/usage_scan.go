@@ -372,6 +372,10 @@ func readOMPCredentials(ctx context.Context, db *sql.DB) (map[int64]ompCredentia
 		}
 		accounts = append(accounts, info)
 	}
+	// A part of the rows looks complete, so report none, as for a query that fails.
+	if rows.Err() != nil {
+		return map[int64]ompCredentialMeta{}, map[string]ompCredentialMeta{}, nil
+	}
 	return byID, byProvider, accounts
 }
 
@@ -461,6 +465,10 @@ func readOMPCredentialBlocks(ctx context.Context, db *sql.DB, credsByID map[int6
 			SourceProvenance: leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_DISK_CACHE,
 			ObservedAt:       now,
 		})
+	}
+	// A part of the rows looks complete, so report none, as for a query that fails.
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }
@@ -623,6 +631,10 @@ func readOMPUsageHistory(
 			ObservedAt:         observedAt,
 		}
 		out = append(out, obs)
+	}
+	// A part of the rows looks complete, so report none, as for a query that fails.
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }

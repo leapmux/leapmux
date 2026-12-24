@@ -1033,7 +1033,7 @@ describe('UsageTabView', () => {
     const setPriceBtn = screen.getByTestId('usage-set-price-GLM-5.3-Flash')
     expect(setPriceBtn.textContent?.trim()).toBe('Set Price')
     const unpricedRow = setPriceBtn.closest('tr')
-    expect((unpricedRow?.textContent?.match(/Plan quota/g) ?? []).length).toBe(1)
+    expect((unpricedRow?.textContent?.match(/Plan quota/g) ?? [])).toHaveLength(1)
 
     // TRAPS-2: Overflowing rate shows validation error instead of throwing BigInt(Infinity).
     fireEvent.click(setPriceBtn)

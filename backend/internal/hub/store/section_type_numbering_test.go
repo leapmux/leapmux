@@ -27,7 +27,7 @@ func statementsOf(t *testing.T, rel string) string {
 	data, err := os.ReadFile(rel)
 	require.NoError(t, err, "read %s", rel)
 	var b strings.Builder
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "--") {
 			continue
 		}

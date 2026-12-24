@@ -594,13 +594,12 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			ReplacesTunnelID:      cfg.ReplacesTunnelId,
 		})
 		result := &desktoppb.CreateTunnelResponse{}
-		var bindErr *tunnelBindError
 		if err == nil {
 			result.Result = &desktoppb.CreateTunnelResponse_Info{Info: tunnelInfoToProto(info)}
 		} else if mismatch := keyMismatchOf(err); mismatch != nil {
 			// The Create result carries both complete Worker key bundles for review.
 			result.Result = &desktoppb.CreateTunnelResponse_KeyMismatch{KeyMismatch: tunnelKeyMismatchToProto(mismatch)}
-		} else if errors.As(err, &bindErr) {
+		} else if bindErr, ok := errors.AsType[*tunnelBindError](err); ok {
 			result.Result = &desktoppb.CreateTunnelResponse_BindFailure{
 				BindFailure: &desktoppb.TunnelBindFailure{Reason: bindErr.reason, Message: bindErr.Error()},
 			}

@@ -244,7 +244,7 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
   }
   catch (error) {
     const output = readLog(serverLogPath)
-    await stop().catch((cleanupError) => {
+    await stop().catch((cleanupError: unknown) => {
       throw new AggregateError([error, cleanupError], `Shared server startup failed.\n${output}`)
     })
     if (output)

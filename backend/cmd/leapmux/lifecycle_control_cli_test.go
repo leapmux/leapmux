@@ -70,7 +70,8 @@ func TestWorkerRunLinksItsOwnExecutableAsTheControlCLI(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runWorkerForeground(ctx, rt, preparedWorkerConfig(t, cfg.DataDir)) }()
+	prepared := preparedWorkerConfig(t, cfg.DataDir)
+	go func() { done <- runWorkerForeground(ctx, rt, prepared) }()
 	select {
 	case <-rt.Ready():
 	case <-ctx.Done():

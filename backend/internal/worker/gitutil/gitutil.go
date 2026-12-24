@@ -265,11 +265,9 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 		needsBranch = status.Branch == ""
 	)
 	if needsBranch {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			branch = getShortHEAD(ctx, dir)
-		}()
+		})
 	}
 	wg.Add(3)
 	go func() {
@@ -306,7 +304,7 @@ func fanoutGitStatusProbes(ctx context.Context, dir string, status *leapmuxv1.Gi
 
 // parseStatusV2 parses the output of `git status --porcelain=v2 --branch`.
 func parseStatusV2(output string, status *leapmuxv1.GitRepoStatus) {
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if line == "" {
 			continue
 		}
@@ -377,23 +375,23 @@ func getGitStatusV1(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
 	}
 
 	status := &leapmuxv1.GitRepoStatus{}
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if line == "" {
 			continue
 		}
 
-		if strings.HasPrefix(line, "## ") {
+		if after, ok := strings.CutPrefix(line, "## "); ok {
 			// Branch header: "## branch...tracking [ahead N, behind M]"
-			header := strings.TrimPrefix(line, "## ")
+			header := after
 			// Extract branch name (before "..." or end of line).
-			if dotIdx := strings.Index(header, "..."); dotIdx >= 0 {
-				status.Branch = header[:dotIdx]
+			if before, after, ok := strings.Cut(header, "..."); ok {
+				status.Branch = before
 				// Parse ahead/behind from the rest.
-				rest := header[dotIdx+3:]
-				if bracketIdx := strings.Index(rest, " ["); bracketIdx >= 0 {
-					info := rest[bracketIdx+2:]
+				rest := after
+				if _, after, ok := strings.Cut(rest, " ["); ok {
+					info := after
 					info = strings.TrimSuffix(info, "]")
-					for _, part := range strings.Split(info, ", ") {
+					for part := range strings.SplitSeq(info, ", ") {
 						_, _ = fmt.Sscanf(part, "ahead %d", &status.Ahead)
 						_, _ = fmt.Sscanf(part, "behind %d", &status.Behind)
 					}
@@ -709,11 +707,9 @@ func parseReportedGitPathsAndHead(output string) (WorktreePathsAndHead, bool) {
 		return WorktreePathsAndHead{}, false
 	}
 	return WorktreePathsAndHead{
-		WorktreePaths: WorktreePaths{
-			TopLevel:  paths[0],
-			GitDir:    paths[1],
-			CommonDir: paths[2],
-		},
+		TopLevel:     paths[0],
+		GitDir:       paths[1],
+		CommonDir:    paths[2],
 		HeadSHA:      lines[3],
 		HeadRef:      lines[4],
 		HeadResolved: true,
@@ -806,14 +802,14 @@ func HasRefs(ctx context.Context, dir string, refs ...string) (map[string]bool, 
 		var commandError *CommandError
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &commandError) && commandError.CleanupError == nil {
-			exitErr, _ = commandError.RunError.(*exec.ExitError)
+			_ = errors.As(commandError.RunError, &exitErr)
 		}
 		if exitErr != nil && exitErr.ExitCode() == 1 && len(exitErr.Stderr) == 0 {
 			return found, nil
 		}
 		return nil, runErr
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		// show-ref uses a single ASCII space. Git ref names can contain
 		// non-ASCII whitespace.
 		if _, ref, ok := strings.Cut(line, " "); ok {
@@ -948,7 +944,7 @@ func ValidateBranchName(name string) error {
 	}
 	// git refuses `.lock` on EVERY slash-separated component, not on the last
 	// one alone: `a.lock/b` is not a valid ref.
-	for _, comp := range strings.Split(name, "/") {
+	for comp := range strings.SplitSeq(name, "/") {
 		if strings.HasSuffix(comp, ".lock") {
 			return branchNameErrorf("must not have a path component that ends with .lock")
 		}
@@ -1046,10 +1042,11 @@ func NewReviewedGitCmd(ctx context.Context, configHome string, args ...string) *
 			env = append(env, name+"="+value)
 		}
 	}
-	cmd.Env = append(env,
+	env = append(env,
 		"HOME="+configHome, "USERPROFILE="+configHome, "XDG_CONFIG_HOME="+configHome,
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_ALLOW_PROTOCOL=https",
 	)
+	cmd.Env = env
 	return cmd
 }

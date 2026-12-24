@@ -227,6 +227,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         </Show>
         <Show when={props.isDir && props.onOpenTerminal}>
           <button
+            type="button"
             role="menuitem"
             data-testid={tid('open-terminal-button')}
             onClick={() => props.onOpenTerminal?.(props.path)}
@@ -236,6 +237,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
           </button>
         </Show>
         <button
+          type="button"
           role="menuitem"
           data-testid={tid('copy-path-button')}
           onClick={() => void copyTextToClipboard(props.path)}
@@ -252,6 +254,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         */}
         <Show when={props.rootPath !== undefined && !isFilesystemRoot(props.rootPath, props.flavor)}>
           <button
+            type="button"
             role="menuitem"
             data-testid={tid('copy-relative-path-button')}
             onClick={() => {
@@ -268,6 +271,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
             when={isTauriApp()}
             fallback={(
               <button
+                type="button"
                 role="menuitem"
                 data-testid={tid('download-button')}
                 disabled={busy()}
@@ -279,6 +283,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
             )}
           >
             <button
+              type="button"
               role="menuitem"
               data-testid={tid('save-as-button')}
               disabled={busy()}
@@ -288,6 +293,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
               Save As…
             </button>
             <button
+              type="button"
               role="menuitem"
               data-testid={tid('save-to-downloads-button')}
               disabled={busy()}

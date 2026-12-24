@@ -370,7 +370,9 @@ function caretAt(
   }
   if (target !== null && target.isConnected && targetShadow !== null)
     return caretInShadowAt(clientX, clientY, target)
+  // oxlint-disable-next-line typescript/no-deprecated -- WebKit before 26.2 has no `caretPositionFromPoint`
   if (typeof document.caretRangeFromPoint === 'function') {
+    // oxlint-disable-next-line typescript/no-deprecated -- see the check above
     const range = document.caretRangeFromPoint(clientX, clientY)
     if (range)
       return textCaret(range.startContainer, range.startOffset)
@@ -465,6 +467,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
    * unprefixed one only from 16.4, and reading `''` there would find nothing to
    * lift on the very engine whose callout this suppression exists for.
    */
+  /* oxlint-disable typescript/no-deprecated -- WebKit on iOS reads the prefixed `user-select` only */
   function lift(from: Element) {
     for (let el: Element | null = from; el; el = composedParentElement(el)) {
       const style = el instanceof HTMLElement
@@ -528,6 +531,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
       entry.el.style.webkitUserSelect = entry.webkitUserSelect
     }
   }
+  /* oxlint-enable typescript/no-deprecated */
 
   /**
    * Refuse the default action of the `mousedown` a tap synthesizes.

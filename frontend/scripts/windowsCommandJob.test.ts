@@ -347,7 +347,7 @@ describe('spawnWindowsCommandJob', () => {
       })
       return true
     })
-    const stopped = job.resource.stop().then(() => null, error => error)
+    const stopped = job.resource.stop().then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(nativeDelay + 1)
     expect(await stopped).toBeNull()
     expect(job.emitter.kill).not.toHaveBeenCalled()
@@ -410,7 +410,7 @@ describe('spawnWindowsCommandJob', () => {
     job.emitter.kill.mockImplementation(() => {
       throw stopError
     })
-    const result = job.resource.stop().then(() => null, error => error)
+    const result = job.resource.stop().then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(50)
     const failure = await result
     expect(failure).toBeInstanceOf(AggregateError)
@@ -482,7 +482,7 @@ describe('spawnWindowsCommandJob', () => {
         { pid: 456, creationTime: '134000000000000001' },
       ],
     }))
-    const result = job.resource.stop().then(() => null, error => error)
+    const result = job.resource.stop().then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(50)
     const failure = await result
     expect(failure).toBeInstanceOf(AggregateError)
@@ -515,7 +515,7 @@ describe('spawnWindowsCommandJob', () => {
     job.emitter.kill.mockImplementation(() => {
       throw stopError
     })
-    const result = job.resource.stop().then(() => null, error => error)
+    const result = job.resource.stop().then(() => null, (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(50)
     expect(await result).toBeInstanceOf(AggregateError)
     expect(job.emitter.exitCode).toBeNull()

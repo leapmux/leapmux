@@ -417,7 +417,7 @@ describe('createAgentInputQueueOperations queue commands', () => {
 describe('createAgentInputQueueOperations composer send', () => {
   /** Read the `inputId` that the module minted for the Nth enqueue attempt. */
   const sentInputId = (attempt: number): string =>
-    (enqueueAgentInput.mock.calls[attempt]?.[1] as { inputId: string }).inputId
+    (enqueueAgentInput.mock.calls[attempt]![1] as { inputId: string }).inputId
 
   it('reuses the input ID when the user resends an unchanged payload', async () => {
     const { ops } = setup()
@@ -573,7 +573,7 @@ describe('createAgentInputQueueOperations composer send', () => {
 describe('createAgentInputQueueOperations sendMessageNow', () => {
   /** The input ID of the first enqueue. */
   const sentInputId = (): string =>
-    (enqueueAgentInput.mock.calls[0]?.[1] as { inputId: string }).inputId
+    (enqueueAgentInput.mock.calls[0]![1] as { inputId: string }).inputId
 
   /**
    * Answer the next enqueue with a queue that holds the sent input behind an

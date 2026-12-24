@@ -819,8 +819,7 @@ func probeNodeSQLite(ctx context.Context, program string, env []string) launch.P
 	// An ExitError means the program ran and rejected the script. Anything else -- the
 	// executable was absent, was not executable, or could not be forked -- proves nothing
 	// about node:sqlite.
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if _, ok := errors.AsType[*exec.ExitError](err); ok {
 		return launch.ProbeNo
 	}
 	return launch.ProbeUnknown

@@ -204,7 +204,7 @@ func authorizeScopedCredential(t *testing.T, client *http.Client, hubURL, scope 
 	// consent screen and this response all show the same set.
 	grantedRaw, _ := tokens["scope"].(string)
 	granted = strings.Fields(grantedRaw)
-	for _, asked := range strings.Fields(scope) {
+	for asked := range strings.FieldsSeq(scope) {
 		assert.Containsf(t, granted, asked, "the mint dropped %s from what the consent granted", asked)
 	}
 	return access, granted

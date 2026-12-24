@@ -284,7 +284,7 @@ var _ pflag.Value = (*DurationFlag)(nil)
 // timeout the way this key has always taken would silently become a timeout of
 // a few microseconds.
 func toDurationHookFunc() mapstructure.DecodeHookFuncType {
-	durationType := reflect.TypeOf(time.Duration(0))
+	durationType := reflect.TypeFor[time.Duration]()
 	return func(from, to reflect.Type, data any) (any, error) {
 		if to != durationType {
 			return data, nil

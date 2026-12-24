@@ -291,10 +291,10 @@ func TestPageCursorReturnsListingOrderByColumn(t *testing.T) {
 		{"UserSession_orders_by_last_active_at", UserSession{CreatedAt: time.Time{}, ExpiresAt: time.Time{}, LastActiveAt: sentinel}, sentinel},
 		// admin api-token listing (ListAllAPITokens) orders by
 		// (created_at DESC, id DESC).
-		{"APITokenWithOwner_orders_by_created_at", APITokenWithOwner{APIToken: APIToken{CreatedAt: sentinel}}, sentinel},
+		{"APITokenWithOwner_orders_by_created_at", APITokenWithOwner{CreatedAt: sentinel}, sentinel},
 		// admin delegation-token listing (ListAllDelegationTokens) orders by
 		// (created_at DESC, id DESC); ExpiresAt is the distractor.
-		{"DelegationTokenWithOwner_orders_by_created_at", DelegationTokenWithOwner{DelegationToken: DelegationToken{CreatedAt: sentinel, ExpiresAt: time.Time{}}}, sentinel},
+		{"DelegationTokenWithOwner_orders_by_created_at", DelegationTokenWithOwner{CreatedAt: sentinel, ExpiresAt: time.Time{}}, sentinel},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

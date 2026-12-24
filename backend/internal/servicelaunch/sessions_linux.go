@@ -41,7 +41,7 @@ func (m *linuxSessionMonitor) Sessions(ctx context.Context, account AccountRef) 
 		return nil, err
 	}
 	var sessions []Session
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
@@ -93,7 +93,7 @@ func (m *linuxSessionMonitor) Sessions(ctx context.Context, account AccountRef) 
 
 func nativeProperties(data []byte) map[string]string {
 	result := make(map[string]string)
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if ok {
 			result[key] = value

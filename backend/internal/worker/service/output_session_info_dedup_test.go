@@ -26,7 +26,7 @@ import (
 type sessionInfoCapturingWriter struct {
 	channelID string
 	mu        sync.Mutex
-	infos     []map[string]interface{}
+	infos     []map[string]any
 }
 
 func (m *sessionInfoCapturingWriter) SendResponse(_ *leapmuxv1.InnerRpcResponse) error { return nil }
@@ -48,8 +48,8 @@ func (m *sessionInfoCapturingWriter) SendStream(s *leapmuxv1.InnerStreamMessage)
 		return nil
 	}
 	var env struct {
-		Type string                 `json:"type"`
-		Info map[string]interface{} `json:"info"`
+		Type string         `json:"type"`
+		Info map[string]any `json:"info"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return nil
@@ -69,10 +69,10 @@ func (*sessionInfoCapturingWriter) BindStream(channel.StreamController) (func(),
 	return func() {}, false
 }
 
-func (m *sessionInfoCapturingWriter) snapshot() []map[string]interface{} {
+func (m *sessionInfoCapturingWriter) snapshot() []map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]map[string]interface{}, len(m.infos))
+	out := make([]map[string]any, len(m.infos))
 	copy(out, m.infos)
 	return out
 }
@@ -115,7 +115,7 @@ func TestBroadcastSessionInfo_FirstCallShipsEverything(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1), "b": float64(2)})
+	sink.BroadcastSessionInfo(map[string]any{"a": float64(1), "b": float64(2)})
 
 	infos := mock.snapshot()
 	require.Len(t, infos, 1)
@@ -130,9 +130,9 @@ func TestBroadcastSessionInfo_IdenticalRepeatIsDeduped(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	payload := map[string]interface{}{"a": float64(1), "b": float64(2)}
+	payload := map[string]any{"a": float64(1), "b": float64(2)}
 	sink.BroadcastSessionInfo(payload)
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1), "b": float64(2)})
+	sink.BroadcastSessionInfo(map[string]any{"a": float64(1), "b": float64(2)})
 
 	assert.Len(t, mock.snapshot(), 1, "second identical broadcast should be deduped")
 }
@@ -145,8 +145,8 @@ func TestBroadcastSessionInfo_PerKeyDelta(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1), "b": float64(2)})
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1), "b": float64(3)})
+	sink.BroadcastSessionInfo(map[string]any{"a": float64(1), "b": float64(2)})
+	sink.BroadcastSessionInfo(map[string]any{"a": float64(1), "b": float64(3)})
 
 	infos := mock.snapshot()
 	require.Len(t, infos, 2)
@@ -166,8 +166,8 @@ func TestBroadcastSessionInfo_NewKeyPasses(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1)})
-	sink.BroadcastSessionInfo(map[string]interface{}{"c": float64(4)})
+	sink.BroadcastSessionInfo(map[string]any{"a": float64(1)})
+	sink.BroadcastSessionInfo(map[string]any{"c": float64(4)})
 
 	infos := mock.snapshot()
 	require.Len(t, infos, 2)
@@ -185,10 +185,10 @@ func TestBroadcastSessionInfo_NestedMapDedup(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	usage := map[string]interface{}{"tokens": float64(100), "context_window": float64(1000)}
-	sink.BroadcastSessionInfo(map[string]interface{}{"context_usage": usage})
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		"context_usage": map[string]interface{}{"tokens": float64(100), "context_window": float64(1000)},
+	usage := map[string]any{"tokens": float64(100), "context_window": float64(1000)}
+	sink.BroadcastSessionInfo(map[string]any{"context_usage": usage})
+	sink.BroadcastSessionInfo(map[string]any{
+		"context_usage": map[string]any{"tokens": float64(100), "context_window": float64(1000)},
 	})
 
 	assert.Len(t, mock.snapshot(), 1, "byte-identical nested map should be deduped")
@@ -202,16 +202,16 @@ func TestBroadcastSessionInfo_NestedMapChangeShipsWholeSubmap(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		"context_usage": map[string]interface{}{"tokens": float64(100), "context_window": float64(1000)},
+	sink.BroadcastSessionInfo(map[string]any{
+		"context_usage": map[string]any{"tokens": float64(100), "context_window": float64(1000)},
 	})
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		"context_usage": map[string]interface{}{"tokens": float64(200), "context_window": float64(1000)},
+	sink.BroadcastSessionInfo(map[string]any{
+		"context_usage": map[string]any{"tokens": float64(200), "context_window": float64(1000)},
 	})
 
 	infos := mock.snapshot()
 	require.Len(t, infos, 2)
-	got, ok := infos[1]["context_usage"].(map[string]interface{})
+	got, ok := infos[1]["context_usage"].(map[string]any)
 	require.True(t, ok, "context_usage must ship as a sub-map even when only one nested key changed")
 	assert.Equal(t, float64(200), got["tokens"])
 	assert.Equal(t, float64(1000), got["context_window"])
@@ -224,7 +224,7 @@ func TestBroadcastSessionInfo_EmptyInputDoesNothing(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	sink.BroadcastSessionInfo(map[string]interface{}{})
+	sink.BroadcastSessionInfo(map[string]any{})
 	sink.BroadcastSessionInfo(nil)
 
 	assert.Empty(t, mock.snapshot(), "empty/nil session info must not broadcast")
@@ -239,8 +239,8 @@ func TestBroadcastSessionInfo_ValueTypeChangeShips(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1)})
-	sink.BroadcastSessionInfo(map[string]interface{}{"a": "one"})
+	sink.BroadcastSessionInfo(map[string]any{"a": float64(1)})
+	sink.BroadcastSessionInfo(map[string]any{"a": "one"})
 
 	infos := mock.snapshot()
 	require.Len(t, infos, 2)
@@ -260,9 +260,9 @@ func TestBroadcastSessionInfo_RunningToolNeverDeduped(t *testing.T) {
 
 	sink, mock := newSessionInfoFixture(t)
 
-	running := func() map[string]interface{} {
-		return map[string]interface{}{
-			contracts.SessionInfoKeyRunningTool: map[string]interface{}{
+	running := func() map[string]any {
+		return map[string]any{
+			contracts.SessionInfoKeyRunningTool: map[string]any{
 				contracts.RunningToolFieldSpanId:         "toolu_A",
 				contracts.RunningToolFieldElapsedSeconds: int64(30),
 			},
@@ -273,15 +273,15 @@ func TestBroadcastSessionInfo_RunningToolNeverDeduped(t *testing.T) {
 	require.Len(t, mock.snapshot(), 2, "an equal running_tool repeat re-ships (exempt from dedup)")
 
 	// A nested value change ships the whole sub-map, as it does for every key.
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyRunningTool: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyRunningTool: map[string]any{
 			contracts.RunningToolFieldSpanId:         "toolu_A",
 			contracts.RunningToolFieldElapsedSeconds: int64(60),
 		},
 	})
 	infos := mock.snapshot()
 	require.Len(t, infos, 3)
-	update, ok := infos[2][contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+	update, ok := infos[2][contracts.SessionInfoKeyRunningTool].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, float64(60), update[contracts.RunningToolFieldElapsedSeconds])
 }
@@ -299,10 +299,10 @@ func TestBroadcastSessionInfo_ConcurrentCallsAreRaceFree(t *testing.T) {
 	const concurrency = 16
 	var wg sync.WaitGroup
 	wg.Add(concurrency)
-	for i := 0; i < concurrency; i++ {
+	for range concurrency {
 		go func() {
 			defer wg.Done()
-			sink.BroadcastSessionInfo(map[string]interface{}{"a": float64(1), "b": float64(2)})
+			sink.BroadcastSessionInfo(map[string]any{"a": float64(1), "b": float64(2)})
 		}()
 	}
 	wg.Wait()

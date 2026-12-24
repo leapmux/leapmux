@@ -56,8 +56,8 @@ func TestSizeContractsMatchTheCryptographyLibraries(t *testing.T) {
 	assert.Len(t, secret, contracts.P521SharedSecretSize)
 	assert.Equal(t, mlkem.EncapsulationKeySize1024, contracts.MlkemPublicKeySize)
 	assert.Equal(t, mlkem.CiphertextSize1024, contracts.MlkemCiphertextSize)
-	assert.Equal(t, slhdsa.SHAKE_256f.Scheme().PublicKeySize(), contracts.SlhdsaPublicKeySize)
-	assert.Equal(t, slhdsa.SHAKE_256f.Scheme().SignatureSize(), contracts.SlhdsaSignatureSize)
+	assert.Equal(t, contracts.SlhdsaPublicKeySize, slhdsa.SHAKE_256f.Scheme().PublicKeySize())
+	assert.Equal(t, contracts.SlhdsaSignatureSize, slhdsa.SHAKE_256f.Scheme().SignatureSize())
 	assert.Equal(t, chacha20poly1305.Overhead, contracts.NoiseAEADAuthTagSize)
 }
 
@@ -153,7 +153,7 @@ func TestMultipleMessages(t *testing.T) {
 	initiatorSession, err := hs.Finish(msg2)
 	require.NoError(t, err)
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		msg := []byte(fmt.Sprintf("message %d from initiator", i))
 		ct, err := initiatorSession.Encrypt(nil, nil, msg)
 		require.NoError(t, err)
@@ -542,7 +542,7 @@ func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
 			ephemeralSecret := decodeVectorHex(t, v.EphemeralSecretHex)
 			require.Len(t, staticSecret, keyLen)
 			require.Len(t, ephemeralSecret, keyLen)
-			pqSecret := append(staticSecret, ephemeralSecret...)
+			pqSecret := slices.Concat(staticSecret, ephemeralSecret)
 			var key [keyLen]byte
 			copy(key[:], keyBytes)
 			var dhSecret [contracts.P521SharedSecretSize]byte
@@ -626,10 +626,10 @@ func TestMessageSizes(t *testing.T) {
 
 	hs, msg1, err := InitiatorHandshake1(testWorkerID, testMode, workerKey.P521PublicKeyBytes(), workerKey.MlkemPublicKeyBytes(), slhdsaPublicKey(t, workerKey))
 	require.NoError(t, err)
-	assert.Equal(t, 3321, len(msg1), "post-quantum message1 size")
+	assert.Len(t, msg1, 3321, "post-quantum message1 size")
 	msg2, _, err := ResponderHandshake(workerKey, testWorkerID, testMode, msg1)
 	require.NoError(t, err)
-	assert.Equal(t, 51593, len(msg2), "post-quantum message2 size")
+	assert.Len(t, msg2, 51593, "post-quantum message2 size")
 	hs.Clear()
 
 }
@@ -955,7 +955,7 @@ func TestHandshakeRefusesInvalidModeBeforeCrypto(t *testing.T) {
 			require.EqualError(t, responderErr, fmt.Sprintf("noise: unsupported encryption mode %d", mode))
 		})
 	}
-	for length := 0; length < modeLen; length++ {
+	for length := range modeLen {
 		t.Run(fmt.Sprintf("responder prefix length %d", length), func(t *testing.T) {
 			_, session, err := ResponderHandshake(nil, testWorkerID, testMode, message[:length])
 			require.ErrorContains(t, err, "handshake encryption mode")
@@ -986,7 +986,7 @@ func TestHandshakeRefusesInvalidModeBeforeCrypto(t *testing.T) {
 		assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), state.p521Scalar)
 		assert.Equal(t, make([]byte, mlkem.SeedSize), state.mlkemSeed)
 	}
-	for length := 0; length < modeLen; length++ {
+	for length := range modeLen {
 		t.Run(fmt.Sprintf("initiator prefix length %d", length), func(t *testing.T) {
 			finish(t, func(response []byte) []byte { return response[:length] })
 		})
@@ -1460,11 +1460,11 @@ func TestHandshakeVectors(t *testing.T) {
 	for _, v := range fixture.Vectors {
 		t.Run(v.Name, func(t *testing.T) {
 			want := replayHandshakeVector(t, v)
-			assert.Equal(t, v.ResponderPublic, want.ResponderPublic)
-			assert.Equal(t, v.Message1Hex, want.Message1Hex)
-			assert.Equal(t, v.Message2Hex, want.Message2Hex)
-			assert.Equal(t, v.InitiatorFrames, want.InitiatorFrames)
-			assert.Equal(t, v.ResponderFrames, want.ResponderFrames)
+			assert.Equal(t, want.ResponderPublic, v.ResponderPublic)
+			assert.Equal(t, want.Message1Hex, v.Message1Hex)
+			assert.Equal(t, want.Message2Hex, v.Message2Hex)
+			assert.Equal(t, want.InitiatorFrames, v.InitiatorFrames)
+			assert.Equal(t, want.ResponderFrames, v.ResponderFrames)
 		})
 	}
 }

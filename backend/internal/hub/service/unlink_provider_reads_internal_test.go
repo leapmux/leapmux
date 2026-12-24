@@ -106,7 +106,7 @@ func TestUnlinkOAuthProvider_ReadsTheProviderListOutsideTheLock(t *testing.T) {
 		ID:                 userid.MustNew(user.ID),
 		Credential:         auth.SessionCredential(createdSession.ID),
 		AuthenticatedAt:    now,
-		Elevation:          auth.NewElevation(&now, ptrTime(now.Add(auth.ElevationWindow))),
+		Elevation:          auth.NewElevation(&now, new(now.Add(auth.ElevationWindow))),
 		UserAuthGeneration: user.AuthGeneration,
 	})
 

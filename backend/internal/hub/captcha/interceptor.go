@@ -161,8 +161,7 @@ func (s *captchaVerificationStream) Receive(msg any) error {
 	if err := s.manager.Verify(s.ctx, s.proc.action, proof.GetPayload()); err != nil {
 		// The failure limit answers with its own code and message; see
 		// limitRefusal.
-		var limited *limitRefusal
-		if errors.As(err, &limited) {
+		if limited, ok := errors.AsType[*limitRefusal](err); ok {
 			return limited.answer
 		}
 		// Uniform denial: a client cannot tell a replayed token from a

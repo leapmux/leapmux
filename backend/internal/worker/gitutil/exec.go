@@ -128,8 +128,7 @@ func runGitCommand(cmd *exec.Cmd) (runErr, cleanupErr error) {
 }
 
 func finishGitCommand(ctx context.Context, runErr, cleanupErr error, stderr []byte) error {
-	var exitErr *exec.ExitError
-	if errors.As(runErr, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
 		exitErr.Stderr = bytes.Clone(stderr)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {

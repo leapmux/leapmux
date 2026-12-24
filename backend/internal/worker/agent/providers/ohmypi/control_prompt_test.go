@@ -2,12 +2,12 @@ package ohmypi
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -49,7 +49,7 @@ func readOmpQuestions(t *testing.T, payload map[string]any) []*leapmuxv1.Control
 
 // ompOption is a question option that an answer selects by value.
 func ompOption(value, label string) *leapmuxv1.QuestionOption {
-	return &leapmuxv1.QuestionOption{Value: proto.String(value), Label: label}
+	return &leapmuxv1.QuestionOption{Value: new(value), Label: label}
 }
 
 // ompApproval is omp 18.2.11's own tool approval dialog (probe s2), with the
@@ -60,9 +60,7 @@ func ompApproval(title string) map[string]any {
 
 func ompDialog(method string, extra map[string]any) map[string]any {
 	payload := map[string]any{"type": "extension_ui_request", "id": "d1", "method": method}
-	for key, value := range extra {
-		payload[key] = value
-	}
+	maps.Copy(payload, extra)
 	return payload
 }
 
@@ -165,19 +163,19 @@ func TestReadControlRequest_ARequestOmpDidNotStateIsTheGenericPermission(t *test
 func TestReadControlRequest_AFormStatesEachChoiceFieldAsAQuestion(t *testing.T) {
 	agenttest.RequireProto(t, &leapmuxv1.QuestionPrompt{Questions: []*leapmuxv1.ControlQuestion{
 		{
-			Id: "style", Question: "Choose a style", AllowCustomText: proto.Bool(true),
+			Id: "style", Question: "Choose a style", AllowCustomText: new(true),
 			Options: []*leapmuxv1.QuestionOption{
-				{Value: proto.String("0"), Label: "Alpha", Description: "Fast", Preview: "```\nconst x = 1;\nx\n```"},
+				{Value: new("0"), Label: "Alpha", Description: "Fast", Preview: "```\nconst x = 1;\nx\n```"},
 				ompOption("1", "Beta"),
 			},
 		},
 		{
-			Id: "sizes", Question: "Sizes", MultiSelect: true, AllowEmpty: true, AllowCustomText: proto.Bool(true),
+			Id: "sizes", Question: "Sizes", MultiSelect: true, AllowEmpty: true, AllowCustomText: new(true),
 			Options:           []*leapmuxv1.QuestionOption{ompOption("0", "Small"), ompOption("1", "Large")},
 			InitialSelections: &leapmuxv1.QuestionSelections{Values: []string{"0"}},
 		},
 		{
-			Id: "color", Question: "Color", AllowCustomText: proto.Bool(false),
+			Id: "color", Question: "Color", AllowCustomText: new(false),
 			Options:           []*leapmuxv1.QuestionOption{ompOption("0", "Red"), ompOption("1", "Blue")},
 			InitialSelections: &leapmuxv1.QuestionSelections{Values: []string{"1"}},
 		},
@@ -189,7 +187,7 @@ func TestReadControlRequest_AFormStatesEachChoiceFieldAsAQuestion(t *testing.T) 
 func TestReadControlRequest_AFormKeepsTheTextAroundEachQuestion(t *testing.T) {
 	agenttest.RequireProto(t, &leapmuxv1.ControlQuestion{
 		Id: "target", Header: "Deployment", Question: "Choose target", Context: "Deployment\n\nUse isolated credentials.",
-		AllowCustomText: proto.Bool(true),
+		AllowCustomText: new(true),
 		Options:         []*leapmuxv1.QuestionOption{ompOption("0", "Alpha"), ompOption("1", "Beta")},
 	}, readOmpQuestions(t, ompForm(`<form><fieldset><legend>Deployment</legend><p>Use isolated credentials.</p><p>Choose target</p>`+
 		`<label><input type=radio name=target value=a>Alpha</label><label><input type=radio name=target value=b>Beta</label></fieldset></form>`))[0])
@@ -231,7 +229,7 @@ func TestReadControlRequest_ASelectStatesTheDescriptionBesideEachOption(t *testi
 	agenttest.RequireProto(t, &leapmuxv1.QuestionPrompt{Questions: []*leapmuxv1.ControlQuestion{{
 		Question:        "Which database?",
 		Options:         []*leapmuxv1.QuestionOption{{Label: "SQLite (Recommended)", Description: "Single file"}, {Label: "PostgreSQL"}},
-		AllowCustomText: proto.Bool(false),
+		AllowCustomText: new(false),
 	}}}, readOmpPrompt(t, ompDialog("select", map[string]any{
 		"title": "Which database?", "options": []any{"SQLite (Recommended)", "PostgreSQL"},
 		"optionDetails": []any{map[string]any{"description": "Single file"}, map[string]any{}},
@@ -250,7 +248,7 @@ func TestReadControlRequest_ASelectReadsWhatItCan(t *testing.T) {
 		for _, label := range labels {
 			options = append(options, &leapmuxv1.QuestionOption{Label: label})
 		}
-		return &leapmuxv1.ControlQuestion{Question: title, Options: options, AllowCustomText: proto.Bool(false)}
+		return &leapmuxv1.ControlQuestion{Question: title, Options: options, AllowCustomText: new(false)}
 	}
 	agenttest.RequireProto(t, selectQuestion("Choose an option", "a"), question(map[string]any{"options": []any{"a"}}))
 	agenttest.RequireProto(t, selectQuestion("Pick", "a", "b"),

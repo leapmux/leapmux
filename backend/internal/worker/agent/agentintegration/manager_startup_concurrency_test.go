@@ -73,7 +73,7 @@ func (b *blockingStart) fn(_ context.Context, opts agent.Options, _ agent.Provid
 // waitForEntries blocks until n starts have entered, or fails the test.
 func (b *blockingStart) waitForEntries(t *testing.T, n int) {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		select {
 		case <-b.entered:
 		case <-time.After(5 * time.Second):
@@ -89,14 +89,12 @@ func spawn(t *testing.T, m *agent.Manager, start agent.StartFunc, count int, idP
 	errs := make([]error, count)
 	var wg sync.WaitGroup
 	for i := range count {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, errs[i] = m.StartBackgroundAgentWithForTest(context.Background(), agent.Options{
 				AgentID:    fmt.Sprintf("%s-%d", idPrefix, i),
 				WorkingDir: t.TempDir(),
 			}, agenttest.Nop(), start)
-		}()
+		})
 	}
 	return func() []error {
 		wg.Wait()

@@ -248,7 +248,7 @@ func TestEnumColumnIntegerChecksMatchTheirStorage(t *testing.T) {
 			declaration, _, found = strings.Cut(declaration, "\n);")
 			require.True(t, found)
 			var columnDeclaration string
-			for _, line := range strings.Split(declaration, "\n") {
+			for line := range strings.SplitSeq(declaration, "\n") {
 				fields := strings.Fields(line)
 				if len(fields) > 1 && fields[0] == column {
 					columnDeclaration = strings.TrimSpace(line)
@@ -753,8 +753,7 @@ func TestAgentProviderColumnChecksMatchProto(t *testing.T) {
 func TestClearAgentGoalWritesTheUnspecifiedOrdinal(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, leapmuxv1.AgentGoalStatus(0),
-		leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_UNSPECIFIED)
+	require.Equal(t, leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_UNSPECIFIED, leapmuxv1.AgentGoalStatus(0))
 	data, err := os.ReadFile(filepath.Join("queries", "agents.sql"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "goal_status = 0",
@@ -792,7 +791,7 @@ func statementsOfMigration(t *testing.T) string {
 	data, err := os.ReadFile(workerMigration)
 	require.NoError(t, err)
 	var b strings.Builder
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "--") {
 			continue
 		}

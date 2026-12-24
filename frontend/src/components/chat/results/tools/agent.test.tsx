@@ -7,7 +7,7 @@ import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { ToolMessage } from '~/components/chat/results/ToolMessage'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
-import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
+import { diagramsAfterFirstShowsSource } from '~/test-support/markdownTestHelpers'
 import { elementText } from '~/test-support/messageRenderProbes'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { subagentsFrom } from '../../renderContext'
@@ -187,7 +187,7 @@ describe('agent renderer', () => {
     ))
     await settleWorkerReplies()
 
-    assertIsolatedMermaidCards(container)
+    expect(diagramsAfterFirstShowsSource(container)).toEqual([false, true])
   })
   checkKindModule({
     kind: 'agent',

@@ -127,7 +127,7 @@ func TestTrySetStartupModel_NoopWhenNothingIsRequested(t *testing.T) {
 func TestTrySetStartupModel_NonFatalOnRejection(t *testing.T) {
 	t.Parallel()
 
-	base := Base{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{ProviderName: "opencode"})}}
+	base := Base{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{ProviderName: "opencode"})}
 	base.model = "server/current"
 	base.hooks.ModelSetter = func(string) error {
 		return errors.New("unknown model")

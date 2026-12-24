@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -75,7 +74,7 @@ func TestElevationRuleStillRefusesAnOrdinaryCallerWithNoCredential(t *testing.T)
 	// The step-up marker rides the response header, keyed on the sentinel
 	// (NewElevationResponseInterceptor). A refusal that wraps no sentinel gets
 	// no marker.
-	assert.False(t, errors.Is(err, auth.ErrElevationRequired),
+	assert.NotErrorIs(t, err, auth.ErrElevationRequired,
 		"a credential that can never carry a window must not be sent to a prompt")
 
 	ctx := auth.WithUser(context.Background(), bare)

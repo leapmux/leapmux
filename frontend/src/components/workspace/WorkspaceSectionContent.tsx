@@ -111,11 +111,11 @@ export interface WorkspaceSectionContentProps {
 export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = (props) => {
   const pins = useContext(CheckoutPinsContext)
   const hasChildren = (id: string) => props.getTabsForWorkspace(id).length > 0 || !!pins?.forWorkspace(id).length
-  /* eslint-disable solid/reactivity -- stable identifier for createDroppable */
+  /* oxlint-disable solid/reactivity -- stable identifier for createDroppable */
   const droppable = createDroppable(`section-${props.sectionId}`, {
     sectionId: props.sectionId,
   })
-  /* eslint-enable solid/reactivity */
+  /* oxlint-enable solid/reactivity */
 
   // ---------------------------------------------------------------------------
   // Stable ID-based iteration for workspace items.

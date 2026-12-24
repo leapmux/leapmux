@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -172,11 +173,9 @@ func (a *Agent) startTurn(turnID string) {
 		return
 	}
 	a.Mu.Lock()
-	for _, finished := range a.finishedTurns {
-		if finished == turnID {
-			a.Mu.Unlock()
-			return
-		}
+	if slices.Contains(a.finishedTurns, turnID) {
+		a.Mu.Unlock()
+		return
 	}
 	if a.turnID == turnID {
 		a.Mu.Unlock()

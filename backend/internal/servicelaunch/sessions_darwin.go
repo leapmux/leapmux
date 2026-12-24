@@ -46,7 +46,7 @@ func (m *darwinSessionMonitor) Sessions(ctx context.Context, account AccountRef)
 		return nil, err
 	}
 	var sessions []Session
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue

@@ -367,7 +367,7 @@ describe('server readiness deadline', () => {
     const request = vi.fn<typeof fetch>(() => new Promise(() => {}))
     vi.stubGlobal('fetch', request)
     let outcome: unknown
-    void waitForServer('http://server.test', 100).catch((error) => {
+    void waitForServer('http://server.test', 100).catch((error: unknown) => {
       outcome = error
     })
     await vi.advanceTimersByTimeAsync(100)

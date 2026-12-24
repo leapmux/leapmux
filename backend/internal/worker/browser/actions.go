@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,7 +18,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -804,8 +804,8 @@ func (p *Page) sendKeys(ctx context.Context, events []*input.DispatchKeyEventPar
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
 			defer cancel()
 			modifiers := pressed[len(pressed)-1].Modifiers
-			for i := len(pressed) - 1; i >= 0; i-- {
-				release := *pressed[i]
+			for _, p0 := range slices.Backward(pressed) {
+				release := *p0
 				modifiers &^= modifierBit(release.Key)
 				release.Type = input.DispatchKeyEventTypeKeyUp
 				release.Modifiers = modifiers
@@ -1236,9 +1236,9 @@ func (p *Page) eval(ctx context.Context, a *leapmuxv1.BrowserEvalAction) (string
 			err := p.callOn(evalCtx, e.sessionID, runtime.CommandCallFunctionOn, &runtime.CallFunctionOnParams{
 				FunctionDeclaration: decl,
 				ObjectID:            e.objectID,
-				ReturnByValue:       ptrconv.Ptr(true),
-				AwaitPromise:        ptrconv.Ptr(true),
-				UserGesture:         ptrconv.Ptr(true),
+				ReturnByValue:       new(true),
+				AwaitPromise:        new(true),
+				UserGesture:         new(true),
 			}, &out)
 			if err != nil && errors.Is(context.Cause(evalCtx), errEvalTimeout) {
 				termCtx, termCancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
@@ -1259,9 +1259,9 @@ func (p *Page) eval(ctx context.Context, a *leapmuxv1.BrowserEvalAction) (string
 		var out runtime.EvaluateResult
 		if err := p.call(evalCtx, runtime.CommandEvaluate, &runtime.EvaluateParams{
 			Expression:    expression,
-			ReturnByValue: ptrconv.Ptr(true),
-			AwaitPromise:  ptrconv.Ptr(true),
-			UserGesture:   ptrconv.Ptr(true),
+			ReturnByValue: new(true),
+			AwaitPromise:  new(true),
+			UserGesture:   new(true),
 			Timeout:       runtime.TimeDelta(evalTimeout.Milliseconds()),
 		}, &out); err != nil {
 			return "", evalCallError(err, evalCtx)
@@ -1281,8 +1281,7 @@ func isJSSyntaxError(err error, exception *runtime.ExceptionDetails) bool {
 		}
 		return strings.Contains(exceptionText(exception), "SyntaxError")
 	}
-	var cdpErr *cdpconn.Error
-	if errors.As(err, &cdpErr) {
+	if cdpErr, ok := errors.AsType[*cdpconn.Error](err); ok {
 		return strings.Contains(cdpErr.Message, "SyntaxError") || strings.Contains(cdpErr.Data, "SyntaxError")
 	}
 	return false

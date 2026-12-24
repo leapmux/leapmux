@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -243,12 +244,7 @@ func TestEveryProviderFinalizesItsLaunchEnvironment(t *testing.T) {
 		if info.assignsFinalizedCmdEnv {
 			return true
 		}
-		for _, callee := range info.cmdEnvAssignCallees {
-			if reachesFinalizeEnv(callee) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(info.cmdEnvAssignCallees, reachesFinalizeEnv)
 	}
 
 	seenExempt := map[string]bool{}

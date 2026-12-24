@@ -233,7 +233,7 @@ func enrichHostKeyError(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshH
 
 func parseRemoteProbeForSource(output string, binarySource leapmuxv1.SshBinarySource) (*RemoteProbe, error) {
 	kv := make(map[string]string)
-	for _, rawLine := range strings.Split(output, "\n") {
+	for rawLine := range strings.SplitSeq(output, "\n") {
 		line := strings.TrimRight(rawLine, "\r")
 		if !strings.HasPrefix(line, "LMX_") {
 			continue

@@ -30,13 +30,13 @@ func TestTrimTitle(t *testing.T) {
 
 	long := strings.Repeat("a", maxStoredSessionTitleRunes+50)
 	got := TrimTitle(long)
-	assert.Equal(t, maxStoredSessionTitleRunes+1, len([]rune(got)), "capped, plus the ellipsis")
+	assert.Len(t, []rune(got), maxStoredSessionTitleRunes+1, "capped, plus the ellipsis")
 	assert.True(t, strings.HasSuffix(got, "…"))
 
 	// The cap counts RUNES, so a multi-byte character is never cut into
 	// invalid UTF-8.
 	multibyte := strings.Repeat("가", maxStoredSessionTitleRunes+10)
-	assert.True(t, len(TrimTitle(multibyte)) > 0)
+	assert.Positive(t, len(TrimTitle(multibyte)))
 	assert.True(t, strings.ToValidUTF8(TrimTitle(multibyte), "?") == TrimTitle(multibyte))
 }
 

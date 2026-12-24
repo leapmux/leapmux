@@ -159,8 +159,7 @@ func enqueueRequestAlert(ctx context.Context, c control.Peer, coordinator resolv
 	err := withWorkerChannel(ctx, c, coordinator.WorkerID, func(w workerCall) error {
 		call := func(method string, in, out proto.Message) error { return w.Call(ctx, method, in, out) }
 		err := deliverQueuedInput(call, coordinator.TabID, inputID, sendDeliverySteer, func(string, ...any) {})
-		var held *heldBackInputError
-		if errors.As(err, &held) {
+		if _, ok := errors.AsType[*heldBackInputError](err); ok {
 			return nil
 		}
 		return err

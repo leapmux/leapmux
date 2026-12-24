@@ -53,8 +53,7 @@ fn directive_sources(csp: &Csp, directive: &str) -> Vec<String> {
     directives
         .get(directive)
         .cloned()
-        .map(Into::into)
-        .unwrap_or_default()
+        .map_or_default(Into::into)
 }
 
 /// Each policy that Tauri can serve: `csp` always, and `devCsp` in a dev

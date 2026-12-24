@@ -1675,7 +1675,7 @@ func TestBgTask_ReAdmittingARetainedRowHoldsTheDisplayCap(t *testing.T) {
 		SpawnSpanID:  "span-1", ProviderChildKey: "task-1", Title: "SCAN"})
 	require.NoError(t, err)
 	require.NoError(t, sink.CloseBackgroundTask("task-1", bgtask.StatusSucceeded))
-	for i := 0; i < bgtask.MaxTasks; i++ {
+	for i := range bgtask.MaxTasks {
 		require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
 			RowKey: fmt.Sprintf("filler-%d", i), Kind: bgtask.KindSubagent,
 			Title: fmt.Sprintf("filler %d", i), Status: bgtask.StatusSucceeded,

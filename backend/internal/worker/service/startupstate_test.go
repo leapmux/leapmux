@@ -215,10 +215,10 @@ func TestStartupCore_ClearPendingResize_DrainsSignal(t *testing.T) {
 	ch := r.entries[id].resizeSignal
 	r.mu.Unlock()
 	require.NotNil(t, ch)
-	require.Equal(t, 1, len(ch), "setPendingResize should have buffered a signal")
+	require.Len(t, ch, 1, "setPendingResize should have buffered a signal")
 
 	r.clearPendingResize(r.entries[id])
-	assert.Equal(t, 0, len(ch),
+	assert.Len(t, ch, 0,
 		"clearPendingResize must drain the buffered signal so a later waiter can't wake on it")
 
 	newTimer := clock.Trap().NewTimer(startupPendingResizeTimerTag)

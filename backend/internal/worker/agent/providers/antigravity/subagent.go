@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -330,8 +331,8 @@ func (a *Agent) revivalBoundary(ctx context.Context, cascadeID string, count int
 		if err != nil {
 			return 0, err
 		}
-		for position := len(steps) - 1; position >= 0; position-- {
-			if created, ok := stepCreationTime(steps[position]); ok && created.Before(since) {
+		for position, step := range slices.Backward(steps) {
+			if created, ok := stepCreationTime(step); ok && created.Before(since) {
 				return offset + position + 1, nil
 			}
 		}
@@ -1156,9 +1157,7 @@ func (a *Agent) closeBackgroundTasks(state *cascadeState, status bgtask.Status) 
 	for _, task := range state.background {
 		owned[task.rowKey] = task
 	}
-	for key, task := range state.closingBackground {
-		owned[key] = task
-	}
+	maps.Copy(owned, state.closingBackground)
 	clear(state.background)
 	clear(state.closingBackground)
 	clear(state.unknownOutcomeBackground)

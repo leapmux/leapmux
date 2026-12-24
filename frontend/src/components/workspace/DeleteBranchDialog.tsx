@@ -118,7 +118,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   // The Worker discovers the checkout once and returns the snapshot and
   // branch list together. Push refreshes that review through the same RPC.
-  /* eslint-disable solid/reactivity -- dialog is locked to (workerId, gitToplevel) for its lifetime */
+  /* oxlint-disable solid/reactivity -- dialog is locked to (workerId, gitToplevel) for its lifetime */
   const inspect = useDeleteBranchInspect({
     checkoutPinId: props.checkoutPinId,
     workerId: props.workerId,
@@ -129,7 +129,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       setError(formatErrorMessage(err, 'Failed to inspect branch'))
     },
   })
-  /* eslint-enable solid/reactivity */
+  /* oxlint-enable solid/reactivity */
   const info = inspect.info
 
   // Reads the state of the reviewed checkout again. When the inspection fails,
@@ -205,7 +205,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   // props.tabs is a snapshot frozen at dialog-open time per the
   // DeleteBranchDialogProps contract, so a one-shot read is correct.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   const tabCounts = countAffectedTabs(props.affectedTabs ?? props.tabs)
   // A pinned path supplies no Push authority. Read the current owner at click time too.
   const pushWorkingDir = () => {

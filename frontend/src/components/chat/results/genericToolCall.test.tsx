@@ -4,7 +4,7 @@ import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
+import { diagramsAfterFirstShowsSource } from '~/test-support/markdownTestHelpers'
 import { createMessageUiState } from '../chatMessageUiState'
 import { mcpToolCallDisplayName, parseMcpContentItem, parseMcpToolName } from '../model/mcpToolCall'
 import { genericResultCollapsible, genericResultCopyable, GenericToolBody } from './genericToolCall'
@@ -191,7 +191,7 @@ describe('GenericToolBody', () => {
     ))
     await settleWorkerReplies()
 
-    assertIsolatedMermaidCards(container)
+    expect(diagramsAfterFirstShowsSource(container)).toEqual([false, true])
   })
 })
 

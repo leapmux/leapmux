@@ -61,7 +61,7 @@ describe('readArtifactBody', () => {
   it('distinguishes a normalized preview from Markdown source of the same length', async () => {
     const source = new TextEncoder().encode('```mermaid\r\n> graph LR\r\n> ```')
     const preview = new TextEncoder().encode('```mermaid\ngraph LR\n```\n     ')
-    expect(preview.length).toBe(source.length)
+    expect(preview).toHaveLength(source.length)
     const metadata = create(ArtifactRevisionSchema, {
       ...revision,
       kind: ArtifactKind.MERMAID,

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -603,7 +604,7 @@ func TestPersistCatalogIfChanged(t *testing.T) {
 	require.NoError(t, err)
 
 	// The running provider discovered a richer catalog (model + a server-driven config option).
-	grown := append(narrow,
+	grown := append(slices.Clone(narrow),
 		&leapmuxv1.AvailableOptionGroup{Id: "reasoning_effort", Mutable: true, Options: []*leapmuxv1.AvailableOption{{Id: "high"}, {Id: "low"}}})
 	sink.persistCatalogIfChanged(existing, grown)
 
@@ -621,7 +622,7 @@ func TestPersistCatalogIfChanged(t *testing.T) {
 
 	// [S3] A live catalog with an UNMARSHALABLE group (invalid-UTF-8 label) must NOT overwrite the
 	// persisted catalog with a truncated one -- the marshal error skips the write entirely.
-	unmarshalable := append(grown,
+	unmarshalable := append(slices.Clone(grown),
 		&leapmuxv1.AvailableOptionGroup{Id: "broken", Label: "\xff\xfe", Options: []*leapmuxv1.AvailableOption{{Id: "x"}}})
 	sink.persistCatalogIfChanged(after, unmarshalable)
 	stillThere, err := svc.Queries.GetAgentByID(ctx, "agent-1")
@@ -902,14 +903,17 @@ func replaceSettingsSource(t *testing.T, svc *Service) agent.ProviderServices {
 	t.Helper()
 	svc.Agents.StopAndWaitAgent("agent-1")
 	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
-	sink := newTestRootOutputSink(t, svc.Output, "agent-1", provider)
+	sink, err := svc.Output.NewRootSink("agent-1", provider)
+	if !assert.NoError(t, err) {
+		return nil
+	}
 	options := map[string]string{agent.OptionIDModel: fixtureModelB, agent.OptionIDEffort: "low"}
-	require.NoError(t, svc.Queries.SetAgentOptions(t.Context(), db.SetAgentOptionsParams{ID: "agent-1", Options: marshalOptions(options)}))
+	assert.NoError(t, svc.Queries.SetAgentOptions(t.Context(), db.SetAgentOptionsParams{ID: "agent-1", Options: marshalOptions(options)}))
 	starter := &switchingStarter{models: fixtureModels()}
-	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
+	_, err = svc.Agents.StartAgentWith(t.Context(), agent.Options{
 		AgentID: "agent-1", AgentProvider: provider, WorkingDir: t.TempDir(), Options: options,
 	}, sink, starter.start)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return sink
 }
 

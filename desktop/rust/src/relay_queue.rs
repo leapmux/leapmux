@@ -26,14 +26,14 @@ enum RelayReadItem {
 impl RelayReadItem {
     fn byte_len(&self) -> usize {
         match self {
-            RelayReadItem::Data(data) => data.len(),
-            RelayReadItem::Close(_) | RelayReadItem::ChannelOverflow(_) => 0,
+            Self::Data(data) => data.len(),
+            Self::Close(_) | Self::ChannelOverflow(_) => 0,
         }
     }
 
     fn encode_response(&self, cursor: u64) -> Vec<u8> {
         match self {
-            RelayReadItem::Data(data) => {
+            Self::Data(data) => {
                 // Encode `RelayReadResponse { cursor: 1, item: Data(2) }`
                 // directly from the shared slice so each frame allocates and
                 // copies once instead of cloning into a `RelayReadResponse`
@@ -57,12 +57,12 @@ impl RelayReadItem {
                 buf.extend_from_slice(data);
                 buf
             }
-            RelayReadItem::Close(close) => proto::RelayReadResponse {
+            Self::Close(close) => proto::RelayReadResponse {
                 cursor,
                 item: Some(proto::relay_read_response::Item::Close(close.clone())),
             }
             .encode_to_vec(),
-            RelayReadItem::ChannelOverflow(channel_id) => proto::RelayReadResponse {
+            Self::ChannelOverflow(channel_id) => proto::RelayReadResponse {
                 cursor,
                 item: Some(proto::relay_read_response::Item::ChannelOverflow(
                     channel_id.clone(),
@@ -75,11 +75,9 @@ impl RelayReadItem {
     #[cfg(test)]
     fn to_proto(&self) -> proto::relay_read_response::Item {
         match self {
-            RelayReadItem::Data(data) => {
-                proto::relay_read_response::Item::Data(data.as_ref().clone())
-            }
-            RelayReadItem::Close(close) => proto::relay_read_response::Item::Close(close.clone()),
-            RelayReadItem::ChannelOverflow(channel_id) => {
+            Self::Data(data) => proto::relay_read_response::Item::Data(data.as_ref().clone()),
+            Self::Close(close) => proto::relay_read_response::Item::Close(close.clone()),
+            Self::ChannelOverflow(channel_id) => {
                 proto::relay_read_response::Item::ChannelOverflow(channel_id.clone())
             }
         }
@@ -1036,16 +1034,16 @@ mod tests {
         slot.send_raw(1, "a", vec![1; 2]);
         tokio::select! {
             biased;
-            _ = notified.as_mut() => panic!("dropping a frame of an already-shed channel must not wake waiters"),
-            _ = std::future::ready(()) => {}
+            () = notified.as_mut() => panic!("dropping a frame of an already-shed channel must not wake waiters"),
+            () = std::future::ready(()) => {}
         }
 
         // A frame for a live channel still wakes waiters.
         slot.send_raw(1, "b", vec![2; 1]);
         tokio::select! {
             biased;
-            _ = notified.as_mut() => {}
-            _ = std::future::ready(()) => panic!("admitting a live frame must wake waiters"),
+            () = notified.as_mut() => {}
+            () = std::future::ready(()) => panic!("admitting a live frame must wake waiters"),
         }
     }
 

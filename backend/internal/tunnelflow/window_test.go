@@ -145,7 +145,7 @@ func TestWindowGrantWakesAcquire(t *testing.T) {
 
 func TestWindowAvailableInUseAgree(t *testing.T) {
 	w := NewWindow(8)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		require.NoError(t, w.Acquire(context.Background()))
 		assert.Equal(t, 8, w.Available()+w.InUse())
 	}

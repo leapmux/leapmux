@@ -37,14 +37,10 @@ pub(crate) fn connect_and_handshake_dev_sidecar(
             .await
         })
         .map_err(|_| {
-            format!(
-                "named-pipe handshake timed out after {:?}",
-                DEV_SIDECAR_HANDSHAKE_TIMEOUT
-            )
+            format!("named-pipe handshake timed out after {DEV_SIDECAR_HANDSHAKE_TIMEOUT:?}")
         })??;
-    let (client, info) = match result {
-        Some(pair) => pair,
-        None => return Ok(None),
+    let Some((client, info)) = result else {
+        return Ok(None);
     };
     let (r, w) = tokio::io::split(client);
     Ok(Some((
@@ -61,9 +57,8 @@ pub(crate) fn connect_and_handshake_dev_sidecar(
 async fn windows_handshake_async(
     pipe_name: &str,
 ) -> Result<Option<(NamedPipeClient, proto::SidecarInfo)>, String> {
-    let mut client = match connect_sidecar_endpoint_async(pipe_name).await? {
-        Some(c) => c,
-        None => return Ok(None),
+    let Some(mut client) = connect_sidecar_endpoint_async(pipe_name).await? else {
+        return Ok(None);
     };
     let request = sidecar_info_frame(1);
     write_frame_async(&mut client, &request)
@@ -72,9 +67,8 @@ async fn windows_handshake_async(
     let frame = read_frame_async(&mut client)
         .await
         .map_err(|err| format!("read sidecar info: {err}"))?;
-    let resp = match frame.message {
-        Some(proto::frame::Message::Response(resp)) => resp,
-        _ => return Err("unexpected frame while reading sidecar info".to_string()),
+    let Some(proto::frame::Message::Response(resp)) = frame.message else {
+        return Err("unexpected frame while reading sidecar info".to_string());
     };
     let info = sidecar_info_from_response(check_response(resp)?, "get_sidecar_info")?;
     Ok(Some((client, info)))
@@ -134,7 +128,7 @@ mod tests {
                     .await
                     .expect("read handshake request");
                 let mut info = sidecar_info(proto::SidecarShellMode::Unspecified, false, "");
-                info.pid = std::process::id() as i64;
+                info.pid = i64::from(std::process::id());
                 let response = proto::Frame {
                     message: Some(proto::frame::Message::Response(proto::Response {
                         id: 1,
@@ -206,8 +200,7 @@ mod tests {
         assert!(result.is_err(), "expected handshake to time out");
         assert!(
             elapsed < Duration::from_secs(2),
-            "timeout should fire quickly, elapsed {:?}",
-            elapsed
+            "timeout should fire quickly, elapsed {elapsed:?}"
         );
 
         let _ = server_thread.join();
@@ -298,8 +291,7 @@ mod tests {
     // require_peer_uid_refuses_a_foreign_owner on Unix. ----
 
     // Two minimal valid SIDs that differ only in their last sub-authority byte.
-    // S-1-5-32 (BUILTIN) and S-1-5-42 -- both 12 bytes, both well-formed, so
-    // EqualSid's behaviour is defined and FALSE rather than undefined.
+    // S-1-5-32 (BUILTIN) and S-1-5-42, both 12 bytes long.
     const FOREIGN_SID_A: [u8; 12] = [
         0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x20, 0x00, 0x00, 0x00,
     ];
@@ -322,6 +314,14 @@ mod tests {
             err.contains("\\\\?\\pipe\\test"),
             "names the endpoint: {err}"
         );
+    }
+
+    #[test]
+    fn require_peer_sid_refuses_a_part_of_our_sid() {
+        for peer in [&[][..], &FOREIGN_SID_A[..8]] {
+            require_peer_sid(peer, &FOREIGN_SID_A, "\\\\?\\pipe\\test")
+                .expect_err("a part of a SID is another SID");
+        }
     }
 
     // The pipe server is in this process, so the peer is us. Same shape as

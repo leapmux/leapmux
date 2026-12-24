@@ -78,7 +78,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 		rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 			assert.Equal(t, http.MethodPost, r.Method)
 			assert.Equal(t, "/api/session/ses_forked/move", r.URL.Path)
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusNoContent)
 		})
 		require.NoError(t, rpc.moveSession(context.Background(), "ses_forked", "/target/worktree"))

@@ -321,7 +321,7 @@ describe('GoalCard', () => {
       />
     ))
     const live = container.querySelectorAll('[role="status"][aria-live="polite"]')
-    expect(live.length).toBe(1)
+    expect(live).toHaveLength(1)
     expect(live[0]?.textContent).toContain('every test passes')
     expect(live[0]?.textContent).toContain('notSatisfied')
   })

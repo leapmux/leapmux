@@ -29,7 +29,6 @@ export function devServerTest<S extends DedicatedServer>(start: (use: (server: S
   return base.extend<DevServerFixtures<S>>({
     ...modelScriptFixtures,
     // Playwright reads the dependencies of a fixture from its destructured first parameter, and this one has none.
-    // eslint-disable-next-line no-empty-pattern
     server: async ({}, use) => start(use),
     baseURL: async ({ server }, use) => {
       await use(server.hubUrl)

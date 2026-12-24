@@ -143,7 +143,7 @@ func TestSettingsConfirmationCannotReplaceTheNativeSession(t *testing.T) {
 // reports can hold that level instead of the requested one. The launch confirms the
 // effort that it requested through `session/set_effort`, then reads the state again.
 func TestConfirmLaunchEffortSetsTheRequestedEffortWhenTheHostHoldsAnother(t *testing.T) {
-	for name, held := range map[string]*string{"the host holds another effort": ptr("high"), "the host holds no effort": nil} {
+	for name, held := range map[string]*string{"the host holds another effort": new("high"), "the host holds no effort": nil} {
 		t.Run(name, func(t *testing.T) {
 			var calls []string
 			a := agentWithPeer(t, func(method string, params json.RawMessage) agenttest.RPCReply {
@@ -220,8 +220,6 @@ func TestConfirmLaunchEffortKeepsTheHostStateWhenTheHostRefuses(t *testing.T) {
 	defer a.Mu.Unlock()
 	assert.Equal(t, "high", a.effort)
 }
-
-func ptr[T any](value T) *T { return &value }
 
 func TestCommandCodeRejectsSourceBeforeEffortChange(t *testing.T) {
 	t.Parallel()

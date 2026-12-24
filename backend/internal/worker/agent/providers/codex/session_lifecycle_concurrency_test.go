@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -53,10 +54,10 @@ func TestCodexRetryCannotSnapshotAnUnsettledSteer(t *testing.T) {
 	require.NoError(t, retry.Start())
 	for _, request := range requests() {
 		if request.Method == "turn/start" {
-			assert.Equal(t, []interface{}{
-				map[string]interface{}{"type": "text", "text": "Hello."},
-				map[string]interface{}{"type": "text", "text": "\n"},
-				map[string]interface{}{"type": "text", "text": "Keep the original files."},
+			assert.Equal(t, []any{
+				map[string]any{"type": "text", "text": "Hello."},
+				map[string]any{"type": "text", "text": "\n"},
+				map[string]any{"type": "text", "text": "Keep the original files."},
 			}, request.Params["input"])
 		}
 	}
@@ -154,7 +155,7 @@ func TestCodexUncertainRetryStartKeepsLaterInputOut(t *testing.T) {
 	assert.Equal(t, "gpt-5.5", model)
 	assert.Equal(t, "low", effort)
 	a.Mu.Lock()
-	assert.Equal(t, []map[string]interface{}{{"type": "text", "text": "Hello."}}, a.mainTurn.input)
+	assert.Equal(t, []map[string]any{{"type": "text", "text": "Hello."}}, a.mainTurn.input)
 	a.Mu.Unlock()
 	feedCodexLines(a, `{"method":"turn/completed","params":{"threadId":"main-thread","turn":{"id":"turn-2","status":"completed"}}}`)
 	active, _ = sink.LastTurnActive()
@@ -288,7 +289,7 @@ type codexRetryNoticeBlockSink struct {
 	release chan struct{}
 }
 
-func (s *codexRetryNoticeBlockSink) PersistLeapMuxNotification(data map[string]interface{}) {
+func (s *codexRetryNoticeBlockSink) PersistLeapMuxNotification(data map[string]any) {
 	s.Sink.PersistLeapMuxNotification(data)
 	if data[contracts.NotificationFieldType] == contracts.NotificationTypeTurnRetried {
 		close(s.entered)
@@ -531,9 +532,7 @@ func TestCodexRetryAcknowledgmentSettlesEachSettingIndependently(t *testing.T) {
 				a.Mu.Lock()
 				options := a.codexAxisValuesLocked()
 				a.Mu.Unlock()
-				for key, value := range test.edit {
-					options[key] = value
-				}
+				maps.Copy(options, test.edit)
 				a.UpdateSettings(options)
 				if nativeEcho {
 					feedCodexLines(a, `{"method":"thread/settings/updated","params":{"threadId":"main-thread","threadSettings":{"model":"gpt-5.5","effort":"low"}}}`)

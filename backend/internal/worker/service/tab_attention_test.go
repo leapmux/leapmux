@@ -15,7 +15,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -33,7 +32,7 @@ func TestTabAttention_RecordUpgradeQuakeAndClear(t *testing.T) {
 
 	// Register a Quake terminal and ensure attention is never recorded for it.
 	svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: "quake-1", WorkingDir: "/tmp/quake", Shell: "shell-1"})
-	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "quake-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, ptrconv.Ptr(int32(1)))
+	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "quake-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, new(int32(1)))
 	items, err := svc.SnapshotTabAttention(ctx, []string{"agent-1"}, []string{"term-1", "quake-1"})
 	require.NoError(t, err)
 	assert.Empty(t, items, "quake terminals must never persist tab_attention rows")
@@ -51,7 +50,7 @@ func TestTabAttention_RecordUpgradeQuakeAndClear(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, items[0].GetKind())
 
 	// Terminal EXIT preserves exit code.
-	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "term-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, ptrconv.Ptr(int32(137)))
+	svc.RecordTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "term-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, new(int32(137)))
 	items, err = svc.SnapshotTabAttention(ctx, []string{"agent-1"}, []string{"term-1"})
 	require.NoError(t, err)
 	require.Len(t, items, 2)

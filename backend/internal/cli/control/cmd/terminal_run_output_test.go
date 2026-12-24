@@ -191,7 +191,7 @@ func TestRunOutput_FindsNothingWhenTheCommandPrintsNothing(t *testing.T) {
 			for _, match := range []lineMatcher{containing(t, "DONE"), matching(t, "DONE")} {
 				w := newTestRun(t, 80, 24, tc.before, "true DONE", match)
 				assert.Empty(t, requireCheck(t, w), "the text from before does not count")
-				for _, part := range strings.Split(tc.after, "") {
+				for part := range strings.SplitSeq(tc.after, "") {
 					requireOutput(t, w, part)
 					require.Empty(t, requireCheck(t, w))
 				}

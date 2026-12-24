@@ -123,7 +123,7 @@ func TestBroadcastGitStatus_RepeatedCallsBroadcastEachTime(t *testing.T) {
 
 	sink, mock := newGitStatusFixture(t)
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		sink.BroadcastGitStatus()
 	}
 

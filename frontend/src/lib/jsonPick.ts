@@ -23,6 +23,19 @@ export function pickString(obj: Record<string, unknown> | null | undefined, key:
 }
 
 /**
+ * The text of an untyped scalar: a string as it is, and a number or a boolean as JavaScript
+ * writes it. Every other value gives the empty string. `String(value)` would give
+ * `[object Object]` for an object, and a wire value can be one against its protocol.
+ */
+export function scalarText(value: unknown): string {
+  if (typeof value === 'string')
+    return value
+  return typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean'
+    ? String(value)
+    : ''
+}
+
+/**
  * Read a number-typed property from an untyped record. Returns `fallback`
  * (default `null`) when the value is missing or not a number.
  */

@@ -207,7 +207,7 @@ func (svc *Service) handleGetGitLog(ctx context.Context, _ channel.Caller, r *le
 	}
 
 	var commits []*leapmuxv1.GitCommitEntry
-	for _, rec := range strings.Split(string(stdout), "\x1e") {
+	for rec := range strings.SplitSeq(string(stdout), "\x1e") {
 		rec = strings.Trim(rec, "\r\n")
 		if rec == "" {
 			continue

@@ -123,8 +123,8 @@ func ParseBanner(banner string) (ver, commit string) {
 		return "", ""
 	}
 	segments := strings.Split(line, "·")
-	firstFields := strings.Fields(segments[0])
-	for _, f := range firstFields {
+	firstFields := strings.FieldsSeq(segments[0])
+	for f := range firstFields {
 		lower := strings.ToLower(f)
 		if lower == "cli:" || lower == "leapmux" || lower == "version" {
 			continue

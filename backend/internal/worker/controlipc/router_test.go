@@ -232,7 +232,7 @@ func TestRouter_LocalStreamID_PerCallRequestSegmentChanges(t *testing.T) {
 		Streams:         streams,
 	}
 	info := controlipc.TokenInfo{UserID: userid.MustNew("u-1"), TabID: "agent-X", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		_, err := r.CallInner(context.Background(), info,
 			"worker."+leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, []byte("p"), "worker-A")
 		require.NoError(t, err)
@@ -500,7 +500,7 @@ func TestRouter_StreamInner_LocalDispatch(t *testing.T) {
 			})
 	}()
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case payload := <-got:
 			if i == 0 {

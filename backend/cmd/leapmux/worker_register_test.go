@@ -282,7 +282,7 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	assert.NoFileExists(t, cfg.PendingPath())
 	assert.NoFileExists(t, filepath.Join(dataDir, "worker.db"), "register must exit without running the worker")
 	page, err := reopened.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-		RegisteredBy: userid.MustNew(committed.RegisteredBy), PageParams: store.PageParams{Limit: 10},
+		RegisteredBy: userid.MustNew(committed.RegisteredBy), Limit: 10,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
@@ -714,7 +714,7 @@ func TestNativeFixtureAdminPassword(t *testing.T) {
 	cmd, _, err := root.Find([]string{"recover", "create-admin"})
 	require.NoError(t, err)
 	require.False(t, cmd.Flags().Lookup("password").Value.String() == password, "stdin persisted in flag state")
-	require.False(t, strings.Contains(out.String(), password))
+	require.NotContains(t, out.String(), password)
 	require.Equal(t, cli.ExitOK, code, out.String())
 }
 

@@ -975,7 +975,7 @@ func TestHandleZCodeOutput_ToolInputIsCachedFromTheStreamAndConsumedByScheduled(
 	assert.Equal(t, "model_stream", *env.Payload.InputRef)
 	assert.JSONEq(t, `{"type":"tool.updated","payload":{"kind":"scheduled","toolCallId":"call-1","input":{"command":"ls -1"}}}`, string(sink.Messages()[0].SupplementalContent))
 
-	assert.Equal(t, 1, len(sink.OpenSpans()))
+	assert.Len(t, sink.OpenSpans(), 1)
 	assert.Equal(t, "Bash", sink.GetSpanType(zcodeTestSpanID(t, sink, "call-1")))
 }
 
@@ -1216,7 +1216,7 @@ func TestHandleZCodeOutput_ToolUpdated_IgnoresAnIdlessOrUnknownKind(t *testing.T
 	a.HandleOutput(zcodeEventLine(t, 4, contracts.ZCodeEventToolUpdated, `{"toolCallId":"c1"}`))
 
 	assert.Equal(t, 0, sink.MessageCount())
-	assert.Equal(t, 0, len(sink.OpenSpans()))
+	assert.Len(t, sink.OpenSpans(), 0)
 }
 
 // --- subagents ---
@@ -1257,7 +1257,7 @@ func TestHandleZCodeOutput_SubagentSpawnOpensNoSpanAndRemembersThePrompt(t *test
 		  "input":{"prompt":"investigate the flake","description":"flake hunt"}}`))
 
 	require.Equal(t, 1, sink.MessageCount())
-	assert.Equal(t, 0, len(sink.OpenSpans()),
+	assert.Len(t, sink.OpenSpans(), 0,
 		"a subagent spawn holds no rail: its output lands in a child transcript")
 	rows := sink.BackgroundTasks()
 	require.Len(t, rows, 1)
@@ -1446,7 +1446,7 @@ func TestHandleZCodeOutput_SessionUpdated_TelemetryVariantsAreIgnored(t *testing
 
 	assert.Equal(t, 0, sink.MessageCount())
 	assert.Equal(t, 0, sink.NotificationCount())
-	assert.Equal(t, 0, len(sink.BackgroundTasks()))
+	assert.Len(t, sink.BackgroundTasks(), 0)
 }
 
 // --- goal lifecycle (session.updated) ---
@@ -1757,7 +1757,7 @@ func TestHandleZCodeOutput_PublishesTheLiveModelAPIRetry(t *testing.T) {
 
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 3)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":          contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":        int64(2),
 		"max_attempts":   int64(5),
@@ -1765,7 +1765,7 @@ func TestHandleZCodeOutput_PublishesTheLiveModelAPIRetry(t *testing.T) {
 		"error_status":   529,
 		"error":          "Overloaded",
 	}, values[0])
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseRunning,
 		"attempt":      int64(2),
 		"max_attempts": int64(5),
@@ -1938,7 +1938,7 @@ func TestHandleZCodeOutput_LiveModelAPIRetryRefusesAnotherLogicalCall(t *testing
 
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 1, "a different logical call in the same turn cannot take over")
-	assert.Equal(t, int64(2), values[0].(map[string]interface{})[contracts.ModelAPIRetryFieldAttempt])
+	assert.Equal(t, int64(2), values[0].(map[string]any)[contracts.ModelAPIRetryFieldAttempt])
 }
 
 // A permanent failure clears the indicator and retains the failed request ID.
@@ -1979,7 +1979,7 @@ func TestHandleZCodeOutput_LiveModelAPIRetryFollowsALinkedStreamRecovery(t *test
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 4)
 	assert.Nil(t, values[1], "a permanent failure clears the indicator")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseRunning,
 		"attempt":      int64(2),
 		"max_attempts": int64(5),
@@ -2016,18 +2016,18 @@ func TestHandleZCodeOutput_LiveModelAPIRetryRenewsAndDerives(t *testing.T) {
 
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 3)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":      int64(2),
 		"max_attempts": int64(5),
 	}, values[0], "the nested failed attempt and retry budget derive 2/5")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":          contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":        int64(3),
 		"max_attempts":   int64(5),
 		"retry_delay_ms": int64(500),
 	}, values[1], "the next schedule updates the next attempt and delay")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":      int64(4),
 		"max_attempts": int64(5),
@@ -2792,7 +2792,7 @@ func TestHandleZCodeOutput_BackgroundTaskWithoutAnIDIsIgnored(t *testing.T) {
 	// No taskId, so the shape reads as telemetry rather than as a task.
 	a.HandleOutput(zcodeEventLine(t, 1, contracts.ZCodeEventSessionUpdated, `{"taskKind":"bash","status":"running"}`))
 
-	assert.Equal(t, 0, len(sink.BackgroundTasks()))
+	assert.Len(t, sink.BackgroundTasks(), 0)
 }
 
 // --- permission.resolved ---
@@ -2905,7 +2905,7 @@ func TestHandleZCodeOutput_IgnoredEventTypesProduceNothing(t *testing.T) {
 
 	assert.Equal(t, 0, sink.MessageCount())
 	assert.Equal(t, 0, sink.NotificationCount())
-	assert.Equal(t, 0, len(sink.BackgroundTasks()))
+	assert.Len(t, sink.BackgroundTasks(), 0)
 }
 
 // An unknown event remains available in the current session's transcript.

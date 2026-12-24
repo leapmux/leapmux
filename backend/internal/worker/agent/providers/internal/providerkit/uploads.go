@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -164,9 +165,9 @@ func (batch UploadBatch) writeUploadFiles() (err error) {
 	}
 	var handles []*os.Root
 	defer func() {
-		for i := len(handles) - 1; i >= 0; i-- {
-			if handles[i] != nil {
-				err = errors.Join(err, handles[i].Close())
+		for _, handle := range slices.Backward(handles) {
+			if handle != nil {
+				err = errors.Join(err, handle.Close())
 			}
 		}
 		err = errors.Join(err, root.Close())

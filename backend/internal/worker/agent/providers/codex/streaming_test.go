@@ -295,7 +295,7 @@ func (s *codexRetryRecordingSink) PersistWorkerNotification(content agent.Messag
 	return changed, err
 }
 
-func (s *codexRetryRecordingSink) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *codexRetryRecordingSink) PersistLeapMuxNotification(content map[string]any) {
 	s.order = append(s.order, "resolved")
 	s.Sink.PersistLeapMuxNotification(content)
 }

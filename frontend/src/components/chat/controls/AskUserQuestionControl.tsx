@@ -501,6 +501,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
       secondary={(
         <>
           <button
+            type="button"
             class={actionButtonClass(true)}
             onClick={handleStop}
             disabled={stopping()}
@@ -513,6 +514,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
           </button>
           <Tooltip text="Auto-fill unanswered questions and submit">
             <button
+              type="button"
               class={actionButtonClass(true)}
               onClick={handleYolo}
               disabled={!anyUnanswered() || !canAutoFill()}
@@ -551,6 +553,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
       primary={(
         <Tooltip text={submitBlockedReason(questions(), isPageAnswered)}>
           <button
+            type="button"
             class={actionButtonClass()}
             onClick={handleSubmit}
             disabled={!allAnswered() || isSubmitting()}

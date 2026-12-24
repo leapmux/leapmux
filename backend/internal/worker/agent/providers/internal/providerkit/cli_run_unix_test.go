@@ -4,7 +4,6 @@ package providerkit
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -358,7 +357,7 @@ func TestRunCLIPreservesCancellationWhenTheLiveCommandExitsDuringIt(t *testing.T
 	case err := <-done:
 		require.ErrorContains(t, err, "`Tool` did not answer")
 		var exit *exec.ExitError
-		assert.False(t, errors.As(err, &exit))
+		assert.NotErrorAs(t, err, &exit)
 	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the CLI did not finish after cancellation")
 	}

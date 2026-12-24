@@ -69,8 +69,7 @@ func (qoderProvider) ScanUsageHistory(
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return result, err
 				}
-				var emitErr qoderScanEmitError
-				if errors.As(err, &emitErr) {
+				if emitErr, ok := errors.AsType[qoderScanEmitError](err); ok {
 					return result, emitErr.err
 				}
 				continue

@@ -121,8 +121,8 @@ describe('structuredHunksToFileDiffMetadata', () => {
     expect(meta.additionCharacterCount).toBe(expectedNewFile.length)
 
     const rendered = await renderThroughPierre(meta)
-    expect(rendered.code.additionLines.length).toBe(21)
-    expect(rendered.code.deletionLines.length).toBe(20)
+    expect(rendered.code.additionLines).toHaveLength(21)
+    expect(rendered.code.deletionLines).toHaveLength(20)
   })
 
   it('returns empty partial metadata when hunks is empty', () => {

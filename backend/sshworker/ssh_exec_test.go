@@ -108,7 +108,7 @@ func TestBuildSSHArgs(t *testing.T) {
 			}
 			assert.NotContains(t, a, "/should/not/be/used")
 		}
-		require.Greater(t, prefNoneIdx, 0)
+		require.Positive(t, prefNoneIdx)
 		require.Greater(t, prefPubIdx, prefNoneIdx)
 		assert.Contains(t, args, "GlobalKnownHostsFile=none")
 		assert.NotContains(t, args, "GlobalKnownHostsFile=/dev/null")
@@ -139,11 +139,11 @@ func TestBuildSSHArgs(t *testing.T) {
 					defCntIdx = i
 				}
 			}
-			require.Greater(t, userIntIdx, 0)
+			require.Positive(t, userIntIdx)
 			if defIntIdx >= 0 {
 				assert.Less(t, userIntIdx, defIntIdx, "user ServerAliveInterval must precede default")
 			}
-			require.Greater(t, userCntIdx, 0)
+			require.Positive(t, userCntIdx)
 			if defCntIdx >= 0 {
 				assert.Less(t, userCntIdx, defCntIdx, "user ServerAliveCountMax must precede default")
 			}

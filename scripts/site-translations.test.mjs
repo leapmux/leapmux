@@ -127,20 +127,20 @@ describe('pageErrors', () => {
     expect(errorsOf('Host a Hub in a workspace.', '自分のサーバーでHubをworkspaceに置きます。', 'ja')).toEqual([])
     expect(errorsOf('A tile.', 'スタイルとtileです。', 'ja')).toEqual([])
     expect(errorsOf('A tile.', '스타일과 tile입니다.')).toEqual([])
-    expect(errorsOf('A tile.', '이 타일은 tile입니다.').join()).toMatch(/not "타일"/)
-    expect(errorsOf('A tile.', 'そのタイルとtileです。', 'ja').join()).toMatch(/not "タイル"/)
+    expect(errorsOf('A tile.', '이 타일은 tile입니다.').join(',')).toMatch(/not "타일"/)
+    expect(errorsOf('A tile.', 'そのタイルとtileです。', 'ja').join(',')).toMatch(/not "タイル"/)
   })
 
   it('tells a label at the start of a line from the bold start of a sentence', () => {
     expect(errorsOf('- **An administrator** can do it.\n- **Stable releases** have a tag.', '- **관리자**는 할 수 있습니다.\n- **안정 버전**에는 태그가 있습니다.')).toEqual([])
-    expect(errorsOf('- **Create New Worktree** makes one.', '- **새 worktree 만들기**는 하나를 만듭니다.').join()).toMatch(/missing.*Create New Worktree/)
+    expect(errorsOf('- **Create New Worktree** makes one.', '- **새 worktree 만들기**는 하나를 만듭니다.').join(',')).toMatch(/missing.*Create New Worktree/)
   })
 
   it('keeps a text of the app that the page quotes or puts into a table cell', () => {
     const english = 'The start fails with "No agents available".\n\n| Action | Key |\n| --- | --- |\n| Split Tile Vertically | None |'
     const korean = (quote, cell) => `"${quote}" 오류로 시작에 실패합니다.\n\n| 동작 | 키 |\n| --- | --- |\n| ${cell} | 없음 |`
     expect(errorsOf(english, korean('No agents available', 'Split Tile Vertically (tile을 좌우로 나누기)'))).toEqual([])
-    expect(errorsOf(english, korean('사용 가능한 에이전트 없음', 'tile 나누기')).join()).toMatch(/must stay in English.*"Split Tile Vertically", "No agents available"/)
+    expect(errorsOf(english, korean('사용 가능한 에이전트 없음', 'tile 나누기')).join(',')).toMatch(/must stay in English.*"Split Tile Vertically", "No agents available"/)
   })
 
   it('finds a label that the translation moves to the start of a line', () => {
@@ -149,14 +149,14 @@ describe('pageErrors', () => {
 
   it('takes a German noun for no label, and accepts its dative plural', () => {
     expect(errorsOf('A **workspace** holds tabs.', 'Ein **Workspace** enthält Tabs.', 'de')).toEqual([])
-    expect(errorsOf('A **workspace** has a **Close** button.', 'Ein **Workspace** hat **Schließen**.', 'de').join()).toMatch(/missing.*"Close"/)
-    expect(errorsOf('A **workspace** holds tabs.', 'Ein **Workspace** enthält **Tabs**.', 'de').join()).toMatch(/2 bold phrases, and English has 1/)
+    expect(errorsOf('A **workspace** has a **Close** button.', 'Ein **Workspace** hat **Schließen**.', 'de').join(',')).toMatch(/missing.*"Close"/)
+    expect(errorsOf('A **workspace** holds tabs.', 'Ein **Workspace** enthält **Tabs**.', 'de').join(',')).toMatch(/2 bold phrases, and English has 1/)
     expect(errorsOf('With the Workers.', 'Mit den Workern.', 'de')).toEqual([])
   })
 
   it('finds an avoided form as a whole word only', () => {
     expect(errorsOf('Edit the Worker.', 'Der Bearbeiter ändert den Worker.', 'de')).toEqual([])
-    expect(errorsOf('Edit the Worker.', 'Der Arbeiter Worker.', 'de').join()).toMatch(/not "Arbeiter"/)
+    expect(errorsOf('Edit the Worker.', 'Der Arbeiter Worker.', 'de').join(',')).toMatch(/not "Arbeiter"/)
   })
 
   it('requires the name that the operating system shows, but not inside a button of the app', () => {
@@ -169,7 +169,7 @@ describe('pageErrors', () => {
     const english = 'It opens. The workspace holds tabs.\n\n## Workspace'
     expect(errorsOf(english, '열립니다. workspace에 탭이 있습니다.\n\n## Workspace {#workspace}')).toEqual([])
     expect(errorsOf(english, '열립니다. Workspace에 탭이 있습니다.\n\n## Workspace {#workspace}')).toEqual(['"workspace" keeps its small letter at the start of a sentence'])
-    expect(errorsOf('Text.\n\nThe workspace.', 'Text.\n\nWorkspace입니다.').join()).toMatch(/small letter/)
+    expect(errorsOf('Text.\n\nThe workspace.', 'Text.\n\nWorkspace입니다.').join(',')).toMatch(/small letter/)
     expect(errorsOf(english, 'Er öffnet. Workspace.\n\n## Workspace {#workspace}', 'de')).toEqual([])
   })
 
@@ -259,7 +259,7 @@ describe('pageErrors', () => {
         '安装[Hub](/a/)。',
         '[安装 Hub](/a/)之后。',
       ])
-        expect(errors(text).join(), `${language}: ${text}`).toMatch(/put a space between them/)
+        expect(errors(text).join(','), `${language}: ${text}`).toMatch(/put a space between them/)
     }
   })
 
@@ -280,7 +280,7 @@ describe('pageErrors', () => {
       '« oui\u00A0»',
       '«\u00A0oui ».',
     ])
-      expect(errors(text).join(), text).toMatch(/no-break space/)
+      expect(errors(text).join(','), text).toMatch(/no-break space/)
   })
 
   it('wants the form of the language for a product term that has one, and else the English word', () => {
@@ -390,18 +390,18 @@ describe('stringErrors', () => {
   it('keeps the placeholders, the brackets, the lines, and the code', () => {
     const errors = (english, translated) => stringErrors(english, translated, 'ko', GLOSSARY)
     expect(errors('{count} of {total}', '{total}개 중 {count}개')).toEqual([])
-    expect(errors('{count} of {total}', '{count}개').join()).toMatch(/placeholder missing.*\{total\}/)
-    expect(errors('Follow the [quick start].', '빠른 시작을 따르세요.').join()).toMatch(/brackets differ/)
-    expect(errors('One\nTwo', '하나').join()).toMatch(/same number of lines/)
-    expect(errors('Copy', ' ').join()).toMatch(/empty/)
+    expect(errors('{count} of {total}', '{count}개').join(',')).toMatch(/placeholder missing.*\{total\}/)
+    expect(errors('Follow the [quick start].', '빠른 시작을 따르세요.').join(',')).toMatch(/brackets differ/)
+    expect(errors('One\nTwo', '하나').join(',')).toMatch(/same number of lines/)
+    expect(errors('Copy', ' ').join(',')).toMatch(/empty/)
     expect(errors('January 2, 2006', '2006년 1월 2일')).toEqual([])
     expect(errors('January 2, 2006', '2 de January de 2006')).toEqual([])
-    expect(errors('January 2, 2006', '2 de enero de 2006').join()).toMatch(/date layout/)
-    expect(errors('Copy', '{{ .x }}').join()).toMatch(/template/)
+    expect(errors('January 2, 2006', '2 de enero de 2006').join(',')).toMatch(/date layout/)
+    expect(errors('Copy', '{{ .x }}').join(',')).toMatch(/template/)
   })
 
   it('lets a text that is a prompt use the casual form', () => {
-    expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY).join()).toMatch(/do not write du/)
+    expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY).join(',')).toMatch(/do not write du/)
     expect(stringErrors('Read it.', 'Lies es.', 'de', GLOSSARY, { isPrompt: true })).toEqual([])
   })
 })

@@ -923,7 +923,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         await checkCandidates()
         if (!isCurrent())
           return false
-        return persistPayloadTab({
+        return await persistPayloadTab({
           ...open,
           explicitFile: {
             checkoutRoot,

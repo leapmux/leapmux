@@ -274,8 +274,8 @@ func TestSteerRejectsSynchronousReceiptWhenRowAtEcho(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			provider := &rowAtEchoSteerStub{
-				steerRecorder: steerRecorder{steerReceipt: badReceipt},
-				rowAtEcho:     true,
+				steerReceipt: badReceipt,
+				rowAtEcho:    true,
 			}
 			m := agent.NewManager(testRegistry, nil)
 			m.PutAgentForTest("agent-1", provider)
@@ -330,8 +330,8 @@ func TestSteerReceiptValidationHappyPathsAndGoalObservation(t *testing.T) {
 		t.Parallel()
 		want := agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"}
 		provider := &rowAtEchoSteerStub{
-			steerRecorder: steerRecorder{steerReceipt: want},
-			rowAtEcho:     false,
+			steerReceipt: want,
+			rowAtEcho:    false,
 		}
 		m := agent.NewManager(testRegistry, nil)
 		m.PutAgentForTest("agent-1", provider)
@@ -359,11 +359,9 @@ func TestSteerReceiptValidationHappyPathsAndGoalObservation(t *testing.T) {
 func TestSteerProviderErrorTakesPrecedenceOverRowAtEchoReceipt(t *testing.T) {
 	t.Parallel()
 	provider := &rowAtEchoSteerStub{
-		steerRecorder: steerRecorder{
-			steerReceipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"},
-			steerErr:     agent.ErrNoActiveTurn,
-		},
-		rowAtEcho: true,
+		steerReceipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"},
+		steerErr:     agent.ErrNoActiveTurn,
+		rowAtEcho:    true,
 	}
 	m := agent.NewManager(testRegistry, nil)
 	m.PutAgentForTest("agent-1", provider)
@@ -423,7 +421,7 @@ func TestSteerErrorPaths(t *testing.T) {
 		t.Parallel()
 		prepareErr := errors.New("process restart required")
 		provider := &rowAtEchoSteerStub{
-			steerRecorder: steerRecorder{prepareErr: prepareErr},
+			prepareErr: prepareErr,
 		}
 		m := agent.NewManager(testRegistry, nil)
 		m.PutAgentForTest("agent-1", provider)

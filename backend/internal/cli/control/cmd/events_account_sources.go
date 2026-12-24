@@ -22,12 +22,10 @@ func (r *accountReplay) startWorker(key workerHistoryKey, previouslyWatching boo
 	ctx, cancel := context.WithCancel(r.ctx)
 	position := r.workerPosition(key)
 	watch := &accountWorkerWatch{
-		replaySourceState: replaySourceState{
-			pending:   !r.ready,
-			uncovered: position == nil && previouslyWatching,
-		},
-		key:    key,
-		cancel: cancel,
+		pending:   !r.ready,
+		uncovered: position == nil && previouslyWatching,
+		key:       key,
+		cancel:    cancel,
 	}
 	if watch.pending {
 		r.pending++

@@ -40,7 +40,7 @@ func TestCodexRetryRevertsTheCurrentNativeThread(t *testing.T) {
 	require.NoError(t, retry.Start())
 	sent := requests()
 	require.Equal(t, []string{"turn/interrupt", "thread/revert", "turn/start"}, requestMethods(sent))
-	assert.Equal(t, map[string]interface{}{"threadId": "main-thread", "beforeTurnId": "turn-1"}, sent[1].Params)
+	assert.Equal(t, map[string]any{"threadId": "main-thread", "beforeTurnId": "turn-1"}, sent[1].Params)
 	assert.Equal(t, "main-thread", sent[2].Params["threadId"])
 	assert.Zero(t, sink.GoalClears())
 }

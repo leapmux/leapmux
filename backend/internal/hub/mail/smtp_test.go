@@ -511,9 +511,9 @@ func TestSMTPSender_SubjectEncoding(t *testing.T) {
 		got := srv.lastMessage()
 		// Find the Subject header line.
 		var subjectLine string
-		for _, line := range strings.Split(got.data, "\r\n") {
-			if strings.HasPrefix(line, "Subject: ") {
-				subjectLine = strings.TrimPrefix(line, "Subject: ")
+		for line := range strings.SplitSeq(got.data, "\r\n") {
+			if after, ok := strings.CutPrefix(line, "Subject: "); ok {
+				subjectLine = after
 				break
 			}
 		}

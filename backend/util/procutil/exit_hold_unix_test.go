@@ -4,7 +4,6 @@ package procutil
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -101,7 +100,7 @@ func TestRaiseHangUpEndsTheProcessBeforeItReturns(t *testing.T) {
 			err := cmd.Run()
 
 			var exitErr *exec.ExitError
-			require.True(t, errors.As(err, &exitErr), "the process must end by the signal, got: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+			require.ErrorAs(t, err, &exitErr, "the process must end by the signal, got: %v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
 			status, ok := exitErr.Sys().(syscall.WaitStatus)
 			require.True(t, ok)
 			assert.True(t, status.Signaled(), "the process exited with status %d, not by a signal; stdout: %q", status.ExitStatus(), stdout.String())

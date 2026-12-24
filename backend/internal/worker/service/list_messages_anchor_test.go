@@ -68,7 +68,7 @@ func TestListAgentMessages_AnchorPaging(t *testing.T) {
 
 	// Seed five messages; capture their assigned (ascending) seqs.
 	var seqs []int64
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:        fmt.Sprintf("msg-%d", i+1),
 			AgentID:   "agent-1",
@@ -272,7 +272,7 @@ func TestWatchEvents_ReplaysLatestPageForFreshSubscriber(t *testing.T) {
 
 	// Seed 60 messages so the latest 50 differ from the oldest 50.
 	var seqs []int64
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:        fmt.Sprintf("msg-%d", i+1),
 			AgentID:   "agent-1",
@@ -349,7 +349,7 @@ func TestWatchEvents_ResumeReplaysForwardPageFromCursor(t *testing.T) {
 
 	// Seed 60 messages so the cursor-to-tail gap (54) exceeds the 50-row replay cap.
 	var seqs []int64
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:        fmt.Sprintf("msg-%d", i+1),
 			AgentID:   "agent-1",
@@ -427,7 +427,7 @@ func TestWatchEvents_ResumeEmitsCatchUpStart(t *testing.T) {
 
 	// 60 messages; resuming from the 6th leaves a 54-message gap > the 50-row cap.
 	var seqs []int64
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID: fmt.Sprintf("msg-%d", i+1), AgentID: "agent-1",
 			Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, Content: []byte("hi"),
@@ -491,7 +491,7 @@ func TestWatchEvents_FreshSubscribeEmitsCatchUpFrames(t *testing.T) {
 	}))
 
 	var tail int64
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID: fmt.Sprintf("msg-%d", i+1), AgentID: "agent-1",
 			Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, Content: []byte("hi"),
@@ -544,7 +544,7 @@ func TestWatchEvents_AfterCursorWithZeroSeqReplaysLatest(t *testing.T) {
 	}))
 
 	var seqs []int64
-	for i := 0; i < 60; i++ {
+	for i := range 60 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:        fmt.Sprintf("msg-%d", i+1),
 			AgentID:   "agent-1",
@@ -603,7 +603,7 @@ func TestWatchEvents_ReplayShipsTodosSnapshot(t *testing.T) {
 		ID: "agent-1", WorkingDir: "/tmp",
 	}))
 	var seqs []int64
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:        fmt.Sprintf("msg-%d", i+1),
 			AgentID:   "agent-1",
@@ -662,7 +662,7 @@ func TestWatchEvents_CatchUpCompleteCarriesLatestSeq(t *testing.T) {
 		ID: "agent-1", WorkingDir: "/tmp",
 	}))
 	var seqs []int64
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		seq, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:        fmt.Sprintf("msg-%d", i+1),
 			AgentID:   "agent-1",

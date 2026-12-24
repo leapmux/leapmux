@@ -107,7 +107,7 @@ func TestFailedAutomaticApprovalDoesNotRepeatForAnotherPermission(t *testing.T) 
 	require.Eventually(t, a.backgroundWork.Idle, 30*time.Second, time.Millisecond)
 	data := readRecordedCopilotRequestLog(t, requestsPath)
 	count := 0
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		if bytes.Contains(line, []byte(`"method":"session.permissions.handlePendingPermissionRequest"`)) && bytes.Contains(line, []byte(`"requestId":"first"`)) {
 			count++
 		}
@@ -213,7 +213,7 @@ func TestNativeCopilotControlResponseDelivery(t *testing.T) {
 	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	for index, tc := range cases {
 		matched := false
-		for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
+		for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte{'\n'}) {
 			var request struct {
 				Method string                     `json:"method"`
 				Params map[string]json.RawMessage `json:"params"`
@@ -510,7 +510,7 @@ func TestAutoModeSwitchAnswerCallsTheMethod(t *testing.T) {
 	require.NoError(t, a.SendRawInput(sink.Answer(request.RequestID, resolution.Content)))
 	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	var calls []json.RawMessage
-	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
+	for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte{'\n'}) {
 		var request struct {
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
@@ -562,7 +562,7 @@ func testSamplingDecision(t *testing.T, decision, action string) {
 	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	var methods []string
 	var result map[string]json.RawMessage
-	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
+	for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte{'\n'}) {
 		var call struct {
 			Method string                     `json:"method"`
 			Params map[string]json.RawMessage `json:"params"`

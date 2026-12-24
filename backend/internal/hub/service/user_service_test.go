@@ -1371,7 +1371,7 @@ func TestRequestEmailChange_ConfigOn_PendingEmail(t *testing.T) {
 	assert.Equal(t, "old@example.com", user.Email)
 	assert.True(t, user.EmailVerified)
 	assert.Equal(t, "pending@example.com", user.PendingEmail)
-	assert.Equal(t, verifycode.Length, len(user.PendingEmailToken))
+	assert.Len(t, user.PendingEmailToken, verifycode.Length)
 	require.NotNil(t, user.PendingEmailExpiresAt)
 	assert.True(t, user.PendingEmailExpiresAt.After(time.Now()),
 		"expires_at should be in the future for a fresh code")
@@ -1397,7 +1397,7 @@ func TestVerifyEmail_Success(t *testing.T) {
 		PendingEmail:            "verified@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifyToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1443,7 +1443,7 @@ func TestVerifyEmail_AcceptsLowercaseInput(t *testing.T) {
 		PendingEmail:            "lowercase@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifyToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1484,7 +1484,7 @@ func TestVerifyEmail_ExpiredOrMismatchSurfacesIdentically(t *testing.T) {
 		PendingEmail:            "expired@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       expiredToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(-1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(-1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1506,7 +1506,7 @@ func TestVerifyEmail_ExpiredOrMismatchSurfacesIdentically(t *testing.T) {
 		PendingEmail:            "live@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       liveToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1533,7 +1533,7 @@ func TestVerifyEmail_PendingEmailEmpty(t *testing.T) {
 		PendingEmail:            "",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifyToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1556,7 +1556,7 @@ func TestVerifyEmail_RateLimitForceExpires(t *testing.T) {
 		PendingEmail:            "burned@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       live,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1565,7 +1565,7 @@ func TestVerifyEmail_RateLimitForceExpires(t *testing.T) {
 
 	// Five wrong attempts: each one should fail with NotFound but the
 	// row stays alive.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		bad := verifycode.Generate()
 		for bad == live {
 			bad = verifycode.Generate()
@@ -1680,7 +1680,7 @@ func TestResendVerificationEmail_RotatesCodeAndSends(t *testing.T) {
 		PendingEmail:            "u@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       originalCode,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(25 * time.Minute).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(25 * time.Minute).UTC()),
 		Now:                     time.Now().UTC(),
 	})
 	require.NoError(t, err)
@@ -1724,7 +1724,7 @@ func TestResendVerificationEmail_CooldownEnforced(t *testing.T) {
 		ID:                      env.userID,
 		PendingEmail:            "u@example.com",
 		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(now.Add(30 * time.Minute)),
+		PendingEmailExpiresAt:   new(now.Add(30 * time.Minute)),
 		PendingEmailUnblockedAt: now.Add(time.Minute),
 		Now:                     now,
 	})
@@ -1754,7 +1754,7 @@ func TestResendVerificationEmail_BurnedBudgetKeepsCooldown(t *testing.T) {
 		ID:                      env.userID,
 		PendingEmail:            "u@example.com",
 		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(now.Add(30 * time.Minute)),
+		PendingEmailExpiresAt:   new(now.Add(30 * time.Minute)),
 		PendingEmailUnblockedAt: now.Add(time.Minute),
 		Now:                     now,
 	})
@@ -1763,7 +1763,7 @@ func TestResendVerificationEmail_BurnedBudgetKeepsCooldown(t *testing.T) {
 
 	// Burn the whole wrong-guess budget; the 6th attempt force-expires the
 	// code in SQL (the expiry moves to now).
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		_, err = env.client.VerifyEmail(authedReq(ctx, &leapmuxv1.VerifyEmailRequest{
 			VerificationToken: verifycode.Generate(),
 		}, env.token))
@@ -1794,7 +1794,7 @@ func TestVerifyEmail_EmailTakenSinceRequest(t *testing.T) {
 		PendingEmail:            "contested@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifyToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1839,7 +1839,7 @@ func TestVerifyEmail_CrossUser_NoOracle(t *testing.T) {
 		PendingEmail:            "stolen@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       victimToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -1864,7 +1864,7 @@ func TestVerifyEmail_CrossUser_NoOracle(t *testing.T) {
 		PendingEmail:            "attacker@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       attackerOwnToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      attackerID,
 		Now:                     time.Now().UTC(),
 	})
@@ -2054,7 +2054,7 @@ func TestRequestEmailChange_RefusesAConcurrentActingSessionRevocation(t *testing
 	require.Error(t, err, "a revoked acting session must not move the recovery address")
 
 	// Nothing landed: not the address, and not a pending one.
-	users, err := env.store.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 10}})
+	users, err := env.store.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, users.Rows, 1)
 	assert.Empty(t, users.Rows[0].PendingEmail, "the pending address must not survive the refusal")
@@ -2338,12 +2338,10 @@ func TestUnlinkOAuthProvider_ConcurrentRequestsCannotStripEveryLoginMethod(t *te
 	}
 	results := make(chan result, 2)
 	for _, providerID := range []string{"gh-a", "gh-b"} {
-		calls.Add(1)
-		go func() {
-			defer calls.Done()
+		calls.Go(func() {
 			_, err := env.client.UnlinkOAuthProvider(authedReq(ctx, &leapmuxv1.UnlinkOAuthProviderRequest{ProviderId: providerID}, env.token))
 			results <- result{providerID: providerID, err: err}
-		}()
+		})
 	}
 	for range 2 {
 		select {
@@ -3011,7 +3009,7 @@ func TestUserService_DeletePasskey_WhenElevated(t *testing.T) {
 
 	_, err = env.store.PasskeyCredentials().GetByID(context.Background(), pkID)
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, store.ErrNotFound))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 }
 
 func TestUserService_DeletePasskey_PasswordlessAccountElevates(t *testing.T) {
@@ -3029,7 +3027,7 @@ func TestUserService_DeletePasskey_PasswordlessAccountElevates(t *testing.T) {
 
 	_, err = env.store.PasskeyCredentials().GetByID(context.Background(), pk2)
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, store.ErrNotFound))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	_, err = env.store.PasskeyCredentials().GetByID(context.Background(), pk1)
 	require.NoError(t, err)
@@ -3194,7 +3192,7 @@ func TestVerifyEmail_IncludesPasskeyCount(t *testing.T) {
 		PendingEmail:            "counted@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifyToken,
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(1 * time.Hour).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(1 * time.Hour).UTC()),
 		ID:                      env.userID,
 		Now:                     time.Now().UTC(),
 	})
@@ -3280,7 +3278,7 @@ func TestResendVerificationEmail_NextResendAvailableAt(t *testing.T) {
 		PendingEmail:            "u@example.com",
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(25 * time.Minute).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(25 * time.Minute).UTC()),
 		Now:                     time.Now().UTC(),
 	})
 	require.NoError(t, err)
@@ -3342,7 +3340,7 @@ func seedElapsedPendingEmail(t *testing.T, env *userTestEnv, address string) {
 		PendingEmail:            address,
 		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
 		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(25 * time.Minute).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(25 * time.Minute).UTC()),
 		Now:                     time.Now().UTC(),
 	})
 	require.NoError(t, err)
@@ -3363,7 +3361,7 @@ func TestResendVerificationEmail_FailedSendReportsFailureWindow(t *testing.T) {
 		ID:                      env.userID,
 		PendingEmail:            "u@example.com",
 		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(25 * time.Minute).UTC()),
+		PendingEmailExpiresAt:   new(time.Now().Add(25 * time.Minute).UTC()),
 		PendingEmailUnblockedAt: time.Now().UTC().Add(-5 * time.Minute).Add(time.Minute),
 		Now:                     time.Now().UTC().Add(-5 * time.Minute),
 	})

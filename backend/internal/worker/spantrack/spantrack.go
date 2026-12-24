@@ -154,7 +154,7 @@ func (t *SpanTracker) refillDeck() {
 	} else {
 		t.deck = t.deck[:spanPaletteSize]
 	}
-	for i := 0; i < spanPaletteSize; i++ {
+	for i := range spanPaletteSize {
 		t.deck[i] = i + 1
 	}
 	t.rng.Shuffle(len(t.deck), func(i, j int) {

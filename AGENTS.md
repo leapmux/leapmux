@@ -27,7 +27,7 @@ Never run two `task` pipelines concurrently — including across background comm
 
 ### Selective local lint
 
-Run lint and type-check targets only for affected components during development (`task lint-backend`, `task lint-frontend`, `task lint-proto`, `task lint-desktop`, `task lint-versions`, `task validate-json`), using file or package selectors where supported. Reuse checks that already cover the same source state, and let build or test targets run any lint checks they require.
+Run lint and type-check targets only for affected components during development (`task lint-backend`, `task lint-frontend`, `task lint-scripts`, `task lint-proto`, `task lint-desktop`, `task lint-versions`, `task validate-json`), using file or package selectors where supported. Reuse checks that already cover the same source state, and let build or test targets run any lint checks they require.
 
 Run full `task lint` before pushing or publishing. At other points, run it only when the user, an invoked skill, or the build tool explicitly requires it.
 

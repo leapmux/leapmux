@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -360,7 +360,7 @@ func TestSessionDurationStaysInsideTheDeclaredRange(t *testing.T) {
 	m := NewManager(nil, []Descriptor{KeySessionDurationSeconds})
 	s := m.buildSnapshotWith([]store.SettingRow{{
 		Key:   KeySessionDurationSeconds.Name(),
-		Value: ptrconv.Ptr(strconv.FormatInt(MaxSessionDurationSeconds, 10)),
+		Value: new(strconv.FormatInt(MaxSessionDurationSeconds, 10)),
 	}}, nil)
 	got := SessionDuration(s)
 	assert.Greater(t, got, time.Duration(0))
@@ -440,12 +440,12 @@ func TestBaseURLResolvesAWildcardBindToLoopback(t *testing.T) {
 	// public_url still wins outright, and secure_cookies still picks the
 	// scheme: the wildcard rule is the last resort, not a new first rung.
 	published := m.buildSnapshotWith([]store.SettingRow{{
-		Key: KeyPublicURL.Name(), Value: ptrconv.Ptr(`"https://hub.example.com"`),
+		Key: KeyPublicURL.Name(), Value: new(`"https://hub.example.com"`),
 	}}, nil)
 	assert.Equal(t, "https://hub.example.com", BaseURL(published, "0.0.0.0:4327"))
 
 	secure := m.buildSnapshotWith([]store.SettingRow{{
-		Key: KeySecureCookies.Name(), Value: ptrconv.Ptr("true"),
+		Key: KeySecureCookies.Name(), Value: new("true"),
 	}}, nil)
 	assert.Equal(t, "https://localhost:4327", BaseURL(secure, "0.0.0.0:4327"))
 }
@@ -505,7 +505,7 @@ func TestValidateExtraListenCapsTheCount(t *testing.T) {
 	}
 	require.NoError(t, validateExtraListen(ExtraListenValue{Addresses: atCap}), "the cap itself is allowed")
 
-	overCap := append(atCap, "127.0.0.1:9999")
+	overCap := append(slices.Clone(atCap), "127.0.0.1:9999")
 	err := validateExtraListen(ExtraListenValue{Addresses: overCap})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "at most")

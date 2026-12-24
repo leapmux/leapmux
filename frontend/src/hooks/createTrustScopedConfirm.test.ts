@@ -134,7 +134,7 @@ describe('createTrustScopedConfirm', () => {
 
   it('shows the fallback text for a failure that is not an error', async () => {
     const { confirm } = mount({
-      // eslint-disable-next-line prefer-promise-reject-errors -- the test needs a rejection reason that is not an Error
+      // oxlint-disable-next-line prefer-promise-reject-errors -- the test needs a rejection reason that is not an Error
       run: () => Promise.reject('offline'),
       errorFallback: 'Could not stop it.',
     })

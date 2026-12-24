@@ -105,10 +105,8 @@ func requireAnyScope(user *auth.UserInfo, scopes []leapmuxv1.Scope) error {
 	if len(scopes) == 1 {
 		return requireScopes(user, scopes[0])
 	}
-	for _, scope := range scopes {
-		if user.Scopes.Allows(scope) {
-			return nil
-		}
+	if slices.ContainsFunc(scopes, user.Scopes.Allows) {
+		return nil
 	}
 	return fmt.Errorf("%w: this credential lacks required scopes", auth.ErrHTTPForbidden)
 }

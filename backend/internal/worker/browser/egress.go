@@ -375,8 +375,7 @@ func (d *EgressDialer) Dial(ctx context.Context, host string, port uint16, pin E
 	var lastErr error
 	for _, addr := range addrs {
 		if err := d.policy().Check(host, addr); err != nil {
-			var refused *EgressRefusedError
-			if errors.As(err, &refused) {
+			if refused, ok := errors.AsType[*EgressRefusedError](err); ok {
 				reasons = append(reasons, refused.Reason)
 			}
 			continue

@@ -172,7 +172,7 @@ func TestHermesBug3PublishContextBroadcastsCostUSD(t *testing.T) {
 			"cost_usd":     0.25,
 		},
 	})
-	assert.Equal(t, ctxCountBefore, len(r.sink.SessionInfoValues(contracts.SessionInfoKeyContextUsage)), "unchanged context should not rebroadcast context_usage")
+	assert.Len(t, r.sink.SessionInfoValues(contracts.SessionInfoKeyContextUsage), ctxCountBefore, "unchanged context should not rebroadcast context_usage")
 	costVal, hasCost = r.sink.LastSessionInfoValue(contracts.SessionInfoKeyTotalCostUsd)
 	require.True(t, hasCost)
 	assert.InDelta(t, 0.25, costVal, 1e-9, "cost_usd update must broadcast even when context_used is unchanged")
@@ -191,7 +191,7 @@ func TestHermesBug3PublishContextBroadcastsCostUSD(t *testing.T) {
 	costCountBefore := len(r.sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd))
 	r.emit("session.usage", "a1", object{"usage": object{"cost_usd": 0.37}})
 	r.emit("session.usage", "a1", object{"usage": object{"cost_usd": -0.5}})
-	assert.Equal(t, costCountBefore, len(r.sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd)))
+	assert.Len(t, r.sink.SessionInfoValues(contracts.SessionInfoKeyTotalCostUsd), costCountBefore)
 }
 
 // scanHistory reads the usage history of one profile, and returns the records
@@ -257,12 +257,12 @@ func TestEveryTurnGrowsTheUsageRowOfTheSession(t *testing.T) {
 		assert.True(t, record.UpdateIfHigher, "the record holds the total of the row, so it must replace the former total")
 		assert.Equal(t, workDir, record.WorkingDir)
 		assert.Equal(t, time.Unix(1700000100, 0).UTC(), record.OccurredAt)
-		assert.EqualValues(t, 900+100*turn, record.UncachedInputTokens)
-		assert.EqualValues(t, 220+30*turn, record.NonReasoningOutputTokens)
-		assert.EqualValues(t, 110+25*turn, record.CacheReadTokens)
-		assert.EqualValues(t, 10+5*turn, record.CacheWriteTokens)
-		assert.EqualValues(t, 35+10*turn, record.ReasoningTokens)
-		assert.EqualValues(t, 35_000+10_000*turn, record.CostUSDMicros)
+		assert.Equal(t, 900+100*turn, record.UncachedInputTokens)
+		assert.Equal(t, 220+30*turn, record.NonReasoningOutputTokens)
+		assert.Equal(t, 110+25*turn, record.CacheReadTokens)
+		assert.Equal(t, 10+5*turn, record.CacheWriteTokens)
+		assert.Equal(t, 35+10*turn, record.ReasoningTokens)
+		assert.Equal(t, 35_000+10_000*turn, record.CostUSDMicros)
 		assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_PROVIDER_REPORTED, record.CostSource)
 	}
 
@@ -436,10 +436,10 @@ func TestHermesFallbackDeltaTrackerWhenStateDBAbsentAndSessionReset(t *testing.T
 	records := r.sink.UsageRecords()
 	require.Len(t, records, 3)
 	for i, tc := range turns {
-		assert.EqualValues(t, tc.wantIn, records[i].UncachedInputTokens, "turn %d input delta", i+1)
-		assert.EqualValues(t, tc.wantOut, records[i].NonReasoningOutputTokens, "turn %d output delta", i+1)
-		assert.EqualValues(t, tc.wantCacheRead, records[i].CacheReadTokens, "turn %d cache_read delta", i+1)
-		assert.EqualValues(t, tc.wantCostMicros, records[i].CostUSDMicros, "turn %d cost delta", i+1)
+		assert.Equal(t, tc.wantIn, records[i].UncachedInputTokens, "turn %d input delta", i+1)
+		assert.Equal(t, tc.wantOut, records[i].NonReasoningOutputTokens, "turn %d output delta", i+1)
+		assert.Equal(t, tc.wantCacheRead, records[i].CacheReadTokens, "turn %d cache_read delta", i+1)
+		assert.Equal(t, tc.wantCostMicros, records[i].CostUSDMicros, "turn %d cost delta", i+1)
 		assert.Equal(t, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_PROVIDER_REPORTED, records[i].CostSource)
 	}
 

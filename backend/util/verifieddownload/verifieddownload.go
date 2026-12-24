@@ -446,7 +446,7 @@ func validatorOf(resp *http.Response) string {
 // does not retry it.
 func HTTPSOnlyClient(client *http.Client) *http.Client {
 	if client == nil {
-		client = http.DefaultClient
+		client = http.DefaultClient //nolint:forbidigo // The context of Fetch sets the limit, and the clone below protects the shared client.
 	}
 	clone := *client
 	previous := client.CheckRedirect

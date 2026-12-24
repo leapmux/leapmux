@@ -1,7 +1,7 @@
-import { writeFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { AgentSession, ExtensionRunner } from '@oh-my-pi/pi-coding-agent'
+import { writeFileSync } from 'node:fs'
 import { Agent } from '@oh-my-pi/pi-agent-core'
+import { AgentSession, ExtensionRunner } from '@oh-my-pi/pi-coding-agent'
 
 const bridge = Symbol.for('leapmux.ohmypi.steerIdentity')
 
@@ -71,7 +71,8 @@ function installIdentityBridge() {
         if (Array.isArray(messages)) {
           for (const message of messages)
             tagUserMessage(message, owner)
-        } else {
+        }
+        else {
           tagUserMessage(messages, owner)
         }
         return options.onPromptQueued?.call(this, messages, ...queueRest)

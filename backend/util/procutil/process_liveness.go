@@ -50,11 +50,11 @@ func (info LiveProcessInfo) SameProcess(expectedStartToken int64) bool {
 // Unrecognized or truncated payloads return Alive: true conservatively without
 // a start token.
 func parseLinuxLiveProcessStat(data []byte) LiveProcessInfo {
-	end := bytes.LastIndexByte(data, ')')
-	if end < 0 {
+	_, after, ok := bytes.CutLast(data, []byte{')'})
+	if !ok {
 		return LiveProcessInfo{Alive: true}
 	}
-	fields := bytes.Fields(data[end+1:])
+	fields := bytes.Fields(after)
 	if len(fields) == 0 || len(fields[0]) == 0 {
 		return LiveProcessInfo{Alive: true}
 	}

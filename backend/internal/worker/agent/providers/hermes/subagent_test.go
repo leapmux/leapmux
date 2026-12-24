@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,9 +16,7 @@ import (
 // child is the payload of an event of one delegated child.
 func child(id, goal string, values object) object {
 	payload := object{"goal": goal, "task_count": 1, "subagent_id": "sa-" + id, "child_session_id": id, "delegation_id": "deleg-1"}
-	for name, value := range values {
-		payload[name] = value
-	}
+	maps.Copy(payload, values)
 	return payload
 }
 

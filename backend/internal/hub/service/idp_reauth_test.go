@@ -67,8 +67,8 @@ func completeCallback(t *testing.T, server *httptest.Server, providerID, state s
 func countSessions(t *testing.T, st store.Store, userID string) int {
 	t.Helper()
 	page, err := st.Sessions().ListByUserID(context.Background(), store.ListUserSessionsParams{
-		UserID:     userid.MustNew(userID),
-		PageParams: store.PageParams{Limit: 100},
+		UserID: userid.MustNew(userID),
+		Limit:  100,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	return len(page.Rows)

@@ -5,7 +5,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/settings"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 // The captcha domain's hub_settings keys. The old captcha_config table's
@@ -104,17 +103,17 @@ var (
 			Fields: []settings.Field{
 				{Name: "algorithm", Label: "Algorithm", Kind: settings.FieldEnum, EnumValues: altchaAlgorithmEnumValues},
 				{Name: "cost", Label: "Cost", Kind: settings.FieldInt, Unit: "count",
-					Min: ptrconv.Ptr[int64](MinAltchaCost), Max: ptrconv.Ptr[int64](MaxAltchaCost)},
+					Min: new(int64(MinAltchaCost)), Max: new(int64(MaxAltchaCost))},
 				{Name: "memory_cost", Label: "Memory cost", Kind: settings.FieldInt, Unit: "count",
-					Min:       ptrconv.Ptr[int64](MinAltchaMemoryCost),
-					Max:       ptrconv.Ptr[int64](MaxAltchaMemoryCost),
+					Min:       new(int64(MinAltchaMemoryCost)),
+					Max:       new(int64(MaxAltchaMemoryCost)),
 					DependsOn: &settings.FieldCondition{Field: "algorithm", In: []string{"SCRYPT", "ARGON2ID"}}},
 				{Name: "parallelism", Label: "Parallelism", Kind: settings.FieldInt, Unit: "count",
-					Min:       ptrconv.Ptr[int64](MinAltchaParallelism),
-					Max:       ptrconv.Ptr[int64](MaxAltchaParallelism),
+					Min:       new(int64(MinAltchaParallelism)),
+					Max:       new(int64(MaxAltchaParallelism)),
 					DependsOn: &settings.FieldCondition{Field: "algorithm", In: []string{"SCRYPT", "ARGON2ID"}}},
 				{Name: "challenge_expiry_seconds", Label: "Challenge expiry", Kind: settings.FieldInt,
-					Min: ptrconv.Ptr[int64](60), Max: ptrconv.Ptr[int64](86400), Unit: "seconds"},
+					Min: new(int64(60)), Max: new(int64(86400)), Unit: "seconds"},
 				{Name: "hmac_key", Label: "Signing key", Kind: settings.FieldBytes, Secret: true},
 			},
 		})
@@ -138,7 +137,7 @@ var (
 			Fields: []settings.Field{
 				{Name: "site_key", Label: "Site key", Kind: settings.FieldString},
 				{Name: "min_score", Label: "Minimum score", Kind: settings.FieldFloat,
-					MinF: ptrconv.Ptr(minRecaptchaScore), MaxF: ptrconv.Ptr(1.0), Unit: "score",
+					MinF: new(minRecaptchaScore), MaxF: new(1.0), Unit: "score",
 					Help: "Tokens score below this are rejected; must be greater than 0 and at most 1."},
 				{Name: "secret_key", Label: "API secret", Kind: settings.FieldString, Secret: true},
 			},

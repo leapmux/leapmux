@@ -1,9 +1,10 @@
+import { spawnSync } from 'node:child_process'
 // Real-tool snapshot tests. They run tiny Go and Rust builds against local
 // fixture dependencies, drive a full snapshot round trip, and prove reuse
 // through the tools' own records: a build that runs offline, a `-x` build
 // log without a dependency compile command, and Cargo's fresh compiler
 // artifacts with preserved source timestamps. No external registry download happens.
-import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -161,7 +162,6 @@ function writeSysCrateSources(stage) {
 // .crate, its index record, and the registry config. COPYFILE_DISABLE
 // keeps macOS tar from adding AppleDouble entries that cargo rejects.
 function buildLocalRegistry(repoDir, stage, name, version) {
-  const { createHash } = require('node:crypto')
   const registryDir = join(repoDir, 'fixture-registry')
   const indexDir = join(registryDir, 'index', name.slice(0, 2), name.slice(2, 4))
   mkdirSync(indexDir, { recursive: true })

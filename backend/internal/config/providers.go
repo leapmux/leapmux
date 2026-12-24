@@ -11,7 +11,7 @@ import (
 	"github.com/knadh/koanf/v2"
 )
 
-func confmapProvider(m map[string]interface{}) koanf.Provider {
+func confmapProvider(m map[string]any) koanf.Provider {
 	return confmap.Provider(m, Delim)
 }
 

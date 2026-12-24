@@ -390,7 +390,7 @@ func TestGrokReportsCompactionInTheTranscript(t *testing.T) {
 	}
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyCompaction)
 	require.Len(t, values, 5)
-	assert.Equal(t, map[string]interface{}{contracts.CompactionFieldTrigger: "auto"}, values[0])
+	assert.Equal(t, map[string]any{contracts.CompactionFieldTrigger: "auto"}, values[0])
 	for _, value := range values[1:] {
 		assert.Nil(t, value)
 	}
@@ -459,9 +459,7 @@ func TestGrokConcurrentPromptsStayLeapMuxsOwn(t *testing.T) {
 	ids := make(chan string, senders*perSender)
 	var wg sync.WaitGroup
 	for range senders {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range perSender {
 				params := map[string]any{"sessionId": grokTestSession}
 				a.adjustPromptParams(params)
@@ -469,7 +467,7 @@ func TestGrokConcurrentPromptsStayLeapMuxsOwn(t *testing.T) {
 				id, _ := meta[grokPromptIDKey].(string)
 				ids <- id
 			}
-		}()
+		})
 	}
 	go func() {
 		wg.Wait()

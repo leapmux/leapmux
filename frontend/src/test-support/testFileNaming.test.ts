@@ -117,6 +117,18 @@ describe('test file naming', () => {
     ).toContain('testMatch: \'**/*.spec.ts\'')
   })
 
+  it('gives no two files one name with the extensions .ts and .tsx', () => {
+    // TypeScript takes the `.ts` file of such a pair and drops the `.tsx` file from the
+    // project without a message. Then `tsc` reports no error in it, and the type-aware lint
+    // sees `any` for each of its imports. Vitest still runs it, so nothing else shows.
+    const pairs = ['src', 'scripts', 'tests/e2e']
+      .flatMap(directory => collectFiles(join(frontendRoot, directory), { matches: name => name.endsWith('.tsx') }))
+      .filter(file => existsSync(file.replace(/\.tsx$/, '.ts')))
+      .map(file => posixRelative(frontendRoot, file))
+
+    expect(pairs, 'Rename one file of each pair. A test of the rendering ends with `Rendering.test.tsx`.').toEqual([])
+  })
+
   /**
    * Every `NODE_TEST_FILES` entry identifies a file that exists.
    *

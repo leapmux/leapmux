@@ -253,7 +253,7 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 			case agent.NotificationKindCompactionBoundary:
 				applyCompactionBoundary(i, raw, class.CompletedCompaction())
 			case agent.NotificationKindProviderScoped:
-				providerEntries[class.Key()] = reductionRaw{indexedRaw: indexedRaw{idx: i, raw: raw, kind: class.Kind()}, providerKey: class.Key()}
+				providerEntries[class.Key()] = reductionRaw{idx: i, raw: raw, kind: class.Kind(), providerKey: class.Key()}
 			default:
 				keepAll = append(keepAll, indexedRaw{idx: i, raw: raw, agentError: class.AgentError()})
 			}
@@ -287,7 +287,7 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 			if err != nil {
 				return notificationReductionResult{}, err
 			}
-			entries = append(entries, reductionRaw{indexedRaw: indexedRaw{idx: settings.idx, raw: data}})
+			entries = append(entries, reductionRaw{idx: settings.idx, raw: data})
 		}
 	}
 

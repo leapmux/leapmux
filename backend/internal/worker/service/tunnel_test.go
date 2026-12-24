@@ -811,7 +811,7 @@ func TestTunnelStopDoesNotDeadlockVsSweep(t *testing.T) {
 // through closeAndRemove (re-entering m.mu) hangs here.
 func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 	t.Parallel()
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		manager := newTunnelManager()
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
@@ -1676,8 +1676,9 @@ func TestTunnelConcurrentConnections(t *testing.T) {
 	const numConns = 10
 	var wg sync.WaitGroup
 	connIDs := make([]string, numConns)
+	writers := make([]*testResponseWriter, numConns)
 
-	for i := 0; i < numConns; i++ {
+	for i := range numConns {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -1688,11 +1689,14 @@ func TestTunnelConcurrentConnections(t *testing.T) {
 				TargetPort: port,
 			}, w)
 
-			requireTunnelOpened(t, w)
+			writers[idx] = w
 			connIDs[idx] = fmt.Sprintf("concurrent-%d", idx)
 		}(i)
 	}
 	wg.Wait()
+	for _, w := range writers {
+		requireTunnelOpened(t, w)
+	}
 
 	// All conn_ids should be unique.
 	idSet := make(map[string]bool)
@@ -1821,7 +1825,7 @@ func TestTunnelLargeDataTransfer(t *testing.T) {
 	reader := tunnelEchoReader{dispatcher: d, connectionID: connID, stream: w}
 	var received []byte
 	testutil.AssertEventually(t, func() bool { received = reader.read(t); return len(received) >= totalSize }, "expected all echoed data via stream")
-	assert.Equal(t, totalSize, len(received), "expected all data echoed back")
+	assert.Len(t, received, totalSize, "expected all data echoed back")
 
 	w3 := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceCloseTunnelConnProcedure, &leapmuxv1.CloseTunnelConnRequest{ConnId: connID}, w3)
@@ -1835,7 +1839,7 @@ func TestTunnelMultipleSequentialConnections(t *testing.T) {
 
 	_, d, _ := tunnelTestSetup(t)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
 			ConnId:     fmt.Sprintf("sequential-%d", i),
@@ -1996,7 +2000,7 @@ func TestTunnelConnAddReadCredit_ClampsToWindow(t *testing.T) {
 	require.Equal(t, tunnelflow.InitialReadWindow, tc.credit.Available())
 
 	// Drain the whole seeded window.
-	for i := 0; i < tunnelflow.InitialReadWindow; i++ {
+	for range tunnelflow.InitialReadWindow {
 		require.NoError(t, tc.credit.Acquire(context.Background()))
 	}
 	require.Equal(t, 0, tc.credit.Available())
@@ -2258,7 +2262,7 @@ func TestTunnelReadLoopCapsSendsAtReadWindow(t *testing.T) {
 		return len(w.streamsSnapshot()) == int(tunnelflow.InitialReadWindow)
 	}, "read loop should send the full initial window")
 	time.Sleep(50 * time.Millisecond) // give it a chance to (wrongly) send more
-	assert.Equal(t, int(tunnelflow.InitialReadWindow), len(w.streamsSnapshot()),
+	assert.Len(t, w.streamsSnapshot(), int(tunnelflow.InitialReadWindow),
 		"read loop must not send past the window without a credit grant")
 
 	// Granting credit lets exactly the remaining frames flow.

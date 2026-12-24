@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -76,9 +77,7 @@ func (state *sessionState) logItemTargets(record nativeRecord) map[string]*itemS
 	index := state.ensureNativeItemIndex()
 	items := make(map[string]*itemState)
 	addOrigin := func(position nativePosition) {
-		for id, item := range index.origins[nativeOriginIdentity{stream: record.Stream, position: position}] {
-			items[id] = item
-		}
+		maps.Copy(items, index.origins[nativeOriginIdentity{stream: record.Stream, position: position}])
 	}
 	addOrigin(nativePosition{ID: record.ID, Sequence: record.Sequence})
 	if record.Payload.Event.Kind == contracts.MuseLogEventToolResultBatchCommitted {
@@ -278,9 +277,7 @@ func (a *Agent) enrichToolGroup(state *sessionState, item *itemState, previous i
 	index := state.ensureNativeItemIndex()
 	for _, params := range []itemParams{item.params, previous} {
 		if key, valid := nativeIdentity(params); valid {
-			for id, candidate := range index.identities[key] {
-				items[id] = candidate
-			}
+			maps.Copy(items, index.identities[key])
 		}
 	}
 	observations := state.freezeToolObservations(items)

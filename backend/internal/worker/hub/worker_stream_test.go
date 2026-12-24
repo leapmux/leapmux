@@ -58,7 +58,7 @@ func TestDialWorkerStream_ReportsARefusedUpgrade(t *testing.T) {
 			assert.Equal(t, status, refused.StatusCode)
 			assert.ErrorContains(t, err, "refusal detail")
 			assert.NotContains(t, err.Error(), "second line")
-			assert.NotNil(t, errors.Unwrap(refused))
+			assert.Error(t, errors.Unwrap(refused))
 		})
 	}
 }

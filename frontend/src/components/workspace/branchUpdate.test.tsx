@@ -1,5 +1,5 @@
 /// <reference types="vitest/globals" />
-/* eslint-disable solid/reactivity -- tests intentionally read memo values outside JSX */
+/* oxlint-disable solid/reactivity -- tests intentionally read memo values outside JSX */
 import type { Tab } from '~/stores/tab.types'
 import { createMemo, createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'

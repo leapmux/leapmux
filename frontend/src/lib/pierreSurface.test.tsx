@@ -128,10 +128,10 @@ describe('pierreSurface', () => {
       variant: { id: 'default-dark', polarity: 'dark' },
     })
     expect(setThemeTypeSpy).toHaveBeenCalledWith('dark')
-    expect(onPostRender.mock.calls.length).toBe(rendersBeforeFlip)
+    expect(onPostRender).toHaveBeenCalledTimes(rendersBeforeFlip)
 
     dispose()
-    expect(onPostRender.mock.calls.length).toBe(rendersBeforeFlip)
+    expect(onPostRender).toHaveBeenCalledTimes(rendersBeforeFlip)
     expect(onPostRender.mock.calls.some(([, , phase]) => phase === 'unmount')).toBe(false)
   })
 

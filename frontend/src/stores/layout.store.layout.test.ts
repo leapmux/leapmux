@@ -29,7 +29,7 @@ describe('createLayoutStore (projection-driven)', () => {
       expect(store.state.root.id).toBe('root-leaf')
       if (store.state.root.type === 'split') {
         expect(store.state.root.direction).toBe('horizontal')
-        expect(store.state.root.children.length).toBe(2)
+        expect(store.state.root.children).toHaveLength(2)
         expect(store.state.root.children[1]?.id).toBe(childB)
       }
     }, { rootTileId: 'root-leaf' })
@@ -48,7 +48,7 @@ describe('createLayoutStore (projection-driven)', () => {
       if (store.state.root.type === 'grid') {
         expect(store.state.root.rows).toBe(2)
         expect(store.state.root.cols).toBe(3)
-        expect(store.state.root.cells.length).toBe(6)
+        expect(store.state.root.cells).toHaveLength(6)
       }
     }, { rootTileId: 'root-leaf' })
   })
@@ -256,7 +256,7 @@ describe('cross-workspace accessors', () => {
           store.splitTile('root-leaf', 'horizontal')
           const after = store.tileOrderFor('ws-test')
           expect(after).not.toBe(before)
-          expect(after.length, 'the split produced two leaves').toBe(2)
+          expect(after, 'the split produced two leaves').toHaveLength(2)
           dispose()
         })
       }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })

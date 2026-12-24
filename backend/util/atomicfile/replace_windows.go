@@ -83,8 +83,7 @@ func destInfoCannotReplace(info os.FileInfo, err error) bool {
 }
 
 func isSharingConflict(err error) bool {
-	var link *os.LinkError
-	if errors.As(err, &link) {
+	if link, ok := errors.AsType[*os.LinkError](err); ok {
 		err = link.Err
 	}
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) ||

@@ -149,7 +149,9 @@ const sshPreDispatchCodes: ReadonlySet<number> = new Set([
   Code.FailedPrecondition,
 ])
 
-class WorkerKeyReviewRequired extends Error {
+class WorkerKeyReviewRequiredError extends Error {
+  override readonly name = 'WorkerKeyReviewRequiredError'
+
   constructor(readonly workerId: string) {
     super(noKey)
   }
@@ -364,7 +366,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     catch (error) {
       if (isKeyPinRejectedError(error))
-        throw new WorkerKeyReviewRequired(id)
+        throw new WorkerKeyReviewRequiredError(id)
       throw error
     }
   }
@@ -374,7 +376,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       throw new Error(changed)
     const pin = expected ?? await readWorkerKeyPin(id, { accountId: scope.storageAccount, signal })
     if (!pin.pin)
-      throw new WorkerKeyReviewRequired(id)
+      throw new WorkerKeyReviewRequiredError(id)
     let channel: AbortSignal | undefined
     const info = await checkWorkerKey(id, () => workerSystem.getWorkerSystemInfo(id, {}, {
       signal,
@@ -530,7 +532,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
           id,
           scope,
           reason: reasonFor(error),
-          ...(error instanceof WorkerKeyReviewRequired
+          ...(error instanceof WorkerKeyReviewRequiredError
             ? { keyWorkerId: error.workerId }
             : {}),
         })
@@ -613,7 +615,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
   function reject(s: Selection, error: unknown) {
     clearTimeout(s.timer)
     void discard(s)
-    if (error instanceof WorkerKeyReviewRequired) {
+    if (error instanceof WorkerKeyReviewRequiredError) {
       s.keyWorkerId = error.workerId
       publish(s, 'worker-key', noKey)
     }

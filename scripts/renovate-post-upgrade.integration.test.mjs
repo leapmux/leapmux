@@ -58,7 +58,7 @@ function proxyFixture(modules) {
       input: options.input,
       env: {
         ...env,
-        ...(options.env ?? {}),
+        ...options.env,
         GOFLAGS: `-modcacherw ${options.env?.GOFLAGS ?? ''}`,
       },
     })

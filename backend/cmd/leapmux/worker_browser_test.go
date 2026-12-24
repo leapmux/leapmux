@@ -680,7 +680,7 @@ func TestLinkExecutableFailsUnderARegularFile(t *testing.T) {
 	err := linkExecutable(filepath.Join(t.TempDir(), "chrome"), filepath.Join(file, "leapmux-browser"))
 	require.Error(t, err)
 	var cliErr *cli.Error
-	assert.False(t, errors.As(err, &cliErr), "a path that cannot hold a link is no conflict with an existing file: %v", err)
+	assert.NotErrorAs(t, err, &cliErr, "a path that cannot hold a link is no conflict with an existing file: %v", err)
 	content, readErr := os.ReadFile(file)
 	require.NoError(t, readErr)
 	assert.Equal(t, "kept", string(content))

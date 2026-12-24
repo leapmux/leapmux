@@ -59,8 +59,6 @@ func answerPi(t *testing.T, payload map[string]any, source map[string]any, decis
 	})
 }
 
-func piStringPointer(value string) *string { return &value }
-
 // piAskSource is the start frame of an ask_user_question call.
 func piAskSource(questions ...any) map[string]any {
 	return map[string]any{
@@ -187,8 +185,8 @@ func TestReadControlRequest_ASourceBackedSelectStatesEachOptionApartFromItsLine(
 	agenttest.RequireProto(t, &leapmuxv1.QuestionPrompt{Questions: []*leapmuxv1.ControlQuestion{{
 		Id: "dialog", Question: "Choose",
 		Options: []*leapmuxv1.QuestionOption{
-			{Label: "A", Description: "First", Preview: "A preview", Value: piStringPointer("1. A — First")},
-			{Label: "B", Description: "Second", Value: piStringPointer("2. B — Second")},
+			{Label: "A", Description: "First", Preview: "A preview", Value: new("1. A — First")},
+			{Label: "B", Description: "Second", Value: new("2. B — Second")},
 		},
 	}}}, got.GetQuestion())
 }
@@ -233,8 +231,8 @@ func TestReadControlRequest_ASourceBackedMultipleChoiceTakesTheOptionNumbers(t *
 	agenttest.RequireProto(t, &leapmuxv1.QuestionPrompt{Questions: []*leapmuxv1.ControlQuestion{{
 		Id: "dialog", Question: "Choose", MultiSelect: true, AllowEmpty: true,
 		Options: []*leapmuxv1.QuestionOption{
-			{Label: "A", Description: "first", Preview: "A preview", Value: piStringPointer("1")},
-			{Label: "B", Description: "second", Preview: "B preview", Value: piStringPointer("2")},
+			{Label: "A", Description: "first", Preview: "A preview", Value: new("1")},
+			{Label: "B", Description: "second", Preview: "B preview", Value: new("2")},
 		},
 	}}}, got.GetQuestion())
 }

@@ -38,6 +38,7 @@ import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { buildNoticeLabels, formatBuildLabel, workerBuildNotice } from '~/lib/buildComparison'
 import { formatErrorMessage } from '~/lib/errors'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { formatHostPort } from '~/lib/ipAddress'
 import {
   deriveSshGatewayWorkers,
@@ -302,7 +303,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
         onDblClick={e => e.stopPropagation()}
         onInput={e => setRenameValue(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.isComposing || e.keyCode === 229)
+          if (isImeKeyEvent(e))
             return
           if (e.key === 'Enter') {
             e.preventDefault()

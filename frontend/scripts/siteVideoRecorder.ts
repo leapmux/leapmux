@@ -1233,7 +1233,7 @@ export class SiteVideoRecorder {
     const png = await this.page.screenshot({ type: 'png' })
     const tMs = this.nowMs()
     const run = this.recordPngAsync(png, tMs)
-    const tracked = run.catch((error) => {
+    const tracked = run.catch((error: unknown) => {
       this.writeError ??= error
     })
     this.inFlightWrites.add(tracked)
@@ -1313,7 +1313,7 @@ export class SiteVideoRecorder {
   async highlightLocator(locator: Locator, options: { holdMs?: number, padding?: number } = {}): Promise<void> {
     const box = await locator.boundingBox()
     if (!box || box.width <= 0 || box.height <= 0)
-      throw new Error(`Cannot highlight a locator with no visible box: ${locator}`)
+      throw new Error(`Cannot highlight a locator with no visible box: ${locator.toString()}`)
     await this.highlightRect(box, options)
   }
 
@@ -1413,7 +1413,7 @@ export class SiteVideoRecorder {
     await this.shortenWait(650, () => locator.scrollIntoViewIfNeeded())
     const box = await locator.boundingBox()
     if (!box || box.width <= 0 || box.height <= 0)
-      throw new Error(`Cannot glide to a locator with no visible box: ${locator}`)
+      throw new Error(`Cannot glide to a locator with no visible box: ${locator.toString()}`)
     await this.movePointer(box.x + box.width / 2, box.y + box.height / 2, 14, durationMs)
   }
 
@@ -1444,7 +1444,7 @@ export class SiteVideoRecorder {
       && this.pointerX >= box.x && this.pointerX <= box.x + box.width
       && this.pointerY >= box.y && this.pointerY <= box.y + box.height
     if (!inside)
-      throw new Error(`The pointer at (${Math.round(this.pointerX)}, ${Math.round(this.pointerY)}) does not rest on ${locator}.`)
+      throw new Error(`The pointer at (${Math.round(this.pointerX)}, ${Math.round(this.pointerY)}) does not rest on ${locator.toString()}.`)
     await this.wait(DEFAULT_PRE_CLICK_PAUSE_MS)
     await this.page.mouse.click(this.pointerX, this.pointerY)
   }

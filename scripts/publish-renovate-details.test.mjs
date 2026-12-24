@@ -26,7 +26,7 @@ function record() {
 // GitHub stores each C0 control character except tab, line feed, and carriage return,
 // and DEL, in caret notation: it stored the ESC of a terminal color code as "^[".
 function githubStored(text) {
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   return text.replace(/[\x00-\x08\v\f\x0E-\x1F\x7F]/g, character => character === '\x7F'
     ? '^?'
     : `^${String.fromCharCode(character.charCodeAt(0) + 64)}`)

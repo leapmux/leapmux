@@ -62,9 +62,7 @@ func (a *Agent) observeNativeShellMetadataLocked(run *openCodeRun, tool *openCod
 		a.shellReaders = make(map[openCodeShellKey]*openCodeShellReader)
 	}
 	a.shellReaders[key] = reader
-	a.shellWorkers.Add(1)
-	go func() {
-		defer a.shellWorkers.Done()
+	a.shellWorkers.Go(func() {
 		defer func() {
 			cancel()
 			a.shellMu.Lock()
@@ -74,7 +72,7 @@ func (a *Agent) observeNativeShellMetadataLocked(run *openCodeRun, tool *openCod
 			a.shellMu.Unlock()
 		}()
 		a.readNativeShellOutput(ctx, run, tool, reader)
-	}()
+	})
 	return nil
 }
 

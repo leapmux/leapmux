@@ -270,7 +270,7 @@ func TestUncachedChildCleanupPreservesAReplacementDuringExternalPreparation(t *t
 	queued := make(chan struct{})
 	var queuedOnce sync.Once
 	publish := child.progress.publish
-	child.progress.publish = func(info map[string]interface{}) {
+	child.progress.publish = func(info map[string]any) {
 		publish(info)
 		if thinking, valid := info[contracts.SessionInfoKeyThinkingTokens].(int64); valid && thinking == 23 {
 			queuedOnce.Do(func() { close(queued) })
@@ -549,7 +549,7 @@ func TestChildRetirementWatcherPreservesReplacementProgressOnTheWire(t *testing.
 			var queuedOnce sync.Once
 			publish := replacement.progress.publish
 			// Set the callback before this publisher receives its first progress report.
-			replacement.progress.publish = func(info map[string]interface{}) {
+			replacement.progress.publish = func(info map[string]any) {
 				publish(info)
 				queuedOnce.Do(func() { close(queued) })
 			}

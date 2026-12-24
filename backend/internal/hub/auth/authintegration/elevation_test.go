@@ -1,7 +1,6 @@
 package authintegration_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -14,8 +13,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-func ptrTime(t time.Time) *time.Time { return &t }
-
 // TestNewElevation_AnAbsentDeadlineIsNeverElevated checks that either missing
 // column produces no elevation. All three schemas also require the complete
 // pair. The constructor retains its read guard because TiDB can leave CHECK
@@ -25,17 +22,17 @@ func TestNewElevation_AnAbsentDeadlineIsNeverElevated(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	assert.True(t, auth.NewElevation(ptrTime(now), nil).IsZero())
-	assert.False(t, auth.NewElevation(ptrTime(now), ptrTime(now.Add(time.Hour))).IsZero())
+	assert.True(t, auth.NewElevation(new(now), nil).IsZero())
+	assert.False(t, auth.NewElevation(new(now), new(now.Add(time.Hour))).IsZero())
 
 	// Both halves, or nothing. The schema's CHECK enforces the write when
 	// enabled. TiDB can leave enforcement disabled, and the Hub logs failed
 	// attempts to enable it without refusing startup. Admission must still
 	// reject a lone deadline whose factor was never proven.
-	assert.True(t, auth.NewElevation(nil, ptrTime(now.Add(time.Hour))).IsZero(),
+	assert.True(t, auth.NewElevation(nil, new(now.Add(time.Hour))).IsZero(),
 		"a deadline with no anchor is not an elevation")
 	assert.True(t, auth.NewElevation(nil, nil).IsZero())
-	assert.False(t, auth.NewElevation(nil, ptrTime(now.Add(time.Hour))).IsCurrent(now),
+	assert.False(t, auth.NewElevation(nil, new(now.Add(time.Hour))).IsCurrent(now),
 		"and it admits nothing")
 }
 
@@ -48,7 +45,7 @@ func TestElevation_IsCurrentUsesAnExclusiveUpperLimit(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	e := auth.NewElevation(ptrTime(now), ptrTime(now))
+	e := auth.NewElevation(new(now), new(now))
 
 	assert.True(t, e.IsCurrent(now.Add(-time.Nanosecond)))
 	assert.False(t, e.IsCurrent(now), "the deadline instant itself is not current")
@@ -65,12 +62,12 @@ func TestElevation_DeadlineHidesALapsedWindow(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	live := auth.NewElevation(ptrTime(now), ptrTime(now.Add(time.Hour)))
+	live := auth.NewElevation(new(now), new(now.Add(time.Hour)))
 	until, ok := live.Deadline(now)
 	assert.True(t, ok)
 	assert.Equal(t, now.Add(time.Hour), until)
 
-	lapsed := auth.NewElevation(ptrTime(now), ptrTime(now.Add(-time.Hour)))
+	lapsed := auth.NewElevation(new(now), new(now.Add(-time.Hour)))
 	until, ok = lapsed.Deadline(now)
 	assert.False(t, ok)
 	assert.True(t, until.IsZero())
@@ -85,7 +82,7 @@ func TestUserInfo_ElevatedRequiresAnElevatableCredential(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	elevation := auth.NewElevation(ptrTime(now), ptrTime(now.Add(time.Hour)))
+	elevation := auth.NewElevation(new(now), new(now.Add(time.Hour)))
 
 	var nilInfo *auth.UserInfo
 	assert.False(t, nilInfo.Elevated(now), "an unauthenticated request is never elevated")
@@ -171,7 +168,7 @@ func TestRequireElevationForDurableAuthority_CredentialClasses(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	live := auth.NewElevation(ptrTime(now), ptrTime(now.Add(auth.ElevationWindow)))
+	live := auth.NewElevation(new(now), new(now.Add(auth.ElevationWindow)))
 	uid := userid.MustNew("usr_admin")
 
 	// Solo mode, elevated browser session, and elevated Control CLI are admitted.
@@ -198,7 +195,7 @@ func TestRequireElevationForDurableAuthority_CredentialClasses(t *testing.T) {
 		err := auth.RequireElevationForDurableAuthority(user, now)
 		require.Error(t, err, name)
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), name)
-		assert.True(t, errors.Is(err, auth.ErrElevationRequired), "%s must wrap ErrElevationRequired", name)
+		assert.ErrorIs(t, err, auth.ErrElevationRequired, "%s must wrap ErrElevationRequired", name)
 	}
 
 	// Disallowed credential classes are refused WITHOUT ErrElevationRequired,
@@ -223,6 +220,6 @@ func TestRequireElevationForDurableAuthority_CredentialClasses(t *testing.T) {
 		err := auth.RequireElevationForDurableAuthority(user, now)
 		require.Error(t, err, name)
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), name)
-		assert.False(t, errors.Is(err, auth.ErrElevationRequired), "%s must not wrap ErrElevationRequired", name)
+		assert.NotErrorIs(t, err, auth.ErrElevationRequired, "%s must not wrap ErrElevationRequired", name)
 	}
 }

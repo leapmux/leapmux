@@ -32,7 +32,7 @@ func TestValidVerifierBounds(t *testing.T) {
 
 func repeat(s string, n int) string {
 	out := ""
-	for i := 0; i < n; i++ {
+	for range n {
 		out += s
 	}
 	return out

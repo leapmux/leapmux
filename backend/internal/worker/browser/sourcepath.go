@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -246,10 +247,8 @@ func checkSourcePath(root *os.Root, path string) (sourceCandidate, bool) {
 	if err != nil || !filepath.IsLocal(rel) {
 		return sourceCandidate{}, false
 	}
-	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-		if excludedSourceDirectory(part) {
-			return sourceCandidate{}, false
-		}
+	if slices.ContainsFunc(strings.Split(filepath.ToSlash(rel), "/"), excludedSourceDirectory) {
+		return sourceCandidate{}, false
 	}
 	info, err := root.Lstat(rel)
 	if err != nil || !info.Mode().IsRegular() {

@@ -59,8 +59,7 @@ func promptTrustHostKey(inv *cli.Invocation, label, endpoint, keyType, fingerpri
 }
 
 func sshErrorKnownHostsEntry(err error) string {
-	var se *sshworker.SshError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*sshworker.SshError](err); ok {
 		return se.HostKeyKnownHostsEntry
 	}
 	return ""

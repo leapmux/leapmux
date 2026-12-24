@@ -121,12 +121,12 @@ export class DockerSession {
     }
     catch (cleanupError) {
       if ('error' in outcome)
-        throw new AggregateError([outcome.error, cleanupError], 'The helper command failed and its container could not be removed.')
+        throw new AggregateError([outcome.error, cleanupError], 'The helper command failed and its container could not be removed.', { cause: cleanupError })
       if (outcome.result.status !== 0) {
         throw new AggregateError([
           dockerFailure(outcome.result, command),
           cleanupError,
-        ], 'The helper command failed and its container could not be removed.')
+        ], 'The helper command failed and its container could not be removed.', { cause: cleanupError })
       }
       throw cleanupError
     }

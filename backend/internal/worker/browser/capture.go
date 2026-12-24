@@ -20,7 +20,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 )
 
@@ -194,7 +193,7 @@ func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte
 
 	var captureBeyondViewport *bool
 	if !opts.withinViewport {
-		captureBeyondViewport = ptrconv.Ptr(true)
+		captureBeyondViewport = new(true)
 	}
 	maxAttempts := max(1, opts.maxAttempts)
 	for attempt := 1; ; attempt++ {
@@ -375,8 +374,7 @@ func (s *Session) screenshotWithOptions(ctx context.Context, pageID string, q *l
 		withinViewport:   withinViewport,
 	})
 	if err != nil {
-		var actionErr *ActionError
-		if errors.As(err, &actionErr) {
+		if actionErr, ok := errors.AsType[*ActionError](err); ok {
 			return nil, target, actionErr
 		}
 		return nil, target, fmt.Errorf("capture the screenshot: %w", err)
@@ -544,7 +542,7 @@ func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64
 	data, _, err := p.captureClip(ctx, captureClipOptions{
 		clip:             clip,
 		format:           cdppage.CaptureScreenshotFormatJpeg,
-		quality:          ptrconv.Ptr(int64(screencastQuality)),
+		quality:          new(int64(screencastQuality)),
 		maxWidth:         float64(maxWidth),
 		maxHeight:        int32(min(maxHeight, math.MaxInt32)),
 		maxAttempts:      1,

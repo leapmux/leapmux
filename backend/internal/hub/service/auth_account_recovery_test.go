@@ -103,11 +103,11 @@ func joinRecoveryMail(authSvc *service.AuthService) connect.ServerInterceptor {
 
 func extractAccountRecoveryToken(body string) string {
 	const marker = "/recover-account/complete?token="
-	i := strings.Index(body, marker)
-	if i < 0 {
+	_, after, ok := strings.Cut(body, marker)
+	if !ok {
 		return ""
 	}
-	rest := body[i+len(marker):]
+	rest := after
 	if j := strings.IndexAny(rest, " \n\r\t"); j >= 0 {
 		return rest[:j]
 	}
@@ -528,7 +528,7 @@ func TestCompleteAccountRecoveryPassword_AttemptLimitBlocksBeforeArgon2(t *testi
 	// Force the 5 charges through the store: CompleteAccountRecoveryPassword
 	// validates password format before it charges, so a well-formed new
 	// password would spend the token rather than burn an attempt.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		_, err = st.Users().ConsumeRecoveryAttemptByToken(context.Background(), tokenHashForTest(token), time.Now().UTC(), 5)
 		require.NoError(t, err)
 	}
@@ -614,7 +614,7 @@ func TestRequestAccountRecovery_CooldownKeepsPreviousLink(t *testing.T) {
 		FirstCredentialExempt: true,
 	}))
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		_, err := client.RequestAccountRecovery(context.Background(), &leapmuxv1.RequestAccountRecoveryRequest{
 			Identifier: "cooldown@example.com",
 		})
@@ -665,7 +665,7 @@ func TestRequestAccountRecovery_BurnedBudgetKeepsCooldown(t *testing.T) {
 
 	// Burn the whole attempt budget against the real token; the 6th charge
 	// force-expires the link in SQL (the expiry moves to now).
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		_, err = st.Users().ConsumeRecoveryAttemptByToken(ctx, tokenHashForTest(token), time.Now().UTC(), 5)
 		require.NoError(t, err)
 	}

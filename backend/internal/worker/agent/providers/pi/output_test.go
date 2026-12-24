@@ -288,7 +288,7 @@ func TestHandlePiOutput_AgentSettled_PersistsNothing(t *testing.T) {
 
 	assert.Equal(t, 0, sink.MessageCount(), "agent_settled must not reach the transcript")
 	assert.Equal(t, 0, sink.NotificationCount())
-	assert.Equal(t, 0, len(sink.PublishedControls()))
+	assert.Len(t, sink.PublishedControls(), 0)
 	assert.Equal(t, 0, sink.ResetSpanCount())
 	assert.Equal(t, 0, sink.SessionInfoCount())
 }
@@ -922,7 +922,7 @@ func TestHandlePiOutput_AgentEnd_AugmentsWithLatestUsageSnapshot(t *testing.T) {
 	a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 
 	msgs := sink.Messages()
-	require.Equal(t, 2, len(msgs))
+	require.Len(t, msgs, 2)
 	result := msgs[1]
 	assert.True(t, result.TurnEnd, "agent_end must route through PersistTurnEnd")
 
@@ -1024,7 +1024,7 @@ func TestHandlePiOutput_ToolExecutionLifecycle(t *testing.T) {
 
 	// Persist the start frame and the closing result.
 	msgs := sink.Messages()
-	require.Equal(t, 2, len(msgs), "tool_execution start/end should persist two messages")
+	require.Len(t, msgs, 2, "tool_execution start/end should persist two messages")
 	assert.Equal(t, "call-1", msgs[0].SpanID)
 	assert.Equal(t, "bash", msgs[0].SpanType)
 	assert.False(t, msgs[0].Closing, "start should not be marked closing")
@@ -1243,7 +1243,7 @@ func TestHandlePiOutput_ExtensionUIRequest_DialogPersistsControlRequest(t *testi
 			handlePiOutput(a, providerkit.ParseLine([]byte(tc.raw)))
 
 			persisted := sink.PublishedControls()
-			require.Equal(t, 1, len(persisted), "should persist one control request")
+			require.Len(t, persisted, 1, "should persist one control request")
 			assert.Equal(t, tc.id, persisted[0].RequestID)
 			// Keep the raw line unchanged in the payload.
 			assert.JSONEq(t, tc.raw, string(persisted[0].Payload))
@@ -2054,7 +2054,7 @@ func TestHandlePiOutput_ToolExecutionUpdateCapsTheOutputTail(t *testing.T) {
 	handlePiOutput(a, providerkit.ParseLine(piToolUpdateLine(t, long, "")))
 
 	tail := piOutputTail(t, sink, "call-1")
-	assert.Equal(t, piLiveOutputLimit, len(tail.Text), "the tail carries the cap and no more")
+	assert.Len(t, tail.Text, piLiveOutputLimit, "the tail carries the cap and no more")
 	assert.Equal(t, long[len(long)-piLiveOutputLimit:], tail.Text, "the LAST bytes are the tail")
 	assert.True(t, tail.Truncated, "the cap dropped the head of the output")
 	// The counter still sees the whole snapshot, so the total is exact.

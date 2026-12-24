@@ -641,6 +641,7 @@ mod tests {
         // SAFETY: `installed_class` descends from `NSObject`, which answers
         // `new`.
         let window: Retained<AnyObject> = unsafe { msg_send![installed_class, new] };
+        // SAFETY: As above.
         let other: Retained<AnyObject> = unsafe { msg_send![installed_class, new] };
         HOOK.set(MinimizeHook {
             super_class: base,

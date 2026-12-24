@@ -387,7 +387,8 @@ function normalizeProjectionSelector(selected: Selector): { kind: 'keep', select
 const maxHtmlTreeNodes = HTML_PREVIEW_LIMITS.nodes * 4
 const maxHtmlTreeDepth = HTML_PREVIEW_LIMITS.nodeDepth + 8
 const maxCssTokens = HTML_PREVIEW_LIMITS.styleRules * HTML_PREVIEW_LIMITS.declarations * 12
-const treeLimit = Symbol('preview tree limit')
+/** Thrown to stop the tree construction. The catch compares its identity. */
+const treeLimit = new Error('The markup exceeds the limit of the preview tree.')
 
 /** Cap tree construction separately from the smaller projection budget. */
 function parseHtmlTree(markup: string) {

@@ -45,7 +45,7 @@ func RunRetryAttemptCase(t *testing.T, tc RetryAttemptCase) {
 		return
 	}
 	frames := 0
-	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
 		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
@@ -103,22 +103,20 @@ func retryRowContains(raw []byte, needle string) bool {
 	if bytes.Contains(raw, []byte(needle)) {
 		return true
 	}
-	var value interface{}
+	var value any
 	if json.Unmarshal(raw, &value) != nil {
 		return false
 	}
-	var contains func(interface{}) bool
-	contains = func(value interface{}) bool {
+	var contains func(any) bool
+	contains = func(value any) bool {
 		switch value := value.(type) {
 		case string:
 			return strings.Contains(value, needle)
-		case []interface{}:
-			for _, item := range value {
-				if contains(item) {
-					return true
-				}
+		case []any:
+			if slices.ContainsFunc(value, contains) {
+				return true
 			}
-		case map[string]interface{}:
+		case map[string]any:
 			for key, item := range value {
 				if strings.Contains(key, needle) || contains(item) {
 					return true

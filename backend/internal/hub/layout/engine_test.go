@@ -2174,9 +2174,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// Worker A (Hub 1): conflicting ratio updates + competing split on ws1.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		<-start
 		for i := range iterations {
 			r := 0.25 + float64(i%5)*0.1
@@ -2218,12 +2216,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 				return
 			}
 		}
-	}()
+	})
 
 	// Worker B (Hub 2): conflicting ratio updates + competing split on ws1.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		<-start
 		for i := range iterations {
 			r := 0.30 + float64(i%4)*0.1
@@ -2265,12 +2261,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 				return
 			}
 		}
-	}()
+	})
 
 	// Worker C (Hub 1): moves t-ws1-1 and art-1 across ws1 <-> ws2.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		<-start
 		for i := range iterations {
 			targetTile := "w2-a"
@@ -2312,12 +2306,10 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 				}
 			}
 		}
-	}()
+	})
 
 	// Worker D (Hub 2): moves t-ws2-1 and art-2 across ws2 <-> ws1 (opposite direction).
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		<-start
 		for i := range iterations {
 			targetTile := "mh-a"
@@ -2359,7 +2351,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 				}
 			}
 		}
-	}()
+	})
 
 	close(start)
 	wg.Wait()

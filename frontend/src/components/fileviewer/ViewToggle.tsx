@@ -22,6 +22,7 @@ export function ViewToggle(props: {
     <div class={styles.viewToggle}>
       <Tooltip text="Rendered View" ariaLabel>
         <button
+          type="button"
           class={styles.viewToggleButton}
           classList={{ [styles.viewToggleActive]: props.mode === 'render' }}
           onClick={() => props.onToggle('render')}
@@ -32,6 +33,7 @@ export function ViewToggle(props: {
       <Show when={props.showSplit}>
         <Tooltip text="Side-by-Side View" ariaLabel>
           <button
+            type="button"
             class={styles.viewToggleButton}
             classList={{ [styles.viewToggleActive]: props.mode === 'split' }}
             onClick={() => props.onToggle('split')}
@@ -42,6 +44,7 @@ export function ViewToggle(props: {
       </Show>
       <Tooltip text="Source View" ariaLabel>
         <button
+          type="button"
           class={styles.viewToggleButton}
           classList={{ [styles.viewToggleActive]: props.mode === 'source' }}
           onClick={() => props.onToggle('source')}

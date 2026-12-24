@@ -140,7 +140,7 @@ export async function startMultiWorkerHarness(count = 2): Promise<MultiWorkerHar
       // The caller receives the failure. The queue must remain available for subsequent additions and cleanup.
       additions = attempt.then(() => {}, () => {})
       return started
-        ? attempt.catch(error => reportStartupFailure(output, `The worker ${name} of the multi-worker harness`, error))
+        ? attempt.catch((error: unknown) => reportStartupFailure(output, `The worker ${name} of the multi-worker harness`, error))
         : attempt
     }
 
@@ -158,5 +158,5 @@ export async function startMultiWorkerHarness(count = 2): Promise<MultiWorkerHar
       addWorker,
       stop,
     }
-  }, stop).catch(error => reportStartupFailure(output, 'The multi-worker harness', error))
+  }, stop).catch((error: unknown) => reportStartupFailure(output, 'The multi-worker harness', error))
 }

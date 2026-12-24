@@ -1,7 +1,6 @@
 package hermes
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -152,5 +151,5 @@ func TestACompactionThatFails(t *testing.T) {
 	r.agent.opMu.Unlock()
 	r.agent.Stop()
 	require.ErrorIs(t, r.agent.CompactContext(), errAgentStopped)
-	assert.False(t, errors.Is(err, errAgentStopped))
+	assert.NotErrorIs(t, err, errAgentStopped)
 }

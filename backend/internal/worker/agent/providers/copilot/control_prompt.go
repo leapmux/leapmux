@@ -191,9 +191,10 @@ func copilotPermissionPrompt(eventType string, fields map[string]json.RawMessage
 			&leapmuxv1.PermissionOption{OptionId: copilotControlOptionProject, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Allow for this project"},
 		)
 	}
-	permission.Options = append(options, &leapmuxv1.PermissionOption{
+	options = append(options, &leapmuxv1.PermissionOption{
 		OptionId: copilotControlOptionReject, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Reject",
 	})
+	permission.Options = options
 	return permission
 }
 

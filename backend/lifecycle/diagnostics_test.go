@@ -183,7 +183,7 @@ func TestStartupDiagnosticsAreAttemptSpecific(t *testing.T) {
 		assert.FileExists(t, paths.AttemptLogPath(current), "the current attempt is never retired")
 		entries, err := os.ReadDir(paths.Logs)
 		require.NoError(t, err)
-		assert.Equal(t, maxRetainedAttempts+1, len(entries),
+		assert.Len(t, entries, maxRetainedAttempts+1,
 			"the current attempt plus the retained completed attempts survive")
 	})
 }

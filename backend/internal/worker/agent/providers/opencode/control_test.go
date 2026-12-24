@@ -160,7 +160,7 @@ func TestOpenCodeControlsDisablingAutoApprovalPublishesTheUnclaimedPermission(t 
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.True(t, strings.Contains(r.URL.Path, "per_first"))
+		assert.Contains(t, r.URL.Path, "per_first")
 		close(entered)
 		<-release
 		w.WriteHeader(http.StatusNoContent)

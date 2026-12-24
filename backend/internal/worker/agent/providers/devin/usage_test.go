@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -544,4 +545,40 @@ func TestDevinLiveUsageFallbackIdentityKeyAndEmailRedaction(t *testing.T) {
 	assert.Equal(t, "c***@example.com", acct.EmailRedacted)
 	assert.NotContains(t, acct.DisplayLabel, "carol@example.com")
 	assert.NotContains(t, acct.IdentityKey, "carol@example.com")
+}
+
+// The parent links decide which subagent owns a node. A scan that reads only a part of
+// them would record the usage under the wrong owner and never read the node again.
+func TestDevinScanUsageHistoryReportsParentLinksThatStopEarly(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	path := devinStorePath(agent.StoredSessionQuery{HomeDir: home, Getenv: agenttest.FixtureEnv(nil)})
+	// The parent of node 3 is a value that SQLite cannot calculate.
+	db := agenttest.NewFixtureDB(t, path, strings.Replace(devinUsageStoreDDL, "TABLE message_nodes", "TABLE stored_nodes", 1)+`
+CREATE VIEW message_nodes AS SELECT row_id, session_id, node_id,
+  CASE WHEN node_id = 3 THEN json('{') ELSE parent_node_id END AS parent_node_id,
+  chat_message, created_at, metadata FROM stored_nodes;`)
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	_, err := db.Exec(
+		`INSERT INTO sessions (id, working_directory, backend_type, model, agent_mode, created_at, last_activity_at, subagent_heads, head_node_id)
+		 VALUES (?, '/workspace/devin', 'windsurf', 'claude-sonnet-4-6', 'accept-edits', ?, ?, '{"child":3}', 1)`,
+		devinTestSession, now.Unix(), now.Unix())
+	require.NoError(t, err)
+	for node := 1; node <= 3; node++ {
+		_, err = db.Exec(`INSERT INTO stored_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata) VALUES (?, ?, ?, '{"role":"assistant","content":"x"}', ?, '{"metrics":{"input_tokens":5,"output_tokens":1,"acu_cost":0.01}}')`,
+			devinTestSession, node, node-1, now.Unix())
+		require.NoError(t, err)
+	}
+
+	var emitted []agent.UsageRecord
+	result, err := devinProvider{}.ScanUsageHistory(t.Context(), agent.UsageScanQuery{
+		HomeDir: home,
+		Env:     map[string]string{},
+	}, func(record agent.UsageRecord) error {
+		emitted = append(emitted, record)
+		return nil
+	}, nil)
+	require.ErrorContains(t, err, "malformed JSON")
+	assert.Empty(t, emitted, "a record with an unknown owner")
+	assert.Empty(t, result.UpdatedCursors, "the next scan must read the nodes again")
 }

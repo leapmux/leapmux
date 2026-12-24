@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -154,7 +152,7 @@ func (ompProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv
 			Question: cmp.Or(payload.text("title"), selectDefaultTitle),
 			Options:  selectQuestionOptions(payload, options),
 			// omp takes one of the select's own options as its value.
-			AllowCustomText: proto.Bool(false),
+			AllowCustomText: new(false),
 		}})
 	}
 	if dialog := dialogPrompt(payload); dialog != nil {
@@ -217,7 +215,7 @@ func controlQuestions(questions []askQuestion) []*leapmuxv1.ControlQuestion {
 		options := make([]*leapmuxv1.QuestionOption, 0, len(question.Options))
 		for _, option := range question.Options {
 			neutral := &leapmuxv1.QuestionOption{
-				Value:       proto.String(option.Value),
+				Value:       new(option.Value),
 				Label:       cmp.Or(option.DisplayLabel, option.Label),
 				Description: option.Description,
 			}
@@ -238,7 +236,7 @@ func controlQuestions(questions []askQuestion) []*leapmuxv1.ControlQuestion {
 			Options:           options,
 			MultiSelect:       question.Multi,
 			AllowEmpty:        question.AllowEmpty,
-			AllowCustomText:   proto.Bool(question.AllowCustomText),
+			AllowCustomText:   new(question.AllowCustomText),
 			InitialSelections: initial,
 		})
 	}

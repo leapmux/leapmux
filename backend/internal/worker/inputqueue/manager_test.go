@@ -279,7 +279,7 @@ func TestManagerSteerRetainsANativeAdmissionWhenTheTurnEndsDuringTheCall(t *test
 		SELECT m.agent_session_id, m.native_input_id, binding.native_turn_id
 		FROM messages m JOIN native_agent_inputs binding USING (agent_id, agent_session_id, native_input_id)
 		WHERE m.id = 'steer'`).Scan(&sessionID, &inputID, &turnID))
-	assert.Equal(t, native, agent.NativeInputReceipt{SessionID: sessionID, InputID: inputID, TurnID: turnID})
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: sessionID, InputID: inputID, TurnID: turnID}, native)
 }
 
 func (d *recordingDispatcher) PrepareSteer(agentID string) {
@@ -1218,7 +1218,7 @@ func TestManagerSerializesConcurrentClientMutations(t *testing.T) {
 	require.NoError(t, err)
 
 	var wait sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		wait.Add(1)
 		go func(index int) {
 			defer wait.Done()
@@ -3607,7 +3607,7 @@ func TestManagerExecuteDispatch_TwoPhasePrepareContext(t *testing.T) {
 		gotSeq := dispatchedSeq
 		mu.Unlock()
 		assert.Equal(t, []string{"prepare:plan-exec-1", "dispatch:plan-exec-1"}, gotOrder)
-		assert.Greater(t, gotSeq, int64(0), "ReservePrepared must assign a positive sequence before Dispatch")
+		assert.Positive(t, gotSeq, "ReservePrepared must assign a positive sequence before Dispatch")
 
 		var storedSeq int64
 		require.NoError(t, database.QueryRowContext(ctx, `SELECT seq FROM messages WHERE agent_id = 'agent-1' ORDER BY seq DESC LIMIT 1`).Scan(&storedSeq))

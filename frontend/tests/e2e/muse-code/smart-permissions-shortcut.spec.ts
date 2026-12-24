@@ -52,7 +52,7 @@ museTest('approves a write through Muse auto-review and keeps the preset after r
     await expectNoNativeControl(native, {
       testId: 'control-banner',
       relatedProof: async () => {
-        operation.beforeDecision()
+        await operation.beforeDecision()
         const { resultRequest } = await runNativeToolTurn(native, {
           toolCalls: [operation.toolCall],
           prompt: 'Run the scripted write that the reviewer approves.',
@@ -138,7 +138,7 @@ museTest('asks about a write that Muse auto-review escalates, with the reason of
       await expect(banner).toContainText(rationale)
       // The row of the escalation precedes the banner that asks the person.
       await expectVerdictRow(page, verdict)
-      operation.beforeDecision()
+      await operation.beforeDecision()
     },
     nativeProof: operation.nativeProof,
   })

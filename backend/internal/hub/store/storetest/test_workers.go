@@ -9,7 +9,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,7 +107,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 				assert.Equal(t, bundled, worker.AutoRegistered)
 			}
 		}
-		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{Limit: 10})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 6, "absent attempt metadata must allow multiple workers")
 	})
@@ -162,7 +161,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		assert.Equal(t, keys, byToken.PublicKeys)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -376,7 +375,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		// workers and nothing else, even for another user.
 		page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(other.ID),
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		workers := page.Rows
@@ -400,7 +399,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		require.NoError(t, err)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -415,8 +414,8 @@ func (s *Suite) testWorkers(t *testing.T) {
 		SeedWorker(t, st, user2.ID)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			UserID:     &user1.ID,
-			PageParams: store.PageParams{Limit: 10},
+			UserID: &user1.ID,
+			Limit:  10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -446,7 +445,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 2)
@@ -458,7 +457,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		SeedWorker(t, st, user.ID)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -471,16 +470,16 @@ func (s *Suite) testWorkers(t *testing.T) {
 		w := SeedWorker(t, st, user.ID)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status:     ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE),
-			PageParams: store.PageParams{Limit: 10},
+			Status: new(leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE),
+			Limit:  10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, w.ID, page.Rows[0].ID)
 
 		page, err = st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status:     ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED),
-			PageParams: store.PageParams{Limit: 10},
+			Status: new(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED),
+			Limit:  10,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, page.Rows)
@@ -501,15 +500,15 @@ func (s *Suite) testWorkers(t *testing.T) {
 		require.NoError(t, st.Workers().MarkDeleted(ctx, dead.ID))
 
 		// No status filter: the live listing hides the deleted worker.
-		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, alive.ID, page.Rows[0].ID)
 
 		// status=DELETED: the deleted listing surfaces only the soft-deleted row.
 		page, err = st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status:     ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED),
-			PageParams: store.PageParams{Limit: 10},
+			Status: new(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED),
+			Limit:  10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1, "status=DELETED must surface the soft-deleted worker, and only it")
@@ -527,7 +526,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		assert.Equal(t, "getadmin-live-owner", got.OwnerUsername)
 		assert.False(t, got.OwnerDeleted)
 
-		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, page.Rows[0].OwnerUsername, got.OwnerUsername)
@@ -550,7 +549,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		assert.Empty(t, got.OwnerUsername, "a soft-deleted owner reports no username")
 		assert.True(t, got.OwnerDeleted)
 
-		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, page.Rows[0].OwnerUsername, got.OwnerUsername)
@@ -648,7 +647,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		for _, w := range page.Rows {
@@ -668,7 +667,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, page.Rows)
@@ -679,7 +678,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		st := s.NewStore(t)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		require.NotNil(t, page.Rows)
@@ -697,7 +696,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -791,8 +790,8 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		// ListAdmin with status=DELETED should find it.
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status:     ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED),
-			PageParams: store.PageParams{Limit: 10},
+			Status: new(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED),
+			Limit:  10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 1)
@@ -800,7 +799,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		// ListAdmin with no status filter (live only) should exclude it.
 		page, err = st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		for _, wo := range page.Rows {
@@ -821,7 +820,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		// only the active worker comes back.
 		page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 1)
@@ -839,9 +838,9 @@ func (s *Suite) testWorkers(t *testing.T) {
 		require.NoError(t, err)
 
 		page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			UserID:     &user.ID,
-			Status:     ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE),
-			PageParams: store.PageParams{Limit: 10},
+			UserID: &user.ID,
+			Status: new(leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE),
+			Limit:  10,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -876,7 +875,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 	t.Run("list by user id with cursor and limit", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "page-owned-user")
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if i > 0 {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -886,7 +885,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		// First page: newest first (ORDER BY created_at DESC).
 		res1, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Limit: 3},
+			Limit:        3,
 		})
 		require.NoError(t, err)
 		assert.True(t, res1.HasMore())
@@ -902,7 +901,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		cursor := store.EncodeCursor(page1[len(page1)-1].CreatedAt, page1[len(page1)-1].ID)
 		res2, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userid.MustNew(user.ID),
-			PageParams:   store.PageParams{Cursor: cursor, Limit: 3},
+			Cursor:       cursor, Limit: 3,
 		})
 		require.NoError(t, err)
 		page2 := res2.Rows
@@ -940,7 +939,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		seen := pageThroughByOne(t, func(cursor string) (store.Page[store.Worker], error) {
 			return st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 				RegisteredBy: userid.MustNew(user.ID),
-				PageParams:   store.PageParams{Cursor: cursor, Limit: 1},
+				Cursor:       cursor, Limit: 1,
 			})
 		})
 		assert.ElementsMatch(t, []string{older.ID, tiedA.ID, tiedB.ID}, seen,
@@ -981,7 +980,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 	t.Run("list admin with cursor and limit", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "page-admin-user")
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if i > 0 {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -990,7 +989,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 
 		// First page.
 		page1, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Limit: 2},
+			Limit: 2,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page1.Rows, 2)
@@ -1000,7 +999,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		last := page1.Rows[len(page1.Rows)-1]
 		cursor := store.EncodeCursor(last.CreatedAt, last.ID)
 		page2, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+			Cursor: cursor, Limit: 2,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page2.Rows, 2)
@@ -1018,7 +1017,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		require.NoError(t, st.TestHelper().SetCreatedAt(ctx, store.EntityWorkers, tiedB.ID, tie))
 
 		seen := pageThroughByOne(t, func(cursor string) (store.Page[store.WorkerWithOwner], error) {
-			return st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{PageParams: store.PageParams{Cursor: cursor, Limit: 1}})
+			return st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{Cursor: cursor, Limit: 1})
 		})
 		assert.ElementsMatch(t, []string{older.ID, tiedA.ID, tiedB.ID}, seen,
 			"same-millisecond admin-listed workers must not be skipped across page boundaries")
@@ -1140,8 +1139,8 @@ func (s *Suite) testWorkers(t *testing.T) {
 			statuses []leapmuxv1.WorkerStatus
 		}{
 			{"every live worker", nil, live},
-			{"active", ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE), live},
-			{"deleted", ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED), []leapmuxv1.WorkerStatus{leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED}},
+			{"active", new(leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE), live},
+			{"deleted", new(leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED), []leapmuxv1.WorkerStatus{leapmuxv1.WorkerStatus_WORKER_STATUS_DELETED}},
 		} {
 			for _, user := range []*string{nil, &users[0]} {
 				name := c.name + ", all users"
@@ -1152,7 +1151,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 					seen := pageThroughByOne(t, func(cursor string) (store.Page[store.WorkerWithOwner], error) {
 						return st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
 							UserID: user, Status: c.status,
-							PageParams: store.PageParams{Cursor: cursor, Limit: 1},
+							Cursor: cursor, Limit: 1,
 						})
 					})
 					expected := want(c.statuses, user)
@@ -1163,7 +1162,7 @@ func (s *Suite) testWorkers(t *testing.T) {
 		}
 
 		_, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status: ptrconv.Ptr(leapmuxv1.WorkerStatus_WORKER_STATUS_UNSPECIFIED), PageParams: store.PageParams{Limit: 10},
+			Status: new(leapmuxv1.WorkerStatus_WORKER_STATUS_UNSPECIFIED), Limit: 10,
 		})
 		assert.ErrorIs(t, err, store.ErrInvalidArgument, "an unspecified status is a bad filter, not an empty page")
 	})

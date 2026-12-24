@@ -127,7 +127,7 @@ func leapmuxRoot(tree *cobra.Command) *cobra.Command {
 // lines returns the envelope lines that the run printed on stdout.
 func (o cliOutcome) lines() []string {
 	var out []string
-	for _, line := range strings.Split(o.Stdout, "\n") {
+	for line := range strings.SplitSeq(o.Stdout, "\n") {
 		if strings.TrimSpace(line) != "" {
 			out = append(out, line)
 		}

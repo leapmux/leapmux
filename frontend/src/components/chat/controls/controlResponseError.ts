@@ -3,6 +3,8 @@ import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatErrorMessage } from '~/lib/errors'
 
 export class ControlResponseDeliveryError extends Error {
+  override readonly name = 'ControlResponseDeliveryError'
+
   constructor(readonly state: ControlResponseState, detail: string) {
     const prefix = state === ControlResponseState.DELIVERED
       ? 'Could not save the answer'
@@ -21,6 +23,8 @@ export function controlResponseErrorMessage(error: unknown): string {
 
 /** The request banner or a toast already reports this delivery error. */
 export class ReportedControlResponseError extends Error {
+  override readonly name = 'ReportedControlResponseError'
+
   constructor(cause: unknown) {
     super(controlResponseErrorMessage(cause), { cause })
   }

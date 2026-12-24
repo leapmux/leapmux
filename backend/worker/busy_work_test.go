@@ -82,7 +82,10 @@ func TestRunBusyWorkInspector_LifecycleShutdownDrainAndRaceSafety(t *testing.T) 
 				inspectorMu.Lock()
 				fn := inspector
 				inspectorMu.Unlock()
-				require.NotNil(t, fn)
+				if !assert.NotNil(t, fn) {
+					cancel()
+					return
+				}
 
 				// Call concurrently before and across context cancellation.
 				started := make(chan struct{}, 4)

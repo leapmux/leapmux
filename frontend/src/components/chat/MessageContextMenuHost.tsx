@@ -144,6 +144,7 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
           {action => (
             <Tooltip text={action.tooltip ?? ''}>
               <button
+                type="button"
                 role="menuitem"
                 data-testid={`message-menu-${action.id}`}
                 onClick={() => action.run()}
@@ -160,6 +161,7 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
         <For each={dangerActions()}>
           {action => (
             <button
+              type="button"
               role="menuitem"
               class={dangerMenuItem}
               data-testid={`message-menu-${action.id}`}

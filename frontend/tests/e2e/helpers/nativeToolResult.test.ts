@@ -193,7 +193,7 @@ describe('nativeToolResult', () => {
           status: 'completed',
           call_id: 'native-control-permission',
           name: 'exec',
-          input: 'const result = await tools.exec_command({cmd: "printf NATIVECONTROL%s \\\"$((40 + 2))\\\""}); text(result.output)',
+          input: 'const result = await tools.exec_command({cmd: "printf NATIVECONTROL%s \\"$((40 + 2))\\""}); text(result.output)',
         },
         {
           type: 'custom_tool_call_output',

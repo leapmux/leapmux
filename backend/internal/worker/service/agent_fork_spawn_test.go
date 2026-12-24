@@ -57,7 +57,7 @@ func (a forkCapableTestAgent) SupportsNativeFork() bool { return a.supportsFork 
 func openAgentAs(t *testing.T, d testRPCDispatcher, caller channel.Caller, req *leapmuxv1.OpenAgentRequest) *testResponseWriter {
 	t.Helper()
 	payload, err := proto.Marshal(req)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	writer := newTestWriter()
 	dispatchTestRequest(d, context.Background(), caller, &leapmuxv1.InnerRpcRequest{
 		Method:  leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,
@@ -136,8 +136,8 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 		WorkingDir:       workingDir,
 		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Title:            "Worker B",
-		InitialMessage:   proto.String("Investigate failure"),
-		InitialMessageId: proto.String("init-msg-1"),
+		InitialMessage:   new("Investigate failure"),
+		InitialMessageId: new("init-msg-1"),
 	}))
 	workerBID := respWithMsg.GetAgent().GetId()
 	assert.Equal(t, spawnerID, respWithMsg.GetAgent().GetSpawnedByAgentId())

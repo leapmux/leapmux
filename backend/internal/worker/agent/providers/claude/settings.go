@@ -194,7 +194,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		return agent.RestartRequiredSettings(options)
 	}
 
-	flagSettings := map[string]interface{}{}
+	flagSettings := map[string]any{}
 	changedFlagOptionIDs := make([]string, 0, len(claudeFlagOptionIDs))
 
 	modelChanged := reqModel != "" && reqModel != curModel
@@ -681,7 +681,7 @@ func (a *Agent) heldEffortLocked() heldEffort {
 // flagSettingOnOff maps an "on"/"off" string to a boolean flag setting value
 // for apply_flag_settings. "on" → true, anything else → nil (which resets
 // the flag to its default).
-func flagSettingOnOff(v string) interface{} {
+func flagSettingOnOff(v string) any {
 	if v == FastModeOn {
 		return true
 	}
@@ -696,7 +696,7 @@ func flagSettingOnOff(v string) interface{} {
 //
 // The flag changes the SETTINGS only. applySessionThinking states why the
 // running session needs a second request.
-func flagSettingThinking(v string) interface{} {
+func flagSettingThinking(v string) any {
 	if v == AlwaysThinkingOff {
 		return false
 	}

@@ -23,7 +23,7 @@ describe('viewToggle', () => {
       <ViewToggle mode="render" onToggle={noop} showSplit />
     ))
     // Three toggle buttons total: render, split, source.
-    expect(container.querySelectorAll('button').length).toBe(3)
+    expect(container.querySelectorAll('button')).toHaveLength(3)
   })
 
   it('calls onToggle when a toggle button is clicked', () => {

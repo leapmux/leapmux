@@ -158,7 +158,8 @@ describe('useChatVirtualizer geometry', () => {
         virt.measure('m1', 20)
         expect(virt.scrollTopForAnchor(atStart)).toBe(0)
         expect(virt.scrollTopForAnchor(insideBody)).toBe(30)
-        expect(virt.gapAboveOf('m2') === 0).toBe(true)
+        // The gap can be -0, which `toBe(0)` rejects.
+        expect(Math.abs(virt.gapAboveOf('m2'))).toBe(0)
         virt.measure('m2', 10)
         expect(virt.gapAboveOf('m2')).toBe(-BAND_BORDER_PX)
         expect(virt.gapAboveOf('m3')).toBe(-BAND_BORDER_PX)

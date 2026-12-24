@@ -31,9 +31,12 @@ pub(crate) fn install(shell: Arc<DesktopShell>) {
         return;
     }
 
-    let _ = thread::Builder::new()
+    if let Err(err) = thread::Builder::new()
         .name("leapmux-session-lock".to_string())
-        .spawn(run_message_loop);
+        .spawn(run_message_loop)
+    {
+        crate::shell_log!("failed to start the Windows session-lock thread: {err}");
+    }
 }
 
 fn wide_null(s: &str) -> Vec<u16> {
@@ -65,7 +68,7 @@ fn run_message_loop() {
             lpszClassName: class_name.as_ptr(),
             ..Default::default()
         };
-        if RegisterClassW(&wc) == 0 {
+        if RegisterClassW(&raw const wc) == 0 {
             crate::shell_log!("failed to register Windows session-lock window class");
             return;
         }
@@ -108,9 +111,9 @@ fn run_message_loop() {
         }
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        while GetMessageW(&raw mut msg, ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&raw const msg);
+            DispatchMessageW(&raw const msg);
         }
 
         if power_notify != 0 {
@@ -136,7 +139,8 @@ unsafe extern "system" fn wnd_proc(
             }
         }
     }));
-    DefWindowProcW(hwnd, msg, wparam, lparam)
+    // SAFETY: Windows calls this procedure with the arguments that the default one takes.
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
 #[cfg(test)]

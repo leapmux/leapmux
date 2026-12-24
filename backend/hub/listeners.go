@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -252,9 +254,7 @@ func (s *listenerSet) serveLocked(bl *boundListener) {
 	if !s.serving {
 		return
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		err := s.server.Serve(bl.ln)
 		if s.serveEnded(bl, err) {
 			return
@@ -265,7 +265,7 @@ func (s *listenerSet) serveLocked(bl *boundListener) {
 			// Serve reports the FIRST fault and tears the hub down, so a
 			// second one has nowhere to go and nothing to add.
 		}
-	}()
+	})
 }
 
 // serveEnded reports whether a Serve return is an ordinary end rather than a
@@ -436,10 +436,8 @@ func (s *listenerSet) sourceFor(addr listenset.Addr) AddressSource {
 			return SourceListen
 		}
 	}
-	for _, b := range s.bases {
-		if addr.Covers(b) {
-			return SourceMerged
-		}
+	if slices.ContainsFunc(s.bases, addr.Covers) {
+		return SourceMerged
 	}
 	return SourceExtra
 }
@@ -569,9 +567,7 @@ func (s *listenerSet) unserved(addrs []listenset.Addr) []listenset.Addr {
 func (s *listenerSet) recordFailures(failures map[string]failedAddress) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for key, f := range failures {
-		s.failed[key] = f
-	}
+	maps.Copy(s.failed, failures)
 }
 
 // Bound reports what the hub serves right now, plus every configured address

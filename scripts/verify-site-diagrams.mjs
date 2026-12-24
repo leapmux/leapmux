@@ -302,7 +302,7 @@ export async function verifySiteMermaidDiagrams(publicDir, { registeredTypes = [
         )
       }
 
-      let ast = null
+      let ast
       try {
         ast = renderer.peleLazy.parse(preprocessed, {
           limit: MERMAID_SOURCE_LIMIT,

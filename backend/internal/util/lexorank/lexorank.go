@@ -73,16 +73,13 @@ func between(a, b string) string {
 	}
 
 	// Pad a and b to the same length for comparison.
-	maxLen := len(a)
-	if len(b) > maxLen {
-		maxLen = len(b)
-	}
+	maxLen := max(len(b), len(a))
 
 	pa := padRight(a, maxLen)
 	pb := padRight(b, maxLen)
 
 	// Find first position where they differ.
-	for i := 0; i < maxLen; i++ {
+	for i := range maxLen {
 		ca := pa[i]
 		cb := pb[i]
 

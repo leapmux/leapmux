@@ -74,11 +74,13 @@ func (f *fakeBrowser) next(t *testing.T) map[string]any {
 func (f *fakeBrowser) send(t *testing.T, msg any) {
 	t.Helper()
 	raw, err := json.Marshal(msg)
-	require.NoError(t, err)
+	if !assert.NoError(t, err) {
+		return
+	}
 	f.writeMu.Lock()
 	defer f.writeMu.Unlock()
 	_, err = f.toConn.Write(append(raw, 0))
-	require.NoError(t, err)
+	assert.NoError(t, err)
 }
 
 func idOf(cmd map[string]any) int64 { return int64(cmd["id"].(float64)) }
@@ -172,7 +174,7 @@ func TestConnErrorResponseAcceptsNonStringDataWithoutFailingConn(t *testing.T) {
 		var cdpErr *Error
 		require.ErrorAs(t, err, &cdpErr, tc.label)
 		assert.Equal(t, tc.want, cdpErr.Data, tc.label)
-		assert.Nil(t, conn.Err(), "connection must stay alive after %s error.data", tc.label)
+		assert.NoError(t, conn.Err(), "connection must stay alive after %s error.data", tc.label)
 	}
 }
 
@@ -356,7 +358,7 @@ func TestConnPeerCloseFailsEveryPendingCall(t *testing.T) {
 	for range 2 {
 		err := <-done
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, ErrClosed), "got %v", err)
+		assert.ErrorIs(t, err, ErrClosed, "got %v", err)
 	}
 	<-conn.Done()
 	require.NoError(t, conn.Close())
@@ -611,7 +613,7 @@ func TestConnCallWithParamsThatDoNotEncodeFailsAlone(t *testing.T) {
 	conn.mu.Lock()
 	assert.Empty(t, conn.pending)
 	conn.mu.Unlock()
-	assert.Nil(t, conn.Err(), "the connection still runs")
+	assert.NoError(t, conn.Err(), "the connection still runs")
 
 	done := make(chan error, 1)
 	var got echoResult
@@ -634,7 +636,7 @@ func TestPendingWaitReportsAResultThatDoesNotDecode(t *testing.T) {
 	err = pending.Wait(t.Context(), &got)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cdp: decode the result of Browser.getVersion")
-	assert.Nil(t, conn.Err(), "a result that does not decode fails only its call")
+	assert.NoError(t, conn.Err(), "a result that does not decode fails only its call")
 }
 
 func TestPendingWaitWithANilResultIgnoresTheResult(t *testing.T) {
@@ -734,7 +736,7 @@ func TestConnSkipsAMessageWithNoIDAndNoMethod(t *testing.T) {
 	f.send(t, map[string]any{"params": map[string]any{"n": 1}})
 	f.send(t, map[string]any{"method": "After.event"})
 	assert.Equal(t, "After.event", nextEvent(t, stream).Method)
-	assert.Nil(t, conn.Err())
+	assert.NoError(t, conn.Err())
 }
 
 func TestEventStreamUnfollowOfASessionItDoesNotFollowChangesNothing(t *testing.T) {
@@ -763,7 +765,7 @@ func TestEventStreamNextEndsWithItsContext(t *testing.T) {
 	cancel()
 	_, ok := stream.Next(ctx)
 	assert.False(t, ok)
-	assert.Nil(t, conn.Err(), "the end of a wait does not end the connection")
+	assert.NoError(t, conn.Err(), "the end of a wait does not end the connection")
 }
 
 func TestEventStreamTryNextNeverWaits(t *testing.T) {

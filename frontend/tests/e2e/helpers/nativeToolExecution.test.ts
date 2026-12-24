@@ -1033,8 +1033,8 @@ describe('PARITY_BEFORE and PARITY_AFTER', () => {
   it('keeps each constant on one line, and neither holds the other, so a diff filter on one cannot match only the other', () => {
     for (const line of [PARITY_BEFORE, PARITY_AFTER])
       expect(line).not.toMatch(/[\r\n]/)
-    expect(PARITY_BEFORE.includes(PARITY_AFTER)).toBe(false)
-    expect(PARITY_AFTER.includes(PARITY_BEFORE)).toBe(false)
+    expect(PARITY_BEFORE).not.toContain(PARITY_AFTER)
+    expect(PARITY_AFTER).not.toContain(PARITY_BEFORE)
   })
 })
 

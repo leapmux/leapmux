@@ -172,7 +172,7 @@ describe('reassembler', () => {
       kind: 'deliver',
       plaintext: expect.any(Uint8Array),
     })
-    expect((out as { plaintext: Uint8Array }).plaintext.length).toBe(5)
+    expect((out as { plaintext: Uint8Array }).plaintext).toHaveLength(5)
     expect(r.size()).toBe(0)
   })
 
@@ -194,7 +194,7 @@ describe('reassembler', () => {
     const r = new Reassembler(4, 4)
     const out = r.accept(1, chunk(4), TERMINAL, alwaysHandled)
     expect(out.kind).toBe('deliver')
-    expect((out as { plaintext: Uint8Array }).plaintext.length).toBe(4)
+    expect((out as { plaintext: Uint8Array }).plaintext).toHaveLength(4)
   })
 
   it('accept buffers MORE chunks and delivers the joined terminal chunk', () => {

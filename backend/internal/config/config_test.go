@@ -33,7 +33,7 @@ func TestFlagProvider(t *testing.T) {
 		require.NoError(t, err)
 
 		// Only listen should be present.
-		assert.Equal(t, map[string]interface{}{
+		assert.Equal(t, map[string]any{
 			"listen": ":9999",
 		}, m)
 	})
@@ -52,7 +52,7 @@ func TestFlagProvider(t *testing.T) {
 		m, err := fp.Read()
 		require.NoError(t, err)
 
-		assert.Equal(t, map[string]interface{}{
+		assert.Equal(t, map[string]any{
 			"data_dir": "/custom",
 		}, m)
 	})
@@ -73,7 +73,7 @@ func TestFlagProvider(t *testing.T) {
 		m, err := fp.Read()
 		require.NoError(t, err)
 
-		assert.Equal(t, map[string]interface{}{
+		assert.Equal(t, map[string]any{
 			"listen": ":9999",
 		}, m)
 	})
@@ -103,10 +103,10 @@ func TestFlagProvider(t *testing.T) {
 		m, err := fp.Read()
 		require.NoError(t, err)
 
-		assert.Equal(t, map[string]interface{}{
-			"storage": map[string]interface{}{
+		assert.Equal(t, map[string]any{
+			"storage": map[string]any{
 				"type": "postgres",
-				"postgres": map[string]interface{}{
+				"postgres": map[string]any{
 					"dsn":       "postgres://example/db",
 					"max_conns": "77",
 				},
@@ -125,7 +125,7 @@ func TestFlagProvider(t *testing.T) {
 		m, err := NewFlagProvider(fs, map[string]string{"log-level": "log_level"}).Read()
 		require.NoError(t, err)
 
-		assert.Equal(t, map[string]interface{}{"log_level": "debug"}, m)
+		assert.Equal(t, map[string]any{"log_level": "debug"}, m)
 	})
 
 	t.Run("forwards standard pflag SliceValue flags as slices", func(t *testing.T) {
@@ -137,7 +137,7 @@ func TestFlagProvider(t *testing.T) {
 		m, err := NewFlagProvider(fs, map[string]string{"listen": "listen"}).Read()
 		require.NoError(t, err)
 
-		assert.Equal(t, map[string]interface{}{
+		assert.Equal(t, map[string]any{
 			"listen": []string{":8080", "unix:/tmp/a,b.sock"},
 		}, m)
 	})

@@ -1,8 +1,13 @@
-const modules = import.meta.glob('/src/spinners/*.json', { eager: true })
+/** One spinner file of awesome-claude-spinners. */
+interface SpinnerFile {
+  spinnerVerbs?: { verbs?: string[] }
+}
+
+const modules = import.meta.glob<SpinnerFile & { default?: SpinnerFile }>('/src/spinners/*.json', { eager: true })
 
 const allVerbs: string[] = []
 for (const mod of Object.values(modules)) {
-  const file = (mod as any).default ?? mod
+  const file = mod.default ?? mod
   if (file.spinnerVerbs?.verbs)
     allVerbs.push(...file.spinnerVerbs.verbs)
 }

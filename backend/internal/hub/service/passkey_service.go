@@ -1301,8 +1301,7 @@ func parsePasskeyTransports(raw string) ([]string, error) {
 // through classifyWebAuthnError, so a cancelled prompt and an unserved
 // origin answer the same way here as they do on the login surface.
 func mapPasskeyConnectError(ctx context.Context, err error) error {
-	var connectErr *connect.Error
-	if errors.As(err, &connectErr) {
+	if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 		return connectErr
 	}
 	if errors.Is(err, store.ErrNotFound) {

@@ -40,7 +40,7 @@ func (f *fakeToolLifecycleSink) PersistTurnEnd(agent.MessageContent, agent.SpanI
 func (f *fakeToolLifecycleSink) PersistNotification(leapmuxv1.MessageSource, agent.MessageContent) (bool, error) {
 	return false, nil
 }
-func (f *fakeToolLifecycleSink) PersistLeapMuxNotification(map[string]interface{}) {}
+func (f *fakeToolLifecycleSink) PersistLeapMuxNotification(map[string]any) {}
 func (f *fakeToolLifecycleSink) CaptureMessage(content agent.MessageContent, _ agent.SpanInfo) agent.MessageContent {
 	return content
 }
@@ -66,7 +66,7 @@ func TestClosedSpanSet_CapReopenAndReset(t *testing.T) {
 
 	var set ClosedSpanSet
 
-	for i := 0; i < defaultClosedSpanCap+50; i++ {
+	for i := range defaultClosedSpanCap + 50 {
 		set.MarkClosed(fmt.Sprintf("span-%d", i))
 	}
 	assert.False(t, set.WasClosed("span-0"), "oldest closed ID past cap must evict")

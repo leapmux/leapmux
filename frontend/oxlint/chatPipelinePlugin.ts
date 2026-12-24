@@ -1,20 +1,14 @@
-import type { TSESLint, TSESTree } from '@typescript-eslint/utils'
-import type { ProviderFrameKind } from '../src/generated/contracts/provider-frame-kinds'
-import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, extname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { AST_NODE_TYPES, ESLintUtils } from '@typescript-eslint/utils'
+import type { ESTree } from '@oxlint/plugins'
+import { dirname, extname, resolve } from 'node:path'
+import { definePlugin, defineRule } from '@oxlint/plugins'
 import ts from 'typescript'
-import { PROVIDER_FRAME_KINDS } from '../src/generated/contracts/provider-frame-kinds'
-import { PROVIDER_WIRE_TOKENS, wireTokenSources } from './providerWireTokens'
+import { PROVIDER_WIRE_TOKENS, wireTokenSources } from './providerWireTokens.ts'
+import { typedFile } from './typeProgram.ts'
 
-const createRule = ESLintUtils.RuleCreator(name => `https://leapmux.dev/eslint/${name}`)
-const eslintRoot = dirname(fileURLToPath(import.meta.url))
-const frontendRoot = resolve(eslintRoot, '..')
+const frontendRoot = resolve(import.meta.dirname, '..')
 
-function moduleText(node: TSESTree.Node | null | undefined): string | null {
-  return node?.type === AST_NODE_TYPES.Literal && typeof node.value === 'string'
+function moduleText(node: ESTree.Node | null | undefined): string | null {
+  return node?.type === 'Literal' && typeof node.value === 'string'
     ? node.value
     : null
 }
@@ -60,21 +54,19 @@ function pipelineImportIsForbidden(filename: string, specifier: string): boolean
     && !MODEL_DIFF_MODULES.test(canonical)
 }
 
-const layerImports = createRule<[], 'forbiddenImport'>({
-  name: 'layer-imports',
+const layerImports = defineRule({
   meta: {
     type: 'problem',
     docs: { description: 'Keep the chat model independent from upper layers.' },
     schema: [],
     messages: { forbiddenImport: 'This import crosses the chat pipeline layer boundary: {{specifier}}.' },
   },
-  defaultOptions: [],
   create(context) {
     const filename = context.filename.replaceAll('\\', '/')
     const pipelineLayer = /\/components\/chat\/(?:model|providers|results)\//.test(filename)
     if (!pipelineLayer)
       return {}
-    const check = (node: TSESTree.Node, source: TSESTree.Node | null | undefined) => {
+    const check = (node: ESTree.Node, source: ESTree.Node | null | undefined) => {
       const specifier = moduleText(source)
       if (specifier !== null && pipelineImportIsForbidden(filename, specifier)) {
         context.report({
@@ -102,13 +94,13 @@ const layerImports = createRule<[], 'forbiddenImport'>({
       },
       TSImportType: node => check(node, node.source),
       TSImportEqualsDeclaration(node) {
-        if (node.moduleReference.type === AST_NODE_TYPES.TSExternalModuleReference)
+        if (node.moduleReference.type === 'TSExternalModuleReference')
           check(node, node.moduleReference.expression)
       },
       CallExpression(node) {
-        if (node.callee.type !== AST_NODE_TYPES.Identifier || node.callee.name !== 'require')
+        if (node.callee.type !== 'Identifier' || node.callee.name !== 'require')
           return
-        const source = node.arguments[0]?.type === AST_NODE_TYPES.SpreadElement
+        const source = node.arguments[0]?.type === 'SpreadElement'
           ? null
           : node.arguments[0]
         if (moduleText(source) === null) {
@@ -142,8 +134,7 @@ function typeContainsName(checker: ts.TypeChecker, type: ts.Type, pattern: RegEx
     .some(member => typeContainsName(checker, member, pattern, seen))
 }
 
-const noProviderDecision = createRule<[], 'providerDecision' | 'wireToken'>({
-  name: 'no-provider-decision',
+const noProviderDecision = defineRule({
   meta: {
     type: 'problem',
     docs: { description: 'Route provider decisions through provider plugins.' },
@@ -153,27 +144,25 @@ const noProviderDecision = createRule<[], 'providerDecision' | 'wireToken'>({
       wireToken: '"{{token}}" identifies a frame of {{sources}}. Shared code must not decide by it. Move this decision into the provider module that owns it.',
     },
   },
-  defaultOptions: [],
   create(context) {
     const filename = context.filename.replaceAll('\\', '/')
     if (!filename.includes('/components/chat/') || filename.includes('/components/chat/providers/'))
       return {}
-    const services = ESLintUtils.getParserServices(context)
-    const checker = services.program.getTypeChecker()
-    const isProvider = (node: TSESTree.Node): boolean => {
-      const tsNode = services.esTreeNodeToTSNodeMap.get(node)
+    const { checker, nodeOf } = typedFile(context.filename, context.sourceCode.text)
+    const isProvider = (node: ESTree.Node): boolean => {
+      const tsNode = nodeOf(node)
       return typeContainsName(checker, checker.getTypeAtLocation(tsNode), /(?:^|\.)AgentProvider(?:$|\.)/)
         || /\bAgentProvider\b/.test(context.sourceCode.getText(node))
     }
-    const isProviderMember = (node: TSESTree.Node): boolean => {
+    const isProviderMember = (node: ESTree.Node): boolean => {
       if (/\bAgentProvider\s*\./.test(context.sourceCode.getText(node)))
         return true
-      const type = checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(node))
+      const type = checker.getTypeAtLocation(nodeOf(node))
       return /^(?:\w+\.)*AgentProvider\.[A-Z0-9_]+$/.test(checker.typeToString(type))
     }
-    const report = (node: TSESTree.Node) => context.report({ node, messageId: 'providerDecision' })
+    const report = (node: ESTree.Node) => context.report({ node, messageId: 'providerDecision' })
     const isWireToken = (text: string): boolean => wireTokenSources(PROVIDER_WIRE_TOKENS, text).length > 0
-    const reportWireToken = (node: TSESTree.Node, token: string): void => {
+    const reportWireToken = (node: ESTree.Node, token: string): void => {
       const sources = wireTokenSources(PROVIDER_WIRE_TOKENS, token)
       if (sources.length > 0) {
         context.report({
@@ -266,11 +255,11 @@ const noProviderDecision = createRule<[], 'providerDecision' | 'wireToken'>({
       }
       return false
     }
-    const helperMakesProviderDecision = (node: TSESTree.CallExpression): boolean => {
-      const tsCall = services.esTreeNodeToTSNodeMap.get(node)
+    const helperMakesProviderDecision = (node: ESTree.CallExpression): boolean => {
+      const tsCall = nodeOf(node)
       if ((checker.getTypeAtLocation(tsCall).flags & ts.TypeFlags.BooleanLike) === 0)
         return false
-      const tsCallee = services.esTreeNodeToTSNodeMap.get(node.callee)
+      const tsCallee = nodeOf(node.callee)
       return symbolMakesProviderDecision(symbolAtExpression(tsCallee))
     }
     return {
@@ -290,13 +279,13 @@ const noProviderDecision = createRule<[], 'providerDecision' | 'wireToken'>({
           report(node)
           return
         }
-        if (node.callee.type !== AST_NODE_TYPES.MemberExpression || node.callee.computed)
+        if (node.callee.type !== 'MemberExpression' || node.callee.computed)
           return
-        const method = node.callee.property.type === AST_NODE_TYPES.Identifier
+        const method = node.callee.property.type === 'Identifier'
           ? node.callee.property.name
           : ''
         if ((method === 'get' || method === 'has' || method === 'includes')
-          && (isProvider(node.callee.object) || node.arguments.some(argument => argument.type !== AST_NODE_TYPES.SpreadElement && isProvider(argument)))) {
+          && (isProvider(node.callee.object) || node.arguments.some(argument => argument.type !== 'SpreadElement' && isProvider(argument)))) {
           report(node)
         }
       },
@@ -321,29 +310,35 @@ const noProviderDecision = createRule<[], 'providerDecision' | 'wireToken'>({
   },
 })
 
-const FORBIDDEN_ASSERTION = /\b(?:ResolvedMessageContent|ToolCall(?:Variant|Spec(?:Variant)?|ResultBase)?|ToolRequestByKind|ToolResultByKind|ToolResult|ParsedCall|ResolvedCall)\b/
+/**
+ * The types that only a checked builder may make.
+ *
+ * `ToolCallBase` stands for an alias of `ToolCall`. That type is conditional, so an alias of
+ * it keeps no trace of its name, and each member of the union still states its base.
+ */
+const FORBIDDEN_ASSERTION = /\b(?:ResolvedMessageContent|ToolCall(?:Base|Variant|Spec(?:Variant)?|ResultBase)?|ToolRequestByKind|ToolResultByKind|ToolResult|ParsedCall|ResolvedCall)\b/
 
-const noForbiddenAssertion = createRule<[], 'forbiddenAssertion'>({
-  name: 'no-forbidden-assertion',
+const noForbiddenAssertion = defineRule({
   meta: {
     type: 'problem',
     docs: { description: 'Prevent assertions from manufacturing resolved or correlated chat types.' },
     schema: [],
     messages: { forbiddenAssertion: 'This assertion manufactures a resolved-message or correlated tool-call type.' },
   },
-  defaultOptions: [],
   create(context) {
     const filename = context.filename.replaceAll('\\', '/')
     if (filename.endsWith('/components/chat/model/createToolCall.ts') || filename.endsWith('/components/chat/providers/registry.ts'))
       return {}
-    const services = ESLintUtils.getParserServices(context, true)
-    const checker = services.program?.getTypeChecker()
-    const check = (node: TSESTree.TSAsExpression | TSESTree.TSTypeAssertion) => {
+    // Only the chat tree pays for types. Elsewhere the text of the assertion decides.
+    const types = filename.includes('/src/components/chat/')
+      ? typedFile(context.filename, context.sourceCode.text)
+      : undefined
+    const check = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => {
       // A const assertion preserves literal types and cannot assert a correlated model type.
       // Its inferred object text can contain a native property called ToolResult.
       const annotation = node.typeAnnotation
-      if (annotation.type === AST_NODE_TYPES.TSTypeReference
-        && annotation.typeName.type === AST_NODE_TYPES.Identifier
+      if (annotation.type === 'TSTypeReference'
+        && annotation.typeName.type === 'Identifier'
         && annotation.typeName.name === 'const') {
         return
       }
@@ -351,10 +346,9 @@ const noForbiddenAssertion = createRule<[], 'forbiddenAssertion'>({
         context.report({ node, messageId: 'forbiddenAssertion' })
         return
       }
-      if (checker) {
-        const tsTypeNode = services.esTreeNodeToTSNodeMap.get(node.typeAnnotation)
-        const type = checker.getTypeFromTypeNode(tsTypeNode as ts.TypeNode)
-        if (typeContainsName(checker, type, FORBIDDEN_ASSERTION))
+      if (types !== undefined) {
+        const type = types.checker.getTypeFromTypeNode(types.typeNodeOf(node.typeAnnotation))
+        if (typeContainsName(types.checker, type, FORBIDDEN_ASSERTION))
           context.report({ node, messageId: 'forbiddenAssertion' })
       }
     }
@@ -362,69 +356,66 @@ const noForbiddenAssertion = createRule<[], 'forbiddenAssertion'>({
   },
 })
 
-const pluginRegistrationOnly = createRule<[], 'inlineHook'>({
-  name: 'plugin-registration-only',
+const pluginRegistrationOnly = defineRule({
   meta: {
     type: 'problem',
     docs: { description: 'Keep provider registration modules registration-only.' },
     schema: [],
     messages: { inlineHook: 'Import the {{hook}} hook from a job-specific provider module.' },
   },
-  defaultOptions: [],
   create(context) {
     const filename = context.filename.replaceAll('\\', '/')
     const registrationFile = /\/components\/chat\/providers\/[^/]+\/(?:plugin|register[A-Za-z0-9]*Provider)\.ts$/.test(filename)
     if (!registrationFile)
       return {}
-    const services = ESLintUtils.getParserServices(context)
-    const checker = services.program.getTypeChecker()
+    const { checker, nodeOf } = typedFile(context.filename, context.sourceCode.text)
     const importedBindings = new Set<string>()
     const registrationParameters = new Set<string>()
     for (const statement of context.sourceCode.ast.body) {
-      if (statement.type === AST_NODE_TYPES.ImportDeclaration) {
+      if (statement.type === 'ImportDeclaration') {
         for (const specifier of statement.specifiers)
           importedBindings.add(specifier.local.name)
       }
-      const declaration = statement.type === AST_NODE_TYPES.ExportNamedDeclaration
+      const declaration = statement.type === 'ExportNamedDeclaration'
         ? statement.declaration
         : statement
-      if (declaration?.type === AST_NODE_TYPES.FunctionDeclaration && declaration.id?.name.startsWith('register')) {
+      if (declaration?.type === 'FunctionDeclaration' && declaration.id?.name.startsWith('register')) {
         for (const parameter of declaration.params) {
-          if (parameter.type === AST_NODE_TYPES.Identifier)
+          if (parameter.type === 'Identifier')
             registrationParameters.add(parameter.name)
         }
       }
     }
-    const isCallable = (node: TSESTree.Node): boolean => {
-      const tsNode = services.esTreeNodeToTSNodeMap.get(node)
+    const isCallable = (node: ESTree.Node): boolean => {
+      const tsNode = nodeOf(node)
       return checker.getTypeAtLocation(tsNode).getCallSignatures().length > 0
     }
-    const arrivesFromApprovedSource = (node: TSESTree.Node): boolean => {
-      if (node.type === AST_NODE_TYPES.Identifier)
+    const arrivesFromApprovedSource = (node: ESTree.Node): boolean => {
+      if (node.type === 'Identifier')
         return importedBindings.has(node.name) || registrationParameters.has(node.name)
-      if (node.type === AST_NODE_TYPES.CallExpression) {
+      if (node.type === 'CallExpression') {
         return arrivesFromApprovedSource(node.callee)
-          && node.arguments.every(argument => argument.type !== AST_NODE_TYPES.SpreadElement
+          && node.arguments.every(argument => argument.type !== 'SpreadElement'
             && (!isCallable(argument) || arrivesFromApprovedSource(argument)))
       }
-      if (node.type === AST_NODE_TYPES.LogicalExpression)
+      if (node.type === 'LogicalExpression')
         return arrivesFromApprovedSource(node.left) && arrivesFromApprovedSource(node.right)
-      if (node.type === AST_NODE_TYPES.ConditionalExpression)
+      if (node.type === 'ConditionalExpression')
         return arrivesFromApprovedSource(node.consequent) && arrivesFromApprovedSource(node.alternate)
-      if (node.type === AST_NODE_TYPES.TSAsExpression || node.type === AST_NODE_TYPES.TSTypeAssertion || node.type === AST_NODE_TYPES.TSNonNullExpression)
+      if (node.type === 'TSAsExpression' || node.type === 'TSTypeAssertion' || node.type === 'TSNonNullExpression')
         return arrivesFromApprovedSource(node.expression)
-      if (node.type === AST_NODE_TYPES.ChainExpression)
+      if (node.type === 'ChainExpression')
         return arrivesFromApprovedSource(node.expression)
-      if (node.type === AST_NODE_TYPES.MemberExpression) {
-        let object: TSESTree.Expression = node.object
-        while (object.type === AST_NODE_TYPES.MemberExpression)
+      if (node.type === 'MemberExpression') {
+        let object: ESTree.Expression = node.object
+        while (object.type === 'MemberExpression')
           object = object.object
-        return object.type === AST_NODE_TYPES.Identifier
+        return object.type === 'Identifier'
           && (importedBindings.has(object.name) || registrationParameters.has(object.name))
       }
       return false
     }
-    const checkHook = (node: TSESTree.Node, key: string, value: TSESTree.Node): void => {
+    const checkHook = (node: ESTree.Node, key: string, value: ESTree.Node): void => {
       if (isCallable(value) && !arrivesFromApprovedSource(value)) {
         context.report({
           node,
@@ -435,15 +426,15 @@ const pluginRegistrationOnly = createRule<[], 'inlineHook'>({
     }
     return {
       Property(node) {
-        const key = node.key.type === AST_NODE_TYPES.Identifier
+        const key = node.key.type === 'Identifier'
           ? node.key.name
-          : node.key.type === AST_NODE_TYPES.Literal && typeof node.key.value === 'string'
+          : node.key.type === 'Literal' && typeof node.key.value === 'string'
             ? node.key.value
             : ''
         checkHook(node.value, key, node.value)
       },
       PropertyDefinition(node) {
-        const key = node.key.type === AST_NODE_TYPES.Identifier
+        const key = node.key.type === 'Identifier'
           ? node.key.name
           : ''
         if (node.value !== null)
@@ -453,44 +444,12 @@ const pluginRegistrationOnly = createRule<[], 'inlineHook'>({
   },
 })
 
-/**
- * A digest of the rule modules and of the frame kinds that they read.
- *
- * ESLint keys its cache on the resolved configuration, and it writes a plugin into
- * that key as `meta.name@meta.version`. A plugin with no version adds nothing to the
- * key. Then a rule change, or a new frame kind in a contract, keeps the cached result
- * of each unchanged file, and `eslint --cache` passes a file that now breaks a rule.
- */
-export function rulesVersion(modules: ReadonlyArray<readonly [name: string, source: string]>, kinds: readonly ProviderFrameKind[]): string {
-  const hash = createHash('sha256')
-  for (const [name, source] of modules)
-    hash.update(`${name}\0${source}\0`)
-  hash.update(JSON.stringify(kinds))
-  return hash.digest('hex').slice(0, 16)
-}
-
-/** Each rule module in this directory, with its source. A test is not rule code. */
-function ruleModules(): Array<[name: string, source: string]> {
-  return readdirSync(eslintRoot)
-    .filter(file => file.endsWith('.ts') && !file.endsWith('.test.ts'))
-    .sort()
-    .map(file => [
-      file,
-      readFileSync(join(eslintRoot, file), 'utf8'),
-    ])
-}
-
-const plugin: TSESLint.FlatConfig.Plugin = {
-  meta: {
-    name: 'chat-pipeline',
-    version: rulesVersion(ruleModules(), PROVIDER_FRAME_KINDS),
-  },
+export default definePlugin({
+  meta: { name: 'chat-pipeline' },
   rules: {
     'layer-imports': layerImports,
     'no-provider-decision': noProviderDecision,
     'no-forbidden-assertion': noForbiddenAssertion,
     'plugin-registration-only': pluginRegistrationOnly,
   },
-}
-
-export default plugin
+})

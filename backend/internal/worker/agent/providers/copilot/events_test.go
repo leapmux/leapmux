@@ -26,9 +26,9 @@ func newNativeCopilotForEvents(t *testing.T) (*Agent, *agenttest.Sink) {
 	t.Helper()
 	sink := &agenttest.Sink{}
 	a := &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "copilot-events", Ctx: t.Context(), Stdin: agenttest.FailingStdin{}}),
-		}},
+		},
 		sink:      agent.NewProviderServices(sink),
 		sessionID: "session-1",
 		options:   optionmap.Map{},
@@ -229,7 +229,7 @@ func TestNativeCopilotUsageInfoBroadcastsTheContextCounter(t *testing.T) {
 	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventSessionUsageInfo, map[string]any{
 		"currentTokens": 1200, "tokenLimit": 128000, "messagesLength": 4,
 	}))
-	usage, ok := sink.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(1200), usage[contracts.ContextUsageFieldContextTokens])
 	assert.Equal(t, int64(128000), usage[contracts.ContextUsageFieldContextWindow])
@@ -1135,7 +1135,7 @@ func TestUserMessageEchoReportsAPDFThatTheModelReadsAsAName(t *testing.T) {
 			t.Parallel()
 			a, sink := newNativeCopilotForEvents(t)
 			a.HandleOutput(copilotUserMessageEcho(t, test.attachments, test.supported))
-			assert.Equal(t, []map[string]interface{}{{
+			assert.Equal(t, []map[string]any{{
 				contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 				contracts.NotificationFieldText: test.want,
 			}}, sink.LeapMuxNotifications())
@@ -1375,7 +1375,7 @@ func TestNativeShellOutputIsNotAStoredRow(t *testing.T) {
 				if nativeAgentID != "" {
 					target, other = child, root
 				}
-				require.Equal(t, 1, len(target.Messages()), "the known stream type must not suppress an unknown event")
+				require.Len(t, target.Messages(), 1, "the known stream type must not suppress an unknown event")
 				assert.JSONEq(t, string(future), string(target.Messages()[0].Content))
 				assert.Empty(t, other.Messages())
 			})
@@ -1398,7 +1398,7 @@ func TestLateShellOutputPreservesCanonicalToolRows(t *testing.T) {
 		"toolCallId": "shell", "stream": "stdout", "text": "late output\n", "sequence": 1,
 	}))
 	rows := sink.Messages()
-	require.Equal(t, 2, len(rows))
+	require.Len(t, rows, 2)
 	assert.JSONEq(t, string(start), string(rows[0].Content))
 	assert.JSONEq(t, string(completed), string(rows[1].Content))
 	assert.Equal(t, "shell", rows[1].SpanID)
@@ -1493,7 +1493,7 @@ func TestNativeCopilotInterruptedTurnAndIdleInterruptSuppressLateOutputAndComple
 		}))
 
 		assert.Equal(t, msgsBefore, sink.MessageCount(), "late completion must not duplicate closing row")
-		assert.Equal(t, progressBefore, len(sink.ProgressUpdates()), "late output deltas must not revive progress")
+		assert.Len(t, sink.ProgressUpdates(), progressBefore, "late output deltas must not revive progress")
 	})
 
 	t.Run("idle interrupt closes root tool and suppresses late completion", func(t *testing.T) {
@@ -1528,7 +1528,7 @@ func TestNativeCopilotInterruptedTurnAndIdleInterruptSuppressLateOutputAndComple
 			"toolCallId": "tool-idle", "success": true,
 		}))
 		assert.Equal(t, msgsBefore, h.sink.MessageCount())
-		assert.Equal(t, progressBefore, len(h.sink.ProgressUpdates()))
+		assert.Len(t, h.sink.ProgressUpdates(), progressBefore)
 	})
 }
 

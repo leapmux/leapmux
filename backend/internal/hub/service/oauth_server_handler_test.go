@@ -127,23 +127,13 @@ func (*recordingBearerCloser) RescheduleExpiryBySession(string, auth.CredentialD
 func (c *recordingBearerCloser) rescheduled(tokenID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, id := range c.rescheduledIDs {
-		if id == tokenID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.rescheduledIDs, tokenID)
 }
 
 func (c *recordingBearerCloser) closed(tokenID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, got := range c.tokenIDs {
-		if got == tokenID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.tokenIDs, tokenID)
 }
 
 func setupAPIAuth(t *testing.T) *apiAuthEnv {
@@ -1495,7 +1485,7 @@ func TestAPIAuth_Token_UserLookupFailureDoesNotLeaveToken(t *testing.T) {
 	mux := http.NewServeMux()
 	newOAuthServerHandler(service.OAuthServerDeps{SessionHasher: hubtestutil.TestSecretHasher(), Store: failing, Validator: env.validator, Lifecycle: auth.NewCredentialLifecycleEffects(env.cache, noopBearerCloser{}, nil), HubURL: func(context.Context) string { return env.server.URL }}).RegisterRoutes(mux)
 
-	before, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50}})
+	before, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{UserID: userid.MustNew(env.userID), Limit: 50})
 	require.NoError(t, err)
 	form := url.Values{
 		"grant_type":    {service.GrantTypeAuthorizationCode},
@@ -1510,7 +1500,7 @@ func TestAPIAuth_Token_UserLookupFailureDoesNotLeaveToken(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 
-	after, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50}})
+	after, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{UserID: userid.MustNew(env.userID), Limit: 50})
 	require.NoError(t, err)
 	assert.Len(t, after.Rows, len(before.Rows), "failed issuance must roll back the undisclosed token row")
 
@@ -3555,7 +3545,7 @@ func TestAPIAuth_DeviceCode_AuthGenerationMismatchRejectsExchange(t *testing.T) 
 	assert.Equal(t, "invalid_grant", body["error"])
 
 	tokens, err := env.store.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, tokens.Rows, "auth_generation mismatch must insert zero api_tokens rows")
@@ -3655,7 +3645,7 @@ func TestAPIAuth_DeviceCode_InTransactionClientRevokedOrUserDeletedRejectsExchan
 			assert.Equal(t, "invalid_grant", body["error"])
 
 			tokens, err := env.store.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-				UserID: userid.MustNew(targetUserID), PageParams: store.PageParams{Limit: 50},
+				UserID: userid.MustNew(targetUserID), Limit: 50,
 			})
 			require.NoError(t, err)
 			assert.Empty(t, tokens.Rows, "refused exchange must insert zero api_tokens rows")
@@ -3743,7 +3733,7 @@ func TestAPIAuth_DeviceCode_TransientLockActiveErrorLeavesGrantRetryable(t *test
 		"internal store error details must not leak in the HTTP response body")
 
 	tokens, err := env.store.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, tokens.Rows, "a failed LockActive must create zero api_tokens rows")

@@ -38,7 +38,7 @@ func (svc *Service) persistOptionChanges(current db.Agent, previous, values Opti
 	svc.broadcastSettingsStatusChange(current)
 	changes := svc.buildSettingsChanges(&current, previous, values, sortedOptionKeys(delta), notifyFirstSet)
 	if len(changes) > 0 {
-		svc.Output.PersistLeapMuxNotification(current.ID, current.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(current.ID, current.AgentProvider, map[string]any{
 			contracts.NotificationFieldType:    contracts.NotificationTypeSettingsChanged,
 			contracts.NotificationFieldChanges: changes,
 		})
@@ -56,8 +56,7 @@ func (r *planSettingsRefusal) Unwrap() error { return r.reason }
 // planStillWaits adds what the user can do to a refusal that kept an approval back. It
 // returns any other error unchanged.
 func planStillWaits(err error) error {
-	var refusal *planSettingsRefusal
-	if !errors.As(err, &refusal) {
+	if _, ok := errors.AsType[*planSettingsRefusal](err); !ok {
 		return err
 	}
 	return fmt.Errorf("%w. The plan still waits for your approval. Select another choice beside Approve, and approve the plan again", err)

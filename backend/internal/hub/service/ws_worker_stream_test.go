@@ -88,7 +88,7 @@ func TestWorkerStream_ClosesADeletedWorkerWithItsReason(t *testing.T) {
 		requireWorkerClose(t, err, websocket.StatusPolicyViolation, channelwire.WorkerCloseReasonDeleted)
 	}
 	found := false
-	for _, line := range strings.Split(logs.String(), "\n") {
+	for line := range strings.SplitSeq(logs.String(), "\n") {
 		if strings.Contains(line, "refusing a deleted worker's stream") {
 			found = true
 			assert.Contains(t, line, "level=INFO")
@@ -475,7 +475,7 @@ func TestWorkerStream_ReplacedInventoryDeletesNoReceipt(t *testing.T) {
 	key := store.WorkerTabPublicationKey{UserID: userid.MustNew(worker.RegisteredBy), WorkerID: worker.ID, TabID: "closing"}
 	require.NoError(t, env.store.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
 		WorkerTabPublicationKey: key,
-		WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+		RequestHash:             make([]byte, 32), ResponsePayload: []byte("published"),
 	}))
 	open := func() *workerTestPeer {
 		peer := dialWorker(t, testutil.DeadlineContext(t), env.server, worker.token)

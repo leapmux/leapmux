@@ -63,7 +63,7 @@ func (b *Base) handleFSMethod(line *providerkit.ParsedLine) {
 			return
 		}
 		b.noteFSRequestInput(map[string]any{"path": p.Path})
-		b.SendResponseDetached(line.ID, map[string]interface{}{"content": content}, "fs reply")
+		b.SendResponseDetached(line.ID, map[string]any{"content": content}, "fs reply")
 	case acpMethodFSWriteTextFile:
 		var p acpFSWriteTextFileParams
 		if err := json.Unmarshal(line.Params, &p); err != nil {
@@ -75,7 +75,7 @@ func (b *Base) handleFSMethod(line *providerkit.ParsedLine) {
 			return
 		}
 		b.noteFSRequestInput(map[string]any{"path": p.Path, "content": p.Content})
-		b.SendResponseDetached(line.ID, map[string]interface{}{}, "fs reply")
+		b.SendResponseDetached(line.ID, map[string]any{}, "fs reply")
 	}
 }
 

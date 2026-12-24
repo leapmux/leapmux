@@ -134,7 +134,7 @@ func parseUserEventsTopics(q url.Values) (userEventsRequest, error) {
 
 func parseUserEventsParams(q url.Values, req userEventsRequest) (userEventsRequest, error) {
 	if raw := q.Get(contracts.WSParamWorkspaceIDs); raw != "" {
-		for _, w := range strings.Split(raw, ",") {
+		for w := range strings.SplitSeq(raw, ",") {
 			if w = strings.TrimSpace(w); w != "" {
 				req.workspaceIDs = append(req.workspaceIDs, w)
 			}
@@ -411,9 +411,7 @@ func (c *userEventsConn) startSyncLoop(
 	layoutJournalWake chan<- struct{},
 	onNote func(syncbus.Notification) error,
 ) {
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
+	c.wg.Go(func() {
 		for {
 			select {
 			case <-c.ctx.Done():
@@ -441,7 +439,7 @@ func (c *userEventsConn) startSyncLoop(
 				}
 			}
 		}
-	}()
+	})
 }
 
 func (c *userEventsConn) startLayoutPump(
@@ -451,9 +449,7 @@ func (c *userEventsConn) startLayoutPump(
 	wake <-chan struct{},
 	onDone func(),
 ) {
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
+	c.wg.Go(func() {
 		if err := h.pumpLayoutJournal(c, user, req, wake); err != nil {
 			c.cancel()
 			closeForLayoutError(c.ws, err)
@@ -462,7 +458,7 @@ func (c *userEventsConn) startLayoutPump(
 		if onDone != nil {
 			onDone()
 		}
-	}()
+	})
 }
 
 func (c *userEventsConn) waitPumps() {
@@ -688,7 +684,7 @@ func (h *UserEventsHandler) readWorkersDelta(ctx context.Context, user *auth.Use
 	for {
 		page, err := h.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: user.ID,
-			PageParams:   store.PageParams{Limit: contracts.MaxPageLimit, Cursor: cursor},
+			Limit:        contracts.MaxPageLimit, Cursor: cursor,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("list workers: %w", err)
@@ -805,8 +801,7 @@ func (h *UserEventsHandler) enqueueUserEvent(
 		return errors.New("live delta exceeds max message size")
 	}
 	err := queue.Send(conn.ctx, m)
-	var refusal queueRefusal
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[queueRefusal](err); ok {
 		slog.Warn("userevents: subscriber buffer full, dropping connection",
 			"user_id", user.ID, "limit", refusal.bound.Label())
 		conn.cancel()
@@ -1102,8 +1097,7 @@ func closeForLayoutError(wsConn *websocket.Conn, err error) {
 	switch code {
 	case connect.CodeNotFound, connect.CodeFailedPrecondition, connect.CodeInvalidArgument, connect.CodePermissionDenied:
 		reason := err.Error()
-		var ce *connect.Error
-		if errors.As(err, &ce) {
+		if ce, ok := errors.AsType[*connect.Error](err); ok {
 			reason = ce.Message()
 		}
 		_ = wsConn.Close(websocket.StatusPolicyViolation, channelwire.FormatUserEventsPolicyCloseReason(code.String(), reason))

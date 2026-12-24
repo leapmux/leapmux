@@ -311,8 +311,7 @@ func (b *Base) finishFailedRootSnapshot(turn acpTurnSnapshot, err error, ending 
 	b.finishRootSnapshot(turn, agentapi.MessageCompletionError, agentapi.MessageCompletionError, RootTranscriptPromptEnded, func(writer agentapi.TranscriptServices, count int) {
 		if !ending.NoteWritten {
 			note := map[string]any{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: fmt.Sprintf("prompt failed: %v", err)}
-			var rpc *providerkit.JSONRPCResponseError
-			if errors.As(err, &rpc) {
+			if rpc, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); ok {
 				note[contracts.NotificationFieldRPCError] = map[string]any{"code": rpc.Code, "message": rpc.Message, "data": rpc.Data}
 			}
 			if !turn.endingAdmission.captured() {
@@ -1961,7 +1960,7 @@ func (b *Base) PublishContextUsage(usage ContextUsage) {
 	// the other three counts stay zero.
 	contextUsage := providerkit.ContextUsageMap(providerkit.ContextTokenCounts{Input: usage.Used})
 	contextUsage[contracts.ContextUsageFieldContextWindow] = usage.Size
-	info := map[string]interface{}{
+	info := map[string]any{
 		contracts.SessionInfoKeyContextUsage: contextUsage,
 	}
 	if usage.CostUSD > 0 {
@@ -3006,7 +3005,7 @@ func (b *Base) applyStartupPermissionMode(requested string, defaulted bool) erro
 				}
 			}
 			if !b.hooks.AgentStatesModeFallback {
-				b.sink.PersistLeapMuxNotification(map[string]interface{}{
+				b.sink.PersistLeapMuxNotification(map[string]any{
 					contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 					contracts.NotificationFieldText: fmt.Sprintf("The session does not offer the mode %s. It runs the mode %s.", requested, label),
 				})
@@ -3336,9 +3335,7 @@ func (b *Base) syncConfigOptionPrimaryAgentLocked(options []ConfigOption) (strin
 // the optionmap.Map merge contract then deletes them.
 func acpRefreshMap(model, mode string, optionValues optionmap.Map) optionmap.Map {
 	refresh := make(optionmap.Map, len(optionValues)+2)
-	for k, v := range optionValues {
-		refresh[k] = v
-	}
+	maps.Copy(refresh, optionValues)
 	if model != "" {
 		refresh[agentapi.OptionIDModel] = model
 	}
@@ -3423,13 +3420,13 @@ func parseACPConfigOptions(raw json.RawMessage) []ConfigOption {
 // SendSessionRPCObserved sends an ACP session/* request whose reply a provider
 // reads before its waiting caller resumes: a steer whose reply outcome changes
 // turn state, for example. The observe callback runs on the reader goroutine.
-func (b *Base) SendSessionRPCObserved(method string, extraParams map[string]interface{}, observe func(json.RawMessage, error)) (json.RawMessage, error) {
+func (b *Base) SendSessionRPCObserved(method string, extraParams map[string]any, observe func(json.RawMessage, error)) (json.RawMessage, error) {
 	return b.sendSessionRPCObserved(method, extraParams, observe)
 }
 
 // sendSessionRPCObserved validates the ACP object before the reader observes its reply.
 // Generic JSON-RPC permits other result types, but these ACP setting methods require an object.
-func (b *Base) sendSessionRPCObserved(method string, extraParams map[string]interface{}, observe func(json.RawMessage, error)) (json.RawMessage, error) {
+func (b *Base) sendSessionRPCObserved(method string, extraParams map[string]any, observe func(json.RawMessage, error)) (json.RawMessage, error) {
 	var out json.RawMessage
 	err := b.WithSessionID(func(sessionID string) error {
 		var err error
@@ -3440,8 +3437,8 @@ func (b *Base) sendSessionRPCObserved(method string, extraParams map[string]inte
 }
 
 // The caller holds a session lease for sessionID.
-func (b *Base) sendOwnedSessionRPCObserved(sessionID, method string, extraParams map[string]interface{}, observe func(json.RawMessage, error)) (json.RawMessage, error) {
-	params := make(map[string]interface{}, len(extraParams)+1)
+func (b *Base) sendOwnedSessionRPCObserved(sessionID, method string, extraParams map[string]any, observe func(json.RawMessage, error)) (json.RawMessage, error) {
+	params := make(map[string]any, len(extraParams)+1)
 	params["sessionId"] = sessionID
 	maps.Copy(params, extraParams)
 	raw, err := json.Marshal(params)
@@ -3478,7 +3475,7 @@ func (b *Base) sendOwnedSessionRPCObserved(sessionID, method string, extraParams
 // its choices. The legacy session/set_model reply carries no option snapshot.
 // Providers without this config-option channel supply hooks.ModelSetter.
 func (b *Base) SetModelViaConfigOption(wireModel, confirmedModel string) error {
-	_, err := b.sendSessionRPCObserved(MethodSessionSetConfigOption, map[string]interface{}{
+	_, err := b.sendSessionRPCObserved(MethodSessionSetConfigOption, map[string]any{
 		"configId": ConfigOptionIDModel,
 		"value":    wireModel,
 	}, func(response json.RawMessage, replyErr error) {
@@ -3511,7 +3508,7 @@ func (b *Base) SetModeViaConfigOption(wireMode string, acknowledged func(string)
 	if acknowledged == nil {
 		return errors.New("the mode writer requires an acknowledgment callback")
 	}
-	_, err := b.sendSessionRPCObserved(MethodSessionSetConfigOption, map[string]interface{}{
+	_, err := b.sendSessionRPCObserved(MethodSessionSetConfigOption, map[string]any{
 		"configId": ConfigOptionIDMode,
 		"value":    wireMode,
 	}, func(response json.RawMessage, replyErr error) {
@@ -3555,7 +3552,7 @@ func (b *Base) acpSetMode(modeID string, available []*leapmuxv1.AvailableOption,
 	if len(available) > 0 && !HasOption(available, modeID) {
 		return fmt.Errorf("unknown mode: %s", modeID)
 	}
-	_, err := b.sendSessionRPCObserved(MethodSessionSetMode, map[string]interface{}{"modeId": modeID}, func(_ json.RawMessage, replyErr error) {
+	_, err := b.sendSessionRPCObserved(MethodSessionSetMode, map[string]any{"modeId": modeID}, func(_ json.RawMessage, replyErr error) {
 		if replyErr == nil {
 			acknowledged(modeID)
 		}
@@ -3615,7 +3612,7 @@ func (b *Base) setConfigOptionForSession(sessionID, configID, value string, defe
 		return nil
 	}
 
-	params := map[string]interface{}{"configId": configID, "value": value}
+	params := map[string]any{"configId": configID, "value": value}
 	if widgetType == configOptionTypeBoolean {
 		params["type"] = configOptionTypeBoolean
 		params["value"] = value == "true"

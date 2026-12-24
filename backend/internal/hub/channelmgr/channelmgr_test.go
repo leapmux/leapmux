@@ -363,7 +363,7 @@ func TestUseAuthorizedChannelOrdersCloseAfterInFlightOperation(t *testing.T) {
 			return nil
 		})
 		assert.True(t, ok)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		close(operationDone)
 	}()
 	<-started
@@ -728,7 +728,7 @@ func TestUnbindUserAndCleanup_CallsConnCancel(t *testing.T) {
 func TestUnbindUserAndCleanup_RaceWithConcurrentBind(t *testing.T) {
 	const iterations = 5000
 
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		m := New(0)
 		m.BindUser("u1", "old", noopSender, nil)
 
@@ -1590,7 +1590,7 @@ func TestExpireDueChannelsBoundedFanOutClosesAll(t *testing.T) {
 	fullConcurrency := make(chan struct{})
 	var releaseOnce sync.Once
 	now := clock.Now()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		id := fmt.Sprintf("ch-%d", i)
 		m.RegisterForWorkerConn(id, "worker", 0, "user", AuthInfo{}, nil)
 		require.True(t, m.ScheduleExpiry(id, auth.DeadlineAt(now.Add(20*time.Millisecond)), func(ch ClosedChannel) {
@@ -1630,7 +1630,7 @@ func TestExpireDueChannelsBoundedFanOutClosesAll(t *testing.T) {
 
 	assert.Equal(t, int64(channelExpireConcurrency), maxConcurrent.Load(),
 		"the expiry fan-out must run up to and never exceed channelExpireConcurrency concurrent teardowns")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		assert.False(t, m.Exists(fmt.Sprintf("ch-%d", i)), "every due channel must be torn down")
 	}
 }

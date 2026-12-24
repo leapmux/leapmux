@@ -349,10 +349,7 @@ func (p *Pool) admits(held, size, used, reserve int64) bool {
 // member count; see "What the bound is NOT" on why that is the trade and what
 // reports it.
 func (p *Pool) floor() int64 {
-	members := p.members.Load()
-	if members < 1 {
-		members = 1
-	}
+	members := max(p.members.Load(), 1)
 	share := p.capacity / members
 	if share < p.minFloor {
 		return p.minFloor

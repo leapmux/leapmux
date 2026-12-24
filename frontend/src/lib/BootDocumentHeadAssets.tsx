@@ -8,7 +8,7 @@ import {
 
 function attrsWithoutKey(asset: BootDocumentAsset): Record<string, unknown> {
   const raw = {
-    ...(asset.attrs ?? {}),
+    ...asset.attrs,
   }
   delete raw.key
   return raw

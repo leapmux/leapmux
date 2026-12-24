@@ -210,8 +210,7 @@ var omittedWhileUnused = map[string]string{
 // declaration order, paired with their index.
 func exportedMembers(typ reflect.Type) []reflect.StructField {
 	out := make([]reflect.StructField, 0, typ.NumField())
-	for i := range typ.NumField() {
-		f := typ.Field(i)
+	for f := range typ.Fields() {
 		if f.PkgPath != "" {
 			continue // unexported
 		}

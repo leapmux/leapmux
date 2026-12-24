@@ -596,7 +596,7 @@ func TestHTTPEndpointOpenStreamBody(t *testing.T) {
 		assert.Equal(t, "application/connect+json", r.Header.Get("Content-Type"))
 		assert.Equal(t, "Bearer local", r.Header.Get("Authorization"))
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		received <- body
 		w.WriteHeader(http.StatusNoContent)
 	}))

@@ -834,7 +834,7 @@ func TestChannelMultipleRPCs(t *testing.T) {
 	t.Cleanup(ch.Close)
 
 	// Send multiple RPCs to verify the channel handles sequential calls.
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		payload, _ := proto.Marshal(&leapmuxv1.GetWorkerSystemInfoRequest{})
 		resp, err := ch.CallRPC(ctx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, payload)
 		require.NoError(t, err, "RPC %d failed", i)
@@ -866,9 +866,7 @@ func TestChannelConcurrentRPCs(t *testing.T) {
 	errCh := make(chan error, calls)
 	var wg sync.WaitGroup
 	for range calls {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			payload, marshalErr := proto.Marshal(&leapmuxv1.GetWorkerSystemInfoRequest{})
 			if marshalErr != nil {
@@ -877,7 +875,7 @@ func TestChannelConcurrentRPCs(t *testing.T) {
 			}
 			_, callErr := ch.CallRPC(ctx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, payload)
 			errCh <- callErr
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

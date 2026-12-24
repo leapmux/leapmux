@@ -29,7 +29,7 @@ describe('normalizeProgressOutput', () => {
     const result = normalizeProgressOutput(segments.join('\r'))
     expect(result.hadCarriageReturns).toBe(true)
     expect(result.text).toBe(segments.join('\n'))
-    expect(result.text.includes('…')).toBe(false)
+    expect(result.text).not.toContain('…')
   })
 
   it('collapses 8 segments to head 3 + ellipsis + tail 3', () => {

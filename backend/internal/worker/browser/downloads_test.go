@@ -764,7 +764,7 @@ func TestFileChooserThatHasNoInputOrWhosePageMovedIsNotShown(t *testing.T) {
 			if time.Now().After(deadline) {
 				return nil, errors.New("the page never committed the navigation")
 			}
-			time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polls the page's own event loop
+			time.Sleep(5 * time.Millisecond) // Polls the page's own event loop
 		}
 		return inputNode, nil
 	})

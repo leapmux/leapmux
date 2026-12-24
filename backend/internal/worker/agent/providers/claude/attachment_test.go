@@ -21,7 +21,7 @@ func TestBuildClaudeContentBlocks_textOnly(t *testing.T) {
 
 	blocks := buildClaudeContentBlocks("hello", nil)
 	require.Len(t, blocks, 1)
-	m := blocks[0].(map[string]interface{})
+	m := blocks[0].(map[string]any)
 	assert.Equal(t, "text", m["type"])
 	assert.Equal(t, "hello", m["text"])
 }
@@ -37,16 +37,16 @@ func TestBuildClaudeContentBlocks_imageAttachment(t *testing.T) {
 	require.Len(t, blocks, 2)
 
 	// First block: the image. Claude Code reads the prompt from the last block.
-	imgBlock := blocks[0].(map[string]interface{})
+	imgBlock := blocks[0].(map[string]any)
 	require.Equal(t, "image", imgBlock["type"])
-	source, ok := imgBlock["source"].(map[string]interface{})
+	source, ok := imgBlock["source"].(map[string]any)
 	require.True(t, ok, "an image block must carry a source")
 	assert.Equal(t, "base64", source["type"])
 	assert.Equal(t, "image/png", source["media_type"])
 	assert.Equal(t, base64.StdEncoding.EncodeToString(data), source["data"])
 
 	// Last block: the prompt text.
-	textBlock := blocks[1].(map[string]interface{})
+	textBlock := blocks[1].(map[string]any)
 	assert.Equal(t, "text", textBlock["type"])
 	assert.Equal(t, "look at this", textBlock["text"])
 }
@@ -61,9 +61,9 @@ func TestBuildClaudeContentBlocks_pdfAttachment(t *testing.T) {
 	blocks := buildClaudeContentBlocks("", agent.ClassifyAttachments(attachments))
 	require.Len(t, blocks, 1) // no text block when content is empty
 
-	docBlock := blocks[0].(map[string]interface{})
+	docBlock := blocks[0].(map[string]any)
 	assert.Equal(t, "document", docBlock["type"])
-	source := docBlock["source"].(map[string]interface{})
+	source := docBlock["source"].(map[string]any)
 	assert.Equal(t, "base64", source["type"])
 	assert.Equal(t, "application/pdf", source["media_type"])
 }
@@ -77,14 +77,14 @@ func TestBuildClaudeContentBlocks_textAttachment(t *testing.T) {
 	blocks := buildClaudeContentBlocks("review", agent.ClassifyAttachments(attachments))
 	require.Len(t, blocks, 2)
 
-	fileBlock := blocks[0].(map[string]interface{})
+	fileBlock := blocks[0].(map[string]any)
 	assert.Equal(t, "text", fileBlock["type"])
 	assert.Equal(t, "<attached-file name=\"styles.css\" mime-type=\"text/css\">\nbody {}\n</attached-file>", fileBlock["text"])
 	assert.Contains(t, fileBlock["text"], "body {}")
 
 	// The prompt text is the last block, so Claude Code reads it, not the file.
-	promptBlock := blocks[1].(map[string]interface{})
-	assert.Equal(t, map[string]interface{}{"type": "text", "text": "review"}, promptBlock)
+	promptBlock := blocks[1].(map[string]any)
+	assert.Equal(t, map[string]any{"type": "text", "text": "review"}, promptBlock)
 }
 
 func TestBuildClaudeContentBlocks_noAttachments(t *testing.T) {
@@ -92,7 +92,7 @@ func TestBuildClaudeContentBlocks_noAttachments(t *testing.T) {
 
 	blocks := buildClaudeContentBlocks("plain text", nil)
 	require.Len(t, blocks, 1)
-	m := blocks[0].(map[string]interface{})
+	m := blocks[0].(map[string]any)
 	assert.Equal(t, "text", m["type"])
 }
 
@@ -143,7 +143,7 @@ func TestClaudeCodeAgent_SendInput_withAttachments(t *testing.T) {
 	assert.Equal(t, "user", envelope.Message.Role)
 
 	// Content should be an array (multimodal), not a string.
-	var blocks []map[string]interface{}
+	var blocks []map[string]any
 	require.NoError(t, json.Unmarshal(envelope.Message.Content, &blocks))
 	require.Len(t, blocks, 2) // image + text
 

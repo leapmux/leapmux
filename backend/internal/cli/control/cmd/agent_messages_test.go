@@ -181,7 +181,7 @@ func TestAgentMessage_TextLine(t *testing.T) {
 	assert.Equal(t, "### #9 user\n\nline 1\nline 2", plain.formatText(messageFormatOptions{markdown: true}))
 
 	long := renderAgentMessage(&leapmuxv1.AgentChatMessage{Seq: 1, Content: []byte(strings.Repeat("a", maxSummaryRunes*2)), ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE})
-	assert.Equal(t, maxSummaryRunes, len([]rune(strings.TrimPrefix(long.TextLine(), "#1 : "))), "a long content is cut to one screen line")
+	assert.Len(t, []rune(strings.TrimPrefix(long.TextLine(), "#1 : ")), maxSummaryRunes, "a long content is cut to one screen line")
 }
 
 // TestRenderAgentMessage_DecompressesContentToJSON pins the core UX
@@ -410,13 +410,13 @@ func TestContentSummaryOpts_PreservesSpacesInJSONAndTruncatesRunes(t *testing.T)
 	truncated := contentSummaryOpts(longJSON, false)
 	assert.True(t, utf8.ValidString(truncated), "JSON rune truncation must not split multi-byte UTF-8 sequences")
 	assert.Contains(t, truncated, "keep   spaces ", "truncation must not collapse spaces in JSON strings")
-	assert.Equal(t, maxSummaryRunes, len([]rune(truncated)), "truncation must count runes, not bytes")
+	assert.Len(t, []rune(truncated), maxSummaryRunes, "truncation must count runes, not bytes")
 	assert.True(t, strings.HasSuffix(truncated, "…"))
 
 	longPlain := strings.Repeat("한", maxSummaryRunes+10)
 	truncatedPlain := contentSummaryOpts(longPlain, false)
 	assert.True(t, utf8.ValidString(truncatedPlain), "plain-text rune truncation must not split multi-byte UTF-8 sequences")
-	assert.Equal(t, maxSummaryRunes, len([]rune(truncatedPlain)))
+	assert.Len(t, []rune(truncatedPlain), maxSummaryRunes)
 	assert.True(t, strings.HasSuffix(truncatedPlain, "…"))
 	assert.Equal(t, longPlain, contentSummaryOpts(longPlain, true), "full mode preserves every multi-byte rune")
 

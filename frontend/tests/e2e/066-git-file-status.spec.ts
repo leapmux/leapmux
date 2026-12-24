@@ -64,7 +64,6 @@ test.describe('Git File Status', () => {
   // controlled file states, and the repository goes after the test. A case that
   // reads another directory creates its workspace with `showWorkspaceWithAgents`.
   test.use({
-    // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument
     agentWorkingDir: async ({}, use) => {
       const dir = createTempGitRepo()
       try {

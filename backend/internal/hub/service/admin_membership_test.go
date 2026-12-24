@@ -66,7 +66,7 @@ func TestLastAdministratorCannotBeRemoved(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, storedWorker.DeletedAt)
 			sessions, err := env.st.Sessions().ListByUserID(t.Context(), store.ListUserSessionsParams{
-				UserID: userid.MustNew(env.adminID), PageParams: store.PageParams{Limit: 10},
+				UserID: userid.MustNew(env.adminID), Limit: 10,
 			}, time.Now().UTC())
 			require.NoError(t, err)
 			require.NotEmpty(t, sessions.Rows)

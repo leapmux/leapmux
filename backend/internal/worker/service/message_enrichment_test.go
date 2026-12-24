@@ -142,10 +142,13 @@ func TestCapturedEnrichmentProviderPreparationCanReplaceItsPublisher(t *testing.
 					return
 				}
 				go func() {
-					replacement := newTestRootOutputSink(t, svc.Output, ownerID, providerID)
+					defer close(replacementFinished)
+					replacement, err := svc.Output.NewRootSink(ownerID, providerID)
+					if !assert.NoError(t, err) {
+						return
+					}
 					svc.Output.NoteAgentProcessStarted(ownerID)
 					replacement.SetTurnState(agent.TurnState{Active: true}, 1)
-					close(replacementFinished)
 				}()
 				select {
 				case <-replacementFinished:
@@ -224,7 +227,7 @@ type countingDBTX struct {
 	counts map[string]int
 }
 
-func (c *countingDBTX) QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row {
+func (c *countingDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if name, found := strings.CutPrefix(query, "-- name: "); found {
 		if end := strings.IndexByte(name, ' '); end > 0 {
 			c.mu.Lock()

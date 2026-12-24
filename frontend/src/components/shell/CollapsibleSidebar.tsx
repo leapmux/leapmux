@@ -124,9 +124,9 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
   // state for async-loaded sections), then overlay defaults for sections that
   // are already present but have no saved preference.
   const initialOpen: Record<string, boolean> = {
-    ...(props.initialOpenSections ?? {}),
+    ...props.initialOpenSections,
   }
-  // eslint-disable-next-line solid/reactivity -- read once for initialization
+  // oxlint-disable-next-line solid/reactivity -- read once for initialization
   for (const s of props.sections) {
     if (s.railOnly)
       continue
@@ -179,7 +179,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
   })
 
   // Expose expand-section function to the parent via ref callback.
-  // eslint-disable-next-line solid/reactivity -- ref callback is called once during setup
+  // oxlint-disable-next-line solid/reactivity -- ref callback is called once during setup
   props.expandSectionRef?.((sectionId: string) => {
     setOpenSections(prev => ({ ...prev, [sectionId]: true }))
     notifyStateChange()
@@ -240,7 +240,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
   // Create a droppable zone for the whole sidebar (for cross-sidebar drops).
 
   const sidebarDroppable = hasDndContext
-    ? createDroppable(`${SIDEBAR_ZONE_PREFIX}${props.side}`) // eslint-disable-line solid/reactivity -- side is stable for the component lifetime
+    ? createDroppable(`${SIDEBAR_ZONE_PREFIX}${props.side}`) // oxlint-disable-line solid/reactivity -- side is stable for the component lifetime
     : null
 
   return (
@@ -255,7 +255,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
           containerRef = el
           // Attach the droppable ref to the container
           if (sidebarDroppable)
-            (sidebarDroppable as any).ref(el)
+            sidebarDroppable.ref(el)
         }}
       >
         {/*
@@ -287,12 +287,12 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             // ancestor (reorder position logic lives in SectionDragProvider).
             // Only created when inside a DragDropProvider and section is draggable.
 
-            // eslint-disable-next-line solid/reactivity -- a DnD primitive cannot be created conditionally on a later re-render, so this decision is made once per row
+            // oxlint-disable-next-line solid/reactivity -- a DnD primitive cannot be created conditionally on a later re-render, so this decision is made once per row
             const draggable = hasDndContext && section().draggable
               ? createDraggable(`${SECTION_DRAG_PREFIX}${id}`)
               : null
 
-            // eslint-disable-next-line solid/reactivity -- a DnD primitive cannot be created conditionally on a later re-render, so this decision is made once per row
+            // oxlint-disable-next-line solid/reactivity -- a DnD primitive cannot be created conditionally on a later re-render, so this decision is made once per row
             const droppable = hasDndContext && section().draggable
               ? createDroppable(`${SECTION_DRAG_PREFIX}${id}`)
               : null
@@ -300,14 +300,14 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             // The grip element, for the reactive activator binding below. A
             // signal so the binding follows the grip through its `<Show>`.
             const [gripEl, setGripEl] = createSignal<HTMLDivElement | undefined>()
-            // eslint-disable-next-line solid/reactivity -- contentEl is read inside attachScrollbarWidthObserver's effect
+            // oxlint-disable-next-line solid/reactivity -- contentEl is read inside attachScrollbarWidthObserver's effect
             attachScrollbarWidthObserver(contentEl)
             // Raw activators on the grip (touch included) — the one place a
             // touch drag of a section may start. Bound reactively, not via a
             // one-shot JSX spread: a spread evaluated at element creation
             // captures sensor-less handlers when the pane mounts in the same
             // tick as the provider (see ~/lib/dragActivators.ts).
-            // eslint-disable-next-line solid/reactivity -- gripEl is read inside attachDragActivators' effect
+            // oxlint-disable-next-line solid/reactivity -- gripEl is read inside attachDragActivators' effect
             attachDragActivators(gripEl, () => draggable?.dragActivators, { touch: 'allow' })
 
             // Whether this section can currently be collapsed.
@@ -387,7 +387,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
                     if (draggable)
                       draggable.ref(el)
                     if (droppable)
-                      (droppable as any).ref(el)
+                      droppable.ref(el)
                   }}
                   class={`${styles.collapsiblePane} ${sectionOpen()
                     ? styles.collapsiblePaneExpanded

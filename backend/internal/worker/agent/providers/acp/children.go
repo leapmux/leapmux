@@ -286,13 +286,11 @@ func (b *Base) childFor(rowKey string) *childConversation {
 		b.children.active = make(map[string]*childConversation)
 	}
 	child := &childConversation{
-		conversation: conversation{
-			b:            b,
-			childSink:    childSink,
-			childAgentID: ref.id,
-			out:          &acpTurnOutput{},
-		},
-		parent: ref.parent,
+		b:            b,
+		childSink:    childSink,
+		childAgentID: ref.id,
+		out:          &acpTurnOutput{},
+		parent:       ref.parent,
 	}
 	child.publicationMutex = &child.feedMu
 	b.children.active[rowKey] = child

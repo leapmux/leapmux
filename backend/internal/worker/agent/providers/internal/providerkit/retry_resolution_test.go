@@ -17,7 +17,7 @@ func TestRetryResolutionWritesOnceAfterARetry(t *testing.T) {
 	retry.NoteRetry()
 	retry.Resolve(sink)
 	retry.Resolve(sink)
-	assert.Equal(t, []map[string]interface{}{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
 }
 
 func TestRetryResolutionWritesNothingWithoutARetry(t *testing.T) {
@@ -59,7 +59,7 @@ type reentrantRetrySink struct {
 	retry *RetryResolution
 }
 
-func (s *reentrantRetrySink) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *reentrantRetrySink) PersistLeapMuxNotification(content map[string]any) {
 	s.retry.NoteRetry()
 	s.Sink.PersistLeapMuxNotification(content)
 }

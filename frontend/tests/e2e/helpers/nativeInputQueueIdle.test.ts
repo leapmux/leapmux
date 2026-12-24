@@ -541,7 +541,7 @@ describe('readNativeInputQueue', () => {
   it('keeps the error of a failed Worker read', async () => {
     const failure = new Error('The Worker channel reconnects.')
     getTestChannel.mockResolvedValue({
-      callWorker: async () => Promise.reject(failure),
+      callWorker: async () => { throw failure },
     })
     await expect(readNativeInputQueue(server, 'agent-1')).rejects.toBe(failure)
   })

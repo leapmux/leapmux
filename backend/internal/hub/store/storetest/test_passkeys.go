@@ -94,7 +94,7 @@ func (s *Suite) testPasskeys(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "passkey-multi")
 		now := time.Now().UTC()
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			pkID := id.Generate()
 			require.NoError(t, st.PasskeyCredentials().Create(ctx, store.CreatePasskeyCredentialParams{
 				ID:           pkID,

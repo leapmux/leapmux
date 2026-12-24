@@ -48,7 +48,7 @@ func newRefreshServer(t *testing.T, respond func(w http.ResponseWriter, presente
 	rs := &refreshServer{respond: respond}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
+		assert.NoError(t, r.ParseForm())
 		presented := r.FormValue("refresh_token")
 		rs.mu.Lock()
 		rs.presented = append(rs.presented, presented)
@@ -429,11 +429,9 @@ func TestRefresh_ConcurrentCallersRotateOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[i] = c.EnsureFreshBearer(context.Background())
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -542,7 +540,7 @@ func TestAuthInterceptor_RetriesOnceAfterUnauthenticated(t *testing.T) {
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	// Serve the refresh endpoint from the SAME origin the credential specifies.
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
+		assert.NoError(t, r.ParseForm())
 		rotatingResponder(&counter)(w, r.FormValue("refresh_token"))
 	})
 	srv := hubtransporttest.NewServer(t, mux)
@@ -580,7 +578,7 @@ func TestAuthInterceptor_DoesNotRetryTwice(t *testing.T) {
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, handler)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
+		assert.NoError(t, r.ParseForm())
 		rotatingResponder(&counter)(w, r.FormValue("refresh_token"))
 	})
 	srv := hubtransporttest.NewServer(t, mux)
@@ -626,8 +624,7 @@ func (h *scriptedWorkspaceHandler) ListWorkspaces(
 		answer, h.answers = h.answers[0], h.answers[1:]
 	}
 	h.mu.Unlock()
-	var marked markedRefusal
-	if errors.As(answer, &marked) {
+	if marked, ok := errors.AsType[markedRefusal](answer); ok {
 		// The real hub marks the refusal on the RESPONSE header; the
 		// CLI reads the marker there, because connect v2 carries no
 		// metadata on an error. Return the bare refusal so the wire
@@ -687,7 +684,7 @@ func newRepairHub(t *testing.T, expiresIn int, answers ...error) *repairHub {
 	// longer have addresses of their own.
 	mux.HandleFunc("/oauth/step-up", h.elevation.startLeg())
 	mux.HandleFunc("/oauth/token", h.elevation.tokenEndpoint(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, r.ParseForm())
+		assert.NoError(t, r.ParseForm())
 		n := h.rotations.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{

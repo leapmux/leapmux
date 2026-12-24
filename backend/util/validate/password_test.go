@@ -125,7 +125,7 @@ func TestValidatePasswordCountsBytesAndCharactersAlike(t *testing.T) {
 		" password ",
 	} {
 		require.NoError(t, ValidatePassword(password))
-		assert.Equal(t, len([]rune(password)), len(password),
+		assert.Len(t, password, len([]rune(password)),
 			"an accepted password must hold one byte for each character")
 	}
 }

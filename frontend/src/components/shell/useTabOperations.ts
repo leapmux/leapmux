@@ -809,7 +809,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // and removes the row; the worker's orphan reconciler stops the process
         // when it next learns the tab is gone.
         if (topology?.ordinary.length && tab.workerId && opts.workerOnlineState(tab.workerId) === true && await treeClose.workerMissing(tab.workerId))
-          return treeClose.reviewLostWorkerTab(tab)
+          return await treeClose.reviewLostWorkerTab(tab)
         workerWasUnreachable = true
         showInfoToast('Worker is unreachable; removing the tab without closing it.')
         // A REMOVE cannot be honoured with nothing to run `git worktree remove`,
@@ -916,10 +916,10 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     if (worktree.action === WorktreeAction.REMOVE) {
       void Promise.resolve(closing)
         .then(reportRemoval)
-        .catch(err => showWarnToast('Failed to close tab', err))
+        .catch((err: unknown) => showWarnToast('Failed to close tab', err))
     }
     else {
-      void Promise.resolve(closing).catch(err => showWarnToast('Failed to close tab', err))
+      void Promise.resolve(closing).catch((err: unknown) => showWarnToast('Failed to close tab', err))
     }
     return true
   }

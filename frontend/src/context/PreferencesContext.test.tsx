@@ -618,7 +618,7 @@ describe('PreferencesContext — per-key account writes', () => {
       value: settingValue('keybindings', '[{"key":"F9","command":"app.newAgent"}]', true),
     })
     const ctx = captureContext()
-    ctx.get().setCustomKeybindings([
+    void ctx.get().setCustomKeybindings([
       { key: 'F9', command: 'app.newAgent' },
     ])
     await waitFor(() => {

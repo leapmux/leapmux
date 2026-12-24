@@ -1,7 +1,7 @@
 import { createEffect, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
-import { flush } from '~/test-support/async'
+import { flush, inRoot } from '~/test-support/async'
 
 describe('createDialogState', () => {
   it('starts closed: value is null', () => {
@@ -53,24 +53,20 @@ describe('createDialogState', () => {
   })
 
   it('value() is reactive: createEffect re-runs when the payload changes', async () => {
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const d = createDialogState<{ id: string }>()
-        const seen: (string | null)[] = []
-        createEffect(() => {
-          seen.push(d.value()?.id ?? null)
-        })
-        await flush()
-        d.open({ id: 'first' })
-        await flush()
-        d.open({ id: 'second' })
-        await flush()
-        d.close()
-        await flush()
-        expect(seen).toEqual([null, 'first', 'second', null])
-        dispose()
-        done()
+    await inRoot(async () => {
+      const d = createDialogState<{ id: string }>()
+      const seen: (string | null)[] = []
+      createEffect(() => {
+        seen.push(d.value()?.id ?? null)
       })
+      await flush()
+      d.open({ id: 'first' })
+      await flush()
+      d.open({ id: 'second' })
+      await flush()
+      d.close()
+      await flush()
+      expect(seen).toEqual([null, 'first', 'second', null])
     })
   })
 
@@ -172,26 +168,22 @@ describe('createDialogState', () => {
       // object, so the signal sees an identity change every call. Pin the
       // emission count so a future refactor (e.g. equality on shallow
       // shape) can't quietly mask a refresh.
-      await new Promise<void>((done) => {
-        createRoot(async (dispose) => {
-          const d = createUpdatableDialogState<{ a: number }>()
-          d.open({ a: 1 })
-          let runs = 0
-          createEffect(() => {
-            void d.value()
-            runs++
-          })
-          await flush()
-          expect(runs).toBe(1)
-          d.update({ a: 2 })
-          await flush()
-          expect(runs).toBe(2)
-          d.update({ a: 2 }) // same value, but fresh object identity
-          await flush()
-          expect(runs).toBe(3)
-          dispose()
-          done()
+      await inRoot(async () => {
+        const d = createUpdatableDialogState<{ a: number }>()
+        d.open({ a: 1 })
+        let runs = 0
+        createEffect(() => {
+          void d.value()
+          runs++
         })
+        await flush()
+        expect(runs).toBe(1)
+        d.update({ a: 2 })
+        await flush()
+        expect(runs).toBe(2)
+        d.update({ a: 2 }) // same value, but fresh object identity
+        await flush()
+        expect(runs).toBe(3)
       })
     })
 
@@ -199,25 +191,21 @@ describe('createDialogState', () => {
       // Regression guard for the original "spread + reopen" pattern: a
       // close-then-reopen would briefly emit `null` and cause
       // <Show when={value()}> to unmount the dialog. update must not.
-      await new Promise<void>((done) => {
-        createRoot(async (dispose) => {
-          const d = createUpdatableDialogState<{ a: number }>()
-          d.open({ a: 1 })
-          const seen: (number | null)[] = []
-          createEffect(() => {
-            seen.push(d.value()?.a ?? null)
-          })
-          await flush()
-          d.update({ a: 2 })
-          await flush()
-          d.update({ a: 3 })
-          await flush()
-          expect(seen).toEqual([1, 2, 3])
-          // Importantly, null is never emitted — the dialog stays open.
-          expect(seen).not.toContain(null)
-          dispose()
-          done()
+      await inRoot(async () => {
+        const d = createUpdatableDialogState<{ a: number }>()
+        d.open({ a: 1 })
+        const seen: (number | null)[] = []
+        createEffect(() => {
+          seen.push(d.value()?.a ?? null)
         })
+        await flush()
+        d.update({ a: 2 })
+        await flush()
+        d.update({ a: 3 })
+        await flush()
+        expect(seen).toEqual([1, 2, 3])
+        // Importantly, null is never emitted — the dialog stays open.
+        expect(seen).not.toContain(null)
       })
     })
 

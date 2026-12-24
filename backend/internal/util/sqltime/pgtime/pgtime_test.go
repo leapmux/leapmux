@@ -138,7 +138,7 @@ func TestWrappersAreNotComparable(t *testing.T) {
 	// use) must be a compile error, because time.Time field equality is not
 	// instant equality. reflect pins the marker so removing the field fails
 	// here instead of silently re-legalizing ==.
-	for _, typ := range []reflect.Type{reflect.TypeOf(Time{}), reflect.TypeOf(NullTime{})} {
+	for _, typ := range []reflect.Type{reflect.TypeFor[Time](), reflect.TypeFor[NullTime]()} {
 		assert.False(t, typ.Comparable(), "%s must stay non-comparable (noCompare marker)", typ)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
@@ -137,7 +136,7 @@ func TestSettingsReadTimeRulesAreRegistered(t *testing.T) {
 		selected := captcha.ProviderAlias(captcha.ProviderTurnstile)
 		require.NoError(t, srv.Store().Settings().Upsert(ctx, store.UpsertSettingParams{
 			Key:   captcha.CaptchaSelectedKey.Name(),
-			Value: ptrconv.Ptr(`"` + selected + `"`),
+			Value: new(`"` + selected + `"`),
 		}))
 		require.NoError(t, set.Load(ctx))
 

@@ -415,7 +415,7 @@ func TestExecuteControlResponseWaitsForRootLifecycle(t *testing.T) {
 				root, err := svc.Queries.GetAgentByID(t.Context(), "root")
 				require.NoError(t, err)
 				child := root
-				for index := 0; index < depth; index++ {
+				for index := range depth {
 					child = createControlResponseChild(t, svc, child, fmt.Sprintf("child-%d", index))
 				}
 				plan := pendingControlResponsePlan(t, svc, child)

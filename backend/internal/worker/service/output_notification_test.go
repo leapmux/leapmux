@@ -613,7 +613,7 @@ func TestZCodeBackgroundOutcomesRetainIndependentCompletionsAfterConsolidation(t
 		assert.Equal(t, outcome.original, record.Payload.Original)
 		assert.EqualValues(t, outcome.completion, record.Payload.Completion)
 	}
-	assert.EqualValues(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED, workerdb.StorageEnumValue(rows[0].Completion))
+	assert.Equal(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED, workerdb.StorageEnumValue(rows[0].Completion))
 }
 
 func TestNotificationThreadEndsAtAQueuedUserMessage(t *testing.T) {
@@ -625,7 +625,7 @@ func TestNotificationThreadEndsAtAQueuedUserMessage(t *testing.T) {
 		ID: "notif-thread-user-boundary", AgentSessionID: "session-1",
 	}))
 
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "first failure",
 	})
@@ -644,7 +644,7 @@ func TestNotificationThreadEndsAtAQueuedUserMessage(t *testing.T) {
 	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{StartsTurn: true})
 	require.NoError(t, err)
 
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "second failure",
 	})
@@ -665,11 +665,11 @@ func TestNotificationThreadJoinsWithNoRowBetween(t *testing.T) {
 	svc, sink := setupRootSink(t, "notif-thread-no-row-between")
 	sink.UpdateSessionID("session-1")
 
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "first failure",
 	})
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "second failure",
 	})
@@ -689,7 +689,7 @@ func TestNotificationThreadColdCacheEndsAtQueuedUserMessageBeforeLateTranscriptO
 		ID: "notif-thread-cold-cache-boundary", AgentSessionID: "session-1",
 	}))
 
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "first failure",
 	})
@@ -727,7 +727,7 @@ func TestNotificationThreadColdCacheEndsAtQueuedUserMessageBeforeLateTranscriptO
 	freshSink := newTestRootOutputSink(t, svc.Output, "notif-thread-cold-cache-boundary", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	freshSink.UpdateSessionID("session-1")
 
-	freshSink.PersistLeapMuxNotification(map[string]interface{}{
+	freshSink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "second failure",
 	})

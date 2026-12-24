@@ -11,10 +11,8 @@ fn main() {
     }
     let mut config = prost_build::Config::new();
     config.bytes([".leapmux.desktop.v1.ProxyHttpResponse.body"]);
-    config.enum_attribute(
-        ".leapmux.desktop.v1.Frame.message",
-        "#[allow(clippy::large_enum_variant)]",
-    );
-    config.compile_protos(&schemas, &["../../proto"]).unwrap();
+    config
+        .compile_protos(&schemas, &["../../proto"])
+        .expect("compile the protobuf schemas of the sidecar");
     tauri_build::build();
 }

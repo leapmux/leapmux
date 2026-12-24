@@ -2054,11 +2054,9 @@ func (a *Agent) trackZCodeRetryHistory(event zcodeEventEnvelope, facts zcodeMode
 			expected = facts.expectedPhysicalAttempt(attempt)
 		}
 		a.retryHistory = &zcodeRetryHistory{
-			turn: a.zcodeRetryTurnFor(event),
-			zcodeRetryPhysicalRequest: zcodeRetryPhysicalRequest{
-				PhysicalRequestID: facts.RequestID, LogicalCallID: facts.LogicalCallID,
-				PhysicalAttempt: attempt, ExpectedPhysicalAttempt: expected,
-			},
+			turn:              a.zcodeRetryTurnFor(event),
+			PhysicalRequestID: facts.RequestID, LogicalCallID: facts.LogicalCallID,
+			PhysicalAttempt: attempt, ExpectedPhysicalAttempt: expected,
 		}
 		return
 	}
@@ -2090,7 +2088,7 @@ func (a *Agent) trackZCodeRetryHistory(event zcodeEventEnvelope, facts zcodeMode
 	case zcodeNetworkStatusRequestCompleted:
 		if !history.failed && history.matches(facts) {
 			a.retryHistory = nil
-			a.sink.PersistLeapMuxNotification(map[string]interface{}{
+			a.sink.PersistLeapMuxNotification(map[string]any{
 				contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved,
 			})
 		}
@@ -2134,9 +2132,7 @@ func (owner *zcodeTurnState) applyModelAPIRetry(facts zcodeModelAPIRetryFacts) {
 		facts.Attempt.positive() && facts.Attempt.value == 1 &&
 		facts.LogicalCallID != "" && !providerkit.RawPresent(facts.StreamRecovery) {
 		owner.modelAPIRetry = &zcodeModelAPIRetryState{
-			zcodeRetryPhysicalRequest: zcodeRetryPhysicalRequest{
-				LogicalCallID: facts.LogicalCallID, PhysicalRequestID: facts.RequestID, PhysicalAttempt: 1,
-			},
+			LogicalCallID: facts.LogicalCallID, PhysicalRequestID: facts.RequestID, PhysicalAttempt: 1,
 		}
 		return
 	}
@@ -2187,9 +2183,7 @@ func startZCodeModelAPIRetry(state *zcodeModelAPIRetryState, facts zcodeModelAPI
 			return state
 		}
 		return &zcodeModelAPIRetryState{
-			zcodeRetryPhysicalRequest: zcodeRetryPhysicalRequest{
-				LogicalCallID: logicalCallID, PhysicalRequestID: facts.RequestID, PhysicalAttempt: 1,
-			},
+			LogicalCallID: logicalCallID, PhysicalRequestID: facts.RequestID, PhysicalAttempt: 1,
 			physicalMaxAttempts: facts.MaxAttempts.value,
 			Phase:               contracts.ModelAPIRetryPhaseRunning,
 			Attempt:             recovery.RetryNumber.value,
@@ -2204,9 +2198,7 @@ func startZCodeModelAPIRetry(state *zcodeModelAPIRetryState, facts zcodeModelAPI
 		return state
 	}
 	return &zcodeModelAPIRetryState{
-		zcodeRetryPhysicalRequest: zcodeRetryPhysicalRequest{
-			LogicalCallID: logicalCallID, PhysicalRequestID: facts.RequestID, PhysicalAttempt: facts.Attempt.value,
-		},
+		LogicalCallID: logicalCallID, PhysicalRequestID: facts.RequestID, PhysicalAttempt: facts.Attempt.value,
 		physicalMaxAttempts: facts.MaxAttempts.value,
 		MaxAttempts:         facts.MaxAttempts.value,
 	}

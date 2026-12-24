@@ -73,7 +73,7 @@ func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 			return nil, err
 		}
 		lifetime, cancel := context.WithCancel(m.ctx)
-		u := &upload{fileSession: fileSession{ctx: lifetime, cancel: cancel}, file: f, opts: o}
+		u := &upload{ctx: lifetime, cancel: cancel, file: f, opts: o}
 		s, err := m.admit(c, u, u.close)
 		if err != nil {
 			u.close()
@@ -140,7 +140,7 @@ func (d *download) close() {
 
 func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.TransferOptions) (*pb.DownloadFilesResponse, error) {
 	lifetime, cancel := context.WithCancel(m.ctx)
-	d := &download{fileSession: fileSession{ctx: lifetime, cancel: cancel}}
+	d := &download{ctx: lifetime, cancel: cancel}
 	d.mu.Lock()
 	s, err := m.admitSession(c, d, d.close, false)
 	if err != nil {

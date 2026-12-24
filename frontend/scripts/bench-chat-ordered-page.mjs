@@ -11,6 +11,7 @@ const rows = Array.from({ length: WINDOW_ROWS + PAGE_ROWS }, (_, index) => ({
 const window = rows.slice(0, WINDOW_ROWS)
 const incoming = rows.slice(WINDOW_ROWS)
 
+/* oxlint-disable oxc/no-accumulating-spread -- the benchmark measures the cost of this copy */
 function copyOnAppend() {
   let current = window
   for (const row of incoming) {
@@ -24,6 +25,7 @@ function copyOnAppend() {
   }
   return current
 }
+/* oxlint-enable oxc/no-accumulating-spread */
 
 function indexedPage() {
   const page = new OrderedChatPage(window)

@@ -1319,7 +1319,7 @@ export async function restoreWindowGeometry(
           width: windowed ? window.innerWidth : 0,
           height: windowed ? window.innerHeight : 0,
           mode: nextMode,
-        }).catch(err => log.warn('save_window_geometry failed', err))
+        }).catch((err: unknown) => log.warn('save_window_geometry failed', err))
       }
       catch (err) {
         log.warn('save_window_geometry failed', err)
@@ -1342,7 +1342,7 @@ export async function restoreWindowGeometry(
 function tauriFireAndForget(cmd: string, args?: Record<string, unknown>): void {
   if (!isTauriApp())
     return
-  tauriInvoke(cmd, args).catch(err => log.warn(`${cmd} failed`, { args, err }))
+  tauriInvoke(cmd, args).catch((err: unknown) => log.warn(`${cmd} failed`, { args, err }))
 }
 
 export function quitApp(): void {
@@ -1433,7 +1433,7 @@ export async function readClipboardImage(): Promise<File | null> {
     return null
   }
   finally {
-    await image.close().catch(err => log.warn('clipboard image close failed', err))
+    await image.close().catch((err: unknown) => log.warn('clipboard image close failed', err))
   }
 }
 
@@ -1719,7 +1719,7 @@ export function observeWindowMode(onChange: (mode: WindowMode) => void): () => v
       refresh?.cancel()
       unlisten?.()
     }
-  })()
+  })().catch((err: unknown) => log.warn('Failed to watch the window mode', err))
 
   return () => {
     disposed = true
@@ -1743,6 +1743,9 @@ interface ScopedSidecarReads<TList, TEpoch> {
   epoch: TEpoch | undefined
 }
 
+/** The caught value of the last failed reset of a desktop session, or null when none failed. */
+type DesktopResetFailure = unknown
+
 interface ScopedSidecarSessionConfig<TList, TEpoch> {
   isAvailable: () => boolean
   resolveAvailable?: () => Promise<boolean>
@@ -1753,7 +1756,7 @@ interface ScopedSidecarSessionConfig<TList, TEpoch> {
   readNative: (invoke: TauriInvoke, expectedUserId: string) => Promise<TList>
   epochOf: (listing: TList) => TEpoch
   invokeReset: (invoke: TauriInvoke, epoch: TEpoch) => Promise<void>
-  onResetStatusChange?: (failure: unknown | null) => void
+  onResetStatusChange?: (failure: DesktopResetFailure) => void
 }
 
 async function invokeSidecar<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
@@ -1762,7 +1765,7 @@ async function invokeSidecar<T>(invoke: TauriInvoke, command: string, args: Reco
   }
   catch (cause) {
     if (typeof cause === 'string' && cause)
-      throw new Error(cause)
+      throw new Error(cause, { cause })
     throw cause
   }
 }
@@ -1938,11 +1941,11 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
   }
 }
 
-let tunnelResetFailure: unknown | null = null
-let localWorkerResetFailure: unknown | null = null
-const desktopResetListeners = new Set<(failure: unknown | null) => void>()
+let tunnelResetFailure: DesktopResetFailure = null
+let localWorkerResetFailure: DesktopResetFailure = null
+const desktopResetListeners = new Set<(failure: DesktopResetFailure) => void>()
 
-function currentDesktopResetFailure(): unknown | null {
+function currentDesktopResetFailure(): DesktopResetFailure {
   if (tunnelResetFailure !== null && localWorkerResetFailure !== null) {
     return new Error(
       `${formatErrorMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${formatErrorMessage(localWorkerResetFailure, 'Desktop local Worker cleanup did not finish.')}`,
@@ -1951,7 +1954,7 @@ function currentDesktopResetFailure(): unknown | null {
   return tunnelResetFailure ?? localWorkerResetFailure
 }
 
-function deliverDesktopResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
+function deliverDesktopResetStatus(listener: (failure: DesktopResetFailure) => void, failure: DesktopResetFailure): void {
   try {
     listener(failure)
   }
@@ -1966,21 +1969,21 @@ function broadcastDesktopResetStatus(): void {
     deliverDesktopResetStatus(listener, failure)
 }
 
-function publishTunnelResetFailure(failure: unknown | null): void {
+function publishTunnelResetFailure(failure: DesktopResetFailure): void {
   if (tunnelResetFailure === failure)
     return
   tunnelResetFailure = failure
   broadcastDesktopResetStatus()
 }
 
-function publishLocalWorkerResetFailure(failure: unknown | null): void {
+function publishLocalWorkerResetFailure(failure: DesktopResetFailure): void {
   if (localWorkerResetFailure === failure)
     return
   localWorkerResetFailure = failure
   broadcastDesktopResetStatus()
 }
 
-function onDesktopResetStatusChange(listener: (failure: unknown | null) => void): () => void {
+function onDesktopResetStatusChange(listener: (failure: DesktopResetFailure) => void): () => void {
   desktopResetListeners.add(listener)
   deliverDesktopResetStatus(listener, currentDesktopResetFailure())
   return () => desktopResetListeners.delete(listener)
@@ -2055,6 +2058,8 @@ export interface ReviewedLocalWorkerStop {
 
 /** The Hub registers this computer as a Worker only after the user proves a factor. */
 class LocalWorkerElevationRequiredError extends Error {
+  override readonly name = 'LocalWorkerElevationRequiredError'
+
   constructor() {
     super('Verify your identity to use this computer as a Worker.')
   }
@@ -2759,7 +2764,7 @@ async function cancellableNativeRequest<T>(start: (id: string) => Promise<T>, si
   if (signal) {
     const aborted = new Promise<never>((_, reject) => {
       onAbort = () => {
-        void platformBridge.cancelRequest(requestId).catch(err => log.warn('native request cancellation failed', err))
+        void platformBridge.cancelRequest(requestId).catch((err: unknown) => log.warn('native request cancellation failed', err))
         reject(new DOMException('The operation was aborted.', 'AbortError'))
       }
       signal.addEventListener('abort', onAbort)

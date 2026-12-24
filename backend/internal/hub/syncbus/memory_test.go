@@ -149,9 +149,7 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := uint64(1); i <= 200; i++ {
 				b.Publish(u, Notification{
 					Rev:     i,
@@ -163,7 +161,7 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 					UpdatedAtUnixMilli: int64(i),
 				})
 			}
-		}()
+		})
 	}
 
 	// Coalescing keeps at most one pending signal, so a fixed receive count

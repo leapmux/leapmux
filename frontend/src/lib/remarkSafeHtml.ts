@@ -26,7 +26,7 @@
 // Kept strictly worker-only (`workerOnlyCode.test.ts`) because compact block
 // HTML re-parses inner Markdown via `createMarkdownParser`.
 
-import type { Content, Html, Root as MdastRoot, PhrasingContent, ThematicBreak } from 'mdast'
+import type { Html, Root as MdastRoot, PhrasingContent, RootContent, ThematicBreak } from 'mdast'
 import type { Position } from 'unist'
 import { createMarkdownParser } from './markdownParse'
 import { BLOCK_PAIRED_TAGS, INLINE_PAIRED_TAGS, INLINE_VOID_TAGS } from './safeHtmlTags'
@@ -567,9 +567,9 @@ function makeInlineElementNode(
 function makeBlockElementNode(
   tagName: string,
   properties: Record<string, string | number | boolean>,
-  children: Content[],
+  children: RootContent[],
   position?: Position,
-): Content {
+): RootContent {
   const hName = tagName === 'center'
     ? 'div'
     : tagName
@@ -583,7 +583,7 @@ function makeBlockElementNode(
     ...(position !== undefined
       ? { position }
       : {}),
-  } as unknown as Content
+  } as unknown as RootContent
 }
 
 function makeThematicBreakNode(position?: Position): ThematicBreak {
@@ -778,7 +778,7 @@ interface BlockChunkToken {
 
 interface BlockNodeToken {
   kind: 'node'
-  node: Content
+  node: RootContent
   sourceIndex?: number
 }
 
@@ -909,7 +909,7 @@ function positionForSlice(
   return { start, end }
 }
 
-function shiftNodePositions(node: Content | MdastRoot, base: SourceSlicePosition | undefined): void {
+function shiftNodePositions(node: RootContent | MdastRoot, base: SourceSlicePosition | undefined): void {
   if (node.position) {
     if (base === undefined) {
       delete node.position
@@ -941,7 +941,7 @@ function shiftNodePositions(node: Content | MdastRoot, base: SourceSlicePosition
   }
   if ('children' in node && Array.isArray(node.children)) {
     for (const child of node.children)
-      shiftNodePositions(child as Content, base)
+      shiftNodePositions(child as RootContent, base)
   }
 }
 
@@ -1170,7 +1170,7 @@ function transformInlineHtmlBlock(
   depth: number,
   insideLink: boolean,
   forPhrasingParent: boolean,
-): Content[] | null {
+): RootContent[] | null {
   if (!HAS_LT_RE.test(raw) || depth >= MAX_SAFE_HTML_DEPTH)
     return null
 
@@ -1295,7 +1295,7 @@ function transformInlineHtmlBlock(
     return hName === 'br' || hName === 'wbr'
   })
   if (onlyBreaks)
-    return transformed as unknown as Content[]
+    return transformed as unknown as RootContent[]
 
   return [
     {
@@ -1372,7 +1372,7 @@ function transformPreRaw(raw: string, depth: number, insideLink: boolean): Phras
 }
 
 function extractInlinePhrasing(
-  nodes: readonly Content[],
+  nodes: readonly RootContent[],
   depth: number,
   insideLink: boolean,
 ): PhrasingContent[] {
@@ -1404,7 +1404,7 @@ function extractInlinePhrasing(
       ])
     }
     else if ('children' in node && Array.isArray(node.children)) {
-      appendInline(extractInlinePhrasing(node.children as Content[], depth, insideLink))
+      appendInline(extractInlinePhrasing(node.children as RootContent[], depth, insideLink))
     }
   }
   return out
@@ -1417,7 +1417,7 @@ function parseBlockRun(
   parentTag: string | undefined,
   insideLink: boolean,
   dedent: boolean,
-): Content[] {
+): RootContent[] {
   const joined = run.map(tokenRawText).join('')
   if (joined.trim() === '')
     return []
@@ -1456,7 +1456,7 @@ function buildBlockNode(
   sources: ReadonlyMap<number, SourceInfo>,
   depth: number,
   insideLink: boolean,
-): Content {
+): RootContent {
   const tagName = frame.openToken.tagName
   const openInfo = sources.get(frame.openToken.sourceIndex)
   const closeInfo = sources.get(closeToken.sourceIndex)
@@ -1489,10 +1489,10 @@ function buildBlockNode(
       }
     }
     flushPreRaw()
-    return makeBlockElementNode('pre', frame.openToken.properties ?? {}, preChildren as unknown as Content[], pos)
+    return makeBlockElementNode('pre', frame.openToken.properties ?? {}, preChildren as unknown as RootContent[], pos)
   }
 
-  const children: Content[] = []
+  const children: RootContent[] = []
   let rawRun: (BlockTagToken | BlockChunkToken)[] = []
 
   const flushRaw = () => {
@@ -1529,7 +1529,7 @@ function buildBlockNode(
 
   if (PHRASING_ONLY_BLOCKS.has(tagName)) {
     const phrasing = extractInlinePhrasing(children, depth + 1, insideLink)
-    return makeBlockElementNode(tagName, frame.openToken.properties ?? {}, phrasing as unknown as Content[], pos)
+    return makeBlockElementNode(tagName, frame.openToken.properties ?? {}, phrasing as unknown as RootContent[], pos)
   }
 
   if (
@@ -1538,7 +1538,7 @@ function buildBlockNode(
     && children[0]!.type === 'paragraph'
   ) {
     const onlyParagraph = children[0]!
-    return makeBlockElementNode(tagName, frame.openToken.properties ?? {}, onlyParagraph.children as unknown as Content[], pos)
+    return makeBlockElementNode(tagName, frame.openToken.properties ?? {}, onlyParagraph.children as unknown as RootContent[], pos)
   }
 
   return makeBlockElementNode(tagName, frame.openToken.properties ?? {}, children, pos)
@@ -1551,8 +1551,8 @@ function flushTopLevelTokens(
   depth: number,
   parentTag: string | undefined,
   insideLink: boolean,
-): Content[] {
-  const out: Content[] = []
+): RootContent[] {
+  const out: RootContent[] = []
   let rawRun: (BlockTagToken | BlockChunkToken)[] = []
 
   const flushRaw = () => {
@@ -1613,7 +1613,7 @@ function flushTopLevelTokens(
   return out
 }
 
-function transformDescendantNode(node: Content, depth: number, insideLink: boolean): void {
+function transformDescendantNode(node: RootContent, depth: number, insideLink: boolean): void {
   if (depth >= MAX_SAFE_HTML_DEPTH)
     return
 
@@ -1623,7 +1623,7 @@ function transformDescendantNode(node: Content, depth: number, insideLink: boole
   }
 
   if (node.type === 'blockquote' || node.type === 'listItem' || node.type === 'footnoteDefinition') {
-    node.children = transformBlockChildren(node.children as Content[], depth, undefined, insideLink) as typeof node.children
+    node.children = transformBlockChildren(node.children as RootContent[], depth, undefined, insideLink) as typeof node.children
     return
   }
 
@@ -1644,7 +1644,7 @@ function transformDescendantNode(node: Content, depth: number, insideLink: boole
   // Handle custom MDAST containers from `remarkDetails` (`detailsContainer` and `detailsSummary`).
   const customType = (node as { type: string }).type
   if (customType === 'detailsContainer' && 'children' in node && Array.isArray(node.children)) {
-    ;(node as { children: Content[] }).children = transformBlockChildren(node.children as Content[], depth, 'details', insideLink)
+    ;(node as { children: RootContent[] }).children = transformBlockChildren(node.children as RootContent[], depth, 'details', insideLink)
     return
   }
   if (customType === 'detailsSummary' && 'children' in node && Array.isArray(node.children)) {
@@ -1658,13 +1658,13 @@ function transformDescendantNode(node: Content, depth: number, insideLink: boole
 }
 
 function transformBlockChildren(
-  children: readonly Content[],
+  children: readonly RootContent[],
   depth: number,
   parentTag: string | undefined,
   insideLink: boolean,
-): Content[] {
+): RootContent[] {
   if (depth >= MAX_SAFE_HTML_DEPTH)
-    return children as Content[]
+    return children as RootContent[]
 
   const sources = new Map<number, SourceInfo>()
   const stream: BlockStreamToken[] = []

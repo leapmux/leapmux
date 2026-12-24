@@ -203,7 +203,7 @@ func localHubCandidates() []string {
 		} else if fallbackRoot != "" {
 			// A Linux systemd boot service runs without XDG_RUNTIME_DIR and
 			// binds hub.sock beneath ShortRuntimeRoot (/tmp/leapmux-<uid>).
-			canonical := hubDir
+			var canonical string
 			if resolved, err := canonicalpath.Directory(hubDir); err == nil {
 				canonical = resolved
 			} else {

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -80,7 +79,7 @@ func TestWorktreeTabs_FileLinksAreOwnerScoped(t *testing.T) {
 		TabID:   sharedTabID,
 		UserID:  "user-b",
 	})
-	assert.True(t, errors.Is(err, sql.ErrNoRows), "user-b's link must be gone (err=%v)", err)
+	assert.ErrorIs(t, err, sql.ErrNoRows, "user-b's link must be gone (err=%v)", err)
 
 	// user-a's file_tab row is untouched too.
 	loc, err := svc.TabPayloads.Get(ctx, "user-a", sharedTabID)
@@ -161,12 +160,10 @@ func TestEnsureTrackedWorktree_ConcurrentAdoptionSharesOneRow(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start // release them together so they collide on the miss
 			ids[i], errs[i] = svc.ensureTrackedWorktree(ctx, wtDir)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 /**
  * Measure a cold mobile browser against the suite Hub on an LTE link.
  * Record phase order and byte counts. The test sets no elapsed-time limit.

@@ -120,7 +120,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
     platformBridge: {
       adoptSetupSession: actual.platformBridge.adoptSetupSession,
       setWorkerTrustScope: vi.fn(() => vi.fn()),
-      onDesktopResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
+      onDesktopResetStatusChange: vi.fn((listener: (failure: unknown) => void) => {
         listener(null)
         return vi.fn()
       }),

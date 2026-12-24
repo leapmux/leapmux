@@ -80,8 +80,8 @@ export function useDialogSubmit(options: UseDialogSubmitOptions = {}) {
    * re-evaluated on every invocation, so the guard tracks the dialog's
    * live disabled state (not a snapshot taken at construction time).
    *
-   * `run` / `formHandler` are listed in eslint.config.ts's
-   * `customReactiveFunctions` allowlist so call sites can pass arrows
+   * `run` / `formHandler` are listed in the
+   * `customReactiveFunctions` allowlist of `oxlint/webApp.ts` so call sites can pass arrows
    * that close over reactive props without a per-site
    * `solid/reactivity` disable.
    */

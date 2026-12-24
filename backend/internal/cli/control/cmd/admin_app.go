@@ -463,7 +463,7 @@ func parseAppVisibility(raw string) (leapmuxv1.AppVisibility, error) {
 
 func splitCommaList(raw string) []string {
 	var out []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			out = append(out, trimmed)
 		}

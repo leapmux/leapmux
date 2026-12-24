@@ -24,7 +24,6 @@ const TINY_PNG_BYTES = Buffer.from(
 const TINY_SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#3b82f6"/></svg>'
 
 const test = base.extend({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument
   agentWorkingDir: async ({}, use) => {
     const dir = realpathSync(createTestDirectory('local-md-repo-'))
     mkdirSync(join(dir, 'docs', 'nested'), { recursive: true })

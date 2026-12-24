@@ -43,9 +43,9 @@ describe('shapeFamily', () => {
   })
 
   it('changes family only when the unit changes (the crossfade trigger)', () => {
-    expect(shapeFamily('999') === shapeFamily('1.0k')).toBe(false) // integer -> k
-    expect(shapeFamily('999.9k') === shapeFamily('1.0M')).toBe(false) // k -> M
-    expect(shapeFamily('9.9k') === shapeFamily('10.0k')).toBe(true) // growth within k
+    expect(shapeFamily('999')).not.toBe(shapeFamily('1.0k')) // integer -> k
+    expect(shapeFamily('999.9k')).not.toBe(shapeFamily('1.0M')) // k -> M
+    expect(shapeFamily('9.9k')).toBe(shapeFamily('10.0k')) // growth within k
   })
 })
 

@@ -745,7 +745,7 @@ type Flags struct {
 	// registered lists the flags that Register adds, in help order.
 	registered []flagDef
 	fieldMap   map[string]string
-	defaults   map[string]interface{}
+	defaults   map[string]any
 }
 
 // NewFlags declares the flags of the hub with opts. Zero-value LoadOptions
@@ -840,7 +840,7 @@ func NewFlags(opts LoadOptions) *Flags {
 		opts: opts, listen: listen, defaultDataDir: dataDir,
 		registered: []flagDef{strFlag("config", "", "Common options", "path to config file", configFile)},
 		fieldMap:   make(map[string]string, len(allFlags)),
-		defaults:   make(map[string]interface{}, len(allFlags)),
+		defaults:   make(map[string]any, len(allFlags)),
 	}
 	for _, fd := range allFlags {
 		// Always add to defaults so env vars and config files reach every key.

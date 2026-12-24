@@ -138,16 +138,14 @@ func TestRunSocketServerSerializesSessions(t *testing.T) {
 	// Second dial should fail fast or block until first closes.
 	secondCh := make(chan error, 1)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		timeout := 500 * time.Millisecond
 		c, err := winio.DialPipe(pipePath, &timeout)
 		if err == nil {
 			_ = c.Close()
 		}
 		secondCh <- err
-	}()
+	})
 
 	select {
 	case err := <-secondCh:

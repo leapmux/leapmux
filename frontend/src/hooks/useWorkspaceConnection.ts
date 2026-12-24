@@ -583,6 +583,8 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         void chatStore.loadLandmarks(streamWorkerId, agentId, agentReplaySignal(streamWorkerId, agentId))
         break
       }
+      case undefined:
+        break
     }
   }
 
@@ -672,6 +674,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           streamWorkerId,
         )
         break
+      case 'screenGeometry':
+      case undefined:
+        break
     }
   }
 
@@ -697,6 +702,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           break
         case 'terminalEvent':
           handleTerminalEvent(resp.event.value, workerId)
+          break
+        case 'updateAck':
+        case undefined:
           break
       }
     },

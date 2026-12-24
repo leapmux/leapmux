@@ -997,12 +997,10 @@ func (m *Manager) waitForShutdown(deadline time.Time, finished <-chan struct{}) 
 // session reports. A route that did not open is SUSPENDED, not UNAVAILABLE:
 // this Worker can run the browser, and the next use opens the route again.
 func sessionStatusOf(err error) leapmuxv1.BrowserSessionStatus {
-	var route *RouteError
-	if errors.As(err, &route) {
+	if _, ok := errors.AsType[*RouteError](err); ok {
 		return leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
 	}
-	var unavailable *UnavailableError
-	if errors.As(err, &unavailable) {
+	if _, ok := errors.AsType[*UnavailableError](err); ok {
 		return leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE
 	}
 	return leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED

@@ -211,7 +211,7 @@ func codexPermissionModeFromWire(policy, reviewer string) string {
 // reviewer beside the policy, because Codex keeps a reviewer across turns until a
 // request changes it. It sends the permission profile, and never the legacy
 // sandbox field, which Codex refuses beside a profile.
-func addCodexPermissionParams(params map[string]interface{}, s codexPermissionSettings) {
+func addCodexPermissionParams(params map[string]any, s codexPermissionSettings) {
 	if s.mode != "" {
 		policy, reviewer := codexApprovalWire(s.mode)
 		params["approvalPolicy"] = policy
@@ -477,7 +477,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 //     reports both permission axes unresolved.
 func (a *Agent) applyPermissionSettingsLive(threadID, turnID string, prior codexPermissionSettings, priorAcknowledged bool, settings turnSettings) (unresolved bool) {
 	requested := settings.permissions
-	params := map[string]interface{}{"threadId": threadID}
+	params := map[string]any{"threadId": threadID}
 	addCodexTurnSettingsParams(params, settings)
 	paramsJSON, err := json.Marshal(params)
 	if err != nil {
@@ -542,7 +542,7 @@ func classifyCodexSettingsUpdate(err error) codexSettingsUpdateOutcome {
 // updateActiveTurnReviewer reports unresolved delivery only while the requested turn remains active.
 // The thread already holds the new reviewer for later turns.
 func (a *Agent) updateActiveTurnReviewer(threadID, turnID, reviewer string) (unresolved bool) {
-	paramsJSON, err := json.Marshal(map[string]interface{}{
+	paramsJSON, err := json.Marshal(map[string]any{
 		"threadId":          threadID,
 		"turnId":            turnID,
 		"approvalsReviewer": reviewer,

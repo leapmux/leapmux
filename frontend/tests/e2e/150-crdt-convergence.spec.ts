@@ -416,7 +416,6 @@ test.describe('layout convergence', () => {
 
 test.describe('file and artifact view-mode convergence', () => {
   test.use({
-    // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument
     agentWorkingDir: async ({}, use) => {
       const dir = createTestDirectory('leapmux-e2e-viewmode-sync-')
       initGitRepo(dir)

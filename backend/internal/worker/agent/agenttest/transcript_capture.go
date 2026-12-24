@@ -45,7 +45,7 @@ func (writer *sinkSessionObservationWriter) PersistSettingsRefresh(refresh optio
 	}
 }
 
-func (writer *sinkSessionObservationWriter) PublishSessionInfo(info map[string]interface{}) bool {
+func (writer *sinkSessionObservationWriter) PublishSessionInfo(info map[string]any) bool {
 	release := writer.sink.lockNativeSessionSource()
 	defer release()
 	if !writer.currentLocked() {
@@ -192,7 +192,7 @@ func (owner *testTranscriptOwner) IsSpanCurrent() bool {
 	return owner.spanCurrentLocked()
 }
 
-func (owner *testTranscriptOwner) PublishSessionInfo(info map[string]interface{}) bool {
+func (owner *testTranscriptOwner) PublishSessionInfo(info map[string]any) bool {
 	owner.sink.mu.Lock()
 	defer owner.sink.mu.Unlock()
 	if !owner.currentLocked() {
@@ -215,7 +215,7 @@ func (owner *testTranscriptOwner) ReportProgress(update agent.ProgressUpdate) {
 	owner.sink.progress = append(owner.sink.progress, update)
 	snapshot, changed := owner.sink.progressCount.Apply(update)
 	if changed {
-		owner.sink.sessionInfos = append(owner.sink.sessionInfos, map[string]interface{}{
+		owner.sink.sessionInfos = append(owner.sink.sessionInfos, map[string]any{
 			contracts.SessionInfoKeyThinkingTokens:     snapshot.ThinkingTokens,
 			contracts.SessionInfoKeyOutputBytes:        snapshot.OutputBytes,
 			contracts.SessionInfoKeyOutputBytesMinimum: snapshot.OutputBytesMinimum,

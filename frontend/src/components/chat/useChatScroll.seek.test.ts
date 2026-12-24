@@ -142,7 +142,7 @@ describe('useChatScroll jump to seq', () => {
       }))
       hook.attachListRef(div.el)
 
-      hook.jumpToSeq(5n)
+      void hook.jumpToSeq(5n)
       // The seq, plus the abort signal that lets a caller who gave up stop this fetch.
       expect(onJumpToSeq).toHaveBeenCalledWith(5n, expect.any(AbortSignal))
 
@@ -174,7 +174,7 @@ describe('useChatScroll jump to seq', () => {
       }))
       hook.attachListRef(div.el)
 
-      hook.jumpToSeq(5n)
+      void hook.jumpToSeq(5n)
       // The reader scrolls (a genuine wheel gesture, not an ambient layout scroll)
       // while the fetch is pending.
       hook.handlers.onWheel(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }))
@@ -212,7 +212,7 @@ describe('useChatScroll jump to seq', () => {
       }))
       hook.attachListRef(div.el)
 
-      hook.jumpToSeq(5n)
+      void hook.jumpToSeq(5n)
       // Browser scroll anchoring/layout can emit a scroll event during the window swap
       // without a fresh input gesture. That should not clear the pending seek.
       div.setScrollTop(2450)
@@ -247,7 +247,7 @@ describe('useChatScroll jump to seq', () => {
       }))
       hook.attachListRef(div.el)
 
-      hook.jumpToSeq(5n)
+      void hook.jumpToSeq(5n)
       // A fresh thumb-drag grab takes manual control while the fetch is still pending.
       // The drag scrolls only programmatically, so it never trips the user-scroll seek
       // cancel -- the rail calls takeReaderInput explicitly on grab.

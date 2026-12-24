@@ -26,7 +26,7 @@ export const OPENCODE_CHILD: NativeChildProfile = {
 export function openCodeChildReportRule(description: string): MockModelRule {
   return {
     name: `the OpenCode parent receives ${description}`,
-    when: { user: `^<background-result kind="subagent" sessionID="[^\"]+" state="[^\"]+" description="${escapeRegExp(description)}">\\n[\\s\\S]*\\n</background-result>$` },
+    when: { user: `^<background-result kind="subagent" sessionID="[^"]+" state="[^"]+" description="${escapeRegExp(description)}">\\n[\\s\\S]*\\n</background-result>$` },
     respond: { text: 'The parent received the child report.' },
   }
 }

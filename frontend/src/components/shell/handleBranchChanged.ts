@@ -31,7 +31,7 @@ export function handleBranchChanged(
 
   void deps.repoGitStore.refresh(repo.workerId, repo.gitToplevel, {
     repoKey: repoKey(repo.workerId, repo.gitToplevel),
-  }).catch((err) => {
+  }).catch((err: unknown) => {
     log.warn('failed to refresh git status after branch change', err)
   })
 }

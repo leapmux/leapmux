@@ -21,7 +21,7 @@ func TestCaptureKeepsNativeDiagnosticsAndCancellation(t *testing.T) {
 	require.NotEmpty(t, native.Stderr)
 	var commandError *CommandError
 	require.ErrorAs(t, err, &commandError)
-	assert.Nil(t, commandError.CleanupError)
+	assert.NoError(t, commandError.CleanupError)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, _, err = Capture(ctx, initRepo(t), "rev-parse", "HEAD")
@@ -107,7 +107,7 @@ func TestRepositoryValidationAndMissingGitDir(t *testing.T) {
 	err = (Repository{GitDir: missing}).DeleteBranch(t.Context(), "-invalid")
 	require.Error(t, err)
 	var branchCmdErr *CommandError
-	assert.False(t, errors.As(err, &branchCmdErr), "invalid branch name must fail before spawning git")
+	assert.NotErrorAs(t, err, &branchCmdErr, "invalid branch name must fail before spawning git")
 }
 
 func TestNewReviewedGitCmdPinsWorkingDirectory(t *testing.T) {

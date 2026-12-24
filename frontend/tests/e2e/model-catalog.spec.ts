@@ -51,7 +51,6 @@ interface UsagePricesCLI {
 }
 
 const test = base.extend<{ catalogServer: CatalogServer, server: DevServerHandle }>({
-  // eslint-disable-next-line no-empty-pattern
   catalogServer: async ({}, use) => {
     let body = catalogFile('2000-01-01T00:00:00Z', 1)
     let requests = 0

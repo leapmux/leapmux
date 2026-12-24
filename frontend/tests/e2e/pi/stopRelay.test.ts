@@ -108,7 +108,7 @@ describe('piStopRelayProgram', () => {
       executable: join(directory, 'absent-native'),
     })
     expect(result.code).toBe(1)
-    expect(result.output.length).toBe(0)
+    expect(result.output).toHaveLength(0)
     expect(result.stderr.toString()).toContain('ENOENT')
   })
 

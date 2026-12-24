@@ -265,17 +265,13 @@ func TestNativeLogIndexedTargetsSurviveConcurrentDelivery(t *testing.T) {
 		origin, result := indexedRecordPair(t, suffix, sequence)
 		item := indexedItem("item-"+suffix, "origin-"+suffix, sequence)
 		for _, record := range []json.RawMessage{origin, result} {
-			wait.Add(1)
-			go func() {
-				defer wait.Done()
+			wait.Go(func() {
 				feed(t, a, contracts.MuseMethodLogRecord, map[string]any{"subscriptionId": 1, "record": record})
-			}()
+			})
 		}
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
+		wait.Go(func() {
 			feed(t, a, contracts.MuseMethodItemCompleted, item)
-		}()
+		})
 	}
 	wait.Wait()
 	messages := sink.Messages()

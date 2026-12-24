@@ -107,7 +107,7 @@ export const LocalStopConfirmHost: Component = () => {
         }
         unlisten = stop
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         log.warn('failed to subscribe to app:confirm-quit', err)
       })
     onCleanup(teardown)

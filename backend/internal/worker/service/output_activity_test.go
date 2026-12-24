@@ -1958,7 +1958,7 @@ func TestActivity_ShutdownCancelsHeldSettlesBeforeItJoins(t *testing.T) {
 	settles := holdSettles(t, svc.Output)
 	svc.Output.setTurnActive(rootID, rootID, true)
 	svc.Output.setTurnActive(rootID, rootID, false)
-	require.Equal(t, 1, len(settles.openWindows()), "this case needs an open window to survive")
+	require.Len(t, settles.openWindows(), 1, "this case needs an open window to survive")
 
 	done := make(chan struct{})
 	go func() {

@@ -30,7 +30,6 @@ func TestGenerationProgressProbeSequences(t *testing.T) {
 		"claude", "codex", "opencode", "pi", "copilot", "zcode", "grok", "ohmypi", "qoder", "devin",
 	}, names)
 	for _, provider := range fixture.Providers {
-		provider := provider
 		t.Run(provider.Name, func(t *testing.T) {
 			t.Parallel()
 			var counter ProgressCounter

@@ -30,7 +30,7 @@ describe('pierreConstants', () => {
 
     // Place a 2-unit surrogate pair straddling the cut boundary (indices 999..1000).
     const emoji = '😀'
-    expect(emoji.length).toBe(2)
+    expect(emoji).toHaveLength(2)
     const straddling = `${'x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH - 1)}${emoji}end`
     const res = cutPierrePlainLine(straddling)
     expect(res.cut).toBe(true)

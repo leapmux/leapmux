@@ -118,7 +118,7 @@ func TestNewManagerUsesRealClockByDefault(t *testing.T) {
 func TestStartRejectsNilClock(t *testing.T) {
 	t.Parallel()
 	assert.Panics(t, func() {
-		//nolint:errcheck // the panic is the assertion; Start never returns here.
+		// The panic is the assertion; Start never returns here.
 		_, _ = Start(t.Context(), Options{
 			ID:         "nil-clock",
 			Shell:      testutil.TestShell(),
@@ -1350,11 +1350,9 @@ func TestTerminal_AppendOutputCannotOvertakeLiveOutput(t *testing.T) {
 	target := chunksSeen() + overlapChunks
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := 0; i < injectors; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := 0; n < maxPerInjector; n++ {
+	for range injectors {
+		wg.Go(func() {
+			for range maxPerInjector {
 				select {
 				case <-stop:
 					return
@@ -1362,7 +1360,7 @@ func TestTerminal_AppendOutputCannotOvertakeLiveOutput(t *testing.T) {
 				}
 				term.AppendOutput(notice)
 			}
-		}()
+		})
 	}
 	assertShellEventually(t, func() bool { return chunksSeen() >= target },
 		"expected PTY chunks to land while the notices were going in")
@@ -1719,7 +1717,7 @@ func TestRestart_PreservesScreenBufferOffset(t *testing.T) {
 	assertShellEventually(t, func() bool { return m.IsExited(id) }, "exit")
 	preTerm, _ := m.currentTerminalLocked(id)
 	_, preTotal, _, _ := m.ScreenSnapshotSince(id, 0)
-	require.Greater(t, preTotal, int64(0), "should have written some bytes pre-restart")
+	require.Positive(t, preTotal, "should have written some bytes pre-restart")
 
 	require.NoError(t, m.RestartTerminal(context.Background(), opts, 0, func(Output) {}, nil), "RestartTerminal")
 	testutil.RegisterTerminalCleanup(t, m, id)

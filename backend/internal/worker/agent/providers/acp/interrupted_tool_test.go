@@ -251,7 +251,7 @@ func TestACPIdleInterruptClosesOpenToolAndSuppressesLateUpdatesAndFinal(t *testi
 			// Late non-final and final updates after idle interrupt must be dropped completely.
 			b.main().handleToolCallUpdate(json.RawMessage(`{"toolCallId":"call-bg","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"late chunk"}}]} `))
 			b.main().handleToolCallUpdate(json.RawMessage(`{"toolCallId":"call-bg","status":"failed"}`))
-			assert.Equal(t, progressBefore, len(sink.ProgressUpdates()))
+			assert.Len(t, sink.ProgressUpdates(), progressBefore)
 			assert.Equal(t, msgsBefore, sink.MessageCount())
 
 			// A subsequent Turn 2 must still own and finish its prompt normally.
@@ -300,8 +300,8 @@ func TestACPIdleInterruptClosesOpenToolAndSuppressesLateUpdatesAndFinal(t *testi
 			require.NoError(t, <-interruptErr)
 			assert.True(t, b.PromptActive(), "racing idle Interrupt must not disturb concurrent Turn 2")
 			assert.True(t, b.HasOpenRootTool("call-turn2"), "racing idle Interrupt must not close Turn 2 tools")
-			assert.Equal(t, lifecycleBefore, len(sink.TurnLifecycle()), "racing idle Interrupt must not reset spans after Turn 2 started")
-			assert.Equal(t, progressBefore, len(sink.ProgressUpdates()), "racing idle Interrupt must not reset progress after Turn 2 started")
+			assert.Len(t, sink.TurnLifecycle(), lifecycleBefore, "racing idle Interrupt must not reset spans after Turn 2 started")
+			assert.Len(t, sink.ProgressUpdates(), progressBefore, "racing idle Interrupt must not reset progress after Turn 2 started")
 			b.Mu.Lock()
 			drained := b.promptOutputDrained
 			b.Mu.Unlock()
@@ -441,7 +441,7 @@ func TestACPNativeCloseAllowsToolNotificationAndReuseWhileForcedDropsAll(t *test
 	closedBefore := len(sink.ClosedSpans())
 	b.main().handleToolCallUpdate(json.RawMessage(`{"toolCallId":"call-native","status":"completed"}`))
 	assert.Equal(t, []agent.MessageCompletion{""}, closingRows(sink, "call-native"))
-	assert.Equal(t, closedBefore, len(sink.ClosedSpans()), "duplicate final update must not emit a second CloseSpan")
+	assert.Len(t, sink.ClosedSpans(), closedBefore, "duplicate final update must not emit a second CloseSpan")
 	assert.Empty(t, notifications, "duplicate final update must not re-invoke ToolNotification")
 
 	// Non-final update after a native close must still reach ToolNotification.

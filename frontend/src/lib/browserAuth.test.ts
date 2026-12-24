@@ -250,7 +250,7 @@ describe('runBrowserAuth', () => {
     bridgeMocks.waitForListener.mockReturnValueOnce(registration.promise)
     const controller = new AbortController()
     const abandoned = runBrowserAuth('step-up', controller.signal)
-      .then(() => 'started', (err: Error) => err.name)
+      .then(() => 'started', (err: unknown) => (err as Error).name)
     expect(bridgeMocks.startBrowserAuth).not.toHaveBeenCalled()
 
     controller.abort()

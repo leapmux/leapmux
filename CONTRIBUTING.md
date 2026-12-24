@@ -67,7 +67,7 @@ Install the following toolchains before building from source:
 
 - **Go** 1.27.5 or later
 - **Node.js** 26 or later
-- **Bun** 1.4.5 or later - JavaScript runtime and package manager
+- **Bun** 1.5.0 or later - JavaScript runtime and package manager
 - **Task** — Task runner (`Taskfile.yaml`, replaces Make)
 - **buf** CLI — Protocol Buffer code generation ([authentication](https://buf.build/docs/bsr/authentication/) is recommended to avoid rate-limit errors)
 - **protobuf** (`protoc`) — Protocol Buffer compiler (required by Tauri's `prost-build`)
@@ -98,7 +98,7 @@ You do **not** need to install `sqlc`, `golangci-lint`, or `gotestsum` manually.
 1. Install the official repository packages with [pacman](https://wiki.archlinux.org/title/Pacman):
 
    ```bash
-   sudo pacman -S buf bun go go-task nodejs npm protobuf rust
+   sudo pacman -S buf bun go go-task nodejs protobuf rust
    ```
 
 2. Arch installs `go-task` as `go-task`. Add an alias to `~/.bashrc` or `~/.zshrc`:
@@ -250,7 +250,7 @@ leapmux/
 - **Worker:** [Go](https://go.dev/), [CIRCL](https://github.com/cloudflare/circl) (SLH-DSA), [coder/websocket](https://github.com/coder/websocket), [SQLite](https://sqlite.org/), [Git](https://git-scm.com/)
 - **Desktop:** [Tauri v2](https://v2.tauri.app/) (Rust + native WebView + Go sidecar)
 - **Documentation site:** [Hugo](https://gohugo.io/) + [Hextra](https://imfing.github.io/hextra/)
-- **Build & lint tools:** [Task](https://taskfile.dev/), [dekit](https://github.com/pvolok/dekit), [buf](https://buf.build/), [golangci-lint](https://golangci-lint.run/), [ESLint](https://eslint.org/)
+- **Build & lint tools:** [Task](https://taskfile.dev/), [dekit](https://github.com/pvolok/dekit), [buf](https://buf.build/), [golangci-lint](https://golangci-lint.run/), [oxlint](https://oxc.rs/docs/guide/usage/linter)
 
 ---
 
@@ -417,18 +417,68 @@ task lint-versions    # Check documented tool versions against versions.env
 task validate-json    # Validate every project-written JSON file against its schema
 task lint-proto       # Lint Protocol Buffer definitions
 task lint-backend     # Lint Go code (hub + worker)
-task lint-frontend    # TypeScript typecheck + ESLint
+task lint-frontend    # TypeScript type check (bun check) + oxlint
+task lint-scripts     # oxlint on the JavaScript outside frontend/
 task lint-desktop     # Lint desktop Go sidecar (golangci-lint) + Tauri Rust shell (clippy + rustfmt)
 ```
 
 Auto-fix lint issues:
 
 ```bash
-task lint-fix           # Fix Go, frontend, and desktop
+task lint-fix           # Fix Go, frontend, scripts, and desktop
 task lint-fix-backend   # golangci-lint --fix
-task lint-fix-frontend  # ESLint --fix
+task lint-fix-frontend  # oxlint --fix in frontend/
+task lint-fix-scripts   # oxlint --fix on the JavaScript outside frontend/
 task lint-fix-desktop   # Desktop Go + Rust (clippy --fix + cargo fmt)
 ```
+
+#### JavaScript and TypeScript
+
+[oxlint](https://oxc.rs/docs/guide/usage/linter) checks the format and the code of every JavaScript and TypeScript file. During development, lint only the files that you changed:
+
+```bash
+cd frontend && bun run lint src/lib/jsonPick.ts        # One file or directory
+cd frontend && bun run lint --fix src/components/chat  # Apply the safe fixes
+cd frontend && bun run typecheck                       # Both TypeScript projects
+```
+
+One configuration covers the repository:
+
+| File | Contents |
+|---|---|
+| [`oxlint.config.ts`](oxlint.config.ts) | The entry, and the overrides for the scripts outside `frontend/` |
+| [`frontend/oxlint/shared.ts`](frontend/oxlint/shared.ts) | The rules that every file obeys, and the reason for each rejected rule |
+| [`frontend/oxlint/webApp.ts`](frontend/oxlint/webApp.ts) | The overrides for the web app and its tests |
+| [`frontend/oxlint/leapmuxPlugin.ts`](frontend/oxlint/leapmuxPlugin.ts) | The rules of this project, such as the ban on a DOM `title` |
+| [`frontend/oxlint/jsdocPlugin.ts`](frontend/oxlint/jsdocPlugin.ts) | The loader for three rules of `eslint-plugin-jsdoc`, whose own entry requires `eslint` |
+| [`frontend/oxlint/chatPipelinePlugin.ts`](frontend/oxlint/chatPipelinePlugin.ts) | The rules of the [chat render pipeline](#three-layer-chat-render-pipeline), which read types |
+
+Rules for working with the linter:
+
+- **Every rule is an error.** The run fails for a warning also.
+- **Suppress a finding on its line, with a reason:** `// oxlint-disable-next-line <rule> -- <reason>`. A comment that suppresses nothing fails the lint, and an `eslint-disable` comment has no effect.
+- **Give each new ban its own rule** in `leapmuxPlugin.ts`. An override replaces the options of a rule and never merges them, so a ban in a shared option list can disappear from a tree without a message.
+- **Add a probe for each project rule** to `frontend/src/test-support/lintRulesCoverTheirTrees.test.ts`. The suite lints small files through the real configuration, so it fails when a pattern no longer matches its tree.
+- **Read the diff after `--fix`.** Fixes are safe for each file, but no fix knows your intention.
+- **Keep each TypeScript file in a `tsconfig.json`.** The type-aware rules see `any` for each import of a file that no project includes. `frontend/tests/e2e/` has its own project for that reason.
+- **Keep `eslint` out of the lockfile.** Some plugins of oxlint declare it as a peer, and Bun installs a peer. `packageExtensions` in `frontend/package.json` makes each of those peers optional. Add an entry there when you add such a plugin.
+
+#### Go
+
+[`.golangci.yml`](.golangci.yml) enables each linter by name, with the reason for each option.
+
+- **Suppress a finding on its line, with a reason:** `//nolint:<linter> // <reason>`. `nolintlint` rejects a suppression without a reason, and one that suppresses nothing.
+- **Read each change of `task lint-fix-backend`.** `errorlint` replaces `err == ErrX` with `errors.Is(err, ErrX)`, which is wrong where a bare value and a wrapped value mean different things. It also breaks a function that walks an error tree one level at a time. Keep the comparison there, and state the reason.
+- **Check `rows.Err()` after each loop over `rows.Next()`.** The loop ends in the same way at the last row and at a failed read.
+
+#### Rust
+
+`[lints]` in [`desktop/rust/Cargo.toml`](desktop/rust/Cargo.toml) enables the `pedantic` group of Clippy and chosen lints of the other groups, with the reason for each exception.
+
+- **State why each `unsafe` block is sound**, in a `// SAFETY:` comment directly above it.
+- **Suppress a finding with a reason:** `#[expect(clippy::<lint>, reason = "...")]`. Use `allow` only where one platform has the finding and another one does not.
+- **Log through `shell_log!`.** A print reaches no log file.
+- **Remember the other platforms.** Clippy reads only the code of the platform that it runs on. CI runs it on macOS, Linux, and Windows.
 
 Always lint Rust/desktop through `task lint-desktop`, never `cargo clippy` directly: the task first builds the Go sidecar that Tauri's bundle resources expect (`../go/bin/*`), and also runs `cargo fmt --check`. Without the sidecar, `cargo clippy` fails with a misleading build error.
 
@@ -600,13 +650,13 @@ The chat UI is split into three strict layers (each layer's `README.md` holds th
 
 Control requests follow the same split: the Worker translates each provider request into a neutral prompt (`Provider.ReadControlRequest`), shared components in `components/chat/controls/` draw it, and the neutral decision returns via `Provider.AnswerControlRequest`.
 
-**Automated enforcement (`eslint/chatPipelinePlugin.ts` & `eslint.config.ts`):**
+**Automated enforcement (`frontend/oxlint/chatPipelinePlugin.ts` & `frontend/oxlint/leapmuxPlugin.ts`):**
 
 - `layer-imports` — enforces import boundaries in both directions.
 - `no-provider-decision` — rejects provider comparisons, switches, keyed lookups, provider-deciding helpers, and bare wire tokens (derived automatically from `PROVIDER_PROTOCOLS` contracts in `scripts/generate-contracts.mjs`).
 - `no-forbidden-assertion` and `plugin-registration-only` (`plugin.ts` registers and imports hooks only).
-- `no-restricted-syntax` bans JSX under `providers/` outside tests and the two `testUtils.tsx` helpers.
-- `src/test-support/chatLayerStructure.test.ts` and `src/test-support/restrictedSyntaxKeepsBaseRules.test.ts` guard the directory structure and ESLint config.
+- `no-provider-markup` bans JSX under `providers/` outside tests and the two `testUtils.tsx` helpers.
+- `src/test-support/chatLayerStructure.test.ts` and `src/test-support/lintRulesCoverTheirTrees.test.ts` guard the directory structure and the lint configuration.
 
 **Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. The sole exception is `Provider.ReplyText` in Go (needed by `leapmux agent send --wait`, where no browser runs). `testdata/reply_text_conformance.json` pins Go `ReplyText` implementations to layer 1's extraction (`replyTextConformance.test.ts`).
 
@@ -673,7 +723,7 @@ Write for the person who uses the app, with the words of [site/WRITING.md](site/
 ### Styling with vanilla-extract (`.css.ts`)
 
 - **Never write a bare `*.css.ts` basename inside a `.css.ts` file, even in a comment.** Write `~/styles/global.css.ts` or `./widgets/SpanLines.css.ts`, never `global.css.ts`. A bare basename breaks vanilla-extract's file scope with `Styles were unable to be assigned to a file` at an unrelated line, causing every importing test to fail to load.
-- **Use `@knadh/oat` tokens, never guessed Tailwind names.** Prefer `var(--space-N)` (`--space-1` = `4px`, `--space-2` = `8px`, `--space-3` = `12px`, …) over pixel literals for `gap`, `margin*`, and `padding*`, and use the `--radius-*` ladder for `borderRadius`. Reserve pixel literals for fixed dimensions (resizers, scrollbars) or absolute offsets. Oat defines `--text-1`..`--text-8` (`--text-6` / `--text-regular` = `1rem`, `--text-7` = `0.875rem`, `--text-8` = `0.75rem`), `--leading-normal` (`1.5`), and `--font-normal` / `--font-medium` / `--font-semibold` / `--font-bold`. Undefined tokens like `--text-sm` or `--radius-sm` pass TypeScript and ESLint and silently fall back to browser defaults — run `task test-frontend -- src/test-support/noUndefinedCssVars.test.ts` after editing `.css.ts` files.
+- **Use `@knadh/oat` tokens, never guessed Tailwind names.** Prefer `var(--space-N)` (`--space-1` = `4px`, `--space-2` = `8px`, `--space-3` = `12px`, …) over pixel literals for `gap`, `margin*`, and `padding*`, and use the `--radius-*` ladder for `borderRadius`. Reserve pixel literals for fixed dimensions (resizers, scrollbars) or absolute offsets. Oat defines `--text-1`..`--text-8` (`--text-6` / `--text-regular` = `1rem`, `--text-7` = `0.875rem`, `--text-8` = `0.75rem`), `--leading-normal` (`1.5`), and `--font-normal` / `--font-medium` / `--font-semibold` / `--font-bold`. Undefined tokens like `--text-sm` or `--radius-sm` pass TypeScript and oxlint and silently fall back to browser defaults — run `task test-frontend -- src/test-support/noUndefinedCssVars.test.ts` after editing `.css.ts` files.
 - **Align first-line indicators structurally.** To align a status dot or icon with the first line of a multi-line row, use CSS Grid (`grid-template-columns: auto minmax(0, 1fr) auto`) with `align-self: center` on row 1 instead of `calc(var(--text-7) * 1.3)` or pixel `marginTop` offsets.
 - **Pin CSS Grid tracks to `minmax(0, 1fr)` around truncating rows.** Without an explicit track, CSS Grid defaults to `minmax(auto, 1fr)` (`min-content` floor), blocking inner flex labels from shrinking and causing clipping instead of ellipsis. Set `grid-template-columns: minmax(0, 1fr)` on the grid wrapper and `min-width: 0` on its child.
 
@@ -688,7 +738,7 @@ Write for the person who uses the app, with the words of [site/WRITING.md](site/
   </Tooltip>
   ```
 
-  `title` on any lowercase DOM element is an ESLint error (`no-restricted-syntax` in `eslint.config.ts`), including on disabled controls (`Tooltip.tsx` documents disabled-control handling). Components that spread props onto a DOM node must omit `title` from their prop type (as `IconButton` and `ConfirmButton` do), because the linter cannot inspect spreads.
+  `title` on any lowercase DOM element is a lint error (`leapmux/no-dom-title`), including on disabled controls (`Tooltip.tsx` documents disabled-control handling). Components that spread props onto a DOM node must omit `title` from their prop type (as `IconButton` and `ConfirmButton` do), because the linter cannot inspect spreads.
 - **Potentially truncated labels (`<ClippedText>`):** Use `<ClippedText>` (`~/components/common/ClippedText`) for single-line text that can truncate with an ellipsis. It pairs `clippedText` (`~/styles/shared.css`) with `<Tooltip showWhen="clipped">` so truncated text always reveals its full label on hover, supports `detail` for an explanation shown below the label, and supports `focusWhenClipped` for non-focusable truncated labels that keyboard users need to inspect. Pass decoration classes only — never compose `clippedText` onto a class passed to `<ClippedText>`. Take `clippedText` directly only in the documented exceptions in `~/styles/shared.css.ts` — including when an interactive control (`<button>` or `<a>`) wraps a single-line truncating label and `<Tooltip showWhen="clipped">` wraps the whole control so hover and keyboard focus on the control itself open the tooltip.
 - **Dropdowns and one-of-N choices:** Never render a native `<select>` (it opens unthemed OS pickers, cannot render swatches/icons/subtitles, and holds mutable DOM selection state that can drift from props):
   - Use `<PillGroup>` (`~/components/common/PillGroup`) for up to four fixed options on one row (provides `role="radiogroup"`, roving tabindex, and arrow-key navigation).
@@ -703,7 +753,7 @@ Write for the person who uses the app, with the words of [site/WRITING.md](site/
   3. Use the matching tier's helpers (`SyncLocalKey` / `AsyncLocalKey` reject mismatches at compile time; unregistered names throw).
   4. Leave out `survivesDataDeletion`, so that a deletion at Log Out takes the key. Set it only for a setting of the device or a decision about trust.
 
-  Guards: `no-restricted-globals` / `no-restricted-properties` in `eslint.config.ts` reject raw storage globals and direct `dexie` imports outside `~/lib/idb`; `src/test-support/storageKeysAreRegistered.test.ts` fails on any unregistered or double-registered key constant.
+  Guards: `no-restricted-globals`, `no-restricted-properties` and `no-restricted-imports` in `frontend/oxlint/webApp.ts` reject raw storage globals and direct `dexie` imports outside `~/lib/idb`; `src/test-support/storageKeysAreRegistered.test.ts` fails on any unregistered or double-registered key constant.
 
 ---
 

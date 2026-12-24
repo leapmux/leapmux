@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { ERASE_CHARACTER } from './terminal'
 import * as styles from './terminalIme.css'
 
@@ -81,9 +82,6 @@ const TEXT_INSERTING_INPUT_TYPES = new Set([
   'insertText',
   'insertReplacementText',
 ])
-
-/** The legacy `keyCode` a browser reports for a keystroke an IME consumed. */
-const KEY_CODE_IME_PROCESS = 229
 
 /** The printable code points that one CSI-u sequence can encode. */
 function csiUCodePoints(data: string | undefined): number[] | undefined {
@@ -263,7 +261,7 @@ function createKeystrokeOwnership(
   const onKeyDownAfterXterm = (event: Event): void => {
     const keyEvent = event as KeyboardEvent
     activeKeydown = {
-      imeConsumed: keyEvent.isComposing || keyEvent.keyCode === KEY_CODE_IME_PROCESS,
+      imeConsumed: isImeKeyEvent(keyEvent),
     }
     const lastEmission = emissionsInFlight[emissionsInFlight.length - 1]
     if (!activeKeydown.imeConsumed && csiUEncodesKey(lastEmission, keyEvent.key))
@@ -538,7 +536,7 @@ export function attachTerminalIme(terminal: Terminal, send: (text: string) => vo
         // Hand every IME-consumed keystroke to the composition handlers above.
         // This also keeps xterm's `_handleAnyTextareaChanges` from firing, which
         // is what leaks a half-formed jamo onto the wire.
-        return event.isComposing || event.keyCode === KEY_CODE_IME_PROCESS
+        return isImeKeyEvent(event)
       }
       if (event.type === 'keypress') {
         // A bypassed keydown leaves xterm's `_keyDownHandled` false, so
@@ -547,6 +545,7 @@ export function attachTerminalIme(terminal: Terminal, send: (text: string) => vo
           return true
         // Consumption first keeps `lastCommit` exact where the engine is
         // exact; the surrogate guard is the net under divergence.
+        // oxlint-disable-next-line typescript/no-deprecated -- xterm sends `charCode` of a keypress, so the filter must read the same value
         if (event.charCode > 0 && (consumeEchoKeypress(event.charCode) || isLoneSurrogate(event.charCode)))
           return true
       }

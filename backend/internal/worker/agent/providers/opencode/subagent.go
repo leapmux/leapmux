@@ -1,6 +1,8 @@
 package opencode
 
 import (
+	"slices"
+
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 
 	"context"
@@ -75,8 +77,7 @@ func (a *Agent) ensureOwnedRunLocked(ctx context.Context, key string) (*openCode
 		chain = append(chain, info)
 		cursor = info.ParentID
 	}
-	for i := len(chain) - 1; i >= 0; i-- {
-		info := chain[i]
+	for _, info := range slices.Backward(chain) {
 		a.Mu.Lock()
 		parent := a.runs[info.ParentID]
 		currentRoot := a.root

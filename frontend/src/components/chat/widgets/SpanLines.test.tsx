@@ -27,7 +27,7 @@ describe('SpanLines', () => {
     // Should render a container div with one child (the column).
     const wrapper = container.firstElementChild
     expect(wrapper).toBeInTheDocument()
-    expect(wrapper!.children.length).toBe(1)
+    expect(wrapper!.children).toHaveLength(1)
     expect(wrapper!.firstElementChild).toHaveAttribute('data-span-line-column', '0')
   })
 
@@ -72,7 +72,7 @@ describe('SpanLines', () => {
     const wrapper = container.firstElementChild
     expect(wrapper).toBeInTheDocument()
     // 3 columns: connected, empty, active
-    expect(wrapper!.children.length).toBe(3)
+    expect(wrapper!.children).toHaveLength(3)
   })
 
   it('renders columns for parallel spans', () => {
@@ -87,7 +87,7 @@ describe('SpanLines', () => {
     ))
     const wrapper = container.firstElementChild
     expect(wrapper).toBeInTheDocument()
-    expect(wrapper!.children.length).toBe(3)
+    expect(wrapper!.children).toHaveLength(3)
   })
 
   it('bridges only continuing vertical span columns across the inter-row gap', () => {

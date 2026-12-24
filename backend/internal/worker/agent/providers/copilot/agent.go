@@ -386,8 +386,7 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 	}()
 	raw, err := a.requestNativeSession("send", values)
 	if err != nil {
-		var rejection *providerkit.JSONRPCResponseError
-		if errors.As(err, &rejection) {
+		if _, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); ok {
 			a.rejectNativeInput(revision)
 		}
 		return receipt, providerkit.ClassifyJSONRPCDeliveryError("session.send", err)

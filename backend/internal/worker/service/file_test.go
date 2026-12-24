@@ -31,7 +31,7 @@ func TestListDirectory_Truncation(t *testing.T) {
 
 	t.Run("below limit is not truncated", func(t *testing.T) {
 		dir := t.TempDir()
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +45,7 @@ func TestListDirectory_Truncation(t *testing.T) {
 
 	t.Run("exactly at limit is not truncated", func(t *testing.T) {
 		dir := t.TempDir()
-		for i := 0; i < maxDirEntries; i++ {
+		for i := range maxDirEntries {
 			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -60,7 +60,7 @@ func TestListDirectory_Truncation(t *testing.T) {
 	t.Run("above limit is truncated", func(t *testing.T) {
 		dir := t.TempDir()
 		total := maxDirEntries + 50
-		for i := 0; i < total; i++ {
+		for i := range total {
 			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -126,7 +126,7 @@ func TestListDirectory_TotalEntries(t *testing.T) {
 
 	t.Run("equals the entry count when nothing was cut", func(t *testing.T) {
 		dir := t.TempDir()
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644))
 		}
 
@@ -139,7 +139,7 @@ func TestListDirectory_TotalEntries(t *testing.T) {
 	t.Run("reports the pre-truncation count", func(t *testing.T) {
 		dir := t.TempDir()
 		const written = maxDirEntries + 42
-		for i := 0; i < written; i++ {
+		for i := range written {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%04d.txt", i)), nil, 0o644))
 		}
 
@@ -154,10 +154,10 @@ func TestListDirectory_TotalEntries(t *testing.T) {
 	// directories alone -- not every entry the directory happens to hold.
 	t.Run("counts only directories under dirs_only", func(t *testing.T) {
 		dir := t.TempDir()
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			require.NoError(t, os.Mkdir(filepath.Join(dir, fmt.Sprintf("dir%d", i)), 0o755))
 		}
-		for i := 0; i < 20; i++ {
+		for i := range 20 {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%02d.txt", i)), nil, 0o644))
 		}
 
@@ -179,12 +179,12 @@ func TestListDirectory_TruncationKeepsDirsFirst(t *testing.T) {
 	// After truncation, all 200 dirs should be kept, plus 56 files.
 	numDirs := 200
 	numFiles := 200
-	for i := 0; i < numDirs; i++ {
+	for i := range numDirs {
 		if err := os.Mkdir(filepath.Join(dir, fmt.Sprintf("dir%03d", i)), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < numFiles; i++ {
+	for i := range numFiles {
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -320,12 +320,12 @@ func TestListDirectory_DirsOnly(t *testing.T) {
 		dir := t.TempDir()
 		numDirs := 5
 		numFiles := 10
-		for i := 0; i < numDirs; i++ {
+		for i := range numDirs {
 			if err := os.Mkdir(filepath.Join(dir, fmt.Sprintf("dir%03d", i)), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for i := 0; i < numFiles; i++ {
+		for i := range numFiles {
 			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -345,12 +345,12 @@ func TestListDirectory_DirsOnly(t *testing.T) {
 		// Create more dirs than the limit, plus many files.
 		numDirs := maxDirEntries + 10
 		numFiles := 50
-		for i := 0; i < numDirs; i++ {
+		for i := range numDirs {
 			if err := os.Mkdir(filepath.Join(dir, fmt.Sprintf("dir%03d", i)), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for i := 0; i < numFiles; i++ {
+		for i := range numFiles {
 			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%03d.txt", i)), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -742,7 +742,7 @@ func TestReadFile_ClampsAnOversizeLimit(t *testing.T) {
 
 	var resp leapmuxv1.ReadFileResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-	assert.EqualValues(t, totalSize, resp.GetTotalSize())
+	assert.Equal(t, totalSize, resp.GetTotalSize())
 	assert.Empty(t, resp.GetContent(),
 		"a limit above the producer ceiling must be clamped, which makes this file truncated")
 }
@@ -782,7 +782,7 @@ func TestReadFile_ZeroLimitReadsTheDefault(t *testing.T) {
 
 			assert.EqualValues(t, totalSize, resp.GetTotalSize())
 			// Compared as numbers, so a failure does not print the content.
-			assert.Equal(t, contracts.FileReadLimitBytes, len(resp.GetContent()))
+			assert.Len(t, resp.GetContent(), contracts.FileReadLimitBytes)
 		})
 	}
 }
@@ -797,13 +797,13 @@ func TestReadFile_ZeroLimitReadsAtMostThePayloadBudget(t *testing.T) {
 
 	assert.EqualValues(t, totalSize, resp.GetTotalSize())
 	// Compared as numbers, so a failure does not print the content.
-	assert.Equal(t, budget, len(resp.GetContent()))
+	assert.Len(t, resp.GetContent(), budget)
 }
 
 func TestPayloadBudget_UsesConfiguredMaxMessageSize(t *testing.T) {
 	t.Parallel()
 
-	svc := &Service{Config: Config{MaxMessageSize: 2 << 20}}
+	svc := &Service{MaxMessageSize: 2 << 20}
 	assert.Equal(t, int64(2<<20), svc.payloadBudget(nil))
 
 	svc.MaxMessageSize = 0
@@ -814,7 +814,7 @@ func TestPayloadBudget_UsesConfiguredMaxMessageSize(t *testing.T) {
 func TestPayloadBudget_UsesNegotiatedChannelBudgetWhenTighter(t *testing.T) {
 	t.Parallel()
 
-	svc := &Service{Config: Config{MaxMessageSize: 4 << 20}}
+	svc := &Service{MaxMessageSize: 4 << 20}
 	sender := &budgetWriter{budget: 1 << 20}
 	assert.Equal(t, int64(1<<20), svc.payloadBudget(sender),
 		"channel negotiated budget must clamp below the worker knob")
@@ -846,13 +846,13 @@ func TestReadLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := &Service{Config: Config{MaxMessageSize: tc.budget}}
+			svc := &Service{MaxMessageSize: tc.budget}
 			assert.Equal(t, tc.want, svc.readLimit(tc.requested, nil))
 		})
 	}
 
 	// The budget of the channel caps the read too, when it is the tighter one.
-	svc := &Service{Config: Config{MaxMessageSize: largeBudget}}
+	svc := &Service{MaxMessageSize: largeBudget}
 	assert.Equal(t, int64(smallBudget), svc.readLimit(0, &budgetWriter{budget: smallBudget}))
 }
 
@@ -1208,7 +1208,7 @@ func TestChainDirs(t *testing.T) {
 	t.Run("the cap keeps the outermost levels", func(t *testing.T) {
 		t.Parallel()
 		deep := base
-		for i := 0; i < maxChainListings+10; i++ {
+		for i := range maxChainListings + 10 {
 			deep = filepath.Join(deep, fmt.Sprintf("d%d", i))
 		}
 		dirs, err := chainDirs(deep, base)
@@ -1382,7 +1382,7 @@ func TestListDirectory_ChainStopsAtTheListingCap(t *testing.T) {
 
 	root := pathutil.Canonicalize(svc.HomeDir)
 	deep := root
-	for i := 0; i < maxChainListings+10; i++ {
+	for i := range maxChainListings + 10 {
 		deep = filepath.Join(deep, fmt.Sprintf("d%d", i))
 	}
 	require.NoError(t, os.MkdirAll(deep, 0o755))
@@ -1404,12 +1404,12 @@ func TestListDirectory_ChainStopsAtThePayloadBudget(t *testing.T) {
 
 	root := pathutil.Canonicalize(svc.HomeDir)
 	deep := root
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		deep = filepath.Join(deep, fmt.Sprintf("dir-%d", i))
 		require.NoError(t, os.MkdirAll(deep, 0o755))
 		// Enough siblings at every level that a few listings exhaust the
 		// budget, so the cut is the budget's and not the depth cap's.
-		for j := 0; j < 40; j++ {
+		for j := range 40 {
 			require.NoError(t, os.MkdirAll(filepath.Join(deep, fmt.Sprintf("sibling-with-a-long-name-%d", j)), 0o755))
 		}
 	}
@@ -1652,7 +1652,7 @@ func TestListDirectory_CarriesTruncationOnTheListing(t *testing.T) {
 	dir := filepath.Join(pathutil.Canonicalize(svc.HomeDir), "big")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	const total = maxDirEntries + 25
-	for i := 0; i < total; i++ {
+	for i := range total {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d.txt", i)), []byte("x"), 0o644))
 	}
 
@@ -1680,7 +1680,7 @@ func TestListDirectory_ChainCarriesTruncationOnADeeperListing(t *testing.T) {
 	dir := filepath.Join(root, "big")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	const total = maxDirEntries + 5
-	for i := 0; i < total; i++ {
+	for i := range total {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d.txt", i)), []byte("x"), 0o644))
 	}
 

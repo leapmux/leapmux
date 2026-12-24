@@ -111,7 +111,7 @@ func (r libraryResolver) debianPackages(ctx context.Context, exe string) (packag
 			continue
 		}
 		var candidates []string
-		for _, alternative := range strings.Split(entry, "|") {
+		for alternative := range strings.SplitSeq(entry, "|") {
 			name := strings.TrimSpace(alternative)
 			if i := strings.IndexAny(name, " ("); i >= 0 {
 				name = name[:i]

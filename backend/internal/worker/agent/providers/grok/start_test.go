@@ -131,7 +131,7 @@ func startFakeGrokWith(t *testing.T, opts agent.Options, sink agent.ServiceFacet
 		data, err := os.ReadFile(logFile)
 		require.NoError(t, err)
 		var out []agenttest.RecordedRequest
-		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 			var req struct {
 				Method string         `json:"method"`
 				Params map[string]any `json:"params"`

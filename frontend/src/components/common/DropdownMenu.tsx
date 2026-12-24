@@ -680,7 +680,7 @@ export function DropdownMenuFooter(props: {
 }
 
 export function DropdownMenu(props: DropdownMenuProps) {
-  // eslint-disable-next-line solid/reactivity -- read once for a stable element ID
+  // oxlint-disable-next-line solid/reactivity -- read once for a stable element ID
   const menuId = props.id ?? createUniqueId()
   const [isOpen, setIsOpen] = createSignal(false)
 
@@ -1299,7 +1299,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
   }
 
   // Programmatic open/close when `open` accessor is provided
-  // eslint-disable-next-line solid/reactivity -- guards presence of accessor; on() tracks it reactively
+  // oxlint-disable-next-line solid/reactivity -- guards presence of accessor; on() tracks it reactively
   if (props.open) {
     // Track the ANCHOR, not just the boolean: an already-open menu whose anchor
     // changed (a singleton host serving a second row's press) repositions IN

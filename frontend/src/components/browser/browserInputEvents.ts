@@ -2,6 +2,7 @@ import type { Point } from './browserGeometry'
 import type { BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'
 import { create } from '@bufbuild/protobuf'
 import { BrowserInputEventSchema, BrowserKeyAction, BrowserMouseAction, BrowserMouseButton } from '~/generated/proto/leapmux/v1/browser_pb'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 
 /**
  * Maps browser pane DOM events (pointer, wheel, keyboard, IME composition,
@@ -364,9 +365,6 @@ export function createTouchGestures(opts: TouchGestureOptions) {
   }
 }
 
-/** The `keyCode` that a browser reports for a keystroke an input method took. */
-const KEY_CODE_IME_PROCESS = 229
-
 export interface TextInputOptions {
   /** The viewport receives hardware keys after a touch on ordinary content. */
   viewport: HTMLElement
@@ -428,7 +426,7 @@ export function attachTextInput(textarea: HTMLTextAreaElement, opts: TextInputOp
   const commandHeld = (e: KeyboardEvent) => (opts.isMac()
     ? e.metaKey
     : e.ctrlKey) && !e.altKey && !e.shiftKey
-  const imeTook = (e: KeyboardEvent) => e.isComposing || e.keyCode === KEY_CODE_IME_PROCESS || e.key === 'Process'
+  const imeTook = (e: KeyboardEvent) => isImeKeyEvent(e) || e.key === 'Process'
 
   // The touch action button handles its own keys.
   const keyTarget = opts.viewport

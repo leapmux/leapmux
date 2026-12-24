@@ -748,7 +748,7 @@ describe('createArtifactHtmlGuest', () => {
     }
     exactLengthParts.push(`div.${'b'.repeat(remainingLength - 4)}`)
     const exactLengthSelector = exactLengthParts.join(' ')
-    expect(exactLengthSelector.length).toBe(GUEST_PROTOCOL_CONFIG.maxSelectorLength)
+    expect(exactLengthSelector).toHaveLength(GUEST_PROTOCOL_CONFIG.maxSelectorLength)
     const tooLongSelector = `.${'a'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength)}`
     const exactSegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments }).fill('div').join(' ')
     const tooManySegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments + 1 }).fill('div').join(' ')

@@ -8,7 +8,7 @@ import type { ToolRequestOverrides } from '../../defaultToolRequests'
 import type { AntigravityStep } from './toolCommon'
 import type { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_STEP_TYPE, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
-import { pickObject, pickString } from '~/lib/jsonPick'
+import { pickObject, pickString, scalarText } from '~/lib/jsonPick'
 import { createToolCall } from '../../../model/createToolCall'
 import { failedResult, readToolCallSpec, unparsedResult } from '../../../model/toolCall'
 import { toolRequestFor } from '../../defaultToolRequests'
@@ -423,7 +423,7 @@ function antigravityToolCall(row: AntigravityToolRow): ToolCall {
   const step = row.own
   const facts = antigravityToolFacts(row)
   const envelope: ToolCallEnvelope = {
-    id: pickString(step.toolCall, 'id') || `step-${String(step.raw.stepIndex ?? '')}`,
+    id: pickString(step.toolCall, 'id') || `step-${scalarText(step.raw.stepIndex)}`,
     name: antigravityToolName(step),
     lifecycle: facts.lifecycle,
   }

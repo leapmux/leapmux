@@ -757,7 +757,7 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 	bundle := bytes.Join([][]byte{keys.P521PublicKeyBytes(), keys.MlkemPublicKeyBytes(), signingKey}, nil)
 	digest := sha256.Sum256(bundle)
 	fingerprintLogs := 0
-	for _, line := range strings.Split(output.String(), "\n") {
+	for line := range strings.SplitSeq(output.String(), "\n") {
 		var record map[string]any
 		if json.Unmarshal([]byte(line), &record) != nil {
 			continue
@@ -871,7 +871,8 @@ func TestWorkerReportsConnectingDuringFirstHandshake(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	done := make(chan error, 1)
-	go func() { done <- runWorkerForeground(ctx, runtime, preparedWorkerConfig(t, cfg.DataDir)) }()
+	prepared := preparedWorkerConfig(t, cfg.DataDir)
+	go func() { done <- runWorkerForeground(ctx, runtime, prepared) }()
 	t.Cleanup(func() {
 		cancel()
 		_ = listener.Close()

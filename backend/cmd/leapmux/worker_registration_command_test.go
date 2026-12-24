@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +73,7 @@ func TestWorkerCredentialCommandsRefuseOtherFlags(t *testing.T) {
 		{"deregister", []string{"--agent-startup-timeout", "1m"}, "--agent-startup-timeout"},
 	} {
 		t.Run(tc.command+" "+tc.flag, func(t *testing.T) {
-			args := append(tc.args, "--data-dir", t.TempDir())
+			args := append(slices.Clone(tc.args), "--data-dir", t.TempDir())
 			var err error
 			if tc.command == "register" {
 				_, _, err = loadWorkerRegisterCommand(args)

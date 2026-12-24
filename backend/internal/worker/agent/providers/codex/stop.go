@@ -219,7 +219,7 @@ func readCodexCommandProcesses(threadID string, client codexCommandClient) (map[
 	processes := make(map[string]codexCommandProcess)
 	seenCursors := make(map[string]struct{})
 	var cursor *string
-	for page := 0; page < codexCommandPageLimit; page++ {
+	for range codexCommandPageLimit {
 		raw, err := client.ListCommandProcesses(threadID, cursor, codexCommandPageSize)
 		if err != nil {
 			return nil, err

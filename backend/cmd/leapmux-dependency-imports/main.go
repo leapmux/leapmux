@@ -259,7 +259,7 @@ func planModuleRewrites(changes []moduleChange, directories []string, roots map[
 		return nil, fmt.Errorf("list tracked Go files: %w", err)
 	}
 	var pending []pendingWrite
-	for _, path := range strings.Split(string(output), "\x00") {
+	for path := range strings.SplitSeq(string(output), "\x00") {
 		if path == "" || (filepath.Ext(path) != ".go" && filepath.Base(path) != "go.mod" && path != "site/hugo.yaml") {
 			continue
 		}

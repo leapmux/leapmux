@@ -90,19 +90,19 @@ describe('renderAnsi', () => {
 
   it('does not include the raw ESC character in rendered HTML', () => {
     const html = renderAnsi(`${RED}colored${RESET}`)
-    expect(html.includes('\x1B')).toBe(false)
+    expect(html).not.toContain('\x1B')
   })
 
   it('strips non-SGR CSI controls before rendering', () => {
     const html = renderAnsi(`before${ESC}[2Kafter${ESC}[A`)
-    expect(html.includes(ESC)).toBe(false)
+    expect(html).not.toContain(ESC)
     expect(html).toContain('before')
     expect(html).toContain('after')
   })
 
   it('strips OSC controls before rendering while preserving visible text', () => {
     const html = renderAnsi(`before${ESC}]8;;https://example.com${ESC}\\link${ESC}]8;;${ESC}\\after`)
-    expect(html.includes(ESC)).toBe(false)
+    expect(html).not.toContain(ESC)
     expect(html).toContain('before')
     expect(html).toContain('link')
     expect(html).toContain('after')
@@ -145,7 +145,7 @@ describe('renderAnsi', () => {
       })
 
       const html = renderAnsi(`before${ESC}[2K<script>after</script>`)
-      expect(html.includes(ESC)).toBe(false)
+      expect(html).not.toContain(ESC)
       expect(html).toContain('before&lt;script&gt;after&lt;/script&gt;')
     })
   })

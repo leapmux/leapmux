@@ -216,8 +216,7 @@ func TestStartLoopStartsAgainAfterItsContextEnds(t *testing.T) {
 	cancel()
 	waitForLoopToStop()
 
-	restarted, cancelRestarted := context.WithCancel(context.Background())
-	defer cancelRestarted()
+	restarted := t.Context()
 	StartLoop(restarted)
 	t.Cleanup(waitForLoopToStop)
 	assert.True(t, loopIsRunning(), "a torn-down process must get a detector back")

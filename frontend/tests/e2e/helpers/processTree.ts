@@ -112,7 +112,7 @@ export function listProcesses(): ProcessRow[] {
         rmSync(directory, { recursive: true, force: true })
       }
       catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'The native process query and its private cleanup failed.')
+        throw new AggregateError([error, cleanupError], 'The native process query and its private cleanup failed.', { cause: cleanupError })
       }
       throw error
     }

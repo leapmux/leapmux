@@ -148,8 +148,8 @@ func (s *UserService) RevokeMyOtherSessions(ctx context.Context, _ *leapmuxv1.Re
 		revoked = nil
 		for {
 			page, err := tx.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-				UserID:     userInfo.ID,
-				PageParams: store.PageParams{Limit: otherSessionsPageSize},
+				UserID: userInfo.ID,
+				Limit:  otherSessionsPageSize,
 			}, s.now().UTC())
 			if err != nil {
 				return fmt.Errorf("list sessions: %w", err)

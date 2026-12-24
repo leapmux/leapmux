@@ -559,7 +559,7 @@ func TestDoctor_PostAuthChecksGetFreshDeadlinesAndRunConcurrently(t *testing.T) 
 	assert.True(t, netDeadline.After(authDeadline), "admin-network must derive a fresh deadline after auth (%v vs %v)", netDeadline, authDeadline)
 	assert.True(t, sysDeadline.After(authDeadline), "hub version must derive a fresh deadline after auth (%v vs %v)", sysDeadline, authDeadline)
 	assert.True(t, workersDeadline.After(authDeadline), "workers must derive a fresh deadline after auth (%v vs %v)", workersDeadline, authDeadline)
-	assert.True(t, strings.Contains(doctorCheckByName(t, data, "admin-network")["detail"].(string), "127.0.0.1:4327"))
+	assert.Contains(t, doctorCheckByName(t, data, "admin-network")["detail"].(string), "127.0.0.1:4327")
 }
 
 func TestDoctor_InsideTabReportsDirectHubAuth(t *testing.T) {

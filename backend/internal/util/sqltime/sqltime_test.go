@@ -309,10 +309,10 @@ func TestWrappersAreNotComparable(t *testing.T) {
 	// instant equality. reflect pins the marker so removing the field fails
 	// here instead of silently re-legalizing ==.
 	for _, typ := range []reflect.Type{
-		reflect.TypeOf(SQLiteTime{}),
-		reflect.TypeOf(SQLiteNullTime{}),
-		reflect.TypeOf(MySQLTime{}),
-		reflect.TypeOf(MySQLNullTime{}),
+		reflect.TypeFor[SQLiteTime](),
+		reflect.TypeFor[SQLiteNullTime](),
+		reflect.TypeFor[MySQLTime](),
+		reflect.TypeFor[MySQLNullTime](),
 	} {
 		assert.False(t, typ.Comparable(), "%s must stay non-comparable (noCompare marker)", typ)
 	}

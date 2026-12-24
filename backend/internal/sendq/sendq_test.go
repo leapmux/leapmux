@@ -44,8 +44,7 @@ func frameSize(msg *leapmuxv1.ChannelMessage) int {
 }
 
 func TestWriterEnqueueDoesNotBlockOnTheSocket(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// No drain and a Write that would hang: enqueue must return without
 	// calling it.
@@ -55,7 +54,7 @@ func TestWriterEnqueueDoesNotBlockOnTheSocket(t *testing.T) {
 	})
 	defer w.Close()
 
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		require.NoError(t, w.Enqueue(testFrame(uint64(i))))
 	}
 	assert.Equal(t, 1000, w.QueuedLen(), "every frame is queued, none dropped")
@@ -81,7 +80,7 @@ func TestWriterDisconnectsAClientOverTheByteBudget(t *testing.T) {
 
 	const chunk = 1 << 20
 	var err error
-	for i := 0; i < (testMaxBytes/chunk)+2; i++ {
+	for i := range (testMaxBytes / chunk) + 2 {
 		if err = w.Enqueue(testFrameOfSize(uint64(i), chunk)); err != nil {
 			break
 		}
@@ -105,8 +104,7 @@ func TestWriterDisconnectsAClientOverTheByteBudget(t *testing.T) {
 }
 
 func TestWriterByteBudgetTracksDrainedFrames(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -115,7 +113,7 @@ func TestWriterByteBudgetTracksDrainedFrames(t *testing.T) {
 	defer w.Close()
 
 	const chunk = 1 << 20
-	for i := 0; i < (testMaxBytes/chunk)*3; i++ {
+	for i := range (testMaxBytes / chunk) * 3 {
 		require.NoError(t, w.Enqueue(testFrameOfSize(uint64(i), chunk)),
 			"a drained queue must not accumulate toward the budget")
 		_, ok := w.PopForTest()
@@ -125,8 +123,7 @@ func TestWriterByteBudgetTracksDrainedFrames(t *testing.T) {
 }
 
 func TestWriterDisconnectsAStalledClient(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -205,7 +202,7 @@ func TestWriterLongBacklogSurvivesWhileItDrains(t *testing.T) {
 	defer w.Close()
 	w.SetLastProgressForTest(now)
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		require.NoError(t, w.WriteItemForTest(testFrame(uint64(i))),
 			"a client still making progress must not be disconnected, however old the backlog")
 	}
@@ -222,11 +219,11 @@ func TestWriterPreservesFrameOrder(t *testing.T) {
 	defer w.Close()
 
 	const frames = 32
-	for i := 0; i < frames; i++ {
+	for i := range frames {
 		require.NoError(t, w.Enqueue(testFrame(uint64(i))))
 	}
 
-	for i := 0; i < frames; i++ {
+	for i := range frames {
 		select {
 		case got := <-received:
 			require.Equal(t, uint64(i), channelwiretest.MarkOf(got), "frames must arrive in enqueue order")
@@ -237,8 +234,7 @@ func TestWriterPreservesFrameOrder(t *testing.T) {
 }
 
 func TestWriterEnqueueAfterCloseReports(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -356,7 +352,7 @@ func TestWriterWriteTimeoutTearsDownAWedgedPeer(t *testing.T) {
 	defer w.Close()
 
 	go func() {
-		for i := 0; i < 4096; i++ {
+		for i := range 4096 {
 			if w.Enqueue(testFrameOfSize(uint64(i), 4096)) != nil {
 				return
 			}
@@ -371,8 +367,7 @@ func TestWriterWriteTimeoutTearsDownAWedgedPeer(t *testing.T) {
 }
 
 func TestWriterChargesPerFrameOverhead(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -380,7 +375,7 @@ func TestWriterChargesPerFrameOverhead(t *testing.T) {
 	})
 	defer w.Close()
 	const frames = 10
-	for i := 0; i < frames; i++ {
+	for range frames {
 		require.NoError(t, w.Enqueue(&leapmuxv1.ChannelMessage{ChannelId: "ch-1"}))
 	}
 	assert.Equal(t, int64(frames)*testFrameOverhead, w.QueuedBytes(),
@@ -411,8 +406,7 @@ func TestWriterOverBudgetTeardownMatchesClose(t *testing.T) {
 }
 
 func TestWriterTryEnqueueDropsOnFullBudgetWithoutGivingUp(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var gaveUp atomic.Bool
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
@@ -429,8 +423,7 @@ func TestWriterTryEnqueueDropsOnFullBudgetWithoutGivingUp(t *testing.T) {
 }
 
 func TestWriterEnqueueWaitParksAndResumes(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// No drain: fill the budget so EnqueueWait must park, then free space
 	// via PopForTest (the same signal the drain emits after a successful pop).
@@ -465,8 +458,7 @@ func TestWriterEnqueueWaitParksAndResumes(t *testing.T) {
 }
 
 func TestWriterEnqueueWaitUnwindsOnCtx(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -493,8 +485,7 @@ func TestWriterEnqueueWaitUnwindsOnCtx(t *testing.T) {
 }
 
 func TestWriterOnDiscard(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var discardedFrames, discardedBytes atomic.Int32
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
@@ -509,7 +500,7 @@ func TestWriterOnDiscard(t *testing.T) {
 	require.NoError(t, w.Enqueue(testFrame(2)))
 	w.Close()
 	assert.Equal(t, int32(2), discardedFrames.Load())
-	assert.Greater(t, discardedBytes.Load(), int32(0))
+	assert.Positive(t, discardedBytes.Load())
 }
 
 // newWSWritePair stands up a loopback websocket pair and returns the Write
@@ -607,8 +598,7 @@ func TestWriterWriteFailureGivesUp(t *testing.T) {
 }
 
 func TestWriterEnqueueWaitRejectsOversizedItem(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -622,8 +612,7 @@ func TestWriterEnqueueWaitRejectsOversizedItem(t *testing.T) {
 }
 
 func TestWriterEnqueueWaitResumesOnPopBeforeWriteFinishes(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// Drain pops immediately but parks in Write; EnqueueWait must resume as
 	// soon as pop frees the budget, not after Write returns.
@@ -658,8 +647,7 @@ func TestWriterEnqueueWaitResumesOnPopBeforeWriteFinishes(t *testing.T) {
 }
 
 func TestWriterGiveUpReportsOnDiscard(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var discardedFrames atomic.Int32
 	gaveUp := make(chan struct{}, 1)
@@ -681,8 +669,7 @@ func TestWriterGiveUpReportsOnDiscard(t *testing.T) {
 }
 
 func TestWriterControlReserveLetsControlThroughSaturatedData(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	const (
 		maxBytes = 1000
@@ -708,8 +695,7 @@ func TestWriterControlReserveLetsControlThroughSaturatedData(t *testing.T) {
 }
 
 func TestWriterEnqueueWaitHonorsControlReserveCeiling(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := newWriter(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write:          func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -735,8 +721,7 @@ func TestWriterEnqueueWaitHonorsControlReserveCeiling(t *testing.T) {
 // immediately tore the connection down therefore dropped its own last words --
 // Close discards the queue silently.
 func TestWriterFlushWaitsForTheLastWrite(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	release := make(chan struct{})
 	var written atomic.Int64
@@ -756,7 +741,7 @@ func TestWriterFlushWaitsForTheLastWrite(t *testing.T) {
 	// frame empties the queue the instant the drain goroutine picks it up, so
 	// the only thing that can keep Flush waiting is the in-flight write.
 	const frames = 1
-	for i := 0; i < frames; i++ {
+	for i := range frames {
 		require.NoError(t, w.Enqueue(testFrame(uint64(i))))
 	}
 	// Wait for the drain goroutine to actually pop it, so "queue is empty" is
@@ -788,8 +773,7 @@ func TestWriterFlushWaitsForTheLastWrite(t *testing.T) {
 // TestWriterFlushHonoursItsDeadline: a peer that never drains must not hold
 // shutdown open forever.
 func TestWriterFlushHonoursItsDeadline(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := New(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { select {} },
@@ -806,8 +790,7 @@ func TestWriterFlushHonoursItsDeadline(t *testing.T) {
 // TestWriterFlushOnIdleWriterReturnsImmediately: with nothing queued there is
 // no drain signal coming, so Flush must decide from state rather than park.
 func TestWriterFlushOnIdleWriterReturnsImmediately(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	w := New(ctx, Config[*leapmuxv1.ChannelMessage]{
 		Write: func(context.Context, *leapmuxv1.ChannelMessage) error { return nil },
@@ -921,8 +904,7 @@ func TestSignalDrainedWakesEveryWaiter(t *testing.T) {
 }
 
 func TestWriterDrainWritesFIFOAndReturnsNilWhenEmpty(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var got []uint64
 	w := NewUnstarted(ctx, Config[*leapmuxv1.ChannelMessage]{
@@ -943,8 +925,7 @@ func TestWriterDrainWritesFIFOAndReturnsNilWhenEmpty(t *testing.T) {
 }
 
 func TestWriterDrainAfterCloseWritesNothing(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var wrote int
 	w := NewUnstarted(ctx, Config[*leapmuxv1.ChannelMessage]{
@@ -962,8 +943,7 @@ func TestWriterDrainAfterCloseWritesNothing(t *testing.T) {
 
 func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	release := make(chan struct{})
 	var writeStarted sync.WaitGroup
@@ -1028,8 +1008,7 @@ func TestWriterFlushReturnsErrClosedWhenWriteFails(t *testing.T) {
 // gaveUp inside writeTurn (the handler-drained Fence path needs that false).
 func TestWriterFlushReturnsErrClosedWhenWritePanics(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	release := make(chan struct{})
 	var writeStarted sync.WaitGroup
@@ -1085,8 +1064,7 @@ func TestWriterFlushReturnsErrClosedWhenWritePanics(t *testing.T) {
 // clear writing -- otherwise Flush parks until its deadline on a dead writer.
 func TestWriterFlushClearsWritingWhenOnDiscardPanicsAfterWritePanic(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	release := make(chan struct{})
 	var writeStarted sync.WaitGroup
@@ -1238,7 +1216,7 @@ func TestWriterDrainLimitedYieldsAndResignals(t *testing.T) {
 		MaxBytes: 1024,
 	})
 	t.Cleanup(w.Close)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		require.NoError(t, w.Enqueue(string(rune('a'+i))))
 	}
 	require.NoError(t, w.DrainLimited(DrainLimits{MaxFrames: 2}))
@@ -1255,8 +1233,7 @@ func TestWriterDrainLimitedYieldsAndResignals(t *testing.T) {
 }
 
 func TestWriterConcurrentDrainPanics(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -1278,8 +1255,7 @@ func TestWriterConcurrentDrainPanics(t *testing.T) {
 }
 
 func TestWriterFlushStaysParkedAcrossMultiFrameDrain(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	gate := make(chan struct{})
 	var wrote atomic.Int32
@@ -1459,8 +1435,7 @@ func TestWriterWriteTimeoutGivesUpUnderHandlerDrain(t *testing.T) {
 // the queue is closed and a Flush racing it would otherwise see a closed writer
 // with no cause attached.
 func TestWriterGaveUpIsReadableBeforeTheClosureIsObservable(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// Observed from inside the callback: at that point the queue is already
 	// closed, so this is exactly the window a racing caller sees.

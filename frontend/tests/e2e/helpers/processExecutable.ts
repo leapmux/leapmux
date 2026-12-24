@@ -38,7 +38,7 @@ export async function withProcessBinaryReader(reader: ProcessBinaryReader, inspe
   }
   catch (error) {
     if (failed)
-      throw new AggregateError([failure, error], 'The native binary inspection and reader close failed.')
+      throw new AggregateError([failure, error], 'The native binary inspection and reader close failed.', { cause: error })
     throw error
   }
   if (failed)

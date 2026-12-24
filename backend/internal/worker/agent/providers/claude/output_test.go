@@ -1193,7 +1193,7 @@ func TestHandleOutput_TopLevelAssistantBroadcastsContextUsage(t *testing.T) {
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(100), usage["input_tokens"])
 	assert.Equal(t, int64(50), usage["output_tokens"])
@@ -1511,7 +1511,7 @@ func TestHandleOutput_SubagentAssistantDoesNotOverwriteContextUsage(t *testing.T
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(500), usage["input_tokens"], "subagent should not overwrite top-level input_tokens")
 	assert.Equal(t, int64(200), usage["output_tokens"], "subagent should not overwrite top-level output_tokens")
@@ -1547,7 +1547,7 @@ func TestHandleOutput_ResultModelUsagePicksPrimaryContextWindow(t *testing.T) {
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1000000), usage["context_window"], "should pick primary model's context_window")
 }
@@ -1583,7 +1583,7 @@ func TestHandleOutput_ResultModelUsageLegacyOpusResolvesTo1M(t *testing.T) {
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1000000), usage["context_window"], "legacy opus resolves to the 1M window")
 }
@@ -1617,7 +1617,7 @@ func TestHandleOutput_SubagentResultDoesNotOverwriteContextWindow(t *testing.T) 
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1000000), usage["context_window"], "top-level result should set 1M")
 
@@ -1649,7 +1649,7 @@ func TestHandleOutput_SubagentResultDoesNotOverwriteContextWindow(t *testing.T) 
 
 	require.Greater(t, sink.SessionInfoCount(), prevCount)
 	info = sink.LastSessionInfo()
-	usage, ok = info["context_usage"].(map[string]interface{})
+	usage, ok = info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1000000), usage["context_window"],
 		"subagent result must not overwrite context window")
@@ -1684,7 +1684,7 @@ func TestHandleOutput_SubagentResultWithoutParentIDDoesNotOverwriteContextWindow
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1000000), usage["context_window"])
 
@@ -1717,7 +1717,7 @@ func TestHandleOutput_SubagentResultWithoutParentIDDoesNotOverwriteContextWindow
 
 	require.Greater(t, sink.SessionInfoCount(), prevCount)
 	info = sink.LastSessionInfo()
-	usage, ok = info["context_usage"].(map[string]interface{})
+	usage, ok = info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1000000), usage["context_window"],
 		"subagent result without parent_tool_use_id must not overwrite context window")
@@ -1756,7 +1756,7 @@ func TestGetOrCreateUsageSnapshot_SeedsFromDynamicCatalog(t *testing.T) {
 	agent.HandleOutput([]byte(`{"type": "result", "subtype": "success"}`))
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(200_000), usage["context_window"],
 		"window seeded from the dynamic catalog entry (mythos, no [1m] suffix -> 200K)")
@@ -1788,7 +1788,7 @@ func TestExtractAndBroadcastUsage_WindowFallsBackToStaticCatalog(t *testing.T) {
 	ag.HandleOutput([]byte(`{"type":"result","subtype":"success"}`)) // no modelUsage -> window from the catalog seed
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	assert.Equal(t, int64(1_000_000), usage["context_window"],
 		"window resolved from the static fallback (opus[1m] = 1M), not reported unknown")
@@ -1820,7 +1820,7 @@ func TestGetOrCreateUsageSnapshot_SentinelWindowIsUnknown(t *testing.T) {
 	ag.HandleOutput([]byte(`{"type": "result", "subtype": "success"}`))
 
 	require.GreaterOrEqual(t, sink.SessionInfoCount(), 1)
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage in session info")
 	_, hasWindow := usage["context_window"]
 	assert.False(t, hasWindow,
@@ -1843,7 +1843,7 @@ func TestExtractAndBroadcastUsage_ReseedsWindowOnModelChange(t *testing.T) {
 
 	ag.HandleOutput([]byte(assistant))
 	ag.HandleOutput([]byte(result))
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	_, hasWindow := usage["context_window"]
 	require.False(t, hasWindow, "unresolved sentinel reports no window")
@@ -1852,7 +1852,7 @@ func TestExtractAndBroadcastUsage_ReseedsWindowOnModelChange(t *testing.T) {
 	ag.model = "opus[1m]"
 	ag.HandleOutput([]byte(assistant))
 	ag.HandleOutput([]byte(result))
-	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(1_000_000), usage["context_window"],
 		"window re-seeded from the catalog when the model resolves off the sentinel")
@@ -1874,7 +1874,7 @@ func TestExtractAndBroadcastUsage_ReseedsDownwardOnModelDowngrade(t *testing.T) 
 
 	agent.HandleOutput([]byte(assistant))
 	agent.HandleOutput([]byte(result))
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, int64(1_000_000), usage["context_window"], "opus[1m] seeds the 1M window")
 
@@ -1882,7 +1882,7 @@ func TestExtractAndBroadcastUsage_ReseedsDownwardOnModelDowngrade(t *testing.T) 
 	agent.model = "sonnet"
 	agent.HandleOutput([]byte(assistant))
 	agent.HandleOutput([]byte(result))
-	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(200_000), usage["context_window"],
 		"window re-seeded down to 200K on a 1M->Sonnet downgrade")
@@ -1905,7 +1905,7 @@ func TestExtractAndBroadcastUsage_ClearsWindowOnSwitchToUnknownModel(t *testing.
 
 	ag.HandleOutput([]byte(assistant))
 	ag.HandleOutput([]byte(result))
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, int64(1_000_000), usage["context_window"], "opus[1m] seeds the 1M window")
 
@@ -1917,7 +1917,7 @@ func TestExtractAndBroadcastUsage_ClearsWindowOnSwitchToUnknownModel(t *testing.
 	ag.model = "ghost-model"
 	ag.HandleOutput([]byte(assistant))
 	ag.HandleOutput([]byte(result))
-	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	_, hasWindow := usage["context_window"]
 	assert.False(t, hasWindow,
@@ -1942,7 +1942,7 @@ func TestExtractAndBroadcastUsage_ResultWindowSurvivesReseed(t *testing.T) {
 
 	agent.HandleOutput([]byte(assistant))
 	agent.HandleOutput([]byte(resultWithUsage))
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, int64(500000), usage["context_window"],
 		"result modelUsage is authoritative (500K, not the 1M catalog estimate)")
@@ -1950,7 +1950,7 @@ func TestExtractAndBroadcastUsage_ResultWindowSurvivesReseed(t *testing.T) {
 	// On a later turn with the same model, preserve the confirmed 500K window instead of replacing it with the catalog's 1M estimate.
 	agent.HandleOutput([]byte(assistant))
 	agent.HandleOutput([]byte(resultNoUsage))
-	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok = sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(500000), usage["context_window"],
 		"catalog re-seed must not clobber the authoritative window for the same model")
@@ -2727,7 +2727,7 @@ func TestHandleOutput_ModelFallbackKeepsTheContextWindow(t *testing.T) {
 	a := newTestAgent(agent.NewProviderServices(sink))
 	a.HandleOutput([]byte(`{"type":"system","subtype":"model_refusal_fallback","scope":"session","fallback_model":"claude-opus-4-8"}`))
 	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"answer"}],"usage":{"input_tokens":100,"output_tokens":10}}}`))
-	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(1_000_000), usage["context_window"])
 }
@@ -2919,7 +2919,7 @@ func TestHandleOutput_AManualCompactionPublishesALiveStartAndStoresOnlyItsEnd(t 
 	} {
 		a.HandleOutput([]byte(frame))
 	}
-	assert.Equal(t, []interface{}{map[string]interface{}{}, nil}, sink.SessionInfoValues("compaction"))
+	assert.Equal(t, []any{map[string]any{}, nil}, sink.SessionInfoValues("compaction"))
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.Contains(t, string(sink.PersistedNotifications()[0].Content), `"compact_boundary"`)
 	require.Len(t, sink.Messages(), 1)
@@ -2936,7 +2936,7 @@ func TestHandleOutput_AFailedManualCompactionStoresOneFailureRow(t *testing.T) {
 	a.HandleOutput([]byte(failed))
 	a.HandleOutput([]byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"Error during compaction: API Error: 400 probe"}]},"local_command_run":{"command":"compact","args":""},"local_command_outcome":{"kind":"failed"}}`))
 	a.HandleOutput([]byte(`{"type":"result","is_error":false,"result":""}`))
-	assert.Equal(t, []interface{}{map[string]interface{}{}, nil}, sink.SessionInfoValues("compaction"))
+	assert.Equal(t, []any{map[string]any{}, nil}, sink.SessionInfoValues("compaction"))
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.JSONEq(t, failed, string(sink.PersistedNotifications()[0].Content))
 	require.Len(t, sink.Messages(), 1)
@@ -2952,7 +2952,7 @@ func TestHandleOutput_AnAutomaticFailureBelowTheBlockingLimitStoresTheFailure(t 
 	a.HandleOutput([]byte(`{"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"too_few_groups"}`))
 	a.HandleOutput([]byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}`))
 	a.HandleOutput([]byte(`{"type":"result","is_error":false,"result":"answer"}`))
-	assert.Equal(t, []interface{}{map[string]interface{}{}, nil}, sink.SessionInfoValues("compaction"))
+	assert.Equal(t, []any{map[string]any{}, nil}, sink.SessionInfoValues("compaction"))
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.Contains(t, string(sink.PersistedNotifications()[0].Content), "too_few_groups")
 	assert.Len(t, sink.Messages(), 2)
@@ -2983,7 +2983,7 @@ func TestHandleOutput_AResultEndsALiveCompaction(t *testing.T) {
 			a.HandleOutput([]byte(`{"type":"system","subtype":"status","status":"compacting"}`))
 			a.HandleOutput([]byte(`{"type":"system","subtype":"status","status":"compacting"}`))
 			a.HandleOutput([]byte(end))
-			assert.Equal(t, []interface{}{map[string]interface{}{}, nil}, sink.SessionInfoValues("compaction"))
+			assert.Equal(t, []any{map[string]any{}, nil}, sink.SessionInfoValues("compaction"))
 		})
 	}
 }
@@ -3042,7 +3042,7 @@ func TestHandleOutput_TheFirstAnswerAfterAnAPIRetryResolvesIt(t *testing.T) {
 	answer := []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}`)
 	a.HandleOutput(answer)
 	a.HandleOutput(answer)
-	assert.Equal(t, []map[string]interface{}{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
 	assert.Equal(t, []bool{true, true}, sink.resolvedBeforeMessage)
 }
 
@@ -3081,7 +3081,7 @@ func TestHandleOutput_RetryResolutionWaitsForTheNoticeToStore(t *testing.T) {
 	sink.notificationError = nil
 	require.NoError(t, agent.FlushPendingOutput(services))
 	require.Len(t, sink.PersistedNotifications(), 1)
-	assert.Equal(t, []map[string]interface{}{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
 	assert.Equal(t, []bool{true}, sink.resolvedBeforeMessage)
 	require.Len(t, sink.Messages(), 1)
 }
@@ -3308,7 +3308,7 @@ func TestHandleOutput_AControlRequestWithAMistypedAgentIDStillClearsTheCheck(t *
 
 	value, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "the clear lands on the root sink")
-	update, ok := value.(map[string]interface{})
+	update, ok := value.(map[string]any)
 	require.True(t, ok, "running_tool must be an object, got %T", value)
 	assert.Equal(t, "toolu_1", update[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, "root-session", update[contracts.RunningToolFieldAgentSessionId])
@@ -3411,7 +3411,7 @@ func TestClaudeRetriesTheResolutionBeforeItsAnswer(t *testing.T) {
 	assert.Empty(t, sink.Messages())
 	sink.failResolution = false
 	require.NoError(t, agent.FlushPendingOutput(services))
-	assert.Equal(t, []map[string]interface{}{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{"type": "api_retry_resolved"}}, sink.LeapMuxNotifications())
 	assert.Equal(t, []bool{true}, sink.resolvedBeforeMessage)
 	require.Len(t, sink.Messages(), 1)
 }

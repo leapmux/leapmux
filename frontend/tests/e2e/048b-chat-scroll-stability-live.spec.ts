@@ -215,7 +215,6 @@ test.describe('chat scroll stability while the agent works', () => {
     test.use({
       deviceScaleFactor: 2,
       reducedMotion: 'no-preference',
-      // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument.
       agentWorkingDir: async ({}, use) => {
         const dir = createTestDirectory('steer-report-')
         await withCleanup(async () => {

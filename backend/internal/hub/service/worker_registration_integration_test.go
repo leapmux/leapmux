@@ -83,7 +83,7 @@ func TestRegisterConcurrentKeysRespectTheOwnerMaximum(t *testing.T) {
 			require.Error(t, second.err)
 			assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(second.err))
 			page, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-				RegisteredBy: owner, PageParams: store.PageParams{Limit: 10},
+				RegisteredBy: owner, Limit: 10,
 			})
 			require.NoError(t, err)
 			require.Len(t, page.Rows, 1)
@@ -155,7 +155,7 @@ func TestConcurrentRegistrationOfOneAttemptReturnsRecoverableConflict(t *testing
 			require.NotNil(t, registered)
 			assert.Equal(t, 1, conflicts)
 			page, err := env.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-				RegisteredBy: owner, PageParams: store.PageParams{Limit: 10},
+				RegisteredBy: owner, Limit: 10,
 			})
 			require.NoError(t, err)
 			require.Len(t, page.Rows, 1)
@@ -418,7 +418,7 @@ func TestRegisterRecoversAfterLostCommittedResponse(t *testing.T) {
 	hubtestutil.RequireWorkerToken(t, env.store, worker.ID, recovered.GetAuthToken())
 
 	page, listErr := env.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-		RegisteredBy: admin, PageParams: store.PageParams{Limit: 10},
+		RegisteredBy: admin, Limit: 10,
 	})
 	require.NoError(t, listErr)
 	require.Len(t, page.Rows, 1, "recovery mints no second worker")

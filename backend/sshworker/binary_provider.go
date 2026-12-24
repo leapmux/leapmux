@@ -199,7 +199,7 @@ func (p *BinaryProvider) FetchReleaseEntry(ctx context.Context, goos, goarch str
 }
 
 func parseReleaseIndex(text, role string) (ReleaseEntry, error) {
-	for _, rawLine := range strings.Split(text, "\n") {
+	for rawLine := range strings.SplitSeq(text, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

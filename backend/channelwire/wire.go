@@ -410,7 +410,7 @@ func ParseUserEventsTopicsFromQuery(q url.Values) ([]leapmuxv1.UserEventTopic, e
 	}
 	var topics []leapmuxv1.UserEventTopic
 	seen := make(map[leapmuxv1.UserEventTopic]bool)
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		name := strings.TrimSpace(part)
 		if name == "" {
 			return nil, fmt.Errorf("empty topic in %s", wsParamTopics)
@@ -834,8 +834,7 @@ func ConnectErrorFromWebSocket(err error) (*connect.Error, bool) {
 	if errors.Is(err, ErrInvalidUserEventTopic) {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err), true
 	}
-	var closeErr websocket.CloseError
-	if errors.As(err, &closeErr) {
+	if closeErr, ok := errors.AsType[websocket.CloseError](err); ok {
 		if IsTooManyConnectionsError(err) {
 			return connect.NewError(connect.CodeUnavailable, "the Hub rejected the connection: too many open connections").WithCause(err), true
 		}
@@ -860,8 +859,7 @@ func ConnectErrorFromWebSocket(err error) (*connect.Error, bool) {
 			}
 		}
 	}
-	var hsErr *HandshakeError
-	if errors.As(err, &hsErr) {
+	if hsErr, ok := errors.AsType[*HandshakeError](err); ok {
 		if code, ok := httpStatusToConnectCode(hsErr.StatusCode); ok {
 			msg := hsErr.Body
 			if msg == "" {
@@ -929,8 +927,7 @@ func WebSocketCloseDetails(err error) (code uint32, reason string, wasClean bool
 	if err == nil {
 		return uint32(websocket.StatusNormalClosure), "", true
 	}
-	var closeErr websocket.CloseError
-	if errors.As(err, &closeErr) {
+	if closeErr, ok := errors.AsType[websocket.CloseError](err); ok {
 		return uint32(closeErr.Code), closeErr.Reason, isRecoverableCloseCode(closeErr.Code)
 	}
 	return uint32(websocket.StatusAbnormalClosure), err.Error(), false

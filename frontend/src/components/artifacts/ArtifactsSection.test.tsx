@@ -907,7 +907,7 @@ describe('ArtifactsSection', () => {
     list.mockClear()
     handle!.locateArtifact('B', 'deep')
     await settle()
-    const queries = () => list.mock.calls.filter(([,request]) => request.artifactIds?.includes('deep'))
+    const queries = () => list.mock.calls.filter(([, request]) => request.artifactIds?.includes('deep'))
     expect(queries()).toHaveLength(0)
     refused.reject(new ChannelError('rpc', 'denied again', { code: Code.PermissionDenied }))
     await settle()

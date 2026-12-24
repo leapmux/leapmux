@@ -32,7 +32,7 @@ func TestCodexSteerCarriesAClientUserMessageID(t *testing.T) {
 	a.threadID, a.mainTurn.id = "main-thread", "turn-1"
 	request := codexTestSteer("guide")
 	require.NoError(t, agenttest.SteerInput(a, request))
-	policy, supports := interface{}(a).(agent.SteerEchoReporter)
+	policy, supports := any(a).(agent.SteerEchoReporter)
 	require.True(t, supports)
 	assert.True(t, policy.SteerRowAtEcho())
 	require.Len(t, requests(), 1)

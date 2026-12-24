@@ -175,12 +175,10 @@ func (s *registrationKeyStore) ListAdmin(ctx context.Context, p store.ListRegist
 
 func fromDBListRegistrationKeysAdminRow(r gendb.ListRegistrationKeysAdminRow) store.WorkerRegistrationKeyWithCreator {
 	return store.WorkerRegistrationKeyWithCreator{
-		WorkerRegistrationKey: store.WorkerRegistrationKey{
-			ID:        r.ID,
-			CreatedBy: r.CreatedBy,
-			CreatedAt: r.CreatedAt.Time,
-			ExpiresAt: r.ExpiresAt.Time,
-		},
+		ID:              r.ID,
+		CreatedBy:       r.CreatedBy,
+		CreatedAt:       r.CreatedAt.Time,
+		ExpiresAt:       r.ExpiresAt.Time,
 		CreatorUsername: r.CreatorUsername,
 		CreatorDeleted:  r.CreatorDeleted,
 	}

@@ -8,6 +8,7 @@ import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { DesktopLogFile } from '~/components/desktop/DesktopLogFile'
 import { formatErrorMessage } from '~/lib/errors'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { createLogger } from '~/lib/logger'
 import { setPageTitle } from '~/lib/pageTitle'
 import { formatVersionLine } from '~/lib/systemInfo'
@@ -75,7 +76,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
       setFdaGranted(granted)
       if (granted && wasBlocked) {
         stopFDAPoll()
-        platformBridge.restart()
+        await platformBridge.restart()
       }
     }
     catch {
@@ -133,9 +134,8 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
   }
 
   const handleHubUrlKeyDown = (e: KeyboardEvent) => {
-    // An Enter that commits the text of an IME must not connect. WebKit reports
-    // that Enter with keyCode 229 and without isComposing.
-    if (e.key !== 'Enter' || e.isComposing || e.repeat || e.keyCode === 229)
+    // An Enter that commits the text of an IME must not connect.
+    if (e.key !== 'Enter' || e.repeat || isImeKeyEvent(e))
       return
     e.preventDefault()
     if (canConnect())
@@ -228,6 +228,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
 
       <div class={styles.modeCards}>
         <button
+          type="button"
           class={`${styles.modeCard} ${mode() === 'solo'
             ? styles.modeCardSelected
             : ''}`}
@@ -245,6 +246,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
         </button>
 
         <button
+          type="button"
           class={`${styles.modeCard} ${mode() === 'distributed'
             ? styles.modeCardSelected
             : ''}`}
@@ -314,6 +316,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
                 itself.
               </p>
               <button
+                type="button"
                 class={`outline ${styles.fdaButton}`}
                 onClick={() => platformBridge.openFullDiskAccessSettings()}
               >
@@ -326,6 +329,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
 
       <div class={styles.connectSection}>
         <button
+          type="button"
           class={styles.connectBtn}
           disabled={!canConnect()}
           onClick={connect}

@@ -1305,7 +1305,7 @@ describe('loadTerminalFonts cold-start retry', () => {
 
     // Draining more time triggers no further attempts.
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(load.mock.calls.length).toBe(callsAfterGivingUp)
+    expect(load).toHaveBeenCalledTimes(callsAfterGivingUp)
   })
 
   it('is a no-op when the platform has no FontFaceSet', async () => {

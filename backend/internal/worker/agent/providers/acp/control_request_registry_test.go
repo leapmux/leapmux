@@ -17,8 +17,8 @@ import (
 func newRegistryACPBase(sink agent.ProviderServices) (*Base, *bytes.Buffer) {
 	var stdin bytes.Buffer
 	b := &Base{
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent", Stdin: agenttest.NopStdin(&stdin)})},
-		sink:           sink,
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent", Stdin: agenttest.NopStdin(&stdin)}),
+		sink:    sink,
 	}
 	b.sessionID = "session-1"
 	return b, &stdin

@@ -353,7 +353,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
   }
 
   const start = async () => {
-    // eslint-disable-next-line no-unmodified-loop-condition
+    // oxlint-disable-next-line no-unmodified-loop-condition
     while (!stopped && !channelManager.fatalCloseInfo()) {
       // Set once this attempt holds a stream. See `streamProvedHealthy`.
       let activeChannelId: string | undefined
@@ -509,6 +509,8 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                     case 'usageLiveActivity':
                       opts.onUsageLiveActivity?.(u.value, meta)
                       break
+                    case undefined:
+                      break
                   }
                   break
                 }
@@ -551,9 +553,13 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                     case 'terminalSignal':
                       opts.onTerminalSignal?.(c.value, meta)
                       break
+                    case undefined:
+                      break
                   }
                   break
                 }
+                case undefined:
+                  break
               }
               opts.onEventMeta?.(meta)
             }
@@ -628,7 +634,7 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
     }
   }
 
-  start().catch(err => log.warn('The private stream stopped.', { workerId: opts.workerId, err }))
+  start().catch((err: unknown) => log.warn('The private stream stopped.', { workerId: opts.workerId, err }))
 
   return {
     reconnectNow() {

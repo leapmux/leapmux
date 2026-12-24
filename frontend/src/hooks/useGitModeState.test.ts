@@ -542,7 +542,7 @@ const ALL_GIT_MODES = [
 
 describe('the mode label table (GIT_MODE_LABELS)', () => {
   it('covers every mode of the pinned tuple', () => {
-    expect(Object.keys(GIT_MODE_LABELS).length).toBe(ALL_GIT_MODES.length)
+    expect(Object.keys(GIT_MODE_LABELS)).toHaveLength(ALL_GIT_MODES.length)
     for (const mode of ALL_GIT_MODES)
       expect(GIT_MODE_LABELS[mode]).toBeTruthy()
   })

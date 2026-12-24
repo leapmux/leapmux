@@ -115,8 +115,8 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 				return layoutTxResult{}, fmt.Errorf("encode rejected tab publication: %w", mErr)
 			}
 			if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
-				WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID},
-				WorkerTabPublication:    store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload},
+				UserID: owner, WorkerID: workerID, TabID: tabID,
+				RequestHash: hash, ResponsePayload: payload,
 			}); err != nil {
 				return layoutTxResult{}, err
 			}
@@ -227,8 +227,8 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return layoutTxResult{}, fmt.Errorf("encode published tab response: %w", err)
 		}
 		if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
-			WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID},
-			WorkerTabPublication:    store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload},
+			UserID: owner, WorkerID: workerID, TabID: tabID,
+			RequestHash: hash, ResponsePayload: payload,
 		}); err != nil {
 			return layoutTxResult{}, err
 		}
@@ -474,8 +474,8 @@ func (e *Engine) CancelTabPublication(ctx context.Context, owner userid.UserID, 
 				return layoutTxResult{}, mErr
 			}
 			if err := tx.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
-				WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: owner, WorkerID: workerID, TabID: tabID},
-				WorkerTabPublication:    store.WorkerTabPublication{RequestHash: hash, ResponsePayload: payload},
+				UserID: owner, WorkerID: workerID, TabID: tabID,
+				RequestHash: hash, ResponsePayload: payload,
 			}); err != nil {
 				return layoutTxResult{}, err
 			}

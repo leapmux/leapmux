@@ -109,7 +109,7 @@ func TestCodexTrackedTurnStartUncertainErrorWithoutActiveTurnKeepsPendingStartAt
 	sink := &agenttest.ControlSink{}
 	a := newCodexAgentWithSink(agent.NewProviderServices(sink))
 	a.threadID = "main-thread"
-	pending := newCodexTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "hello"}}, turnSettings{})
+	pending := newCodexTurnStart("main-thread", []map[string]any{{"type": "text", "text": "hello"}}, turnSettings{})
 	pending.reply = newCodexTrackedReply(agent.NativeInputReceipt{SessionID: "main-thread", InputID: "sent-input"})
 	a.pendingStart = pending
 	a.replyStarts = map[string]*codexTrackedReply{pending.reply.receipt.InputID: pending.reply}
@@ -122,7 +122,7 @@ func TestCodexTrackedTurnStartUncertainErrorWithoutActiveTurnKeepsPendingStartAt
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	assert.Nil(t, a.pendingStart, "delayed turn/started must clear pendingStart after non-timeout uncertain error")
-	assert.Equal(t, []map[string]interface{}{{"type": "text", "text": "hello"}}, a.mainTurn.input)
+	assert.Equal(t, []map[string]any{{"type": "text", "text": "hello"}}, a.mainTurn.input)
 }
 
 func TestCodexTrackedTurnStartWithoutTurnIDKeepsPendingStartUntilTurnStarted(t *testing.T) {
@@ -130,7 +130,7 @@ func TestCodexTrackedTurnStartWithoutTurnIDKeepsPendingStartUntilTurnStarted(t *
 	sink := &agenttest.ControlSink{}
 	a := newCodexAgentWithSink(agent.NewProviderServices(sink))
 	a.threadID = "main-thread"
-	pending := newCodexTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "hello"}}, turnSettings{})
+	pending := newCodexTurnStart("main-thread", []map[string]any{{"type": "text", "text": "hello"}}, turnSettings{})
 	pending.reply = newCodexTrackedReply(agent.NativeInputReceipt{SessionID: "main-thread", InputID: "sent-input"})
 	a.pendingStart = pending
 	a.replyStarts = map[string]*codexTrackedReply{pending.reply.receipt.InputID: pending.reply}
@@ -150,7 +150,7 @@ func TestCodexTrackedTurnStartWithoutTurnIDKeepsPendingStartUntilTurnStarted(t *
 	a.handleMainTurnStarted("turn-1")
 	a.Mu.Lock()
 	assert.Nil(t, a.pendingStart)
-	assert.Equal(t, []map[string]interface{}{{"type": "text", "text": "hello"}}, a.mainTurn.input)
+	assert.Equal(t, []map[string]any{{"type": "text", "text": "hello"}}, a.mainTurn.input)
 	a.Mu.Unlock()
 }
 
@@ -159,7 +159,7 @@ func TestCodexLateBindDoesNotRestoreTurnInputAfterAgentMessageStarted(t *testing
 	sink := &agenttest.ControlSink{}
 	a := newCodexAgentWithSink(agent.NewProviderServices(sink))
 	a.threadID = "main-thread"
-	pending := newCodexTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "hello"}}, turnSettings{})
+	pending := newCodexTurnStart("main-thread", []map[string]any{{"type": "text", "text": "hello"}}, turnSettings{})
 	pending.reply = newCodexTrackedReply(agent.NativeInputReceipt{SessionID: "main-thread", InputID: "sent-input"})
 	a.pendingStart = pending
 	a.replyStarts = map[string]*codexTrackedReply{pending.reply.receipt.InputID: pending.reply}
@@ -198,7 +198,7 @@ func TestCodexTrackedTurnStartEmptyResultAfterProcessExitRetiresAndClearsPending
 	sink := &agenttest.ControlSink{}
 	a := newCodexAgentWithSink(agent.NewProviderServices(sink))
 	a.threadID = "main-thread"
-	pending := newCodexTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "hello"}}, turnSettings{})
+	pending := newCodexTurnStart("main-thread", []map[string]any{{"type": "text", "text": "hello"}}, turnSettings{})
 	pending.reply = newCodexTrackedReply(agent.NativeInputReceipt{SessionID: "main-thread", InputID: "sent-input"})
 	a.pendingStart = pending
 	a.replyStarts = map[string]*codexTrackedReply{pending.reply.receipt.InputID: pending.reply}
@@ -226,7 +226,7 @@ func TestCodexTrackedTurnStartWithoutTurnIDAttachesImmediatelyWhenTurnAlreadyAct
 	sink := &agenttest.ControlSink{}
 	a := newCodexAgentWithSink(agent.NewProviderServices(sink))
 	a.threadID = "main-thread"
-	pending := newCodexTurnStart("main-thread", []map[string]interface{}{{"type": "text", "text": "hello"}}, turnSettings{})
+	pending := newCodexTurnStart("main-thread", []map[string]any{{"type": "text", "text": "hello"}}, turnSettings{})
 	pending.reply = newCodexTrackedReply(agent.NativeInputReceipt{SessionID: "main-thread", InputID: "sent-input"})
 	a.pendingStart = pending
 	a.replyStarts = map[string]*codexTrackedReply{pending.reply.receipt.InputID: pending.reply}
@@ -238,7 +238,7 @@ func TestCodexTrackedTurnStartWithoutTurnIDAttachesImmediatelyWhenTurnAlreadyAct
 
 	a.Mu.Lock()
 	assert.Nil(t, a.pendingStart)
-	assert.Equal(t, []map[string]interface{}{{"type": "text", "text": "hello"}}, a.mainTurn.input)
+	assert.Equal(t, []map[string]any{{"type": "text", "text": "hello"}}, a.mainTurn.input)
 	a.Mu.Unlock()
 	select {
 	case <-pending.reply.done:

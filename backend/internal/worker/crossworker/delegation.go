@@ -365,10 +365,7 @@ func isTabRefusal(status int, body string) bool {
 }
 
 func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (cachedDelegation, error) {
-	maxAttempts := s.MintMaxAttempts
-	if maxAttempts < 1 {
-		maxAttempts = 1
-	}
+	maxAttempts := max(s.MintMaxAttempts, 1)
 	initial := s.MintRetryBackoff
 	if initial <= 0 {
 		initial = 100 * time.Millisecond
@@ -393,8 +390,7 @@ func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (cache
 		}
 		// Only the tab-creation → mint propagation race is worth retrying;
 		// every other error (auth, unknown tab) is permanent.
-		var propErr *tabPropagationError
-		if !errors.As(mErr, &propErr) {
+		if _, ok := errors.AsType[*tabPropagationError](mErr); !ok {
 			return cachedDelegation{}, backoff.Permanent(mErr)
 		}
 		return cachedDelegation{}, mErr

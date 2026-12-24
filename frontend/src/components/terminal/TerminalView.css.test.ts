@@ -60,7 +60,7 @@ function xtermViewportBackgroundRule(): { selector: string, value: string } | un
  * The `globalStyle` call in the module source that neutralizes the
  * competitor: its selector is `${terminalWrapper}` plus xterm.css's own.
  * Assembled so no plain string literal holds a `${` -- the dialog test uses
- * the same escape for eslint's no-template-curly-in-string.
+ * the same escape for the lint rule no-template-curly-in-string.
  */
 function overrideCall(): string {
   const rule = xtermViewportBackgroundRule()

@@ -264,7 +264,7 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
         opts.setChildren(path, result.entries, result.truncated, result.totalEntries)
       })
 
-      .catch((err) => {
+      .catch((err: unknown) => {
         // A failed listing leaves the node collapsed, and now says why. This
         // is the only surface for it: the tree's one error slot belongs to the
         // FIRST load, so a per-node failure used to disappear entirely.
@@ -420,7 +420,7 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
         if (!initialRootCached)
           setLoading(false)
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         if (version !== loadVersion)
           return
         // Let the next run retry: the failure was this request's, not this
@@ -434,7 +434,7 @@ export function createDirectoryListings(opts: DirectoryListingsOptions): Directo
     // Claimed AFTER the promise exists but BEFORE anything awaits it, so a
     // node mounted by this same reveal finds the claim rather than issuing its
     // own request for a directory this response already carries.
-    claimInFlight(chain, work)
+    void claimInFlight(chain, work)
   })
 
   return {

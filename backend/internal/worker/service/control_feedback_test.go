@@ -16,16 +16,12 @@ func TestControlFeedbackInputPreservesTextAndIdentifiesTheRejection(t *testing.T
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	for _, original := range []string{"approve", "/goal clear", "  +---+\n\t| A |\n"} {
-		item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-			ItemMetadata: inputqueue.ItemMetadata{
-				OrderingMetadata: inputqueue.OrderingMetadata{
-					AgentID: "agent-1",
-					ID:      "feedback",
-					Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
-				},
-			},
-			Text: original,
-		}}
+		item := inputqueue.DispatchItem{
+			AgentID: "agent-1",
+			ID:      "feedback",
+			Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
+			Text:    original,
+		}
 		resolved, err := svc.resolveControlInput(item, db.Agent{})
 		require.NoError(t, err)
 		assert.Equal(t, "The user rejected the request. Their feedback follows:\n\n"+original, resolved.text)
@@ -42,16 +38,12 @@ func TestControlFeedbackInputRetainsDatabaseErrors(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	_, err := svc.DB.ExecContext(t.Context(), "DROP TABLE control_response_payloads")
 	require.NoError(t, err)
-	resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				AgentID: "agent-1",
-				ID:      "feedback",
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
-			},
-		},
-		Text: "keep this text",
-	}}, db.Agent{})
+	resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{
+		AgentID: "agent-1",
+		ID:      "feedback",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
+		Text:    "keep this text",
+	}, db.Agent{})
 	require.Error(t, err)
 	assert.Empty(t, resolved.text)
 }
@@ -82,10 +74,9 @@ func TestApprovalLinkedInputKeepsItsProviderSession(t *testing.T) {
 				})
 				require.NoError(t, err)
 				original := "  Keep the approved text.\n"
-				resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-					ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{AgentID: "agent-1", ID: "input", Kind: kind}},
-					Text:         original,
-				}}, db.Agent{AgentSessionID: tc.session, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX})
+				resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{
+					AgentID: "agent-1", ID: "input", Kind: kind,
+					Text: original}, db.Agent{AgentSessionID: tc.session, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX})
 				if tc.wantError {
 					require.Error(t, err)
 					require.Empty(t, resolved.text)

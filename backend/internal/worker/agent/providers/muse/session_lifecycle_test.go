@@ -285,7 +285,7 @@ func TestMuseClearContextEndsTheOldLiveCompaction(t *testing.T) {
 	}})
 	_, err := a.ClearContext()
 	require.NoError(t, err)
-	assert.Equal(t, map[string]interface{}{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
+	assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
 	assert.Empty(t, a.sessions["session"].compactionLive)
 }
 
@@ -505,7 +505,7 @@ func TestHardChildOpeningPromptFailureBlocksViewUntilOneExplicitRetry(t *testing
 			require.NoError(t, err)
 			return agenttest.RPCReply{Result: reply}
 		case methodSessionRead:
-			assert.Equal(t, 1, len(base.Child(state.childID).Messages()), "the original assignment must be retained before the native view is read")
+			assert.Len(t, base.Child(state.childID).Messages(), 1, "the original assignment must be retained before the native view is read")
 			return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"child","status":"idle","activeTurnId":null},"viewCursor":"","history":{"mode":"inline","items":[]}}`)}
 		case methodViewPage:
 			var params map[string]any

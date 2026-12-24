@@ -1003,7 +1003,7 @@ func TestDesktopLocalWorker_EarlyCallbacksAndDeregisterRace(t *testing.T) {
 		// Late OnConnectionState on the exited entry must be ignored and emit no further event.
 		connCB(worker.ConnectionState{Connected: true, HubURL: hubSrv.URL})
 		eventsMu.Lock()
-		assert.Equal(t, postCrashCount, len(statusEvents), "late OnConnectionState must not emit a status event")
+		assert.Len(t, statusEvents, postCrashCount, "late OnConnectionState must not emit a status event")
 		eventsMu.Unlock()
 
 		stAfter, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
@@ -1246,7 +1246,7 @@ func TestDesktopLocalWorker_ResetCancelsInFlightWithoutOpMuDeadlockAndFencesEpoc
 			rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
 				ResetEpoch: epoch1,
 			})
-			require.NoError(t, rErr)
+			assert.NoError(t, rErr)
 			reset1Done <- rResp.GetResetEpoch()
 		}()
 
@@ -1261,7 +1261,7 @@ func TestDesktopLocalWorker_ResetCancelsInFlightWithoutOpMuDeadlockAndFencesEpoc
 			rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
 				ResetEpoch: epoch1,
 			})
-			require.NoError(t, rErr)
+			assert.NoError(t, rErr)
 			staleReplayDone <- rResp.GetResetEpoch()
 		}()
 
@@ -1272,7 +1272,7 @@ func TestDesktopLocalWorker_ResetCancelsInFlightWithoutOpMuDeadlockAndFencesEpoc
 				ResetEpoch:     epoch2,
 				Enabled:        true,
 			})
-			require.NoError(t, sErr)
+			assert.NoError(t, sErr)
 			start2Done <- sResp.GetStatus()
 		}()
 
@@ -2426,7 +2426,7 @@ func TestDesktopLocalWorker_StatusEventsAreStrictlyOrdered(t *testing.T) {
 				rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
 					ResetEpoch: epoch1,
 				})
-				require.NoError(t, rErr)
+				assert.NoError(t, rErr)
 				resetDone <- rResp.GetResetEpoch()
 			}()
 

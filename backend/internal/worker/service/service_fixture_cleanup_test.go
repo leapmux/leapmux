@@ -187,7 +187,7 @@ func (d *testServiceDispatcher) closeFixture(t *testing.T, svc *Service) {
 	require.True(t, svc.Output.progressPublishers.Wait(30*time.Second, ""), "fixture progress publishers did not finish")
 }
 
-func newTestProgressPublisher(t *testing.T, publish func(map[string]interface{}), sessionID func() string) *generationProgressPublisher {
+func newTestProgressPublisher(t *testing.T, publish func(map[string]any), sessionID func() string) *generationProgressPublisher {
 	t.Helper()
 	var publishers drain.Counter
 	publisher := newGenerationProgressPublisher(&publishers, publish, sessionID)
@@ -381,7 +381,7 @@ func TestFixtureCountsRetiredProgressPublishers(t *testing.T) {
 		finish := sync.OnceFunc(func() { close(proceed) })
 		defer finish()
 		announce := sync.OnceFunc(func() { close(entered) })
-		descendant.progress.publish = func(map[string]interface{}) {
+		descendant.progress.publish = func(map[string]any) {
 			announce()
 			<-proceed
 			_, queryErr := svc.Queries.GetAgentByID(context.Background(), ownerID)
@@ -415,9 +415,9 @@ func TestGenerationProgressCloseDoesNotJoinItsOwnCallback(t *testing.T) {
 	t.Parallel()
 	var lifetimes drain.Counter
 	returned := make(chan struct{})
-	publisher := newGenerationProgressPublisher(&lifetimes, func(map[string]interface{}) {}, func() string { return "session" })
+	publisher := newGenerationProgressPublisher(&lifetimes, func(map[string]any) {}, func() string { return "session" })
 	defer publisher.close()
-	publisher.publish = func(map[string]interface{}) { publisher.close(); close(returned) }
+	publisher.publish = func(map[string]any) { publisher.close(); close(returned) }
 	publisher.report(agent.ModelTextProgress("model", "abcdefgh"))
 	publisher.report(agent.CompleteModelProgress("model"))
 	<-returned
@@ -588,7 +588,7 @@ func TestFixtureCleanupReleasesCallbacksBeforeClosingTheDatabase(t *testing.T) {
 		finish := sync.OnceFunc(func() { close(release) })
 		complete := sync.OnceFunc(func() { close(completed) })
 		t.Cleanup(finish)
-		publisher.publish = func(map[string]interface{}) {
+		publisher.publish = func(map[string]any) {
 			announce()
 			<-release
 			_, queryErr := svc.Queries.GetAgentByID(context.Background(), ownerID)

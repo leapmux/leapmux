@@ -17,11 +17,9 @@ func TestWithInterrupt_StopIsIdempotent(t *testing.T) {
 	ctx, stop := WithInterrupt(t.Context())
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			assert.NotPanics(t, stop)
-		}()
+		})
 	}
 	wg.Wait()
 	assert.Error(t, ctx.Err())

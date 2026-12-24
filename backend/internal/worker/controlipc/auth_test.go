@@ -1,7 +1,6 @@
 package controlipc_test
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -35,7 +34,7 @@ func TestTokenStore_LookupUnknownReturnsErr(t *testing.T) {
 	store := controlipc.NewTokenStore()
 	_, err := store.Lookup("never-registered")
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, controlipc.ErrUnknownToken))
+	assert.ErrorIs(t, err, controlipc.ErrUnknownToken)
 }
 
 func TestTokenStore_RevokeRemoves(t *testing.T) {

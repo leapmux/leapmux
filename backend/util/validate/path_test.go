@@ -1,7 +1,6 @@
 package validate
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -25,7 +24,7 @@ func runSanitizeCases(t *testing.T, cases []sanitizeCase) {
 			got, err := SanitizePath(tt.input, tt.homeDir)
 			if tt.wantErr != nil {
 				assert.Error(t, err)
-				assert.True(t, errors.Is(err, tt.wantErr),
+				assert.ErrorIs(t, err, tt.wantErr,
 					"expected error %v, got %v", tt.wantErr, err)
 				assert.Equal(t, "", got)
 				return

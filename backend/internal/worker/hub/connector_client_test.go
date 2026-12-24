@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -126,9 +127,7 @@ func startProxiedHub(t *testing.T, hub leapmuxv1connect.WorkerConnectorServiceHa
 		// FailNow must not be called.
 		assert.Equal(t, 1, response.ProtoMajor, "the proxy must reach the Hub over HTTP/1.x")
 
-		for name, values := range response.Header {
-			w.Header()[name] = values
-		}
+		maps.Copy(w.Header(), response.Header)
 		w.WriteHeader(response.StatusCode)
 		if behavior == truncateBody {
 			responseBody = responseBody[:len(responseBody)/2]

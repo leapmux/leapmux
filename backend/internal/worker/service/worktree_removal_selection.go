@@ -809,8 +809,7 @@ func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *
 		return err
 	}
 	quakeDirs := svc.QuakeTerminals.removalReferenceDirs(final)
-	dirs := append(liveDirs, retiringDirs...)
-	dirs = append(dirs, quakeDirs...)
+	dirs := slices.Concat(liveDirs, retiringDirs, quakeDirs)
 	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, dirs, nil)
 	if err != nil {
 		return err

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -231,7 +230,7 @@ func TestSubscriberQueue_RefusalStatesItsLimit(t *testing.T) {
 	err := q.Send(context.Background(), frameOfSize(t, 2048))
 	require.Error(t, err)
 	var refusal queueRefusal
-	require.True(t, errors.As(err, &refusal))
+	require.ErrorAs(t, err, &refusal)
 	assert.Equal(t, dropBoundCapacity, refusal.bound)
 	assert.ErrorContains(t, err, "limit=capacity")
 }

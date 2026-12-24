@@ -1,7 +1,7 @@
 import type { Schema } from '@cfworker/json-schema'
 import type { ElicitationFieldRule, ElicitationPicture, ElicitationRequest } from '../model/controlPrompt'
 import { Validator } from '@cfworker/json-schema'
-import { isObject, pickString } from '~/lib/jsonPick'
+import { isObject, pickString, scalarText } from '~/lib/jsonPick'
 
 export interface ElicitationOption {
   value: string
@@ -82,7 +82,7 @@ function fieldFor(key: string, schema: unknown, required: boolean, rule: Elicita
   const initial = type === 'secret' || definition.default === undefined
     ? ''
     : type === 'text'
-      ? String(definition.default)
+      ? scalarText(definition.default)
       : JSON.stringify(definition.default)
   return {
     key,

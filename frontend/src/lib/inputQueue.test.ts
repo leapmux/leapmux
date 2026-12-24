@@ -55,7 +55,7 @@ describe('createSharedInputQueues', () => {
     const first = queues.enqueue('t-1', enc('a'), drain)
     let joinerDone = false
     const joiner = queues.enqueue('t-1', enc('b'), drain)
-    joiner.then(() => {
+    void joiner.then(() => {
       joinerDone = true
     })
     await Promise.resolve()

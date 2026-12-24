@@ -1255,7 +1255,7 @@ func TestMultipleChannels(t *testing.T) {
 
 	// Wait for both async handlers to complete.
 	msgs := sender.waitForMessages(msgsBefore + 2)
-	require.Equal(t, msgsBefore+2, len(msgs))
+	require.Len(t, msgs, msgsBefore+2)
 
 	// Responses may arrive in either order due to async dispatch.
 	// Collect both and match by channel.
@@ -1401,7 +1401,7 @@ func TestSendEncrypted_ExactBoundary(t *testing.T) {
 
 	// Payload that fits in exactly 1 chunk.
 	exactPayloadSize := findPayloadSize(contracts.MaxPlaintextPerChunk)
-	require.Greater(t, exactPayloadSize, 0)
+	require.Positive(t, exactPayloadSize)
 
 	dispatcher.Handle("exact", Registration{}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, s ResponseWriter) {
 		_ = s.SendResponse(channelwire.NewPayloadResponse(make([]byte, exactPayloadSize)))
@@ -1413,7 +1413,7 @@ func TestSendEncrypted_ExactBoundary(t *testing.T) {
 
 	// Should fit in 1 chunk.
 	msgs := sender.waitForMessages(msgsBefore + 1)
-	assert.Equal(t, msgsBefore+1, len(msgs))
+	assert.Len(t, msgs, msgsBefore+1)
 	chMsg := msgs[len(msgs)-1].GetChannelMessageResp()
 	assert.Equal(t, leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED, chMsg.GetFlags())
 
@@ -1428,7 +1428,7 @@ func TestSendEncrypted_ExactBoundary(t *testing.T) {
 
 	// Should produce exactly 2 chunks.
 	msgs = sender.waitForMessages(msgsBefore + 2)
-	assert.Equal(t, msgsBefore+2, len(msgs))
+	assert.Len(t, msgs, msgsBefore+2)
 }
 
 func TestReassembly_E2E(t *testing.T) {
@@ -1468,10 +1468,7 @@ func TestReassembly_E2E(t *testing.T) {
 
 	// Send chunks manually.
 	for offset := 0; offset < len(data); {
-		end := offset + contracts.MaxPlaintextPerChunk
-		if end > len(data) {
-			end = len(data)
-		}
+		end := min(offset+contracts.MaxPlaintextPerChunk, len(data))
 		chunk := data[offset:end]
 		offset = end
 
@@ -1829,7 +1826,7 @@ func TestReassembly_OversizeMessageErrorsOnceThenDropsChunks(t *testing.T) {
 
 	// Keep pushing MORE chunks under the poisoned id: each must be dropped without
 	// re-buffering a byte and without emitting a second error.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		sendChunk(60, true)
 	}
 	assert.Never(t, func() bool { return len(sender.messages()) > msgsBefore+1 },
@@ -1864,8 +1861,7 @@ func TestReassembly_OversizeMessageErrorsOnceThenDropsChunks(t *testing.T) {
 func TestQueueErrorDoesNotBlockWhenFull(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	// No drainer is started: the queue can only fill.
 	sender := &channelSender{
 		channelID:  "ch-full",
@@ -1996,7 +1992,7 @@ func TestHandleRekeyRequest_LogsAFailedReplyAtTheLevelOfItsCause(t *testing.T) {
 			sess.handleRekeyRequest(9, envelope.GetRekeyRequest())
 
 			var failure []string
-			for _, line := range strings.Split(buf.String(), "\n") {
+			for line := range strings.SplitSeq(buf.String(), "\n") {
 				if strings.Contains(line, tc.message) {
 					failure = append(failure, line)
 				}
@@ -2206,11 +2202,9 @@ func TestChannelSenderSmallResponseOvertakesMultiChunk(t *testing.T) {
 
 	big := make([]byte, contracts.MaxPlaintextPerChunk+100)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		require.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
-	}()
+	wg.Go(func() {
+		assert.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
+	})
 
 	select {
 	case <-started:
@@ -2311,7 +2305,7 @@ func TestChannelSenderConcurrentMultiChunkNeverOverlapMORERuns(t *testing.T) {
 		wg.Add(1)
 		go func(id uint64) {
 			defer wg.Done()
-			require.NoError(t, cs.sendStream(id, &leapmuxv1.InnerStreamMessage{Payload: big}))
+			assert.NoError(t, cs.sendStream(id, &leapmuxv1.InnerStreamMessage{Payload: big}))
 		}(id)
 	}
 	wg.Wait()
@@ -2579,7 +2573,7 @@ func TestHandleMessage_RekeyAcceptAndReject(t *testing.T) {
 			return "ack", 0, k.RekeyAck
 		case *leapmuxv1.InnerMessage_RekeyReject:
 			ms := k.RekeyReject.GetRetryAfterMs()
-			assert.Greater(t, ms, int64(0), "age-only Reject must advertise retry_after_ms")
+			assert.Positive(t, ms, "age-only Reject must advertise retry_after_ms")
 			return "reject", ms, nil
 		default:
 			t.Fatalf("unexpected kind %T", envelope.GetKind())
@@ -2883,7 +2877,7 @@ func TestHandleMessage_RekeySendHoldsFrameAcrossAck(t *testing.T) {
 	}
 	assert.Equal(t, sendNonceBefore, sess.Session.Send.Nonce(),
 		"RekeySend must not run before the frame permit is available")
-	assert.Equal(t, msgsBefore, len(sender.messages()), "Ack must not be on the wire yet")
+	assert.Len(t, sender.messages(), msgsBefore, "Ack must not be on the wire yet")
 
 	close(release)
 	select {
@@ -2955,7 +2949,7 @@ func TestHandleMessage_RekeyUnderLoad(t *testing.T) {
 	require.True(t, ok)
 	initiatorApplyAck(t, initiator, ri, ack.RekeyAck)
 
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		echo(uint64(10+i), "after-"+string(rune('a'+i)))
 	}
 }
@@ -3298,10 +3292,7 @@ func TestHandleMessage_ChunkedStreamRequestReassembles(t *testing.T) {
 	require.NoError(t, err)
 
 	for offset := 0; offset < len(envelope); {
-		end := offset + contracts.MaxPlaintextPerChunk
-		if end > len(envelope) {
-			end = len(envelope)
-		}
+		end := min(offset+contracts.MaxPlaintextPerChunk, len(envelope))
 		chunk := envelope[offset:end]
 		offset = end
 		flags := leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED

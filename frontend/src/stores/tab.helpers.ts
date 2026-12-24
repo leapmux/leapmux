@@ -140,7 +140,7 @@ export function optionValuesFromGroups(groups: AvailableOptionGroup[] | undefine
  */
 export function setOptionValue(map: Record<string, string> | undefined, id: string, value: string): Record<string, string> {
   const next = {
-    ...(map ?? {}),
+    ...map,
   }
   if (value)
     next[id] = value

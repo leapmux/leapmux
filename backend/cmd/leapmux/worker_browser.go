@@ -391,8 +391,7 @@ func checkBrowser(ctx context.Context, exe string, noSandbox, strayTraffic bool,
 // browserUnavailable reports a browser that cannot run with the message of
 // a browser tab.
 func browserUnavailable(err error) error {
-	var unavailable *browser.UnavailableError
-	if errors.As(err, &unavailable) {
+	if unavailable, ok := errors.AsType[*browser.UnavailableError](err); ok {
 		return cli.Newf(cli.CodeUnavailable, "%s", unavailable.Reason).WithCause(err)
 	}
 	return err

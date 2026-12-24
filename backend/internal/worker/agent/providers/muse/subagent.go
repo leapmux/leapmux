@@ -304,7 +304,7 @@ func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steer
 		return agent.NativeInputReceipt{}, agent.ErrChildRouteNotReady
 	}
 	if err != nil {
-		if err == agent.ErrChildRouteNotReady {
+		if errors.Is(err, agent.ErrChildRouteNotReady) {
 			a.requestChildView(id)
 		}
 		return agent.NativeInputReceipt{}, err

@@ -178,7 +178,7 @@ describe('withCodexAuthEnvironment', () => {
         'old-1',
         expect.stringMatching(/^old-\d+$/),
       ] as unknown as string[])
-      expect(upstreamRequests.length).toBe(before + 1)
+      expect(upstreamRequests).toHaveLength(before + 1)
       expect(upstreamRequests.at(-1)?.authorization).toBe('Bearer leapmux-e2e-model-key')
       expect(upstreamRequests.at(-1)?.body).toBe('{"stream":true}')
     })

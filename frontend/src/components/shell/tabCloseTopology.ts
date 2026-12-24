@@ -97,7 +97,7 @@ export function sameCheckoutReview(previous: CloseTabTreeReview, next: CloseTabT
 
 export function closeTopologyFingerprint(topology: TabCloseTopology): string {
   return JSON.stringify([
-    topology.native.map(tab => [tab.tabId, tab.tileId, tab.workerId]).sort(),
+    topology.native.map(tab => JSON.stringify([tab.tabId, tab.tileId, tab.workerId])).sort(),
     topology.guards.map(guard => toJsonString(TabCloseGuardSchema, guard)).sort(),
   ])
 }

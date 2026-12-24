@@ -503,11 +503,10 @@ func (a *Agent) CompactContext() error {
 	}, a.APITimeout())
 	if err != nil {
 		a.finishZCodeCompactionGeneration(sessionID, generation)
-		var responseErr *zcodeError
 		if errors.Is(err, agent.ErrInputSessionChanged) {
 			return err
 		}
-		if errors.As(err, &responseErr) {
+		if _, ok := errors.AsType[*zcodeError](err); ok {
 			return err
 		}
 		return fmt.Errorf("%w: ZCode did not confirm session/compact delivery: %v", agent.ErrDeliveryUncertain, err)
@@ -758,8 +757,7 @@ func (a *Agent) createProvisionalZCodeTurnForSession(identity zcodeSessionObserv
 const zcodeSendRetryTimerTag = "zcode-send-retry"
 
 func classifyZCodeDeliveryError(method string, err error) error {
-	var responseErr *zcodeError
-	if errors.As(err, &responseErr) {
+	if _, ok := errors.AsType[*zcodeError](err); ok {
 		return err
 	}
 	return fmt.Errorf("%w: ZCode did not confirm %s delivery: %w", agent.ErrDeliveryUncertain, method, err)

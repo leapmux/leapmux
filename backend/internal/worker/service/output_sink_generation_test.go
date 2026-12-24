@@ -319,7 +319,9 @@ func TestNewRootSinkConcurrentAllocationsAreDistinct(t *testing.T) {
 			defer wg.Done()
 			rootID := roots[idx%len(roots)]
 			services, err := svc.Output.NewRootSink(rootID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-			require.NoError(t, err)
+			if !assert.NoError(t, err) {
+				return
+			}
 			owner := services.CaptureMessage(agent.MessageContent{Original: []byte(`{"content":"probe"}`)}, agent.SpanInfo{}).Publication.Owner().(*transcriptOwner)
 			gens[idx] = owner.sink.outputGeneration
 		}(i)

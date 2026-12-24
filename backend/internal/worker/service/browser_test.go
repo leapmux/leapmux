@@ -151,7 +151,7 @@ func eventuallyTrue(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(5 * time.Millisecond) //nolint:forbidigo // polls a handler goroutine
+		time.Sleep(5 * time.Millisecond) // Polls a handler goroutine
 	}
 }
 

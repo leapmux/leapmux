@@ -297,7 +297,7 @@ func TestAuthInterceptor_RepairFailureAttachesHintAndUnwrapsBoth(t *testing.T) {
 		assert.Equal(t, "", onlyRepair.Error())
 		assert.Equal(t, []error{ErrCredentialRejected}, onlyRepair.Unwrap())
 		assert.Equal(t, []string{"repair failed"}, onlyRepair.CLIHints())
-		assert.True(t, errors.Is(onlyRepair, ErrCredentialRejected))
+		assert.ErrorIs(t, onlyRepair, ErrCredentialRejected)
 	})
 }
 

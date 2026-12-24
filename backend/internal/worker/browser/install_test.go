@@ -283,12 +283,10 @@ func TestInstallTwoAtOnceDownloadOnce(t *testing.T) {
 	paths := make([]string, 2)
 	errs := make([]error, 2)
 	for i := range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			exe, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pin, HTTPClient: server.Client(), runningExecutables: noProcesses})
 			paths[i], errs[i] = exe.Path, err
-		}()
+		})
 	}
 	wg.Wait()
 	require.NoError(t, errs[0])

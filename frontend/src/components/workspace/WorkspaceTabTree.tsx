@@ -294,7 +294,7 @@ const CheckoutBranchMenu: Component<{
     const startActions = actions.startActions
     if (!startActions)
       return undefined
-    // eslint-disable-next-line solid/reactivity -- click-time target read for this checkout row
+    // oxlint-disable-next-line solid/reactivity -- click-time target read for this checkout row
     return bindNewTabActions(startActions, () => ({
       workspaceId: sel.workspaceId(),
       workerId: props.checkout.workerId,
@@ -475,7 +475,7 @@ const TabLeaf: Component<{
   const [rowEl, setRowEl] = createContextMenuAnchor()
   const tabDrag = useOptionalTabDrag()
   const dragDrop = useDragDropContext()
-  // eslint-disable-next-line solid/reactivity -- the row key identifies the stable tab
+  // oxlint-disable-next-line solid/reactivity -- the row key identifies the stable tab
   const parentDropId = `${SIDEBAR_PARENT_PREFIX}${props.workspaceId}:${props.tab.id}`
   const parentDrop = dragDrop
     ? createDroppable(parentDropId)
@@ -483,7 +483,7 @@ const TabLeaf: Component<{
   const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
   const isNativeSubagent = () => isSubagentTab(props.tab)
   const hasNotificationDot = () => Boolean(props.tab.hasNotification || props.hiddenChildNotification)
-  /* eslint-disable solid/reactivity -- stable identifier for the draggable row */
+  /* oxlint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
     `${SIDEBAR_TAB_PREFIX}${props.workspaceId}:${props.tab.type}:${props.tab.id}`,
     {
@@ -494,7 +494,7 @@ const TabLeaf: Component<{
     },
     'y',
   )
-  /* eslint-enable solid/reactivity */
+  /* oxlint-enable solid/reactivity */
   attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
 
   return (

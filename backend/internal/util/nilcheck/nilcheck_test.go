@@ -77,10 +77,8 @@ func TestNilPointerInInterfaceDefeatsPlainNilCheck(t *testing.T) {
 	// which does its own reflect-based unwrapping and would hide the very trap
 	// this documents. `dep != nil` is what a constructor would actually write.
 	//
-	// staticcheck flags this as SA4023, "this comparison is always true" -- which
-	// is precisely the finding: the guard a constructor would reach for cannot
-	// fail, so it cannot catch anything. The suppression keeps the demonstration.
-	//nolint:staticcheck,testifylint // SA4023 is the property under test
+	// The comparison is always true, and that is the finding: the guard a
+	// constructor would reach for cannot fail, so it cannot catch anything.
 	assert.True(t, dep != nil,
 		"a nil pointer in an interface is not a nil interface -- this is the trap")
 	assert.True(t, IsNilDependency(dep), "and this is what catches it")

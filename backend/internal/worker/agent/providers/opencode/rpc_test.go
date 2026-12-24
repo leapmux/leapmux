@@ -478,7 +478,7 @@ func TestOpenCodeRPCReplayDistinguishesInitialReadFromSequenceZero(t *testing.T)
 				}
 				assert.Equal(t, tc.after, after)
 				if !tc.empty {
-					for seq := int64(0); seq < 2; seq++ {
+					for seq := range int64(2) {
 						if seq <= after {
 							continue
 						}

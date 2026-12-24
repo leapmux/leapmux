@@ -29,7 +29,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 		a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 			return body
 		})
-		thread, err := a.startOrResumeThread(map[string]interface{}{}, "thread-old", timeout)
+		thread, err := a.startOrResumeThread(map[string]any{}, "thread-old", timeout)
 		return thread, requests, err
 	}
 
@@ -89,7 +89,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 				sent := requests()
 				require.Len(t, sent, 1)
 				assert.Equal(t, test.wantMethod, sent[0].Method)
-				assert.Equal(t, map[string]interface{}{"model_reasoning_summary": "detailed"}, sent[0].Params["config"])
+				assert.Equal(t, map[string]any{"model_reasoning_summary": "detailed"}, sent[0].Params["config"])
 				if test.resumeID == "" {
 					assert.NotContains(t, sent[0].Params, "excludeTurns", "thread/start does not accept the resume-only field")
 				} else {
@@ -143,7 +143,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 		a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-new"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 		})
-		thread, err := a.startOrResumeThread(map[string]interface{}{}, "", timeout)
+		thread, err := a.startOrResumeThread(map[string]any{}, "", timeout)
 		require.NoError(t, err)
 		assert.Equal(t, "thread-new", thread.ID)
 		sent := requests()
@@ -157,7 +157,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"model unavailable"}`)}
 		})
 
-		_, err := a.startOrResumeThread(map[string]interface{}{}, "", timeout)
+		_, err := a.startOrResumeThread(map[string]any{}, "", timeout)
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "model unavailable")
@@ -220,7 +220,7 @@ func TestCodexClearContextStartsFreshThread(t *testing.T) {
 	assert.Equal(t, ProfileDangerFullAccess, sent[0].Params["permissions"])
 	assert.NotContains(t, sent[0].Params, "sandbox")
 	assert.Equal(t, ServiceTierFast, sent[0].Params["serviceTier"])
-	assert.Equal(t, map[string]interface{}{"model_reasoning_summary": "detailed"}, sent[0].Params["config"])
+	assert.Equal(t, map[string]any{"model_reasoning_summary": "detailed"}, sent[0].Params["config"])
 	// The replaced thread is retired, so its frames reach no transcript. The
 	// unsubscribe tells Codex to stop sending them, and Codex can then unload
 	// the thread.

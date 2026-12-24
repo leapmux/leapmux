@@ -1995,7 +1995,7 @@ func buildEncryptedLegacyRSAPEM(t *testing.T, priv *rsa.PrivateKey, passphrase s
 	_, err := rand.Read(iv)
 	require.NoError(t, err)
 
-	sum := md5.Sum(append([]byte(passphrase), iv[:8]...)) //nolint:gosec // RFC 1423 EVP_BytesToKey MD5
+	sum := md5.Sum(append([]byte(passphrase), iv[:8]...)) // RFC 1423 EVP_BytesToKey MD5
 	blk, err := aes.NewCipher(sum[:])
 	require.NoError(t, err)
 

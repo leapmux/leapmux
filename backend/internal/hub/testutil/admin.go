@@ -100,10 +100,10 @@ func CreateTestUser(t *testing.T, st store.Store, username, plainPassword string
 func SessionFromCookie(t *testing.T, setCookie string) string {
 	t.Helper()
 	require.NotEmpty(t, setCookie, "Set-Cookie header must be present")
-	for _, part := range strings.Split(setCookie, ";") {
+	for part := range strings.SplitSeq(setCookie, ";") {
 		part = strings.TrimSpace(part)
-		if strings.HasPrefix(part, auth.CookieName+"=") {
-			return strings.TrimPrefix(part, auth.CookieName+"=")
+		if after, ok := strings.CutPrefix(part, auth.CookieName+"="); ok {
+			return after
 		}
 	}
 	t.Fatalf("session cookie %q not found in Set-Cookie: %s", auth.CookieName, setCookie)

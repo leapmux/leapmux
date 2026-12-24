@@ -158,7 +158,7 @@ describe('withNativeWorker', () => {
       })
     })
     const operation = withNativeWorker(server, options, async () => {})
-      .then(() => undefined, error => error)
+      .then(() => undefined, (error: unknown) => error)
     const spawnError = new Error('The native Worker failed to spawn asynchronously.')
     try {
       await onlineStarted
@@ -270,7 +270,7 @@ describe('withNativeWorker', () => {
     const operation = withNativeWorker(server, options, async () => {
       scenarioEntered()
       await new Promise(() => {})
-    }).then(() => undefined, error => error)
+    }).then(() => undefined, (error: unknown) => error)
     await entered
     Object.assign(proc, { exitCode: 3 })
     proc.emit('exit', 3, null)
@@ -744,7 +744,7 @@ describe('spawnRegisteredWorker', () => {
       dataDir: directory,
       output: createServerOutput(),
     })
-      .then(() => undefined, error => error)
+      .then(() => undefined, (error: unknown) => error)
     await spawned
     let unhandled: unknown
     try {

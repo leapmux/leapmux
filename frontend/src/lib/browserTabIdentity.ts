@@ -77,7 +77,7 @@ function lockTabIdentity(locks: LockManager): BrowserTabIdentity {
       })
     })
   }
-  void claim(sessionStorageGet<string>(KEY_BROWSER_TAB_ID) || makeTabId()).catch((error) => {
+  void claim(sessionStorageGet<string>(KEY_BROWSER_TAB_ID) || makeTabId()).catch((error: unknown) => {
     if (!disposed) {
       log.warn('Could not claim the stored browser tab ID', error)
       setTabId(makeTabId())

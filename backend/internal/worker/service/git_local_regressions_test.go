@@ -396,7 +396,7 @@ func TestMergedBranchInspectionParity(t *testing.T) {
 				run(t, repo, "git", "fetch", "--no-prune", "origin")
 				check("after fetching without pruning", false, proto.Int32(0))
 				run(t, repo, "git", "fetch", "--prune", "origin")
-				check("after pruning", true, proto.Int32(merge.unpushed))
+				check("after pruning", true, new(merge.unpushed))
 				run(t, remote, "git", "update-ref", "-d", "refs/heads/main")
 				run(t, repo, "git", "fetch", "--prune", "origin")
 				check("with no fetched origin refs", true, nil)

@@ -228,7 +228,7 @@ describe('tile', () => {
     // The tab-bar row should contain only the filler (no second flex
     // child for the actions strip).
     const tabBarRow = container.querySelector('[data-testid="tab-bar"]')!.parentElement!.parentElement!
-    expect(tabBarRow.children.length).toBe(1)
+    expect(tabBarRow.children).toHaveLength(1)
   })
 
   it('throws a clear error when make-grid is clicked without a GridPopoverHostProvider', () => {

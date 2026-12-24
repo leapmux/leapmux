@@ -40,9 +40,8 @@ if(i>=0&&i<f.length-1)f[i+1].focus();
 })()"#;
 
 pub fn install(window: &WebviewWindow) {
-    let gtk_window = match window.gtk_window() {
-        Ok(w) => w,
-        Err(_) => return,
+    let Ok(gtk_window) = window.gtk_window() else {
+        return;
     };
     let webview = window.clone();
     gtk_window.connect_key_press_event(move |w, event| {
@@ -58,8 +57,7 @@ pub fn install(window: &WebviewWindow) {
         // Tab to it normally.
         let focus_is_webview = w
             .focused_widget()
-            .map(|widget| widget.type_().name().starts_with("WebKit"))
-            .unwrap_or(false);
+            .is_some_and(|widget| widget.type_().name().starts_with("WebKit"));
         if !focus_is_webview {
             return glib::Propagation::Proceed;
         }

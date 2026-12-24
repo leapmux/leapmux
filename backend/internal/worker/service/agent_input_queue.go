@@ -381,8 +381,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 // ErrInputPending waits for an earlier input's native admission. Its readiness
 // notification releases the queue without claiming that a turn ran.
 func classifyQueueDeliveryError(err error) error {
-	var stated *inputqueue.DeliveryError
-	if errors.As(err, &stated) {
+	if _, ok := errors.AsType[*inputqueue.DeliveryError](err); ok {
 		// The refusal already carries its outcome. A second wrap would discard
 		// it, because queueDispatchOutcome reads the CAUSE and answers
 		// DispatchFailed for every cause it does not know.
@@ -392,8 +391,7 @@ func classifyQueueDeliveryError(err error) error {
 		return processRecoveryRequired(err)
 	}
 	deliveryErr := &inputqueue.DeliveryError{Err: err, Outcome: queueDispatchOutcome(err)}
-	var busyErr *agent.AgentBusyError
-	if errors.As(err, &busyErr) {
+	if busyErr, ok := errors.AsType[*agent.AgentBusyError](err); ok {
 		deliveryErr.ActiveTurnSteerable = busyErr.ActiveTurnSteerable
 	}
 	return deliveryErr

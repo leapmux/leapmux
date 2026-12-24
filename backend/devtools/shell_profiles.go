@@ -115,12 +115,7 @@ func loginFileSourcesBashrc(raw []byte) bool {
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		if bashrcSource(line) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n"), bashrcSource)
 }
 
 // resolveStaticShellProfile resolves one detected shell executable to its

@@ -240,7 +240,7 @@ describe('expectUnsupportedSubagent', () => {
     const result: unknown = await expectUnsupportedSubagent(context(), {
       operation: 'interrupt',
       openChild: async () => invalidChild(finish),
-    }).then(() => null, error => error)
+    }).then(() => null, (error: unknown) => error)
     expect(result).toBeInstanceOf(AggregateError)
     if (!(result instanceof AggregateError))
       throw new Error('The original assertion and cleanup failure were not retained.')

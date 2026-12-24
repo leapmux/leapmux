@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,12 +49,7 @@ func modelTiers(catalog []*leapmuxv1.AvailableOptionGroup) (ids []string, tiers 
 }
 
 func offers(tiers []string, tier string) bool {
-	for _, candidate := range tiers {
-		if candidate == tier {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tiers, tier)
 }
 
 // effortRuleModelsOf derives the models of the rule test from a catalog.

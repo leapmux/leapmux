@@ -3,6 +3,7 @@ package grok
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,9 +43,7 @@ func spawned(t *testing.T, subagentID, description string, extra map[string]any)
 		"sessionUpdate": "subagent_spawned", "subagent_id": subagentID, "child_session_id": subagentID,
 		"parent_session_id": grokTestSession, "subagent_type": "general-purpose", "description": description,
 	}
-	for key, value := range extra {
-		update[key] = value
-	}
+	maps.Copy(update, extra)
 	return notification(t, grokTestSession, update)
 }
 
@@ -594,9 +593,7 @@ func TestGrokWorkflowRunKeepsOneGroupedRow(t *testing.T) {
 			"objective": "Compare the caches", "status": status, "current_phase": "Gather",
 			"active_agents": 2,
 		}
-		for key, value := range extra {
-			update[key] = value
-		}
+		maps.Copy(update, extra)
 		return notification(t, grokTestSession, update)
 	}
 
@@ -1315,9 +1312,7 @@ func TestGrokWakeOriginAndWorkflowRevival(t *testing.T) {
 				"sessionUpdate": "workflow_updated", "run_id": "wf-reuse", "name": "deep-research",
 				"objective": "Compare options", "status": status,
 			}
-			for k, v := range extra {
-				update[k] = v
-			}
+			maps.Copy(update, extra)
 			return notification(t, grokTestSession, update)
 		}
 

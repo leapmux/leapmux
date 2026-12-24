@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,9 +28,7 @@ func commandParams(params map[string]any) (map[string]any, string, error) {
 		return nil, "", fmt.Errorf("create the Muse command ID: %w", err)
 	}
 	out := make(map[string]any, len(params)+1)
-	for key, value := range params {
-		out[key] = value
-	}
+	maps.Copy(out, params)
 	out["commandId"] = id.String()
 	return out, id.String(), nil
 }
@@ -63,9 +62,7 @@ func (c *connection) commandWithID(method string, params map[string]any, command
 		return nil, fmt.Errorf("the Muse command ID is empty")
 	}
 	payload := make(map[string]any, len(params)+1)
-	for key, value := range params {
-		payload[key] = value
-	}
+	maps.Copy(payload, params)
 	payload["commandId"] = commandID
 	validate := func(raw json.RawMessage, nativeErr error) error {
 		if nativeErr != nil {

@@ -279,6 +279,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               <hr />
             </Show>
             <button
+              type="button"
               role="menuitem"
               data-testid="worker-menu-devtools"
               onClick={() => worker().onDevtools?.()}
@@ -372,6 +373,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               </DisabledReasonMenuItem>
             </Show>
             <button
+              type="button"
               role="menuitem"
               data-testid="worker-menu-edit-ssh"
               onClick={() => props.sshActions?.onEdit(host())}
@@ -380,6 +382,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             </button>
             <Show when={canManagePassword() && props.sshActions?.onForgetPassword}>
               <button
+                type="button"
                 role="menuitem"
                 data-testid="worker-menu-forget-ssh-password"
                 onClick={() => props.sshActions?.onForgetPassword?.(host())}
@@ -397,12 +400,12 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               <hr />
             </Show>
             <Show when={worker().online}>
-              <button role="menuitem" onClick={() => worker().onAddTunnel()}>
+              <button type="button" role="menuitem" onClick={() => worker().onAddTunnel()}>
                 Add Tunnel…
               </button>
             </Show>
             <Show when={worker().hasTunnels}>
-              <button role="menuitem" class={dangerMenuItem} onClick={() => worker().onDeleteAllTunnels()}>
+              <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => worker().onDeleteAllTunnels()}>
                 Delete All Desktop Tunnels…
               </button>
             </Show>
@@ -416,7 +419,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             <Show when={hasBeforeDeregister()}>
               <hr />
             </Show>
-            <button role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>
+            <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>
               Deregister…
             </button>
           </Show>
@@ -426,6 +429,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           <>
             <hr />
             <button
+              type="button"
               role="menuitem"
               class={dangerMenuItem}
               data-testid="worker-menu-remove-ssh"

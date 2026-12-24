@@ -119,7 +119,7 @@ export function openBrowserStream(
     // Set once an attempt failed or ended, so the next stream that answers
     // reports that it reconnected.
     let failed = false
-    // eslint-disable-next-line no-unmodified-loop-condition
+    // oxlint-disable-next-line no-unmodified-loop-condition
     while (!stopped) {
       let openedAt: number | undefined
       let reason = 'The browser stream ended.'
@@ -210,7 +210,7 @@ export function openBrowserStream(
     }
   }
 
-  void run().catch(err => log.warn('the browser stream loop failed', { tabId, err }))
+  void run().catch((err: unknown) => log.warn('the browser stream loop failed', { tabId, err }))
 
   return {
     resize: (next) => {

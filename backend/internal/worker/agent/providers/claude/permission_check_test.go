@@ -126,7 +126,7 @@ func TestHandleOutput_PermissionCheckStatusForAKnownTaskBroadcastsOnTheChildSink
 
 	value, ok := child.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "the broadcast lands on the child sink")
-	update, ok := value.(map[string]interface{})
+	update, ok := value.(map[string]any)
 	require.True(t, ok, "running_tool must be an object, got %T", value)
 	assert.Equal(t, "toolu_1", update[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, "child-session", update[contracts.RunningToolFieldAgentSessionId],
@@ -226,11 +226,11 @@ func TestHandleOutput_PermissionDeniedClearsTheCheckAndPersists(t *testing.T) {
 
 // runningToolUpdates returns every running_tool payload broadcast so far, in
 // send order. Each payload identifies the one tool call its update addresses.
-func runningToolUpdates(t *testing.T, sink *outputTestSink) []map[string]interface{} {
+func runningToolUpdates(t *testing.T, sink *outputTestSink) []map[string]any {
 	t.Helper()
-	var updates []map[string]interface{}
+	var updates []map[string]any
 	for _, value := range sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool) {
-		update, ok := value.(map[string]interface{})
+		update, ok := value.(map[string]any)
 		require.True(t, ok, "running_tool must be an object, got %T", value)
 		updates = append(updates, update)
 	}
@@ -374,7 +374,7 @@ func TestHandleOutput_PermissionDeniedRoutesTheClearToTheChildSink(t *testing.T)
 
 	value, ok := child.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "the clear lands on the child sink")
-	update, ok := value.(map[string]interface{})
+	update, ok := value.(map[string]any)
 	require.True(t, ok, "running_tool must be an object, got %T", value)
 	assert.Equal(t, "toolu_1", update[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, "child-session", update[contracts.RunningToolFieldAgentSessionId])
@@ -458,7 +458,7 @@ func TestHandleOutput_CanUseToolRequestRoutesTheClearToTheChildSink(t *testing.T
 
 	value, ok := child.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "the clear lands on the child sink")
-	update, ok := value.(map[string]interface{})
+	update, ok := value.(map[string]any)
 	require.True(t, ok, "running_tool must be an object, got %T", value)
 	assert.Equal(t, "toolu_1", update[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, "child-session", update[contracts.RunningToolFieldAgentSessionId],

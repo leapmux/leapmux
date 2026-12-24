@@ -1224,8 +1224,7 @@ func (svc *Service) handleEnsureSshHost(ctx context.Context, caller channel.Call
 func (svc *Service) connectSshHost(ctx context.Context, row *db.SshHost, opts sshworker.ConnectOptions, sender channel.ResponseWriter) (sshworker.ConnectResult, bool) {
 	result, err := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, row), opts)
 	if err != nil {
-		var sshErr *sshworker.SshError
-		if !errors.As(err, &sshErr) {
+		if _, ok := errors.AsType[*sshworker.SshError](err); !ok {
 			sendSshError(sender, err)
 			return sshworker.ConnectResult{}, false
 		}

@@ -22,9 +22,9 @@ import (
 // nowhere. offReader reads sessionMu and the stopped flag, and both resolve here.
 func newCopilotOffReaderAgent() *Agent {
 	return &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.FailingStdin{}}),
-		}},
+		},
 		sink: agent.NewProviderServices(&agenttest.Sink{}), sessionID: "session",
 	}
 }
@@ -112,10 +112,10 @@ func TestCopilotAnswersAnUnsupportedRequest(t *testing.T) {
 	sink := &agenttest.Sink{}
 	written := &agenttest.Stdin{}
 	a := &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process:      providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.NopStdin(written)}),
 			FrameMessage: frameCopilotJSON,
-		}},
+		},
 		sink: agent.NewProviderServices(sink), sessionID: "session",
 	}
 
@@ -144,10 +144,10 @@ func TestCopilotAnswersAnUnsupportedRequest(t *testing.T) {
 func TestCopilotAnswersNoNotification(t *testing.T) {
 	written := &agenttest.Stdin{}
 	a := &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process:      providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.NopStdin(written)}),
 			FrameMessage: frameCopilotJSON,
-		}},
+		},
 		sink: agent.NewProviderServices(&agenttest.Sink{}), sessionID: "session",
 	}
 
@@ -182,10 +182,10 @@ func TestCopilotAnswersNoNotification(t *testing.T) {
 func TestCopilotAnswersNoOrphanResponse(t *testing.T) {
 	written := &agenttest.Stdin{}
 	a := &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process:      providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.NopStdin(written)}),
 			FrameMessage: frameCopilotJSON,
-		}},
+		},
 		sink: agent.NewProviderServices(&agenttest.Sink{}), sessionID: "session",
 	}
 	a.handleNativeOutput(&providerkit.ParsedLine{

@@ -48,7 +48,7 @@ func prepareConnection(ctx context.Context, opts agent.Options, registration age
 	if err != nil {
 		return nil, err
 	}
-	c := &connection{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Muse Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)}}
+	c := &connection{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Muse Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)}
 	c.stdout, c.stderr = pipes.Stdout(), pipes.Stderr()
 	return c, nil
 }

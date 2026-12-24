@@ -1,6 +1,9 @@
 package providerkit
 
-import "sync"
+import (
+	"maps"
+	"sync"
+)
 
 // CoalescingWork runs one goroutine for each key.
 // Requests that arrive during a run cause one additional run.
@@ -29,9 +32,7 @@ func (r *CoalescingWork) InFlight() map[string]bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make(map[string]bool, len(r.pending))
-	for key, queued := range r.pending {
-		out[key] = queued
-	}
+	maps.Copy(out, r.pending)
 	return out
 }
 

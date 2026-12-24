@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -109,10 +110,8 @@ func resolveAbsolutePath(s, homeDir string) (string, error) {
 	}
 
 	// Check for ".." before Clean, which would collapse "a/../b" escapes.
-	for _, comp := range splitPathComponents(s) {
-		if comp == ".." {
-			return "", ErrTraversal
-		}
+	if slices.Contains(splitPathComponents(s), "..") {
+		return "", ErrTraversal
 	}
 
 	if runtime.GOOS == "windows" {

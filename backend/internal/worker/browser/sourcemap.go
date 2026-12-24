@@ -48,8 +48,7 @@ func isTransientSourceMapError(err error) bool {
 		errors.Is(err, cdpconn.ErrClosed) {
 		return true
 	}
-	var transient *transientSourceMapError
-	if errors.As(err, &transient) {
+	if _, ok := errors.AsType[*transientSourceMapError](err); ok {
 		return true
 	}
 	var netErr net.Error

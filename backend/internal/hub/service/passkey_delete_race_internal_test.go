@@ -97,7 +97,7 @@ func TestDeletePasskey_RefusesWhenTheLockedCountNoLongerNeedsAPassword(t *testin
 		ID:                 userid.MustNew(user.ID),
 		Credential:         auth.SessionCredential(createdSession.ID),
 		AuthenticatedAt:    now,
-		Elevation:          auth.NewElevation(&now, ptrTime(now.Add(auth.ElevationWindow))),
+		Elevation:          auth.NewElevation(&now, new(now.Add(auth.ElevationWindow))),
 		UserAuthGeneration: user.AuthGeneration,
 	})
 
@@ -118,5 +118,3 @@ func TestDeletePasskey_RefusesWhenTheLockedCountNoLongerNeedsAPassword(t *testin
 	_, err = st.PasskeyCredentials().GetByID(ctx, doomed)
 	assert.NoError(t, err, "the passkey must survive a refused delete")
 }
-
-func ptrTime(t time.Time) *time.Time { return &t }

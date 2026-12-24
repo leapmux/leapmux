@@ -67,7 +67,7 @@ func (e *userTestEnv) bearerForApp(t *testing.T, clientID, grant string) string 
 func liveSessionIDs(t *testing.T, st store.Store, userID string) []string {
 	t.Helper()
 	page, err := st.Sessions().ListByUserID(context.Background(), store.ListUserSessionsParams{
-		UserID: userid.MustNew(userID), PageParams: store.PageParams{Limit: 1000},
+		UserID: userid.MustNew(userID), Limit: 1000,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	ids := make([]string, 0, len(page.Rows))

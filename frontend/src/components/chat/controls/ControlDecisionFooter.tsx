@@ -149,6 +149,7 @@ export const ControlDecisionFooter: Component<{
           </Show>
           <Show when={props.hasEditorContent || props.negativeAction}>
             <button
+              type="button"
               class={actionButtonClass(true)}
               disabled={props.negativeAction?.disabled}
               onMouseDown={keepFocusOnPress}
@@ -164,6 +165,7 @@ export const ControlDecisionFooter: Component<{
             <Show when={props.positiveAction}>
               {action => (
                 <button
+                  type="button"
                   class={actionButtonClass()}
                   disabled={action().disabled}
                   onClick={() => invokeControlAction(action().onSelect)}

@@ -39,7 +39,7 @@ func TestCapturedSessionObservation_PreservesNativeAuthorityAcrossOrdinaryTurns(
 	services.SetTurnState(agent.TurnState{Active: true}, 1)
 	services.SetTurnState(agent.TurnState{Active: false}, 1)
 	services.UpdateSessionID(services.MessageSessionID())
-	assert.True(t, writer.PublishSessionInfo(map[string]interface{}{"ordinary-turn": 42}))
+	assert.True(t, writer.PublishSessionInfo(map[string]any{"ordinary-turn": 42}))
 	sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 	assert.Equal(t, float64(42), replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents(sink.agentID)[0])["ordinary-turn"])
 }
@@ -63,7 +63,7 @@ func TestCapturedSessionObservation_ExpiresAfterNativeReplacement(t *testing.T) 
 			before, err := svc.Queries.GetAgentByID(t.Context(), "goal-publication-owner")
 			require.NoError(t, err)
 			writer.PersistSettingsRefresh(optionmap.Map{agent.OptionIDEffort: "old"})
-			assert.False(t, writer.PublishSessionInfo(map[string]interface{}{"expired": true}))
+			assert.False(t, writer.PublishSessionInfo(map[string]any{"expired": true}))
 			after, err := svc.Queries.GetAgentByID(t.Context(), "goal-publication-owner")
 			require.NoError(t, err)
 			assert.Equal(t, before.Options, after.Options)
@@ -79,12 +79,12 @@ func TestCapturedSessionObservation_NewerObservationExpiresOlderEffects(t *testi
 	old := captureSessionObservationForTest(t, services)
 	newer := captureSessionObservationForTest(t, services)
 	newer.PersistSettingsRefresh(optionmap.Map{agent.OptionIDEffort: "high"})
-	assert.True(t, newer.PublishSessionInfo(map[string]interface{}{"latest": "new"}))
+	assert.True(t, newer.PublishSessionInfo(map[string]any{"latest": "new"}))
 	old.PersistSettingsRefresh(optionmap.Map{agent.OptionIDEffort: "low"})
-	assert.False(t, old.PublishSessionInfo(map[string]interface{}{"latest": "old"}))
+	assert.False(t, old.PublishSessionInfo(map[string]any{"latest": "old"}))
 	old.Retire()
 	old.Retire()
-	assert.True(t, newer.PublishSessionInfo(map[string]interface{}{"latest": "newest"}))
+	assert.True(t, newer.PublishSessionInfo(map[string]any{"latest": "newest"}))
 	row, err := svc.Queries.GetAgentByID(t.Context(), "goal-publication-owner")
 	require.NoError(t, err)
 	assert.Equal(t, "high", parseOptions(row.Options)[agent.OptionIDEffort])
@@ -103,7 +103,7 @@ func TestCapturedSessionObservation_ExpiresBeforeCacheAdmission(t *testing.T) {
 	t.Parallel()
 	svc, _, _, services, _ := goalPublicationFixture(t)
 	writer := captureSessionObservationForTest(t, services)
-	accepted := writer.PublishSessionInfo(map[string]interface{}{"prepared": sessionObservationMarshal{before: func() {
+	accepted := writer.PublishSessionInfo(map[string]any{"prepared": sessionObservationMarshal{before: func() {
 		services.UpdateSessionID("replacement")
 	}}})
 	assert.False(t, accepted)
@@ -118,10 +118,10 @@ func TestCapturedSessionObservation_RetirementSeparatesShutdownFromNativeReplace
 			t.Parallel()
 			svc, _, _, services, _ := goalPublicationFixture(t)
 			writer := captureSessionObservationForTest(t, services)
-			assert.True(t, writer.PublishSessionInfo(map[string]interface{}{
-				contracts.SessionInfoKeyContextUsage: map[string]interface{}{"context_tokens": 500},
+			assert.True(t, writer.PublishSessionInfo(map[string]any{
+				contracts.SessionInfoKeyContextUsage: map[string]any{"context_tokens": 500},
 				contracts.SessionInfoKeyTotalCostUsd: 0.42,
-				contracts.SessionInfoKeyRateLimits:   map[string]interface{}{"remaining": 10},
+				contracts.SessionInfoKeyRateLimits:   map[string]any{"remaining": 10},
 			}))
 			if nativeReplacement {
 				services.AdoptNativeSession(services.MessageSessionID())
@@ -130,7 +130,7 @@ func TestCapturedSessionObservation_RetirementSeparatesShutdownFromNativeReplace
 				writer.Retire()
 				writer.Retire()
 			}
-			assert.False(t, writer.PublishSessionInfo(map[string]interface{}{"expired": true}))
+			assert.False(t, writer.PublishSessionInfo(map[string]any{"expired": true}))
 			sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 			info := sink.sessionInfoSnapshot()
 			assert.Contains(t, info, contracts.SessionInfoKeyRateLimits)

@@ -35,7 +35,9 @@ export interface ChannelSocket {
   close: (code?: number, reason?: string) => void
   // `(ev: any)` keeps the listener loose enough that a native WebSocket's overloaded,
   // WebSocketEventMap-typed add/removeEventListener satisfy this interface.
+  // oxlint-disable-next-line typescript/no-explicit-any -- see above
   addEventListener: (type: string, listener: (ev: any) => void, opts?: { once?: boolean }) => void
+  // oxlint-disable-next-line typescript/no-explicit-any -- see above
   removeEventListener: (type: string, listener: (ev: any) => void) => void
 }
 
@@ -164,7 +166,7 @@ export class ChannelRelay {
     this.wsPromise = new Promise<void>((resolve, reject) => {
       // Mutual references between timer/onOpen/onError are unavoidable
       // for event handler setup; all are defined before any execute.
-      /* eslint-disable ts/no-use-before-define */
+      /* oxlint-disable no-use-before-define */
       const timer = setTimeout(() => {
         ws.removeEventListener('open', onOpen)
         ws.removeEventListener('error', onError)
@@ -267,7 +269,7 @@ export class ChannelRelay {
         }
         reject(new ChannelError('transport', reason || 'WebSocket closed before opening'))
       }
-      /* eslint-enable ts/no-use-before-define */
+      /* oxlint-enable no-use-before-define */
 
       ws.addEventListener('open', onOpen, { once: true })
       ws.addEventListener('error', onError, { once: true })

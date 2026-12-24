@@ -2,7 +2,6 @@ package storetest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -83,7 +82,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 					require.NoError(t, err)
 					require.EqualValues(t, 1, changed)
 					page, err := st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-						UserID: owner, IncludeHubWide: true, IncludeRevoked: true, PageParams: store.PageParams{Limit: 100},
+						UserID: owner, IncludeHubWide: true, IncludeRevoked: true, Limit: 100,
 					})
 					require.NoError(t, err)
 					found := false
@@ -238,7 +237,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		// would match every blank-owner row -- that is, the whole hub-wide
 		// catalogue -- if the owner filter were not there.
 		zero, err := st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-			PageParams: store.PageParams{Limit: 50},
+			Limit: 50,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, zero.Rows, "an unminted caller owns nothing, not everything hub-wide")
@@ -403,7 +402,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		// it in one query and not another would make the ceiling depend on
 		// which surface asked.
 		page, err := st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID: owner, PageParams: store.PageParams{Limit: 50},
+			UserID: owner, Limit: 50,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -701,7 +700,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 
 			require.NoError(t, revokeErr, "iteration %d: Revoke transaction must succeed", i)
 			if mintErr != nil {
-				assert.Truef(t, errors.Is(mintErr, store.ErrNotFound),
+				assert.ErrorIsf(t, mintErr, store.ErrNotFound,
 					"iteration %d: mint must succeed or fail with ErrNotFound, got %v", i, mintErr)
 			}
 			live, err := st.OAuthClients().CountLiveTokens(raceCtx, appID)
@@ -1299,7 +1298,7 @@ func listIDs(
 		page, err := list(ctx, store.ListOAuthClientsParams{
 			UserID:         userid.MustNew(userID),
 			IncludeHubWide: includeHubWide,
-			PageParams:     store.PageParams{Cursor: cursor, Limit: 50},
+			Cursor:         cursor, Limit: 50,
 		})
 		require.NoError(t, err)
 		for _, row := range page.Rows {

@@ -78,8 +78,7 @@ func (a *Agent) approvePendingPermissions() {
 func (a *Agent) deliverControlOutcome(id string, control *nativeControl, outcome map[string]any, automatic bool) error {
 	err := a.replyRemoteEvent(id, outcome)
 	if err != nil {
-		var native *remoteFailure
-		if !errors.As(err, &native) {
+		if _, ok := errors.AsType[*remoteFailure](err); !ok {
 			err = providerkit.ClassifyHTTPDeliveryError("DeepSeek Harness control answer", err)
 		}
 	}

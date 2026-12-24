@@ -145,11 +145,9 @@ func startActivityFeed(ctx context.Context, source activityFeedSource, agentIDs 
 		out:      out,
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		f.connect(feedCtx)
-	}()
+	})
 	return func() {
 		feedCancel()
 		wg.Wait()

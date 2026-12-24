@@ -124,7 +124,7 @@ func TestUnixPeerAcceptRefusesForeignThenAcceptsCurrentAccount(t *testing.T) {
 	assert.EqualValues(t, 2, queries.Load())
 	_, err = foreign.Read(got[:])
 	require.Error(t, err)
-	if timeout, ok := err.(net.Error); ok {
+	if timeout, ok := errors.AsType[net.Error](err); ok {
 		assert.False(t, timeout.Timeout(), "the rejected connection must close, rather than wait for a deadline")
 	}
 }
@@ -146,7 +146,7 @@ func TestUnixPeerCredentialFailureClosesTheConnectionAndReturnsTheCause(t *testi
 	var data [1]byte
 	_, err := client.Read(data[:])
 	require.Error(t, err)
-	if timeout, ok := err.(net.Error); ok {
+	if timeout, ok := errors.AsType[net.Error](err); ok {
 		assert.False(t, timeout.Timeout())
 	}
 	// The caller receives an operational error. A caller that deliberately retries

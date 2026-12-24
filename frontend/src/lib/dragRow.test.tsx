@@ -38,9 +38,9 @@ describe('guarded drag rows', () => {
         : createGuardedDraggableRow('row-1', undefined, axis)
       const [body, setBody] = createSignal<HTMLDivElement>()
       const [grip, setGrip] = createSignal<HTMLSpanElement>()
-      // eslint-disable-next-line solid/reactivity -- read inside attachDragActivators' effect
+      // oxlint-disable-next-line solid/reactivity -- read inside attachDragActivators' effect
       attachDragActivators(body, row.bodyActivators, { touch: 'block' })
-      // eslint-disable-next-line solid/reactivity -- read inside attachDragActivators' effect
+      // oxlint-disable-next-line solid/reactivity -- read inside attachDragActivators' effect
       attachDragActivators(grip, row.gripActivators, { touch: 'allow' })
       return (
         <div

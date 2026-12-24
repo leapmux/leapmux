@@ -60,7 +60,7 @@ func TestSweepRunsOnlyWhenAWindowExpired(t *testing.T) {
 	// Staggered anchors: "early" closes at base+1m, the rest at base+1m30s.
 	early := w.Anchor("early", base, time.Minute)
 	early.Count = 5
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		w.Anchor(string(rune('a'+i)), base.Add(30*time.Second), time.Minute).Count = 1
 	}
 

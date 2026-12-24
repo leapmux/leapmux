@@ -775,6 +775,7 @@ export function shouldTerminalHandleKeyEvent(
     && !e.altKey
     && !e.metaKey
     && !e.shiftKey
+    // oxlint-disable-next-line typescript/no-deprecated -- only `keyCode` gives the letter of the key on a layout that writes another script
     && (e.key.toLowerCase() === 'd' || e.keyCode === 68)
   ) {
     e.preventDefault()

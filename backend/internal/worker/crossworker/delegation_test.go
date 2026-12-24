@@ -585,13 +585,11 @@ func TestDelegationStore_ConcurrentFirstMintCollapsesToOne(t *testing.T) {
 	bearers := make([]string, callers)
 	errs := make([]error, callers)
 	for i := range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			b, err := store.GetBearer(context.Background(),
 				user)
 			bearers[i], errs[i] = b, err
-		}()
+		})
 	}
 	// Both are past the cache miss and one holds the flight by the time the
 	// handler is unblocked.

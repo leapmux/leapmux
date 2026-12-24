@@ -40,7 +40,7 @@ function encodeBase64Portably(bytes: Uint8Array): string {
     out[o++] = hasSecond
       ? BASE64_ALPHABET[(triple >> 6) & 63]!
       : BASE64_PADDING
-    out[o++] = BASE64_PADDING
+    out[o] = BASE64_PADDING
   }
   return asciiDecoder.decode(out)
 }

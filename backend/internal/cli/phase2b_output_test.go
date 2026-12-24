@@ -242,7 +242,7 @@ func TestWriteNDJSON_MapUntaggedEmbeddedAndFallback(t *testing.T) {
 		}
 		var out bytes.Buffer
 		p := &Printer{Out: &out, Err: &bytes.Buffer{}, Format: FormatNDJSON}
-		require.NoError(t, p.Result(embeddedWrapper{innerList: innerList{Rows: rows}, Cursor: "c1"}))
+		require.NoError(t, p.Result(embeddedWrapper{Rows: rows, Cursor: "c1"}))
 		lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 		require.Len(t, lines, 2)
 		assert.Contains(t, lines[0], `"One"`)

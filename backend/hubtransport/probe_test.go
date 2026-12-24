@@ -37,11 +37,9 @@ func TestProbeRunsOnceUnderConcurrentFirstRequests(t *testing.T) {
 	results := make([]verdict, callers)
 	var wg sync.WaitGroup
 	for i := range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			results[i] = p.supportsH2C(context.Background())
-		}()
+		})
 	}
 	// The first probe starts before the test releases it.
 	<-probing
@@ -366,11 +364,9 @@ func rawListener(t *testing.T, handle func(net.Conn)) string {
 				return
 			}
 			connections = append(connections, conn)
-			handlers.Add(1)
-			go func() {
-				defer handlers.Done()
+			handlers.Go(func() {
 				handle(conn)
-			}()
+			})
 		}
 	}()
 	return ln.Addr().String()

@@ -4,20 +4,19 @@
   "version": "0.0.1",
   "private": true,
   "engines": {
-    "bun": ">=1.0.0"
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "preinstall": "node scripts/only-bun.mjs",
     "dev": "vite dev --port 4328",
-    "build": "vite build",
+    "build": "bun --bun vite build",
     "preview": "vite preview",
     "test": "node scripts/run-vitest.mjs run",
     "test:watch": "node scripts/run-vitest.mjs",
     "test:e2e": "bun scripts/run-e2e.ts",
-    "lint": "eslint --concurrency auto --cache --cache-strategy content --cache-location node_modules/.cache/eslint/frontend .",
+    "lint": "oxlint -c ../oxlint.config.ts",
     "lint:fix": "bun run lint --fix",
-    "typecheck": "tsc --noEmit && bun run typecheck:e2e",
-    "typecheck:e2e": "tsc --noEmit -p tsconfig.e2e.json"
+    "typecheck": "bun check && bun check -p tests/e2e"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
@@ -81,26 +80,29 @@
     "unified": "^11.0.5"
   },
   "devDependencies": {
-    "@antfu/eslint-config": "^10.0.0",
+    "@oxlint/plugins": "^1.98.0",
     "@playwright/test": "^1.62.1",
     "@resvg/resvg-js": "^2.6.2",
     "@solidjs/testing-library": "^0.8.10",
+    "@stylistic/eslint-plugin": "^6.1.0",
     "@tauri-apps/cli": "^2.11.4",
     "@testing-library/jest-dom": "^7.0.1",
     "@types/css-tree": "3.2.0",
-    "@typescript-eslint/utils": "8.75.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
     "@vanilla-extract/vite-plugin": "^5.2.6",
     "ajv": "^8.20.0",
     "ds-store": "^0.1.6",
-    "eslint": "^10.9.1",
-    "eslint-plugin-solid": "^0.20.0",
+    "eslint-plugin-antfu": "^3.3.2",
+    "eslint-plugin-jsdoc": "^65.8.5",
+    "eslint-plugin-perfectionist": "^5.14.0",
+    "eslint-plugin-regexp": "^3.3.3",
+    "eslint-plugin-solid": "^0.20.1",
     "fake-indexeddb": "^6.2.5",
     "happy-dom": "^21.0.4",
-    "jiti": "^2.7.0",
     "jsdom": "^31.0.0",
     "nitro": "3.0.260903-beta",
     "node-gyp": "^13.0.2",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "solid-refresh": "^0.6.3",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "^8.2.2",
@@ -111,6 +113,50 @@
     "@types/hast": "^3.0.5",
     "nan": "^2.29.0",
     "vite": "$vite"
+  },
+  "packageExtensions": {
+    "@eslint-community/eslint-utils": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    },
+    "@typescript-eslint/utils": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    },
+    "eslint-plugin-antfu": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    },
+    "eslint-plugin-jsdoc": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    },
+    "eslint-plugin-perfectionist": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    },
+    "eslint-plugin-regexp": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    }
   },
   "ignoreScripts": [
     "macos-alias"

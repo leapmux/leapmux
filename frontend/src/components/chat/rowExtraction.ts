@@ -1,8 +1,7 @@
 import type { MessageCompletion } from './assembledMessage'
 import type { MessageCategory } from './messageClassifier'
 import type { ChatRow } from './model/row'
-import type { ResolvedMessageContent, RowExtractionInput } from './rowExtractionTypes'
-import type { ToolSpanContext } from '~/components/chat/rowExtractionTypes'
+import type { ResolvedMessageContent, RowExtractionInput, ToolSpanContext } from './rowExtractionTypes'
 import type { AgentProvider, MessageCompletion as ProtoMessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { isObject } from '~/lib/jsonPick'
@@ -139,6 +138,8 @@ export function extractChatRow(
           return row({ kind: 'assistant-plan', text: assembled.text })
         case 'assistant_text':
           return row({ kind: 'assistant-text', text: assembled.text })
+        default:
+          break
       }
     }
     // The stored completion decides the outcome word and danger colour for every turn end.

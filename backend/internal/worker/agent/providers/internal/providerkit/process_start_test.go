@@ -63,12 +63,10 @@ func TestFailedProcessStartCompletesItsLifecycle(t *testing.T) {
 				defer close(finished)
 				var calls sync.WaitGroup
 				for range 8 {
-					calls.Add(1)
-					go func() {
-						defer calls.Done()
+					calls.Go(func() {
 						process.Stop()
 						assert.Error(t, process.Wait())
-					}()
+					})
 				}
 				calls.Wait()
 			}()
@@ -284,7 +282,7 @@ func TestProcessFormatStartupErrorReportsReadableNilDetails(t *testing.T) {
 			process := &Process{stderrDone: drained, stderrBuf: *bytes.NewBufferString(tc.stderr), preambleOutput: tc.preamble}
 			result := process.FormatStartupError(tc.phase, nil)
 			require.EqualError(t, result, tc.want)
-			assert.Nil(t, errors.Unwrap(result))
+			assert.NoError(t, errors.Unwrap(result))
 		})
 	}
 }

@@ -194,6 +194,23 @@ func TestOpenCodeTextPersistenceFailureRetainsOriginalCompletion(t *testing.T) {
 	assert.Contains(t, string(rows[1].Content), `"completion":"complete"`)
 }
 
+// The bare ErrOutputInFlight means that another flush owns the text. A write that fails with
+// the same error has no other owner, so the stream must report it.
+func TestOpenCodeTextReportsARetryThatIsItselfInFlight(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{PersistErr: assert.AnError}
+	sink.UpdateSessionID("ses_1")
+	streams := newOpenCodeTextStreams("ses_1", sink)
+	_, err := streams.observe(openCodeSessionEventForTest(t, "text.ended", `"assistantMessageID":"msg_1","ordinal":0,"text":"kept"`))
+	require.NoError(t, err)
+	_, err = streams.observe(openCodeSessionEventForTest(t, "step.ended", `"assistantMessageID":"msg_1"`))
+	require.ErrorIs(t, err, assert.AnError)
+	sink.PersistErr = agent.ErrOutputInFlight
+	require.ErrorIs(t, streams.finish(agent.MessageCompletionInterrupted), agent.ErrOutputInFlight)
+	sink.PersistErr = nil
+	require.NoError(t, streams.finish(agent.MessageCompletionInterrupted))
+}
+
 func TestOpenCodeTextRejectsMalformedIdentityBeforeCreatingSegments(t *testing.T) {
 	t.Parallel()
 	for _, data := range []string{`"ordinal":0,"delta":"x"`, `"assistantMessageID":"msg_1","delta":"x"`, `"assistantMessageID":"msg_1","ordinal":null,"delta":"x"`, `"assistantMessageID":"msg_1","ordinal":-1,"delta":"x"`, `"assistantMessageID":"msg_1","ordinal":0`, `"assistantMessageID":"msg_1","ordinal":0,"delta":false`} {

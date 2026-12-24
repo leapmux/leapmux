@@ -90,8 +90,8 @@ func TestGenerationProgressPublisherStampsATailWithTheSessionOfItsCapture(t *tes
 
 	var mu sync.Mutex
 	current := "session-1"
-	updates := make(chan map[string]interface{}, 2)
-	publisher := newTestProgressPublisher(t, func(info map[string]interface{}) {
+	updates := make(chan map[string]any, 2)
+	publisher := newTestProgressPublisher(t, func(info map[string]any) {
 		updates <- info
 	}, func() string {
 		mu.Lock()
@@ -124,8 +124,8 @@ func TestGenerationProgressPublisherReplacesATailLeftByAnEndedSession(t *testing
 
 	var mu sync.Mutex
 	current := "session-1"
-	updates := make(chan map[string]interface{}, 2)
-	publisher := newTestProgressPublisher(t, func(info map[string]interface{}) {
+	updates := make(chan map[string]any, 2)
+	publisher := newTestProgressPublisher(t, func(info map[string]any) {
 		updates <- info
 	}, func() string {
 		mu.Lock()
@@ -151,7 +151,7 @@ func TestGenerationProgressPublisherReplacesATailLeftByAnEndedSession(t *testing
 func TestGenerationProgressPublisherDropTailAcceptsAnUnknownSpan(t *testing.T) {
 	t.Parallel()
 
-	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return "session-1" })
+	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session-1" })
 	t.Cleanup(publisher.close)
 
 	assert.NotPanics(t, func() { publisher.dropTail("never-seen") })
@@ -164,11 +164,11 @@ func TestGenerationProgressPublisherDropTailAcceptsAnUnknownSpan(t *testing.T) {
 	assert.False(t, hasTail(publisher, "call-a"))
 }
 
-func awaitRunningTool(t *testing.T, updates <-chan map[string]interface{}) map[string]interface{} {
+func awaitRunningTool(t *testing.T, updates <-chan map[string]any) map[string]any {
 	t.Helper()
 	select {
 	case info := <-updates:
-		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]any)
 		require.True(t, ok, "the tail rides the running_tool key")
 		return running
 	case <-time.After(time.Second):

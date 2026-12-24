@@ -209,7 +209,7 @@ func (a *Agent) handlePromptFailure(id, message string) {
 		message = "omp could not start the turn"
 	}
 	slog.Warn("omp prompt failed", "agent_id", a.AgentID(), "id", id, "error", message)
-	a.sink.PersistLeapMuxNotification(map[string]interface{}{
+	a.sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: message,
 	})

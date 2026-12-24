@@ -3,7 +3,6 @@ package providerkit
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -20,7 +19,7 @@ func TestJSONRPCRequestContextAlreadyCancelledWritesNothing(t *testing.T) {
 	cancel()
 	_, err := connection.SendRequestContext(ctx, "cancelled", nil, 0)
 	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, errors.Is(ClassifyJSONRPCDeliveryError("request", err), agent.ErrDeliveryUncertain))
+	assert.NotErrorIs(t, ClassifyJSONRPCDeliveryError("request", err), agent.ErrDeliveryUncertain)
 	assert.Empty(t, stdin.String())
 	assert.Zero(t, connection.nextReqID.Load())
 }

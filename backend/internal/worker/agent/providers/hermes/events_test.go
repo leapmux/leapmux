@@ -2,6 +2,7 @@ package hermes
 
 import (
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,9 +15,7 @@ func TestUnknownFramesPersist(t *testing.T) {
 	t.Parallel()
 	frame := func(session string, extra object) []byte {
 		params := object{"type": "agent.later", "session_id": session, "payload": object{"text": "new"}}
-		for name, value := range extra {
-			params[name] = value
-		}
+		maps.Copy(params, extra)
 		return eventFrame(t, params)
 	}
 	stored := func(raw []byte) []byte { return agenttest.MustJSON(t, jsonOf(t, raw)["params"]) }

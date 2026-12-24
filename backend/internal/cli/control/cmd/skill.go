@@ -275,7 +275,7 @@ func workerPolicyStatus(response *leapmuxv1.GetWorkerSkillsResponse) skillWorker
 		return skillWorkerPolicyStatus{}
 	}
 	return skillWorkerPolicyStatus{
-		ConfiguredTargets: ptrconv.Ptr(ptrconv.NonNil(response.GetConfiguredTargets())),
+		ConfiguredTargets: new(ptrconv.NonNil(response.GetConfiguredTargets())),
 	}
 }
 
@@ -891,7 +891,7 @@ func skillListResultFromProto(workerID string, resp *leapmuxv1.GetWorkerSkillsRe
 		rows = append(rows, skillRow{
 			Name:             s.GetName(),
 			State:            s.GetState(),
-			Enabled:          ptrconv.Ptr(s.GetEnabled()),
+			Enabled:          new(s.GetEnabled()),
 			InstalledVersion: s.GetInstalledVersion(),
 			BundledVersion:   s.GetBundledVersion(),
 			Description:      s.GetDescription(),
@@ -904,7 +904,7 @@ func skillListResultFromProto(workerID string, resp *leapmuxv1.GetWorkerSkillsRe
 		skillWorkerPolicyStatus: workerPolicyStatus(resp),
 		Scope:                   "worker",
 		WorkerID:                workerID,
-		AutoSync:                ptrconv.Ptr(resp.GetAutoSync()),
+		AutoSync:                new(resp.GetAutoSync()),
 		Targets:                 resp.GetTargets(),
 		PrimarySkillsDir:        resp.GetPrimarySkillsDir(),
 		Skills:                  rows,
@@ -926,7 +926,7 @@ func skillMutationResultFromProto(workerID string, resp *leapmuxv1.UpdateWorkerS
 	var autoSync *bool
 	var targets []string
 	if st := resp.GetState(); st != nil {
-		autoSync = ptrconv.Ptr(st.GetAutoSync())
+		autoSync = new(st.GetAutoSync())
 		targets = st.GetTargets()
 	}
 	return skillMutationResult{
@@ -1140,9 +1140,9 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 
 	var autoSyncPtr *bool
 	if autoChanged {
-		autoSyncPtr = ptrconv.Ptr(boolFlag(inv, "auto-sync"))
+		autoSyncPtr = new(boolFlag(inv, "auto-sync"))
 	} else if noAutoChanged {
-		autoSyncPtr = ptrconv.Ptr(!boolFlag(inv, "no-auto-sync"))
+		autoSyncPtr = new(!boolFlag(inv, "no-auto-sync"))
 	}
 	force := boolFlag(inv, "force")
 
@@ -1203,7 +1203,7 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 	}
 	var autoSyncPtr *bool
 	if noAutoChanged {
-		autoSyncPtr = ptrconv.Ptr(!boolFlag(inv, "no-auto-sync"))
+		autoSyncPtr = new(!boolFlag(inv, "no-auto-sync"))
 	}
 	force := boolFlag(inv, "force")
 

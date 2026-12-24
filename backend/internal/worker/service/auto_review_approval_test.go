@@ -313,7 +313,7 @@ func TestApproveAutoReviewDenial_Refusals(t *testing.T) {
 	t.Parallel()
 
 	leapmuxRowID := func(t *testing.T, svc *Service) string {
-		svc.Output.PersistLeapMuxNotification("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypeInterrupted,
 		})
 		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0})

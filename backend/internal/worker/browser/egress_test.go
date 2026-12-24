@@ -427,7 +427,7 @@ func TestEgressProxyCloseEndsOpenConnections(t *testing.T) {
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(egressTestWait)))
 	_, err = conn.Read(make([]byte, 1))
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, os.ErrDeadlineExceeded), "Close must end the connection before the read deadline")
+	assert.NotErrorIs(t, err, os.ErrDeadlineExceeded, "Close must end the connection before the read deadline")
 	_, err = p.Listen()
 	assert.Error(t, err, "a closed proxy cannot listen again")
 }
@@ -639,7 +639,7 @@ func TestEgressDialReportsAFailedLookup(t *testing.T) {
 	require.ErrorAs(t, err, &dnsErr, "the resolver's error stays reachable")
 	assert.Contains(t, err.Error(), "resolve missing.example")
 	var refused *EgressRefusedError
-	assert.False(t, errors.As(err, &refused), "a name that does not resolve is not a refusal")
+	assert.NotErrorAs(t, err, &refused, "a name that does not resolve is not a refusal")
 	assert.Equal(t, ClassUnknown, class)
 }
 

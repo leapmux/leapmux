@@ -249,11 +249,9 @@ func TestEmfileListenerCloseIsConcurrencySafe(t *testing.T) {
 		l := &emfileListener{closed: make(chan struct{})}
 		var wg sync.WaitGroup
 		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, l.Close())
-			}()
+			})
 		}
 		wg.Wait()
 		assert.ErrorIs(t, func() error { _, err := l.Accept(); return err }(), net.ErrClosed)

@@ -1219,13 +1219,7 @@ func (st *Stream) Write(p []byte) (int, error) {
 			return written, os.ErrDeadlineExceeded
 		}
 		if st.sendWindow > 0 {
-			chunkLen := len(p) - written
-			if chunkLen > MaxPayloadLen {
-				chunkLen = MaxPayloadLen
-			}
-			if chunkLen > st.sendWindow {
-				chunkLen = st.sendWindow
-			}
+			chunkLen := min(min(len(p)-written, MaxPayloadLen), st.sendWindow)
 			st.sendWindow -= chunkLen
 			st.mu.Unlock()
 

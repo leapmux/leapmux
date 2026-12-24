@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -153,7 +152,7 @@ func TestNewCreatesALockedPrivateDirectoryUnderTheUsersParent(t *testing.T) {
 	dir := newDir(t, dirs, testSpec)
 
 	assert.Equal(t, parentOf(base), filepath.Dir(dir.Path()))
-	assert.Regexp(t, regexp.MustCompile(`^test-`+strconv.Itoa(os.Getpid())+`-\d+$`), filepath.Base(dir.Path()),
+	assert.Regexp(t, `^test-`+strconv.Itoa(os.Getpid())+`-\d+$`, filepath.Base(dir.Path()),
 		"the name carries the prefix, the worker's pid and a random part")
 	info, err := os.Stat(dir.Path())
 	require.NoError(t, err)

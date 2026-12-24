@@ -210,7 +210,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
           lastFrame = frame
       }
       finish(painted)
-    })).then(undefined, (err) => {
+    })).then(undefined, (err: unknown) => {
       if (!settled) {
         log.debug('a frame did not decode', { seq: frame.seq, err })
         finish(false)
@@ -325,7 +325,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
         setTapAction({ tap: check.tap, kind: 'keyboard' })
       else
         focusKeyboard()
-    }).catch(err => log.debug('Could not check the touch target', { err }))
+    }).catch((err: unknown) => log.debug('Could not check the touch target', { err }))
   }
 
   const focusForTap = (tap: TouchTap) => {

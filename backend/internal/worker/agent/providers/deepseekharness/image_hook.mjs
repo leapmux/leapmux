@@ -19,8 +19,9 @@ function directory(path) {
 function identity(exec) {
   const sessionId = exec.agent?.session.id
   if (typeof exec.token !== 'symbol' || typeof sessionId !== 'string' || sessionId === ''
-    || typeof exec.callId !== 'string' || exec.callId === '' || typeof exec.name !== 'string' || exec.name === '')
+    || typeof exec.callId !== 'string' || exec.callId === '' || typeof exec.name !== 'string' || exec.name === '') {
     return undefined
+  }
   return { sessionId, callId: exec.callId, toolName: exec.name }
 }
 
@@ -48,8 +49,9 @@ function imagePositions(result, config) {
     const id = ref?.[reference.AttachmentID]
     if (typeof id !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(id)
       || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(ref[reference.MediaType])
-      || ![reference.Bytes, reference.Width, reference.Height].every(key => Number.isSafeInteger(ref[key]) && ref[key] > 0))
+      || ![reference.Bytes, reference.Width, reference.Height].every(key => Number.isSafeInteger(ref[key]) && ref[key] > 0)) {
       throw new Error('The native image result has an invalid attachment reference.')
+    }
     const original = seen.get(id)
     if (original !== undefined && Object.values(reference).some(key => original[key] !== ref[key]))
       throw new Error('The repeated native image references disagree about their metadata.')
@@ -74,8 +76,9 @@ async function captureImages(ctx, positions, signal, config) {
       continue
     const stored = await attachments.readImage(ref, signal)
     if (stored?.ref === undefined || Object.values(reference).some(key => stored.ref[key] !== ref[key])
-      || !(stored.data instanceof Uint8Array) || stored.data.byteLength > config.maxImageBytes)
+      || !(stored.data instanceof Uint8Array) || stored.data.byteLength > config.maxImageBytes) {
       throw new Error('The native image bytes do not match their attachment reference.')
+    }
     const data = Buffer.from(stored.data)
     if (data.byteLength !== ref[reference.Bytes] || `sha256:${digest(data)}` !== id)
       throw new Error('The native image bytes do not match their attachment digest.')
@@ -97,25 +100,45 @@ function writeReceipt(root, receipt, fields, maximum) {
     file = openSync(pending, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
     writeFileSync(file, encoded)
     fsyncSync(file)
-  } catch (error) {
+  }
+  catch (error) {
     cause = error
-  } finally {
+  }
+  finally {
     if (file !== undefined) {
-      try { closeSync(file) } catch (error) { cause = cause ? new AggregateError([cause, error]) : error }
+      try {
+        closeSync(file)
+      }
+      catch (error) {
+        cause = cause === undefined
+          ? error
+          : new AggregateError([cause, error], 'The write of the image receipt and its close failed.')
+      }
     }
   }
   if (cause !== undefined) {
-    try { unlinkSync(pending) } catch (error) { cause = new AggregateError([cause, error]) }
+    try {
+      unlinkSync(pending)
+    }
+    catch (error) {
+      cause = new AggregateError([cause, error], 'The write of the image receipt and its cleanup failed.')
+    }
     throw cause
   }
   // A native call identity commits once. A second commit cannot replace its image receipt.
   try {
     linkSync(pending, destination)
     unlinkSync(pending)
-  } catch (error) {
+  }
+  catch (error) {
     const failures = [error]
-    try { unlinkSync(pending) } catch (cleanupError) { failures.push(cleanupError) }
-    throw new AggregateError(failures)
+    try {
+      unlinkSync(pending)
+    }
+    catch (cleanupError) {
+      failures.push(cleanupError)
+    }
+    throw new AggregateError(failures, 'The commit of the image receipt failed.', { cause: error })
   }
 }
 
@@ -137,7 +160,8 @@ export function apply(ctx, config) {
           const images = await captureImages(ctx, originalImages, exec.signal, config)
           pending.set(exec.token, { ...owner, originalImages, images })
         }
-      } catch (error) {
+      }
+      catch (error) {
         ctx.logger.warn('The native image receipt failed.', error)
       }
     }
@@ -148,12 +172,13 @@ export function apply(ctx, config) {
     pending.delete(exec.token)
     const owner = identity(exec)
     if (before === undefined || owner === undefined || before.sessionId !== owner.sessionId
-      || before.callId !== owner.callId || before.toolName !== owner.toolName)
+      || before.callId !== owner.callId || before.toolName !== owner.toolName) {
       return
+    }
     const retainedImages = imagePositions(result, config)
     const reference = config.imageReferenceFields
     const position = config.imagePositionFields
-    const originalRefs = new Map(before.originalImages.map(entry => {
+    const originalRefs = new Map(before.originalImages.map((entry) => {
       const ref = entry[position.Attachment]
       return [ref[reference.AttachmentID], ref]
     }))
@@ -173,5 +198,5 @@ export function apply(ctx, config) {
       [fields.Images]: before.images,
     }, fields, config.maxImageBytes)
   })
-  ctx.on('dispose', () => { pending.clear() })
+  ctx.on('dispose', () => pending.clear())
 }

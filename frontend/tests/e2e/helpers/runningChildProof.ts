@@ -476,7 +476,7 @@ export async function openRunningNativeChild(
       await context.modelScript.releaseGateIfHeld(options.gate)
     }
     catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'The native child setup and its gate cleanup failed.')
+      throw new AggregateError([error, cleanupError], 'The native child setup and its gate cleanup failed.', { cause: cleanupError })
     }
     throw error
   }

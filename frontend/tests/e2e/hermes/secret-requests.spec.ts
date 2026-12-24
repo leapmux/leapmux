@@ -52,7 +52,7 @@ function skillSetup(result: string): { needed: unknown, skipped: unknown, missin
 
 /** The line of the profile's `.env` that holds variable, or undefined. */
 function savedKey(home: string, variable: string): string | undefined {
-  let text = ''
+  let text: string
   try {
     text = readFileSync(join(home, '.env'), 'utf8')
   }

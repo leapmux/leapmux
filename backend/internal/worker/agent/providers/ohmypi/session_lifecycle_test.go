@@ -311,7 +311,7 @@ func TestClearContextEndsAnOpenCompactionEvenIfStateReadFails(t *testing.T) {
 	_, err := r.agent.ClearContext()
 	require.ErrorContains(t, err, "state unavailable")
 	assert.Nil(t, r.agent.rootConversation().compaction)
-	assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+	assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: nil})
 	notifications := r.sink.Notifications()
 	require.Len(t, notifications, 1)
 	assert.Equal(t, contracts.NotificationTypeCompactionEnded, notifications[0][contracts.NotificationFieldType])

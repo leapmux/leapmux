@@ -297,7 +297,7 @@ export function spawnWindowsCommandJob(command: string, args: string[], options:
       })
     }
     catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'The Windows job start and its private file cleanup failed.')
+      throw new AggregateError([error, cleanupError], 'The Windows job start and its private file cleanup failed.', { cause: cleanupError })
     }
     throw error
   }

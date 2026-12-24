@@ -165,7 +165,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		// coexist at the same position.
 		const N = 8
 		seeded := make([]string, 0, N)
-		for i := 0; i < N; i++ {
+		for range N {
 			wsID := SeedWorkspace(t, st, user.ID, "WS")
 			err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 				UserID:      userid.MustNew(user.ID),
@@ -194,7 +194,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 
 		// Repeated calls return the same order regardless of planner
 		// state or DISTINCT evaluation order.
-		for trial := 0; trial < 3; trial++ {
+		for trial := range 3 {
 			got, err := st.WorkspaceSectionItems().ListByUser(ctx, userid.MustNew(user.ID))
 			require.NoError(t, err)
 			require.Len(t, got, N)

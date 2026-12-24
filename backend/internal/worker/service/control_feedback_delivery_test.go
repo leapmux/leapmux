@@ -99,16 +99,12 @@ func TestControlFeedbackCannotReachAReplacementSession(t *testing.T) {
 		AgentSessionID: "old-session", InputID: "feedback-input", FollowUp: "feedback", FollowUpKind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
 	})
 	require.NoError(t, err)
-	item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      "feedback-input",
-				AgentID: "agent-1",
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
-			},
-		},
-		Text: "feedback",
-	}}
+	item := inputqueue.DispatchItem{
+		ID:      "feedback-input",
+		AgentID: "agent-1",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
+		Text:    "feedback",
+	}
 	adapter := &agentInputQueueAdapter{svc: svc}
 	_, err = adapter.Dispatch(item)
 	require.ErrorContains(t, err, "original provider session")

@@ -634,7 +634,7 @@ describe('tabView', () => {
 
           let runs = 0
           createEffect(() => {
-            void view.forWorkspace(harness.workspaceId).map(t => t.position).join()
+            void view.forWorkspace(harness.workspaceId).map(t => t.position).join(',')
             runs++
           })
           return {
@@ -1056,7 +1056,7 @@ describe('tabView', () => {
             })
           }
           createEffect(() => {
-            void view.forWorkspace(harness.workspaceId).map(t => t.title).join()
+            void view.forWorkspace(harness.workspaceId).map(t => t.title).join(',')
           })
           return { d, view }
         })
@@ -1094,7 +1094,7 @@ describe('tabView', () => {
             })
           }
           createEffect(() => {
-            void view.forWorkspace(harness.workspaceId).map(t => t.title).join()
+            void view.forWorkspace(harness.workspaceId).map(t => t.title).join(',')
           })
           return { d, view }
         })
@@ -1692,6 +1692,7 @@ describe('tabView', () => {
       // uppercase first — so this pair distinguishes the two comparators
       // regardless of which locale the test runner is under.
       expect('Zx7QpLm'.localeCompare('ax7QpLm'), 'precondition: collation disagrees').toBe(1)
+      // oxlint-disable-next-line no-constant-binary-expression -- the test states its precondition about code points
       expect('Zx7QpLm' < 'ax7QpLm', 'precondition: code point disagrees').toBe(true)
 
       withTestLayoutBridge((harness) => {

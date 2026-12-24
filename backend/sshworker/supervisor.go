@@ -1173,11 +1173,9 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	var closeWG sync.WaitGroup
 	if s.parkedTests != nil {
 		timeout := capTimeout(DefaultPersistentCloseTimeout)
-		closeWG.Add(1)
-		go func() {
-			defer closeWG.Done()
+		closeWG.Go(func() {
 			s.parkedTests.CloseAllWithTimeout(timeout)
-		}()
+		})
 	}
 	for _, hh := range handles {
 		if hh.attempt != nil {
@@ -1189,11 +1187,9 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 		if hh.live != nil {
 			live := hh.live
 			timeout := capTimeout(s.closeTimeoutFor(live.ephemeral))
-			closeWG.Add(1)
-			go func() {
-				defer closeWG.Done()
+			closeWG.Go(func() {
 				live.close(timeout)
-			}()
+			})
 		}
 		if hh.awaiting != nil {
 			ar := hh.awaiting
@@ -1202,11 +1198,9 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 				base = s.closeTimeoutFor(ar.live.ephemeral)
 			}
 			timeout := capTimeout(base)
-			closeWG.Add(1)
-			go func() {
-				defer closeWG.Done()
+			closeWG.Go(func() {
 				ar.closeWithTimeout(s, timeout)
-			}()
+			})
 		}
 	}
 	closeWG.Wait()
@@ -1238,18 +1232,14 @@ func (s *Supervisor) installAwaitingRegLocked(h *managedHost, ar *awaitingRegSes
 	if h.awaitingReg != nil {
 		prev := h.awaitingReg
 		prev.stopTimer()
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
+		s.wg.Go(func() {
 			prev.close(s)
-		}()
+		})
 	}
 	ar.stopCh = make(chan struct{})
 	ar.timer = s.clock.NewTimer(defaultAwaitingRegTimeout, AwaitingRegTimerTag)
 	h.awaitingReg = ar
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		select {
 		case <-ar.timer.C:
 			s.mu.Lock()
@@ -1265,7 +1255,7 @@ func (s *Supervisor) installAwaitingRegLocked(h *managedHost, ar *awaitingRegSes
 		case <-s.baseCtx.Done():
 			ar.timer.Stop()
 		}
-	}()
+	})
 }
 
 func (s *Supervisor) cacheVersions() (cacheVer, fallbackVer string) {

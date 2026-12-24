@@ -150,7 +150,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
 
   onMount(() => {
     // The dialog works without the list. It then shows no price and no suggestion.
-    loadPrices().catch(err => log.warn('failed to load the model prices', err))
+    loadPrices().catch((err: unknown) => log.warn('failed to load the model prices', err))
   })
 
   const handleCheckPrices = async () => {

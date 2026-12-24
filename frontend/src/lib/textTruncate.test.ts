@@ -78,7 +78,7 @@ describe('truncate preview', () => {
   it('caps overlong text at the limit with a trailing ellipsis', () => {
     const out = truncatePreview('x'.repeat(500))!
     expect(out.endsWith('…')).toBe(true)
-    expect(out.length).toBe(201) // 200 kept + the ellipsis
+    expect(out).toHaveLength(201) // 200 kept + the ellipsis
   })
 
   it('does not split a surrogate pair at the truncation boundary', () => {
@@ -116,7 +116,7 @@ describe('truncate preview', () => {
   it('rewrites a link reference whose definition is truncated away', () => {
     const out = truncatePreview(`See [the docs][ref] ${'w'.repeat(250)}\n\n[ref]: https://example.com/docs`)!
     expect(out.startsWith('See the docs ')).toBe(true)
-    expect(out.includes('[')).toBe(false)
+    expect(out).not.toContain('[')
   })
 
   it('truncates a long blockquote fenced code block to a single closed code block', () => {
@@ -138,7 +138,7 @@ describe('truncate preview', () => {
     const body = `![${'a'.repeat(190)}][ref]\n\nNext paragraph of prose content here\n\n[ref]: https://example.com/image.png`
     const out = truncatePreview(body)!
     expect(out.startsWith('Next paragraph of prose content here')).toBe(true)
-    expect(out.includes('[')).toBe(false)
+    expect(out).not.toContain('[')
   })
 
   it('survives pathologically deep blockquote nesting without a stack overflow', () => {

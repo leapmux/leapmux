@@ -21,7 +21,7 @@ export function safeRedirect(redirect: string | undefined): string | undefined {
     return undefined
   // A control byte survives a header write and the browser strips it, so
   // "/\t/host" becomes "//host" at parse time. Refuse the whole class.
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   if (/[\u0000-\u001F\u007F]/.test(redirect))
     return undefined
   return redirect

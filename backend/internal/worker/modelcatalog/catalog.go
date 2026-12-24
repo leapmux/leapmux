@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -245,9 +246,9 @@ func (c *Catalog) Data() []byte { return c.data }
 // Rates returns the prices of a model on a day. Match gives the key. A model without a price returns false.
 func (c *Catalog) Rates(key string, day Day) (Rates, bool) {
 	prices := c.models[key].prices
-	for i := len(prices) - 1; i >= 0; i-- {
-		if prices[i].From <= day {
-			return prices[i].Rates, true
+	for _, price := range slices.Backward(prices) {
+		if price.From <= day {
+			return price.Rates, true
 		}
 	}
 	return Rates{}, false

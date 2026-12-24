@@ -13,7 +13,7 @@ import (
 // in tests.
 type RecordedRequest struct {
 	Method string
-	Params map[string]interface{}
+	Params map[string]any
 	// Raw is the whole frame. A RESPONSE carries no method and no params, so a test
 	// that asserts one reads it here.
 	Raw string
@@ -23,7 +23,7 @@ type RecordedRequest struct {
 func JSONRPCResultsByID(t *testing.T, written string) map[string]string {
 	t.Helper()
 	results := make(map[string]string)
-	for _, line := range strings.Split(strings.TrimSpace(written), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(written), "\n") {
 		if line == "" {
 			continue
 		}

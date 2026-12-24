@@ -501,12 +501,12 @@ func isZeroJSONValue(v reflect.Value) bool {
 		return true
 	}
 	if v.CanInterface() {
-		if z, ok := v.Interface().(isZeroer); ok {
+		if z, ok := reflect.TypeAssert[isZeroer](v); ok {
 			return z.IsZero()
 		}
 	}
 	if v.CanAddr() && v.Addr().CanInterface() {
-		if z, ok := v.Addr().Interface().(isZeroer); ok {
+		if z, ok := reflect.TypeAssert[isZeroer](v.Addr()); ok {
 			return z.IsZero()
 		}
 	}

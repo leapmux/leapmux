@@ -89,7 +89,7 @@ interface ChangeBranchDialogProps {
 }
 
 export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) => {
-  /* eslint-disable solid/reactivity -- initial-mount snapshot; the dialog is opened against a fixed (workerId, gitToplevel) and stays on them */
+  /* oxlint-disable solid/reactivity -- initial-mount snapshot; the dialog is opened against a fixed (workerId, gitToplevel) and stays on them */
   const { submitting, error, setError, formHandler } = useDialogSubmit()
   const worker = createWorkerDialogContext({
     singleWorkerId: props.workerId,
@@ -131,7 +131,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
     onError: err => setError(formatErrorMessage(err, 'Failed to inspect branch')),
   })
   const pathInfo = inspect.pathInfo
-  /* eslint-enable solid/reactivity */
+  /* oxlint-enable solid/reactivity */
 
   const [worktreeTabType, setWorktreeTabType] = createSignal<WorktreeTabType>(TabType.AGENT)
 

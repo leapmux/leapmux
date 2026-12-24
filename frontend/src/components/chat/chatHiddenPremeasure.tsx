@@ -219,7 +219,7 @@ function PremeasureRow(props: {
   // ready, and no body replaces its content. The new content usually resizes the
   // copy, but nothing guarantees it, so the resize observer alone could leave the
   // row unmeasured, and so out of the chat list, forever.
-  // eslint-disable-next-line solid/reactivity -- onMeasurable runs the callback inside its own effect
+  // oxlint-disable-next-line solid/reactivity -- onMeasurable runs the callback inside its own effect
   readiness.onMeasurable(scheduleMeasure)
   createEffect(() => {
     const root = rowEl

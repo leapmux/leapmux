@@ -247,8 +247,8 @@ func simulateCmdExeStripQuotes(remainder string) string {
 	// Rule 2: if the first character is `"`, strip the leading `"` and remove the last `"`.
 	if strings.HasPrefix(remainder, `"`) {
 		rest := remainder[1:]
-		if last := strings.LastIndexByte(rest, '"'); last >= 0 {
-			return rest[:last] + rest[last+1:]
+		if before, after, ok := strings.CutLast(rest, "\""); ok {
+			return before + after
 		}
 		return rest
 	}

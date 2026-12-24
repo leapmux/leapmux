@@ -108,7 +108,7 @@ func TestNotificationThreading_WorkerRetryResolutionUpdatesTheNativeRetry(t *tes
 	sink, listRows := setupNotifThreadTest(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		[]byte(`{"type":"system","subtype":"api_retry","attempt":1}`))
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved,
 	})
 	rows := listRows()
@@ -128,14 +128,14 @@ func TestNotificationThreading_RetryResolutionPreservesBoundaries(t *testing.T) 
 			sink.UpdateSessionID("session-one")
 			if scenario != "empty" && scenario != "ordinary notice" {
 				if scenario == "worker retry" {
-					sink.PersistLeapMuxNotification(map[string]interface{}{"type": "api_retry", "count": 1})
+					sink.PersistLeapMuxNotification(map[string]any{"type": "api_retry", "count": 1})
 				} else {
 					persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, []byte(`{"type":"system","subtype":"api_retry","attempt":1}`))
 				}
 			}
 			switch scenario {
 			case "ordinary notice", "intervening source":
-				sink.PersistLeapMuxNotification(map[string]interface{}{"type": "agent_status", "message": "A separate notice"})
+				sink.PersistLeapMuxNotification(map[string]any{"type": "agent_status", "message": "A separate notice"})
 			case "answer":
 				require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 					agent.MessageContent{Original: []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}`)}, agent.SpanInfo{}))
@@ -144,7 +144,7 @@ func TestNotificationThreading_RetryResolutionPreservesBoundaries(t *testing.T) 
 			}
 			before := listRows()
 			resolve := func() {
-				sink.PersistLeapMuxNotification(map[string]interface{}{"type": "api_retry_resolved"})
+				sink.PersistLeapMuxNotification(map[string]any{"type": "api_retry_resolved"})
 			}
 			resolve()
 			after := listRows()
@@ -174,7 +174,7 @@ func TestNotificationThreading_StaleSinkCannotResolveTheCurrentRetry(t *testing.
 	svc, old := setupRootSink(t, "retry-owner")
 	old.UpdateSessionID("same-native-session")
 	current := newTestRootOutputSink(t, svc.Output, "retry-owner", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	current.PersistLeapMuxNotification(map[string]interface{}{"type": "api_retry", "count": 1})
+	current.PersistLeapMuxNotification(map[string]any{"type": "api_retry", "count": 1})
 	list := func() []db.Message {
 		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "retry-owner"})
 		require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestNotificationThreading_StaleSinkCannotResolveTheCurrentRetry(t *testing.
 	}
 	before := list()
 	require.Len(t, before, 1)
-	old.PersistLeapMuxNotification(map[string]interface{}{"type": "api_retry_resolved"})
+	old.PersistLeapMuxNotification(map[string]any{"type": "api_retry_resolved"})
 	assert.Equal(t, before, list())
 }
 
@@ -294,7 +294,7 @@ func TestNotificationThreading_CodexStartupStatusConsolidatesInWrapper(t *testin
 	assert.Equal(t, []string{"mcpServer/startupStatus/updated", "settings_changed"}, types(t, wrapper.Messages))
 
 	startup := parseRaw(t, wrapper.Messages[0])
-	params := startup["params"].(map[string]interface{})
+	params := startup["params"].(map[string]any)
 	assert.Equal(t, "codex_apps", params["name"])
 	assert.Equal(t, "ready", params["status"])
 }
@@ -319,7 +319,7 @@ func TestNotificationThreading_RepeatedIdenticalProviderScopedSkipsWrite(t *test
 	// Each repeat collapses byte-identically into the tail: no DB write AND no
 	// broadcast. The broadcast=false return is what keeps the thinking-token
 	// reset decorator in lockstep with the frontend, which never clears here.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		broadcast, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: payload})
 		require.NoError(t, err)
 		assert.False(t, broadcast,
@@ -342,7 +342,7 @@ func TestNotifThreadWrapperTagsComeFromTheContract(t *testing.T) {
 	t.Parallel()
 
 	tags := make([]string, 0, 3)
-	for _, field := range reflect.VisibleFields(reflect.TypeOf(notifThreadWrapper{})) {
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[notifThreadWrapper]()) {
 		tags = append(tags, field.Tag.Get("json"))
 	}
 
@@ -391,7 +391,7 @@ func TestNotificationThreading_OrderedWorkerResolutionPreservesNativeAndWorkerSo
 	_, err := ordered.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"type":"system","subtype":"api_retry","attempt":1}`)})
 	require.ErrorIs(t, err, assert.AnError)
-	notice := map[string]interface{}{"type": "agent_status", "message": "Keep this notice"}
+	notice := map[string]any{"type": "agent_status", "message": "Keep this notice"}
 	ordered.PersistLeapMuxNotification(notice)
 	notice["message"] = "changed after submission"
 	_, err = ordered.PersistWorkerNotification(agent.MessageContent{Original: []byte(`{"type":"api_retry_resolved"}`)})

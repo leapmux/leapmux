@@ -9,7 +9,7 @@ function codexPlanToTodos(plan: unknown[]): TodoItem[] {
   return plan.flatMap((entry, i) => {
     if (!isObject(entry))
       return []
-    const step = String(entry.step || '')
+    const step = pickString(entry, 'step')
     if (!step)
       return []
     return [

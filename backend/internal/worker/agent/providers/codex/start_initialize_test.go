@@ -17,7 +17,7 @@ func TestCodexInitializeParamsCarryTheOptOutList(t *testing.T) {
 	params := codexInitializeParams()
 	require.Equal(t, "leapmux", params["clientInfo"].(map[string]string)["name"])
 
-	capabilities, ok := params["capabilities"].(map[string]interface{})
+	capabilities, ok := params["capabilities"].(map[string]any)
 	require.True(t, ok, "initialize must state its capabilities")
 	assert.Equal(t, true, capabilities["experimentalApi"],
 		"the app-server notification API stays experimental and must be opted into")

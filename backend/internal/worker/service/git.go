@@ -100,8 +100,7 @@ func runBranchMutation(parent context.Context, sender channel.ResponseWriter, su
 
 func sendBranchMutationResult(sender channel.ResponseWriter, success proto.Message, err error) {
 	if err != nil {
-		var lost *commitLossError
-		if errors.As(err, &lost) {
+		if _, ok := errors.AsType[*commitLossError](err); ok {
 			sendForceRequired(sender, err.Error())
 		} else if errors.Is(err, errBranchReviewChanged) || errors.Is(err, errBranchMoved) || errors.Is(err, errCheckoutChanged) || errors.Is(err, errPinChanged) {
 			sendFailedPrecondition(sender, err.Error())
@@ -604,8 +603,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		}
 		info, worktree, err := svc.resolveGitWorktree(ctx, r.GetRepoDir(), selector)
 		if err != nil {
-			var ambiguity *worktreeAmbiguity
-			if errors.As(err, &ambiguity) {
+			if ambiguity, ok := errors.AsType[*worktreeAmbiguity](err); ok {
 				sendProtoResponse(sender, &leapmuxv1.GetGitWorktreeResponse{AmbiguousPaths: ambiguity.paths})
 				return
 			}
@@ -3131,8 +3129,8 @@ func annotateFileStatsWithTimeout(
 				f.IsDir = true
 				continue
 			}
-			f.Size = proto.Int64(s.size)
-			f.ModTime = proto.String(s.modTime)
+			f.Size = new(s.size)
+			f.ModTime = new(s.modTime)
 		}
 	case <-timer.C:
 		// Every entry keeps its fields unset, which the wire format already
@@ -3217,7 +3215,7 @@ func nativeGitExit(err error) *exec.ExitError {
 	if !errors.As(err, &commandError) || commandError.CleanupError != nil {
 		return nil
 	}
-	native, _ := commandError.RunError.(*exec.ExitError)
+	native, _ := errors.AsType[*exec.ExitError](commandError.RunError)
 	return native
 }
 
@@ -3251,15 +3249,13 @@ func (e *gitDiscoveryError) Error() string { return e.cause.Error() }
 func (e *gitDiscoveryError) Unwrap() error { return e.cause }
 
 func gitDiscoveryHint(err error) (hint string, report bool) {
-	var absent *notGitRepoErr
-	if errors.As(err, &absent) {
+	if absent, ok := errors.AsType[*notGitRepoErr](err); ok {
 		if absent.underlying != nil {
 			return absent.underlying.Error(), true
 		}
 		return "", true
 	}
-	var diagnostic *gitDiscoveryError
-	if errors.As(err, &diagnostic) {
+	if diagnostic, ok := errors.AsType[*gitDiscoveryError](err); ok {
 		return diagnostic.Error(), true
 	}
 	return "", errors.Is(err, errNotGitRepo)
@@ -3659,7 +3655,7 @@ func isStandardMainWorktreeConfig(commonDir string) bool {
 	}
 	section := ""
 	bareFalse := false
-	for _, rawLine := range strings.Split(string(data), "\n") {
+	for rawLine := range strings.SplitSeq(string(data), "\n") {
 		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
 		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
@@ -3821,7 +3817,7 @@ func listRepositoryBranches(ctx context.Context, repository gitutil.Repository) 
 		for _, entry := range remoteBranches {
 			// Unmapped and ambiguous refs remain available as creation bases.
 			if source, err := mappings.source(remoteBranchPrefix + entry.Name); err == nil {
-				entry.CheckoutBranch = proto.String(source.branch)
+				entry.CheckoutBranch = new(source.branch)
 			}
 		}
 	}

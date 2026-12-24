@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -242,10 +243,5 @@ func qoderGoalRequestBody(action agent.GoalAction, objective string) (string, er
 func (a *Agent) hasCapability(name string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, capability := range a.capabilities {
-		if capability == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(a.capabilities, name)
 }

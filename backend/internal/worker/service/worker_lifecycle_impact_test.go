@@ -29,7 +29,7 @@ func TestWorkerLifecycleImpact(t *testing.T) {
 	empty, err := svc.inspectWorkerImpact(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, empty.tabs)
-	for i := 0; i < 2048; i++ {
+	for i := range 2048 {
 		inv.Tabs = append(inv.Tabs, &v1.TabIdent{TabId: fmt.Sprint(i), TabType: v1.TabType_TAB_TYPE_FILE})
 	}
 	for _, kind := range []v1.TabType{v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_TERMINAL, v1.TabType_TAB_TYPE_BROWSER, v1.TabType_TAB_TYPE_USAGE} {

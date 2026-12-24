@@ -118,7 +118,7 @@ export async function startAgedIndex({ upstream, cutoffMs, allowed }) {
       resolve(Number(line))
     })
     child.once('error', reject)
-    exited.then(code => reject(new Error(`The aged crate index stopped before it served cargo (exit ${code}).`)))
+    void exited.then(code => reject(new Error(`The aged crate index stopped before it served cargo (exit ${code}).`)))
   })
   if (!Number.isSafeInteger(port) || port <= 0) {
     await stop()

@@ -164,13 +164,11 @@ func TestSpanTrackerRegistry_GetOrCreateConcurrentSameKind(t *testing.T) {
 	var done sync.WaitGroup
 	var first atomic.Pointer[SpanTracker]
 	for range goroutines {
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			start.Wait() // all goroutines hot before the gate opens
 			got := r.getOrCreate("agent-race", spanTrackerRoot)
 			first.CompareAndSwap(nil, got)
-		}()
+		})
 	}
 	start.Done() // release the gate
 	done.Wait()
@@ -214,25 +212,21 @@ func TestSpanTrackerRegistry_GetOrCreateVsDeleteRace(t *testing.T) {
 	for i := range ids {
 		id := fmt.Sprintf("agent-%d", i)
 		// getOrCreate worker (reads byID + kindByID).
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			start.Wait()
 			for range itersPerID {
 				// A kind conflict here would be a real bug — the id is only ever
 				// registered as root. The point is to not race the delete.
 				r.getOrCreate(id, spanTrackerRoot)
 			}
-		}()
+		})
 		// delete worker (writes byID + kindByID).
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			start.Wait()
 			for range itersPerID {
 				r.delete(id)
 			}
-		}()
+		})
 	}
 	start.Done()
 	done.Wait()

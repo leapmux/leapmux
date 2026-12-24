@@ -482,8 +482,7 @@ func (h *IdPHandler) consumeOAuthState(w http.ResponseWriter, r *http.Request, p
 		// strings. Map MaxBytesError to 413 Request Entity Too Large.
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxOAuthCallbackFormBytes))
 		if err != nil {
-			var maxBytesErr *http.MaxBytesError
-			if errors.As(err, &maxBytesErr) {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				http.Error(w, "OAuth callback form too large", http.StatusRequestEntityTooLarge)
 				return "", nil, nil, false
 			}

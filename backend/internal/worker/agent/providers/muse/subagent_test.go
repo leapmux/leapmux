@@ -884,7 +884,7 @@ func TestChildInputJoinsMultipleTextAttachmentsInOrder(t *testing.T) {
 	assert.True(t, strings.HasPrefix(body, "Inspect both files"))
 	firstIdx := strings.Index(body, "first.txt")
 	secondIdx := strings.Index(body, "second.txt")
-	require.Greater(t, firstIdx, 0)
+	require.Positive(t, firstIdx)
 	require.Greater(t, secondIdx, firstIdx)
 	assert.Contains(t, body, "alpha")
 	assert.Contains(t, body, "beta")

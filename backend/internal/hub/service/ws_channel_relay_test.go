@@ -153,7 +153,7 @@ func TestWSReadLimit_AcceptsLargeChunk(t *testing.T) {
 	select {
 	case got := <-received:
 		assert.Equal(t, msg.GetChannelId(), got.GetChannelId())
-		assert.Equal(t, len(msg.GetCiphertext()), len(got.GetCiphertext()))
+		assert.Len(t, got.GetCiphertext(), len(msg.GetCiphertext()))
 	case rerr := <-readErr:
 		t.Fatalf("server read failed: %v", rerr)
 	}

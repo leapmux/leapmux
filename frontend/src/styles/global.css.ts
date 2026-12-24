@@ -1008,7 +1008,7 @@ globalStyle('blockquote', {
 // Enable native width/height: auto transitions (progressive enhancement).
 globalStyle(':root', {
   interpolateSize: 'allow-keywords',
-} as any)
+})
 
 // Extend Oat button transitions to include color, border-color, and width.
 globalStyle('button, [role="button"]', {

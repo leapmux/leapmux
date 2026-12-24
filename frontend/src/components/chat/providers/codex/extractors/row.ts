@@ -756,7 +756,7 @@ export const CODEX_TOOL_READERS: ToolCallSpecReaderTable<CodexToolFacts> = {
  *
  * Generic over the kind, so the kind and its specification stay one correlated
  * pair. That is what removes the assertion the old `switch` needed at every branch,
- * and the assertion ban in `eslint.config.ts` refuses exactly that assertion.
+ * and `chat-pipeline/no-forbidden-assertion` refuses exactly that assertion.
  */
 export function codexSpecFor<K extends ToolKind>(facts: CodexToolFacts, kind: K): { [P in K]: ToolCallSpecVariant<P> }[K] {
   return readToolCallSpec(CODEX_TOOL_READERS, kind, facts)

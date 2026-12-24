@@ -72,7 +72,7 @@ function toolSpanRow(
   const ownResult = anthropicBlock(payload, 'tool_result', explicitId)
   if (!use && !ownResult)
     return null
-  const callId = String(use?.id ?? ownResult?.tool_use_id ?? '')
+  const callId = pickString(use, 'id') || pickString(ownResult, 'tool_use_id')
   if (!callId)
     return null
   const requestPayload = matchingSessionPayload(payload, span.request?.parentObject)
@@ -82,7 +82,7 @@ function toolSpanRow(
   const resultPayload = ownResult
     ? payload
     : undefined
-  const toolName = String(use?.name ?? requestUse?.name ?? input.spanType ?? '')
+  const toolName = pickString(use, 'name') || pickString(requestUse, 'name') || input.spanType || ''
   const nativeInput = use?.input ?? requestUse?.input
   const args = isObject(nativeInput)
     ? nativeInput

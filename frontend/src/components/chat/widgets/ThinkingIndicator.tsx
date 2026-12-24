@@ -205,7 +205,7 @@ function pickAndCacheVerb(id: string | undefined): string {
 }
 
 export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
-  // eslint-disable-next-line solid/reactivity -- intentional setup-time read; the effect below tracks reactive updates.
+  // oxlint-disable-next-line solid/reactivity -- intentional setup-time read; the effect below tracks reactive updates.
   const initialId = props.id
   const snapshot = initialId !== undefined
     ? indicatorCache.get(initialId)
@@ -261,10 +261,10 @@ export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
   //
   // Reading props.visible here at setup time is intentional: we want
   // the value as of mount, not a reactive subscription (the effect
-  // below tracks subsequent changes). The eslint rule is conservative
+  // below tracks subsequent changes). The lint rule is conservative
   // about prop reads outside tracked scopes — this case is one of the
   // legitimate exceptions it documents.
-  // eslint-disable-next-line solid/reactivity
+  // oxlint-disable-next-line solid/reactivity
   const initiallyVisible = !!props.visible
   const [expanded, setExpanded] = createSignal(initiallyVisible)
   const [present, setPresent] = createSignal(initiallyVisible)
@@ -561,6 +561,7 @@ export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
           popoverRef={(el) => { bgTasksPopoverEl = el }}
           trigger={triggerProps => (
             <button
+              type="button"
               class={styles.countChip}
               data-testid="thinking-bg-tasks-chip"
               {...triggerProps}
@@ -597,6 +598,7 @@ export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
           popoverRef={(el) => { todosPopoverEl = el }}
           trigger={triggerProps => (
             <button
+              type="button"
               class={styles.countChip}
               data-testid="thinking-todos-chip"
               {...triggerProps}

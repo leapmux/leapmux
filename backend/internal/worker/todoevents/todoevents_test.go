@@ -7,14 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 // --- ApplyPatch / MergeDetail ----------------------------------------
 
 func TestApplyPatch_OverlaysProvidedFields(t *testing.T) {
 	base := Item{ID: "1", Content: "Run tests", ActiveForm: "Running tests", Status: StatusPending}
-	got := ApplyPatch(base, Patch{Status: ptrconv.Ptr(StatusInProgress)})
+	got := ApplyPatch(base, Patch{Status: new(StatusInProgress)})
 	assert.Equal(t, StatusInProgress, got.Status)
 	// Untouched fields preserved.
 	assert.Equal(t, "Run tests", got.Content)
@@ -23,7 +22,7 @@ func TestApplyPatch_OverlaysProvidedFields(t *testing.T) {
 
 func TestApplyPatch_NilFieldsPreserveBase(t *testing.T) {
 	base := Item{ID: "1", Content: "x", ActiveForm: "Doing x"}
-	got := ApplyPatch(base, Patch{Status: ptrconv.Ptr(StatusCompleted)})
+	got := ApplyPatch(base, Patch{Status: new(StatusCompleted)})
 	assert.Equal(t, "Doing x", got.ActiveForm)
 	assert.Equal(t, "x", got.Content)
 }
@@ -161,8 +160,8 @@ func TestMergeAndSnapshotCarryTheirRowsApart(t *testing.T) {
 // keeps both halves. Re-adding a variant before KindDetail shifts these two
 // ordinals, and this test fails.
 func TestEventKind_HasNoVariantWithoutAProducer(t *testing.T) {
-	assert.Equal(t, EventKind(3), KindDetail)
-	assert.Equal(t, EventKind(4), KindMerge)
+	assert.Equal(t, KindDetail, EventKind(3))
+	assert.Equal(t, KindMerge, EventKind(4))
 }
 
 // --- SnapshotToProto -------------------------------------------------

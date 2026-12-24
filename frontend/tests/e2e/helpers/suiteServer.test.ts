@@ -96,7 +96,7 @@ describe('startSuiteServer', () => {
       raw = readFileSync(recorded, 'utf8')
     }
     catch (error) {
-      throw new AggregateError([error, startFailure], 'the recording fake hub left no record')
+      throw new AggregateError([error, startFailure], 'the recording fake hub left no record', { cause: error })
     }
     const record = JSON.parse(raw) as FakeRunRecord
 

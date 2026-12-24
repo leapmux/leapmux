@@ -694,8 +694,8 @@ func joinSkillRootSuffix(base string, reversed []string) string {
 	}
 	parts := make([]string, 0, 1+len(reversed))
 	parts = append(parts, base)
-	for i := len(reversed) - 1; i >= 0; i-- {
-		parts = append(parts, reversed[i])
+	for _, r := range slices.Backward(reversed) {
+		parts = append(parts, r)
 	}
 	return filepath.Join(parts...)
 }
@@ -1972,7 +1972,7 @@ func (e *PruneError) Paths() []string {
 }
 
 func (e *PruneError) add(path string, err error) {
-	if cause, ok := err.(*os.PathError); ok {
+	if cause, ok := err.(*os.PathError); ok { //nolint:errorlint // Removes the path of this level only, and keeps the text of a wrapper.
 		err = cause.Err
 	}
 	e.failures = append(e.failures, &os.PathError{Op: "remove", Path: path, Err: err})
@@ -2014,7 +2014,7 @@ func createdSkillDirectory() ChangedFile { return ChangedFile{rel: ".", director
 
 func makeSkillParents(root *os.Root, dir string, changes *[]ChangedFile) error {
 	current := ""
-	for _, part := range strings.Split(filepath.ToSlash(dir), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(dir), "/") {
 		current = filepath.Join(current, part)
 		if info, err := root.Lstat(current); err == nil {
 			if !info.IsDir() {

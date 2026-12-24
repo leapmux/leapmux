@@ -258,8 +258,7 @@ func browserRefusalWithReason(code codes.Code, reason leapmuxv1.RpcErrorReason, 
 // *browser.*Error session errors, context cancellation/deadlines, and internal
 // failures through one path.
 func sendBrowserError(sender channel.ResponseWriter, err error) {
-	var status *rpcStatusError
-	if errors.As(err, &status) {
+	if status, ok := errors.AsType[*rpcStatusError](err); ok {
 		domain := status.domain
 		if domain == leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED {
 			domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER

@@ -75,7 +75,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 
 		// First page: the two newest by (created_at DESC, id DESC), owners
 		// carried by the LEFT JOIN (proving the per-user fanout is gone).
-		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{PageParams: store.PageParams{Limit: 2}})
+		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.Equal(t, t3, page.Rows[0].ID)
@@ -86,7 +86,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 
 		// Second page: the remaining row, then clean termination -- no
 		// HasMore, no dangling cursor.
-		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{PageParams: store.PageParams{Cursor: page.NextCursor, Limit: 2}})
+		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{Cursor: page.NextCursor, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, t1, page.Rows[0].ID)
@@ -101,7 +101,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		seedAPITokenForList(t, st, user.ID, oauthapp.ControlCLIClientID, "a")
 		seedAPITokenForList(t, st, user.ID, oauthapp.ServiceAccountClientID, "b")
 
-		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{ClientID: oauthapp.ControlCLIClientID, PageParams: store.PageParams{Limit: 10}})
+		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{ClientID: oauthapp.ControlCLIClientID, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, oauthapp.ControlCLIClientID, page.Rows[0].ClientID)
@@ -125,14 +125,14 @@ func (s *Suite) testTokenListing(t *testing.T) {
 			pinTokenCreatedAt(t, st, store.EntityAPITokens, tok, base.Add(time.Duration(i+1)*time.Second))
 		}
 
-		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{ClientID: oauthapp.ControlCLIClientID, PageParams: store.PageParams{Limit: 2}})
+		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{ClientID: oauthapp.ControlCLIClientID, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.Equal(t, c3, page.Rows[0].ID)
 		assert.Equal(t, c2, page.Rows[1].ID)
 		require.True(t, page.HasMore())
 
-		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{ClientID: oauthapp.ControlCLIClientID, PageParams: store.PageParams{Cursor: page.NextCursor, Limit: 2}})
+		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{ClientID: oauthapp.ControlCLIClientID, Cursor: page.NextCursor, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, c1, page.Rows[0].ID)
@@ -155,7 +155,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		// The UserID filter dispatches to the ByUser query twin; bob's token is
 		// newer than a2 and must not leak into alice's pages, even across the
 		// cursor boundary.
-		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{UserID: &alice.ID, PageParams: store.PageParams{Limit: 2}})
+		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{UserID: &alice.ID, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.Equal(t, a3, page.Rows[0].ID)
@@ -163,7 +163,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		assert.Equal(t, "byuser-alice", page.Rows[0].OwnerUsername)
 		require.True(t, page.HasMore())
 
-		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{UserID: &alice.ID, PageParams: store.PageParams{Cursor: page.NextCursor, Limit: 2}})
+		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{UserID: &alice.ID, Cursor: page.NextCursor, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, a1, page.Rows[0].ID)
@@ -179,7 +179,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		_ = seedDelegationTokenForList(t, st, bob.ID, ws)
 		d3 := seedDelegationTokenForList(t, st, alice.ID, ws)
 
-		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{UserID: &alice.ID, PageParams: store.PageParams{Limit: 10}})
+		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{UserID: &alice.ID, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2, "only alice's delegation tokens must be listed")
 		ids := []string{page.Rows[0].ID, page.Rows[1].ID}
@@ -200,7 +200,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		// empty username -- the presentation layer decides the placeholder.
 		require.NoError(t, st.Users().Delete(ctx, dead.ID))
 
-		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{Limit: 10})
 		require.NoError(t, err)
 		var found bool
 		for _, r := range page.Rows {
@@ -221,7 +221,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		d1 := seedDelegationTokenForList(t, st, alice.ID, ws)
 		d2 := seedDelegationTokenForList(t, st, bob.ID, ws)
 
-		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{Limit: 10})
 		require.NoError(t, err)
 		owners := map[string]string{}
 		for _, r := range page.Rows {
@@ -249,7 +249,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		// placeholder).
 		require.NoError(t, st.Users().Delete(ctx, bob.ID))
 
-		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{PageParams: store.PageParams{Limit: 2}})
+		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.Equal(t, d3, page.Rows[0].ID)
@@ -261,7 +261,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		assert.Empty(t, page.Rows[1].OwnerUsername)
 		require.True(t, page.HasMore())
 
-		page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{PageParams: store.PageParams{Cursor: page.NextCursor, Limit: 2}})
+		page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{Cursor: page.NextCursor, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, d1, page.Rows[0].ID)
@@ -286,7 +286,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		require.EqualValues(t, 1, n)
 
 		// (a) The default listing stays live-only: the revoked row vanishes.
-		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{Limit: 10})
 		require.NoError(t, err)
 		liveIDs := make([]string, 0, len(page.Rows))
 		for _, r := range page.Rows {
@@ -297,7 +297,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 
 		// (b) IncludeRevoked surfaces the revoked row with its RevokedAt set and
 		// the owner username still riding the JOIN.
-		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{IncludeRevoked: true, PageParams: store.PageParams{Limit: 10}})
+		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{IncludeRevoked: true, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 3)
 		byID := map[string]store.APITokenWithOwner{}
@@ -312,7 +312,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 
 		// (c) IncludeRevoked composes with the UserID filter: only alice's rows,
 		// revoked one included.
-		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{UserID: &alice.ID, IncludeRevoked: true, PageParams: store.PageParams{Limit: 10}})
+		page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{UserID: &alice.ID, IncludeRevoked: true, Limit: 10})
 		require.NoError(t, err)
 		userIDs := make([]string, 0, len(page.Rows))
 		for _, r := range page.Rows {
@@ -327,7 +327,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		cursor := ""
 		for i := 0; ; i++ {
 			require.Less(t, i, 10, "cursor walk did not terminate")
-			page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{IncludeRevoked: true, PageParams: store.PageParams{Cursor: cursor, Limit: 1}})
+			page, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{IncludeRevoked: true, Cursor: cursor, Limit: 1})
 			require.NoError(t, err)
 			for _, r := range page.Rows {
 				visited = append(visited, r.ID)
@@ -359,7 +359,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		require.EqualValues(t, 1, n)
 
 		// (a) The default listing stays live-only: the revoked row vanishes.
-		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{Limit: 10})
 		require.NoError(t, err)
 		liveIDs := make([]string, 0, len(page.Rows))
 		for _, r := range page.Rows {
@@ -370,7 +370,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 
 		// (b) IncludeRevoked surfaces the revoked row with its RevokedAt set and
 		// the owner username still riding the JOIN.
-		page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{IncludeRevoked: true, PageParams: store.PageParams{Limit: 10}})
+		page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{IncludeRevoked: true, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 3)
 		byID := map[string]store.DelegationTokenWithOwner{}
@@ -385,7 +385,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 
 		// (c) IncludeRevoked composes with the UserID filter: only alice's rows,
 		// revoked one included.
-		page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{UserID: &alice.ID, IncludeRevoked: true, PageParams: store.PageParams{Limit: 10}})
+		page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{UserID: &alice.ID, IncludeRevoked: true, Limit: 10})
 		require.NoError(t, err)
 		userIDs := make([]string, 0, len(page.Rows))
 		for _, r := range page.Rows {
@@ -400,7 +400,7 @@ func (s *Suite) testTokenListing(t *testing.T) {
 		cursor := ""
 		for i := 0; ; i++ {
 			require.Less(t, i, 10, "cursor walk did not terminate")
-			page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{IncludeRevoked: true, PageParams: store.PageParams{Cursor: cursor, Limit: 1}})
+			page, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{IncludeRevoked: true, Cursor: cursor, Limit: 1})
 			require.NoError(t, err)
 			for _, r := range page.Rows {
 				visited = append(visited, r.ID)

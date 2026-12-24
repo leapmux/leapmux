@@ -21,7 +21,7 @@ export const LogOutDialogHost: Component = () => {
     const current: OpenQuestion = {
       question,
       settle: (answer) => {
-        // eslint-disable-next-line ts/no-use-before-define -- the listener and this function need each other
+        // oxlint-disable-next-line no-use-before-define -- the listener and this function need each other
         signal.removeEventListener('abort', cancel)
         if (untrack(open) === current)
           setOpen(null)

@@ -236,7 +236,7 @@ func (c *sqliteConn) runTransaction(ctx context.Context, adminMembershipLocked b
 		return nil
 	}
 	result := sqlutil.WithTransactionCancellation(ctx, commitErr)
-	if commitErr == sql.ErrTxDone && ctx.Err() != nil {
+	if errors.Is(commitErr, sql.ErrTxDone) && ctx.Err() != nil {
 		return result
 	}
 	return store.TransactionCommitResult(result)

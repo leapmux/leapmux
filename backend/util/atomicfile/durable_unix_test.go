@@ -17,8 +17,8 @@ import (
 func recordedFlushes(rec *recordingOps) []string {
 	var flushes []string
 	for _, c := range rec.calls {
-		if strings.HasPrefix(c, "syncDir:") {
-			flushes = append(flushes, strings.TrimPrefix(c, "syncDir:"))
+		if after, ok := strings.CutPrefix(c, "syncDir:"); ok {
+			flushes = append(flushes, after)
 		}
 	}
 	return flushes

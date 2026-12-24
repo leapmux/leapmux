@@ -596,7 +596,7 @@ func (s *Suite) testTokenRevocation(t *testing.T) {
 		require.Len(t, events, 2)
 		ev := events[1].Event
 		assert.Equal(t, store.RevocationEventKindUserTokens, ev.Kind)
-		assert.Greater(t, ev.UserAuthGeneration, int64(0))
+		assert.Positive(t, ev.UserAuthGeneration)
 		assert.Equal(t, user.ID, ev.SubjectID)
 		assert.Equal(t, user.ID, ev.UserID)
 
@@ -758,7 +758,7 @@ func (s *Suite) testTokenRevocation(t *testing.T) {
 		require.Len(t, events, 2)
 		ev := events[1].Event
 		assert.Equal(t, store.RevocationEventKindUserTokens, ev.Kind)
-		assert.Greater(t, ev.UserAuthGeneration, int64(0))
+		assert.Positive(t, ev.UserAuthGeneration)
 		assert.Equal(t, userID, ev.SubjectID)
 		assert.Equal(t, userID, ev.UserID)
 

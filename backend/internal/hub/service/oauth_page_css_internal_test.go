@@ -3,7 +3,6 @@ package service
 import (
 	"os"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -78,8 +77,8 @@ func TestPageCssReadsOnlyGeneratedPaletteTokens(t *testing.T) {
 				"add the token to contracts/theme-default.json oauthPage.tokens or contracts/design-tokens.json", token)
 	}
 	// Both generated halves must be spliced in, not merely present in the binary.
-	assert.True(t, strings.Contains(pageCSS, contracts.OAuthPagePaletteCSS),
+	assert.Contains(t, pageCSS, contracts.OAuthPagePaletteCSS,
 		"pageCSS lost the generated palette splice")
-	assert.True(t, strings.Contains(pageCSS, contracts.OAuthPageDesignTokensCSS),
+	assert.Contains(t, pageCSS, contracts.OAuthPageDesignTokensCSS,
 		"pageCSS lost the generated design-tokens splice")
 }

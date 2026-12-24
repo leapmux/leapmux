@@ -247,6 +247,7 @@ function textsOf(node) {
 export function isTitleCase(label) {
   const words = normalize(label).split(' ').filter(word => /[a-z]|\$\{\}/i.test(word))
   return words.every((word, index) => {
+    // oxlint-disable-next-line no-template-curly-in-string -- `${}` stands for a hole of the label
     if (word.includes('${}'))
       return true
     const bare = word.replace(/^[^a-z]+/i, '')

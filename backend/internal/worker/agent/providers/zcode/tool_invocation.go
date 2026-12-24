@@ -93,14 +93,14 @@ func (a *Agent) resolveZCodeInvocationLocked(owner *zcodeTurnState, callID, mess
 		calls = make(map[string]*zcodeToolInvocation)
 		owner.invocationsByNativeID[callID] = calls
 	}
-	identity := ""
+	var identity strings.Builder
 	for _, part := range []string{a.sessionID, messageID, callID} {
-		identity += strconv.Itoa(len(part)) + ":" + part
+		identity.WriteString(strconv.Itoa(len(part)) + ":" + part)
 	}
 	if messageID == "" {
-		identity += fmt.Sprintf(":%d:%d", owner.generation, a.nextToolOrder)
+		fmt.Fprintf(&identity, ":%d:%d", owner.generation, a.nextToolOrder)
 	}
-	spanID := "zcode-tool:" + base64.RawURLEncoding.EncodeToString([]byte(identity))
+	spanID := "zcode-tool:" + base64.RawURLEncoding.EncodeToString([]byte(identity.String()))
 	invocation := &zcodeToolInvocation{spanID: spanID, nativeCallID: callID, messageID: messageID, sessionID: a.sessionID, owner: owner, order: a.nextToolOrder}
 	a.nextToolOrder++
 	calls[messageID] = invocation

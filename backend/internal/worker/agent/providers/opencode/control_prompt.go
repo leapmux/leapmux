@@ -6,8 +6,6 @@ import (
 	"math"
 	"strings"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
@@ -314,7 +312,7 @@ func openCodeQuestionPrompt(form openCodePromptForm) *leapmuxv1.ControlPrompt {
 			Options:           openCodeQuestionOptions(field.members["options"]),
 			MultiSelect:       field.fieldType == contracts.OpenCodeNativeFormFieldTypeMultiselect,
 			AllowEmpty:        !providerkit.RawBool(field.members["required"]),
-			AllowCustomText:   proto.Bool(providerkit.RawBool(field.members["custom"])),
+			AllowCustomText:   new(providerkit.RawBool(field.members["custom"])),
 			MinimumSelections: openCodeSelectionCount(field.members["minItems"], math.Ceil),
 			MaximumSelections: openCodeSelectionCount(field.members["maxItems"], math.Floor),
 		})

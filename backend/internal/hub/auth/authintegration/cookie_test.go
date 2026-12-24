@@ -38,7 +38,7 @@ func TestClearSessionCookie(t *testing.T) {
 
 	assert.Equal(t, auth.CookieName, c.Name)
 	assert.Empty(t, c.Value)
-	assert.True(t, c.MaxAge < 0)
+	assert.Negative(t, c.MaxAge)
 	assert.True(t, c.HttpOnly)
 }
 

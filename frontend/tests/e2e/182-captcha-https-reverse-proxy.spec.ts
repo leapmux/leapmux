@@ -19,7 +19,6 @@ import { loginViaUI } from './helpers/ui'
  * the unit tests still passed.
  */
 const test = base.extend<{ server: DevServerHandle, tlsProxy: TlsProxyHandle }>({
-  // eslint-disable-next-line no-empty-pattern
   server: async ({}, use) => withAdminConfiguredDevServer('leapmux-e2e-captcha-https-proxy', async (cfg) => {
     await setHubSetting(cfg, 'secure_cookies', 'true')
   }, use),

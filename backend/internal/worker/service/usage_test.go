@@ -259,8 +259,8 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 		PlanTier:     "max_5x",
 	})
 	sink.SetTurnState(agent.TurnState{Active: true}, 1)
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyContextUsage: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyContextUsage: map[string]any{
 			contracts.ContextUsageFieldUsagePercent: 54.0,
 		},
 	})
@@ -429,8 +429,8 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 
 	// Emit providerkit.ContextUsageMap-style payload (component tokens + context_window,
 	// without context_tokens or usage_percent). Total = 50,000 / 200,000 = 25%.
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyContextUsage: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyContextUsage: map[string]any{
 			contracts.ContextUsageFieldInputTokens:              10_000,
 			contracts.ContextUsageFieldCacheReadInputTokens:     30_000,
 			contracts.ContextUsageFieldCacheCreationInputTokens: 5_000,
@@ -448,7 +448,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Equal(t, int64(200_000), tabs[0].GetContextWindow())
 
 	// Zero or missing window preserves raw ContextTokens with ContextPercent == nil (no false 0%).
-	reading, ok := readContextUsage(t, nil, map[string]interface{}{
+	reading, ok := readContextUsage(t, nil, map[string]any{
 		contracts.ContextUsageFieldInputTokens:   10_000,
 		contracts.ContextUsageFieldContextWindow: 0,
 	})
@@ -458,7 +458,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Zero(t, reading.ContextWindow)
 
 	// Missing component tokens with only context_window leaves ContextPercent nil while preserving ContextWindow.
-	reading, ok = readContextUsage(t, nil, map[string]interface{}{
+	reading, ok = readContextUsage(t, nil, map[string]any{
 		contracts.ContextUsageFieldContextWindow: 200_000,
 	})
 	assert.True(t, ok)
@@ -467,7 +467,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Equal(t, int64(200_000), reading.ContextWindow)
 
 	// Negative component token values clamp to zero while positive fields still sum cleanly.
-	reading, ok = readContextUsage(t, nil, map[string]interface{}{
+	reading, ok = readContextUsage(t, nil, map[string]any{
 		contracts.ContextUsageFieldInputTokens:   -500,
 		contracts.ContextUsageFieldOutputTokens:  20_000,
 		contracts.ContextUsageFieldContextWindow: 200_000,
@@ -478,7 +478,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 	assert.Equal(t, int64(20_000), reading.ContextTokens)
 
 	// Authoritative context_tokens takes precedence over component tokens when both are present.
-	reading, ok = readContextUsage(t, nil, map[string]interface{}{
+	reading, ok = readContextUsage(t, nil, map[string]any{
 		contracts.ContextUsageFieldContextTokens: 80_000,
 		contracts.ContextUsageFieldInputTokens:   10_000,
 		contracts.ContextUsageFieldContextWindow: 200_000,
@@ -490,7 +490,7 @@ func TestBroadcastSessionInfo_ComponentTokenContextUsageUpdatesLiveTracker(t *te
 }
 
 // readContextUsage reads values as the sink caches them: as JSON.
-func readContextUsage(t *testing.T, autoCompact, contextUsage map[string]interface{}) (usage.ContextUsageReading, bool) {
+func readContextUsage(t *testing.T, autoCompact, contextUsage map[string]any) (usage.ContextUsageReading, bool) {
 	t.Helper()
 	encodedUsage, err := json.Marshal(contextUsage)
 	require.NoError(t, err)
@@ -504,30 +504,30 @@ func readContextUsage(t *testing.T, autoCompact, contextUsage map[string]interfa
 
 func TestExtractContextUsage_AutomaticCompaction(t *testing.T) {
 	t.Parallel()
-	tokens := map[string]interface{}{
+	tokens := map[string]any{
 		contracts.ContextUsageFieldInputTokens:   183_500,
 		contracts.ContextUsageFieldContextWindow: 1_000_000,
 	}
 	for _, tc := range []struct {
 		name         string
-		autoCompact  map[string]interface{}
-		contextUsage map[string]interface{}
+		autoCompact  map[string]any
+		contextUsage map[string]any
 		percent      float64
 		window       int64
 	}{
-		{"measures against the threshold", map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000}, tokens, 50, 400_000},
-		{"measures against the window when automatic compaction is off", map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000}, tokens, 45.875, 400_000},
-		{"falls back to the window of the reading for an unknown state", map[string]interface{}{}, tokens, 18.35, 1_000_000},
-		{"ignores values that are not positive", map[string]interface{}{contracts.AutoCompactFieldWindow: 0, contracts.AutoCompactFieldThreshold: -1}, tokens, 18.35, 1_000_000},
+		{"measures against the threshold", map[string]any{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000}, tokens, 50, 400_000},
+		{"measures against the window when automatic compaction is off", map[string]any{contracts.AutoCompactFieldWindow: 400_000}, tokens, 45.875, 400_000},
+		{"falls back to the window of the reading for an unknown state", map[string]any{}, tokens, 18.35, 1_000_000},
+		{"ignores values that are not positive", map[string]any{contracts.AutoCompactFieldWindow: 0, contracts.AutoCompactFieldThreshold: -1}, tokens, 18.35, 1_000_000},
 		{
 			"prefers the threshold to a reported percentage",
-			map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000},
-			map[string]interface{}{contracts.ContextUsageFieldInputTokens: 183_500, contracts.ContextUsageFieldUsagePercent: 12}, 50, 400_000,
+			map[string]any{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000},
+			map[string]any{contracts.ContextUsageFieldInputTokens: 183_500, contracts.ContextUsageFieldUsagePercent: 12}, 50, 400_000,
 		},
 		{
 			"keeps a reported percentage without a token count",
-			map[string]interface{}{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000},
-			map[string]interface{}{contracts.ContextUsageFieldUsagePercent: 12}, 12, 400_000,
+			map[string]any{contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000},
+			map[string]any{contracts.ContextUsageFieldUsagePercent: 12}, 12, 400_000,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -558,11 +558,11 @@ func TestBroadcastSessionInfo_AutoCompactUpdatesTheLastReading(t *testing.T) {
 		require.Len(t, tabs, 1)
 		return tabs[0].GetContextPercent()
 	}
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyContextUsage: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: map[string]any{
 		contracts.ContextUsageFieldInputTokens: 183_500, contracts.ContextUsageFieldContextWindow: 1_000_000,
 	}})
 	assert.InDelta(t, 18.35, percent(), 1e-6)
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyAutoCompact: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyAutoCompact: map[string]any{
 		contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000,
 	}})
 	assert.InDelta(t, 50, percent(), 1e-6)

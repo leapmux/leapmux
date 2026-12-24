@@ -168,10 +168,10 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   })
   const parentDropId = createEligibleParentDropId(rawParentDropId, dragSourceWorkspaceId, reparentEligibility)
 
-  // eslint-disable-next-line solid/reactivity -- sectionDrag is a context value passed once, never changes
+  // oxlint-disable-next-line solid/reactivity -- sectionDrag is a context value passed once, never changes
   const { addExternalDragHandler, addExternalDragStartHandler, addExternalDragOverHandler, addExternalOverlayRenderer } = props.sectionDrag
 
-  /* eslint-disable solid/reactivity -- handler callbacks are stable, invoked by SectionDragProvider events */
+  /* oxlint-disable solid/reactivity -- handler callbacks are stable, invoked by SectionDragProvider events */
 
   // Register tab drag start handler.
   const disposeStartHandler = addExternalDragStartHandler(({ draggable }) => {
@@ -322,7 +322,7 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   })
 
   // Register tab drag overlay renderer.
-  const disposeOverlayRenderer = addExternalOverlayRenderer((draggable: any) => {
+  const disposeOverlayRenderer = addExternalOverlayRenderer((draggable) => {
     if (!draggable)
       return null
     const id = String(draggable.id)
@@ -335,7 +335,7 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return renderSidebarTabOverlay(String(draggable.data?.title || 'Tab'))
     return props.renderDragOverlay(id)
   })
-  /* eslint-enable solid/reactivity */
+  /* oxlint-enable solid/reactivity */
 
   onCleanup(() => {
     disposeStartHandler()

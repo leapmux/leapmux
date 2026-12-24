@@ -894,7 +894,7 @@ describe('attachTerminalIme', () => {
     const before = h.sent.length
     composition(h.textarea, 'compositionstart', '')
     composition(h.textarea, 'compositionend', '안')
-    expect(h.sent.length).toBe(before)
+    expect(h.sent).toHaveLength(before)
 
     // dispose() must be safe to call twice -- the instance teardown in
     // ~/lib/terminal calls it, and so does the afterEach here.

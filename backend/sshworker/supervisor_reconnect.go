@@ -353,8 +353,7 @@ func applyErrorStatusLocked(h *managedHost, err error) *leapmuxv1.SshHostStatus 
 	st.HostKey = nil
 	st.NextRetryAtMs = 0
 	st.Generation = h.generation
-	var sshErr *SshError
-	if errors.As(err, &sshErr) {
+	if sshErr, ok := errors.AsType[*SshError](err); ok {
 		st.HostKey = sshHostKeyInfo(sshErr.HostKeyType, sshErr.HostKeyFingerprint, sshErr.HostKeyKnownHostsEntry)
 	}
 	h.status = st

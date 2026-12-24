@@ -86,8 +86,8 @@ func TestStartEphemeralSshHub_LifecycleBridgeDialAndLogLevelRestoration(t *testi
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(bridgeErr), "BridgeDial must not carry peer.IsLocalIPC")
 
 	var sockDir string
-	if strings.HasPrefix(ephem.Client.HubURL, "unix:") {
-		sockDir = filepath.Dir(strings.TrimPrefix(ephem.Client.HubURL, "unix:"))
+	if after, ok := strings.CutPrefix(ephem.Client.HubURL, "unix:"); ok {
+		sockDir = filepath.Dir(after)
 	}
 
 	// CloseWithBridge enforces strict order: Hub stops -> bridgeCleanup runs -> TmpDir removed.

@@ -375,9 +375,9 @@ func TestFactory_ConcurrentSpawnsRefcountCorrectly(t *testing.T) {
 		Delegation: lifecycle,
 	}
 
-	var spawned int32
+	var spawned atomic.Int32
 	var cleanups []func()
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		envs, cleanup, err := f.AgentSpawning(service.AgentSpawnInfo{
 			UserID:   userid.MustNew("user-1"),
 			WorkerID: "worker-A",
@@ -385,7 +385,7 @@ func TestFactory_ConcurrentSpawnsRefcountCorrectly(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.NotEmpty(t, envs)
-		atomic.AddInt32(&spawned, 1)
+		spawned.Add(1)
 		cleanups = append(cleanups, cleanup)
 	}
 

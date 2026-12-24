@@ -820,10 +820,10 @@ describe('emitters', () => {
     // Use `allow`, because `expect(dead_code)` would warn on macOS.
     const d = readContract('desktop')
     const rs = emitRsDesktop(d)
-    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_MENU_SHOW_ABOUT: &str = "menu:show-about"')
-    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_MENU_SHOW_PREFERENCES: &str = "menu:show-preferences"')
-    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_MENU_SHOW_DEVELOPER_TOOLS: &str = "menu:show-developer-tools"')
-    expect(rs).not.toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_BROWSER_AUTH_RESULT')
+    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_ABOUT: &str = "menu:show-about"')
+    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_PREFERENCES: &str = "menu:show-preferences"')
+    expect(rs).toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_MENU_SHOW_DEVELOPER_TOOLS: &str = "menu:show-developer-tools"')
+    expect(rs).not.toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_BROWSER_AUTH_RESULT')
   })
 
   it('emits durations as const expressions, not runtime values', () => {
@@ -847,8 +847,8 @@ describe('emitters', () => {
 
   it('quotes strings as Go and TS both accept', () => {
     expect(emitGoHeaders(HEADERS)).toContain('"Leapmux-Elevation-Required"')
-    // The TypeScript emitter uses JSON.stringify. It produces the double quotes
-    // that the ESLint rules require for generated string literals.
+    // The TypeScript emitter uses JSON.stringify, which writes double quotes. The lint ignores
+    // the generated files.
     expect(emitTsHeaders(HEADERS)).toContain('"Leapmux-Elevation-Required"')
   })
 
@@ -907,9 +907,9 @@ describe('emitters', () => {
 
   it('emits the chat history limits for Go and TypeScript', () => {
     const go = emitGoChatHistory(CHAT_HISTORY)
-    expect(go).toMatch(/^\s*MessagePageLimit += 50$/mu)
-    expect(go).toMatch(/^\s*CatchUpGapLimit += 100$/mu)
-    expect(go).toMatch(/^\s*RetainedMessageLimit += 1200$/mu)
+    expect(go).toMatch(/^[ \t]*MessagePageLimit += 50$/mu)
+    expect(go).toMatch(/^[ \t]*CatchUpGapLimit += 100$/mu)
+    expect(go).toMatch(/^[ \t]*RetainedMessageLimit += 1200$/mu)
     const ts = emitTsChatHistory(CHAT_HISTORY)
     expect(ts).toContain('MESSAGE_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('CATCH_UP_GAP_LIMIT = 100n')
@@ -4635,7 +4635,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     const d = readContract('desktop')
     const rs = emitRsDesktop(d)
     expect(rs).toContain('pub const EVENT_APP_CONFIRM_QUIT: &str = "app:confirm-quit";')
-    expect(rs).not.toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\npub const EVENT_APP_CONFIRM_QUIT')
+    expect(rs).not.toContain('#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\npub const EVENT_APP_CONFIRM_QUIT')
     expect(emitTsDesktop(d)).toContain('export const TAURI_EVENT_APP_CONFIRM_QUIT = "app:confirm-quit" as const')
   })
 

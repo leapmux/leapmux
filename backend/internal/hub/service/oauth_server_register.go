@@ -333,8 +333,7 @@ func (h *OAuthServerHandler) buildRegistration(
 	}, source, owner)
 	if err != nil {
 		code := "invalid_client_metadata"
-		var regErr *registrationError
-		if errors.As(err, &regErr) {
+		if regErr, ok := errors.AsType[*registrationError](err); ok {
 			code = regErr.code
 		}
 		body := oauthErrorBody(code, err.Error())
@@ -535,8 +534,7 @@ func assertAppOwner(app *store.OAuthClient, user *auth.UserInfo) bool {
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, limit int64, into any) (int, error) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	if err := decoder.Decode(into); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return http.StatusRequestEntityTooLarge,
 				fmt.Errorf("the request body is larger than the %d bytes this endpoint admits", limit)
 		}

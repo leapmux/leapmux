@@ -778,7 +778,7 @@ describe('test channel initialization', () => {
     vi.mocked(createTestChannelManager).mockReturnValueOnce(new Promise((_resolve, reject) => {
       fail = reject
     }))
-    const first = getTestChannel(hubUrl, 'session').catch(error => error)
+    const first = getTestChannel(hubUrl, 'session').catch((error: unknown) => error)
     const closing = closeTestChannels(hubUrl)
     await getTestChannel(hubUrl, 'session')
     fail(new Error('old initialization failed'))

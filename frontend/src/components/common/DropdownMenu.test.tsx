@@ -256,7 +256,7 @@ describe('DropdownMenu', () => {
     // functions. DropdownMenu must detect these via Function.length === 0,
     // call them to resolve the DOM node, and wrap in the display:contents div.
     const accessor = () => <button data-testid="accessor-btn">Icon</button>
-    expect(accessor.length).toBe(0) // confirms it looks like an accessor
+    expect(accessor).toHaveLength(0) // confirms it looks like an accessor
 
     render(() => (
       <DropdownMenu

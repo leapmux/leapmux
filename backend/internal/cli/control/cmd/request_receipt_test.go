@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -64,7 +63,7 @@ func TestWrapRetryReceipt_PreservesHubHintsAndAvoidsDuplicateHints(t *testing.T)
 		})
 
 		var eager *cli.Error
-		assert.False(t, errors.As(wrapped, &eager), "wrapRetryReceipt must not eagerly convert to *cli.Error")
+		assert.NotErrorAs(t, wrapped, &eager, "wrapRetryReceipt must not eagerly convert to *cli.Error")
 
 		withHint := withHubHintForPeer(peer, wrapped)
 		e := cli.FromError(withHint)
@@ -647,7 +646,7 @@ func TestAgentLaunchReceipt_FreezeOfATemporaryHubGivesNoCommand(t *testing.T) {
 func TestAgentLaunchReceipt_FinishErrorExplainsATemporaryHub(t *testing.T) {
 	lost := connect.NewError(connect.CodeUnavailable, "the launch reply was lost")
 	uncertain := wrapRetryReceipt(lost, retryStageDuringSend, retryReceipt{RequestID: "request-1"})
-	temporary := agentLaunchReceipt{attemptID: "attempt-1", commandRoute: commandRoute{ephemeral: true}}
+	temporary := agentLaunchReceipt{attemptID: "attempt-1", ephemeral: true}
 	hintsOf := func(t *testing.T, err error) []string {
 		var status *cli.ExitStatus
 		require.NotErrorAs(t, err, &status, "the error must keep its envelope")

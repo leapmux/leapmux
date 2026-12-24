@@ -247,7 +247,7 @@ func TestOAuthCallback_MatchingNoncePassesTheGuard(t *testing.T) {
 	cleared := oauthNonceCookie(t, resp, state)
 	require.NotNil(t, cleared, "the callback must clear the nonce cookie")
 	assert.Empty(t, cleared.Value)
-	assert.Less(t, cleared.MaxAge, 0)
+	assert.Negative(t, cleared.MaxAge)
 }
 
 // TestOAuthCallback_ConcurrentFlowsDoNotEvictEachOther pins the reason the
@@ -646,7 +646,9 @@ func createTestOIDCProviderWithMode(
 		signer, err := jose.NewSigner(
 			jose.SigningKey{Algorithm: jose.RS256, Key: privKey},
 			(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"))
-		require.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return
+		}
 		idClaims := map[string]any{
 			"iss":            server.URL,
 			"sub":            subject,
@@ -661,7 +663,7 @@ func createTestOIDCProviderWithMode(
 			idClaims["auth_time"] = v
 		}
 		raw, err := jwt.Signed(signer).Claims(idClaims).Serialize()
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"access_token":"a","refresh_token":"r","token_type":"Bearer","id_token":%q}`, raw)
 	})

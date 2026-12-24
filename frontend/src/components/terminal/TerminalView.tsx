@@ -372,7 +372,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const syncTerminalSize = (instance: TerminalInstance) => {
     if (!isOnScreen(instance))
       return false
-    // eslint-disable-next-line solid/reactivity -- a size that waited must fit to the props of the moment when it is sent.
+    // oxlint-disable-next-line solid/reactivity -- a size that waited must fit to the props of the moment when it is sent.
     instance.resizer.resize(() => sendFittedSize(instance))
     return true
   }

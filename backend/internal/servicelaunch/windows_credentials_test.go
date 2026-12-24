@@ -2,7 +2,6 @@ package servicelaunch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"syscall"
 	"testing"
@@ -32,7 +31,7 @@ func TestAccountPasswordIsClearedAfterEveryOutcome(t *testing.T) {
 			assert.Equal(t, "private-password", string(value))
 			return failure
 		})
-		assert.True(t, errors.Is(err, failure))
+		assert.ErrorIs(t, err, failure)
 		assert.Equal(t, make([]byte, len(password)), password)
 	}
 	password := []byte("partial-password")

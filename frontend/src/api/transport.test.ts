@@ -277,7 +277,7 @@ describe('elevationInterceptor', () => {
       const req = makeUnaryReq({ signal: original.signal, timeoutMs: 30_000 })
       await transportModule.elevationInterceptor(next as never)(req)
       expect(seen?.aborted).toBe(true)
-      expect((seen?.reason as ConnectError).code).toBe(Code.Canceled)
+      expect((seen!.reason as ConnectError).code).toBe(Code.Canceled)
     })
 
     // The retry keeps the budget the CALL declared, so a caller that asked

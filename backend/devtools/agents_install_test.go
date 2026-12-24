@@ -2,7 +2,6 @@ package devtools
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -741,7 +740,7 @@ func TestAgentsRestoreObstruction(t *testing.T) {
 				assert.Empty(t, entries)
 				leaf = failure.source
 			} else {
-				assert.False(t, errors.As(err, &failure))
+				assert.NotErrorAs(t, err, &failure)
 			}
 			if phase == "link" {
 				actual, err := os.Readlink(leaf)

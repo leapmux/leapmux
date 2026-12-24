@@ -285,7 +285,7 @@ func TestServer_StreamInner_DeliversFramesAndCancels(t *testing.T) {
 	// Read the three frames the dispatcher emits, then cancel — the
 	// router treats stream lifetime as ctx-scoped (matches the
 	// production WatchEvents handler).
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		msg, err := stream.Receive()
 		require.NoError(t, err, "expected frame %d", i)
 		switch i {

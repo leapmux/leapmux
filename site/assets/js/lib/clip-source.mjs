@@ -23,9 +23,11 @@
  * never load the heavy file by mistake.
  */
 export function chooseClipSource({ small, large, smallWidth, cssWidth, devicePixelRatio }) {
-  if (!large) return small;
-  const clipWidth = Number(smallWidth);
-  const shownWidth = Math.floor(Number(cssWidth) * (Number(devicePixelRatio) || 1));
-  if (!(clipWidth > 0) || !(shownWidth > 0)) return small;
-  return shownWidth > clipWidth ? large : small;
+  if (!large)
+    return small
+  const clipWidth = Number(smallWidth)
+  const shownWidth = Math.floor(Number(cssWidth) * (Number(devicePixelRatio) || 1))
+  if (!(clipWidth > 0) || !(shownWidth > 0))
+    return small
+  return shownWidth > clipWidth ? large : small
 }

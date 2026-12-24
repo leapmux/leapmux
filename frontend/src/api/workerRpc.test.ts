@@ -658,7 +658,7 @@ describe('worker service clients', () => {
     ])
   })
 
-  // `tsc --noEmit` checks these lines: an unused @ts-expect-error fails the
+  // `bun run typecheck` checks these lines: an unused @ts-expect-error fails the
   // compile, so each line below proves that the compiler refuses the call.
   describe('the mapped type', () => {
     it('refuses a streaming method', async () => {

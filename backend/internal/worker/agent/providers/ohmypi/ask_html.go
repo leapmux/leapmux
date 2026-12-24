@@ -785,8 +785,8 @@ func (reader *askHTMLReader) table(table *html.Node) {
 // askLastIndex is the index of the last element of values that equals value,
 // or -1.
 func askLastIndex(values []string, value string) int {
-	for index := len(values) - 1; index >= 0; index-- {
-		if values[index] == value {
+	for index, value0 := range slices.Backward(values) {
+		if value0 == value {
 			return index
 		}
 	}

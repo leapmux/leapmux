@@ -63,7 +63,7 @@ const TEST_FILE = /\.(?:test|spec)\.tsx?$/
  * Dexie itself is NOT matched here. A store legitimately names `Dexie` to type
  * the tables its connection hands back, and telling a type reference apart from
  * a construction is a job for the type system; `no-restricted-imports` in
- * `eslint.config.ts` does it properly, with `allowTypeImports`.
+ * `oxlint/webApp.ts` does it properly, with `allowTypeImports`.
  *
  * The BARE identifier, not a member access. A pattern anchored on the following
  * `.` bans one spelling out of many: `localStorage['k'] = v`,

@@ -176,7 +176,9 @@ func openTabTunnel(t *testing.T, store *TabTunnelStore, owner userid.UserID, soc
 		TabTunnelSource{SocketID: socket, TabID: "term-1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		TabTunnelTarget{WorkerID: "worker-1", Addr: "127.0.0.1", Port: 8080},
 		session)
-	require.True(t, ok)
+	if !assert.True(t, ok) {
+		return "", session
+	}
 	return entry.SessionID(), session
 }
 
@@ -345,16 +347,14 @@ func TestTabTunnelStore_ConcurrentOpenAndEnd(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			id, _ := openTabTunnel(t, store, tabTunnelOwner, "churn")
 			_, _ = store.Lookup("churn", id)
 			_ = store.Sessions(tabTunnelOwner)
 			_ = store.snapshotFor(tabTunnelOwner)
 			store.Stop(tabTunnelOwner, id)
 			store.End(id)
-		}()
+		})
 	}
 	wg.Wait()
 

@@ -526,6 +526,6 @@ export function printConsoleBanner(): void {
     : new Date().getFullYear()
   lines.push(`Copyright © ${year} Event Loop, Inc.`)
 
-  // eslint-disable-next-line no-console
+  // oxlint-disable-next-line no-console -- the banner goes to the console on purpose
   console.log(lines.join('\n'), ...styles)
 }

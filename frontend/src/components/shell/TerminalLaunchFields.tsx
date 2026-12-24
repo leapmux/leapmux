@@ -18,6 +18,7 @@ import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { GitMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { isShellCommandIncomplete } from '~/lib/shellCommand'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
@@ -242,8 +243,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
       || e.altKey
       || e.shiftKey
       || e.defaultPrevented
-      || e.isComposing
-      || e.keyCode === 229
+      || isImeKeyEvent(e)
     ) {
       return
     }

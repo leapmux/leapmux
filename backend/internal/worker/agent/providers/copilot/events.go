@@ -64,10 +64,8 @@ func (a *Agent) reportUnreadDocuments(data json.RawMessage) {
 	if err := json.Unmarshal(data, &documents); err != nil || documents.SupportedNativeDocumentMimeTypes == nil {
 		return
 	}
-	for _, mimeType := range *documents.SupportedNativeDocumentMimeTypes {
-		if copilotIsPDF(mimeType) {
-			return
-		}
+	if slices.ContainsFunc(*documents.SupportedNativeDocumentMimeTypes, copilotIsPDF) {
+		return
 	}
 	var names []string
 	for _, attachment := range documents.Attachments {
@@ -79,7 +77,7 @@ func (a *Agent) reportUnreadDocuments(data json.RawMessage) {
 	if len(names) == 0 {
 		return
 	}
-	a.sink.PersistLeapMuxNotification(map[string]interface{}{
+	a.sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 		contracts.NotificationFieldText: copilotUnreadDocumentsNotice(names),
 	})
@@ -1011,11 +1009,11 @@ func (a *Agent) reportNativeContextUsage(sink agent.ProviderServices, data json.
 	if json.Unmarshal(data, &usage) != nil || usage.CurrentTokens == nil {
 		return
 	}
-	fields := map[string]interface{}{contracts.ContextUsageFieldContextTokens: *usage.CurrentTokens}
+	fields := map[string]any{contracts.ContextUsageFieldContextTokens: *usage.CurrentTokens}
 	if usage.TokenLimit != nil && *usage.TokenLimit > 0 {
 		fields[contracts.ContextUsageFieldContextWindow] = *usage.TokenLimit
 	}
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyContextUsage: fields})
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: fields})
 }
 
 // persistNativeFrameTo stores one native frame in the transcript that owns it.

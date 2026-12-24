@@ -445,7 +445,7 @@ describe('pi notification thread: no multi-event truncation', () => {
     ], AgentProvider.PI)
     const { container } = render(() => el)
     // Two boundary dividers, each with its own icon -- not collapsed to one.
-    expect(container.querySelectorAll('svg').length).toBe(2)
+    expect(container.querySelectorAll('svg')).toHaveLength(2)
     expect(container.textContent).toContain('100.0k')
     expect(container.textContent).toContain('50.0k')
   })

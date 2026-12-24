@@ -807,6 +807,7 @@ export function useDraftBeforeUnloadGuard(drafts: DraftTabStore): void {
       return
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
+      // oxlint-disable-next-line typescript/no-deprecated -- Chromium before 119 shows the prompt only for `returnValue`
       event.returnValue = true
     }
     window.addEventListener('beforeunload', warn)

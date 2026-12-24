@@ -39,7 +39,7 @@ func TestPendingMailGateIsIdenticalAcrossDialects(t *testing.T) {
 			block, ok := blocks[name]
 			require.True(t, ok, "%s: %s moved out of users.sql; update this guard, do not delete it", p.dialect, name)
 			var lines []string
-			for _, line := range strings.Split(block, "\n") {
+			for line := range strings.SplitSeq(block, "\n") {
 				// The gate lives on the CODE lines that write or read an
 				// issue instant; comment blocks are dialect-specific prose,
 				// and dialect noise (updated_at's strftime vs NOW()) sits
@@ -80,7 +80,7 @@ func namedQueryBlocks(body string) map[string]string {
 			out[name] = strings.Join(lines, "\n")
 		}
 	}
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if strings.HasPrefix(line, "-- name: ") {
 			flush()
 			name = strings.TrimSpace(strings.TrimPrefix(line, "-- name:"))

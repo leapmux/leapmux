@@ -68,7 +68,7 @@ const DigitColumn: Component<{ digit: number, enter: boolean, paused: boolean }>
   let stripEl!: HTMLSpanElement
   // pos = the strip cell index currently shown. Monotonic between resets, so
   // the strip only ever rolls up. pos % 10 is the visible digit.
-  // eslint-disable-next-line solid/reactivity -- intentional one-time initial read; the effect below tracks changes.
+  // oxlint-disable-next-line solid/reactivity -- intentional one-time initial read; the effect below tracks changes.
   let pos = props.digit
   // Count of roll transitions started but not yet ended/cancelled. The settle
   // fold (below) runs only when this returns to 0 — i.e. the LATEST roll is at

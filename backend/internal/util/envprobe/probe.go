@@ -272,17 +272,17 @@ func rootedReadPath(path, workingDir string) string {
 // Decode ignores profile output before the native response. NUL framing cannot
 // collide with JSON string contents, which encode NUL as an escape sequence.
 func Decode(output []byte) (Snapshot, error) {
-	start := bytes.LastIndex(output, []byte(responsePrefix))
-	if start < 0 {
+	_, after0, ok0 := bytes.CutLast(output, []byte(responsePrefix))
+	if !ok0 {
 		return Snapshot{}, fmt.Errorf("the native environment response is absent")
 	}
-	data := output[start+len(responsePrefix):]
-	end := bytes.IndexByte(data, 0)
-	if end < 0 {
+	data := after0
+	before, _, ok := bytes.Cut(data, []byte{0})
+	if !ok {
 		return Snapshot{}, fmt.Errorf("the native environment response is incomplete")
 	}
 	var snapshot Snapshot
-	if err := json.Unmarshal(data[:end], &snapshot); err != nil {
+	if err := json.Unmarshal(before, &snapshot); err != nil {
 		return Snapshot{}, fmt.Errorf("the native environment response is invalid")
 	}
 	if snapshot.Values == nil || !filepath.IsAbs(snapshot.WorkingDir) {

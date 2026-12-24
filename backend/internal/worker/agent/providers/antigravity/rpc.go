@@ -415,7 +415,7 @@ func (f *frameReader) Read(p []byte) (int, error) {
 // whole JSON value first, which would buffer the entire metadata array.
 // Each target is private to one frame until the decoder accepts it.
 func readStateFrame(reader io.Reader, length uint32, out any) error {
-	frame := frameReader{LimitedReader: io.LimitedReader{R: reader, N: int64(length)}}
+	frame := frameReader{R: reader, N: int64(length)}
 	err := jsonv2.UnmarshalRead(&frame, out, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
 	if frame.readErr != nil {
 		return frame.readErr

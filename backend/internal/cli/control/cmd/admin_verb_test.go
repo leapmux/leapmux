@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -115,7 +116,7 @@ func adminLeaves(t *testing.T) map[string]*cobra.Command {
 			leaves[strings.Join(path, " ")] = cmd
 		}
 		for _, child := range cmd.Commands() {
-			visit(child, append(path[:len(path):len(path)], child.Name()))
+			visit(child, append(slices.Clip(path), child.Name()))
 		}
 	}
 	visit(admin, nil)

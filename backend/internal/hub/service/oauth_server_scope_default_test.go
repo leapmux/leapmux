@@ -148,7 +148,7 @@ func TestOAuthScopeRequiresExplicitConsent(t *testing.T) {
 		require.Equal(t, http.StatusOK, token.StatusCode)
 
 		page, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{
-			UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+			UserID: userid.MustNew(env.userID), Limit: 50,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)

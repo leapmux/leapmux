@@ -415,7 +415,7 @@ describe('zcodeToolCall generic rows', () => {
       },
     })
     // The JavaScript sandbox is an execute row, so the picture rides its own list.
-    expect(call.images.length).toBe(1)
+    expect(call.images).toHaveLength(1)
   })
 
   it('carries an unrecognized row pictures inside its content', () => {

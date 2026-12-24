@@ -34,8 +34,7 @@ func (s *Supervisor) CheckOrTrustHostKey(ctx context.Context, cfg *leapmuxv1.Ssh
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, err
 		}
-		var sshErr *SshError
-		if errors.As(err, &sshErr) {
+		if sshErr, ok := errors.AsType[*SshError](err); ok {
 			res := &leapmuxv1.SshHostKeyResult{
 				HostKey: sshHostKeyInfo(
 					cmp.Or(sshErr.HostKeyType, probe.KeyType),
@@ -117,8 +116,7 @@ func sshTestErrorResult(err error, latency time.Duration) *leapmuxv1.SshTestResu
 		ErrorMessage: err.Error(),
 		LatencyMs:    latency.Milliseconds(),
 	}
-	var sshErr *SshError
-	if errors.As(err, &sshErr) {
+	if sshErr, ok := errors.AsType[*SshError](err); ok {
 		res.HostKey = sshHostKeyInfo(sshErr.HostKeyType, sshErr.HostKeyFingerprint, sshErr.HostKeyKnownHostsEntry)
 	}
 	return res

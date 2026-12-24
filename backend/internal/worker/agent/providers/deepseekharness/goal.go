@@ -133,7 +133,7 @@ func (a *Agent) publishGoal(goal nativeGoal, snapshot bool) error {
 	if goal.ID == "" || goal.Objective == "" {
 		return fmt.Errorf("DeepSeek Harness goal has no identity or objective")
 	}
-	status := agent.GoalStatusNone
+	var status agent.GoalStatus
 	switch goal.Phase {
 	case "active":
 		status = agent.GoalStatusActive

@@ -216,8 +216,7 @@ func (a *Agent) reopenNativeSessionAfterClear(opts agent.Options, sessionID stri
 	if err == nil {
 		return nil
 	}
-	var refusal *providerkit.JSONRPCResponseError
-	if !errors.As(err, &refusal) {
+	if _, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); !ok {
 		return fmt.Errorf("open the Copilot session again after clearing its goal: %w", err)
 	}
 	if _, err := a.sendNativeSessionConfig("session.create", newCopilotSessionConfig(opts, sessionID, false), a.APITimeout()); err != nil {

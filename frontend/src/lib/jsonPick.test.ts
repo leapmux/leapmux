@@ -10,6 +10,7 @@ import {
   pickNumber,
   pickObject,
   pickString,
+  scalarText,
   stringArray,
 } from './jsonPick'
 
@@ -211,5 +212,29 @@ describe('assignDefined', () => {
     const target: { a?: number } = { a: 7 }
     assignDefined(target, 'a', undefined)
     expect(target.a).toBe(7)
+  })
+})
+
+describe('scalarText', () => {
+  it.each([
+    ['a string', 'text', 'text'],
+    ['an empty string', '', ''],
+    ['zero', 0, '0'],
+    ['a negative number', -1.5, '-1.5'],
+    ['a large integer', 9007199254740993n, '9007199254740993'],
+    ['false', false, 'false'],
+  ])('writes %s', (_name, value, text) => {
+    expect(scalarText(value)).toBe(text)
+  })
+
+  // `String(value)` gives `[object Object]`, `null` or `1,2` here, and a card then shows it.
+  it.each([
+    ['an object', { text: 'x' }],
+    ['an array', [1, 2]],
+    ['null', null],
+    ['an absent field', undefined],
+    ['a symbol', Symbol('x')],
+  ])('gives no text for %s', (_name, value) => {
+    expect(scalarText(value)).toBe('')
   })
 })

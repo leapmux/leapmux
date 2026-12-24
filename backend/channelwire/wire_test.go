@@ -185,7 +185,7 @@ func TestNewPayloadResponse(t *testing.T) {
 			var decoded leapmuxv1.InnerRpcResponse
 			require.NoError(t, proto.Unmarshal(encoded, &decoded))
 			require.IsType(t, &leapmuxv1.InnerRpcResponse_Payload{}, decoded.GetResult())
-			assert.Equal(t, len(payload), len(decoded.GetPayload()))
+			assert.Len(t, decoded.GetPayload(), len(payload))
 			assert.Nil(t, decoded.GetError())
 		})
 	}
@@ -684,7 +684,7 @@ func TestWidestEnvelopeFitsUnderHeadroom(t *testing.T) {
 		"a max-sized payload in the widest WatchEvents fan-out must fit under the reassembled ceiling; "+
 			"while payload and ceiling were equal it did not, and the drop had no recovery path")
 	overhead := len(encoded) - contracts.MaxMessageSize
-	assert.Greater(t, overhead, 0, "the envelope must actually cost something, or this proves nothing")
+	assert.Positive(t, overhead, "the envelope must actually cost something, or this proves nothing")
 	assert.Less(t, overhead, contracts.InnerEnvelopeHeadroom/2,
 		"envelope overhead has grown into over half the headroom (%d of %d bytes); "+
 			"raise contracts.InnerEnvelopeHeadroom rather than letting it converge", overhead, contracts.InnerEnvelopeHeadroom)
@@ -698,7 +698,7 @@ func TestInnerRpcEnvelopeFitsUnderHeadroom(t *testing.T) {
 	ceiling := MaxReassembledMessageSize(contracts.MaxMessageSize)
 	assert.LessOrEqual(t, len(encoded), ceiling)
 	overhead := len(encoded) - contracts.MaxMessageSize
-	assert.Greater(t, overhead, 0)
+	assert.Positive(t, overhead)
 	assert.Less(t, overhead, contracts.InnerEnvelopeHeadroom/2,
 		"InnerRpc envelope overhead has grown into over half the headroom (%d of %d bytes); "+
 			"raise contracts.InnerEnvelopeHeadroom rather than letting it converge", overhead, contracts.InnerEnvelopeHeadroom)
@@ -1109,7 +1109,7 @@ func TestOpenUserEventsWS_TransportDialFailureIsNotHandshakeError(t *testing.T) 
 	_, err := OpenUserEventsWS(t.Context(), nil, "http://"+testutil.RefusedAddr, "token", UserEventsOptions{})
 	require.Error(t, err)
 	var hsErr *HandshakeError
-	assert.False(t, errors.As(err, &hsErr), "transport dial failure with no HTTP response must not return *HandshakeError")
+	assert.NotErrorAs(t, err, &hsErr, "transport dial failure with no HTTP response must not return *HandshakeError")
 	assert.ErrorContains(t, err, "dial /ws/userevents:")
 }
 

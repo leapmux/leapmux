@@ -205,7 +205,7 @@ func TestAdminIdPService_OIDCRefusals(t *testing.T) {
 	oidc := func() *leapmuxv1.AddOAuthProviderRequest {
 		return &leapmuxv1.AddOAuthProviderRequest{
 			ProviderType: "oidc", Name: "corp", ClientId: "cid", ClientSecret: "secret",
-			IssuerUrl: "https://issuer.example.com", TrustEmail: ptrBool(true),
+			IssuerUrl: "https://issuer.example.com", TrustEmail: new(true),
 		}
 	}
 

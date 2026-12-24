@@ -2865,7 +2865,7 @@ describe('useWatchEventsStreams', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     await flush()
 
-    expect(vi.mocked(watchEventsViaChannel).mock.calls.length).toBe(opensBeforeLatch)
+    expect(vi.mocked(watchEventsViaChannel)).toHaveBeenCalledTimes(opensBeforeLatch)
   })
 
   it('resets LOOKUP_FAILED retry budget after a settled updateAck', async () => {
@@ -2915,7 +2915,7 @@ describe('useWatchEventsStreams', () => {
       await vi.advanceTimersByTimeAsync(20_000)
       await flush()
     }
-    expect(handles[0]!.update.mock.calls.length).toBe(3)
+    expect(handles[0]!.update).toHaveBeenCalledTimes(3)
 
     // A settled acknowledgement resets the rejection count.
     handles[0]!._emit({
@@ -2950,7 +2950,7 @@ describe('useWatchEventsStreams', () => {
       await vi.advanceTimersByTimeAsync(20_000)
       await flush()
     }
-    expect(handles[0]!.update.mock.calls.length).toBe(8)
+    expect(handles[0]!.update).toHaveBeenCalledTimes(8)
   })
 
   it('keeps a sibling worker reconnect armed when another worker leaves the plan', async () => {

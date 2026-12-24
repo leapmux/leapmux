@@ -11,7 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +22,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/windowed"
 )
 
@@ -453,9 +452,9 @@ var limitKeys = func() map[Operation]*settings.Key[LimitValue] {
 				Fields: []settings.Field{
 					{Name: "enabled", Label: "Enabled", Kind: settings.FieldBool},
 					{Name: "max_attempts", Label: "Max attempts", Kind: settings.FieldInt,
-						Min: ptrconv.Ptr[int64](1), Max: ptrconv.Ptr[int64](1000), Unit: "count"},
+						Min: new(int64(1)), Max: new(int64(1000)), Unit: "count"},
 					{Name: "window_seconds", Label: "Window", Kind: settings.FieldInt,
-						Min: ptrconv.Ptr[int64](60), Max: ptrconv.Ptr[int64](86400), Unit: "seconds"},
+						Min: new(int64(60)), Max: new(int64(86400)), Unit: "seconds"},
 				},
 			})
 	}
@@ -492,7 +491,7 @@ func KnownOperations() []Operation {
 	for op := range defaults {
 		ops = append(ops, op)
 	}
-	sort.Slice(ops, func(i, j int) bool { return ops[i] < ops[j] })
+	slices.Sort(ops)
 	return ops
 }
 
@@ -976,10 +975,7 @@ func (m *Manager) ReserveCaptcha(ctx context.Context) (done func(failed bool), e
 
 // formatWindow renders a retry window in whole seconds, minimum one.
 func formatWindow(d time.Duration) string {
-	s := int64(d.Seconds())
-	if s < 1 {
-		s = 1
-	}
+	s := max(int64(d.Seconds()), 1)
 	plural := "s"
 	if s == 1 {
 		plural = ""

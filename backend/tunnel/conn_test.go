@@ -155,7 +155,7 @@ func TestLatchedErrSetNilIsNoOp(t *testing.T) {
 		t.Fatal("Done must not close on a nil Set: a reader would observe a bogus nil error and busy-spin")
 	default:
 	}
-	assert.Nil(t, l.Err(), "Err stays nil before any real error is latched")
+	assert.NoError(t, l.Err(), "Err stays nil before any real error is latched")
 
 	// A subsequent real error latches normally -- the nil Set did not consume the
 	// setOnce.

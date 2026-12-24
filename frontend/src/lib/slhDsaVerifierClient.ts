@@ -107,7 +107,7 @@ export function createSlhDsaVerifierClient(
       catch {
         // Preserve the connection failure below.
       }
-      throw new Error(`connect the SLH-DSA verifier: ${formatErrorMessage(err)}`)
+      throw new Error(`connect the SLH-DSA verifier: ${formatErrorMessage(err)}`, { cause: err })
     }
     return worker
   }

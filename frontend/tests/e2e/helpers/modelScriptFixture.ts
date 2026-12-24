@@ -318,7 +318,6 @@ export interface ModelScriptFixtures {
  */
 export const modelScriptFixtures: Fixtures<ModelScriptFixtures> = {
   testStartedAt: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use, testInfo) => {
       const startedAt = Date.now()
       const end = startTestDeadline(startedAt, () => testInfo.timeout)
@@ -335,7 +334,6 @@ export const modelScriptFixtures: Fixtures<ModelScriptFixtures> = {
   // Give each test one model script. A marked prompt belongs to that script.
   // An unscripted turn fails its test. An unmarked prompt reaches the ambient
   // scenario, which answers native title turns and refuses other content turns.
-  // eslint-disable-next-line no-empty-pattern
   modelScript: async ({}, use, testInfo) => runModelScriptFixture(use, testInfo),
 }
 

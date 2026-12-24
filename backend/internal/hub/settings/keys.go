@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/httpsec"
 	"github.com/leapmux/leapmux/internal/hub/listenset"
 	"github.com/leapmux/leapmux/internal/hub/peer"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 // DefaultSessionDuration mirrors auth.DefaultSessionDuration (7 days) and
@@ -499,8 +498,8 @@ var (
 			Summary:  "idle session lifetime in seconds (300 to 315360000)",
 			Fields: []Field{{
 				Name: "", Label: "Session duration", Kind: FieldInt,
-				Min:  ptrconv.Ptr(MinSessionDurationSeconds),
-				Max:  ptrconv.Ptr(MaxSessionDurationSeconds),
+				Min:  new(MinSessionDurationSeconds),
+				Max:  new(MaxSessionDurationSeconds),
 				Unit: "seconds",
 			}},
 		})
@@ -578,7 +577,7 @@ var (
 			HiddenInSolo: true,
 			Fields: []Field{
 				{Name: "host", Label: "Host", Kind: FieldString, Placeholder: "smtp.example.com"},
-				{Name: "port", Label: "Port", Kind: FieldInt, Min: ptrconv.Ptr[int64](1), Max: ptrconv.Ptr[int64](65535)},
+				{Name: "port", Label: "Port", Kind: FieldInt, Min: new(int64(1)), Max: new(int64(65535))},
 				{Name: "username", Label: "Username", Kind: FieldString},
 				{Name: "from_address", Label: "From address", Kind: FieldString, Placeholder: "leapmux@example.com"},
 				{Name: "tls_mode", Label: "TLS mode", Kind: FieldEnum, EnumValues: tlsModeEnumValues},
@@ -631,9 +630,9 @@ var (
 			Summary:  "API and agent-startup timeouts in seconds",
 			Fields: []Field{
 				{Name: "api_seconds", Label: "API timeout", Kind: FieldInt,
-					Min: ptrconv.Ptr[int64](1), Max: ptrconv.Ptr[int64](MaxTimeoutSeconds), Unit: "seconds"},
+					Min: new(int64(1)), Max: new(int64(MaxTimeoutSeconds)), Unit: "seconds"},
 				{Name: "agent_startup_seconds", Label: "Agent startup timeout", Kind: FieldInt,
-					Min: ptrconv.Ptr[int64](1), Max: ptrconv.Ptr[int64](MaxTimeoutSeconds), Unit: "seconds",
+					Min: new(int64(1)), Max: new(int64(MaxTimeoutSeconds)), Unit: "seconds",
 					Help: "Applies to the Worker that solo and dev run inside the Hub. A standalone Worker uses its --agent-startup-timeout flag."},
 			},
 		})
@@ -650,10 +649,10 @@ var (
 			Fields: []Field{
 				{Name: "max_connections_per_user", Label: "Max connections per user", Kind: FieldInt,
 					Help: "0 means unlimited; any other value must be at least 4.",
-					Min:  ptrconv.Ptr[int64](0), Unit: "count"},
+					Min:  new(int64(0)), Unit: "count"},
 				{Name: "max_workers_per_user", Label: "Max Workers per user", Kind: FieldInt,
 					Help: "0 means unlimited.",
-					Min:  ptrconv.Ptr[int64](0), Unit: "count"},
+					Min:  new(int64(0)), Unit: "count"},
 			},
 		})
 
@@ -666,8 +665,8 @@ var (
 			Summary:  "maximum application payload size (64 KiB - 64 MiB); applies after restart",
 			Fields: []Field{{
 				Name: "", Label: "Maximum message size", Kind: FieldInt,
-				Min: ptrconv.Ptr(int64(contracts.MaxPlaintextPerChunk)),
-				Max: ptrconv.Ptr(int64(contracts.MaxConfigurableMessageSize)), Unit: "bytes",
+				Min: new(int64(contracts.MaxPlaintextPerChunk)),
+				Max: new(int64(contracts.MaxConfigurableMessageSize)), Unit: "bytes",
 			}},
 		}).Restart()
 
@@ -684,13 +683,13 @@ var (
 			Fields: []Field{
 				{Name: "relay_bytes", Label: "Queue budget - relay", Kind: FieldInt, Unit: "bytes",
 					Help: queueBudgetHelp,
-					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](config.MaxQueueMemoryBudget)},
+					Min:  new(int64(0)), Max: new(int64(config.MaxQueueMemoryBudget))},
 				{Name: "worker_bytes", Label: "Queue budget - Worker", Kind: FieldInt, Unit: "bytes",
 					Help: queueBudgetHelp,
-					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](config.MaxQueueMemoryBudget)},
+					Min:  new(int64(0)), Max: new(int64(config.MaxQueueMemoryBudget))},
 				{Name: "userevents_bytes", Label: "Queue budget - user events", Kind: FieldInt, Unit: "bytes",
 					Help: queueBudgetHelp,
-					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](config.MaxQueueMemoryBudget)},
+					Min:  new(int64(0)), Max: new(int64(config.MaxQueueMemoryBudget))},
 			},
 		}).Restart()
 
@@ -710,12 +709,12 @@ var (
 			Fields: []Field{
 				{Name: "failure_cooldown_seconds", Label: "Failed-send cooldown", Kind: FieldInt,
 					Help: "how long a failed send blocks the next verification or recovery mail (0 = no block; at most the 60s resend cooldown).",
-					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](60), Unit: "seconds"},
+					Min:  new(int64(0)), Max: new(int64(60)), Unit: "seconds"},
 				{Name: "recipient_max", Label: "Per-recipient max", Kind: FieldInt,
 					Help: "most mails one recipient address gets per window (0 = unlimited).",
-					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](1000), Unit: "count"},
+					Min:  new(int64(0)), Max: new(int64(1000)), Unit: "count"},
 				{Name: "recipient_window_seconds", Label: "Per-recipient window", Kind: FieldInt,
-					Min: ptrconv.Ptr[int64](60), Max: ptrconv.Ptr[int64](86400), Unit: "seconds"},
+					Min: new(int64(60)), Max: new(int64(86400)), Unit: "seconds"},
 			},
 		})
 )

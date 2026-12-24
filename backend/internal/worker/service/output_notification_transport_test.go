@@ -493,14 +493,14 @@ func writeNotificationTransportReceipt(t *testing.T, metrics any) {
 func TestCapturedSubagentReportsKeepTheirStandaloneRowsAndFirstAcceptedBytes(t *testing.T) {
 	t.Parallel()
 	svc, sink := setupRootSink(t, "captured-report-mode")
-	sink.PersistLeapMuxNotification(map[string]interface{}{"type": "before", "text": "Before"})
+	sink.PersistLeapMuxNotification(map[string]any{"type": "before", "text": "Before"})
 	write := agent.SubagentReportWrite{ReportID: "report", Report: agent.SubagentReport{Text: "First report"}}
 	captured, present, err := agent.CaptureSubagentReport(sink, write)
 	require.NoError(t, err)
 	require.True(t, present)
 	_, err = captured.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX)
 	require.NoError(t, err)
-	sink.PersistLeapMuxNotification(map[string]interface{}{"type": "after", "text": "After"})
+	sink.PersistLeapMuxNotification(map[string]any{"type": "after", "text": "After"})
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "captured-report-mode"})
 	require.NoError(t, err)
 	require.Len(t, rows, 2, "a subagent report must start a separate notification row")
@@ -521,7 +521,7 @@ func TestAgentErrorNotificationRowIsALandmark(t *testing.T) {
 	t.Parallel()
 	svc, _, w := setupTestService(t)
 	sink := setupAgentWithWatcher(t, svc, w, "notif-agent-error", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "model failed",
 	})
@@ -580,7 +580,7 @@ func TestAgentErrorOutranksAReportInOneRow(t *testing.T) {
 		ReportID: "rep-1", Report: agent.SubagentReport{Text: "Done"},
 	})
 	require.NoError(t, err)
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "failed after report",
 	})
@@ -594,11 +594,11 @@ func TestAgentErrorOutranksAReportInOneRow(t *testing.T) {
 func TestAgentErrorRowKeepsItsKindWhenANotificationJoins(t *testing.T) {
 	t.Parallel()
 	svc, sink := setupRootSink(t, "notif-error-keeps-kind")
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: "boom",
 	})
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 		contracts.NotificationFieldText: "recovering",
 	})
@@ -642,7 +642,7 @@ func TestCompactionBoundaryMakesTheThreadRowALandmark(t *testing.T) {
 	t.Run("leapmux compaction_ended notification", func(t *testing.T) {
 		t.Parallel()
 		svc, sink := setupRootSink(t, "notif-compaction-ended")
-		sink.PersistLeapMuxNotification(map[string]interface{}{
+		sink.PersistLeapMuxNotification(map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypeCompactionEnded,
 		})
 		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-compaction-ended"})
@@ -675,7 +675,7 @@ func TestCompactionBoundaryMakesTheThreadRowALandmark(t *testing.T) {
 func TestFailedCompactionIsNoLandmark(t *testing.T) {
 	t.Parallel()
 	svc, sink := setupRootSink(t, "notif-failed-compaction")
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:    contracts.NotificationTypeCompactionEnded,
 		contracts.NotificationFieldOutcome: contracts.CompactionEndOutcomeFailed,
 	})
@@ -689,10 +689,10 @@ func TestContextClearedRemovesTheCompactionLandmark(t *testing.T) {
 	t.Parallel()
 	svc, _, w := setupTestService(t)
 	sink := setupAgentWithWatcher(t, svc, w, "notif-clear-compaction", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeCompactionEnded,
 	})
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeContextCleared,
 	})
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-clear-compaction"})
@@ -714,7 +714,7 @@ func TestContextClearedRemovesTheCompactionLandmark(t *testing.T) {
 func TestStatusNotificationRowIsNoLandmark(t *testing.T) {
 	t.Parallel()
 	svc, sink := setupRootSink(t, "notif-status")
-	sink.PersistLeapMuxNotification(map[string]interface{}{
+	sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 		contracts.NotificationFieldText: "working",
 	})

@@ -10,7 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -56,7 +55,7 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 		targetModel string
 		newEffort   string
 		held        heldEffort
-		expected    map[string]interface{}
+		expected    map[string]any
 	}{
 		{
 			// Model-only change off opus+ultracode onto a model without xhigh: no
@@ -69,7 +68,7 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			targetModel: maxOnlyModelID,
 			newEffort:   "",
 			held:        heldChoice("ultracode"),
-			expected:    map[string]interface{}{"effortLevel": "high", "ultracode": false},
+			expected:    map[string]any{"effortLevel": "high", "ultracode": false},
 		},
 		{
 			// The settings files give an effort that nobody chose its ultracode, so
@@ -97,7 +96,7 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			targetModel: "sonnet",
 			newEffort:   "high",
 			held:        heldChoice("ultracode"),
-			expected:    map[string]interface{}{"effortLevel": "high", "ultracode": false},
+			expected:    map[string]any{"effortLevel": "high", "ultracode": false},
 		},
 		{
 			// Requesting ultracode on a model that can't run it downgrades the
@@ -107,21 +106,21 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			targetModel: maxOnlyModelID,
 			newEffort:   "ultracode",
 			held:        heldChoice("medium"),
-			expected:    map[string]interface{}{"effortLevel": "high"},
+			expected:    map[string]any{"effortLevel": "high"},
 		},
 		{
 			name:        "enabling ultracode on a supported model sets the combo",
 			targetModel: "opus",
 			newEffort:   "ultracode",
 			held:        heldChoice("high"),
-			expected:    map[string]interface{}{"effortLevel": "xhigh", "ultracode": true},
+			expected:    map[string]any{"effortLevel": "xhigh", "ultracode": true},
 		},
 		{
 			name:        "ordinary effort change is unaffected",
 			targetModel: "sonnet",
 			newEffort:   "max",
 			held:        heldChoice("high"),
-			expected:    map[string]interface{}{"effortLevel": "max"},
+			expected:    map[string]any{"effortLevel": "max"},
 		},
 		{
 			name:        "no requested effort and not leaving ultracode is a no-op",
@@ -137,7 +136,7 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			targetModel: "sonnet",
 			newEffort:   "high",
 			held:        heldEffort{running: "high"},
-			expected:    map[string]interface{}{"effortLevel": "high"},
+			expected:    map[string]any{"effortLevel": "high"},
 		},
 		{
 			name:        "an unchosen effort with no request states nothing",
@@ -178,44 +177,44 @@ func TestClaudeEffortPinFlagSettings(t *testing.T) {
 		name     string
 		model    string
 		effort   string
-		expected map[string]interface{}
+		expected map[string]any
 	}{
 		{
 			name:     "a level that the model offers",
 			model:    "sonnet",
 			effort:   "xhigh",
-			expected: map[string]interface{}{"effortLevel": "xhigh"},
+			expected: map[string]any{"effortLevel": "xhigh"},
 		},
 		{
 			name:     "the weakest level",
 			model:    "sonnet",
 			effort:   "low",
-			expected: map[string]interface{}{"effortLevel": "low"},
+			expected: map[string]any{"effortLevel": "low"},
 		},
 		{
 			name:     "ultracode on a model that offers it sends the combo",
 			model:    "sonnet",
 			effort:   "ultracode",
-			expected: map[string]interface{}{"effortLevel": "xhigh", "ultracode": true},
+			expected: map[string]any{"effortLevel": "xhigh", "ultracode": true},
 		},
 		{
 			// A launch downgrades the same request to --effort high. The pin follows it.
 			name:     "a level that the model lacks downgrades to high",
 			model:    maxOnlyModelID,
 			effort:   "xhigh",
-			expected: map[string]interface{}{"effortLevel": "high"},
+			expected: map[string]any{"effortLevel": "high"},
 		},
 		{
 			name:     "ultracode on a model that lacks it downgrades to high without the flag",
 			model:    maxOnlyModelID,
 			effort:   "ultracode",
-			expected: map[string]interface{}{"effortLevel": "high"},
+			expected: map[string]any{"effortLevel": "high"},
 		},
 		{
 			name:     "an unknown model keeps the requested level",
 			model:    "ghost",
 			effort:   "xhigh",
-			expected: map[string]interface{}{"effortLevel": "xhigh"},
+			expected: map[string]any{"effortLevel": "xhigh"},
 		},
 		{name: "an automatic effort leaves the choice to the CLI", model: "sonnet", effort: agent.EffortAuto},
 		{name: "an empty effort states none", model: "sonnet", effort: ""},
@@ -240,24 +239,24 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 	}{
 		{
 			name:      "opus ultracode:true maps xhigh-base back to ultracode",
-			applied:   ptrconv.Ptr("xhigh"),
-			ultracode: ptrconv.Ptr(true),
+			applied:   new("xhigh"),
+			ultracode: new(true),
 			curEffort: "xhigh",
 			model:     "opus",
 			want:      "ultracode",
 		},
 		{
 			name:      "opus[1m] ultracode:true maps to ultracode",
-			applied:   ptrconv.Ptr("xhigh"),
-			ultracode: ptrconv.Ptr(true),
+			applied:   new("xhigh"),
+			ultracode: new(true),
 			curEffort: "ultracode",
 			model:     "opus[1m]",
 			want:      "ultracode",
 		},
 		{
 			name:      "ultracode:true is ignored on a model that cannot run it",
-			applied:   ptrconv.Ptr("xhigh"),
-			ultracode: ptrconv.Ptr(true),
+			applied:   new("xhigh"),
+			ultracode: new(true),
 			curEffort: "high",
 			model:     maxOnlyModelID,
 			want:      "xhigh", // keep the reported level; never mislabel it as ultracode
@@ -270,8 +269,8 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 			// differs from the max-only model above, which the catalog KNOWS lacks
 			// ultracode.
 			name:      "unknown model ultracode:true is trusted - CLI is the authority",
-			applied:   ptrconv.Ptr("xhigh"),
-			ultracode: ptrconv.Ptr(true),
+			applied:   new("xhigh"),
+			ultracode: new(true),
 			curEffort: "xhigh",
 			model:     "claude-future-preview",
 			want:      "ultracode",
@@ -283,16 +282,16 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 			// ultracode:true report passes the reported effort through instead of
 			// minting a phantom "ultracode" against the placeholder.
 			name:      "stuck sentinel ultracode:true is not promoted - no model behind it",
-			applied:   ptrconv.Ptr("xhigh"),
-			ultracode: ptrconv.Ptr(true),
+			applied:   new("xhigh"),
+			ultracode: new(true),
 			curEffort: "xhigh",
 			model:     agent.DefaultModelSentinel,
 			want:      "xhigh",
 		},
 		{
 			name:      "unentitled opus reports ultracode:false + xhigh - graceful downgrade",
-			applied:   ptrconv.Ptr("xhigh"),
-			ultracode: ptrconv.Ptr(false),
+			applied:   new("xhigh"),
+			ultracode: new(false),
 			curEffort: "ultracode",
 			model:     "opus",
 			want:      "xhigh",
@@ -300,7 +299,7 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 		{
 			name:      "ultracode cleared with omitted effort falls back to xhigh base",
 			applied:   nil,
-			ultracode: ptrconv.Ptr(false),
+			ultracode: new(false),
 			curEffort: "ultracode",
 			model:     "opus",
 			want:      "xhigh",
@@ -308,14 +307,14 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 		{
 			name:      "ultracode:false with non-ultracode current is unchanged",
 			applied:   nil,
-			ultracode: ptrconv.Ptr(false),
+			ultracode: new(false),
 			curEffort: "high",
 			model:     "opus",
 			want:      "high",
 		},
 		{
 			name:      "nil ultracode passes the reported effort through",
-			applied:   ptrconv.Ptr("max"),
+			applied:   new("max"),
 			ultracode: nil,
 			curEffort: "high",
 			model:     "opus",
@@ -373,7 +372,7 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 			// null, never "". An unexpected empty string must be treated like
 			// omitted (retain curEffort) rather than blanking the effort to "".
 			name:      "empty applied effort is treated as omitted (retains curEffort)",
-			applied:   ptrconv.Ptr(""),
+			applied:   new(""),
 			ultracode: nil,
 			curEffort: "high",
 			model:     "opus",
@@ -384,7 +383,7 @@ func TestClaudeEffortFromApplied(t *testing.T) {
 			// is ignored, so the ultracode value survives (opus supports it)
 			// instead of being blanked.
 			name:      "empty applied effort retains stale ultracode on opus",
-			applied:   ptrconv.Ptr(""),
+			applied:   new(""),
 			ultracode: nil,
 			curEffort: "ultracode",
 			model:     "opus",
@@ -459,19 +458,19 @@ func TestClaudeEffortFlagSettings(t *testing.T) {
 		name      string
 		newEffort string
 		held      heldEffort
-		expected  map[string]interface{}
+		expected  map[string]any
 	}{
 		{
 			name:      "enable ultracode sets xhigh base + ultracode true",
 			newEffort: "ultracode",
 			held:      heldChoice("high"),
-			expected:  map[string]interface{}{"effortLevel": "xhigh", "ultracode": true},
+			expected:  map[string]any{"effortLevel": "xhigh", "ultracode": true},
 		},
 		{
 			name:      "leaving ultracode clears the ultracode flag",
 			newEffort: "max",
 			held:      heldChoice("ultracode"),
-			expected:  map[string]interface{}{"effortLevel": "max", "ultracode": false},
+			expected:  map[string]any{"effortLevel": "max", "ultracode": false},
 		},
 		{
 			// The settings files can give an effort that nobody chose the ultracode
@@ -480,13 +479,13 @@ func TestClaudeEffortFlagSettings(t *testing.T) {
 			name:      "a level chosen over an unchosen ultracode clears the ultracode flag",
 			newEffort: "high",
 			held:      heldEffort{running: "ultracode"},
-			expected:  map[string]interface{}{"effortLevel": "high", "ultracode": false},
+			expected:  map[string]any{"effortLevel": "high", "ultracode": false},
 		},
 		{
 			name:      "ordinary effort change carries no ultracode key",
 			newEffort: "high",
 			held:      heldChoice("medium"),
-			expected:  map[string]interface{}{"effortLevel": "high"},
+			expected:  map[string]any{"effortLevel": "high"},
 		},
 		{
 			// A choice is a pin, so a level that an unchosen effort already runs is
@@ -494,7 +493,7 @@ func TestClaudeEffortFlagSettings(t *testing.T) {
 			name:      "a level that an unchosen effort runs is pinned",
 			newEffort: "medium",
 			held:      heldEffort{running: "medium"},
-			expected:  map[string]interface{}{"effortLevel": "medium"},
+			expected:  map[string]any{"effortLevel": "medium"},
 		},
 		{
 			name:      "ultracode unchanged is a no-op",
@@ -506,25 +505,25 @@ func TestClaudeEffortFlagSettings(t *testing.T) {
 			name:      "auto from a level selects the built-in automatic effort",
 			newEffort: "auto",
 			held:      heldChoice("high"),
-			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
+			expected:  map[string]any{"effortLevel": nil, "ultracode": false},
 		},
 		{
 			name:      "auto from ultracode also clears the ultracode flag",
 			newEffort: "auto",
 			held:      heldChoice("ultracode"),
-			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
+			expected:  map[string]any{"effortLevel": nil, "ultracode": false},
 		},
 		{
 			name:      "auto from an unchosen effort selects the built-in automatic effort",
 			newEffort: "auto",
 			held:      heldEffort{running: "high"},
-			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
+			expected:  map[string]any{"effortLevel": nil, "ultracode": false},
 		},
 		{
 			name:      "a level from auto pins the level",
 			newEffort: "low",
 			held:      heldEffort{chosen: "auto", running: "medium"},
-			expected:  map[string]interface{}{"effortLevel": "low"},
+			expected:  map[string]any{"effortLevel": "low"},
 		},
 		{
 			name:      "auto unchanged is a no-op",

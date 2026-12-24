@@ -231,7 +231,7 @@ func TestAntigravityReadStepCount(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		assert.Equal(t, []byte{0}, body[:1])
 		var request map[string]any
-		require.NoError(t, json.Unmarshal(body[5:], &request))
+		assert.NoError(t, json.Unmarshal(body[5:], &request))
 		assert.Equal(t, float64(pastEveryStep), request["initialStepsPageBounds"].(map[string]any)["startIndex"])
 		w.Header().Set("Content-Type", connectJSONContentType)
 		_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":17}}}}`)))
@@ -259,7 +259,7 @@ func TestAntigravityReadStepCountNotFound(t *testing.T) {
 	rpc := antigravityRPC{endpoint: endpoint, timeout: time.Second}
 	_, err = rpc.readStepCount(t.Context(), "missing")
 	assert.True(t, isStreamNotFound(err), "%v", err)
-	assert.False(t, errors.Is(err, io.EOF))
+	assert.NotErrorIs(t, err, io.EOF)
 }
 
 // slashCommands keeps the whole info object of each command, byte for byte,

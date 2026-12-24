@@ -3,6 +3,7 @@ package qoder
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -44,9 +45,7 @@ func goalFrame(t *testing.T, subtype string, fields map[string]any) []byte {
 		"uuid":       "u-1",
 		"session_id": "session-1",
 	}
-	for key, value := range fields {
-		frame[key] = value
-	}
+	maps.Copy(frame, fields)
 	raw, err := json.Marshal(frame)
 	require.NoError(t, err)
 	return raw

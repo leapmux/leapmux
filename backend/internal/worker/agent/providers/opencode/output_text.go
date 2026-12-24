@@ -75,7 +75,7 @@ func (s *openCodeTextStreams) persist(segment *openCodeTextSegment, completion a
 		// This segment already owns its queued write. A concurrent drainer
 		// leaves no work for this observer and must not stop the next one.
 		err := segment.buffer.OutputQueue().Flush()
-		if err == agent.ErrOutputInFlight {
+		if err == agent.ErrOutputInFlight { //nolint:errorlint // Only the bare value means that another flush runs. A failed write returns a wrapped one.
 			return nil
 		}
 		return err

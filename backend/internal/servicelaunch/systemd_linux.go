@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func runSystemctlCommand(ctx context.Context, args []string, user, escalated boo
 		path = "/usr/bin/sudo"
 		args = append([]string{"/usr/bin/systemctl"}, args...)
 	}
-	full := append(args, "--no-ask-password")
+	full := append(slices.Clone(args), "--no-ask-password")
 	if user {
 		full = append(full, "--user")
 	}

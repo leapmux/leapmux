@@ -19,11 +19,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
-
-var ptrTime = ptrconv.Ptr[time.Time]
 
 // mailSenderDouble is the one mail.Sender test double this package uses:
 // it records everything that reached the mail layer and can fail every

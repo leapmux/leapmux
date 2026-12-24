@@ -61,13 +61,11 @@ func artifactPublicationFixture(t *testing.T, opts ...setupOption) (*Service, *t
 func callArtifactRPC(t *testing.T, dispatcher testRPCDispatcher, caller channel.Caller, procedure string, req, response proto.Message) *testResponseWriter {
 	t.Helper()
 	data, err := proto.Marshal(req)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	writer := newTestWriter()
 	dispatcher.DispatchWith(t.Context(), caller, &leapmuxv1.InnerRpcRequest{Method: procedure, Payload: data}, writer)
-	if response != nil {
-		require.Empty(t, writer.rejections())
-		require.Len(t, writer.responses, 1)
-		require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), response))
+	if response != nil && assert.Empty(t, writer.rejections()) && assert.Len(t, writer.responses, 1) {
+		assert.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), response))
 	}
 	return writer
 }

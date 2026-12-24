@@ -34,14 +34,11 @@ impl ObserverInner {
     }
 
     fn is_closed(&self) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .closed
+        crate::recover(&self.state).closed
     }
 
     fn record_or_unsubscribe(&self, subs: Vec<gio::SignalSubscription>) {
-        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let mut state = crate::recover(&self.state);
         if state.closed {
             drop(state);
             drop(subs);
@@ -52,7 +49,7 @@ impl ObserverInner {
 
     fn close(&self) {
         let drained = {
-            let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+            let mut state = crate::recover(&self.state);
             state.closed = true;
             std::mem::take(&mut state.subscriptions)
         };
@@ -216,7 +213,7 @@ mod tests {
             drop(guard);
             assert!(inner.cancellable.is_cancelled());
             while ctx.iteration(false) {}
-            let state = inner.state.lock().unwrap_or_else(|err| err.into_inner());
+            let state = crate::recover(&inner.state);
             assert!(state.closed);
             assert!(state.subscriptions.is_empty());
         })

@@ -43,7 +43,7 @@ type planState struct {
 type planPublication struct {
 	operation    planOperation
 	provider     leapmuxv1.AgentProvider
-	payload      map[string]interface{}
+	payload      map[string]any
 	notification *agent.CapturedTranscript
 }
 
@@ -161,8 +161,8 @@ func holdsPlan(path, plan string) bool {
 
 // planUpdatedPayload tells the clients the current plan. An empty path states that the agent has
 // none.
-func planUpdatedPayload(title, path string) map[string]interface{} {
-	return map[string]interface{}{
+func planUpdatedPayload(title, path string) map[string]any {
+	return map[string]any{
 		contracts.NotificationFieldType:         contracts.NotificationTypePlanUpdated,
 		contracts.NotificationFieldPlanTitle:    title,
 		contracts.NotificationFieldPlanFilePath: path,

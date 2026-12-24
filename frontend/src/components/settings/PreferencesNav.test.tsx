@@ -99,7 +99,7 @@ describe('PreferencesNav desktop', () => {
     ))
     const nav = screen.getByRole('tablist', { name: 'Preferences Sections' })
     const rules = nav.querySelectorAll('hr')
-    expect(rules.length).toBe(1)
+    expect(rules).toHaveLength(1)
     // The rule opens the admin half, so the header it precedes is the one
     // the divider belongs to.
     expect(rules[0]!.nextElementSibling?.textContent).toBe('Administration')
@@ -138,7 +138,7 @@ describe('PreferencesNav desktop', () => {
     // ADMINISTRATION leads the list here, so there is nothing to rule off
     // -- a rule above the first header would hang under the search box.
     const nav = screen.getByRole('tablist', { name: 'Preferences Sections' })
-    expect(nav.querySelectorAll('hr').length).toBe(0)
+    expect(nav.querySelectorAll('hr')).toHaveLength(0)
     expect(nav.firstElementChild?.textContent).toBe('Administration')
   })
 

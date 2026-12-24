@@ -86,8 +86,7 @@ func (a *Agent) finishOMPChildReplyAtYield(c *conversation, env agentEndEnvelope
 		return
 	}
 	outcome := leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED
-	for i := len(env.Messages) - 1; i >= 0; i-- {
-		message := env.Messages[i]
+	for _, message := range slices.Backward(env.Messages) {
 		if message.Role != contracts.OhMyPiRoleAssistant {
 			continue
 		}

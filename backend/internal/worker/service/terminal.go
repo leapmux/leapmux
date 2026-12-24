@@ -22,7 +22,6 @@ import (
 
 	"github.com/leapmux/leapmux/internal/terminput"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -1417,7 +1416,7 @@ func (svc *Service) deriveTerminalStatus(t *terminalRecord) terminalState {
 	// states no exit code.
 	var exitCode *int32
 	if shell.Held {
-		exitCode = ptrconv.Ptr(int32(shell.ExitCode))
+		exitCode = new(int32(shell.ExitCode))
 	}
 	return terminalState{status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, exitCode: exitCode}
 }
@@ -1658,7 +1657,7 @@ func (svc *Service) broadcastTerminalSignal(terminalID string, sig terminal.Sign
 		// whatever process holds the PTY, which includes the REMOTE host of an
 		// `ssh` session and any command an agent ran. The browser renders the
 		// result as the tab label and the tab tooltip, so an OSC title of
-		// "‮txt.exe" reordered what the tab strip showed, and an OSC
+		// "\u202etxt.exe" reordered what the tab strip showed, and an OSC
 		// title could reach oscBufCap (2048 bytes), 16 times the limit every
 		// other writer of a tab title obeys.
 		//
@@ -1732,12 +1731,12 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 
 		svc.persistTerminalOnExit(tid, exitCode)
 		svc.clearTerminalBellCoalesce(tid)
-		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, tid, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, ptrconv.Ptr(int32(exitCode)))
+		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, tid, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, new(int32(exitCode)))
 		svc.Watchers.PublishTerminalStatus(tid, &leapmuxv1.TerminalEvent{
 			TerminalId: tid,
 			Event: &leapmuxv1.TerminalEvent_Closed{
 				Closed: &leapmuxv1.TerminalClosed{
-					ExitCode: ptrconv.Ptr(int32(exitCode)),
+					ExitCode: new(int32(exitCode)),
 				},
 			},
 		})

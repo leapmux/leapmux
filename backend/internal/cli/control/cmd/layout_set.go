@@ -15,8 +15,7 @@ import (
 func runLayoutSet(inv *cli.Invocation) (any, error) {
 	target, err := readTargetTree(inv.Arg("file"), inv.Stdin)
 	if err != nil {
-		var cliErr *cli.Error
-		if errors.As(err, &cliErr) {
+		if _, ok := errors.AsType[*cli.Error](err); ok {
 			return nil, err
 		}
 		return nil, cli.Wrap(cli.CodeUsage, err, "")

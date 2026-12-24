@@ -355,7 +355,7 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
     // Fine-pointer presses on the row body drag it; touch presses do not, so a
     // swipe still scrolls the queue. The grip carries the raw activators, which
     // is the only route a touch drag takes.
-    // eslint-disable-next-line solid/reactivity -- attachDragActivators reads this inside its own createEffect
+    // oxlint-disable-next-line solid/reactivity -- attachDragActivators reads this inside its own createEffect
     attachDragActivators(() => (canDragKey(key)
       ? rowEl()
       : undefined), dragRow.bodyActivators, { touch: 'block' })

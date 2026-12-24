@@ -19,6 +19,7 @@ export interface DiffModeToolbarProps {
 export const DiffModeToolbar: Component<DiffModeToolbarProps> = (props) => {
   const btn = (label: string, mode: FileViewMode, testId?: string) => (
     <button
+      type="button"
       class={`${styles.toolbarButton}${props.mode === mode
         ? ` ${styles.toolbarButtonActive}`
         : ''}`}
@@ -41,6 +42,7 @@ export const DiffModeToolbar: Component<DiffModeToolbarProps> = (props) => {
         <Show when={props.diffAvailable && props.hasStagedAndUnstaged}>
           <div class={styles.separator} />
           <button
+            type="button"
             class={`${styles.toolbarButton}${props.diffBase === 'head-vs-working'
               ? ` ${styles.toolbarButtonActive}`
               : ''}`}
@@ -49,6 +51,7 @@ export const DiffModeToolbar: Component<DiffModeToolbarProps> = (props) => {
             vs Working
           </button>
           <button
+            type="button"
             class={`${styles.toolbarButton}${props.diffBase === 'head-vs-staged'
               ? ` ${styles.toolbarButtonActive}`
               : ''}`}

@@ -781,7 +781,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     // would ever be torn down (see `disposed`), so destroy the editor here and
     // register nothing.
     if (disposed) {
-      editor.destroy()
+      void editor.destroy()
       return
     }
 
@@ -814,7 +814,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       // Checked AGAIN, for the same reason it is checked after `buildEditor`:
       // nothing below this line would ever be torn down.
       if (disposed) {
-        editor.destroy()
+        void editor.destroy()
         return
       }
     }
@@ -1013,7 +1013,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
    * instead, and log the cause.
    */
   onMount(() => {
-    void attachEditor().catch((error) => {
+    void attachEditor().catch((error: unknown) => {
       logger.error('The editor failed to build:', error)
       setBuildFailed(true)
     })
@@ -1044,7 +1044,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       catch { /* editor may not be ready */ }
     }
     if (editorInstance) {
-      editorInstance.destroy()
+      void editorInstance.destroy()
     }
   })
 

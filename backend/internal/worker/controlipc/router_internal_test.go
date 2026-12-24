@@ -44,8 +44,7 @@ func requireSettled(t *testing.T, c *streamCollector) {
 // reason never surfacing.
 func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 	t.Run("an error frame finishes and records why", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return nil })
 
 		require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{
@@ -71,8 +70,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		// -- so a clean End frame whose delivery FAILED settled as success and the caller
 		// was told the stream completed. Which of two equivalent reply shapes the
 		// handler happened to use decided the outcome.
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		sendErr := errors.New("connect stream send failed")
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return sendErr })
 
@@ -92,8 +90,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 	})
 
 	t.Run("an end frame finishes without an error", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return nil })
 
 		require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{End: true}))
@@ -109,8 +106,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 	})
 
 	t.Run("a data frame does not finish the stream", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return nil })
 
 		require.NoError(t, c.SendStream(&leapmuxv1.InnerStreamMessage{Payload: []byte("event")}))
@@ -126,8 +122,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 		// The caller reads the code and the message from the frame itself, so
 		// the collector forwards the frame rather than a copy that could drop a
 		// field.
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		var forwarded *leapmuxv1.InnerStreamMessage
 		c := newStreamCollector(ctx, "stream-1", func(msg *leapmuxv1.InnerStreamMessage) error {
 			forwarded = msg
@@ -148,8 +143,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 	t.Run("an error frame reports its own error over a delivery failure", func(t *testing.T) {
 		// The handler's error states why the stream ended. A delivery failure
 		// is a second, lesser fact, and it must not replace the first.
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 		sendErr := errors.New("connect stream send failed")
 		c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error { return sendErr })
 
@@ -167,8 +161,7 @@ func TestStreamCollector_TerminalFrameFinishesTheStream(t *testing.T) {
 // collector settles with that error, as a *channelwire.RPCError that keeps its
 // code, and forwards nothing.
 func TestStreamCollector_SendResponseWithAnErrorFinishesWithIt(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	forwarded := 0
 	c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error {
 		forwarded++
@@ -254,8 +247,7 @@ func TestRelayError_PrintsTheCodeOnce(t *testing.T) {
 // one stream at once. A connect stream takes one Send at a time, so the
 // collector must forward one frame at a time.
 func TestStreamCollector_ForwardsOneFrameAtATime(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	var inFlight, overlaps atomic.Int32
 	c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error {
 		if inFlight.Add(1) > 1 {
@@ -281,8 +273,7 @@ func TestStreamCollector_ForwardsOneFrameAtATime(t *testing.T) {
 // the same lock, so it waits for that frame, and the HTTP handler never closes
 // a stream that a broadcaster still writes.
 func TestStreamCollector_HoldsTheSendLockWhileItForwardsAFrame(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error {
@@ -348,8 +339,7 @@ func TestRouter_StreamLocalClosesTheCollectorBeforeItReturns(t *testing.T) {
 // After close, no frame reaches the stream: a late broadcast fails, and a
 // final payload of SendResponse does too.
 func TestStreamCollector_RefusesEveryFrameAfterClose(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	sent := 0
 	c := newStreamCollector(ctx, "stream-1", func(*leapmuxv1.InnerStreamMessage) error {
 		sent++

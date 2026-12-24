@@ -1726,7 +1726,7 @@ describe('createChatStore', () => {
           const callCount = mockListAgentMessages.mock.calls.length
 
           await store.loadInitialMessages('w1', 'a1')
-          expect(mockListAgentMessages.mock.calls.length).toBe(callCount) // No new call
+          expect(mockListAgentMessages).toHaveBeenCalledTimes(callCount) // No new call
           dispose()
         })
       })
@@ -2204,7 +2204,7 @@ describe('createChatStore', () => {
 
           const callCount = mockListAgentMessages.mock.calls.length
           await store.loadOlderMessages('w1', 'a1')
-          expect(mockListAgentMessages.mock.calls.length).toBe(callCount)
+          expect(mockListAgentMessages).toHaveBeenCalledTimes(callCount)
           dispose()
         })
       })
@@ -2226,7 +2226,7 @@ describe('createChatStore', () => {
 
           // Second call should be a no-op
           await store.loadOlderMessages('w1', 'a1')
-          expect(mockListAgentMessages.mock.calls.length).toBe(callCount)
+          expect(mockListAgentMessages).toHaveBeenCalledTimes(callCount)
 
           resolveFn!({ messages: [], hasMore: false })
           await loadPromise
@@ -2724,7 +2724,7 @@ describe('createChatStore', () => {
           // loadNewerPage -- so a reconnect replay never reaps a scrolled-up reader's
           // older buffer (nor the rows below their anchor). 200 is under the ceiling, so
           // nothing is trimmed; the window grows to 200 and stays bounded by the ceiling.
-          expect(msgs.length).toBe(200)
+          expect(msgs).toHaveLength(200)
           expect(msgs.length).toBeLessThanOrEqual(RETAINED_MESSAGE_LIMIT)
           expect(msgs[0]?.seq).toBe(1n) // oldest kept -- not reaped to the base
           expect(msgs.at(-1)!.seq).toBe(200n)
@@ -2752,7 +2752,7 @@ describe('createChatStore', () => {
           const msgs = store.getMessages('a1')
           // The per-page ceiling trim binds: the window is capped at the ceiling, the
           // newest rows (the live tail) are retained, and the oldest end is trimmed.
-          expect(msgs.length).toBe(RETAINED_MESSAGE_LIMIT)
+          expect(msgs).toHaveLength(RETAINED_MESSAGE_LIMIT)
           expect(msgs.at(-1)!.seq).toBe(BigInt(seed + 100)) // live tail kept
           expect(msgs[0]?.seq).toBeGreaterThan(1n) // oldest trimmed to the ceiling
           expect(store.hasOlderMessages('a1')).toBe(true)
@@ -3854,7 +3854,7 @@ describe('createChatStore', () => {
           // forwardFillToLiveTail trims each page to the BASE cap (150), NOT the
           // ceiling: a chat being followed at the live tail stays lean. A regression
           // capping this trim at RETAINED_MESSAGE_LIMIT would keep all 200.
-          expect(msgs.length).toBe(LIVE_TAIL_MESSAGE_LIMIT)
+          expect(msgs).toHaveLength(LIVE_TAIL_MESSAGE_LIMIT)
           expect(msgs.at(-1)!.seq).toBe(200n) // reached the live tail
           expect(msgs[0]?.seq).toBe(51n) // oldest end trimmed to keep the newest 150
           expect(store.hasOlderMessages('a1')).toBe(true) // trimming exposed older history

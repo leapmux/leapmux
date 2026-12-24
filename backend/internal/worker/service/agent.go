@@ -991,7 +991,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// requested value until a later provider status corrects it.
 			changes := svc.buildSettingsChanges(&dbAgent, oldOptions, settledOptions, sortedOptionKeys(oldOptions, settledOptions), true)
 			if len(changes) > 0 {
-				svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+				svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 					contracts.NotificationFieldType:    contracts.NotificationTypeSettingsChanged,
 					contracts.NotificationFieldChanges: changes,
 				})
@@ -1571,7 +1571,7 @@ func (svc *Service) replayAgentCatchUp(
 	if requestedLimit := agentEntry.GetReplayPageLimit(); requestedLimit > 0 {
 		pageLimit = min(int64(requestedLimit), pageLimit)
 		gapLimit = min(gapLimit, 2*pageLimit)
-		effectivePageLimit = proto.Uint32(uint32(pageLimit))
+		effectivePageLimit = new(uint32(pageLimit))
 	}
 	skipGapBase := agentEntry.GetCursorSeq()
 	if agentEntry.WindowTailSeq != nil {
@@ -2345,7 +2345,7 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	// starts the new one, so a start that fails there leaves the tab empty.
 	if !running {
 		svc.broadcastAgentInactive(&activeDbAgent)
-		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: "Failed to apply the settings changed during startup; the agent stopped. Send a message to start it again.",
 		})
@@ -3515,7 +3515,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 	if queueRestart == nil && !rowUnavailable && !rowReadFailed {
 		// Guard admission failed before any native lifecycle operation.
 		slog.Error(messages.pauseFailedLog, "agent_id", agentID, "error", err)
-		svc.Output.PersistLeapMuxNotification(agentID, provider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(agentID, provider, map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: messages.pauseFailedNotice + err.Error(),
 		})
@@ -3564,7 +3564,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		if launched && !rowReadFailed && !errors.Is(err, errAgentProcessStartBlocked) && !errors.Is(err, agent.ErrStartupCanceled) && !errors.Is(err, agent.ErrPermissionPresetUnavailable) {
 			svc.clearAgentSessionID(agentID)
 		}
-		svc.Output.PersistLeapMuxNotification(agentID, provider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(agentID, provider, map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: messages.restartFailedNotice + err.Error(),
 		})
@@ -3623,7 +3623,7 @@ func (svc *Service) buildSettingsChanges(
 	oldOptions, newOptions OptionMap,
 	keys []string,
 	notifyFirstSet bool,
-) map[string]interface{} {
+) map[string]any {
 	agentID, provider := dbAgent.ID, dbAgent.AgentProvider
 	// Build the catalog for the SETTLED model, not the provider default: an offline edit
 	// has no running agent, so OptionGroups falls back to the static catalog -- built with
@@ -3640,7 +3640,7 @@ func (svc *Service) buildSettingsChanges(
 	// id; fall back to the catalog persisted on the agent row, captured while those
 	// pre-change selections were still current.
 	prevGroups := parseOptionGroups(dbAgent.OptionGroups)
-	changes := map[string]interface{}{}
+	changes := map[string]any{}
 	for _, key := range keys {
 		oldVal, newVal := oldOptions[key], newOptions[key]
 		if oldVal == newVal {
@@ -4178,7 +4178,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 			svc.AgentStartup.succeed(agentID, hold.handle)
 		}
 		svc.broadcastAgentFailed(&dbAgent, errMsg, nil)
-		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: "Failed to restart agent after clearing context: " + errMsg,
 		})
@@ -4219,7 +4219,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 		// flicker the ordering avoids. On failure the agent_error /
 		// STARTUP_FAILED pair above stands on its own so clients do not see a
 		// "cleared" UI state for an agent that is down.
-		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypeContextCleared,
 		})
 
@@ -4871,10 +4871,10 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 	svc.Output.ResetSpanTracker(agentID)
 
 	// Broadcast context_cleared and plan_execution as separate notifications.
-	svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+	svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeContextCleared,
 	})
-	svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+	svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 		contracts.NotificationFieldType:         contracts.NotificationTypePlanExecution,
 		contracts.NotificationFieldPlanFilePath: dbAgent.PlanFilePath,
 	})
@@ -4908,7 +4908,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 		if !errors.Is(err, agent.ErrStartupCanceled) {
 			svc.clearAgentSessionID(agentID)
 		}
-		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(agentID, dbAgent.AgentProvider, map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: "Failed to restart agent for plan execution: " + err.Error(),
 		})

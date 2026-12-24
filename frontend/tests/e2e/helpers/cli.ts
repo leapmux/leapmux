@@ -333,7 +333,7 @@ export async function runCLI(cfg: CLIConfigDir, args: string[], options?: {
         // fall through to the catastrophic-error path
       }
     }
-    throw new Error(`leapmux ${args.join(' ')} exit=${e.code}: ${e.message}\nstdout: ${e.stdout ?? ''}\nstderr: ${e.stderr ?? ''}`)
+    throw new Error(`leapmux ${args.join(' ')} exit=${e.code}: ${e.message}\nstdout: ${e.stdout ?? ''}\nstderr: ${e.stderr ?? ''}`, { cause: err })
   }
 }
 
@@ -403,7 +403,7 @@ export async function runCLILocal(args: string[], options?: {
           throw parseErr
       }
     }
-    throw new Error(`leapmux ${args.join(' ')} exit=${e.code}: ${e.message}\nstdout: ${e.stdout ?? ''}\nstderr: ${e.stderr ?? ''}`)
+    throw new Error(`leapmux ${args.join(' ')} exit=${e.code}: ${e.message}\nstdout: ${e.stdout ?? ''}\nstderr: ${e.stderr ?? ''}`, { cause: err })
   }
 }
 
@@ -473,7 +473,7 @@ async function execTextCLI(
     if (allowNonZero) {
       return { code: numericCode, stdout: e.stdout ?? '', stderr: e.stderr ?? '' }
     }
-    throw new Error(`leapmux ${cliArgs.join(' ')} exit=${e.code}: ${e.message}\nstdout: ${e.stdout ?? ''}\nstderr: ${e.stderr ?? ''}`)
+    throw new Error(`leapmux ${cliArgs.join(' ')} exit=${e.code}: ${e.message}\nstdout: ${e.stdout ?? ''}\nstderr: ${e.stderr ?? ''}`, { cause: err })
   }
 }
 
@@ -673,7 +673,7 @@ function parseEnvelope(stdout: string, args: string[]): unknown {
     parsed = JSON.parse(trimmed)
   }
   catch (err) {
-    throw new Error(`leapmux ${args.join(' ')}: stdout is not JSON:\n${trimmed}\n\nparse error: ${(err as Error).message}`)
+    throw new Error(`leapmux ${args.join(' ')}: stdout is not JSON:\n${trimmed}\n\nparse error: ${(err as Error).message}`, { cause: err })
   }
   if (parsed && typeof parsed === 'object') {
     if ('error' in parsed) {

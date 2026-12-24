@@ -94,7 +94,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
       const store = createTestFloatingWindowStore()
       const before = harness.pendingCommands.length
       store.removeWindow('does-not-exist')
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
     }, { rootTileId: 'main' })
   })
 
@@ -144,7 +144,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
 
       store.updateDragMove(windowId, 0.1, 0.2)
       store.commitDragGeometry(windowId)
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
     }, { rootTileId: 'main' })
   })
 
@@ -251,7 +251,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
       const before = harness.pendingCommands.length
       expect(store.updateOpacityDebounced(windowId, 1)).toBe(false)
       store.flushOpacity(windowId)
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
     }, { rootTileId: 'main' })
   })
 
@@ -273,7 +273,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
 
         store.updateDragResize(windowId, 0.5, 0.6, 0.4, 0.4)
         // No CRDT op was emitted — the override is local-only.
-        expect(harness.pendingCommands.length).toBe(before)
+        expect(harness.pendingCommands).toHaveLength(before)
         // The projected window reflects the live preview geometry.
         expect(store.state.windows[0]!.x).toBeCloseTo(0.5, 6)
         expect(store.state.windows[0]!.y).toBeCloseTo(0.6, 6)
@@ -295,7 +295,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         store.updateDragResize(windowId, 0.2, 0.2, 0.4, 0.4)
         store.updateDragResize(windowId, 0.3, 0.3, 0.4, 0.4)
         store.updateDragResize(windowId, 0.4, 0.4, 0.4, 0.4)
-        expect(harness.pendingCommands.length).toBe(before)
+        expect(harness.pendingCommands).toHaveLength(before)
 
         store.commitDragGeometry(windowId)
         // Exactly ONE op batch for the whole drag.
@@ -318,7 +318,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         const before = harness.pendingCommands.length
 
         store.commitDragGeometry(windowId)
-        expect(harness.pendingCommands.length).toBe(before)
+        expect(harness.pendingCommands).toHaveLength(before)
       }, { rootTileId: 'main' })
     })
 
@@ -336,7 +336,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         // Drag back to the same geometry, then commit — should emit nothing.
         store.updateDragResize(windowId, 0.1, 0.1, 0.4, 0.4)
         store.commitDragGeometry(windowId)
-        expect(harness.pendingCommands.length).toBe(before)
+        expect(harness.pendingCommands).toHaveLength(before)
       }, { rootTileId: 'main' })
     })
 
@@ -356,7 +356,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         expect(store.state.windows[0]!.x).toBeCloseTo(0.5, 6)
         // Cancel — no op, snaps back.
         store.cancelDragGeometry(windowId)
-        expect(harness.pendingCommands.length).toBe(before)
+        expect(harness.pendingCommands).toHaveLength(before)
         expect(store.state.windows[0]!.x).toBeCloseTo(0.1, 6)
         expect(store.state.windows[0]!.y).toBeCloseTo(0.1, 6)
       }, { rootTileId: 'main' })
@@ -445,7 +445,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
       const before = harness.pendingCommands.length
       store.bringToFront(w1)
       // No CRDT op was enqueued (z-order is purely local).
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
       // The projected order now has w1 last (topmost).
       const order = store.state.windows.map(w => w.id)
       expect(order[order.length - 1]).toBe(w1)
@@ -568,7 +568,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         const before = harness.pendingCommands.length
 
         expect(store.splitTile('nope', 'whatever', 'horizontal')).toBeNull()
-        expect(harness.pendingCommands.length).toBe(before)
+        expect(harness.pendingCommands).toHaveLength(before)
       }, { rootTileId: 'main' })
     })
 
@@ -1309,7 +1309,7 @@ describe('createFloatingWindowStore — debounced opacity (title-bar wheel)', ()
       const changed = store.updateOpacityDebounced(windowId, 0.6)
       expect(changed).toBe(true)
       // No CRDT op yet — the override is local-only.
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
       // The projected opacity reflects the live override immediately.
       expect(store.state.windows[0]!.opacity).toBeCloseTo(0.6, 6)
     }, { rootTileId: 'main' })
@@ -1326,12 +1326,12 @@ describe('createFloatingWindowStore — debounced opacity (title-bar wheel)', ()
       store.updateOpacityDebounced(windowId, 0.8)
       store.updateOpacityDebounced(windowId, 0.7)
       store.updateOpacityDebounced(windowId, 0.6)
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
       expect(store.state.windows[0]!.opacity).toBeCloseTo(0.6, 6)
 
       // Advance just short of the delay — still no op.
       vi.advanceTimersByTime(599)
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
 
       // Cross the delay: exactly ONE op fires with the final value.
       vi.advanceTimersByTime(1)
@@ -1375,7 +1375,7 @@ describe('createFloatingWindowStore — debounced opacity (title-bar wheel)', ()
       store.updateOpacityDebounced(windowId, 0.6)
       store.updateOpacityDebounced(windowId, 1)
       store.flushOpacity(windowId)
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
     }, { rootTileId: 'main' })
   })
 
@@ -1392,7 +1392,7 @@ describe('createFloatingWindowStore — debounced opacity (title-bar wheel)', ()
       vi.advanceTimersByTime(400)
       // 400 + 400 = 800 > 600, but the second tick re-armed at t=400, so the
       // timer fires at t=1000, not t=600. No op yet at t=800.
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
 
       // Cross the re-armed delay: one op.
       vi.advanceTimersByTime(200)
@@ -1486,7 +1486,7 @@ describe('createFloatingWindowStore — debounced opacity (title-bar wheel)', ()
       expect(changed).toBe(false)
       // Advance past the delay: still no op (timer was never armed).
       vi.advanceTimersByTime(1000)
-      expect(harness.pendingCommands.length).toBe(before)
+      expect(harness.pendingCommands).toHaveLength(before)
     }, { rootTileId: 'main' })
   })
 
@@ -1663,7 +1663,7 @@ describe('createFloatingWindowStore — debounced opacity (title-bar wheel)', ()
       projectionReads = 0
       store.flushAllOpacity()
 
-      expect(harness.pendingCommands.length).toBe(batchesBefore)
+      expect(harness.pendingCommands).toHaveLength(batchesBefore)
       // ONE rebuild for the whole sweep. Clearing per victim inside the emit
       // loop rebuilt the map -- re-running every downstream projection -- once
       // per window, so this was 3.

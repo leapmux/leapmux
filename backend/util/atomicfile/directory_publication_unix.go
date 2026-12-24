@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -70,8 +71,8 @@ func publishStaged(firstMissing, target string) error {
 	// Flush the new subtree from its leaves to the staging root, so the
 	// published directory and everything inside it reached the disk
 	// before the name that carries them becomes visible.
-	for i := len(chain) - 1; i >= 0; i-- {
-		if err := ops.syncDir(filepath.Join(stage, chain[i])); err != nil {
+	for _, c := range slices.Backward(chain) {
+		if err := ops.syncDir(filepath.Join(stage, c)); err != nil {
 			return err
 		}
 	}

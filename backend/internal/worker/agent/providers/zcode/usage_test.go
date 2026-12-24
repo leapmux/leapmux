@@ -42,7 +42,7 @@ func (writer *zcodeObservationWriter) PersistSettingsRefresh(refresh optionmap.M
 	writer.CapturedSessionObservationWriter.PersistSettingsRefresh(refresh)
 }
 
-func (writer *zcodeObservationWriter) PublishSessionInfo(info map[string]interface{}) bool {
+func (writer *zcodeObservationWriter) PublishSessionInfo(info map[string]any) bool {
 	if callback := writer.sink.beforeInfo; callback != nil {
 		writer.sink.beforeInfo = nil
 		callback()

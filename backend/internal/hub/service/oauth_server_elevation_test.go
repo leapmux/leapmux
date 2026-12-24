@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -35,9 +36,7 @@ func startQuery(extra url.Values) url.Values {
 		"code_challenge":        {strings.Repeat("c", 43)},
 		"installation_name":     {"laptop"},
 	}
-	for k, v := range extra {
-		q[k] = v
-	}
+	maps.Copy(q, extra)
 	return q
 }
 
@@ -146,7 +145,7 @@ func TestCLIConsent_UnelevatedPostIsRefusedNotRedirected(t *testing.T) {
 
 	// Nothing was minted.
 	page, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, page.Rows)
@@ -315,7 +314,7 @@ func TestConsent_TheGrantBindsAtConsentNotAtExchange(t *testing.T) {
 		"the exchange must not be able to widen what the browser approved")
 
 	page, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
@@ -360,7 +359,7 @@ func TestConsent_WhatTheBrowserApprovedReachesTheToken(t *testing.T) {
 		"the client must be told what it was granted")
 
 	page, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
@@ -697,7 +696,7 @@ func TestIssuedToken_CarriesTheAbsoluteLifetime(t *testing.T) {
 	require.Equal(t, http.StatusOK, tokenResp.StatusCode)
 
 	page, err := env.store.APITokens().ListByUser(context.Background(), store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
@@ -876,7 +875,7 @@ func TestRefresh_ClipsToTheAbsoluteLifetime(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&rotated))
 
 	page, err := env.store.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
@@ -922,7 +921,7 @@ func TestRefresh_ClipsToTheAbsoluteLifetime(t *testing.T) {
 	// Recording revocation also removes the credential from the live-row
 	// listing in Preferences.
 	after, err := env.store.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-		UserID: userid.MustNew(env.userID), PageParams: store.PageParams{Limit: 50},
+		UserID: userid.MustNew(env.userID), Limit: 50,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, after.Rows,
@@ -975,7 +974,7 @@ func TestRefresh_ReportsTheRefreshDeadlineAndTheScope(t *testing.T) {
 	assert.NotEmpty(t, body.Scope, "the rotation must report the grant the credential reaches")
 	// This consent asked for no scope, and an omitted one excludes the admin
 	// family rather than defaulting to the app's whole ceiling.
-	for _, token := range strings.Fields(body.Scope) {
+	for token := range strings.FieldsSeq(body.Scope) {
 		assert.False(t, strings.HasPrefix(token, "admin:"), "an unnamed scope must not reach the admin family: %s", body.Scope)
 	}
 }

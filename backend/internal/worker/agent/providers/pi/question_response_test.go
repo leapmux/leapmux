@@ -247,7 +247,7 @@ func TestPiAgentEndWillRetryClearsQuestionStateWhileKeepingToolCallPrompts(t *te
 	controlsBefore := len(sink.PublishedControls())
 	a.handlePiExtensionUIRequest([]byte(`{"type":"extension_ui_request","id":"input-after-retry","method":"input","title":"Choose\n\nType your answer:","placeholder":""}`))
 	assert.Equal(t, writtenBefore, output.Len(), "stale custom answer must not be replayed across retries")
-	assert.Equal(t, controlsBefore+1, len(sink.PublishedControls()))
+	assert.Len(t, sink.PublishedControls(), controlsBefore+1)
 
 	// Cross-turn open tool prompts must still survive willRetry.
 	assert.Equal(t, "Inspect the repo.", a.toolCallPrompts.Take("sub-1"))

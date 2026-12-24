@@ -31,12 +31,9 @@ func mustNewRetryMultiplier(t *testing.T, initial, maxInterval time.Duration, mu
 func assertBaseSequence(t *testing.T, next func() time.Duration, initial, maxInterval time.Duration, n int) {
 	t.Helper()
 	want := initial
-	for i := 0; i < n; i++ {
+	for i := range n {
 		assert.Equal(t, want, next(), "attempt %d base delay", i)
-		nx := time.Duration(float64(want) * 2)
-		if nx > maxInterval {
-			nx = maxInterval
-		}
+		nx := min(time.Duration(float64(want)*2), maxInterval)
 		want = nx
 	}
 }
@@ -67,12 +64,9 @@ func TestRetry_ScalesByMultiplierNotDoubling(t *testing.T) {
 	// multiplier 3, not 100 -> 200 -> 400).
 	r := mustNewRetryMultiplier(t, 100*time.Millisecond, time.Second, 3, 0, 0)
 	want := 100 * time.Millisecond
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		assert.Equal(t, want, commitPeek(r), "attempt %d base delay", i)
-		next := time.Duration(float64(want) * 3)
-		if next > time.Second {
-			next = time.Second
-		}
+		next := min(time.Duration(float64(want)*3), time.Second)
 		want = next
 	}
 }
@@ -86,7 +80,7 @@ func TestNewRetry_RejectsMultiplierBelowOne(t *testing.T) {
 
 func TestRetry_PeekReturnsFalseWhenBudgetSpent(t *testing.T) {
 	r := mustNewRetry(t, 1*time.Millisecond, 10*time.Millisecond, 0, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		_, ok := r.Peek()
 		assert.True(t, ok, "attempt %d within budget", i)
 		r.Commit()
@@ -125,7 +119,7 @@ func TestRetry_ResetRestartsUnboundedInterval(t *testing.T) {
 
 func TestRetry_DoneFalseForUnbounded(t *testing.T) {
 	r := mustNewRetry(t, 1*time.Millisecond, 10*time.Millisecond, 0, 0)
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		commitPeek(r)
 	}
 	assert.False(t, r.Done(), "unbounded Retry is never Done")
@@ -148,7 +142,7 @@ func TestRetry_ResetRestoresBudgetAndInterval(t *testing.T) {
 
 func TestRetry_AttemptsCounter(t *testing.T) {
 	r := mustNewRetry(t, 1*time.Millisecond, 10*time.Millisecond, 0, 5)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.Peek()
 		r.Commit()
 	}
@@ -219,7 +213,7 @@ func TestRetry_RepeatedPeekOverwrites(t *testing.T) {
 func TestRetry_JitterStaysWithinWindow(t *testing.T) {
 	const j = 0.2
 	initial := 100 * time.Millisecond
-	for s := 0; s < 1000; s++ {
+	for range 1000 {
 		// Fresh Retry so every sample is the first attempt (base == initial).
 		r := mustNewRetry(t, initial, 15*time.Second, j, 1)
 		d, ok := r.Peek()
@@ -246,7 +240,7 @@ func TestBackoff_DoublesAndCapsJitterless(t *testing.T) {
 func TestBackoff_PeekCommitMatchesNext(t *testing.T) {
 	peekCommit := NewBackoff(10*time.Millisecond, 100*time.Millisecond, 0)
 	next := NewBackoff(10*time.Millisecond, 100*time.Millisecond, 0)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		dPC := peekCommit.Peek()
 		peekCommit.Commit()
 		dN := next.Next()

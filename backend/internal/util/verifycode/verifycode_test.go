@@ -7,7 +7,7 @@ import (
 
 func TestGenerate_ProducesLengthFromCharset(t *testing.T) {
 	t.Parallel()
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		c := Generate()
 		if len(c) != Length {
 			t.Fatalf("Generate() = %q (len %d), want length %d", c, len(c), Length)
@@ -24,7 +24,7 @@ func TestGenerate_NoAmbiguousChars(t *testing.T) {
 	t.Parallel()
 	// The whole point of the restricted charset is to exclude these.
 	forbidden := "01IOLiol"
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		c := Generate()
 		if strings.ContainsAny(c, forbidden) {
 			t.Fatalf("Generate() = %q contains forbidden char from %q", c, forbidden)
@@ -38,7 +38,7 @@ func TestGenerate_DistributionLooksReasonable(t *testing.T) {
 	// statistical test — just guards against a bug that hardcodes index 0).
 	const samples = 5000
 	counts := make(map[byte]int, len(Charset))
-	for i := 0; i < samples; i++ {
+	for range samples {
 		for _, b := range []byte(Generate()) {
 			counts[b]++
 		}
@@ -95,7 +95,7 @@ func TestFormat(t *testing.T) {
 
 func TestNormalize_FormatRoundTrip(t *testing.T) {
 	t.Parallel()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		raw := Generate()
 		display := Format(raw)
 		if got := Normalize(display); got != raw {

@@ -30,7 +30,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
-	"google.golang.org/protobuf/proto"
 )
 
 // adminGateFixture mounts the REAL AdminSettingsService (plus AuthService
@@ -386,7 +385,7 @@ func TestAdminGate_AppCredentialWithoutWindowUpdateUserRefused(t *testing.T) {
 	info.RequestHeader().Set("Authorization", "Bearer "+auth.FormatBearer(auth.BearerKindAPI, tokenID, secret))
 	_, err := f.adminUserClient.UpdateUser(callCtx, &leapmuxv1.UpdateUserRequest{
 		User:        service.SelectUserByID(f.adminUserID),
-		DisplayName: proto.String("Renamed"),
+		DisplayName: new("Renamed"),
 	})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
@@ -397,7 +396,7 @@ func TestAdminGate_AppCredentialWithoutWindowUpdateUserRefused(t *testing.T) {
 	emailInfo.RequestHeader().Set("Authorization", "Bearer "+auth.FormatBearer(auth.BearerKindAPI, tokenID, secret))
 	_, err = f.adminUserClient.UpdateUser(emailCtx, &leapmuxv1.UpdateUserRequest{
 		User:  service.SelectUserByID(f.adminUserID),
-		Email: proto.String("admin@example.com"),
+		Email: new("admin@example.com"),
 	})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))

@@ -98,8 +98,8 @@ func (e *inventoryTestEnv) seedTab(t *testing.T, owner userid.UserID, wsID, work
 func (e *inventoryTestEnv) seedReceipt(t *testing.T, tabID string) {
 	t.Helper()
 	require.NoError(t, e.st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
-		WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: e.aliceID, WorkerID: e.workerID, TabID: tabID},
-		WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+		UserID: e.aliceID, WorkerID: e.workerID, TabID: tabID,
+		RequestHash: make([]byte, 32), ResponsePayload: []byte("published"),
 	}))
 }
 
@@ -182,7 +182,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	require.NotNil(t, moveResp.GetResults()[0].GetCommitted(), moveResp.GetResults()[0])
 	movedAfter, err := env.st.Layout().GetTab(t.Context(), env.aliceID, "moved")
 	require.NoError(t, err)
-	require.Greater(t, movedAfter.UpdatedRev, uint64(0), "MoveTab must advance updated_rev past admission snapshot")
+	require.Positive(t, movedAfter.UpdatedRev, "MoveTab must advance updated_rev past admission snapshot")
 
 	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")

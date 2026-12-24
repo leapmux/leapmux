@@ -73,7 +73,7 @@ describe('acp session update vocabulary', () => {
   it('reads the whole table the plugin holds', () => {
     // The two text chunks are absent on purpose: the worker joins a run of them into
     // one assembled row, so no chunk reaches a classifier.
-    expect(Object.keys(ACP_SESSION_UPDATE).length).toBe(8)
+    expect(Object.keys(ACP_SESSION_UPDATE)).toHaveLength(8)
   })
 
   it.each(Object.values(ACP_SESSION_UPDATE))('names %s', (sessionUpdate) => {

@@ -349,7 +349,7 @@ async function holdEvidence(phase: ResumePhase) {
       await release.promise
     }
   }))
-  const settled = pending.then(() => 'finished' as const, error => ({ error }))
+  const settled = pending.then(() => 'finished' as const, (error: unknown) => ({ error }))
   try {
     const first = await Promise.race([
       entered.promise.then(() => 'entered' as const),
@@ -720,7 +720,7 @@ describe('exerciseSessionResume', () => {
     })
     const result = await exerciseSessionResume(context, options(async (evidence) => {
       observations.push(evidence.phase)
-    })).then(() => undefined, error => error)
+    })).then(() => undefined, (error: unknown) => error)
     expect(result).toMatchObject({ actual: 2, expected: 1 })
     expect(observations).toEqual(['stored', 'opened'])
     expect(resume.send).toHaveBeenCalledTimes(1)

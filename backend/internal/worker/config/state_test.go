@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -26,7 +25,7 @@ func TestSaveState_HubURLIsFirstAndNoPid(t *testing.T) {
 
 	raw, err := os.ReadFile(cfg.StatePath())
 	require.NoError(t, err)
-	assert.Regexp(t, regexp.MustCompile(`^\{\s*"hub_url"`), string(raw),
+	assert.Regexp(t, `^\{\s*"hub_url"`, string(raw),
 		"hub_url must be the first JSON key")
 	assert.NotContains(t, string(raw), `"pid"`,
 		"a credentials file states no process identifier")
@@ -94,9 +93,7 @@ func TestSaveState_RoundTripsEveryField(t *testing.T) {
 	in := &State{
 		HubURL: "https://hub.example", HubAuthorityID: "5fe56316-a5a6-4655-94af-5b80ae8e9e27",
 		WorkerID: "w1", AuthToken: "tok",
-		KeyMaterial: KeyMaterial{
-			P521PrivateKey: "sk", MlkemPrivateKey: "msk", SlhdsaPrivateKey: "ssk",
-		},
+		P521PrivateKey: "sk", MlkemPrivateKey: "msk", SlhdsaPrivateKey: "ssk",
 	}
 
 	require.NoError(t, cfg.SaveState(in))
@@ -164,11 +161,11 @@ func TestState_EnsureCompositeKeypair(t *testing.T) {
 	})
 
 	t.Run("regenerates a broken keypair when unregistered", func(t *testing.T) {
-		state := &State{KeyMaterial: KeyMaterial{
+		state := &State{
 			P521PrivateKey:   "not!valid!base64",
 			MlkemPrivateKey:  "also-not-base64",
 			SlhdsaPrivateKey: "nope",
-		}}
+		}
 		ck, generated, err := state.EnsureCompositeKeypair()
 		require.NoError(t, err, "nothing is pinned yet, so a broken keypair is replaced")
 		assert.True(t, generated)
@@ -223,11 +220,11 @@ func TestState_EnsureCompositeKeypair(t *testing.T) {
 	})
 
 	t.Run("refuses a token with a broken keypair", func(t *testing.T) {
-		state := &State{KeyMaterial: KeyMaterial{
+		state := &State{
 			P521PrivateKey:   "not!valid!base64",
 			MlkemPrivateKey:  "also-not-base64",
-			SlhdsaPrivateKey: "nope",
-		}, AuthToken: "tok"}
+			SlhdsaPrivateKey: "nope", AuthToken: "tok",
+		}
 		ck, generated, err := state.EnsureCompositeKeypair()
 		require.ErrorIs(t, err, ErrUnusableRegisteredKeypair)
 		assert.Nil(t, ck)

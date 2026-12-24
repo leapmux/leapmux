@@ -17,7 +17,7 @@ describe('entry-server font preloads', () => {
     expect(src).not.toContain('HackNerdFont-3.003-Bold.woff2')
     expect(src).not.toContain('HackNerdFont-3.003-Italic.woff2')
     expect(src).not.toContain('HackNerdFont-3.003-BoldItalic.woff2')
-    expect(src.includes('as="font"'), 'no as="font" preload tags').toBe(false)
+    expect(src, 'no as="font" preload tags').not.toContain('as="font"')
   })
 })
 

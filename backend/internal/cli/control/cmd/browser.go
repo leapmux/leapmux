@@ -450,7 +450,7 @@ func (s *session) defaultBrowserTabID() (string, error) {
 		return "", err
 	}
 	var resp leapmuxv1.ListBrowserTabsResponse
-	req := &leapmuxv1.ListBrowserTabsRequest{TabId: proto.String("")}
+	req := &leapmuxv1.ListBrowserTabsRequest{TabId: new("")}
 	if err := browserWorkerError(callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, req, &resp)); err != nil {
 		return "", err
 	}
@@ -881,7 +881,7 @@ func runBrowserPageList(inv *cli.Invocation) (any, error) {
 	defer b.close()
 	var resp leapmuxv1.ListBrowserTabsResponse
 	if err := b.invoke(leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure, &leapmuxv1.ListBrowserTabsRequest{
-		TabId: proto.String(b.target.GetTabId()),
+		TabId: new(b.target.GetTabId()),
 	}, &resp); err != nil {
 		return nil, err
 	}

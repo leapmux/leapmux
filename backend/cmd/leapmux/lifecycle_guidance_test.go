@@ -126,7 +126,7 @@ func TestInstanceCommandProgram(t *testing.T) {
 // a line.
 func commandAfterLabel(t *testing.T, output, label string) string {
 	t.Helper()
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if command, found := strings.CutPrefix(line, label); found {
 			return command
 		}

@@ -130,6 +130,8 @@ function collectClosedArtifactPlacements(
       for (const ident of cmd.kind.value.expectedPhysicalTabs)
         recordIfArtifact(ident.tabId)
       break
+    default:
+      break
   }
   return placements
 }
@@ -398,7 +400,7 @@ export function withTestLayoutBridge<T>(
             safeDispose()
             return v
           },
-          (err) => {
+          (err: unknown) => {
             safeDispose()
             throw err
           },

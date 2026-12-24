@@ -183,7 +183,7 @@ func qoderWorkflowReplayEvent(text string) (qoderTaskEvent, bool) {
 			if element.Name != root.Name {
 				return qoderTaskEvent{}, false
 			}
-			if _, err := decoder.Token(); err != io.EOF {
+			if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 				return qoderTaskEvent{}, false
 			}
 			event := qoderTaskEvent{Subtype: qoderTaskNotification, TaskID: fields["task-id"], ToolUseID: fields["tool-use-id"], OutputFile: fields["output-file"], Status: fields["status"], Description: fields["summary"]}

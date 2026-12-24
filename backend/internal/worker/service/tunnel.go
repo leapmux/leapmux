@@ -677,8 +677,7 @@ func browserEgressDial(ctx context.Context, egress *browser.EgressDialer, req *l
 	// ValidateTunnelTarget limits the port to 1-65535, so it fits.
 	conn, peer, err := egress.Dial(ctx, targetAddr, uint16(targetPort), pin)
 	if err != nil {
-		var refused *browser.EgressRefusedError
-		if errors.As(err, &refused) {
+		if refused, ok := errors.AsType[*browser.EgressRefusedError](err); ok {
 			return nil, browser.EgressPin{}, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: refused.Error()}
 		}
 		return nil, browser.EgressPin{}, tunnelDialFailure(ctx, addr, err)
@@ -727,8 +726,7 @@ func (m *tunnelManager) dialTarget(ctx context.Context, r *leapmuxv1.OpenTunnelC
 // sendTunnelDialError answers a failure of dialTunnelTarget with the code and
 // the message that it carries.
 func sendTunnelDialError(sender channel.ResponseWriter, err error) {
-	var rpcErr *channelwire.RPCError
-	if errors.As(err, &rpcErr) {
+	if rpcErr, ok := errors.AsType[*channelwire.RPCError](err); ok {
 		_ = sender.SendError(rpcErr.Code, rpcErr.Message)
 		return
 	}
@@ -1102,7 +1100,7 @@ func tunnelReadLoop(mgr *tunnelManager, connID string, tc *tunnelConn) {
 				// Connection was closed by the client side; no need to send EOF.
 				break
 			}
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				// The target half-closed its write side (sent a FIN); it can still
 				// RECEIVE. Forward the read-EOF to the client, then stop this read
 				// goroutine WITHOUT full-closing the conn: the client->target

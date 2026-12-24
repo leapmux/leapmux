@@ -171,8 +171,7 @@ func runXonsh(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) 
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	run := xonshRun{meta: meta, stderr: stderr.String()}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok {
 		require.NoError(t, err, "stdout: %q\nstderr: %q", stdout.String(), stderr.String())
 	} else {
 		run.status = exit.ExitCode()

@@ -29,9 +29,9 @@ import (
 // answer that never arrives.
 func newCopilotControlAgent(sink agentapi.ProviderServices) *Agent {
 	return &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.FailingStdin{}}),
-		}},
+		},
 		sink: sink, sessionID: "session",
 	}
 }
@@ -44,7 +44,7 @@ func TestNativeCopilotControlChangeWhileResponseWaits(t *testing.T) {
 					spec: copilotControlSpecs[1], sessionID: "session", nativeRequestID: "question", instanceID: "instance", ready: make(chan struct{}),
 				}
 				agent := &Agent{
-					copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.FailingStdin{}})}},
+					copilotConnection: &copilotConnection{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: agenttest.FailingStdin{}})},
 					sessionID:         "session", controls: map[string]*copilotPendingControl{"control": pending},
 				}
 				result := make(chan error, 1)
@@ -277,9 +277,9 @@ func TestNativeCopilotFailedFallbackPublicationLeavesItsReplacement(t *testing.T
 			sink.failFirst = errors.New("storage unavailable")
 			stdin := &recordingFailingStdin{}
 			a := &Agent{
-				copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+				copilotConnection: &copilotConnection{
 					Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: context.Background(), Stdin: stdin}),
-				}},
+				},
 				sink: agentapi.NewProviderServices(sink), sessionID: "session",
 				options: optionmap.Map{agentapi.OptionIDPermissionMode: contracts.CopilotPermissionModeAllowAll},
 			}

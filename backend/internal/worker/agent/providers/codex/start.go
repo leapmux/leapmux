@@ -103,10 +103,10 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 
 // codexInitializeParams builds the `initialize` request: the client identity
 // and the capabilities the worker opts into or out of.
-func codexInitializeParams() map[string]interface{} {
-	return map[string]interface{}{
+func codexInitializeParams() map[string]any {
+	return map[string]any{
 		"clientInfo": map[string]string{"name": "leapmux", "title": "LeapMux", "version": version.Value},
-		"capabilities": map[string]interface{}{
+		"capabilities": map[string]any{
 			"experimentalApi":           true,
 			"optOutNotificationMethods": codexOptedOutNotificationMethods,
 		},
@@ -282,7 +282,7 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 	// after the reader starts would race it.
 	a := &Agent{
 		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
-		JSONRPCProcess:    providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "codex", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
+		Process:           providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "codex", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		model:             opts.Model(),
 		effort:            opts.Effort(),
 		workingDir:        opts.WorkingDir,

@@ -26,7 +26,6 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/tabcreation"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -136,7 +135,7 @@ func (s *Session) setDownloadBehavior(ctx context.Context, proc *browserProcess,
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("create the tab's download directory: %w", err)
 		}
-		params.Behavior, params.DownloadPath, params.EventsEnabled = cdpbrowser.SetDownloadBehaviorBehaviorAllowAndName, dir, ptrconv.Ptr(true)
+		params.Behavior, params.DownloadPath, params.EventsEnabled = cdpbrowser.SetDownloadBehaviorBehaviorAllowAndName, dir, new(true)
 	}
 	if err := proc.conn.Call(ctx, "", cdpbrowser.CommandSetDownloadBehavior, params, nil); err != nil {
 		return fmt.Errorf("set the tab's download directory: %w", err)
@@ -894,8 +893,7 @@ func (s *Session) ProvideFiles(ctx context.Context, req *leapmuxv1.ProvideBrowse
 			s.changed()
 			return nil
 		}
-		var cdpErr *cdpconn.Error
-		if errors.As(err, &cdpErr) {
+		if cdpErr, ok := errors.AsType[*cdpconn.Error](err); ok {
 			return &ActionError{Message: fmt.Sprintf("give the files to the page: %v", cdpErr)}
 		}
 		return fmt.Errorf("give the files to the page: %w", err)

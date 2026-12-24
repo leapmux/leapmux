@@ -158,7 +158,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	push := func(selection *leapmuxv1.TabCloseReviewedPush) *leapmuxv1.PushBranchResponse {
 		w := newTestWriter()
 		dispatch(dispatcher, leapmuxv1connect.WorkerGitServicePushBranchProcedure, &leapmuxv1.PushBranchRequest{
-			WorkingDir: subdir, ReviewedPushSelectionId: proto.String(selection.GetSelectionId()),
+			WorkingDir: subdir, ReviewedPushSelectionId: new(selection.GetSelectionId()),
 		}, w)
 		require.Empty(t, w.errors)
 		require.Len(t, w.responses, 1)

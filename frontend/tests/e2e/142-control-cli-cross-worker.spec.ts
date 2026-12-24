@@ -40,7 +40,6 @@ const test = base.extend<{ crossWorker: CrossWorkerEnv }, {
   crossWorkerHarness: { harness: MultiWorkerHarness, cli: CLIConfigDir }
 }>({
   crossWorkerHarness: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright requires first arg to be a destructuring pattern
     async ({}, use) => {
       const harness = await startMultiWorkerHarness(2)
       // A failed mint stops the harness too.

@@ -11,7 +11,7 @@ const TabTunnelContext = createStableContext<TabTunnelActions>('context/TabTunne
  * sidebar's prop types need no new member.
  */
 export const TabTunnelProvider: ParentComponent<{ actions: TabTunnelActions }> = (props) => {
-  // eslint-disable-next-line solid/reactivity -- actions is a stable object, not a reactive primitive
+  // oxlint-disable-next-line solid/reactivity -- actions is a stable object, not a reactive primitive
   const actions = props.actions
   return (
     <TabTunnelContext.Provider value={actions}>

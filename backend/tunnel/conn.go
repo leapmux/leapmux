@@ -259,8 +259,7 @@ func dialTunnelContext(ctx context.Context, ch tunnelRPCChannel, targetAddr stri
 	select {
 	case openErr := <-tc.openResult:
 		if openErr != nil {
-			var refused *openRefusedError
-			if errors.As(openErr, &refused) {
+			if _, ok := errors.AsType[*openRefusedError](openErr); ok {
 				// The worker refused the open or could not reach the target. It
 				// answers both before it stores a conn, so it holds none to close.
 				tc.unregister()
@@ -306,31 +305,19 @@ func dialTunnelContext(ctx context.Context, ch tunnelRPCChannel, targetAddr stri
 func newConn(ch tunnelRPCChannel, connID, targetAddr string, targetPort uint32) *Conn {
 	lifetime, endLife := context.WithCancel(ch.Context())
 	tc := &Conn{
-		ch:     ch,
-		connID: connID,
-		connRead: connRead{
-			readBuf:    make(chan []byte, tunnelflow.ReadBufFrames),
-			openResult: make(chan error, 1),
-		},
-		connWrite: connWrite{
-			sendWindow: tunnelflow.NewWindow(tunnelflow.WriteWindowFrames),
-			acks:       make(chan *leapmuxv1.InnerRpcResponse, tunnelflow.WriteWindowFrames),
-		},
-		connDeadlines: connDeadlines{
-			readDeadline:  newDeadlineState(),
-			writeDeadline: newDeadlineState(),
-		},
-		connClose: connClose{
-			closed: make(chan struct{}),
-		},
-		connLifetime: connLifetime{
-			lifetime: lifetime,
-			endLife:  endLife,
-		},
-		connAddrs: connAddrs{
-			localAddr:  &net.TCPAddr{IP: net.IPv4zero},
-			remoteAddr: tunnelAddr{address: net.JoinHostPort(targetAddr, fmt.Sprintf("%d", targetPort))},
-		},
+		ch:            ch,
+		connID:        connID,
+		readBuf:       make(chan []byte, tunnelflow.ReadBufFrames),
+		openResult:    make(chan error, 1),
+		sendWindow:    tunnelflow.NewWindow(tunnelflow.WriteWindowFrames),
+		acks:          make(chan *leapmuxv1.InnerRpcResponse, tunnelflow.WriteWindowFrames),
+		readDeadline:  newDeadlineState(),
+		writeDeadline: newDeadlineState(),
+		closed:        make(chan struct{}),
+		lifetime:      lifetime,
+		endLife:       endLife,
+		localAddr:     &net.TCPAddr{IP: net.IPv4zero},
+		remoteAddr:    tunnelAddr{address: net.JoinHostPort(targetAddr, fmt.Sprintf("%d", targetPort))},
 	}
 	tc.credit = newReadCredit(lifetime, tunnelflow.ReadCreditBatch, tc.sendReadCredit)
 	go tc.runAckLoop()

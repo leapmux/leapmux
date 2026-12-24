@@ -243,7 +243,7 @@ describe('syncRemoteWorkerName', () => {
     mockRenameWorker.mockReturnValueOnce(rpc1.promise)
     const p1 = syncRemoteWorkerName({ workerId: 'w1', name: 'First Name', online: true })
     await settle()
-    const seq1 = (mockRenameWorker.mock.calls[0]?.[1] as { clientSeq: bigint }).clientSeq
+    const seq1 = (mockRenameWorker.mock.calls[0]![1] as { clientSeq: bigint }).clientSeq
     rpc1.resolve({ name: 'First Name' })
     await expect(p1).resolves.toBe('First Name')
     workerMetaSync.applyAuthoritative('w1', { workerName: 'First Name' }, seq1, { bootId: 'boot-1' })
@@ -257,7 +257,7 @@ describe('syncRemoteWorkerName', () => {
     mockRenameWorker.mockReturnValueOnce(rpc2.promise)
     const p2 = syncRemoteWorkerName({ workerId: 'w1', name: 'Second Name', online: true })
     await settle()
-    const seq2 = (mockRenameWorker.mock.calls[1]?.[1] as { clientSeq: bigint }).clientSeq
+    const seq2 = (mockRenameWorker.mock.calls[1]![1] as { clientSeq: bigint }).clientSeq
     expect(seq2).toBeGreaterThan(seq1)
 
     // Stale stream echo carrying the previous ackedClientSeq (seq1) must NOT evict the new optimistic rename.

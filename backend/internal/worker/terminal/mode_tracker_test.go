@@ -482,7 +482,7 @@ func TestModeTracker_KittyDroppedBounded(t *testing.T) {
 	// Emit more distinct oversized kitty notifications than the cap. Each uses a
 	// unique id and a single done payload exceeding kittyMaxBytes so it is banned.
 	oversized := strings.Repeat("x", kittyMaxBytes+1)
-	for i := 0; i < kittyMaxDropped+40; i++ {
+	for i := range kittyMaxDropped + 40 {
 		feedAndSignals(tr, "\x1b]99;i="+strconv.Itoa(i)+";"+oversized+"\x07")
 	}
 	assert.LessOrEqual(t, len(tr.kittyDropped), kittyMaxDropped,
@@ -537,7 +537,7 @@ func TestModeTracker_SignalNotificationOSC99MaxPending(t *testing.T) {
 	t.Parallel()
 
 	tr := &modeTracker{}
-	for i := 0; i < kittyMaxPending; i++ {
+	for i := range kittyMaxPending {
 		id := string(rune('a' + i))
 		assert.Empty(t, feedAndSignals(tr, "\x1b]99;i="+id+":d=0:p=title;chunk\x07"))
 	}
@@ -549,7 +549,7 @@ func TestModeTracker_BellCoalescingPerChunk(t *testing.T) {
 
 	tr := &modeTracker{}
 	tr.beginChunk()
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tr.feed([]byte{'\x07'})
 	}
 	sigs := tr.drainSignals()
@@ -582,7 +582,7 @@ func TestModeTracker_MaxNotificationsPerChunk(t *testing.T) {
 
 	tr := &modeTracker{}
 	tr.beginChunk()
-	for i := 0; i < maxNotificationsPerChunk+5; i++ {
+	for range maxNotificationsPerChunk + 5 {
 		tr.feed([]byte("\x1b]9;body\x07"))
 	}
 	sigs := tr.drainSignals()

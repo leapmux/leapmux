@@ -1487,7 +1487,7 @@ func zcodeJSONBackgroundLaunchACK(content string) (bool, string) {
 }
 
 func zcodeExtractLabeledField(content, label string) string {
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if rest, ok := strings.CutPrefix(trimmed, label); ok {
 			fields := strings.Fields(rest)

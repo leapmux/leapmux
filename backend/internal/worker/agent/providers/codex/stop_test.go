@@ -137,10 +137,10 @@ func newCommandStopAgent(t *testing.T, reply func(capturedCodexStopRequest) agen
 	})
 	sink := &agenttest.ControlSink{}
 	a = &Agent{
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID: "command-stop", ProviderName: "codex", Ctx: ctx, Cancel: cancel,
 			Stdin: agenttest.NopStdin(writer), APITimeout: 30 * time.Second,
-		})},
+		}),
 		sink: agent.NewProviderServices(sink), threadID: "root-thread", mainTurn: codexMainTurn{id: "current-turn"},
 	}
 	return a, sink, func() []capturedCodexStopRequest {

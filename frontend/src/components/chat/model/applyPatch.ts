@@ -37,7 +37,7 @@ function hunkBodyLine(lines: string[], index: number): boolean {
     const line = lines[next] ?? ''
     if (line === '')
       continue
-    return /^[ +\-]/.test(line)
+    return /^[ +-]/.test(line)
   }
   return false
 }
@@ -119,7 +119,7 @@ export function applyPatchFileChanges(patch: string): FileEditDiff[] | null {
           newLines: 0,
           lines: [],
         }
-        while (index < lines.length - 1 && (hunkBodyLine(lines, index) || /^[ +\-]/.test(lines[index] ?? ''))) {
+        while (index < lines.length - 1 && (hunkBodyLine(lines, index) || /^[ +-]/.test(lines[index] ?? ''))) {
           // A blank context line reaches the patch as the EMPTY string, because a
           // trailing space does not survive every producer. The hunk still owns that
           // line, so restore its marker. Without the restore, the hunk loop stops at

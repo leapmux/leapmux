@@ -52,7 +52,7 @@ func (publication *goalPublication) prepareProgress(agentID string, update agent
 	if err != nil {
 		return err
 	}
-	event := sessionInfoEvent(agentID, map[string]interface{}{
+	event := sessionInfoEvent(agentID, map[string]any{
 		contracts.SessionInfoKeyGoalProgress: json.RawMessage(encoded),
 	})
 	if event == nil {

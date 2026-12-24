@@ -10,7 +10,69 @@ linters:
     - exhaustive
     - depguard
     - forbidigo
+    - rowserrcheck
+    - errorlint
+    - gocritic
+    - copyloopvar
+    - ineffassign
+    - gosec
+    - bidichk
+    - nolintlint
+    - modernize
+    - testifylint
+    # These find nothing today. Each one reports code that never works as written.
+    - asasalint
+    - durationcheck
+    - gocheckcompilerdirectives
+    - nilnesserr
+    - nosprintfhostport
+    - reassign
   settings:
+    govet:
+      enable:
+        - nilness
+        - unusedwrite
+    errorlint:
+      # `%w: %v` keeps the second error out of the chain on purpose: a caller that asks for
+      # ErrDeliveryUncertain must not also match the context.Canceled below it.
+      errorf: false
+    gocritic:
+      disable-all: true
+      enabled-checks:
+        # `x := append(y, ...)` writes into the array of y when y has spare capacity.
+        - appendAssign
+    gosec:
+      # The checks with a clear answer. The others report each file path, each integer
+      # conversion, and each command, which this program handles all day.
+      includes:
+        - G110 # A decompression without a size limit
+        - G112 # An HTTP server that waits for a header for ever
+        - G305 # A path that leaves the directory of its archive
+        - G402 # TLS without a certificate check
+        - G403 # A short RSA key
+        - G405 # DES
+        - G406 # MD4
+        - G501 # MD5, and the other broken algorithms below
+        - G502
+        - G503
+        - G505
+    testifylint:
+      enable-all: true
+      disable:
+        # `assert` lets a test report every wrong value and not only the first one.
+        - require-error
+        # Reports two calls that must return the same value, such as `<-frames, <-frames`.
+        - useless-assert
+        # `assert.Empty` also passes for a JSON field that is absent, and `Equal(t, "", v)` does not.
+        - empty
+        # `assert.True(t, a == b)` proves that two pointers are the same object. `Equal` accepts a copy.
+        - compares
+        # The exact value is the point of these tests: a rate, a ratio, or a fixed JSON text.
+        - float-compare
+        - encoded-compare
+    nolintlint:
+      require-explanation: true
+      require-specific: true
     depguard:
       rules:
         # storetest.SQLContainer is the one place that starts a container. It
@@ -29,6 +91,8 @@ linters:
       forbid:
         - pattern: ^os\.(Open|ReadFile)$
           msg: open the file with internal/util/regularfile, because a FIFO makes this call wait for ever, and a device can have no end
+        - pattern: ^http\.(DefaultClient|Get|Head|Post|PostForm)$
+          msg: use a client with a timeout, because http.DefaultClient waits for ever and shares its connections with the whole process
     exhaustive:
       # An explicit `default` IS the handling for the remaining members, so a
       # switch that has one is exhaustive. Without this the linter demands every
@@ -46,9 +110,16 @@ linters:
       # These packages read paths that an agent, a repository, or a client states. The
       # other packages open files that LeapMux itself wrote.
       - linters: [forbidigo]
+        text: regularfile
         path-except: ^backend/internal/worker/(agent|gitutil|service|terminal)/
       - linters: [forbidigo]
         path: (_test\.go|/(acptest|agenttest)/[^/]+\.go)$
+      # A test server has no slow client, and its address has no IPv6 host.
+      - linters: [gosec]
+        text: G112
+        path: _test\.go$
+      - linters: [nosprintfhostport]
+        path: _test\.go$
 
 formatters:
   enable:

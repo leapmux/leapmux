@@ -205,11 +205,9 @@ func TestACPTurnOutputSerializesSessionReplacementWithAppend(t *testing.T) {
 	<-boundaryEntered
 
 	var appended sync.WaitGroup
-	appended.Add(1)
-	go func() {
-		defer appended.Done()
+	appended.Go(func() {
 		output.appendAssistant("new", "")
-	}()
+	})
 	close(releaseBoundary)
 	old := <-replaced
 	appended.Wait()

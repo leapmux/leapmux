@@ -198,8 +198,7 @@ func (a *Agent) settleControl(line *providerkit.ParsedLine, sessionID string, st
 func (a *Agent) queuedControlKey(state *sessionState, nativeID string) string {
 	a.controlMu.Lock()
 	defer a.controlMu.Unlock()
-	for index := len(a.controlQueue) - 1; index >= 0; index-- {
-		record := a.controlQueue[index]
+	for _, record := range slices.Backward(a.controlQueue) {
 		if record.kind == controlPublish && record.state == state && record.nativeID == nativeID {
 			return record.key
 		}
@@ -210,8 +209,7 @@ func (a *Agent) queuedControlKey(state *sessionState, nativeID string) string {
 func (a *Agent) queuedControlSpanID(state *sessionState, nativeID string) string {
 	a.controlMu.Lock()
 	defer a.controlMu.Unlock()
-	for index := len(a.controlQueue) - 1; index >= 0; index-- {
-		record := a.controlQueue[index]
+	for _, record := range slices.Backward(a.controlQueue) {
 		if record.kind == controlPublish && record.state == state && record.nativeID == nativeID && record.spanID != "" {
 			return record.spanID
 		}

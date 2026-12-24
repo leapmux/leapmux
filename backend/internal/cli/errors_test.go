@@ -322,7 +322,7 @@ func TestWrapKeepsTheCauseAndPrefixesTheMessage(t *testing.T) {
 	nilWrapped := Wrap(CodeConflict, nil, "no cause")
 	assert.Equal(t, CodeConflict, nilWrapped.Code)
 	assert.Equal(t, "no cause", nilWrapped.Message)
-	assert.Nil(t, nilWrapped.Unwrap())
+	assert.NoError(t, nilWrapped.Unwrap())
 }
 
 // timeoutError is a net.Error that reports a timeout.

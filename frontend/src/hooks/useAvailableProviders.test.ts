@@ -11,7 +11,7 @@ import {
   RefreshProviderOptionCatalogResponseSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { channelNotOpenError } from '~/lib/channelError'
-import { deferred, flush } from '~/test-support/async'
+import { deferred, flush, inRoot } from '~/test-support/async'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 
 const listAvailableProviders = vi.fn<(workerId: string, req: object, opts: { signal?: AbortSignal }) => Promise<ListAvailableProvidersResponse>>()
@@ -158,40 +158,32 @@ describe('useAvailableProviders', () => {
   })
 
   it('does not fetch while there is no worker', async () => {
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const hook = useAvailableProviders(() => '', () => true)
-        await flush()
-        expect(listAvailableProviders).not.toHaveBeenCalled()
-        expect(hook.loading()).toBe(false)
-        expect(hook.providers()).toBeUndefined()
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const hook = useAvailableProviders(() => '', () => true)
+      await flush()
+      expect(listAvailableProviders).not.toHaveBeenCalled()
+      expect(hook.loading()).toBe(false)
+      expect(hook.providers()).toBeUndefined()
     })
   })
 
   it('fetches once a worker arrives and populates the list', async () => {
     listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableProviders(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(1)
-        expect(listAvailableProviders.mock.calls[0]).toEqual([
-          'A',
-          {},
-          {
-            signal: expect.any(AbortSignal),
-          },
-        ])
-        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])
-        expect(hook.loading()).toBe(false)
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableProviders(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(1)
+      expect(listAvailableProviders.mock.calls[0]).toEqual([
+        'A',
+        {},
+        {
+          signal: expect.any(AbortSignal),
+        },
+      ])
+      expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX])
+      expect(hook.loading()).toBe(false)
     })
   })
 
@@ -200,16 +192,12 @@ describe('useAvailableProviders', () => {
   // had no providers while the scan was still in flight.
   it('reports an empty list as an answer, not as absence', async () => {
     listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableProviders(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.providers()).toEqual([])
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableProviders(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.providers()).toEqual([])
     })
   })
 
@@ -217,26 +205,22 @@ describe('useAvailableProviders', () => {
     listAvailableProviders
       .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
       .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [open, setOpen] = createSignal(true)
-        const hook = useAvailableProviders(() => 'A', open)
-        await flush()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(1)
+    await inRoot(async () => {
+      const [open, setOpen] = createSignal(true)
+      const hook = useAvailableProviders(() => 'A', open)
+      await flush()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(1)
 
-        setOpen(false)
-        await flush()
-        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
-        expect(listAvailableProviders).toHaveBeenCalledTimes(1)
+      setOpen(false)
+      await flush()
+      expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
+      expect(listAvailableProviders).toHaveBeenCalledTimes(1)
 
-        setOpen(true)
-        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
-        await flush()
-        expect(hook.providers()).toEqual([AgentProvider.CODEX])
-        expect(listAvailableProviders).toHaveBeenCalledTimes(2)
-        dispose()
-        done()
-      })
+      setOpen(true)
+      expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
+      await flush()
+      expect(hook.providers()).toEqual([AgentProvider.CODEX])
+      expect(listAvailableProviders).toHaveBeenCalledTimes(2)
     })
   })
 
@@ -245,20 +229,16 @@ describe('useAvailableProviders', () => {
   // source that folded the two together had no transition left to clear on.
   it('hides the previous result when switching to a worker with fetching disabled', async () => {
     listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('A')
-        const hook = useAvailableProviders(workerId, () => workerId() === 'A')
-        await flush()
-        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('A')
+      const hook = useAvailableProviders(workerId, () => workerId() === 'A')
+      await flush()
+      expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
 
-        setWorkerId('B')
-        await flush()
-        expect(hook.providers()).toBeUndefined()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(1)
-        dispose()
-        done()
-      })
+      setWorkerId('B')
+      await flush()
+      expect(hook.providers()).toBeUndefined()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -267,29 +247,25 @@ describe('useAvailableProviders', () => {
     listAvailableProviders
       .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
       .mockImplementationOnce(() => second.promise)
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableProviders(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableProviders(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.providers()).toEqual([AgentProvider.CLAUDE_CODE])
 
-        // Worker B may not have A's providers, so the stale list must go
-        // before the new answer lands -- otherwise the menu offers a provider
-        // this machine cannot run.
-        setWorkerId('B')
-        await flush()
-        expect(hook.providers()).toBeUndefined()
-        expect(hook.loading()).toBe(true)
+      // Worker B may not have A's providers, so the stale list must go
+      // before the new answer lands -- otherwise the menu offers a provider
+      // this machine cannot run.
+      setWorkerId('B')
+      await flush()
+      expect(hook.providers()).toBeUndefined()
+      expect(hook.loading()).toBe(true)
 
-        second.resolve(availableProvidersResponse([AgentProvider.CODEX]))
-        await flush()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(2)
-        expect(hook.providers()).toEqual([AgentProvider.CODEX])
-        dispose()
-        done()
-      })
+      second.resolve(availableProvidersResponse([AgentProvider.CODEX]))
+      await flush()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(2)
+      expect(hook.providers()).toEqual([AgentProvider.CODEX])
     })
   })
 
@@ -298,18 +274,14 @@ describe('useAvailableProviders', () => {
   // and a gate that answers the same value must not re-issue the RPC.
   it('re-evaluating the gate to the same value does not refire the fetch', async () => {
     listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [tick, setTick] = createSignal(0)
-        useAvailableProviders(() => 'A', () => tick() >= 0)
-        await flush()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(1)
-        setTick(1)
-        await flush()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(1)
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [tick, setTick] = createSignal(0)
+      useAvailableProviders(() => 'A', () => tick() >= 0)
+      await flush()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(1)
+      setTick(1)
+      await flush()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -317,72 +289,56 @@ describe('useAvailableProviders', () => {
     listAvailableProviders
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableProviders(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.providers()).toBeUndefined()
-        expect(hook.loading()).toBe(false)
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableProviders(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.providers()).toBeUndefined()
+      expect(hook.loading()).toBe(false)
 
-        await hook.refresh()
-        await flush()
-        expect(listAvailableProviders).toHaveBeenCalledTimes(2)
-        expect(hook.providers()).toEqual([AgentProvider.CODEX])
-        dispose()
-        done()
-      })
+      await hook.refresh()
+      await flush()
+      expect(listAvailableProviders).toHaveBeenCalledTimes(2)
+      expect(hook.providers()).toEqual([AgentProvider.CODEX])
     })
   })
 
   it('refresh is a no-op while there is no worker', async () => {
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const hook = useAvailableProviders(() => '', () => true)
-        await hook.refresh()
-        await flush()
-        expect(listAvailableProviders).not.toHaveBeenCalled()
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const hook = useAvailableProviders(() => '', () => true)
+      await hook.refresh()
+      await flush()
+      expect(listAvailableProviders).not.toHaveBeenCalled()
     })
   })
 
   // `refresh` is the caller's own retry, so a shut gate must not veto it.
   it('refresh fetches even while the gate is shut', async () => {
     listAvailableProviders.mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CODEX]))
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const hook = useAvailableProviders(() => 'A', () => false)
-        await flush()
-        expect(listAvailableProviders).not.toHaveBeenCalled()
+    await inRoot(async () => {
+      const hook = useAvailableProviders(() => 'A', () => false)
+      await flush()
+      expect(listAvailableProviders).not.toHaveBeenCalled()
 
-        await hook.refresh()
-        await flush()
-        expect(hook.providers()).toEqual([AgentProvider.CODEX])
-        dispose()
-        done()
-      })
+      await hook.refresh()
+      await flush()
+      expect(hook.providers()).toEqual([AgentProvider.CODEX])
     })
   })
 
   it('loading flips true during the in-flight fetch and false on resolve', async () => {
     const d = deferred<ListAvailableProvidersResponse>()
     listAvailableProviders.mockImplementationOnce(() => d.promise)
-    await new Promise<void>((done) => {
-      createRoot(async (dispose) => {
-        const [workerId, setWorkerId] = createSignal('')
-        const hook = useAvailableProviders(workerId, () => true)
-        setWorkerId('A')
-        await flush()
-        expect(hook.loading()).toBe(true)
-        d.resolve(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
-        await flush()
-        expect(hook.loading()).toBe(false)
-        dispose()
-        done()
-      })
+    await inRoot(async () => {
+      const [workerId, setWorkerId] = createSignal('')
+      const hook = useAvailableProviders(workerId, () => true)
+      setWorkerId('A')
+      await flush()
+      expect(hook.loading()).toBe(true)
+      d.resolve(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+      await flush()
+      expect(hook.loading()).toBe(false)
     })
   })
 

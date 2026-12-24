@@ -104,21 +104,17 @@ func TestWriteFileInRoot_ConcurrentWritersAndReadersSeeWholeDocuments(t *testing
 
 	var wg sync.WaitGroup
 	for _, payload := range []string{first, second} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 25 {
 				assert.NoError(t, WriteFileInRoot(root, "creds.json", []byte(payload), 0o600))
 			}
-		}()
+		})
 	}
 
 	// Concurrent readers observe only complete documents, never partial writes.
 	stopReaders := make(chan struct{})
 	var readersWG sync.WaitGroup
-	readersWG.Add(1)
-	go func() {
-		defer readersWG.Done()
+	readersWG.Go(func() {
 		for {
 			select {
 			case <-stopReaders:
@@ -142,7 +138,7 @@ func TestWriteFileInRoot_ConcurrentWritersAndReadersSeeWholeDocuments(t *testing
 				return
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 	close(stopReaders)

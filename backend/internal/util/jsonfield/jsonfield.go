@@ -94,8 +94,7 @@ func Set(data, value []byte, path ...string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	addition := append(key, ':')
-	addition = append(addition, value...)
+	addition := slices.Concat(key, []byte{':'}, value)
 	if field.count > 0 {
 		addition = append([]byte{','}, addition...)
 	}

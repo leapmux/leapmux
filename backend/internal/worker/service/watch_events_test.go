@@ -1693,7 +1693,7 @@ type replayPageReadFailureDBTX struct {
 	disabled atomic.Bool
 }
 
-func (store *replayPageReadFailureDBTX) QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error) {
+func (store *replayPageReadFailureDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if !store.disabled.Load() && strings.HasPrefix(query, "-- name: ListLatestMessagesByAgentID ") {
 		return nil, errors.New("the replay page read failed")
 	}
@@ -1910,11 +1910,11 @@ func TestSessionInfoReplayEventsIncludesRunningToolTailsAndOpenPermissionChecks(
 
 	// After PersistTurnEnd, S1's tail and permission check replay while S2's permission check was pruned.
 	events := svc.Output.SessionInfoReplayEvents("agent-1")
-	var replayedTails []map[string]interface{}
-	var replayedChecks []map[string]interface{}
+	var replayedTails []map[string]any
+	var replayedChecks []map[string]any
 	for _, ev := range events {
 		info := replayedSessionInfo(t, ev)
-		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]any)
 		if !ok {
 			continue
 		}
@@ -1937,7 +1937,7 @@ func TestSessionInfoReplayEventsIncludesRunningToolTailsAndOpenPermissionChecks(
 	sink.CloseSpan("S1")
 	for _, ev := range svc.Output.SessionInfoReplayEvents("agent-1") {
 		info := replayedSessionInfo(t, ev)
-		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]any)
 		if ok {
 			assert.NotEqual(t, "S1", running[contracts.RunningToolFieldSpanId])
 		}
@@ -1949,7 +1949,7 @@ func TestSessionInfoReplayEventsIncludesRunningToolTailsAndOpenPermissionChecks(
 	sink.ResetSpans()
 	for _, ev := range svc.Output.SessionInfoReplayEvents("agent-1") {
 		info := replayedSessionInfo(t, ev)
-		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+		running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]any)
 		if ok {
 			_, hasCheck := running[contracts.RunningToolFieldPermissionCheck]
 			assert.False(t, hasCheck, "ResetSpans must clear cached permission checks")

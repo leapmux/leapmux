@@ -48,8 +48,8 @@ async function flushMicrotasks() {
  */
 async function createCopyPromptFixture({
   bodyHtml,
-  clipboard = undefined,
-  execCommand = undefined,
+  clipboard,
+  execCommand,
 }) {
   const dom = new JSDOM(`<!doctype html><html><body>${bodyHtml}</body></html>`, {
     runScripts: 'outside-only',

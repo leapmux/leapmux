@@ -375,7 +375,7 @@ encryption_key_path: "/tmp/leapmux-enc.key"
 		assert.Equal(t, "post-quantum", cfg.Extras["encryption_mode"])
 		assert.Equal(t, "post-quantum", cfg.ExtraString("encryption_mode", ""))
 		assert.Equal(t, true, cfg.Extras["use_login_shell"])
-		assert.Equal(t, true, cfg.ExtraBool("use_login_shell", false))
+		assert.True(t, cfg.ExtraBool("use_login_shell", false))
 
 		// CLIFlags lists only "listen", so parsing -max-incomplete-chunked at all
 		// is the assertion that extras bypass the allowlist: that list names the

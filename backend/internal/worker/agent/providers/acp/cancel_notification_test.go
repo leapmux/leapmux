@@ -23,7 +23,7 @@ func TestACPCancelNotificationWithdrawsTheRequestAndWritesNoRow(t *testing.T) {
 	t.Parallel()
 
 	sink := &agenttest.ControlSink{}
-	base := Base{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent"})}, sink: agent.NewProviderServices(sink)}
+	base := Base{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent"}), sink: agent.NewProviderServices(sink)}
 
 	// The request the cancel withdraws, published under the same wire id.
 	base.handleACPOutput(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":"33d8e110-393a-4abb-935e-022e86e4e347",` +
@@ -44,7 +44,7 @@ func TestACPCancelNotificationAcceptsTheLSPSpelling(t *testing.T) {
 	t.Parallel()
 
 	sink := &agenttest.ControlSink{}
-	base := Base{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent"})}, sink: agent.NewProviderServices(sink)}
+	base := Base{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent"}), sink: agent.NewProviderServices(sink)}
 
 	base.handleACPOutput(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"requestId":42}}`)))
 
@@ -59,7 +59,7 @@ func TestACPCancelNotificationWithoutAnIDWithdrawsNothing(t *testing.T) {
 
 	for _, params := range []string{`{}`, `{"requestId":null}`, `{"requestId":{}}`, `{"requestId":false}`} {
 		sink := &agenttest.ControlSink{}
-		base := Base{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent"})}, sink: agent.NewProviderServices(sink)}
+		base := Base{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent"}), sink: agent.NewProviderServices(sink)}
 
 		base.handleACPOutput(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","method":"$/cancel_request","params":` + params + `}`)))
 

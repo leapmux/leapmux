@@ -275,7 +275,7 @@ func startSoloSidecar(t *testing.T) *sidecarSession {
 // process, which is the failure this loop exists to catch.
 func (s *sidecarSession) hammerSignal(t *testing.T, sig os.Signal) {
 	t.Helper()
-	for deliveries := 0; deliveries < 200; deliveries++ {
+	for range 200 {
 		err := s.cmd.Process.Signal(sig)
 		if err == nil {
 			continue

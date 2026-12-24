@@ -67,7 +67,7 @@ func TestCanceledUserEventsRelayDoesNotEmitClose(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"userevents-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 1)
-	relay := &UserEventsRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, emit: func(event *desktoppb.Event) { events <- event }}}
+	relay := &UserEventsRelay{ws: ws, ctx: ctx, cancel: cancel, emit: func(event *desktoppb.Event) { events <- event }}
 	done := make(chan struct{})
 	go func() { relay.readLoop(); close(done) }()
 	cancel()
@@ -97,7 +97,7 @@ func TestChannelRelayPreservesAbnormalCloseDetails(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"channel-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 1)
-	relay := &ChannelRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}}
+	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
 	go relay.runReadLoop()
 
 	select {
@@ -143,7 +143,7 @@ func TestChannelRelayReadLoopReadsEachFrameChannel(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, "ws"+server.URL[len("http"):], &websocket.DialOptions{Subprotocols: []string{"channel-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 3)
-	relay := &ChannelRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}}
+	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
 	go relay.runReadLoop()
 
 	next := func() *desktoppb.ChannelMessageEvent {
@@ -183,7 +183,7 @@ func TestUserEventsRelayPreservesAbnormalCloseDetails(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"userevents-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 1)
-	relay := &UserEventsRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}}
+	relay := &UserEventsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
 	go relay.runReadLoop()
 
 	select {
@@ -215,7 +215,7 @@ func TestUserEventsRelayPreservesGoingAwayCloseDetails(t *testing.T) {
 	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"userevents-relay"}})
 	require.NoError(t, err)
 	events := make(chan *desktoppb.Event, 1)
-	relay := &UserEventsRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}}
+	relay := &UserEventsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) { events <- event }}
 	go relay.runReadLoop()
 
 	select {
@@ -259,12 +259,12 @@ func TestUserEventsRelayCancelsBeforeEmittingClose(t *testing.T) {
 
 	var ctxErrAtEmit error
 	events := make(chan *desktoppb.Event, 1)
-	relay := &UserEventsRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) {
+	relay := &UserEventsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(event *desktoppb.Event) {
 		if event.GetUserEventsClose() != nil {
 			ctxErrAtEmit = ctx.Err()
 		}
 		events <- event
-	}}}
+	}}
 	go relay.runReadLoop()
 
 	select {
@@ -274,7 +274,7 @@ func TestUserEventsRelayCancelsBeforeEmittingClose(t *testing.T) {
 	}
 	<-relay.done
 
-	require.NotNil(t, ctxErrAtEmit, "the close event must have been emitted")
+	require.Error(t, ctxErrAtEmit, "the close event must have been emitted")
 	assert.ErrorIs(t, ctxErrAtEmit, context.Canceled,
 		"the relay lifetime must be cancelled BEFORE the close event is emitted")
 }
@@ -594,7 +594,7 @@ func TestCloseChannelRelayBoundedByDrainTimeout(t *testing.T) {
 	stallRelease := make(chan struct{})
 	t.Cleanup(func() { close(stallRelease) })
 	ws := newStalledEmitRelayWS(t)
-	relay := &ChannelRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) { <-stallRelease }}}
+	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) { <-stallRelease }}
 	relay.stampOwner(1)
 	go relay.runReadLoop()
 
@@ -667,7 +667,7 @@ func TestSendChannelMessageRequestCancelDoesNotForceCloseRelay(t *testing.T) {
 
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
-	relay := &ChannelRelay{wsRelay: wsRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) {}}}
+	relay := &ChannelRelay{ws: ws, ctx: ctx, cancel: cancel, done: make(chan struct{}), emit: func(*desktoppb.Event) {}}
 	relay.stampOwner(1)
 	go relay.runReadLoop()
 	connCtx, connStop := context.WithCancel(app.ctx)

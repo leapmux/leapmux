@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -613,7 +612,7 @@ func TestArtifactHintErrorGating(t *testing.T) {
 
 	// AlreadyExists WITHOUT explicit --request-id must NOT attach request-id hint.
 	errImplicit := artifactHintError(invImplicit, connect.NewError(connect.CodeAlreadyExists, "duplicate request"))
-	assert.False(t, errors.As(errImplicit, &hp))
+	assert.NotErrorAs(t, errImplicit, &hp)
 
 	// Aborted attaches artifact list hint (NOT request-id hint even when --request-id was passed).
 	errAborted := artifactHintError(invExplicit, connect.NewError(connect.CodeAborted, "stale base"))
@@ -627,5 +626,5 @@ func TestArtifactHintErrorGating(t *testing.T) {
 
 	// InvalidArgument attaches no extra CLI hint.
 	errPlain := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad markdown"))
-	assert.False(t, errors.As(errPlain, &hp))
+	assert.NotErrorAs(t, errPlain, &hp)
 }

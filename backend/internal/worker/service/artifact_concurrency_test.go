@@ -217,7 +217,7 @@ func TestArtifactPublicationDoesNotBlockUnrelatedTabsAcrossCleanups(t *testing.T
 	go func() {
 		defer close(unrelatedAgentDone)
 		svc.agentCleanups.closeTab("unrelated-agent")
-		require.True(t, svc.agentCleanups.register("unrelated-agent-2", func() {}))
+		assert.True(t, svc.agentCleanups.register("unrelated-agent-2", func() {}))
 	}()
 	testutil.Receive(t, unrelatedAgentDone, "unrelated agent cleanup completes while another agent commits")
 	assert.True(t, otherAgentClosed.Load())
@@ -253,7 +253,7 @@ func TestArtifactPublicationDoesNotBlockUnrelatedTabsAcrossCleanups(t *testing.T
 	go func() {
 		defer close(unrelatedTermDone)
 		svc2.terminalCleanups.closeTab("unrelated-term")
-		require.True(t, svc2.terminalCleanups.register("unrelated-term-2", func() {}))
+		assert.True(t, svc2.terminalCleanups.register("unrelated-term-2", func() {}))
 	}()
 	testutil.Receive(t, unrelatedTermDone, "unrelated terminal cleanup completes while another terminal commits")
 	assert.True(t, otherTermClosed.Load())

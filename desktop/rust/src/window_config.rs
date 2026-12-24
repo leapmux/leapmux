@@ -76,7 +76,7 @@ fn the_main_webview_cannot_create_native_webviews() {
     let capability: Capability = serde_json::from_str(include_str!("../capabilities/default.json"))
         .expect("the default capability must parse as JSON");
     assert_eq!(capability.windows, [crate::MAIN_WINDOW_LABEL]);
-    assert!(capability.webviews.is_empty());
+    assert_eq!(capability.webviews, [] as [std::string::String; 0]);
     assert!(capability.remote.is_none());
     for permission in [
         "core:webview:allow-create-webview",

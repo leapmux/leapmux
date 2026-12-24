@@ -67,7 +67,7 @@ describe('copilot event vocabulary', () => {
   it('reads the whole table the contract holds', () => {
     // Preserve the original minimum vocabulary and the six shared prefix families.
     expect(Object.keys(COPILOT_EVENT).length).toBeGreaterThanOrEqual(111)
-    expect(Object.keys(COPILOT_EVENT_PREFIX).length).toBe(7)
+    expect(Object.keys(COPILOT_EVENT_PREFIX)).toHaveLength(7)
   })
 
   it.each(Object.values(COPILOT_EVENT))('classifies %s without an obsolete hide rule', (type) => {

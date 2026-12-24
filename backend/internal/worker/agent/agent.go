@@ -231,7 +231,7 @@ type TranscriptOwner interface {
 	IsCurrent() bool
 	// IsSessionCurrent ignores turn changes while preserving the original native session authority.
 	IsSessionCurrent() bool
-	PublishSessionInfo(info map[string]interface{}) bool
+	PublishSessionInfo(info map[string]any) bool
 }
 
 // TranscriptPublication lets a provider decorate progress without replacing its owner.
@@ -527,12 +527,12 @@ type SessionServices interface {
 	// set_permission_mode; ACP omits effort) and sends concrete values for everything it manages.
 	PersistSettingsRefresh(refresh optionmap.Map)
 	BroadcastStatusActive(sessionID string)
-	BroadcastSessionInfo(info map[string]interface{})
+	BroadcastSessionInfo(info map[string]any)
 	// PublishInputProcessState reports a change in the feeding process's input
 	// readiness. It changes no turn or input. Release provider state locks
 	// before this call because publication reads current process state again.
 	PublishInputProcessState()
-	PersistLeapMuxNotification(content map[string]interface{})
+	PersistLeapMuxNotification(content map[string]any)
 	// PersistSubagentReport stores one report in this transcript exactly once.
 	PersistSubagentReport(write SubagentReportWrite) (stored bool, err error)
 	// PersistChildSubagentReport resolves the required row through the durable registry.
@@ -543,7 +543,7 @@ type SessionServices interface {
 // observation expires it. Ordinary turns retain its native-session authority.
 type CapturedSessionObservationWriter interface {
 	PersistSettingsRefresh(optionmap.Map)
-	PublishSessionInfo(map[string]interface{}) bool
+	PublishSessionInfo(map[string]any) bool
 	// Retire expires this writer under its effect-admission mutex. It is
 	// idempotent and invokes no provider, watcher, logger, or transport callback.
 	Retire()
@@ -1140,7 +1140,6 @@ func ConfirmedSettings(options map[string]string) SettingsApplyResult {
 	surfaced := make(optionmap.Map, len(options))
 	for id, value := range options {
 		surfaced[id] = value
-		value := value
 		settlements[id] = OptionSettlement{State: OptionSettlementConfirmed, Value: &value}
 	}
 	return SettingsApplyResult{AppliedLive: true, Settlements: settlements, SurfacedOptions: surfaced}

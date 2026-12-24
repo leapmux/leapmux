@@ -56,10 +56,7 @@ type chunkingWriter struct {
 func (c *chunkingWriter) Write(p []byte) (int, error) {
 	total := 0
 	for len(p) > 0 {
-		n := len(p)
-		if n > c.maxChunk {
-			n = c.maxChunk
-		}
+		n := min(len(p), c.maxChunk)
 		written, err := c.w.Write(p[:n])
 		total += written
 		if err != nil {
@@ -743,8 +740,8 @@ exec %q "$@"
 			for {
 				line, err := session.readReply()
 				require.NoError(t, err)
-				if strings.HasPrefix(line, "LMX_DATA_DIR=") {
-					dir = strings.TrimPrefix(line, "LMX_DATA_DIR=")
+				if after, ok := strings.CutPrefix(line, "LMX_DATA_DIR="); ok {
+					dir = after
 				}
 				if line == sessionProbeEndSentinel {
 					break

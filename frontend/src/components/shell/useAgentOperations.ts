@@ -551,7 +551,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       // request can select the same value, so value equality cannot detect this race.
       const current = props.view.getAgentTab(agentId)
       const rolledBack = {
-        ...(current?.optionValues || {}),
+        ...current?.optionValues,
       }
       let didRollback = false
       for (const { key, hadPrevious, previous } of priors) {

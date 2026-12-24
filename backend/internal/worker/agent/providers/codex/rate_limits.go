@@ -544,7 +544,7 @@ type codexRateLimitSummary struct {
 	usingOverage bool
 	// The session-info map includes a stable account-block member. An empty
 	// member clears a prior billing or workspace block in the frontend store.
-	rateLimits map[string]interface{}
+	rateLimits map[string]any
 	// These three resets keep scheduling policy separate from presentation.
 	latestExceededReset *time.Time
 	latestReset         *time.Time
@@ -567,7 +567,7 @@ func summarizeCodexRateLimits(
 	reachedType string,
 	credits *codexRateLimitCredits,
 ) codexRateLimitSummary {
-	summary := codexRateLimitSummary{rateLimits: map[string]interface{}{}}
+	summary := codexRateLimitSummary{rateLimits: map[string]any{}}
 	overageAbsorbed := reachedType == "" && codexCreditsHasHeadroom(credits)
 
 	var incomplete, exceeded bool
@@ -606,7 +606,7 @@ func summarizeCodexRateLimits(
 		if status == contracts.RateLimitStatusExceeded {
 			exceeded = true
 		}
-		info := map[string]interface{}{
+		info := map[string]any{
 			contracts.RateLimitFieldRateLimitType: rateLimitType,
 			contracts.RateLimitFieldUtilization:   utilization,
 			contracts.RateLimitFieldStatus:        status,
@@ -633,11 +633,11 @@ func summarizeCodexRateLimits(
 	summary.usingOverage = exceeded && overageAbsorbed
 	summary.recovered = bindingTierKey != "" && !incomplete && (!exceeded || overageAbsorbed)
 	if reachedType == codexRateLimitReachedTimeWindow && !exceeded && bindingTierKey != "" {
-		if info, ok := summary.rateLimits[bindingTierKey].(map[string]interface{}); ok {
+		if info, ok := summary.rateLimits[bindingTierKey].(map[string]any); ok {
 			info[contracts.RateLimitFieldStatus] = contracts.RateLimitStatusExceeded
 		}
 	}
-	accountBlock := map[string]interface{}{}
+	accountBlock := map[string]any{}
 	if reachedType != "" && reachedType != codexRateLimitReachedTimeWindow {
 		accountBlock[contracts.RateLimitFieldRateLimitType] = reachedType
 		accountBlock[contracts.RateLimitFieldStatus] = contracts.RateLimitStatusExceeded

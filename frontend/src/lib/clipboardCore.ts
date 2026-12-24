@@ -40,6 +40,7 @@ export function copyWithTemporaryTextArea(
   text: string,
   options: TemporaryTextAreaCopyOptions = {},
 ): boolean {
+  // oxlint-disable-next-line typescript/no-deprecated -- a page without a secure context has no Clipboard API, and this is its only way to copy
   if (typeof document === 'undefined' || typeof document.execCommand !== 'function')
     return false
   const host = options.container ?? document.body
@@ -72,6 +73,7 @@ export function copyWithTemporaryTextArea(
     holder.focus({ preventScroll: true })
     holder.select()
     holder.setSelectionRange(0, text.length)
+    // oxlint-disable-next-line typescript/no-deprecated -- see the check above
     return document.execCommand('copy')
   }
   catch {

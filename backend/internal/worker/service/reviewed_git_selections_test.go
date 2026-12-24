@@ -109,14 +109,12 @@ func TestReviewedGitSelectionsExpireAtTheDeadlineAndConsumeOnce(t *testing.T) {
 		started := make(chan struct{})
 		var readers sync.WaitGroup
 		for range 32 {
-			readers.Add(1)
-			go func() {
-				defer readers.Done()
+			readers.Go(func() {
 				<-started
 				if _, ok := store.read(shared, owner, "/checkout", now, true); ok {
 					successes.Add(1)
 				}
-			}()
+			})
 		}
 		close(started)
 		readers.Wait()

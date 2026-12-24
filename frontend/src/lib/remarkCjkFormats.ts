@@ -33,6 +33,7 @@ const turnRulesOn = cjkFriendlyAttention(Object.assign((() => '') as Handle, {
  * the second one fails on an empty table cell and does not cover `~~`.
  */
 export function remarkCjkFormats(this: Processor): void {
+  // oxlint-disable-next-line oxc/no-this-in-exported-function -- `unified` calls a plugin with its processor as `this`
   const data = this.data()
   const parsers = data.micromarkExtensions ??= []
   parsers.push(cjkFriendlyExtension(), gfmStrikethroughCjkFriendly(STRIKETHROUGH_OPTIONS))

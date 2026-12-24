@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -838,9 +839,7 @@ func setupSupervisorHarness(t *testing.T, scenario string, extraEnv map[string]s
 		"LEAPMUX_SUPERVISOR_HELPER_SCENARIO":  scenario,
 		"LEAPMUX_SUPERVISOR_HELPER_STATE_DIR": stateDir,
 	}
-	for k, v := range extraEnv {
-		envMap[k] = v
-	}
+	maps.Copy(envMap, extraEnv)
 
 	srv, err = sshtest.New(sshtest.Options{
 		RemoteHome: remoteHome,
@@ -2722,11 +2721,9 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		weakRes := make([]ConnectResult, weakCallers)
 		weakErr := make([]error, weakCallers)
 		var weakWG sync.WaitGroup
-		weakWG.Add(1)
-		go func() {
-			defer weakWG.Done()
+		weakWG.Go(func() {
 			weakRes[0], weakErr[0] = sup.Connect(context.Background(), spec, ConnectOptions{})
-		}()
+		})
 		require.Eventually(t, func() bool {
 			_, statErr := os.Stat(filepath.Join(stateDir, "entered_1"))
 			return statErr == nil
@@ -3696,11 +3693,9 @@ func TestSupervisorShutdownReturnsTimeoutError(t *testing.T) {
 	require.NoError(t, err)
 
 	unblock := make(chan struct{})
-	sup.wg.Add(1)
-	go func() {
-		defer sup.wg.Done()
+	sup.wg.Go(func() {
 		<-unblock
-	}()
+	})
 	t.Cleanup(func() {
 		close(unblock)
 		sup.wg.Wait()
@@ -4286,7 +4281,7 @@ func TestParkedTestSessionAdoptedBySaveAndConnectAndFallback(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, testRes.GetReachable(), testRes.GetErrorMessage())
 		assert.True(t, testRes.GetParkedSessionReady())
-		assert.Greater(t, testRes.GetParkedSessionExpiresAtMs(), int64(0))
+		assert.Positive(t, testRes.GetParkedSessionExpiresAtMs())
 		assert.Equal(t, int32(1), srv.AuthAttempts())
 		assert.Equal(t, 1, broker.refCount("key-park-1"), "parked Test must hold AcquireBridgeUse refcount")
 
@@ -4768,12 +4763,10 @@ func TestAwaitingRegExpiryRaceWithHandoff(t *testing.T) {
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		for range 16 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 				ar.stopTimer()
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()
@@ -4891,7 +4884,7 @@ cat >/dev/null
 		require.NoError(t, readErr)
 		pid, convErr := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 		require.NoError(t, convErr)
-		require.Greater(t, pid, 0)
+		require.Positive(t, pid)
 		// session.Close() waits/reaps the process synchronously before Connect returns.
 		aliveErr := exec.CommandContext(ctx, "/bin/sh", "-c", "kill -0 "+strconv.Itoa(pid)).Run()
 		assert.Error(t, aliveErr, "SingleSession child process must be closed and reaped when ExecBridge rejects remoteBin")

@@ -829,7 +829,7 @@ func TestToolTranscriptChildSourceReadsItsOwnDelegateForAReusedSpan(t *testing.T
 	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	rows := sink.Child("child-1").Messages()
 	require.Len(t, rows, 2)
-	require.True(t, len(rows[1].SupplementalContent) > 0, "the child delegate must supply its actual stored opener")
+	require.Positive(t, len(rows[1].SupplementalContent), "the child delegate must supply its actual stored opener")
 	var extra map[string]any
 	require.NoError(t, json.Unmarshal(rows[1].SupplementalContent, &extra))
 	assert.Equal(t, "child", extra["lookupOwner"], "the child source must read the child span when the root holds the same native call ID")
@@ -2237,7 +2237,7 @@ func TestToolTranscriptWrapperContracts(t *testing.T) {
 	plainRaw := &agenttest.Sink{PersistErr: assert.AnError}
 	plainTranscript, _ := newTestToolTranscript(t, agent.NewProviderServices(plainRaw), func(map[string]agent.MessageContent, bool) map[string][]byte { return nil })
 	require.ErrorIs(t, plainTranscript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"first":true}`)}, agent.SpanInfo{}), assert.AnError)
-	plainTranscript.PersistLeapMuxNotification(map[string]interface{}{"type": "notice"})
+	plainTranscript.PersistLeapMuxNotification(map[string]any{"type": "notice"})
 	assert.Empty(t, plainRaw.LeapMuxNotifications(), "PersistLeapMuxNotification must queue behind the failed head write")
 	plainRaw.PersistErr = nil
 	require.NoError(t, plainTranscript.OutputQueue().Flush())

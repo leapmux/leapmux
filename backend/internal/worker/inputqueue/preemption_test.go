@@ -344,7 +344,7 @@ func TestTheDrainHoldsWhileAPreemptionInterrupts(t *testing.T) {
 			ctx := testutil.DeadlineContext(t)
 			_, store := newStoreFixture(t)
 			dispatcher := &heldInterruptDispatcher{
-				recordingDispatcher: recordingDispatcher{preemption: true}, entered: make(chan chan error), ctx: ctx,
+				preemption: true, entered: make(chan chan error), ctx: ctx,
 			}
 			manager := NewManager(store, dispatcher, &recordingObserver{})
 			t.Cleanup(manager.StopAndWait)

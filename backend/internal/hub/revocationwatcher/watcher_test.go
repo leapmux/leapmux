@@ -541,8 +541,7 @@ func TestWatcher_SeedCursorRejectsSecondActiveHub(t *testing.T) {
 
 func TestWatcher_StartLoopFiresOnSchedule(t *testing.T) {
 	env := setup(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	env.watcher.StartLoop(ctx)
 
 	tokenID := env.seedAPIToken(t)
@@ -569,8 +568,7 @@ func TestWatcher_StartLoopContinuesAfterSaturatedBatch(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	env.watcher.StartLoop(ctx)
 
 	require.Eventually(t, func() bool {
@@ -1015,8 +1013,7 @@ func TestWatcher_CloseCancelsPublicRunOnceWithoutWaiting(t *testing.T) {
 	)
 	require.NoError(t, w.SeedCursor(context.Background()))
 
-	runCtx, cancelRun := context.WithCancel(context.Background())
-	defer cancelRun()
+	runCtx := t.Context()
 	runErr := make(chan error, 1)
 	go func() { runErr <- w.RunOnce(runCtx) }()
 	select {

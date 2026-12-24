@@ -1089,7 +1089,7 @@ func TestArchiveAgentLeaseReleasesAfterAFatalAssertion(t *testing.T) {
 		defer close(done)
 		withHeldArchiveAgent(manager, "fatal-archive", func(held func()) {
 			release = held
-			require.FailNow(recorder, "forced assertion failure")
+			require.FailNow(recorder, "forced assertion failure") //nolint:testifylint // The fatal failure of this goroutine is the test.
 		})
 	}()
 	<-done

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -682,11 +683,9 @@ func assignmentOf(body *ast.BlockStmt, call *ast.CallExpr) *ast.AssignStmt {
 		if !ok {
 			return true
 		}
-		for _, rhs := range assign.Rhs {
-			if rhs == ast.Expr(call) {
-				found = assign
-				return false
-			}
+		if slices.Contains(assign.Rhs, ast.Expr(call)) {
+			found = assign
+			return false
 		}
 		return true
 	})

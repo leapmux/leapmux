@@ -45,13 +45,11 @@ func TestZCodeConcurrentPlanAnnouncementsPersistOneSource(t *testing.T) {
 	const count = 12
 	start := make(chan struct{})
 	var workers sync.WaitGroup
-	for index := 0; index < count; index++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+	for index := range count {
+		workers.Go(func() {
 			<-start
 			a.HandleOutput([]byte(`{"id":` + strconv.Itoa(index) + `,"method":"interaction/requestUserInput","params":{"requestId":"plan","toolCallId":"missing-call","input":{"plan":"# One plan"},"schema":{"interaction":"plan_approval"}}}`))
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()
@@ -283,7 +281,7 @@ func zcodeRequestLine(t *testing.T, id int64, method, params string) []byte {
 		"method": method,
 		"params": json.RawMessage(params),
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 
@@ -1075,7 +1073,7 @@ func zcodeRuntimeHeadersCancelLine(t *testing.T, requestID, sessionID, workspace
 			"workspace": json.RawMessage(workspace),
 		},
 	})
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return line
 }
 

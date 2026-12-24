@@ -191,10 +191,10 @@ func (r zcodeSupplementRead) retryAllowed() bool {
 
 // A joined read failure must contain no unrelated cause, even when one cause is a deadline.
 func onlyZCodeDeadlineErrors(err error) bool {
-	if err == nil || err == context.DeadlineExceeded {
+	if err == nil || err == context.DeadlineExceeded { //nolint:errorlint // Accepts the leaf only. The switch below reads each wrapper.
 		return true
 	}
-	switch wrapped := err.(type) {
+	switch wrapped := err.(type) { //nolint:errorlint // Walks the tree one level at a time: errors.As would skip the levels between.
 	case interface{ Unwrap() []error }:
 		children := wrapped.Unwrap()
 		if len(children) == 0 {
@@ -425,7 +425,7 @@ func TestZCodeToolTranscript_KeepsConcurrentResultsUntilTheLastOwnerEnds(t *test
 	a.HandleOutput(zcodeTurnEventLine(t, 5, "foreground", contracts.ZCodeEventToolUpdated, `{"kind":"result","toolCallId":"same","result":{"content":"preview-a"}}`))
 	a.HandleOutput(zcodeTurnEventLine(t, 6, "foreground", contracts.ZCodeEventTurnCompleted, `{"resultType":"success"}`))
 	assert.Contains(t, transcript.PendingSpanIDsForTest(), openings[0].SpanID, "the first owner's boundary must preserve pending native enrichment")
-	for index := 0; index < 2; index++ {
+	for index := range 2 {
 		native := fmt.Sprintf(`{"type":"tool","callID":"same","tool":"Bash","state":{"status":"completed","output":"result-%d"}}`, index)
 		_, err := f.db.Exec(`INSERT INTO part VALUES (?, 'sess-1', ?, ?)`, fmt.Sprintf("part-%d", index), fmt.Sprintf("message-%d", index), native)
 		require.NoError(t, err)

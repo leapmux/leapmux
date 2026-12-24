@@ -28,8 +28,8 @@ func TestGrokCompactionStartIsLiveState(t *testing.T) {
 	}))
 
 	assert.Empty(t, sink.PersistedNotifications(), "the start stores no row")
-	assert.Equal(t, []interface{}{
-		map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
+	assert.Equal(t, []any{
+		map[string]any{contracts.CompactionFieldTrigger: "auto"},
 	}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 }
 
@@ -65,8 +65,8 @@ func TestGrokCompactionEndStoresTheEndAndEndsLiveState(t *testing.T) {
 			}
 			assert.Equal(t, want, grokProvider{}.Classify(rows[0].Content))
 			// The third value is the prompt end's own clear.
-			assert.Equal(t, []interface{}{
-				map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
+			assert.Equal(t, []any{
+				map[string]any{contracts.CompactionFieldTrigger: "auto"},
 				nil,
 				nil,
 			}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
@@ -86,8 +86,8 @@ func TestGrokCancelledCompactionEndsTheStart(t *testing.T) {
 	a.HandleOutput(compactionNotification(t, map[string]any{"sessionUpdate": "auto_compact_started", "percent_of_window": 81}))
 	a.HandleOutput(compactionNotification(t, map[string]any{"sessionUpdate": "auto_compact_cancelled"}))
 
-	assert.Equal(t, []interface{}{
-		map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
+	assert.Equal(t, []any{
+		map[string]any{contracts.CompactionFieldTrigger: "auto"},
 		nil,
 	}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 	require.Len(t, sink.PersistedNotifications(), 1)
@@ -103,8 +103,8 @@ func TestGrokPromptEndEndsALiveCompaction(t *testing.T) {
 			a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
 			a.HandleOutput(compactionNotification(t, map[string]any{"sessionUpdate": "auto_compact_started", "percent_of_window": 81}))
 			a.HooksForTest().PromptEnded(acp.PromptOutcome{Stopped: stopped})
-			assert.Equal(t, []interface{}{
-				map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
+			assert.Equal(t, []any{
+				map[string]any{contracts.CompactionFieldTrigger: "auto"},
 				nil,
 			}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 		})

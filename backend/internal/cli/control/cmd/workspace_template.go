@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -945,9 +946,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							}
 						}
 						opts := spawnOptions(tab.Model, tab.Effort, tab.PermissionMode)
-						for k, v := range tab.Options {
-							opts[k] = v
-						}
+						maps.Copy(opts, tab.Options)
 						var initMsg *string
 						if tab.InitialMessage != "" {
 							m := tab.InitialMessage
@@ -1061,7 +1060,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	if err := g.Wait(); err != nil {
 		failedIdx := 0
 		for _, f := range failures {
-			if f.err == err {
+			if f.err == err { //nolint:errorlint // Finds the tab of this very error. Another tab can wrap the same cause.
 				failedIdx = f.tabIdx
 				break
 			}

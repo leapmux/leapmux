@@ -25,8 +25,8 @@ import (
 func exportedFieldNames[T any]() []string {
 	typ := reflect.TypeFor[T]()
 	var names []string
-	for index := range typ.NumField() {
-		if field := typ.Field(index); field.IsExported() {
+	for field := range typ.Fields() {
+		if field.IsExported() {
 			names = append(names, field.Name)
 		}
 	}

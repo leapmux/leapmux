@@ -245,14 +245,11 @@ impl SaveStreamRegistry {
         } = stream;
         // Sole-ownership check: see the method doc. Arc::try_unwrap returns the
         // inner Mutex only when this is the last reference.
-        let file = match Arc::try_unwrap(file) {
-            Ok(file) => file,
-            Err(_) => {
-                discard_partials(&tmp_path);
-                return Err(format!(
-                    "save handle {id} has a write still in progress; commit refused"
-                ));
-            }
+        let Ok(file) = Arc::try_unwrap(file) else {
+            discard_partials(&tmp_path);
+            return Err(format!(
+                "save handle {id} has a write still in progress; commit refused"
+            ));
         };
         // No `sync_all` before the rename -- intentional. A `sync_all` on a
         // multi-hundred-MB save blocks for seconds while the OS flushes the
@@ -324,16 +321,13 @@ impl SaveStreamRegistry {
         // the tmp in the documented Windows-safe order (File dropped before
         // remove). The caller still gets the error to surface. See
         // https://github.com/leapmux/leapmux/issues/277.
-        let mut guard = match file.lock() {
-            Ok(g) => g,
-            Err(_) => {
-                if let Some(stream) = self.take(id) {
-                    discard_stream(stream);
-                }
-                return Err(format!(
-                    "save handle {id} write failed: a prior write panicked"
-                ));
+        let Ok(mut guard) = file.lock() else {
+            if let Some(stream) = self.take(id) {
+                discard_stream(stream);
             }
+            return Err(format!(
+                "save handle {id} write failed: a prior write panicked"
+            ));
         };
         guard
             .write_all(bytes)
@@ -626,8 +620,7 @@ pub(crate) fn open_unique_tmp(
     let as_path = std::path::Path::new(&filename);
     let stem = as_path
         .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|s| s.to_string_lossy().into_owned());
     let ext = as_path
         .extension()
         .map(|s| s.to_string_lossy().into_owned());
@@ -653,7 +646,8 @@ pub(crate) fn open_unique_tmp(
             .open(&tmp_path)
         {
             Ok(f) => return Ok((f, tmp_path, final_path)),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // Another save took this name, so try the next one.
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(format!("create tmp file: {err}")),
         }
     }
@@ -743,7 +737,7 @@ pub(crate) async fn file_save_write(
     let handle_id = read_handle_id(&request)?;
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(b) => b.as_slice(),
-        _ => return Err("expected raw bytes body".to_string()),
+        tauri::ipc::InvokeBody::Json(_) => return Err("expected raw bytes body".to_string()),
     };
     // Tauri's command executor runs on a multi-thread tokio runtime,
     // so `block_in_place` is safe here: it parks the current worker

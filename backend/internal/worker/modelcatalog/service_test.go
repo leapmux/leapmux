@@ -82,7 +82,7 @@ func newTestService(t *testing.T, server *fakeServer, dir string) (*Service, *qu
 	t.Helper()
 	clock := quartz.NewMock(t)
 	clock.Set(time.Date(2030, 1, 1, 12, 0, 0, 0, time.UTC))
-	return NewService(Config{Dir: dir, Settings: Settings{Refresh: true, URL: server.URL}, Clock: clock}), clock
+	return NewService(Config{Dir: dir, Refresh: true, URL: server.URL, Clock: clock}), clock
 }
 
 func statusOf(s *Service) Status {
@@ -262,7 +262,7 @@ func TestServiceNeverContactsTheServerWithoutPermission(t *testing.T) {
 
 	server := newFakeServer(t)
 	server.publish(t, catalogOfDay1)
-	s := NewService(Config{Dir: catalogDir(t), Settings: Settings{URL: server.URL}})
+	s := NewService(Config{Dir: catalogDir(t), URL: server.URL})
 	assert.Equal(t, Status{Version: embeddedCatalog().Version(), UpdatedAt: embeddedCatalog().UpdatedAt()}, refresh(t, s))
 	select {
 	case <-s.Start(t.Context()):
@@ -286,7 +286,7 @@ func TestServiceSharesOneCheck(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(server.Close)
-	s := NewService(Config{Dir: catalogDir(t), Settings: Settings{Refresh: true, URL: server.URL}, Clock: quartz.NewMock(t)})
+	s := NewService(Config{Dir: catalogDir(t), Refresh: true, URL: server.URL, Clock: quartz.NewMock(t)})
 
 	versions := make(chan string, 2)
 	check := func() {
@@ -322,7 +322,7 @@ func TestServiceForgetsACheckWhoseCallerLeft(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(server.Close)
-	s := NewService(Config{Dir: catalogDir(t), Settings: Settings{Refresh: true, URL: server.URL}, Clock: quartz.NewMock(t)})
+	s := NewService(Config{Dir: catalogDir(t), Refresh: true, URL: server.URL, Clock: quartz.NewMock(t)})
 	_, err := s.Refresh(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Empty(t, statusOf(s).LastError)

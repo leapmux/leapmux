@@ -608,7 +608,7 @@ func goroutineParkedIn(fn, state string) bool {
 		}
 		stacks = make([]byte, 2*len(stacks))
 	}
-	for _, goroutine := range strings.Split(string(stacks), "\n\n") {
+	for goroutine := range strings.SplitSeq(string(stacks), "\n\n") {
 		header, _, _ := strings.Cut(goroutine, "\n")
 		if strings.Contains(header, " "+state) && strings.Contains(goroutine, fn) {
 			return true

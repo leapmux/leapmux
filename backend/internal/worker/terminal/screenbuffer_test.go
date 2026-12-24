@@ -93,7 +93,7 @@ func TestScreenBuffer_SnapshotSince_BehindRing(t *testing.T) {
 	for i := range chunk {
 		chunk[i] = 'x'
 	}
-	for i := 0; i < 20; i++ { // 160KB total, 60KB overwritten
+	for range 20 { // 160KB total, 60KB overwritten
 		sb.Write(chunk)
 	}
 	total := sb.TotalBytes()
@@ -236,7 +236,7 @@ func TestScreenBuffer_SnapshotSince_MultiWrap(t *testing.T) {
 		chunk[i] = 'w'
 	}
 	// 5 writes of half-ring = 2.5x the ring capacity: wraps twice.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		sb.Write(chunk)
 	}
 	total := sb.TotalBytes()
@@ -401,10 +401,7 @@ func TestScreenBuffer_SnapshotSince_PrefixDoesNotInflateOffset(t *testing.T) {
 
 			// The retained body is the tail of everything written, and the
 			// prefix sits in front of it. endOffset counts the body alone.
-			retained := expectedTotal
-			if retained > screenBufferSize {
-				retained = screenBufferSize
-			}
+			retained := min(expectedTotal, screenBufferSize)
 			require.Len(t, data, len(tc.prefix)+int(retained),
 				"snapshot is the synthesized prefix plus every retained byte")
 			assert.Equal(t, tc.prefix, data[:len(tc.prefix)],
@@ -514,7 +511,7 @@ func TestScreenBuffer_WriteAndDeliver_KeepsOneDeliveryOrder(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	for w := 0; w < writers; w++ {
+	for w := range writers {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
@@ -522,7 +519,7 @@ func TestScreenBuffer_WriteAndDeliver_KeepsOneDeliveryOrder(t *testing.T) {
 			// concatenation and not only in the offsets. Plain ASCII keeps
 			// the tracker at its default, so the snapshot has no prefix.
 			chunk := bytes.Repeat([]byte{byte('a' + w)}, 64)
-			for i := 0; i < perWriter; i++ {
+			for range perWriter {
 				sb.WriteAndDeliver(0, chunk, deliver)
 			}
 		}(w)
@@ -557,24 +554,20 @@ func TestScreenBuffer_ConcurrentWriteAndSnapshot(t *testing.T) {
 
 	var wg sync.WaitGroup
 	// One writer producing a steady stream.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 500; i++ {
+	wg.Go(func() {
+		for range 500 {
 			sb.Write(chunk)
 		}
-	}()
+	})
 	// Several concurrent readers at varying offsets.
-	for r := 0; r < 4; r++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 500; i++ {
+	for range 4 {
+		wg.Go(func() {
+			for i := range 500 {
 				_, _, _ = sb.SnapshotSince(int64(i))
 				_, _ = sb.Snapshot()
 				_ = sb.TotalBytes()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

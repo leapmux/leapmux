@@ -224,8 +224,8 @@ func formatDarwinSecurityAddCommand(key Key, secret []byte) ([]byte, error) {
 func parseDarwinSecurityPassword(stderr []byte) ([]byte, error) {
 	const prefix = "password: "
 	lines := bytes.Split(stderr, []byte{'\n'})
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := bytes.TrimSuffix(lines[i], []byte{'\r'})
+	for _, line := range slices.Backward(lines) {
+		line := bytes.TrimSuffix(line, []byte{'\r'})
 		if !bytes.HasPrefix(line, []byte(prefix)) {
 			continue
 		}
@@ -273,8 +273,7 @@ func darwinGetWithBinary(ctx context.Context, binaryPath string, key Key) ([]byt
 		return nil, false, ctx.Err()
 	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if exitErr.ExitCode() == darwinSecurityErrItemNotFound {
 				return nil, false, nil
 			}
@@ -308,8 +307,7 @@ func darwinSetWithBinary(ctx context.Context, binaryPath string, key Key, secret
 		return ctx.Err()
 	}
 	if runErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(runErr, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
 			return fmt.Errorf("write macOS Keychain item (exit %d)", exitErr.ExitCode())
 		}
 		return fmt.Errorf("run %s: %w", binaryPath, runErr)
@@ -331,8 +329,7 @@ func darwinDeleteWithBinary(ctx context.Context, binaryPath string, key Key) err
 		return ctx.Err()
 	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			if exitErr.ExitCode() == darwinSecurityErrItemNotFound {
 				return nil
 			}

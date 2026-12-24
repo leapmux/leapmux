@@ -502,7 +502,7 @@ func TestWriterLaneShedUnderConcurrency(t *testing.T) {
 			for i := range rounds {
 				lane := fmt.Sprintf("lane-%d", (p*rounds+i)%lanes)
 				err := w.Enqueue(laneFrame(lane, uint64(i)))
-				if err != nil && err != ErrLaneShed {
+				if err != nil && !errors.Is(err, ErrLaneShed) {
 					assert.NoError(t, err, "a lane-aware writer must shed, not give up")
 					return
 				}
@@ -1018,7 +1018,7 @@ func TestWriterLanePoolReclaimUnderConcurrency(t *testing.T) {
 			producersWG.Go(func() {
 				for i := range rounds {
 					err := w.Enqueue(laneFrame(fmt.Sprintf("lane-%d", (p+i)%lanes), uint64(i)))
-					if err != nil && err != ErrLaneShed {
+					if err != nil && !errors.Is(err, ErrLaneShed) {
 						assert.NoError(t, err, "a writer with lanes sheds a channel; it does not give up")
 						return
 					}

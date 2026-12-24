@@ -157,7 +157,7 @@ func TestQuotaCollectorCacheSingleflightRetryAfterAndIsolation(t *testing.T) {
 				leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 				leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 			}, false)
-			require.NoError(t, err)
+			assert.NoError(t, err)
 			results[idx] = resp
 		}(i)
 	}

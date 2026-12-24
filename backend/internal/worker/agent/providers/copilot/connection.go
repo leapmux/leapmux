@@ -79,10 +79,10 @@ func startCopilotConnectionWithClock(parent context.Context, opts agent.Options,
 		return nil, err
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
-	connection := &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+	connection := &copilotConnection{
 		Process:      providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "copilot", ShutdownGrace: registration.ShutdownGrace, Clock: clock}, pipes, ctx, cancel),
 		FrameMessage: frameCopilotJSON,
-	}}
+	}
 	if err := connection.StartCmd(); err != nil {
 		_ = pipes.Stdin().Close()
 		_ = stdout.Close()

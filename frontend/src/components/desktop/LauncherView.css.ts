@@ -5,20 +5,20 @@ const titlebarCenterOffset = `${headerHeightPx / 2}px`
 const opticalCenterOffset = `calc(${titlebarCenterOffset} + 8px)`
 
 export const container = style({
-  '--container-gap': '2rem',
-  'boxSizing': 'border-box',
-  'display': 'flex',
-  'flexDirection': 'column',
-  'alignItems': 'center',
-  'justifyContent': 'center',
-  'minHeight': '100%',
-  'maxWidth': '720px',
-  'margin': '0 auto',
-  'paddingBlock': `calc(2rem - ${opticalCenterOffset}) calc(2rem + ${opticalCenterOffset})`,
-  'paddingInline': '2rem',
-  'gap': 'var(--container-gap)',
-  'transition': 'opacity var(--transition)',
-} as any)
+  vars: { '--container-gap': '2rem' },
+  boxSizing: 'border-box',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  minHeight: '100%',
+  maxWidth: '720px',
+  margin: '0 auto',
+  paddingBlock: `calc(2rem - ${opticalCenterOffset}) calc(2rem + ${opticalCenterOffset})`,
+  paddingInline: '2rem',
+  gap: 'var(--container-gap)',
+  transition: 'opacity var(--transition)',
+})
 
 export const header = style({
   textAlign: 'center',

@@ -59,19 +59,17 @@ func newBootstrapCreateAdminCommand() *cobra.Command {
 	var pw, displayName string
 	var stdin bool
 	return recoverStoreLeaf(recoverSpec{
-		Leaf: cli.Leaf{
-			Use:     "create-admin <username>",
-			Short:   "Create the initial administrator (refuses once any admin exists)",
-			Mutates: true,
-			Args:    map[string]string{"username": "The username of the new administrator."},
-			Examples: []cli.Example{
-				{Comment: "Create the first administrator; the command prompts for the password.", Command: "leapmux recover create-admin alice"},
-			},
-			Flags: func(fs *pflag.FlagSet) {
-				fs.StringVar(&pw, "password", "", "password; a terminal prompt asks for it when this flag is absent")
-				fs.BoolVar(&stdin, "password-stdin", false, "read one password from a pipe or file on standard input")
-				fs.StringVar(&displayName, "display-name", "", "display name; the username when this flag is absent")
-			},
+		Use:     "create-admin <username>",
+		Short:   "Create the initial administrator (refuses once any admin exists)",
+		Mutates: true,
+		Args:    map[string]string{"username": "The username of the new administrator."},
+		Examples: []cli.Example{
+			{Comment: "Create the first administrator; the command prompts for the password.", Command: "leapmux recover create-admin alice"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.StringVar(&pw, "password", "", "password; a terminal prompt asks for it when this flag is absent")
+			fs.BoolVar(&stdin, "password-stdin", false, "read one password from a pipe or file on standard input")
+			fs.StringVar(&displayName, "display-name", "", "display name; the username when this flag is absent")
 		},
 		BeforeOpen: func(inv *cli.Invocation) error {
 			if strings.TrimSpace(inv.Arg("username")) == "" {
@@ -166,19 +164,17 @@ func newPasswordResetCommand() *cobra.Command {
 	var pw string
 	var sel *leapmuxv1.UserSelector
 	return recoverExistingStoreLeaf(recoverSpec{
-		Leaf: cli.Leaf{
-			Use:         "reset-password <user>",
-			Short:       "Reset a user's password and revoke all their sessions",
-			Mutates:     true,
-			Destructive: true,
-			Args:        map[string]string{"user": control.UserArgumentHelp},
-			Examples: []cli.Example{
-				{Comment: "Reset the password of alice; the command prompts for the new password.", Command: "leapmux recover reset-password alice"},
-				{Comment: "Select the user by id.", Command: "leapmux recover reset-password id:0193c0de-7a1b-7c2d-8e3f-4a5b6c7d8e9f"},
-			},
-			Flags: func(fs *pflag.FlagSet) {
-				fs.StringVar(&pw, "password", "", "new password; a terminal prompt asks for it when this flag is absent")
-			},
+		Use:         "reset-password <user>",
+		Short:       "Reset a user's password and revoke all their sessions",
+		Mutates:     true,
+		Destructive: true,
+		Args:        map[string]string{"user": control.UserArgumentHelp},
+		Examples: []cli.Example{
+			{Comment: "Reset the password of alice; the command prompts for the new password.", Command: "leapmux recover reset-password alice"},
+			{Comment: "Select the user by id.", Command: "leapmux recover reset-password id:0193c0de-7a1b-7c2d-8e3f-4a5b6c7d8e9f"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.StringVar(&pw, "password", "", "new password; a terminal prompt asks for it when this flag is absent")
 		},
 		BeforeOpen: func(inv *cli.Invocation) (err error) {
 			sel, err = control.ParseUserArgument(inv.Arg("user"))

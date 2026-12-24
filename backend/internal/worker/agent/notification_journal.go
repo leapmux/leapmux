@@ -185,9 +185,7 @@ func AppendNotificationJournal(previous []byte, incoming MessageContent, entry N
 		if err != nil {
 			return nil, err
 		}
-		for key, value := range added {
-			metadata[key] = value
-		}
+		maps.Copy(metadata, added)
 	}
 	if len(incoming.Supplemental) > 0 {
 		provider, err := mergeProviderSupplement(fields[contracts.MessageSupplementFieldProvider], incoming.Supplemental)
@@ -223,9 +221,7 @@ func mergeProviderSupplement(previous, incoming []byte) ([]byte, error) {
 	if json.Unmarshal(previous, &before) != nil || before == nil || json.Unmarshal(incoming, &added) != nil || added == nil {
 		return slices.Clone(incoming), nil
 	}
-	for key, value := range added {
-		before[key] = value
-	}
+	maps.Copy(before, added)
 	return json.Marshal(before)
 }
 

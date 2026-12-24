@@ -311,11 +311,9 @@ func TestScriptedListenerCloseIsConcurrencySafe(t *testing.T) {
 		l := newScriptedListener()
 		var wg sync.WaitGroup
 		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				assert.NoError(t, l.Close())
-			}()
+			})
 		}
 		wg.Wait()
 		assert.ErrorIs(t, func() error { _, err := l.Accept(); return err }(), net.ErrClosed,
@@ -501,7 +499,7 @@ func TestTunnelManager_CloseAll(t *testing.T) {
 	m := NewTunnelManager()
 
 	// Insert 3 fake tunnels with real listeners.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		_, cancel := context.WithCancel(context.Background())

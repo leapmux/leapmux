@@ -1,3 +1,4 @@
+/* oxlint-disable no-template-curly-in-string -- `${}` is the text that stands for a hole of a label */
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
@@ -93,7 +94,6 @@ describe('visibleStrings of a source with comments and templates', () => {
   })
 
   it('reads the fixed start of a template literal', () => {
-    // eslint-disable-next-line no-template-curly-in-string
     expect(visibleStrings('const label = `View affected ${noun}s`')).toEqual(['View affected'])
   })
 })

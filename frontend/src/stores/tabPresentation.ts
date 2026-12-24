@@ -29,7 +29,7 @@ const ARTIFACT_VIEW_MODES = createModeCodec<ArtifactViewMode, TabArtifactViewMod
 
 function createModeCodec<Mode extends string, ProtocolMode extends number>(values: Record<Mode, ProtocolMode>) {
   const reverse = new Map<number, Mode>()
-  for (const mode in values)
+  for (const mode of Object.keys(values) as Mode[])
     reverse.set(values[mode], mode)
   return {
     encode: (mode: Mode): ProtocolMode => values[mode],

@@ -212,7 +212,7 @@ type Agent struct {
 type codexMainTurn struct {
 	model               string
 	id                  string
-	input               []map[string]interface{}
+	input               []map[string]any
 	agentMessageStarted bool
 	ended               chan struct{}
 	steers              int
@@ -249,7 +249,7 @@ type codexInterruptCall struct {
 // reported by Codex. A resume that does not hold fails the whole start; see
 // providerkit.ResumeFailedError.
 func (a *Agent) startOrResumeThread(
-	threadParams map[string]interface{}, resumeSessionID string, timeout time.Duration,
+	threadParams map[string]any, resumeSessionID string, timeout time.Duration,
 ) (codexThreadResult, error) {
 	if resumeSessionID != "" {
 		threadParams["threadId"] = resumeSessionID
@@ -329,7 +329,7 @@ type codexThreadResponse struct {
 }
 
 func (a *Agent) sendThreadRequest(
-	method string, params map[string]interface{}, timeout time.Duration,
+	method string, params map[string]any, timeout time.Duration,
 ) (codexThreadResult, error) {
 	// Codex restores saved extras when this field is absent, even after
 	// the caller changes cwd. Send the primary for a single-root launch.
@@ -340,7 +340,7 @@ func (a *Agent) sendThreadRequest(
 	roots := append([]string{cwd}, a.additionalDirs...)
 	params = maps.Clone(params)
 	if params == nil {
-		params = make(map[string]interface{})
+		params = make(map[string]any)
 	}
 	params["cwd"] = cwd
 	params["runtimeWorkspaceRoots"] = roots
@@ -388,7 +388,7 @@ func (a *Agent) sendThreadRequest(
 // a response that carries no required field all fail: none of the three
 // reopens the conversation.
 func (a *Agent) resumeThread(
-	threadParams map[string]interface{}, resumeSessionID string, timeout time.Duration,
+	threadParams map[string]any, resumeSessionID string, timeout time.Duration,
 ) (codexThreadResult, error) {
 	threadResult, err := a.sendThreadRequest("thread/resume", threadParams, timeout)
 	if err != nil {
@@ -402,11 +402,11 @@ func (a *Agent) resumeThread(
 // effective settings. It rejects a response whose thread ID is empty or matches
 // the source thread ID.
 func (a *Agent) forkThread(
-	threadParams map[string]interface{}, forkSessionID string, timeout time.Duration,
+	threadParams map[string]any, forkSessionID string, timeout time.Duration,
 ) (codexThreadResult, error) {
 	params := maps.Clone(threadParams)
 	if params == nil {
-		params = make(map[string]interface{})
+		params = make(map[string]any)
 	}
 	params["threadId"] = forkSessionID
 	threadResult, err := a.sendThreadRequest("thread/fork", params, timeout)
@@ -420,10 +420,10 @@ func (a *Agent) forkThread(
 }
 
 // startThread sends `thread/start` and returns the new thread's effective model.
-func (a *Agent) startThread(threadParams map[string]interface{}, timeout time.Duration) (codexThreadResult, error) {
+func (a *Agent) startThread(threadParams map[string]any, timeout time.Duration) (codexThreadResult, error) {
 	params := maps.Clone(threadParams)
 	if params == nil {
-		params = make(map[string]interface{})
+		params = make(map[string]any)
 	}
 	params["historyMode"], params["ephemeral"], params["experimentalRawEvents"] = "paginated", false, true
 	return a.sendThreadRequest("thread/start", params, timeout)
@@ -825,7 +825,7 @@ func (a *Agent) CompactContext() error {
 		}
 		a.Mu.Unlock()
 	}
-	params, err := json.Marshal(map[string]interface{}{"threadId": threadID})
+	params, err := json.Marshal(map[string]any{"threadId": threadID})
 	if err != nil {
 		clearAck()
 		return fmt.Errorf("marshal thread/compact/start params: %w", err)
@@ -943,7 +943,7 @@ func (a *Agent) steerInput(expected *string, request agent.SteerRequest) error {
 		} else if err == nil && a.turnInputRetainedLocked(turnID) {
 			// Append only to a turn whose original input remains replayable.
 			// A steer alone cannot reconstruct an autonomous turn's request.
-			a.mainTurn.input = append(a.mainTurn.input, map[string]interface{}{"type": "text", "text": "\n"})
+			a.mainTurn.input = append(a.mainTurn.input, map[string]any{"type": "text", "text": "\n"})
 			a.mainTurn.input = append(a.mainTurn.input, input...)
 		}
 	}
@@ -1003,30 +1003,30 @@ func (a *Agent) prepareCodexInput(content string, attachments []*leapmuxv1.Attac
 
 // buildCodexInputBlocks converts text + classified attachments into Codex's
 // input format. Images and audio use data URIs; text attachments are inlined.
-func buildCodexInputBlocks(content string, classified []agent.ClassifiedAttachment) ([]map[string]interface{}, error) {
+func buildCodexInputBlocks(content string, classified []agent.ClassifiedAttachment) ([]map[string]any, error) {
 	for _, attachment := range classified {
 		if err := (codexProvider{}).ValidateAttachment(attachment); err != nil {
 			return nil, err
 		}
 	}
-	var input []map[string]interface{}
+	var input []map[string]any
 	if content != "" {
-		input = append(input, map[string]interface{}{"type": "text", "text": content})
+		input = append(input, map[string]any{"type": "text", "text": content})
 	}
 	for _, attachment := range classified {
 		switch attachment.Kind {
 		case contracts.AttachmentMediaKindText:
-			input = append(input, map[string]interface{}{
+			input = append(input, map[string]any{
 				"type": "text",
 				"text": providerkit.BuildInlineTextAttachmentBlock(attachment),
 			})
 		case contracts.AttachmentMediaKindImage:
-			input = append(input, map[string]interface{}{
+			input = append(input, map[string]any{
 				"type": "image",
 				"url":  providerkit.EncodeDataURI(attachment.MIMEType, attachment.Data),
 			})
 		case contracts.AttachmentMediaKindAudio:
-			input = append(input, map[string]interface{}{
+			input = append(input, map[string]any{
 				"type": "audio",
 				"url":  providerkit.EncodeDataURI(attachment.MIMEType, attachment.Data),
 			})
@@ -1063,7 +1063,7 @@ func (a *Agent) turnSettingsLocked() turnSettings {
 // or thread/settings/update. Both requests carry the complete snapshot: Codex states
 // the thread's complete settings in its thread/settings/updated echo, so an update that
 // omitted an axis would make the echo restate the thread's earlier value of that axis.
-func addCodexTurnSettingsParams(params map[string]interface{}, s turnSettings) {
+func addCodexTurnSettingsParams(params map[string]any, s turnSettings) {
 	if !agent.UsesAccountDefaultModel(s.model) {
 		params["model"] = s.model
 	}
@@ -1083,7 +1083,7 @@ func addCodexTurnSettingsParams(params map[string]interface{}, s turnSettings) {
 // the object format expected by turn/start's collaborationMode field.
 // We send developer_instructions: null so Codex applies its built-in mode
 // instructions, matching the native Codex TUI/Desktop behavior.
-func codexCollaborationModeObject(mode, model, effort string) map[string]interface{} {
+func codexCollaborationModeObject(mode, model, effort string) map[string]any {
 	if mode == "" {
 		return nil
 	}
@@ -1096,7 +1096,7 @@ func codexCollaborationModeObject(mode, model, effort string) map[string]interfa
 	// selection with this object, so the null clears the selected effort, and Codex
 	// runs the model's default level, whatever the config TOML sets. A concrete tier
 	// is passed through.
-	reasoningEffort := interface{}(nil)
+	reasoningEffort := any(nil)
 	if e, ok := codexEffortValue(effort); ok {
 		reasoningEffort = e
 	}
@@ -1106,9 +1106,9 @@ func codexCollaborationModeObject(mode, model, effort string) map[string]interfa
 	// unknown id. So this field cannot carry the account-default rule that
 	// codexThreadParams applies. The caller must supply a concrete model, which
 	// UpdateSettings enforces by requiring a relaunch to reach the account default.
-	return map[string]interface{}{
+	return map[string]any{
 		"mode": mode,
-		"settings": map[string]interface{}{
+		"settings": map[string]any{
 			"model":                  model,
 			"reasoning_effort":       reasoningEffort,
 			"developer_instructions": nil,
@@ -1148,11 +1148,11 @@ func codexEffortValue(effort string) (string, bool) {
 // It omits an account-default model so Codex can resolve it. It includes a concrete
 // model so a resumed thread keeps its effective or user-selected model. It never
 // sets threadId: startOrResumeThread adds that for the resume case.
-func codexThreadParams(model, cwd string, permissions codexPermissionSettings, serviceTier string) map[string]interface{} {
-	params := map[string]interface{}{
+func codexThreadParams(model, cwd string, permissions codexPermissionSettings, serviceTier string) map[string]any {
+	params := map[string]any{
 		"cwd": cwd,
 		// Request detailed summaries so app-server emits reasoning summary items.
-		"config": map[string]interface{}{
+		"config": map[string]any{
 			"model_reasoning_summary": "detailed",
 		},
 	}

@@ -450,7 +450,7 @@ func TestCloseTabKeepsTheCommitsOfADetachedHeadWithoutForce(t *testing.T) {
 		request := &leapmuxv1.CloseTabRequest{
 			Tab:                agentTabIdent(fx.tabID),
 			WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-			ExpectedHeadCommit: proto.String(review.GetHeadCommit()),
+			ExpectedHeadCommit: new(review.GetHeadCommit()),
 		}
 		if force {
 			request.ForceWorktreeRemoval, request.ReviewedForceReasons = true, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()

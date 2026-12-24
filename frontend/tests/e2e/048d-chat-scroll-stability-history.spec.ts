@@ -73,7 +73,6 @@ const HISTORY_FILES = Array.from({
 }, (_, index) => `entry-${index}.txt`)
 
 test.use({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument.
   agentWorkingDir: async ({}, use) => {
     const directory = createTestDirectory('chat-history-')
     await withCleanup(async () => {

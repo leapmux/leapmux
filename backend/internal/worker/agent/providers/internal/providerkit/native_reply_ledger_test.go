@@ -2,6 +2,7 @@ package providerkit
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -434,8 +435,7 @@ func TestNativeReplyLedger_DeterministicSortedRetirement(t *testing.T) {
 		for range 20 {
 			var ledger NativeReplyLedger
 			sink := &recordingReplySink{}
-			for i := len(wantTurns) - 1; i >= 0; i-- {
-				turnID := wantTurns[i]
+			for _, turnID := range slices.Backward(wantTurns) {
 				ledger.BeginStart()
 				ledger.FinishStart(turnID, agent.NativeInputReceipt{
 					SessionID: "sess-1", InputID: turnID, TurnID: turnID,
@@ -457,8 +457,7 @@ func TestNativeReplyLedger_DeterministicSortedRetirement(t *testing.T) {
 			var ledger NativeReplyLedger
 			sink := &recordingReplySink{}
 			ledger.BeginStart()
-			for i := len(wantTurns) - 1; i >= 0; i-- {
-				turnID := wantTurns[i]
+			for _, turnID := range slices.Backward(wantTurns) {
 				require.True(t, ledger.RecordSteerBoundary(turnID, agent.NativeInputReceipt{
 					SessionID: "sess-1", InputID: "steer_" + turnID, TurnID: turnID,
 				}))

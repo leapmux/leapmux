@@ -94,7 +94,7 @@ describe('the media files of the site', () => {
     const screenshots = usedNames(/\{\{<\s*screenshot\s[^>]*?src="([^"]+)"/g)
     const clips = new Set([
       ...usedNames(/\{\{<\s*video-clip\s[^>]*?src="([^"]+)"/g),
-      ...usedNames(/^\s*clip: "([^"]+)"/gm),
+      ...usedNames(/^[ \t]*clip: "([^"]+)"/gm),
     ])
     expect(SCREENSHOT_NAMES.filter(name => !screenshots.has(name))).toEqual([])
     expect(CLIP_NAMES.filter(name => !clips.has(name))).toEqual([])

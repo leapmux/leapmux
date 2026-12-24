@@ -2308,7 +2308,7 @@ func TestOptionChangeEntryTagsComeFromTheContract(t *testing.T) {
 	t.Parallel()
 
 	tags := make([]string, 0, 5)
-	for _, field := range reflect.VisibleFields(reflect.TypeOf(optionChangeEntry{})) {
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[optionChangeEntry]()) {
 		tags = append(tags, field.Tag.Get("json"))
 	}
 

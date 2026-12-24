@@ -286,7 +286,7 @@ func (b *JSONRPCProcess) SendErrorResponse(id json.RawMessage, code int, message
 	return b.writeJSONRPCResponse(jsonrpcResponseMessage{
 		JSONRPC: "2.0",
 		ID:      id,
-		Error: map[string]interface{}{
+		Error: map[string]any{
 			"code":    code,
 			"message": message,
 		},
@@ -332,7 +332,7 @@ func (b *JSONRPCProcess) SendErrorResponseDetached(id json.RawMessage, code int,
 	b.writeDetachedJSONRPCResponse(jsonrpcResponseMessage{
 		JSONRPC: "2.0",
 		ID:      id,
-		Error:   map[string]interface{}{"code": code, "message": message},
+		Error:   map[string]any{"code": code, "message": message},
 	}, describe)
 }
 

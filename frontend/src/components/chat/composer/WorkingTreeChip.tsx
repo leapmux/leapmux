@@ -80,6 +80,7 @@ export function WorkingTreeChip(props: WorkingTreeChipProps): JSX.Element {
                 : { disabledReason: props.disabledReason })}
             >
               <button
+                type="button"
                 class={styles.axisChip}
                 data-testid="composer-branch-trigger"
                 {...triggerProps}

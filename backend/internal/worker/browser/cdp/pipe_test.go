@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"testing"
 	"time"
@@ -84,7 +83,7 @@ func TestPipesConfigureHandsTheBrowserItsEnds(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		require.Len(t, args, 2)
 		// Chromium takes decimal handle values only.
-		assert.Regexp(t, regexp.MustCompile(`^--remote-debugging-io-pipes=[0-9]+,[0-9]+$`), args[1])
+		assert.Regexp(t, `^--remote-debugging-io-pipes=[0-9]+,[0-9]+$`, args[1])
 		return
 	}
 	assert.Equal(t, []string{"--remote-debugging-pipe"}, args)

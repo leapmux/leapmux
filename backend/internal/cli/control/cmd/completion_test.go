@@ -427,11 +427,11 @@ func TestControlCompletionGitBranchChoices(t *testing.T) {
 		CurrentBranch: "main", AttachedBranch: "main",
 		Branches: []*leapmuxv1.GitBranchEntry{
 			{Name: "main"}, {Name: "feature/auth"}, {Name: "origin/literal"}, {Name: "self"},
-			{Name: "origin/main", IsRemote: true, CheckoutBranch: proto.String("main")}, {Name: "upstream/main", IsRemote: true, CheckoutBranch: proto.String("main")},
-			{Name: "origin/feature/auth", IsRemote: true, CheckoutBranch: proto.String("feature/auth")}, {Name: "origin/literal", IsRemote: true, CheckoutBranch: proto.String("literal")},
+			{Name: "origin/main", IsRemote: true, CheckoutBranch: new("main")}, {Name: "upstream/main", IsRemote: true, CheckoutBranch: new("main")},
+			{Name: "origin/feature/auth", IsRemote: true, CheckoutBranch: new("feature/auth")}, {Name: "origin/literal", IsRemote: true, CheckoutBranch: new("literal")},
 			{Name: "unsafe\u202eref"}, {Name: "padded\u00a0"}, {Name: "\u2003trimmed"},
-			{Name: "origin/release", IsRemote: true, CheckoutBranch: proto.String("release")},
-			{Name: "mirror/safe", IsRemote: true, CheckoutBranch: proto.String("unsafe\u202edestination")},
+			{Name: "origin/release", IsRemote: true, CheckoutBranch: new("release")},
+			{Name: "mirror/safe", IsRemote: true, CheckoutBranch: new("unsafe\u202edestination")},
 			{Name: "gone/topic", IsRemote: true},
 		},
 	}
@@ -553,8 +553,8 @@ func TestGitCheckoutChoicesConformance(t *testing.T) {
 
 func TestGitCheckoutCandidatesKeepsDistinctRemotesWithoutALocal(t *testing.T) {
 	t.Parallel()
-	origin := &leapmuxv1.GitBranchEntry{Name: "origin/feature/auth", IsRemote: true, CheckoutBranch: proto.String("feature/auth")}
-	fork := &leapmuxv1.GitBranchEntry{Name: "fork/feature/auth", IsRemote: true, CheckoutBranch: proto.String("feature/auth")}
+	origin := &leapmuxv1.GitBranchEntry{Name: "origin/feature/auth", IsRemote: true, CheckoutBranch: new("feature/auth")}
+	fork := &leapmuxv1.GitBranchEntry{Name: "fork/feature/auth", IsRemote: true, CheckoutBranch: new("feature/auth")}
 	list := &leapmuxv1.ListGitBranchesResponse{Branches: []*leapmuxv1.GitBranchEntry{origin, fork}}
 
 	assert.Equal(t, []*leapmuxv1.GitBranchEntry{origin, fork}, gitCheckoutCandidates("")(list))
@@ -751,7 +751,7 @@ func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
 		} {
 			done := make(chan cliOutcome, 1)
 			go func() {
-				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word)
+				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word) //nolint:testifylint // Only a setup command reaches the assertion of runTree.
 			}()
 			ctx := testutil.DeadlineContext(t)
 			select {

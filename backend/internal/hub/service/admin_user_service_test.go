@@ -32,7 +32,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"google.golang.org/protobuf/proto"
 )
 
 type adminUserEnv struct {
@@ -417,8 +416,8 @@ func TestAdminUserService_DeleteUser_ForceAndCredentialRevocation(t *testing.T) 
 	require.NoError(t, err)
 
 	sessions, err := env.st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-		UserID:     userid.MustNew(carolID),
-		PageParams: store.PageParams{Limit: 10},
+		UserID: userid.MustNew(carolID),
+		Limit:  10,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	assert.Empty(t, sessions.Rows)
@@ -426,7 +425,7 @@ func TestAdminUserService_DeleteUser_ForceAndCredentialRevocation(t *testing.T) 
 	tokens, err := env.st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 		UserID:         &carolID,
 		IncludeRevoked: true,
-		PageParams:     store.PageParams{Limit: 10},
+		Limit:          10,
 	})
 	require.NoError(t, err)
 	require.Len(t, tokens.Rows, 1)
@@ -550,7 +549,7 @@ func TestAdminUserService_UpdateUser_EmailRules(t *testing.T) {
 
 	// Re-setting the address she already holds is a no-op, not a conflict.
 	resp, err := env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
-		User: service.SelectUserByUsername("alice"), Email: ptr("alice@example.com"),
+		User: service.SelectUserByUsername("alice"), Email: new("alice@example.com"),
 	}, env.token))
 	require.NoError(t, err, "a user's own address must not collide with herself")
 	assert.Equal(t, "alice@example.com", resp.GetUser().GetEmail())
@@ -558,7 +557,7 @@ func TestAdminUserService_UpdateUser_EmailRules(t *testing.T) {
 	// Another user's address IS a conflict, and the message identifies the
 	// email.
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
-		User: service.SelectUserByUsername("alice"), Email: ptr("bob@example.com"),
+		User: service.SelectUserByUsername("alice"), Email: new("bob@example.com"),
 	}, env.token))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bob@example.com",
@@ -566,7 +565,7 @@ func TestAdminUserService_UpdateUser_EmailRules(t *testing.T) {
 
 	// The other editable fields still apply.
 	resp, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
-		User: service.SelectUserByUsername("alice"), DisplayName: ptr("Alice A"), EmailVerified: ptrBool(true),
+		User: service.SelectUserByUsername("alice"), DisplayName: new("Alice A"), EmailVerified: new(true),
 	}, env.token))
 	require.NoError(t, err)
 	assert.Equal(t, "Alice A", resp.GetUser().GetDisplayName())
@@ -686,7 +685,7 @@ func TestAdminUserService_LoweringEmailVerifiedIsAllowedForAdmins(t *testing.T) 
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:          service.SelectUserByID(target),
-		EmailVerified: proto.Bool(false),
+		EmailVerified: new(false),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -720,8 +719,8 @@ func TestAdminUserService_LoweringWithAnAddressChangeStaysFenced(t *testing.T) {
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:          service.SelectUserByID(target),
-		Email:         proto.String("moved@example.com"),
-		EmailVerified: proto.Bool(false),
+		Email:         new("moved@example.com"),
+		EmailVerified: new(false),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -842,9 +841,6 @@ func TestAdminUserService_SetUserAdmin_DemotionKeepsAConfirmedAddress(t *testing
 	require.NoError(t, err)
 	assert.True(t, row.EmailVerified, "a confirmed address survives a promote/demote round trip")
 }
-
-func ptr(s string) *string { return &s }
-func ptrBool(b bool) *bool { return &b }
 
 // TestAdminUserService_TokenListings covers the listing behaviour the
 // deleted CLI tests pinned: the user filter, the revoked filter, the
@@ -1112,14 +1108,14 @@ func TestAdminUserService_LoweringEmailVerifiedAlwaysFences(t *testing.T) {
 	}
 
 	verifiedOnly, verifiedOnlyAfter := generationAfter(t, &leapmuxv1.UpdateUserRequest{
-		EmailVerified: proto.Bool(false),
+		EmailVerified: new(false),
 	})
 	require.Greater(t, verifiedOnlyAfter, verifiedOnly,
 		"lowering email_verified alone must fence the user's tokens")
 
 	withEmail, withEmailAfter := generationAfter(t, &leapmuxv1.UpdateUserRequest{
-		Email:         proto.String("moved@example.com"),
-		EmailVerified: proto.Bool(false),
+		Email:         new("moved@example.com"),
+		EmailVerified: new(false),
 	})
 	assert.Equal(t, verifiedOnlyAfter-verifiedOnly, withEmailAfter-withEmail,
 		"the same reduction beside an address change must fence it exactly the same way")
@@ -1258,7 +1254,7 @@ func TestAdminUserService_IssueAPITokenNeedsAnElevatedSession(t *testing.T) {
 
 	// Nothing was minted.
 	page, listErr := env.st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
-		PageParams: store.PageParams{Limit: contracts.MaxPageLimit},
+		Limit: contracts.MaxPageLimit,
 	})
 	require.NoError(t, listErr)
 	assert.Empty(t, page.Rows, "a refused mint must leave no row behind")
@@ -1455,7 +1451,7 @@ func TestAdminUserService_IssueAPITokenRefusesWithdrawnAuthority(t *testing.T) {
 		require.Error(t, err, "a mint must not land on a session an administrator took away")
 
 		page, listErr := env.st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
-			PageParams: store.PageParams{Limit: contracts.MaxPageLimit},
+			Limit: contracts.MaxPageLimit,
 		})
 		require.NoError(t, listErr)
 		assert.Empty(t, page.Rows, "a refused mint must leave no row behind")
@@ -1690,7 +1686,7 @@ func TestAdminUserService_CredentialGuardedVerbsNeedAProvenFactor(t *testing.T) 
 		},
 		"UpdateUser display name": func(ctx context.Context, env *adminUserEnv, authorize requestAuth) error {
 			_, err := env.client.UpdateUser(authorized(ctx, &leapmuxv1.UpdateUserRequest{
-				User: service.SelectUserByID(env.adminID), DisplayName: proto.String("Renamed"),
+				User: service.SelectUserByID(env.adminID), DisplayName: new("Renamed"),
 			}, authorize))
 			return err
 		},
@@ -1733,7 +1729,7 @@ func TestAdminUserService_CredentialGuardedVerbsNeedAProvenFactor(t *testing.T) 
 	// the step-up prompt marker; elevated sessions and bearers are admitted.
 	updateEmail := func(ctx context.Context, env *adminUserEnv, authorize requestAuth) error {
 		_, err := env.client.UpdateUser(authorized(ctx, &leapmuxv1.UpdateUserRequest{
-			User: service.SelectUserByID(env.adminID), Email: proto.String("moved@example.test"), EmailVerified: proto.Bool(true),
+			User: service.SelectUserByID(env.adminID), Email: new("moved@example.test"), EmailVerified: new(true),
 		}, authorize))
 		return err
 	}
@@ -2090,8 +2086,8 @@ func TestAdminUserService_ResetPassword_TearsDownEveryCredential(t *testing.T) {
 	assert.Equal(t, int64(1), resp.GetDelegationTokensRevoked())
 
 	sessions, err := env.st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-		UserID:     userid.MustNew(env.userID),
-		PageParams: store.PageParams{Limit: 10},
+		UserID: userid.MustNew(env.userID),
+		Limit:  10,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	assert.Empty(t, sessions.Rows, "every session of the user must be deleted")
@@ -2101,7 +2097,7 @@ func TestAdminUserService_ResetPassword_TearsDownEveryCredential(t *testing.T) {
 	apiTokens, err := env.st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 		UserID:         &env.userID,
 		IncludeRevoked: true,
-		PageParams:     store.PageParams{Limit: 10},
+		Limit:          10,
 	})
 	require.NoError(t, err)
 	require.Len(t, apiTokens.Rows, 1)
@@ -2110,7 +2106,7 @@ func TestAdminUserService_ResetPassword_TearsDownEveryCredential(t *testing.T) {
 	delegationTokens, err := env.st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
 		UserID:         &env.userID,
 		IncludeRevoked: true,
-		PageParams:     store.PageParams{Limit: 10},
+		Limit:          10,
 	})
 	require.NoError(t, err)
 	require.Len(t, delegationTokens.Rows, 1)
@@ -2201,8 +2197,8 @@ func TestAdminUserService_ResetPassword_SelfResetEndsTheActingSession(t *testing
 		"the administrator surface spares no session, the acting one included")
 
 	sessions, err := env.st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-		UserID:     userid.MustNew(env.adminID),
-		PageParams: store.PageParams{Limit: 10},
+		UserID: userid.MustNew(env.adminID),
+		Limit:  10,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	assert.Empty(t, sessions.Rows, "the caller's own session row is deleted too")
@@ -2253,7 +2249,7 @@ func TestAdminUserService_ResetPassword_KillsTheAccountsAPITokens(t *testing.T) 
 		tokens, err := env.st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 			UserID:         &env.adminID,
 			IncludeRevoked: true,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		require.Len(t, tokens.Rows, 1)
@@ -2290,7 +2286,7 @@ func TestAdminUserService_ResetPassword_KillsTheAccountsAPITokens(t *testing.T) 
 		tokens, err := env.st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 			UserID:         &env.adminID,
 			IncludeRevoked: true,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		require.Len(t, tokens.Rows, 1)
@@ -2403,7 +2399,7 @@ func TestAdminUserService_AddressChangeLowersEmailVerified(t *testing.T) {
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:  service.SelectUserByID(userID),
-		Email: proto.String("moved@example.com"),
+		Email: new("moved@example.com"),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2432,8 +2428,8 @@ func TestAdminUserService_AddressChangeKeepsAnExplicitVerification(t *testing.T)
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:          service.SelectUserByID(userID),
-		Email:         proto.String("confirmed@example.com"),
-		EmailVerified: proto.Bool(true),
+		Email:         new("confirmed@example.com"),
+		EmailVerified: new(true),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2473,7 +2469,7 @@ func TestAdminUserService_AdminAddressChangeIsUnverified(t *testing.T) {
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:  service.SelectUserByID(userID),
-		Email: proto.String("newadmin@example.com"),
+		Email: new("newadmin@example.com"),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2507,7 +2503,7 @@ func TestAdminUserService_ClearingEmailKeepsVerified(t *testing.T) {
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:  service.SelectUserByID(userID),
-		Email: proto.String(""),
+		Email: new(""),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2535,7 +2531,7 @@ func TestAdminUserService_RewritingTheSameAddressKeepsVerified(t *testing.T) {
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:  service.SelectUserByID(userID),
-		Email: proto.String("SameSame@Example.com"),
+		Email: new("SameSame@Example.com"),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2573,7 +2569,7 @@ func TestAdminUserService_SettingAFirstEmailIsUnverified(t *testing.T) {
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:  service.SelectUserByID(userID),
-		Email: proto.String("first@example.com"),
+		Email: new("first@example.com"),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2609,8 +2605,8 @@ func TestAdminUserService_ClearingEmailAndLoweringVerifiedTogetherIsRefused(t *t
 
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
 		User:          service.SelectUserByID(userID),
-		Email:         proto.String(""),
-		EmailVerified: proto.Bool(false),
+		Email:         new(""),
+		EmailVerified: new(false),
 	}, env.token))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
@@ -2625,7 +2621,7 @@ func TestAdminUserService_ClearingEmailAndLoweringVerifiedTogetherIsRefused(t *t
 	// account can still sign in; and lowering alone leaves an address for a
 	// code to reach.
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
-		User: service.SelectUserByID(userID), Email: proto.String(""),
+		User: service.SelectUserByID(userID), Email: new(""),
 	}, env.token))
 	require.NoError(t, err)
 
@@ -2634,7 +2630,7 @@ func TestAdminUserService_ClearingEmailAndLoweringVerifiedTogetherIsRefused(t *t
 	}, env.token))
 	require.NoError(t, err)
 	_, err = env.client.UpdateUser(authedReq(ctx, &leapmuxv1.UpdateUserRequest{
-		User: service.SelectUserByID(other.GetUser().GetId()), EmailVerified: proto.Bool(false),
+		User: service.SelectUserByID(other.GetUser().GetId()), EmailVerified: new(false),
 	}, env.token))
 	require.NoError(t, err)
 }

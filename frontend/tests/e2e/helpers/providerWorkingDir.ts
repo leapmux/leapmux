@@ -20,8 +20,8 @@ declare const providerWorkingDirBrand: unique symbol
  * `openAgentViaAPI` call that states a provider, and the Agent launcher of `./nativeResume.ts`. A plain string has
  * no brand, so a spec that opens such an agent in a directory that it made by hand fails to compile.
  *
- * A cast can still make the brand from a plain string. The `no-restricted-syntax` block for `tests/e2e` in
- * `eslint.config.ts` refuses that cast outside this module and outside a unit test, which opens no agent.
+ * A cast can still make the brand from a plain string. The lint rule
+ * `leapmux/no-handmade-working-dir` refuses that cast outside this module and outside a unit test, which opens no agent.
  */
 export type ProviderWorkingDir = string & { readonly [providerWorkingDirBrand]: true }
 

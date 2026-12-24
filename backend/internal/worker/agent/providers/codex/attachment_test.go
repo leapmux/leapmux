@@ -131,13 +131,13 @@ func TestCodexAudioValidationRejectsEmptyAndUnrelatedBinary(t *testing.T) {
 func TestCodexAudioModelValidation(t *testing.T) {
 	t.Parallel()
 	a := &Agent{availableModels: []*agent.ModelInfo{nil, {Id: "audio", SupportsAudioInput: true}, {Id: "text"}}}
-	input := []map[string]interface{}{{"type": "audio", "url": "data:audio/wav;base64,AAE="}}
+	input := []map[string]any{{"type": "audio", "url": "data:audio/wav;base64,AAE="}}
 	require.NoError(t, a.validateCodexAudioInputLocked(input, "audio"))
 	for _, model := range []string{"text", "", "unknown"} {
 		require.ErrorContains(t, a.validateCodexAudioInputLocked(input, model), "does not accept audio")
 	}
 	require.NoError(t, a.validateCodexAudioInputLocked(nil, "unknown"))
-	require.NoError(t, a.validateCodexAudioInputLocked([]map[string]interface{}{{"type": "text", "text": "Hello"}}, "text"))
+	require.NoError(t, a.validateCodexAudioInputLocked([]map[string]any{{"type": "text", "text": "Hello"}}, "text"))
 }
 
 func TestCodexAudioDispatchAndSteerKeepTheRunningModel(t *testing.T) {
@@ -166,10 +166,10 @@ func TestCodexAudioDispatchAndSteerKeepTheRunningModel(t *testing.T) {
 	assert.Equal(t, "turn/start", recorded[0].Method)
 	assert.Equal(t, "turn/steer", recorded[1].Method)
 	for _, request := range recorded {
-		input, ok := request.Params["input"].([]interface{})
+		input, ok := request.Params["input"].([]any)
 		require.True(t, ok)
 		require.Len(t, input, 2)
-		assert.Equal(t, map[string]interface{}{"type": "audio", "url": "data:audio/wav;base64,AAE="}, input[1])
+		assert.Equal(t, map[string]any{"type": "audio", "url": "data:audio/wav;base64,AAE="}, input[1])
 	}
 }
 
@@ -213,7 +213,7 @@ func TestCodexInputEntryPointsRefuseInvalidAttachmentsBeforeNativeDispatch(t *te
 				subject = a
 				a.threadID, a.model = "audio-thread", "audio-model"
 				a.availableModels = []*agent.ModelInfo{{Id: "audio-model", SupportsAudioInput: true}}
-				originalInput := []map[string]interface{}{{"type": "text", "text": "original"}}
+				originalInput := []map[string]any{{"type": "text", "text": "original"}}
 				if entry == "steer" || entry == "session steer" {
 					a.mainTurn = codexMainTurn{id: "audio-turn", model: "audio-model", input: originalInput}
 				}

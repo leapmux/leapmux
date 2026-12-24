@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"sync"
 	"testing"
@@ -312,9 +313,7 @@ func devinNotification(t *testing.T, method string, params map[string]any) []byt
 // toolCall builds one `tool_call` of a tool.
 func toolCall(id, tool string, input any, metadata map[string]any) map[string]any {
 	merged := map[string]any{contracts.DevinMetaInferenceToolName: tool}
-	for key, value := range metadata {
-		merged[key] = value
-	}
+	maps.Copy(merged, metadata)
 	return map[string]any{"sessionUpdate": "tool_call", "toolCallId": id, "title": tool, "rawInput": input, "_meta": merged}
 }
 

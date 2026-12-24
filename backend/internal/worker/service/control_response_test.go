@@ -1664,7 +1664,7 @@ func TestPersistControlResponseRow_IsUserSourcedCountsAsUserMessage(t *testing.T
 	require.Len(t, rows, 1)
 	assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, rows[0].Source,
 		"a control-response answer is the user's own response, persisted as a USER row")
-	assert.Greater(t, rows[0].Seq, int64(0), "sanity: the row is above the default session_start_seq, so only the source decides HasUserMessages")
+	assert.Positive(t, rows[0].Seq, "sanity: the row is above the default session_start_seq, so only the source decides HasUserMessages")
 
 	hasUser, err := svc.Queries.HasUserMessages(ctx, "agent-1")
 	require.NoError(t, err)

@@ -82,7 +82,7 @@ func TestUnpublishedApprovalIsPendingBeforeDispatch(t *testing.T) {
 
 func TestControlApprovalUncertainWriteRetiresWithoutConfirmation(t *testing.T) {
 	t.Parallel()
-	base := &JSONRPCProcess{Process: Process{stdin: partialStdinWriter{written: 1, err: errors.New("partial write")}}}
+	base := &JSONRPCProcess{stdin: partialStdinWriter{written: 1, err: errors.New("partial write")}}
 	sink := &agenttest.ControlSink{}
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"id":1,"method":"approve"}`), ApproveAnswer: map[string]any{}})
 	done := make(chan int, 1)
@@ -117,7 +117,7 @@ func TestControlApprovalSweepRetiresEachRequestThroughItsPublisher(t *testing.T)
 
 func TestUnpublishedControlApprovalFailurePublishesTheRequest(t *testing.T) {
 	t.Parallel()
-	base := &JSONRPCProcess{Process: Process{stdin: agenttest.FailingStdin{}}}
+	base := &JSONRPCProcess{stdin: agenttest.FailingStdin{}}
 	sink := &agenttest.ControlSink{}
 	raw := []byte(`{"id":1,"method":"approve"}`)
 	require.True(t, base.ApproveUnpublishedControlRequest(sink, ControlRequestPublication{Content: raw, ApproveAnswer: map[string]any{}}))
@@ -161,9 +161,9 @@ func (w *approvalBlockingWriter) Write(data []byte) (int, error) {
 func TestControlApprovalQueueRefusalKeepsTheCard(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
-	writer := &approvalBlockingWriter{blockingWriter: blockingWriter{release: make(chan struct{})}, entered: make(chan struct{})}
+	writer := &approvalBlockingWriter{release: make(chan struct{}), entered: make(chan struct{})}
 	defer close(writer.release)
-	base := &JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(writer)}}
+	base := &JSONRPCProcess{stdin: agenttest.NopStdin(writer)}
 	base.writeStdinDetached([]byte("first\n"), "first")
 	select {
 	case <-writer.entered:
@@ -209,7 +209,7 @@ func TestControlApprovalCannotRaceAReaderAnswer(t *testing.T) {
 			release := sync.OnceFunc(func() { close(writer.release) })
 			defer release()
 			ctx := testutil.DeadlineContext(t)
-			base := &JSONRPCProcess{Process: Process{stdin: writer}}
+			base := &JSONRPCProcess{stdin: writer}
 			sink := &agenttest.ControlSink{}
 			publication := base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"id":1,"method":"approve"}`), ApproveAnswer: map[string]any{}})
 			queued := make(chan bool, 1)
@@ -245,7 +245,7 @@ func TestControlApprovalCannotRaceAReaderAnswer(t *testing.T) {
 func TestControlApprovalPreservesSortedOrderBeforeLaterFrames(t *testing.T) {
 	t.Parallel()
 	output := &agenttest.Stdin{}
-	base := &JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(output)}}
+	base := &JSONRPCProcess{stdin: agenttest.NopStdin(output)}
 	sink := &agenttest.ControlSink{}
 	for _, id := range []string{"3", "1", "2"} {
 		base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"id":` + id + `,"method":"approve"}`), ApproveAnswer: map[string]any{}})
@@ -266,7 +266,7 @@ func TestControlPublicationAndFallbackPreserveSpanID(t *testing.T) {
 
 	t.Run("PublishControlRequest forwards SpanID", func(t *testing.T) {
 		t.Parallel()
-		base := &JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(&agenttest.Stdin{})}}
+		base := &JSONRPCProcess{stdin: agenttest.NopStdin(&agenttest.Stdin{})}
 		sink := &agenttest.ControlSink{}
 		pub := base.PublishControlRequest(sink, ControlRequestPublication{
 			Content: []byte(`{"id":1,"method":"approve"}`),
@@ -281,7 +281,7 @@ func TestControlPublicationAndFallbackPreserveSpanID(t *testing.T) {
 		t.Parallel()
 		// A zero-byte error from stdin fails delivery with certainty (not ErrDeliveryUncertain),
 		// causing completeControlApproval to fall back to publishRegisteredControl.
-		base := &JSONRPCProcess{Process: Process{stdin: partialStdinWriter{written: 0, err: errors.New("write refused")}}}
+		base := &JSONRPCProcess{stdin: partialStdinWriter{written: 0, err: errors.New("write refused")}}
 		sink := &agenttest.ControlSink{}
 		require.True(t, base.ApproveUnpublishedControlRequest(sink, ControlRequestPublication{
 			Content:       []byte(`{"id":2,"method":"approve"}`),

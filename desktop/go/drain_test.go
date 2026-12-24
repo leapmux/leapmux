@@ -76,7 +76,7 @@ func allGoroutineStacks() string {
 // channel and does not match.
 func countDrainWaiterFrames(dump string) int {
 	count := 0
-	for _, block := range strings.Split(dump, "\n\n") {
+	for block := range strings.SplitSeq(dump, "\n\n") {
 		if strings.Contains(block, "sync.(*WaitGroup).Wait") ||
 			strings.Contains(block, "util/drain") {
 			count++

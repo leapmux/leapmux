@@ -288,31 +288,23 @@ func runDoctor(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
 		wg            sync.WaitGroup
 	)
 	if hc != nil && isAdmin {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			adminNetCheck = checkDoctorAdminNetwork(inv.Context, hc)
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		hubCheck = checkDoctorHubVersion(inv.Context, c)
-	}()
+	})
 	if pinHubURL != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			chk := checkDoctorPins(inv.Context, pinHubURL)
 			pinsCheck = &chk
-		}()
+		})
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		workersRes = checkDoctorWorkers(inv.Context, c, workerTimeout)
 		sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, workersRes)
-	}()
+	})
 	wg.Wait()
 	<-opensshDone
 
@@ -352,8 +344,7 @@ func finishDoctorReport(inv *cli.Invocation, report doctorReport) (any, error) {
 func checkDoctorTabDirectHubAuth() (doctorCheck, string) {
 	hub, source, err := control.DefaultHubWithSource()
 	if err != nil {
-		var noHub *control.NoHubError
-		if errors.As(err, &noHub) {
+		if noHub, ok := errors.AsType[*control.NoHubError](err); ok {
 			if noHub.Stored > 1 {
 				return doctorCheck{
 					Name:   "direct_hub_auth",

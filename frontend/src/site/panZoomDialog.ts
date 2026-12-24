@@ -269,7 +269,7 @@ export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandle
     // non-zero layout dimensions for initial fit-scale calculation.
     if (typeof dialogEl.showModal === 'function') {
       if (dialogEl.open) {
-        let isModal = false
+        let isModal: boolean
         try {
           isModal = dialogEl.matches(':modal')
         }

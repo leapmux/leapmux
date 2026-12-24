@@ -181,7 +181,7 @@ export function useControlResponseHandling(
     const decision = decidePlanModeToggle({ currentMode, planValue: pm.planValue, previousNonPlanMode })
     if (decision.updatePreviousNonPlanMode !== undefined)
       previousNonPlanModes.set(agentId, decision.updatePreviousNonPlanMode)
-    onChange({
+    void onChange({
       sets: { [pm.groupKey]: decision.nextMode },
     })
   }

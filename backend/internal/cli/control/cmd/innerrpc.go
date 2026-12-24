@@ -121,16 +121,14 @@ func (e *codedRPCError) CLIError() *cli.Error {
 				errors.Is(e.Cause, cli.ErrNotLoggedIn) {
 				return nil
 			}
-			var cliErr *cli.Error
-			if errors.As(e.Cause, &cliErr) {
+			if _, ok := errors.AsType[*cli.Error](e.Cause); ok {
 				return nil
 			}
 			var cls cli.Classifier
 			if errors.As(e.Cause, &cls) {
 				return nil
 			}
-			var refusal *connect.Error
-			if errors.As(e.Cause, &refusal) {
+			if refusal, ok := errors.AsType[*connect.Error](e.Cause); ok {
 				switch refusal.Code() {
 				case connect.CodeUnavailable, connect.CodeDeadlineExceeded:
 					// The channel could not reach the requested Worker.
@@ -293,8 +291,7 @@ func channelRPCError(err error) *codedRPCError {
 	if errors.As(err, new(*channelwire.RPCError)) {
 		return &codedRPCError{Code: stageRPCError, Cause: inBandError(err)}
 	}
-	var closed *tunnel.TransportClosedError
-	if errors.As(err, &closed) {
+	if _, ok := errors.AsType[*tunnel.TransportClosedError](err); ok {
 		err = connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	}
 	return &codedRPCError{Code: stageRPCFailed, Cause: err}
@@ -429,8 +426,7 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, unti
 // connect.CodeOf, so they then read one code whichever transport carried the
 // call. Any other err returns unchanged.
 func inBandError(err error) error {
-	var refusal *channelwire.RPCError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*channelwire.RPCError](err); ok {
 		return refusal.ConnectError()
 	}
 	return err

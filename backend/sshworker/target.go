@@ -73,8 +73,7 @@ func (e *SshError) Unwrap() error {
 
 // ErrorCodeOf extracts the SshErrorCode from err, or UNSPECIFIED if absent.
 func ErrorCodeOf(err error) leapmuxv1.SshErrorCode {
-	var se *SshError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*SshError](err); ok {
 		return se.Code
 	}
 	return leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
@@ -415,10 +414,8 @@ func ValidateConfinedIdentityFile(path string) error {
 	}
 
 	// Reject any literal ".." segment before cleaning.
-	for _, seg := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return fmt.Errorf("identity_file %q must not contain '..' path segments", path)
-		}
+	if slices.Contains(strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return fmt.Errorf("identity_file %q must not contain '..' path segments", path)
 	}
 
 	resolved, err := resolvePathFollowingDanglingSymlinks(expanded)
@@ -518,8 +515,8 @@ func validateProxyJump(pj string) error {
 	if strings.Contains(pj, "%") {
 		return fmt.Errorf("proxy_jump %q must not contain '%%'", pj)
 	}
-	hops := strings.Split(pj, ",")
-	for _, hop := range hops {
+	hops := strings.SplitSeq(pj, ",")
+	for hop := range hops {
 		if hop == "" {
 			return fmt.Errorf("proxy_jump %q contains an empty hop", pj)
 		}
@@ -565,7 +562,7 @@ func validateRemoteDataDir(dir string) error {
 	} else if strings.HasPrefix(check, "~") {
 		return fmt.Errorf("remote_data_dir %q must use '~/' rather than '~user'", dir)
 	}
-	for _, seg := range strings.Split(check, "/") {
+	for seg := range strings.SplitSeq(check, "/") {
 		if seg == "." || seg == ".." {
 			return fmt.Errorf("remote_data_dir %q must not contain '.' or '..' segments", dir)
 		}

@@ -266,7 +266,7 @@ func TestNativeParentInputRetainedWriteKeepsItsAnswerBehindTheInput(t *testing.T
 			a.viewWork.CloseAndWait()
 			queue := agent.OutputQueueFor(a.sessions[scenario.ChildSessionID].sink)
 			require.True(t, queue.HasPending())
-			require.Nil(t, a.sessions[scenario.ChildSessionID].projection.failed)
+			require.NoError(t, a.sessions[scenario.ChildSessionID].projection.failed)
 			attempts := child.Messages()
 			require.Greater(t, len(attempts), 1)
 			for _, attempt := range attempts[1:] {

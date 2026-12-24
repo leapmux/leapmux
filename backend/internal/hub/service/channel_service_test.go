@@ -1337,7 +1337,7 @@ func TestCloseChannelsByUserRevocation_BlockedWorkerDoesNotStarveHealthyWorker(t
 	})
 	requireWorkerConnectionRegistration(t, env.worker, healthyConn)
 
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		env.channels.RegisterForWorkerConn(id.Generate(), env.workerID, 0, env.user.ID, channelmgr.AuthInfo{}, nil)
 	}
 	healthyChannelID := id.Generate()
@@ -1369,7 +1369,7 @@ func TestCloseChannelsByUserRevocation_DoesNotBlockOnParkedWorkerWrites(t *testi
 	var started atomic.Int32
 
 	const workerCount = 20
-	for i := 0; i < workerCount; i++ {
+	for range workerCount {
 		workerID := id.Generate()
 		conn := workermgrtest.NewConnWithWrite(t, workerID, func(*leapmuxv1.ConnectResponse) error {
 			started.Add(1)

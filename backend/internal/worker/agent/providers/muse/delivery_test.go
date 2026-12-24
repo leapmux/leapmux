@@ -259,7 +259,7 @@ func TestNativeParentInputPersistsBeforeItsChildAnswer(t *testing.T) {
 			a.HandleOutput(scenario.Answer)
 			a.viewWork.CloseAndWait()
 			rows := root.Child(id).Messages()
-			require.Equal(t, 3, len(rows), "the native parent instruction must appear between the opening assignment and the answer")
+			require.Len(t, rows, 3, "the native parent instruction must appear between the opening assignment and the answer")
 			assert.Equal(t, []byte(original), rows[1].Content)
 			assert.Equal(t, scenario.ChildSessionID, rows[1].AgentSessionID)
 			assert.Equal(t, []byte(scenario.Answer), rows[2].Content)
@@ -365,7 +365,7 @@ func TestNativeParentInputWaitsForEarlierUnfinishedProvedText(t *testing.T) {
 				done := make(chan error, 1)
 				go func() { done <- a.proveChildInputMarker(ctx, scenario.ChildSessionID, state, marker) }()
 				synctest.Wait()
-				assert.Equal(t, 1, len(root.Child(id).Messages()), "a later input must not precede earlier unfinished native text")
+				assert.Len(t, root.Child(id).Messages(), 1, "a later input must not precede earlier unfinished native text")
 				var result error
 				early := false
 				select {
@@ -397,7 +397,7 @@ func TestNativeParentInputRequiresTheFinalRevisionOfItsEarlierText(t *testing.T)
 					done := make(chan error, 1)
 					go func() { done <- a.proveChildInputMarker(ctx, scenario.ChildSessionID, state, marker) }()
 					synctest.Wait()
-					require.Equal(t, 1, len(root.Child(id).Messages()))
+					require.Len(t, root.Child(id).Messages(), 1)
 					future := scenario.Answer
 					switch mode {
 					case "another item":
@@ -423,13 +423,13 @@ func TestNativeParentInputRequiresTheFinalRevisionOfItsEarlierText(t *testing.T)
 					synctest.Wait()
 					if mode == "own final revision" {
 						require.NoError(t, <-done)
-						require.Equal(t, 2, len(root.Child(id).Messages()))
+						require.Len(t, root.Child(id).Messages(), 2)
 						assert.Equal(t, []byte(original), root.Child(id).Messages()[1].Content)
 						require.NoError(t, a.applyChildProjectionSegment(scenario.ChildSessionID, state, []childProjectionFrame{{raw: future, serial: 1}}))
-						require.Equal(t, 3, len(root.Child(id).Messages()))
+						require.Len(t, root.Child(id).Messages(), 3)
 						assert.Equal(t, []byte(scenario.Answer), root.Child(id).Messages()[2].Content)
 					} else {
-						assert.Equal(t, 1, len(root.Child(id).Messages()), "unrelated or unproved completion cannot authorize the later input")
+						assert.Len(t, root.Child(id).Messages(), 1, "unrelated or unproved completion cannot authorize the later input")
 						cancel(context.DeadlineExceeded)
 						synctest.Wait()
 						failure := <-done

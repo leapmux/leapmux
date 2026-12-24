@@ -124,8 +124,7 @@ func (f *verifyDispatchFixture) DispatchWith(ctx context.Context, _ channel.Call
 		writeProtoResponse(w, resp)
 		return
 	}
-	var refusal *channelwire.RPCError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*channelwire.RPCError](err); ok {
 		_ = w.SendErrorWithDetails(refusal.Code, refusal.Message, refusal.Domain, refusal.Reason)
 		return
 	}

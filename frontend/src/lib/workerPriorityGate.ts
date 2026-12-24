@@ -119,7 +119,7 @@ export function createWorkerPriorityGate(maxInFlight = 2): WorkerPriorityGate {
               settle()
               resolve(value)
             },
-            (err) => {
+            (err: unknown) => {
               settle()
               reject(err)
             },

@@ -311,7 +311,7 @@ func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {
 			<-release
 			return 42, nil
 		})
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		assert.Equal(t, int64(42), offset)
 		firstDone <- o
 	}()
@@ -333,7 +333,7 @@ func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {
 			t.Error("duplicate retry must not execute fn")
 			return 99, nil
 		})
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		assert.Equal(t, int64(42), offset, "a duplicate that waited gets the offset of the request that ran")
 		dupDone <- o
 	}()

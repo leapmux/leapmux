@@ -116,7 +116,7 @@ export function forgetAgentScheduleDrafts(agentId: string): Promise<void> {
         clearScheduleDraft(key)
     }
   })
-  return localStorageDropPrefix(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${queuePrefix}`).catch((error) => {
+  return localStorageDropPrefix(`${PREFIX_COMPOSER_SCHEDULE_DRAFT}${queuePrefix}`).catch((error: unknown) => {
     log.warn('Failed to remove retired schedule drafts:', error)
   })
 }

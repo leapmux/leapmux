@@ -340,7 +340,7 @@ export async function prepareSiteDiagrams(options = {}) {
         const reason = err instanceof Error
           ? err.message
           : String(err)
-        throw new Error(`${relPath}:${fence.line}: Failed to prepare Mermaid diagram: ${reason}`)
+        throw new Error(`${relPath}:${fence.line}: Failed to prepare Mermaid diagram: ${reason}`, { cause: err })
       }
     }
   }

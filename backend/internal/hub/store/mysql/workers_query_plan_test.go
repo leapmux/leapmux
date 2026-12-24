@@ -61,7 +61,7 @@ func TestMySQLWorkerStateListingsReadOnlyTheRequestedPage(t *testing.T) {
 			t.Run(state.title+"/"+map[bool]string{false: "all owners", true: "one owner"}[byOwner], func(t *testing.T) {
 				recorder := &workerPlanRecorder{DB: database}
 				queries := gendb.New(recorder)
-				params := store.ListWorkersAdminParams{Status: state.status, PageParams: store.PageParams{Limit: 50}}
+				params := store.ListWorkersAdminParams{Status: state.status, Limit: 50}
 				prefix, wantOwner := "other-"+state.prefix, other.ID
 				if byOwner {
 					params.UserID = &owner.ID
@@ -98,7 +98,7 @@ func TestMySQLWorkerStateListingsReadOnlyTheRequestedPage(t *testing.T) {
 		queries := gendb.New(recorder)
 		queryParams := gendb.ListWorkersByUserIDParams{RegisteredBy: owner.ID, Limit: 51}
 		params := store.ListWorkersByUserIDParams{
-			RegisteredBy: userid.MustNew(owner.ID), PageParams: store.PageParams{Limit: 50},
+			RegisteredBy: userid.MustNew(owner.ID), Limit: 50,
 		}
 		for pageNumber := range 2 {
 			rows, err := queries.ListWorkersByUserID(context.Background(), queryParams)

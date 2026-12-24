@@ -514,7 +514,7 @@ export function readFileAsAttachment(file: File, filename?: string): Promise<Fil
         size: file.size,
       })
     }
-    reader.onerror = () => reject(reader.error)
+    reader.onerror = () => reject(reader.error ?? new Error('The file could not be read.'))
     reader.readAsArrayBuffer(file)
   })
 }

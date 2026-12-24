@@ -71,6 +71,9 @@ export function classifyMessage(input: ClassificationInput, context?: Classifica
       return { kind: 'assistant_plan' }
     case AssembledMessageKind.TEXT:
       return { kind: 'assistant_text' }
+    case AssembledMessageKind.UNSPECIFIED:
+    case undefined:
+      break
   }
   const assembled = parseAssembledMessage(input.parentObject)
   if (assembled) {

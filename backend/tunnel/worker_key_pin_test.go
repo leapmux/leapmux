@@ -45,7 +45,7 @@ func TestNewExpectedWorkerKeyPinRefusesMalformedExpectations(t *testing.T) {
 
 	// An all-zero P-521 point has the correct width and an invalid prefix.
 	invalidPoint := append([]byte{}, validBytes...)
-	for i := 0; i < contracts.P521PublicKeySize; i++ {
+	for i := range contracts.P521PublicKeySize {
 		invalidPoint[i] = 0
 	}
 

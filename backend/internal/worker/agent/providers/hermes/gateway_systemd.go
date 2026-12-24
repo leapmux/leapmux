@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -105,9 +106,7 @@ func (r systemdReader) binding(ctx context.Context, home string, peer controlPee
 		if err != nil {
 			return observed, invalid
 		}
-		for key, value := range values {
-			props[key] = value
-		}
+		maps.Copy(props, values)
 	}
 	if commands, ok := property[[]systemdCommand](props, "ExecStopPost"); ok && len(commands) > 0 {
 		manager.environment, err = r.environment(ctx, owner)

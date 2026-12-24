@@ -226,7 +226,7 @@ describe('bootDeferStylesScript', () => {
     unmarked.media = 'all'
     document.head.append(unmarked)
 
-    // eslint-disable-next-line no-new-func -- evaluate the same string the document ships
+    // oxlint-disable-next-line typescript/no-implied-eval -- evaluate the same string the document ships
     new Function(bootDeferStylesScript())()
     expect(callbacks).toHaveLength(1)
     callbacks[0]!(0)
@@ -250,7 +250,7 @@ describe('bootDeferStylesScript', () => {
     tagged.setAttribute(BOOT_DEFER_CSS_ATTR, '')
     document.head.append(tagged)
 
-    // eslint-disable-next-line no-new-func -- evaluate the same string the document ships
+    // oxlint-disable-next-line typescript/no-implied-eval -- evaluate the same string the document ships
     new Function(bootDeferStylesScript())()
 
     Object.defineProperty(document, 'visibilityState', {

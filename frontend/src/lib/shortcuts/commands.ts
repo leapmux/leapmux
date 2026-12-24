@@ -31,7 +31,7 @@ export function executeCommand(id: string): void {
   try {
     const result = cmd.handler()
     if (result instanceof Promise)
-      result.catch(err => log.warn(`Command ${id} failed`, err))
+      result.catch((err: unknown) => log.warn(`Command ${id} failed`, err))
   }
   catch (err) {
     log.warn(`Command ${id} threw`, err)

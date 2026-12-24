@@ -17,7 +17,7 @@ const TabSheetList: Component<{ tileId: string, children: JSX.Element }> = (prop
   // context is not available.
   let zoneDroppable: ReturnType<typeof createDroppable> | undefined
   try {
-    // eslint-disable-next-line solid/reactivity -- stable identifier for createDroppable
+    // oxlint-disable-next-line solid/reactivity -- stable identifier for createDroppable
     zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`)
   }
   catch { /* DragDropProvider context not available */ }

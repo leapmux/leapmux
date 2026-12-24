@@ -3,6 +3,7 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -338,12 +339,7 @@ func (o *acpTurnOutput) detachSealedTargetsLocked(sealed []*acpTranscriptTarget)
 		if target == nil {
 			return false
 		}
-		for _, candidate := range sealed {
-			if candidate == target {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(sealed, target)
 	}
 	for _, state := range o.toolUpdateState {
 		if state != nil && isSealed(state.target) {
@@ -768,9 +764,7 @@ func (o *acpTurnOutput) mergeToolUpdate(
 	defer o.turnMu.Unlock()
 	state := o.toolUpdateStateLocked(toolCallID, len(incoming))
 	state.original = append(json.RawMessage(nil), original...)
-	for key, value := range incoming {
-		state.fields[key] = value
-	}
+	maps.Copy(state.fields, incoming)
 	update, ok := decodeACPToolCallUpdate(state.fields)
 	encoded, err := json.Marshal(state.fields)
 	if final {

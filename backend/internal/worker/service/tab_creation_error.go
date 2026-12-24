@@ -21,8 +21,7 @@ func sendCreationRefused(sender channel.ResponseWriter, message string) {
 }
 
 func sendCreationError(sender channel.ResponseWriter, err error) {
-	var aborted *creationAbortedError
-	if errors.As(err, &aborted) {
+	if _, ok := errors.AsType[*creationAbortedError](err); ok {
 		_ = sender.SendError(int32(codes.Aborted), err.Error())
 		return
 	}

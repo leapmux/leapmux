@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 /**
  * Measure tab close with browser events and a traced private Worker.
  * The suite Hub serves all three cases. Each case uses a fresh workspace.

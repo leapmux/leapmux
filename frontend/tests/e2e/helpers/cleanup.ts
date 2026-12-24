@@ -37,7 +37,7 @@ export async function cleanupOnFailure<T>(operation: () => Promise<T>, cleanup: 
       await cleanup()
     }
     catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'The operation and its cleanup failed')
+      throw new AggregateError([error, cleanupError], 'The operation and its cleanup failed', { cause: cleanupError })
     }
     throw error
   }
@@ -69,7 +69,7 @@ export function withCleanupSync<T>(operation: () => T, cleanup: () => void): T {
       cleanup()
     }
     catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'The operation and its cleanup failed')
+      throw new AggregateError([error, cleanupError], 'The operation and its cleanup failed', { cause: cleanupError })
     }
     throw error
   }

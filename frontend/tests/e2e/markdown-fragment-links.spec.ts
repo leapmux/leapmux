@@ -40,7 +40,6 @@ async function resetScrollableAncestorTop(target: Locator): Promise<void> {
 }
 
 const test = base.extend({
-  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument
   agentWorkingDir: async ({}, use) => {
     const dir = realpathSync(createTestDirectory('md-fragments-repo-'))
     writeFileSync(

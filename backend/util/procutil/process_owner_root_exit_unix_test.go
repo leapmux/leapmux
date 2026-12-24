@@ -306,12 +306,10 @@ func TestProcessOwnerConcurrentCaptureCancelAndCloseKeepTheOtherEngine(t *testin
 	for _, operation := range []func() error{
 		func() error { return first.owner.Capture(t.Context()) }, first.owner.Cancel, first.owner.Close,
 	} {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			<-start
 			results <- operation()
-		}()
+		})
 	}
 	close(start)
 	completed := make(chan struct{})

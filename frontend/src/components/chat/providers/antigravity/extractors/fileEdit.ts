@@ -7,18 +7,18 @@ import { contextualPatchHunks } from '../../../diff/diffBuilder'
 import { fileEditDiffFromHunks, fileEditDiffFromOldNew, fileEditDiffFromWholeFile } from '../../../model/fileEditDiff'
 
 export function antigravityFileChange(step: AntigravityStep): FileEditDiff[] {
-  const name = String(step.toolCall.name ?? '')
-  const path = String(step.args.Path ?? '')
+  const name = pickString(step.toolCall, 'name')
+  const path = pickString(step.args, 'Path')
   if (!path)
     return []
   if (name === ANTIGRAVITY_TOOL.WriteFile) {
     return [
-      fileEditDiffFromWholeFile(path, String(step.args.Content ?? ''), 'add'),
+      fileEditDiffFromWholeFile(path, pickString(step.args, 'Content'), 'add'),
     ]
   }
   return [
     {
-      ...fileEditDiffFromOldNew(path, String(step.args.Target ?? ''), String(step.args.Replacement ?? '')),
+      ...fileEditDiffFromOldNew(path, pickString(step.args, 'Target'), pickString(step.args, 'Replacement')),
       operation: 'edit',
     },
   ]

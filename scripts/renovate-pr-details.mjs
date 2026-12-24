@@ -19,9 +19,9 @@ export const COMMENT_MARKER = '<!-- leapmux-renovate-details:v1 part='
 // escape sequence only colors a build log in release notes, so the renderer removes it whole.
 // The ECMA-48 forms, in order: a control sequence, a control string that BEL or ST ends, a
 // sequence with intermediate bytes, and a sequence of one final byte.
-// eslint-disable-next-line no-control-regex
+// oxlint-disable-next-line no-control-regex
 const TERMINAL_ESCAPE = /\x1B(?:\[[\x30-\x3F]*[\x20-\x2F]*[\x40-\x7E]|[\]PX^_][^\x07\x1B]*(?:\x07|\x1B\\)|[\x20-\x2F]+[\x30-\x7E]|[\x30-\x7E])/g
-// eslint-disable-next-line no-control-regex
+// oxlint-disable-next-line no-control-regex
 const CONTROL_CHARACTER = /[\x00-\x08\v\f\x0E-\x1F\x7F]/g
 
 /** Return the text as GitHub stores it unchanged: no control character, and LF line endings. */

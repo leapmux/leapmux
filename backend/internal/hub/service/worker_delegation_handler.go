@@ -344,10 +344,7 @@ func (h *WorkerDelegationHandler) waitForTabOwnership(ctx context.Context, userI
 		if remaining <= 0 {
 			return false, nil
 		}
-		wait := sleep
-		if wait > remaining {
-			wait = remaining
-		}
+		wait := min(sleep, remaining)
 		select {
 		case <-ctx.Done():
 			return false, nil

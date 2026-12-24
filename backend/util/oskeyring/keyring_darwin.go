@@ -143,7 +143,7 @@ func (f *darwinSecurityFramework) readACL(aclRef uintptr) (darwinACLInfo, bool) 
 	defer f.release(authsRef)
 	if authsRef != 0 {
 		count := f.cfArrayGetCount(authsRef)
-		for i := int64(0); i < count; i++ {
+		for i := range count {
 			if auth, ok := f.cfString(f.cfArrayGetValueAtIndex(authsRef, i)); ok {
 				info.authorizations = append(info.authorizations, auth)
 			}
@@ -170,7 +170,7 @@ func (f *darwinSecurityFramework) readACL(aclRef uintptr) (darwinACLInfo, bool) 
 		return info, true
 	}
 	appCount := f.cfArrayGetCount(appListRef)
-	for i := int64(0); i < appCount; i++ {
+	for i := range appCount {
 		appRef := f.cfArrayGetValueAtIndex(appListRef, i)
 		if appRef == 0 {
 			continue
@@ -253,7 +253,7 @@ func platformProbeAccess(key Key) AccessState {
 
 	count := f.cfArrayGetCount(aclListRef)
 	acls := make([]darwinACLInfo, 0, count)
-	for i := int64(0); i < count; i++ {
+	for i := range count {
 		acl, ok := f.readACL(f.cfArrayGetValueAtIndex(aclListRef, i))
 		if !ok {
 			return AccessMayPrompt

@@ -856,8 +856,7 @@ func receiveEndError(readErr error, ctx, connCtx context.Context) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("worker stopped: %w", context.Cause(ctx))
 	}
-	var closed websocket.CloseError
-	if errors.As(readErr, &closed) {
+	if _, ok := errors.AsType[websocket.CloseError](readErr); ok {
 		return readErr
 	}
 	if connCtx.Err() != nil {

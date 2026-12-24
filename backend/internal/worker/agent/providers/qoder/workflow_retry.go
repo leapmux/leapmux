@@ -158,7 +158,7 @@ func (a *Agent) finishWorkflowArchiveJob(job *qoderArchiveJob) {
 }
 
 func (a *Agent) reportWorkflowArchiveFailure(err error) {
-	a.sink.PersistLeapMuxNotification(map[string]interface{}{
+	a.sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: fmt.Sprintf("workflow transcript unavailable: %v", err),
 	})

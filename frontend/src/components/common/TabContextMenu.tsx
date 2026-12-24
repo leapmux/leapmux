@@ -114,7 +114,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           : {})}
       >
         <Show when={props.onRename}>
-          <button role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
+          <button type="button" role="menuitem" data-testid="tab-menu-rename" onClick={() => props.onRename!()}>
             Rename
           </button>
         </Show>
@@ -124,7 +124,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.pop}>
           {pop => (
-            <button role="menuitem" data-testid="tab-menu-pop" onClick={() => pop().onClick()}>
+            <button type="button" role="menuitem" data-testid="tab-menu-pop" onClick={() => pop().onClick()}>
               {pop().label}
             </button>
           )}
@@ -187,6 +187,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
             <hr />
           </Show>
           <button
+            type="button"
             role="menuitem"
             class={dangerMenuItem}
             data-testid="tab-menu-close"

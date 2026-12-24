@@ -75,7 +75,7 @@ func TestMid(t *testing.T) {
 func TestMidSequential(t *testing.T) {
 	// Generate a sequence of ranks by repeatedly inserting at the end.
 	ranks := []string{First()}
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		next := After(ranks[len(ranks)-1])
 		assert.Greater(t, next, ranks[len(ranks)-1], "iteration %d", i)
 		ranks = append(ranks, next)
@@ -91,7 +91,7 @@ func TestMidInsertBetween(t *testing.T) {
 	// Create two ranks and repeatedly insert between them.
 	a := "b"
 	b := "y"
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		m := Mid(a, b)
 		assert.Greater(t, m, a, "iteration %d", i)
 		assert.Less(t, m, b, "iteration %d", i)
@@ -110,7 +110,7 @@ func TestBefore(t *testing.T) {
 	assert.Less(t, b, s)
 
 	// Repeatedly insert before.
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		prev := before(b)
 		assert.Less(t, prev, b, "iteration %d", i)
 		b = prev

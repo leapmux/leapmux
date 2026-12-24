@@ -33,7 +33,7 @@ func responseLossRPC(t *testing.T) (remoteRPC, func() []lostResponseRequest) {
 		var envelope struct {
 			ID string `json:"rpcId"`
 		}
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&envelope))
+		assert.NoError(t, json.NewDecoder(request.Body).Decode(&envelope))
 		mu.Lock()
 		requests = append(requests, lostResponseRequest{
 			id: envelope.ID, key: request.Header.Get("Idempotency-Key"),
@@ -43,11 +43,13 @@ func responseLossRPC(t *testing.T) (remoteRPC, func() []lostResponseRequest) {
 		mu.Unlock()
 		if count == 2 {
 			connection, _, err := w.(http.Hijacker).Hijack()
-			require.NoError(t, err)
-			require.NoError(t, connection.Close())
+			if !assert.NoError(t, err) {
+				return
+			}
+			assert.NoError(t, connection.Close())
 			return
 		}
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": envelope.ID, "result": map[string]any{"ok": true, "value": "read completed"}}))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": envelope.ID, "result": map[string]any{"ok": true, "value": "read completed"}}))
 	}))
 	t.Cleanup(server.Close)
 	endpoint, err := providerkit.NewHTTPEndpoint(server.URL, nil)
@@ -108,11 +110,11 @@ func TestRemoteRPCUsesExactNativeEnvelope(t *testing.T) {
 		assert.Equal(t, "POST", r.Method)
 		assert.Equal(t, "private-cookie", r.Header.Get("Cookie"))
 		var request map[string]json.RawMessage
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 		assert.JSONEq(t, `"client-request"`, string(request["type"]))
 		assert.JSONEq(t, `"session/create"`, string(request["method"]))
 		assert.JSONEq(t, `{"args":{"request":{"cwd":"/workspace"}}}`, string(request["payload"]))
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": request["rpcId"], "result": map[string]any{"ok": true, "value": map[string]string{"sessionId": "native-session"}}}))
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": request["rpcId"], "result": map[string]any{"ok": true, "value": map[string]string{"sessionId": "native-session"}}}))
 	}))
 	defer server.Close()
 	endpoint, err := providerkit.NewHTTPEndpoint(server.URL, nil)
@@ -149,7 +151,7 @@ func TestRemoteRPCRejectsInvalidResponses(t *testing.T) {
 				var request struct {
 					ID string `json:"rpcId"`
 				}
-				require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
 				id := request.ID
 				if tc.wrongID {
 					id = "another-call"
@@ -158,7 +160,7 @@ func TestRemoteRPCRejectsInvalidResponses(t *testing.T) {
 				if kind == "" {
 					kind = "server-response"
 				}
-				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": kind, "rpcId": id, "result": tc.result}))
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": kind, "rpcId": id, "result": tc.result}))
 			}))
 			defer server.Close()
 			endpoint, err := providerkit.NewHTTPEndpoint(server.URL, nil)
@@ -178,8 +180,8 @@ func TestRemoteRPCPreservesZeroAndEmptyValues(t *testing.T) {
 				var request struct {
 					ID string `json:"rpcId"`
 				}
-				require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": request.ID, "result": map[string]any{"ok": true, "value": value}}))
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": request.ID, "result": map[string]any{"ok": true, "value": value}}))
 			}))
 			defer server.Close()
 			endpoint, err := providerkit.NewHTTPEndpoint(server.URL, nil)

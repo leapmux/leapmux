@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -740,8 +741,8 @@ func linkContexts(ctxs ...context.Context) (context.Context, context.CancelFunc)
 		base = context.Background()
 	}
 	return base, func() {
-		for i := len(cancels) - 1; i >= 0; i-- {
-			cancels[i]()
+		for _, cancel := range slices.Backward(cancels) {
+			cancel()
 		}
 	}
 }

@@ -4,7 +4,7 @@ import type { ProviderWorkingDir } from '../../tests/e2e/helpers/providerWorking
 //
 // A unit test checks which directory a helper hands to an open that it mocks, so it needs the brand for a fixed path.
 // It opens no agent, and no rule of a provider applies to a path that no test creates. Only a `.test.ts` file imports
-// this module: the `no-restricted-syntax` block for `tests/e2e` in `eslint.config.ts` refuses the import in a spec, a
+// this module: the lint rule `leapmux/no-handmade-working-dir` refuses the import in a spec, a
 // fixture, or a helper, which open real agents.
 //
 // NOT a `.test.ts`, so vitest does not collect this module as a suite of its own.

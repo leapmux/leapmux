@@ -500,7 +500,7 @@ func TestAntigravitySettleInputRepliesDeterministicOrder(t *testing.T) {
 	state := newCascadeState("cascade", nil, 0, false)
 	state.trajectoryID = "trajectory"
 	state.stepCount = 6
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		state.turnSteps[i] = struct{}{}
 	}
 	state.steps[0] = &stepState{status: contracts.AntigravityStepStatusDone, consumed: true, executionID: "exec-b"}

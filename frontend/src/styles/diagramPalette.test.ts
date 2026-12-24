@@ -51,7 +51,7 @@ describe('diagramPalette', () => {
   })
 
   it('meets contrast floors and emits concrete hex values across all 31 variants', () => {
-    expect(ALL_VARIANTS.length).toBe(31)
+    expect(ALL_VARIANTS).toHaveLength(31)
 
     for (const variant of ALL_VARIANTS) {
       const vars = diagramVarsForVariant(variant)

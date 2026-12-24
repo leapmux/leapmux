@@ -85,7 +85,7 @@ func TestRegisterWorkerRefusesAnIncompleteKeySet(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrInvalidArgument)
 	assert.Nil(t, credentials)
 
-	page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{PageParams: store.PageParams{Limit: 10}})
+	page, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{Limit: 10})
 	require.NoError(t, err)
 	assert.Empty(t, page.Rows, "a refused registration must create no row")
 }

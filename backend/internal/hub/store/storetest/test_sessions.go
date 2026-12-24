@@ -100,20 +100,20 @@ func (s *Suite) testSessions(t *testing.T) {
 		afterExpiry := time.Now().UTC().Add(48 * time.Hour)
 
 		live, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		require.Len(t, live.Rows, 1, "control: the row is live at the caller's own clock")
 
 		dead, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 10},
+			Limit: 10,
 		}, afterExpiry)
 		require.NoError(t, err)
 		assert.Empty(t, dead.Rows, "ListAllActive must exclude a session past the caller's clock")
 
 		byUser, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-			UserID:     userid.MustNew(user.ID),
-			PageParams: store.PageParams{Limit: 10},
+			UserID: userid.MustNew(user.ID),
+			Limit:  10,
 		}, afterExpiry)
 		require.NoError(t, err)
 		assert.Empty(t, byUser.Rows, "ListByUserID must exclude a session past the caller's clock")
@@ -392,7 +392,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		SeedSession(t, st, user2.ID)
 
 		page, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 100},
+			Limit: 100,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		sessions := page.Rows
@@ -556,7 +556,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		st := s.NewStore(t)
 
 		page, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 100},
+			Limit: 100,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		require.NotNil(t, page.Rows)
@@ -583,7 +583,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		require.NoError(t, err)
 
 		page, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 100},
+			Limit: 100,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		// Only the valid session should appear.
@@ -599,7 +599,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		SeedSession(t, st, user.ID)
 
 		page, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 2},
+			Limit: 2,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 2)
@@ -630,7 +630,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		require.NoError(t, err)
 
 		page, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 100},
+			Limit: 100,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		// The soft-deleted user's still-live session must surface for operator audit
@@ -691,14 +691,14 @@ func (s *Suite) testSessions(t *testing.T) {
 		// ListByUserID pages on (last_active_at DESC, id DESC) -- NOT
 		// created_at; a wrong PageCursor column or ORDER BY would misorder or
 		// drop rows across this boundary.
-		page, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(user.ID), PageParams: store.PageParams{Limit: 2}}, time.Now().UTC())
+		page, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(user.ID), Limit: 2}, time.Now().UTC())
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.Equal(t, s3.ID, page.Rows[0].ID)
 		assert.Equal(t, s2.ID, page.Rows[1].ID)
 		require.True(t, page.HasMore())
 
-		page, err = st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(user.ID), PageParams: store.PageParams{Cursor: page.NextCursor, Limit: 2}}, time.Now().UTC())
+		page, err = st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(user.ID), Cursor: page.NextCursor, Limit: 2}, time.Now().UTC())
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, s1.ID, page.Rows[0].ID)
@@ -728,7 +728,7 @@ func (s *Suite) testSessions(t *testing.T) {
 
 		// First page: newest first, so the last two seeds in reverse order.
 		res1, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Limit: 2},
+			Limit: 2,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		assert.True(t, res1.HasMore())
@@ -740,7 +740,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		// Second page using last item's composite (last_active_at, id) cursor.
 		cursor := store.EncodeCursor(page1[len(page1)-1].LastActiveAt, page1[len(page1)-1].ID)
 		res2, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+			Cursor: cursor, Limit: 2,
 		}, time.Now().UTC())
 		require.NoError(t, err)
 		page2 := res2.Rows
@@ -765,7 +765,7 @@ func (s *Suite) testSessions(t *testing.T) {
 
 		seen := pageThroughByOne(t, func(cursor string) (store.Page[store.ActiveSession], error) {
 			return st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-				PageParams: store.PageParams{Cursor: cursor, Limit: 1},
+				Cursor: cursor, Limit: 1,
 			}, time.Now().UTC())
 		})
 		assert.ElementsMatch(t, []string{older.ID, tiedA.ID, tiedB.ID}, seen,
@@ -818,7 +818,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		for name, bad := range cases {
 			t.Run(name, func(t *testing.T) {
 				_, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-					PageParams: store.PageParams{Cursor: bad, Limit: 10},
+					Cursor: bad, Limit: 10,
 				}, time.Now().UTC())
 				assert.ErrorIs(t, err, store.ErrInvalidCursor,
 					"cursor %q must surface as ErrInvalidCursor, not a generic store fault", bad)

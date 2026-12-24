@@ -52,9 +52,9 @@ func TestSessionExpiryPredicatesPreserveFractionalPrecision(t *testing.T) {
 			now := expiry.Add(offset)
 			row, err := st.Sessions().GetByID(ctx, sessionID, now)
 			joined, joinedErr := st.Sessions().ValidateWithUser(ctx, sessionID, now)
-			byUser, listErr := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(userID), PageParams: store.PageParams{Limit: 10}}, now)
+			byUser, listErr := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(userID), Limit: 10}, now)
 			require.NoError(t, listErr)
-			all, allErr := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{PageParams: store.PageParams{Limit: 10}}, now)
+			all, allErr := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{Limit: 10}, now)
 			require.NoError(t, allErr)
 			if offset < 0 {
 				require.NoError(t, err)
@@ -125,7 +125,7 @@ func TestListAllActiveSessionsPreservesFractionalCursorPrecision(t *testing.T) {
 	}
 
 	page, err := st.Sessions().ListAllActive(context.Background(), store.ListAllActiveSessionsParams{
-		PageParams: store.PageParams{Cursor: store.EncodeCursor(cursorTime, tieCursorID), Limit: 10},
+		Cursor: store.EncodeCursor(cursorTime, tieCursorID), Limit: 10,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	// The cursor row itself is excluded (id not < itself); the tied row with
@@ -317,8 +317,8 @@ func TestKeysetCursorTrailingZeroMillisecondTie(t *testing.T) {
 		boundary, expectTied = expectTied, boundary
 	}
 	page, err := st.Sessions().ListByUserID(context.Background(), store.ListUserSessionsParams{
-		UserID:     userid.MustNew(user.ID),
-		PageParams: store.PageParams{Cursor: store.EncodeCursor(tieInstant, boundary), Limit: 10},
+		UserID: userid.MustNew(user.ID),
+		Cursor: store.EncodeCursor(tieInstant, boundary), Limit: 10,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 2, "the tied smaller-id row and the earlier row must both survive the boundary")

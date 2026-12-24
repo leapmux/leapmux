@@ -234,7 +234,7 @@ func TestSystemdInstallStartStop(t *testing.T) {
 }
 
 func firstCommandContaining(flat, fragment string) *string {
-	for _, line := range strings.Split(flat, "\n") {
+	for line := range strings.SplitSeq(flat, "\n") {
 		if strings.Contains(line, fragment) {
 			return &line
 		}

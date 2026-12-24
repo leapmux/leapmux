@@ -55,6 +55,8 @@ export function diffRows(hunks: readonly StructuredPatchHunk[], originalFile: st
         case '+':
           rows.push({ kind: 'addition', newLine: newLine++, text })
           break
+        default:
+          break
       }
     }
   }

@@ -296,7 +296,7 @@ func (a *Agent) beginInputAuthenticationCheck() <-chan singleflight.Result {
 // auth.json, and no operating-system credential store, and forces no
 // rotation.
 func (a *Agent) checkInputAuthentication() error {
-	params, err := json.Marshal(map[string]interface{}{"refreshToken": false})
+	params, err := json.Marshal(map[string]any{"refreshToken": false})
 	if err != nil {
 		return fmt.Errorf("marshal account/read params: %w", err)
 	}

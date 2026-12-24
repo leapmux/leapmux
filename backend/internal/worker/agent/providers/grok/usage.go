@@ -806,8 +806,7 @@ func (grokProvider) ScanUsageHistory(
 					if ctx.Err() != nil {
 						return result, ctx.Err()
 					}
-					var emitErr grokScanEmitError
-					if errors.As(scanErr, &emitErr) {
+					if emitErr, ok := errors.AsType[grokScanEmitError](scanErr); ok {
 						return result, emitErr.err
 					}
 					continue
@@ -821,8 +820,7 @@ func (grokProvider) ScanUsageHistory(
 					if ctx.Err() != nil {
 						return result, ctx.Err()
 					}
-					var emitErr grokScanEmitError
-					if errors.As(scanErr, &emitErr) {
+					if emitErr, ok := errors.AsType[grokScanEmitError](scanErr); ok {
 						return result, emitErr.err
 					}
 					continue

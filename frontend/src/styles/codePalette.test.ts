@@ -171,7 +171,7 @@ describe('the sweep itself', () => {
     // or HOSTS is narrowed -- and a green suite that measured nothing is the
     // failure the floors exist to prevent.
     expect(ALL_VARIANTS.length).toBeGreaterThanOrEqual(30)
-    expect(HOSTS.length).toBe(3)
+    expect(HOSTS).toHaveLength(3)
     for (const v of ALL_VARIANTS) {
       for (const host of HOSTS)
         expect(v.palette[host], `${v.id} states ${host}`).toBeTruthy()

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -317,7 +318,7 @@ func (d directTranscriptSession) BindChildSessionID(sessionID string) error {
 func (d directTranscriptSession) AdoptNativeSession(sessionID string) {
 	d.transcript.AdoptNativeSession(sessionID)
 }
-func (d directTranscriptSession) PersistLeapMuxNotification(content map[string]interface{}) {
+func (d directTranscriptSession) PersistLeapMuxNotification(content map[string]any) {
 	raw, err := json.Marshal(content)
 	if err == nil {
 		_, err = d.transcript.persistWorkerNotification(agent.MessageContent{Original: raw})
@@ -771,7 +772,7 @@ func (s *Transcript) persistWorkerNotification(content agent.MessageContent) (bo
 	return s.direct.PersistWorkerNotification(s.CaptureMessage(content, agent.SpanInfo{}))
 }
 
-func (s *Transcript) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *Transcript) PersistLeapMuxNotification(content map[string]any) {
 	raw, err := json.Marshal(content)
 	if err == nil {
 		_, err = s.PersistWorkerNotification(agent.MessageContent{Original: raw})
@@ -885,9 +886,7 @@ func (s *Transcript) prepareBoundary(admission *boundaryAdmission) (toolBoundary
 	for id, entry := range s.pending {
 		boundary.pending[id] = entry.snapshot()
 	}
-	for id, child := range s.children {
-		boundary.children[id] = child
-	}
+	maps.Copy(boundary.children, s.children)
 	for child := range s.retired {
 		boundary.retired = append(boundary.retired, child)
 	}
@@ -1480,9 +1479,7 @@ func MergeSupplements(initial, later []byte) ([]byte, error) {
 	if fields == nil {
 		fields = make(map[string]json.RawMessage)
 	}
-	for key, value := range added {
-		fields[key] = value
-	}
+	maps.Copy(fields, added)
 	return json.Marshal(fields)
 }
 

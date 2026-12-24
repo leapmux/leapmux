@@ -63,7 +63,7 @@ export const LINK: TypedFormat = {
 /** A backslash before the closing backtick is a character of the code, as in Markdown. */
 export const INLINE_CODE: TypedFormat = {
   typed: /(?<![\\`])`([^`]+)`$/u,
-  // eslint-disable-next-line prefer-regex-literals -- TypeScript rejects the `d` flag in a literal for this target
+  // oxlint-disable-next-line prefer-regex-literals -- TypeScript rejects the `d` flag in a literal for this target
   escaped: new RegExp('(\\\\)`[^`]+`$', 'du'),
 }
 

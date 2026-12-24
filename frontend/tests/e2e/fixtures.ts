@@ -222,12 +222,10 @@ export const test = base.extend<
 >({
   ...modelScriptFixtures,
 
-  // eslint-disable-next-line no-empty-pattern
   transcriptGuard: async ({}, use) => { await use(createTranscriptGuard()) },
 
   // Global setup starts one dev instance for the complete run.
   leapmuxServer: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       const globalState = getGlobalState()
       try {
@@ -245,7 +243,6 @@ export const test = base.extend<
 
   // A worker starts the server at its first spec that asks for it, so a worker that runs no browser spec starts none.
   testPages: [
-    // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
       const server = await startTestPageServer()
       try {

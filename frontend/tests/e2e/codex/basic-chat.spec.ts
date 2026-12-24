@@ -31,7 +31,7 @@ codexTest('ends an actual native chat turn and restores its answer after reload'
       })
     }
     catch (diagnosticError) {
-      throw new AggregateError([error, diagnosticError], 'The test and queue diagnostics failed')
+      throw new AggregateError([error, diagnosticError], 'The test and queue diagnostics failed', { cause: diagnosticError })
     }
     throw error
   }

@@ -537,7 +537,7 @@ func (s *WorkerManagementService) SnapshotWorkers(ctx context.Context, userID us
 	for {
 		page, err := s.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: userID,
-			PageParams:   store.PageParams{Limit: contracts.MaxPageLimit, Cursor: cursor},
+			Limit:        contracts.MaxPageLimit, Cursor: cursor,
 		})
 		if err != nil {
 			return nil, err

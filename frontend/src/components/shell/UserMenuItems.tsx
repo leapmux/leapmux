@@ -14,7 +14,7 @@ import { dangerMenuItem } from '~/styles/shared.css'
 import { openPreferences, setShowAboutDialog } from './UserMenuState'
 
 export const AppAboutMenuItem: Component = () => (
-  <button role="menuitem" onClick={() => setShowAboutDialog(true)}>
+  <button type="button" role="menuitem" onClick={() => setShowAboutDialog(true)}>
     {isDesktopApp()
       ? 'About LeapMux Desktop…'
       : 'About…'}
@@ -45,6 +45,7 @@ export const UserMenuItems: Component = () => {
     <>
       <AppAboutMenuItem />
       <button
+        type="button"
         role="menuitem"
         aria-description={attention()
           ? DEVTOOLS_ATTENTION_DESCRIPTION
@@ -54,7 +55,7 @@ export const UserMenuItems: Component = () => {
         Developer Tools…
         <Show when={attention()}><DevtoolsAttentionDot /></Show>
       </button>
-      <button role="menuitem" onClick={() => openPreferences()}>
+      <button type="button" role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent
           label="Preferences…"
           {...optionalProp('detail', getShortcutHintsText('app.openPreferences'))}
@@ -73,7 +74,7 @@ export const UserMenuItems: Component = () => {
         */}
       <Show when={!isAutoAuthenticated()}>
         <hr />
-        <button role="menuitem" class={dangerMenuItem} onClick={() => void handleLogOut()}>
+        <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => void handleLogOut()}>
           {logOut.asks()
             ? 'Log Out…'
             : 'Log Out'}
@@ -82,7 +83,7 @@ export const UserMenuItems: Component = () => {
 
       <Show when={isDesktopApp()}>
         <hr />
-        <button role="menuitem" onClick={handleSwitchMode}>
+        <button type="button" role="menuitem" onClick={handleSwitchMode}>
           Switch Mode…
         </button>
       </Show>

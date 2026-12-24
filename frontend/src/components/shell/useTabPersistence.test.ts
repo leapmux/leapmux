@@ -133,7 +133,7 @@ describe('useTabPersistence', () => {
       selection.setActiveById(TabType.AGENT, 'a')
     })
     const raw = localStorageGet<string>(tileActiveTabsKey(WS))
-    expect(raw, 'tileActiveTabs key present').not.toBeUndefined()
+    expect(raw, 'tileActiveTabs key present').toBeDefined()
     expect(Object.values(JSON.parse(raw!))).toContain(`${TabType.AGENT}:a`)
   })
 
@@ -165,7 +165,7 @@ describe('useTabPersistence', () => {
       // Deliberately no setFocusedTile: `focusedTileId()` would still answer
       // with the first leaf, which is exactly what must not be persisted.
     })
-    expect(localStorageGet(activeTabKey(WS)), 'the active tab IS a real choice').not.toBeUndefined()
+    expect(localStorageGet(activeTabKey(WS)), 'the active tab IS a real choice').toBeDefined()
     expect(localStorageGet(focusedTileKey(WS)), 'focus was never chosen').toBeUndefined()
   })
 
@@ -202,7 +202,7 @@ describe('useTabPersistence', () => {
       expect(view.forWorkspace(WS), 'the projection really is empty').toHaveLength(0)
     }, { loading: true })
     expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:from-last-session`)
-    expect(localStorageGet(tileActiveTabsKey(WS))).not.toBeUndefined()
+    expect(localStorageGet(tileActiveTabsKey(WS))).toBeDefined()
   })
 
   it.each([
@@ -448,7 +448,7 @@ describe('useTabPersistence', () => {
       expect(selection.state.activeByTile[rootTileId], 'nothing chosen yet').toBeUndefined()
     })
     const raw = localStorageGet<string>(tileActiveTabsKey(WS))
-    expect(raw, 'tileActiveTabs key present').not.toBeUndefined()
+    expect(raw, 'tileActiveTabs key present').toBeDefined()
     expect(Object.values(JSON.parse(raw!))).toContain(`${TabType.AGENT}:first`)
   })
 

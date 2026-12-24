@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -152,7 +153,7 @@ func TestCompressIfSmallerKeepsRawBytesWhenFrameIsEqual(t *testing.T) {
 	t.Parallel()
 	prefix, err := hex.DecodeString("22301fb8d82978daf007b05614969f3403d0062673f5594495798d340c0a17e8")
 	require.NoError(t, err)
-	input := append(prefix, bytes.Repeat([]byte{0xff}, 22)...)
+	input := slices.Concat(prefix, bytes.Repeat([]byte{0xff}, 22))
 	frame, compression := Compress(input)
 	require.Equal(t, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD, compression)
 	require.Len(t, frame, len(input))

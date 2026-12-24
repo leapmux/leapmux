@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -165,9 +166,7 @@ func (codexProvider) PlanApprovalOptions(permissionMode string) map[string]strin
 		if preset[agent.OptionIDPermissionMode] != permissionMode {
 			continue
 		}
-		for key, value := range preset {
-			options[key] = value
-		}
+		maps.Copy(options, preset)
 	}
 	return options
 }

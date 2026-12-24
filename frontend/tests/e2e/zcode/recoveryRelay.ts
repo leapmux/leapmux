@@ -117,7 +117,7 @@ export function createZcodeRecoveryTransformer(marker: string, wire: RecoveryWir
     if (object(document.snapshot))
       observeDocument(document.snapshot, sessionId)
   }
-  function projectEvent(event: unknown, hint: string): unknown | null {
+  function projectEvent(event: unknown, hint: string): unknown {
     if (!object(event) || !selected || eventSession(event, hint) !== selected.sessionId || selected.omittedSeq === undefined)
       return event
     if (event.turnId === selected.turnId && event.seq === selected.omittedSeq && (event.type === wire.completed || event.type === wire.failed))

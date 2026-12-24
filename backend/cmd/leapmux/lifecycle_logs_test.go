@@ -179,7 +179,7 @@ func TestDaemonLogsNDJSONConsistentAcrossFollowModes(t *testing.T) {
 
 		// Verify every emitted NDJSON line has the same {path, line} schema and
 		// never emitted an incomplete "part-one-" record.
-		for _, raw := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+		for raw := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
 			var ev logLineEvent
 			require.NoError(t, json.Unmarshal([]byte(raw), &ev), raw)
 			assert.Equal(t, logPath, ev.Path)
@@ -264,14 +264,14 @@ func TestReadLastLinesHandlesLargeCountMultiChunkAndAll(t *testing.T) {
 		tail := "last\n"
 		// Total length = logTailChunkSize + 1 bytes so second read spans the boundary.
 		exactPlusOne := prefix + tail
-		require.Equal(t, logTailChunkSize+1, len(exactPlusOne))
+		require.Len(t, exactPlusOne, logTailChunkSize+1)
 		lines, err := readLastLines(strings.NewReader(exactPlusOne), 1)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"last"}, lines)
 
 		// Exact chunk size total length with newline at the chunk boundary.
 		exact := strings.Repeat("b", logTailChunkSize-5) + "\nend\n"
-		require.Equal(t, logTailChunkSize, len(exact))
+		require.Len(t, exact, logTailChunkSize)
 		lines, err = readLastLines(strings.NewReader(exact), 1)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"end"}, lines)

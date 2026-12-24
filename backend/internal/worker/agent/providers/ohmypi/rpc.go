@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -49,12 +50,7 @@ type readyFrame struct {
 
 // supports reports whether omp states that it speaks a protocol version.
 func (r readyFrame) supports(version int) bool {
-	for _, v := range r.SupportedProtocolVersions {
-		if v == version {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(r.SupportedProtocolVersions, version)
 }
 
 // sendCommand writes one command and blocks until its response arrives, the

@@ -1385,7 +1385,7 @@ func (a *Agent) settleZCodePlanExit(exit *zcodePlanExit) {
 type zcodeSessionObservationEffects struct {
 	writer  agent.CapturedSessionObservationWriter
 	refresh optionmap.Map
-	info    map[string]interface{}
+	info    map[string]any
 	agentID string
 	err     error
 }
@@ -1594,14 +1594,14 @@ func (a *Agent) settleZCodeSettingsSnapshot(identity zcodeSettingsRequestIdentit
 
 type zcodeSessionPublicationView struct {
 	refresh optionmap.Map
-	info    map[string]interface{}
+	info    map[string]any
 }
 
 func (view zcodeSessionPublicationView) equal(other zcodeSessionPublicationView) bool {
 	return maps.Equal(view.refresh, other.refresh) && reflect.DeepEqual(view.info, other.info)
 }
 func (a *Agent) zcodeSessionPublicationViewLocked() zcodeSessionPublicationView {
-	view := zcodeSessionPublicationView{refresh: a.confirmedZCodeSettingsLocked(), info: make(map[string]interface{})}
+	view := zcodeSessionPublicationView{refresh: a.confirmedZCodeSettingsLocked(), info: make(map[string]any)}
 	if len(a.latestContextUsage) > 0 {
 		view.info[contracts.SessionInfoKeyContextUsage] = maps.Clone(a.latestContextUsage)
 	}

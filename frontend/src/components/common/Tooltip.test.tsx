@@ -659,7 +659,7 @@ describe('tooltip', () => {
  * A `title` long enough to state a reason BECOMES the control's accessible
  * name, so a screen reader announced the remedy where the label belongs and
  * every by-name lookup stopped matching. The tooltip has to cover the case
- * itself, or the ban on `title` in `eslint.config.ts` takes away the only
+ * itself, or the lint rule `leapmux/no-dom-title` takes away the only
  * route these controls had.
  */
 describe('tooltip on a disabled control', () => {
@@ -1070,7 +1070,7 @@ describe('createAnchoredTooltip', () => {
     const [text, setText] = createSignal<string | undefined>(undefined)
     const { tip } = mountTooltip()
 
-    // eslint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
+    // oxlint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
     tip.show(a, () => text())
     vi.advanceTimersByTime(SHOW_DELAY_MS)
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
@@ -1158,7 +1158,7 @@ describe('createAnchoredTooltip', () => {
     const [text, setText] = createSignal<string | undefined>('/repo/a.ts')
     const { tip } = mountTooltip()
 
-    // eslint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
+    // oxlint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
     tip.show(a, () => text())
 
     // Before SHOW_DELAY_MS elapses: clearing text cancels the timer without attaching pointermove.
@@ -1297,7 +1297,7 @@ describe('createAnchoredTooltip', () => {
     const a = makeAnchor('A')
     const [text, setText] = createSignal('/repo/a.ts')
     const { tip } = mountTooltip()
-    // eslint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
+    // oxlint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
     tip.show(a, () => text())
     vi.advanceTimersByTime(SHOW_DELAY_MS)
     expect(screen.getByRole('tooltip', { hidden: true })).toBeInTheDocument()
@@ -1323,7 +1323,7 @@ describe('createAnchoredTooltip', () => {
     })
     const [text, setText] = createSignal('/a')
     const { tip } = mountTooltip()
-    // eslint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
+    // oxlint-disable-next-line solid/reactivity -- createAnchoredTooltip tracks the accessor inside its createEffect
     tip.show(a, () => text())
     vi.advanceTimersByTime(SHOW_DELAY_MS)
     const popover = screen.getByRole('tooltip', { hidden: true })

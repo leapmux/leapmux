@@ -36,8 +36,7 @@ func (a *Agent) prepareIdentifiedPiSteer(sessionID string, request agent.SteerRe
 	return piInputDispatch{wait: func() error {
 		raw, err := wait(a.APITimeout())
 		if err != nil {
-			var refusal *piCommandRefusal
-			if errors.As(err, &refusal) {
+			if _, ok := errors.AsType[*piCommandRefusal](err); ok {
 				a.takeIdentifiedPiSteer(inputID)
 				return err
 			}

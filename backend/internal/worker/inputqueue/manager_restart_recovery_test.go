@@ -287,7 +287,7 @@ func TestPreemptKeepsRegistrationAcrossPublication(t *testing.T) {
 	ctx := t.Context()
 	_, store := newStoreFixture(t)
 	old, next := &recordingDispatcher{}, &recordingDispatcher{}
-	d := &replacementDispatcher{recordingDispatcher: recordingDispatcher{preemption: true}, current: old}
+	d := &replacementDispatcher{preemption: true, current: old}
 	observer := &reentryQueueObserver{changed: func(Snapshot) { d.current = next }}
 	m := NewManager(store, d, observer)
 	defer m.StopAndWait()
@@ -357,7 +357,7 @@ func TestManagerManualRestart(t *testing.T) {
 		t.Parallel()
 		ctx, cancel := context.WithCancel(t.Context())
 		_, store := newStoreFixture(t)
-		d := &heldInterruptDispatcher{recordingDispatcher: recordingDispatcher{preemption: true}, entered: make(chan chan error), ctx: ctx}
+		d := &heldInterruptDispatcher{preemption: true, entered: make(chan chan error), ctx: ctx}
 		m := NewManager(store, d, &recordingObserver{})
 		defer m.StopAndWait()
 		defer cancel()
@@ -569,7 +569,7 @@ func TestManagerManualRestartChild(t *testing.T) {
 	_, store := newStoreFixture(t)
 	ctx := t.Context()
 	const id = "agent-1"
-	d := &childAdmissionDispatcher{recordingDispatcher: recordingDispatcher{steering: true}}
+	d := &childAdmissionDispatcher{steering: true}
 	d.policy.RowAtEcho = true
 	m := NewManager(store, d, &recordingObserver{})
 	defer m.StopAndWait()

@@ -364,7 +364,7 @@ func (svc *Service) reportPlanExitRefusal(current db.Agent, wanted string, refus
 	if running := svc.runningPermissionMode(current.ID); running != "" {
 		text += fmt.Sprintf(" It continues in %s.", label(running))
 	}
-	svc.Output.PersistLeapMuxNotification(current.ID, current.AgentProvider, map[string]interface{}{
+	svc.Output.PersistLeapMuxNotification(current.ID, current.AgentProvider, map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: text + " To switch, select the mode again.",
 	})

@@ -1,5 +1,6 @@
 import type { OutlineCloseOptions } from './createChatTimeline'
 import { createEffect, onCleanup } from 'solid-js'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { isEventInside, isPointerReleaseInside } from './createChatTimeline'
 
@@ -111,7 +112,7 @@ export function createOutlineDismiss(deps: OutlineDismissDeps): OutlineDismissCo
   })
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!isActive() || event.isComposing || event.keyCode === 229)
+    if (!isActive() || isImeKeyEvent(event))
       return
     if (event.key === 'Escape') {
       event.stopPropagation()

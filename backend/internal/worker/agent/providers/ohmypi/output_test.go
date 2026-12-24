@@ -832,7 +832,7 @@ func TestAutoCompactionStartIsLiveStateOnTheConversationSink(t *testing.T) {
 	assert.Empty(t, r.sink.Messages())
 	assert.Empty(t, r.sink.PersistedNotifications())
 	assert.Empty(t, r.sink.Notifications())
-	assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: map[string]interface{}{contracts.CompactionFieldTrigger: "threshold"}})
+	assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: map[string]any{contracts.CompactionFieldTrigger: "threshold"}})
 }
 
 func TestAutoCompactionEndStoresTheEndAndEndsLiveState(t *testing.T) {
@@ -848,7 +848,7 @@ func TestAutoCompactionEndStoresTheEndAndEndsLiveState(t *testing.T) {
 			r.emit(`{"type":"auto_compaction_start"}`, frame)
 			require.Len(t, r.sink.PersistedNotifications(), 1)
 			assert.JSONEq(t, frame, string(r.sink.PersistedNotifications()[0].Content))
-			assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+			assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: nil})
 			r.agent.finishOutput(agent.MessageCompletionInterrupted)
 			assert.Empty(t, r.sink.Notifications(), "a native end prevents a second synthetic end")
 		})
@@ -865,7 +865,7 @@ func TestFinishOutputEndsAnOpenCompaction(t *testing.T) {
 	require.Len(t, notifications, 1)
 	assert.Equal(t, contracts.NotificationTypeCompactionEnded, notifications[0][contracts.NotificationFieldType])
 	assert.Equal(t, contracts.CompactionEndOutcomeAborted, notifications[0][contracts.NotificationFieldOutcome])
-	assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+	assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: nil})
 }
 
 func TestFinishOutputEndsAnOpenChildCompaction(t *testing.T) {

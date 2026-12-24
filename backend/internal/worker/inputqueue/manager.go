@@ -2146,8 +2146,7 @@ func (m *Manager) recordDispatchFailure(c *coordinator, ctx context.Context, pre
 		}
 	case DispatchBusy:
 		activeTurnSteerable := false
-		var deliveryErr *DeliveryError
-		if errors.As(dispatchErr, &deliveryErr) {
+		if deliveryErr, ok := errors.AsType[*DeliveryError](dispatchErr); ok {
 			activeTurnSteerable = deliveryErr.ActiveTurnSteerable
 		}
 		record = func() (Snapshot, error) {

@@ -513,7 +513,7 @@ describe('validatePassword', () => {
       ' password ',
     ]) {
       expect(validatePassword(password)).toBeNull()
-      expect(new TextEncoder().encode(password).length).toBe(password.length)
+      expect(new TextEncoder().encode(password)).toHaveLength(password.length)
     }
   })
 })

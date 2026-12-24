@@ -147,7 +147,7 @@ func (s *contextUsageSnapshot) adoptResultWindow(model string, cw int64) {
 // (> 0), matching the "omit when unknown" contract reseedWindow/adoptResultWindow
 // maintain. Takes s.mu, so the caller must not already hold it. now is passed in so
 // the debounce is testable without a real clock.
-func (s *contextUsageSnapshot) buildBroadcast(msgType string, now time.Time) (map[string]interface{}, bool) {
+func (s *contextUsageSnapshot) buildBroadcast(msgType string, now time.Time) (map[string]any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	hasUsage := s.InputTokens > 0 || s.OutputTokens > 0 ||
@@ -1074,7 +1074,7 @@ func (a *Agent) claudeHandleToolProgress(content []byte) {
 	if spanID, _ := update[contracts.RunningToolFieldSpanId].(string); a.openTools.wasForceClosed("", spanID) {
 		return
 	}
-	a.sink.BroadcastSessionInfo(map[string]interface{}{
+	a.sink.BroadcastSessionInfo(map[string]any{
 		contracts.SessionInfoKeyRunningTool: update,
 	})
 }
@@ -1143,7 +1143,7 @@ type claudeSubagentRetry struct {
 // The other three are unreachable: bash_progress and powershell_progress need
 // CLAUDE_CODE_REMOTE or a container id, and repl_tool_call needs the REPL tool.
 // They are dropped rather than guessed at.
-func parseClaudeToolProgress(content []byte, sessionID string) (map[string]interface{}, bool) {
+func parseClaudeToolProgress(content []byte, sessionID string) (map[string]any, bool) {
 	var frame claudeToolProgress
 	if err := json.Unmarshal(content, &frame); err != nil {
 		slog.Warn("invalid claude tool_progress JSON", "error", err)
@@ -1155,7 +1155,7 @@ func parseClaudeToolProgress(content []byte, sessionID string) (map[string]inter
 		return nil, false
 	}
 
-	update := map[string]interface{}{
+	update := map[string]any{
 		contracts.RunningToolFieldSpanId:         frame.ParentToolUseID,
 		contracts.RunningToolFieldAgentSessionId: sessionID,
 	}
@@ -1180,15 +1180,15 @@ func parseClaudeToolProgress(content []byte, sessionID string) (map[string]inter
 // claudeSubagentRetryMap renders the retry state for the wire. A nil retry
 // becomes an explicit nil (JSON null), which the frontend reads as "the retry
 // resolved" -- distinct from an absent key, which leaves the state alone.
-func claudeSubagentRetryMap(r *claudeSubagentRetry) interface{} {
+func claudeSubagentRetryMap(r *claudeSubagentRetry) any {
 	if r == nil {
 		return nil
 	}
-	var errorStatus interface{}
+	var errorStatus any
 	if r.ErrorStatus != nil {
 		errorStatus = *r.ErrorStatus
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		contracts.RunningToolRetryFieldAttempt:       r.Attempt,
 		contracts.RunningToolRetryFieldMaxRetries:    r.MaxRetries,
 		contracts.RunningToolRetryFieldRetryDelayMs:  r.RetryDelayMs,
@@ -1502,7 +1502,7 @@ func (a *Agent) claudeCodeHandleRateLimitEvent(content []byte) {
 		tier[contracts.RateLimitFieldIsUsingOverage] = *rlInfo.IsUsingOverage
 	}
 
-	a.sink.BroadcastSessionInfo(map[string]interface{}{
+	a.sink.BroadcastSessionInfo(map[string]any{
 		contracts.SessionInfoKeyRateLimits: map[string]any{
 			contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeMerge,
 			contracts.RateLimitUpdateFieldValues: map[string]any{rlInfo.RateLimitType: tier},
@@ -1545,7 +1545,7 @@ func (a *Agent) claudeCodeHandleRateLimitEvent(content []byte) {
 
 // extractAndBroadcastUsage extracts token usage from assistant/result messages.
 func (a *Agent) extractAndBroadcastUsage(env *messageEnvelope, msgType string) {
-	info := map[string]interface{}{}
+	info := map[string]any{}
 	if env.CostUSD != nil {
 		info[contracts.SessionInfoKeyTotalCostUsd] = *env.CostUSD
 	}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -597,8 +598,7 @@ func findSessionByID(dir, sessionID string) (string, bool) {
 		return "", false
 	}
 	// Pass 1: zero-I/O filename match (newest-first by timestamp prefix).
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
+	for _, entry := range slices.Backward(entries) {
 		if !isSessionFile(entry) {
 			continue
 		}
@@ -612,8 +612,7 @@ func findSessionByID(dir, sessionID string) (string, bool) {
 	}
 	// Pass 2: header scan newest-first, matching both titled and title-less
 	// headers across session versions (consistent with forkOhMyPiSessionFile).
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
+	for _, entry := range slices.Backward(entries) {
 		if !isSessionFile(entry) {
 			continue
 		}

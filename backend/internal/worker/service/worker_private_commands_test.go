@@ -169,7 +169,7 @@ func (s *TabStatusStore) get(key ownedTabKey) *leapmuxv1.TabStatus {
 	return nil
 }
 
-func progress(n uint32) *uint32 { return &n }
+func progress(n uint32) *uint32 { return new(n) }
 
 // The notification identifies the tab whose control token made the call, which
 // the router stamps on the caller. The text is trimmed, so a trailing newline
@@ -572,7 +572,7 @@ func TestSetTabStatus_KeepsTheProgressPresence(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabStatusTone_TAB_STATUS_TONE_UNSPECIFIED, svc.TabStatuses.get(key).GetTone(), "an unset tone is neutral")
 
 	for _, value := range []uint32{0, tabStatusMaxProgress} {
-		requireOK(t, setTabStatus(d, "term-1", &leapmuxv1.TabStatus{Text: "Working", ProgressPercent: progress(value)}))
+		requireOK(t, setTabStatus(d, "term-1", &leapmuxv1.TabStatus{Text: "Working", ProgressPercent: new(value)}))
 		got := svc.TabStatuses.get(key).ProgressPercent
 		require.NotNil(t, got)
 		assert.Equal(t, value, *got)

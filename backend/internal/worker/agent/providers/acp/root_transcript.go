@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -276,10 +277,8 @@ func appendRootTarget(targets []*acpTranscriptTarget, target *acpTranscriptTarge
 	if target == nil {
 		return targets
 	}
-	for _, previous := range targets {
-		if previous == target {
-			return targets
-		}
+	if slices.Contains(targets, target) {
+		return targets
 	}
 	return append(targets, target)
 }

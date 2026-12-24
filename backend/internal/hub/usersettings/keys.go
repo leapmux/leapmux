@@ -16,11 +16,11 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/hub/settings"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -139,10 +139,8 @@ func validateEnum(allowed []settings.EnumValue) func(string) error {
 		names = append(names, ev.Value)
 	}
 	return func(v string) error {
-		for _, name := range names {
-			if v == name {
-				return nil
-			}
+		if slices.Contains(names, v) {
+			return nil
 		}
 		return fmt.Errorf("must be one of %s (got %q)", strings.Join(names, ", "), echoLimit(v))
 	}
@@ -602,7 +600,7 @@ var (
 			Summary:  "playback volume for the turn-end sound",
 			Fields: []settings.Field{{
 				Name: "", Kind: settings.FieldInt,
-				Min: ptrconv.Ptr[int64](contracts.SettingTurnEndSoundVolumeMin), Max: ptrconv.Ptr[int64](contracts.SettingTurnEndSoundVolumeMax), Unit: "percent",
+				Min: new(int64(contracts.SettingTurnEndSoundVolumeMin)), Max: new(int64(contracts.SettingTurnEndSoundVolumeMax)), Unit: "percent",
 			}},
 		})
 
@@ -615,9 +613,9 @@ var (
 			Summary:  "text size in terminal tabs and the Quake terminal",
 			Fields: []settings.Field{{
 				Name: "", Kind: settings.FieldFloat, Unit: "px",
-				MinF:  ptrconv.Ptr[float64](contracts.SettingTerminalFontSizeMin),
-				MaxF:  ptrconv.Ptr[float64](contracts.SettingTerminalFontSizeMax),
-				StepF: ptrconv.Ptr(1 / math.Pow10(contracts.SettingTerminalFontSizeDecimalPlaces)),
+				MinF:  new(float64(contracts.SettingTerminalFontSizeMin)),
+				MaxF:  new(float64(contracts.SettingTerminalFontSizeMax)),
+				StepF: new(1 / math.Pow10(contracts.SettingTerminalFontSizeDecimalPlaces)),
 			}},
 		})
 
@@ -638,7 +636,7 @@ var (
 			Summary:  "opacity of the terminal background across terminal tabs, floating windows, and the Quake terminal",
 			Fields: []settings.Field{{
 				Name: "", Kind: settings.FieldFloat,
-				MinF: ptrconv.Ptr[float64](contracts.SettingTerminalBackgroundOpacityMin), MaxF: ptrconv.Ptr[float64](contracts.SettingTerminalBackgroundOpacityMax),
+				MinF: new(contracts.SettingTerminalBackgroundOpacityMin), MaxF: new(float64(contracts.SettingTerminalBackgroundOpacityMax)),
 			}},
 		})
 
@@ -689,7 +687,7 @@ var (
 			Summary:  "share of the centre area the quake terminal covers",
 			Fields: []settings.Field{{
 				Name: "", Kind: settings.FieldInt,
-				Min: ptrconv.Ptr[int64](contracts.SettingQuakeSizePercentMin), Max: ptrconv.Ptr[int64](contracts.SettingQuakeSizePercentMax), Unit: "percent",
+				Min: new(int64(contracts.SettingQuakeSizePercentMin)), Max: new(int64(contracts.SettingQuakeSizePercentMax)), Unit: "percent",
 			}},
 		})
 
@@ -704,7 +702,7 @@ var (
 			Summary:  "how long the quake terminal takes to slide in and out",
 			Fields: []settings.Field{{
 				Name: "", Kind: settings.FieldInt,
-				Min: ptrconv.Ptr[int64](contracts.SettingQuakeAnimationMsMin), Max: ptrconv.Ptr[int64](contracts.SettingQuakeAnimationMsMax), Unit: "ms",
+				Min: new(int64(contracts.SettingQuakeAnimationMsMin)), Max: new(int64(contracts.SettingQuakeAnimationMsMax)), Unit: "ms",
 			}},
 		})
 

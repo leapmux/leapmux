@@ -20,7 +20,7 @@ function fakePage(): Page {
   return {
     evaluate: async (script: string | ((arg: string) => unknown), arg?: string) => {
       if (typeof script === 'string') {
-        // eslint-disable-next-line no-new-func -- the page runs exactly this text, so the test runs it the same way
+        // oxlint-disable-next-line typescript/no-implied-eval -- the page runs exactly this text, so the test runs it the same way
         return new Function(script)()
       }
       return script(arg!)
@@ -69,7 +69,7 @@ describe('installDomSampler', () => {
   })
 
   it('runs from its own source text, as the page runs it', async () => {
-    // eslint-disable-next-line no-new-func -- the page runs exactly this text, so the test runs it the same way
+    // oxlint-disable-next-line typescript/no-implied-eval -- the page runs exactly this text, so the test runs it the same way
     new Function(`(${installDomSampler.toString()})(${childCount.toString()}, "__samples_source")`)()
     document.body.append(document.createElement('div'))
     await observed()

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -205,7 +204,7 @@ func TestRelayWriter_EnqueueDoesNotBlockOnTheSocket(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			if err := writer.enqueue(relayTestFrame(uint64(i))); err != nil {
 				return
 			}
@@ -466,7 +465,7 @@ func TestRelayWriter_MapsSendqClosedToHubSentinel(t *testing.T) {
 	w.close()
 	err := w.enqueue(relayTestFrame(1))
 	require.ErrorIs(t, err, errRelayWriterClosed)
-	assert.False(t, errors.Is(err, sendq.ErrClosed),
+	assert.NotErrorIs(t, err, sendq.ErrClosed,
 		"enqueue must map sendq.ErrClosed to errRelayWriterClosed, not wrap it")
 }
 
@@ -480,11 +479,11 @@ func TestRelayWriter_PreservesFrameOrder(t *testing.T) {
 	writer := newRelayWriterPair(t, received)
 
 	const frames = 32
-	for i := 0; i < frames; i++ {
+	for i := range frames {
 		require.NoError(t, writer.enqueue(relayTestFrame(uint64(i))))
 	}
 
-	for i := 0; i < frames; i++ {
+	for i := range frames {
 		select {
 		case got := <-received:
 			require.Equal(t, uint64(i), channelwiretest.MarkOf(got), "frames must arrive in enqueue order")
