@@ -44,6 +44,10 @@ mod sidecar_ipc;
 #[cfg(windows)]
 mod windows_impl;
 
+// Windows-only: the SID of the user that runs a process.
+#[cfg(windows)]
+mod windows_sid;
+
 // Sidecar process bootstrap/connect/handshake/shutdown -- the layer above
 // `sidecar_ipc` (transport) and `frame` (codec).
 mod sidecar;

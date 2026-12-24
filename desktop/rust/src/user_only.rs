@@ -26,24 +26,19 @@ mod user_only_windows {
     use std::ptr;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE, HANDLE,
-        INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, LocalFree, GENERIC_WRITE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SDDL_REVISION_1,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
-    use windows_sys::Win32::Security::{
-        GetLengthSid, GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
-        SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
-    };
+    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows_sys::Win32::Storage::FileSystem::{
         CreateDirectoryW, CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE,
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     use super::format_windows_user_only_sddl;
+    use crate::windows_sid::{current_user_sid, sid_to_string};
 
     struct LocalSecurityDescriptor(PSECURITY_DESCRIPTOR);
 
@@ -61,81 +56,8 @@ mod user_only_windows {
         raw.encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    fn current_user_sid_string() -> Result<String, String> {
-        let mut token: HANDLE = ptr::null_mut();
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-            return Err(format!("open process token: error {}", unsafe {
-                GetLastError()
-            }));
-        }
-
-        let result = (|| -> Result<String, String> {
-            let mut needed: u32 = 0;
-            if unsafe { GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed) }
-                == 0
-            {
-                let probe_err = unsafe { GetLastError() };
-                if probe_err != ERROR_INSUFFICIENT_BUFFER {
-                    return Err(format!("probe token user info size: error {probe_err}"));
-                }
-            }
-
-            if (needed as usize) < std::mem::size_of::<TOKEN_USER>() {
-                return Err(format!("token user info size too small: {needed}"));
-            }
-
-            let mut buffer = vec![0u8; needed as usize];
-            if unsafe {
-                GetTokenInformation(
-                    token,
-                    TokenUser,
-                    buffer.as_mut_ptr().cast(),
-                    needed,
-                    &mut needed,
-                )
-            } == 0
-            {
-                return Err(format!("get token user info: error {}", unsafe {
-                    GetLastError()
-                }));
-            }
-
-            let user_info = unsafe { ptr::read_unaligned(buffer.as_ptr().cast::<TOKEN_USER>()) };
-            let sid_ptr = user_info.User.Sid;
-            let len = unsafe { GetLengthSid(sid_ptr) } as usize;
-            const MAX_SID_BYTES: usize = SECURITY_MAX_SID_SIZE as usize * 4;
-            if len == 0 || len > MAX_SID_BYTES {
-                return Err(format!("unexpected token user sid length: {len}"));
-            }
-
-            let mut sid_string_ptr: *mut u16 = ptr::null_mut();
-            if unsafe { ConvertSidToStringSidW(sid_ptr, &mut sid_string_ptr) } == 0
-                || sid_string_ptr.is_null()
-            {
-                return Err(format!("convert sid to string: error {}", unsafe {
-                    GetLastError()
-                }));
-            }
-            let mut wide_len = 0usize;
-            while unsafe { *sid_string_ptr.add(wide_len) } != 0 {
-                wide_len += 1;
-            }
-            let slice = unsafe { std::slice::from_raw_parts(sid_string_ptr, wide_len) };
-            let sid = String::from_utf16_lossy(slice);
-            unsafe {
-                LocalFree(sid_string_ptr.cast());
-            }
-            Ok(sid)
-        })();
-
-        unsafe {
-            CloseHandle(token);
-        }
-        result
-    }
-
     fn user_only_security_descriptor(directory: bool) -> Result<LocalSecurityDescriptor, String> {
-        let sid = current_user_sid_string()?;
+        let sid = sid_to_string(&current_user_sid()?)?;
         let sddl = format_windows_user_only_sddl(&sid, directory);
         let wide = encode_wide_null(OsStr::new(&sddl));
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();

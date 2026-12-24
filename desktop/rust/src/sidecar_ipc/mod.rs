@@ -16,7 +16,7 @@
 //!
 //! Only the items re-exported below are part of the contract `main.rs` (and its
 //! tests) depend on. Internal helpers -- `open_named_pipe_client`/`PipeConnect`
-//! and the raw SID/token Win32 wrappers on Windows, the libc `socket_peer_*`
+//! and `pipe_peer_sid` on Windows, the libc `socket_peer_*`
 //! building blocks on Unix -- stay module-private so a future connect path
 //! cannot reach past the SID-checking seam the way the handshake once did.
 

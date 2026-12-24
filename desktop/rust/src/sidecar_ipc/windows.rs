@@ -2,8 +2,8 @@
 //!
 //! The dev sidecar endpoint is a per-user named pipe. Matching pairs below
 //! mirror `unix.rs` so the two OS implementations are diffable side-by-side.
-//! This file cannot be compiled or lint-checked on a non-Windows host -- one
-//! more reason the twins deserve a dedicated, deliberately-reviewed module.
+//! A build for macOS or Linux does not read this file -- one more reason the
+//! twins deserve a dedicated, deliberately-reviewed module.
 //!
 //! Why tokio's overlapped-I/O client and not a raw CreateFileW/ReadFile/
 //! WriteFile wrapper: a named-pipe handle opened without FILE_FLAG_OVERLAPPED
@@ -20,21 +20,11 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use windows_sys::Win32::{
-    Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
-        ERROR_PIPE_BUSY, HANDLE, HLOCAL,
-    },
-    Security::{
-        Authorization::ConvertSidToStringSidW, EqualSid, GetLengthSid, GetTokenInformation,
-        TokenUser, PSID, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
-    },
-    System::{
-        Pipes::GetNamedPipeServerProcessId,
-        Threading::{
-            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-        },
-    },
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE},
+    System::Pipes::GetNamedPipeServerProcessId,
 };
+
+use crate::windows_sid::{current_user_sid, sid_to_string, user_sid_of_process};
 
 pub(crate) type SidecarReader = SyncPipeReader;
 pub(crate) type SidecarWriter = SyncPipeWriter;
@@ -293,160 +283,24 @@ pub(crate) fn sidecar_identity() -> Result<String, String> {
         .clone()
 }
 
-/// The current process's user SID, copied into an owned buffer so callers can
-/// hold it past the token handle. Used both to name the per-user dev pipe
-/// (via `sidecar_identity`) and as the comparison point for the connect-side
-/// identity check (`require_same_user_pipe_peer`) -- the two callers that need
-/// to agree on what "us" means go through one place to find out.
-///
-/// The SID is constant for the process's lifetime, so the first successful read
-/// is cached and reused. `require_same_user_pipe_peer` runs on the dev-sidecar
-/// connect path, which the bootstrap polls every 100ms while waiting for the
-/// sidecar to bind (up to `DEV_SIDECAR_CONNECT_TIMEOUT`); an uncached read would
-/// re-open and re-query our own process token on every iteration.
-#[cfg(windows)]
-fn current_user_sid() -> Result<Vec<u8>, String> {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
-    CACHED
-        .get_or_init(|| {
-            let mut token: HANDLE = std::ptr::null_mut();
-            if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-                return Err(format!("open process token: error {}", unsafe {
-                    GetLastError()
-                }));
-            }
-            let sid = token_user_sid(token);
-            unsafe { CloseHandle(token) };
-            sid
-        })
-        .clone()
-}
-
-/// Renders a SID (as raw bytes) into the `S-1-5-...` string form. Wraps the
-/// `ConvertSidToStringSidW` + `LocalFree` pair so neither caller has to.
-#[cfg(windows)]
-fn sid_to_string(sid: &[u8]) -> Result<String, String> {
-    let mut sid_string_ptr: *mut u16 = std::ptr::null_mut();
-    if unsafe { ConvertSidToStringSidW(sid.as_ptr() as PSID, &mut sid_string_ptr) } == 0 {
-        return Err(format!("convert sid to string: error {}", unsafe {
-            GetLastError()
-        }));
-    }
-    let mut len = 0;
-    while unsafe { *sid_string_ptr.add(len) } != 0 {
-        len += 1;
-    }
-    let slice = unsafe { std::slice::from_raw_parts(sid_string_ptr, len) };
-    let sid = String::from_utf16_lossy(slice);
-    unsafe { LocalFree(sid_string_ptr as HLOCAL) };
-    Ok(sid)
-}
-
-/// Queries `TokenUser` out of a token handle and returns the SID it points to,
-/// copied into an owned buffer.
-///
-/// `GetTokenInformation` writes a `TOKEN_USER` whose `User.Sid` points *into*
-/// the same buffer, so the SID borrows from it; copying into a fresh `Vec<u8>`
-/// hands the caller a SID whose lifetime is independent of the token query.
-/// `GetLengthSid` reports the kernel's byte count for a valid SID, so the copy
-/// is exactly sized.
-///
-/// The size-probe call is EXPECTED to fail with ERROR_INSUFFICIENT_BUFFER (that
-/// is how it reports the required size in `needed`). Checking its return
-/// distinguishes that expected failure from a real one: without the check, any
-/// other failure leaves `needed` at 0, the second call runs against an empty
-/// buffer, and the error reported below is the SECOND call's -- masking the
-/// true cause (a bad token handle, a denied query).
-#[cfg(windows)]
-fn token_user_sid(token: HANDLE) -> Result<Vec<u8>, String> {
-    let mut needed: u32 = 0;
-    if unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed) } == 0 {
-        let probe_err = unsafe { GetLastError() };
-        if probe_err != ERROR_INSUFFICIENT_BUFFER {
-            return Err(format!("probe token user info size: error {probe_err}"));
-        }
-    }
-    let mut buffer = vec![0u8; needed as usize];
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            buffer.as_mut_ptr() as *mut _,
-            needed,
-            &mut needed,
-        )
-    };
-    let token_err = if ok == 0 {
-        unsafe { GetLastError() }
-    } else {
-        0
-    };
-    if ok == 0 {
-        return Err(format!("get token user info: error {token_err}"));
-    }
-    let user_info = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
-    let sid_ptr = user_info.User.Sid;
-    let len = unsafe { GetLengthSid(sid_ptr) } as usize;
-    if len == 0 {
-        return Err("token user sid: GetLengthSid returned 0".to_string());
-    }
-    // Cap the allocation off the SDK's own SID ceiling. SECURITY_MAX_SID_SIZE (68)
-    // is the maximum byte length of any valid SID the kernel ever produces, so 4x
-    // it is far above any legitimate SID and far below a dangerous allocation.
-    // GetLengthSid reads kernel-recorded data for a valid SID, but this whole chain
-    // is reached on the connect path off a peer-controlled pipe name, so a
-    // malformed/huge length must fail closed rather than drive a multi-GiB vec!.
-    const MAX_SID_BYTES: usize = SECURITY_MAX_SID_SIZE as usize * 4;
-    if len > MAX_SID_BYTES {
-        return Err(format!(
-            "token user sid: GetLengthSid returned {len} bytes (max {MAX_SID_BYTES})"
-        ));
-    }
-    let mut sid = vec![0u8; len];
-    unsafe { std::ptr::copy_nonoverlapping(sid_ptr as *const u8, sid.as_mut_ptr(), len) };
-    Ok(sid)
-}
-
 /// Reads the server process's user SID from a connected named-pipe client
 /// handle. The PID is the kernel's report about which process bound this pipe
 /// instance (not a value the peer asserts over the wire), and the SID is read
 /// from that PID's primary token -- so the same chain of trust as Unix's
 /// `SO_PEERCRED` / `getpeereid`: a fact the peer cannot forge.
-///
-/// `PROCESS_QUERY_LIMITED_INFORMATION` is the least-privilege access right
-/// that lets us read another process's token's user; same-user processes hold
-/// it by default, and any failure here fails closed in the caller.
 #[cfg(windows)]
 fn pipe_peer_sid(client: &NamedPipeClient) -> Result<Vec<u8>, String> {
     use std::os::windows::io::AsRawHandle;
 
     let mut server_pid: u32 = 0;
-    if unsafe { GetNamedPipeServerProcessId(client.as_raw_handle() as HANDLE, &mut server_pid) }
+    // SAFETY: `client` keeps the handle open, and `server_pid` is live for the call.
+    if unsafe { GetNamedPipeServerProcessId(client.as_raw_handle() as HANDLE, &raw mut server_pid) }
         == 0
     {
-        return Err(format!("query named pipe server pid: error {}", unsafe {
-            GetLastError()
-        }));
+        let err = io::Error::last_os_error();
+        return Err(format!("query named pipe server pid: {err}"));
     }
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, server_pid) };
-    if process.is_null() {
-        return Err(format!(
-            "open server process {server_pid}: error {}",
-            unsafe { GetLastError() }
-        ));
-    }
-    let mut token: HANDLE = std::ptr::null_mut();
-    let token_rc = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) };
-    unsafe { CloseHandle(process) };
-    if token_rc == 0 {
-        return Err(format!("open server process token: error {}", unsafe {
-            GetLastError()
-        }));
-    }
-    let sid = token_user_sid(token);
-    unsafe { CloseHandle(token) };
-    sid
+    user_sid_of_process(server_pid)
 }
 
 /// The refusal decision itself, split from the pipe so it can be tested
@@ -455,11 +309,9 @@ fn pipe_peer_sid(client: &NamedPipeClient) -> Result<Vec<u8>, String> {
 /// Mirrors `require_peer_uid` on Unix.
 #[cfg(windows)]
 pub(crate) fn require_peer_sid(peer: &[u8], ours: &[u8], pipe_name: &str) -> Result<(), String> {
-    // EqualSid is the canonical Win32 SID comparison; it returns FALSE for
-    // unequal SIDs (different lengths or different bytes), so a peer whose SID
-    // differs in any way is a clean refusal rather than a panic.
-    let equal = unsafe { EqualSid(peer.as_ptr() as PSID, ours.as_ptr() as PSID) } != 0;
-    if !equal {
+    // A SID has one encoding, so equal bytes mean the same user. `EqualSid` answers the same
+    // question, but it trusts the length that each SID states.
+    if peer != ours {
         return Err(format!(
             "refusing sidecar at {pipe_name}: it is answered by a different user; \
              something else is holding this endpoint"

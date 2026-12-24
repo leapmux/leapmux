@@ -31,9 +31,12 @@ pub(crate) fn install(shell: Arc<DesktopShell>) {
         return;
     }
 
-    let _ = thread::Builder::new()
+    if let Err(err) = thread::Builder::new()
         .name("leapmux-session-lock".to_string())
-        .spawn(run_message_loop);
+        .spawn(run_message_loop)
+    {
+        crate::shell_log!("failed to start the Windows session-lock thread: {err}");
+    }
 }
 
 fn wide_null(s: &str) -> Vec<u16> {

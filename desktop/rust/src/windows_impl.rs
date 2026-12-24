@@ -298,8 +298,7 @@ mod tests {
     // require_peer_uid_refuses_a_foreign_owner on Unix. ----
 
     // Two minimal valid SIDs that differ only in their last sub-authority byte.
-    // S-1-5-32 (BUILTIN) and S-1-5-42 -- both 12 bytes, both well-formed, so
-    // EqualSid's behaviour is defined and FALSE rather than undefined.
+    // S-1-5-32 (BUILTIN) and S-1-5-42, both 12 bytes long.
     const FOREIGN_SID_A: [u8; 12] = [
         0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x20, 0x00, 0x00, 0x00,
     ];
@@ -322,6 +321,14 @@ mod tests {
             err.contains("\\\\?\\pipe\\test"),
             "names the endpoint: {err}"
         );
+    }
+
+    #[test]
+    fn require_peer_sid_refuses_a_part_of_our_sid() {
+        for peer in [&[][..], &FOREIGN_SID_A[..8]] {
+            require_peer_sid(peer, &FOREIGN_SID_A, "\\\\?\\pipe\\test")
+                .expect_err("a part of a SID is another SID");
+        }
     }
 
     // The pipe server is in this process, so the peer is us. Same shape as
