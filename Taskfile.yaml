@@ -2077,6 +2077,7 @@ tasks:
       - .golangci.yml
       - desktop/**/*.go
       - exclude: desktop/go/bin/**/*
+      - desktop/rust/clippy.toml
       - desktop/rust/Cargo.toml
       - desktop/rust/Cargo.lock
       - desktop/rust/*.rs

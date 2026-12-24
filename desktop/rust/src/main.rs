@@ -7,14 +7,21 @@ mod frame;
 // The generated modules mirror the proto packages, because prost refers from
 // `leapmux.desktop.v1` to the shared build message as
 // `super::super::v1::BuildInfo`.
+#[allow(
+    clippy::pedantic,
+    clippy::enum_variant_names,
+    clippy::large_enum_variant,
+    reason = "prost generates this code from the protobuf schemas"
+)]
 pub(crate) mod leapmux {
-    // The shared schema also defines Worker and on-disk journal messages.
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "the shared schema also defines messages that only the Worker reads"
+    )]
     pub(crate) mod v1 {
         include!(concat!(env!("OUT_DIR"), "/leapmux.v1.rs"));
     }
     pub(crate) mod desktop {
-        #[allow(clippy::enum_variant_names)]
         pub(crate) mod v1 {
             include!(concat!(env!("OUT_DIR"), "/leapmux.desktop.v1.rs"));
         }
@@ -320,10 +327,13 @@ const SIDECAR_EXIT_GRACE: Duration = Duration::from_secs(1);
 // (the Go sidecar reads the same names from its generated contracts package;
 // the Tauri event names live in the same generated module).
 //
-// `allow(dead_code)`: the generated vocabulary serves every language, and a
-// token this binary does not use must not fail its build. Relay frames use raw
-// acknowledged reads, so the older event vocabulary remains unused here.
-#[allow(dead_code)]
+// Relay frames use raw acknowledged reads, so the older event vocabulary remains
+// unused here.
+#[allow(
+    dead_code,
+    clippy::unreadable_literal,
+    reason = "the generated vocabulary serves every language, and its numbers have no separators"
+)]
 pub(crate) mod contracts_generated {
     include!("generated/contracts.rs");
 }
@@ -901,8 +911,7 @@ impl DesktopShell {
         .await
         .map_err(|_| {
             format!(
-                "initial sidecar handshake timed out after {:?}",
-                SIDECAR_INITIAL_HANDSHAKE_TIMEOUT
+                "initial sidecar handshake timed out after {SIDECAR_INITIAL_HANDSHAKE_TIMEOUT:?}"
             )
         })?
     }
@@ -1301,8 +1310,7 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
             if let Some(status) = evt.status {
                 let accepted = app_handle
                     .try_state::<Arc<DesktopShell>>()
-                    .map(|shell| apply_local_worker_status(&shell.session.state, &status))
-                    .unwrap_or(true);
+                    .is_none_or(|shell| apply_local_worker_status(&shell.session.state, &status));
                 if accepted {
                     let (name, payload) = local_worker_status_changed_event_for_webview(&status);
                     let _ = app_handle.emit(name, payload);
@@ -1607,7 +1615,7 @@ fn read_raw_invoke_body(request: &tauri::ipc::Request<'_>) -> Result<Vec<u8>, St
         }
         tauri::ipc::InvokeBody::Raw(_) => Err("raw invoke exceeds the sidecar frame limit".into()),
         tauri::ipc::InvokeBody::Json(serde_json::Value::Array(values)) => json_bytes(values),
-        _ => Err("expected raw bytes body".to_string()),
+        tauri::ipc::InvokeBody::Json(_) => Err("expected raw bytes body".to_string()),
     }
 }
 
@@ -1620,7 +1628,7 @@ fn json_bytes(values: &[serde_json::Value]) -> Result<Vec<u8>, String> {
         .map(|value| {
             value
                 .as_u64()
-                .filter(|byte| *byte <= u8::MAX as u64)
+                .filter(|byte| u8::try_from(*byte).is_ok())
                 .map(|byte| byte as u8)
                 .ok_or_else(|| "raw invoke byte array contains an invalid value".to_string())
         })
@@ -2558,7 +2566,7 @@ async fn set_desktop_behavior(
 
     // 1. The tray itself. `apply` records what was ACHIEVED, so a build that
     //    fails downgrades the policy instead of leaving it lying.
-    if let Err(err) = state.apply(&app, &behavior.window()) {
+    if let Err(err) = state.apply(&app, behavior.window()) {
         record(tray::BehaviorRefusal::tray(err));
     }
 
@@ -2728,6 +2736,13 @@ fn open_web_inspector(app: AppHandle) {
 }
 
 #[tauri::command]
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "the macOS menu can refuse a change"
+    )
+)]
 fn set_menu_item_accelerator(
     app: AppHandle,
     item_id: String,
@@ -3096,11 +3111,11 @@ pub(crate) fn handle_macos_terminate(
                     outcome,
                     move || {
                         begin_app_exit(exit_shell, |app| {
-                            terminate_macos::reply_to_terminate(app, true)
+                            terminate_macos::reply_to_terminate(app, true);
                         })
                     },
                     move |should_terminate| {
-                        terminate_macos::reply_to_terminate(&reply_app, should_terminate)
+                        terminate_macos::reply_to_terminate(&reply_app, should_terminate);
                     },
                     move |busy| {
                         terminate_macos::reply_to_terminate_then(&present_app, false, move || {
@@ -4277,8 +4292,9 @@ mod tests {
             private.contains(&std::process::id().to_string()),
             "the fallback is keyed on OUR pid, so nothing else holds it: {private}"
         );
-        assert!(
-            private.ends_with(".sock"),
+        assert_eq!(
+            Path::new(&private).extension(),
+            Some(std::ffi::OsStr::new("sock")),
             "still a unix socket path: {private}"
         );
     }
@@ -4294,6 +4310,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn require_peer_uid_refuses_a_foreign_owner() {
+        // SAFETY: `getuid` takes no argument and always succeeds.
         let us = unsafe { libc::getuid() };
         let err = require_peer_uid(us + 1, us, "/tmp/leapmux-desktop/x.sock")
             .expect_err("a socket answered by another uid must be refused");
@@ -4311,6 +4328,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn require_peer_uid_accepts_our_own_uid() {
+        // SAFETY: `getuid` takes no argument and always succeeds.
         let us = unsafe { libc::getuid() };
         require_peer_uid(us, us, "/tmp/leapmux-desktop/x.sock").expect("our own uid is accepted");
     }
@@ -4348,6 +4366,7 @@ mod tests {
         let uid = socket_peer_uid(&stream).expect("peer uid");
         assert_eq!(
             uid,
+            // SAFETY: `getuid` takes no argument and always succeeds.
             unsafe { libc::getuid() },
             "the peer of our own socket is us"
         );
@@ -4429,7 +4448,7 @@ mod tests {
             // Consume the GetSidecarInfo request so the handshake completes.
             let _ = read_frame(&mut stream).expect("read handshake request");
             let mut info = sidecar_info(proto::SidecarShellMode::Unspecified, false, "");
-            info.pid = std::process::id() as i64;
+            info.pid = i64::from(std::process::id());
             let response = proto::Frame {
                 message: Some(proto::frame::Message::Response(proto::Response {
                     id: 1,
@@ -4624,7 +4643,7 @@ mod tests {
             panic!("expected set_developer_tools");
         };
         assert_eq!(set_req.terminal, Some(true));
-        assert!(set_req.resolve_note_ids.is_empty());
+        assert_eq!(set_req.resolve_note_ids, Vec::<String>::new());
         assert_eq!(set_req.expected_destination_id, "studio");
     }
 
@@ -4791,7 +4810,7 @@ mod tests {
         let (url, message) =
             launcher_url("http://localhost:4328/app", &[]).expect("valid launcher url");
 
-        assert!(message.is_empty());
+        assert_eq!(message, "");
         assert!(url.query().is_none());
     }
 
@@ -5027,7 +5046,7 @@ mod tests {
         {
             let guard = state.lock().unwrap();
             assert!(!guard.local_worker_running);
-            assert!(guard.local_worker_id.is_empty());
+            assert_eq!(guard.local_worker_id, "");
             assert_eq!(guard.local_worker_reset_epoch, 3);
         }
     }
@@ -5093,7 +5112,9 @@ mod tests {
     fn status_of(outcome: SetLocalWorkerEnabledOutcome) -> LocalWorkerStatusResponse {
         match outcome {
             SetLocalWorkerEnabledOutcome::Status(status) => status,
-            refused => panic!("expected a status, got {refused:?}"),
+            refused @ SetLocalWorkerEnabledOutcome::ElevationRequired { .. } => {
+                panic!("expected a status, got {refused:?}")
+            }
         }
     }
 
@@ -5617,7 +5638,7 @@ mod tests {
         let guard = state.lock().unwrap();
         assert_eq!(guard.shell_mode, ShellMode::Launcher);
         assert!(!guard.connected);
-        assert!(guard.hub_url.is_empty());
+        assert_eq!(guard.hub_url, "");
     }
 
     struct FailingWriter;
@@ -5655,7 +5676,7 @@ mod tests {
             next_id: AtomicU64::new(1),
         });
 
-        let responder_pending = pending.clone();
+        let responder_pending = pending;
         let responder = thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut answered = 0u64;
@@ -5844,10 +5865,11 @@ mod tests {
     // and the final file carries what was written.
     #[test]
     fn save_stream_commit_renames_when_no_write_in_flight() {
+        use std::io::Write;
+
         let registry = SaveStreamRegistry::new();
         let (tmp_path, final_path) = save_test_paths();
         let mut file = std::fs::File::create(&tmp_path).expect("create tmp");
-        use std::io::Write;
         file.write_all(b"hello").expect("seed tmp");
         drop(file);
         let reopened = std::fs::OpenOptions::new()
@@ -5936,13 +5958,13 @@ mod tests {
         // First recovery latches the warning. Hold the guard so clippy's
         // `let_underscore_lock` lint does not flag an immediate drop (and so
         // the recovery's effect -- driving `recover`'s body -- clearly happens).
-        let _guard1 = recover(&m);
+        let first = recover(&m);
         assert!(
             POISON_WARNED.load(Ordering::Relaxed),
             "the first recovery of a poisoned mutex latches the one-shot warning"
         );
         // A second recovery must NOT reset or re-fire -- the latch stays set.
-        drop(_guard1);
+        drop(first);
         let _guard2 = recover(&m);
         assert!(
             POISON_WARNED.load(Ordering::Relaxed),

@@ -66,6 +66,7 @@ pub(crate) fn private_dev_sidecar_endpoint() -> String {
 pub(crate) fn require_same_user_peer(stream: &UnixStream, endpoint: &str) -> Result<(), String> {
     require_peer_uid(
         socket_peer_uid(stream)?,
+        // SAFETY: `getuid` takes no argument and always succeeds.
         unsafe { libc::getuid() },
         endpoint,
     )
@@ -108,7 +109,7 @@ pub(crate) fn socket_peer_uid(stream: &UnixStream) -> Result<u32, String> {
             libc::SOL_SOCKET,
             libc::SO_PEERCRED,
             std::ptr::from_mut(&mut cred).cast::<libc::c_void>(),
-            &mut len,
+            &raw mut len,
         )
     };
     if rc != 0 {
@@ -128,7 +129,7 @@ pub(crate) fn socket_peer_uid(stream: &UnixStream) -> Result<u32, String> {
     let mut gid: libc::gid_t = 0;
     // SAFETY: both out-params are live for the call and only written on success; the
     // fd is owned by `stream` for the duration.
-    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut uid, &raw mut gid) };
     if rc != 0 {
         return Err(format!(
             "read sidecar socket peer credentials: {}",
@@ -163,7 +164,7 @@ pub(crate) fn socket_peer_pid(stream: &UnixStream) -> Option<u32> {
             libc::SOL_SOCKET,
             libc::SO_PEERCRED,
             std::ptr::from_mut(&mut cred).cast::<libc::c_void>(),
-            &mut len,
+            &raw mut len,
         )
     };
     if rc != 0 || cred.pid <= 0 {
@@ -186,7 +187,7 @@ pub(crate) fn socket_peer_pid(stream: &UnixStream) -> Option<u32> {
             libc::SOL_LOCAL,
             libc::LOCAL_PEERPID,
             std::ptr::from_mut(&mut pid).cast::<libc::c_void>(),
-            &mut len,
+            &raw mut len,
         )
     };
     if rc != 0 || pid <= 0 {

@@ -410,11 +410,10 @@ impl SidecarSession {
         &self,
         input: RespondSshAuthPromptInput,
     ) -> Result<(), String> {
-        let persistence = input
-            .persistence
-            .map(SshCredentialPersistenceToken::to_proto)
-            .unwrap_or(proto::SshCredentialPersistence::Unspecified)
-            as i32;
+        let persistence = input.persistence.map_or(
+            proto::SshCredentialPersistence::Unspecified,
+            SshCredentialPersistenceToken::to_proto,
+        ) as i32;
         check_response(
             self.send_request_async(proto::request::Method::RespondSshAuthPrompt(
                 proto::RespondSshAuthPromptRequest {
@@ -678,24 +677,19 @@ fn prepare_ssh_config_path(
     env_override: Option<&str>,
     home_dir: Option<PathBuf>,
 ) -> Result<PathBuf, String> {
-    let path = match env_override.map(str::trim).filter(|raw| !raw.is_empty()) {
-        Some(raw) => {
-            if raw.eq_ignore_ascii_case("none")
-                || raw.eq_ignore_ascii_case("nul")
-                || raw.eq_ignore_ascii_case(r"\\.\nul")
-            {
-                return Err(format!("SSH config path {raw:?} is disabled"));
-            }
-            PathBuf::from(raw)
+    let path = if let Some(raw) = env_override.map(str::trim).filter(|raw| !raw.is_empty()) {
+        if raw.eq_ignore_ascii_case("none")
+            || raw.eq_ignore_ascii_case("nul")
+            || raw.eq_ignore_ascii_case(r"\\.\nul")
+        {
+            return Err(format!("SSH config path {raw:?} is disabled"));
         }
-        None => {
-            let home = home_dir
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .ok_or_else(|| {
-                    "cannot resolve user home directory for ~/.ssh/config".to_string()
-                })?;
-            home.join(".ssh").join("config")
-        }
+        PathBuf::from(raw)
+    } else {
+        let home = home_dir
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .ok_or_else(|| "cannot resolve user home directory for ~/.ssh/config".to_string())?;
+        home.join(".ssh").join("config")
     };
 
     if let Some(parent) = path.parent() {
@@ -802,7 +796,7 @@ mod tests {
                         result: Some(proto::response::Result::BeginSshSignIn(
                             proto::BeginSshSignInResponse {
                                 grant_id: "grant-adopt-1".to_string(),
-                                expires_at_ms: 1700000030000,
+                                expires_at_ms: 1_700_000_030_000,
                             },
                         )),
                     },
@@ -823,7 +817,7 @@ mod tests {
                 );
                 let out = fut.await.expect("begin_ssh_sign_in succeeds");
                 assert_eq!(out.grant_id, "grant-adopt-1");
-                assert_eq!(out.expires_at_ms, 1700000030000);
+                assert_eq!(out.expires_at_ms, 1_700_000_030_000);
             }
 
             // 2. cancel_ssh_sign_in

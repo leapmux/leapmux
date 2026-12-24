@@ -3,6 +3,50 @@ name = "leapmux-desktop"
 version = "0.0.0"
 edition = "2021"
 
+# `task lint-desktop` turns each warning into an error. Clippy reads only the code of the
+# platform that it runs on, so CI runs it on macOS, Linux, and Windows.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+# The whole group, so an update of Rust brings its new lints with it. The exceptions follow.
+pedantic = { level = "warn", priority = -1 }
+# The Win32, POSIX, and protobuf interfaces fix these integer types.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+# Reports product names, such as LeapMux and WebView2, as code without backticks.
+doc_markdown = "allow"
+# They ask for `write!`, which returns an error that cannot occur for a `String`.
+format_collect = "allow"
+format_push_string = "allow"
+# A Tauri command takes its arguments and its state by value.
+needless_pass_by_value = "allow"
+# They count lines and fields, and a shorter unit is not always a clearer one.
+struct_excessive_bools = "allow"
+struct_field_names = "allow"
+too_many_lines = "allow"
+# A read buffer on the stack of its own thread.
+large_stack_arrays = "allow"
+# Lints of the other groups.
+allow_attributes_without_reason = "warn"
+as_ptr_cast_mut = "warn"
+dbg_macro = "warn"
+exit = "warn"
+mem_forget = "warn"
+redundant_clone = "warn"
+todo = "warn"
+unimplemented = "warn"
+use_self = "warn"
+# Log through `shell_log!`. A print reaches no log file, and it panics without a console.
+print_stderr = "warn"
+print_stdout = "warn"
+# State why each `unsafe` block is sound, above that block.
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_comment = "warn"
+# Use `expect` with the reason why the value exists. `clippy.toml` permits `unwrap` in tests.
+unwrap_used = "warn"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 prost-build = "0.14"

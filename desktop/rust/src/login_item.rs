@@ -7,6 +7,10 @@ pub(crate) trait LoginItemManager {
     fn is_enabled(&self) -> Result<bool, Self::Error>;
 }
 
+#[expect(
+    clippy::use_self,
+    reason = "`Self::enable(self)` looks like a method that calls itself"
+)]
 impl LoginItemManager for tauri_plugin_autostart::AutoLaunchManager {
     type Error = tauri_plugin_autostart::Error;
 

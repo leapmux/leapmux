@@ -26,7 +26,7 @@ mod user_only_windows {
     use std::ptr;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, GENERIC_WRITE, INVALID_HANDLE_VALUE,
+        CloseHandle, LocalFree, GENERIC_WRITE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -45,6 +45,7 @@ mod user_only_windows {
     impl Drop for LocalSecurityDescriptor {
         fn drop(&mut self) {
             if !self.0.is_null() {
+                // SAFETY: Windows allocated the descriptor for `LocalFree`, and this owns it.
                 unsafe {
                     LocalFree(self.0);
                 }
@@ -61,19 +62,18 @@ mod user_only_windows {
         let sddl = format_windows_user_only_sddl(&sid, directory);
         let wide = encode_wide_null(OsStr::new(&sddl));
         let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        // SAFETY: `wide` ends with a zero, and `sd` is live for the call.
         if unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 wide.as_ptr(),
                 SDDL_REVISION_1,
-                &mut sd,
+                &raw mut sd,
                 ptr::null_mut(),
             )
         } == 0
         {
-            return Err(format!(
-                "parse user-only security descriptor: error {}",
-                unsafe { GetLastError() }
-            ));
+            let err = io::Error::last_os_error();
+            return Err(format!("parse user-only security descriptor: {err}"));
         }
         Ok(LocalSecurityDescriptor(sd))
     }
@@ -86,7 +86,8 @@ mod user_only_windows {
             bInheritHandle: 0,
         };
         let wide = encode_wide_null(path.as_os_str());
-        if unsafe { CreateDirectoryW(wide.as_ptr(), &attrs) } == 0 {
+        // SAFETY: `wide` ends with a zero, and `sd` keeps the descriptor in `attrs` alive.
+        if unsafe { CreateDirectoryW(wide.as_ptr(), &raw const attrs) } == 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -100,12 +101,13 @@ mod user_only_windows {
             bInheritHandle: 0,
         };
         let wide = encode_wide_null(path.as_os_str());
+        // SAFETY: `wide` ends with a zero, and `sd` keeps the descriptor in `attrs` alive.
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
                 GENERIC_WRITE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                &attrs,
+                &raw const attrs,
                 CREATE_NEW,
                 FILE_ATTRIBUTE_NORMAL,
                 ptr::null_mut(),
@@ -114,6 +116,7 @@ mod user_only_windows {
         if handle == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: The successful call opened `handle`, and nothing else owns it.
         unsafe {
             CloseHandle(handle);
         }

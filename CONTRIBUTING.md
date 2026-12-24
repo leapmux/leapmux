@@ -471,6 +471,15 @@ Rules for working with the linter:
 - **Read each change of `task lint-fix-backend`.** `errorlint` replaces `err == ErrX` with `errors.Is(err, ErrX)`, which is wrong where a bare value and a wrapped value mean different things. It also breaks a function that walks an error tree one level at a time. Keep the comparison there, and state the reason.
 - **Check `rows.Err()` after each loop over `rows.Next()`.** The loop ends in the same way at the last row and at a failed read.
 
+#### Rust
+
+`[lints]` in [`desktop/rust/Cargo.toml`](desktop/rust/Cargo.toml) enables the `pedantic` group of Clippy and chosen lints of the other groups, with the reason for each exception.
+
+- **State why each `unsafe` block is sound**, in a `// SAFETY:` comment directly above it.
+- **Suppress a finding with a reason:** `#[expect(clippy::<lint>, reason = "...")]`. Use `allow` only where one platform has the finding and another one does not.
+- **Log through `shell_log!`.** A print reaches no log file.
+- **Remember the other platforms.** Clippy reads only the code of the platform that it runs on. CI runs it on macOS, Linux, and Windows.
+
 Always lint Rust/desktop through `task lint-desktop`, never `cargo clippy` directly: the task first builds the Go sidecar that Tauri's bundle resources expect (`../go/bin/*`), and also runs `cargo fmt --check`. Without the sidecar, `cargo clippy` fails with a misleading build error.
 
 ### Documentation Site

@@ -239,7 +239,7 @@ impl Default for DesktopBehavior {
 
 impl DesktopBehavior {
     /// The four values a launch reads, without the one it must not.
-    pub(crate) fn window(&self) -> WindowBehavior {
+    pub(crate) fn window(self) -> WindowBehavior {
         WindowBehavior {
             tray_enabled: self.tray_enabled,
             tray_on_close: self.tray_on_close,
@@ -677,7 +677,7 @@ impl TrayState {
         )
     }
 
-    fn store_policy(&self, behavior: &WindowBehavior) {
+    fn store_policy(&self, behavior: WindowBehavior) {
         self.on_close
             .store(behavior.tray_on_close.code(), Ordering::SeqCst);
         self.on_minimize
@@ -689,7 +689,7 @@ impl TrayState {
     /// Returns the error the caller reports to the webview. `enabled` records
     /// the EFFECTIVE result either way, so a failure downgrades the policy
     /// rather than leaving it lying.
-    pub(crate) fn apply(&self, app: &AppHandle, behavior: &WindowBehavior) -> Result<(), String> {
+    pub(crate) fn apply(&self, app: &AppHandle, behavior: WindowBehavior) -> Result<(), String> {
         self.store_policy(behavior);
         if !behavior.tray_enabled {
             return self.hide_icon();
@@ -956,7 +956,7 @@ pub(crate) fn install(
     let behavior = WindowBehavior::from_config(cached);
 
     let state = Arc::new(TrayState::new());
-    if let Err(err) = state.apply(app, &behavior) {
+    if let Err(err) = state.apply(app, behavior) {
         // A tray that cannot be created is not a launch failure. The policy
         // records the effective state, so nothing will hide a window the user
         // could not get back.
@@ -1131,7 +1131,7 @@ mod tests {
             state.enabled.store(tray_enabled, Ordering::SeqCst);
             // `store_policy` writes the two choices and nothing else, so the
             // icon's presence is the separate store above.
-            state.store_policy(&WindowBehavior {
+            state.store_policy(WindowBehavior {
                 tray_on_minimize: on_minimize,
                 ..WindowBehavior::default()
             });
@@ -1293,7 +1293,7 @@ mod tests {
 
         // The choice that leaves the ordinary minimize alone records nothing.
         state.enabled.store(true, Ordering::SeqCst);
-        state.store_policy(&WindowBehavior {
+        state.store_policy(WindowBehavior {
             tray_on_minimize: TrayOnMinimize::Taskbar,
             ..WindowBehavior::default()
         });
@@ -1301,7 +1301,7 @@ mod tests {
         assert!(!state.hid_to_tray());
 
         // The choice that hides records it, and nothing clears it afterwards.
-        state.store_policy(&WindowBehavior {
+        state.store_policy(WindowBehavior {
             tray_on_minimize: TrayOnMinimize::Tray,
             ..WindowBehavior::default()
         });
@@ -1399,7 +1399,7 @@ mod tests {
 
         for on_close in [TrayOnClose::Tray, TrayOnClose::Quit] {
             for on_minimize in [TrayOnMinimize::Tray, TrayOnMinimize::Taskbar] {
-                state.store_policy(&WindowBehavior {
+                state.store_policy(WindowBehavior {
                     tray_on_close: on_close,
                     tray_on_minimize: on_minimize,
                     ..WindowBehavior::default()

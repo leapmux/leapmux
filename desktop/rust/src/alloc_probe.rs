@@ -30,6 +30,7 @@ pub struct PeakTracking;
 unsafe impl GlobalAlloc for PeakTracking {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
+        // SAFETY: The caller keeps the contract of this method, which is the contract of `System`.
         unsafe { System.alloc(layout) }
     }
 
@@ -37,15 +38,18 @@ unsafe impl GlobalAlloc for PeakTracking {
     // specialization -- which is exactly the allocation under test.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
+        // SAFETY: The caller keeps the contract of this method, which is the contract of `System`.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         record(new_size);
+        // SAFETY: The caller keeps the contract of this method, which is the contract of `System`.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: The caller keeps the contract of this method, which is the contract of `System`.
         unsafe { System.dealloc(ptr, layout) }
     }
 }
@@ -59,5 +63,5 @@ unsafe impl GlobalAlloc for PeakTracking {
 pub fn peak_alloc_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     PEAK.with(|peak| peak.set(0));
     let out = f();
-    (out, PEAK.with(|peak| peak.get()))
+    (out, PEAK.with(Cell::get))
 }

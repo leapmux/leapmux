@@ -103,7 +103,6 @@ async fn open_named_pipe_client(pipe_name: &str) -> Result<PipeConnect, String> 
             }
             Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                continue;
             }
             Err(err) => return Err(format!("open named pipe {pipe_name}: {err}")),
         }
@@ -139,9 +138,8 @@ pub(crate) fn is_sidecar_gone(pipe_name: &str) -> bool {
 pub(crate) fn connect_sidecar_endpoint(
     pipe_name: &str,
 ) -> Result<Option<(SidecarReader, SidecarWriter)>, String> {
-    let client = match pipe_runtime().block_on(connect_sidecar_endpoint_async(pipe_name))? {
-        Some(client) => client,
-        None => return Ok(None),
+    let Some(client) = pipe_runtime().block_on(connect_sidecar_endpoint_async(pipe_name))? else {
+        return Ok(None);
     };
     let (r, w) = tokio::io::split(client);
     Ok(Some((
@@ -199,7 +197,8 @@ pub(crate) fn endpoint_holder_pid(endpoint: &str) -> Option<u32> {
         .block_on(connect_sidecar_endpoint_async(endpoint))
         .ok()??;
     let mut pid: u32 = 0;
-    let rc = unsafe { GetNamedPipeServerProcessId(client.as_raw_handle() as HANDLE, &mut pid) };
+    // SAFETY: `client` keeps the handle open, and `pid` is live for the call.
+    let rc = unsafe { GetNamedPipeServerProcessId(client.as_raw_handle() as HANDLE, &raw mut pid) };
     if rc == 0 || pid == 0 {
         None
     } else {
@@ -215,11 +214,13 @@ pub(crate) fn cleanup_dev_sidecar_artifacts(_endpoint: &str, metadata_path: &Pat
 }
 
 #[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "the Unix twin can fail")]
 pub(crate) fn restrict_dir_permissions(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "the Unix twin can fail")]
 pub(crate) fn restrict_file_permissions(_: &Path) -> Result<(), String> {
     Ok(())
 }
@@ -246,9 +247,7 @@ pub(crate) fn dev_sidecar_endpoint() -> Result<String, String> {
 
 #[cfg(windows)]
 pub(crate) fn dev_sidecar_metadata_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
     dev_sidecar_metadata_path_in(&base)
 }
 

@@ -3225,7 +3225,7 @@ export function emitRsDesktop(d) {
   const events = Object.keys(DESKTOP_RS_EVENT_NAMES)
     .map((k) => {
       const attr = DESKTOP_RS_MACOS_ONLY_EVENTS.has(k)
-        ? '#[cfg_attr(not(target_os = "macos"), allow(dead_code))]\n'
+        ? '#[cfg_attr(not(target_os = "macos"), allow(dead_code, reason = "only the macOS menu emits this event"))]\n'
         : ''
       return `${attr}pub const ${DESKTOP_RS_EVENT_NAMES[k]}: &str = ${rustString(d.tauriEvents[k])};`
     })

@@ -342,9 +342,8 @@ fn try_connect_dev_sidecar(endpoint: &str) -> Result<Option<DevSidecarConnection
 pub(crate) fn connect_and_handshake_dev_sidecar(
     endpoint: &str,
 ) -> Result<Option<(SidecarReader, SidecarWriter, proto::SidecarInfo)>, String> {
-    let (mut reader, mut writer) = match connect_sidecar_endpoint(endpoint)? {
-        Some(pair) => pair,
-        None => return Ok(None),
+    let Some((mut reader, mut writer)) = connect_sidecar_endpoint(endpoint)? else {
+        return Ok(None);
     };
     let info = fetch_sidecar_info(&mut reader, &mut writer)?;
     finalize_sidecar_streams(&reader, &writer)?;
@@ -412,9 +411,8 @@ fn fetch_sidecar_info(
     let frame = sidecar_info_frame(1);
     write_frame(writer, &frame).map_err(|err| format!("request sidecar info: {err}"))?;
     let frame = read_frame(reader).map_err(|err| format!("read sidecar info: {err}"))?;
-    let resp = match frame.message {
-        Some(proto::frame::Message::Response(resp)) => resp,
-        _ => return Err("unexpected frame while reading sidecar info".to_string()),
+    let Some(proto::frame::Message::Response(resp)) = frame.message else {
+        return Err("unexpected frame while reading sidecar info".to_string());
     };
     sidecar_info_from_response(check_response(resp)?, "get_sidecar_info")
 }
@@ -456,7 +454,7 @@ fn hash_sidecar_binary(sidecar_path: &Path) -> Result<String, String> {
         hasher.update(&buf[..n]);
     }
     let digest = hasher.finalize();
-    Ok(digest.iter().map(|b| format!("{:02x}", b)).collect())
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]

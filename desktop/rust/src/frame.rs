@@ -87,9 +87,9 @@ fn decode_frame(data: Vec<u8>) -> io::Result<proto::Frame> {
 /// loop and shares the state machine.
 fn varint_step(x: &mut u64, s: &mut u32, b: u8) -> Option<u64> {
     if b < 0x80 {
-        return Some(*x | (b as u64) << *s);
+        return Some(*x | u64::from(b) << *s);
     }
-    *x |= ((b & 0x7f) as u64) << *s;
+    *x |= u64::from(b & 0x7f) << *s;
     *s += 7;
     None
 }
@@ -260,7 +260,7 @@ mod tests {
                 result: Some(proto::response::Result::ProxyHttp(
                     proto::ProxyHttpResponse {
                         status: 200,
-                        headers: Default::default(),
+                        headers: std::collections::HashMap::default(),
                         body: prost::bytes::Bytes::from(payload.clone()),
                         session_binding: String::new(),
                     },
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn read_frame_async_rejects_oversize_varint_before_allocating() {
         let runtime = test_runtime();
-        let (_, peak) = alloc_probe::peak_alloc_of(|| {
+        let ((), peak) = alloc_probe::peak_alloc_of(|| {
             runtime.block_on(async {
                 let (mut writer, mut reader) = tokio::io::duplex(64);
                 let mut buf = Vec::new();
@@ -372,7 +372,7 @@ mod tests {
                     err.to_string().contains("frame too large"),
                     "unexpected error message: {err}"
                 );
-            })
+            });
         });
         assert!(
             (peak as u64) < MAX_FRAME_SIZE,

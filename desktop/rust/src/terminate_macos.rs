@@ -128,9 +128,9 @@ fn shared_app_delegate() -> Option<&'static AnyObject> {
     // SAFETY: `delegate` answers the object AppKit keeps for the length of
     // the process.
     let delegate: *mut AnyObject = unsafe { msg_send![app, delegate] };
+    let delegate = NonNull::new(delegate)?;
     // SAFETY: the delegate lives for the length of the process, so the borrow
     // outlives every use.
-    let delegate = NonNull::new(delegate)?;
     Some(unsafe { delegate.as_ref() })
 }
 
