@@ -233,13 +233,11 @@ func TestReadyzHandler(t *testing.T) {
 			cancelCtx, cancel := context.WithCancel(context.Background())
 			var wg sync.WaitGroup
 			leaderCode := 0
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				rr := httptest.NewRecorder()
 				handler(rr, httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(cancelCtx))
 				leaderCode = rr.Code
-			}()
+			})
 			<-entered
 
 			const followers = 8

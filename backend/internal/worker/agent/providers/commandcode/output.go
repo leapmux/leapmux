@@ -49,7 +49,7 @@ func (a *Agent) flushPendingRunError() {
 // commandCodeWorkerNotifications keeps a held native error before a worker-written notice.
 type commandCodeWorkerNotifications struct{ a *Agent }
 
-func (sink commandCodeWorkerNotifications) PersistLeapMuxNotification(content map[string]interface{}) {
+func (sink commandCodeWorkerNotifications) PersistLeapMuxNotification(content map[string]any) {
 	sink.a.flushPendingRunError()
 	sink.a.sink.PersistLeapMuxNotification(content)
 }

@@ -83,8 +83,7 @@ func spawnBrokenPipeGrandchild(t *testing.T) {
 	// The outcome travels through the marker file, because os.Exit below must
 	// not fold the shell's status into the helper's own exit code.
 	outcome := fmt.Sprintf("closed=%v err=%v", closeErr == nil, shErr != nil)
-	var exitErr *exec.ExitError
-	if errors.As(shErr, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](shErr); ok {
 		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok {
 			outcome = fmt.Sprintf("signaled=%v signal=%v", ws.Signaled(), ws.Signal())
 		}

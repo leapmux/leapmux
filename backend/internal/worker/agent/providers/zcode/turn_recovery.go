@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -888,12 +889,12 @@ func zcodeMatchRecoveredResponses(responses []zcodeModelResponseText, messages [
 		next++
 	}
 	next = len(messages) - 1
-	for index := len(responses) - 1; index >= 0; index-- {
-		for next >= 0 && !eligible(responses[index], messages[next]) {
+	for index, response := range slices.Backward(responses) {
+		for next >= 0 && !eligible(response, messages[next]) {
 			next--
 		}
 		if next != matches[index] {
-			return nil, fmt.Errorf("reconciliation conflict: response %q has ambiguous native identity", responses[index].messageID)
+			return nil, fmt.Errorf("reconciliation conflict: response %q has ambiguous native identity", response.messageID)
 		}
 		next--
 	}

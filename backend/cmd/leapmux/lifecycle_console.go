@@ -86,8 +86,7 @@ func runConsoleHelper(args []string, input io.Reader, consoles [2]io.Writer) (in
 	// an inherited synchronous Windows read can itself wait indefinitely.
 	if err := copyConsoleFrames(input, consoles); err != nil {
 		failure := consoleFailure{Message: err.Error(), Closed: errors.Is(err, os.ErrClosed)}
-		var native syscall.Errno
-		if errors.As(err, &native) {
+		if native, ok := errors.AsType[syscall.Errno](err); ok {
 			failure.Code = uint64(native)
 		}
 		if err := json.NewEncoder(report).Encode(failure); err != nil {

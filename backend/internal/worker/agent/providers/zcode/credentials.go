@@ -529,10 +529,8 @@ func (s zcodeCredentialStore) legacyKeyCandidates(managedSecret string) [][sha25
 	fallback := zcodeLegacyFallbackSecret(s.homeDir, s.username)
 	candidates := make([]string, 0, 3)
 	add := func(candidate string) {
-		for _, existing := range candidates {
-			if existing == candidate {
-				return
-			}
+		if slices.Contains(candidates, candidate) {
+			return
 		}
 		candidates = append(candidates, candidate)
 	}

@@ -1045,8 +1045,8 @@ func TestOpenChannelRejectsOutOfBoundsMaxMessageSize(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
 	stub := &maxMessageSizeStub{
-		rollbackChannelService: rollbackChannelService{keys: workerKeysOf(t, key)},
-		size:                   1,
+		keys: workerKeysOf(t, key),
+		size: 1,
 	}
 	server := channelServiceServer(t, stub)
 
@@ -1061,8 +1061,8 @@ func TestOpenChannelRejectsAboveCeilingMaxMessageSize(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
 	stub := &maxMessageSizeStub{
-		rollbackChannelService: rollbackChannelService{keys: workerKeysOf(t, key)},
-		size:                   uint64(contracts.MaxConfigurableMessageSize + 1),
+		keys: workerKeysOf(t, key),
+		size: uint64(contracts.MaxConfigurableMessageSize + 1),
 	}
 	server := channelServiceServer(t, stub)
 
@@ -1077,8 +1077,8 @@ func TestOpenChannelAcceptsNonDefaultNegotiatedMaxMessageSize(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
 	stub := &maxMessageSizeStub{
-		rollbackChannelService: rollbackChannelService{keys: workerKeysOf(t, key)},
-		size:                   2 << 20,
+		keys: workerKeysOf(t, key),
+		size: 2 << 20,
 	}
 	server := channelServiceServer(t, stub)
 
@@ -2403,7 +2403,7 @@ func TestStreamCallbackAppliesBackpressureWhenQueueFull(t *testing.T) {
 
 	// Fill the buffered queue (capacity streamCallbackQueueSize) while the
 	// callback is stalled on the first message.
-	for i := 0; i < streamCallbackQueueSize; i++ {
+	for range streamCallbackQueueSize {
 		stream.deliver(&leapmuxv1.InnerStreamMessage{Payload: []byte("queued")})
 	}
 
@@ -2442,7 +2442,7 @@ func TestStreamCallbackDeliverUnblocksOnChannelDone(t *testing.T) {
 
 	// Stall the dispatcher on the first message, then fill the queue.
 	stream.deliver(&leapmuxv1.InnerStreamMessage{Payload: []byte("first")})
-	for i := 0; i < streamCallbackQueueSize; i++ {
+	for range streamCallbackQueueSize {
 		stream.deliver(&leapmuxv1.InnerStreamMessage{Payload: []byte("queued")})
 	}
 

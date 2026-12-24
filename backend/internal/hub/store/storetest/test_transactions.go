@@ -143,7 +143,7 @@ func (s *Suite) testTransactions(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, "tx-multi-user", page.Rows[0].Username)

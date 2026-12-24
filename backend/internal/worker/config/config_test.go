@@ -574,7 +574,7 @@ func helpSectionOf(t *testing.T, output, flagLine string) string {
 	idx := strings.Index(output, flagLine)
 	require.GreaterOrEqual(t, idx, 0, "flag %q is missing from the help output entirely", flagLine)
 	section := ""
-	for _, line := range strings.Split(output[:idx], "\n") {
+	for line := range strings.SplitSeq(output[:idx], "\n") {
 		if line != "" && !strings.HasPrefix(line, " ") && strings.HasSuffix(line, ":") {
 			section = strings.TrimSuffix(line, ":")
 		}

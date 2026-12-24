@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"errors"
 	"os"
 	"unsafe"
 
@@ -57,7 +58,7 @@ func publishNew(parent *os.Root, from, to string) error {
 }
 
 func windowsRenameError(err error) error {
-	if status, ok := err.(windows.NTStatus); ok {
+	if status, ok := errors.AsType[windows.NTStatus](err); ok {
 		return status.Errno()
 	}
 	return err

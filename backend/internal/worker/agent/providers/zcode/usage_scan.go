@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -366,10 +367,8 @@ func extractZCodeUsageAccount(creds zcodeCredentials, selection zcodeAccountSele
 		if f != zcodeFamilyZAI && f != zcodeFamilyBigModel {
 			return
 		}
-		for _, existing := range families {
-			if existing == f {
-				return
-			}
+		if slices.Contains(families, f) {
+			return
 		}
 		families = append(families, f)
 	}

@@ -2,6 +2,7 @@ package procutil
 
 import (
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -54,9 +55,9 @@ func newRecordedExitHolds(hangUp ...os.Signal) (*exitHolds, *exitHoldRecorder) {
 // from the end, so that a test reads the channels of the latest period.
 func (r *exitHoldRecorder) channelFor(t *testing.T, sig os.Signal) chan<- os.Signal {
 	t.Helper()
-	for i := len(r.subscriptions) - 1; i >= 0; i-- {
-		if len(r.subscriptions[i].signals) == 1 && r.subscriptions[i].signals[0] == sig {
-			return r.subscriptions[i].channel
+	for _, v := range slices.Backward(r.subscriptions) {
+		if len(v.signals) == 1 && v.signals[0] == sig {
+			return v.channel
 		}
 	}
 	require.FailNow(t, "no subscription holds exactly "+sig.String())

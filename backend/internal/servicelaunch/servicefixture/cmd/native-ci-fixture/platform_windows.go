@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os/user"
 	"runtime"
@@ -122,7 +123,7 @@ func cleanupCredential(reference string) error {
 		return err
 	}
 	ok, _, nativeErr := credDelete.Call(uintptr(unsafe.Pointer(target)), 1, 0)
-	if ok == 0 && nativeErr != windows.ERROR_NOT_FOUND {
+	if ok == 0 && !errors.Is(nativeErr, windows.ERROR_NOT_FOUND) {
 		return fmt.Errorf("remove CI credential: %v", nativeErr)
 	}
 	return nil

@@ -68,8 +68,7 @@ func runLaunchctlCommandWith(ctx context.Context, args []string, escalated bool,
 	}
 	output, err := run(ctx, path, args)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			missing := exit.ExitCode() == 113 && (operation == "print" || operation == "bootout")
 			// bootout reports ESRCH for a definition that was never loaded.
 			missing = missing || exit.ExitCode() == 3 && operation == "bootout"
@@ -209,7 +208,7 @@ func (m *launchdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 		return NativeStatus{}, listErr
 	}
 	if listErr == nil {
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			key, value, ok := strings.Cut(strings.TrimSpace(line), " = ")
 			if !ok {
 				continue

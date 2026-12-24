@@ -451,8 +451,8 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 // Start, before the agent is registered with the manager and thus
 // before any concurrent UpdateSettings/refreshSettingsFromAgent can touch those
 // fields, so the lock-free read is safe. Do not call it post-registration.
-func (a *Agent) buildStartupFlagSettings(options map[string]string) map[string]interface{} {
-	fs := map[string]interface{}{}
+func (a *Agent) buildStartupFlagSettings(options map[string]string) map[string]any {
+	fs := map[string]any{}
 	maps.Copy(fs, a.reconcileStartupEffortFlags())
 	if v := options[OptionOutputStyle]; v != "" && v != a.outputStyle {
 		fs[OptionOutputStyle] = v
@@ -472,7 +472,7 @@ func (a *Agent) buildStartupFlagSettings(options map[string]string) map[string]i
 // The capability reconciliation itself lives on effortResolver (reconcileStartupFlags);
 // this method applies the agent-level gate and hands the launch-time a.model/a.chosenEffort
 // to the resolver it reconciles against.
-func (a *Agent) reconcileStartupEffortFlags() map[string]interface{} {
+func (a *Agent) reconcileStartupEffortFlags() map[string]any {
 	// A third-party session presents no model/effort UI and (when detected from
 	// settings) launches with no --model/--effort; pushing effort/ultracode flags
 	// would apply settings its user can neither see nor control, so leave it at the

@@ -263,8 +263,8 @@ func (a *Agent) historyRecords(stream *sessionStream, cursor int64, page history
 		page = older
 	}
 	records := []historyRecord{}
-	for index := len(pages) - 1; index >= 0; index-- {
-		records = append(records, pages[index]...)
+	for _, page := range slices.Backward(pages) {
+		records = append(records, page...)
 	}
 	return records, nil
 }

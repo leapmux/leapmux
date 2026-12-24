@@ -2,6 +2,7 @@ package copilot
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 	"time"
 
@@ -29,9 +30,7 @@ func newCopilotFolderTrustHarness(t *testing.T, answers map[string]string) (copi
 		"session.mcp.reload":                         `{}`,
 		"sessions.loadDeferredRepoHooks":             `{"startupPrompts":[],"hookCount":0}`,
 	}
-	for method, answer := range answers {
-		table[method] = answer
-	}
+	maps.Copy(table, answers)
 	h := newCopilotRuntimeHarness(t, table, nil)
 	sink := &agenttest.ControlSink{}
 	h.agent.sink = agent.NewProviderServices(sink)

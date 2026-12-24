@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1340,9 +1341,9 @@ func TestAntigravityCancellationWithoutAStepOfTheExecutionClosesAsStopped(t *tes
 // idempotency key.
 func messageWithKey(sink *agenttest.Sink, key string) (agenttest.Message, bool) {
 	messages := sink.Messages()
-	for index := len(messages) - 1; index >= 0; index-- {
-		if messages[index].IdempotencyKey == key {
-			return messages[index], true
+	for _, message := range slices.Backward(messages) {
+		if message.IdempotencyKey == key {
+			return message, true
 		}
 	}
 	return agenttest.Message{}, false

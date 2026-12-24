@@ -170,7 +170,7 @@ func TestAppService_PrivateAppIsInvisibleToEverybodyElse(t *testing.T) {
 	assert.Empty(t, theirs.GetApps(), "another account's private app must not appear")
 
 	_, err = env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
-		ClientId: mine.GetApp().GetClientId(), ClientName: ptr("stolen"),
+		ClientId: mine.GetApp().GetClientId(), ClientName: new("stolen"),
 	}, otherSession))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err),
@@ -228,7 +228,7 @@ func TestAppService_HubWideAppNeedsAnAdministrator(t *testing.T) {
 
 	// An ordinary account may authorize it but not edit it.
 	_, err = env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
-		ClientId: hubWide.GetApp().GetClientId(), ClientName: ptr("stolen"),
+		ClientId: hubWide.GetApp().GetClientId(), ClientName: new("stolen"),
 	}, env.user))
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
@@ -400,7 +400,7 @@ func TestAppService_BuiltInRegistrationTakesOnlyItsElevationSetting(t *testing.T
 	}{
 		{"update", func() error {
 			_, err := env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
-				ClientId: oauthapp.ControlCLIClientID, ClientName: ptr("renamed"),
+				ClientId: oauthapp.ControlCLIClientID, ClientName: new("renamed"),
 			}, env.admin))
 			return err
 		}},
@@ -626,7 +626,7 @@ func TestAppService_UpdateLeavesAbsentFieldsAlone(t *testing.T) {
 	clientID := app.GetApp().GetClientId()
 
 	updated, err := env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
-		ClientId: clientID, ClientName: ptr("renamed"),
+		ClientId: clientID, ClientName: new("renamed"),
 	}, env.user))
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", updated.GetApp().GetClientName())
@@ -1100,7 +1100,7 @@ func TestAppService_AnEditThatLeavesTheCeilingAloneClosesNothing(t *testing.T) {
 	env.mintCredentialFor(t, clientID, "laptop", "workspace:read")
 
 	_, err := env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
-		ClientId: clientID, ClientName: ptr("a new name"),
+		ClientId: clientID, ClientName: new("a new name"),
 	}, env.admin))
 	require.NoError(t, err)
 
@@ -1262,7 +1262,7 @@ func TestAppService_UpdateValidatesTheIconBeforeAnyWriteLands(t *testing.T) {
 
 	_, err := env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
 		ClientId:    clientID,
-		ClientName:  proto.String("renamed-mid-flight"),
+		ClientName:  new("renamed-mid-flight"),
 		ReplaceIcon: true,
 		// maxIconBytes is unexported; the literal states the cap this test
 		// overruns (64 KiB, maxIconBytes in register.go).

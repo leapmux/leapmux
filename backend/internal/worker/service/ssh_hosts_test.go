@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2718,12 +2719,7 @@ func (b *recordingServiceAuthBroker) HasValidGrant(grantID, gatewayWorkerID, hos
 	if g.HostID != "" && g.HostID != hostID {
 		return false
 	}
-	for _, a := range allowedActions {
-		if a == g.Action {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedActions, g.Action)
 }
 
 func (b *recordingServiceAuthBroker) ConsumeGrant(grantID, gatewayWorkerID, hostID string, cfg *leapmuxv1.SshHostConfig, allowedActions []sshworker.SignInAction) (*sshworker.ClaimedGrant, bool) {
@@ -2743,13 +2739,7 @@ func (b *recordingServiceAuthBroker) ConsumeGrant(grantID, gatewayWorkerID, host
 	if g.HostID != "" && g.HostID != hostID {
 		return nil, false
 	}
-	matched := false
-	for _, a := range allowedActions {
-		if a == g.Action {
-			matched = true
-			break
-		}
-	}
+	matched := slices.Contains(allowedActions, g.Action)
 	if !matched {
 		return nil, false
 	}

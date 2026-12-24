@@ -92,7 +92,7 @@ func TestCodexForkThread(t *testing.T) {
 		a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"source thread missing"}`)}
 		})
-		_, err := a.forkThread(map[string]interface{}{"cwd": "/work"}, "thread-source", timeout)
+		_, err := a.forkThread(map[string]any{"cwd": "/work"}, "thread-source", timeout)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "thread-source")
 		assert.Contains(t, err.Error(), "source thread missing")
@@ -104,7 +104,7 @@ func TestCodexForkThread(t *testing.T) {
 		a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-source"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.6-sol"}`)}
 		})
-		_, err := a.forkThread(map[string]interface{}{"cwd": "/work"}, "thread-source", timeout)
+		_, err := a.forkThread(map[string]any{"cwd": "/work"}, "thread-source", timeout)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "source thread ID")
 	})
@@ -117,7 +117,7 @@ func TestCodexForkThread(t *testing.T) {
 			}
 			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 		})
-		_, err := a.forkThread(map[string]interface{}{"cwd": "/work"}, "thread-source", timeout)
+		_, err := a.forkThread(map[string]any{"cwd": "/work"}, "thread-source", timeout)
 		require.ErrorContains(t, err, "runtimeWorkspaceRoots")
 		sent := requests()
 		require.Len(t, sent, 1)
@@ -129,7 +129,7 @@ func TestCodexForkThread(t *testing.T) {
 		a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{},"model":"gpt-5.6-sol"}`)}
 		})
-		_, err := a.forkThread(map[string]interface{}{"cwd": "/work"}, "thread-source", timeout)
+		_, err := a.forkThread(map[string]any{"cwd": "/work"}, "thread-source", timeout)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no thread ID")
 	})

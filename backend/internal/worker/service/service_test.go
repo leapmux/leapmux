@@ -279,9 +279,7 @@ func TestApplyWorkerIdentityNeverPairsOneOwnersIDWithAnotherOwnersUsername(t *te
 
 	const rounds = 500
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range rounds {
 			if i%2 == 0 {
 				svc.ApplyWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-2", RegisteredByUsername: "bob"})
@@ -289,13 +287,11 @@ func TestApplyWorkerIdentityNeverPairsOneOwnersIDWithAnotherOwnersUsername(t *te
 				svc.ApplyWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-1", RegisteredByUsername: "alice"})
 			}
 		}
-	}()
+	})
 
 	var mismatches atomic.Int64
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range rounds {
 				// Each answer is the caller's own name or "", never the other one.
 				if name := svc.OwnerUsername(alice); name != "" && name != "alice" {
@@ -305,7 +301,7 @@ func TestApplyWorkerIdentityNeverPairsOneOwnersIDWithAnotherOwnersUsername(t *te
 					mismatches.Add(1)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -737,14 +733,14 @@ func TestConfigFieldsDoNotShadowServiceMethods(t *testing.T) {
 	t.Parallel()
 
 	methods := make(map[string]struct{})
-	svcType := reflect.TypeOf(&Service{})
-	for i := range svcType.NumMethod() {
-		methods[svcType.Method(i).Name] = struct{}{}
+	svcType := reflect.TypeFor[*Service]()
+	for method := range svcType.Methods() {
+		methods[method.Name] = struct{}{}
 	}
 
-	cfgType := reflect.TypeOf(Config{})
-	for i := range cfgType.NumField() {
-		name := cfgType.Field(i).Name
+	cfgType := reflect.TypeFor[Config]()
+	for field := range cfgType.Fields() {
+		name := field.Name
 		_, collides := methods[name]
 		assert.False(t, collides,
 			"Config.%s collides with (*Service).%s: the promoted field and the method "+
@@ -780,7 +776,7 @@ func TestSendProtoResponse_AnswersWhenTheChannelRefusesTheReply(t *testing.T) {
 	t.Parallel()
 
 	t.Run("a rejected reply becomes RESOURCE_EXHAUSTED", func(t *testing.T) {
-		w := &rejectingWriter{testResponseWriter: testResponseWriter{channelID: testChannelID}, reject: true}
+		w := &rejectingWriter{channelID: testChannelID, reject: true}
 
 		sendProtoResponse(w, &leapmuxv1.ReadFileResponse{Path: "/tmp/x"})
 
@@ -790,7 +786,7 @@ func TestSendProtoResponse_AnswersWhenTheChannelRefusesTheReply(t *testing.T) {
 	})
 
 	t.Run("an accepted reply sends nothing extra", func(t *testing.T) {
-		w := &rejectingWriter{testResponseWriter: testResponseWriter{channelID: testChannelID}}
+		w := &rejectingWriter{channelID: testChannelID}
 
 		sendProtoResponse(w, &leapmuxv1.ReadFileResponse{Path: "/tmp/x"})
 

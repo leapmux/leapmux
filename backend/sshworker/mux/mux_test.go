@@ -76,9 +76,7 @@ func TestMuxRoundTripAndConcurrency(t *testing.T) {
 	const payloadSize = 8192
 	var wg sync.WaitGroup
 	for range numStreams {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			payload := make([]byte, payloadSize)
 			_, err := rand.Read(payload)
 			assert.NoError(t, err)
@@ -103,7 +101,7 @@ func TestMuxRoundTripAndConcurrency(t *testing.T) {
 			assert.NoError(t, err)
 			assert.NoError(t, <-writeErr)
 			assert.Equal(t, payload, got)
-		}()
+		})
 	}
 	wg.Wait()
 }

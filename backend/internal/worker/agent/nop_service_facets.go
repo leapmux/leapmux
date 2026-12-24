@@ -108,9 +108,9 @@ func (NopServiceFacets) UpdatePermissionMode(string)                            
 func (NopServiceFacets) NotifyPermissionModeChanged(string, string)              {}
 func (NopServiceFacets) PersistSettingsRefresh(optionmap.Map)                    {}
 func (NopServiceFacets) BroadcastStatusActive(string)                            {}
-func (NopServiceFacets) BroadcastSessionInfo(map[string]interface{})             {}
+func (NopServiceFacets) BroadcastSessionInfo(map[string]any)                     {}
 func (NopServiceFacets) PublishInputProcessState()                               {}
-func (NopServiceFacets) PersistLeapMuxNotification(map[string]interface{})       {}
+func (NopServiceFacets) PersistLeapMuxNotification(map[string]any)               {}
 func (NopServiceFacets) PersistSubagentReport(SubagentReportWrite) (bool, error) { return false, nil }
 func (NopServiceFacets) PersistChildSubagentReport(ChildSubagentReportWrite) (bool, error) {
 	return false, nil
@@ -190,9 +190,9 @@ func (NopServiceFacets) RecordUsageQuota(string, []UsageQuotaObservation) {}
 
 type nopSessionObservationWriter struct{}
 
-func (nopSessionObservationWriter) PersistSettingsRefresh(optionmap.Map)           {}
-func (nopSessionObservationWriter) PublishSessionInfo(map[string]interface{}) bool { return false }
-func (nopSessionObservationWriter) Retire()                                        {}
+func (nopSessionObservationWriter) PersistSettingsRefresh(optionmap.Map)   {}
+func (nopSessionObservationWriter) PublishSessionInfo(map[string]any) bool { return false }
+func (nopSessionObservationWriter) Retire()                                {}
 
 type nopPlanWriter struct{}
 

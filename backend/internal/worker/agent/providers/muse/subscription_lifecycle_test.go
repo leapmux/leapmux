@@ -289,7 +289,7 @@ func TestSessionSubscriptionWaitEndsWithItsOwningProcess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		a := &Agent{connection: &connection{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: ctx, Cancel: cancel})}}}
+		a := &Agent{connection: &connection{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: ctx, Cancel: cancel})}}
 		state := &sessionState{}
 		release, err := a.acquireSessionSubscription(state)
 		require.NoError(t, err)

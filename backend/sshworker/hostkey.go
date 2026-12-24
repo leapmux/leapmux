@@ -114,7 +114,7 @@ func ProbeHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 	}
 
 	// Parse lines in order and return the first valid known_hosts entry.
-	for _, lineBytes := range bytes.Split(trimmed, []byte{'\n'}) {
+	for lineBytes := range bytes.SplitSeq(trimmed, []byte{'\n'}) {
 		line := strings.TrimSpace(string(lineBytes))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -612,8 +612,7 @@ func ResolveKnownHostsEntry(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 }
 
 func knownHostsEntryOf(err error) string {
-	var se *SshError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*SshError](err); ok {
 		return se.HostKeyKnownHostsEntry
 	}
 	return ""
@@ -738,7 +737,7 @@ func checkHostKeyWithPolicy(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 }
 
 func extractServerHostKeyFromStderr(section string) (keyType, fingerprint string) {
-	for _, line := range strings.Split(section, "\n") {
+	for line := range strings.SplitSeq(section, "\n") {
 		lower := strings.ToLower(line)
 		idx := strings.Index(lower, "server host key:")
 		if idx < 0 {
@@ -1072,8 +1071,7 @@ func verifyKnownHostsFileUnderLock(khPath string, existing []byte, probeLine str
 		if cbErr == nil {
 			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED
 		}
-		var revErr *knownhosts.RevokedError
-		if errors.As(cbErr, &revErr) {
+		if _, ok := errors.AsType[*knownhosts.RevokedError](cbErr); ok {
 			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED
 		}
 		var keyErr *knownhosts.KeyError
@@ -1083,7 +1081,7 @@ func verifyKnownHostsFileUnderLock(khPath string, existing []byte, probeLine str
 		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN
 	}
 
-	for _, rawLine := range bytes.Split(existing, []byte{'\n'}) {
+	for rawLine := range bytes.SplitSeq(existing, []byte{'\n'}) {
 		if strings.TrimSpace(string(rawLine)) == probeLine {
 			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED
 		}

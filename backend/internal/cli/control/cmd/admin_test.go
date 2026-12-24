@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -802,9 +803,7 @@ func TestAdminRowMappers_CarryEveryFieldOfTheirProtoMessage(t *testing.T) {
 		return out
 	}
 	merge := func(base map[string]string, extra map[string]string) map[string]string {
-		for k, v := range extra {
-			base[k] = v
-		}
+		maps.Copy(base, extra)
 		return base
 	}
 

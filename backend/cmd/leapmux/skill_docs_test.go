@@ -358,7 +358,7 @@ func extractInlineBacktickSpans(md string) []string {
 	var fenceChar byte
 	fenceLen := 0
 
-	for _, line := range strings.Split(norm, "\n") {
+	for line := range strings.SplitSeq(norm, "\n") {
 		if !inFence {
 			if ch, count, _, ok := parseFenceOpen(line); ok {
 				inFence = true
@@ -423,7 +423,7 @@ func extractShellCodeBlocks(md string) ([]string, error) {
 	fenceLen := 0
 	isShell := false
 
-	for _, line := range strings.Split(norm, "\n") {
+	for line := range strings.SplitSeq(norm, "\n") {
 		if !inFence {
 			ch, count, info, ok := parseFenceOpen(line)
 			if !ok {
@@ -681,7 +681,7 @@ func extractCommandSubstitutions(seg string) ([]string, error) {
 func logicalShellLines(snippet string) []string {
 	var lines []string
 	pending := ""
-	for _, raw := range strings.Split(snippet, "\n") {
+	for raw := range strings.SplitSeq(snippet, "\n") {
 		if pending != "" {
 			raw = pending + "\n" + raw
 		}

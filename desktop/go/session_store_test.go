@@ -449,11 +449,9 @@ func TestSessionStoreConcurrentSetCookies(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for i := range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			j.SetCookies(base, []*http.Cookie{cookieFor(testSessionCookieName, string(rune('a'+i%26)))})
-		}()
+		})
 	}
 	wg.Wait()
 

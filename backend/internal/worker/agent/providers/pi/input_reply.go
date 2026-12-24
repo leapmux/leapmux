@@ -108,9 +108,8 @@ func (a *Agent) handlePiReplyResponse(line *providerkit.ParsedLine) bool {
 		return true
 	}
 	if err != nil {
-		var refusal *piCommandRefusal
 		outcome := leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED
-		if errors.As(err, &refusal) {
+		if _, ok := errors.AsType[*piCommandRefusal](err); ok {
 			outcome = leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED
 		}
 		a.retirePiReply(receipt, outcome)

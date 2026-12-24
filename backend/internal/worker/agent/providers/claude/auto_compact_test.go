@@ -69,7 +69,7 @@ func (r *autoCompactRig) reply(t *testing.T, body string) {
 }
 
 // published waits for the background request and returns every auto_compact value that the agent published.
-func (r *autoCompactRig) published(t *testing.T) []interface{} {
+func (r *autoCompactRig) published(t *testing.T) []any {
 	t.Helper()
 	require.Eventually(t, r.autoCompactWork.Idle, 30*time.Second, time.Millisecond)
 	return r.recorded.SessionInfoValues(contracts.SessionInfoKeyAutoCompact)
@@ -92,7 +92,7 @@ func TestAutoCompactRefreshesWhenATurnEnds(t *testing.T) {
 	r.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":100,"output_tokens":50}}}`))
 	assert.Empty(t, r.published(t), "an answer inside a turn asks for nothing")
 	r.HandleOutput([]byte(claudeResultFinished))
-	assert.Equal(t, []interface{}{claudeAutoCompact400K}, r.published(t))
+	assert.Equal(t, []any{claudeAutoCompact400K}, r.published(t))
 }
 
 func TestAutoCompactRefreshesAfterAModelChange(t *testing.T) {
@@ -100,7 +100,7 @@ func TestAutoCompactRefreshesAfterAModelChange(t *testing.T) {
 	r := newAutoCompactRig(t)
 	r.reply(t, claudeContextUsage200K)
 	require.True(t, r.UpdateSettings(map[string]string{agent.OptionIDModel: "sonnet"}).AppliedLive)
-	assert.Equal(t, []interface{}{claudeAutoCompact200K}, r.published(t))
+	assert.Equal(t, []any{claudeAutoCompact200K}, r.published(t))
 }
 
 // A failed request keeps the value of the running model. The value of an earlier model is wrong for the new one, so
@@ -110,15 +110,15 @@ func TestAutoCompactRequestFailure(t *testing.T) {
 	r := newAutoCompactRig(t)
 	r.reply(t, claudeContextUsage400K)
 	r.publishAutoCompact()
-	require.Equal(t, []interface{}{claudeAutoCompact400K}, r.published(t))
+	require.Equal(t, []any{claudeAutoCompact400K}, r.published(t))
 
 	require.NoError(t, os.Remove(r.replyFile))
 	r.publishAutoCompact()
-	assert.Equal(t, []interface{}{claudeAutoCompact400K}, r.published(t), "the value still describes the model")
+	assert.Equal(t, []any{claudeAutoCompact400K}, r.published(t), "the value still describes the model")
 
 	r.reply(t, `"not an object"`)
 	r.publishAutoCompact()
-	assert.Equal(t, []interface{}{claudeAutoCompact400K}, r.published(t), "an unreadable reply is a failure")
+	assert.Equal(t, []any{claudeAutoCompact400K}, r.published(t), "an unreadable reply is a failure")
 
 	require.NoError(t, os.Remove(r.replyFile))
 	r.Mu.Lock()
@@ -126,7 +126,7 @@ func TestAutoCompactRequestFailure(t *testing.T) {
 	r.Mu.Unlock()
 	r.publishAutoCompact()
 	r.publishAutoCompact()
-	assert.Equal(t, []interface{}{claudeAutoCompact400K, map[string]any{}}, r.published(t), "the withdrawal happens once")
+	assert.Equal(t, []any{claudeAutoCompact400K, map[string]any{}}, r.published(t), "the withdrawal happens once")
 }
 
 func TestAutoCompactPublishesNothingAfterTheAgentStops(t *testing.T) {
@@ -147,7 +147,7 @@ func TestHandleOutput_ALocalCommandKeepsTheContextReading(t *testing.T) {
 	a.HandleOutput([]byte(claudeResultFinished))
 	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Set the auto-compact window."}],"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}`))
 	a.HandleOutput([]byte(claudeResultFinished))
-	reading, ok := recorded.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]interface{})
+	reading, ok := recorded.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(12_000), reading[contracts.ContextUsageFieldInputTokens])
 	assert.Equal(t, int64(12_000), a.contextUsage.InputTokens)

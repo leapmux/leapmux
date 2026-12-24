@@ -23,7 +23,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -309,7 +308,7 @@ func documentEnableSteps() []cdpStep {
 
 var autoAttachChildrenStep = cdpStep{
 	target.CommandSetAutoAttach,
-	&target.SetAutoAttachParams{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: ptrconv.Ptr(true)},
+	&target.SetAutoAttachParams{AutoAttach: true, WaitForDebuggerOnStart: true, Flatten: new(true)},
 }
 
 func (p *Page) startSetup(ctx context.Context, viewport *leapmuxv1.BrowserViewport, stopOnDialog bool) error {

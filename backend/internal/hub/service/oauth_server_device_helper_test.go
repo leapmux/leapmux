@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"testing"
@@ -20,9 +21,7 @@ import (
 func startDeviceAuthorization(t *testing.T, env *apiAuthEnv, form url.Values) (deviceCode, userCode string) {
 	t.Helper()
 	values := url.Values{"client_id": {oauthapp.ControlCLIClientID}}
-	for k, v := range form {
-		values[k] = v
-	}
+	maps.Copy(values, form)
 	resp, err := http.PostForm(env.server.URL+"/oauth/device-authorization", values)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()

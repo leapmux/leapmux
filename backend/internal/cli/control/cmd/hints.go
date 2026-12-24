@@ -37,8 +37,7 @@ func (e *hubHintError) CLIHints() []string { return e.hints }
 // its own *cli.Error with a command-specific hint does not duplicate the
 // generic transport hint.
 func stripHubHintError(err error) error {
-	var hinted *hubHintError
-	if errors.As(err, &hinted) {
+	if hinted, ok := errors.AsType[*hubHintError](err); ok {
 		return hinted.cause
 	}
 	return err

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -285,9 +286,9 @@ func (c chord) keyEvents() []*input.DispatchKeyEventParams {
 	typing := c.modifiers&(modifierCtrl|modifierAlt|modifierMeta) == 0
 	events = append(events, keyEvent(input.DispatchKeyEventTypeKeyDown, c.key, c.modifiers|modifierBit(c.key.key), typing, c.commands))
 	events = append(events, keyEvent(input.DispatchKeyEventTypeKeyUp, c.key, c.modifiers, false, nil))
-	for i := len(c.held) - 1; i >= 0; i-- {
-		modifiers &^= modifierBit(c.held[i].key)
-		events = append(events, keyEvent(input.DispatchKeyEventTypeKeyUp, c.held[i], modifiers, false, nil))
+	for _, v := range slices.Backward(c.held) {
+		modifiers &^= modifierBit(v.key)
+		events = append(events, keyEvent(input.DispatchKeyEventTypeKeyUp, v, modifiers, false, nil))
 	}
 	return events
 }

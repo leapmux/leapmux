@@ -1226,10 +1226,10 @@ func TestEveryWriteVerbTakesTheTableLockFirst(t *testing.T) {
 // A locking read is what forms the cycle two writers deadlock on, so the
 // store must offer exactly one, and it must be the whole-table one.
 func TestSettingsStoreDeclaresExactlyOneLockingRead(t *testing.T) {
-	typ := reflect.TypeOf((*store.SettingsStore)(nil)).Elem()
+	typ := reflect.TypeFor[store.SettingsStore]()
 	var locking []string
-	for i := range typ.NumMethod() {
-		if name := typ.Method(i).Name; strings.HasSuffix(name, "ForUpdate") {
+	for method := range typ.Methods() {
+		if name := method.Name; strings.HasSuffix(name, "ForUpdate") {
 			locking = append(locking, name)
 		}
 	}
@@ -1281,12 +1281,10 @@ func TestConcurrentOppositeKeySetWritesBothComplete(t *testing.T) {
 		{{Desc: a, Public: json.RawMessage(`2`)}, {Desc: b, Public: json.RawMessage(`2`)}},
 		{{Desc: b, Public: json.RawMessage(`3`)}, {Desc: a, Public: json.RawMessage(`3`)}},
 	} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			errs[i] = m.UpdateMany(context.Background(), writes)
-		}()
+		})
 	}
 	close(start)
 	finished := make(chan struct{})
@@ -2141,9 +2139,7 @@ func TestConfigureDoesNotRaceALiveReader(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for range readers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			started <- struct{}{}
 			for {
 				select {
@@ -2156,7 +2152,7 @@ func TestConfigureDoesNotRaceALiveReader(t *testing.T) {
 				_ = m.Effective(snap, KeySMTP)
 				_ = m.AfterReset(ctx, KeySMTP)
 			}
-		}()
+		})
 	}
 	for range readers {
 		<-started

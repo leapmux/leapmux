@@ -81,8 +81,8 @@ type UserInputMessage struct {
 
 // UserInputContent is the nested message content.
 type UserInputContent struct {
-	Role    string      `json:"role"`
-	Content interface{} `json:"content"`
+	Role    string `json:"role"`
+	Content any    `json:"content"`
 }
 
 // qoderTextBlock is a text element of a user input content array.

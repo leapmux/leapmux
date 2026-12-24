@@ -699,8 +699,7 @@ func scanCodexUsageHistory(
 			if ctx.Err() != nil {
 				return agent.UsageScanResult{UpdatedCursors: updatedCursors}, ctx.Err()
 			}
-			var emitErr codexScanEmitError
-			if errors.As(err, &emitErr) {
+			if emitErr, ok := errors.AsType[codexScanEmitError](err); ok {
 				return agent.UsageScanResult{UpdatedCursors: updatedCursors}, emitErr.err
 			}
 			slog.Warn("codex usage scan: skip rollout file", "path", path, "error", err)
@@ -875,7 +874,7 @@ func peekCodexRolloutHeader(f *os.File, metaIndex codexThreadMetadataIndex, stat
 		return
 	}
 	reader := bufio.NewReader(f)
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			processCodexRolloutMetadataLine(line, metaIndex, state, nil)

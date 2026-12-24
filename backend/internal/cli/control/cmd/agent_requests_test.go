@@ -21,8 +21,9 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
-func int32Ptr(v int32) *int32 { return &v }
-func int64Ptr(v int64) *int64 { return &v }
+func int32Ptr(v int32) *int32 { return new(v) }
+
+func int64Ptr(v int64) *int64 { return new(v) }
 
 // longCommand is longer than a table cell, so a test can see that the text
 // form prints it whole.
@@ -64,7 +65,7 @@ func questionPrompt(questions ...*leapmuxv1.ControlQuestion) *leapmuxv1.ControlP
 func extrasQuestion() *leapmuxv1.ControlQuestion {
 	return &leapmuxv1.ControlQuestion{
 		Header: "Extras", Question: "Which extras?", MultiSelect: true,
-		Options: []*leapmuxv1.QuestionOption{{Label: "Cache"}, {Label: "Logs", Value: proto.String("logs")}, {Label: "Traces"}},
+		Options: []*leapmuxv1.QuestionOption{{Label: "Cache"}, {Label: "Logs", Value: new("logs")}, {Label: "Traces"}},
 	}
 }
 
@@ -128,7 +129,7 @@ func TestControlRequestRowOf_ProjectsEachKind(t *testing.T) {
 	})
 	t.Run("question", func(t *testing.T) {
 		notes := questionPrompt(databaseQuestion(), extrasQuestion(), &leapmuxv1.ControlQuestion{
-			Question: "Options only?", AllowCustomText: proto.Bool(false), AllowEmpty: true, MultiSelect: true,
+			Question: "Options only?", AllowCustomText: new(false), AllowEmpty: true, MultiSelect: true,
 			MinimumSelections: int32Ptr(1), MaximumSelections: int32Ptr(2), Options: []*leapmuxv1.QuestionOption{{Label: "A"}},
 		})
 		row := controlRequestRowOf("ag-1", pendingRequest("c1", notes))

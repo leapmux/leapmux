@@ -286,8 +286,8 @@ func runTileMakeGrid(inv *cli.Invocation) (any, error) {
 	colRatios := equalRatios(cols)
 	cells := make([]*leapmuxv1.GridCellSeed, 0, rows*cols)
 	cellTileIDs := make([]string, 0, rows*cols)
-	for r := 0; r < rows; r++ {
-		for c := 0; c < cols; c++ {
+	for r := range rows {
+		for c := range cols {
 			cellID := id.Generate()
 			cellTileIDs = append(cellTileIDs, cellID)
 			cells = append(cells, &leapmuxv1.GridCellSeed{

@@ -27,9 +27,7 @@ func TestAcquireDirectorySurvivesConcurrentProbes(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -38,7 +36,7 @@ func TestAcquireDirectorySurvivesConcurrentProbes(t *testing.T) {
 					_, _ = ProbeLockAt(dataLockPath)
 				}
 			}
-		}()
+		})
 	}
 	defer func() {
 		close(stop)

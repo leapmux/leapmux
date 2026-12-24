@@ -72,7 +72,7 @@ func TestDevinJudgmentShowsThePermissionCheck(t *testing.T) {
 	checks := func() []any {
 		var states []any
 		for _, value := range p.sink.SessionInfoValues(contracts.SessionInfoKeyRunningTool) {
-			fields := value.(map[string]interface{})
+			fields := value.(map[string]any)
 			assert.Equal(t, "call_1", fields[contracts.RunningToolFieldSpanId])
 			states = append(states, fields[contracts.RunningToolFieldPermissionCheck])
 		}

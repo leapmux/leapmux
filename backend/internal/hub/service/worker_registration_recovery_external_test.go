@@ -133,7 +133,7 @@ func TestRecoveryRejectsChangedInputs(t *testing.T) {
 	require.NoError(t, err)
 	hubtestutil.RequireWorkerToken(t, env.store, fresh.ID, recoveredToken)
 	page, listErr := env.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-		RegisteredBy: admin, PageParams: store.PageParams{Limit: 10},
+		RegisteredBy: admin, Limit: 10,
 	})
 	require.NoError(t, listErr)
 	require.Len(t, page.Rows, 1, "no refusal path minted an extra row")

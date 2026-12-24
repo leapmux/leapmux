@@ -243,13 +243,13 @@ func priceRow(m modelcatalog.Model, day modelcatalog.Day) usagePriceRow {
 
 func pricePeriod(p modelcatalog.Price) *usagePeriod {
 	usd := func(micros int64) float64 { return float64(micros) / 1e6 }
-	return &usagePeriod{From: string(p.From), usageRates: usageRates{
+	return &usagePeriod{From: string(p.From),
 		Input:      usd(p.Rates.InputUSDPerMtokMicros),
 		Output:     usd(p.Rates.OutputUSDPerMtokMicros),
 		CacheRead:  usd(p.Rates.CacheReadUSDPerMtokMicros),
 		CacheWrite: usd(p.Rates.CacheWriteUSDPerMtokMicros),
 		Reasoning:  usd(p.Rates.ReasoningUSDPerMtokMicros),
-	}}
+	}
 }
 
 // formatRate writes a price with two decimals, or with more when the price has more, such as $0.075.

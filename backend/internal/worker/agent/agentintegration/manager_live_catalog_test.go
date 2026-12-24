@@ -53,7 +53,7 @@ func TestManager_LiveOptionGroupsKeepsTheLatestLiveCacheForAnEmptySample(t *test
 func TestManager_LiveOptionGroupsKeepsTheLiveStartupCacheForAnEmptySample(t *testing.T) {
 	t.Parallel()
 	m := agent.NewManager(catalogRegistry(), nil)
-	p := &blockingStub{stubProvider: stubProvider{groups: []*leapmuxv1.AvailableOptionGroup{{Id: "startup-live"}}}, waitCh: make(chan struct{})}
+	p := &blockingStub{groups: []*leapmuxv1.AvailableOptionGroup{{Id: "startup-live"}}, waitCh: make(chan struct{})}
 	exit := sync.OnceFunc(func() { close(p.waitCh) })
 	t.Cleanup(func() { exit(); m.StopAndWaitAgent("live") })
 	_, err := m.StartAgentWith(context.Background(), agent.Options{AgentID: "live", WorkingDir: t.TempDir()}, agenttest.Nop(),
@@ -114,8 +114,8 @@ func TestManager_LiveOptionGroupsRejectsAProviderReplacedDuringTheSample(t *test
 
 	m := agent.NewManager(catalogRegistry(), nil)
 	p := &heldCatalogProvider{
-		stubProvider: stubProvider{groups: []*leapmuxv1.AvailableOptionGroup{{Id: "old-live"}}},
-		entered:      make(chan struct{}), release: make(chan struct{}),
+		groups:  []*leapmuxv1.AvailableOptionGroup{{Id: "old-live"}},
+		entered: make(chan struct{}), release: make(chan struct{}),
 	}
 	resume := sync.OnceFunc(func() { close(p.release) })
 	defer resume()
@@ -154,8 +154,8 @@ func TestManager_LiveOptionGroupsRejectsTheRegisteredExitCallbackSlot(t *testing
 		result <- m.LiveOptionGroups(id, staticCatalogProvider)
 	})
 	p := &blockingStub{
-		stubProvider: stubProvider{groups: []*leapmuxv1.AvailableOptionGroup{{Id: "ended-live"}}},
-		waitCh:       make(chan struct{}),
+		groups: []*leapmuxv1.AvailableOptionGroup{{Id: "ended-live"}},
+		waitCh: make(chan struct{}),
 	}
 	_, err := m.StartAgentWith(context.Background(), agent.Options{AgentID: "ended", WorkingDir: t.TempDir()}, agenttest.Nop(),
 		func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return p, nil })
@@ -189,9 +189,9 @@ func TestManager_StartupCacheKeepsTheModelOfItsCatalogSample(t *testing.T) {
 	release := make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
 	defer resume()
-	p := &startupCatalogProvider{blockingStub: blockingStub{
-		stubProvider: stubProvider{groups: groupsFor("catalog-a")}, waitCh: make(chan struct{}),
-	}}
+	p := &startupCatalogProvider{
+		groups: groupsFor("catalog-a"), waitCh: make(chan struct{}),
+	}
 	exit := sync.OnceFunc(func() { close(p.waitCh) })
 	t.Cleanup(func() { exit(); m.StopAndWaitAgent("live") })
 	p.snapshot = func() agent.SettingsApplyResult {
@@ -234,11 +234,10 @@ func TestManager_StartupCacheKeepsTheModelOfItsCatalogSample(t *testing.T) {
 func TestManager_StartupCacheKeepsAnUnknownModelStampWithoutAModelGroup(t *testing.T) {
 	t.Parallel()
 	m := agent.NewManager(catalogRegistry(), nil)
-	p := &startupCatalogProvider{blockingStub: blockingStub{
-		stubProvider: stubProvider{groups: []*leapmuxv1.AvailableOptionGroup{{Id: "other-axis"}}}, waitCh: make(chan struct{}),
-	}, snapshot: func() agent.SettingsApplyResult {
-		return agent.ConfirmedSettings(map[string]string{agent.OptionIDModel: "confirmed-only"})
-	}}
+	p := &startupCatalogProvider{
+		groups: []*leapmuxv1.AvailableOptionGroup{{Id: "other-axis"}}, waitCh: make(chan struct{}), snapshot: func() agent.SettingsApplyResult {
+			return agent.ConfirmedSettings(map[string]string{agent.OptionIDModel: "confirmed-only"})
+		}}
 	exit := sync.OnceFunc(func() { close(p.waitCh) })
 	t.Cleanup(func() { exit(); m.StopAndWaitAgent("live") })
 	options, err := m.StartAgentWith(t.Context(), agent.Options{
@@ -268,7 +267,7 @@ func TestManager_DeferredCatalog(t *testing.T) {
 		t.Run(fmt.Sprintf("reject=%t", reject), func(t *testing.T) {
 			t.Parallel()
 			m := agent.NewManager(catalogRegistry(), nil)
-			p := &deferredCatalogRecorder{blockingStub: blockingStub{waitCh: make(chan struct{})}}
+			p := &deferredCatalogRecorder{waitCh: make(chan struct{})}
 			exit := sync.OnceFunc(func() { close(p.waitCh) })
 			t.Cleanup(func() { exit(); m.StopAndWaitAgent("pending") })
 			var decision *agent.ResumeOutput

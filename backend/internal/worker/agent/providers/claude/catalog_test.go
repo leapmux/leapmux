@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -598,7 +597,7 @@ func TestEnsureSettledModelListed_UnknownModelNotInjected(t *testing.T) {
 	_, known := r.definedEfforts("mystery[1m]")
 	assert.False(t, known, "the unknown model stays unknown to the resolver")
 	assert.Equal(t, EffortUltracode,
-		r.effortFromApplied(ptrconv.Ptr("xhigh"), ptrconv.Ptr(true), EffortUltracode, "mystery[1m]"),
+		r.effortFromApplied(new("xhigh"), new(true), EffortUltracode, "mystery[1m]"),
 		"a running ultracode session on the unknown model is trusted, not downgraded")
 }
 
@@ -1141,7 +1140,7 @@ func TestBuildStartupFlagSettings_AutoSelectsTheBuiltInAutomaticEffort(t *testin
 	for _, model := range []string{"opus[1m]", "sonnet", agent.DefaultModelSentinel, "claude-future-preview"} {
 		t.Run(model, func(t *testing.T) {
 			a := &Agent{model: model, chosenEffort: agent.EffortAuto}
-			assert.Equal(t, map[string]interface{}{"effortLevel": nil, "ultracode": false}, a.buildStartupFlagSettings(nil))
+			assert.Equal(t, map[string]any{"effortLevel": nil, "ultracode": false}, a.buildStartupFlagSettings(nil))
 		})
 	}
 

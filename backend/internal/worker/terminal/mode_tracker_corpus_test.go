@@ -62,7 +62,7 @@ func TestCorpus_VimOpenEditQuit(t *testing.T) {
 	feedString(tr, "\x1b[?1049h\x1b[?25l\x1b[?1h")
 	// Body: any number of SGR + cursor positioning + text — all opaque
 	// to the tracker. SGRs in particular must not perturb state.
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		feedString(tr, "\x1b[1;1H\x1b[K\x1b[33m~\x1b[39m\r\n")
 	}
 	feedString(tr, "\x1b[2;5HHello, vim!\x1b[H")
@@ -83,7 +83,7 @@ func TestCorpus_LessScroll(t *testing.T) {
 	tr := &modeTracker{}
 
 	feedString(tr, "\x1b[?1049h\x1b[?7l\x1b[H")
-	for line := 0; line < 24; line++ {
+	for range 24 {
 		feedString(tr, "this is line "+strings.Repeat("x", 60)+"\r\n")
 	}
 	feedString(tr, ":")
@@ -106,7 +106,7 @@ func TestCorpus_HtopTick(t *testing.T) {
 	// Setup.
 	feedString(tr, "\x1b[?1049h\x1b[?25l\x1b[?1006h\x1b[?1002h")
 	// Five ticks of repaint (cursor moves + SGR + text — all opaque).
-	for tick := 0; tick < 5; tick++ {
+	for range 5 {
 		feedString(tr, "\x1b[1;1H\x1b[K\x1b[1;32mPID\x1b[m   USER  CPU%\r\n")
 		for row := 2; row <= 20; row++ {
 			feedString(tr, "\x1b["+strconv.Itoa(row)+";1H\x1b[K"+strings.Repeat("data ", 12))

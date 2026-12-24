@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,13 +83,7 @@ func TestExec_Output_RespectsContextCancellation(t *testing.T) {
 // takes precedence per POSIX), so we just verify the pin is present.
 func TestNewGitCmd_PinsCLocale(t *testing.T) {
 	cmd := NewGitCmd(context.Background(), "status")
-	hasLCAll := false
-	for _, e := range cmd.Env {
-		if e == "LC_ALL=C" {
-			hasLCAll = true
-			break
-		}
-	}
+	hasLCAll := slices.Contains(cmd.Env, "LC_ALL=C")
 	assert.True(t, hasLCAll, "NewGitCmd must pin LC_ALL=C so locale-localized git output can't break the worker's regex parsers")
 }
 

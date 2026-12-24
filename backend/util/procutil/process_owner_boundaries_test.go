@@ -60,8 +60,7 @@ func TestProcessOwnerWaitUsesOneNativeWaitForConcurrentCallers(t *testing.T) {
 	results := make(chan error, 8)
 	var callers sync.WaitGroup
 	for range 8 {
-		callers.Add(1)
-		go func() { defer callers.Done(); results <- owner.Wait() }()
+		callers.Go(func() { ; results <- owner.Wait() })
 	}
 	callers.Wait()
 	for range 8 {

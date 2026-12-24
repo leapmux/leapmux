@@ -201,10 +201,10 @@ func endedContext() context.Context {
 
 func newCodexAgentWithSink(sink agentapi.ProviderServices) *Agent {
 	a := &Agent{
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID: "test-agent",
 			Ctx:     endedContext(),
-		})},
+		}),
 		sink:               sink,
 		threadID:           "main-thread",
 		turnRetrySupported: true,
@@ -337,7 +337,7 @@ func TestHandleCodexOutput_ACompactionStartIsLiveStateOnly(t *testing.T) {
 	feedCodexLines(a, `{"method":"item/started","params":{"item":{"type":"contextCompaction","id":"compact-1"},"threadId":"main-thread","turnId":"turn1"}}`)
 	assert.Empty(t, sink.PersistedNotifications())
 	assert.Empty(t, sink.Messages())
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": map[string]interface{}{}})
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": map[string]any{}})
 }
 
 func TestHandleCodexOutput_McpStartupNonFailuresDoNotReachTheTranscript(t *testing.T) {
@@ -654,7 +654,7 @@ func TestHandleCodexOutput_AutoApprovalReviewStartedBroadcastsTheHold(t *testing
 	require.Equal(t, 1, sink.SessionInfoCount())
 	tool, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		contracts.RunningToolFieldSpanId:          "call_1",
 		contracts.RunningToolFieldAgentSessionId:  "main-session",
 		contracts.RunningToolFieldPermissionCheck: true,
@@ -707,7 +707,7 @@ func TestHandleCodexOutput_ChildAutoApprovalReviewBroadcastsOnTheChildSink(t *te
 
 	tool, ok := child.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "the child sink receives the hold")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		contracts.RunningToolFieldSpanId:          "call_1",
 		contracts.RunningToolFieldAgentSessionId:  "child-session",
 		contracts.RunningToolFieldPermissionCheck: true,
@@ -718,7 +718,7 @@ func TestHandleCodexOutput_ChildAutoApprovalReviewBroadcastsOnTheChildSink(t *te
 
 	tool, ok = child.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		contracts.RunningToolFieldSpanId:          "call_1",
 		contracts.RunningToolFieldAgentSessionId:  "child-session",
 		contracts.RunningToolFieldPermissionCheck: nil,
@@ -791,7 +791,7 @@ func TestHandleCodexOutput_AutoApprovalReviewCompletedEndsTheHold(t *testing.T) 
 			require.Equal(t, 1, sink.SessionInfoCount(), "every outcome ends the hold")
 			tool, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 			require.True(t, ok)
-			fields := tool.(map[string]interface{})
+			fields := tool.(map[string]any)
 			assert.Equal(t, "call_1", fields[contracts.RunningToolFieldSpanId])
 			assert.Nil(t, fields[contracts.RunningToolFieldPermissionCheck], "the hold ends")
 		})
@@ -808,7 +808,7 @@ func TestHandleCodexOutput_SafetyBufferingOffersAFasterRetry(t *testing.T) {
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 	a.model = "gpt-5.4"
 	a.mainTurn.id = "turn-1"
-	a.mainTurn.input = []map[string]interface{}{{"type": "text", "text": "Hello."}}
+	a.mainTurn.input = []map[string]any{{"type": "text", "text": "Hello."}}
 	input := `{"method":"model/safetyBuffering/updated","params":{"threadId":"main-thread","turnId":"turn-1","model":"gpt-5.4","useCases":["cyber"],"reasons":["probes"],"showBufferingUi":true,"fasterModel":"gpt-5.5"}}`
 
 	handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
@@ -817,7 +817,7 @@ func TestHandleCodexOutput_SafetyBufferingOffersAFasterRetry(t *testing.T) {
 	assert.JSONEq(t, input, string(sink.LastNotification().Content))
 	offer, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyTurnRetryOffer)
 	require.True(t, ok)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		contracts.TurnRetryOfferFieldTurnId:       "turn-1",
 		contracts.TurnRetryOfferFieldModel:        "gpt-5.5",
 		contracts.TurnRetryOfferFieldLearnMoreUrl: codexTurnRetryLearnMoreURL,
@@ -877,7 +877,7 @@ func TestHandleCodexOutput_SafetyBufferingOfferConditions(t *testing.T) {
 			a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 			a.model = "gpt-5.4"
 			a.mainTurn.id = "turn-1"
-			a.mainTurn.input = []map[string]interface{}{{"type": "text", "text": "Hello."}}
+			a.mainTurn.input = []map[string]any{{"type": "text", "text": "Hello."}}
 			if tc.prepare != nil {
 				tc.prepare(a)
 			}
@@ -965,7 +965,7 @@ func TestHandleCodexOutput_SafetyBufferingOnAChildMakesNoOffer(t *testing.T) {
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 	a.model = "gpt-5.4"
 	a.mainTurn.id = "turn-1"
-	a.mainTurn.input = []map[string]interface{}{{"type": "text", "text": "Hello."}}
+	a.mainTurn.input = []map[string]any{{"type": "text", "text": "Hello."}}
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"item/started","params":{"threadId":"main-thread","turnId":"root-turn","item":{"type":"subAgentActivity","id":"spawn-1","kind":"started","agentThreadId":"child-1","agentPath":"/root/child"}}}`)))
 	input := `{"method":"model/safetyBuffering/updated","params":{"threadId":"child-1","turnId":"child-turn","model":"gpt-5.4","showBufferingUi":true,"fasterModel":"gpt-5.5"}}`
 
@@ -1310,20 +1310,20 @@ func TestHandleCodexOutput_RateLimitBroadcastsSnakeCaseWire(t *testing.T) {
 
 	require.Equal(t, 1, sink.SessionInfoCount())
 	info := sink.LastSessionInfo()
-	rateLimits, ok := info["rate_limits"].(map[string]interface{})
+	rateLimits, ok := info["rate_limits"].(map[string]any)
 	require.True(t, ok, "broadcast must carry rate_limits in snake_case, got %#v", info)
 	assert.Equal(t, "replace", rateLimits["mode"])
-	rateLimits, ok = rateLimits["values"].(map[string]interface{})
+	rateLimits, ok = rateLimits["values"].(map[string]any)
 	require.True(t, ok, "rate_limits must carry a values map")
 
-	primary, ok := rateLimits["five_hour"].(map[string]interface{})
+	primary, ok := rateLimits["five_hour"].(map[string]any)
 	require.True(t, ok, "primary tier should be keyed by rate_limit_type=five_hour")
 	assert.Equal(t, "five_hour", primary["rate_limit_type"])
 	assert.Equal(t, "allowed_warning", primary["status"])
 	assert.Equal(t, 0.85, primary["utilization"])
 	assert.Equal(t, int64(1893456000), primary["resets_at"])
 
-	secondary, ok := rateLimits["seven_day"].(map[string]interface{})
+	secondary, ok := rateLimits["seven_day"].(map[string]any)
 	require.True(t, ok, "secondary tier should be keyed by rate_limit_type=seven_day")
 	assert.Equal(t, "seven_day", secondary["rate_limit_type"])
 }
@@ -1338,17 +1338,17 @@ func TestHandleCodexOutput_RateLimitsByLimitIDPreservesPrimaryAndSecondaryBucket
 	handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
 
 	require.Equal(t, 1, sink.SessionInfoCount())
-	values := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})["values"].(map[string]interface{})
+	values := sink.LastSessionInfo()["rate_limits"].(map[string]any)["values"].(map[string]any)
 
-	fiveHour, ok := values["five_hour"].(map[string]interface{})
+	fiveHour, ok := values["five_hour"].(map[string]any)
 	require.True(t, ok, "primary five_hour must stay unprefixed for chat UI compatibility")
 	assert.InDelta(t, 0.40, fiveHour["utilization"], 1e-9)
 
-	sevenDay, ok := values["seven_day"].(map[string]interface{})
+	sevenDay, ok := values["seven_day"].(map[string]any)
 	require.True(t, ok, "primary seven_day must stay unprefixed for chat UI compatibility")
 	assert.InDelta(t, 0.15, sevenDay["utilization"], 1e-9)
 
-	spark, ok := values["codex_spark:five_hour"].(map[string]interface{})
+	spark, ok := values["codex_spark:five_hour"].(map[string]any)
 	require.True(t, ok, "non-primary limitId must be prefixed with <limitId>:")
 	assert.InDelta(t, 0.70, spark["utilization"], 1e-9)
 }
@@ -1410,11 +1410,11 @@ func TestHandleCodexOutput_OverageCreditsAbsorbExceededWindow(t *testing.T) {
 		assert.Equal(t, 1, sink.AutoCancelCount(), "active overage headroom should cancel stale retries for the slot")
 
 		require.Equal(t, 1, sink.SessionInfoCount())
-		rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})
+		rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]any)
 		require.True(t, ok)
-		values, ok := rateLimits["values"].(map[string]interface{})
+		values, ok := rateLimits["values"].(map[string]any)
 		require.True(t, ok)
-		weekly, ok := values["seven_day"].(map[string]interface{})
+		weekly, ok := values["seven_day"].(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, true, weekly["is_using_overage"])
 
@@ -1526,11 +1526,11 @@ func TestHandleCodexOutput_ReachedTypeCreditsDepletedCancels(t *testing.T) {
 	require.Equal(t, 1, sink.AutoCancelCount())
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, sink.LastAutoCancel())
 	require.Equal(t, 1, sink.SessionInfoCount())
-	rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})
+	rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]any)
 	require.True(t, ok)
-	rateLimits, ok = rateLimits["values"].(map[string]interface{})
+	rateLimits, ok = rateLimits["values"].(map[string]any)
 	require.True(t, ok)
-	accountBlock, ok := rateLimits["account_block"].(map[string]interface{})
+	accountBlock, ok := rateLimits["account_block"].(map[string]any)
 	require.True(t, ok, "the live account block must remain visible outside the hidden transcript")
 	assert.Equal(t, "workspace_owner_credits_depleted", accountBlock["rate_limit_type"])
 	assert.Equal(t, "exceeded", accountBlock["status"])
@@ -1567,11 +1567,11 @@ func TestHandleCodexOutput_ReachedTypeRoundingElevatesAndSchedules(t *testing.T)
 		"resume should bind to the most-utilized window's reset")
 
 	require.Equal(t, 1, sink.SessionInfoCount())
-	rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})
+	rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]any)
 	require.True(t, ok)
-	rateLimits, ok = rateLimits["values"].(map[string]interface{})
+	rateLimits, ok = rateLimits["values"].(map[string]any)
 	require.True(t, ok)
-	primary, ok := rateLimits["five_hour"].(map[string]interface{})
+	primary, ok := rateLimits["five_hour"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "exceeded", primary["status"], "binding window must show as exceeded despite 99%%")
 }
@@ -1617,7 +1617,7 @@ func TestSummarizeCodexRateLimits_ResumeFallsBackToLatestReset(t *testing.T) {
 	assert.True(t, resume.Equal(time.Unix(resetSecondary, 0).UTC()))
 
 	// The rounded-limit correction still marks the highest-usage window exceeded.
-	five, ok := s.rateLimits["five_hour"].(map[string]interface{})
+	five, ok := s.rateLimits["five_hour"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "exceeded", five["status"])
 }
@@ -1634,10 +1634,10 @@ func TestSummarizeCodexRateLimits_ExceededWindowGatesElevate(t *testing.T) {
 	}
 	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow, nil)
 
-	five, ok := s.rateLimits["five_hour"].(map[string]interface{})
+	five, ok := s.rateLimits["five_hour"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "exceeded", five["status"])
-	seven, ok := s.rateLimits["seven_day"].(map[string]interface{})
+	seven, ok := s.rateLimits["seven_day"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "allowed", seven["status"], "a low sibling must not be elevated when another window is already exceeded")
 }
@@ -2666,7 +2666,7 @@ func TestHandleCodexOutput_TokenUsageUpdatedBroadcastsContextUsageWithoutPersist
 	require.Equal(t, 1, sink.SessionInfoCount())
 
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage map, got %#v", info["context_usage"])
 	require.Equal(t, int64(5), usage["input_tokens"])
 	require.Equal(t, int64(0), usage["cache_creation_input_tokens"])
@@ -2720,7 +2720,7 @@ func TestHandleCodexOutput_TokenUsageCarriesTheCacheWrite(t *testing.T) {
 	input := `{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","tokenUsage":{"last":{"totalTokens":140,"inputTokens":100,"cachedInputTokens":20,"cacheWriteInputTokens":30,"outputTokens":40,"reasoningOutputTokens":12},"modelContextWindow":4096}}}`
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(input)))
 
-	usage := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	assert.Equal(t, int64(30), usage["cache_creation_input_tokens"], "the cache write Codex reported")
 	assert.Equal(t, int64(80), usage["input_tokens"], "the cached part alone comes off the input")
 	assert.Equal(t, int64(20), usage["cache_read_input_tokens"])
@@ -2739,7 +2739,7 @@ func TestHandleCodexOutput_TokenUsageIgnoresTheCumulativeTotal(t *testing.T) {
 	input := `{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","tokenUsage":{"total":{"totalTokens":999999,"inputTokens":900000,"outputTokens":99999},"last":{"totalTokens":23,"inputTokens":10,"cachedInputTokens":5,"outputTokens":7},"modelContextWindow":4096}}}`
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(input)))
 
-	usage := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	assert.Equal(t, int64(23), usage["context_tokens"], "the LIVE request, not the session total")
 	assert.Equal(t, int64(5), usage["input_tokens"])
 }
@@ -2755,7 +2755,7 @@ func TestHandleCodexOutput_TokenUsageOmitsAnAbsentTotal(t *testing.T) {
 	input := `{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":5,"outputTokens":7},"modelContextWindow":4096}}}`
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(input)))
 
-	usage := sink.LastSessionInfo()["context_usage"].(map[string]interface{})
+	usage := sink.LastSessionInfo()["context_usage"].(map[string]any)
 	_, stated := usage["context_tokens"]
 	assert.False(t, stated, "no total reported, so none is broadcast")
 }
@@ -2773,7 +2773,7 @@ func TestHandleCodexOutput_TokenUsageUpdatedFallsBackToModelContextWindow(t *tes
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(input)))
 
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage map, got %#v", info["context_usage"])
 	require.Equal(t, int64(1_050_000), usage["context_window"])
 }

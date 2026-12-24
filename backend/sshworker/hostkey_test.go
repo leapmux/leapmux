@@ -88,11 +88,9 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 		var wg sync.WaitGroup
 		errs := make(chan error, 8)
 		for range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs <- TrustHostKey(ctx, runner, cfg, probe.Fingerprint)
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)
@@ -339,7 +337,7 @@ func TestResolveKnownHostsPath(t *testing.T) {
 
 func nonEmptyLines(s string) []string {
 	var out []string
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		if strings.TrimSpace(l) != "" {
 			out = append(out, l)
 		}

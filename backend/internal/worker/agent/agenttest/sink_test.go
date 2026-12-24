@@ -1196,20 +1196,20 @@ func TestSink_LookupBackgroundTaskCallsCountsEveryRead(t *testing.T) {
 
 func TestAgentErrorTexts(t *testing.T) {
 	t.Parallel()
-	errorNote := func(text any) map[string]interface{} {
-		return map[string]interface{}{
+	errorNote := func(text any) map[string]any {
+		return map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: text,
 		}
 	}
-	status := map[string]interface{}{
+	status := map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 		contracts.NotificationFieldText: "not an error",
 	}
 
 	assert.Empty(t, AgentErrorTexts(nil), "no notification gives no text")
 	assert.Equal(t, []string{"first", "", "third"},
-		AgentErrorTexts([]map[string]interface{}{errorNote("first"), status, errorNote(7), errorNote("third")}),
+		AgentErrorTexts([]map[string]any{errorNote("first"), status, errorNote(7), errorNote("third")}),
 		"the helper keeps the order, skips other types, and gives an empty string for an error that is not text")
 }
 

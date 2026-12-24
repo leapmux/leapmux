@@ -187,8 +187,8 @@ func (h *OAuthServerHandler) parseStepUpTarget(
 		return target, oauthStepUpBody("step_up must not ask for a scope")
 	}
 	now := h.now().UTC()
-	if strings.HasPrefix(raw, oauthapp.StepUpSessionPrefix) {
-		id := strings.TrimPrefix(raw, oauthapp.StepUpSessionPrefix)
+	if after, ok := strings.CutPrefix(raw, oauthapp.StepUpSessionPrefix); ok {
+		id := after
 		if id == "" {
 			return target, oauthStepUpBody("step_up session id is empty")
 		}
@@ -204,8 +204,8 @@ func (h *OAuthServerHandler) parseStepUpTarget(
 			Name:  sess.UserAgent,
 			Added: sess.CreatedAt.UTC().Format(consentCredentialAddedLayout),
 		}
-	} else if strings.HasPrefix(raw, oauthapp.StepUpTokenPrefix) {
-		id := strings.TrimPrefix(raw, oauthapp.StepUpTokenPrefix)
+	} else if after, ok := strings.CutPrefix(raw, oauthapp.StepUpTokenPrefix); ok {
+		id := after
 		if id == "" {
 			return target, oauthStepUpBody("step_up token id is empty")
 		}

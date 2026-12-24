@@ -11,7 +11,7 @@ import (
 )
 
 // helper: build a json.RawMessage from an arbitrary value.
-func raw(t *testing.T, v interface{}) json.RawMessage {
+func raw(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 	data, err := json.Marshal(v)
 	require.NoError(t, err)
@@ -31,9 +31,9 @@ func TestNotificationBatchConsolidationPreservesVisibleSettingsFields(t *testing
 }
 
 // helper: parse a json.RawMessage back into a map.
-func parseRaw(t *testing.T, r json.RawMessage) map[string]interface{} {
+func parseRaw(t *testing.T, r json.RawMessage) map[string]any {
 	t.Helper()
-	var m map[string]interface{}
+	var m map[string]any
 	require.NoError(t, json.Unmarshal(r, &m))
 	return m
 }
@@ -60,19 +60,19 @@ func types(t *testing.T, msgs []json.RawMessage) []string {
 	return result
 }
 
-func settingsChanged(old, new string) map[string]interface{} {
-	return map[string]interface{}{
+func settingsChanged(old, new string) map[string]any {
+	return map[string]any{
 		"type": "settings_changed",
-		"changes": map[string]interface{}{
-			"model": map[string]interface{}{"old": old, "new": new},
+		"changes": map[string]any{
+			"model": map[string]any{"old": old, "new": new},
 		},
 	}
 }
 
-func codexStartupStatus(name, status string, errorText interface{}) map[string]interface{} {
-	return map[string]interface{}{
+func codexStartupStatus(name, status string, errorText any) map[string]any {
+	return map[string]any{
 		"method": "mcpServer/startupStatus/updated",
-		"params": map[string]interface{}{
+		"params": map[string]any{
 			"name":   name,
 			"status": status,
 			"error":  errorText,
@@ -89,7 +89,7 @@ func TestConsolidateNotificationThread_OrderPreserved(t *testing.T) {
 
 	t.Run("context_cleared then settings_changed", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 			raw(t, settingsChanged("A", "B")),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
@@ -99,7 +99,7 @@ func TestConsolidateNotificationThread_OrderPreserved(t *testing.T) {
 	t.Run("settings_changed then context_cleared", func(t *testing.T) {
 		msgs := []json.RawMessage{
 			raw(t, settingsChanged("A", "B")),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"settings_changed", "context_cleared"}, types(t, result))
@@ -107,8 +107,8 @@ func TestConsolidateNotificationThread_OrderPreserved(t *testing.T) {
 
 	t.Run("api_retry then context_cleared", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 3}),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 3}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		require.Len(t, result, 2)
@@ -125,9 +125,9 @@ func TestConsolidateNotificationThread_Dedup(t *testing.T) {
 
 	t.Run("context_cleared deduped to last occurrence", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 			raw(t, settingsChanged("A", "B")),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"settings_changed", "context_cleared"}, types(t, result))
@@ -136,23 +136,23 @@ func TestConsolidateNotificationThread_Dedup(t *testing.T) {
 	t.Run("settings_changed deduped to last occurrence", func(t *testing.T) {
 		msgs := []json.RawMessage{
 			raw(t, settingsChanged("A", "B")),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 			raw(t, settingsChanged("B", "C")),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"context_cleared", "settings_changed"}, types(t, result))
 		// Verify merged: old=A, new=C
-		changes := parseRaw(t, result[1])["changes"].(map[string]interface{})
-		model := changes["model"].(map[string]interface{})
+		changes := parseRaw(t, result[1])["changes"].(map[string]any)
+		model := changes["model"].(map[string]any)
 		assert.Equal(t, "A", model["old"])
 		assert.Equal(t, "C", model["new"])
 	})
 
 	t.Run("api_retry deduped to last occurrence after context_cleared", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 3}),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
-			raw(t, map[string]interface{}{"type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 3}),
+			raw(t, map[string]any{"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 3}),
+			raw(t, map[string]any{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 3}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		require.Len(t, result, 2)
@@ -171,7 +171,7 @@ func TestConsolidateNotificationThread_ChangesCancelOut(t *testing.T) {
 	t.Run("settings_changed cancels out when A->B then B->A", func(t *testing.T) {
 		msgs := []json.RawMessage{
 			raw(t, settingsChanged("A", "B")),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 			raw(t, settingsChanged("B", "A")),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
@@ -199,8 +199,8 @@ func TestConsolidateNotificationThread_SettingsMerged(t *testing.T) {
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	require.Len(t, result, 1)
 	assert.Equal(t, "settings_changed", msgType(t, result[0]))
-	changes := parseRaw(t, result[0])["changes"].(map[string]interface{})
-	model := changes["model"].(map[string]interface{})
+	changes := parseRaw(t, result[0])["changes"].(map[string]any)
+	model := changes["model"].(map[string]any)
 	assert.Equal(t, "A", model["old"])
 	assert.Equal(t, "C", model["new"])
 }
@@ -209,8 +209,8 @@ func TestConsolidateNotificationThread_PlanExecution(t *testing.T) {
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "plan_execution", "plan_file_path": "/p.md"}),
-		raw(t, map[string]interface{}{"type": "context_cleared"}),
+		raw(t, map[string]any{"type": "plan_execution", "plan_file_path": "/p.md"}),
+		raw(t, map[string]any{"type": "context_cleared"}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	assert.Equal(t, []string{"plan_execution", "context_cleared"}, types(t, result))
@@ -220,10 +220,10 @@ func TestConsolidateNotificationThread_PlanUpdatedFoldsToMostRecent(t *testing.T
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "plan_updated", "plan_title": "v1", "plan_file_path": "/v1.md"}),
-		raw(t, map[string]interface{}{"type": "settings_changed", "changes": map[string]interface{}{"model": map[string]interface{}{"old": "A", "new": "B"}}}),
-		raw(t, map[string]interface{}{"type": "plan_updated", "plan_title": "v2", "plan_file_path": "/v2.md"}),
-		raw(t, map[string]interface{}{"type": "plan_updated", "plan_title": "v3", "plan_file_path": "/v3.md", "update_agent_title": true}),
+		raw(t, map[string]any{"type": "plan_updated", "plan_title": "v1", "plan_file_path": "/v1.md"}),
+		raw(t, map[string]any{"type": "settings_changed", "changes": map[string]any{"model": map[string]any{"old": "A", "new": "B"}}}),
+		raw(t, map[string]any{"type": "plan_updated", "plan_title": "v2", "plan_file_path": "/v2.md"}),
+		raw(t, map[string]any{"type": "plan_updated", "plan_title": "v3", "plan_file_path": "/v3.md", "update_agent_title": true}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	// Settings (1 entry) + the most recent plan_updated only.
@@ -239,9 +239,9 @@ func TestConsolidateNotificationThread_NoContextClearedOnSettingsChanged(t *test
 
 	// Even if the input has contextCleared on settings_changed, output must not.
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{
+		raw(t, map[string]any{
 			"type":           "settings_changed",
-			"changes":        map[string]interface{}{"model": map[string]interface{}{"old": "A", "new": "B"}},
+			"changes":        map[string]any{"model": map[string]any{"old": "A", "new": "B"}},
 			"contextCleared": true,
 		}),
 	}
@@ -255,8 +255,8 @@ func TestConsolidateNotificationThread_CompactionBoundariesKept(t *testing.T) {
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "system", "subtype": "compact_boundary"}),
-		raw(t, map[string]interface{}{"type": "system", "subtype": "microcompact_boundary"}),
+		raw(t, map[string]any{"type": "system", "subtype": "compact_boundary"}),
+		raw(t, map[string]any{"type": "system", "subtype": "microcompact_boundary"}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	assert.Len(t, result, 2)
@@ -267,7 +267,7 @@ func TestConsolidateNotificationThread_Interrupted(t *testing.T) {
 
 	msgs := []json.RawMessage{
 		raw(t, settingsChanged("A", "B")),
-		raw(t, map[string]interface{}{"type": "interrupted"}),
+		raw(t, map[string]any{"type": "interrupted"}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	assert.Equal(t, []string{"settings_changed", "interrupted"}, types(t, result))
@@ -277,19 +277,19 @@ func TestConsolidateNotificationThread_RateLimit(t *testing.T) {
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{
+		raw(t, map[string]any{
 			"type":            "rate_limit",
-			"rate_limit_info": map[string]interface{}{"rateLimitType": "five_hour", "status": "exceeded"},
+			"rate_limit_info": map[string]any{"rateLimitType": "five_hour", "status": "exceeded"},
 		}),
-		raw(t, map[string]interface{}{
+		raw(t, map[string]any{
 			"type":            "rate_limit",
-			"rate_limit_info": map[string]interface{}{"rateLimitType": "five_hour", "status": "allowed"},
+			"rate_limit_info": map[string]any{"rateLimitType": "five_hour", "status": "allowed"},
 		}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	require.Len(t, result, 1)
 	m := parseRaw(t, result[0])
-	info := m["rate_limit_info"].(map[string]interface{})
+	info := m["rate_limit_info"].(map[string]any)
 	assert.Equal(t, "allowed", info["status"])
 }
 
@@ -297,8 +297,8 @@ func TestConsolidateNotificationThread_SystemStatus(t *testing.T) {
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "system", "subtype": "status", "status": "compacting"}),
-		raw(t, map[string]interface{}{"type": "system", "subtype": "status", "status": "idle"}),
+		raw(t, map[string]any{"type": "system", "subtype": "status", "status": "compacting"}),
+		raw(t, map[string]any{"type": "system", "subtype": "status", "status": "idle"}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 	// Claude publishes these states live. Its reducer no longer classifies stored copies.
@@ -310,8 +310,8 @@ func TestConsolidateNotificationThread_CompactionSupersedes_ContextCleared(t *te
 
 	t.Run("compact_boundary after context_cleared drops context_cleared", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
-			raw(t, map[string]interface{}{"type": "system", "subtype": "compact_boundary"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "compact_boundary"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"system"}, types(t, result))
@@ -319,8 +319,8 @@ func TestConsolidateNotificationThread_CompactionSupersedes_ContextCleared(t *te
 
 	t.Run("microcompact_boundary after context_cleared drops context_cleared", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
-			raw(t, map[string]interface{}{"type": "system", "subtype": "microcompact_boundary"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "microcompact_boundary"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"system"}, types(t, result))
@@ -328,8 +328,8 @@ func TestConsolidateNotificationThread_CompactionSupersedes_ContextCleared(t *te
 
 	t.Run("context_cleared after compact_boundary drops compact_boundary", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "system", "subtype": "compact_boundary"}),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "compact_boundary"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"context_cleared"}, types(t, result))
@@ -337,8 +337,8 @@ func TestConsolidateNotificationThread_CompactionSupersedes_ContextCleared(t *te
 
 	t.Run("context_cleared after microcompact_boundary drops microcompact_boundary", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "system", "subtype": "microcompact_boundary"}),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "microcompact_boundary"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"context_cleared"}, types(t, result))
@@ -347,8 +347,8 @@ func TestConsolidateNotificationThread_CompactionSupersedes_ContextCleared(t *te
 	t.Run("settings_changed preserved when compaction supersedes context_cleared", func(t *testing.T) {
 		msgs := []json.RawMessage{
 			raw(t, settingsChanged("A", "B")),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
-			raw(t, map[string]interface{}{"type": "system", "subtype": "compact_boundary"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "system", "subtype": "compact_boundary"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"settings_changed", "system"}, types(t, result))
@@ -363,7 +363,7 @@ func TestConsolidateNotificationThread_CompactingDroppedByBoundary(t *testing.T)
 	// draws the no-display card (decision 22).
 	t.Run("an old compacting row stays for the no-display card", func(t *testing.T) {
 		msgs := []json.RawMessage{
-			raw(t, map[string]interface{}{"type": "compacting"}),
+			raw(t, map[string]any{"type": "compacting"}),
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, msgs)
 		assert.Equal(t, []string{"compacting"}, types(t, result))
@@ -389,7 +389,7 @@ func TestConsolidateNotificationThread_CodexMcpStartupStatus(t *testing.T) {
 		require.Len(t, result, 1)
 		m := parseRaw(t, result[0])
 		assert.Equal(t, "mcpServer/startupStatus/updated", m["method"])
-		params := m["params"].(map[string]interface{})
+		params := m["params"].(map[string]any)
 		assert.Equal(t, "codex_apps", params["name"])
 		assert.Equal(t, "ready", params["status"])
 	})
@@ -401,7 +401,7 @@ func TestConsolidateNotificationThread_CodexMcpStartupStatus(t *testing.T) {
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, msgs)
 		require.Len(t, result, 1)
-		params := parseRaw(t, result[0])["params"].(map[string]interface{})
+		params := parseRaw(t, result[0])["params"].(map[string]any)
 		assert.Equal(t, "failed", params["status"])
 		assert.Equal(t, "boom", params["error"])
 	})
@@ -413,14 +413,14 @@ func TestConsolidateNotificationThread_CodexMcpStartupStatus(t *testing.T) {
 		}
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, msgs)
 		require.Len(t, result, 1)
-		params := parseRaw(t, result[0])["params"].(map[string]interface{})
+		params := parseRaw(t, result[0])["params"].(map[string]any)
 		assert.Equal(t, "cancelled", params["status"])
 	})
 
 	t.Run("different servers keep separate latest entries in order", func(t *testing.T) {
 		msgs := []json.RawMessage{
 			raw(t, codexStartupStatus("codex_apps", "starting", nil)),
-			raw(t, map[string]interface{}{"type": "context_cleared"}),
+			raw(t, map[string]any{"type": "context_cleared"}),
 			raw(t, codexStartupStatus("other", "starting", nil)),
 			raw(t, codexStartupStatus("codex_apps", "ready", nil)),
 			raw(t, codexStartupStatus("other", "failed", "boom")),
@@ -428,8 +428,8 @@ func TestConsolidateNotificationThread_CodexMcpStartupStatus(t *testing.T) {
 		result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, msgs)
 		assert.Equal(t, []string{"context_cleared", "mcpServer/startupStatus/updated", "mcpServer/startupStatus/updated"}, types(t, result))
 
-		firstParams := parseRaw(t, result[1])["params"].(map[string]interface{})
-		secondParams := parseRaw(t, result[2])["params"].(map[string]interface{})
+		firstParams := parseRaw(t, result[1])["params"].(map[string]any)
+		secondParams := parseRaw(t, result[2])["params"].(map[string]any)
 		assert.Equal(t, "codex_apps", firstParams["name"])
 		assert.Equal(t, "ready", firstParams["status"])
 		assert.Equal(t, "other", secondParams["name"])
@@ -457,9 +457,9 @@ func TestConsolidateNotificationThread_PiSummarizationStatusCollapses(t *testing
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "summarization_retry_scheduled", "attempt": 1}),
-		raw(t, map[string]interface{}{"type": "summarization_retry_scheduled", "attempt": 2}),
-		raw(t, map[string]interface{}{"type": "summarization_retry_scheduled", "attempt": 3}),
+		raw(t, map[string]any{"type": "summarization_retry_scheduled", "attempt": 1}),
+		raw(t, map[string]any{"type": "summarization_retry_scheduled", "attempt": 2}),
+		raw(t, map[string]any{"type": "summarization_retry_scheduled", "attempt": 3}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, msgs)
 	require.Len(t, result, 1, "summarization_retry_scheduled collapses to the latest in-progress entry")
@@ -475,8 +475,8 @@ func TestConsolidateNotificationThread_PiCompactionEndsAllPreserved(t *testing.T
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "compaction_end", "result": map[string]interface{}{"summary": "first"}}),
-		raw(t, map[string]interface{}{"type": "compaction_end", "result": map[string]interface{}{"summary": "second"}}),
+		raw(t, map[string]any{"type": "compaction_end", "result": map[string]any{"summary": "first"}}),
+		raw(t, map[string]any{"type": "compaction_end", "result": map[string]any{"summary": "second"}}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, msgs)
 	require.Len(t, result, 2, "compaction boundary markers must each be preserved")
@@ -490,9 +490,9 @@ func TestConsolidateNotificationThread_PiAutoRetryCollapses(t *testing.T) {
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "auto_retry_start", "attempt": 1}),
-		raw(t, map[string]interface{}{"type": "auto_retry_end", "attempt": 1}),
-		raw(t, map[string]interface{}{"type": "auto_retry_start", "attempt": 2}),
+		raw(t, map[string]any{"type": "auto_retry_start", "attempt": 1}),
+		raw(t, map[string]any{"type": "auto_retry_end", "attempt": 1}),
+		raw(t, map[string]any{"type": "auto_retry_start", "attempt": 2}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, msgs)
 	require.Len(t, result, 1, "the latest auto_retry indicator is the only one kept")
@@ -506,8 +506,8 @@ func TestConsolidateNotificationThread_PiExtensionErrorsAllPreserved(t *testing.
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "extension_error", "message": "first"}),
-		raw(t, map[string]interface{}{"type": "extension_error", "message": "second"}),
+		raw(t, map[string]any{"type": "extension_error", "message": "first"}),
+		raw(t, map[string]any{"type": "extension_error", "message": "second"}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, msgs)
 	require.Len(t, result, 2, "extension errors must each persist — they are not consolidatable")
@@ -521,8 +521,8 @@ func TestConsolidateNotificationThread_PiCompactionResetsStatus(t *testing.T) {
 	t.Parallel()
 
 	msgs := []json.RawMessage{
-		raw(t, map[string]interface{}{"type": "summarization_retry_scheduled", "attempt": 1}),
-		raw(t, map[string]interface{}{"type": "compaction_end", "result": map[string]interface{}{"summary": "done"}}),
+		raw(t, map[string]any{"type": "summarization_retry_scheduled", "attempt": 1}),
+		raw(t, map[string]any{"type": "compaction_end", "result": map[string]any{"summary": "done"}}),
 	}
 	result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, msgs)
 	require.Len(t, result, 1, "the boundary clears the trailing in-progress status")
@@ -534,15 +534,15 @@ func TestConsolidateNotificationThread_PiUnsuccessfulCompactionReplacesStatus(t 
 
 	for _, tc := range []struct {
 		name string
-		end  map[string]interface{}
+		end  map[string]any
 	}{
-		{name: "failed", end: map[string]interface{}{"type": "compaction_end", "errorMessage": "Nothing to compact"}},
-		{name: "aborted", end: map[string]interface{}{"type": "compaction_end", "aborted": true}},
+		{name: "failed", end: map[string]any{"type": "compaction_end", "errorMessage": "Nothing to compact"}},
+		{name: "aborted", end: map[string]any{"type": "compaction_end", "aborted": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			msgs := []json.RawMessage{
-				raw(t, map[string]interface{}{"type": "summarization_retry_scheduled", "attempt": 1}),
+				raw(t, map[string]any{"type": "summarization_retry_scheduled", "attempt": 1}),
 				raw(t, tc.end),
 			}
 			result := consolidateForProvider(leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, msgs)

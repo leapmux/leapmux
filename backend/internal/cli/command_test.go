@@ -371,9 +371,7 @@ func TestCommandMeta_CleanupAndConcurrentAccess(t *testing.T) {
 	// Concurrent edits, reads, and cleanups must be data-race free.
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			local := &cobra.Command{Use: "worker"}
 			wp := weak.Make(local)
 			for range 25 {
@@ -383,7 +381,7 @@ func TestCommandMeta_CleanupAndConcurrentAccess(t *testing.T) {
 				_ = IsLocalOnly(local)
 				cleanupCommandMeta(wp)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

@@ -68,10 +68,10 @@ func (svc *Service) prepareApprovedPlanContext(item inputqueue.DispatchItem, inp
 	input.source.ExecutionSessionID = sessionID
 	if !restarted {
 		svc.Output.ResetSpanTracker(item.AgentID)
-		svc.Output.PersistLeapMuxNotification(item.AgentID, current.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(item.AgentID, current.AgentProvider, map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypeContextCleared,
 		})
-		svc.Output.PersistLeapMuxNotification(item.AgentID, current.AgentProvider, map[string]interface{}{
+		svc.Output.PersistLeapMuxNotification(item.AgentID, current.AgentProvider, map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypePlanExecution, contracts.NotificationFieldPlanFilePath: current.PlanFilePath,
 		})
 	}

@@ -58,8 +58,7 @@ func windowsCallFailure(err error) error {
 }
 
 func credentialErrorCode(err error) uint32 {
-	var native syscall.Errno
-	if errors.As(err, &native) {
+	if native, ok := errors.AsType[syscall.Errno](err); ok {
 		return uint32(native)
 	}
 	var coded interface{ ErrorCode() uintptr }

@@ -25,9 +25,9 @@ func newCodexControlAgent(t *testing.T) (*Agent, *agenttest.ControlSink, *agentt
 	sink := &agenttest.ControlSink{}
 	stdin := &agenttest.Stdin{}
 	a := &Agent{
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID: "agent", Stdin: agenttest.NopStdin(stdin),
-		})},
+		}),
 		sink:              agent.NewProviderServices(sink),
 		threadID:          "main-thread",
 		permissionMode:    DefaultPermissionMode,
@@ -51,7 +51,7 @@ func stdinResponse(t *testing.T, stdin *agenttest.Stdin, id string) json.RawMess
 	t.Helper()
 	var result json.RawMessage
 	require.Eventually(t, func() bool {
-		for _, line := range strings.Split(stdin.String(), "\n") {
+		for line := range strings.SplitSeq(stdin.String(), "\n") {
 			var frame struct {
 				ID     json.RawMessage `json:"id"`
 				Result json.RawMessage `json:"result"`
@@ -75,7 +75,7 @@ func stdinHasResponse(t *testing.T, a *Agent, stdin *agenttest.Stdin, id string)
 	// writer has delivered whatever came before it.
 	a.SendResponseDetached(json.RawMessage(`"marker"`), map[string]any{}, "test marker")
 	stdinResponse(t, stdin, `"marker"`)
-	for _, line := range strings.Split(stdin.String(), "\n") {
+	for line := range strings.SplitSeq(stdin.String(), "\n") {
 		var frame struct {
 			ID     json.RawMessage `json:"id"`
 			Method *string         `json:"method"`
@@ -446,7 +446,7 @@ func TestCodexStandingApprovalDuringPublication(t *testing.T) {
 	assert.JSONEq(t, `{"decision":"accept"}`, string(stdinResponse(t, stdin, "7")))
 	assert.False(t, stdinHasResponse(t, a, stdin, "8"))
 	answers := 0
-	for _, line := range strings.Split(stdin.String(), "\n") {
+	for line := range strings.SplitSeq(stdin.String(), "\n") {
 		if strings.Contains(line, `"id":7`) {
 			answers++
 		}
@@ -655,7 +655,7 @@ func TestCodexPublishAsyncQuestionsKeepsTheOptionsCodexShows(t *testing.T) {
 	t.Parallel()
 
 	options := []string{"", "   ", strings.Repeat("x", 600)}
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		options = append(options, fmt.Sprintf("opt-%02d", i))
 	}
 	encoded, err := json.Marshal(options)
@@ -669,7 +669,7 @@ func TestCodexPublishAsyncQuestionsKeepsTheOptionsCodexShows(t *testing.T) {
 	input, _ := decodePublishedAsyncQuestion(t, records[0])
 	assert.Equal(t, "Pick one.", input.Title)
 	var expected []string
-	for i := 0; i < 32; i++ {
+	for i := range 32 {
 		expected = append(expected, fmt.Sprintf("opt-%02d", i))
 	}
 	assert.Equal(t, expected, input.Options, "the blank and long entries drop, and the first 32 stay in order")

@@ -462,16 +462,14 @@ func TestPrivateEventsBus_AckedClientSeqNeverLeadsStateUpdate(t *testing.T) {
 		})
 
 		var cmdWG sync.WaitGroup
-		cmdWG.Add(1)
-		go func() {
-			defer cmdWG.Done()
+		cmdWG.Go(func() {
 			// Cap concurrent non-sheddable commands strictly below the 256-slot
 			// command ring so CPU contention cannot trigger errPrivateEventOverflow.
 			for range totalSeqs {
 				bus.PublishAgentTurnEnd(owner, "agent-bg")
 				runtime.Gosched()
 			}
-		}()
+		})
 
 		for seq := uint64(1); seq <= totalSeqs; seq++ {
 			bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{
@@ -629,25 +627,20 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 	const goroutines = 24
 	bus := NewPrivateEventsBus()
 	owner := userid.MustNew("user-1")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 
 	for range goroutines {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			_ = bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{}, nil, func(context.Context, *leapmuxv1.WorkerPrivateEvent) error { return nil })
-		}()
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		})
+		wg.Go(func() {
 			<-start
 			bus.PublishAgentState(owner, &leapmuxv1.AgentStateLevel{AgentId: "a1", Title: "T"}, "c1", 1)
-		}()
+		})
 	}
 	wg.Add(2)
 	for range 2 {
@@ -699,8 +692,7 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	<-done
 	assert.False(t, bus.HasSubscribers(alice), "canceled subscriber removes owner entry")
 
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
+	ctx2 := t.Context()
 	ready2 := make(chan struct{})
 	done2 := make(chan struct{})
 	go func() {

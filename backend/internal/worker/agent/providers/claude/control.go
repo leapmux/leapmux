@@ -128,8 +128,8 @@ var errControlTimeout = errors.New("timeout waiting for agent to respond")
 // builtInAutoFlagSettings) or a pinned level. Every effortLevel reaches the CLI
 // through this one function, so no caller can change the effort and leave the
 // record stale. A failed request leaves the record unchanged.
-func (a *Agent) sendApplyFlagSettings(ctx context.Context, flagSettings map[string]interface{}, timeout time.Duration) error {
-	body, _ := json.Marshal(map[string]interface{}{
+func (a *Agent) sendApplyFlagSettings(ctx context.Context, flagSettings map[string]any, timeout time.Duration) error {
+	body, _ := json.Marshal(map[string]any{
 		"subtype":  "apply_flag_settings",
 		"settings": flagSettings,
 	})
@@ -153,7 +153,7 @@ func (a *Agent) sendApplyFlagSettings(ctx context.Context, flagSettings map[stri
 // reads an ABSENT max_thinking_tokens as "keep the current configuration", so
 // omitting it would turn the "on" request into a no-op.
 func (a *Agent) sendSetMaxThinkingTokens(ctx context.Context, tokens *int, timeout time.Duration) error {
-	body, err := json.Marshal(map[string]interface{}{
+	body, err := json.Marshal(map[string]any{
 		"subtype":             "set_max_thinking_tokens",
 		"max_thinking_tokens": tokens,
 	})

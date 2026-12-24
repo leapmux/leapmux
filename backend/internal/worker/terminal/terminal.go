@@ -1219,8 +1219,7 @@ func (t *Terminal) readOutput() {
 func (t *Terminal) waitForExit() {
 	err := t.owner.Wait()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			t.exitCode = exitErr.ExitCode()
 		} else {
 			t.exitCode = -1

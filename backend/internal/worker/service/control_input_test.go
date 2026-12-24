@@ -91,16 +91,12 @@ func storeAnsweredQuestion(t *testing.T, svc *Service) (inputqueue.DispatchItem,
 	}))
 	row, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
-	item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      "answer-input",
-				AgentID: "agent-1",
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
-			},
-		},
-		Text: "Red",
-	}}
+	item := inputqueue.DispatchItem{
+		ID:      "answer-input",
+		AgentID: "agent-1",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+		Text:    "Red",
+	}
 	return item, row, payload
 }
 
@@ -129,16 +125,12 @@ func TestResolveControlInputRefusesAnAnswerWithNoQuestion(t *testing.T) {
 	createClaimTestAgent(t, svc, "agent-1")
 	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 	require.NoError(t, err)
-	item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      "answer-input",
-				AgentID: "agent-1",
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
-			},
-		},
-		Text: "Red",
-	}}
+	item := inputqueue.DispatchItem{
+		ID:      "answer-input",
+		AgentID: "agent-1",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+		Text:    "Red",
+	}
 
 	_, err = svc.resolveControlInput(item, row)
 
@@ -256,10 +248,10 @@ func TestQuestionSteeringRequiresItsSessionCapabilityOnlyForAnswers(t *testing.T
 			}))
 			recorder := &recordingQuestionAgent{}
 			svc.Agents.PutAgentForTest("agent-1", ordinaryInputSteerer{Agent: recorder, recorder: recorder})
-			item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-				ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: "input-1", AgentID: "agent-1", Kind: kind}},
-				Text:         "Red",
-			}}
+			item := inputqueue.DispatchItem{
+				ID: "input-1", AgentID: "agent-1", Kind: kind,
+				Text: "Red",
+			}
 			_, err := (&agentInputQueueAdapter{svc: svc}).Steer(item)
 			steered, sent := recorder.deliveries()
 			assert.Empty(t, sent)
@@ -370,12 +362,10 @@ func TestControlLinkedInputPropagatesNativeReceipt(t *testing.T) {
 		})
 	}
 
-	steerResult, err := adapter.Steer(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{
-			ID: "input-question", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
-		}},
+	steerResult, err := adapter.Steer(inputqueue.DispatchItem{
+		ID: "input-question", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
 		Text: "Red",
-	}})
+	})
 	require.NoError(t, err)
 	assert.Equal(t, wantSteer, steerResult.NativeReceipt)
 }
@@ -389,12 +379,10 @@ func TestCompactContextFallbackPropagatesNativeReceipt(t *testing.T) {
 	recorder := &receiptQuestionAgent{sendReceipt: wantSend}
 	svc.Agents.PutAgentForTest("agent-1", recorder)
 
-	result, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{
-			ID: "compact-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT,
-		}},
+	result, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{
+		ID: "compact-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT,
 		Text: "/compact",
-	}})
+	})
 	require.NoError(t, err)
 	assert.Equal(t, wantSend, result.NativeReceipt)
 	_, sent := recorder.deliveries()

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -121,9 +122,7 @@ func zcodeMissingToolInput(payload zcodeToolUpdated, input json.RawMessage) map[
 func zcodeToolInputSupplement(payload zcodeToolUpdated, inputs ...json.RawMessage) ([]byte, error) {
 	missing := make(map[string]json.RawMessage)
 	for _, input := range inputs {
-		for key, value := range zcodeMissingToolInput(payload, input) {
-			missing[key] = value
-		}
+		maps.Copy(missing, zcodeMissingToolInput(payload, input))
 	}
 	if len(missing) == 0 {
 		return nil, nil
@@ -157,9 +156,7 @@ func zcodeResolveToolInput(original zcodeEventEnvelope, content agent.MessageCon
 	if !zcodeInputIsAbsent(request.Input) && json.Unmarshal(request.Input, &input) != nil {
 		return content.Original
 	}
-	for key, value := range input {
-		missing[key] = value
-	}
+	maps.Copy(missing, input)
 	encodedInput, err := json.Marshal(missing)
 	if err != nil {
 		return content.Original

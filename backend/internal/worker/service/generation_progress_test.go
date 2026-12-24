@@ -19,8 +19,8 @@ import (
 func TestGenerationProgressPublisherCoalescesGrowthAndClearsImmediately(t *testing.T) {
 	t.Parallel()
 
-	updates := make(chan map[string]interface{}, 2)
-	publisher := newTestProgressPublisher(t, func(info map[string]interface{}) {
+	updates := make(chan map[string]any, 2)
+	publisher := newTestProgressPublisher(t, func(info map[string]any) {
 		updates <- info
 	}, func() string { return "session" })
 	t.Cleanup(publisher.close)
@@ -47,7 +47,7 @@ func TestGenerationProgressPublisherCoalescesGrowthAndClearsImmediately(t *testi
 func TestGenerationProgressPublisherReplaysOnlyActiveValues(t *testing.T) {
 	t.Parallel()
 
-	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return "session" })
+	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session" })
 	t.Cleanup(publisher.close)
 	publisher.report(agent.OutputTotalProgress("tool", 2048, true))
 
@@ -69,7 +69,7 @@ func TestGenerationProgressPublisherSerializesAResetAfterAPendingSend(t *testing
 	var positiveOnce sync.Once
 	var zeroOnce sync.Once
 	updates := make(chan int64, 2)
-	publisher := newTestProgressPublisher(t, func(info map[string]interface{}) {
+	publisher := newTestProgressPublisher(t, func(info map[string]any) {
 		raw, ok := info[contracts.SessionInfoKeyThinkingTokens]
 		if !ok {
 			return
@@ -189,7 +189,7 @@ func TestGenerationProgressPublisherKeepsTailQueueSnapshotsSeparateFromLaterRepo
 		text    string
 		clipped bool
 	}{{"session-a", "original tail", false}, {"session-b", "replacement tail", true}} {
-		tail := queue[index].info[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+		tail := queue[index].info[contracts.SessionInfoKeyRunningTool].(map[string]any)
 		assert.Equal(t, "call", tail[contracts.RunningToolFieldSpanId])
 		assert.Equal(t, expected.session, tail[contracts.RunningToolFieldAgentSessionId])
 		assert.Equal(t, expected.text, tail[contracts.RunningToolFieldOutputTail])
@@ -226,7 +226,7 @@ func TestGenerationProgressPublisherKeepsTailQueueSnapshotsSeparateFromLaterRepo
 func TestGenerationProgressPublisherIgnoresReportsAfterClose(t *testing.T) {
 	t.Parallel()
 
-	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {
+	publisher := newTestProgressPublisher(t, func(map[string]any) {
 		t.Fatal("a closed publisher must not send")
 	}, func() string { return "session" })
 	publisher.close()
@@ -244,8 +244,8 @@ func TestGenerationProgressPublisherIgnoresReportsAfterClose(t *testing.T) {
 func TestGenerationProgressPublisherBroadcastsOneOutputTailPerSpan(t *testing.T) {
 	t.Parallel()
 
-	updates := make(chan map[string]interface{}, 4)
-	publisher := newTestProgressPublisher(t, func(info map[string]interface{}) {
+	updates := make(chan map[string]any, 4)
+	publisher := newTestProgressPublisher(t, func(info map[string]any) {
 		updates <- info
 	}, func() string { return "session-1" })
 	publisher.tailInterval = time.Millisecond
@@ -255,11 +255,11 @@ func TestGenerationProgressPublisherBroadcastsOneOutputTailPerSpan(t *testing.T)
 	publisher.report(agent.OutputTailProgress("call-a", "first\nsecond", false))
 	publisher.report(agent.OutputTailProgress("call-b", "other", true))
 
-	tails := map[string]map[string]interface{}{}
+	tails := map[string]map[string]any{}
 	for len(tails) < 2 {
 		select {
 		case info := <-updates:
-			running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+			running, ok := info[contracts.SessionInfoKeyRunningTool].(map[string]any)
 			require.True(t, ok, "the tail rides the running_tool key")
 			tails[running[contracts.RunningToolFieldSpanId].(string)] = running
 		case <-time.After(time.Second):
@@ -284,7 +284,7 @@ func TestGenerationProgressPublisherBroadcastsOneOutputTailPerSpan(t *testing.T)
 func TestGenerationProgressPublisherForgetsATailWhenItsCallEnds(t *testing.T) {
 	t.Parallel()
 
-	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return "session-1" })
+	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session-1" })
 	t.Cleanup(publisher.close)
 
 	publisher.report(agent.OutputTailProgress("call-a", "partial", false))
@@ -323,7 +323,7 @@ func TestGenerationProgressPublisherKeepsATailAcrossEveryOperationThatDoesNotEnd
 		// A tail for a DIFFERENT call ends nothing at all.
 		agent.OutputTailProgress("call-b", "other", false),
 	} {
-		publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return "session-1" })
+		publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session-1" })
 		publisher.report(agent.OutputTailProgress("call-a", "partial", false))
 		publisher.report(update)
 		publisher.mu.Lock()
@@ -362,7 +362,7 @@ func requirePublisherTailCount(t require.TestingT, publisher *generationProgress
 
 func TestPublisherTailAssertionReleasesItsLockOnFailure(t *testing.T) {
 	t.Parallel()
-	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return "session" })
+	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session" })
 	recorder := &fatalAssertionRecorder{}
 	done := make(chan struct{})
 	returned := false
@@ -384,7 +384,7 @@ func TestGenerationProgressTailSnapshotsSortedAndClosedSafe(t *testing.T) {
 	t.Parallel()
 
 	currentSession := "s2"
-	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return currentSession })
+	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return currentSession })
 	t.Cleanup(publisher.close)
 
 	publisher.report(agent.OutputTailProgress("b", "tail-s2-b", true))
@@ -413,8 +413,8 @@ func TestGenerationProgressTailSnapshotsSortedAndClosedSafe(t *testing.T) {
 func TestGenerationProgressResetEmitsRunningToolNull(t *testing.T) {
 	t.Parallel()
 
-	updates := make(chan map[string]interface{}, 8)
-	publisher := newTestProgressPublisher(t, func(info map[string]interface{}) {
+	updates := make(chan map[string]any, 8)
+	publisher := newTestProgressPublisher(t, func(info map[string]any) {
 		updates <- info
 	}, func() string { return "session-1" })
 	t.Cleanup(publisher.close)

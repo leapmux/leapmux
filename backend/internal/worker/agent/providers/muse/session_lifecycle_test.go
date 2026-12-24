@@ -285,7 +285,7 @@ func TestMuseClearContextEndsTheOldLiveCompaction(t *testing.T) {
 	}})
 	_, err := a.ClearContext()
 	require.NoError(t, err)
-	assert.Equal(t, map[string]interface{}{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
+	assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
 	assert.Empty(t, a.sessions["session"].compactionLive)
 }
 

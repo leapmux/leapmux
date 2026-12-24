@@ -586,8 +586,7 @@ func (r queueRemoveBatchResult) QuietLines() []string { return r.InputIDs }
 // any earlier target is deleted.
 func (q agentQueue) deleteInputsBackToFront(targets []*leapmuxv1.QueuedAgentInput) error {
 	removed := 0
-	for i := len(targets) - 1; i >= 0; i-- {
-		item := targets[i]
+	for _, item := range slices.Backward(targets) {
 		if err := q.call(leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure,
 			&leapmuxv1.DeleteQueuedAgentInputRequest{AgentId: q.agent.ID, InputId: item.GetId()}, nil); err != nil {
 			if removed == 0 {

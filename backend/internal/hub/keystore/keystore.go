@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -117,7 +117,7 @@ func sortedVersions(keys map[uint32][keySize]byte) []uint32 {
 	for v := range keys {
 		vers = append(vers, v)
 	}
-	sort.Slice(vers, func(i, j int) bool { return vers[i] < vers[j] })
+	slices.Sort(vers)
 	return vers
 }
 

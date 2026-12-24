@@ -701,7 +701,7 @@ func TestReviewedRemovalRejectsChangedIdentityAuthorityAndLateReferences(t *test
 			case "assume unchanged", "skip worktree":
 				tracked, err := gitutil.Output(ctx, path, "ls-files")
 				require.NoError(t, err)
-				file := strings.SplitN(tracked, "\n", 2)[0]
+				file, _, _ := strings.Cut(tracked, "\n")
 				require.NotEmpty(t, file)
 				flag := "--assume-unchanged"
 				if scenario == "skip worktree" {

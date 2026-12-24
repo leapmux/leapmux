@@ -378,7 +378,7 @@ func TestRecordingAUsersFrameStopsAndEvictsAnAgentsRecordingInProgress(t *testin
 	_, userNew := q.recording("tab-user-new", userActor, 0, false)
 	require.Equal(t, 2, holdCount(q.m))
 
-	for seed := byte(0); seed < 3; seed++ {
+	for seed := range byte(3) {
 		q.r.append(userNew, frameOf(300, seed))
 	}
 	assert.True(t, isRunning(q.r, userNew), "the user's recording goes on")
@@ -621,7 +621,7 @@ func TestRecordingReadStopsBefore8MiB(t *testing.T) {
 	<-f.m.sweepDone
 	s := f.session("tab-big", "")
 	rec := startRecording(t, f, s, userActor)
-	for seed := byte(0); seed < 4; seed++ {
+	for seed := range byte(4) {
 		f.m.recorder.append(rec, frameOf(3<<20, seed))
 	}
 	resp, err := readFrames(t, s, rec.id, 0, 0)

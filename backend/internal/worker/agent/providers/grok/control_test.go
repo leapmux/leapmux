@@ -523,7 +523,7 @@ func TestGrokPendingInteractionSetsThePermissionCheck(t *testing.T) {
 
 	running, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "the pending check reaches the running tool")
-	fields, ok := running.(map[string]interface{})
+	fields, ok := running.(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "call_2", fields[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, true, fields[contracts.RunningToolFieldPermissionCheck], "the badge states a check in progress")
@@ -535,7 +535,7 @@ func TestGrokPendingInteractionSetsThePermissionCheck(t *testing.T) {
 	}))
 	running, ok = sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok)
-	fields, ok = running.(map[string]interface{})
+	fields, ok = running.(map[string]any)
 	require.True(t, ok)
 	assert.Nil(t, fields[contracts.RunningToolFieldPermissionCheck], "the request clears the check")
 }
@@ -576,7 +576,7 @@ func TestGrokInteractionResolvedClearsTheCheck(t *testing.T) {
 	}))
 	running, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok)
-	fields, ok := running.(map[string]interface{})
+	fields, ok := running.(map[string]any)
 	require.True(t, ok)
 	assert.Nil(t, fields[contracts.RunningToolFieldPermissionCheck])
 }
@@ -591,7 +591,7 @@ func TestGrokFinalToolUpdateClearsTheCheck(t *testing.T) {
 	a.HooksForTest().ToolOutputComplete(grokTestSession, "call_2")
 	running, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok)
-	fields, ok := running.(map[string]interface{})
+	fields, ok := running.(map[string]any)
 	require.True(t, ok)
 	assert.Nil(t, fields[contracts.RunningToolFieldPermissionCheck])
 }
@@ -618,7 +618,7 @@ func TestGrokChildToolCompletionPreservesTheParentCheck(t *testing.T) {
 	}))
 	running, ok := parent.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok)
-	fields, ok := running.(map[string]interface{})
+	fields, ok := running.(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, fields[contracts.RunningToolFieldPermissionCheck])
 }
@@ -646,7 +646,7 @@ func TestGrokTurnEndClearsTheChecksOnlyWhenStopped(t *testing.T) {
 			a.HooksForTest().PromptEnded(acp.PromptOutcome{Err: tc.err, Stopped: tc.stopped})
 			running, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 			require.True(t, ok)
-			fields, ok := running.(map[string]interface{})
+			fields, ok := running.(map[string]any)
 			require.True(t, ok)
 			if tc.wantClear {
 				assert.Nil(t, fields[contracts.RunningToolFieldPermissionCheck])

@@ -472,9 +472,7 @@ func (svc *Service) startCreationCancellation(row db.TabCreation) (*creationCanc
 		}
 		flight = &creationCancellationFlight{done: make(chan struct{})}
 		c.cancellations[key] = flight
-		c.workers.Add(1)
-		go func() {
-			defer c.workers.Done()
+		c.workers.Go(func() {
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					slog.Error("tab cancellation panicked", "tab_id", row.TabID, "panic", recovered)
@@ -495,7 +493,7 @@ func (svc *Service) startCreationCancellation(row db.TabCreation) (*creationCanc
 					return
 				}
 			}
-		}()
+		})
 	}
 	c.mu.Unlock()
 	return flight, nil

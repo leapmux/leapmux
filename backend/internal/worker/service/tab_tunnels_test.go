@@ -347,16 +347,14 @@ func TestTabTunnelStore_ConcurrentOpenAndEnd(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			id, _ := openTabTunnel(t, store, tabTunnelOwner, "churn")
 			_, _ = store.Lookup("churn", id)
 			_ = store.Sessions(tabTunnelOwner)
 			_ = store.snapshotFor(tabTunnelOwner)
 			store.Stop(tabTunnelOwner, id)
 			store.End(id)
-		}()
+		})
 	}
 	wg.Wait()
 

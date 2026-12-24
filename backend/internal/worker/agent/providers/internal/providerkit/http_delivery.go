@@ -13,8 +13,7 @@ func ClassifyHTTPDeliveryError(operation string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var status *HTTPStatusError
-	if errors.As(err, &status) {
+	if _, ok := errors.AsType[*HTTPStatusError](err); ok {
 		return fmt.Errorf("%s: %w", operation, err)
 	}
 	return fmt.Errorf("%w: provider did not confirm delivery for %s: %w", agent.ErrDeliveryUncertain, operation, err)

@@ -261,7 +261,7 @@ func (p pathList) editPath(env []string, remove, prepend string) []string {
 	}
 	name, value, _ := strings.Cut(env[last], "=")
 	var kept []string
-	for _, entry := range strings.Split(value, p.separator) {
+	for entry := range strings.SplitSeq(value, p.separator) {
 		if (remove != "" && p.samePathEntry(entry, remove)) || (prepend != "" && p.samePathEntry(entry, prepend)) {
 			continue
 		}

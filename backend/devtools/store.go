@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,8 +35,8 @@ func ensurePrivateDir(dir string) error {
 		}
 		cur = parent
 	}
-	for i := len(missing) - 1; i >= 0; i-- {
-		if err := useronly.Mkdir(missing[i]); err != nil && !errors.Is(err, os.ErrExist) {
+	for _, m := range slices.Backward(missing) {
+		if err := useronly.Mkdir(m); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 	}

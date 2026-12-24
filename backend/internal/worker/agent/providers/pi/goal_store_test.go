@@ -200,7 +200,7 @@ func BenchmarkReadPiGoalSession(b *testing.B) {
 	path := filepath.Join(directory, "session.jsonl")
 	var content strings.Builder
 	content.WriteString(`{"type":"session","id":"session","version":3}` + "\n")
-	for i := 0; i < 10000; i++ {
+	for i := range 10000 {
 		fmt.Fprintf(&content, "{\"type\":\"message\",\"id\":\"%d\",\"parentId\":\"%d\",\"message\":{\"content\":\"%s\"}}\n", i, i-1, strings.Repeat("x", 1000))
 	}
 	require.NoError(b, os.WriteFile(path, []byte(content.String()), 0o600))

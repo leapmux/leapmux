@@ -35,7 +35,7 @@ import (
 //
 // Returns nil when launch and the dynamic resolution already agree (the common case)
 // or when the model is unknown to both catalogs (nothing to reconcile against).
-func (r effortResolver) reconcileStartupFlags(model, effort string) map[string]interface{} {
+func (r effortResolver) reconcileStartupFlags(model, effort string) map[string]any {
 	plan := newEffortResolver(claudeCodeAvailableModels).planLaunch(model, effort)
 	if plan.omitted {
 		return r.reconcileOmittedLaunch(model, effort)
@@ -66,7 +66,7 @@ func (r effortResolver) reconcileStartupFlags(model, effort string) map[string]i
 // already matches skipLevel). Shared by reconcileStartupFlags, reconcileOmittedLaunch,
 // and pinFlagSettings so the three can't drift on the ultracode-combo and
 // auto-passthrough rules.
-func (r effortResolver) reconciledEffortFlags(model, effort, skipLevel string) map[string]interface{} {
+func (r effortResolver) reconciledEffortFlags(model, effort, skipLevel string) map[string]any {
 	if r.launchRunsUltracode(model, effort) {
 		return ultracodeFlagSettings()
 	}
@@ -74,7 +74,7 @@ func (r effortResolver) reconciledEffortFlags(model, effort, skipLevel string) m
 	if target == "" || target == agent.EffortAuto || target == skipLevel {
 		return nil
 	}
-	fs := map[string]interface{}{"effortLevel": target}
+	fs := map[string]any{"effortLevel": target}
 	if skipLevel != "" {
 		fs["ultracode"] = false
 	}
@@ -97,7 +97,7 @@ func (r effortResolver) reconciledEffortFlags(model, effort, skipLevel string) m
 //     a model effort-less in the static catalog but effort-bearing in the dynamic
 //     one), apply the dynamic-resolved effort so the live selector and the running
 //     session agree instead of silently running the CLI default.
-func (r effortResolver) reconcileOmittedLaunch(model, effort string) map[string]interface{} {
+func (r effortResolver) reconcileOmittedLaunch(model, effort string) map[string]any {
 	if effort == agent.EffortAuto {
 		return builtInAutoFlagSettings()
 	}
@@ -138,7 +138,7 @@ func (r effortResolver) reconcileOmittedLaunch(model, effort string) map[string]
 // one, because updateFlagSettings then has no delta to send. A choice that the session does
 // not pin yet is the case that needs it: a launch on the account-default model states no
 // --effort (see buildModelEffortArgs).
-func (r effortResolver) pinFlagSettings(model, effort string) map[string]interface{} {
+func (r effortResolver) pinFlagSettings(model, effort string) map[string]any {
 	if r.launchOmitsEffort(model, effort) {
 		return nil
 	}
@@ -152,8 +152,8 @@ func (r effortResolver) pinFlagSettings(model, effort string) map[string]interfa
 // and the live path (claudeEffortFlagSettings) so the wire encoding -- in
 // particular the "xhigh base" -- is defined in exactly one place. Returns a
 // fresh map each call so callers can mutate it freely.
-func ultracodeFlagSettings() map[string]interface{} {
-	return map[string]interface{}{"effortLevel": agent.EffortXHigh, "ultracode": true}
+func ultracodeFlagSettings() map[string]any {
+	return map[string]any{"effortLevel": agent.EffortXHigh, "ultracode": true}
 }
 
 // builtInAutoFlagSettings is the apply_flag_settings payload that selects the CLI's
@@ -171,8 +171,8 @@ func ultracodeFlagSettings() map[string]interface{} {
 // automatic one, but get_settings reports that effort as the concrete level that it
 // resolves to. sendApplyFlagSettings therefore records the request, and
 // refreshSettingsFromAgent keeps EffortAuto from the record.
-func builtInAutoFlagSettings() map[string]interface{} {
-	return map[string]interface{}{"effortLevel": nil, "ultracode": false}
+func builtInAutoFlagSettings() map[string]any {
+	return map[string]any{"effortLevel": nil, "ultracode": false}
 }
 
 // heldEffort is the effort of a running session that a live change starts from (see
@@ -199,7 +199,7 @@ type heldEffort struct {
 // ultracode:false} (see builtInAutoFlagSettings). A level for a session that runs
 // ultracode also sends an explicit ultracode:false, so the boolean is cleared. That
 // includes an ultracode that the settings files give an effort that nobody chose.
-func claudeEffortFlagSettings(newEffort string, held heldEffort) map[string]interface{} {
+func claudeEffortFlagSettings(newEffort string, held heldEffort) map[string]any {
 	if newEffort == "" || newEffort == held.chosen {
 		return nil
 	}
@@ -209,7 +209,7 @@ func claudeEffortFlagSettings(newEffort string, held heldEffort) map[string]inte
 	if newEffort == EffortUltracode {
 		return ultracodeFlagSettings()
 	}
-	fs := map[string]interface{}{"effortLevel": newEffort}
+	fs := map[string]any{"effortLevel": newEffort}
 	if held.running == EffortUltracode {
 		fs["ultracode"] = false // explicitly clear when leaving ultracode
 	}
@@ -253,7 +253,7 @@ func claudeEffortFlagSettings(newEffort string, held heldEffort) map[string]inte
 // this method has no delta to send. The worker clears a chosen effort that the new model
 // does not offer (D1), so the request carries no effort, and the model-only branch above
 // then takes back a chosen ultracode. UpdateSettings ends that choice too.
-func (r effortResolver) updateFlagSettings(targetModel, newEffort string, held heldEffort) map[string]interface{} {
+func (r effortResolver) updateFlagSettings(targetModel, newEffort string, held heldEffort) map[string]any {
 	if targetModel == agent.DefaultModelSentinel {
 		// A session stuck on the unresolved account-default sentinel (the degraded path
 		// where get_settings never echoed a concrete applied.model) has no concrete model
@@ -280,7 +280,7 @@ func (r effortResolver) updateFlagSettings(targetModel, newEffort string, held h
 	_, known := r.definedEfforts(targetModel)
 	if known && r.unsupportedUltracode(held.chosen, targetModel) {
 		if fs == nil {
-			fs = map[string]interface{}{}
+			fs = map[string]any{}
 		}
 		fs["ultracode"] = false
 		if _, ok := fs["effortLevel"]; !ok {
@@ -415,9 +415,9 @@ var claudeEffortLevels = []claudeEffortLevel{
 // claudeDefaultEffort's fallback (which takes the strongest entry's level).
 func recognizedClaudeEffortLevels(supported map[string]bool) []claudeEffortLevel {
 	out := make([]claudeEffortLevel, 0, len(claudeEffortLevels))
-	for i := len(claudeEffortLevels) - 1; i >= 0; i-- {
-		if supported[claudeEffortLevels[i].level] {
-			out = append(out, claudeEffortLevels[i])
+	for _, claudeEffortLevel := range slices.Backward(claudeEffortLevels) {
+		if supported[claudeEffortLevel.level] {
+			out = append(out, claudeEffortLevel)
 		}
 	}
 	return out

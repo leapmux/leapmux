@@ -744,8 +744,7 @@ func TestACPSessionRPCs_ConcurrentWithClearContext(t *testing.T) {
 
 	var wg sync.WaitGroup
 	run := func(fn func()) {
-		wg.Add(1)
-		go func() { defer wg.Done(); fn() }()
+		wg.Go(func() { ; fn() })
 	}
 	for range 8 {
 		run(func() {

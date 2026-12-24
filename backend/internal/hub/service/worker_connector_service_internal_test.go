@@ -98,8 +98,8 @@ func (e *inventoryTestEnv) seedTab(t *testing.T, owner userid.UserID, wsID, work
 func (e *inventoryTestEnv) seedReceipt(t *testing.T, tabID string) {
 	t.Helper()
 	require.NoError(t, e.st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
-		WorkerTabPublicationKey: store.WorkerTabPublicationKey{UserID: e.aliceID, WorkerID: e.workerID, TabID: tabID},
-		WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+		UserID: e.aliceID, WorkerID: e.workerID, TabID: tabID,
+		RequestHash: make([]byte, 32), ResponsePayload: []byte("published"),
 	}))
 }
 

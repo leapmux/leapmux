@@ -32,7 +32,7 @@ const runningToolTailBytes = 2048
 var generationProgressRevision atomic.Uint64
 
 type progressEmission struct {
-	info          map[string]interface{}
+	info          map[string]any
 	owner         *transcriptOwner
 	sessionScoped bool
 }
@@ -79,14 +79,14 @@ type generationProgressPublisher struct {
 	wake         chan struct{}
 	// done closes after the sole publisher goroutine returns.
 	done    chan struct{}
-	publish func(map[string]interface{})
+	publish func(map[string]any)
 	// sessionID identifies the provider session a tail belongs to. A span id is unique
 	// inside one session and not across the sessions of one agent, so the browser
 	// keys its live entry by the PAIR -- see the running_tool contract.
 	sessionID func() string
 }
 
-func newGenerationProgressPublisher(lifetimes *drain.Counter, publish func(map[string]interface{}), sessionID func() string) *generationProgressPublisher {
+func newGenerationProgressPublisher(lifetimes *drain.Counter, publish func(map[string]any), sessionID func() string) *generationProgressPublisher {
 	if lifetimes == nil {
 		panic("generation progress publisher requires its lifetime owner")
 	}
@@ -220,7 +220,7 @@ func (p *generationProgressPublisher) publishEmission(emission progressEmission)
 	}
 }
 
-func (p *generationProgressPublisher) snapshotInfo() map[string]interface{} {
+func (p *generationProgressPublisher) snapshotInfo() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || !p.seen {
@@ -231,7 +231,7 @@ func (p *generationProgressPublisher) snapshotInfo() map[string]interface{} {
 
 // tailSnapshots returns a deterministic (sessionID, spanID)-sorted copy of all
 // active running_tool tail payloads for replay on reconnect or page reload.
-func (p *generationProgressPublisher) tailSnapshots() []map[string]interface{} {
+func (p *generationProgressPublisher) tailSnapshots() []map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || len(p.tails) == 0 {
@@ -255,15 +255,15 @@ func (p *generationProgressPublisher) tailSnapshots() []map[string]interface{} {
 	slices.SortFunc(entries, func(a, b tailKey) int {
 		return cmp.Or(cmp.Compare(a.sessionID, b.sessionID), cmp.Compare(a.spanID, b.spanID))
 	})
-	snapshots := make([]map[string]interface{}, 0, len(entries))
+	snapshots := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
 		snapshots = append(snapshots, runningToolTailPayload(entry.spanID, entry.sessionID, entry.text, entry.truncated))
 	}
 	return snapshots
 }
 
-func runningToolTailPayload(spanID, sessionID, text string, truncated bool) map[string]interface{} {
-	return map[string]interface{}{
+func runningToolTailPayload(spanID, sessionID, text string, truncated bool) map[string]any {
+	return map[string]any{
 		contracts.RunningToolFieldSpanId: spanID,
 		// The session of the CAPTURE, which a flush or replay can trail by a whole
 		// interval. Reading the live session here stamped a tail from the previous
@@ -298,8 +298,8 @@ func (p *generationProgressPublisher) close() {
 	p.mu.Unlock()
 }
 
-func progressInfo(snapshot agent.ProgressSnapshot, revision uint64) map[string]interface{} {
-	info := map[string]interface{}{
+func progressInfo(snapshot agent.ProgressSnapshot, revision uint64) map[string]any {
+	info := map[string]any{
 		contracts.SessionInfoKeyThinkingTokens:             snapshot.ThinkingTokens,
 		contracts.SessionInfoKeyOutputBytes:                snapshot.OutputBytes,
 		contracts.SessionInfoKeyGenerationProgressRevision: revision,
@@ -358,7 +358,7 @@ func (p *generationProgressPublisher) dropTailsLocked(update agent.ProgressUpdat
 		}
 		p.tails = nil
 		p.tailQueue = []progressEmission{{
-			info:  map[string]interface{}{contracts.SessionInfoKeyRunningTool: nil},
+			info:  map[string]any{contracts.SessionInfoKeyRunningTool: nil},
 			owner: owner,
 		}}
 	case agent.ProgressOutputComplete, agent.ProgressOutputReset:
@@ -417,7 +417,7 @@ func (p *generationProgressPublisher) flushTails() {
 			continue
 		}
 		entry.dirty = false
-		payloads = append(payloads, progressEmission{owner: entry.owner, sessionScoped: true, info: map[string]interface{}{
+		payloads = append(payloads, progressEmission{owner: entry.owner, sessionScoped: true, info: map[string]any{
 			contracts.SessionInfoKeyRunningTool: runningToolTailPayload(spanID, entry.sessionID, entry.text, entry.truncated),
 		}})
 	}

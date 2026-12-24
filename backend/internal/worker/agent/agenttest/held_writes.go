@@ -1,6 +1,8 @@
 package agenttest
 
 import (
+	"slices"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
@@ -21,12 +23,7 @@ type HeldWrites struct {
 // a held write (HeldWrites).
 func HoldWrites(services agent.ProviderServices, hold ...string) HeldWrites {
 	return HeldWrites{ProviderServices: services, Hold: func(write string) bool {
-		for _, held := range hold {
-			if held == write {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(hold, write)
 	}}
 }
 

@@ -284,7 +284,7 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 	command := gitutil.NewReviewedGitCmd(ctx, runPath, args...)
 	command.Env = append(command.Env, credentialEnv...)
 	out, _, runErr := gitutil.CaptureReviewed(command)
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		fields := strings.Split(line, "\t")
 		if len(fields) < 3 {
 			continue
@@ -339,7 +339,7 @@ func (svc *Service) verifyPreparedPushTransport(ctx context.Context, path string
 }
 
 func reviewedPushAlreadyPublished(output []byte, destinationRef string) bool {
-	for _, line := range strings.Split(string(output), "\n") {
+	for line := range strings.SplitSeq(string(output), "\n") {
 		fields := strings.Split(line, "\t")
 		if len(fields) < 2 || fields[0] != "=" {
 			continue
@@ -431,7 +431,7 @@ func (svc *Service) prepareReviewedAskPass(ctx context.Context, path string, sel
 }
 
 func parseReviewedCredentialOutput(credentials []byte) (username, password string, err error) {
-	for _, line := range strings.Split(string(credentials), "\n") {
+	for line := range strings.SplitSeq(string(credentials), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		switch key, value, _ := strings.Cut(line, "="); key {
 		case "username":

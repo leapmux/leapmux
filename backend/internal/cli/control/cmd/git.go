@@ -819,8 +819,8 @@ func runGitBranchDelete(inv *cli.Invocation) (any, error) {
 		return nil, cli.Newf(cli.CodeInternal, "%s", response.DeletionError)
 	}
 	return gitBranchDeleteResult{
-		gitWriteResult: gitWriteResult{Dir: request.GetPath(), OK: true},
-		Branch:         name,
-		deletedCommit:  deletedCommitOf(name, response.GetDeletedCommit()),
+		Dir: request.GetPath(), OK: true,
+		Branch:        name,
+		deletedCommit: deletedCommitOf(name, response.GetDeletedCommit()),
 	}, nil
 }

@@ -118,17 +118,17 @@ func TestPreemptRefusesASubagentAndAnAgentThatDoesNotRun(t *testing.T) {
 // session info. A preemption must hold for each of them, whatever the provider.
 func TestPreemptWaitsForACompactionThatTheAgentReports(t *testing.T) {
 	t.Parallel()
-	type publish func(t *testing.T, sink agent.ProviderServices, info map[string]interface{})
+	type publish func(t *testing.T, sink agent.ProviderServices, info map[string]any)
 	for name, write := range map[string]publish{
-		"broadcast": func(_ *testing.T, sink agent.ProviderServices, info map[string]interface{}) {
+		"broadcast": func(_ *testing.T, sink agent.ProviderServices, info map[string]any) {
 			sink.BroadcastSessionInfo(info)
 		},
-		"transcript owner": func(t *testing.T, sink agent.ProviderServices, info map[string]interface{}) {
+		"transcript owner": func(t *testing.T, sink agent.ProviderServices, info map[string]any) {
 			publication := sink.CaptureMessage(agent.MessageContent{AgentSessionID: "native"}, agent.SpanInfo{}).Publication
 			require.NotNil(t, publication)
 			require.True(t, publication.Owner().PublishSessionInfo(info))
 		},
-		"session observation": func(t *testing.T, sink agent.ProviderServices, info map[string]interface{}) {
+		"session observation": func(t *testing.T, sink agent.ProviderServices, info map[string]any) {
 			captured := agent.CaptureTranscript(sink, agent.MessageContent{AgentSessionID: "native"}, agent.SpanInfo{})
 			writer, err := sink.SessionObservationWriterFor(captured)
 			require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestPreemptWaitsForACompactionThatTheAgentReports(t *testing.T) {
 			sink.UpdateSessionID("native")
 			sink.AdoptNativeSession("native")
 			require.False(t, svc.Output.CompactionRuns("agent-1"))
-			write(t, sink, map[string]interface{}{contracts.SessionInfoKeyCompaction: map[string]interface{}{contracts.CompactionFieldTrigger: "auto"}})
+			write(t, sink, map[string]any{contracts.SessionInfoKeyCompaction: map[string]any{contracts.CompactionFieldTrigger: "auto"}})
 			require.True(t, svc.Output.CompactionRuns("agent-1"))
 
 			writer, done := dispatchPreempt(t, dispatcher, "agent-1", "next")
@@ -159,10 +159,10 @@ func TestPreemptWaitsForACompactionThatTheAgentReports(t *testing.T) {
 			assert.True(t, response.GetSnapshot().GetItems()[0].GetPreemptsAfterCompaction())
 
 			// Another value of the session info ends nothing.
-			sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyTotalCostUsd: 1.5})
+			sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyTotalCostUsd: 1.5})
 			assert.Empty(t, provider.calls)
 
-			write(t, sink, map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+			write(t, sink, map[string]any{contracts.SessionInfoKeyCompaction: nil})
 			receiveHeldStop(t, provider).reply <- nil
 			sink.SetTurnState(agent.TurnState{}, 3)
 			requireAcceptedInput(t, svc, "next")

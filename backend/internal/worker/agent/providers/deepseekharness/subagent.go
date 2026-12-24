@@ -243,8 +243,8 @@ func (a *Agent) resolveCatalogChildLocked(parentSessionID, target string) (strin
 		return "", nativeChildDescriptor{}, false
 	}
 	leafName := target
-	if slash := strings.LastIndexByte(target, '/'); slash >= 0 {
-		leafName = target[slash+1:]
+	if _, after, ok := strings.CutLast(target, "/"); ok {
+		leafName = after
 	}
 	if leafName == "" {
 		return "", nativeChildDescriptor{}, false

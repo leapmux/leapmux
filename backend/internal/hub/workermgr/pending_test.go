@@ -180,7 +180,7 @@ func TestPendingRequests_OutOfOrder(t *testing.T) {
 	}()
 
 	var reqID1, reqID2 string
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case msg := <-sentMsgs:
 			open := msg.GetChannelOpen()

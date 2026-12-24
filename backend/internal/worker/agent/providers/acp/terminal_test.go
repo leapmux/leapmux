@@ -62,7 +62,7 @@ const responseWaitDeadline = 30 * time.Second
 
 // wait returns the first n replies, and fails the test when they do not arrive
 // within responseWaitDeadline.
-func (r *responseRecorder) wait(t *testing.T, n int) []map[string]interface{} {
+func (r *responseRecorder) wait(t *testing.T, n int) []map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(responseWaitDeadline)
 	for {
@@ -82,9 +82,9 @@ func (r *responseRecorder) wait(t *testing.T, n int) []map[string]interface{} {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]map[string]interface{}, 0, len(r.bufs))
+	out := make([]map[string]any, 0, len(r.bufs))
 	for _, b := range r.bufs {
-		var m map[string]interface{}
+		var m map[string]any
 		require.NoError(t, json.Unmarshal(bytes.TrimSpace(b), &m))
 		out = append(out, m)
 	}
@@ -95,13 +95,11 @@ func newTerminalTestBase(t *testing.T, sink *agenttest.Sink) (*Base, *responseRe
 	t.Helper()
 	rec := &responseRecorder{ch: make(chan struct{}, 8)}
 	b := &Base{
-		JSONRPCProcess: providerkit.JSONRPCProcess{
-			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
-				AgentID:      "agent-1",
-				ProviderName: "goose",
-				Stdin:        rec,
-			}),
-		},
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+			AgentID:      "agent-1",
+			ProviderName: "goose",
+			Stdin:        rec,
+		}),
 		sink:       agent.NewProviderServices(sink),
 		sessionID:  "sess-1",
 		workingDir: t.TempDir(),
@@ -112,7 +110,7 @@ func newTerminalTestBase(t *testing.T, sink *agenttest.Sink) (*Base, *responseRe
 
 func dispatchTerminal(b *Base, method string, rpcID int, params any) {
 	rawParams, _ := json.Marshal(params)
-	line, _ := json.Marshal(map[string]interface{}{
+	line, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      rpcID,
 		"method":  method,
@@ -125,14 +123,14 @@ func TestACPTerminal_CreateWaitOutputRelease(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "printf 'hello-acp'",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
 	require.Nil(t, resps[0]["error"])
-	result := resps[0]["result"].(map[string]interface{})
+	result := resps[0]["result"].(map[string]any)
 	termID, _ := result["terminalId"].(string)
 	require.NotEmpty(t, termID)
 
@@ -151,27 +149,27 @@ func TestACPTerminal_CreateWaitOutputRelease(t *testing.T) {
 	// Claude's shell title uses description || command and supplies no field that distinguishes those two sources.
 	assert.True(t, row.TitleIsCommand, "an ACP terminal title is the command itself")
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 2)
-	waitResult := resps[1]["result"].(map[string]interface{})
+	waitResult := resps[1]["result"].(map[string]any)
 	assert.EqualValues(t, 0, waitResult["exitCode"])
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	outResult := resps[2]["result"].(map[string]interface{})
+	outResult := resps[2]["result"].(map[string]any)
 	assert.Contains(t, outResult["output"], "hello-acp")
 	assert.Equal(t, false, outResult["truncated"])
-	exitStatus, ok := outResult["exitStatus"].(map[string]interface{})
+	exitStatus, ok := outResult["exitStatus"].(map[string]any)
 	require.True(t, ok)
 	assert.EqualValues(t, 0, exitStatus["exitCode"])
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -192,26 +190,26 @@ func TestACPTerminal_KillThenWait(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "sleep 30",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalKill, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalKill, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	waitResult := resps[2]["result"].(map[string]interface{})
+	waitResult := resps[2]["result"].(map[string]any)
 	// Killed process reports a signal (or non-zero) rather than success.
 	if waitResult["exitCode"] != nil {
 		assert.NotEqualValues(t, 0, waitResult["exitCode"])
@@ -219,7 +217,7 @@ func TestACPTerminal_KillThenWait(t *testing.T) {
 		assert.NotNil(t, waitResult["signal"])
 	}
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -234,34 +232,34 @@ func TestACPTerminal_OutputByteLimitTruncates(t *testing.T) {
 	b, rec := newTerminalTestBase(t, sink)
 	limit := 8
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId":       "sess-1",
 		"command":         "printf 'abcdefghijklmnop'",
 		"cwd":             b.workingDir,
 		"outputByteLimit": limit,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 	assert.Contains(t, sink.ProgressUpdates(), agent.CompleteOutputProgress("terminal:"+termID))
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	outResult := resps[2]["result"].(map[string]interface{})
+	outResult := resps[2]["result"].(map[string]any)
 	assert.Equal(t, true, outResult["truncated"])
 	out := outResult["output"].(string)
 	assert.LessOrEqual(t, len(out), limit)
 	assert.Positive(t, len(out))
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -272,14 +270,14 @@ func TestACPTerminal_ClampsRequestedOutputLimit(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 	hugeLimit := acpMaxOutputByteLimit * 1024
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId":       "sess-1",
 		"command":         "printf x",
 		"cwd":             b.workingDir,
 		"outputByteLimit": hugeLimit,
 	})
 	responses := rec.wait(t, 1)
-	termID := responses[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := responses[0]["result"].(map[string]any)["terminalId"].(string)
 	session, ok := b.getTerminal(termID)
 	require.True(t, ok)
 	assert.Equal(t, acpMaxOutputByteLimit, session.byteLimit)
@@ -290,12 +288,12 @@ func TestACPTerminal_UnknownTerminalID(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 1, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": "term_missing",
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32602, errObj["code"])
 }
 
@@ -304,13 +302,13 @@ func TestACPTerminal_EmptyCommandCreatesNoTask(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "",
 		"cwd":       b.workingDir,
 	})
 	responses := rec.wait(t, 1)
-	errObj, ok := responses[0]["error"].(map[string]interface{})
+	errObj, ok := responses[0]["error"].(map[string]any)
 	require.True(t, ok, "terminal/create must reject an empty command")
 	assert.EqualValues(t, -32602, errObj["code"])
 	assert.Equal(t, "command is required", errObj["message"])
@@ -325,13 +323,13 @@ func TestACPTerminal_CommandOfStrippedCharactersFallsBackToShell(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "\u200b\ufeff",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	result, ok := resps[0]["result"].(map[string]interface{})
+	result, ok := resps[0]["result"].(map[string]any)
 	require.True(t, ok, "terminal/create must accept the command, or there is no row to inspect")
 	termID, _ := result["terminalId"].(string)
 	require.NotEmpty(t, termID)
@@ -349,13 +347,13 @@ func TestACPTerminal_CommandReachesTheRowWhole(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   `printf '%s' "$HOME"`,
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	result, ok := resps[0]["result"].(map[string]interface{})
+	result, ok := resps[0]["result"].(map[string]any)
 	require.True(t, ok)
 	termID, _ := result["terminalId"].(string)
 	require.NotEmpty(t, termID)
@@ -371,13 +369,13 @@ func TestACPTerminal_RelativeCwdRejected(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "echo hi",
 		"cwd":       "relative/path",
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32602, errObj["code"])
 }
 
@@ -394,13 +392,13 @@ func TestACPTerminal_ReleaseAllOnStop(t *testing.T) {
 	}{Writer: io.MultiWriter(rec, pw), Closer: pw})
 	b.SimulateExitForTest() // Stop's grace wait sees a finished "process"
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "sleep 30",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
 	b.Stop()
 
@@ -432,14 +430,14 @@ func TestACPTerminal_StoppedPromptReleasesTheTerminalItAwaits(t *testing.T) {
 			b, rec := newTerminalTestBase(t, sink)
 			t.Cleanup(b.releaseAllTerminals)
 
-			dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+			dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 				"sessionId": "sess-1",
 				"command":   "sleep 30",
 				"cwd":       b.workingDir,
 			})
 			resps := rec.wait(t, 1)
-			termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
-			dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+			termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
+			dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 				"sessionId":  "sess-1",
 				"terminalId": termID,
 			})
@@ -458,7 +456,7 @@ func TestACPTerminal_StoppedPromptReleasesTheTerminalItAwaits(t *testing.T) {
 			b.terminalsMu.Unlock()
 			assert.False(t, still, "nothing will release a terminal of a cancelled tool, so the host forgets it")
 			resps = rec.wait(t, 2)
-			waitResult := resps[1]["result"].(map[string]interface{})
+			waitResult := resps[1]["result"].(map[string]any)
 			if waitResult["exitCode"] != nil {
 				assert.NotEqualValues(t, 0, waitResult["exitCode"])
 			} else {
@@ -472,14 +470,14 @@ func TestACPTerminal_StoppedPromptReleasesTheTerminalItAwaits(t *testing.T) {
 // rpcID identifies the JSON-RPC create request, and rec holds its response at position replies-1.
 func createTerminalForTest(t *testing.T, b *Base, rec *responseRecorder, rpcID, replies int, command string) string {
 	t.Helper()
-	dispatchTerminal(b, acpMethodTerminalCreate, rpcID, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, rpcID, map[string]any{
 		"sessionId": "sess-1",
 		"command":   command,
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, replies)
 	require.Nil(t, resps[replies-1]["error"])
-	termID, _ := resps[replies-1]["result"].(map[string]interface{})["terminalId"].(string)
+	termID, _ := resps[replies-1]["result"].(map[string]any)["terminalId"].(string)
 	require.NotEmpty(t, termID)
 	return termID
 }
@@ -523,7 +521,7 @@ func TestACPTerminal_PromptWithoutAStopKeepsTheTerminalItAwaits(t *testing.T) {
 	b, rec := newTerminalTestBase(t, sink)
 	t.Cleanup(b.releaseAllTerminals)
 	termID := createTerminalForTest(t, b, rec, 1, 1, "sleep 30")
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -546,12 +544,12 @@ func TestACPTerminal_StoppedPromptKeepsAnExitedTerminal(t *testing.T) {
 	b, rec := newTerminalTestBase(t, sink)
 	t.Cleanup(b.releaseAllTerminals)
 	termID := createTerminalForTest(t, b, rec, 1, 1, "printf done")
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps := rec.wait(t, 2)
-	assert.EqualValues(t, 0, resps[1]["result"].(map[string]interface{})["exitCode"])
+	assert.EqualValues(t, 0, resps[1]["result"].(map[string]any)["exitCode"])
 	startStoppedPromptForTest(b)
 
 	b.finishPromptRequest("sess-1", json.RawMessage(`{"stopReason":"cancelled"}`), nil)
@@ -569,7 +567,7 @@ func TestACPTerminal_StoppedPromptAnswersEveryPendingWait(t *testing.T) {
 	first := createTerminalForTest(t, b, rec, 1, 1, "sleep 30")
 	second := createTerminalForTest(t, b, rec, 2, 2, "sleep 30")
 	for rpcID, termID := range map[int]string{3: first, 4: first, 5: second} {
-		dispatchTerminal(b, acpMethodTerminalWaitForExit, rpcID, map[string]interface{}{
+		dispatchTerminal(b, acpMethodTerminalWaitForExit, rpcID, map[string]any{
 			"sessionId":  "sess-1",
 			"terminalId": termID,
 		})
@@ -583,7 +581,7 @@ func TestACPTerminal_StoppedPromptAnswersEveryPendingWait(t *testing.T) {
 	for _, resp := range resps[2:] {
 		id, _ := resp["id"].(float64)
 		answered[id] = true
-		result := resp["result"].(map[string]interface{})
+		result := resp["result"].(map[string]any)
 		assert.True(t, result["signal"] != nil || (result["exitCode"] != nil && result["exitCode"] != float64(0)),
 			"wait %v must report the kill, got %v", id, result)
 	}
@@ -601,7 +599,7 @@ func TestACPTerminal_StoppedPromptReleaseRacesTheAgentRelease(t *testing.T) {
 	b, rec := newTerminalTestBase(t, sink)
 	t.Cleanup(b.releaseAllTerminals)
 	termID := createTerminalForTest(t, b, rec, 1, 1, "sleep 30")
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -614,7 +612,7 @@ func TestACPTerminal_StoppedPromptReleaseRacesTheAgentRelease(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]interface{}{
+		dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]any{
 			"sessionId":  "sess-1",
 			"terminalId": termID,
 		})
@@ -635,29 +633,29 @@ func TestACPTerminal_DefaultCwdFromWorkingDir(t *testing.T) {
 	marker := filepath.Join(b.workingDir, "marker.txt")
 	require.NoError(t, os.WriteFile(marker, []byte("x"), 0o644))
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "test -f marker.txt && echo found",
 		// The request omits cwd, so use workingDir.
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 2)
-	assert.EqualValues(t, 0, resps[1]["result"].(map[string]interface{})["exitCode"])
+	assert.EqualValues(t, 0, resps[1]["result"].(map[string]any)["exitCode"])
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	assert.Contains(t, resps[2]["result"].(map[string]interface{})["output"], "found")
+	assert.Contains(t, resps[2]["result"].(map[string]any)["output"], "found")
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -668,13 +666,13 @@ func TestACPTerminal_EmptyCommandRejected(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32602, errObj["code"])
 	assert.Contains(t, errObj["message"], "command is required")
 }
@@ -683,13 +681,13 @@ func TestACPTerminal_SessionIDMismatch(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "other-session",
 		"command":   "echo hi",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32602, errObj["code"])
 	assert.Contains(t, errObj["message"], "sessionId mismatch")
 }
@@ -699,13 +697,13 @@ func TestACPTerminal_NoActiveSession(t *testing.T) {
 	b, rec := newTerminalTestBase(t, sink)
 	b.sessionID = ""
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "",
 		"command":   "echo hi",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32602, errObj["code"])
 	assert.Contains(t, errObj["message"], "no active session")
 }
@@ -714,14 +712,14 @@ func TestACPTerminal_NegativeOutputByteLimitRejected(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId":       "sess-1",
 		"command":         "echo hi",
 		"cwd":             b.workingDir,
 		"outputByteLimit": -1,
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32602, errObj["code"])
 	assert.Contains(t, errObj["message"], "outputByteLimit")
 }
@@ -731,31 +729,31 @@ func TestACPTerminal_ZeroOutputByteLimitRetainsNothing(t *testing.T) {
 	b, rec := newTerminalTestBase(t, sink)
 	limit := 0
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId":       "sess-1",
 		"command":         "printf 'abcdefgh'",
 		"cwd":             b.workingDir,
 		"outputByteLimit": limit,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	outResult := resps[2]["result"].(map[string]interface{})
+	outResult := resps[2]["result"].(map[string]any)
 	assert.Equal(t, true, outResult["truncated"])
 	assert.Equal(t, "", outResult["output"])
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -766,7 +764,7 @@ func TestACPTerminal_ArgvStyleCommand(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "printf",
 		"args":      []string{"argv-ok"},
@@ -774,22 +772,22 @@ func TestACPTerminal_ArgvStyleCommand(t *testing.T) {
 	})
 	resps := rec.wait(t, 1)
 	require.Nil(t, resps[0]["error"])
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	assert.Contains(t, resps[2]["result"].(map[string]interface{})["output"], "argv-ok")
+	assert.Contains(t, resps[2]["result"].(map[string]any)["output"], "argv-ok")
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -800,7 +798,7 @@ func TestACPTerminal_EnvOverridesApplied(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "printf '%s' \"$LEAPMUX_ACP_TERM_TEST\"",
 		"cwd":       b.workingDir,
@@ -809,22 +807,22 @@ func TestACPTerminal_EnvOverridesApplied(t *testing.T) {
 		},
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	assert.Contains(t, resps[2]["result"].(map[string]interface{})["output"], "from-host")
+	assert.Contains(t, resps[2]["result"].(map[string]any)["output"], "from-host")
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -835,25 +833,25 @@ func TestACPTerminal_NonZeroExitMarksFailed(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "exit 7",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 2)
-	assert.EqualValues(t, 7, resps[1]["result"].(map[string]interface{})["exitCode"])
+	assert.EqualValues(t, 7, resps[1]["result"].(map[string]any)["exitCode"])
 
 	row, _ := sink.BackgroundTask(termID)
 	assert.Equal(t, bgtask.StatusFailed, row.Status)
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -881,20 +879,20 @@ func TestACPTerminal_ClosesTheRegistryRowBeforeTheExitIsObservable(t *testing.T)
 		}
 	}
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "exit 7",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 2)
-	require.EqualValues(t, 7, resps[1]["result"].(map[string]interface{})["exitCode"])
+	require.EqualValues(t, 7, resps[1]["result"].(map[string]any)["exitCode"])
 
 	assert.False(t, exitWasObservable.Load(),
 		"wait_for_exit can reply while the row still says RUNNING")
@@ -902,7 +900,7 @@ func TestACPTerminal_ClosesTheRegistryRowBeforeTheExitIsObservable(t *testing.T)
 	row, _ := sink.BackgroundTask(termID)
 	assert.Equal(t, bgtask.StatusFailed, row.Status)
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -913,28 +911,28 @@ func TestACPTerminal_OutputBeforeExitOmitsExitStatus(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "sleep 30",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
 	row, ok := sink.BackgroundTask(termID)
 	require.True(t, ok, "create must upsert a background-task row")
 	assert.Equal(t, bgtask.StatusRunning, row.Status, "a still-running sleep must stay Running")
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 2)
-	outResult := resps[1]["result"].(map[string]interface{})
+	outResult := resps[1]["result"].(map[string]any)
 	_, hasExit := outResult["exitStatus"]
 	assert.False(t, hasExit, "in-flight terminals must omit exitStatus")
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -945,20 +943,20 @@ func TestACPTerminal_WaitForExitDoesNotBlockCaller(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "sleep 1",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
 	// Dispatch kill immediately after wait_for_exit to prove that the read-loop handler returns without waiting for the sleep command to finish.
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
-	dispatchTerminal(b, acpMethodTerminalKill, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalKill, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -969,7 +967,7 @@ func TestACPTerminal_WaitForExitDoesNotBlockCaller(t *testing.T) {
 	}
 	assert.Contains(t, ids, float64(3), "kill must be handled while wait_for_exit is outstanding")
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -980,24 +978,24 @@ func TestACPTerminal_KillAndReleaseUnknownID(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalKill, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalKill, 1, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": "term_gone",
 	})
-	dispatchTerminal(b, acpMethodTerminalRelease, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": "term_gone",
 	})
 	resps := rec.wait(t, 2)
-	assert.EqualValues(t, -32602, resps[0]["error"].(map[string]interface{})["code"])
-	assert.EqualValues(t, -32602, resps[1]["error"].(map[string]interface{})["code"])
+	assert.EqualValues(t, -32602, resps[0]["error"].(map[string]any)["code"])
+	assert.EqualValues(t, -32602, resps[1]["error"].(map[string]any)["code"])
 }
 
 func TestACPTerminal_MalformedParams(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	line, _ := json.Marshal(map[string]interface{}{
+	line, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  acpMethodTerminalCreate,
@@ -1005,17 +1003,17 @@ func TestACPTerminal_MalformedParams(t *testing.T) {
 	})
 	b.handleACPOutput(providerkit.ParseLine(line))
 	resps := rec.wait(t, 1)
-	assert.EqualValues(t, -32602, resps[0]["error"].(map[string]interface{})["code"])
+	assert.EqualValues(t, -32602, resps[0]["error"].(map[string]any)["code"])
 }
 
 func TestACPTerminal_MissingJSONRPCIDIsIgnored(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	line, _ := json.Marshal(map[string]interface{}{
+	line, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  acpMethodTerminalCreate,
-		"params": map[string]interface{}{
+		"params": map[string]any{
 			"sessionId": "sess-1",
 			"command":   "echo hi",
 			"cwd":       b.workingDir,
@@ -1045,7 +1043,7 @@ func TestACPTerminal_StopReapsLongLivedChild(t *testing.T) {
 	}{Writer: io.MultiWriter(rec, pw), Closer: pw})
 	b.SimulateExitForTest()
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		// sleep inherits the host pipes.
 		// Without a process-group kill, Stop would wait indefinitely for stdout to close after killing only /bin/sh.
@@ -1085,13 +1083,13 @@ func TestACPTerminal_CreateRejectedAfterStop(t *testing.T) {
 
 	b.Stop()
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "echo hi",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	errObj := resps[0]["error"].(map[string]interface{})
+	errObj := resps[0]["error"].(map[string]any)
 	assert.EqualValues(t, -32603, errObj["code"])
 	assert.Contains(t, errObj["message"], "stopped")
 }
@@ -1105,13 +1103,13 @@ func TestACPTerminal_ReleaseSessionOnClearContext(t *testing.T) {
 	b.SetContextForTest(ctx)
 	b.SimulateExitForTest()
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "sleep 30",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
 	_, clearErr := b.ClearContext()
 	assert.Error(t, clearErr, "session/new must fail without a live agent")
@@ -1133,29 +1131,29 @@ func TestACPTerminal_BaseEnvPinsWorkerMarker(t *testing.T) {
 	t.Setenv("LEAPMUX_WORKER", "0")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "1")
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   `printf '%s|%s' "$LEAPMUX_WORKER" "${CLAUDE_CODE_SESSION_ID-}"`,
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 
-	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalOutput, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	out := resps[2]["result"].(map[string]interface{})["output"].(string)
+	out := resps[2]["result"].(map[string]any)["output"].(string)
 	assert.Equal(t, "1|", out, "FinalizeAgentEnv must pin LEAPMUX_WORKER and scrub CLAUDE_CODE_SESSION_ID")
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
@@ -1166,26 +1164,26 @@ func TestACPTerminal_KillReportsSignalName(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 
-	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]any{
 		"sessionId": "sess-1",
 		"command":   "sleep 30",
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
-	termID := resps[0]["result"].(map[string]interface{})["terminalId"].(string)
+	termID := resps[0]["result"].(map[string]any)["terminalId"].(string)
 
-	dispatchTerminal(b, acpMethodTerminalKill, 2, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalKill, 2, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	_ = rec.wait(t, 2)
 
-	dispatchTerminal(b, acpMethodTerminalWaitForExit, 3, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalWaitForExit, 3, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})
 	resps = rec.wait(t, 3)
-	waitResult := resps[2]["result"].(map[string]interface{})
+	waitResult := resps[2]["result"].(map[string]any)
 	if waitResult["exitCode"] != nil {
 		t.Logf("got exitCode=%v (acceptable if shell reports numeric)", waitResult["exitCode"])
 	} else {
@@ -1194,7 +1192,7 @@ func TestACPTerminal_KillReportsSignalName(t *testing.T) {
 		assert.NotEqual(t, "terminated", sig, "should report the real WaitStatus signal when available")
 	}
 
-	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
+	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]any{
 		"sessionId":  "sess-1",
 		"terminalId": termID,
 	})

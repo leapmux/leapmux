@@ -273,7 +273,7 @@ func TestEventsAccountReplay_AllBacklogCaughtUp(t *testing.T) {
 	r.hub.position.Sequence = 5
 	assert.True(t, r.allBacklogCaughtUp(), "hub caught up + all workers caught up means backlog drained")
 
-	r.workers[k2] = &accountWorkerWatch{key: k2, replaySourceState: replaySourceState{live: false, high: 4}}
+	r.workers[k2] = &accountWorkerWatch{key: k2, live: false, high: 4}
 	assert.False(t, r.allBacklogCaughtUp(), "worker not yet live must keep snapshot running")
 
 	r.workers[k2].live = true

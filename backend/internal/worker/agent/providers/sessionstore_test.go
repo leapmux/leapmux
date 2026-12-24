@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -136,12 +137,7 @@ func TestEveryNativeSessionCommandReaderHasAControlledRuntimeFixture(t *testing.
 			if launches[name] {
 				return true
 			}
-			for _, callee := range calls[name] {
-				if reachesLaunch(callee) {
-					return true
-				}
-			}
-			return false
+			return slices.ContainsFunc(calls[name], reachesLaunch)
 		}
 		if reachesLaunch("ListStoredSessions") {
 			found[id] = true

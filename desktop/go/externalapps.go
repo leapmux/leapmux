@@ -507,7 +507,7 @@ func (c *cappedBuffer) String() string { return c.buf.String() }
 // notification. A failing launcher can print a whole usage screen, and the
 // first line is the part that says what went wrong.
 func firstLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			return trimmed
 		}

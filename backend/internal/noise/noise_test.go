@@ -153,7 +153,7 @@ func TestMultipleMessages(t *testing.T) {
 	initiatorSession, err := hs.Finish(msg2)
 	require.NoError(t, err)
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		msg := []byte(fmt.Sprintf("message %d from initiator", i))
 		ct, err := initiatorSession.Encrypt(nil, nil, msg)
 		require.NoError(t, err)
@@ -955,7 +955,7 @@ func TestHandshakeRefusesInvalidModeBeforeCrypto(t *testing.T) {
 			require.EqualError(t, responderErr, fmt.Sprintf("noise: unsupported encryption mode %d", mode))
 		})
 	}
-	for length := 0; length < modeLen; length++ {
+	for length := range modeLen {
 		t.Run(fmt.Sprintf("responder prefix length %d", length), func(t *testing.T) {
 			_, session, err := ResponderHandshake(nil, testWorkerID, testMode, message[:length])
 			require.ErrorContains(t, err, "handshake encryption mode")
@@ -986,7 +986,7 @@ func TestHandshakeRefusesInvalidModeBeforeCrypto(t *testing.T) {
 		assert.Equal(t, make([]byte, contracts.P521PrivateKeySize), state.p521Scalar)
 		assert.Equal(t, make([]byte, mlkem.SeedSize), state.mlkemSeed)
 	}
-	for length := 0; length < modeLen; length++ {
+	for length := range modeLen {
 		t.Run(fmt.Sprintf("initiator prefix length %d", length), func(t *testing.T) {
 			finish(t, func(response []byte) []byte { return response[:length] })
 		})

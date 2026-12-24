@@ -234,8 +234,8 @@ func subagentRow(t *testing.T, r *rig, id string) bgtask.Item {
 
 // subagentReports returns the subagent_report notifications of one child
 // transcript.
-func subagentReports(r *rig, childID string) []map[string]interface{} {
-	var out []map[string]interface{}
+func subagentReports(r *rig, childID string) []map[string]any {
+	var out []map[string]any
 	for _, notification := range r.sink.Child(childID).LeapMuxNotifications() {
 		if notification["type"] == "subagent_report" {
 			out = append(out, notification)

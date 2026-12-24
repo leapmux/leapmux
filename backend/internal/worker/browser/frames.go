@@ -17,7 +17,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -194,7 +193,7 @@ func (p *Page) readEffectiveFrameOrigin(ctx context.Context, ref NodeRef) (origi
 		p.s.mu.Unlock()
 		var result runtime.EvaluateResult
 		err = p.callOn(ctx, ref.SessionID, runtime.CommandEvaluate,
-			&runtime.EvaluateParams{Expression: "globalThis.origin", ContextID: contextID, ReturnByValue: ptrconv.Ptr(true)}, &result)
+			&runtime.EvaluateParams{Expression: "globalThis.origin", ContextID: contextID, ReturnByValue: new(true)}, &result)
 		var browserErr *cdpconn.Error
 		if errors.As(err, &browserErr) && strings.Contains(browserErr.Message, "context") && attempt == 0 {
 			if cached != nil {

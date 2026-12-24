@@ -285,7 +285,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		// (created_at DESC, id DESC) sort the SQL promises.
 		const N = 8
 		seeded := make([]string, 0, N)
-		for i := 0; i < N; i++ {
+		for range N {
 			seeded = append(seeded, SeedWorkspace(t, st, user.ID, "WS"))
 		}
 
@@ -311,7 +311,7 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 
 		// Multiple calls return the same order regardless of any planner
 		// caching, ANALYZE state, or repeated DISTINCT evaluation.
-		for trial := 0; trial < 3; trial++ {
+		for trial := range 3 {
 			got, err := st.Workspaces().ListAccessible(ctx, store.ListAccessibleWorkspacesParams{
 				UserID: userid.MustNew(user.ID),
 			})

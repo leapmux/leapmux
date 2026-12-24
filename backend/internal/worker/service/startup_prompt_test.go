@@ -1777,16 +1777,10 @@ func TestAgentInputQueueDispatch_ClassifiesWorkerShuttingDownAsNotReady(t *testi
 
 			adapter := &agentInputQueueAdapter{svc: svc}
 			_, err := adapter.Dispatch(inputqueue.DispatchItem{
-				StoredItem: inputqueue.StoredItem{
-					ItemMetadata: inputqueue.ItemMetadata{
-						OrderingMetadata: inputqueue.OrderingMetadata{
-							AgentID: agentID,
-							Kind:    kind,
-						},
-						TargetMode: "acceptEdits",
-					},
-					Text: "hello",
-				},
+				AgentID:    agentID,
+				Kind:       kind,
+				TargetMode: "acceptEdits",
+				Text:       "hello",
 			})
 			require.Error(t, err)
 			var deliveryErr *inputqueue.DeliveryError

@@ -974,7 +974,7 @@ func TestAuthContextRegistry_RapidRequestsSucceed(t *testing.T) {
 
 	// Issue multiple rapid requests — the session cache should serve
 	// the cached UserInfo without repeated DB queries.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		resp, err := client.GetCurrentUser(authedReq(context.Background(), &leapmuxv1.GetCurrentUserRequest{}, token))
 		require.NoError(t, err)
 		assert.Equal(t, "admin", resp.GetSessionReport().GetUser().GetUsername())

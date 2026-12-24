@@ -223,10 +223,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		}
 		require.NoError(t, st.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 			WorkerTabPublicationKey: pubKey,
-			WorkerTabPublication: store.WorkerTabPublication{
-				RequestHash:     FixtureSecretHash("pub-req-hash"),
-				ResponsePayload: []byte(pubNeedle),
-			},
+			RequestHash:             FixtureSecretHash("pub-req-hash"),
+			ResponsePayload:         []byte(pubNeedle),
 		}))
 		gotPub, err := st.WorkerTabPublications().Get(ctx, pubKey)
 		require.NoError(t, err)
@@ -577,10 +575,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		pubKey := store.WorkerTabPublicationKey{UserID: uid, WorkerID: worker.ID, TabID: "rot-tab-1"}
 		require.NoError(t, stV1.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 			WorkerTabPublicationKey: pubKey,
-			WorkerTabPublication: store.WorkerTabPublication{
-				RequestHash:     FixtureSecretHash("rot-pub-req"),
-				ResponsePayload: []byte("rot-pub-resp"),
-			},
+			RequestHash:             FixtureSecretHash("rot-pub-req"),
+			ResponsePayload:         []byte("rot-pub-resp"),
 		}))
 
 		clientID := "rot-client-" + id.Generate()
@@ -1007,7 +1003,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		_, err = stV2.Users().GetByID(ctx, u.ID)
 		require.Error(t, err, "full GetByID must still fail when prefs/pending_email_token cannot decrypt")
 
-		listPage, err := stV2.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 10}})
+		listPage, err := stV2.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 10})
 		require.NoError(t, err, "ListAll must skip decrypting prefs and pending_email_token")
 		require.Len(t, listPage.Rows, 1)
 		assert.Equal(t, u.ID, listPage.Rows[0].ID)
@@ -1015,8 +1011,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 
 		q := "narrow-proj"
 		searchPage, err := stV2.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 10},
+			Query: &q,
+			Limit: 10,
 		})
 		require.NoError(t, err, "Search must skip decrypting prefs and pending_email_token")
 		require.Len(t, searchPage.Rows, 1)

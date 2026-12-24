@@ -16,9 +16,9 @@ func TestReadTaskSecurityDescriptor(t *testing.T) {
 	const descriptor = "D:P(A;;FA;;;SY)"
 	for _, scenario := range []string{"success", "query error", "nil", "wrong type", "empty"} {
 		t.Run(scenario, func(t *testing.T) {
-			text, err := readTaskSecurityDescriptorWith(nil, func(_ *ole.IDispatch, method string, args ...interface{}) (*ole.VARIANT, error) {
+			text, err := readTaskSecurityDescriptorWith(nil, func(_ *ole.IDispatch, method string, args ...any) (*ole.VARIANT, error) {
 				require.Equal(t, "GetSecurityDescriptor", method)
-				require.Equal(t, []interface{}{int32(4)}, args)
+				require.Equal(t, []any{int32(4)}, args)
 				switch scenario {
 				case "query error":
 					return nil, windows.ERROR_ACCESS_DENIED

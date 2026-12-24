@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -94,10 +95,8 @@ func openTransferParent(path string, allowMissing bool) (*os.Root, string, error
 	if path == "" || strings.ContainsRune(path, 0) {
 		return nil, "", errors.New("invalid file path")
 	}
-	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
-		if part == ".." {
-			return nil, "", errors.New("parent traversal is not allowed")
-		}
+	if slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..") {
+		return nil, "", errors.New("parent traversal is not allowed")
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {

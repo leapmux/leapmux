@@ -26,8 +26,7 @@ func TestResolveProviderLaunch(t *testing.T) {
 	registration := agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE}
 	resolved := shellwrap.Spec{Program: "zcode", PrefixArgs: []string{"--stdio"}}
 	called := false
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	registration.Locator = launch.Custom(func(received context.Context, shell string, loginShell bool) (shellwrap.Spec, launch.Resolution) {
 		called = true
 		_, hasDeadline := received.Deadline()
@@ -124,8 +123,7 @@ func TestResolveLaunchHonorsStartupDeadline(t *testing.T) {
 			return shellwrap.Spec{Program: "fallback"}, launch.Found
 		}),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	spec, err := ResolveLaunch(ctx, agent.Options{StartupTimeout: time.Nanosecond}, registration)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Empty(t, spec.Program)

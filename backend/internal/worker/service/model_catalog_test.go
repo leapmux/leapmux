@@ -35,9 +35,9 @@ func TestModelCatalogRPCs(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	svc.ModelCatalog = modelcatalog.NewService(modelcatalog.Config{
-		Settings: modelcatalog.Settings{Refresh: true, URL: server.URL},
-		Dir:      filepath.Join(t.TempDir(), "model-catalog"),
-		Clock:    svc.Clock,
+		Refresh: true, URL: server.URL,
+		Dir:   filepath.Join(t.TempDir(), "model-catalog"),
+		Clock: svc.Clock,
 	})
 	reader := directOwnerCaller(t, "agent:read")
 	writer := directOwnerCaller(t, "agent:read agent:write")
@@ -110,9 +110,9 @@ func TestModelCatalogRefreshReportsAFailedCheckInItsStatus(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	svc.ModelCatalog = modelcatalog.NewService(modelcatalog.Config{
-		Settings: modelcatalog.Settings{Refresh: true, URL: server.URL},
-		Dir:      filepath.Join(t.TempDir(), "model-catalog"),
-		Clock:    svc.Clock,
+		Refresh: true, URL: server.URL,
+		Dir:   filepath.Join(t.TempDir(), "model-catalog"),
+		Clock: svc.Clock,
 	})
 	w := newTestWriter()
 	dispatchWithCaller(dispatcher, directOwnerCaller(t, "agent:read agent:write"), leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure, &leapmuxv1.RefreshModelCatalogRequest{}, w)

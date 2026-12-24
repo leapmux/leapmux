@@ -27,8 +27,7 @@ func (err *PendingOutputError) Unwrap() error { return err.Err }
 // that already reports a held write keeps its one wrapper. A nil error reports a write
 // that another flush still runs (ErrOutputInFlight).
 func RetainedOutputError(err error) error {
-	var pending *PendingOutputError
-	if errors.As(err, &pending) {
+	if _, ok := errors.AsType[*PendingOutputError](err); ok {
 		return err
 	}
 	if err == nil {
@@ -383,8 +382,7 @@ func (batch *CapturedTranscriptBatch) persistStream() error {
 		operation := stream.pending
 		if !stream.submitted {
 			if err := batch.validateStreamOperation(*operation); err != nil {
-				var refusal *capturedOutputRefusal
-				if errors.As(err, &refusal) {
+				if refusal, ok := errors.AsType[*capturedOutputRefusal](err); ok {
 					// An expired destination cannot recover. Report partial failure and
 					// release the remaining stream position so other transcripts can write.
 					batch.rejection.Store(refusal)
@@ -859,7 +857,7 @@ func (services *orderedProviderServices) RetractMessagesByIdempotencyKey(capture
 func (services *orderedProviderServices) IsMessageRetracted(captured MessageContent, key string) (bool, error) {
 	return services.transcript.IsMessageRetracted(captured, key)
 }
-func (services *orderedProviderServices) PersistLeapMuxNotification(content map[string]interface{}) {
+func (services *orderedProviderServices) PersistLeapMuxNotification(content map[string]any) {
 	raw, err := json.Marshal(content)
 	if err == nil {
 		_, err = services.PersistWorkerNotification(MessageContent{Original: raw})

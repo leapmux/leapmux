@@ -68,7 +68,7 @@ func TestPhase1B_AdminRowTablesRenderCleanHeadersAndQuietLines(t *testing.T) {
 		{
 			name: "api-token list",
 			result: adminAPITokenListResult{Tokens: []adminAPITokenRow{
-				{CredentialLifetime: CredentialLifetime{ID: "t-11112222", Username: "alice"}, ClientName: "CLI", InstallationName: "ci-1"},
+				{ID: "t-11112222", Username: "alice", ClientName: "CLI", InstallationName: "ci-1"},
 			}},
 			wantHeaders: []string{"ID", "USERNAME", "EXPIRES", "APP", "INSTALLATION"},
 			wantQuiet:   []string{"t-11112222"},
@@ -76,7 +76,7 @@ func TestPhase1B_AdminRowTablesRenderCleanHeadersAndQuietLines(t *testing.T) {
 		{
 			name: "delegation-token list",
 			result: adminDelegationTokenListResult{Tokens: []adminDelegationTokenRow{
-				{CredentialLifetime: CredentialLifetime{ID: "d-11112222", Username: "alice"}, WorkerID: "w-11112222"},
+				{ID: "d-11112222", Username: "alice", WorkerID: "w-11112222"},
 			}},
 			wantHeaders: []string{"ID", "USERNAME", "EXPIRES", "WORKER"},
 			wantQuiet:   []string{"d-11112222"},

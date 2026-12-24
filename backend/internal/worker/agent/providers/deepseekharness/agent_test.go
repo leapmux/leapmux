@@ -360,7 +360,7 @@ func TestRemoteStreamFailureEndsOwnedWorkAndRefusesFurtherNativeInput(t *testing
 	a.controls["native-control"] = &nativeControl{agentID: "native-root", sink: a.sink, published: true}
 	cause := errors.New("the native Remote connection failed")
 	a.reportStreamFailure(cause)
-	assert.Equal(t, []map[string]interface{}{{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: cause.Error()}}, base.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: cause.Error()}}, base.LeapMuxNotifications())
 	require.Error(t, agenttest.SendInput(a, "This prompt must not reach the disconnected native process.", nil))
 	assert.Equal(t, int32(0), inputCalls.Load())
 	assert.False(t, a.active)

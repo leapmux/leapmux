@@ -20,7 +20,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/service"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -387,7 +386,7 @@ func newAdminSettingsList() *cobra.Command {
 				row := adminSettingRowOf(v)
 				if d := byDescr[v.GetKey()]; d != nil {
 					row.Propagation = propagationName(d.GetRestart())
-					row.Description = ptrconv.Ptr(settingDescriptionText(d.GetKey(), d.GetSummary()))
+					row.Description = new(settingDescriptionText(d.GetKey(), d.GetSummary()))
 				}
 				rows = append(rows, row)
 			}
@@ -456,8 +455,8 @@ func newAdminSettingsGet() *cobra.Command {
 				for _, d := range resp.GetDescriptors() {
 					if d.GetKey() == key {
 						out.Propagation = propagationName(d.GetRestart())
-						out.Description = ptrconv.Ptr(settingDescriptionText(d.GetKey(), d.GetSummary()))
-						out.ValueSchema = ptrconv.Ptr(settingShapeFromDescriptor(d))
+						out.Description = new(settingDescriptionText(d.GetKey(), d.GetSummary()))
+						out.ValueSchema = new(settingShapeFromDescriptor(d))
 					}
 				}
 				return out, nil

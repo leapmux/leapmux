@@ -45,13 +45,11 @@ func TestZCodeConcurrentPlanAnnouncementsPersistOneSource(t *testing.T) {
 	const count = 12
 	start := make(chan struct{})
 	var workers sync.WaitGroup
-	for index := 0; index < count; index++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+	for index := range count {
+		workers.Go(func() {
 			<-start
 			a.HandleOutput([]byte(`{"id":` + strconv.Itoa(index) + `,"method":"interaction/requestUserInput","params":{"requestId":"plan","toolCallId":"missing-call","input":{"plan":"# One plan"},"schema":{"interaction":"plan_approval"}}}`))
-		}()
+		})
 	}
 	close(start)
 	workers.Wait()

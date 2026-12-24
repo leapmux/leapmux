@@ -99,11 +99,11 @@ func zcodeTaskNotificationField(body, name string) string {
 // is how a truncated notification ends.
 func zcodeTaskNotificationElement(body, name string) (string, bool) {
 	open, closing := "<"+name+">", "</"+name+">"
-	start := strings.Index(body, open)
-	if start < 0 {
+	_, after, ok := strings.Cut(body, open)
+	if !ok {
 		return "", false
 	}
-	value := body[start+len(open):]
+	value := after
 	if end := strings.Index(value, closing); end >= 0 {
 		value = value[:end]
 	}

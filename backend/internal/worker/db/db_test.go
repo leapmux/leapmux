@@ -113,12 +113,10 @@ func TestMigrate_ConcurrentOnDistinctDBs(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sqlDB.Close() })
 
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start // release together so the migrations actually overlap
 			errs[i] = db.Migrate(context.Background(), sqlDB)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

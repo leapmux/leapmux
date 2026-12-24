@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -193,8 +192,8 @@ func (svc *Service) lockArchiveTabs(tabs archiveTabSet) func() {
 		locks = append(locks, mu)
 	}
 	return func() {
-		for i := len(locks) - 1; i >= 0; i-- {
-			locks[i].Unlock()
+		for _, lock := range slices.Backward(locks) {
+			lock.Unlock()
 		}
 	}
 }
@@ -396,18 +395,14 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 	// the first drain even starts.
 	var signalled sync.WaitGroup
 	for _, agentID := range changed.agents {
-		signalled.Add(1)
-		go func() {
-			defer signalled.Done()
+		signalled.Go(func() {
 			svc.Agents.StopAgent(agentID)
-		}()
+		})
 	}
 	for _, terminalID := range changed.terminals {
-		signalled.Add(1)
-		go func() {
-			defer signalled.Done()
+		signalled.Go(func() {
 			svc.Terminals.StopTerminal(terminalID)
-		}()
+		})
 	}
 	signalled.Wait()
 
@@ -458,7 +453,7 @@ func (svc *Service) stopArchivedTabs(changed archiveTabSet) {
 		// than a 0 that no shell returned.
 		closed := &leapmuxv1.TerminalClosed{}
 		if hasExitCode {
-			closed.ExitCode = ptrconv.Ptr(int32(exitCode))
+			closed.ExitCode = new(int32(exitCode))
 		}
 		svc.Watchers.PublishTerminalStatusSnapshot(terminalID, &leapmuxv1.TerminalEvent{
 			TerminalId: terminalID,

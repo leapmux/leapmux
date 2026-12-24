@@ -34,7 +34,7 @@ var ctx = context.Background()
 // membership rather than paging behavior.
 func ListAllSessions(t *testing.T, st store.Store, userID string) []store.UserSession {
 	t.Helper()
-	page, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(userID), PageParams: store.PageParams{Limit: 1000}}, time.Now().UTC())
+	page, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{UserID: userid.MustNew(userID), Limit: 1000}, time.Now().UTC())
 	require.NoError(t, err)
 	return page.Rows
 }
@@ -58,7 +58,7 @@ func pageThroughByOne[T store.PageCursorer](t *testing.T, fetch func(cursor stri
 	var seen []string
 	cursor := ""
 	const safetyCap = 100
-	for i := 0; i < safetyCap; i++ {
+	for i := range safetyCap {
 		page, err := fetch(cursor)
 		require.NoError(t, err)
 		if len(page.Rows) == 0 {

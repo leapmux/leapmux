@@ -803,9 +803,9 @@ func (p *Process) skipPreamble(scanner *bufio.Scanner) {
 		}
 		if len(metaPrefixBytes) > 0 && bytes.HasPrefix(line, metaPrefixBytes) {
 			kv := string(line[len(metaPrefixBytes):])
-			if eqIdx := strings.IndexByte(kv, '='); eqIdx >= 0 {
+			if before, after, ok := strings.Cut(kv, "="); ok {
 				p.Mu.Lock()
-				key, value := kv[:eqIdx], kv[eqIdx+1:]
+				key, value := before, after
 				if key == envprobe.ObservationKey {
 					if observedEnvironment {
 						value = ""

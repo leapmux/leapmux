@@ -26,7 +26,7 @@ const maxDriveLetters = 26
 // branching.
 func drivesFromBitmask(mask uint32, driveType func(root string) uint32) []string {
 	roots := make([]string, 0, maxDriveLetters)
-	for i := 0; i < maxDriveLetters; i++ {
+	for i := range maxDriveLetters {
 		if mask&(1<<uint(i)) == 0 {
 			continue
 		}

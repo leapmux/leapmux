@@ -44,7 +44,7 @@ func collectIDPrefixPages[T store.PageCursorer](
 	cursor := ""
 	pages := 0
 	const safetyCap = 50
-	for i := 0; i < safetyCap; i++ {
+	for range safetyCap {
 		page, err := fetch(cursor)
 		require.NoError(t, err)
 		pages++
@@ -225,8 +225,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Full 48-char exact match.
 		exact, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   u2,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: u2,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
@@ -235,8 +235,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Exact match excludes soft-deleted user.
 		deletedExact, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   uDel,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: uDel,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, deletedExact.Rows)
@@ -245,8 +245,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		// Short prefix range scan with multi-page keyset pagination.
 		ids, pages := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.UserListItem], error) {
 			return st.Users().ListAll(ctx, store.ListAllUsersParams{
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{u1, u2, u3, u4}, ids)
@@ -254,24 +254,24 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Case-sensitivity (lowercase vs uppercase).
 		lowerPage, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   "pfxa",
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: "pfxa",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, lowerPage.Rows, 1)
 		assert.Equal(t, uLower, lowerPage.Rows[0].ID)
 
 		wrongCase, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   "PfxA",
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: "PfxA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, wrongCase.Rows)
 
 		// Non-matching prefix.
 		noMatch, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   "zzzNoMatch",
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: "zzzNoMatch",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, noMatch.Rows)
@@ -279,8 +279,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Invalid UTF-8 returns ErrInvalidArgument.
 		_, err = st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -313,26 +313,26 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// ListByUserID: exact match, tenancy isolation, expiry exclusion.
 		exact, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-			UserID:     aliceUID,
-			IDPrefix:   s2,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: s2,
+			Limit:    10,
 		}, now)
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
 		assert.Equal(t, s2, exact.Rows[0].ID)
 
 		otherOwnerExact, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-			UserID:     aliceUID,
-			IDPrefix:   sBob,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: sBob,
+			Limit:    10,
 		}, now)
 		require.NoError(t, err)
 		assert.Empty(t, otherOwnerExact.Rows, "another user's session must never be returned")
 
 		expiredExact, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-			UserID:     aliceUID,
-			IDPrefix:   sExp,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: sExp,
+			Limit:    10,
 		}, now)
 		require.NoError(t, err)
 		assert.Empty(t, expiredExact.Rows)
@@ -340,34 +340,34 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		// ListByUserID: paginated prefix scan enforces tenancy and excludes expired.
 		userIDs, userPages := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.UserSession], error) {
 			return st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-				UserID:     aliceUID,
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				UserID:   aliceUID,
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			}, now)
 		})
 		assert.Equal(t, []string{s1, s2, s3}, userIDs)
 		assert.Equal(t, 2, userPages)
 
 		lowerUser, err := st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-			UserID:     aliceUID,
-			IDPrefix:   "pfxa",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: "pfxa",
+			Limit:    10,
 		}, now)
 		require.NoError(t, err)
 		require.Len(t, lowerUser.Rows, 1)
 		assert.Equal(t, sLower, lowerUser.Rows[0].ID)
 
 		_, err = st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-			UserID:     aliceUID,
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		}, now)
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 
 		// ListAllActive: exact match across users.
 		adminExact, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			IDPrefix:   sBob,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: sBob,
+			Limit:    10,
 		}, now)
 		require.NoError(t, err)
 		require.Len(t, adminExact.Rows, 1)
@@ -377,23 +377,23 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		// ListAllActive: paginated prefix scan across both users, excluding expired.
 		allIDs, allPages := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.ActiveSession], error) {
 			return st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			}, now)
 		})
 		assert.Equal(t, []string{s1, s2, s3, sBob}, allIDs)
 		assert.Equal(t, 2, allPages)
 
 		noMatchAdmin, err := st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			IDPrefix:   "PfxA",
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: "PfxA",
+			Limit:    10,
 		}, now)
 		require.NoError(t, err)
 		assert.Empty(t, noMatchAdmin.Rows)
 
 		_, err = st.Sessions().ListAllActive(ctx, store.ListAllActiveSessionsParams{
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		}, now)
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -424,26 +424,26 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// ListByUser: exact match, tenancy isolation, revoked exclusion.
 		exact, err := st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID:     aliceUID,
-			IDPrefix:   t2,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: t2,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
 		assert.Equal(t, t2, exact.Rows[0].ID)
 
 		otherOwnerExact, err := st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID:     aliceUID,
-			IDPrefix:   tBob,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: tBob,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, otherOwnerExact.Rows)
 
 		revokedUserExact, err := st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID:     aliceUID,
-			IDPrefix:   tRev,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: tRev,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, revokedUserExact.Rows)
@@ -451,9 +451,9 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		// ListByUser: multi-page range scan.
 		byUserIDs, byUserPages := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.APIToken], error) {
 			return st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-				UserID:     aliceUID,
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				UserID:   aliceUID,
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{t1, t2, t3}, byUserIDs)
@@ -461,28 +461,28 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// ListByUser: ClientID filter composes with IDPrefix.
 		byClient, err := st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID:     aliceUID,
-			ClientID:   oauthapp.ServiceAccountClientID,
-			IDPrefix:   "pfxA",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			ClientID: oauthapp.ServiceAccountClientID,
+			IDPrefix: "pfxA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, byClient.Rows, 1)
 		assert.Equal(t, t3, byClient.Rows[0].ID)
 
 		lowerUser, err := st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID:     aliceUID,
-			IDPrefix:   "pfxa",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: "pfxa",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, lowerUser.Rows, 1)
 		assert.Equal(t, tLower, lowerUser.Rows[0].ID)
 
 		_, err = st.APITokens().ListByUser(ctx, store.ListAPITokensByUserParams{
-			UserID:     aliceUID,
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 
@@ -490,7 +490,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		revHidden, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 			IDPrefix:       tRev,
 			IncludeRevoked: false,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, revHidden.Rows)
@@ -498,7 +498,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		revShown, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 			IDPrefix:       tRev,
 			IncludeRevoked: true,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		require.Len(t, revShown.Rows, 1)
@@ -510,7 +510,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 				IDPrefix:       "pfxA",
 				IncludeRevoked: false,
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{t1, t2, t3, tBob}, liveIDs)
@@ -520,7 +520,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 				IDPrefix:       "pfxA",
 				IncludeRevoked: true,
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{t1, t2, tRev, t3, tBob}, allWithRevIDs)
@@ -531,7 +531,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			UserID:         &alice.ID,
 			IDPrefix:       "pfxA",
 			IncludeRevoked: false,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		require.Len(t, aliceOnly.Rows, 3)
@@ -539,17 +539,17 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// ListAll: ClientID filter composes with IDPrefix.
 		clientOnly, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
-			ClientID:   oauthapp.ServiceAccountClientID,
-			IDPrefix:   "pfxA",
-			PageParams: store.PageParams{Limit: 10},
+			ClientID: oauthapp.ServiceAccountClientID,
+			IDPrefix: "pfxA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, clientOnly.Rows, 1)
 		assert.Equal(t, t3, clientOnly.Rows[0].ID)
 
 		_, err = st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -581,8 +581,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Exact match.
 		exact, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
-			IDPrefix:   d2,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: d2,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
@@ -592,7 +592,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		revHidden, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
 			IDPrefix:       dRev,
 			IncludeRevoked: false,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, revHidden.Rows)
@@ -600,7 +600,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		revShown, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
 			IDPrefix:       dRev,
 			IncludeRevoked: true,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		require.Len(t, revShown.Rows, 1)
@@ -611,7 +611,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
 				IDPrefix:       "pfxA",
 				IncludeRevoked: false,
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{d1, d2, d3, dBob}, liveIDs)
@@ -621,7 +621,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
 				IDPrefix:       "pfxA",
 				IncludeRevoked: true,
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{d1, d2, dRev, d3, dBob}, allIDs)
@@ -629,9 +629,9 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// UserID filter composes with IDPrefix.
 		aliceOnly, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
-			UserID:     &alice.ID,
-			IDPrefix:   "pfxA",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   &alice.ID,
+			IDPrefix: "pfxA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, aliceOnly.Rows, 3)
@@ -639,16 +639,16 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Case-sensitivity and invalid UTF-8.
 		lowerPage, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
-			IDPrefix:   "pfxa",
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: "pfxa",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, lowerPage.Rows, 1)
 		assert.Equal(t, dLower, lowerPage.Rows[0].ID)
 
 		_, err = st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -690,7 +690,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			UserID:         aliceUID,
 			IncludeHubWide: true,
 			IDPrefix:       "leapmux-c",
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		gotShort := make([]string, 0, len(shortPage.Rows))
@@ -703,16 +703,16 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			UserID:         aliceUID,
 			IncludeHubWide: true,
 			IDPrefix:       "Leapmux-c",
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, shortWrongCase.Rows)
 
 		// Private listing: exact match, tenancy isolation, hub-wide excluded, revoked excluded.
 		exact, err := st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-			UserID:     aliceUID,
-			IDPrefix:   a2,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: a2,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
@@ -720,9 +720,9 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		for _, forbidden := range []string{aBob, aHub, aRev} {
 			res, err := st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-				UserID:     aliceUID,
-				IDPrefix:   forbidden,
-				PageParams: store.PageParams{Limit: 10},
+				UserID:   aliceUID,
+				IDPrefix: forbidden,
+				Limit:    10,
 			})
 			require.NoError(t, err)
 			assert.Empty(t, res.Rows, "private live listing must exclude %s", forbidden)
@@ -731,9 +731,9 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		// Private paginated range scan.
 		privIDs, privPages := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.OAuthClient], error) {
 			return st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-				UserID:     aliceUID,
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				UserID:   aliceUID,
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{a1, a2, a3}, privIDs)
@@ -745,7 +745,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 				UserID:         aliceUID,
 				IncludeRevoked: true,
 				IDPrefix:       "pfxA",
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{a1, a2, aRev, a3}, withRevIDs)
@@ -756,7 +756,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 				UserID:         aliceUID,
 				IncludeHubWide: true,
 				IDPrefix:       "pfxA",
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{a1, a2, a3, aHub}, withHubIDs)
@@ -767,7 +767,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			UserID:      aliceUID,
 			HubWideOnly: true,
 			IDPrefix:    "pfxA",
-			PageParams:  store.PageParams{Limit: 10},
+			Limit:       10,
 		})
 		require.NoError(t, err)
 		require.Len(t, hubOnly.Rows, 1)
@@ -775,18 +775,18 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Case-sensitivity and invalid UTF-8.
 		lowerPage, err := st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-			UserID:     aliceUID,
-			IDPrefix:   "pfxa",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: "pfxa",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, lowerPage.Rows, 1)
 		assert.Equal(t, aLower, lowerPage.Rows[0].ClientID)
 
 		_, err = st.OAuthClients().List(ctx, store.ListOAuthClientsParams{
-			UserID:     aliceUID,
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   aliceUID,
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -823,7 +823,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		exact, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: aliceUID,
 			IDPrefix:     w2,
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
@@ -833,7 +833,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			res, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 				RegisteredBy: aliceUID,
 				IDPrefix:     excluded,
-				PageParams:   store.PageParams{Limit: 10},
+				Limit:        10,
 			})
 			require.NoError(t, err)
 			assert.Empty(t, res.Rows, "ListByUserID must exclude %s", excluded)
@@ -843,7 +843,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 				RegisteredBy: aliceUID,
 				IDPrefix:     "pfxA",
-				PageParams:   store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:       cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{w1, w2, w3}, userIDs)
@@ -852,7 +852,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		lowerUser, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: aliceUID,
 			IDPrefix:     "pfxa",
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.NoError(t, err)
 		require.Len(t, lowerUser.Rows, 1)
@@ -861,15 +861,15 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		_, err = st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 			RegisteredBy: aliceUID,
 			IDPrefix:     invalidUTF8,
-			PageParams:   store.PageParams{Limit: 10},
+			Limit:        10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 
 		// ListAdmin: default (live = active) excludes deleted/deregistered.
 		liveAdminIDs, liveAdminPages := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.WorkerWithOwner], error) {
 			return st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{w1, w2, w3, wBob}, liveAdminIDs)
@@ -881,33 +881,33 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		activeIDs, _ := collectIDPrefixPages(t, 2, func(cursor string) (store.Page[store.WorkerWithOwner], error) {
 			return st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-				Status:     &activeStatus,
-				IDPrefix:   "pfxA",
-				PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+				Status:   &activeStatus,
+				IDPrefix: "pfxA",
+				Cursor:   cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{w1, w2, w3, wBob}, activeIDs)
 
 		delHidden, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			IDPrefix:   wDel,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: wDel,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, delHidden.Rows)
 
 		delShown, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status:     &deletedStatus,
-			IDPrefix:   wDel,
-			PageParams: store.PageParams{Limit: 10},
+			Status:   &deletedStatus,
+			IDPrefix: wDel,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, delShown.Rows, 1)
 		assert.Equal(t, wDel, delShown.Rows[0].ID)
 
 		deregShown, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			Status:     &deletedStatus,
-			IDPrefix:   wDereg,
-			PageParams: store.PageParams{Limit: 10},
+			Status:   &deletedStatus,
+			IDPrefix: wDereg,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, deregShown.Rows, 1)
@@ -915,9 +915,9 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// ListAdmin: UserID filter composes with IDPrefix.
 		aliceAdmin, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			UserID:     &alice.ID,
-			IDPrefix:   "pfxA",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   &alice.ID,
+			IDPrefix: "pfxA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []string{w1, w2, w3}, func() []string {
@@ -929,8 +929,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		}())
 
 		_, err = st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -957,8 +957,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Exact match (live and expired).
 		exact, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
-			IDPrefix:   k2,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: k2,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, exact.Rows, 1)
@@ -967,7 +967,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		expHidden, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
 			IDPrefix:       kExp,
 			IncludeExpired: false,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, expHidden.Rows)
@@ -975,7 +975,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		expShown, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
 			IDPrefix:       kExp,
 			IncludeExpired: true,
-			PageParams:     store.PageParams{Limit: 10},
+			Limit:          10,
 		})
 		require.NoError(t, err)
 		require.Len(t, expShown.Rows, 1)
@@ -986,7 +986,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
 				IDPrefix:       "pfxA",
 				IncludeExpired: false,
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{k1, k2, k3}, liveIDs)
@@ -996,7 +996,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 			return st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
 				IDPrefix:       "pfxA",
 				IncludeExpired: true,
-				PageParams:     store.PageParams{Cursor: cursor, Limit: 2},
+				Cursor:         cursor, Limit: 2,
 			})
 		})
 		assert.Equal(t, []string{k1, k2, kExp, k3}, allIDs)
@@ -1004,16 +1004,16 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Case-sensitivity and invalid UTF-8.
 		lowerPage, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
-			IDPrefix:   "pfxa",
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: "pfxa",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		require.Len(t, lowerPage.Rows, 1)
 		assert.Equal(t, kLower, lowerPage.Rows[0].ID)
 
 		_, err = st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
-			IDPrefix:   invalidUTF8,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: invalidUTF8,
+			Limit:    10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
@@ -1330,8 +1330,8 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 
 		// Zero limit with active IDPrefix returns an empty non-continuable page.
 		zeroPage, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   "edgA",
-			PageParams: store.PageParams{Limit: 0},
+			IDPrefix: "edgA",
+			Limit:    0,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, zeroPage.Rows)
@@ -1340,23 +1340,23 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		// Cursor past prefix upper bound returns empty; malformed cursor fails with ErrInvalidCursor.
 		pastCursor := store.EncodeCursor(time.Now().UTC(), "edgZ")
 		pastPage, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   "edgA",
-			PageParams: store.PageParams{Cursor: pastCursor, Limit: 10},
+			IDPrefix: "edgA",
+			Cursor:   pastCursor, Limit: 10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, pastPage.Rows)
 
 		_, err = st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   "edgA",
-			PageParams: store.PageParams{Cursor: "not-a-valid-cursor", Limit: 10},
+			IDPrefix: "edgA",
+			Cursor:   "not-a-valid-cursor", Limit: 10,
 		})
 		require.ErrorIs(t, err, store.ErrInvalidCursor)
 
 		// All-MaxRune prefix has no upper bound and returns empty cleanly.
 		maxRunePrefix := strings.Repeat(string(utf8.MaxRune), 2)
 		maxPage, err := st.Users().ListAll(ctx, store.ListAllUsersParams{
-			IDPrefix:   maxRunePrefix,
-			PageParams: store.PageParams{Limit: 10},
+			IDPrefix: maxRunePrefix,
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, maxPage.Rows)
@@ -1365,25 +1365,25 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		emptyUser := ""
 		seedPrefixedWorker(t, st, makePrefixedID(t, "edgA", "w1"), alice.ID)
 		wkPage, err := st.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-			UserID:     &emptyUser,
-			IDPrefix:   "edgA",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   &emptyUser,
+			IDPrefix: "edgA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, wkPage.Rows)
 
 		tokPage, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
-			UserID:     &emptyUser,
-			IDPrefix:   "edgA",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   &emptyUser,
+			IDPrefix: "edgA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, tokPage.Rows)
 
 		delPage, err := st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
-			UserID:     &emptyUser,
-			IDPrefix:   "edgA",
-			PageParams: store.PageParams{Limit: 10},
+			UserID:   &emptyUser,
+			IDPrefix: "edgA",
+			Limit:    10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, delPage.Rows)

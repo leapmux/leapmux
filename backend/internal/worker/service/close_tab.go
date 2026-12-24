@@ -790,8 +790,7 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 			branchCleanup, err := svc.removeWorktreeFromDiskRecorded(ctx, *wt, journal)
 			if err != nil {
 				setWorktreeRemovalFailed(result, wt, err)
-				var progressErr *closeProgressWriteError
-				if errors.As(err, &progressErr) {
+				if _, ok := errors.AsType[*closeProgressWriteError](err); ok {
 					return err
 				}
 				return nil
@@ -862,14 +861,12 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 	if err != nil {
 		// HEAD moved after the user reviewed it. The refusal keeps the
 		// directory, the branch, and the tracking row, as a KEEP close does.
-		var changed *checkoutChangedAfterReviewError
-		if errors.As(err, &changed) {
+		if _, ok := errors.AsType[*checkoutChangedAfterReviewError](err); ok {
 			setWorktreeRemovalRefused(result, wt, worktreeChangedAfterReview, err.Error())
 			return nil
 		}
 		// Another ref stopped holding the commits after the policy check.
-		var lost *commitLossError
-		if errors.As(err, &lost) {
+		if lost, ok := errors.AsType[*commitLossError](err); ok {
 			message := worktreeNeedsForce
 			if journal.ForceRemoval() {
 				message = worktreeChangedAfterReview
@@ -878,8 +875,7 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 			return nil
 		}
 		setWorktreeRemovalFailed(result, wt, err)
-		var progressErr *closeProgressWriteError
-		if errors.As(err, &progressErr) {
+		if _, ok := errors.AsType[*closeProgressWriteError](err); ok {
 			return err
 		}
 		return nil

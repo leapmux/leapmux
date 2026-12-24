@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,8 +110,8 @@ func (a *Agent) liveLSEndpoint(ctx context.Context, secret string) (*providerkit
 		return nil, err
 	}
 	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
-	for index := len(lines) - 1; index >= 0; index-- {
-		match := antigravityPortPattern.FindStringSubmatch(strings.TrimSpace(lines[index]))
+	for _, line := range slices.Backward(lines) {
+		match := antigravityPortPattern.FindStringSubmatch(strings.TrimSpace(line))
 		if match == nil {
 			continue
 		}

@@ -1093,7 +1093,7 @@ func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 				ID: "a-1", InputID: "retry-input-1", RequestID: "req-1", statusRequestID: "req-1:schema-retry:1",
 				Message: messageDelivered, State: "waiting_for_user", Replies: []string{},
 			}
-			temporary := agentLaunchReceipt{commandRoute: commandRoute{ephemeral: true, hubURL: "unix:/tmp/expired.sock"}}
+			temporary := agentLaunchReceipt{ephemeral: true, hubURL: "unix:/tmp/expired.sock"}
 
 			var status *cli.ExitStatus
 			require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", tc.outcome, time.Minute, temporary), &status)
@@ -1110,7 +1110,7 @@ func TestAgentLaunchReplyEnded_OfATemporaryHubGivesNoCommand(t *testing.T) {
 		var out, errOut bytes.Buffer
 		p := &cli.Printer{Out: &out, Err: &errOut, Format: cli.FormatJSON}
 		res := agentReplyResult{ID: "a-1", InputID: "retry-input-1", RequestID: "req-1", Message: messageDelivered, State: "waiting_for_user", Replies: []string{}}
-		persistent := agentLaunchReceipt{commandRoute: commandRoute{hubURL: "https://hub.example.test"}}
+		persistent := agentLaunchReceipt{hubURL: "https://hub.example.test"}
 
 		var status *cli.ExitStatus
 		require.ErrorAs(t, agentLaunchReplyEnded(p, res, "open-parent", replyWaitWaiting, time.Minute, persistent), &status)

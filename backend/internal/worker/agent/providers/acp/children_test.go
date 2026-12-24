@@ -778,11 +778,9 @@ func TestFeedChildUpdate_AFedChildSerializesWithTheReader(t *testing.T) {
 	// Every write holds that child's lock, so the race detector finds no unprotected state and each supplied segment appears once.
 	var wg sync.WaitGroup
 	for i := range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			b.FeedChildUpdate("call-bg", json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"call-`+string(rune('a'+i))+`","title":"Read","kind":"read","status":"completed"}`))
-		}()
+		})
 	}
 	wg.Wait()
 	b.ApplySubagentObservation(&SubagentObservation{RowKey: "call-bg", Status: bgtask.StatusSucceeded, CloseRow: true, Mode: ModeCloseOnly})

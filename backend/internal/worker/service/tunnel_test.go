@@ -811,7 +811,7 @@ func TestTunnelStopDoesNotDeadlockVsSweep(t *testing.T) {
 // through closeAndRemove (re-entering m.mu) hangs here.
 func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 	t.Parallel()
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		manager := newTunnelManager()
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
@@ -1678,7 +1678,7 @@ func TestTunnelConcurrentConnections(t *testing.T) {
 	connIDs := make([]string, numConns)
 	writers := make([]*testResponseWriter, numConns)
 
-	for i := 0; i < numConns; i++ {
+	for i := range numConns {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
@@ -1839,7 +1839,7 @@ func TestTunnelMultipleSequentialConnections(t *testing.T) {
 
 	_, d, _ := tunnelTestSetup(t)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
 			ConnId:     fmt.Sprintf("sequential-%d", i),
@@ -2000,7 +2000,7 @@ func TestTunnelConnAddReadCredit_ClampsToWindow(t *testing.T) {
 	require.Equal(t, tunnelflow.InitialReadWindow, tc.credit.Available())
 
 	// Drain the whole seeded window.
-	for i := 0; i < tunnelflow.InitialReadWindow; i++ {
+	for range tunnelflow.InitialReadWindow {
 		require.NoError(t, tc.credit.Acquire(context.Background()))
 	}
 	require.Equal(t, 0, tc.credit.Available())

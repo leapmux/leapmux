@@ -67,14 +67,13 @@ func (r recoverKeyReencryptResult) RenderText(w io.Writer) error {
 }
 
 func newEncryptionKeyRotateCommand() *cobra.Command {
-	return recoverConfigLeaf(recoverSpec{Leaf: cli.Leaf{
+	return recoverConfigLeaf(recoverSpec{
 		Use:     "rotate",
 		Short:   "Generate and add a new encryption key version",
 		Mutates: true,
 		Examples: []cli.Example{
 			{Command: "leapmux recover encryption-key rotate"},
-		},
-	}}, func(_ *cli.Invocation, cfg *config.Config) (any, error) {
+		}}, func(_ *cli.Invocation, cfg *config.Config) (any, error) {
 		path := cfg.EncryptionKeyFilePath()
 
 		if _, err := loadExistingKeystore(path); err != nil {
@@ -96,16 +95,14 @@ var keyVersionHelp = fmt.Sprintf("The key version to remove, from 1 to %d. The a
 func newEncryptionKeyRemoveCommand() *cobra.Command {
 	var v uint32
 	return recoverExistingStoreLeaf(recoverSpec{
-		Leaf: cli.Leaf{
-			Use:         "remove <version>",
-			Aliases:     []string{"rm"},
-			Short:       "Remove an old encryption key version",
-			Mutates:     true,
-			Destructive: true,
-			Args:        map[string]string{"version": keyVersionHelp},
-			Examples: []cli.Example{
-				{Comment: "Remove version 1 after reencrypt moved every encrypted row to a later version.", Command: "leapmux recover encryption-key remove 1"},
-			},
+		Use:         "remove <version>",
+		Aliases:     []string{"rm"},
+		Short:       "Remove an old encryption key version",
+		Mutates:     true,
+		Destructive: true,
+		Args:        map[string]string{"version": keyVersionHelp},
+		Examples: []cli.Example{
+			{Comment: "Remove version 1 after reencrypt moved every encrypted row to a later version.", Command: "leapmux recover encryption-key remove 1"},
 		},
 		BeforeOpen: func(inv *cli.Invocation) (err error) {
 			v, err = parseKeyVersion(inv.Arg("version"))
@@ -172,7 +169,7 @@ const pepperRotationEffects = "- Signs out every session.\n" +
 // The encryption key ring stays intact.
 func newEncryptionKeyRotatePepperCommand() *cobra.Command {
 	var yes bool
-	return recoverConfigLeaf(recoverSpec{Leaf: cli.Leaf{
+	return recoverConfigLeaf(recoverSpec{
 		Use:         "rotate-pepper",
 		Short:       "Rotate the pepper; sign out sessions and invalidate Worker/API/delegation tokens, app secrets, registration keys, device codes, and authorization codes",
 		Long:        "Rotate the token pepper. After the Hub restarts, the rotation has these effects:\n\n" + pepperRotationEffects + "\nThe encryption key ring stays unchanged.",
@@ -183,8 +180,7 @@ func newEncryptionKeyRotatePepperCommand() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.BoolVar(&yes, "yes", false, "confirm the effects of the rotation, which the command help lists")
-		},
-	}}, func(_ *cli.Invocation, cfg *config.Config) (any, error) {
+		}}, func(_ *cli.Invocation, cfg *config.Config) (any, error) {
 		path := cfg.EncryptionKeyFilePath()
 		if _, err := loadExistingKeystore(path); err != nil {
 			return nil, err
@@ -201,14 +197,13 @@ func newEncryptionKeyRotatePepperCommand() *cobra.Command {
 }
 
 func newEncryptionKeyReencryptCommand() *cobra.Command {
-	return recoverExistingStoreLeaf(recoverSpec{Leaf: cli.Leaf{
+	return recoverExistingStoreLeaf(recoverSpec{
 		Use:     "reencrypt",
 		Short:   "Re-encrypt all encrypted rows with the active key",
 		Mutates: true,
 		Examples: []cli.Example{
 			{Comment: "Run it after rotate and a restart of the Hub.", Command: "leapmux recover encryption-key reencrypt"},
-		},
-	}}, func(inv *cli.Invocation, _ *config.Config, st store.Store, _ *keystore.Keystore) (any, error) {
+		}}, func(inv *cli.Invocation, _ *config.Config, st store.Store, _ *keystore.Keystore) (any, error) {
 		res, err := st.KeyMaintenance().ReencryptAll(inv.Context)
 		if err != nil {
 			return nil, err

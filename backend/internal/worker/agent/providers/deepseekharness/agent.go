@@ -306,8 +306,7 @@ func (a *Agent) sendInput(expected, content string, attachments []*leapmuxv1.Att
 }
 
 func isDefinitePromptRefusal(err error) bool {
-	var native *remoteFailure
-	if errors.As(err, &native) {
+	if _, ok := errors.AsType[*remoteFailure](err); ok {
 		return true
 	}
 	var status *providerkit.HTTPStatusError
@@ -402,8 +401,7 @@ func (a *Agent) removePendingSteer(target steerTarget, steer *pendingSteer) erro
 			Accepted bool `json:"accepted"`
 		}
 		err := a.rpc.request(a.Context(), "session/updateQueue", map[string]any{"sessionId": target.sessionID, "itemId": id, "action": map[string]string{"kind": "remove"}}, &receipt)
-		var native *remoteFailure
-		if errors.As(err, &native) {
+		if native, ok := errors.AsType[*remoteFailure](err); ok {
 			switch native.Code {
 			case "session/queue-item-not-found":
 				a.forgetPendingSteer(target, steer)

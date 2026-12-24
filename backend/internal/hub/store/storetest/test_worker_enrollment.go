@@ -52,7 +52,7 @@ func (s *Suite) testWorkerEnrollmentRevision(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), changed)
 	absent, err := st.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-		RegisteredBy: owner, PageParams: store.PageParams{Limit: 10},
+		RegisteredBy: owner, Limit: 10,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, absent.Rows)

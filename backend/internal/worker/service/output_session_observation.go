@@ -39,7 +39,7 @@ func (writer *capturedSessionObservationWriter) PersistSettingsRefresh(refresh o
 	sink.persistSettingsRefresh(refresh, sink.beginCatalogOperationFrom(writer.source))
 }
 
-func (writer *capturedSessionObservationWriter) PublishSessionInfo(info map[string]interface{}) bool {
+func (writer *capturedSessionObservationWriter) PublishSessionInfo(info map[string]any) bool {
 	prepared, err := prepareSessionInfo(info)
 	if err != nil || len(prepared) == 0 {
 		return false
@@ -72,7 +72,7 @@ func (writer *capturedSessionObservationWriter) Retire() {
 }
 
 // prepareSessionInfo freezes JSON outside admission; custom marshalers may call services.
-func prepareSessionInfo(info map[string]interface{}) (map[string]json.RawMessage, error) {
+func prepareSessionInfo(info map[string]any) (map[string]json.RawMessage, error) {
 	prepared := make(map[string]json.RawMessage, len(info))
 	for key, value := range info {
 		encoded, err := json.Marshal(value)
@@ -91,7 +91,7 @@ func (sink *agentOutputSink) enqueuePreparedSessionInfo(prepared map[string]json
 	if sink.lastSessionInfo == nil {
 		sink.lastSessionInfo = make(map[string][]byte, len(prepared))
 	}
-	changed := make(map[string]interface{}, len(prepared))
+	changed := make(map[string]any, len(prepared))
 	for key, encoded := range prepared {
 		if sink.turnPublisherSink().processOutputRetired.Load() && (key == contracts.SessionInfoKeyCompaction || key == contracts.SessionInfoKeyModelAPIRetry) {
 			continue

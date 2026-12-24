@@ -30,7 +30,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -530,8 +529,7 @@ func (s *Session) Picks(caller string, q *leapmuxv1.BrowserPicksQuery) (*leapmux
 	if pickID := q.GetPickId(); pickID != "" {
 		pick, err := s.PickByID(pickID)
 		if err != nil {
-			var notFound *NotFoundError
-			if errors.As(err, &notFound) {
+			if _, ok := errors.AsType[*NotFoundError](err); ok {
 				return &leapmuxv1.BrowserPicksResult{}, nil
 			}
 			return nil, err
@@ -765,7 +763,7 @@ func (p *Page) buildPick(ctx context.Context, sessionID string, backend cdp.Back
 	}
 	defer el.release(ctx)
 	var ax accessibility.GetPartialAXTreeResult
-	if err := p.callOn(ctx, sessionID, accessibility.CommandGetPartialAXTree, &accessibility.GetPartialAXTreeParams{BackendNodeID: backend, FetchRelatives: ptrconv.Ptr(false)}, &ax); err == nil {
+	if err := p.callOn(ctx, sessionID, accessibility.CommandGetPartialAXTree, &accessibility.GetPartialAXTreeParams{BackendNodeID: backend, FetchRelatives: new(false)}, &ax); err == nil {
 		for _, n := range ax.Nodes {
 			if n.BackendDOMNodeID == backend || len(ax.Nodes) == 1 {
 				pick.Role, pick.Name = axText(n.Role), axText(n.Name)

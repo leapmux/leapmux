@@ -107,15 +107,13 @@ func TestClaimControlResponseAnswer_ConcurrentClaimsExactlyOneWins(t *testing.T)
 	var wins int32
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range n {
+		wg.Go(func() {
 			<-start // release all goroutines at once to maximize contention
 			if claimControlResponseForTest(t, svc.Output, "agent-1", "req-1", "tokA", `{}`) {
 				atomic.AddInt32(&wins, 1)
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

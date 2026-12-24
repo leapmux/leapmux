@@ -3,6 +3,7 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -168,9 +169,7 @@ func beginNativeShellTestTool(t *testing.T, a *Agent) chan agent.ProgressUpdate 
 		{"session.tool.progress", map[string]any{"metadata": map[string]any{"shellID": "sh_1"}}},
 	} {
 		data := map[string]any{"sessionID": "ses_1", "assistantMessageID": "msg_shell", "id": "call_shell", "executed": false}
-		for key, value := range frame.fields {
-			data[key] = value
-		}
+		maps.Copy(data, frame.fields)
 		require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, frame.kind, data)))
 	}
 	return updates

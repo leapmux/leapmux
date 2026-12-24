@@ -67,7 +67,7 @@ type Sink struct {
 	permissionModes    []string
 	modeChanges        []ModeChange
 	settingsRefreshes  []SettingsRefresh
-	sessionInfos       []map[string]interface{}
+	sessionInfos       []map[string]any
 
 	nativeReplyTurns        []agent.NativeReplyTurn
 	nativeReplyRetirements  map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome
@@ -76,7 +76,7 @@ type Sink struct {
 	// leapMuxNotifications holds every PersistLeapMuxNotification payload in
 	// arrival order. These are the worker's OWN notification envelopes, which no
 	// provider writes, so a test reads the meaning rather than provider bytes.
-	leapMuxNotifications []map[string]interface{}
+	leapMuxNotifications []map[string]any
 	openSpans            []SpanOpen
 	closedSpans          []string
 	// TurnActiveCalls records each SetTurnState value in order.
@@ -545,8 +545,7 @@ func (s *Sink) ReadToolResult(spanID string) (*agent.StoredMessage, error) {
 func (s *Sink) ReadToolResultForSession(spanID, sessionID string) (*agent.StoredMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for index := len(s.messages) - 1; index >= 0; index-- {
-		message := s.messages[index]
+	for index, message := range slices.Backward(s.messages) {
 		if message.stored && !message.Retracted && spanID != "" && message.SpanID == spanID && message.Source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT && message.AgentSessionID == sessionID {
 			return s.storedSpanRow(index), nil
 		}
@@ -939,7 +938,7 @@ func (s *Sink) PersistNotification(source leapmuxv1.MessageSource, content agent
 	if err := agent.ValidateNotificationLandmarkKind(content.LandmarkKind); err != nil {
 		return false, err
 	}
-	var payload map[string]interface{}
+	var payload map[string]any
 	_ = json.Unmarshal(content.Original, &payload)
 	report := payload[contracts.NotificationFieldType] == contracts.NotificationTypeSubagentReport
 	landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
@@ -1090,7 +1089,7 @@ func (s *Sink) ReportProgress(update agent.ProgressUpdate) {
 	s.progress = append(s.progress, update)
 	snapshot, changed := s.progressCount.Apply(update)
 	if changed {
-		s.sessionInfos = append(s.sessionInfos, map[string]interface{}{
+		s.sessionInfos = append(s.sessionInfos, map[string]any{
 			contracts.SessionInfoKeyThinkingTokens:     snapshot.ThinkingTokens,
 			contracts.SessionInfoKeyOutputBytes:        snapshot.OutputBytes,
 			contracts.SessionInfoKeyOutputBytesMinimum: snapshot.OutputBytesMinimum,
@@ -1193,14 +1192,12 @@ func (s *Sink) BroadcastStatusActive(sessionID string) {
 	defer s.mu.Unlock()
 	s.statusActives = append(s.statusActives, sessionID)
 }
-func (s *Sink) BroadcastSessionInfo(info map[string]interface{}) {
+func (s *Sink) BroadcastSessionInfo(info map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Copy the map to avoid aliasing.
-	cp := make(map[string]interface{}, len(info))
-	for k, v := range info {
-		cp[k] = v
-	}
+	cp := make(map[string]any, len(info))
+	maps.Copy(cp, info)
 	s.sessionInfos = append(s.sessionInfos, cp)
 }
 
@@ -1209,7 +1206,7 @@ func (s *Sink) PersistWorkerNotification(content agent.MessageContent) (bool, er
 	return s.persistWorkerNotification(content, s.PersistLeapMuxNotification)
 }
 
-func (s *Sink) persistWorkerNotification(content agent.MessageContent, record func(map[string]interface{})) (bool, error) {
+func (s *Sink) persistWorkerNotification(content agent.MessageContent, record func(map[string]any)) (bool, error) {
 	s.mu.Lock()
 	_, err := s.capturedOwnerLocked(content)
 	if err == nil {
@@ -1219,7 +1216,7 @@ func (s *Sink) persistWorkerNotification(content agent.MessageContent, record fu
 	if err != nil {
 		return false, err
 	}
-	var payload map[string]interface{}
+	var payload map[string]any
 	if err := json.Unmarshal(content.Original, &payload); err != nil {
 		return false, err
 	}
@@ -1229,13 +1226,11 @@ func (s *Sink) persistWorkerNotification(content agent.MessageContent, record fu
 }
 
 // PersistLeapMuxNotification copies the worker notification because a caller can reuse its map.
-func (s *Sink) PersistLeapMuxNotification(info map[string]interface{}) {
+func (s *Sink) PersistLeapMuxNotification(info map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cp := make(map[string]interface{}, len(info))
-	for k, v := range info {
-		cp[k] = v
-	}
+	cp := make(map[string]any, len(info))
+	maps.Copy(cp, info)
 	s.leapMuxNotifications = append(s.leapMuxNotifications, cp)
 }
 
@@ -2256,17 +2251,17 @@ func (s *Sink) PersistedNotifications() []Message {
 
 // LeapMuxNotifications returns a snapshot of every PersistLeapMuxNotification
 // call in order.
-func (s *Sink) LeapMuxNotifications() []map[string]interface{} {
+func (s *Sink) LeapMuxNotifications() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]map[string]interface{}(nil), s.leapMuxNotifications...)
+	return append([]map[string]any(nil), s.leapMuxNotifications...)
 }
 
 // AgentErrorTexts returns the text of each agent error notification in
 // notifications, in order. Pass the result of Sink.LeapMuxNotifications or of
 // ControlSink.Notifications. A notification that states no text gives an empty
 // string.
-func AgentErrorTexts(notifications []map[string]interface{}) []string {
+func AgentErrorTexts(notifications []map[string]any) []string {
 	var texts []string
 	for _, notification := range notifications {
 		if notification[contracts.NotificationFieldType] == contracts.NotificationTypeAgentError {
@@ -2377,7 +2372,7 @@ func (s *Sink) SessionInfoCount() int {
 }
 
 // LastSessionInfo returns the most recently recorded session info.
-func (s *Sink) LastSessionInfo() map[string]interface{} {
+func (s *Sink) LastSessionInfo() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.sessionInfos) == 0 {
@@ -2486,11 +2481,11 @@ func (n nop) AcquireChildStateSink(childID string) agent.ChildSinkLease {
 
 // LastSessionInfoValue returns the most recent value recorded for a session-info
 // key, and whether any payload carried it.
-func (s *Sink) LastSessionInfoValue(key string) (interface{}, bool) {
+func (s *Sink) LastSessionInfoValue(key string) (any, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := len(s.sessionInfos) - 1; i >= 0; i-- {
-		if v, ok := s.sessionInfos[i][key]; ok {
+	for _, v := range slices.Backward(s.sessionInfos) {
+		if v, ok := v[key]; ok {
 			return v, true
 		}
 	}
@@ -2499,10 +2494,10 @@ func (s *Sink) LastSessionInfoValue(key string) (interface{}, bool) {
 
 // SessionInfoValues returns every value recorded for a session-info key, in
 // send order.
-func (s *Sink) SessionInfoValues(key string) []interface{} {
+func (s *Sink) SessionInfoValues(key string) []any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var values []interface{}
+	var values []any
 	for _, info := range s.sessionInfos {
 		if value, ok := info[key]; ok {
 			values = append(values, value)
@@ -2522,7 +2517,7 @@ func (s *Sink) LastThinkingTokens() int64 {
 }
 
 // SessionInfos returns every recorded session-info payload, in order.
-func (s *Sink) SessionInfos() []map[string]interface{} {
+func (s *Sink) SessionInfos() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.sessionInfos)

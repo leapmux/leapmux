@@ -423,11 +423,9 @@ func TestElevate_CollapsesConcurrentCeremonies(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[i] = c.Elevate(context.Background())
-		}()
+		})
 	}
 	wg.Wait()
 

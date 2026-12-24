@@ -67,7 +67,7 @@ func TestLogValue_RoundTrip(t *testing.T) {
 // only way to rule that out is to stop it compiling, and the only way to stop a
 // future edit from quietly restoring it is to assert the property here.
 func TestUserIDIsNotComparable(t *testing.T) {
-	assert.False(t, reflect.TypeOf(UserID{}).Comparable(),
+	assert.False(t, reflect.TypeFor[UserID]().Comparable(),
 		"UserID must not be comparable: `==` is a third comparison route that matches empty against empty")
 }
 
@@ -76,6 +76,6 @@ func TestUserIDIsNotComparable(t *testing.T) {
 // silently double the size of every UserID in every struct and slice that holds
 // one.
 func TestUserIDIsOneWordWide(t *testing.T) {
-	assert.Equal(t, reflect.TypeOf("").Size(), reflect.TypeOf(UserID{}).Size(),
+	assert.Equal(t, reflect.TypeFor[string]().Size(), reflect.TypeFor[UserID]().Size(),
 		"UserID must be exactly as wide as the string it wraps")
 }

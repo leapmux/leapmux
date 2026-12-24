@@ -506,7 +506,7 @@ func (svc *Service) registerQuakeTerminal(
 	// Quake terminals live strictly in memory; beginTerminalStartup ran
 	// before this call so any concurrent opener that adopts candidate
 	// observes a live startup immediately.
-	for attempt := 0; attempt < maxQuakeRegisterAttempts; attempt++ {
+	for attempt := range maxQuakeRegisterAttempts {
 		if attempt > 0 {
 			startupCtx, startupHandle = svc.beginTerminalStartup(candidate.ID, candidate.Shell)
 			if startupHandle == nil {

@@ -12,7 +12,6 @@ import (
 	"github.com/chromedp/cdproto/input"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 const (
@@ -272,7 +271,7 @@ func keyInputEvent(k *leapmuxv1.BrowserKeyInput, goos string) *input.DispatchKey
 		Location:  int64(k.GetLocation()),
 	}
 	if k.GetRepeat() {
-		event.AutoRepeat = ptrconv.Ptr(true)
+		event.AutoRepeat = new(true)
 	}
 	def, known := usKeys[k.GetKey()]
 	switch {

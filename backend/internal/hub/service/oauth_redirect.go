@@ -39,7 +39,7 @@ const maxRedirectURIs = 16
 // service-account registration runs no flow and registers no address.
 func ParseRedirectURIs(stored string) []string {
 	out := make([]string, 0, 4)
-	for _, line := range strings.Split(stored, redirectURISeparator) {
+	for line := range strings.SplitSeq(stored, redirectURISeparator) {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			out = append(out, trimmed)
 		}

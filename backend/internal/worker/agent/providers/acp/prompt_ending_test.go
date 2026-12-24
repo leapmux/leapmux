@@ -23,7 +23,7 @@ func (s *promptEndingSink) PersistMessage(source leapmuxv1.MessageSource, conten
 	return s.Sink.PersistMessage(source, content, span)
 }
 
-func (s *promptEndingSink) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *promptEndingSink) PersistLeapMuxNotification(content map[string]any) {
 	s.events = append(s.events, "note")
 	s.Sink.PersistLeapMuxNotification(content)
 }

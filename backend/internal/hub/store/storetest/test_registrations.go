@@ -370,7 +370,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 		live := SeedRegistrationKey(t, st, owner.ID, time.Now().Add(5*time.Minute).UTC())
 		_ = SeedRegistrationKey(t, st, owner.ID, time.Now().Add(-1*time.Minute).UTC())
 
-		page, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{PageParams: store.PageParams{Limit: 50}})
+		page, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{Limit: 50})
 		require.NoError(t, err)
 
 		ownerRows := filterRowsByCreator(page.Rows, owner.ID)
@@ -386,7 +386,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 		dead := SeedRegistrationKey(t, st, owner.ID, time.Now().Add(-1*time.Minute).UTC())
 
 		page, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
-			PageParams:     store.PageParams{Limit: 50},
+			Limit:          50,
 			IncludeExpired: true,
 		})
 		require.NoError(t, err)
@@ -414,7 +414,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 		idNew := SeedRegistrationKey(t, st, owner.ID, expires)
 
-		full, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{PageParams: store.PageParams{Limit: 100}})
+		full, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{Limit: 100})
 		require.NoError(t, err)
 
 		ownerRows := filterRowsByCreator(full.Rows, owner.ID)
@@ -424,7 +424,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 
 		cursor := store.EncodeCursor(ownerRows[1].CreatedAt, ownerRows[1].ID)
 		next, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
-			PageParams: store.PageParams{Cursor: cursor, Limit: 100},
+			Cursor: cursor, Limit: 100,
 		})
 		require.NoError(t, err)
 
@@ -451,7 +451,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 
 		seen := pageThroughByOne(t, func(cursor string) (store.Page[store.WorkerRegistrationKeyWithCreator], error) {
 			return st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{
-				PageParams: store.PageParams{Cursor: cursor, Limit: 1},
+				Cursor: cursor, Limit: 1,
 			})
 		})
 		assert.ElementsMatch(t, []string{older, tiedA, tiedB}, seen,
@@ -469,7 +469,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 		// of SQLite's LIMIT -1 semantics (unlimited -- the full-table dump) or
 		// a Postgres/MySQL negative-LIMIT error. A zero-limit page is terminal:
 		// it must not claim a further page it can never advance past.
-		page, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{PageParams: store.PageParams{Limit: -1}})
+		page, err := st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{Limit: -1})
 		require.NoError(t, err)
 		assert.Empty(t, page.Rows)
 		assert.False(t, page.HasMore())
@@ -477,7 +477,7 @@ func (s *Suite) testRegistrations(t *testing.T) {
 		// A limit past int32 range clamps to MaxInt32 instead of truncating on
 		// the int32 cast (2^32+1 would silently become LIMIT 1). Both rows fit,
 		// so the page is terminal: no HasMore and no dangling cursor.
-		page, err = st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{PageParams: store.PageParams{Limit: int64(math.MaxInt32) + 2}})
+		page, err = st.RegistrationKeys().ListAdmin(ctx, store.ListRegistrationKeysAdminParams{Limit: int64(math.MaxInt32) + 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.ElementsMatch(t, []string{keyA, keyB}, []string{page.Rows[0].ID, page.Rows[1].ID})

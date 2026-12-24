@@ -70,7 +70,8 @@ func TestOAuthServerHandlerNow_UsesTheInjectedClock(t *testing.T) {
 	fixed := time.Date(2026, time.July, 10, 12, 0, 0, 0, time.UTC)
 	h := &OAuthServerHandler{
 		sessionHasher: hubtestutil.TestSecretHasher(),
-		clockSeam:     clockSeam{Now: func() time.Time { return fixed }}}
+		Now:           func() time.Time { return fixed },
+	}
 
 	assert.Equal(t, fixed, h.now())
 

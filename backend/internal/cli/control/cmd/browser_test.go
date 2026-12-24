@@ -92,13 +92,11 @@ func (w *fakeBrowserWorker) DispatchWith(ctx context.Context, _ channel.Caller, 
 	}
 	msg, err := w.serve(ctx, req)
 	if err != nil {
-		var rpcErr *channelwire.RPCError
-		if errors.As(err, &rpcErr) {
+		if rpcErr, ok := errors.AsType[*channelwire.RPCError](err); ok {
 			_ = rw.SendErrorWithDetails(rpcErr.Code, rpcErr.Message, rpcErr.Domain, rpcErr.Reason)
 			return
 		}
-		var refusal *connect.Error
-		if errors.As(err, &refusal) {
+		if refusal, ok := errors.AsType[*connect.Error](err); ok {
 			_ = rw.SendErrorWithDetails(int32(refusal.Code()), refusal.Message(), fakeBrowserErrorDomain(req.GetMethod()), leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
 			return
 		}
@@ -158,12 +156,10 @@ func (s *browserSiblings) CallInner(ctx context.Context, target string, _ userid
 		// The Worker's handler refused the call. crossworker returns that
 		// refusal as a *channelwire.RPCError, which the router keeps in-band
 		// with its code.
-		var rpcErr *channelwire.RPCError
-		if errors.As(err, &rpcErr) {
+		if rpcErr, ok := errors.AsType[*channelwire.RPCError](err); ok {
 			return nil, rpcErr
 		}
-		var refusal *connect.Error
-		if errors.As(err, &refusal) {
+		if refusal, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, &channelwire.RPCError{
 				Code:    int32(refusal.Code()),
 				Message: refusal.Message(),

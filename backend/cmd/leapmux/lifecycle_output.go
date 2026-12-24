@@ -60,7 +60,7 @@ func startOutputCapture(ctx context.Context, attempt io.Writer, cancel context.C
 	for index := range readers {
 		read, write, err := os.Pipe()
 		if err != nil {
-			for prior := 0; prior < index; prior++ {
+			for prior := range index {
 				err = errors.Join(err, readers[prior].Close(), capture.writers[prior].Close())
 			}
 			return nil, fmt.Errorf("capture foreground output: %w", err)

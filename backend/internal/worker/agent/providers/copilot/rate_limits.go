@@ -151,7 +151,7 @@ func extractCopilotQuotaSnapshots(data json.RawMessage) map[string]json.RawMessa
 }
 
 // copilotQuotaInfo converts one actual native resource without inventing absent counters.
-func copilotQuotaInfo(resource string, raw json.RawMessage) map[string]interface{} {
+func copilotQuotaInfo(resource string, raw json.RawMessage) map[string]any {
 	if resource == "" {
 		return nil
 	}
@@ -159,7 +159,7 @@ func copilotQuotaInfo(resource string, raw json.RawMessage) map[string]interface
 	if json.Unmarshal(raw, &snapshot) != nil || !validCopilotQuotaCount(snapshot.Overage) {
 		return nil
 	}
-	info := map[string]interface{}{
+	info := map[string]any{
 		contracts.RateLimitFieldRateLimitType: resource,
 		contracts.RateLimitFieldStatus:        contracts.RateLimitStatusAllowed,
 	}
@@ -385,15 +385,15 @@ func (a *Agent) reportNativeQuota(sink agent.ProviderServices, data json.RawMess
 	if len(snapshots) == 0 {
 		return
 	}
-	values := map[string]interface{}{}
+	values := map[string]any{}
 	for resource, raw := range snapshots {
 		if info := copilotQuotaInfo(resource, raw); info != nil {
 			values[resource] = info
 		}
 	}
 	if len(values) > 0 {
-		sink.BroadcastSessionInfo(map[string]interface{}{
-			contracts.SessionInfoKeyRateLimits: map[string]interface{}{
+		sink.BroadcastSessionInfo(map[string]any{
+			contracts.SessionInfoKeyRateLimits: map[string]any{
 				contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeMerge,
 				contracts.RateLimitUpdateFieldValues: values,
 			},

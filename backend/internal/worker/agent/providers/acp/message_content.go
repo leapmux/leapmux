@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -104,9 +105,7 @@ func ResolveMessageContent(content agent.MessageContent) []byte {
 			if key == contracts.ACPSupplementRequestRawInput {
 				var before, after map[string]json.RawMessage
 				if json.Unmarshal(original[key], &before) == nil && before != nil && json.Unmarshal(value, &after) == nil && after != nil {
-					for name, field := range after {
-						before[name] = field
-					}
+					maps.Copy(before, after)
 					value, _ = json.Marshal(before)
 				}
 			}

@@ -5,7 +5,7 @@ import "github.com/leapmux/leapmux/generated/contracts"
 // PermissionCheckServices publishes live state for one transcript's tool calls.
 type PermissionCheckServices interface {
 	MessageSessionID() string
-	BroadcastSessionInfo(map[string]interface{})
+	BroadcastSessionInfo(map[string]any)
 }
 
 // PublishPermissionCheck associates the check with the session that owns its tool row.
@@ -16,12 +16,12 @@ func PublishPermissionCheck(sink PermissionCheckServices, spanID string, checkin
 	if spanID == "" {
 		return
 	}
-	var value interface{}
+	var value any
 	if checking {
 		value = true
 	}
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyRunningTool: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyRunningTool: map[string]any{
 			contracts.RunningToolFieldSpanId:          spanID,
 			contracts.RunningToolFieldAgentSessionId:  sink.MessageSessionID(),
 			contracts.RunningToolFieldPermissionCheck: value,

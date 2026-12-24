@@ -1319,7 +1319,7 @@ func (s *agentOutputSink) rawChildSinkLocked(childAgentID string) (*agentOutputS
 	if current {
 		restoreErr = child.restoreMessageSession()
 	}
-	child.progress = newGenerationProgressPublisher(&s.h.progressPublishers, func(info map[string]interface{}) {
+	child.progress = newGenerationProgressPublisher(&s.h.progressPublishers, func(info map[string]any) {
 		s.h.broadcastAgentSessionInfo(childAgentID, info)
 	}, child.currentMessageSessionID)
 	if !current {

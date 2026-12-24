@@ -3,7 +3,6 @@ package hermes
 import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
@@ -60,6 +59,6 @@ func Registration() agent.Registration {
 		},
 		EnvModelKey:  "LEAPMUX_HERMES_DEFAULT_MODEL",
 		EnvEffortKey: "LEAPMUX_HERMES_DEFAULT_EFFORT",
-		AgentDir:     ptrconv.Ptr(agentDirSpec()),
+		AgentDir:     new(agentDirSpec()),
 	})
 }

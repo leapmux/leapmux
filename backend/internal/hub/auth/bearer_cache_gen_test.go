@@ -1280,7 +1280,7 @@ func TestAuthContextRegistry_RecordBearerExpiryMonotonicUnderConcurrency(t *test
 	latest := base.Add(time.Duration(writers) * time.Minute)
 
 	var wg sync.WaitGroup
-	for i := 0; i < writers; i++ {
+	for i := range writers {
 		wg.Add(1)
 		// Each writer records a distinct deadline; base+writers*min is the max.
 		go func(i int) {
@@ -1331,7 +1331,7 @@ func TestAuthInterceptor_SweepsBearerAndRevocationCaches(t *testing.T) {
 		cachedAt: time.Now().Add(-2 * sessionCacheTTL),
 	})
 	a.state.sessionRevocations.Store("sess-1", revocationMark{generation: 1, recordedAt: old})
-	a.state.userRevocations.Store("u-1", userRevocationMark{revocationMark: revocationMark{generation: 1, recordedAt: old}})
+	a.state.userRevocations.Store("u-1", userRevocationMark{generation: 1, recordedAt: old})
 	a.state.userInvalidations.Store("u-1", revocationMark{generation: 1, recordedAt: old})
 	a.state.bearerRevocations.Store(BearerRef{kind: BearerKindAPI, tokenID: "tok-1"}, revocationMark{generation: 1, recordedAt: old})
 	a.state.bearerInvalidations.Store(BearerRef{kind: BearerKindAPI, tokenID: "tok-2"}, revocationMark{generation: 1, recordedAt: old})

@@ -932,13 +932,13 @@ func (a *Agent) steerClaudeInput(request agent.SteerRequest, classified []agent.
 //
 // An empty prompt adds no text block. The CLI sends the blocks to the Messages
 // API, and that API refuses an empty text block.
-func buildClaudeContentBlocks(content string, classified []agent.ClassifiedAttachment) []interface{} {
-	blocks := make([]interface{}, 0, len(classified)+1)
+func buildClaudeContentBlocks(content string, classified []agent.ClassifiedAttachment) []any {
+	blocks := make([]any, 0, len(classified)+1)
 	for _, attachment := range classified {
 		blocks = append(blocks, claudeAttachmentBlock(attachment))
 	}
 	if content != "" {
-		blocks = append(blocks, map[string]interface{}{
+		blocks = append(blocks, map[string]any{
 			"type": "text",
 			"text": content,
 		})
@@ -949,10 +949,10 @@ func buildClaudeContentBlocks(content string, classified []agent.ClassifiedAttac
 // claudeAttachmentBlock converts one attachment into its content block: a text
 // block for a text file, a document block for a PDF, and an image block for an
 // image. ValidateAttachment refuses a binary file before it reaches here.
-func claudeAttachmentBlock(attachment agent.ClassifiedAttachment) map[string]interface{} {
+func claudeAttachmentBlock(attachment agent.ClassifiedAttachment) map[string]any {
 	switch attachment.Kind {
 	case contracts.AttachmentMediaKindText:
-		return map[string]interface{}{
+		return map[string]any{
 			"type": "text",
 			"text": providerkit.BuildInlineTextAttachmentBlock(attachment),
 		}
@@ -965,10 +965,10 @@ func claudeAttachmentBlock(attachment agent.ClassifiedAttachment) map[string]int
 
 // claudeBase64Block carries the bytes of one attachment in a block of
 // blockType, with a base64 source.
-func claudeBase64Block(blockType string, attachment agent.ClassifiedAttachment) map[string]interface{} {
-	return map[string]interface{}{
+func claudeBase64Block(blockType string, attachment agent.ClassifiedAttachment) map[string]any {
+	return map[string]any{
 		"type": blockType,
-		"source": map[string]interface{}{
+		"source": map[string]any{
 			"type":       "base64",
 			"media_type": attachment.MIMEType,
 			"data":       base64.StdEncoding.EncodeToString(attachment.Data),

@@ -220,11 +220,11 @@ func MissingScopes(requested, granted string) []string {
 		return nil
 	}
 	have := make(map[string]bool)
-	for _, scope := range strings.Fields(granted) {
+	for scope := range strings.FieldsSeq(granted) {
 		have[scope] = true
 	}
 	var missing []string
-	for _, scope := range strings.Fields(requested) {
+	for scope := range strings.FieldsSeq(requested) {
 		if !have[scope] {
 			missing = append(missing, scope)
 		}

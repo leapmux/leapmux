@@ -192,7 +192,7 @@ func TestAgentRestartResultsWarnings(t *testing.T) {
 				out := runControlText(t, args...)
 				assert.Equal(t, cli.ExitOK, out.Code)
 				var printedIDs []string
-				for _, line := range strings.Split(out.Stdout, "\n") {
+				for line := range strings.SplitSeq(out.Stdout, "\n") {
 					fields := strings.Fields(line)
 					if len(fields) > 0 && (fields[0] == first || fields[0] == second) {
 						printedIDs = append(printedIDs, fields[0])

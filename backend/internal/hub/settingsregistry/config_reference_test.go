@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -42,9 +43,7 @@ func TestConfigReferenceListsEveryHubSetting(t *testing.T) {
 			defined[desc.Name()] = fmt.Sprintf("%d in %d minutes", limit.MaxAttempts, limit.WindowSeconds/60)
 			continue
 		}
-		for name, value := range defaultsOf(t, desc) {
-			defined[name] = value
-		}
+		maps.Copy(defined, defaultsOf(t, desc))
 	}
 	assert.Equal(t, defined, documented)
 }

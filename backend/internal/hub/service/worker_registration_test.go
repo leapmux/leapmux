@@ -470,7 +470,7 @@ func TestRegister_AtomicConsume_RaceProducesOneWinner(t *testing.T) {
 	wg.Add(racers)
 	results := make(chan error, racers)
 	start := make(chan struct{})
-	for i := 0; i < racers; i++ {
+	for range racers {
 		go func() {
 			defer wg.Done()
 			<-start

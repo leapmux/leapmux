@@ -224,7 +224,7 @@ func TestSpanTracker_PaletteSaturation(t *testing.T) {
 	tracker := &SpanTracker{}
 
 	// Open the full palette of root-level spans simultaneously.
-	for i := 0; i < spanPaletteSize; i++ {
+	for i := range spanPaletteSize {
 		tracker.OpenSpan(fmt.Sprintf("s%d", i), "")
 	}
 
@@ -882,7 +882,7 @@ func TestSpanTracker_ResetClearsDeck(t *testing.T) {
 	tracker := newTrackerWithSeed(1)
 
 	// Drain the deck partway by opening and closing a few spans.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		spanID := fmt.Sprintf("s%d", i)
 		tracker.OpenSpan(spanID, "")
 		tracker.CloseSpan(spanID)
@@ -899,13 +899,13 @@ func TestSpanTracker_ColorAvoidsActiveColors(t *testing.T) {
 	tracker := newTrackerWithSeed(1)
 
 	// Open spanPaletteSize-1 spans so exactly one color remains free.
-	for i := 0; i < spanPaletteSize-1; i++ {
+	for i := range spanPaletteSize - 1 {
 		tracker.OpenSpan(fmt.Sprintf("s%d", i), "")
 	}
 
 	// Determine which color is currently free.
 	used := make(map[int]bool)
-	for i := 0; i < spanPaletteSize-1; i++ {
+	for i := range spanPaletteSize - 1 {
 		used[snapshotColor(t, tracker, fmt.Sprintf("s%d", i))] = true
 	}
 	freeColor := -1
@@ -943,7 +943,7 @@ func TestSpanTracker_ExhaustedPaletteAvoidsParentAndAdjacent(t *testing.T) {
 		tracker := newTrackerWithSeed(seed)
 
 		// Open 8 root-level spans; this saturates the palette.
-		for i := 0; i < spanPaletteSize; i++ {
+		for i := range spanPaletteSize {
 			tracker.OpenSpan(fmt.Sprintf("s%d", i), "")
 		}
 
@@ -1004,7 +1004,7 @@ func TestSpanTracker_DistributionUsesAllColors(t *testing.T) {
 	tracker := newTrackerWithSeed(99)
 	seen := make(map[int]bool, spanPaletteSize)
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		spanID := fmt.Sprintf("s%d", i)
 		tracker.OpenSpan(spanID, "")
 		seen[snapshotColor(t, tracker, spanID)] = true
@@ -1023,9 +1023,9 @@ func TestSpanTracker_ShuffleVisitsAllColorsInWindowOf8(t *testing.T) {
 	// multiple back-to-back windows on the same tracker.
 	for seed := uint64(1); seed <= 25; seed++ {
 		tracker := newTrackerWithSeed(seed)
-		for window := 0; window < 3; window++ {
+		for window := range 3 {
 			seen := make(map[int]bool, spanPaletteSize)
-			for i := 0; i < spanPaletteSize; i++ {
+			for i := range spanPaletteSize {
 				spanID := fmt.Sprintf("w%d-s%d", window, i)
 				tracker.OpenSpan(spanID, "")
 				seen[snapshotColor(t, tracker, spanID)] = true
@@ -1158,7 +1158,7 @@ func TestSpanTrackerCapsClosedSpanTypes(t *testing.T) {
 	tracker.OpenSpan("active-2", "")
 
 	const totalClosed = 1500
-	for i := 0; i < totalClosed; i++ {
+	for i := range totalClosed {
 		id := fmt.Sprintf("closed-%d", i)
 		tracker.SetSpanType(id, "Tool")
 		tracker.OpenSpan(id, "")
@@ -1169,7 +1169,7 @@ func TestSpanTrackerCapsClosedSpanTypes(t *testing.T) {
 	assert.Equal(t, "Read", tracker.GetSpanType("active-2"))
 
 	evictBoundary := totalClosed - maxClosedSpanTypes
-	for i := 0; i < evictBoundary; i++ {
+	for i := range evictBoundary {
 		assert.Empty(t, tracker.GetSpanType(fmt.Sprintf("closed-%d", i)), "oldest closed span %d must evict", i)
 	}
 	for i := evictBoundary; i < totalClosed; i++ {
@@ -1193,7 +1193,7 @@ func TestSpanTrackerRetainsReopenedAndPendingSpanTypesDuringEviction(t *testing.
 	tracker.CloseSpan("P")
 	tracker.ReserveSpanColor("P", "")
 
-	for i := 0; i < 1100; i++ {
+	for i := range 1100 {
 		id := fmt.Sprintf("other-%d", i)
 		tracker.SetSpanType(id, "Other")
 		tracker.OpenSpan(id, "")
@@ -1290,7 +1290,7 @@ func TestSpanTrackerCapsParentMapWhileActiveSpanRemainsOpen(t *testing.T) {
 	tracker.CloseSpan("bg-mid")
 
 	const totalClosed = 1500
-	for i := 0; i < totalClosed; i++ {
+	for i := range totalClosed {
 		id := fmt.Sprintf("turn-span-%d", i)
 		tracker.OpenSpan(id, "")
 		tracker.CloseSpan(id)
@@ -1314,7 +1314,7 @@ func TestSpanTrackerCapsSetSpanTypeOnlyEntries(t *testing.T) {
 	tracker.OpenSpan("active-2", "")
 
 	const totalNoSpan = 1500
-	for i := 0; i < totalNoSpan; i++ {
+	for i := range totalNoSpan {
 		tracker.SetSpanType(fmt.Sprintf("nospan-%d", i), "Glob")
 	}
 
@@ -1322,7 +1322,7 @@ func TestSpanTrackerCapsSetSpanTypeOnlyEntries(t *testing.T) {
 	assert.Equal(t, "Read", tracker.GetSpanType("active-2"))
 
 	evictBoundary := totalNoSpan - maxClosedSpanTypes
-	for i := 0; i < evictBoundary; i++ {
+	for i := range evictBoundary {
 		assert.Empty(t, tracker.GetSpanType(fmt.Sprintf("nospan-%d", i)), "oldest SetSpanType-only entry %d must evict", i)
 	}
 	for i := evictBoundary; i < totalNoSpan; i++ {

@@ -25,7 +25,7 @@ func requireOneSetTabStatus(t *testing.T, w *privateCommandWorker) *leapmuxv1.Se
 	return calls[0].request.(*leapmuxv1.SetTabStatusRequest)
 }
 
-func uint32Ptr(n uint32) *uint32 { return &n }
+func uint32Ptr(n uint32) *uint32 { return new(n) }
 
 func TestTabStatusSetOverIPC_SendsTheStatus(t *testing.T) {
 	w := &privateCommandWorker{}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -184,11 +185,11 @@ var _ agent.GoalWriter = (*Agent)(nil)
 func (a *Agent) PerformGoalAction(action agent.GoalAction, objective string) (agent.GoalOutcome, error) {
 	switch action {
 	case agent.GoalActionSet:
-		return agent.GoalOutcome{}, a.sendGoalSet(map[string]interface{}{"objective": objective})
+		return agent.GoalOutcome{}, a.sendGoalSet(map[string]any{"objective": objective})
 	case agent.GoalActionPause:
-		return agent.GoalOutcome{}, a.sendGoalSet(map[string]interface{}{"status": codexGoalStatusPaused})
+		return agent.GoalOutcome{}, a.sendGoalSet(map[string]any{"status": codexGoalStatusPaused})
 	case agent.GoalActionResume:
-		return agent.GoalOutcome{}, a.sendGoalSet(map[string]interface{}{"status": codexGoalStatusActive})
+		return agent.GoalOutcome{}, a.sendGoalSet(map[string]any{"status": codexGoalStatusActive})
 	case agent.GoalActionClear:
 		return agent.GoalOutcome{}, a.clearGoal()
 	default:
@@ -221,15 +222,13 @@ func (a *Agent) clearGoal() error {
 // Codex also emits thread/goal/updated for the same change, so applying the
 // response too would write the state twice, from two paths, with no ordering
 // between them.
-func (a *Agent) sendGoalSet(fields map[string]interface{}) error {
+func (a *Agent) sendGoalSet(fields map[string]any) error {
 	threadID := a.currentThreadID()
 	if threadID == "" {
 		return fmt.Errorf("codex %s: no active thread", codexMethodGoalSet)
 	}
-	payload := map[string]interface{}{"threadId": threadID}
-	for k, v := range fields {
-		payload[k] = v
-	}
+	payload := map[string]any{"threadId": threadID}
+	maps.Copy(payload, fields)
 	params, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal %s params: %w", codexMethodGoalSet, err)

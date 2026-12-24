@@ -429,7 +429,7 @@ func localWorkerManagementClient(t *testing.T, listenURL string) leapmuxv1connec
 // and returns its key_sha256.
 func requireRegisteredFingerprint(t *testing.T, out string) string {
 	t.Helper()
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "{") {
 			continue

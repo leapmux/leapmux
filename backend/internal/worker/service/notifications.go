@@ -135,9 +135,9 @@ func (s *Service) handleListNotifications(_ context.Context, caller channel.Call
 	records := slices.Clone(history.byOwner[caller.UserID.String()])
 	history.mu.Unlock()
 	var visible []*leapmuxv1.UserNotification
-	for i := len(records) - 1; i >= 0; i-- {
-		if notificationDestinationVisible(caller, records[i].GetDestination()) {
-			visible = append(visible, records[i])
+	for _, record := range slices.Backward(records) {
+		if notificationDestinationVisible(caller, record.GetDestination()) {
+			visible = append(visible, record)
 		}
 	}
 	sendProtoResponse(sender, &leapmuxv1.ListNotificationsResponse{Notifications: visible})

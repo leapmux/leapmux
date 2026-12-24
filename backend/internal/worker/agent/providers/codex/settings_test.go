@@ -26,7 +26,7 @@ import (
 
 type codexRecordedRequest struct {
 	Method string
-	Params map[string]interface{}
+	Params map[string]any
 }
 
 func newCodexAgentForRPC(t *testing.T, respond func(method string) agenttest.RPCReply) (*Agent, *agenttest.Sink, func() []codexRecordedRequest) {
@@ -86,7 +86,7 @@ func newCodexAgentForEachRPCRequest(t *testing.T, respond func(codexRecordedRequ
 	sink := &agenttest.Sink{}
 	agent := &Agent{
 		workingDir: "/work",
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID:     "test-codex",
 			Stdin:       writePipe,
 			Ctx:         ctx,
@@ -94,7 +94,7 @@ func newCodexAgentForEachRPCRequest(t *testing.T, respond func(codexRecordedRequ
 			ProcessDone: make(chan struct{}),
 			StderrDone:  make(chan struct{}),
 			Clock:       clock,
-		})},
+		}),
 		model:             "gpt-5.4",
 		effort:            "high",
 		permissionMode:    DefaultPermissionMode,
@@ -117,9 +117,9 @@ func newCodexAgentForEachRPCRequest(t *testing.T, respond func(codexRecordedRequ
 		}()
 		for scanner.Scan() {
 			var req struct {
-				ID     int64                  `json:"id"`
-				Method string                 `json:"method"`
-				Params map[string]interface{} `json:"params"`
+				ID     int64          `json:"id"`
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
 			}
 			if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
 				continue
@@ -555,12 +555,12 @@ func sendCodexTurn(t *testing.T, a *Agent, requests func() []codexRecordedReques
 // codexStatedEffort returns the effort that a turn/start or thread/settings/update
 // states twice: the top-level field, and the reasoning_effort of the collaboration
 // mode, which Codex applies over the top-level field.
-func codexStatedEffort(t *testing.T, params map[string]interface{}) (topLevel interface{}, topLevelPresent bool, collaboration interface{}) {
+func codexStatedEffort(t *testing.T, params map[string]any) (topLevel any, topLevelPresent bool, collaboration any) {
 	t.Helper()
 	topLevel, topLevelPresent = params["effort"]
-	mode, ok := params["collaborationMode"].(map[string]interface{})
+	mode, ok := params["collaborationMode"].(map[string]any)
 	require.True(t, ok, "the request carries a collaboration mode")
-	settings, ok := mode["settings"].(map[string]interface{})
+	settings, ok := mode["settings"].(map[string]any)
 	require.True(t, ok)
 	collaboration, ok = settings["reasoning_effort"]
 	require.True(t, ok, "the collaboration mode always states reasoning_effort")
@@ -766,7 +766,7 @@ func TestCodexThreadParams(t *testing.T) {
 
 	// A non-default service tier is included.
 	fast := codexThreadParams("gpt-5.4", "/work", workspace, ServiceTierFast)
-	assert.Equal(t, map[string]interface{}{"model_reasoning_summary": "detailed"}, fast["config"])
+	assert.Equal(t, map[string]any{"model_reasoning_summary": "detailed"}, fast["config"])
 	assert.NotContains(t, fast, "experimentalRawEvents", "only thread/start accepts the raw-events flag")
 	assert.Equal(t, "gpt-5.4", fast["model"])
 	assert.Equal(t, "/work", fast["cwd"])
@@ -981,9 +981,9 @@ func TestCodexModelSwitchCarriesTheHeldAxesIntoTheNextTurn(t *testing.T) {
 	assert.Equal(t, "gpt-5.6-luna", sent.Params["model"])
 	assert.Equal(t, "xhigh", sent.Params["effort"])
 	assert.Equal(t, ServiceTierFast, sent.Params["serviceTier"])
-	collaboration, ok := sent.Params["collaborationMode"].(map[string]interface{})
+	collaboration, ok := sent.Params["collaborationMode"].(map[string]any)
 	require.True(t, ok, "the collaboration mode carries the model and effort")
-	settings, ok := collaboration["settings"].(map[string]interface{})
+	settings, ok := collaboration["settings"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "gpt-5.6-luna", settings["model"])
 	assert.Equal(t, "xhigh", settings["reasoning_effort"])
@@ -1030,7 +1030,7 @@ func TestCodexModelSwitchStopsStatingATierTheNewModelLacks(t *testing.T) {
 		model        string
 		wantCurrent  string
 		wantObserved string
-		wantStated   interface{}
+		wantStated   any
 	}{
 		{name: "a lacked tier with no configured level runs the model default", held: "max", model: "gpt-5.5", wantObserved: "medium"},
 		{name: "a lacked tier runs the configured level", held: "max", configured: "low", model: "gpt-5.5", wantObserved: "low", wantStated: "low"},
@@ -1071,7 +1071,7 @@ func TestCodexTurnStatesTheConfiguredLevelForAnUnsetEffort(t *testing.T) {
 		name       string
 		selection  string
 		configured string
-		want       interface{}
+		want       any
 	}{
 		{name: "the configured level", configured: "low", want: "low"},
 		{name: "no configured level", want: nil},
@@ -1186,7 +1186,7 @@ func TestCodexSendTurnStartOmitsAccountDefaultModel(t *testing.T) {
 			})
 			a.threadID = "thread-1"
 
-			err := a.sendTurnStart("thread-1", []map[string]interface{}{{"type": "text", "text": "hi"}}, turnSettings{
+			err := a.sendTurnStart("thread-1", []map[string]any{{"type": "text", "text": "hi"}}, turnSettings{
 				model:       test.model,
 				permissions: codexPermissionSettings{mode: DefaultPermissionMode},
 			})
@@ -1221,7 +1221,7 @@ func TestCodexSendTurnStartClearsFastServiceTier(t *testing.T) {
 
 			type nativeTierState struct {
 				present bool
-				value   interface{}
+				value   any
 				tier    string
 			}
 			observed := make(chan nativeTierState, 2)
@@ -1244,7 +1244,7 @@ func TestCodexSendTurnStartClearsFastServiceTier(t *testing.T) {
 			a.threadID = "thread-1"
 
 			for _, tier := range []string{ServiceTierFast, test.tier} {
-				err := a.sendTurnStart("thread-1", []map[string]interface{}{{"type": "text", "text": "hi"}}, turnSettings{
+				err := a.sendTurnStart("thread-1", []map[string]any{{"type": "text", "text": "hi"}}, turnSettings{
 					model:       "gpt-5.6-luna",
 					serviceTier: tier,
 				})
@@ -1485,16 +1485,16 @@ func TestCodexUpdateSettingsSendsPermissionsToTheThread(t *testing.T) {
 	assert.Equal(t, codexMethodThreadSettingsUpdate, sent[0].Method)
 	// The update carries every turn setting, so Codex's echo of the thread restates
 	// LeapMux's values and no earlier ones.
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"threadId":          "thread-1",
 		"model":             "gpt-5.4",
 		"effort":            "high",
 		"approvalPolicy":    ModeAskForApproval,
 		"approvalsReviewer": codexReviewerAutoReview,
 		"permissions":       ProfileWorkspace,
-		"collaborationMode": map[string]interface{}{
+		"collaborationMode": map[string]any{
 			"mode": CollaborationDefault,
-			"settings": map[string]interface{}{
+			"settings": map[string]any{
 				"model":                  "gpt-5.4",
 				"reasoning_effort":       "high",
 				"developer_instructions": nil,
@@ -1543,7 +1543,7 @@ func TestCodexUpdateSettingsChangesTheActiveTurnReviewer(t *testing.T) {
 	require.Len(t, sent, 2)
 	assert.Equal(t, codexMethodThreadSettingsUpdate, sent[0].Method)
 	assert.Equal(t, codexMethodTurnSettingsUpdate, sent[1].Method)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"threadId":          "thread-1",
 		"turnId":            "turn-1",
 		"approvalsReviewer": codexReviewerAutoReview,
@@ -1781,7 +1781,7 @@ type codexThreadSettingsEcho struct {
 	model, effort, collaborationMode string
 }
 
-func (thread *codexThreadSettingsEcho) apply(t *testing.T, a *Agent, params map[string]interface{}) {
+func (thread *codexThreadSettingsEcho) apply(t *testing.T, a *Agent, params map[string]any) {
 	t.Helper()
 	if model, ok := params["model"].(string); ok {
 		thread.model = model
@@ -1789,15 +1789,15 @@ func (thread *codexThreadSettingsEcho) apply(t *testing.T, a *Agent, params map[
 	if effort, ok := params["effort"].(string); ok {
 		thread.effort = effort
 	}
-	if mode, ok := params["collaborationMode"].(map[string]interface{}); ok {
+	if mode, ok := params["collaborationMode"].(map[string]any); ok {
 		thread.collaborationMode, _ = mode["mode"].(string)
 	}
-	echo, err := json.Marshal(map[string]interface{}{
+	echo, err := json.Marshal(map[string]any{
 		"threadId": params["threadId"],
-		"threadSettings": map[string]interface{}{
+		"threadSettings": map[string]any{
 			"model":             thread.model,
 			"effort":            thread.effort,
-			"collaborationMode": map[string]interface{}{"mode": thread.collaborationMode},
+			"collaborationMode": map[string]any{"mode": thread.collaborationMode},
 		},
 	})
 	require.NoError(t, err)

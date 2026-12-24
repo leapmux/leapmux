@@ -624,10 +624,5 @@ func (c zcodeCatalog) acceptsInputModality(modelID, modality string) bool {
 	if !ok {
 		return modality == zcodeModalityText
 	}
-	for _, m := range declared {
-		if m == modality {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(declared, modality)
 }

@@ -519,8 +519,7 @@ func (s *WorkspaceService) MoveWorkspace(
 		return nil
 	})
 	if err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
+		if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			return nil, connectErr
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)

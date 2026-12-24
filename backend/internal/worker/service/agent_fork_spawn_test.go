@@ -136,8 +136,8 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 		WorkingDir:       workingDir,
 		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Title:            "Worker B",
-		InitialMessage:   proto.String("Investigate failure"),
-		InitialMessageId: proto.String("init-msg-1"),
+		InitialMessage:   new("Investigate failure"),
+		InitialMessageId: new("init-msg-1"),
 	}))
 	workerBID := respWithMsg.GetAgent().GetId()
 	assert.Equal(t, spawnerID, respWithMsg.GetAgent().GetSpawnedByAgentId())

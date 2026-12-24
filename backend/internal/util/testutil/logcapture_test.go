@@ -44,9 +44,7 @@ func TestCaptureDefaultLogger_IsReadableWhileTheCodeUnderTestWrites(t *testing.T
 
 	stopReading := make(chan struct{})
 	var read sync.WaitGroup
-	read.Add(1)
-	go func() {
-		defer read.Done()
+	read.Go(func() {
 		for {
 			select {
 			case <-stopReading:
@@ -55,7 +53,7 @@ func TestCaptureDefaultLogger_IsReadableWhileTheCodeUnderTestWrites(t *testing.T
 				_ = logs.String()
 			}
 		}
-	}()
+	})
 
 	start.Done()
 	written.Wait()
@@ -145,9 +143,7 @@ func TestCaptureDefaultLogger_ResetKeepsEverySurvivingLineWhole(t *testing.T) {
 
 	stopResetting := make(chan struct{})
 	var resetting sync.WaitGroup
-	resetting.Add(1)
-	go func() {
-		defer resetting.Done()
+	resetting.Go(func() {
 		for {
 			select {
 			case <-stopResetting:
@@ -156,14 +152,14 @@ func TestCaptureDefaultLogger_ResetKeepsEverySurvivingLineWhole(t *testing.T) {
 				logs.Reset()
 			}
 		}
-	}()
+	})
 
 	start.Done()
 	written.Wait()
 	close(stopResetting)
 	resetting.Wait()
 
-	for _, line := range strings.Split(strings.TrimSuffix(logs.String(), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(logs.String(), "\n"), "\n") {
 		if line == "" {
 			continue
 		}

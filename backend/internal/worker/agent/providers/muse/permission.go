@@ -186,8 +186,7 @@ func (a *Agent) finishControlDecision(state *sessionState, sessionID, nativeID s
 func (a *Agent) awaitControlPublication(state *sessionState, nativeID, key string) error {
 	a.controlMu.Lock()
 	var publication *controlRecord
-	for index := len(a.controlQueue) - 1; index >= 0; index-- {
-		record := a.controlQueue[index]
+	for _, record := range slices.Backward(a.controlQueue) {
 		if record.kind == controlPublish && record.state == state && record.nativeID == nativeID {
 			publication = record
 			break

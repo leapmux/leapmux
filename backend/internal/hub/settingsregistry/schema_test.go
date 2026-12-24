@@ -13,7 +13,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/settingsregistry"
 	"github.com/leapmux/leapmux/internal/hub/usersettings"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 // knownCustomEditors is the client-side editor id set (Phase 4's
@@ -44,8 +43,7 @@ func allDescriptors(t *testing.T) []settings.Descriptor {
 func jsonFields(t *testing.T, typ reflect.Type) []string {
 	t.Helper()
 	var out []string
-	for i := range typ.NumField() {
-		f := typ.Field(i)
+	for f := range typ.Fields() {
 		if f.PkgPath != "" {
 			continue // unexported
 		}
@@ -231,8 +229,7 @@ func TestSchemaMatchesValueTypes(t *testing.T) {
 // descending through anonymous embedded structs (JSON promotion).
 func fieldTypeByName(t *testing.T, typ reflect.Type, name string) reflect.Type {
 	t.Helper()
-	for i := range typ.NumField() {
-		f := typ.Field(i)
+	for f := range typ.Fields() {
 		if f.PkgPath != "" {
 			continue
 		}
@@ -526,11 +523,11 @@ func TestUIIsADeepCopy(t *testing.T) {
 				{Name: "mode", Label: "Mode", Kind: settings.FieldEnum,
 					EnumValues: []settings.EnumValue{{Value: "a"}, {Value: "b"}}},
 				{Name: "limit", Label: "Limit", Kind: settings.FieldInt,
-					Min:       ptrconv.Ptr[int64](1),
-					Max:       ptrconv.Ptr[int64](9),
-					MinF:      ptrconv.Ptr(0.5),
-					MaxF:      ptrconv.Ptr(1.5),
-					StepF:     ptrconv.Ptr(0.05),
+					Min:       new(int64(1)),
+					Max:       new(int64(9)),
+					MinF:      new(0.5),
+					MaxF:      new(1.5),
+					StepF:     new(0.05),
 					DependsOn: &settings.FieldCondition{Field: "mode", In: []string{"a"}}},
 			},
 		})

@@ -65,9 +65,9 @@ func TestQueueSnapshotFitsDefaultWireBudgetWithLargeTextItems(t *testing.T) {
 	items := make([]inputqueue.SnapshotItem, inputqueue.MaxItems)
 	for i := range items {
 		items[i] = inputqueue.SnapshotItem{
-			ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: fmt.Sprintf("input-%d", i), AgentID: "agent-1"}},
-			TextPreview:  largeText,
-			Metadata:     metadata,
+			ID: fmt.Sprintf("input-%d", i), AgentID: "agent-1",
+			TextPreview: largeText,
+			Metadata:    metadata,
 		}
 	}
 	snapshot := queueSnapshotProto(inputqueue.Snapshot{AgentID: "agent-1", Items: items})
@@ -673,16 +673,10 @@ func TestCompactOperationFallsBackToProviderInputWhenNativeCompactionIsUnsupport
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent("agent-1") })
 
 	result, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{
-		StoredItem: inputqueue.StoredItem{
-			ItemMetadata: inputqueue.ItemMetadata{
-				OrderingMetadata: inputqueue.OrderingMetadata{
-					ID:      "compact",
-					AgentID: "agent-1",
-					Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT,
-				},
-			},
-			Text: "/compact",
-		},
+		ID:      "compact",
+		AgentID: "agent-1",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT,
+		Text:    "/compact",
 	})
 	require.NoError(t, err)
 	assert.True(t, result.StartsTurn)
@@ -1295,12 +1289,8 @@ func TestChildSteerReturnsOwnerDeliveryError(t *testing.T) {
 
 	svc, _, childID, _ := setupChildAgentTest(t)
 	_, err := (&agentInputQueueAdapter{svc: svc}).Steer(inputqueue.DispatchItem{
-		StoredItem: inputqueue.StoredItem{
-			ItemMetadata: inputqueue.ItemMetadata{
-				OrderingMetadata: inputqueue.OrderingMetadata{ID: "input-1", AgentID: childID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE},
-			},
-			Text: "guide",
-		},
+		ID: "input-1", AgentID: childID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+		Text: "guide",
 	})
 	assert.ErrorIs(t, err, agent.ErrAgentNotFound)
 }
@@ -1524,7 +1514,7 @@ func TestUpdateAgentGoalReturnsTheQueueFullMessage(t *testing.T) {
 	startGoalTextAgent(t, svc, "agent-1")
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
-	for i := 0; i < inputqueue.MaxItems; i++ {
+	for i := range inputqueue.MaxItems {
 		_, err = svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
 			ID: fmt.Sprintf("input-%d", i), AgentID: "agent-1", Text: "queued",
 			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
@@ -1627,7 +1617,7 @@ func TestQueueSnapshotProtoCapsAnUntruncatedItem(t *testing.T) {
 	snapshot := queueSnapshotProto(inputqueue.Snapshot{
 		AgentID: "agent-1",
 		Items: []inputqueue.SnapshotItem{
-			{ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: "one", AgentID: "agent-1"}}, TextPreview: strings.Repeat("x", inputqueue.MaxItemBytes)},
+			{ID: "one", AgentID: "agent-1", TextPreview: strings.Repeat("x", inputqueue.MaxItemBytes)},
 		},
 	})
 	require.Len(t, snapshot.GetItems(), 1)
@@ -1639,7 +1629,7 @@ func TestQueueSnapshotProtoCarriesTheHeadFlags(t *testing.T) {
 	t.Parallel()
 
 	item := func(id string) inputqueue.SnapshotItem {
-		return inputqueue.SnapshotItem{ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: id, AgentID: "agent-1"}}}
+		return inputqueue.SnapshotItem{ID: id, AgentID: "agent-1"}
 	}
 	head := item("head")
 	head.DispatchesNow = true
@@ -2051,32 +2041,24 @@ func TestDispatchRefusesAnAgentThatFailedToStartInMemory(t *testing.T) {
 		"fixture check: only the in-memory check can refuse this dispatch")
 
 	adapter := &agentInputQueueAdapter{svc: svc}
-	result, err := adapter.Dispatch(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      newTestAgentInputID(),
-				AgentID: failedAgentID,
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-			},
-		},
-		Text: "hello",
-	}})
+	result, err := adapter.Dispatch(inputqueue.DispatchItem{
+		ID:      newTestAgentInputID(),
+		AgentID: failedAgentID,
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+		Text:    "hello",
+	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "agent failed to start")
 	assert.False(t, result.StartsTurn, "a refused dispatch must claim no turn")
 
 	// The same fixture without the failed startup delivers, so the refusal
 	// above comes from the registry and not from the process the test started.
-	healthy, err := adapter.Dispatch(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      newTestAgentInputID(),
-				AgentID: healthyAgentID,
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-			},
-		},
-		Text: "hello",
-	}})
+	healthy, err := adapter.Dispatch(inputqueue.DispatchItem{
+		ID:      newTestAgentInputID(),
+		AgentID: healthyAgentID,
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+		Text:    "hello",
+	})
 	require.NoError(t, err)
 	assert.True(t, healthy.StartsTurn)
 }
@@ -2161,16 +2143,12 @@ func TestControlInputWaitsForAnApprovalThatIsStillPending(t *testing.T) {
 		AgentSessionID: "session-1", InputID: "feedback-input", FollowUp: "feedback", FollowUpKind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
 	})
 	require.NoError(t, err)
-	item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      "feedback-input",
-				AgentID: "agent-1",
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
-			},
-		},
-		Text: "feedback",
-	}}
+	item := inputqueue.DispatchItem{
+		ID:      "feedback-input",
+		AgentID: "agent-1",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
+		Text:    "feedback",
+	}
 	adapter := &agentInputQueueAdapter{svc: svc}
 	for _, tc := range []struct {
 		name     string
@@ -2257,12 +2235,8 @@ func TestDispatchClassifiesAStoreFaultRatherThanFailingTheInput(t *testing.T) {
 	require.NoError(t, svc.DB.Close())
 
 	_, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{
-		StoredItem: inputqueue.StoredItem{
-			ItemMetadata: inputqueue.ItemMetadata{
-				OrderingMetadata: inputqueue.OrderingMetadata{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE},
-			},
-			Text: "one",
-		},
+		ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+		Text: "one",
 	})
 	var delivery *inputqueue.DeliveryError
 	require.ErrorAs(t, err, &delivery)
@@ -2293,12 +2267,8 @@ func TestResolveControlInputStatesAStoreFaultAsItsPauseReason(t *testing.T) {
 	require.NoError(t, svc.DB.Close())
 
 	_, err = svc.resolveControlInput(inputqueue.DispatchItem{
-		StoredItem: inputqueue.StoredItem{
-			ItemMetadata: inputqueue.ItemMetadata{
-				OrderingMetadata: inputqueue.OrderingMetadata{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION},
-			},
-			Text: "one",
-		},
+		ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+		Text: "one",
 	}, dbAgent)
 	var delivery *inputqueue.DeliveryError
 	require.ErrorAs(t, err, &delivery)
@@ -2592,7 +2562,7 @@ func TestAgentInputQueueScheduleRoundTrip(t *testing.T) {
 	kept := save("later, edited", nil)
 	assert.Equal(t, items[1].GetScheduledAt(), kept.GetScheduledAt(), "a save that omits the schedule keeps it")
 	assert.Equal(t, "later, edited", kept.GetText())
-	cleared := save("later, edited again", proto.String(""))
+	cleared := save("later, edited again", new(""))
 	assert.Empty(t, cleared.GetScheduledAt(), "an empty schedule clears it")
 	assert.Equal(t, uint32(1), cleared.GetReorderSegment(), "a cleared item joins the immediate segment")
 }
@@ -2639,7 +2609,7 @@ func TestUpdateQueuedAgentInputRefusesAMalformedSchedule(t *testing.T) {
 	writer := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, &leapmuxv1.UpdateQueuedAgentInputRequest{
 		AgentId: "agent-1", InputId: "input-1", ClientId: "client-1",
-		ExpectedVersion: begun.Items[0].Version, Text: "edited", ScheduledAt: proto.String("next tuesday"),
+		ExpectedVersion: begun.Items[0].Version, Text: "edited", ScheduledAt: new("next tuesday"),
 	}, writer)
 	require.Len(t, writer.errors, 1)
 	assert.Equal(t, int32(codes.InvalidArgument), writer.errors[0].code)
@@ -3480,9 +3450,7 @@ func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// Writer 1: Provider messages opening and closing spans, publishing controls on open spans.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer close(controlsCh)
 		for i := range iterations {
 			spanID := fmt.Sprintf("span-%d", i)
@@ -3525,12 +3493,10 @@ func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
 			}
 			ordered.CloseSpan(spanID)
 		}
-	}()
+	})
 
 	// Writer 2: Control responses answering blocking controls concurrently with span closes.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for ctrl := range controlsCh {
 			respContent, marshalErr := json.Marshal(map[string]any{
 				"type": "control_response",
@@ -3546,12 +3512,10 @@ func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
 				content:    respContent,
 			}))
 		}
-	}()
+	})
 
 	// Writer 3: Standalone and threaded notifications through NewModelProgressResetSink.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range iterations {
 			notifType := "context_cleared"
 			if i%2 == 0 {
@@ -3566,12 +3530,10 @@ func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
 				assert.NoError(t, notifErr)
 			}
 		}
-	}()
+	})
 
 	// Writer 4: Queued inputs (PrepareDispatch + Accept) and echoed steers (AcceptEchoedSteers).
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := range iterations {
 			if i%2 == 0 {
 				_, endErr := svc.InputQueue.TurnEnded(ctx, "agent-1")
@@ -3606,7 +3568,7 @@ func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
 				assert.NoError(t, endErr)
 			}
 		}
-	}()
+	})
 
 	wg.Wait()
 	require.NoError(t, rawSink.OutputQueue().Flush())

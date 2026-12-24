@@ -80,8 +80,7 @@ func optionalBrowserLocator(inv *cli.Invocation, name string) (*leapmuxv1.Browse
 		return nil, nil
 	}
 	loc, err := parseBrowserLocator(stringFlag(inv, name))
-	var usage *cli.Error
-	if errors.As(err, &usage) {
+	if usage, ok := errors.AsType[*cli.Error](err); ok {
 		return nil, cli.Usagef("--%s: %s", name, usage.Message)
 	}
 	return loc, err

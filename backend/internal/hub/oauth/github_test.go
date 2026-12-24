@@ -39,7 +39,7 @@ func TestGitHub_AuthURL_ForceReauthentication(t *testing.T) {
 }
 
 // mockGitHubAPI creates a test server that handles /user and /user/emails.
-func mockGitHubAPI(t *testing.T, user map[string]interface{}, emails []map[string]interface{}) *httptest.Server {
+func mockGitHubAPI(t *testing.T, user map[string]any, emails []map[string]any) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +59,7 @@ func TestGitHub_Exchange_Success(t *testing.T) {
 	// Mock GitHub token endpoint.
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "gh-access-token",
 			"token_type":   "bearer",
 		})
@@ -68,8 +68,8 @@ func TestGitHub_Exchange_Success(t *testing.T) {
 
 	// Mock GitHub API with verified primary email.
 	apiSrv := mockGitHubAPI(t,
-		map[string]interface{}{"id": 42, "login": "octocat", "name": "The Octocat"},
-		[]map[string]interface{}{
+		map[string]any{"id": 42, "login": "octocat", "name": "The Octocat"},
+		[]map[string]any{
 			{"email": "octocat@github.com", "primary": true, "verified": true},
 			{"email": "other@example.com", "primary": false, "verified": true},
 		},
@@ -98,7 +98,7 @@ func TestGitHub_Exchange_Success(t *testing.T) {
 func TestGitHub_Exchange_UnverifiedEmail(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "gh-access-token",
 			"token_type":   "bearer",
 		})
@@ -107,8 +107,8 @@ func TestGitHub_Exchange_UnverifiedEmail(t *testing.T) {
 
 	// Primary email is not verified.
 	apiSrv := mockGitHubAPI(t,
-		map[string]interface{}{"id": 42, "login": "octocat", "name": "The Octocat"},
-		[]map[string]interface{}{
+		map[string]any{"id": 42, "login": "octocat", "name": "The Octocat"},
+		[]map[string]any{
 			{"email": "unverified@example.com", "primary": true, "verified": false},
 		},
 	)
@@ -130,7 +130,7 @@ func TestGitHub_Exchange_UnverifiedEmail(t *testing.T) {
 func TestGitHub_Exchange_NoEmails(t *testing.T) {
 	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "gh-access-token",
 			"token_type":   "bearer",
 		})
@@ -139,8 +139,8 @@ func TestGitHub_Exchange_NoEmails(t *testing.T) {
 
 	// No emails returned.
 	apiSrv := mockGitHubAPI(t,
-		map[string]interface{}{"id": 42, "login": "octocat", "name": "The Octocat"},
-		[]map[string]interface{}{},
+		map[string]any{"id": 42, "login": "octocat", "name": "The Octocat"},
+		[]map[string]any{},
 	)
 
 	p := &GitHubProvider{

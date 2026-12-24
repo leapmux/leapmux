@@ -67,10 +67,10 @@ type fakeTransport struct {
 	// transport has been entered but before the stream is installed.
 	openStarted chan struct{}
 	releaseOpen <-chan struct{}
-	active      int32
+	active      atomic.Int32
 	// callsOpened increments per OpenWatchEvents call so tests can
 	// assert resubscribe count.
-	callsOpened int32
+	callsOpened atomic.Int32
 }
 
 func (t *fakeTransport) OpenWatchEvents(parentCtx context.Context, req *leapmuxv1.WatchEventsRequest,
@@ -93,13 +93,13 @@ func (t *fakeTransport) OpenWatchEvents(parentCtx context.Context, req *leapmuxv
 	if t.releaseOpen != nil {
 		<-t.releaseOpen
 	}
-	atomic.AddInt32(&t.callsOpened, 1)
+	t.callsOpened.Add(1)
 	ctx, cancel := context.WithCancel(parentCtx)
 	done := make(chan struct{})
-	atomic.AddInt32(&t.active, 1)
+	t.active.Add(1)
 	go func() {
 		<-ctx.Done()
-		atomic.AddInt32(&t.active, -1)
+		t.active.Add(-1)
 		close(done)
 	}()
 	h := &fakeHandle{cancel: cancel, done: done}
@@ -633,7 +633,7 @@ func TestSubscription_UpdateRevisesSameStream(t *testing.T) {
 	assert.Equal(t, "a-2", last.GetAgents()[1].GetAgentId())
 	assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, last.GetAgents()[1].GetReplay())
 	assert.Equal(t, int64(9), last.GetAgents()[1].GetCursorSeq())
-	assert.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened),
+	assert.Equal(t, int32(1), tr.callsOpened.Load(),
 		"Update should revise the open stream, not re-open")
 }
 
@@ -679,7 +679,7 @@ func TestSubscription_UpdateReopensAfterDone(t *testing.T) {
 	require.NoError(t, sub.Update(context.Background(), &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	}))
-	require.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened))
+	require.Equal(t, int32(1), tr.callsOpened.Load())
 
 	// Simulate natural end: cancel the handle's ctx (closes Done) without
 	// going through Subscription.Cancel (which would nil s.handle).
@@ -693,7 +693,7 @@ func TestSubscription_UpdateReopensAfterDone(t *testing.T) {
 	require.NoError(t, sub.Update(context.Background(), &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	}))
-	assert.Equal(t, int32(2), atomic.LoadInt32(&tr.callsOpened),
+	assert.Equal(t, int32(2), tr.callsOpened.Load(),
 		"Update after Done must OpenWatchEvents again, not revise the dead handle")
 	sub.Cancel()
 }
@@ -760,7 +760,7 @@ func TestSubscription_LookupFailedAckRetriesLastReq(t *testing.T) {
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	}
 	require.NoError(t, sub.Update(context.Background(), req))
-	require.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened))
+	require.Equal(t, int32(1), tr.callsOpened.Load())
 
 	pushLookupFailed(tr, "a-1")
 
@@ -1031,7 +1031,7 @@ func TestSubscription_LookupFailedRetryDoesNotReopenAfterCancel(t *testing.T) {
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	}
 	require.NoError(t, sub.Update(context.Background(), req))
-	openedBefore := atomic.LoadInt32(&tr.callsOpened)
+	openedBefore := tr.callsOpened.Load()
 	require.Equal(t, int32(1), openedBefore)
 
 	// Push LOOKUP_FAILED, then Cancel strictly inside the retry delay window --
@@ -1047,7 +1047,7 @@ func TestSubscription_LookupFailedRetryDoesNotReopenAfterCancel(t *testing.T) {
 	stopTimer.MustWait(ctx).MustRelease(ctx)
 	_, running := clk.Peek()
 	assert.False(t, running, "Cancel must stop the pending retry timer")
-	assert.Equal(t, openedBefore, atomic.LoadInt32(&tr.callsOpened),
+	assert.Equal(t, openedBefore, tr.callsOpened.Load(),
 		"LOOKUP_FAILED retry must not re-open a stream after Cancel")
 	// The retry bailed when its gate retired, so it must refund the slot it
 	// consumed -- without this, a Cancel mid-retry would burn budget for nothing.
@@ -1106,7 +1106,7 @@ func TestSubscription_LookupFailedRetryBudgetExhausts(t *testing.T) {
 	assert.Equal(t, len(wantLadder), attempts, "exactly maxAttempts retries consumed")
 	assert.False(t, inFlight, "an ack past exhaustion must not arm a retry")
 	assert.Equal(t, len(wantLadder), clk.armCount(), "no retry timer may arm past the budget")
-	assert.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened),
+	assert.Equal(t, int32(1), tr.callsOpened.Load(),
 		"LOOKUP_FAILED retries must not re-open the stream (no re-open ladder)")
 	assert.Len(t, updatesOf(t, tr), len(wantLadder),
 		"each retry restates the interest on the live stream")
@@ -1144,7 +1144,7 @@ func TestSubscription_FreshOpenResetsRetryBudget(t *testing.T) {
 
 	require.NoError(t, sub.Update(context.Background(),
 		&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}}}))
-	assert.Equal(t, int32(2), atomic.LoadInt32(&tr.callsOpened), "Update re-opened the stream")
+	assert.Equal(t, int32(2), tr.callsOpened.Load(), "Update re-opened the stream")
 
 	// The fresh open must have restored the budget.
 	sub.mu.Lock()
@@ -1186,7 +1186,7 @@ func TestSubscription_FreshOpenRetiresArmedRetry(t *testing.T) {
 	first.Cancel()
 	<-first.Done()
 	require.NoError(t, sub.Update(context.Background(), req))
-	require.Equal(t, int32(2), atomic.LoadInt32(&tr.callsOpened))
+	require.Equal(t, int32(2), tr.callsOpened.Load())
 
 	// Only now let the stale retry's timer fire.
 	testutil.AdvanceAndAwaitStop(t, ctx, clk.Mock, delay, stopTimer)
@@ -1194,7 +1194,7 @@ func TestSubscription_FreshOpenRetiresArmedRetry(t *testing.T) {
 	attempts, inFlight := retryState(sub)
 	assert.Equal(t, 0, attempts, "a retry retired by a fresh open must not consume a slot")
 	assert.False(t, inFlight, "the retired retry must clear the in-flight flag")
-	assert.Equal(t, int32(2), atomic.LoadInt32(&tr.callsOpened),
+	assert.Equal(t, int32(2), tr.callsOpened.Load(),
 		"the retired retry must not open a third stream")
 	assert.Empty(t, updatesOf(t, tr), "the retired retry must not restate against the new stream")
 
@@ -1224,7 +1224,7 @@ func TestSubscription_LookupFailedRetryReopenSurvivesGateRetire(t *testing.T) {
 
 	require.NoError(t, sub.Update(context.Background(),
 		&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}}}))
-	require.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened))
+	require.Equal(t, int32(1), tr.callsOpened.Load())
 
 	// End the handle the way a natural transport disconnect would, so the retry's
 	// Update takes the fresh-open path (handle == nil -> OpenWatchEvents).
@@ -1245,7 +1245,7 @@ func TestSubscription_LookupFailedRetryReopenSurvivesGateRetire(t *testing.T) {
 	// The retry releases its timer only after its Update returns, so a settled
 	// retry means the re-open has been published -- no sleep needed to observe
 	// the post-open state.
-	require.Equal(t, int32(2), atomic.LoadInt32(&tr.callsOpened),
+	require.Equal(t, int32(2), tr.callsOpened.Load(),
 		"LOOKUP_FAILED retry must re-open the stream")
 
 	// The re-opened stream must be alive. A generation/WithoutCancel regression
@@ -1450,7 +1450,7 @@ func TestSubscription_UpdateAfterCancelReturnsClosed(t *testing.T) {
 	require.NoError(t, sub.Update(context.Background(), &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	}))
-	require.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened))
+	require.Equal(t, int32(1), tr.callsOpened.Load())
 
 	sub.Cancel()
 
@@ -1460,7 +1460,7 @@ func TestSubscription_UpdateAfterCancelReturnsClosed(t *testing.T) {
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	})
 	require.ErrorIs(t, err, ErrSubscriptionClosed)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened),
+	assert.Equal(t, int32(1), tr.callsOpened.Load(),
 		"Update after Cancel must not re-open a stream (no orphan)")
 }
 
@@ -1485,7 +1485,7 @@ func TestSubscription_LateCancelRetryDoesNotOrphan(t *testing.T) {
 	require.NoError(t, sub.Update(context.Background(), &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1"}},
 	}))
-	require.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened))
+	require.Equal(t, int32(1), tr.callsOpened.Load())
 
 	// End the handle the way a natural transport disconnect would, so the retry's
 	// Update takes the fresh-open path (handle == nil -> OpenWatchEvents).
@@ -1543,7 +1543,7 @@ func TestSubscription_LateCancelRetryDoesNotOrphan(t *testing.T) {
 	// survive as an orphan. (callsOpened may be 2 -- the open happened -- but the
 	// stream is cancelled, so active drops to 0 once the handle's ctx fires.)
 	require.Eventually(t, func() bool {
-		return atomic.LoadInt32(&tr.active) == 0
+		return tr.active.Load() == 0
 	}, time.Second, 5*time.Millisecond,
 		"the retry's late re-open must be torn down by Cancel, not orphaned")
 }
@@ -1678,7 +1678,7 @@ func TestSubscription_LookupFailedRetryCoalescesInFlight(t *testing.T) {
 	// in its backoff window for the whole burst, so every ack after it lands
 	// while a retry is armed and must coalesce into that one retry. (With a real
 	// timer this window was 10ms wide and the assertions below raced it.)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		pushLookupFailed(tr, "a-1")
 	}
 
@@ -1737,7 +1737,7 @@ func TestSubscription_BudgetExhaustionLogsOnce(t *testing.T) {
 	// Drive several LOOKUP_FAILED acks post-exhaustion. Only the FIRST must log.
 	// Each Warn is emitted on the dispatch goroutine before pushFrame returns,
 	// so the count is final once the loop is.
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		pushLookupFailed(tr, "a-1")
 	}
 
@@ -1755,12 +1755,12 @@ func TestSubscription_RapidSequentialUpdates(t *testing.T) {
 	t.Cleanup(sub.Cancel)
 
 	const updates = 8
-	for i := 0; i < updates; i++ {
+	for i := range updates {
 		require.NoError(t, sub.Update(context.Background(), &leapmuxv1.WatchEventsRequest{
 			Agents: []*leapmuxv1.WatchAgentEntry{AgentWatchEntry("a-1", int64(i))},
 		}))
 	}
-	assert.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened))
+	assert.Equal(t, int32(1), tr.callsOpened.Load())
 	last := tr.lastUpdate()
 	require.NotNil(t, last)
 	assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, last.GetAgents()[0].GetReplay())
@@ -1788,7 +1788,7 @@ func TestSubscription_ConcurrentUpdatesAreLifecycleSingleFlight(t *testing.T) {
 	errs := make(chan error, updates)
 	var wg sync.WaitGroup
 	wg.Add(updates)
-	for i := 0; i < updates; i++ {
+	for i := range updates {
 		go func() {
 			defer wg.Done()
 			<-start
@@ -1821,7 +1821,7 @@ func TestSubscription_ConcurrentUpdatesAreLifecycleSingleFlight(t *testing.T) {
 
 	assert.False(t, sawConcurrentOpen, "Update must not open a second stream while another Update is still opening")
 	require.Eventually(t, func() bool {
-		return atomic.LoadInt32(&tr.active) == 1
+		return tr.active.Load() == 1
 	}, time.Second, 10*time.Millisecond, "only one stream should remain active")
 }
 
@@ -2155,7 +2155,7 @@ type endingTransport struct {
 func (t *endingTransport) OpenWatchEvents(context.Context, *leapmuxv1.WatchEventsRequest, func(*leapmuxv1.WatchEventsResponse)) (Handle, error) {
 	done := make(chan struct{})
 	close(done)
-	t.handle = &endingHandle{fakeHandle: fakeHandle{cancel: func() {}, done: done}, err: t.err}
+	t.handle = &endingHandle{cancel: func() {}, done: done, err: t.err}
 	return t.handle, nil
 }
 
@@ -2186,7 +2186,7 @@ func TestSubscription_EndErrReportsTheReasonOfTheHandle(t *testing.T) {
 	endedDone := make(chan struct{})
 	close(endedDone)
 	tr2Sub.mu.Lock()
-	tr2Sub.handle = &endingHandle{fakeHandle: fakeHandle{cancel: func() {}, done: endedDone}, err: refused}
+	tr2Sub.handle = &endingHandle{cancel: func() {}, done: endedDone, err: refused}
 	tr2Sub.mu.Unlock()
 	require.ErrorIs(t, tr2Sub.EndErr(), refused)
 	require.NoError(t, tr2Sub.Update(context.Background(), notifyInterest("a-1")))
@@ -2234,7 +2234,7 @@ type blockingRetryTransport struct {
 func (t *blockingRetryTransport) OpenWatchEvents(ctx context.Context, req *leapmuxv1.WatchEventsRequest,
 	onFrame func(*leapmuxv1.WatchEventsResponse),
 ) (Handle, error) {
-	if atomic.LoadInt32(&t.callsOpened) >= 1 {
+	if t.callsOpened.Load() >= 1 {
 		close(t.secondStarted)
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -2343,7 +2343,7 @@ func TestSubscription_UpdateRejectsNilRequestAndNilAgentEntry(t *testing.T) {
 	require.ErrorContains(t, sub.Update(t.Context(), &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{nil},
 	}), "watch agent entry is absent")
-	assert.Zero(t, atomic.LoadInt32(&tr.callsOpened))
+	assert.Zero(t, tr.callsOpened.Load())
 }
 
 func TestSubscription_DispatchUpdateAckSingleLockStaleTerminalAndConcurrentRejections(t *testing.T) {

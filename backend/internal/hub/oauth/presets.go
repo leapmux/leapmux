@@ -2,7 +2,6 @@ package oauth
 
 import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 // Preset holds default values for a known OAuth provider type.
@@ -22,7 +21,7 @@ var Presets = map[string]Preset{
 		ProviderType: ProviderTypeGitHub,
 		IssuerURL:    "",
 		Scopes:       "read:user user:email",
-		TrustEmail:   ptrconv.Ptr(true),
+		TrustEmail:   new(true),
 		ResponseMode: ResponseModeQuery,
 	},
 	"google": {
@@ -30,7 +29,7 @@ var Presets = map[string]Preset{
 		ProviderType: ProviderTypeOIDC,
 		IssuerURL:    "https://accounts.google.com",
 		Scopes:       "openid profile email",
-		TrustEmail:   ptrconv.Ptr(true),
+		TrustEmail:   new(true),
 		ResponseMode: ResponseModeQuery,
 	},
 	"apple": {
@@ -38,7 +37,7 @@ var Presets = map[string]Preset{
 		ProviderType: ProviderTypeOIDC,
 		IssuerURL:    "https://appleid.apple.com",
 		Scopes:       "openid name email",
-		TrustEmail:   ptrconv.Ptr(true),
+		TrustEmail:   new(true),
 		ResponseMode: ResponseModeFormPost,
 	},
 	"oidc": {

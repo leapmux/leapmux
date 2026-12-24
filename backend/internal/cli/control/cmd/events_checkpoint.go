@@ -140,8 +140,8 @@ func resolveExistingPathPrefix(absPath string) string {
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
 	}
-	for i := len(tail) - 1; i >= 0; i-- {
-		cur = filepath.Join(cur, tail[i])
+	for _, t := range slices.Backward(tail) {
+		cur = filepath.Join(cur, t)
 	}
 	return filepath.Clean(cur)
 }

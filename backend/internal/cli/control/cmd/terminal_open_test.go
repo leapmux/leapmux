@@ -186,7 +186,7 @@ func TestTerminalOpenLong(t *testing.T) {
 	} {
 		assert.Contains(t, flat, fact)
 	}
-	for _, line := range strings.Split(terminalOpenLong, "\n") {
+	for line := range strings.SplitSeq(terminalOpenLong, "\n") {
 		assert.LessOrEqualf(t, len(line), helpWidth, "line %q", line)
 	}
 }

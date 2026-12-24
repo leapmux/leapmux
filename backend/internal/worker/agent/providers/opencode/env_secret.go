@@ -83,7 +83,7 @@ func withOpenCodeEnvSecrets(env []string) []string {
 	if len(values) > 0 {
 		flags = values[len(values)-1]
 	}
-	for _, flag := range strings.Split(flags, ",") {
+	for flag := range strings.SplitSeq(flags, ",") {
 		if strings.TrimPrefix(strings.TrimSpace(flag), "-") == openCodeEnvSecretsFlag {
 			return env
 		}
@@ -430,8 +430,7 @@ func (r *openCodeControls) acknowledgeEnvSecret(record *openCodePendingControl, 
 // text of the reply.
 func openCodeEnvSecretFailure(name string, err error) error {
 	var status string
-	var reply *providerkit.HTTPStatusError
-	if errors.As(err, &reply) {
+	if reply, ok := errors.AsType[*providerkit.HTTPStatusError](err); ok {
 		status = fmt.Sprintf(" (HTTP %d)", reply.StatusCode)
 	}
 	if openCodeDeliveryUncertain(err) {

@@ -38,7 +38,7 @@ func TestCopilotManualCompactionUsesNativeSessionRPC(t *testing.T) {
 
 	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	var compactCount, sendCount int
-	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
+	for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte{'\n'}) {
 		var request struct {
 			Method string                     `json:"method"`
 			Params map[string]json.RawMessage `json:"params"`

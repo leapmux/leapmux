@@ -57,14 +57,13 @@ func (r recoverDBMigrateResult) RenderText(w io.Writer) error {
 }
 
 func newDBPathCommand() *cobra.Command {
-	return recoverConfigLeaf(recoverSpec{Leaf: cli.Leaf{
+	return recoverConfigLeaf(recoverSpec{
 		Use:   "path",
 		Short: "Print the database path",
 		Long:  "Print the path of the SQLite database of the Hub. A Hub on PostgreSQL or MySQL keeps its data on that server instead.",
 		Examples: []cli.Example{
 			{Command: "leapmux recover db path"},
-		},
-	}}, func(_ *cli.Invocation, cfg *config.Config) (any, error) {
+		}}, func(_ *cli.Invocation, cfg *config.Config) (any, error) {
 		return recoverDBPathResult{Path: cfg.SQLiteDBPath()}, nil
 	})
 }
@@ -75,24 +74,22 @@ func newDBMigrateCommand() *cobra.Command {
 		yes    bool
 	)
 	return recoverExistingStoreLeaf(recoverSpec{
-		Leaf: cli.Leaf{
-			Use:   "migrate",
-			Short: "Run schema migrations",
-			Long: `Migrate the schema of the database to the latest version, or to the version that
+		Use:   "migrate",
+		Short: "Run schema migrations",
+		Long: `Migrate the schema of the database to the latest version, or to the version that
 --to gives.
 
 An older version can delete data, and version 0 deletes every table. Make a
 backup first, and confirm such a migration with --yes. Without --yes, the
 command refuses it and changes nothing.`,
-			Mutates: true,
-			Examples: []cli.Example{
-				{Command: "leapmux recover db migrate"},
-				{Comment: "Migrate a Hub whose config file selects PostgreSQL.", Command: "leapmux recover db migrate --config /etc/leapmux/hub.yaml"},
-			},
-			Flags: func(fs *pflag.FlagSet) {
-				fs.Int64Var(&target, "to", 0, "the schema version to migrate to; an older version can delete data, and 0 deletes every table (default: the latest version)")
-				fs.BoolVar(&yes, "yes", false, "confirm a migration to an older version, which can delete data")
-			},
+		Mutates: true,
+		Examples: []cli.Example{
+			{Command: "leapmux recover db migrate"},
+			{Comment: "Migrate a Hub whose config file selects PostgreSQL.", Command: "leapmux recover db migrate --config /etc/leapmux/hub.yaml"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.Int64Var(&target, "to", 0, "the schema version to migrate to; an older version can delete data, and 0 deletes every table (default: the latest version)")
+			fs.BoolVar(&yes, "yes", false, "confirm a migration to an older version, which can delete data")
 		},
 		BeforeOpen: func(inv *cli.Invocation) error {
 			if inv.Changed("to") && target < 0 {
@@ -154,13 +151,12 @@ command refuses it and changes nothing.`,
 }
 
 func newDBVersionCommand() *cobra.Command {
-	return recoverExistingStoreLeaf(recoverSpec{Leaf: cli.Leaf{
+	return recoverExistingStoreLeaf(recoverSpec{
 		Use:   "version",
 		Short: "Show current schema version",
 		Examples: []cli.Example{
 			{Command: "leapmux recover db version"},
-		},
-	}}, func(inv *cli.Invocation, _ *config.Config, st store.Store, _ *keystore.Keystore) (any, error) {
+		}}, func(inv *cli.Invocation, _ *config.Config, st store.Store, _ *keystore.Keystore) (any, error) {
 		m := st.Migrator()
 		current, err := m.CurrentVersion(inv.Context)
 		if err != nil {

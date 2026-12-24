@@ -179,7 +179,7 @@ func TestDaemonLogsNDJSONConsistentAcrossFollowModes(t *testing.T) {
 
 		// Verify every emitted NDJSON line has the same {path, line} schema and
 		// never emitted an incomplete "part-one-" record.
-		for _, raw := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+		for raw := range strings.SplitSeq(strings.TrimSpace(stdout.String()), "\n") {
 			var ev logLineEvent
 			require.NoError(t, json.Unmarshal([]byte(raw), &ev), raw)
 			assert.Equal(t, logPath, ev.Path)

@@ -121,8 +121,7 @@ func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 		}
 		exe, err = Install(ctx, InstallOptions{Dir: dir, Pin: &pin, HTTPClient: cfg.HTTPClient, OnProgress: cfg.OnProgress, Prune: PruneUnused})
 		if err != nil {
-			var install *InstallError
-			if errors.As(err, &install) {
+			if install, ok := errors.AsType[*InstallError](err); ok {
 				return Executable{}, &UnavailableError{Reason: install.Message}
 			}
 			return Executable{}, err
@@ -165,8 +164,7 @@ func Probe(ctx context.Context, cfg LocateConfig) Availability {
 }
 
 func unavailable(err error) Availability {
-	var u *UnavailableError
-	if errors.As(err, &u) {
+	if u, ok := errors.AsType[*UnavailableError](err); ok {
 		return Availability{Reason: u.Reason, InstallCommand: u.InstallCommand}
 	}
 	return Availability{Reason: err.Error()}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -22,8 +23,8 @@ func (c *ArchiveDirectoryChain) Root() ArchiveRoot { return c.root }
 // Close releases checked directories from deepest to shallowest.
 func (c *ArchiveDirectoryChain) Close() error {
 	var err error
-	for index := len(c.opened) - 1; index >= 0; index-- {
-		if closeErr := c.opened[index].Close(); closeErr != nil {
+	for _, v := range slices.Backward(c.opened) {
+		if closeErr := v.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close an archive directory: %w", closeErr))
 		}
 	}

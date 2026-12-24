@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -269,17 +268,17 @@ func TestMessageNumberingProblem(t *testing.T) {
 // field at each number of optional.
 func probeMessage(t *testing.T, name string, plain []int32, oneofs [][]int32, optional []int32) protoreflect.MessageDescriptor {
 	t.Helper()
-	message := &descriptorpb.DescriptorProto{Name: proto.String(name)}
+	message := &descriptorpb.DescriptorProto{Name: new(name)}
 	addField := func(number int32, oneof *int32, proto3Optional bool) {
 		field := &descriptorpb.FieldDescriptorProto{
-			Name:       proto.String("f" + strconv.Itoa(int(number))),
-			Number:     proto.Int32(number),
+			Name:       new("f" + strconv.Itoa(int(number))),
+			Number:     new(number),
 			Label:      descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
 			Type:       descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum(),
 			OneofIndex: oneof,
 		}
 		if proto3Optional {
-			field.Proto3Optional = proto.Bool(true)
+			field.Proto3Optional = new(true)
 		}
 		message.Field = append(message.Field, field)
 	}
@@ -287,21 +286,21 @@ func probeMessage(t *testing.T, name string, plain []int32, oneofs [][]int32, op
 		addField(number, nil, false)
 	}
 	for i, numbers := range oneofs {
-		message.OneofDecl = append(message.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: proto.String("o" + strconv.Itoa(i))})
+		message.OneofDecl = append(message.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: new("o" + strconv.Itoa(i))})
 		for _, number := range numbers {
-			addField(number, proto.Int32(int32(i)), false)
+			addField(number, new(int32(i)), false)
 		}
 	}
 	// protodesc requires every synthetic oneof to follow the real ones.
 	for _, number := range optional {
 		index := int32(len(message.OneofDecl))
-		message.OneofDecl = append(message.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: proto.String("_f" + strconv.Itoa(int(number)))})
-		addField(number, proto.Int32(index), true)
+		message.OneofDecl = append(message.OneofDecl, &descriptorpb.OneofDescriptorProto{Name: new("_f" + strconv.Itoa(int(number)))})
+		addField(number, new(index), true)
 	}
 	file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-		Name:        proto.String(strings.ToLower(name) + ".proto"),
-		Package:     proto.String("protonumbering.probe"),
-		Syntax:      proto.String("proto3"),
+		Name:        new(strings.ToLower(name) + ".proto"),
+		Package:     new("protonumbering.probe"),
+		Syntax:      new("proto3"),
 		MessageType: []*descriptorpb.DescriptorProto{message},
 	}, nil)
 	require.NoError(t, err)

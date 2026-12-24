@@ -242,7 +242,7 @@ func TestTerminalSendLong(t *testing.T) {
 	for _, name := range []string{"pagedown", "f1 to f12", "shift-tab", "ctrl-c"} {
 		assert.Contains(t, flat, name)
 	}
-	for _, line := range strings.Split(long, "\n") {
+	for line := range strings.SplitSeq(long, "\n") {
 		assert.LessOrEqualf(t, utf8.RuneCountInString(line), helpWidth, "a line of the help is too long: %q", line)
 	}
 }

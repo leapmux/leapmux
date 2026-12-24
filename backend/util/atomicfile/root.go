@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -56,10 +57,8 @@ func validateRootRelPath(rel string) (string, error) {
 	}
 	// Reject parent-traversal segments such as "a/../b" before cleaning so
 	// lexical normalization cannot bypass a missing or symlinked directory.
-	for _, seg := range strings.FieldsFunc(rel, isPathSepRune) {
-		if seg == ".." {
-			return "", fmt.Errorf("atomicfile: path %q must not contain parent traversal", rel)
-		}
+	if slices.Contains(strings.FieldsFunc(rel, isPathSepRune), "..") {
+		return "", fmt.Errorf("atomicfile: path %q must not contain parent traversal", rel)
 	}
 	clean := filepath.Clean(rel)
 	if clean == "." || clean == ".." {

@@ -34,11 +34,11 @@ const (
 
 // runningToolUpdate returns the running_tool payload of the last broadcast, and
 // fails the test when none was broadcast.
-func runningToolUpdate(t *testing.T, sink *outputTestSink) map[string]interface{} {
+func runningToolUpdate(t *testing.T, sink *outputTestSink) map[string]any {
 	t.Helper()
 	v, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 	require.True(t, ok, "expected a running_tool broadcast")
-	update, ok := v.(map[string]interface{})
+	update, ok := v.(map[string]any)
 	require.True(t, ok, "running_tool must be an object, got %T", v)
 	return update
 }
@@ -166,8 +166,8 @@ func TestHandleOutput_ToolProgressKeepsParallelToolsApart(t *testing.T) {
 
 	infos := sink.SessionInfos()
 	require.Len(t, infos, 2)
-	first := infos[0][contracts.SessionInfoKeyRunningTool].(map[string]interface{})
-	second := infos[1][contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+	first := infos[0][contracts.SessionInfoKeyRunningTool].(map[string]any)
+	second := infos[1][contracts.SessionInfoKeyRunningTool].(map[string]any)
 	assert.Equal(t, "toolu_A", first[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, "toolu_B", second[contracts.RunningToolFieldSpanId])
 }
@@ -185,7 +185,7 @@ func TestHandleOutput_ToolProgressSubagentRetryCarriesEveryField(t *testing.T) {
 	// rather than shipped as a 0 that would reset the heartbeat's clock.
 	assert.NotContains(t, update, contracts.RunningToolFieldElapsedSeconds)
 
-	retry, ok := update[contracts.RunningToolFieldRetry].(map[string]interface{})
+	retry, ok := update[contracts.RunningToolFieldRetry].(map[string]any)
 	require.True(t, ok, "an unresolved retry ships an object")
 	assert.Equal(t, 2, retry[contracts.RunningToolRetryFieldAttempt])
 	assert.Equal(t, 5, retry[contracts.RunningToolRetryFieldMaxRetries])
@@ -225,7 +225,7 @@ func TestHandleOutput_ToolProgressRetryKeepsANullErrorStatusNull(t *testing.T) {
 		`"subagent_retry":{"agent_id":"a","attempt":1,"max_retries":3,"retry_delay_ms":1000,` +
 		`"error_status":null,"error_category":"connection_error"}}`))
 
-	retry := runningToolUpdate(t, sink)[contracts.RunningToolFieldRetry].(map[string]interface{})
+	retry := runningToolUpdate(t, sink)[contracts.RunningToolFieldRetry].(map[string]any)
 	assert.Nil(t, retry[contracts.RunningToolRetryFieldErrorStatus])
 	assert.Equal(t, "connection_error", retry[contracts.RunningToolRetryFieldErrorCategory])
 }
@@ -314,7 +314,7 @@ func TestHandleOutput_ToolProgressCarriesOnlyWhatTheBadgeRenders(t *testing.T) {
 			agent.HandleOutput([]byte(line))
 
 			update := runningToolUpdate(t, sink)
-			assert.Equal(t, map[string]interface{}{
+			assert.Equal(t, map[string]any{
 				contracts.RunningToolFieldSpanId:         "toolu_A",
 				contracts.RunningToolFieldAgentSessionId: "sess-1",
 				contracts.RunningToolFieldElapsedSeconds: int64(30),

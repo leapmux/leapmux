@@ -169,8 +169,8 @@ func resolveXForwarded(r *http.Request, trusted TrustedRanges) (string, string) 
 // the library's own "untrusted peer, answer with the peer" branch is
 // unreachable from this package and has no counterpart here.
 func rightmostUntrusted(elements []forwardedElement, trusted TrustedRanges) (int, bool) {
-	for index := len(elements) - 1; index >= 0; index-- {
-		address := elements[index].address
+	for index, element := range slices.Backward(elements) {
+		address := element.address
 		if address.IsValid() && trusted.Contains(address) {
 			continue
 		}

@@ -180,13 +180,11 @@ func TestOpenTerminal_ConcurrentOpensForOneDirectoryYieldOneTerminal(t *testing.
 	var start sync.WaitGroup
 	start.Add(1)
 	for i := range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			start.Wait()
 			id, _ := openQuakeTerminal(t, svc, d, dir)
 			ids[i] = id
-		}()
+		})
 	}
 	start.Done()
 	wg.Wait()

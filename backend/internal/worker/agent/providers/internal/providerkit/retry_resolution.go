@@ -8,7 +8,7 @@ import (
 
 // LeapMuxNotificationServices writes a worker notification.
 type LeapMuxNotificationServices interface {
-	PersistLeapMuxNotification(content map[string]interface{})
+	PersistLeapMuxNotification(content map[string]any)
 }
 
 // RetryResolution records whether the next model output resolves a pending retry.
@@ -35,7 +35,7 @@ func (r *RetryResolution) Pending() bool {
 // The sink runs outside the state lock.
 func (r *RetryResolution) Resolve(sink LeapMuxNotificationServices) {
 	if r.TakePending() {
-		sink.PersistLeapMuxNotification(map[string]interface{}{
+		sink.PersistLeapMuxNotification(map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved,
 		})
 	}

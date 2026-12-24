@@ -275,9 +275,9 @@ func nextMarkdownLine(rest string) (line, remaining string, ok bool) {
 	if rest == "" {
 		return "", "", false
 	}
-	if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
-		line = rest[:idx]
-		remaining = rest[idx+1:]
+	if before, after, ok := strings.Cut(rest, "\n"); ok {
+		line = before
+		remaining = after
 	} else {
 		line = rest
 		remaining = ""

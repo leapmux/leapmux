@@ -69,8 +69,8 @@ func TestCapturedSessionInfoDoesNotHoldTheCacheWhileWaitingForActivity(t *testin
 	svc, services := setupRootSink(t, "progress-lock-order")
 	services.UpdateSessionID("native-session")
 	sink := requireRootOutputSink(t, svc.Output, "progress-lock-order")
-	services.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyRunningTool: map[string]interface{}{
+	services.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyRunningTool: map[string]any{
 			contracts.RunningToolFieldAgentSessionId:  "native-session",
 			contracts.RunningToolFieldSpanId:          "call-1",
 			contracts.RunningToolFieldPermissionCheck: true,
@@ -90,7 +90,7 @@ func TestCapturedSessionInfoDoesNotHoldTheCacheWhileWaitingForActivity(t *testin
 	owner.activity.mu.Lock()
 	published := make(chan bool, 1)
 	go func() {
-		published <- owner.PublishSessionInfo(map[string]interface{}{contracts.SessionInfoKeyThinkingTokens: 37})
+		published <- owner.PublishSessionInfo(map[string]any{contracts.SessionInfoKeyThinkingTokens: 37})
 	}()
 	select {
 	case <-entered:

@@ -223,7 +223,7 @@ func TestNativeCopilotSubagentUsageInfoReachesItsOwnTranscript(t *testing.T) {
 	}))
 
 	assert.Zero(t, sink.SessionInfoCount(), "a subagent's context counter never reaches the root")
-	usage, ok := child.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]interface{})
+	usage, ok := child.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(300), usage[contracts.ContextUsageFieldContextTokens])
 	assert.Equal(t, int64(64000), usage[contracts.ContextUsageFieldContextWindow])

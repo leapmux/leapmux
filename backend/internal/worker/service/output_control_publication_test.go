@@ -464,7 +464,7 @@ func TestControlPublicationStoresTheBroadcastPayloadAndClaim(t *testing.T) {
 	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	payload := []byte(` {"jsonrpc":"2.0", "id":7,"wide":9007199254740993} `)
 	var previousToken string
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if i > 0 {
 			sink.CancelControlRequest("7")
 		}
@@ -711,12 +711,12 @@ func TestControlPublicationConcurrentAnnouncementsShareOneClaim(t *testing.T) {
 	rec := newControlPublicationRecorder(t, svc, "agent-1")
 	const count = 8
 	errors := make(chan error, count)
-	for i := 0; i < count; i++ {
+	for range count {
 		go func() {
 			errors <- sink.PublishControlRequest(agent.ControlRequest{RequestID: "same", Payload: []byte(`{"id":1,"request_id":"same"}`)})
 		}()
 	}
-	for i := 0; i < count; i++ {
+	for range count {
 		require.NoError(t, <-errors)
 	}
 	stored := requireLookupControlRequest(t, context.Background(), svc.Output, "agent-1", "same")

@@ -169,10 +169,7 @@ func buildBrowserDiagnosticReport(in BrowserDiagnosticInput, maxBytes int) (Brow
 	capSlice := func(count, cols int) int {
 		maxByRows := remainingRows
 		maxByCells := remainingCells / cols
-		allowed := min(count, maxByRows, maxByCells)
-		if allowed < 0 {
-			allowed = 0
-		}
+		allowed := max(min(count, maxByRows, maxByCells), 0)
 		remainingRows -= allowed
 		remainingCells -= allowed * cols
 		return allowed

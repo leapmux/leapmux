@@ -783,9 +783,7 @@ func (g *optionState) mergeOptionValues(base map[string]string, axis effortAxis)
 			}
 		}
 	}
-	for k, v := range base {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
 	return merged
 }
 

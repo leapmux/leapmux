@@ -59,7 +59,7 @@ func nativeEntry(parent *os.File, name string, access, options, disposition, sha
 	err = windows.NtCreateFile(&handle, access, &oa, &status, nil, 0, sharing, disposition, options, 0, 0)
 	runtime.KeepAlive(parent)
 	if err != nil {
-		if nt, ok := err.(windows.NTStatus); ok {
+		if nt, ok := errors.AsType[windows.NTStatus](err); ok {
 			err = nt.Errno()
 		}
 		return nil, &os.PathError{Op: "inspect entry", Path: path, Err: err}

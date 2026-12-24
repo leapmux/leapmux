@@ -700,7 +700,7 @@ func TestSendAgentRawMessage_HoldsPermissionAdmissionThroughDelivery(t *testing.
 		ID: id, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
 	old := heldRawPermissionRecorder{
-		rawPermissionRecorder: rawPermissionRecorder{raw: make(chan string, 1)}, writing: make(chan struct{}), written: make(chan struct{}),
+		raw: make(chan string, 1), writing: make(chan struct{}), written: make(chan struct{}),
 	}
 	release := sync.OnceFunc(func() { close(old.written) })
 	defer release()

@@ -531,7 +531,7 @@ func TestRun_KeepsAPublicationReceiptAsLongAsItsWorker(t *testing.T) {
 		key := store.WorkerTabPublicationKey{UserID: userid.MustNew(owner.ID), WorkerID: workerID, TabID: "closed-on-" + workerID}
 		require.NoError(t, st.WorkerTabPublications().Insert(ctx, store.InsertWorkerTabPublicationParams{
 			WorkerTabPublicationKey: key,
-			WorkerTabPublication:    store.WorkerTabPublication{RequestHash: make([]byte, 32), ResponsePayload: []byte("published")},
+			RequestHash:             make([]byte, 32), ResponsePayload: []byte("published"),
 		}))
 		return key
 	}

@@ -31,16 +31,14 @@ func newTurnEndExitAgent(t *testing.T) (*Agent, *agenttest.Sink, func()) {
 	}
 	sink := &agenttest.Sink{}
 	a := &Agent{
-		JSONRPCProcess: providerkit.JSONRPCProcess{
-			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
-				AgentID:      "command-code-turn-end",
-				ProviderName: "Command Code",
-				Ctx:          ctx,
-				Cancel:       cancel,
-				Stdin:        agenttest.OnCloseStdin(io.Discard, exit),
-				ProcessDone:  processDone,
-			}),
-		},
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+			AgentID:      "command-code-turn-end",
+			ProviderName: "Command Code",
+			Ctx:          ctx,
+			Cancel:       cancel,
+			Stdin:        agenttest.OnCloseStdin(io.Discard, exit),
+			ProcessDone:  processDone,
+		}),
 		sink:           agent.NewModelProgressResetSink(agent.NewProviderServices(sink)),
 		clock:          quartz.NewReal(),
 		outputDone:     outputDone,

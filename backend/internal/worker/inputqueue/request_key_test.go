@@ -389,9 +389,7 @@ func TestInsertInputTranscriptRefusesAnItemWithoutItsRequestKey(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	item := StoredItem{
-		ItemMetadata: ItemMetadata{OrderingMetadata: OrderingMetadata{
-			ID: "keyless", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-		}},
+		ID: "keyless", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
 		Text: "hi",
 	}
 	_, err = insertInputTranscript(t.Context(), tx, item, nil, 1, "[]", DispatchResult{})

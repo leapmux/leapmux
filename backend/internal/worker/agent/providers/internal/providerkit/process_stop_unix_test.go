@@ -208,7 +208,7 @@ func (f *detachedLifetimeFixture) requireClosed(t *testing.T) {
 	t.Helper()
 	require.NoError(t, f.control.SetDeadline(time.Now().Add(30*time.Second)))
 	_, _ = io.WriteString(f.control, "ping\n")
-	for index := 0; index < 2; index++ {
+	for range 2 {
 		var event detachedLifetimeEvent
 		err := f.reader.Decode(&event)
 		if err != nil {

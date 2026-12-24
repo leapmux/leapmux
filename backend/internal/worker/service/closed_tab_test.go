@@ -587,7 +587,7 @@ func openTerminalViaRPC(t *testing.T, svc *Service, d testRPCDispatcher, w *test
 func sendShellLine(t *testing.T, d testRPCDispatcher, terminalID string, line []byte) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		for i := 0; i < len(line); i++ {
+		for i := range line {
 			dispatch(d, leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, &leapmuxv1.SendInputRequest{
 				TerminalId: terminalID,
 				Data:       []byte{line[i]},

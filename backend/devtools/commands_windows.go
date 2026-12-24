@@ -145,7 +145,7 @@ func renameAsideWindowsLocked(old ManagedCLIEntry) (*ManagedCLIEntry, error) {
 	}
 	stem := filepath.Base(old.Path)
 	stem = stem[:len(stem)-len(filepath.Ext(stem))]
-	for attempt := 0; attempt < 32; attempt++ {
+	for attempt := range 32 {
 		path := filepath.Join(filepath.Dir(old.Path), fmt.Sprintf(".%s-old-%d-%d.exe", stem, os.Getpid(), attempt))
 		err := atomicfile.RenameNoReplace(old.Path, path)
 		if errors.Is(err, os.ErrExist) {

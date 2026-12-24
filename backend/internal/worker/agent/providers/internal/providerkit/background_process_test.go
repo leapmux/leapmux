@@ -9,8 +9,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
-func intPtr(v int) *int { return &v }
-
 func TestBackgroundProcessStatus(t *testing.T) {
 	t.Parallel()
 
@@ -30,15 +28,15 @@ func TestBackgroundProcessStatus(t *testing.T) {
 		{name: "pending", status: "pending", want: bgtask.StatusPending},
 		{name: "queued", status: "QUEUED", want: bgtask.StatusPending},
 		{name: "completed nil exit code", status: "completed", want: bgtask.StatusSucceeded},
-		{name: "completed zero exit code", status: "completed", exitCode: intPtr(0), want: bgtask.StatusSucceeded},
-		{name: "completed positive exit code", status: "completed", exitCode: intPtr(2), want: bgtask.StatusFailed},
-		{name: "completed negative exit code", status: "completed", exitCode: intPtr(-1), want: bgtask.StatusFailed},
-		{name: "succeeded zero exit code", status: "succeeded", exitCode: intPtr(0), want: bgtask.StatusSucceeded},
-		{name: "exited nonzero exit code", status: "exited", exitCode: intPtr(1), want: bgtask.StatusFailed},
+		{name: "completed zero exit code", status: "completed", exitCode: new(0), want: bgtask.StatusSucceeded},
+		{name: "completed positive exit code", status: "completed", exitCode: new(2), want: bgtask.StatusFailed},
+		{name: "completed negative exit code", status: "completed", exitCode: new(-1), want: bgtask.StatusFailed},
+		{name: "succeeded zero exit code", status: "succeeded", exitCode: new(0), want: bgtask.StatusSucceeded},
+		{name: "exited nonzero exit code", status: "exited", exitCode: new(1), want: bgtask.StatusFailed},
 		{name: "done nil exit code", status: "done", want: bgtask.StatusSucceeded},
-		{name: "failed even with zero exit code", status: "failed", exitCode: intPtr(0), want: bgtask.StatusFailed},
+		{name: "failed even with zero exit code", status: "failed", exitCode: new(0), want: bgtask.StatusFailed},
 		{name: "error", status: "ERROR", want: bgtask.StatusFailed},
-		{name: "killed", status: "killed", exitCode: intPtr(0), want: bgtask.StatusStopped},
+		{name: "killed", status: "killed", exitCode: new(0), want: bgtask.StatusStopped},
 		{name: "stopped", status: "stopped", want: bgtask.StatusStopped},
 		{name: "cancelled", status: "cancelled", want: bgtask.StatusStopped},
 		{name: "canceled", status: "canceled", want: bgtask.StatusStopped},

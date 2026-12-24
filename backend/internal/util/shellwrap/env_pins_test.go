@@ -88,9 +88,9 @@ type pinResult struct {
 func readPinResult(t *testing.T, output []byte) pinResult {
 	t.Helper()
 	var records []string
-	for _, line := range strings.Split(string(output), "\n") {
-		if strings.HasPrefix(line, "PIN_RESULT:") {
-			records = append(records, strings.TrimPrefix(line, "PIN_RESULT:"))
+	for line := range strings.SplitSeq(string(output), "\n") {
+		if after, ok := strings.CutPrefix(line, "PIN_RESULT:"); ok {
+			records = append(records, after)
 		}
 	}
 	require.Len(t, records, 1, "%s", output)

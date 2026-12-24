@@ -87,7 +87,7 @@ func TestFormatPickBlockFenceOutgrowsThePagesBackticks(t *testing.T) {
 	inner, instruction, closed := strings.Cut(strings.TrimPrefix(got, fence+"leapmux-browser-pick\n"), "\n"+fence+"\n")
 	require.True(t, closed, "the longer fence closes before the instruction")
 	assert.Contains(t, instruction, "--page p1")
-	for _, line := range strings.Split(inner, "\n") {
+	for line := range strings.SplitSeq(inner, "\n") {
 		assert.False(t, strings.HasPrefix(line, fence), "a line inside ends the block: %q", line)
 	}
 }

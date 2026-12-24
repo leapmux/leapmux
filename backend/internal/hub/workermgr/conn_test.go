@@ -93,7 +93,7 @@ func TestConnOverBudgetWithoutAChannelFencesAndCancels(t *testing.T) {
 
 	const chunk = 1 << 20
 	var err error
-	for i := 0; i < int(sendq.DefaultMaxBytes/int64(chunk))+4; i++ {
+	for range int(sendq.DefaultMaxBytes/int64(chunk)) + 4 {
 		err = conn.Send(&leapmuxv1.ConnectResponse{
 			Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
 				ChannelMessage: &leapmuxv1.ChannelMessage{
@@ -159,7 +159,7 @@ func (h *shedHandler) next(t *testing.T) string {
 // floodChannel sends 1 MiB frames of channelID until Send refuses one.
 func floodChannel(conn *Conn, channelID string) error {
 	const chunk = 1 << 20
-	for i := 0; i < int(sendq.DefaultMaxBytes/int64(chunk))+4; i++ {
+	for i := range int(sendq.DefaultMaxBytes/int64(chunk)) + 4 {
 		if err := conn.Send(channelFrame(channelID, uint64(i), chunk)); err != nil {
 			return err
 		}
@@ -339,7 +339,7 @@ func TestConnSendControlFencesWhenFullySaturated(t *testing.T) {
 		Payload: &leapmuxv1.ConnectResponse_ReconcileNudge{ReconcileNudge: &leapmuxv1.ReconcileNudge{}},
 	}
 	refused := false
-	for i := 0; i < 1<<20; i++ {
+	for range 1 << 20 {
 		if err := conn.SendControl(controlFrame); err != nil {
 			require.ErrorIs(t, err, ErrControlSaturated)
 			refused = true
@@ -862,7 +862,7 @@ func TestSendPumpDrainTurnBoundsBatchAndResignals(t *testing.T) {
 
 	// Enqueue more frames than one DrainTurn admits (connDrainMaxFrames=32).
 	const n = connDrainMaxFrames + 8
-	for i := 0; i < n; i++ {
+	for range n {
 		require.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{
 			Payload: &leapmuxv1.ConnectResponse_ReconcileNudge{ReconcileNudge: &leapmuxv1.ReconcileNudge{}},
 		}))

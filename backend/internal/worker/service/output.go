@@ -1241,7 +1241,7 @@ func (h *OutputHandler) newRootSink(agentID string, agentProvider leapmuxv1.Agen
 		messageSession:   newNativeSessionFact(sessionID),
 	}
 	s.spanTracker.Store(h.trackers.replace(agentID, spanTrackerRoot))
-	s.progress = newGenerationProgressPublisher(&h.progressPublishers, func(info map[string]interface{}) {
+	s.progress = newGenerationProgressPublisher(&h.progressPublishers, func(info map[string]any) {
 		h.broadcastAgentSessionInfo(agentID, info)
 	}, s.currentMessageSessionID)
 	unlockRootSinks := h.lockRootSinkMutation()
@@ -1649,7 +1649,7 @@ func (s *agentOutputSink) RequeueDroppedInput(dropped agent.SteerRequest) error 
 		return err
 	}
 	if added {
-		s.PersistLeapMuxNotification(map[string]interface{}{
+		s.PersistLeapMuxNotification(map[string]any{
 			contracts.NotificationFieldType: contracts.NotificationTypeInputRequeued,
 		})
 	}
@@ -1724,7 +1724,7 @@ func (s *agentOutputSink) CaptureSteerResolution(resolution agent.SteerResolutio
 		}
 		matched, err := s.h.resolveSteer(s.agentID, resolution)
 		if err == nil && matched && resolution.Outcome == agent.SteerOutcomeDropped {
-			s.PersistLeapMuxNotification(map[string]interface{}{
+			s.PersistLeapMuxNotification(map[string]any{
 				contracts.NotificationFieldType: contracts.NotificationTypeInputRequeued,
 			})
 		}
@@ -2498,9 +2498,9 @@ func (s *agentOutputSink) NotifyPermissionModeChanged(oldMode, newMode string) {
 			func(v string) string { return optionLabelInGroups(groups, agent.OptionIDPermissionMode, v) },
 			optionGroupLabelInGroups(groups, agent.OptionIDPermissionMode))
 	}
-	s.PersistLeapMuxNotification(map[string]interface{}{
+	s.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeSettingsChanged,
-		contracts.NotificationFieldChanges: map[string]interface{}{
+		contracts.NotificationFieldChanges: map[string]any{
 			agent.OptionIDPermissionMode: change,
 		},
 	})
@@ -2569,7 +2569,7 @@ func (h *OutputHandler) invalidateCachedLiveSessionInfoLocked(sink *agentOutputS
 		return false
 	}
 	sink.lastSessionInfo[key] = []byte("null")
-	h.watcher.EnqueueAgentEvent(sink.agentID, sessionInfoEvent(sink.agentID, map[string]interface{}{key: nil}))
+	h.watcher.EnqueueAgentEvent(sink.agentID, sessionInfoEvent(sink.agentID, map[string]any{key: nil}))
 	return true
 }
 
@@ -2588,7 +2588,7 @@ func (h *OutputHandler) invalidateCachedLiveSessionInfoLocked(sink *agentOutputS
 // keys in sorted order). Any change inside a nested map ships the whole
 // sub-map, which matches the frontend store's per-key merge semantics
 // in agentSession.store.ts. A marshal failure skips the broadcast.
-func (s *agentOutputSink) BroadcastSessionInfo(info map[string]interface{}) {
+func (s *agentOutputSink) BroadcastSessionInfo(info map[string]any) {
 	var retrySource nativeSessionSource
 	if _, hasRetry := info[contracts.SessionInfoKeyModelAPIRetry]; hasRetry {
 		publisher := s.turnPublisherSink()
@@ -2623,7 +2623,7 @@ func (s *agentOutputSink) BroadcastSessionInfo(info map[string]interface{}) {
 // notifyContextUsage gives the usage engine a new reading of the context when info, which the sink just published,
 // states a value that the reading depends on. The token count and the threshold of the automatic compaction arrive in
 // separate updates, so this reads both from the cached session info.
-func (s *agentOutputSink) notifyContextUsage(info map[string]interface{}) {
+func (s *agentOutputSink) notifyContextUsage(info map[string]any) {
 	_, statesUsage := info[contracts.SessionInfoKeyContextUsage]
 	_, statesAutoCompact := info[contracts.SessionInfoKeyAutoCompact]
 	if !statesUsage && !statesAutoCompact {
@@ -2667,7 +2667,7 @@ func (s *agentOutputSink) compactionRuns() bool {
 // published, ended a compaction of a root agent. A subagent takes no
 // preemption, so nothing waits for its compaction. Call it with no lock of the
 // sink held, because the queue takes its own lock.
-func (s *agentOutputSink) notifyCompactionEnd(info map[string]interface{}) {
+func (s *agentOutputSink) notifyCompactionEnd(info map[string]any) {
 	if _, stated := info[contracts.SessionInfoKeyCompaction]; !stated || s.root != nil || s.h.compactionEnded == nil || s.compactionRuns() {
 		return
 	}
@@ -2690,7 +2690,7 @@ type permissionCheckKey struct {
 }
 
 // cachePermissionCheckLocked retains active checks only. The caller holds sessionInfoMu.
-func (s *agentOutputSink) cachePermissionCheckLocked(value interface{}) {
+func (s *agentOutputSink) cachePermissionCheckLocked(value any) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return
@@ -2744,13 +2744,13 @@ func (s *agentOutputSink) permissionCheckSnapshots() []json.RawMessage {
 //
 // A dedup-exempt key is absent by construction. The separate progress
 // publisher supplies active counter snapshots during replay.
-func (s *agentOutputSink) sessionInfoSnapshot() map[string]interface{} {
+func (s *agentOutputSink) sessionInfoSnapshot() map[string]any {
 	s.sessionInfoMu.Lock()
 	defer s.sessionInfoMu.Unlock()
 	if len(s.lastSessionInfo) == 0 {
 		return nil
 	}
-	info := make(map[string]interface{}, len(s.lastSessionInfo))
+	info := make(map[string]any, len(s.lastSessionInfo))
 	for key, encoded := range s.lastSessionInfo {
 		info[key] = json.RawMessage(encoded)
 	}
@@ -2773,7 +2773,7 @@ func (s *agentOutputSink) PersistWorkerNotification(content agent.MessageContent
 	return s.h.writeNotification(s.agentID, s.agentProvider, s.plugin, leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, content, mode)
 }
 
-func (s *agentOutputSink) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *agentOutputSink) PersistLeapMuxNotification(content map[string]any) {
 	s.h.persistLeapMuxNotification(s.agentID, s.agentProvider, content, s)
 }
 
@@ -3442,8 +3442,8 @@ func (h *OutputHandler) enqueueMessage(agentID string, msg *leapmuxv1.AgentChatM
 // Two callers share it: the live broadcast below, which fans it out to every
 // watcher, and SessionInfoReplayEvents, which sends it to one subscriber.
 // One builder, so the replayed frame cannot differ from the live one.
-func sessionInfoEvent(agentID string, info map[string]interface{}) *leapmuxv1.AgentEvent {
-	content := map[string]interface{}{
+func sessionInfoEvent(agentID string, info map[string]any) *leapmuxv1.AgentEvent {
+	content := map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeAgentSessionInfo,
 		"info":                          info,
 	}
@@ -3468,21 +3468,19 @@ func sessionInfoEvent(agentID string, info map[string]interface{}) *leapmuxv1.Ag
 }
 
 // broadcastAgentSessionInfo broadcasts ephemeral agent session metadata.
-func (h *OutputHandler) broadcastAgentSessionInfo(agentID string, info map[string]interface{}) {
+func (h *OutputHandler) broadcastAgentSessionInfo(agentID string, info map[string]any) {
 	if event := sessionInfoEvent(agentID, info); event != nil {
 		h.watcher.BroadcastAgentEvent(agentID, event)
 	}
 }
 
-func (s *agentOutputSink) mergedSessionInfo() map[string]interface{} {
+func (s *agentOutputSink) mergedSessionInfo() map[string]any {
 	info := s.sessionInfoSnapshot()
 	if info == nil {
-		info = make(map[string]interface{})
+		info = make(map[string]any)
 	}
 	if s.progress != nil {
-		for key, value := range s.progress.snapshotInfo() {
-			info[key] = value
-		}
+		maps.Copy(info, s.progress.snapshotInfo())
 	}
 	return info
 }
@@ -3490,7 +3488,7 @@ func (s *agentOutputSink) mergedSessionInfo() map[string]interface{} {
 // SessionInfoSnapshot returns the agent's current ephemeral session info map
 // (cached fields merged with live progress counters), or nil when no live sink
 // exists for agentID.
-func (h *OutputHandler) SessionInfoSnapshot(agentID string) map[string]interface{} {
+func (h *OutputHandler) SessionInfoSnapshot(agentID string) map[string]any {
 	sink := h.sinkForAgent(agentID)
 	if sink == nil {
 		return nil
@@ -3517,10 +3515,10 @@ func (h *OutputHandler) SessionInfoReplayEvents(agentID string) []*leapmuxv1.Age
 		events = append(events, sessionInfoEvent(agentID, info))
 	}
 	for _, tail := range sink.progress.tailSnapshots() {
-		events = append(events, sessionInfoEvent(agentID, map[string]interface{}{contracts.SessionInfoKeyRunningTool: tail}))
+		events = append(events, sessionInfoEvent(agentID, map[string]any{contracts.SessionInfoKeyRunningTool: tail}))
 	}
 	for _, check := range sink.permissionCheckSnapshots() {
-		events = append(events, sessionInfoEvent(agentID, map[string]interface{}{contracts.SessionInfoKeyRunningTool: check}))
+		events = append(events, sessionInfoEvent(agentID, map[string]any{contracts.SessionInfoKeyRunningTool: check}))
 	}
 	return events
 }
@@ -3534,11 +3532,11 @@ func (h *OutputHandler) sinkForAgent(agentID string) *agentOutputSink {
 }
 
 // PersistLeapMuxNotification persists and broadcasts a LEAPMUX notification.
-func (h *OutputHandler) PersistLeapMuxNotification(agentID string, agentProvider leapmuxv1.AgentProvider, content map[string]interface{}) {
+func (h *OutputHandler) PersistLeapMuxNotification(agentID string, agentProvider leapmuxv1.AgentProvider, content map[string]any) {
 	h.persistLeapMuxNotification(agentID, agentProvider, content, nil)
 }
 
-func (h *OutputHandler) persistLeapMuxNotification(agentID string, agentProvider leapmuxv1.AgentProvider, content map[string]interface{}, sink *agentOutputSink) {
+func (h *OutputHandler) persistLeapMuxNotification(agentID string, agentProvider leapmuxv1.AgentProvider, content map[string]any, sink *agentOutputSink) {
 	var message agent.MessageContent
 	if sink != nil {
 		message = sink.CaptureMessage(message, agent.SpanInfo{})
@@ -3691,12 +3689,12 @@ func (s *agentOutputSink) resolveUsageAgentMeta(ctx context.Context, workingDir 
 //
 // computePercentage in the browser applies the same order.
 func extractContextUsage(contextUsage, autoCompact json.RawMessage) (usage.ContextUsageReading, bool) {
-	var obj map[string]interface{}
+	var obj map[string]any
 	if json.Unmarshal(contextUsage, &obj) != nil || obj == nil {
 		return usage.ContextUsageReading{}, false
 	}
 	// An absent or unreadable value leaves the map empty, and it then states no window and no threshold.
-	var compact map[string]interface{}
+	var compact map[string]any
 	_ = json.Unmarshal(autoCompact, &compact)
 
 	var reading usage.ContextUsageReading
@@ -3760,7 +3758,7 @@ func extractContextUsage(contextUsage, autoCompact json.RawMessage) (usage.Conte
 }
 
 // positiveJSONNumber returns the finite positive number that v holds, or 0.
-func positiveJSONNumber(v interface{}) float64 {
+func positiveJSONNumber(v any) float64 {
 	n, ok := jsonNumberFloat(v)
 	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
 		return 0
@@ -3776,7 +3774,7 @@ func roundedInt64(n float64) int64 {
 	return int64(math.Round(n))
 }
 
-func jsonNumberFloat(v interface{}) (float64, bool) {
+func jsonNumberFloat(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true

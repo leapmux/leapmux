@@ -2237,7 +2237,7 @@ func TestToolTranscriptWrapperContracts(t *testing.T) {
 	plainRaw := &agenttest.Sink{PersistErr: assert.AnError}
 	plainTranscript, _ := newTestToolTranscript(t, agent.NewProviderServices(plainRaw), func(map[string]agent.MessageContent, bool) map[string][]byte { return nil })
 	require.ErrorIs(t, plainTranscript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"first":true}`)}, agent.SpanInfo{}), assert.AnError)
-	plainTranscript.PersistLeapMuxNotification(map[string]interface{}{"type": "notice"})
+	plainTranscript.PersistLeapMuxNotification(map[string]any{"type": "notice"})
 	assert.Empty(t, plainRaw.LeapMuxNotifications(), "PersistLeapMuxNotification must queue behind the failed head write")
 	plainRaw.PersistErr = nil
 	require.NoError(t, plainTranscript.OutputQueue().Flush())

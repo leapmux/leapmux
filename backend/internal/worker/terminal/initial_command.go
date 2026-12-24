@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -365,8 +366,8 @@ func saveOriginalStartupEnvironment(env []string) []string {
 }
 
 func lookupLaunchEnv(env []string, name string) (string, bool) {
-	for i := len(env) - 1; i >= 0; i-- {
-		key, value, _ := strings.Cut(env[i], "=")
+	for _, e := range slices.Backward(env) {
+		key, value, _ := strings.Cut(e, "=")
 		if key == name {
 			return value, true
 		}

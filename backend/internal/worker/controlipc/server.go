@@ -131,13 +131,11 @@ func Listen(opts Options) (*Server, error) {
 		httpSrv:  srv,
 		cancel:   cancel,
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Warn("controlipc serve error", "url", opts.SocketURL, "error", err)
 		}
-	}()
+	})
 	return s, nil
 }
 

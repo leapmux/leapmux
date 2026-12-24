@@ -139,8 +139,7 @@ func openCodeGoalControlWord(objective string) bool {
 // openCodeCommandError states the reason that OpenCode gives for a refused
 // command, such as "No active goal to pause.", and keeps the error otherwise.
 func openCodeCommandError(command string, err error) error {
-	var status *providerkit.HTTPStatusError
-	if errors.As(err, &status) {
+	if status, ok := errors.AsType[*providerkit.HTTPStatusError](err); ok {
 		var reply struct {
 			Message string `json:"message"`
 		}

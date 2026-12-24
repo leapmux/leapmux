@@ -262,8 +262,7 @@ func classifyError(err error) *Error {
 		return Wrap(CodeNotLoggedIn, err, "").
 			WithHint(`run "leapmux auth login --hub <url>", or run the command inside a LeapMux tab`)
 	}
-	var connectErr *connect.Error
-	if errors.As(err, &connectErr) {
+	if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 		return fromConnect(err, connectErr)
 	}
 	var opErr *net.OpError

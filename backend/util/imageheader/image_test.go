@@ -50,7 +50,7 @@ func TestReadWebPHeaderLengthAndDimensionBoundaries(t *testing.T) {
 	t.Parallel()
 	header := make([]byte, 30)
 	copy(header, []byte("RIFF\x00\x00\x00\x00WEBPVP8X"))
-	for length := 0; length < len(header); length++ {
+	for length := range header {
 		_, err := Read(header[:length])
 		assert.Error(t, err, "length %d", length)
 	}
@@ -74,7 +74,7 @@ func TestReadVP8LUsesItsOwnMinimumHeaderLength(t *testing.T) {
 	header := make([]byte, 25)
 	copy(header, []byte("RIFF\x00\x00\x00\x00WEBPVP8L"))
 	header[20] = 0x2f
-	for length := 0; length < len(header); length++ {
+	for length := range header {
 		_, err := Read(header[:length])
 		assert.Error(t, err, "length %d", length)
 	}

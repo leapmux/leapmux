@@ -399,13 +399,13 @@ func idleTestRelay(t *testing.T, parent context.Context) *ChannelRelay {
 	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"channel-relay"}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	return &ChannelRelay{wsRelay: wsRelay{
+	return &ChannelRelay{
 		ws:     ws,
 		ctx:    ctx,
 		cancel: cancel,
 		done:   make(chan struct{}),
 		emit:   func(*desktoppb.Event) {},
-	}}
+	}
 }
 
 // The Worker's shutdown ends with a broadcast that travels Worker -> Hub ->

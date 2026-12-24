@@ -373,7 +373,7 @@ func TestDiscardOutputStoresNothingMore(t *testing.T) {
 
 func TestWithoutSteerRemovesOneInput(t *testing.T) {
 	t.Parallel()
-	steers := []sentSteer{{SteerRequest: agent.SteerRequest{InputID: "a"}}, {SteerRequest: agent.SteerRequest{InputID: "b"}}}
+	steers := []sentSteer{{InputID: "a"}, {InputID: "b"}}
 	assert.Equal(t, steers[1:], withoutSteer(steers, "a"))
 	assert.Equal(t, steers, withoutSteer(steers, "c"))
 	assert.Empty(t, withoutSteer(nil, "a"))

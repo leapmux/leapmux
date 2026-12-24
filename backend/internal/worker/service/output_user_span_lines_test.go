@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 
@@ -26,8 +27,8 @@ import (
 func broadcastSpanLinesByID(t *testing.T, w *testResponseWriter, msgID string) string {
 	t.Helper()
 	streams := w.streamsSnapshot()
-	for i := len(streams) - 1; i >= 0; i-- {
-		ev := decodeWatchAgentEvent(t, streams[i])
+	for _, stream := range slices.Backward(streams) {
+		ev := decodeWatchAgentEvent(t, stream)
 		msg := ev.GetAgentMessage()
 		if msg == nil {
 			continue

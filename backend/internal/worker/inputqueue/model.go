@@ -492,8 +492,7 @@ func (e *DeliveryError) Error() string {
 // DeliveryError is a plain failure: only the queue's own classifier builds one,
 // and everything else that reaches the manager already went wrong.
 func dispatchOutcome(err error) DispatchOutcome {
-	var deliveryErr *DeliveryError
-	if errors.As(err, &deliveryErr) {
+	if deliveryErr, ok := errors.AsType[*DeliveryError](err); ok {
 		return deliveryErr.Outcome
 	}
 	return DispatchFailed

@@ -42,7 +42,7 @@ func TestRetryResolutionRevalidatesAfterProviderReentry(t *testing.T) {
 			}))
 			sink := newTestRootOutputSink(t, svc.Output, agentID, providerID)
 			persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, []byte(`{"type":"system","subtype":"api_retry","attempt":1}`))
-			resolve := func() { sink.PersistLeapMuxNotification(map[string]interface{}{"type": "api_retry_resolved"}) }
+			resolve := func() { sink.PersistLeapMuxNotification(map[string]any{"type": "api_retry_resolved"}) }
 			provider.reenter = func() {
 				switch operation {
 				case "answer":
@@ -51,7 +51,7 @@ func TestRetryResolutionRevalidatesAfterProviderReentry(t *testing.T) {
 				case "replace sink":
 					newTestRootOutputSink(t, svc.Output, agentID, providerID)
 				case "notice":
-					sink.PersistLeapMuxNotification(map[string]interface{}{"type": "agent_status", "message": "separate notice"})
+					sink.PersistLeapMuxNotification(map[string]any{"type": "agent_status", "message": "separate notice"})
 				case "resolve":
 					resolve()
 				}
@@ -103,7 +103,7 @@ func TestRetryResolutionCrossesNotificationPagesAndSettlesOnce(t *testing.T) {
 	}
 	var writers sync.WaitGroup
 	for range 8 {
-		writers.Go(func() { sink.PersistLeapMuxNotification(map[string]interface{}{"type": "api_retry_resolved"}) })
+		writers.Go(func() { sink.PersistLeapMuxNotification(map[string]any{"type": "api_retry_resolved"}) })
 	}
 	writers.Wait()
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "retry-pages"})

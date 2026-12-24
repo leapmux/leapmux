@@ -196,9 +196,7 @@ func TestRegisterAuthenticatedLeaseConcurrentRegistrationsCannotOvershoot(t *tes
 	release := make(chan struct{})
 	ready.Add(contenders)
 	for i := range contenders {
-		done.Add(1)
-		go func() {
-			defer done.Done()
+		done.Go(func() {
 			ready.Done()
 			<-release
 			_, rel, outcome := registerLease(t, c, "user", "s")
@@ -206,7 +204,7 @@ func TestRegisterAuthenticatedLeaseConcurrentRegistrationsCannotOvershoot(t *tes
 				admitted.Add(1)
 				releases[i] = rel
 			}
-		}()
+		})
 	}
 	ready.Wait()
 	close(release)

@@ -277,13 +277,11 @@ func TestBeginQueuedAgentInputEditRefusesAnAgentMessage(t *testing.T) {
 
 // agentMessageItem is the dispatch item of an agent message from the sender.
 func agentMessageItem(text string) inputqueue.DispatchItem {
-	return inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{ID: "from-agent", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE},
-			Sender:           &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
-		},
-		Text: text,
-	}}
+	return inputqueue.DispatchItem{
+		ID: "from-agent", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE,
+		Sender: &inputqueue.AgentSender{TabID: senderAgentID, Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE},
+		Text:   text,
+	}
 }
 
 // resolveControlInput is the one place where a queued input becomes the text

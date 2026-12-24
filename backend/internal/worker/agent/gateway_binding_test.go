@@ -65,10 +65,10 @@ func TestGatewayViewerRegistrationExitsDuringRead(t *testing.T) {
 	exit := make(chan struct{})
 	signal := sync.OnceFunc(func() { close(exit) })
 	defer signal()
-	viewer := exitingGatewayViewer{exit: exit, registrationViewer: registrationViewer{replace: func() {
+	viewer := exitingGatewayViewer{exit: exit, replace: func() {
 		signal()
 		testutil.Receive(t, exited, "registration entered the exiting state")
-	}}}
+	}}
 	_, err = manager.StartAgentWith(t.Context(), agent.Options{AgentID: "viewer"}, agent.NewProviderServices(&agenttest.Sink{}),
 		func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return viewer, nil })
 	require.NoError(t, err)

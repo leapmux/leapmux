@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -86,7 +87,7 @@ func readFakeRuns(t *testing.T, path string) []fakeRun {
 	}
 	require.NoError(t, err)
 	var runs []fakeRun
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		if line == "" {
 			continue
 		}
@@ -209,9 +210,7 @@ func (f *fakeCDPServer) callLog(methods ...string) []fakeCall {
 func (f *fakeCDPServer) setWindowBoundsAs(windowID int64, bounds map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for k, v := range bounds {
-		f.boundsLocked(windowID)[k] = v
-	}
+	maps.Copy(f.boundsLocked(windowID), bounds)
 }
 
 // windowOfLocked is a target's window: a new one for a target that the fake
@@ -475,9 +474,7 @@ func (f *fakeCDPServer) defaultAnswer(method string, params json.RawMessage) (an
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		bounds := map[string]any{}
-		for k, v := range f.boundsLocked(p.WindowID) {
-			bounds[k] = v
-		}
+		maps.Copy(bounds, f.boundsLocked(p.WindowID))
 		return map[string]any{"bounds": bounds}, nil
 	case "Browser.setWindowBounds":
 		var p struct {
@@ -488,9 +485,7 @@ func (f *fakeCDPServer) defaultAnswer(method string, params json.RawMessage) (an
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		bounds := f.boundsLocked(p.WindowID)
-		for k, v := range p.Bounds {
-			bounds[k] = v
-		}
+		maps.Copy(bounds, p.Bounds)
 		return nil, nil
 	case "Emulation.getScreenInfos":
 		return map[string]any{"screenInfos": []any{

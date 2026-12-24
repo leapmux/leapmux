@@ -169,8 +169,7 @@ func proveACPInputReply(request *acpRootPromptRequest, turn acpTurnSnapshot, res
 	}
 	proof.shared = turn.endingAdmission.shared
 	if err != nil {
-		var responseError *providerkit.JSONRPCResponseError
-		if errors.As(err, &responseError) {
+		if _, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); ok {
 			proof.retirement = leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED
 		}
 		return proof

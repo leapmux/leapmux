@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -221,13 +222,9 @@ func (a *Agent) flushPendingCostSummary(state *cascadeState) {
 func (a *Agent) applySubagentCosts(state *cascadeState, summary *antigravityCostSummary, topLevel antigravitySubagentCosts) {
 	merged := make(map[string]antigravitySubagentCost)
 	if summary != nil {
-		for id, entry := range summary.SubagentCosts {
-			merged[id] = entry
-		}
+		maps.Copy(merged, summary.SubagentCosts)
 	}
-	for id, entry := range topLevel {
-		merged[id] = entry
-	}
+	maps.Copy(merged, topLevel)
 	if len(merged) == 0 {
 		return
 	}
@@ -514,8 +511,7 @@ func (a *Agent) RefreshUsageQuota(ctx context.Context) (agent.UsageQuotaPollResu
 
 	summary, err := a.rpc.quotaSummary(ctx)
 	if err != nil {
-		var statusErr *providerkit.HTTPStatusError
-		if errors.As(err, &statusErr) {
+		if statusErr, ok := errors.AsType[*providerkit.HTTPStatusError](err); ok {
 			if retryAt, ok := googleRPCRetryAfter(statusErr.Body, a.clock.Now().UTC()); ok {
 				result.RetryAfter = retryAt
 			}
@@ -580,8 +576,7 @@ func (antigravityProvider) PollUsageQuota(ctx context.Context, q agent.StoredSes
 		// `agy login --status` exits 1 when not signed in; treat any non-zero
 		// exit error (when context is still active) as unauthenticated skip.
 		if ctx.Err() == nil {
-			var exitErr *exec.ExitError
-			if errors.As(loginErr, &exitErr) {
+			if _, ok := errors.AsType[*exec.ExitError](loginErr); ok {
 				return agent.UsageQuotaPollResult{}, nil
 			}
 		}
@@ -845,8 +840,7 @@ func (antigravityProvider) ScanUsageHistory(
 				return result, scanErr
 			}
 			// Propagate emit failures immediately; skip unreadable/corrupt DB files cleanly.
-			var emitErr *scanEmitError
-			if errors.As(scanErr, &emitErr) {
+			if emitErr, ok := errors.AsType[*scanEmitError](scanErr); ok {
 				return result, emitErr.err
 			}
 			slog.Debug("antigravity skip unreadable conversation db", "path", dbPath, "error", scanErr)

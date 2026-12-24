@@ -140,7 +140,7 @@ func (h *OutputHandler) applyGoalUpdateFromRow(operation goalOperation, row db.G
 		prepared.next.GoalUpdatedAt = sqltime.SQLiteNullTime{Time: now, Valid: true}
 		prepared.publication.goalChanged = true
 		if transition && !update.Snapshot {
-			notification, err := operation.captureNotification(map[string]interface{}{
+			notification, err := operation.captureNotification(map[string]any{
 				contracts.NotificationFieldType:           contracts.NotificationTypeGoalUpdated,
 				contracts.NotificationFieldObjective:      update.Objective,
 				contracts.NotificationFieldGoalStatus:     agent.GoalStatusWire(update.Status),
@@ -177,7 +177,7 @@ func (h *OutputHandler) clearGoal(operation goalOperation, row db.GetAgentGoalRo
 	prepared.publication.admission = operation.admission
 	prepared.publication.goalChanged = true
 	if !snapshot {
-		notification, err := operation.captureNotification(map[string]interface{}{
+		notification, err := operation.captureNotification(map[string]any{
 			contracts.NotificationFieldType:      contracts.NotificationTypeGoalCleared,
 			contracts.NotificationFieldObjective: row.GoalObjective,
 		})
@@ -223,8 +223,8 @@ func sameGoalIdentity(stored db.GetAgentGoalRow, update agent.GoalUpdate) bool {
 
 // goalProgressInfo copies each present counter and preserves the distinction between absent and zero.
 // It returns nil when the provider reports no counter.
-func goalProgressInfo(update agent.GoalUpdate) map[string]interface{} {
-	progress := map[string]interface{}{}
+func goalProgressInfo(update agent.GoalUpdate) map[string]any {
+	progress := map[string]any{}
 	if update.TokensUsed != nil {
 		progress[contracts.GoalProgressFieldTokensUsed] = *update.TokensUsed
 	}

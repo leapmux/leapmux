@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -146,8 +147,7 @@ func startGitPipeFixture(t *testing.T) *gitPipeFixture {
 			_ = control.connection.SetWriteDeadline(time.Now().Add(gitPipeGuard))
 			_, _ = fmt.Fprintln(control.connection, "release")
 		}
-		for i := len(fixture.controls) - 1; i >= 0; i-- {
-			control := fixture.controls[i]
+		for _, control := range slices.Backward(fixture.controls) {
 			_ = control.connection.Close()
 			if control.owner != nil {
 				assert.NoError(t, control.owner.Close(), "stop the exact pipe helper identity")

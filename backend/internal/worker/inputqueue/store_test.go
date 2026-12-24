@@ -507,13 +507,13 @@ func TestSnapshotHeadSkipsAwaitingEcho(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, -1, (Snapshot{}).HeadIndex())
 	snapshot := Snapshot{Items: []SnapshotItem{
-		{ItemMetadata: ItemMetadata{
-			OrderingMetadata: OrderingMetadata{State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO},
-		}},
+		{
+			State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO,
+		},
 	}}
 	assert.Equal(t, -1, snapshot.HeadIndex())
 	snapshot.Items = append(snapshot.Items, SnapshotItem{
-		ItemMetadata: ItemMetadata{OrderingMetadata: OrderingMetadata{State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}},
+		State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
 	})
 	assert.Equal(t, 1, snapshot.HeadIndex())
 }
@@ -1898,9 +1898,7 @@ func TestStoreAcceptKeepsThePlanMarkerWithAttachments(t *testing.T) {
 	t.Parallel()
 
 	item := StoredItem{
-		ItemMetadata: ItemMetadata{
-			OrderingMetadata: OrderingMetadata{Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION},
-		},
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
 		Text: "run it",
 	}
 	withAttachment, err := transcriptContent(item, []Attachment{{Filename: "a.png", MimeType: "image/png"}})

@@ -1468,10 +1468,7 @@ func TestReassembly_E2E(t *testing.T) {
 
 	// Send chunks manually.
 	for offset := 0; offset < len(data); {
-		end := offset + contracts.MaxPlaintextPerChunk
-		if end > len(data) {
-			end = len(data)
-		}
+		end := min(offset+contracts.MaxPlaintextPerChunk, len(data))
 		chunk := data[offset:end]
 		offset = end
 
@@ -1829,7 +1826,7 @@ func TestReassembly_OversizeMessageErrorsOnceThenDropsChunks(t *testing.T) {
 
 	// Keep pushing MORE chunks under the poisoned id: each must be dropped without
 	// re-buffering a byte and without emitting a second error.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		sendChunk(60, true)
 	}
 	assert.Never(t, func() bool { return len(sender.messages()) > msgsBefore+1 },
@@ -1864,8 +1861,7 @@ func TestReassembly_OversizeMessageErrorsOnceThenDropsChunks(t *testing.T) {
 func TestQueueErrorDoesNotBlockWhenFull(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	// No drainer is started: the queue can only fill.
 	sender := &channelSender{
 		channelID:  "ch-full",
@@ -1996,7 +1992,7 @@ func TestHandleRekeyRequest_LogsAFailedReplyAtTheLevelOfItsCause(t *testing.T) {
 			sess.handleRekeyRequest(9, envelope.GetRekeyRequest())
 
 			var failure []string
-			for _, line := range strings.Split(buf.String(), "\n") {
+			for line := range strings.SplitSeq(buf.String(), "\n") {
 				if strings.Contains(line, tc.message) {
 					failure = append(failure, line)
 				}
@@ -2206,11 +2202,9 @@ func TestChannelSenderSmallResponseOvertakesMultiChunk(t *testing.T) {
 
 	big := make([]byte, contracts.MaxPlaintextPerChunk+100)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		assert.NoError(t, cs.sendStream(1, &leapmuxv1.InnerStreamMessage{Payload: big}))
-	}()
+	})
 
 	select {
 	case <-started:
@@ -2955,7 +2949,7 @@ func TestHandleMessage_RekeyUnderLoad(t *testing.T) {
 	require.True(t, ok)
 	initiatorApplyAck(t, initiator, ri, ack.RekeyAck)
 
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		echo(uint64(10+i), "after-"+string(rune('a'+i)))
 	}
 }
@@ -3298,10 +3292,7 @@ func TestHandleMessage_ChunkedStreamRequestReassembles(t *testing.T) {
 	require.NoError(t, err)
 
 	for offset := 0; offset < len(envelope); {
-		end := offset + contracts.MaxPlaintextPerChunk
-		if end > len(envelope) {
-			end = len(envelope)
-		}
+		end := min(offset+contracts.MaxPlaintextPerChunk, len(envelope))
 		chunk := envelope[offset:end]
 		offset = end
 		flags := leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_UNSPECIFIED

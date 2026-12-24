@@ -14,7 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
-func qoderPercent(value float64) *float64 { return &value }
+func qoderPercent(value float64) *float64 { return new(value) }
 
 // rateLimitStates returns the rate-limit values of each session-info broadcast.
 func rateLimitStates(t *testing.T, sink *agenttest.Sink) []map[string]any {
@@ -69,7 +69,7 @@ func TestQoderRateLimitValues(t *testing.T) {
 		},
 		{
 			name:  "just below the warning",
-			usage: qoderQuotaUsage{UserQuota: &qoderQuota{Percentage: qoderPercent(79.9)}},
+			usage: qoderQuotaUsage{UserQuota: &qoderQuota{Percentage: new(79.9)}},
 			want:  map[string]any{"user_quota": qoderWindow("user_quota", 0.799, contracts.RateLimitStatusAllowed)},
 		},
 		{
@@ -82,13 +82,13 @@ func TestQoderRateLimitValues(t *testing.T) {
 			usage: qoderQuotaUsage{
 				UserQuota:          &qoderQuota{},
 				AddOnQuota:         &qoderQuota{Percentage: qoderPercent(-1)},
-				OrgResourcePackage: &qoderQuota{Percentage: qoderPercent(math.NaN())},
+				OrgResourcePackage: &qoderQuota{Percentage: new(math.NaN())},
 			},
 			want: map[string]any{},
 		},
 		{
 			name:  "an infinite percentage",
-			usage: qoderQuotaUsage{UserQuota: &qoderQuota{Percentage: qoderPercent(math.Inf(1))}},
+			usage: qoderQuotaUsage{UserQuota: &qoderQuota{Percentage: new(math.Inf(1))}},
 			want:  map[string]any{},
 		},
 		{

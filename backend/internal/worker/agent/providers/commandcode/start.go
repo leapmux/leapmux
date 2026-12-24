@@ -114,9 +114,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := &Agent{
-		resumeFrames:   providerkit.NewResumeFrames(opts.ResumeOutput),
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
-		runtimeDir:     directory, bridgeSecret: secret, outputDone: make(chan struct{}),
+		resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
+		Process:      providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
+		runtimeDir:   directory, bridgeSecret: secret, outputDone: make(chan struct{}),
 		workingDir: opts.WorkingDir, homeDir: opts.HomeDir, clock: quartz.NewReal(),
 		permissionMode: opts.PermissionMode(), effortChosen: launchEffort(opts) != "", children: make(map[string]*childState),
 		replyProcessID: id.Generate(),

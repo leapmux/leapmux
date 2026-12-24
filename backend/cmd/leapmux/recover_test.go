@@ -134,8 +134,8 @@ func seedCaptchaTurnstileSecret(t *testing.T, dir string) {
 func listSessions(t *testing.T, st store.Store, userID string) []store.UserSession {
 	t.Helper()
 	page, err := st.Sessions().ListByUserID(context.Background(), store.ListUserSessionsParams{
-		UserID:     userid.MustNew(userID),
-		PageParams: store.PageParams{Limit: 1000},
+		UserID: userid.MustNew(userID),
+		Limit:  1000,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	return page.Rows
@@ -583,7 +583,7 @@ func TestCLI_PasswordReset_RevokesAPIAndDelegationTokens(t *testing.T) {
 	tokens, err := st.APITokens().ListAll(ctx, store.ListAllAPITokensParams{
 		UserID:         &user.ID,
 		IncludeRevoked: true,
-		PageParams:     store.PageParams{Limit: 10},
+		Limit:          10,
 	})
 	require.NoError(t, err)
 	require.Len(t, tokens.Rows, 1)

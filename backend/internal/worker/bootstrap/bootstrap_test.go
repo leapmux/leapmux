@@ -662,13 +662,11 @@ func TestTriggerRelay_BindsWhileItIsTriggered(t *testing.T) {
 	var calls atomic.Int32
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				relay.Trigger()
 			}
-		}()
+		})
 	}
 	relay.bind(func() { calls.Add(1) })
 	wg.Wait()

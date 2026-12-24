@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -243,8 +244,7 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 		if errors.Is(execErr, context.Canceled) {
 			return execErr
 		}
-		var se *SshError
-		if errors.As(execErr, &se) {
+		if se, ok := errors.AsType[*SshError](execErr); ok {
 			return se
 		}
 		return ClassifyStderr(string(stderr), execErr)
@@ -1384,8 +1384,8 @@ func awaitBridgeControlEvent(ctx context.Context, live *liveBridge, wantEvent Br
 
 func parseSingleShotReply(stdout []byte) (BridgeSingleShotReply, bool) {
 	lines := strings.Split(strings.TrimSpace(string(stdout)), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
+	for _, line := range slices.Backward(lines) {
+		line := strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}

@@ -22,8 +22,8 @@ import (
 
 func TestGitWorktreeLookupDisplaysCheckoutFields(t *testing.T) {
 	result := gitWorktreeLookup{
-		GitWorktreeRow: GitWorktreeRow{Path: "/repo/checkout", Branch: "feature/selected", Locked: true, LockReason: "selected for review"},
-		WorkerID:       "worker-a", RepoRoot: "/repo/main",
+		Path: "/repo/checkout", Branch: "feature/selected", Locked: true, LockReason: "selected for review",
+		WorkerID: "worker-a", RepoRoot: "/repo/main",
 	}
 	for _, format := range []cli.Format{cli.FormatText, cli.FormatJSON} {
 		var out bytes.Buffer

@@ -16,7 +16,6 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -53,7 +52,7 @@ type world struct {
 func installSteps() []cdpStep {
 	return []cdpStep{
 		{runtime.CommandAddBinding, &runtime.AddBindingParams{Name: selectBinding, ExecutionContextName: isolatedWorldName}},
-		{cdppage.CommandAddScriptToEvaluateOnNewDocument, &cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: isolatedWorldScript, WorldName: isolatedWorldName, RunImmediately: ptrconv.Ptr(true)}},
+		{cdppage.CommandAddScriptToEvaluateOnNewDocument, &cdppage.AddScriptToEvaluateOnNewDocumentParams{Source: isolatedWorldScript, WorldName: isolatedWorldName, RunImmediately: new(true)}},
 	}
 }
 
@@ -216,7 +215,7 @@ func (p *Page) isolatedEval(ctx context.Context, expression string, out any) err
 		cached := p.worlds[key]
 		p.s.mu.Unlock()
 		var result runtime.EvaluateResult
-		err = p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: expression, ContextID: contextID, ReturnByValue: ptrconv.Ptr(true), AwaitPromise: ptrconv.Ptr(true)}, &result)
+		err = p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: expression, ContextID: contextID, ReturnByValue: new(true), AwaitPromise: new(true)}, &result)
 		var browserErr *cdpconn.Error
 		if errors.As(err, &browserErr) && strings.Contains(browserErr.Message, "context") && attempt == 0 {
 			if cached != nil {

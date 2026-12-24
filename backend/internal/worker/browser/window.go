@@ -16,7 +16,6 @@ import (
 	"github.com/chromedp/cdproto/target"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	"github.com/leapmux/leapmux/machinelabel"
 )
@@ -537,7 +536,7 @@ func (s *Session) hideNewWindow(ctx context.Context, p *Page) {
 // page at full speed (Probe results → Window).
 var keepAliveParams = &cdppage.StartScreencastParams{
 	Format:        cdppage.StartScreencastFormatJpeg,
-	Quality:       ptrconv.Ptr(int64(10)),
+	Quality:       new(int64(10)),
 	MaxWidth:      16,
 	MaxHeight:     16,
 	EveryNthFrame: 60,

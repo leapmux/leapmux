@@ -148,12 +148,10 @@ func TestConcurrentRepairsAreIdempotent(t *testing.T) {
 	results := make(chan error, 2)
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			results <- MkdirAllDurable(target)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

@@ -321,9 +321,9 @@ func TestStore_ResolveCommitIsConcurrencySafe(t *testing.T) {
 	const workers = 50
 	const goroutinesPerWorker = 10
 	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		id := "w-" + string(rune('A'+(i%26))) + string(rune('A'+(i/26)))
-		for j := 0; j < goroutinesPerWorker; j++ {
+		for range goroutinesPerWorker {
 			wg.Add(1)
 			go func(id string) {
 				defer wg.Done()

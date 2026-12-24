@@ -506,14 +506,14 @@ func (a *Base) SendInputForSession(sessionID, content string, attachments []*lea
 
 // BuildPromptBlocks converts text + classified attachments into ACP prompt
 // blocks compatible with ACP agents.
-func BuildPromptBlocks(content string, classified []agent.ClassifiedAttachment) []map[string]interface{} {
-	var prompt []map[string]interface{}
+func BuildPromptBlocks(content string, classified []agent.ClassifiedAttachment) []map[string]any {
+	var prompt []map[string]any
 	if content != "" {
-		prompt = append(prompt, map[string]interface{}{"type": "text", "text": content})
+		prompt = append(prompt, map[string]any{"type": "text", "text": content})
 	}
 	for _, attachment := range classified {
 		if attachment.Kind == contracts.AttachmentMediaKindImage {
-			prompt = append(prompt, map[string]interface{}{
+			prompt = append(prompt, map[string]any{
 				"type":     "image",
 				"mimeType": attachment.MIMEType,
 				"data":     base64.StdEncoding.EncodeToString(attachment.Data),
@@ -522,7 +522,7 @@ func BuildPromptBlocks(content string, classified []agent.ClassifiedAttachment) 
 			continue
 		}
 
-		resource := map[string]interface{}{
+		resource := map[string]any{
 			"uri":      attachment.Filename,
 			"mimeType": attachment.MIMEType,
 		}
@@ -531,7 +531,7 @@ func BuildPromptBlocks(content string, classified []agent.ClassifiedAttachment) 
 		} else {
 			resource["blob"] = base64.StdEncoding.EncodeToString(attachment.Data)
 		}
-		prompt = append(prompt, map[string]interface{}{
+		prompt = append(prompt, map[string]any{
 			"type":     "resource",
 			"resource": resource,
 		})

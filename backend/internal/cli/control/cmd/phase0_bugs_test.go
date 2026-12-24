@@ -364,7 +364,7 @@ func TestPhase0_B08_QuietLines(t *testing.T) {
 	assert.Equal(t, "sess-1\n", buf.String())
 
 	buf.Reset()
-	require.NoError(t, p.Result(adminAPITokenListResult{Tokens: []adminAPITokenRow{{CredentialLifetime: CredentialLifetime{ID: "tok-1"}}}}))
+	require.NoError(t, p.Result(adminAPITokenListResult{Tokens: []adminAPITokenRow{{ID: "tok-1"}}}))
 	assert.Equal(t, "tok-1\n", buf.String())
 
 	buf.Reset()

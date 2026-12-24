@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -92,9 +93,7 @@ func mergeSettingsEnv(dst map[string]string, path string) {
 		return // Malformed JSON — skip silently.
 	}
 
-	for k, v := range settings.Env {
-		dst[k] = v
-	}
+	maps.Copy(dst, settings.Env)
 }
 
 // managedSettingsPath returns the OS-specific path for managed settings.

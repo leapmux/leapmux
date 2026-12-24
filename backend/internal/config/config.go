@@ -100,8 +100,8 @@ type listValuer interface {
 // lookup index is flat either way, and Unmarshal would not, because it walks
 // the nested map, where "storage" holds only what the defaults put there. Every
 // storage flag then parsed, reported no error, and was ignored.
-func (f *FlagProvider) Read() (map[string]interface{}, error) {
-	out := make(map[string]interface{})
+func (f *FlagProvider) Read() (map[string]any, error) {
+	out := make(map[string]any)
 	f.fs.Visit(func(fl *pflag.Flag) {
 		key, ok := f.fieldMap[fl.Name]
 		if !ok {
@@ -172,7 +172,7 @@ func ExpandHome(path string) string {
 // list, which the env provider splits into a []string. It does not affect the
 // config file (whose lists are already lists) or the flags (whose repeatable
 // form appends one value at a time).
-func Load(k *koanf.Koanf, defaults map[string]interface{}, configFilePath, envPrefix string, envListKeys map[string]bool, fp *FlagProvider, layers EnvironmentLayers) error {
+func Load(k *koanf.Koanf, defaults map[string]any, configFilePath, envPrefix string, envListKeys map[string]bool, fp *FlagProvider, layers EnvironmentLayers) error {
 	// 1. Defaults.
 	if err := k.Load(confmapProvider(defaults), nil); err != nil {
 		return err

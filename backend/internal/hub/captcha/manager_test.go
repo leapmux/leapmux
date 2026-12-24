@@ -998,7 +998,7 @@ func TestSiteverifyBreakerShedsLoad(t *testing.T) {
 
 	// Consecutive transport faults trip the breaker.
 	stub.status = http.StatusInternalServerError
-	for i := 0; i < siteverifyBreakerThreshold; i++ {
+	for range siteverifyBreakerThreshold {
 		assert.ErrorIs(t, m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
 	}
 	requestsAtTrip := int(stub.requests.Load())
@@ -1020,7 +1020,7 @@ func TestSiteverifyBreakerShedsLoad(t *testing.T) {
 	// threshold run: the probe dials once, and the next attempt — with
 	// the provider healthy again — still fails closed without dialing.
 	stub.status = http.StatusInternalServerError
-	for i := 0; i < siteverifyBreakerThreshold; i++ {
+	for range siteverifyBreakerThreshold {
 		assert.ErrorIs(t, m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -1080,7 +1080,7 @@ func TestResolveCoalescesConcurrentColdLoads(t *testing.T) {
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	errs := make([]error, burst)
-	for i := 0; i < burst; i++ {
+	for i := range burst {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -1111,13 +1111,11 @@ func TestDescribeCoalescesConcurrentColdLoads(t *testing.T) {
 	const burst = 8
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := 0; i < burst; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range burst {
+		wg.Go(func() {
 			<-start
 			m.Describe(context.Background())
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -1138,7 +1136,7 @@ func TestSiteverifyBreakerIgnoresCallerCancellation(t *testing.T) {
 	client := e.m.turnstile
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for i := 0; i < siteverifyBreakerThreshold*3; i++ {
+	for range siteverifyBreakerThreshold * 3 {
 		resp, err := client.verify(ctx, "secret-key", "tok")
 		require.NoError(t, err)
 		assert.True(t, resp.Success)
@@ -1158,7 +1156,7 @@ func TestSiteverifyBreakerHalfOpenAdmitsOneProbe(t *testing.T) {
 	m.turnstile.cooldown = 250 * time.Millisecond
 
 	stub.status = http.StatusInternalServerError
-	for i := 0; i < siteverifyBreakerThreshold; i++ {
+	for range siteverifyBreakerThreshold {
 		assert.ErrorIs(t, m.Verify(context.Background(), "login", "tok"), ErrVerificationFailed)
 	}
 	requestsAtTrip := int(stub.requests.Load())
@@ -1198,7 +1196,7 @@ func TestSiteverifyBreakerCountsDeadlineAsFault(t *testing.T) {
 	client.http.Timeout = 50 * time.Millisecond
 
 	stub.hold = make(chan struct{})
-	for i := 0; i < siteverifyBreakerThreshold; i++ {
+	for range siteverifyBreakerThreshold {
 		_, err := client.verify(context.Background(), "secret-key", "tok")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	}
@@ -1224,7 +1222,7 @@ func TestSiteverifyBreakerFailFastCancellationKeepsProbeSlot(t *testing.T) {
 	client.cooldown = 250 * time.Millisecond
 
 	stub.status = http.StatusInternalServerError
-	for i := 0; i < siteverifyBreakerThreshold; i++ {
+	for range siteverifyBreakerThreshold {
 		_, err := client.verify(context.Background(), "secret-key", "tok")
 		require.Error(t, err)
 	}

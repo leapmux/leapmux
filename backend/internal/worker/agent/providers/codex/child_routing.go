@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -371,8 +372,8 @@ func (a *Agent) codexServicesForThread(threadID string) (agent.ProviderServices,
 	a.Mu.Unlock()
 
 	sink := a.sink
-	for i := len(agentIDs) - 1; i >= 0; i-- {
-		sink = sink.ChildSink(agentIDs[i])
+	for _, agentID := range slices.Backward(agentIDs) {
+		sink = sink.ChildSink(agentID)
 	}
 	return sink, agentIDs[0], true
 }
@@ -428,7 +429,7 @@ func (a *Agent) replayPendingCodexChildEvents(threadID string, route codexChildR
 	a.Mu.Unlock()
 
 	if dropped {
-		route.childSink.PersistLeapMuxNotification(map[string]interface{}{
+		route.childSink.PersistLeapMuxNotification(map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: "Some Codex subagent events exceeded the pending-route limit.",
 		})

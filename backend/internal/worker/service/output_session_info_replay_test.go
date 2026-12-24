@@ -18,7 +18,7 @@ import (
 )
 
 // replayedSessionInfo decodes the `info` map out of a replay frame.
-func replayedSessionInfo(t *testing.T, event *leapmuxv1.AgentEvent) map[string]interface{} {
+func replayedSessionInfo(t *testing.T, event *leapmuxv1.AgentEvent) map[string]any {
 	t.Helper()
 	msg := event.GetAgentMessage()
 	require.NotNil(t, msg, "the replay must ship as an agent message")
@@ -27,8 +27,8 @@ func replayedSessionInfo(t *testing.T, event *leapmuxv1.AgentEvent) map[string]i
 	decompressed, err := msgcodec.Decompress(msg.GetContent(), msg.GetContentCompression())
 	require.NoError(t, err)
 	var content struct {
-		Type string                 `json:"type"`
-		Info map[string]interface{} `json:"info"`
+		Type string         `json:"type"`
+		Info map[string]any `json:"info"`
 	}
 	require.NoError(t, json.Unmarshal(decompressed, &content))
 	assert.Equal(t, "agent_session_info", content.Type)
@@ -43,8 +43,8 @@ func TestSessionInfoReplay_RestoresTheCachedCounters(t *testing.T) {
 	t.Parallel()
 
 	svc, sink, _ := newSessionInfoServiceFixture(t)
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyGoalProgress: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyGoalProgress: map[string]any{
 			contracts.GoalProgressFieldTokensUsed: 900,
 			contracts.GoalProgressFieldIterations: 3,
 		},
@@ -57,7 +57,7 @@ func TestSessionInfoReplay_RestoresTheCachedCounters(t *testing.T) {
 
 	info := replayedSessionInfo(t, event)
 	assert.EqualValues(t, 0.42, info[contracts.SessionInfoKeyTotalCostUsd])
-	progress, ok := info[contracts.SessionInfoKeyGoalProgress].(map[string]interface{})
+	progress, ok := info[contracts.SessionInfoKeyGoalProgress].(map[string]any)
 	require.True(t, ok, "goal_progress replays as its own object")
 	assert.EqualValues(t, 900, progress[contracts.GoalProgressFieldTokensUsed])
 	assert.EqualValues(t, 3, progress[contracts.GoalProgressFieldIterations])
@@ -70,8 +70,8 @@ func TestSessionInfoReplay_CarriesTheLatestValueOfEachKey(t *testing.T) {
 	t.Parallel()
 
 	svc, sink, _ := newSessionInfoServiceFixture(t)
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyTotalCostUsd: 0.10})
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyTotalCostUsd: 0.20})
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyTotalCostUsd: 0.10})
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyTotalCostUsd: 0.20})
 
 	info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
 	assert.EqualValues(t, 0.20, info[contracts.SessionInfoKeyTotalCostUsd])
@@ -80,9 +80,9 @@ func TestSessionInfoReplay_CarriesTheLatestValueOfEachKey(t *testing.T) {
 func TestSessionInfoReplay_RestoresAPermissionCheck(t *testing.T) {
 	t.Parallel()
 	svc, sink, _ := newSessionInfoServiceFixture(t)
-	sink.BroadcastSessionInfo(map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
 		contracts.SessionInfoKeyTotalCostUsd: 1,
-		contracts.SessionInfoKeyRunningTool: map[string]interface{}{
+		contracts.SessionInfoKeyRunningTool: map[string]any{
 			contracts.RunningToolFieldSpanId:          "s-1",
 			contracts.RunningToolFieldAgentSessionId:  "native",
 			contracts.RunningToolFieldPermissionCheck: true,
@@ -99,16 +99,16 @@ func TestSessionInfoReplay_ReplaysActivePermissionChecksOnly(t *testing.T) {
 	t.Parallel()
 
 	svc, sink, _ := newSessionInfoServiceFixture(t)
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyRunningTool:  map[string]interface{}{"span_id": "s-1"},
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyRunningTool:  map[string]any{"span_id": "s-1"},
 		contracts.SessionInfoKeyTotalCostUsd: 7.5,
 	})
 	sink.ReportProgress(agent.NativeTokenProgress("model", 42))
 	sink.BroadcastSessionInfo(permissionCheckInfo("native", "s-2", true))
 	sink.BroadcastSessionInfo(permissionCheckInfo("native", "s-2", false))
 	// An ordinary tool update must not erase an active check.
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyRunningTool: map[string]interface{}{"span_id": "s-2"},
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyRunningTool: map[string]any{"span_id": "s-2"},
 	})
 
 	events := svc.Output.SessionInfoReplayEvents("agent-1")
@@ -117,16 +117,16 @@ func TestSessionInfoReplay_ReplaysActivePermissionChecksOnly(t *testing.T) {
 	assert.EqualValues(t, 42, info[contracts.SessionInfoKeyThinkingTokens])
 	assert.NotContains(t, info, contracts.SessionInfoKeyRunningTool)
 	assert.EqualValues(t, 7.5, info[contracts.SessionInfoKeyTotalCostUsd], "a cached key still replays")
-	check := replayedSessionInfo(t, events[1])[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+	check := replayedSessionInfo(t, events[1])[contracts.SessionInfoKeyRunningTool].(map[string]any)
 	assert.Equal(t, "s-2", check[contracts.RunningToolFieldSpanId])
 	assert.Equal(t, true, check[contracts.RunningToolFieldPermissionCheck])
 	sink.BroadcastSessionInfo(permissionCheckInfo("native", "s-2", nil))
 	require.Len(t, svc.Output.SessionInfoReplayEvents("agent-1"), 1)
 }
 
-func permissionCheckInfo(sessionID, spanID string, value interface{}) map[string]interface{} {
-	return map[string]interface{}{
-		contracts.SessionInfoKeyRunningTool: map[string]interface{}{
+func permissionCheckInfo(sessionID, spanID string, value any) map[string]any {
+	return map[string]any{
+		contracts.SessionInfoKeyRunningTool: map[string]any{
 			contracts.RunningToolFieldAgentSessionId:  sessionID,
 			contracts.RunningToolFieldSpanId:          spanID,
 			contracts.RunningToolFieldPermissionCheck: value,
@@ -151,7 +151,7 @@ func TestSessionInfoReplay_SessionChangeDropsOtherSessionChecks(t *testing.T) {
 	sink.UpdateSessionID("new")
 	events := svc.Output.SessionInfoReplayEvents("agent-1")
 	require.Len(t, events, 1)
-	check := replayedSessionInfo(t, events[0])[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+	check := replayedSessionInfo(t, events[0])[contracts.SessionInfoKeyRunningTool].(map[string]any)
 	assert.Equal(t, "new", check[contracts.RunningToolFieldAgentSessionId])
 }
 
@@ -159,10 +159,10 @@ func TestSessionInfoReplay_NativeSessionReplacementClearsOnlyItsUsageCache(t *te
 	t.Parallel()
 	svc, sink, _ := newSessionInfoServiceFixture(t)
 	sink.UpdateSessionID("A")
-	usage := map[string]interface{}{
-		contracts.SessionInfoKeyContextUsage: map[string]interface{}{"context_tokens": 500},
+	usage := map[string]any{
+		contracts.SessionInfoKeyContextUsage: map[string]any{"context_tokens": 500},
 		contracts.SessionInfoKeyTotalCostUsd: 0.42,
-		contracts.SessionInfoKeyRateLimits:   map[string]interface{}{"remaining": 10},
+		contracts.SessionInfoKeyRateLimits:   map[string]any{"remaining": 10},
 		"plan_file_path":                     "/plans/current.md",
 	}
 	sink.BroadcastSessionInfo(usage)
@@ -178,8 +178,8 @@ func TestSessionInfoReplay_NativeSessionReplacementClearsOnlyItsUsageCache(t *te
 	assert.NotContains(t, info, contracts.SessionInfoKeyTotalCostUsd)
 	assert.Contains(t, info, contracts.SessionInfoKeyRateLimits)
 	assert.Equal(t, "/plans/current.md", info["plan_file_path"])
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyContextUsage: map[string]interface{}{"context_tokens": 20},
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyContextUsage: map[string]any{"context_tokens": 20},
 		contracts.SessionInfoKeyTotalCostUsd: 0.01,
 	})
 	events = svc.Output.SessionInfoReplayEvents("agent-1")
@@ -195,7 +195,7 @@ func TestSessionInfoReplay_PermissionChecksSortBySessionAndSpan(t *testing.T) {
 	}
 	var keys [][2]string
 	for _, event := range svc.Output.SessionInfoReplayEvents("agent-1") {
-		check := replayedSessionInfo(t, event)[contracts.SessionInfoKeyRunningTool].(map[string]interface{})
+		check := replayedSessionInfo(t, event)[contracts.SessionInfoKeyRunningTool].(map[string]any)
 		keys = append(keys, [2]string{check[contracts.RunningToolFieldAgentSessionId].(string), check[contracts.RunningToolFieldSpanId].(string)})
 	}
 	assert.Equal(t, [][2]string{{"a", "a"}, {"a", "z"}, {"b", "a"}}, keys)
@@ -204,7 +204,7 @@ func TestSessionInfoReplay_PermissionChecksSortBySessionAndSpan(t *testing.T) {
 func TestSessionInfoReplay_RefusesInvalidPermissionChecks(t *testing.T) {
 	t.Parallel()
 	svc, sink, _ := newSessionInfoServiceFixture(t)
-	for _, value := range []interface{}{false, "true", 1, nil} {
+	for _, value := range []any{false, "true", 1, nil} {
 		sink.BroadcastSessionInfo(permissionCheckInfo("native", "s-1", value))
 	}
 	sink.BroadcastSessionInfo(permissionCheckInfo("native", "", true))
@@ -214,12 +214,12 @@ func TestSessionInfoReplay_RefusesInvalidPermissionChecks(t *testing.T) {
 func TestSessionInfoReplay_CarriesTheLiveCompaction(t *testing.T) {
 	t.Parallel()
 	svc, sink, _ := newSessionInfoServiceFixture(t)
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyCompaction: map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyCompaction: map[string]any{contracts.CompactionFieldTrigger: "auto"},
 	})
 	info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
-	assert.Equal(t, map[string]interface{}{contracts.CompactionFieldTrigger: "auto"}, info[contracts.SessionInfoKeyCompaction])
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+	assert.Equal(t, map[string]any{contracts.CompactionFieldTrigger: "auto"}, info[contracts.SessionInfoKeyCompaction])
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyCompaction: nil})
 	info = replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
 	assert.Contains(t, info, contracts.SessionInfoKeyCompaction)
 	assert.Nil(t, info[contracts.SessionInfoKeyCompaction])
@@ -230,12 +230,12 @@ func TestSessionInfoReplay_CarriesTheAutomaticCompaction(t *testing.T) {
 	t.Parallel()
 	svc, sink, _ := newSessionInfoServiceFixture(t)
 	sink.UpdateSessionID("A")
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyAutoCompact: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyAutoCompact: map[string]any{
 		contracts.AutoCompactFieldWindow: 400_000, contracts.AutoCompactFieldThreshold: 367_000,
 	}})
 	sink.UpdateSessionID("B")
 	info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		contracts.AutoCompactFieldWindow: float64(400_000), contracts.AutoCompactFieldThreshold: float64(367_000),
 	}, info[contracts.SessionInfoKeyAutoCompact])
 }
@@ -245,13 +245,13 @@ func TestSessionInfoReplay_NativeSessionAdoptionPreservesLiveCompaction(t *testi
 
 	svc, sink, watcher := newSessionInfoServiceFixture(t)
 	sink.UpdateSessionID("A")
-	compaction := map[string]interface{}{contracts.CompactionFieldTrigger: "auto"}
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyCompaction: compaction})
+	compaction := map[string]any{contracts.CompactionFieldTrigger: "auto"}
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyCompaction: compaction})
 
 	sink.AdoptNativeSession("A")
 	info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
 	assert.Equal(t, compaction, info[contracts.SessionInfoKeyCompaction])
-	assert.Equal(t, []map[string]interface{}{{contracts.SessionInfoKeyCompaction: compaction}}, watcher.snapshot())
+	assert.Equal(t, []map[string]any{{contracts.SessionInfoKeyCompaction: compaction}}, watcher.snapshot())
 }
 
 func TestProcessExitEndsTheLiveCompaction(t *testing.T) {
@@ -259,7 +259,7 @@ func TestProcessExitEndsTheLiveCompaction(t *testing.T) {
 	svc, root, _ := newSessionInfoServiceFixture(t)
 	child := root.ChildSink("child-1")
 	for _, sink := range []agent.ProviderServices{root, child} {
-		sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyCompaction: map[string]interface{}{}})
+		sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyCompaction: map[string]any{}})
 	}
 	svc.Output.NoteAgentProcessExited("agent-1", root)
 	svc.Output.WaitActivityRefreshes()
@@ -293,16 +293,16 @@ func TestSessionInfoReplay_LiveModelAPIRetryClearsOnExitAndReplacement(t *testin
 		{
 			name: "provider null",
 			clear: func(_ *Service, sink agent.ProviderServices) {
-				sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyModelAPIRetry: nil})
+				sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyModelAPIRetry: nil})
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, sink, watcher := newSessionInfoServiceFixture(t)
 			sink.UpdateSessionID("A")
-			retry := map[string]interface{}{"phase": "waiting", "attempt": 2, "max_attempts": 5}
-			replayed := map[string]interface{}{"phase": "waiting", "attempt": float64(2), "max_attempts": float64(5)}
-			sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyModelAPIRetry: retry})
+			retry := map[string]any{"phase": "waiting", "attempt": 2, "max_attempts": 5}
+			replayed := map[string]any{"phase": "waiting", "attempt": float64(2), "max_attempts": float64(5)}
+			sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyModelAPIRetry: retry})
 			info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
 			assert.Equal(t, replayed, info[contracts.SessionInfoKeyModelAPIRetry])
 
@@ -310,7 +310,7 @@ func TestSessionInfoReplay_LiveModelAPIRetryClearsOnExitAndReplacement(t *testin
 			info = replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
 			assert.Contains(t, info, contracts.SessionInfoKeyModelAPIRetry)
 			assert.Nil(t, info[contracts.SessionInfoKeyModelAPIRetry])
-			assert.Equal(t, []interface{}{replayed, nil}, watchModelAPIRetryValues(watcher))
+			assert.Equal(t, []any{replayed, nil}, watchModelAPIRetryValues(watcher))
 		})
 	}
 }
@@ -326,8 +326,8 @@ func (value blockedModelAPIRetryInfo) MarshalJSON() ([]byte, error) {
 	return []byte(`{"phase":"running","attempt":2}`), nil
 }
 
-func watchModelAPIRetryValues(watcher *sessionInfoCapturingWriter) []interface{} {
-	var values []interface{}
+func watchModelAPIRetryValues(watcher *sessionInfoCapturingWriter) []any {
+	var values []any
 	for _, info := range watcher.snapshot() {
 		if value, present := info[contracts.SessionInfoKeyModelAPIRetry]; present {
 			values = append(values, value)
@@ -371,7 +371,7 @@ func TestSessionInfoReplay_StaleModelAPIRetryCannotPublishAfterRetirement(t *tes
 			t.Cleanup(release)
 			go func() {
 				defer close(done)
-				sink.BroadcastSessionInfo(map[string]interface{}{
+				sink.BroadcastSessionInfo(map[string]any{
 					contracts.SessionInfoKeyModelAPIRetry: blockedModelAPIRetryInfo{entered, unblock},
 				})
 			}()
@@ -400,28 +400,28 @@ func TestSessionInfoReplay_RetiredProcessExitPreservesTheSuccessorRetry(t *testi
 	svc, previous, watcher := newSessionInfoServiceFixture(t)
 	current := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI)
 	current.AdoptNativeSession("A")
-	retry := map[string]interface{}{"phase": "running", "attempt": 2}
-	current.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyModelAPIRetry: retry})
+	retry := map[string]any{"phase": "running", "attempt": 2}
+	current.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyModelAPIRetry: retry})
 
 	svc.HandleAgentProcessExit(agent.ProcessExit{AgentID: "agent-1", Output: previous, Stopped: true})
 	svc.Output.WaitActivityRefreshes()
 
 	info := replayedSessionInfo(t, svc.Output.SessionInfoReplayEvents("agent-1")[0])
-	replayed := map[string]interface{}{"phase": "running", "attempt": float64(2)}
+	replayed := map[string]any{"phase": "running", "attempt": float64(2)}
 	assert.Equal(t, replayed, info[contracts.SessionInfoKeyModelAPIRetry])
-	assert.Equal(t, []interface{}{replayed}, watchModelAPIRetryValues(watcher))
+	assert.Equal(t, []any{replayed}, watchModelAPIRetryValues(watcher))
 }
 
 func TestSessionInfoReplay_SinkReplacementClearsModelAPIRetryOnTheLiveWatch(t *testing.T) {
 	t.Parallel()
 
 	svc, sink, watcher := newSessionInfoServiceFixture(t)
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyModelAPIRetry: map[string]interface{}{"phase": "running", "attempt": 2},
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyModelAPIRetry: map[string]any{"phase": "running", "attempt": 2},
 	})
 	newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI)
-	replayed := map[string]interface{}{"phase": "running", "attempt": float64(2)}
-	assert.Equal(t, []interface{}{replayed, nil}, watchModelAPIRetryValues(watcher))
+	replayed := map[string]any{"phase": "running", "attempt": float64(2)}
+	assert.Equal(t, []any{replayed, nil}, watchModelAPIRetryValues(watcher))
 	assert.Nil(t, svc.Output.SessionInfoReplayEvents("agent-1"),
 		"the fresh same-ID sink replays an idle state with no retry key")
 }
@@ -531,8 +531,8 @@ func TestWatchEvents_CatchUpReplaysTheSessionCounters(t *testing.T) {
 	// The running process reports its counters BEFORE this client subscribes,
 	// which is the reload it stands for: the frame went out to nobody.
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI)
-	sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyGoalProgress: map[string]interface{}{
+	sink.BroadcastSessionInfo(map[string]any{
+		contracts.SessionInfoKeyGoalProgress: map[string]any{
 			contracts.GoalProgressFieldIterations: 4,
 		},
 	})
@@ -546,7 +546,7 @@ func TestWatchEvents_CatchUpReplaysTheSessionCounters(t *testing.T) {
 		return countCatchUpCompletes(w) == 1
 	}, 5*time.Second, 20*time.Millisecond, "the catch-up burst must finish")
 
-	var replayed map[string]interface{}
+	var replayed map[string]any
 	var replayedChecks []string
 	for _, event := range decodeAgentEvents(w) {
 		msg := event.GetAgentMessage()
@@ -556,13 +556,13 @@ func TestWatchEvents_CatchUpReplaysTheSessionCounters(t *testing.T) {
 		decompressed, err := msgcodec.Decompress(msg.GetContent(), msg.GetContentCompression())
 		require.NoError(t, err)
 		var content struct {
-			Type string                 `json:"type"`
-			Info map[string]interface{} `json:"info"`
+			Type string         `json:"type"`
+			Info map[string]any `json:"info"`
 		}
 		if json.Unmarshal(decompressed, &content) != nil || content.Type != "agent_session_info" {
 			continue
 		}
-		if check, ok := content.Info[contracts.SessionInfoKeyRunningTool].(map[string]interface{}); ok {
+		if check, ok := content.Info[contracts.SessionInfoKeyRunningTool].(map[string]any); ok {
 			require.NotNil(t, replayed, "the counters must precede the checks")
 			assert.Equal(t, true, check[contracts.RunningToolFieldPermissionCheck])
 			replayedChecks = append(replayedChecks, check[contracts.RunningToolFieldSpanId].(string))
@@ -572,7 +572,7 @@ func TestWatchEvents_CatchUpReplaysTheSessionCounters(t *testing.T) {
 	}
 
 	require.NotNil(t, replayed, "the catch-up burst must carry an agent_session_info frame")
-	progress, ok := replayed[contracts.SessionInfoKeyGoalProgress].(map[string]interface{})
+	progress, ok := replayed[contracts.SessionInfoKeyGoalProgress].(map[string]any)
 	require.True(t, ok, "goal_progress must survive the replay")
 	assert.EqualValues(t, 4, progress[contracts.GoalProgressFieldIterations])
 	assert.Equal(t, []string{"s-a", "s-b"}, replayedChecks)

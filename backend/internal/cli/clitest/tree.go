@@ -132,12 +132,7 @@ func startsWithCapitalizedWord(text string) bool {
 	if len(runes) == 0 || !unicode.IsUpper(runes[0]) {
 		return false
 	}
-	for _, r := range runes[1:] {
-		if unicode.IsUpper(r) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(runes[1:], unicode.IsUpper)
 }
 
 // checkTargets checks the arguments that select an existing object.

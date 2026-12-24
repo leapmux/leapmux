@@ -677,7 +677,7 @@ func (m *Manager) ensurePartial(
 	}
 	w := KeyWrite{Desc: desc, Public: updatePartial}
 	const maxAttempts = 3
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for range maxAttempts {
 		wrote := false
 		err := m.writeInTransaction(ctx, func(tx store.Store, locked lockedRows) error {
 			wrote = false

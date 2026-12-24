@@ -1393,25 +1393,21 @@ func TestRegisteredByConcurrentSetAndGate(t *testing.T) {
 	var wg sync.WaitGroup
 
 	// The connect loop: re-delivers the owner on every reconnect.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range rounds {
 			svc.SetRegisteredBy(userid.MustNew("user-1"))
 		}
-	}()
+	})
 
 	// Handlers left over from a previous connection, still gating.
 	gate := withAccessCheck(svc, leapmuxv1.Scope_SCOPE_FILE_READ, guardOwnerOnly,
 		func(context.Context, channel.Caller, *leapmuxv1.InnerRpcRequest, channel.ResponseWriter) {})
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range rounds {
 				gate(context.Background(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{}, newTestWriter())
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

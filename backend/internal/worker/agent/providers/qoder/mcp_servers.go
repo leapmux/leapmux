@@ -98,8 +98,7 @@ func (a *Agent) registerMcpServersForForms() error {
 	rejected, err := a.setMcpServers(selected)
 	if err != nil {
 		registration := fmt.Errorf("register the MCP servers %s: %w", qoderServerNames(selected), err)
-		var refusal *qoderControlRefusal
-		if !errors.As(err, &refusal) {
+		if _, ok := errors.AsType[*qoderControlRefusal](err); !ok {
 			return registration
 		}
 		problems = append(problems, registration)

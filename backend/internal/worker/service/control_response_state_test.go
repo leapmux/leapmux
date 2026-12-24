@@ -818,16 +818,14 @@ func TestControlDelivery_ConcurrentMultiAgentRaceSafety(t *testing.T) {
 		reqID := fmt.Sprintf("jsonrpc:%d", i)
 		claim := fmt.Sprintf("claim-%d", i)
 		origin := fmt.Sprintf("tab-%d:worker-meta", i)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			st, errText, err := svc.deliverControlAnswer(row, reqID, workerAnswer{
 				claimToken:     claim,
 				originClientID: origin,
 				content:        []byte(fmt.Sprintf(`{"id":%q,"result":{"decision":"accept"}}`, reqID)),
 			})
 			results <- result{agentID: row.ID, state: st, errText: errText, err: err}
-		}()
+		})
 	}
 
 	// Wait for all agents to enter sendControlResponseFn concurrently.

@@ -443,9 +443,7 @@ func TestPersistSubagentReportDeduplicatesConcurrentWriters(t *testing.T) {
 	var stored atomic.Int64
 	errs := make(chan error, 16)
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			wrote, writeErr := sink.PersistChildSubagentReport(write)
 			if writeErr != nil {
 				errs <- writeErr
@@ -454,7 +452,7 @@ func TestPersistSubagentReportDeduplicatesConcurrentWriters(t *testing.T) {
 			if wrote {
 				stored.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

@@ -9,7 +9,6 @@ import (
 	"math"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -51,7 +50,7 @@ func tabAttentionProto(row db.TabAttention) *leapmuxv1.TabAttentionState {
 		state.Kind = *row.AttentionKind
 	}
 	if row.ExitCode.Valid {
-		state.ExitCode = ptrconv.Ptr(int32(row.ExitCode.Int64))
+		state.ExitCode = new(int32(row.ExitCode.Int64))
 	}
 	if row.OccurredAt.Valid {
 		state.OccurredAtMs = row.OccurredAt.Time.UnixMilli()

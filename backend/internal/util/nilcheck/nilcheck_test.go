@@ -79,7 +79,6 @@ func TestNilPointerInInterfaceDefeatsPlainNilCheck(t *testing.T) {
 	//
 	// The comparison is always true, and that is the finding: the guard a
 	// constructor would reach for cannot fail, so it cannot catch anything.
-	//nolint:testifylint // A comparison with nil is the property under test.
 	assert.True(t, dep != nil,
 		"a nil pointer in an interface is not a nil interface -- this is the trap")
 	assert.True(t, IsNilDependency(dep), "and this is what catches it")

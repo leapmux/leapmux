@@ -415,7 +415,7 @@ self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)));`,
 // refOnLine returns the ref of the first outline line that contains part.
 func refOnLine(t *testing.T, outline, part string) string {
 	t.Helper()
-	for _, line := range strings.Split(outline, "\n") {
+	for line := range strings.SplitSeq(outline, "\n") {
 		if !strings.Contains(line, part) {
 			continue
 		}

@@ -307,7 +307,7 @@ func (s ScopeSet) Storable() (string, error) {
 // usable; the store's own NOT NULL is what stops an unstated grant.
 func Parse(raw string) (ScopeSet, error) {
 	var set ScopeSet
-	for _, token := range strings.Fields(raw) {
+	for token := range strings.FieldsSeq(raw) {
 		scope, ok := ScopeFor(token)
 		if !ok {
 			return ScopeSet{}, fmt.Errorf("unknown scope %q", token)

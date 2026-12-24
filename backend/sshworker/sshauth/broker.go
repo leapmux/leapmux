@@ -922,7 +922,7 @@ func parseProxyJumpSpecs(resolved *sshworker.ResolvedSSHConfig, fallback string)
 		return nil
 	}
 	var specs []string
-	for _, part := range strings.Split(proxyJump, ",") {
+	for part := range strings.SplitSeq(proxyJump, ",") {
 		if part = strings.TrimSpace(part); part != "" {
 			specs = append(specs, part)
 		}
@@ -1042,7 +1042,7 @@ func buildHopExpectation(rec resolvedHopRecord) HopExpectation {
 
 	var prefAuths []string
 	if rawPref := strings.TrimSpace(hopRes.Values["preferredauthentications"]); rawPref != "" {
-		for _, m := range strings.Split(rawPref, ",") {
+		for m := range strings.SplitSeq(rawPref, ",") {
 			if m = strings.TrimSpace(m); m != "" {
 				prefAuths = append(prefAuths, m)
 			}

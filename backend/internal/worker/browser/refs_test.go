@@ -108,9 +108,7 @@ func TestRefTableIsSafeForConcurrentUse(t *testing.T) {
 	refs := NewRefTable()
 	var wg sync.WaitGroup
 	for worker := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range 200 {
 				ref := refs.Assign(nodeAt("p1", cdp.FrameID(fmt.Sprintf("f%d", worker)), "l1", cdp.BackendNodeID(i)))
 				_, _ = refs.Resolve(ref)
@@ -118,7 +116,7 @@ func TestRefTableIsSafeForConcurrentUse(t *testing.T) {
 					refs.FrameNavigated(cdp.FrameID(fmt.Sprintf("f%d", worker)), "l1")
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	assert.Equal(t, 8*200, refs.Len())

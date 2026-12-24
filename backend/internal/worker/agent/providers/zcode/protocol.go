@@ -390,8 +390,7 @@ func parseZCodeEvent(params json.RawMessage) (zcodeEventEnvelope, bool) {
 // sendZCodeRequest, or (0, false) when the error is not a wire error (a write
 // failure, a timeout, a process exit).
 func zcodeErrorCode(err error) (int, bool) {
-	var wire *zcodeError
-	if errors.As(err, &wire) {
+	if wire, ok := errors.AsType[*zcodeError](err); ok {
 		return wire.Code, true
 	}
 	return 0, false

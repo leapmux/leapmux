@@ -387,7 +387,7 @@ func (s *resumeServices) BroadcastStatusActive(sessionID string) {
 	}
 }
 
-func (s *resumeServices) BroadcastSessionInfo(info map[string]interface{}) {
+func (s *resumeServices) BroadcastSessionInfo(info map[string]any) {
 	if dest := s.admittedServices(false); dest != nil {
 		dest.BroadcastSessionInfo(info)
 	}
@@ -399,7 +399,7 @@ func (s *resumeServices) PublishInputProcessState() {
 	}
 }
 
-func (s *resumeServices) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *resumeServices) PersistLeapMuxNotification(content map[string]any) {
 	if dest := s.admittedServices(true); dest != nil {
 		dest.PersistLeapMuxNotification(content)
 	}

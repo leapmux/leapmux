@@ -25,7 +25,6 @@ import (
 	"github.com/coder/websocket"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -1210,8 +1209,7 @@ func cdpPageTarget(info *target.Info, allowOfflineDocuments bool) bool {
 func (c *cdpClient) contextTarget(ctx context.Context, targetID target.ID) (*target.Info, json.RawMessage, error) {
 	var result cdpRawTargetInfoResult
 	if err := c.proc.conn.Call(ctx, "", target.CommandGetTargetInfo, &target.GetTargetInfoParams{TargetID: targetID}, &result); err != nil {
-		var browserErr *cdpconn.Error
-		if errors.As(err, &browserErr) {
+		if _, ok := errors.AsType[*cdpconn.Error](err); ok {
 			return nil, nil, errCDPNoTarget
 		}
 		return nil, nil, err
@@ -1517,7 +1515,7 @@ func (c *cdpClient) attachKnownTarget(ctx context.Context, targetID target.ID) (
 		callCtx, cancel := context.WithTimeout(baseCtx, cdpCallTimeout)
 		defer cancel()
 		var attached target.AttachToTargetResult
-		err := c.proc.conn.Call(callCtx, "", target.CommandAttachToTarget, &target.AttachToTargetParams{TargetID: targetID, Flatten: ptrconv.Ptr(true)}, &attached)
+		err := c.proc.conn.Call(callCtx, "", target.CommandAttachToTarget, &target.AttachToTargetParams{TargetID: targetID, Flatten: new(true)}, &attached)
 		sessionID := string(attached.SessionID)
 		select {
 		case replied <- reply{sessionID: sessionID, err: err}:

@@ -51,7 +51,7 @@ func TestCodexAuthenticationFailureAfterTurnSettingsCaptureRefusesReservation(t 
 	a.Mu.Unlock()
 	require.NoError(t, err, "the input passed the early admission check")
 	a.markAuthenticationRecoveryRequired()
-	pending, err := a.beginCodexTurnStart(threadID, []map[string]interface{}{{"type": "text", "text": "later input"}}, settings, nil)
+	pending, err := a.beginCodexTurnStart(threadID, []map[string]any{{"type": "text", "text": "later input"}}, settings, nil)
 	require.ErrorIs(t, err, agent.ErrInputProcessRestartRequired)
 	assert.Nil(t, pending)
 	assert.Empty(t, requests())

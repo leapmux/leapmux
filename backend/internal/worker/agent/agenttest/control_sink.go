@@ -1,6 +1,8 @@
 package agenttest
 
 import (
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -33,7 +35,7 @@ type ControlSink struct {
 	publishedControls []ControlRequestRecord
 	canceledControls  []string
 	PublicationError  error
-	notifications     []map[string]interface{}
+	notifications     []map[string]any
 }
 
 var _ agent.ServiceFacets = (*ControlSink)(nil)
@@ -97,13 +99,11 @@ func (s *ControlSink) PersistWorkerNotification(content agent.MessageContent) (b
 	return s.persistWorkerNotification(content, s.PersistLeapMuxNotification)
 }
 
-func (s *ControlSink) PersistLeapMuxNotification(info map[string]interface{}) {
+func (s *ControlSink) PersistLeapMuxNotification(info map[string]any) {
 	s.crMu.Lock()
 	defer s.crMu.Unlock()
-	cp := make(map[string]interface{}, len(info))
-	for k, v := range info {
-		cp[k] = v
-	}
+	cp := make(map[string]any, len(info))
+	maps.Copy(cp, info)
 	s.notifications = append(s.notifications, cp)
 }
 
@@ -127,9 +127,9 @@ func (s *ControlSink) PublishedControlCount() int {
 func (s *ControlSink) Answer(requestID string, data []byte) agent.RawInput {
 	s.crMu.Lock()
 	defer s.crMu.Unlock()
-	for i := len(s.publishedControls) - 1; i >= 0; i-- {
-		if s.publishedControls[i].RequestID == requestID {
-			return agent.RawInput{Data: data, ControlInstanceID: s.publishedControls[i].InstanceID}
+	for _, v := range slices.Backward(s.publishedControls) {
+		if v.RequestID == requestID {
+			return agent.RawInput{Data: data, ControlInstanceID: v.InstanceID}
 		}
 	}
 	return agent.RawInput{Data: data}
@@ -143,8 +143,8 @@ func (s *ControlSink) LastPublishedControl() ControlRequestRecord {
 
 // Notifications returns a snapshot of every PersistLeapMuxNotification
 // call in order.
-func (s *ControlSink) Notifications() []map[string]interface{} {
+func (s *ControlSink) Notifications() []map[string]any {
 	s.crMu.Lock()
 	defer s.crMu.Unlock()
-	return append([]map[string]interface{}(nil), s.notifications...)
+	return append([]map[string]any(nil), s.notifications...)
 }

@@ -283,7 +283,7 @@ func TestAutoRetryCancelDeleteAndRefusalResetOrKeepBackoff(t *testing.T) {
 	kind := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR
 
 	grow := func(cycles int) {
-		for i := 0; i < cycles; i++ {
+		for range cycles {
 			snapshot := scheduleRetry(t, store, kind, time.Time{}, nil)
 			acceptDueRetry(t, clock, store, *snapshot.Items[0].ScheduledAt)
 		}
@@ -369,7 +369,7 @@ func TestAutoRetryQueueFullRefusesWithoutTouchingDurableState(t *testing.T) {
 	t.Parallel()
 	_, database, store := newPriorityFixture(t)
 	kind := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR
-	for i := 0; i < MaxItems; i++ {
+	for i := range MaxItems {
 		_, err := store.Enqueue(t.Context(), NewItem{
 			ID: fmt.Sprintf("ordinary-%d", i), AgentID: "agent-1",
 			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hello",
@@ -527,7 +527,7 @@ func TestAutoRetryKeepsTheRetryWhenTheSourceCannotBeStored(t *testing.T) {
 func TestAutoRetryUsageLimitJitterIsWholeMilliseconds(t *testing.T) {
 	t.Parallel()
 	for _, remaining := range []time.Duration{-time.Minute, 0, 10 * time.Second, time.Hour} {
-		for i := 0; i < 1000; i++ {
+		for range 1000 {
 			jitter := positiveRateLimitJitter(remaining)
 			require.Zero(t, jitter%time.Millisecond, "remaining %s: jitter %s", remaining, jitter)
 			require.GreaterOrEqual(t, jitter, time.Millisecond)

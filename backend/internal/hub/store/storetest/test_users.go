@@ -2,7 +2,7 @@ package storetest
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -219,14 +219,14 @@ func (s *Suite) testUsers(t *testing.T) {
 		SeedUser(t, st, "u3")
 
 		// First page: limit 2.
-		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 2}})
+		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 2})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 2)
 
 		// Second page: use cursor from last item of first page.
 		last := page.Rows[len(page.Rows)-1]
 		cursor := store.EncodeCursor(last.CreatedAt, last.ID)
-		page, err = st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Cursor: cursor, Limit: 10}})
+		page, err = st.Users().ListAll(ctx, store.ListAllUsersParams{Cursor: cursor, Limit: 10})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 1)
 	})
@@ -240,8 +240,8 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := "searchable"
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 10},
+			Query: &q,
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 2)
@@ -265,7 +265,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		// while the pre-folded column + Go-folded query match identically on every backend.
 		for _, query := range []string{"öl", "ÖL", "Öl", "ölaf", "ÖLAF"} {
 			q := query
-			page, err := st.Users().Search(ctx, store.SearchUsersParams{Query: &q, PageParams: store.PageParams{Limit: 10}})
+			page, err := st.Users().Search(ctx, store.SearchUsersParams{Query: &q, Limit: 10})
 			require.NoError(t, err, "query %q", query)
 			require.Len(t, page.Rows, 1, "query %q must match the non-ASCII display name case-insensitively", query)
 			assert.Equal(t, "Ölaf Müller", page.Rows[0].DisplayName, "the ORIGINAL (unfolded) display name is returned")
@@ -273,7 +273,7 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		// A non-matching prefix still misses.
 		miss := "xyz"
-		page, err := st.Users().Search(ctx, store.SearchUsersParams{Query: &miss, PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Users().Search(ctx, store.SearchUsersParams{Query: &miss, Limit: 10})
 		require.NoError(t, err)
 		assert.Empty(t, page.Rows)
 	})
@@ -295,7 +295,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		// `a_b` must match only the literal-underscore email: an unescaped
 		// LIKE would treat `_` as a one-char wildcard and return both rows.
 		q := "a_b"
-		page, err := st.Users().Search(ctx, store.SearchUsersParams{Query: &q, PageParams: store.PageParams{Limit: 10}})
+		page, err := st.Users().Search(ctx, store.SearchUsersParams{Query: &q, Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1, "`_` must match literally, not as a one-char wildcard")
 		assert.Equal(t, "a_b@example.com", page.Rows[0].Email)
@@ -303,7 +303,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		// `%` must prefix-match a literal percent sign (no user has one), not
 		// act as match-anything and dump every user.
 		pct := "%"
-		page, err = st.Users().Search(ctx, store.SearchUsersParams{Query: &pct, PageParams: store.PageParams{Limit: 10}})
+		page, err = st.Users().Search(ctx, store.SearchUsersParams{Query: &pct, Limit: 10})
 		require.NoError(t, err)
 		assert.Empty(t, page.Rows, "a literal %-search must not act as a wildcard dump")
 	})
@@ -538,7 +538,7 @@ func (s *Suite) testUsers(t *testing.T) {
 			require.NoError(t, result.err)
 			got = append(got, result.attempt)
 		}
-		sort.Slice(got, func(i, j int) bool { return got[i] < got[j] })
+		slices.Sort(got)
 		want := make([]int64, attemptCount)
 		for i := range want {
 			want[i] = int64(i + 1)
@@ -967,7 +967,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		err := st.Users().Delete(ctx, dead.ID)
 		require.NoError(t, err)
 
-		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 100}})
+		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 100})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.Equal(t, "alive-all-user", page.Rows[0].Username)
@@ -983,8 +983,8 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := "searchdel"
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 100},
+			Query: &q,
+			Limit: 100,
 		})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
@@ -1013,8 +1013,8 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := ""
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 100},
+			Query: &q,
+			Limit: 100,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 2)
@@ -1022,7 +1022,7 @@ func (s *Suite) testUsers(t *testing.T) {
 
 	t.Run("list all pagination", func(t *testing.T) {
 		st := s.NewStore(t)
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if i > 0 {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -1030,7 +1030,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		}
 
 		// First page: limit 2.
-		page1, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 2}})
+		page1, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 2})
 		require.NoError(t, err)
 		assert.Len(t, page1.Rows, 2)
 		assert.True(t, page1.HasMore())
@@ -1038,7 +1038,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		// Second page using cursor from last item.
 		last := page1.Rows[len(page1.Rows)-1]
 		cursor := store.EncodeCursor(last.CreatedAt, last.ID)
-		page2, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Cursor: cursor, Limit: 2}})
+		page2, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Cursor: cursor, Limit: 2})
 		require.NoError(t, err)
 		assert.Len(t, page2.Rows, 2)
 	})
@@ -1052,21 +1052,21 @@ func (s *Suite) testUsers(t *testing.T) {
 		// Limit == total: the limit+1 probe proves no further page exists, so
 		// HasMore must be false and no cursor is handed out (the old
 		// len(rows)==limit heuristic would have claimed more).
-		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 3}})
+		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 3})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 3)
 		assert.False(t, page.HasMore())
 		assert.Empty(t, page.NextCursor)
 
 		// Limit < total: a further page exists and the store encodes its cursor.
-		page, err = st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Limit: 2}})
+		page, err = st.Users().ListAll(ctx, store.ListAllUsersParams{Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 2)
 		assert.True(t, page.HasMore())
 		require.NotEmpty(t, page.NextCursor)
 
 		// Following the store-produced cursor drains the remaining row.
-		page, err = st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Cursor: page.NextCursor, Limit: 2}})
+		page, err = st.Users().ListAll(ctx, store.ListAllUsersParams{Cursor: page.NextCursor, Limit: 2})
 		require.NoError(t, err)
 		require.Len(t, page.Rows, 1)
 		assert.False(t, page.HasMore())
@@ -1079,7 +1079,7 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		// Use a cursor far in the past to get no results.
 		cursor := store.EncodeCursor(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), "beyond")
-		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Cursor: cursor, Limit: 10}})
+		page, err := st.Users().ListAll(ctx, store.ListAllUsersParams{Cursor: cursor, Limit: 10})
 		require.NoError(t, err)
 		require.NotNil(t, page.Rows)
 		assert.Empty(t, page.Rows)
@@ -1096,7 +1096,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		require.NoError(t, st.TestHelper().SetCreatedAt(ctx, store.EntityUsers, tiedB.ID, tie))
 
 		seen := pageThroughByOne(t, func(cursor string) (store.Page[store.UserListItem], error) {
-			return st.Users().ListAll(ctx, store.ListAllUsersParams{PageParams: store.PageParams{Cursor: cursor, Limit: 1}})
+			return st.Users().ListAll(ctx, store.ListAllUsersParams{Cursor: cursor, Limit: 1})
 		})
 		assert.ElementsMatch(t, []string{older.ID, tiedA.ID, tiedB.ID}, seen,
 			"same-millisecond users must not be skipped across page boundaries")
@@ -1197,8 +1197,8 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := "searchable-user"
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 10},
+			Query: &q,
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 1)
@@ -1222,8 +1222,8 @@ func (s *Suite) testUsers(t *testing.T) {
 		SeedUser(t, st, "nilq-user2")
 
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      nil,
-			PageParams: store.PageParams{Limit: 100},
+			Query: nil,
+			Limit: 100,
 		})
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, len(page.Rows), 2)
@@ -1261,7 +1261,7 @@ func (s *Suite) testUsers(t *testing.T) {
 
 	t.Run("search with cursor and limit", func(t *testing.T) {
 		st := s.NewStore(t)
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if i > 0 {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -1271,8 +1271,8 @@ func (s *Suite) testUsers(t *testing.T) {
 		q := "pagesearch"
 		// First page.
 		page1, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 2},
+			Query: &q,
+			Limit: 2,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page1.Rows, 2)
@@ -1282,8 +1282,8 @@ func (s *Suite) testUsers(t *testing.T) {
 		last := page1.Rows[len(page1.Rows)-1]
 		cursor := store.EncodeCursor(last.CreatedAt, last.ID)
 		page2, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Cursor: cursor, Limit: 2},
+			Query:  &q,
+			Cursor: cursor, Limit: 2,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page2.Rows, 2)
@@ -1301,7 +1301,7 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := "srtie"
 		seen := pageThroughByOne(t, func(cursor string) (store.Page[store.UserListItem], error) {
-			return st.Users().Search(ctx, store.SearchUsersParams{Query: &q, PageParams: store.PageParams{Cursor: cursor, Limit: 1}})
+			return st.Users().Search(ctx, store.SearchUsersParams{Query: &q, Cursor: cursor, Limit: 1})
 		})
 		assert.ElementsMatch(t, []string{older.ID, tiedA.ID, tiedB.ID}, seen,
 			"same-millisecond search results must not be skipped across page boundaries")
@@ -1313,8 +1313,8 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := "mixedcasesearchuser"
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 10},
+			Query: &q,
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 1)
@@ -1328,8 +1328,8 @@ func (s *Suite) testUsers(t *testing.T) {
 		// "alice" is a prefix of "alice" but NOT "superalice".
 		q := "alice"
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 10},
+			Query: &q,
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		assert.Len(t, page.Rows, 1)
@@ -1392,7 +1392,7 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		// Create and immediately soft-delete users so the bucket table has
 		// entries but the hydrated result set is empty.
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			u := SeedUser(t, st, fmt.Sprintf("del-search-%d", i))
 			err := st.Users().Delete(ctx, u.ID)
 			require.NoError(t, err)
@@ -1400,8 +1400,8 @@ func (s *Suite) testUsers(t *testing.T) {
 
 		q := "del-search"
 		page, err := st.Users().Search(ctx, store.SearchUsersParams{
-			Query:      &q,
-			PageParams: store.PageParams{Limit: 10},
+			Query: &q,
+			Limit: 10,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, page.Rows)

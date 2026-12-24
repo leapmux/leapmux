@@ -39,13 +39,11 @@ func TestNewPTYMatchesSlaveUnderGCStackShrink(t *testing.T) {
 
 	var stop atomic.Bool
 	var gcs sync.WaitGroup
-	gcs.Add(1)
-	go func() {
-		defer gcs.Done()
+	gcs.Go(func() {
 		for !stop.Load() {
 			runtime.GC()
 		}
-	}()
+	})
 
 	var (
 		mu       sync.Mutex
@@ -54,9 +52,7 @@ func TestNewPTYMatchesSlaveUnderGCStackShrink(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	var workers sync.WaitGroup
 	for range 8 {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			for time.Now().Before(deadline) && !stop.Load() {
 				// Grow and unwind the stack so this goroutine is a shrink
 				// candidate while pty.New runs TIOCGPTN.
@@ -68,7 +64,7 @@ func TestNewPTYMatchesSlaveUnderGCStackShrink(t *testing.T) {
 					stop.Store(true)
 				}
 			}
-		}()
+		})
 	}
 	workers.Wait()
 	stop.Store(true)

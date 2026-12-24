@@ -18,6 +18,7 @@ linters:
     - gosec
     - bidichk
     - nolintlint
+    - modernize
     - testifylint
     # These find nothing today. Each one reports code that never works as written.
     - asasalint

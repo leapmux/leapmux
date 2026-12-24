@@ -250,7 +250,7 @@ func TestBroadcastTerminalEvent_DeduplicatesWithinPerTerminal(t *testing.T) {
 	mock := newTestWatcher("ch-1")
 
 	// Register the same channel 5 times for the same terminal.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 	}
 
@@ -265,7 +265,7 @@ func TestBroadcastAgentEvent_DeduplicatesWithinWatchers(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 	}
 
@@ -322,7 +322,7 @@ func TestWatchTerminal_IdempotentRegistration(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		m.terminals.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
 	}
 
@@ -340,7 +340,7 @@ func TestWatchAgent_IdempotentRegistration(t *testing.T) {
 	m := NewWatcherManager()
 	mock := newTestWatcher("ch-1")
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		m.agents.setWatches("ch-1", []watchEntry{{id: "agent-1"}}, mock)
 	}
 
@@ -782,14 +782,14 @@ func TestWatcher_ResubscribeDuringBroadcastDoesNotRaceSender(t *testing.T) {
 	resubscribed := make(chan struct{})
 	go func() {
 		defer close(resubscribed)
-		for i := 0; i < rounds; i++ {
+		for range rounds {
 			nextMock := newTestWatcher("ch-race")
 			mocks = append(mocks, nextMock)
 			m.agents.setWatches("ch-race", []watchEntry{{id: "agent-race"}}, nextMock)
 		}
 	}()
 
-	for i := 0; i < rounds; i++ {
+	for range rounds {
 		m.BroadcastAgentEvent("agent-race", event)
 	}
 	<-resubscribed
@@ -1096,7 +1096,7 @@ func TestReplaySink_StopsSendingOnceTheTransportDies(t *testing.T) {
 	retired := 0
 	sink := newReplaySink(w, 0, func() { retired++ }, nil)
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		sink.send(&leapmuxv1.WatchEventsResponse{
 			Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: testAgentEvent("agent-1")},
 		})
@@ -1148,7 +1148,7 @@ func TestReplaySink_KeepsGoingWhenOneMessageIsRejected(t *testing.T) {
 	retired := 0
 	sink := newReplaySink(w, 0, func() { retired++ }, nil)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		sink.send(&leapmuxv1.WatchEventsResponse{
 			Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: testAgentEvent("agent-1")},
 		})

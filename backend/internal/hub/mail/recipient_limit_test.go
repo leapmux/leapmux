@@ -53,7 +53,7 @@ func TestRecipientLimitCapsOneAddress(t *testing.T) {
 	sink := &recordingSink{}
 	s, _, _ := newLimiter(t, sink, 2, time.Hour)
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		require.NoError(t, s.Send(context.Background(), Message{To: "victim@example.com"}))
 	}
 	assert.Len(t, sink.sent, 2)
@@ -108,7 +108,7 @@ func TestRecipientLimitDisabledAtZero(t *testing.T) {
 	sink := &recordingSink{}
 	s, _, _ := newLimiter(t, sink, 0, time.Hour)
 
-	for i := 0; i < 25; i++ {
+	for range 25 {
 		require.NoError(t, s.Send(context.Background(), Message{To: "a@example.com"}))
 	}
 	assert.Len(t, sink.sent, 25, "a zero max disables the cap")
@@ -129,7 +129,7 @@ func TestRecipientLimitRefundsRefusedSends(t *testing.T) {
 	sink := &recordingSink{err: relayErr}
 	s, _, _ := newLimiter(t, sink, 1, time.Hour)
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		assert.ErrorIs(t, s.Send(context.Background(), Message{To: "a@example.com"}), relayErr)
 	}
 

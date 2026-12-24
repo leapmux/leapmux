@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"time"
 
@@ -64,9 +65,7 @@ func (a *Agent) beginPiCommandObserved(method string, payload map[string]any, ob
 
 func (a *Agent) beginPiCommandWithID(id, method string, payload map[string]any, observe func(json.RawMessage)) (func(time.Duration) (json.RawMessage, error), error) {
 	envelope := make(map[string]any, len(payload)+2)
-	for k, v := range payload {
-		envelope[k] = v
-	}
+	maps.Copy(envelope, payload)
 	envelope["id"] = id
 	envelope["type"] = method
 

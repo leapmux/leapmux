@@ -24,7 +24,7 @@ func (s *Suite) testWorkerTabPublications(t *testing.T) {
 	key := store.WorkerTabPublicationKey{UserID: userid.MustNew(owner.ID), WorkerID: worker.ID, TabID: "tab"}
 	_, err := st.WorkerTabPublications().Get(t.Context(), key)
 	require.ErrorIs(t, err, store.ErrNotFound)
-	input := store.InsertWorkerTabPublicationParams{WorkerTabPublicationKey: key, WorkerTabPublication: store.WorkerTabPublication{RequestHash: bytes.Repeat([]byte{1}, 32), ResponsePayload: []byte("published")}}
+	input := store.InsertWorkerTabPublicationParams{WorkerTabPublicationKey: key, RequestHash: bytes.Repeat([]byte{1}, 32), ResponsePayload: []byte("published")}
 	require.NoError(t, st.WorkerTabPublications().Insert(t.Context(), input))
 	got, err := st.WorkerTabPublications().Get(t.Context(), key)
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func (s *Suite) testRetiredWorkerTabPublications(t *testing.T) {
 		key := store.WorkerTabPublicationKey{UserID: userID, WorkerID: workerID, TabID: tabID}
 		require.NoError(t, st.WorkerTabPublications().Insert(t.Context(), store.InsertWorkerTabPublicationParams{
 			WorkerTabPublicationKey: key,
-			WorkerTabPublication:    store.WorkerTabPublication{RequestHash: bytes.Repeat([]byte{1}, 32), ResponsePayload: []byte("published")},
+			RequestHash:             bytes.Repeat([]byte{1}, 32), ResponsePayload: []byte("published"),
 		}))
 		return key
 	}

@@ -491,7 +491,7 @@ func TestPendingCreationCancelStoresTheHeadPin(t *testing.T) {
 	moved := strings.TrimSpace(run(t, worktree.WorkingDir, "git", "rev-parse", "HEAD"))
 
 	outcome := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
-		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: proto.String(reviewed),
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: new(reviewed),
 	})
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, outcome.GetWorktreeRemoval())
@@ -505,7 +505,7 @@ func TestPendingCreationCancelStoresTheHeadPin(t *testing.T) {
 
 	repeated := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
-		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: proto.String(moved), CloseId: "another-pin",
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: new(moved), CloseId: "another-pin",
 	}, repeated)
 	require.Len(t, repeated.rejections(), 1, "a close with another pin is a different close")
 	assert.Equal(t, codeFailedPrecondition, repeated.rejections()[0].code)
@@ -516,7 +516,7 @@ func TestPendingCreationCancelStoresTheHeadPin(t *testing.T) {
 	require.Len(t, unpinned.rejections(), 1, "a close without the pin is a different close")
 	assert.Equal(t, codeFailedPrecondition, unpinned.rejections()[0].code)
 	replayed := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
-		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: proto.String(reviewed),
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: new(reviewed),
 	})
 	assert.True(t, proto.Equal(outcome, replayed), "the same close replays its recorded outcome")
 

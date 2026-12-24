@@ -442,7 +442,7 @@ func TestElevationAdmittedAtBeginSurvivesFinish(t *testing.T) {
 		Elevation:  auth.Elevation{ExpiresAt: provenAt.Add(auth.ElevationWindow)},
 	}
 	at := func(now time.Time) *UserService {
-		return &UserService{store: st, clockSeam: clockSeam{Now: func() time.Time { return now }}}
+		return &UserService{store: st, Now: func() time.Time { return now }}
 	}
 
 	_, err = at(beginAt).stepUpMutationAuth(ctx, entryStepUp(info), user)

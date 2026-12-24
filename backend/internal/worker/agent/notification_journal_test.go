@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,9 +116,7 @@ func TestNotificationJournalRejectsInvalidShapeAndNoncanonicalBase64(t *testing.
 	for _, field := range []string{"idempotency_key", "fingerprint_base64"} {
 		for _, missing := range []bool{false, true} {
 			fields := make(map[string]any, len(valid))
-			for key, value := range valid {
-				fields[key] = value
-			}
+			maps.Copy(fields, valid)
 			if missing {
 				delete(fields, field)
 			} else {
@@ -131,9 +130,7 @@ func TestNotificationJournalRejectsInvalidShapeAndNoncanonicalBase64(t *testing.
 	}
 	for _, value := range []string{"Zg", "Zh==", "Zg==\n", "-w==", "%%%", "2hK3PDm2lhcttmK/np3H+syQEyXO+JRyrcHjzkhRMaJ="} {
 		fields := make(map[string]any, len(valid))
-		for key, prior := range valid {
-			fields[key] = prior
-		}
+		maps.Copy(fields, valid)
 		fields["fingerprint_base64"] = value
 		raw, err := json.Marshal([]any{fields})
 		require.NoError(t, err)

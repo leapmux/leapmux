@@ -299,8 +299,8 @@ func (a *Agent) applyRunEventLocked(ctx context.Context, run *openCodeRun, event
 	return run.persistNativeRecord(agent.MessageContent{Original: event.Raw, AgentSessionID: run.id, IdempotencyKey: "event:" + event.ID})
 }
 func nativeMessageIDForEvent(eventID string) string {
-	if strings.HasPrefix(eventID, "evt_") {
-		return "msg_" + strings.TrimPrefix(eventID, "evt_")
+	if after, ok := strings.CutPrefix(eventID, "evt_"); ok {
+		return "msg_" + after
 	}
 	return eventID
 }

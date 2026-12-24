@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -15,7 +16,6 @@ import (
 	"github.com/go-json-experiment/json/jsontext"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
@@ -338,7 +338,7 @@ func (p *Page) commitPointerHitRegions(ctx context.Context) error {
 	defer resume()
 	_, err = p.capture(ctx, &cdppage.CaptureScreenshotParams{
 		Format:  cdppage.CaptureScreenshotFormatJpeg,
-		Quality: ptrconv.Ptr(int64(1)),
+		Quality: new(int64(1)),
 		Clip:    &cdppage.Viewport{X: 0, Y: 0, Width: 1, Height: 1, Scale: 1},
 	})
 	return err
@@ -347,8 +347,8 @@ func (p *Page) commitPointerHitRegions(ctx context.Context) error {
 func (p *Page) syncFrameCompositor(ctx context.Context, sessionID string) error {
 	return p.callOn(ctx, sessionID, runtime.CommandEvaluate, &runtime.EvaluateParams{
 		Expression:    compositorSyncExpr,
-		ReturnByValue: ptrconv.Ptr(true),
-		AwaitPromise:  ptrconv.Ptr(true),
+		ReturnByValue: new(true),
+		AwaitPromise:  new(true),
 	}, nil)
 }
 
@@ -628,8 +628,7 @@ func (e *element) actionablePoint(ctx context.Context) (point, []iframePlacement
 // reason; err is for a failure that a retry cannot fix.
 func (e *element) checkActionable(ctx context.Context) (point, []iframePlacement, string, error) {
 	if err := e.scrollIntoView(ctx); err != nil {
-		var action *ActionError
-		if errors.As(err, &action) {
+		if _, ok := errors.AsType[*ActionError](err); ok {
 			return point{}, nil, "it is not rendered", nil
 		}
 		return point{}, nil, "", err
@@ -681,8 +680,7 @@ func (e *element) pointerObstruction(ctx context.Context, at point) (string, err
 }
 
 func (e *element) pointerObstructionWithPlacements(ctx context.Context, at point, placements []iframePlacement) (string, error) {
-	for i := len(placements) - 1; i >= 0; i-- {
-		placement := placements[i]
+	for _, placement := range slices.Backward(placements) {
 		hit, err := e.p.nodeAtViewportPoint(ctx, placement.parentSession, int64(math.Round(at.x)), int64(math.Round(at.y)))
 		if err != nil {
 			if hitOutsidePage(err) {
@@ -773,7 +771,7 @@ func (p *Page) nodeAtViewportPoint(ctx context.Context, sessionID string, x, y i
 		y += viewport.PageY
 	}
 	err := p.callOn(ctx, sessionID, cdpdom.CommandGetNodeForLocation, &cdpdom.GetNodeForLocationParams{
-		X: x, Y: y, IncludeUserAgentShadowDOM: ptrconv.Ptr(true),
+		X: x, Y: y, IncludeUserAgentShadowDOM: new(true),
 	}, &hit)
 	return hit, err
 }

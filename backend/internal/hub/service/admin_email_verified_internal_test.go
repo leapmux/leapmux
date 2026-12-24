@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
@@ -29,25 +28,25 @@ func TestResolveEmailVerified(t *testing.T) {
 	}{
 		"a new address lowers a raised flag": {
 			user:      store.User{Email: "old@example.com", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("new@example.com")},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("new@example.com")},
 			wantValue: false,
 			wantWrite: true,
 		},
 		"a new address on an already-unverified account writes nothing": {
 			user:      store.User{Email: "old@example.com", EmailVerified: false},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("new@example.com")},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("new@example.com")},
 			wantValue: false,
 			wantWrite: false,
 		},
 		"a first address lowers a raised flag": {
 			user:      store.User{Email: "", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("first@example.com")},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("first@example.com")},
 			wantValue: false,
 			wantWrite: true,
 		},
 		"an explicit verification in the same request wins": {
 			user:      store.User{Email: "old@example.com", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("new@example.com"), EmailVerified: proto.Bool(true)},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("new@example.com"), EmailVerified: new(true)},
 			wantValue: true,
 			wantWrite: true,
 		},
@@ -60,31 +59,31 @@ func TestResolveEmailVerified(t *testing.T) {
 		// auth.EmailVerificationFacts.Satisfied.
 		"an administrator loses the flag across an address change too": {
 			user:      store.User{Email: "old@example.com", EmailVerified: true, IsAdmin: true},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("new@example.com")},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("new@example.com")},
 			wantValue: false,
 			wantWrite: true,
 		},
 		"clearing the address keeps the flag": {
 			user:      store.User{Email: "old@example.com", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("")},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("")},
 			wantValue: true,
 			wantWrite: false,
 		},
 		"a case-only rewrite is the same address": {
 			user:      store.User{Email: "same@example.com", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{Email: proto.String("SAME@Example.com")},
+			msg:       &leapmuxv1.UpdateUserRequest{Email: new("SAME@Example.com")},
 			wantValue: true,
 			wantWrite: false,
 		},
 		"an explicit lowering with no address change still writes": {
 			user:      store.User{Email: "same@example.com", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{EmailVerified: proto.Bool(false)},
+			msg:       &leapmuxv1.UpdateUserRequest{EmailVerified: new(false)},
 			wantValue: false,
 			wantWrite: true,
 		},
 		"a request that touches neither writes nothing": {
 			user:      store.User{Email: "same@example.com", EmailVerified: true},
-			msg:       &leapmuxv1.UpdateUserRequest{DisplayName: proto.String("New Name")},
+			msg:       &leapmuxv1.UpdateUserRequest{DisplayName: new("New Name")},
 			wantValue: true,
 			wantWrite: false,
 		},
@@ -93,7 +92,7 @@ func TestResolveEmailVerified(t *testing.T) {
 		// explicit request must still reach the verb.
 		"an explicit raise on an unverified account writes": {
 			user:      store.User{Email: "same@example.com", EmailVerified: false},
-			msg:       &leapmuxv1.UpdateUserRequest{EmailVerified: proto.Bool(true)},
+			msg:       &leapmuxv1.UpdateUserRequest{EmailVerified: new(true)},
 			wantValue: true,
 			wantWrite: true,
 		},

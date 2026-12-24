@@ -109,9 +109,7 @@ func mergeRuntimeArguments(saved, overrides []string) ([]string, error) {
 				parsed[key] = append(parsed[key], source[index])
 			}
 		}
-		for key, values := range parsed {
-			groups[key] = values
-		}
+		maps.Copy(groups, parsed)
 	}
 	keys := make([]string, 0, len(groups))
 	for key := range groups {

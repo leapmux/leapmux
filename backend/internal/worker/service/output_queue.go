@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"maps"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
@@ -47,9 +48,7 @@ func (handler *OutputHandler) StopOutputRetries() bool {
 	alreadyStopped := handler.outputRetriesStopped
 	handler.outputRetriesStopped = true
 	queues := make(map[string]*agent.OutputQueue, len(handler.outputQueues))
-	for id, queue := range handler.outputQueues {
-		queues[id] = queue
-	}
+	maps.Copy(queues, handler.outputQueues)
 	handler.outputQueueMu.Unlock()
 	complete := true
 	for id, queue := range queues {

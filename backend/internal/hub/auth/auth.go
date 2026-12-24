@@ -440,8 +440,7 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 		return nil
 	})
 	if err != nil {
-		var connectErr *connect.Error
-		if errors.As(err, &connectErr) {
+		if connectErr, ok := errors.AsType[*connect.Error](err); ok {
 			return zero, nil, connectErr
 		}
 		if errors.Is(err, store.ErrNotFound) {

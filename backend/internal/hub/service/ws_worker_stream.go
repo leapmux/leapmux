@@ -62,8 +62,7 @@ func (h *WorkerStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 }
 
 func closeWorkerStream(conn *websocket.Conn, err error) {
-	var refusal *workerStreamRefusal
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*workerStreamRefusal](err); ok {
 		_ = conn.Close(refusal.status, refusal.reason)
 	} else {
 		_ = conn.Close(websocket.StatusNormalClosure, "")

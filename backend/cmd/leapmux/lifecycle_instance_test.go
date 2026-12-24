@@ -102,8 +102,7 @@ func TestStopServesEveryEvidenceOfAnInstance(t *testing.T) {
 		// The holder answers no stop request, so the stop fails, but not because the directory holds nothing.
 		err := runMode(t, "worker", "stop", "--timeout", "300ms", "--data-dir", root)
 		require.Error(t, err)
-		var cliErr *cli.Error
-		if errors.As(err, &cliErr) {
+		if cliErr, ok := errors.AsType[*cli.Error](err); ok {
 			assert.NotEqual(t, cli.CodeNotFound, cliErr.Code, err.Error())
 		}
 	})

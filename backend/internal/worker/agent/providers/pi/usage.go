@@ -224,8 +224,8 @@ func piSessionStatsTimeout(base time.Duration) time.Duration {
 	return base
 }
 
-func (s piUsageSnapshot) sessionInfo() map[string]interface{} {
-	info := map[string]interface{}{}
+func (s piUsageSnapshot) sessionInfo() map[string]any {
+	info := map[string]any{}
 	if s.HasTotalCost {
 		info[contracts.SessionInfoKeyTotalCostUsd] = s.TotalCostUsd
 	}

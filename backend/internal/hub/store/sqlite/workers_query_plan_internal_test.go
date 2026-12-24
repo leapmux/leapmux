@@ -47,7 +47,7 @@ func TestWorkerAdminStateQueriesUseSelectiveOrderedIndexes(t *testing.T) {
 				connection := *st.conn
 				connection.q = gendb.New(recorder)
 				workers := &workerStore{conn: &connection}
-				params := store.ListWorkersAdminParams{Status: state.status, PageParams: store.PageParams{Limit: 50}}
+				params := store.ListWorkersAdminParams{Status: state.status, Limit: 50}
 				index := "idx_workers_" + state.index
 				if ownerFiltered {
 					params.UserID = &owner.ID

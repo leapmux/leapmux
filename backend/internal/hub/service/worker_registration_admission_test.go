@@ -33,7 +33,7 @@ func TestRegisterRefusesADeletedRegistrationKeyCreator(t *testing.T) {
 	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 	ownerID := owner.String()
 	page, err := env.store.Workers().ListAdmin(ctx, store.ListWorkersAdminParams{
-		UserID: &ownerID, PageParams: store.PageParams{Limit: 10},
+		UserID: &ownerID, Limit: 10,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, page.Rows)
@@ -80,7 +80,7 @@ func TestRegisterRefusesAConsumedKeyWithAnotherCreator(t *testing.T) {
 			require.Error(t, err)
 			assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 			page, err := env.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
-				RegisteredBy: owner, PageParams: store.PageParams{Limit: 10},
+				RegisteredBy: owner, Limit: 10,
 			})
 			require.NoError(t, err)
 			assert.Empty(t, page.Rows)

@@ -226,7 +226,7 @@ func TestChannelFor_SingleFlightsConcurrentOpens(t *testing.T) {
 	const callers = 8
 	var wg sync.WaitGroup
 	errs := make([]error, callers)
-	for i := 0; i < callers; i++ {
+	for i := range callers {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()

@@ -355,12 +355,12 @@ func (t *modeTracker) dispatchOSC() {
 	if len(body) == 0 {
 		return
 	}
-	semi := bytes.IndexByte(body, ';')
-	if semi < 0 {
+	before, after, ok := bytes.Cut(body, []byte{';'})
+	if !ok {
 		return
 	}
-	ps := string(body[:semi])
-	rest := body[semi+1:]
+	ps := string(before)
+	rest := after
 
 	switch ps {
 	case "0", "2":
@@ -445,18 +445,18 @@ func (t *modeTracker) dispatchOSC777(rest []byte) {
 }
 
 func (t *modeTracker) dispatchOSC99(rest []byte) {
-	semi := bytes.IndexByte(rest, ';')
-	if semi < 0 {
+	before, after, ok := bytes.Cut(rest, []byte{';'})
+	if !ok {
 		return
 	}
-	meta := rest[:semi]
-	payload := rest[semi+1:]
+	meta := before
+	payload := after
 
 	id := ""
 	done := true
 	part := "title"
 	encoded := false
-	for _, field := range bytes.Split(meta, []byte(":")) {
+	for field := range bytes.SplitSeq(meta, []byte(":")) {
 		kv := bytes.SplitN(field, []byte("="), 2)
 		if len(kv) != 2 {
 			continue

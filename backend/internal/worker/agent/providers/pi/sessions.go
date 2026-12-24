@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,8 +197,8 @@ func readPiSession(entry sessionstore.Entry, workingDir string) (agent.StoredSes
 // hyphens but no underscore while an id may contain either.
 func piSessionIDFromFileName(name string) string {
 	stem := strings.TrimSuffix(name, ".jsonl")
-	if i := strings.LastIndex(stem, "_"); i >= 0 {
-		return stem[i+1:]
+	if _, after, ok := strings.CutLast(stem, "_"); ok {
+		return after
 	}
 	return stem
 }
@@ -311,8 +312,7 @@ func findPiSessionByID(dir, sessionID string) (string, bool) {
 		return "", false
 	}
 	// Pass 1: zero-I/O filename match (newest-first by timestamp prefix).
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
+	for _, entry := range slices.Backward(entries) {
 		if !isPiTranscript(entry) {
 			continue
 		}
@@ -321,8 +321,7 @@ func findPiSessionByID(dir, sessionID string) (string, bool) {
 		}
 	}
 	// Pass 2: header scan newest-first for files whose name does not embed the ID.
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
+	for _, entry := range slices.Backward(entries) {
 		if !isPiTranscript(entry) {
 			continue
 		}

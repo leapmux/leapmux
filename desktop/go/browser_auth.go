@@ -302,8 +302,7 @@ func (a *App) awaitBrowserAuth(c *browserAuthCeremony) browserAuthOutcome {
 // without a code: the OAuth message the redirect carried, in the one format
 // the result event uses.
 func browserAuthCallbackFailure(err error) string {
-	var refusal *loopbackauth.CallbackError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*loopbackauth.CallbackError](err); ok {
 		return refusal.Message()
 	}
 	return err.Error()

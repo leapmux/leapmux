@@ -22,8 +22,8 @@ func TestCodexInterruptAnswersAnOutstandingElicitation(t *testing.T) {
 	sink := &agenttest.ControlSink{}
 	stdin := &agenttest.Stdin{}
 	a := &Agent{
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent", Stdin: agenttest.NopStdin(stdin)})},
-		sink:           agent.NewProviderServices(sink),
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "agent", Stdin: agenttest.NopStdin(stdin)}),
+		sink:    agent.NewProviderServices(sink),
 	}
 	a.PublishControlRequest(a.sink, providerkit.ControlRequestPublication{
 		Content:      []byte(`{"jsonrpc":"2.0","id":7,"method":"` + contracts.MCPElicitationMethodCodex + `"}`),

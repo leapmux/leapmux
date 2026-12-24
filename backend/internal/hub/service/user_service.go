@@ -819,8 +819,7 @@ func (s *UserService) mutateUserPrefs(
 		return nil
 	})
 	if err != nil {
-		var invalid *settings.InvalidError
-		if errors.As(err, &invalid) {
+		if invalid, ok := errors.AsType[*settings.InvalidError](err); ok {
 			return nil, wrappedConnectError(connect.CodeInvalidArgument, invalid)
 		}
 		// Stored corruption, not caller input: say so rather than blaming

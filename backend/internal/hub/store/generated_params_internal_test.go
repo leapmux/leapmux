@@ -107,8 +107,7 @@ func TestGeneratedInterfaceParamsAreAllowlisted(t *testing.T) {
 			if !ok {
 				continue
 			}
-			for i := 0; i < st.NumFields(); i++ {
-				field := st.Field(i)
+			for field := range st.Fields() {
 				if !isEmptyInterface(field.Type()) {
 					continue
 				}
@@ -356,9 +355,9 @@ func literalField(info *types.Info, st *types.Struct, i int, elt ast.Expr) (*typ
 		}
 		// Fallback if the type checker recorded no object for the key:
 		// match the field by name.
-		for j := 0; j < st.NumFields(); j++ {
-			if st.Field(j).Name() == key.Name {
-				return st.Field(j), kv.Value
+		for field := range st.Fields() {
+			if field.Name() == key.Name {
+				return field, kv.Value
 			}
 		}
 		return nil, nil

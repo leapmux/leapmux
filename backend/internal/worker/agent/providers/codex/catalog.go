@@ -118,8 +118,7 @@ func (a *Agent) queryAvailableModels(timeout time.Duration) []*agent.ModelInfo {
 		raw := m.SupportedReasoningEfforts
 		efforts := make([]*agent.EffortInfo, 0, len(raw)+1)
 		efforts = append(efforts, codexAutoEffort())
-		for i := len(raw) - 1; i >= 0; i-- {
-			e := raw[i]
+		for _, e := range slices.Backward(raw) {
 			efforts = append(efforts, &agent.EffortInfo{
 				Id:          e.ReasoningEffort,
 				Name:        providerkit.EffortLabel(e.ReasoningEffort),
@@ -345,7 +344,7 @@ const (
 // cwd, turns the auto-review feature off. config/read reports a feature only when
 // the user set it, so an absent key reads as on, which is the Codex default.
 func (a *Agent) queryGuardianApprovalDisabled(cwd string, timeout time.Duration) bool {
-	paramsJSON, err := json.Marshal(map[string]interface{}{"cwd": cwd})
+	paramsJSON, err := json.Marshal(map[string]any{"cwd": cwd})
 	if err != nil {
 		slog.Warn("codex marshal config/read params", "agent_id", a.AgentID(), "error", err)
 		return false

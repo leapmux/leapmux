@@ -207,8 +207,7 @@ func isWorkerUnreachable(err error) bool {
 	if err == nil {
 		return false
 	}
-	var coded *codedRPCError
-	if errors.As(err, &coded) {
+	if coded, ok := errors.AsType[*codedRPCError](err); ok {
 		return coded.Code == stageChannelOpenFailed && classifyConnectCode(coded.Cause)
 	}
 	return classifyConnectCode(err)

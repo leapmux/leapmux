@@ -63,12 +63,10 @@ func TestFailedProcessStartCompletesItsLifecycle(t *testing.T) {
 				defer close(finished)
 				var calls sync.WaitGroup
 				for range 8 {
-					calls.Add(1)
-					go func() {
-						defer calls.Done()
+					calls.Go(func() {
 						process.Stop()
 						assert.Error(t, process.Wait())
-					}()
+					})
 				}
 				calls.Wait()
 			}()

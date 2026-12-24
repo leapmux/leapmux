@@ -194,13 +194,13 @@ func (m historyMessage) text() string {
 	if json.Unmarshal(m.Content, &parts) != nil {
 		return ""
 	}
-	joined := ""
+	var joined strings.Builder
 	for _, part := range parts {
 		if part.Type == "text" {
-			joined += part.Text
+			joined.WriteString(part.Text)
 		}
 	}
-	return joined
+	return joined.String()
 }
 
 // reasoningText returns the reasoning of the message. Hermes stores the same

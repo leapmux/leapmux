@@ -231,14 +231,12 @@ func TestSectionService_ListSections_BackfillsMissingDefaultsConcurrently(t *tes
 	results := make(chan callResult, callers)
 	var wg sync.WaitGroup
 	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			resp, callErr := env.client.ListSections(authedReq(ctx,
 				&leapmuxv1.ListSectionsRequest{}, bareToken))
 			results <- callResult{resp: resp, err: callErr}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

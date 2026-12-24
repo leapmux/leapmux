@@ -621,7 +621,7 @@ func readRecordedFlagSettings(t *testing.T, path string) []map[string]any {
 	}
 	require.NoError(t, err)
 	var out []map[string]any
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		if line == "" {
 			continue
 		}
@@ -1881,7 +1881,7 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 	}
 
 	// Track current settings state.
-	state := map[string]interface{}{
+	state := map[string]any{
 		"model":                 "opus[1m]",
 		"effort":                "high",
 		"mode":                  contracts.ClaudeModeDefault,
@@ -1953,10 +1953,10 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			Type      string `json:"type"`
 			RequestID string `json:"request_id"`
 			Request   struct {
-				Subtype  string                 `json:"subtype"`
-				Mode     string                 `json:"mode"`
-				Detail   string                 `json:"detail"`
-				Settings map[string]interface{} `json:"settings"`
+				Subtype  string         `json:"subtype"`
+				Mode     string         `json:"mode"`
+				Detail   string         `json:"detail"`
+				Settings map[string]any `json:"settings"`
 				// RawMessage keeps an explicit null apart from an absent field.
 				MaxThinkingTokens json.RawMessage `json:"max_thinking_tokens"`
 			} `json:"request"`
@@ -1966,13 +1966,13 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			continue
 		}
 
-		var responseBody interface{}
+		var responseBody any
 		switch msg.Request.Subtype {
 		case "initialize":
 			if models := os.Getenv("GO_HELPER_MODELS"); models != "" {
-				responseBody = map[string]interface{}{"models": json.RawMessage(models)}
+				responseBody = map[string]any{"models": json.RawMessage(models)}
 			} else {
-				responseBody = map[string]interface{}{}
+				responseBody = map[string]any{}
 			}
 		case "set_permission_mode":
 			if os.Getenv("GO_HELPER_NO_ACK_PERMISSION_MODE") == "1" {
@@ -1983,9 +1983,9 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			}
 			if os.Getenv("GO_HELPER_ERROR_PERMISSION_MODE") == "1" {
 				// Simulate the CLI REJECTING the mode (a genuine, non-timeout error).
-				errResp, _ := json.Marshal(map[string]interface{}{
+				errResp, _ := json.Marshal(map[string]any{
 					"type": "control_response",
-					"response": map[string]interface{}{
+					"response": map[string]any{
 						"subtype":    "error",
 						"request_id": msg.RequestID,
 						"error":      "permission mode rejected",
@@ -1999,12 +1999,12 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 				mode = contracts.ClaudeModeDefault
 			}
 			state["mode"] = mode
-			responseBody = map[string]interface{}{"mode": mode}
+			responseBody = map[string]any{"mode": mode}
 		case "apply_flag_settings":
 			if os.Getenv("GO_HELPER_ERROR_APPLY_FLAG_SETTINGS") == "1" {
-				errResp, _ := json.Marshal(map[string]interface{}{
+				errResp, _ := json.Marshal(map[string]any{
 					"type": "control_response",
-					"response": map[string]interface{}{
+					"response": map[string]any{
 						"subtype":    "error",
 						"request_id": msg.RequestID,
 						"error":      "apply_flag_settings rejected",
@@ -2033,12 +2033,12 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 					state[k] = v
 				}
 			}
-			responseBody = map[string]interface{}{}
+			responseBody = map[string]any{}
 		case "set_max_thinking_tokens":
 			if os.Getenv("GO_HELPER_ERROR_MAX_THINKING_TOKENS") == "1" {
-				errResp, _ := json.Marshal(map[string]interface{}{
+				errResp, _ := json.Marshal(map[string]any{
 					"type": "control_response",
-					"response": map[string]interface{}{
+					"response": map[string]any{
 						"subtype":    "error",
 						"request_id": msg.RequestID,
 						"error":      "set_max_thinking_tokens rejected",
@@ -2061,15 +2061,15 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			default:
 				sessionThinking = "enabled"
 			}
-			responseBody = map[string]interface{}{}
+			responseBody = map[string]any{}
 		case "get_context_usage":
 			// GO_HELPER_CONTEXT_USAGE names the file that holds the reply, so a test can change the reply while the
 			// process runs. Without the file, refuse the request as a CLI that does not support it.
 			reply, readErr := os.ReadFile(os.Getenv("GO_HELPER_CONTEXT_USAGE"))
 			if readErr != nil || msg.Request.Detail != "summary" {
-				errResp, _ := json.Marshal(map[string]interface{}{
+				errResp, _ := json.Marshal(map[string]any{
 					"type": "control_response",
-					"response": map[string]interface{}{
+					"response": map[string]any{
 						"subtype":    "error",
 						"request_id": msg.RequestID,
 						"error":      "Unsupported control request subtype: get_context_usage",
@@ -2085,8 +2085,8 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 				break
 			}
 			if os.Getenv("GO_HELPER_PARTIAL_GET_SETTINGS") == "1" {
-				responseBody = map[string]interface{}{
-					"applied": map[string]interface{}{"model": "opus[1m]", "effort": "high"},
+				responseBody = map[string]any{
+					"applied": map[string]any{"model": "opus[1m]", "effort": "high"},
 				}
 				break
 			}
@@ -2097,7 +2097,7 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			// does NOT re-inject its compiled-in default. Omitting the key reproduces
 			// that, so tests that clear a flag exercise the absent-field decode path in
 			// refreshSettingsFromAgent (a nil *bool) rather than a fabricated default.
-			effective := map[string]interface{}{}
+			effective := map[string]any{}
 			if v, ok := state["outputStyle"]; ok && v != nil {
 				effective["outputStyle"] = v
 			}
@@ -2129,7 +2129,7 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			// apply_flag_settings {effortLevel:null} then reports the model's default
 			// (medium), also after a model switch.
 			effort := "high"
-			for _, pair := range strings.Split(os.Getenv("GO_HELPER_MODEL_DEFAULT_EFFORT"), ",") {
+			for pair := range strings.SplitSeq(os.Getenv("GO_HELPER_MODEL_DEFAULT_EFFORT"), ",") {
 				if name, level, ok := strings.Cut(pair, "="); ok && name == model {
 					effort = level
 				}
@@ -2143,7 +2143,7 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 				effort = agent.EffortHigh
 			}
 
-			applied := map[string]interface{}{
+			applied := map[string]any{
 				"model":  model,
 				"effort": effort,
 			}
@@ -2152,21 +2152,21 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			if ultracode, ok := state["ultracode"].(bool); ok {
 				applied["ultracode"] = ultracode
 			}
-			responseBody = map[string]interface{}{
+			responseBody = map[string]any{
 				"effective": effective,
 				"applied":   applied,
-				"sources":   []interface{}{},
+				"sources":   []any{},
 			}
 		default:
-			responseBody = map[string]interface{}{}
+			responseBody = map[string]any{}
 		}
 
 		// Record BEFORE the response, so the record is complete by the time the
 		// agent that waits for this response returns to the test.
 		recordThinking()
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"type": "control_response",
-			"response": map[string]interface{}{
+			"response": map[string]any{
 				"subtype":    "success",
 				"request_id": msg.RequestID,
 				"response":   responseBody,

@@ -175,8 +175,6 @@ func runUsageCLI(t *testing.T, peer control.Peer, now time.Time, args ...string)
 	return cliOutcome{Stdout: stdout.String(), Stderr: stderr.String(), Code: code}
 }
 
-func float64Ptr(v float64) *float64 { return &v }
-
 func TestParseUsageRange(t *testing.T) {
 	t.Parallel()
 	ny, err := time.LoadLocation("America/New_York")
@@ -591,7 +589,7 @@ func TestUsageLimits_DeduplicatesAcrossWorkersAndSortsByRisk(t *testing.T) {
 							BucketKey:     "five_hour",
 							PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
 							Label:         "5-hour window",
-							Utilization:   float64Ptr(0.62),
+							Utilization:   new(0.62),
 							Status:        leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
 							ResetsAt:      "2026-04-15T15:00:00Z",
 							ObservedAt:    "2026-04-15T11:55:00Z",
@@ -616,7 +614,7 @@ func TestUsageLimits_DeduplicatesAcrossWorkersAndSortsByRisk(t *testing.T) {
 							AgentProvider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 							ModelId:        "claude-opus-4-6",
 							TokensPerMin:   18000,
-							ContextPercent: float64Ptr(64.5),
+							ContextPercent: new(64.5),
 							ContextTokens:  129_000,
 							ContextWindow:  200_000,
 							ActiveTurn:     true,
@@ -658,7 +656,7 @@ func TestUsageLimits_DeduplicatesAcrossWorkersAndSortsByRisk(t *testing.T) {
 							PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
 							Label:         "5-hour window",
 							// Fresher observation (11:59 > 11:55): must win without summing to 130%!
-							Utilization: float64Ptr(0.68),
+							Utilization: new(0.68),
 							Status:      leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
 							ResetsAt:    "2026-04-15T15:00:00Z",
 							ObservedAt:  "2026-04-15T11:59:00Z",
@@ -669,7 +667,7 @@ func TestUsageLimits_DeduplicatesAcrossWorkersAndSortsByRisk(t *testing.T) {
 							BucketKey:     "five_hour",
 							PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
 							Label:         "5-hour window",
-							Utilization:   float64Ptr(1.0),
+							Utilization:   new(1.0),
 							Status:        leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_EXCEEDED,
 							ResetsAt:      "2026-04-15T13:00:00Z",
 							ObservedAt:    "2026-04-15T11:59:00Z",
@@ -731,12 +729,12 @@ func TestUsageLimits_TablesShowTheWorkersAndTheContext(t *testing.T) {
 		onLimits: func(workerID string, _ *leapmuxv1.ListUsageQuotasRequest) (*leapmuxv1.ListUsageQuotasResponse, error) {
 			resp := &leapmuxv1.ListUsageQuotasResponse{Snapshots: []*leapmuxv1.UsageQuotaSnapshot{{
 				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, BucketKey: "five_hour", Label: "5-hour window",
-				PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW, Utilization: float64Ptr(0.42),
+				PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW, Utilization: new(0.42),
 				Status: leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED, ObservedAt: "2026-04-15T12:00:00Z",
 			}}}
 			if workerID == w1 {
 				resp.BurningTabs = []*leapmuxv1.UsageBurningTab{
-					{AgentId: fullTestID("agt-one-"), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, TokensPerMin: 900, ContextPercent: float64Ptr(45.52)},
+					{AgentId: fullTestID("agt-one-"), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, TokensPerMin: 900, ContextPercent: new(45.52)},
 					{AgentId: fullTestID("agt-two-"), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, TokensPerMin: 800},
 				}
 			}
@@ -789,7 +787,7 @@ func TestUsageLimits_RefreshFlagInvokesRefreshRPC(t *testing.T) {
 						BucketKey:     "five_hour",
 						PrimitiveKind: leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
 						Label:         "5-hour window",
-						Utilization:   float64Ptr(0.42),
+						Utilization:   new(0.42),
 						Status:        leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
 						ObservedAt:    "2026-04-15T12:00:00Z",
 					},

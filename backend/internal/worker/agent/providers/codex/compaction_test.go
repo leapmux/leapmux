@@ -132,7 +132,7 @@ func TestHandleCodexOutput_ContextCompactionCompletionPersistsBoundary(t *testin
 
 	completion := `{"method":"item/completed","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"compact-1"}}}`
 	handleCodexOutput(ag, providerkit.ParseLine([]byte(completion)))
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
 
 	// The native completion stays a notification boundary. The live start has no stored row.
 	assert.Equal(t, 0, sink.MessageCount(),
@@ -175,9 +175,9 @@ func TestHandleCodexOutput_AFailedCompactionPersistsAFailedEnd(t *testing.T) {
 		`{"method":"error","params":{"threadId":"main-thread","willRetry":false,"error":{"message":"failed"}}}`,
 		`{"method":"turn/completed","params":{"threadId":"main-thread","turn":{"id":"turn-1","status":"failed","error":{"message":"failed"}}}}`,
 	)
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": map[string]interface{}{}})
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
-	assert.Equal(t, []map[string]interface{}{{"type": "compaction_ended", "outcome": "failed"}}, sink.LeapMuxNotifications())
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": map[string]any{}})
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
+	assert.Equal(t, []map[string]any{{"type": "compaction_ended", "outcome": "failed"}}, sink.LeapMuxNotifications())
 	assert.True(t, sink.endedBeforeTurn)
 }
 
@@ -189,8 +189,8 @@ func TestHandleCodexOutput_AnInterruptedCompactionPersistsAnAbortedEnd(t *testin
 		`{"method":"item/started","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"compact-1"}}}`,
 		`{"method":"turn/completed","params":{"threadId":"main-thread","turn":{"id":"turn-1","status":"interrupted"}}}`,
 	)
-	assert.Equal(t, []map[string]interface{}{{"type": "compaction_ended", "outcome": "aborted"}}, sink.LeapMuxNotifications())
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.Equal(t, []map[string]any{{"type": "compaction_ended", "outcome": "aborted"}}, sink.LeapMuxNotifications())
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
 }
 
 func TestHandleCodexOutput_AChildCompactionPublishesAndEndsOnTheChildSink(t *testing.T) {
@@ -205,9 +205,9 @@ func TestHandleCodexOutput_AChildCompactionPublishesAndEndsOnTheChildSink(t *tes
 	feedCodexLines(a, `{"method":"item/started","params":{"threadId":"main-thread","turnId":"root-turn","item":{"type":"subAgentActivity","id":"spawn-1","kind":"started","agentThreadId":"child-1","agentPath":"/root/child"}}}`)
 	child := sink.Child("child-of-spawn-1")
 	require.NotNil(t, child)
-	assert.Contains(t, child.SessionInfos(), map[string]interface{}{"compaction": map[string]interface{}{}})
-	assert.Contains(t, child.SessionInfos(), map[string]interface{}{"compaction": nil})
-	assert.Equal(t, []map[string]interface{}{{"type": "compaction_ended", "outcome": "failed"}}, child.LeapMuxNotifications())
+	assert.Contains(t, child.SessionInfos(), map[string]any{"compaction": map[string]any{}})
+	assert.Contains(t, child.SessionInfos(), map[string]any{"compaction": nil})
+	assert.Equal(t, []map[string]any{{"type": "compaction_ended", "outcome": "failed"}}, child.LeapMuxNotifications())
 	assert.Empty(t, sink.LeapMuxNotifications())
 }
 
@@ -223,7 +223,7 @@ func TestHandleCodexOutput_ASuccessfulCompactionPersistsNoExtraEnd(t *testing.T)
 	assert.Empty(t, sink.LeapMuxNotifications())
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.Contains(t, string(sink.PersistedNotifications()[0].Content), `"method":"item/completed"`)
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
 }
 
 func TestCodexClearContext_EndsTheLiveCompactionOfTheRetiredThread(t *testing.T) {
@@ -233,8 +233,8 @@ func TestCodexClearContext_EndsTheLiveCompactionOfTheRetiredThread(t *testing.T)
 	feedCodexLines(a, `{"method":"item/started","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"compact-1"}}}`)
 	_, err := a.replaceMainThread(codexThreadResult{ID: "fresh-thread"})
 	require.NoError(t, err)
-	assert.Contains(t, sink.LeapMuxNotifications(), map[string]interface{}{"type": "compaction_ended", "outcome": "aborted"})
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.Contains(t, sink.LeapMuxNotifications(), map[string]any{"type": "compaction_ended", "outcome": "aborted"})
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
 }
 
 func TestCodexNewTurnEndsAnUnfinishedCompaction(t *testing.T) {
@@ -246,7 +246,7 @@ func TestCodexNewTurnEndsAnUnfinishedCompaction(t *testing.T) {
 		`{"method":"item/started","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"compact-1"}}}`,
 		`{"method":"turn/started","params":{"threadId":"main-thread","turn":{"id":"turn-2"}}}`,
 	)
-	assert.Equal(t, []map[string]interface{}{{"type": "compaction_ended", "outcome": "aborted"}}, sink.LeapMuxNotifications())
+	assert.Equal(t, []map[string]any{{"type": "compaction_ended", "outcome": "aborted"}}, sink.LeapMuxNotifications())
 }
 
 func TestCodexAnEarlierCompactionEndKeepsTheCurrentCompactionLive(t *testing.T) {
@@ -258,9 +258,9 @@ func TestCodexAnEarlierCompactionEndKeepsTheCurrentCompactionLive(t *testing.T) 
 		`{"method":"item/started","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"second"}}}`,
 		`{"method":"item/completed","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"first"}}}`,
 	)
-	assert.NotContains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.NotContains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
 	feedCodexLines(a, `{"method":"item/completed","params":{"threadId":"main-thread","turnId":"turn-1","item":{"type":"contextCompaction","id":"second"}}}`)
-	assert.Contains(t, sink.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.Contains(t, sink.SessionInfos(), map[string]any{"compaction": nil})
 }
 
 func TestCodexClearContextEndsTheChildCompactionBeforeItRetiresTheRoute(t *testing.T) {
@@ -275,8 +275,8 @@ func TestCodexClearContextEndsTheChildCompactionBeforeItRetiresTheRoute(t *testi
 	require.NotNil(t, child)
 	_, err := a.replaceMainThread(codexThreadResult{ID: "fresh-thread"})
 	require.NoError(t, err)
-	assert.Equal(t, []map[string]interface{}{{"type": "compaction_ended", "outcome": "aborted"}}, child.LeapMuxNotifications())
-	assert.Contains(t, child.SessionInfos(), map[string]interface{}{"compaction": nil})
+	assert.Equal(t, []map[string]any{{"type": "compaction_ended", "outcome": "aborted"}}, child.LeapMuxNotifications())
+	assert.Contains(t, child.SessionInfos(), map[string]any{"compaction": nil})
 }
 
 // blockingTurnFlagSink blocks inside SetTurnState until the test releases it,

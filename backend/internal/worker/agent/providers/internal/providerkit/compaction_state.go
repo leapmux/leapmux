@@ -26,7 +26,7 @@ func PersistCompactionEnded(sink LeapMuxNotificationServices, outcome Compaction
 		slog.Warn("unknown compaction end outcome", "outcome", outcome)
 		outcome = CompactionEndFailed
 	}
-	content := map[string]interface{}{
+	content := map[string]any{
 		contracts.NotificationFieldType: contracts.NotificationTypeCompactionEnded,
 	}
 	if outcome != CompactionEndCompleted {
@@ -40,19 +40,19 @@ func PersistCompactionEnded(sink LeapMuxNotificationServices, outcome Compaction
 
 // CompactionStateServices publishes live compaction state for one transcript.
 type CompactionStateServices interface {
-	BroadcastSessionInfo(map[string]interface{})
+	BroadcastSessionInfo(map[string]any)
 }
 
 // PublishCompaction reports a running compaction with its optional native trigger.
 func PublishCompaction(sink CompactionStateServices, trigger string) {
-	value := make(map[string]interface{})
+	value := make(map[string]any)
 	if trigger != "" {
 		value[contracts.CompactionFieldTrigger] = trigger
 	}
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyCompaction: value})
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyCompaction: value})
 }
 
 // EndCompaction withdraws the live compaction with an explicit null.
 func EndCompaction(sink CompactionStateServices) {
-	sink.BroadcastSessionInfo(map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyCompaction: nil})
 }

@@ -182,14 +182,12 @@ func applyManagedEnvironment(spec lifecycle.ServiceSpec, values map[string]strin
 	}
 	// The account database supplies identity values, independent of the
 	// invoking shell and any administrator who authorized installation.
-	for key, value := range map[string]string{
+	maps.Copy(values, map[string]string{
 		"HOME": account.HomeDir, "USER": account.Username, "LOGNAME": account.Username,
 		"USERNAME": account.Username, "UID": account.Uid, "EUID": account.Uid,
 		"USERPROFILE": account.HomeDir, "HOMEDRIVE": filepath.VolumeName(account.HomeDir),
 		"HOMEPATH": strings.TrimPrefix(account.HomeDir, filepath.VolumeName(account.HomeDir)),
-	} {
-		values[key] = value
-	}
+	})
 	prior := make(map[string]*string, len(values))
 	directory, err := os.Getwd()
 	if err != nil {

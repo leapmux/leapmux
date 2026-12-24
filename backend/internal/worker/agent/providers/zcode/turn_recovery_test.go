@@ -843,7 +843,7 @@ func TestZCodeRecoveryEvidence_MissingSnapshotFieldsCannotConfirmIdle(t *testing
 			a.Mu.Unlock()
 			var snap zcodeSessionReadSnapshot
 			require.NoError(t, json.Unmarshal([]byte(snapshot), &snap))
-			for observation := 0; observation < 2; observation++ {
+			for range 2 {
 				settled, err := a.applyZCodeRecoverySnapshot(owner, state, snap)
 				require.NoError(t, err)
 				assert.False(t, settled, "absent state is unknown, rather than evidence of inactivity")
@@ -864,7 +864,7 @@ func TestZCodeRecoveryEvidence_AStaleBoundaryCannotCompleteItsSuccessor(t *testi
 	a.Mu.Unlock()
 	var snap zcodeSessionReadSnapshot
 	require.NoError(t, json.Unmarshal([]byte(`{"runtime":{"stateRevision":100},"projection":{"currentTurnId":"previous","turnCount":1,"status":"idle"}}`), &snap))
-	for observation := 0; observation < 2; observation++ {
+	for range 2 {
 		settled, err := a.applyZCodeRecoverySnapshot(owner, state, snap)
 		require.NoError(t, err)
 		assert.False(t, settled, "the read must identify the successor, regardless of the boundary revision")

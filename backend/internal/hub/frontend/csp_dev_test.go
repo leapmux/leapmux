@@ -25,7 +25,7 @@ func TestDevPolicyCoversEveryShippedDirective(t *testing.T) {
 
 	named := func(policy string) map[string]string {
 		out := map[string]string{}
-		for _, d := range strings.Split(policy, "; ") {
+		for d := range strings.SplitSeq(policy, "; ") {
 			name, sources, _ := strings.Cut(strings.TrimSpace(d), " ")
 			out[name] = sources
 		}
@@ -40,7 +40,7 @@ func TestDevPolicyCoversEveryShippedDirective(t *testing.T) {
 		// The two directives the dev server must relax are the only ones
 		// allowed to differ, and each must be a SUPERSET of the shipped one.
 		if name == "connect-src" {
-			for _, source := range strings.Fields(sources) {
+			for source := range strings.FieldsSeq(sources) {
 				assert.Containsf(t, got, source,
 					"connect-src may add ws:/wss:, but must keep %q", source)
 			}

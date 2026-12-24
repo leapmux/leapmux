@@ -2,6 +2,7 @@ package muse
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -71,9 +72,7 @@ func withJudgeFrameFields(t *testing.T, frame []byte, fields map[string]any) []b
 	var decoded map[string]any
 	require.NoError(t, json.Unmarshal(frame, &decoded))
 	params := decoded["params"].(map[string]any)
-	for key, value := range fields {
-		params[key] = value
-	}
+	maps.Copy(params, fields)
 	raw, err := json.Marshal(decoded)
 	require.NoError(t, err)
 	return raw

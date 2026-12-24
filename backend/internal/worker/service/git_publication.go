@@ -90,7 +90,7 @@ func exactRefFields(ctx context.Context, dir, ref, format string, configArgs ...
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		if name, fields, ok := strings.Cut(line, "\t"); ok && name == ref {
 			return strings.TrimSuffix(fields, "\r"), nil
 		}
@@ -149,7 +149,7 @@ func originFetchRecordsPushTarget(ctx context.Context, dir string) bool {
 	if fetchURL == "" {
 		return false
 	}
-	for _, target := range strings.Split(strings.TrimSuffix(pushURLs, "\n"), "\n") {
+	for target := range strings.SplitSeq(strings.TrimSuffix(pushURLs, "\n"), "\n") {
 		if strings.TrimSuffix(target, "\r") != fetchURL {
 			return false
 		}

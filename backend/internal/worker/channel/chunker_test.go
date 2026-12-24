@@ -95,7 +95,7 @@ func TestReassemblerRefusesNewSequencePastTheLiveCap(t *testing.T) {
 
 	// Every LATER MORE chunk for the refused id is dropped without re-erroring
 	// -- the per-chunk sendError storm the tombstone exists to prevent.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		require.Equal(t, reassemblyDropPoisoned, r.accept(3, []byte("c"), true).action)
 	}
 
@@ -174,7 +174,7 @@ func TestReassemblerPoisonsOversizeMidSequenceThenDropsAndReaps(t *testing.T) {
 	assert.Empty(t, buf.Parts)
 
 	// Every later MORE chunk is dropped without re-accumulating a byte.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		require.Equal(t, reassemblyDropPoisoned, r.accept(1, []byte("ghi"), true).action)
 		assert.Zero(t, r.buffers[1].Total)
 	}

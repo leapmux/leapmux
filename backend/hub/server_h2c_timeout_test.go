@@ -119,8 +119,7 @@ func TestHTTP1SlowHeadersStillTimeOut(t *testing.T) {
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(30*time.Second)))
 	_, err = conn.Read(make([]byte, 1))
 	require.Error(t, err, "the server must close the connection at the header deadline")
-	var timeout net.Error
-	if errors.As(err, &timeout) {
+	if timeout, ok := errors.AsType[net.Error](err); ok {
 		assert.False(t, timeout.Timeout(), "the server close must precede the independent read deadline")
 	}
 }

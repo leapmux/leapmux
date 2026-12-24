@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -144,8 +145,7 @@ func walkExistingPrefixes(target string) (firstMissing string, records []string,
 			break
 		}
 	}
-	for i := len(prefixes) - 1; i >= 0; i-- {
-		p := prefixes[i]
+	for _, p := range slices.Backward(prefixes) {
 		info, statErr := os.Stat(p)
 		if statErr == nil {
 			if !info.IsDir() {

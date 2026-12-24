@@ -19,20 +19,20 @@ func TestAcpStandardInitParams_ClientCapabilitiesTerminal_AllGOOS(t *testing.T) 
 	raw, err := acpStandardInitParams(&Hooks{})
 	require.NoError(t, err)
 
-	var params map[string]interface{}
+	var params map[string]any
 	require.NoError(t, json.Unmarshal(raw, &params))
 
 	_, hasLegacy := params["capabilities"]
 	assert.False(t, hasLegacy, "legacy capabilities key must not be sent")
 
-	caps, ok := params["clientCapabilities"].(map[string]interface{})
+	caps, ok := params["clientCapabilities"].(map[string]any)
 	require.True(t, ok, "clientCapabilities must be present")
 	assert.Equal(t, true, caps["terminal"])
 	assert.NotContains(t, caps, "_meta")
 	assert.NotContains(t, params, "_meta", "no request metadata unless a provider states some")
 	assert.Equal(t, map[string]any{"form": map[string]any{}, "url": map[string]any{}}, caps["elicitation"])
 
-	fs, ok := caps["fs"].(map[string]interface{})
+	fs, ok := caps["fs"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, fs["readTextFile"], "the fs host answers fs/read_text_file (fs.go)")
 	assert.Equal(t, true, fs["writeTextFile"], "the fs host answers fs/write_text_file (fs.go)")
@@ -81,11 +81,10 @@ func TestExpandACPTerminalResultPersistsReleasedOutput(t *testing.T) {
 	t.Parallel()
 
 	exitCode := 0
-	b := &Base{acpTerminalHost: acpTerminalHost{
+	b := &Base{
 		completedTerminals: map[string]contracts.ACPTerminalResult{
 			"term-1": {Output: "stdout\nstderr\n", ExitCode: &exitCode},
-		},
-	}}
+		}}
 	original := json.RawMessage(`{
 		"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed",
 		"content":[{"type":"terminal","terminalId":"term-1"}]
@@ -110,9 +109,9 @@ func TestExpandACPTerminalResultSnapshotsATerminalStillRunning(t *testing.T) {
 
 	session := &acpTerminalSession{id: "term-1", byteLimit: 1 << 10}
 	session.appendOutput([]byte("half a line\n"))
-	b := &Base{acpTerminalHost: acpTerminalHost{
+	b := &Base{
 		terminals: map[string]*acpTerminalSession{"term-1": session},
-	}}
+	}
 	original := json.RawMessage(`{
 		"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"failed",
 		"content":[{"type":"terminal","terminalId":"term-1"}]
@@ -131,9 +130,9 @@ func TestExpandACPTerminalResultSnapshotsATerminalStillRunning(t *testing.T) {
 func TestExpandACPTerminalResultReportsATerminalThatPrintedNothing(t *testing.T) {
 	t.Parallel()
 
-	b := &Base{acpTerminalHost: acpTerminalHost{
+	b := &Base{
 		terminals: map[string]*acpTerminalSession{"term-1": {id: "term-1", byteLimit: 1 << 10}},
-	}}
+	}
 	original := json.RawMessage(`{
 		"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"failed",
 		"content":[{"type":"terminal","terminalId":"term-1"}]

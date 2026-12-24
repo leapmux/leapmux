@@ -412,8 +412,7 @@ func tunnelSessionEndLabel(ended *leapmuxv1.TunnelSessionEnded) string {
 // code and its message. Any other failure keeps its Connect code (see
 // relayError).
 func tunnelConnectError(err error) error {
-	var refusal *channelwire.RPCError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*channelwire.RPCError](err); ok {
 		return refusal.ConnectError()
 	}
 	return relayError(err)

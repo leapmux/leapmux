@@ -19,7 +19,7 @@ func TestJSONRPCControlPublicationFailurePreservesWireID(t *testing.T) {
 		t.Run(wireID, func(t *testing.T) {
 			output := &agenttest.Stdin{}
 			sink := &agenttest.ControlSink{PublicationError: errors.New("storage unavailable")}
-			base := JSONRPCProcess{Process: Process{agentID: "agent", stdin: agenttest.NopStdin(output)}}
+			base := JSONRPCProcess{agentID: "agent", stdin: agenttest.NopStdin(output)}
 			base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":` + wireID + `,"method":"request"}`)})
 			// PublishControlRequest runs on the goroutine that drains the provider's
 			// stdout, so it QUEUES this reply rather than waiting for the write.
@@ -38,7 +38,7 @@ func TestJSONRPCControlPublicationDoesNotReplyOnSuccess(t *testing.T) {
 	t.Parallel()
 	output := &agenttest.Stdin{}
 	sink := &agenttest.ControlSink{}
-	base := JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(output)}}
+	base := JSONRPCProcess{stdin: agenttest.NopStdin(output)}
 	payload := []byte(` {"jsonrpc":"2.0", "id":"007","method":"request"} `)
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: payload})
 	// A marker completes after every earlier frame in the same stdin queue.
@@ -56,7 +56,7 @@ func TestJSONRPCControlPublicationStoresTheSessionOfTheRequest(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.ControlSink{}
 	sink.UpdateSessionID("held-session")
-	base := JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(&agenttest.Stdin{})}}
+	base := JSONRPCProcess{stdin: agenttest.NopStdin(&agenttest.Stdin{})}
 
 	base.PublishControlRequest(sink, ControlRequestPublication{Owner: ControlRequestOwner{SessionID: "stated-session"}, Content: []byte(`{"jsonrpc":"2.0","id":1,"method":"request"}`)})
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":2,"method":"request"}`)})
@@ -78,7 +78,7 @@ func TestJSONRPCControlPublicationFailureWithoutWireIDDoesNotReply(t *testing.T)
 	t.Parallel()
 	output := &agenttest.Stdin{}
 	sink := &agenttest.ControlSink{PublicationError: errors.New("storage unavailable")}
-	base := JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(output)}}
+	base := JSONRPCProcess{stdin: agenttest.NopStdin(output)}
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"method":"notification"}`)})
 	require.NoError(t, base.SendResponse([]byte(`"marker"`), map[string]any{}))
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"marker","result":{}}`, output.String())
@@ -98,7 +98,7 @@ func TestJSONRPCControlPublicationRefusesARequestWithNoValidID(t *testing.T) {
 		`{"jsonrpc":"2.0","id":[7],"method":"request"}`,
 	} {
 		sink := &agenttest.ControlSink{}
-		base := JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(&agenttest.Stdin{})}}
+		base := JSONRPCProcess{stdin: agenttest.NopStdin(&agenttest.Stdin{})}
 		publication := base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(payload), ApproveAnswer: map[string]any{}})
 		assert.Empty(t, publication.RequestID, payload)
 		assert.False(t, base.ControlPublicationIsCurrent(publication), payload)
@@ -110,7 +110,7 @@ func TestJSONRPCControlPublicationRefusesARequestWithNoValidID(t *testing.T) {
 func TestJSONRPCControlPublicationHandlesReplyFailure(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.ControlSink{PublicationError: errors.New("storage unavailable")}
-	base := JSONRPCProcess{Process: Process{stdin: agenttest.FailingStdin{}}}
+	base := JSONRPCProcess{stdin: agenttest.FailingStdin{}}
 	require.NotPanics(t, func() {
 		base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"id":7,"method":"request"}`)})
 	})
@@ -157,7 +157,7 @@ func TestSendRawInputRetiresTheRecordBeforeTheWrite(t *testing.T) {
 	t.Parallel()
 	stdin := newGatedStdin(0, nil)
 	sink := &agenttest.ControlSink{}
-	base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: stdin}}
+	base := &JSONRPCProcess{agentID: "agent", stdin: stdin}
 	key := publishOne(t, base, sink)
 
 	done := make(chan error, 1)
@@ -195,7 +195,7 @@ func TestSendRawInputRestoresTheRecordOfAFailedWrite(t *testing.T) {
 			stdin := newGatedStdin(tc.written, errors.New("the pipe closed"))
 			close(stdin.release)
 			sink := &agenttest.ControlSink{}
-			base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: stdin}}
+			base := &JSONRPCProcess{agentID: "agent", stdin: stdin}
 			key := publishOne(t, base, sink)
 
 			require.ErrorContains(t, base.SendRawInput(sink.Answer(key, []byte(`{"jsonrpc":"2.0","id":7,"result":{}}`))), "the pipe closed")
@@ -210,7 +210,7 @@ func TestSendRawInputDoesNotRestoreARecordThatAWithdrawalOutran(t *testing.T) {
 	t.Parallel()
 	stdin := newGatedStdin(0, errors.New("the pipe closed"))
 	sink := &agenttest.ControlSink{}
-	base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: stdin}}
+	base := &JSONRPCProcess{agentID: "agent", stdin: stdin}
 	key := publishOne(t, base, sink)
 
 	done := make(chan error, 1)
@@ -245,7 +245,7 @@ func TestSendRawInputDoesNotRestoreARecordThatAWithdrawalOutran(t *testing.T) {
 func TestSendRawInputFailureOfAnUnknownAnswerAddsNoRecord(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.ControlSink{}
-	base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: failingStdin{errors.New("the pipe closed")}}}
+	base := &JSONRPCProcess{agentID: "agent", stdin: failingStdin{errors.New("the pipe closed")}}
 	key := publishOne(t, base, sink)
 
 	require.Error(t, base.SendRawInput(agent.RawInput{Data: []byte(`{"jsonrpc":"2.0","id":8,"result":{}}`)}))
@@ -269,7 +269,7 @@ func approvalProcess(t *testing.T) (*JSONRPCProcess, *agenttest.ControlSink, *ag
 	t.Helper()
 	output := &agenttest.Stdin{}
 	sink := &agenttest.ControlSink{}
-	base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: agenttest.NopStdin(output)}}
+	base := &JSONRPCProcess{agentID: "agent", stdin: agenttest.NopStdin(output)}
 	require.Equal(t, "jsonrpc:1", base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":1,"method":"approve-me"}`), ApproveAnswer: map[string]any{"decision": "accept"}}).RequestID)
 	require.Equal(t, "jsonrpc:2", base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":2,"method":"ask-me"}`), CancelAnswer: map[string]any{"action": "cancel"}}).RequestID)
 	return base, sink, output
@@ -331,7 +331,7 @@ func TestApproveOutstandingControlRequestAnswersOneRequest(t *testing.T) {
 func TestStandingApprovalKeepsTheControlAfterDefiniteWriteFailure(t *testing.T) {
 	t.Parallel()
 	stdin := newGatedStdin(0, errors.New("write failed"))
-	base := &JSONRPCProcess{Process: Process{stdin: stdin}}
+	base := &JSONRPCProcess{stdin: stdin}
 	sink := &agenttest.ControlSink{}
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"id":1,"method":"approve"}`), ApproveAnswer: map[string]any{"decision": "accept"}})
 	require.True(t, base.ApproveOutstandingControlRequest(approvalHandle(base, "jsonrpc:1")))
@@ -355,7 +355,7 @@ func TestStandingApprovalKeepsTheControlAfterDefiniteWriteFailure(t *testing.T) 
 func TestControlPublicationFailureDoesNotAnswerATakenRequest(t *testing.T) {
 	t.Parallel()
 	output := &agenttest.Stdin{}
-	base := &JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(output)}}
+	base := &JSONRPCProcess{stdin: agenttest.NopStdin(output)}
 	sink := &approvingControlSink{ControlSink: &agenttest.ControlSink{PublicationError: errors.New("store failed")}}
 	sink.onPublish = func() { base.ApproveOutstandingControlRequests(nil) }
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"id":1,"method":"approve"}`), ApproveAnswer: map[string]any{"decision": "accept"}})
@@ -370,7 +370,7 @@ func TestApproveOutstandingControlRequestCountsAsAWithdrawal(t *testing.T) {
 	t.Parallel()
 	output := &agenttest.Stdin{}
 	sink := &approvingControlSink{ControlSink: &agenttest.ControlSink{}}
-	base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: agenttest.NopStdin(output)}}
+	base := &JSONRPCProcess{agentID: "agent", stdin: agenttest.NopStdin(output)}
 	sink.onPublish = func() { base.ApproveOutstandingControlRequests(nil) }
 
 	base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":1,"method":"approve-me"}`), ApproveAnswer: map[string]any{"decision": "accept"}})
@@ -397,7 +397,7 @@ func TestWithdrawAndAnswerOutstandingControlRequestsUseDeterministicOrder(t *tes
 			t.Parallel()
 			output := &agenttest.Stdin{}
 			sink := &agenttest.ControlSink{}
-			base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: agenttest.NopStdin(output)}}
+			base := &JSONRPCProcess{agentID: "agent", stdin: agenttest.NopStdin(output)}
 			for _, id := range []string{"10", "2", "9", "1", "8", "3", "7", "4", "6", "5"} {
 				base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":` + id + `,"method":"request"}`), CancelAnswer: map[string]any{"outcome": "cancelled"}})
 			}
@@ -456,7 +456,7 @@ func TestJSONRPCControlAnswerReachesOnlyTheInstanceThatItStates(t *testing.T) {
 			t.Parallel()
 			output := &agenttest.Stdin{}
 			sink := &agenttest.ControlSink{}
-			base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: agenttest.NopStdin(output)}}
+			base := &JSONRPCProcess{agentID: "agent", stdin: agenttest.NopStdin(output)}
 			request := []byte(`{"jsonrpc":"2.0","id":2,"method":"request"}`)
 			base.PublishControlRequest(sink, ControlRequestPublication{Content: request})
 			withdrawn := sink.LastPublishedControl()
@@ -493,7 +493,7 @@ func TestJSONRPCRequestFrameLeavesAProviderRequestOfItsIDOpen(t *testing.T) {
 			t.Parallel()
 			output := &agenttest.Stdin{}
 			sink := &agenttest.ControlSink{}
-			base := &JSONRPCProcess{Process: Process{agentID: "agent", stdin: agenttest.NopStdin(output)}}
+			base := &JSONRPCProcess{agentID: "agent", stdin: agenttest.NopStdin(output)}
 			base.PublishControlRequest(sink, ControlRequestPublication{Content: []byte(`{"jsonrpc":"2.0","id":5,"method":"request"}`)})
 			key := sink.LastPublishedControl().RequestID
 

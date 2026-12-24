@@ -117,15 +117,13 @@ func TestWriteSeqGateConcurrentDuplicatesAdmitExactlyOne(t *testing.T) {
 	var proceeded atomic.Int64
 	var wg sync.WaitGroup
 	for range dupes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// seq == next for all, so each either claims the turn or is rejected as a
 			// duplicate -- none park, so this cannot deadlock.
 			if g.waitTurn(0) == writeTurnProceed {
 				proceeded.Add(1)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

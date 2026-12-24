@@ -26,9 +26,9 @@ func newNativeCopilotForEvents(t *testing.T) (*Agent, *agenttest.Sink) {
 	t.Helper()
 	sink := &agenttest.Sink{}
 	a := &Agent{
-		copilotConnection: &copilotConnection{JSONRPCProcess: providerkit.JSONRPCProcess{
+		copilotConnection: &copilotConnection{
 			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "copilot-events", Ctx: t.Context(), Stdin: agenttest.FailingStdin{}}),
-		}},
+		},
 		sink:      agent.NewProviderServices(sink),
 		sessionID: "session-1",
 		options:   optionmap.Map{},
@@ -229,7 +229,7 @@ func TestNativeCopilotUsageInfoBroadcastsTheContextCounter(t *testing.T) {
 	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventSessionUsageInfo, map[string]any{
 		"currentTokens": 1200, "tokenLimit": 128000, "messagesLength": 4,
 	}))
-	usage, ok := sink.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]interface{})
+	usage, ok := sink.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, int64(1200), usage[contracts.ContextUsageFieldContextTokens])
 	assert.Equal(t, int64(128000), usage[contracts.ContextUsageFieldContextWindow])
@@ -1135,7 +1135,7 @@ func TestUserMessageEchoReportsAPDFThatTheModelReadsAsAName(t *testing.T) {
 			t.Parallel()
 			a, sink := newNativeCopilotForEvents(t)
 			a.HandleOutput(copilotUserMessageEcho(t, test.attachments, test.supported))
-			assert.Equal(t, []map[string]interface{}{{
+			assert.Equal(t, []map[string]any{{
 				contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
 				contracts.NotificationFieldText: test.want,
 			}}, sink.LeapMuxNotifications())

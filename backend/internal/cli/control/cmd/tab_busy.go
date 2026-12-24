@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -229,12 +230,8 @@ func inspectTabsBusy(call workerCaller, tabs []tabRef) ([]tabBusyReason, error) 
 	}
 
 	details := make(map[string]string, len(agentDetails)+len(termDetails))
-	for id, d := range agentDetails {
-		details[id] = d
-	}
-	for id, d := range termDetails {
-		details[id] = d
-	}
+	maps.Copy(details, agentDetails)
+	maps.Copy(details, termDetails)
 	var probeErrors []error
 	if agentErr != nil {
 		probeErrors = append(probeErrors, agentErr)

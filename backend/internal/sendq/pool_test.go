@@ -178,9 +178,7 @@ func TestPoolDynamicBranchNeverExceedsCapacity(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			m := p.Attach(func(error) {})
 			defer m.Detach()
 			for range 500 {
@@ -195,7 +193,7 @@ func TestPoolDynamicBranchNeverExceedsCapacity(t *testing.T) {
 					m.Release(4096)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -485,9 +483,7 @@ func TestPoolMemberCountAgreesWithTheMapItCounts(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	for range churners {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-stop:
@@ -496,7 +492,7 @@ func TestPoolMemberCountAgreesWithTheMapItCounts(t *testing.T) {
 				}
 				p.Attach(func(error) {}).Detach()
 			}
-		}()
+		})
 	}
 	defer func() {
 		close(stop)
@@ -927,18 +923,14 @@ func TestPoolSharedChargesBalanceUnderRace(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range rounds {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			// One "buffer" per round, brought in by the first member to take it
 			// and released by whichever member happens to be last -- the
 			// interleaving the manager's fan-out produces.
 			var holders sync.WaitGroup
 			var refs atomic.Int64
 			for _, m := range handles {
-				holders.Add(1)
-				go func() {
-					defer holders.Done()
+				holders.Go(func() {
 					resident := int64(0)
 					if refs.Add(1) == 1 {
 						resident = size
@@ -953,10 +945,10 @@ func TestPoolSharedChargesBalanceUnderRace(t *testing.T) {
 					} else {
 						m.Release(0, freed)
 					}
-				}()
+				})
 			}
 			holders.Wait()
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -1061,9 +1053,7 @@ func TestPoolConcurrentAdmitsCannotOvershootCapacity(t *testing.T) {
 		release := make(chan struct{})
 		ready.Add(admitters)
 		for _, m := range members {
-			done.Add(1)
-			go func() {
-				defer done.Done()
+			done.Go(func() {
 				// Park every goroutine on one channel close rather than a
 				// countdown, so they are released together instead of trickling
 				// out in the order they happened to arrive.
@@ -1076,7 +1066,7 @@ func TestPoolConcurrentAdmitsCannotOvershootCapacity(t *testing.T) {
 				} else {
 					m.Release(0, frame)
 				}
-			}()
+			})
 		}
 		ready.Wait()
 		close(release)

@@ -26,18 +26,16 @@ func (c *sqliteConn) fromDBOAuthProvider(p gendb.OauthProvider) (*store.OAuthPro
 		return nil, err
 	}
 	return &store.OAuthProvider{
-		OAuthProviderSummary: store.OAuthProviderSummary{
-			ID:           p.ID,
-			ProviderType: p.ProviderType,
-			Name:         sum.Name,
-			IssuerURL:    sum.IssuerURL,
-			ClientID:     sum.ClientID,
-			Scopes:       sum.Scopes,
-			TrustEmail:   ptrconv.Int64ToBool(p.TrustEmail),
-			ResponseMode: p.ResponseMode,
-			Enabled:      ptrconv.Int64ToBool(p.Enabled),
-			CreatedAt:    p.CreatedAt.Time,
-		},
+		ID:           p.ID,
+		ProviderType: p.ProviderType,
+		Name:         sum.Name,
+		IssuerURL:    sum.IssuerURL,
+		ClientID:     sum.ClientID,
+		Scopes:       sum.Scopes,
+		TrustEmail:   ptrconv.Int64ToBool(p.TrustEmail),
+		ResponseMode: p.ResponseMode,
+		Enabled:      ptrconv.Int64ToBool(p.Enabled),
+		CreatedAt:    p.CreatedAt.Time,
 		ClientSecret: clientSecret,
 	}, nil
 }

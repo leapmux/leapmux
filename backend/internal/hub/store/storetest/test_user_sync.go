@@ -44,16 +44,14 @@ func (s *Suite) testUserSync(t *testing.T) {
 			errs := make(chan error, workers)
 			revs := make(chan uint64, workers)
 			for range workers {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					r, err := bump()
 					if err != nil {
 						errs <- err
 						return
 					}
 					revs <- r
-				}()
+				})
 			}
 			wg.Wait()
 			close(errs)

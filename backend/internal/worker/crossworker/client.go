@@ -289,8 +289,7 @@ func (c *Client) CallInner(ctx context.Context, targetWorkerID string, userID us
 	}
 	resp, err := ch.CallRequest(ctx, req)
 	if err != nil {
-		var closed *tunnel.TransportClosedError
-		if errors.As(err, &closed) {
+		if _, ok := errors.AsType[*tunnel.TransportClosedError](err); ok {
 			// Preserve the dispatch phase across IPC. A Connect failure here
 			// would let tab close treat a lost reply as an offline Worker.
 			return nil, &channelwire.RPCError{Code: int32(connect.CodeUnavailable), Message: err.Error(), Reason: leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED}

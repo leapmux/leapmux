@@ -462,8 +462,6 @@ func tabProcessOwners(table *procutil.ProcessTable, agentRoots, terminalRoots ma
 			owners[rec.PID] = owner
 		}
 	}
-	for pid, owner := range roots {
-		owners[pid] = owner
-	}
+	maps.Copy(owners, roots)
 	return owners
 }

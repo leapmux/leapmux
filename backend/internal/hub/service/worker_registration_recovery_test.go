@@ -73,7 +73,7 @@ func TestChallengeExpiryReplayAndCapacity(t *testing.T) {
 	t.Run("a full store replaces an existing challenge and refuses a new attempt", func(t *testing.T) {
 		full := newRegistrationChallengeStore(clock)
 		var firstAttempt, firstChallenge string
-		for i := 0; i < maxOutstandingRegistrationChallenges; i++ {
+		for i := range maxOutstandingRegistrationChallenges {
 			var attempt [16]byte
 			_, err := rand.Read(attempt[:])
 			require.NoError(t, err)
@@ -143,7 +143,7 @@ func BenchmarkRegistrationChallengeOperations(b *testing.B) {
 		for _, operation := range []string{"replace", "reject"} {
 			b.Run(fmt.Sprintf("%s/%d", operation, count), func(b *testing.B) {
 				store := newRegistrationChallengeStore(quartz.NewMock(b).WithLogger(quartz.NoOpLogger))
-				for index := 0; index < count; index++ {
+				for index := range count {
 					_, _, _, err := store.Issue(fmt.Sprint(index), []byte("0123456789abcdef0123456789abcdef"))
 					require.NoError(b, err)
 				}
@@ -202,7 +202,7 @@ func TestChallengeAdmissionReclaimsExpiredCapacity(t *testing.T) {
 	t.Parallel()
 	clock := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
 	store := newRegistrationChallengeStore(clock)
-	for index := 0; index < maxOutstandingRegistrationChallenges; index++ {
+	for index := range maxOutstandingRegistrationChallenges {
 		_, _, _, err := store.Issue(fmt.Sprint(index), []byte("0123456789abcdef0123456789abcdef"))
 		require.NoError(t, err)
 	}

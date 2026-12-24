@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -739,7 +740,7 @@ func TestAdminOwnerFilteredLists_SendTheOwnerSelector(t *testing.T) {
 				hub := &fakeAdminHub{listPage: &leapmuxv1.PageResponse{NextCursor: "next"}}
 				url := startAdminHub(t, hub)
 
-				args := append(append(verb.path[:len(verb.path):len(verb.path)], "--hub", url), filter.args...)
+				args := append(append(slices.Clip(verb.path), "--hub", url), filter.args...)
 				out := runControl(t, args...).ok(t)
 				assert.Equal(t, "next", envelopeData(t, out)["next_cursor"])
 

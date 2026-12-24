@@ -83,14 +83,14 @@ func TestEventSink_ForOwnerReadsOwnerConcurrentlyWithReStamp(t *testing.T) {
 	// Reader: the relay read loop emits with the current owner.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			emit(&desktoppb.Event{})
 		}
 	}()
 	// Writer: another wrapper takes ownership.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			relay.stampOwner(uint64(i % 8))
 		}
 	}()

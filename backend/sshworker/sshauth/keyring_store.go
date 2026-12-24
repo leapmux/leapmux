@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -260,9 +261,7 @@ func cloneKeyringIndex(idx *KeyringIndex) *KeyringIndex {
 		Keys:    make(map[string]KeyringKeyMeta, len(idx.Keys)),
 		Hosts:   make(map[string][]KeyringHostPasswordMeta, len(idx.Hosts)),
 	}
-	for k, v := range idx.Keys {
-		out.Keys[k] = v
-	}
+	maps.Copy(out.Keys, idx.Keys)
 	for h, list := range idx.Hosts {
 		out.Hosts[h] = append([]KeyringHostPasswordMeta(nil), list...)
 	}

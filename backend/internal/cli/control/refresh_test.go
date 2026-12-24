@@ -429,11 +429,9 @@ func TestRefresh_ConcurrentCallersRotateOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[i] = c.EnsureFreshBearer(context.Background())
-		}()
+		})
 	}
 	wg.Wait()
 
@@ -626,8 +624,7 @@ func (h *scriptedWorkspaceHandler) ListWorkspaces(
 		answer, h.answers = h.answers[0], h.answers[1:]
 	}
 	h.mu.Unlock()
-	var marked markedRefusal
-	if errors.As(answer, &marked) {
+	if marked, ok := errors.AsType[markedRefusal](answer); ok {
 		// The real hub marks the refusal on the RESPONSE header; the
 		// CLI reads the marker there, because connect v2 carries no
 		// metadata on an error. Return the bare refusal so the wire

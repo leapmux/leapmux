@@ -29,12 +29,12 @@ func copilotQuotaEvent(t *testing.T, agentID string, snapshots any) []byte {
 	return raw
 }
 
-func copilotQuotaValues(t *testing.T, sink *agenttest.Sink) map[string]interface{} {
+func copilotQuotaValues(t *testing.T, sink *agenttest.Sink) map[string]any {
 	t.Helper()
-	update, ok := sink.LastSessionInfo()[contracts.SessionInfoKeyRateLimits].(map[string]interface{})
+	update, ok := sink.LastSessionInfo()[contracts.SessionInfoKeyRateLimits].(map[string]any)
 	require.True(t, ok, "the real ephemeral usage event must publish quota state")
 	assert.Equal(t, contracts.RateLimitUpdateModeMerge, update[contracts.RateLimitUpdateFieldMode])
-	values, ok := update[contracts.RateLimitUpdateFieldValues].(map[string]interface{})
+	values, ok := update[contracts.RateLimitUpdateFieldValues].(map[string]any)
 	require.True(t, ok)
 	return values
 }
@@ -47,8 +47,8 @@ func TestCopilotEphemeralUsagePublishesNativeQuota(t *testing.T) {
 		"remainingPercentage": 27, "overage": 0, "usageAllowedWithExhaustedQuota": false,
 		"overageAllowedWithExhaustedQuota": false, "resetDate": "2026-10-01T00:00:00Z",
 	}}))
-	assert.Equal(t, map[string]interface{}{
-		"premium_interactions": map[string]interface{}{
+	assert.Equal(t, map[string]any{
+		"premium_interactions": map[string]any{
 			contracts.RateLimitFieldRateLimitType:  "premium_interactions",
 			contracts.RateLimitFieldStatus:         "allowed",
 			contracts.RateLimitFieldUtilization:    0.73,
@@ -81,7 +81,7 @@ func TestCopilotQuotaStatusPreservesZeroAndNativeUsagePermission(t *testing.T) {
 				"overageAllowedWithExhaustedQuota": test.usageAllowed, "overage": test.overage,
 				"resetDate": "1970-01-01T00:00:00Z",
 			}}))
-			info, ok := copilotQuotaValues(t, sink)["chat"].(map[string]interface{})
+			info, ok := copilotQuotaValues(t, sink)["chat"].(map[string]any)
 			require.True(t, ok)
 			assert.Equal(t, test.status, info[contracts.RateLimitFieldStatus])
 			assert.InDelta(t, (100-test.remaining)/100, info[contracts.RateLimitFieldUtilization], 0.000001)
@@ -99,7 +99,7 @@ func TestCopilotQuotaUnlimitedResourceClearsFiniteUsageFields(t *testing.T) {
 	t.Parallel()
 	raw := json.RawMessage(`{"isUnlimitedEntitlement":true,"remainingPercentage":0,"resetDate":"2026-10-01T00:00:00Z"}`)
 	info := copilotQuotaInfo("chat", raw)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		contracts.RateLimitFieldRateLimitType: "chat",
 		contracts.RateLimitFieldStatus:        "allowed",
 	}, info)
@@ -184,7 +184,7 @@ func TestCopilotQuotaIgnoresMalformedTiersWithoutDiscardingValidTiers(t *testing
 	}))
 	values := copilotQuotaValues(t, sink)
 	require.Len(t, values, 1)
-	info, ok := values["chat"].(map[string]interface{})
+	info, ok := values["chat"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, 0.5, info[contracts.RateLimitFieldUtilization])
 	assert.NotContains(t, info, contracts.RateLimitFieldResetsAt)

@@ -12,7 +12,6 @@ import (
 	"github.com/coder/quartz"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 const (
@@ -399,7 +398,7 @@ func (s *Session) applyScreencastLocked(force bool) {
 		s.mu.Unlock()
 		if err := want.page.callDirect(ctx, cdppage.CommandStartScreencast, &cdppage.StartScreencastParams{
 			Format:        cdppage.StartScreencastFormatJpeg,
-			Quality:       ptrconv.Ptr(int64(screencastQuality)),
+			Quality:       new(int64(screencastQuality)),
 			MaxWidth:      want.width,
 			MaxHeight:     want.height,
 			EveryNthFrame: 1,

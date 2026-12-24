@@ -28,7 +28,7 @@ import (
 // agent, decoded and unwrapped from any notification-thread envelope. Used by
 // tests to assert that updatePlan emitted (or didn't emit) `plan_updated`
 // notifications with the expected payload.
-func readAllNotifications(t *testing.T, queries *db.Queries, agentID string) []map[string]interface{} {
+func readAllNotifications(t *testing.T, queries *db.Queries, agentID string) []map[string]any {
 	t.Helper()
 	rows, err := queries.ListMessagesByAgentID(context.Background(), db.ListMessagesByAgentIDParams{
 		AgentID: agentID,
@@ -37,7 +37,7 @@ func readAllNotifications(t *testing.T, queries *db.Queries, agentID string) []m
 	})
 	require.NoError(t, err)
 
-	var out []map[string]interface{}
+	var out []map[string]any
 	for _, row := range rows {
 		if row.Source != leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
 			continue
@@ -51,13 +51,13 @@ func readAllNotifications(t *testing.T, queries *db.Queries, agentID string) []m
 		}
 		if err := json.Unmarshal(body, &wrapper); err == nil && len(wrapper.Messages) > 0 {
 			for _, m := range wrapper.Messages {
-				var inner map[string]interface{}
+				var inner map[string]any
 				require.NoError(t, json.Unmarshal(m, &inner))
 				out = append(out, inner)
 			}
 			continue
 		}
-		var inner map[string]interface{}
+		var inner map[string]any
 		require.NoError(t, json.Unmarshal(body, &inner))
 		out = append(out, inner)
 	}
@@ -66,8 +66,8 @@ func readAllNotifications(t *testing.T, queries *db.Queries, agentID string) []m
 
 // findNotificationsByType filters notifications down to ones with the given
 // `type` field.
-func findNotificationsByType(notifs []map[string]interface{}, kind string) []map[string]interface{} {
-	var out []map[string]interface{}
+func findNotificationsByType(notifs []map[string]any, kind string) []map[string]any {
+	var out []map[string]any
 	for _, n := range notifs {
 		if n["type"] == kind {
 			out = append(out, n)
@@ -485,7 +485,7 @@ func TestUpdatePlan_ForkInAnotherWorktreeLeavesTheSourceFile(t *testing.T) {
 // of the agents that share a plan file, which fails.
 type failPlanShareCount struct{ db.DBTX }
 
-func (f failPlanShareCount) QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row {
+func (f failPlanShareCount) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if strings.Contains(query, "CountOtherAgentsWithPlanFilePath") {
 		return f.DBTX.QueryRowContext(ctx, "SELECT no_such_column FROM agents")
 	}

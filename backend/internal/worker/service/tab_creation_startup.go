@@ -196,8 +196,8 @@ func captureCreatedWorktreeGitIdentity(workingDir string, info *gitPathInfo) (*c
 		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
 	}
 	return &createdWorktreeGitIdentity{
-		pinGitPaths: pinGitPaths{GitDir: info.GitDir, CommonDir: info.CommonDir},
-		GitDirID:    gitDirID, CommonDirID: commonDirID,
+		GitDir: info.GitDir, CommonDir: info.CommonDir,
+		GitDirID: gitDirID, CommonDirID: commonDirID,
 	}, nil
 }
 

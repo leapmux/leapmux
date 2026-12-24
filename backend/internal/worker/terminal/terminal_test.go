@@ -1350,11 +1350,9 @@ func TestTerminal_AppendOutputCannotOvertakeLiveOutput(t *testing.T) {
 	target := chunksSeen() + overlapChunks
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	for i := 0; i < injectors; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for n := 0; n < maxPerInjector; n++ {
+	for range injectors {
+		wg.Go(func() {
+			for range maxPerInjector {
 				select {
 				case <-stop:
 					return
@@ -1362,7 +1360,7 @@ func TestTerminal_AppendOutputCannotOvertakeLiveOutput(t *testing.T) {
 				}
 				term.AppendOutput(notice)
 			}
-		}()
+		})
 	}
 	assertShellEventually(t, func() bool { return chunksSeen() >= target },
 		"expected PTY chunks to land while the notices were going in")

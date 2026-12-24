@@ -63,8 +63,7 @@ func ensureRequestID(inv *cli.Invocation) (requestID string, explicit bool, err 
 // classifyRetryDisposition maps (error, stage) to one of Orca-style recovery
 // dispositions: not_sent, in_progress, or outcome_unknown.
 func classifyRetryDisposition(err error, stage retryStage) string {
-	var uncertain *unknownInputDeliveryError
-	if errors.As(err, &uncertain) {
+	if _, ok := errors.AsType[*unknownInputDeliveryError](err); ok {
 		return dispositionOutcomeUnknown
 	}
 	return classifyRetryDispositionForCode(cli.FromError(err).Code, stage)
@@ -152,8 +151,7 @@ func wrapRetryReceipt(err error, stage retryStage, r retryReceipt) error {
 	if err == nil || r.RequestID == "" {
 		return err
 	}
-	var exitStatus *cli.ExitStatus
-	if errors.As(err, &exitStatus) {
+	if _, ok := errors.AsType[*cli.ExitStatus](err); ok {
 		return err
 	}
 	code := cli.FromError(err).Code

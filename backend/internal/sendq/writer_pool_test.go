@@ -808,16 +808,14 @@ func TestWriterEnqueueWaitNeverSleepsThroughARelease(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range parkers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range rounds {
 				if err := w.EnqueueWait(ctx, testFrameOfSize(1, frame)); err != nil {
 					assert.NoError(t, err, "a parked caller must be woken, not time out")
 					return
 				}
 			}
-		}()
+		})
 	}
 
 	finished := make(chan struct{})

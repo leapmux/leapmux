@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,9 +12,7 @@ import (
 
 func process(id, status string, values object) object {
 	entry := object{"session_id": id, "command": "npm run dev", "status": status}
-	for name, value := range values {
-		entry[name] = value
-	}
+	maps.Copy(entry, values)
 	return entry
 }
 

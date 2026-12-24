@@ -200,7 +200,7 @@ var copilotChecklistItem = regexp.MustCompile(`^[ \t]*[-*+][ \t]+\[(.)\][ \t]+(\
 // this build cannot understand must not be shown as done.
 func parseCopilotChecklist(checklist string) []todoevents.Item {
 	items := make([]todoevents.Item, 0)
-	for _, line := range strings.Split(checklist, "\n") {
+	for line := range strings.SplitSeq(checklist, "\n") {
 		match := copilotChecklistItem.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
 		if match == nil {
 			continue

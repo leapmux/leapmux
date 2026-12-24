@@ -60,7 +60,7 @@ func platformGet(ctx context.Context, key Key) ([]byte, bool, error) {
 	)
 	runtime.KeepAlive(target)
 	if ok == 0 {
-		if nativeErr == windows.ERROR_NOT_FOUND {
+		if errors.Is(nativeErr, windows.ERROR_NOT_FOUND) {
 			return nil, false, nil
 		}
 		return nil, false, fmt.Errorf("read Windows Credential Manager item: %w", nativeErr)
@@ -151,7 +151,7 @@ func platformDelete(ctx context.Context, key Key) error {
 	)
 	runtime.KeepAlive(target)
 	if ok == 0 {
-		if nativeErr == windows.ERROR_NOT_FOUND {
+		if errors.Is(nativeErr, windows.ERROR_NOT_FOUND) {
 			return nil
 		}
 		return fmt.Errorf("delete Windows Credential Manager item: %w", nativeErr)

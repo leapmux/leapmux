@@ -353,7 +353,7 @@ func TestChannelRekeyConcurrentCallersShareOneRequest(t *testing.T) {
 	sendRekeyOutcomeWithKey(t, peer, peerWS, workerKey, corr, request, true, 0)
 
 	// Both callers must resolve on the single Ack.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case err := <-done:
 			require.NoError(t, err, "caller %d must resolve on the shared Ack", i)
@@ -386,7 +386,7 @@ func TestChannelRekeyConcurrentCallersShareReject(t *testing.T) {
 	corr, request := awaitRekeyRequest(t, peer, peerWS)
 	sendRekeyOutcomeWithRetry(t, peer, peerWS, corr, request, false, 0)
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case err := <-done:
 			require.NoError(t, err, "caller %d must resolve on the shared Reject", i)
@@ -932,7 +932,7 @@ func TestChannelRekeyConcurrentCallersShareTerminalFailure(t *testing.T) {
 	// Send no Ack/Reject — runRekeyTimer fires at the watchdog deadline and
 	// resolves terminally. Both callers must observe an error (not nil) and the
 	// channel must cancel.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case err := <-done:
 			require.Error(t, err, "caller %d must surface the terminal failure", i)

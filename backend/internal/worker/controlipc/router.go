@@ -140,8 +140,7 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 		// The sibling's handler answered the call with an error. Keep it
 		// in-band with its code, domain, and reason, as dispatchLocal keeps a
 		// local handler's: the caller reads a Connect error as a failure to reach the worker.
-		var siblingErr *channelwire.RPCError
-		if errors.As(err, &siblingErr) {
+		if siblingErr, ok := errors.AsType[*channelwire.RPCError](err); ok {
 			return channelwire.NewErrorResponseWithDetails(siblingErr.Code, siblingErr.Message, siblingErr.Domain, siblingErr.Reason), nil
 		}
 		if err != nil {
@@ -154,8 +153,7 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 		}
 		out, err := r.Hub.CallInner(ctx, r.UserID, stripNamespace(method), payload)
 		if err != nil {
-			var refusal *connect.Error
-			if errors.As(err, &refusal) {
+			if refusal, ok := errors.AsType[*connect.Error](err); ok {
 				return channelwire.NewErrorResponse(int32(refusal.Code()), refusal.Message()), nil
 			}
 			return nil, relayError(err)
@@ -239,8 +237,7 @@ func (r *Router) dispatchLocal(ctx context.Context, info TokenInfo, method strin
 // in-band for a unary call.
 func (r *Router) StreamInner(ctx context.Context, info TokenInfo, method string, payload []byte, targetWorkerID, clientReqID string, onMsg func(*leapmuxv1.InnerStreamMessage) error) error {
 	err := r.streamInner(ctx, info, method, payload, targetWorkerID, clientReqID, onMsg)
-	var refusal *channelwire.RPCError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*channelwire.RPCError](err); ok {
 		return refusal.ConnectError()
 	}
 	return err

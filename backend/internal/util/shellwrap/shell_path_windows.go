@@ -62,7 +62,7 @@ func (r *windowsPathRefresh) apply(cmd *exec.Cmd) error {
 			current[index] = "\"" + directory + "\""
 		}
 	}
-	cmd.Env = append(env, "Path="+strings.Join(current, ";"))
+	cmd.Env = append(slices.Clone(env), "Path="+strings.Join(current, ";"))
 	return err
 }
 

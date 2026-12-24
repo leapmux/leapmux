@@ -14,7 +14,7 @@ func codexAudioMIME(mime string) bool {
 
 // validateCodexAudioInputLocked prevents the native runtime from silently
 // removing audio for a model that does not declare audio input. Caller holds Mu.
-func (a *Agent) validateCodexAudioInputLocked(input []map[string]interface{}, modelID string) error {
+func (a *Agent) validateCodexAudioInputLocked(input []map[string]any, modelID string) error {
 	for _, block := range input {
 		if block["type"] != "audio" {
 			continue

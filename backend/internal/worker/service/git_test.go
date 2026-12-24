@@ -5708,13 +5708,13 @@ func TestInspectBranchDeletion_Concurrent(t *testing.T) {
 		err  error
 	}
 	results := make(chan result, N)
-	for i := 0; i < N; i++ {
+	for range N {
 		go func() {
 			resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 			results <- result{resp, err}
 		}()
 	}
-	for i := 0; i < N; i++ {
+	for range N {
 		r := <-results
 		require.NoError(t, r.err)
 		assert.True(t, r.resp.GetGitState().GetHasUncommittedChanges())
@@ -5768,7 +5768,7 @@ func TestPushBranch_CleanTreeSkipsWIPCommit(t *testing.T) {
 	// reachable from main).
 	log, err := gitutil.Output(context.Background(), repoDir, "log", "--pretty=%s", "origin/main..HEAD")
 	require.NoError(t, err)
-	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
 		assert.NotEqual(t, "WIP", strings.TrimSpace(line), "no WIP commit must be inserted on a clean tree")
 	}
 
@@ -7453,7 +7453,7 @@ func TestBranchInfoProbe_CoalescesConcurrentMisses(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(n)
 	start := make(chan struct{})
-	for i := 0; i < n; i++ {
+	for i := range n {
 		go func(i int) {
 			defer wg.Done()
 			<-start
@@ -8150,7 +8150,7 @@ func assertUnconfirmedWorktreePreserved(t *testing.T, svc *Service, ctx context.
 		require.NoError(t, err)
 		files, err := gitutil.Output(ctx, wt.WorktreePath, "ls-files", "--others", "--exclude-standard", "-z")
 		require.NoError(t, err)
-		for _, name := range strings.Split(files, "\x00") {
+		for name := range strings.SplitSeq(files, "\x00") {
 			if name == "" {
 				continue
 			}

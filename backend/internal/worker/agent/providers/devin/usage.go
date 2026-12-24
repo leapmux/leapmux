@@ -923,9 +923,9 @@ ORDER BY row_id ASC`, lastRowID)
 			}
 			if !hasEarlierACU {
 				lastRoot := b.records[len(b.records)-1]
-				for i := len(b.records) - 1; i >= 0; i-- {
-					if b.records[i].ParentSessionID == "" {
-						lastRoot = b.records[i]
+				for _, v := range slices.Backward(b.records) {
+					if v.ParentSessionID == "" {
+						lastRoot = v
 						break
 					}
 				}

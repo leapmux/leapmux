@@ -211,7 +211,7 @@ func TestSQLiteEnumColumnsStoreIntegersOnly(t *testing.T) {
 			declaration, _, found = strings.Cut(declaration, "\n);")
 			require.True(t, found)
 			var columnDeclaration string
-			for _, line := range strings.Split(declaration, "\n") {
+			for line := range strings.SplitSeq(declaration, "\n") {
 				if fields := strings.Fields(line); len(fields) > 1 && fields[0] == column {
 					columnDeclaration = line
 					break

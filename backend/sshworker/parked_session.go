@@ -344,11 +344,9 @@ func (s *ParkedTestStore) closeEvictedBatch(entries []*ParkedTestEntry, timeout 
 	}
 	var wg sync.WaitGroup
 	for _, entry := range entries {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			s.closeEvictedWithTimeout(entry, timeout)
-		}()
+		})
 	}
 	wg.Wait()
 }

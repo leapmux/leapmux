@@ -610,9 +610,7 @@ func TestRegisterWithClient_RejectsWorkerLimit(t *testing.T) {
 	armed := make(chan struct{}, 1)
 	freeArmed := make(chan struct{})
 	var watcher sync.WaitGroup
-	watcher.Add(1)
-	go func() {
-		defer watcher.Done()
+	watcher.Go(func() {
 		call, err := newTimer.Wait(testCtx)
 		if err != nil {
 			// The trap closed or the deadline expired: nothing was armed.
@@ -621,7 +619,7 @@ func TestRegisterWithClient_RejectsWorkerLimit(t *testing.T) {
 		armed <- struct{}{}
 		<-freeArmed
 		call.MustRelease(testCtx)
-	}()
+	})
 	t.Cleanup(func() {
 		close(freeArmed)
 		watcher.Wait()

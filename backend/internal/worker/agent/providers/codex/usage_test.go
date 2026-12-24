@@ -39,9 +39,7 @@ func TestCodexTokenUsageUpdatedReadsModelUnderLock(t *testing.T) {
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for i := 0; ; i++ {
 			select {
 			case <-stop:
@@ -58,17 +56,17 @@ func TestCodexTokenUsageUpdatedReadsModelUnderLock(t *testing.T) {
 			}
 			a.Mu.Unlock()
 		}
-	}()
+	})
 
 	line := `{"method":"thread/tokenUsage/updated","params":{"threadId":"main-thread","turnId":"turn-1","tokenUsage":{"last":{"totalTokens":23,"inputTokens":10,"cachedInputTokens":5,"outputTokens":7,"reasoningOutputTokens":1},"modelContextWindow":null}}}`
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		handleCodexOutput(a, providerkit.ParseLine([]byte(line)))
 	}
 	close(stop)
 	wg.Wait()
 
 	info := sink.LastSessionInfo()
-	usage, ok := info["context_usage"].(map[string]interface{})
+	usage, ok := info["context_usage"].(map[string]any)
 	require.True(t, ok, "expected context_usage map, got %#v", info["context_usage"])
 	cw, ok := usage["context_window"].(int64)
 	require.True(t, ok, "expected context_window int64, got %#v", usage["context_window"])
@@ -88,20 +86,20 @@ func TestCodexRateLimitsUpdatedPreservesMultipleLimitIDs(t *testing.T) {
 	handleCodexOutput(a, providerkit.ParseLine([]byte(sparkLine)))
 
 	info := sink.LastSessionInfo()
-	rateLimits, ok := info["rate_limits"].(map[string]interface{})
+	rateLimits, ok := info["rate_limits"].(map[string]any)
 	require.True(t, ok, "expected rate_limits map, got %#v", info)
-	values, ok := rateLimits["values"].(map[string]interface{})
+	values, ok := rateLimits["values"].(map[string]any)
 	require.True(t, ok, "expected rate_limits values map, got %#v", rateLimits)
 
-	primaryFiveHour, ok := values["five_hour"].(map[string]interface{})
+	primaryFiveHour, ok := values["five_hour"].(map[string]any)
 	require.True(t, ok, "primary five_hour bucket must survive second limitId update, got %#v", values)
 	assert.InDelta(t, 0.30, primaryFiveHour["utilization"], 1e-9)
 
-	primarySevenDay, ok := values["seven_day"].(map[string]interface{})
+	primarySevenDay, ok := values["seven_day"].(map[string]any)
 	require.True(t, ok, "primary seven_day bucket must survive second limitId update, got %#v", values)
 	assert.InDelta(t, 0.10, primarySevenDay["utilization"], 1e-9)
 
-	sparkFiveHour, ok := values["codex_spark:five_hour"].(map[string]interface{})
+	sparkFiveHour, ok := values["codex_spark:five_hour"].(map[string]any)
 	require.True(t, ok, "non-primary limitId must be keyed as <limitId>:<windowType>, got %#v", values)
 	assert.InDelta(t, 0.55, sparkFiveHour["utilization"], 1e-9)
 
@@ -307,7 +305,7 @@ func TestCodexRefreshUsageQuotaCallsRateLimitsAndUsageRead(t *testing.T) {
 		assert.ElementsMatch(t, []string{codexMethodAccountRateLimitsRead, codexMethodAccountUsageRead}, methods)
 
 		// Live session info also reflects merged multi-limitId buckets.
-		values := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})["values"].(map[string]interface{})
+		values := sink.LastSessionInfo()["rate_limits"].(map[string]any)["values"].(map[string]any)
 		assert.Contains(t, values, "five_hour")
 		assert.Contains(t, values, "seven_day")
 		assert.Contains(t, values, "codex_spark:five_hour")

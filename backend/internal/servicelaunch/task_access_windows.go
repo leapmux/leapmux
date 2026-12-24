@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type taskMethodCaller func(*ole.IDispatch, string, ...interface{}) (*ole.VARIANT, error)
+type taskMethodCaller func(*ole.IDispatch, string, ...any) (*ole.VARIANT, error)
 
 func readTaskSecurityDescriptorWith(task *ole.IDispatch, call taskMethodCaller) (sddl string, result error) {
 	value, err := call(task, "GetSecurityDescriptor", int32(windows.DACL_SECURITY_INFORMATION))

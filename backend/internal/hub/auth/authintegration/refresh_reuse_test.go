@@ -167,7 +167,7 @@ func TestRefreshReuse_ConcurrentRefreshDoesNotTearRow(t *testing.T) {
 		wg        sync.WaitGroup
 	)
 	wg.Add(racers)
-	for i := 0; i < racers; i++ {
+	for range racers {
 		go func() {
 			defer wg.Done()
 			_, retry, err := v.ValidateAPIRefresh(context.Background(), auth.FormatBearer(auth.BearerKindAPI, tokenID, refreshSecret))

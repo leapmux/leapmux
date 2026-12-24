@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -236,8 +237,7 @@ func (c *gatewayClient) start(parent, startup context.Context) error {
 		return err
 	}
 	c.markReady(conn)
-	c.workers.Add(1)
-	go func() { defer c.workers.Done(); c.runKeepAlive(ctx) }()
+	c.workers.Go(func() { ; c.runKeepAlive(ctx) })
 	return nil
 }
 
@@ -286,10 +286,8 @@ func (c *gatewayClient) handshake(ctx context.Context, conn *websocket.Conn) err
 	if err := c.callNowObserved(ctx, conn, methodDescribe, map[string]any{}, &described, nil); err != nil {
 		return err
 	}
-	for _, source := range described.SessionCreate.Sources {
-		if source == sessionSource {
-			return nil
-		}
+	if slices.Contains(described.SessionCreate.Sources, sessionSource) {
+		return nil
 	}
 	return errors.New("this Hermes gateway does not accept a session of a local terminal client")
 }
@@ -668,9 +666,7 @@ func (c *gatewayClient) reconnect(ctx context.Context, retry *reconnectBudget) (
 // refusal of the gateway is final, for example for a session that another
 // client deleted, so the client gives up.
 func (c *gatewayClient) resume(ctx context.Context, conn *websocket.Conn) {
-	c.workers.Add(1)
-	go func() {
-		defer c.workers.Done()
+	c.workers.Go(func() {
 		err := c.handshake(ctx, conn)
 		if err == nil && c.hooks.resumed != nil {
 			err = c.hooks.resumed(ctx, conn)
@@ -686,7 +682,7 @@ func (c *gatewayClient) resume(ctx context.Context, conn *websocket.Conn) {
 			}
 		}
 		_ = conn.CloseNow()
-	}()
+	})
 }
 
 // readFrames reads until the connection fails.

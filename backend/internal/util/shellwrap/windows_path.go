@@ -67,8 +67,7 @@ func (r *windowsPathRefresh) directories(inherited []string) ([]string, error) {
 	initialCounts := windowsPathCounts(initial)
 	currentCounts := windowsPathCounts(current)
 	reverse := make([]string, 0, len(inherited))
-	for index := len(inherited) - 1; index >= 0; index-- {
-		directory := inherited[index]
+	for _, directory := range slices.Backward(inherited) {
 		key := windowsPathKey(directory)
 		if initialCounts[key] > currentCounts[key] {
 			initialCounts[key]--
@@ -131,8 +130,8 @@ func windowsPathKey(directory string) string {
 }
 
 func windowsEnvironmentPath(env []string) (string, bool) {
-	for index := len(env) - 1; index >= 0; index-- {
-		key, value, found := strings.Cut(env[index], "=")
+	for _, e := range slices.Backward(env) {
+		key, value, found := strings.Cut(e, "=")
 		if found && strings.EqualFold(key, "PATH") {
 			return value, true
 		}

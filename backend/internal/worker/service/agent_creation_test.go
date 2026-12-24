@@ -108,7 +108,7 @@ func TestOpenAgentRejectsInvalidSettingsSource(t *testing.T) {
 		{"archived", "unavailable", codeFailedPrecondition, nil},
 		{"child", "subagent", codeFailedPrecondition, nil},
 		{"root", "other launch settings", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{Options: map[string]string{"model": "other"}}},
-		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialMessage: proto.String("do not send")}},
+		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialMessage: new("do not send")}},
 		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialAttachments: []*leapmuxv1.Attachment{testPNGAttachment("input.png")}}},
 	} {
 		t.Run(tc.message+" "+tc.id, func(t *testing.T) {

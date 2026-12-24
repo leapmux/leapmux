@@ -154,16 +154,16 @@ func TestReadControlRequest_AQuestionFormIsAQuestion(t *testing.T) {
 		Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{Questions: []*leapmuxv1.ControlQuestion{
 			{
 				Id: "task", Header: "Task", Question: "Pick a task",
-				Options:         []*leapmuxv1.QuestionOption{{Value: proto.String("build"), Label: "Build", Description: "Compile"}},
-				AllowCustomText: proto.Bool(false),
+				Options:         []*leapmuxv1.QuestionOption{{Value: new("build"), Label: "Build", Description: "Compile"}},
+				AllowCustomText: new(false),
 			},
 			{
 				Id: "env", Header: "Env", Question: "Env",
-				Options:     []*leapmuxv1.QuestionOption{{Value: proto.String("dev"), Label: "Dev"}, {Value: proto.String("prod"), Label: "Prod"}},
-				MultiSelect: true, AllowEmpty: true, AllowCustomText: proto.Bool(true),
+				Options:     []*leapmuxv1.QuestionOption{{Value: new("dev"), Label: "Dev"}, {Value: new("prod"), Label: "Prod"}},
+				MultiSelect: true, AllowEmpty: true, AllowCustomText: new(true),
 				MinimumSelections: proto.Int32(1), MaximumSelections: proto.Int32(2),
 			},
-			{Id: "note", AllowEmpty: true, AllowCustomText: proto.Bool(false)},
+			{Id: "note", AllowEmpty: true, AllowCustomText: new(false)},
 		}}},
 	}, got)
 }

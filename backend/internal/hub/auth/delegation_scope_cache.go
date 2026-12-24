@@ -225,10 +225,7 @@ func singleflightKey(minter, user string) string {
 	lu := len(user)
 	// Worst case: two digits for each length prefix (IDs are not gigabytes), a
 	// ':' and '|' separator, plus the two IDs.
-	size := 2 + lm + 1 + lu
-	if size < 16 {
-		size = 16
-	}
+	size := max(2+lm+1+lu, 16)
 	b := make([]byte, 0, size)
 	b = strconv.AppendInt(b, int64(lm), 10)
 	b = append(b, ':')

@@ -257,11 +257,12 @@ func displayPaths(entries map[string][]pathContribution, displayID func(string) 
 	paths := make(map[string][]string, len(entries))
 	for path, rows := range entries {
 		for _, row := range rows {
-			label := row.checkout
+			var label strings.Builder
+			label.WriteString(row.checkout)
 			for _, id := range row.agents {
-				label += " " + displayID(id)
+				label.WriteString(" " + displayID(id))
 			}
-			paths[path] = append(paths[path], label+" ("+strings.Join(row.changes, ", ")+")")
+			paths[path] = append(paths[path], label.String()+" ("+strings.Join(row.changes, ", ")+")")
 		}
 	}
 	return paths

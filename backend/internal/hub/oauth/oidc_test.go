@@ -63,7 +63,7 @@ func mockOIDCServer(t *testing.T) (*httptest.Server, *rsa.PrivateKey) {
 
 		// Build a signed ID token.
 		signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: privKey}, (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"))
-		allClaims := map[string]interface{}{
+		allClaims := map[string]any{
 			"iss":            serverURL,
 			"sub":            "oidc-user-123",
 			"aud":            "test-client",
@@ -76,7 +76,7 @@ func mockOIDCServer(t *testing.T) (*httptest.Server, *rsa.PrivateKey) {
 		rawToken, _ := jwt.Signed(signer).Claims(allClaims).Serialize()
 
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token":  "mock-access-token",
 			"refresh_token": "mock-refresh-token",
 			"token_type":    "Bearer",
@@ -145,7 +145,7 @@ func TestOIDC_Exchange_UnverifiedEmail(t *testing.T) {
 	unverifiedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/token") {
 			signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: privKey}, (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"))
-			allClaims := map[string]interface{}{
+			allClaims := map[string]any{
 				"iss":            srv.URL,
 				"sub":            "oidc-user-456",
 				"aud":            "test-client",
@@ -157,7 +157,7 @@ func TestOIDC_Exchange_UnverifiedEmail(t *testing.T) {
 			}
 			rawToken, _ := jwt.Signed(signer).Claims(allClaims).Serialize()
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token":  "mock-access-token",
 				"refresh_token": "mock-refresh-token",
 				"token_type":    "Bearer",
@@ -205,7 +205,7 @@ func TestOIDC_Exchange_MissingEmailVerified(t *testing.T) {
 	noVerifiedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/token") {
 			signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: privKey}, (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"))
-			allClaims := map[string]interface{}{
+			allClaims := map[string]any{
 				"iss":   srv.URL,
 				"sub":   "oidc-user-789",
 				"aud":   "test-client",
@@ -216,7 +216,7 @@ func TestOIDC_Exchange_MissingEmailVerified(t *testing.T) {
 			}
 			rawToken, _ := jwt.Signed(signer).Claims(allClaims).Serialize()
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token":  "mock-access-token",
 				"refresh_token": "mock-refresh-token",
 				"token_type":    "Bearer",
@@ -328,7 +328,7 @@ func TestOIDC_Exchange_InvalidIDTokenSignature(t *testing.T) {
 	// will fail. We test this indirectly: the real mock server's /token returns correctly-signed
 	// tokens, so we can't trigger this through Exchange easily. Instead, verify the verifier works.
 	signer, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: wrongKey}, (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "wrong-key"))
-	wrongClaims := map[string]interface{}{
+	wrongClaims := map[string]any{
 		"iss": srv.URL,
 		"sub": "hacker",
 		"aud": "test-client",

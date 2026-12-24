@@ -224,7 +224,7 @@ func TestGoal_ProgressOnlyReportsWriteNoTranscriptRow(t *testing.T) {
 	svc, sink, agentID, readRow := setupGoalTest(t)
 	created := time.Unix(1_700_000_000, 0).UTC()
 
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		sink.UpsertGoal(activeGoal("Make the tests pass", int64(100*i), created))
 	}
 
@@ -568,7 +568,7 @@ func TestGoalProgressInfo_OmitsWhatTheProviderDidNotReport(t *testing.T) {
 
 	// Preserve explicit zero because a newly started goal can report zero usage.
 	zero := int64(0)
-	assert.Equal(t, map[string]interface{}{"tokens_used": int64(0)},
+	assert.Equal(t, map[string]any{"tokens_used": int64(0)},
 		goalProgressInfo(agent.GoalUpdate{TokensUsed: &zero}))
 
 	// A provider that reports no counter at all broadcasts nothing.

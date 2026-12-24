@@ -573,8 +573,8 @@ func TestToNode_OmitZeroMethodAndUnexportedEmbeddedStruct(t *testing.T) {
 		}
 		p, out, _ := newTestPrinter(FormatText)
 		require.NoError(t, p.Result(derived{
-			unexportedEmbeddedBase: unexportedEmbeddedBase{ID: "a1", Title: "Hello"},
-			State:                  "ready",
+			ID: "a1", Title: "Hello",
+			State: "ready",
 		}))
 		assert.Equal(t, "id:    a1\ntitle: Hello\nstate: ready\n", out.String())
 
@@ -582,8 +582,8 @@ func TestToNode_OmitZeroMethodAndUnexportedEmbeddedStruct(t *testing.T) {
 		require.NoError(t, p.Result(struct {
 			Rows []derived `json:"rows"`
 		}{Rows: []derived{{
-			unexportedEmbeddedBase: unexportedEmbeddedBase{ID: "a1", Title: "Hello"},
-			State:                  "ready",
+			ID: "a1", Title: "Hello",
+			State: "ready",
 		}}}))
 		lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
 		require.Len(t, lines, 2)

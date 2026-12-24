@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
@@ -156,11 +155,9 @@ func newSession(m *Manager, key SessionKey) *Session {
 		subscribers:     map[chan struct{}]struct{}{},
 		refs:            NewRefTable(),
 		activity:        newRing[*leapmuxv1.BrowserActivityEntry](maxActivityEntries),
-		pickerState: pickerState{
-			picks:           newRing[*leapmuxv1.BrowserPick](maxPicks),
-			pickSubscribers: map[chan *leapmuxv1.BrowserPick]struct{}{},
-			sourceMaps:      newSourceMaps(),
-		},
+		picks:           newRing[*leapmuxv1.BrowserPick](maxPicks),
+		pickSubscribers: map[chan *leapmuxv1.BrowserPick]struct{}{},
+		sourceMaps:      newSourceMaps(),
 	}
 }
 
@@ -529,8 +526,7 @@ func (s *Session) EnsureOpen(ctx context.Context) error {
 			}
 		} else if err != nil {
 			s.status = sessionStatusOf(err)
-			var failure *RouteError
-			if errors.As(err, &failure) {
+			if failure, ok := errors.AsType[*RouteError](err); ok {
 				s.routeError = failure
 				s.statusMessage = ""
 			} else {
@@ -710,7 +706,7 @@ func (s *Session) createBrowserContext(ctx context.Context, proc *browserProcess
 		defer cancel()
 		var created target.CreateBrowserContextResult
 		err := proc.conn.Call(createCtx, "", target.CommandCreateBrowserContext, &target.CreateBrowserContextParams{
-			DisposeOnDetach: ptrconv.Ptr(true),
+			DisposeOnDetach: new(true),
 			ProxyServer:     proxyURL,
 			// <-loopback> sends localhost and *.localhost through the proxy
 			// too. Without it Chromium connects to them directly.
@@ -1004,9 +1000,9 @@ func (s *Session) createPage(ctx context.Context, opening *pageOpening, contextI
 		// Each page gets a window of its own, which opens minimized and
 		// without the focus where the browser supports it; attachPage
 		// minimizes it in any case (window.go).
-		params.NewWindow = ptrconv.Ptr(true)
+		params.NewWindow = new(true)
 		params.WindowState = target.WindowStateMinimized
-		params.Focus = ptrconv.Ptr(false)
+		params.Focus = new(false)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -1064,7 +1060,7 @@ func (s *Session) attachPage(ctx context.Context, proc *browserProcess, targetID
 
 func (s *Session) attachPageTarget(ctx context.Context, proc *browserProcess, targetID target.ID) (*Page, error) {
 	var attached target.AttachToTargetResult
-	if err := proc.conn.Call(ctx, "", target.CommandAttachToTarget, &target.AttachToTargetParams{TargetID: targetID, Flatten: ptrconv.Ptr(true)}, &attached); err != nil {
+	if err := proc.conn.Call(ctx, "", target.CommandAttachToTarget, &target.AttachToTargetParams{TargetID: targetID, Flatten: new(true)}, &attached); err != nil {
 		return nil, fmt.Errorf("attach to a page: %w", err)
 	}
 	s.mu.Lock()

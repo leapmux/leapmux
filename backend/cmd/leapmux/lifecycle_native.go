@@ -764,7 +764,7 @@ func reportStartupFailure(out io.Writer, mode string, status lifecycle.Status) e
 		excerpt, err := lifecycle.ReadExcerpt(*status.Attempt.LogPath)
 		if err == nil && excerpt != "" {
 			_, _ = fmt.Fprintln(out, "\nRecent startup logs:")
-			for _, line := range strings.Split(strings.TrimSpace(excerpt), "\n") {
+			for line := range strings.SplitSeq(strings.TrimSpace(excerpt), "\n") {
 				_, _ = fmt.Fprintln(out, "  "+line)
 			}
 		}

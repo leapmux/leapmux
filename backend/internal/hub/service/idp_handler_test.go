@@ -1902,9 +1902,7 @@ func TestOAuthCallback_ConcurrentCallbacksSpendTheStateOnce(t *testing.T) {
 	statuses := make([]int, 2)
 	var wg sync.WaitGroup
 	for i := range statuses {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			req, err := http.NewRequest(http.MethodGet,
 				env.server.URL+"/auth/idp/"+providerID+"/callback?code=test&state="+state, nil)
 			if !assert.NoError(t, err) {
@@ -1917,7 +1915,7 @@ func TestOAuthCallback_ConcurrentCallbacksSpendTheStateOnce(t *testing.T) {
 			}
 			defer func() { _ = resp.Body.Close() }()
 			statuses[i] = resp.StatusCode
-		}()
+		})
 	}
 	wg.Wait()
 

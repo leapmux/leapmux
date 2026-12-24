@@ -423,7 +423,7 @@ func (a *Agent) approveOutstandingForBypass() {
 			return
 		}
 		slog.Info("codex bypass approved pending permission requests", "agent_id", a.AgentID(), "count", count)
-		a.sink.PersistLeapMuxNotification(map[string]interface{}{
+		a.sink.PersistLeapMuxNotification(map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypePendingRequestsApproved,
 			contracts.NotificationFieldCount: count,
 		})
@@ -667,7 +667,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		if err != nil {
 			return nil, err
 		}
-		return codexGuardianCommand{codexGuardianActionType: codexGuardianActionType{Type: "command"}, Source: source, Command: action.Command, Cwd: action.Cwd}, nil
+		return codexGuardianCommand{Type: "command", Source: source, Command: action.Command, Cwd: action.Cwd}, nil
 	case contracts.CodexAutoReviewActionExecve:
 		var action struct {
 			Source  string   `json:"source"`
@@ -686,7 +686,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		if argv == nil {
 			argv = []string{}
 		}
-		return codexGuardianExecve{codexGuardianActionType: codexGuardianActionType{Type: "execve"}, Source: source, Program: action.Program, Argv: argv, Cwd: action.Cwd}, nil
+		return codexGuardianExecve{Type: "execve", Source: source, Program: action.Program, Argv: argv, Cwd: action.Cwd}, nil
 	case contracts.CodexAutoReviewActionWriteStdin:
 		var action struct {
 			ApprovalID string `json:"approvalId"`
@@ -699,7 +699,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		}
 		// The core field is a URI, not a path. Codex parses it as a URL and refuses a
 		// plain path.
-		return codexGuardianStdin{codexGuardianActionType: codexGuardianActionType{Type: "write_stdin"}, ApprovalID: action.ApprovalID, ProcessID: action.ProcessID, Stdin: action.Stdin, Cwd: codexFileURI(action.Cwd)}, nil
+		return codexGuardianStdin{Type: "write_stdin", ApprovalID: action.ApprovalID, ProcessID: action.ProcessID, Stdin: action.Stdin, Cwd: codexFileURI(action.Cwd)}, nil
 	case contracts.CodexAutoReviewActionApplyPatch:
 		var action struct {
 			Cwd   string   `json:"cwd"`
@@ -712,7 +712,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		if files == nil {
 			files = []string{}
 		}
-		return codexGuardianPatch{codexGuardianActionType: codexGuardianActionType{Type: "apply_patch"}, Cwd: action.Cwd, Files: files}, nil
+		return codexGuardianPatch{Type: "apply_patch", Cwd: action.Cwd, Files: files}, nil
 	case contracts.CodexAutoReviewActionNetworkAccess:
 		var action struct {
 			Target   string `json:"target"`
@@ -727,7 +727,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		if err != nil {
 			return nil, err
 		}
-		return codexGuardianNetwork{codexGuardianActionType: codexGuardianActionType{Type: "network_access"}, Target: action.Target, Host: action.Host, Protocol: protocol, Port: action.Port}, nil
+		return codexGuardianNetwork{Type: "network_access", Target: action.Target, Host: action.Host, Protocol: protocol, Port: action.Port}, nil
 	case contracts.CodexAutoReviewActionMcpToolCall:
 		var action struct {
 			Server        string  `json:"server"`
@@ -739,7 +739,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		if err := json.Unmarshal(raw, &action); err != nil {
 			return nil, fmt.Errorf("codex auto-review mcpToolCall action is invalid: %w", err)
 		}
-		return codexGuardianMcp{codexGuardianActionType: codexGuardianActionType{Type: "mcp_tool_call"}, Server: action.Server, ToolName: action.ToolName, ConnectorID: action.ConnectorID, ConnectorName: action.ConnectorName, ToolTitle: action.ToolTitle}, nil
+		return codexGuardianMcp{Type: "mcp_tool_call", Server: action.Server, ToolName: action.ToolName, ConnectorID: action.ConnectorID, ConnectorName: action.ConnectorName, ToolTitle: action.ToolTitle}, nil
 	case contracts.CodexAutoReviewActionRequestPermissions:
 		var action struct {
 			Reason      *string `json:"reason"`
@@ -755,7 +755,7 @@ func codexGuardianAction(raw json.RawMessage) (codexGuardianActionValue, error) 
 		if err != nil {
 			return nil, err
 		}
-		return codexGuardianPermissions{codexGuardianActionType: codexGuardianActionType{Type: "request_permissions"}, Reason: action.Reason, Permissions: codexGuardianPermissionValues{Network: action.Permissions.Network, FileSystem: fileSystem}}, nil
+		return codexGuardianPermissions{Type: "request_permissions", Reason: action.Reason, Permissions: codexGuardianPermissionValues{Network: action.Permissions.Network, FileSystem: fileSystem}}, nil
 	}
 	return nil, fmt.Errorf("codex auto-review action type %q has no core spelling", head.Type)
 }
@@ -818,8 +818,8 @@ func codexFileURIForOS(path, operatingSystem string) string {
 	slashed := path
 	if operatingSystem == "windows" {
 		slashed = strings.ReplaceAll(path, `\`, "/")
-		if strings.HasPrefix(slashed, "//") {
-			host, remainder, _ := strings.Cut(strings.TrimPrefix(slashed, "//"), "/")
+		if after, ok := strings.CutPrefix(slashed, "//"); ok {
+			host, remainder, _ := strings.Cut(after, "/")
 			return (&url.URL{Scheme: "file", Host: host, Path: "/" + remainder}).String()
 		}
 	}

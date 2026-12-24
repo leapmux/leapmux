@@ -404,7 +404,7 @@ func TestCompactContext(t *testing.T) {
 		active, _ := r.sink.LastTurnActive()
 		assert.True(t, active, "the input queue holds the next message while omp compacts")
 		assert.Empty(t, r.sink.Notifications(), "a compaction start is live state only")
-		assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: map[string]interface{}{contracts.CompactionFieldTrigger: "manual"}})
+		assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: map[string]any{contracts.CompactionFieldTrigger: "manual"}})
 
 		close(release)
 		waitFor(t, func() bool {
@@ -472,7 +472,7 @@ func TestCompactContext(t *testing.T) {
 		assert.Equal(t, contracts.NotificationTypeCompactionEnded, notifications[0][contracts.NotificationFieldType])
 		assert.Equal(t, contracts.CompactionEndOutcomeFailed, notifications[0][contracts.NotificationFieldOutcome])
 		assert.NotEmpty(t, notifications[0][contracts.NotificationFieldError])
-		assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+		assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: nil})
 		assert.Zero(t, r.sink.NotificationCount(), "no omp frame answered the command")
 	})
 }

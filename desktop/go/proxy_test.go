@@ -317,7 +317,7 @@ func TestProxyResponseBodyBudgetIsNegativeWhenHeadersAloneOverflow(t *testing.T)
 	headers := http.Header{}
 	// Overflow the frame with headers alone -- the shape of a runaway Set-Cookie
 	// fan-out or a WAF that echoes a large request back in its response headers.
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		headers.Add(fmt.Sprintf("X-Big-%02d", i), strings.Repeat("v", 1<<20))
 	}
 
@@ -340,7 +340,7 @@ func TestProxyResponseBodyBudgetIsNegativeWhenHeadersAloneOverflow(t *testing.T)
 // under-counted.
 func TestProxyResponseBodyBudgetIsAGuaranteedUpperBound(t *testing.T) {
 	headers := http.Header{}
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		headers.Add(fmt.Sprintf("X-Header-%02d", i), strings.Repeat("v", 300))
 	}
 	headers.Add("Set-Cookie", strings.Repeat("c", 300))

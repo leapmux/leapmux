@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -457,9 +458,7 @@ func (s *session) resolveWorkerForGet(arg string) (resolvedWorkerForGet, error) 
 		for _, w := range workers {
 			queriedNames[w.GetId()] = struct{}{}
 		}
-		for id, n := range names {
-			fetchedNames[id] = n
-		}
+		maps.Copy(fetchedNames, names)
 		sshTargets = targets
 		return names
 	}
@@ -674,8 +673,8 @@ func updateManagedSshHostsDisplayName(ctx context.Context, hc *control.HubClient
 		prevName := entry.Host.GetConfig().GetDisplayName()
 		if err := updateManagedSshHostDisplayName(ctx, hc, &localMgr, entry, newName); err != nil {
 			rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			for i := len(applied) - 1; i >= 0; i-- {
-				_ = updateManagedSshHostDisplayName(rollbackCtx, hc, &localMgr, applied[i].entry, applied[i].prevName)
+			for _, a := range slices.Backward(applied) {
+				_ = updateManagedSshHostDisplayName(rollbackCtx, hc, &localMgr, a.entry, a.prevName)
 			}
 			cancel()
 			return err

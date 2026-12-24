@@ -184,7 +184,7 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAWorktreeWhoseHeadMoved(t *tes
 			resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 				Tab:                agentTabIdent(fx.tabID),
 				WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-				ExpectedHeadCommit: proto.String(reviewed),
+				ExpectedHeadCommit: new(reviewed),
 			})
 
 			assertWorktreeKeptAfterTheReview(t, fx, resp, detail)
@@ -203,7 +203,7 @@ func TestCloseAgent_WithWorktreeActionRemove_RemovesAtThePinnedHead(t *testing.T
 	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:                agentTabIdent(fx.tabID),
 		WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-		ExpectedHeadCommit: proto.String(headCommitOf(t, fx.wtDir)),
+		ExpectedHeadCommit: new(headCommitOf(t, fx.wtDir)),
 	})
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "%s: %s", resp.GetFailureMessage(), resp.GetFailureDetail())
@@ -226,7 +226,7 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAnUnbornHeadThatGainedACommit(
 	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:                agentTabIdent(fx.tabID),
 		WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-		ExpectedHeadCommit: proto.String(""),
+		ExpectedHeadCommit: new(""),
 	})
 
 	assertWorktreeKeptAfterTheReview(t, fx, resp, "HEAD gained its first commit "+gained[:shortSHALen]+" after the Close Last Tab dialog read it.")
@@ -260,7 +260,7 @@ func TestCloseTab_ValidatesTheHeadPin(t *testing.T) {
 			t.Parallel()
 			fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "pin-"+strings.ReplaceAll(tc.name, " ", "-"))
 			request := &leapmuxv1.CloseTabRequest{
-				Tab: agentTabIdent(fx.tabID), WorktreeAction: tc.action, ExpectedHeadCommit: proto.String(tc.pin),
+				Tab: agentTabIdent(fx.tabID), WorktreeAction: tc.action, ExpectedHeadCommit: new(tc.pin),
 			}
 			if tc.accepted {
 				// The pin differs from HEAD, so the close keeps the worktree.
@@ -479,7 +479,7 @@ type faultingDBTX struct {
 
 var errInjectedDBFault = errors.New("injected DB fault")
 
-func (f *faultingDBTX) ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
+func (f *faultingDBTX) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if strings.Contains(query, f.failSubstr) {
 		return nil, errInjectedDBFault
 	}
@@ -490,14 +490,14 @@ func (f *faultingDBTX) PrepareContext(ctx context.Context, query string) (*sql.S
 	return f.real.PrepareContext(ctx, query)
 }
 
-func (f *faultingDBTX) QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error) {
+func (f *faultingDBTX) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if strings.Contains(query, f.failSubstr) {
 		return nil, errInjectedDBFault
 	}
 	return f.real.QueryContext(ctx, query, args...)
 }
 
-func (f *faultingDBTX) QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row {
+func (f *faultingDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if strings.Contains(query, f.failSubstr) {
 		// Redirect to a query that errors on Scan with a non-ErrNoRows
 		// error, so the caller treats it as a real DB failure rather than
@@ -1434,9 +1434,7 @@ func TestGitIndexLock_ExcludesSameRepoOnly(t *testing.T) {
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			_ = svc.withGitIndexLock("/repo-a", func() error {
 				n := inside.Add(1)
@@ -1452,7 +1450,7 @@ func TestGitIndexLock_ExcludesSameRepoOnly(t *testing.T) {
 				inside.Add(-1)
 				return nil
 			})
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

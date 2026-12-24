@@ -89,7 +89,7 @@ func narrowedCASOptionDelta(expected string, delta map[string]string, result *op
 // It preserves concurrent keys and returns local reports instead of invoking a logger.
 func casPersistAgentOptions(ctx context.Context, queries *db.Queries, agentID, expected string, refresh map[string]string) (optionsCASResult, error) {
 	result := optionsCASResult{}
-	for attempt := 0; attempt < optionsCASMaxAttempts; attempt++ {
+	for range optionsCASMaxAttempts {
 		var base, options string
 		refresh, base, options = narrowedCASOptionDelta(expected, refresh, &result)
 		if options == base {
@@ -141,7 +141,7 @@ func casPersistAgentOptions(ctx context.Context, queries *db.Queries, agentID, e
 // casPersistConfirmedSettings keeps options and catalog in one conditional statement per attempt.
 // Its catalog comparison preserves a concurrently discovered richer catalog.
 func casPersistConfirmedSettings(ctx context.Context, queries *db.Queries, agentID, expectedOptions string, delta map[string]string, expectedCatalog, catalog string) (db.Agent, error) {
-	for attempt := 0; attempt < optionsCASMaxAttempts; attempt++ {
+	for range optionsCASMaxAttempts {
 		var base, options string
 		delta, base, options = narrowedOptionDelta(expectedOptions, delta)
 		row, err := queries.UpdateAgentConfirmedSettings(ctx, db.UpdateAgentConfirmedSettingsParams{

@@ -29,16 +29,14 @@ func newTurnEndExitAgent(t *testing.T) (*Agent, *agenttest.Sink, func()) {
 	a := &Agent{
 		dispatcher: &outputDispatcher{},
 		connection: &connection{
-			JSONRPCProcess: providerkit.JSONRPCProcess{
-				Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
-					AgentID:      "muse-turn-end",
-					ProviderName: "Muse Code",
-					Ctx:          ctx,
-					Cancel:       cancel,
-					Stdin:        agenttest.OnCloseStdin(io.Discard, exit),
-					ProcessDone:  done,
-				}),
-			},
+			Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+				AgentID:      "muse-turn-end",
+				ProviderName: "Muse Code",
+				Ctx:          ctx,
+				Cancel:       cancel,
+				Stdin:        agenttest.OnCloseStdin(io.Discard, exit),
+				ProcessDone:  done,
+			}),
 		},
 		sink:      agent.NewProviderServices(sink),
 		sessionID: "session",

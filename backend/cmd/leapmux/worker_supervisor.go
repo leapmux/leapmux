@@ -264,7 +264,7 @@ func runWorkerChildEntry(args []string) (result error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &workerChildSession{lifetime: ctx, workerPipe: workerPipe{output: output}, launch: launch, run: make(chan struct{}), replies: make(chan string, 1)}
+	c := &workerChildSession{lifetime: ctx, output: output, launch: launch, run: make(chan struct{}), replies: make(chan string, 1)}
 	done := make(chan error, 1)
 	go func() {
 		defer cancel()
@@ -645,7 +645,7 @@ func (s *workerSupervisor) park(ctx context.Context, operation string) (*workerP
 	if err != nil {
 		return nil, errors.Join(err, closeErr, writer.Close(), reader.Close())
 	}
-	p := &workerProcess{cmd: cmd, workerPipe: workerPipe{output: writer}, events: make(chan workerEvent, 1), done: make(chan struct{})}
+	p := &workerProcess{cmd: cmd, output: writer, events: make(chan workerEvent, 1), done: make(chan struct{})}
 	go func() { p.waitErr = cmd.Wait(); close(p.done) }()
 	go p.read(reader)
 	launch := s.launch

@@ -216,7 +216,7 @@ type codexTurnRetry struct {
 	model string
 	// input is the retained input of the stopped turn: the first input, then
 	// each steer after its separator.
-	input []map[string]interface{}
+	input []map[string]any
 	// ended closes when the stopped turn's turn/completed arrives.
 	ended <-chan struct{}
 	// Agent.Mu protects cancellation and the pending start.
@@ -612,7 +612,7 @@ func (a *Agent) persistCodexRetryNotice(content agent.MessageContent) {
 // the attempt but not every command process of that attempt.
 func (a *Agent) reportUnstoppedTurnCommands(err error) {
 	slog.Warn("codex turn retry left a command process of the stopped attempt", "agent_id", a.AgentID(), "error", err)
-	a.sink.PersistLeapMuxNotification(map[string]interface{}{
+	a.sink.PersistLeapMuxNotification(map[string]any{
 		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 		contracts.NotificationFieldError: fmt.Sprintf("The retry stopped the current attempt, but a command that the attempt started can still run: %v.", err),
 	})

@@ -106,11 +106,9 @@ func TestManagerStartsOneProcessForConcurrentFirstUses(t *testing.T) {
 	a, b := f.session("tab-a"), f.session("tab-b")
 	var wg sync.WaitGroup
 	for _, s := range []*Session{a, b} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			f.open(s)
-		}()
+		})
 	}
 	wg.Wait()
 	assert.Len(t, f.runs(), 1, "two first uses share one start")

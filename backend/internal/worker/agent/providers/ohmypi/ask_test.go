@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -271,7 +270,7 @@ func TestAFormAnswerReachesOmpOnce(t *testing.T) {
 	published := r.sink.PublishedControls()
 	require.Len(t, published, 1)
 	agenttest.RequireProto(t, &leapmuxv1.ControlQuestion{
-		Id: "langs", Question: "Which languages?", MultiSelect: true, AllowCustomText: proto.Bool(true),
+		Id: "langs", Question: "Which languages?", MultiSelect: true, AllowCustomText: new(true),
 		Options: []*leapmuxv1.QuestionOption{ompOption("0", "Go"), ompOption("1", "Rust"), ompOption("2", "TypeScript")},
 	}, agenttest.ControlPromptOf(ompProvider{}, published[0].Payload).GetQuestion().GetQuestions()[0])
 

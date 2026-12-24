@@ -32,7 +32,7 @@ import (
 type piRecordedRequest struct {
 	ID      string
 	Type    string
-	Payload map[string]interface{}
+	Payload map[string]any
 }
 
 // piRequestTypes lists the `type` of each recorded stdin line, in order.
@@ -124,7 +124,7 @@ func newPiTestRigWithClock(t *testing.T, sink agent.ProviderServices, clock quar
 		scanner := bufio.NewScanner(stdinReader)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		for scanner.Scan() {
-			var raw map[string]interface{}
+			var raw map[string]any
 			if err := json.Unmarshal(scanner.Bytes(), &raw); err != nil {
 				continue
 			}
@@ -153,7 +153,7 @@ func newPiTestRigWithClock(t *testing.T, sink agent.ProviderServices, clock quar
 				eventLines = events(rec)
 			}
 
-			resp := map[string]interface{}{
+			resp := map[string]any{
 				"type":    "response",
 				"id":      id,
 				"command": method,
@@ -311,7 +311,7 @@ func TestPi_SendPiCommand_AssignsUniqueStringIDs(t *testing.T) {
 		return json.RawMessage(`{}`), true, ""
 	})
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		_, err := rig.agent.sendPiCommand("noop", nil, time.Second)
 		require.NoError(t, err)
 	}
@@ -369,7 +369,7 @@ func TestPi_SendInput_FreshTurnSendsFollowUp(t *testing.T) {
 	t.Parallel()
 
 	rig := newPiTestRig(t, agenttest.Nop())
-	gotPayload := make(chan map[string]interface{}, 1)
+	gotPayload := make(chan map[string]any, 1)
 	rig.setResponder(func(req piRecordedRequest) (json.RawMessage, bool, string) {
 		if req.Type == "prompt" {
 			gotPayload <- req.Payload
@@ -521,7 +521,7 @@ func TestPi_SteerInput_DuringTurnSetsSteer(t *testing.T) {
 	rig.agent.currentTurnActive = true
 	rig.agent.Mu.Unlock()
 
-	gotPayload := make(chan map[string]interface{}, 1)
+	gotPayload := make(chan map[string]any, 1)
 	rig.setResponder(func(req piRecordedRequest) (json.RawMessage, bool, string) {
 		if req.Type == "prompt" {
 			gotPayload <- req.Payload
@@ -553,7 +553,7 @@ func TestPi_SendInput_WithImageAttachment_BuildsImagesArray(t *testing.T) {
 	t.Parallel()
 
 	rig := newPiTestRig(t, agenttest.Nop())
-	gotPayload := make(chan map[string]interface{}, 1)
+	gotPayload := make(chan map[string]any, 1)
 	rig.setResponder(func(req piRecordedRequest) (json.RawMessage, bool, string) {
 		if req.Type == "prompt" {
 			gotPayload <- req.Payload
@@ -570,10 +570,10 @@ func TestPi_SendInput_WithImageAttachment_BuildsImagesArray(t *testing.T) {
 
 	select {
 	case payload := <-gotPayload:
-		images, ok := payload["images"].([]interface{})
+		images, ok := payload["images"].([]any)
 		require.True(t, ok, "images must be an array")
 		require.Len(t, images, 1)
-		image, ok := images[0].(map[string]interface{})
+		image, ok := images[0].(map[string]any)
 		require.True(t, ok)
 		assert.Equal(t, "image", image["type"])
 		assert.Equal(t, "image/png", image["mimeType"])

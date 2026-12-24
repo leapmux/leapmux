@@ -145,10 +145,7 @@ func newStdoutScanner(stdout io.Reader, split bufio.SplitFunc) *bufio.Scanner {
 	stdoutMu.Lock()
 	configured := stdoutConfiguredMax
 	stdoutMu.Unlock()
-	start := StdoutScannerStartBuf
-	if start > configured {
-		start = configured
-	}
+	start := min(StdoutScannerStartBuf, configured)
 	scanner.Buffer(make([]byte, 0, start), configured)
 	scanner.Split(split)
 	return scanner

@@ -430,7 +430,7 @@ func (r *Runner) ResolveSSHConfigFull(ctx context.Context, cfg *leapmuxv1.SshHos
 		Values: make(map[string]string),
 		Multi:  make(map[string][]string),
 	}
-	for _, line := range strings.Split(stdout.String(), "\n") {
+	for line := range strings.SplitSeq(stdout.String(), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -788,7 +788,7 @@ func isHostKeyChangeRefusedStderr(lower string) bool {
 func withoutAcceptedHostKeyWarning(stderr string) string {
 	var kept, block []string
 	inBlock := false
-	for _, line := range strings.Split(stderr, "\n") {
+	for line := range strings.SplitSeq(stderr, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		lower := strings.ToLower(strings.TrimSpace(line))
 		if inBlock {

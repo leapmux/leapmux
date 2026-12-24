@@ -72,8 +72,8 @@ func TestAdminUserService_RevokeSessionClosesThatSessionsChannels(t *testing.T) 
 	// The durable half, so the case still fails if the effect runs
 	// for a row the store never deleted.
 	sessions, err := env.st.Sessions().ListByUserID(ctx, store.ListUserSessionsParams{
-		UserID:     userid.MustNew(userID),
-		PageParams: store.PageParams{Limit: 10},
+		UserID: userid.MustNew(userID),
+		Limit:  10,
 	}, time.Now().UTC())
 	require.NoError(t, err)
 	assert.Empty(t, sessions.Rows)
@@ -180,7 +180,7 @@ func TestAdminUserService_RevokeDelegationTokenClosesThatBearer(t *testing.T) {
 	tokens, err := env.st.DelegationTokens().ListAll(ctx, store.ListAllDelegationTokensParams{
 		UserID:         &userID,
 		IncludeRevoked: true,
-		PageParams:     store.PageParams{Limit: 10},
+		Limit:          10,
 	})
 	require.NoError(t, err)
 	require.Len(t, tokens.Rows, 1)

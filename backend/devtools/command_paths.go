@@ -72,7 +72,7 @@ func commandPathExtensions(value string) []string {
 		value = ".COM;.EXE;.BAT;.CMD"
 	}
 	extensions := []string{}
-	for _, ext := range strings.Split(strings.ToLower(value), ";") {
+	for ext := range strings.SplitSeq(strings.ToLower(value), ";") {
 		ext = strings.TrimSpace(ext)
 		if len(ext) > 1 && ext[0] == '.' && !strings.ContainsAny(ext, `/\:*?"<>|`) && !slices.Contains(extensions, ext) {
 			extensions = append(extensions, ext)

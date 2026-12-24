@@ -40,7 +40,7 @@ func newCodexInterruptRigWithAutoResponse(t *testing.T, autoRespond bool, clock 
 	require.NoError(t, err)
 
 	a := &Agent{
-		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID:      "test-agent",
 			ProviderName: "codex",
 			Stdin:        writePipe,
@@ -50,7 +50,7 @@ func newCodexInterruptRigWithAutoResponse(t *testing.T, autoRespond bool, clock 
 			StderrDone:   make(chan struct{}),
 			APITimeout:   2 * time.Second,
 			Clock:        clock,
-		})},
+		}),
 	}
 	a.SkipStderr()
 

@@ -218,7 +218,7 @@ func TestNoAgentEditsAQueuedInput(t *testing.T) {
 	}
 	save := func(inputID, text string) *leapmuxv1.UpdateQueuedAgentInputRequest {
 		return &leapmuxv1.UpdateQueuedAgentInputRequest{
-			AgentId: "agent-1", InputId: inputID, ClientId: "client-1", ExpectedVersion: 1, Text: text, ScheduledAt: proto.String(later),
+			AgentId: "agent-1", InputId: inputID, ClientId: "client-1", ExpectedVersion: 1, Text: text, ScheduledAt: new(later),
 		}
 	}
 	for callerName, caller := range map[string]channel.Caller{

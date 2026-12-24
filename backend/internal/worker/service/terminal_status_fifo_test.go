@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go/ast"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -164,8 +165,8 @@ func waitPrivateTerminalStatus(t *testing.T, rec *privateEventRecorder, terminal
 	t.Helper()
 	testutil.AssertEventually(t, func() bool {
 		all := rec.snapshot()
-		for i := len(all) - 1; i >= 0; i-- {
-			if st := all[i].GetStateUpdate().GetTerminalState(); st != nil && st.GetTerminalId() == terminalID {
+		for _, a := range slices.Backward(all) {
+			if st := a.GetStateUpdate().GetTerminalState(); st != nil && st.GetTerminalId() == terminalID {
 				return st.GetStatus() == want
 			}
 		}

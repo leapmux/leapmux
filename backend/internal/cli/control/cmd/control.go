@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -581,9 +582,7 @@ func (s *session) fetchTabDetailsCached(ctx context.Context, tabs []*leapmuxv1.W
 				cache.tabDetailsQueried[id] = true
 			}
 		}
-		for id, d := range fetched {
-			cache.tabDetails[id] = d
-		}
+		maps.Copy(cache.tabDetails, fetched)
 		cache.mu.Unlock()
 	}
 

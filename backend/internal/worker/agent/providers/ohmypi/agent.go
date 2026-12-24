@@ -353,8 +353,7 @@ func (a *Agent) sendIdentifiedSteerLocked(sessionID string, req agent.SteerReque
 		return agent.NativeInputReceipt{}, fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, a.ProcessExitError())
 	default:
 		if result.err != nil {
-			var refusal *commandError
-			if errors.As(result.err, &refusal) {
+			if _, ok := errors.AsType[*commandError](result.err); ok {
 				release()
 				return agent.NativeInputReceipt{}, fmt.Errorf("deliver the prompt to omp: %w", result.err)
 			}

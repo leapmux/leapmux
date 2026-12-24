@@ -231,7 +231,7 @@ func (s *WorkerConnectorService) refuseIfAtWorkerCap(
 	}
 	page, err := tx.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
 		RegisteredBy: owner,
-		PageParams:   store.PageParams{Limit: limit},
+		Limit:        limit,
 	})
 	if err != nil {
 		cause := fmt.Errorf("count workers: %w", err)
@@ -472,8 +472,7 @@ func (s *WorkerConnectorService) Register(
 			return nil, nothingToRecover(connect.CodeUnauthenticated, "registration key creator no longer exists")
 		}
 		// A transaction callback can run more than once. Publish only its final refusal.
-		var limitError *workerRegistrationLimitError
-		if errors.As(err, &limitError) {
+		if limitError, ok := errors.AsType[*workerRegistrationLimitError](err); ok {
 			slog.Warn("refusing worker registration: user is at its worker cap",
 				"user_id", registeredBy, "limit", limitError.limit)
 		}
@@ -923,15 +922,13 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 	handle := func(result workerReceiveResult) error {
 		if result.err != nil {
 			recvErr = result.err
-			var refusal *workerStreamRefusal
-			if errors.As(result.err, &refusal) {
+			if _, ok := errors.AsType[*workerStreamRefusal](result.err); ok {
 				return result.err
 			}
 			return errWorkerStreamClosed
 		}
 		if err := s.processWorkerMessage(ctx, conn, worker.ID, result.msg, inventory); err != nil {
-			var refusal *workerStreamRefusal
-			if errors.As(err, &refusal) {
+			if _, ok := errors.AsType[*workerStreamRefusal](err); ok {
 				return err
 			}
 			return refuseWorkerStream(websocket.StatusProtocolError, channelwire.WorkerCloseReasonInvalidMessage, err)

@@ -41,8 +41,7 @@ func Execute(ctx context.Context, root *cobra.Command, args []string, stdin io.R
 	if err == nil {
 		return ExitOK
 	}
-	var status *ExitStatus
-	if errors.As(err, &status) {
+	if status, ok := errors.AsType[*ExitStatus](err); ok {
 		return status.Code
 	}
 	printer := &Printer{

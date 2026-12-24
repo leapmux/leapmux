@@ -210,7 +210,7 @@ func gitDiscoveryCeilings(ctx context.Context) map[string]bool {
 	}
 	ceilings := make(map[string]bool)
 	resolveSymlinks := true
-	for _, entry := range strings.Split(configured, string(os.PathListSeparator)) {
+	for entry := range strings.SplitSeq(configured, string(os.PathListSeparator)) {
 		if ctx.Err() != nil {
 			break
 		}

@@ -42,7 +42,7 @@ func testAgentWithCancel(t *testing.T, clock quartz.Clock) (*Agent, *agenttest.S
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	done := make(chan struct{})
-	a := &Agent{dispatcher: &outputDispatcher{}, connection: &connection{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "muse-test", ProviderName: "Muse Code", Ctx: ctx, Cancel: cancel, Stdin: &agenttest.Stdin{}, ProcessDone: done, Clock: clock})}}, sink: agent.NewProviderServices(sink), sessionID: "session", settings: optionmap.Map{agent.OptionIDModel: "native"}, sessions: make(map[string]*sessionState)}
+	a := &Agent{dispatcher: &outputDispatcher{}, connection: &connection{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "muse-test", ProviderName: "Muse Code", Ctx: ctx, Cancel: cancel, Stdin: &agenttest.Stdin{}, ProcessDone: done, Clock: clock})}, sink: agent.NewProviderServices(sink), sessionID: "session", settings: optionmap.Map{agent.OptionIDModel: "native"}, sessions: make(map[string]*sessionState)}
 	t.Cleanup(func() { close(done); a.Process.Stop() })
 	a.sessions["session"] = &sessionState{sink: a.sink, items: make(map[string]*itemState), completed: make(map[string]turnCompletionState), log: newNativeLog("session")}
 	return a, sink, cancel
@@ -574,7 +574,7 @@ func TestMuseCompactionIsLiveUntilItsItemCompletes(t *testing.T) {
 				if child {
 					a.syncView(id)
 				}
-				assert.Equal(t, []map[string]interface{}{{contracts.SessionInfoKeyCompaction: map[string]interface{}{contracts.CompactionFieldTrigger: "manual"}}}, sink.SessionInfos())
+				assert.Equal(t, []map[string]any{{contracts.SessionInfoKeyCompaction: map[string]any{contracts.CompactionFieldTrigger: "manual"}}}, sink.SessionInfos())
 				assert.Empty(t, sink.Messages())
 				assert.Empty(t, sink.PersistedNotifications())
 				item.Item.Revision, item.Item.Status, item.Item.Outcome = 2, "completed", outcome
@@ -588,7 +588,7 @@ func TestMuseCompactionIsLiveUntilItsItemCompletes(t *testing.T) {
 				if child {
 					a.syncView(id)
 				}
-				assert.Equal(t, map[string]interface{}{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
+				assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
 				require.Len(t, sink.PersistedNotifications(), 1)
 				assert.Equal(t, raw, sink.PersistedNotifications()[0].Content)
 				if child {
@@ -604,10 +604,10 @@ func TestMuseCompactionOutlivesTheModelTurn(t *testing.T) {
 	a.startTurn("session", "turn")
 	feed(t, a, contracts.MuseMethodItemStarted, itemParams{SessionID: "session", Item: nativeItem{ID: "compact", Kind: "compaction", Revision: 1, Status: "inProgress"}})
 	feed(t, a, contracts.MuseMethodTurnCompleted, map[string]any{"sessionId": "session", "turnId": "turn", "terminal": "completed"})
-	assert.Equal(t, map[string]interface{}{contracts.SessionInfoKeyCompaction: map[string]interface{}{}}, sink.LastSessionInfo())
+	assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: map[string]any{}}, sink.LastSessionInfo())
 	assert.Empty(t, sink.LeapMuxNotifications())
 	a.retireHost(agent.MessageCompletionError)
-	assert.Equal(t, map[string]interface{}{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
+	assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
 }
 
 func TestMuseHostExitWithoutNativeCompletionLeavesTheReplyUnproved(t *testing.T) {
@@ -625,7 +625,7 @@ func TestMuseHostExitWithoutNativeCompletionLeavesTheReplyUnproved(t *testing.T)
 func TestMuseCompactionEndWithoutStartClearsLiveState(t *testing.T) {
 	a, sink := testAgent(t)
 	feed(t, a, contracts.MuseMethodItemCompleted, itemParams{SessionID: "session", Item: nativeItem{ID: "compact", Kind: "compaction", Revision: 1, Status: "completed", Outcome: "failed"}})
-	assert.Equal(t, map[string]interface{}{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
+	assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
 	require.Len(t, sink.PersistedNotifications(), 1)
 }
 
@@ -695,7 +695,7 @@ func (s *museRetryOrderSink) PersistNotification(source leapmuxv1.MessageSource,
 	return s.ProviderServices.PersistNotification(source, content)
 }
 
-func (s *museRetryOrderSink) PersistLeapMuxNotification(content map[string]interface{}) {
+func (s *museRetryOrderSink) PersistLeapMuxNotification(content map[string]any) {
 	s.rows = append(s.rows, "resolution")
 	s.ProviderServices.PersistLeapMuxNotification(content)
 }

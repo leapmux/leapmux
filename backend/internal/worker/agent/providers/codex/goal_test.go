@@ -188,7 +188,7 @@ func TestCodexGoal_NeverPersistsARawTranscriptRow(t *testing.T) {
 	sink := &agenttest.Sink{}
 	agent := newCodexAgentWithSink(agent.NewProviderServices(sink))
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		handleCodexOutput(agent, providerkit.ParseLine([]byte(
 			goalFrame("main-thread", `"turn-1"`, "Keep going", "active", int64(100*i), int64(i), 1_700_000_000))))
 	}

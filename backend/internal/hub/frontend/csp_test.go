@@ -268,7 +268,7 @@ func TestPolicy(t *testing.T) {
 		assert.Contains(t, connectSrc, "https://challenges.cloudflare.com")
 		assert.Contains(t, connectSrc, "https://www.google.com/recaptcha/")
 
-		for _, src := range strings.Fields(scriptSrc) {
+		for src := range strings.FieldsSeq(scriptSrc) {
 			assert.NotEqualf(t, "https://www.google.com", src,
 				"an unrestricted google.com script source makes script-src porous; keep the /recaptcha/ path")
 			assert.NotEqualf(t, "https://www.gstatic.com", src,
@@ -350,7 +350,7 @@ func TestUnknownAssetsPolicy(t *testing.T) {
 // passing a `NotContains` assertion for the wrong reason.
 func directive(t *testing.T, policy, name string) string {
 	t.Helper()
-	for _, d := range strings.Split(policy, ";") {
+	for d := range strings.SplitSeq(policy, ";") {
 		d = strings.TrimSpace(d)
 		if after, ok := strings.CutPrefix(d, name+" "); ok {
 			return after

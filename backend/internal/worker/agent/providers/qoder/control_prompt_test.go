@@ -1,6 +1,7 @@
 package qoder
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,9 +29,7 @@ func qoderToolPayload(t *testing.T, toolName string, input any) []byte {
 func qoderElicitationPayload(t *testing.T, fields map[string]any) []byte {
 	t.Helper()
 	request := map[string]any{"subtype": "elicitation"}
-	for key, value := range fields {
-		request[key] = value
-	}
+	maps.Copy(request, fields)
 	return agenttest.MustJSON(t, map[string]any{"type": "control_request", "request_id": "form-1", "request": request})
 }
 

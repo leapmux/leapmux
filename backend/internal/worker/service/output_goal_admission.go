@@ -128,7 +128,7 @@ func (writer *capturedGoalWriter) apply(change goalChange) error {
 	return nil
 }
 
-func (operation goalOperation) captureNotification(payload map[string]interface{}) (agent.CapturedTranscript, error) {
+func (operation goalOperation) captureNotification(payload map[string]any) (agent.CapturedTranscript, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return agent.CapturedTranscript{}, err

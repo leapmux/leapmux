@@ -108,7 +108,7 @@ func TestResolveFrontend(t *testing.T) {
 // rather than passing a NotContains assertion for the wrong reason.
 func directiveOf(t *testing.T, policy, name string) string {
 	t.Helper()
-	for _, d := range strings.Split(policy, ";") {
+	for d := range strings.SplitSeq(policy, ";") {
 		if after, ok := strings.CutPrefix(strings.TrimSpace(d), name+" "); ok {
 			return after
 		}

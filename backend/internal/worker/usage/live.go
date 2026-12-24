@@ -350,10 +350,7 @@ func (t *LiveTracker) rescheduleDecayTimerLocked(now time.Time) {
 	if earliestExpiry.IsZero() {
 		return
 	}
-	delay := earliestExpiry.Sub(now)
-	if delay < time.Millisecond {
-		delay = time.Millisecond
-	}
+	delay := max(earliestExpiry.Sub(now), time.Millisecond)
 	t.decayTimer = t.clock.AfterFunc(delay, t.onDecayTick, liveDecayTimerTag)
 }
 

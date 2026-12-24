@@ -115,8 +115,8 @@ func (p *browserRunPool) Close() {
 		ch.Close()
 	}
 	p.cancel()
-	for i := len(cleanups) - 1; i >= 0; i-- {
-		cleanups[i]()
+	for _, cleanup := range slices.Backward(cleanups) {
+		cleanup()
 	}
 }
 
@@ -395,8 +395,7 @@ func planBrowserStep(group *cobra.Command, line browserScriptLine, inherited []b
 		return nil, false, fail("--stdin does not work inside run, which reads standard input itself")
 	}
 	if err := leaf.ValidateArgs(leaf.Flags().Args()); err != nil {
-		var usage *cli.Error
-		if errors.As(err, &usage) {
+		if usage, ok := errors.AsType[*cli.Error](err); ok {
 			return nil, false, fail("%s", usage.Message)
 		}
 		return nil, false, fail("%v", err)

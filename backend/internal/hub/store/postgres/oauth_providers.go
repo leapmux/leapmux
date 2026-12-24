@@ -25,18 +25,16 @@ func (c *pgConn) fromDBOAuthProvider(p gendb.OauthProvider) (*store.OAuthProvide
 		return nil, err
 	}
 	return &store.OAuthProvider{
-		OAuthProviderSummary: store.OAuthProviderSummary{
-			ID:           p.ID,
-			ProviderType: p.ProviderType,
-			Name:         sum.Name,
-			IssuerURL:    sum.IssuerURL,
-			ClientID:     sum.ClientID,
-			Scopes:       sum.Scopes,
-			TrustEmail:   p.TrustEmail,
-			ResponseMode: p.ResponseMode,
-			Enabled:      p.Enabled,
-			CreatedAt:    p.CreatedAt.Time,
-		},
+		ID:           p.ID,
+		ProviderType: p.ProviderType,
+		Name:         sum.Name,
+		IssuerURL:    sum.IssuerURL,
+		ClientID:     sum.ClientID,
+		Scopes:       sum.Scopes,
+		TrustEmail:   p.TrustEmail,
+		ResponseMode: p.ResponseMode,
+		Enabled:      p.Enabled,
+		CreatedAt:    p.CreatedAt.Time,
 		ClientSecret: clientSecret,
 	}, nil
 }

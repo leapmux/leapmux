@@ -522,16 +522,11 @@ func TestAnswerControlGroup_QueuesOneCombinedReplyForMultipleAsyncQuestions(t *t
 	// Resolving the single queued input yields one combined Codex reply envelope and multi-answer supplement.
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
-	resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
-		ItemMetadata: inputqueue.ItemMetadata{
-			OrderingMetadata: inputqueue.OrderingMetadata{
-				ID:      queue.Items[0].ID,
-				AgentID: "agent-1",
-				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
-			},
-		},
-		Text: "Red · Triangle",
-	}}, dbAgent)
+	resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{
+		ID:      queue.Items[0].ID,
+		AgentID: "agent-1",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+		Text:    "Red · Triangle"}, dbAgent)
 	require.NoError(t, err)
 	assert.Equal(t,
 		"<send_user_message_question_reply>\n"+

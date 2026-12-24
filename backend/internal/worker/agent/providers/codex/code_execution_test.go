@@ -557,7 +557,7 @@ func TestCodexRawExecMarksAllOverlappingRequests(t *testing.T) {
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 	a.mainTurn.id = "raw-turn"
 	var outputs [][]byte
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		request, _ := rawExecPair(t, fmt.Sprint(i), "main-thread", "raw-turn")
 		output := codexCellOutputFrame(t, "custom_tool_call_output", fmt.Sprint(i), codexTestCellCompleted, "main-thread", "raw-turn", codexHelloReceipt)
 		handleCodexOutput(a, providerkit.ParseLine(request))
@@ -580,7 +580,7 @@ func TestCodexRawExecCapsIdentitiesAndDiscardsLateOutput(t *testing.T) {
 	sink := &agenttest.Sink{}
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 	a.mainTurn.id = "raw-turn"
-	for i := 0; i < 128; i++ {
+	for i := range 128 {
 		request, _ := rawExecPair(t, fmt.Sprint(i), "main-thread", "raw-turn")
 		handleCodexOutput(a, providerkit.ParseLine(request))
 	}
@@ -892,7 +892,7 @@ func TestCodexRawExecSerializesConcurrentRequests(t *testing.T) {
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
 	a.mainTurn.id = "raw-turn"
 	var requests, outputs [][]byte
-	for i := 0; i < 16; i++ {
+	for i := range 16 {
 		request, output := rawExecPair(t, fmt.Sprint(i), "main-thread", "raw-turn")
 		requests = append(requests, request)
 		outputs = append(outputs, output)

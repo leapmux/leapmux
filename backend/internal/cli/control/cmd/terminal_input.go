@@ -48,7 +48,7 @@ between them.`
 func wrapWords(text string, width int) string {
 	var sb strings.Builder
 	lineLen := 0
-	for _, word := range strings.Fields(text) {
+	for word := range strings.FieldsSeq(text) {
 		n := utf8.RuneCountInString(word)
 		switch {
 		case lineLen == 0:

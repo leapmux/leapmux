@@ -188,7 +188,7 @@ func TestLimiterCountsOnlyCredentialFailures(t *testing.T) {
 
 	// Weak-new-password validation errors must not count.
 	weakClient, _ := elevateSessionClient(t, m, connect.NewError(connect.CodeInvalidArgument, "password too weak"), true)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(tryElevateSession(t, weakClient)))
 	}
 	// Internal errors must not count.
@@ -197,7 +197,7 @@ func TestLimiterCountsOnlyCredentialFailures(t *testing.T) {
 
 	// Only genuine credential failures consume the budget.
 	wrongClient, _ := elevateSessionClient(t, m, wrongPasswordError(), true)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(tryElevateSession(t, wrongClient)))
 	}
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(tryElevateSession(t, wrongClient)))
@@ -214,7 +214,7 @@ func TestLimiterSuccessResetsWindow(t *testing.T) {
 	// budget is available again afterwards.
 	okClient, _ := elevateSessionClient(t, m, nil, true)
 	require.NoError(t, tryElevateSession(t, okClient))
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(tryElevateSession(t, wrongClient)))
 	}
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(tryElevateSession(t, wrongClient)))
@@ -307,7 +307,7 @@ func TestConcurrentBurstCannotExceedBudget(t *testing.T) {
 
 	// Three concurrent in-flight attempts (allowed, not yet completed).
 	inFlight := make([]*attempt, 0, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		a, allowed, _, err := m.allow(context.Background(), elevateSpec, "usr_test123")
 		require.NoError(t, err)
 		require.True(t, allowed, "attempt %d within budget", i+1)
@@ -717,7 +717,7 @@ func TestLimiterDisabledAndSoloBypass(t *testing.T) {
 	m := newTestManager(t)
 	upsertLimit(t, m, OpElevation, false, 1, 900)
 	client, _ := elevateSessionClient(t, m, wrongPasswordError(), true)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(tryElevateSession(t, client)))
 	}
 
@@ -725,7 +725,7 @@ func TestLimiterDisabledAndSoloBypass(t *testing.T) {
 	// presented, so there is no per-user surface to budget.
 	solo := newTestManager(t)
 	soloRung, _ := elevateSessionClientAs(t, solo, wrongPasswordError(), true, true)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(tryElevateSession(t, soloRung)))
 	}
 
@@ -734,7 +734,7 @@ func TestLimiterDisabledAndSoloBypass(t *testing.T) {
 	signedIn := newTestManager(t)
 	upsertLimit(t, signedIn, OpElevation, true, 2, 900)
 	soloSession, _ := elevateSessionClientAs(t, signedIn, wrongPasswordError(), true, false)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(tryElevateSession(t, soloSession)))
 	}
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(tryElevateSession(t, soloSession)),
@@ -749,7 +749,7 @@ func TestLimiterDefaultsApplyWithoutRow(t *testing.T) {
 	assert.EqualValues(t, 900, limits.WindowSeconds)
 
 	client, _ := elevateSessionClient(t, m, wrongPasswordError(), true)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(tryElevateSession(t, client)))
 	}
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(tryElevateSession(t, client)))
@@ -762,7 +762,7 @@ func TestLimiterUnauthenticatedCallsPassThrough(t *testing.T) {
 	// No user in context: the limiter stands down (in the real chain the
 	// auth interceptor already rejected the call).
 	client, _ := elevateSessionClient(t, m, nil, false)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		require.NoError(t, tryElevateSession(t, client))
 	}
 }
@@ -970,7 +970,7 @@ func TestElevationRefusalDoesNotSpendTheBudget(t *testing.T) {
 
 	refusal := connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
 	client, calls := elevateSessionClient(t, m, refusal, true)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(tryElevateSession(t, client)))
 	}
 	assert.Equal(t, 5, *calls, "every attempt must reach the handler; none counted against the budget")
@@ -1009,7 +1009,7 @@ func TestEmailChangeCountsProceededRequests(t *testing.T) {
 	assert.Zero(t, retryAfter)
 	m.complete(probe, connect.NewError(connect.CodeFailedPrecondition, "elevation required"))
 
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		a, allowed, _, err := m.allow(context.Background(), spec, "usr_test123")
 		require.NoError(t, err)
 		require.Truef(t, allowed, "proceeded request %d of 6 must pass", i+1)

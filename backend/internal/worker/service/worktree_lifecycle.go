@@ -90,9 +90,9 @@ func (l *WorktreeLifecycle) rlockOrdered(ordered []string) func() {
 		locks = append(locks, heldLock{key: k, entry: entry})
 	}
 	return func() {
-		for i := len(locks) - 1; i >= 0; i-- {
-			locks[i].entry.mu.RUnlock()
-			l.releaseDirectoryLock(locks[i].key, locks[i].entry)
+		for _, lock := range slices.Backward(locks) {
+			lock.entry.mu.RUnlock()
+			l.releaseDirectoryLock(lock.key, lock.entry)
 		}
 	}
 }

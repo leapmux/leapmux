@@ -232,11 +232,9 @@ func TestSendGateConcurrentMultiChunkNeverOverlapMORERuns(t *testing.T) {
 	big := make([]byte, 2*contracts.MaxPlaintextPerChunk+1)
 	var wg sync.WaitGroup
 	for i := range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			assert.NoError(t, gate.Send(context.Background(), nil, uint64(i), big, send))
-		}()
+		})
 	}
 	wg.Wait()
 	assert.False(t, overlap.Load(), "two multi-chunk MORE runs must not overlap")
@@ -419,15 +417,13 @@ func TestSendGateWithFrameSerializesAgainstSend(t *testing.T) {
 	release := make(chan struct{})
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		assert.NoError(t, gate.WithFrame(context.Background(), nil, func() error {
 			close(started)
 			<-release
 			return nil
 		}))
-	}()
+	})
 
 	select {
 	case <-started:

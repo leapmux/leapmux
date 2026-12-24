@@ -50,7 +50,7 @@ func budgetsOf(configured settings.QueueBudgetValue, basis memlimit.Basis) []con
 // warnLines returns the WARN records in captured output.
 func warnLines(out string) []string {
 	var warns []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		if strings.HasPrefix(line, "level=WARN") {
 			warns = append(warns, line)
 		}

@@ -536,11 +536,11 @@ func TestResolve_HasNoUserIDAxis(t *testing.T) {
 		typ   reflect.Type
 		field string
 	}{
-		{"Need", reflect.TypeOf(resolve.Need{}), "UserID"},
-		{"Inputs", reflect.TypeOf(resolve.Inputs{}), "UserID"},
-		{"Inputs", reflect.TypeOf(resolve.Inputs{}), "ExplicitUserID"},
-		{"Resolved", reflect.TypeOf(resolve.Resolved{}), "UserID"},
-		{"Deps", reflect.TypeOf(resolve.Deps{}), "GetUser"},
+		{"Need", reflect.TypeFor[resolve.Need](), "UserID"},
+		{"Inputs", reflect.TypeFor[resolve.Inputs](), "UserID"},
+		{"Inputs", reflect.TypeFor[resolve.Inputs](), "ExplicitUserID"},
+		{"Resolved", reflect.TypeFor[resolve.Resolved](), "UserID"},
+		{"Deps", reflect.TypeFor[resolve.Deps](), "GetUser"},
 	} {
 		_, found := tc.typ.FieldByName(tc.field)
 		assert.False(t, found, "%s must not carry a %s field", tc.name, tc.field)
@@ -562,7 +562,7 @@ func TestResolve_HasNoUserIDAxis(t *testing.T) {
 // command, and its only observable effect is a hub round trip that turns
 // a transient failure into `resolve_failed`.
 func TestResolve_HasNoWorkerExistenceCheck(t *testing.T) {
-	depsType := reflect.TypeOf(resolve.Deps{})
+	depsType := reflect.TypeFor[resolve.Deps]()
 	for _, name := range []string{"GetWorker", "ListWorkers"} {
 		_, found := depsType.FieldByName(name)
 		assert.False(t, found, "Deps must not carry a %s field", name)

@@ -18,8 +18,8 @@ import (
 // sessionCookieSecret reads both the original cookie and the split token format.
 // Keeping the assertion independent of the parser lets it reproduce the leak.
 func sessionCookieSecret(token string) string {
-	if i := strings.LastIndexByte(token, '_'); i >= 0 {
-		return token[i+1:]
+	if _, after, ok := strings.CutLast(token, "_"); ok {
+		return after
 	}
 	return token
 }

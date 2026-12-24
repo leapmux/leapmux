@@ -5,7 +5,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
@@ -74,6 +73,6 @@ func Registration() agent.Registration {
 		},
 		PermissionDefaults: agent.PermissionDefaults{Fallback: contracts.DeepseekHarnessModeAct, NewSession: map[string]string{agent.OptionIDPermissionMode: contracts.DeepseekHarnessModeAct}},
 		EnvModelKey:        "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_EFFORT",
-		AgentDir: ptrconv.Ptr(agentDirSpec()),
+		AgentDir: new(agentDirSpec()),
 	}
 }

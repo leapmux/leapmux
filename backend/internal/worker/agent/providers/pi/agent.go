@@ -503,8 +503,7 @@ func (a *Agent) prepareLegacyPiSteer(payload map[string]any, text string) (piInp
 		raw, err := wait(a.APITimeout())
 		if err != nil {
 			a.forgetPiSteer(ticket)
-			var refusal *piCommandRefusal
-			if errors.As(err, &refusal) {
+			if _, ok := errors.AsType[*piCommandRefusal](err); ok {
 				return err
 			}
 			return fmt.Errorf("%w: Pi did not confirm steer delivery: %v", agent.ErrDeliveryUncertain, err)

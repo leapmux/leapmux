@@ -344,7 +344,7 @@ func (b *Base) terminalError(id json.RawMessage, code int, message string) {
 
 func (b *Base) terminalOK(id json.RawMessage, result any) {
 	if result == nil {
-		result = map[string]interface{}{}
+		result = map[string]any{}
 	}
 	b.SendResponseDetached(id, result, "terminal reply")
 }
@@ -549,7 +549,7 @@ func (b *acpTerminalHost) terminalCreate(id json.RawMessage, rawParams json.RawM
 		close(sess.done)
 	}()
 
-	b.sendOK(id, map[string]interface{}{"terminalId": termID})
+	b.sendOK(id, map[string]any{"terminalId": termID})
 }
 
 func (b *acpTerminalHost) discardUnregisteredTerminal(
@@ -703,12 +703,12 @@ func (b *acpTerminalHost) terminalOutput(id json.RawMessage, rawParams json.RawM
 		return
 	}
 	output, truncated, exitCode, signal, exited := sess.snapshot()
-	result := map[string]interface{}{
+	result := map[string]any{
 		"output":    output,
 		"truncated": truncated,
 	}
 	if exited {
-		result["exitStatus"] = map[string]interface{}{
+		result["exitStatus"] = map[string]any{
 			"exitCode": exitCode,
 			"signal":   signal,
 		}
@@ -737,7 +737,7 @@ func (b *acpTerminalHost) terminalWaitForExit(id json.RawMessage, rawParams json
 		<-sess.done
 		_, _, exitCode, signal, _ := sess.snapshot()
 		sess.endAwait()
-		b.sendOK(id, map[string]interface{}{
+		b.sendOK(id, map[string]any{
 			"exitCode": exitCode,
 			"signal":   signal,
 		})
@@ -756,7 +756,7 @@ func (b *acpTerminalHost) terminalKill(id json.RawMessage, rawParams json.RawMes
 		return
 	}
 	sess.kill()
-	b.sendOK(id, map[string]interface{}{})
+	b.sendOK(id, map[string]any{})
 }
 
 func (b *acpTerminalHost) terminalRelease(id json.RawMessage, rawParams json.RawMessage) {
@@ -781,7 +781,7 @@ func (b *acpTerminalHost) terminalRelease(id json.RawMessage, rawParams json.Raw
 	// Send the response after releasing resources or reaching the wait limit.
 	go func() {
 		b.releaseTerminal(sess)
-		b.sendOK(id, map[string]interface{}{})
+		b.sendOK(id, map[string]any{})
 	}()
 }
 

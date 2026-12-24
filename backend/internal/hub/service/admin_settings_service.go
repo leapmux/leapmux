@@ -329,12 +329,10 @@ func (s *AdminSettingsService) runAfterReset(ctx context.Context, descs []settin
 // one silently downgraded an actionable InvalidArgument to a 500, with no
 // compiler or test signal at the edit site.
 func settingWriteConnectError(err error) error {
-	var undecryptable *settings.SettingUndecryptableError
-	if errors.As(err, &undecryptable) {
+	if _, ok := errors.AsType[*settings.SettingUndecryptableError](err); ok {
 		return wrappedConnectError(connect.CodeFailedPrecondition, err)
 	}
-	var invalid *settings.InvalidError
-	if errors.As(err, &invalid) {
+	if _, ok := errors.AsType[*settings.InvalidError](err); ok {
 		return wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
 	return wrappedConnectError(connect.CodeInternal, err)

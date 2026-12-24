@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -468,12 +469,7 @@ func (a *Agent) finishReply(end turnCompletion, completion agent.MessageCompleti
 // the text of an earlier segment when the last model call returned none.
 func (a *Agent) storedText(text string) bool {
 	text = strings.TrimSpace(text)
-	for _, stored := range a.out.texts {
-		if stored == text {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(a.out.texts, text)
 }
 
 // persistTurnEnd stores the turn-end row with the totals that the Worker counted.

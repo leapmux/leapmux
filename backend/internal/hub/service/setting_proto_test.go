@@ -10,7 +10,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/settingsregistry"
 	"github.com/leapmux/leapmux/internal/hub/usersettings"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 )
 
 // TestSettingFieldKindToProtoIsTotal keeps the kind mapping total.
@@ -73,14 +72,14 @@ func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
 				},
 				{
 					Name: "limit", Label: "Limit", Kind: settings.FieldInt, Unit: "count",
-					Min:       ptrconv.Ptr[int64](0),
-					Max:       ptrconv.Ptr[int64](9),
+					Min:       new(int64(0)),
+					Max:       new(int64(9)),
 					DependsOn: &settings.FieldCondition{Field: "mode", In: []string{"a"}},
 				},
 				{Name: "token", Label: "Token", Kind: settings.FieldString, Secret: true, Placeholder: "paste"},
 				{
 					Name: "size", Label: "Size", Kind: settings.FieldFloat, Unit: "px",
-					MinF: ptrconv.Ptr(0.0), MaxF: ptrconv.Ptr(100.0), StepF: ptrconv.Ptr(0.01),
+					MinF: new(0.0), MaxF: new(100.0), StepF: new(0.01),
 				},
 			},
 		})

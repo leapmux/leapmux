@@ -60,11 +60,11 @@ func DetectSSH(ctx context.Context) (sshBin, sshVersion string, available bool) 
 // ParseOpenSSHVersion extracts (major, minor) from an `ssh -V` version banner
 // such as "OpenSSH_9.9p1, LibreSSL 3.3.6" or "OpenSSH_for_Windows_9.5p1".
 func ParseOpenSSHVersion(banner string) (major, minor int, ok bool) {
-	idx := strings.Index(banner, "OpenSSH_")
-	if idx < 0 {
+	_, after, ok := strings.Cut(banner, "OpenSSH_")
+	if !ok {
 		return 0, 0, false
 	}
-	rest := banner[idx+len("OpenSSH_"):]
+	rest := after
 	rest = strings.TrimPrefix(rest, "for_Windows_")
 
 	dot := strings.IndexByte(rest, '.')

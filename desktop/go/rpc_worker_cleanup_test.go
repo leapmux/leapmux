@@ -65,9 +65,9 @@ func assertControlledWorkerCleanupReply(t *testing.T, expireDeadline bool, clean
 	t.Cleanup(cancel)
 	app := NewApp("")
 	cleanup := controlledWorkerCleanup{
-		blockingSoloInstance: blockingSoloInstance{entered: make(chan struct{}), release: make(chan struct{})},
-		finished:             make(chan struct{}),
-		err:                  cleanupErr,
+		entered: make(chan struct{}), release: make(chan struct{}),
+		finished: make(chan struct{}),
+		err:      cleanupErr,
 	}
 	connection := installTestConnection(app, nil, cleanup, "")
 	client, sidecar := net.Pipe()

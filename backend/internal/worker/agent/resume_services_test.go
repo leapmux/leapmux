@@ -196,11 +196,11 @@ func (r *resumeRecorder) PersistSettingsRefresh(refresh optionmap.Map) {
 	r.record("PersistSettingsRefresh")
 }
 func (r *resumeRecorder) BroadcastStatusActive(sessionID string) { r.record("BroadcastStatusActive") }
-func (r *resumeRecorder) BroadcastSessionInfo(info map[string]interface{}) {
+func (r *resumeRecorder) BroadcastSessionInfo(info map[string]any) {
 	r.record("BroadcastSessionInfo")
 }
 func (r *resumeRecorder) PublishInputProcessState() { r.record("PublishInputProcessState") }
-func (r *resumeRecorder) PersistLeapMuxNotification(content map[string]interface{}) {
+func (r *resumeRecorder) PersistLeapMuxNotification(content map[string]any) {
 	r.record("PersistLeapMuxNotification")
 }
 func (r *resumeRecorder) PersistSubagentReport(write agent.SubagentReportWrite) (stored bool, err error) {
@@ -399,8 +399,7 @@ func TestResumeServicesCoverage(t *testing.T) {
 	facets := reflect.TypeFor[agent.ServiceFacets]()
 	for _, state := range []string{"pending", "rejected", "admitted"} {
 		t.Run(state, func(t *testing.T) {
-			for i := range facets.NumMethod() {
-				method := facets.Method(i)
+			for method := range facets.Methods() {
 				t.Run(method.Name, func(t *testing.T) {
 					recorder := &resumeRecorder{}
 					start(t, recorder, state, func(sink agent.ProviderServices, _ *agent.ResumeOutput) {

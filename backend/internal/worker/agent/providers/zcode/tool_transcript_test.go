@@ -425,7 +425,7 @@ func TestZCodeToolTranscript_KeepsConcurrentResultsUntilTheLastOwnerEnds(t *test
 	a.HandleOutput(zcodeTurnEventLine(t, 5, "foreground", contracts.ZCodeEventToolUpdated, `{"kind":"result","toolCallId":"same","result":{"content":"preview-a"}}`))
 	a.HandleOutput(zcodeTurnEventLine(t, 6, "foreground", contracts.ZCodeEventTurnCompleted, `{"resultType":"success"}`))
 	assert.Contains(t, transcript.PendingSpanIDsForTest(), openings[0].SpanID, "the first owner's boundary must preserve pending native enrichment")
-	for index := 0; index < 2; index++ {
+	for index := range 2 {
 		native := fmt.Sprintf(`{"type":"tool","callID":"same","tool":"Bash","state":{"status":"completed","output":"result-%d"}}`, index)
 		_, err := f.db.Exec(`INSERT INTO part VALUES (?, 'sess-1', ?, ?)`, fmt.Sprintf("part-%d", index), fmt.Sprintf("message-%d", index), native)
 		require.NoError(t, err)

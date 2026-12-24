@@ -33,15 +33,15 @@ func TestManualCompactionEventsPreserveTheNativeOutcome(t *testing.T) {
 			r := newRig(t)
 			r.emit(`{"type":"manual_compaction_start","mode":"handoff"}`)
 			assert.Empty(t, r.sink.Messages(), "the native start is live state")
-			assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{
-				contracts.SessionInfoKeyCompaction: map[string]interface{}{contracts.CompactionFieldTrigger: "manual"},
+			assert.Contains(t, r.sink.SessionInfos(), map[string]any{
+				contracts.SessionInfoKeyCompaction: map[string]any{contracts.CompactionFieldTrigger: "manual"},
 			})
 			r.emit(test.end)
 			assert.Empty(t, r.sink.Messages(), "native lifecycle frames must not become raw message rows")
 			notifications := r.sink.PersistedNotifications()
 			require.Len(t, notifications, 1)
 			assert.JSONEq(t, test.end, string(notifications[0].Content))
-			assert.Contains(t, r.sink.SessionInfos(), map[string]interface{}{contracts.SessionInfoKeyCompaction: nil})
+			assert.Contains(t, r.sink.SessionInfos(), map[string]any{contracts.SessionInfoKeyCompaction: nil})
 			r.agent.finishOutput(agent.MessageCompletionInterrupted)
 			assert.Empty(t, r.sink.Notifications(), "a native end prevents another synthetic end")
 		})
@@ -54,7 +54,7 @@ type blockedCompactionEndWriter struct {
 	once              sync.Once
 }
 
-func (writer *blockedCompactionEndWriter) BroadcastSessionInfo(info map[string]interface{}) {
+func (writer *blockedCompactionEndWriter) BroadcastSessionInfo(info map[string]any) {
 	if value, present := info[contracts.SessionInfoKeyCompaction]; present && value == nil {
 		writer.once.Do(func() { close(writer.entered); <-writer.released })
 	}
@@ -98,7 +98,7 @@ func TestCompactionPublicationsKeepTheirAdmissionOrder(t *testing.T) {
 	assert.Equal(t, agent.TurnState{Active: true}, r.agent.PublishTurnActive())
 	infos := r.sink.SessionInfos()
 	require.NotEmpty(t, infos)
-	assert.Equal(t, map[string]interface{}{contracts.CompactionFieldTrigger: "manual"}, infos[len(infos)-1][contracts.SessionInfoKeyCompaction], "the old end must precede the new start")
+	assert.Equal(t, map[string]any{contracts.CompactionFieldTrigger: "manual"}, infos[len(infos)-1][contracts.SessionInfoKeyCompaction], "the old end must precede the new start")
 }
 
 type reentrantCompactionWriter struct {
@@ -107,7 +107,7 @@ type reentrantCompactionWriter struct {
 	once sync.Once
 }
 
-func (writer *reentrantCompactionWriter) BroadcastSessionInfo(info map[string]interface{}) {
+func (writer *reentrantCompactionWriter) BroadcastSessionInfo(info map[string]any) {
 	if value, present := info[contracts.SessionInfoKeyCompaction]; present && value != nil {
 		writer.once.Do(writer.call)
 	}

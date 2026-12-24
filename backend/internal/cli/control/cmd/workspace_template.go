@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -945,9 +946,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							}
 						}
 						opts := spawnOptions(tab.Model, tab.Effort, tab.PermissionMode)
-						for k, v := range tab.Options {
-							opts[k] = v
-						}
+						maps.Copy(opts, tab.Options)
 						var initMsg *string
 						if tab.InitialMessage != "" {
 							m := tab.InitialMessage

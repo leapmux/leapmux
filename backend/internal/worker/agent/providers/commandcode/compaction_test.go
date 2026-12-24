@@ -86,7 +86,7 @@ func TestCompactionStartIsLiveStateAndStoresNoRow(t *testing.T) {
 			if want == "" {
 				want = "auto"
 			}
-			assert.Equal(t, []interface{}{map[string]interface{}{contracts.CompactionFieldTrigger: want}}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
+			assert.Equal(t, []any{map[string]any{contracts.CompactionFieldTrigger: want}}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 			assert.Empty(t, sink.PersistedNotifications())
 			assert.Empty(t, sink.Messages())
 		})
@@ -97,7 +97,7 @@ func TestTooSmallCompactionStoresTheOutcomeAndEndsLiveState(t *testing.T) {
 	a, sink := testAgent(t)
 	feedEvent(t, a, map[string]any{"type": "compaction_start"})
 	end := feedEvent(t, a, map[string]any{"type": "compaction_outcome", "outcome": "too-small"})
-	assert.Equal(t, []interface{}{map[string]interface{}{contracts.CompactionFieldTrigger: "auto"}, nil}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
+	assert.Equal(t, []any{map[string]any{contracts.CompactionFieldTrigger: "auto"}, nil}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
 	require.Len(t, sink.PersistedNotifications(), 1)
 	assert.JSONEq(t, string(end), string(sink.PersistedNotifications()[0].Content))
 }

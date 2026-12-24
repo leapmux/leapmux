@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -698,11 +699,9 @@ func (s *Server) handleConn(rawConn net.Conn) {
 			if acceptErr != nil {
 				continue
 			}
-			connWG.Add(1)
-			go func() {
-				defer connWG.Done()
+			connWG.Go(func() {
 				s.handleSession(connCtx, sshConn, ch, chReqs)
-			}()
+			})
 		case "direct-tcpip":
 			if !s.allowForward {
 				_ = newChan.Reject(ssh.Prohibited, "tcp forwarding disabled")
@@ -812,11 +811,9 @@ func (s *Server) handleSession(connCtx context.Context, sshConn *ssh.ServerConn,
 			if req.WantReply {
 				_ = req.Reply(true, nil)
 			}
-			spyWG.Add(1)
-			go func() {
-				defer spyWG.Done()
+			spyWG.Go(func() {
 				s.runForwardAgentSpy(sshConn)
-			}()
+			})
 		case "exec":
 			var ep execPayload
 			if err := ssh.Unmarshal(req.Payload, &ep); err != nil {
@@ -929,8 +926,7 @@ func (s *Server) runExec(connCtx context.Context, ch ssh.Channel, command string
 	if err == nil {
 		return 0
 	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		if exitErr.ExitCode() >= 0 {
 			return uint32(exitErr.ExitCode())
 		}
@@ -952,12 +948,8 @@ func (s *Server) buildExecEnv(reqEnv map[string]string) []string {
 		}
 		merged[k] = v
 	}
-	for k, v := range s.extraEnv {
-		merged[k] = v
-	}
-	for k, v := range reqEnv {
-		merged[k] = v
-	}
+	maps.Copy(merged, s.extraEnv)
+	maps.Copy(merged, reqEnv)
 	merged["HOME"] = s.remoteHome
 
 	keys := make([]string, 0, len(merged))

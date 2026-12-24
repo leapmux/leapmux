@@ -1757,7 +1757,7 @@ func TestHandleZCodeOutput_PublishesTheLiveModelAPIRetry(t *testing.T) {
 
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 3)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":          contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":        int64(2),
 		"max_attempts":   int64(5),
@@ -1765,7 +1765,7 @@ func TestHandleZCodeOutput_PublishesTheLiveModelAPIRetry(t *testing.T) {
 		"error_status":   529,
 		"error":          "Overloaded",
 	}, values[0])
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseRunning,
 		"attempt":      int64(2),
 		"max_attempts": int64(5),
@@ -1938,7 +1938,7 @@ func TestHandleZCodeOutput_LiveModelAPIRetryRefusesAnotherLogicalCall(t *testing
 
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 1, "a different logical call in the same turn cannot take over")
-	assert.Equal(t, int64(2), values[0].(map[string]interface{})[contracts.ModelAPIRetryFieldAttempt])
+	assert.Equal(t, int64(2), values[0].(map[string]any)[contracts.ModelAPIRetryFieldAttempt])
 }
 
 // A permanent failure clears the indicator and retains the failed request ID.
@@ -1979,7 +1979,7 @@ func TestHandleZCodeOutput_LiveModelAPIRetryFollowsALinkedStreamRecovery(t *test
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 4)
 	assert.Nil(t, values[1], "a permanent failure clears the indicator")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseRunning,
 		"attempt":      int64(2),
 		"max_attempts": int64(5),
@@ -2016,18 +2016,18 @@ func TestHandleZCodeOutput_LiveModelAPIRetryRenewsAndDerives(t *testing.T) {
 
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyModelAPIRetry)
 	require.Len(t, values, 3)
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":      int64(2),
 		"max_attempts": int64(5),
 	}, values[0], "the nested failed attempt and retry budget derive 2/5")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":          contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":        int64(3),
 		"max_attempts":   int64(5),
 		"retry_delay_ms": int64(500),
 	}, values[1], "the next schedule updates the next attempt and delay")
-	assert.Equal(t, map[string]interface{}{
+	assert.Equal(t, map[string]any{
 		"phase":        contracts.ModelAPIRetryPhaseWaiting,
 		"attempt":      int64(4),
 		"max_attempts": int64(5),

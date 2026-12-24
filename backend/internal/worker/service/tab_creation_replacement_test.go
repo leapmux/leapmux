@@ -130,7 +130,7 @@ func TestCreationReplacement_AgentEntryPointsWaitForTheOriginalCheckpoint(t *tes
 					done <- nil
 				})
 			} else {
-				item := inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: "replacement-input", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT}}, Text: "/clear"}}
+				item := inputqueue.DispatchItem{ID: "replacement-input", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, Text: "/clear"}
 				if action == "approved plan" {
 					item.Kind = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION
 					item.PrepareContext = true
@@ -201,7 +201,7 @@ func TestCreationReplacement_ClearRecoversAfterTheOriginalFailureCheckpoint(t *t
 	done := make(chan error, 1)
 	h.observeRead.Store(true)
 	h.callers.Go(func() {
-		_, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: "recover", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT}}, Text: "/clear"}})
+		_, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(inputqueue.DispatchItem{ID: "recover", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, Text: "/clear"})
 		done <- err
 	})
 	h.awaitReplacementRead(t)

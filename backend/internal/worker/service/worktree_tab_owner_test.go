@@ -160,12 +160,10 @@ func TestEnsureTrackedWorktree_ConcurrentAdoptionSharesOneRow(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start // release them together so they collide on the miss
 			ids[i], errs[i] = svc.ensureTrackedWorktree(ctx, wtDir)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

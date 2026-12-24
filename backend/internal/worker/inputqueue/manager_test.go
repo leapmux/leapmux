@@ -1218,7 +1218,7 @@ func TestManagerSerializesConcurrentClientMutations(t *testing.T) {
 	require.NoError(t, err)
 
 	var wait sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		wait.Add(1)
 		go func(index int) {
 			defer wait.Done()
