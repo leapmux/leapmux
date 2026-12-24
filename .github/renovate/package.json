@@ -2,7 +2,7 @@
   "name": "leapmux-renovate",
   "private": true,
   "dependencies": {
-    "renovate": "44.264.1"
+    "renovate": "45.40.4"
   },
   "patchedDependencies": {
     "re2@1.27.2": "patches/re2@1.27.2.patch"
