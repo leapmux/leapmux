@@ -510,7 +510,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [time-core 0.1.9 (MIT OR Apache-2.0)](#time-core-019-mit-or-apache-20)
 - [time-macros 0.2.32 (MIT OR Apache-2.0)](#time-macros-0232-mit-or-apache-20)
 - [tinystr 0.8.5 (Unicode-3.0)](#tinystr-085-unicode-30)
-- [tokio 1.54.1 (MIT)](#tokio-1541-mit)
+- [tokio 1.54.2 (MIT)](#tokio-1542-mit)
 - [tokio-macros 2.7.2 (MIT)](#tokio-macros-272-mit)
 - [tokio-util 0.7.20 (MIT)](#tokio-util-0720-mit)
 - [toml 1.2.3+spec-1.1.0 (MIT OR Apache-2.0)](#toml-123spec-110-mit-or-apache-20)
@@ -74218,7 +74218,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### tokio 1.54.1 (MIT)
+### tokio 1.54.2 (MIT)
 
 ```
 MIT License
