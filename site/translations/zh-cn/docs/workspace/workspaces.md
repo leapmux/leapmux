@@ -3,7 +3,7 @@ title: "管理工作空间"
 description: "创建工作空间，在侧边栏中查找标签页，固定工作空间和文件夹，归档或删除旧的工作内容，并在多台设备上使用同一个工作空间。"
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何归档或删除旧的工作内容。
@@ -31,7 +31,7 @@ source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
 **Workspaces** 旁的 **`⋯`** 菜单提供了更多创建方式：
 
 - **在仓库中：**\ 在 **New Workspace In** 下选择仓库。启动器随即打开并选定该文件夹，同时采用您上次在那里使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。该菜单会列出已打开标签页正在使用的仓库，最多八个。
-- **没有项目时：**\ 选择 **New Scratch Agent** 或 **New Scratch Terminal**。启动器随即使用 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子图标与 **New Scratch Agent** 的作用相同。
+- **没有项目时：**\ 选择 **New Scratch Agent** 或 **New Scratch Terminal**。启动器随即使用 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子图标按钮与 **New Scratch Agent** 的作用相同。当侧边栏较宽时（例如在手机上），此按钮显示 **+ Scratch**。
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 分区的菜单，其中有 New Workspace、New Scratch Agent、New Scratch Terminal、New Workspace In 下的四个仓库、Filter Workspaces、Sort By、Collapse All、Expand All 和 Locate Active Tab" caption="Workspaces 旁的菜单。" >}}
 

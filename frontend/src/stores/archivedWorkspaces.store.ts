@@ -144,9 +144,14 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
   return { archivedIds, rows, layouts, lastRows, openLayout, missing, answered }
 }
 
+function isNotFound(err: unknown): boolean {
+  return err instanceof ConnectError && err.code === Code.NotFound
+}
+
 /**
  * The archived workspaces, which the Hub does not push. Their rows load when the user opens
- * the archive, and a layout loads when the user opens its workspace.
+ * the archive, and a layout loads when the user opens its workspace. `loadWorkspace` loads one
+ * workspace for a link or a command that opens it.
  */
 export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
   const [started, setStarted] = createSignal(false)
@@ -157,12 +162,12 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
   let seq = 0
   let generation = 0
   let layoutReads = new Map<string, Promise<void>>()
-  let rowReads = new Set<string>()
+  let rowReads = new Map<string, Promise<void>>()
 
   createComputed(on(deps.userId, () => {
     generation++
     layoutReads = new Map()
-    rowReads = new Set()
+    rowReads = new Map()
     batch(() => {
       setStarted(false)
       setLoading(false)
@@ -235,25 +240,36 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     }
   }
 
+  /**
+   * Load the row of an archived workspace. It resolves when the row is there, and it rejects
+   * when the Hub does not send it.
+   */
+  function loadRow(workspaceId: string): Promise<void> {
+    if (untrack(state).rows.has(workspaceId) || untrack(deps.liveWorkspaces).some(row => row.id === workspaceId))
+      return Promise.resolve()
+    const running = rowReads.get(workspaceId)
+    if (running)
+      return running
+    const current = captureAccount()
+    const reads = rowReads
+    const read = workspaceClient.getWorkspace({ workspaceId }).then((reply) => {
+      if (current() && reply.workspace)
+        receive([reply.workspace])
+    }).finally(() => reads.delete(workspaceId))
+    reads.set(workspaceId, read)
+    return read
+  }
+
   // A workspace that another device archived while this browser never held it.
   createEffect(() => {
     for (const id of state().missing) {
       if (rowReads.has(id))
         continue
-      const current = captureAccount()
-      const reads = rowReads
-      reads.add(id)
-      workspaceClient.getWorkspace({ workspaceId: id }).then(
-        (reply) => {
-          if (current() && reply.workspace)
-            receive([reply.workspace])
-        },
-        (err: unknown) => {
-          // Somebody deleted it. After any other failure, the next change asks again.
-          if (!(err instanceof ConnectError && err.code === Code.NotFound))
-            log.warn('Failed to read an archived workspace', { workspaceId: id, err })
-        },
-      ).finally(() => reads.delete(id))
+      loadRow(id).catch((err: unknown) => {
+        // Somebody deleted it. After any other failure, the next change asks again.
+        if (!isNotFound(err))
+          log.warn('Failed to read an archived workspace', { workspaceId: id, err })
+      })
     }
   })
 
@@ -277,6 +293,43 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     return read
   }
 
+  /**
+   * Load one workspace of the archive, before a link or a command opens it. The other archived
+   * workspaces stay on the Hub. It does nothing for a workspace that is not in the archive, and
+   * it rejects when the Hub does not send the row or the layout.
+   */
+  async function loadWorkspace(workspaceId: string): Promise<void> {
+    const current = captureAccount()
+    const isArchived = () => current() && untrack(state).archivedIds?.has(workspaceId) === true
+    // The row comes first. With the layout alone, the tabs are there, but the app leaves a
+    // workspace that has no row.
+    if (isArchived())
+      await loadRow(workspaceId)
+    if (isArchived())
+      await loadLayout(workspaceId)
+  }
+
+  /**
+   * Load the workspace of the archive that holds a tab. Before the layout is there, only the
+   * Hub knows which workspace that is. It does nothing for a tab that is not in the archive,
+   * and it rejects when the Hub does not answer.
+   */
+  async function loadWorkspaceOfTab(tabId: string): Promise<void> {
+    const { archivedIds, layouts } = untrack(state)
+    if (![...archivedIds ?? []].some(id => !layouts.has(id)))
+      return
+    const current = captureAccount()
+    try {
+      const { tab } = await workspaceClient.locateTab({ tabId })
+      if (tab && current())
+        await loadWorkspace(tab.workspaceId)
+    }
+    catch (err) {
+      if (!isNotFound(err))
+        throw err
+    }
+  }
+
   // The user opened an archived workspace. A failed read runs again at the next change of the
   // live layout, which includes a new connection.
   createEffect(() => {
@@ -293,6 +346,8 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     layouts,
     load,
     loadLayout,
+    loadWorkspace,
+    loadWorkspaceOfTab,
     loading,
     loaded,
     error,

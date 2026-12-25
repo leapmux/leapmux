@@ -51,7 +51,7 @@ import {
   toggleSectionFilter,
 } from './workspaceListState'
 import { CheckoutTooltipRows, isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
-import { branchText, checkoutPlaceStats, isPendingCandidateTab, mergedPlace, sumDiffStatsFromTabs } from './workspaceTabTree.model'
+import { checkoutPlaceStats, isPendingCandidateTab, mergedPlace, sumDiffStatsFromTabs, workspacePlaceText } from './workspaceTabTree.model'
 import { createWorkspaceTree } from './workspaceTree'
 
 /** solid-dnd directives are callable but typed as objects; this wraps the unsafe cast. */
@@ -289,20 +289,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         ? checkoutPlaceStats(checkout, props.repoGitStore)
         : sumDiffStatsFromTabs(tabs(), props.repoGitStore)
     })
-    /** What the row shows after the title: the branch, the folder, or "Scratch". Nothing when the title says the same. */
-    const placeText = () => {
-      const place = merged()
-      if (!place)
-        return undefined
-      const text = place.kind === 'checkout'
-        ? branchText(place.branchName)
-        : place.kind === 'scratch'
-          ? 'Scratch'
-          : place.displayLabel
-      return text === title()
-        ? undefined
-        : text
-    }
+    const placeText = () => workspacePlaceText(tree(), title())
     const mergedFolderPath = () => {
       const place = merged()
       return place && place.kind !== 'checkout'
@@ -764,8 +751,9 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   disabled={actions().blockedReason !== undefined}
                   onClick={() => actions().onNewScratch()}
                 >
-                  <Icon icon={Box} size="xs" />
-                  <span class={styles.groupButtonText}>Scratch</span>
+                  <Icon icon={Box} size="xs" class={styles.groupButtonNarrow} />
+                  <Icon icon={Plus} size="xs" class={styles.groupButtonWide} />
+                  <span class={styles.groupButtonWide}>Scratch</span>
                 </button>
               </Tooltip>
               <Tooltip text={actions().blockedReason ?? 'New Workspace'} ariaLabel="New Workspace">
@@ -777,7 +765,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   onClick={() => actions().onNewWorkspace()}
                 >
                   <Icon icon={Plus} size="xs" />
-                  <span class={styles.groupButtonText}>New Workspace</span>
+                  <span class={styles.groupButtonWide}>New Workspace</span>
                 </button>
               </Tooltip>
             </div>

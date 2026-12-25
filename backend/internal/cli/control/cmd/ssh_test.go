@@ -33,6 +33,8 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/seal"
+	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
@@ -655,6 +657,15 @@ func (h *sshGatewayHarness) GetWorker(ctx context.Context, req *leapmuxv1.GetWor
 	}, nil
 }
 
+func (h *sshGatewayHarness) GetWorkerPublicKeys(_ context.Context, req *leapmuxv1.GetWorkerPublicKeysRequest) (*leapmuxv1.GetWorkerPublicKeysResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !slices.ContainsFunc(h.workers, func(w *leapmuxv1.Worker) bool { return w.GetId() == req.GetWorkerId() }) {
+		return nil, connect.NewError(connect.CodeNotFound, "worker not found")
+	}
+	return &leapmuxv1.GetWorkerPublicKeysResponse{PublicKeys: h.keys}, nil
+}
+
 func (h *sshGatewayHarness) CreateRegistrationKey(ctx context.Context, _ *leapmuxv1.CreateRegistrationKeyRequest) (*leapmuxv1.CreateRegistrationKeyResponse, error) {
 	h.mu.Lock()
 	hook := h.onCreateKey
@@ -896,6 +907,57 @@ func TestSshRemove_SaysWhenTheTitleKeyStays(t *testing.T) {
 	gw.lastDeleteReq = nil
 	runControl(t, "ssh", "remove", "rm-box", "--keep-worker", "--hub", h.url).ok(t)
 	assert.Len(t, h.deregistered, 1, "without a removal, the key stays without a word")
+}
+
+// The gateway is the second Worker of the user. It stays, so it alone receives the new key.
+func TestSshRemove_ReplacesTheTitleKey(t *testing.T) {
+	const removed, stays = "wrk-rm-1", "gw-1"
+	gw := newDefaultGateway(stays, "Gateway 1", true, &leapmuxv1.SshHost{
+		Id: "ssh-rm-1", WorkerId: removed, Config: &leapmuxv1.SshHostConfig{Target: "rm-box"},
+	})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: removed})
+	storeAccountKey(t, h.url, hubChannelUser)
+	oldKey := seal.KeyFingerprint(sealtest.Key())
+	h.accountKey.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: 1, KeyFingerprint: oldKey}
+	h.onDeregister = func(_ context.Context, req *leapmuxv1.DeregisterWorkerRequest) (*leapmuxv1.DeregisterWorkerResponse, error) {
+		h.mu.Lock()
+		h.workers = slices.DeleteFunc(h.workers, func(w *leapmuxv1.Worker) bool { return w.GetId() == req.GetWorkerId() })
+		h.mu.Unlock()
+		h.accountKey.requireRotation()
+		return &leapmuxv1.DeregisterWorkerResponse{}, nil
+	}
+
+	out := runControl(t, "ssh", "remove", "rm-box", "--hub", h.url)
+	assert.Equal(t, map[string]any{"id": "ssh-rm-1", "removed": true, "deregister_worker": true, "stop_remote_worker": false}, out.Data(t))
+	assert.Empty(t, out.Stderr, "a successful replacement prints no notice")
+	assert.Equal(t, []string{removed}, h.deregistered)
+	require.NotNil(t, gw.lastDeleteReq, "the host is gone")
+
+	require.Len(t, h.accountKey.advances, 1)
+	advance := h.accountKey.advances[0]
+	assert.False(t, advance.GetStartOver())
+	require.Len(t, advance.GetWorkerKeys(), 1, "no envelope for the removed Worker")
+	envelope := advance.GetWorkerKeys()[0]
+	require.Equal(t, stays, envelope.GetWorkerId())
+	fingerprints := func(keyring *leapmuxv1.AccountMetadataKeyring) []string {
+		out := make([]string, len(keyring.GetKeys()))
+		for i, key := range keyring.GetKeys() {
+			out[i] = seal.KeyFingerprint(key)
+		}
+		return out
+	}
+	bothKeys := []string{oldKey, advance.GetKeyFingerprint()}
+	plaintext, err := seal.OpenHybrid(h.key, stays, seal.PurposeAccountKeyring, envelope.GetSealedKeyring())
+	require.NoError(t, err)
+	var sealed leapmuxv1.AccountMetadataKeyring
+	require.NoError(t, proto.Unmarshal(plaintext, &sealed))
+	assert.Equal(t, bothKeys, fingerprints(&sealed))
+
+	// No Worker of this harness returns a key, so the Recovery Key holds the keys of the file.
+	recoveryKey := runControl(t, "workspace", "recovery-key", "export", "--hub", h.url).Data(t)["recovery_key"].(string)
+	stored, err := seal.ParseRecoveryKey(recoveryKey)
+	require.NoError(t, err)
+	assert.Equal(t, bothKeys, fingerprints(stored), "the old key still opens the old titles")
 }
 
 func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {

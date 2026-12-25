@@ -808,7 +808,7 @@ describe('WorkspaceContextMenu', () => {
     it.each([
       ['Pin Checkout', undefined],
       ['Unpin', 'pin-1'],
-    ])('offers %s in the submenu of the checkout, and the repository beside it', (label, pinId) => {
+    ])('offers %s and the repository in the submenu of the checkout', (label, pinId) => {
       const path = '/home/me/leapmux'
       const { store, tabs } = tabsAndStore([{ toplevel: path }])
       const preparePin = vi.fn(async () => ({ kind: 'committed' }))
@@ -823,7 +823,8 @@ describe('WorkspaceContextMenu', () => {
       renderMenu({ getTabs: () => tabs, repoGitStore: store, branchActions: stubBranchRefActions(), startActions: stubWorkspaceStartActions() }, pins)
       openMenu()
       fireEvent.click(screen.getByTestId('workspace-checkout-menu'))
-      const labels = itemsOf('workspace-context-menu')
+      // Only the submenu, because the menu around it has a block for the repository also.
+      const labels = itemsOf('branch-context-menu')
       expect(labels).toContain(label)
       expect(labels).toContain('Copy Repository Path')
       if (!pinId) {
@@ -842,7 +843,7 @@ describe('WorkspaceContextMenu', () => {
       renderMenu({ getTabs: () => [], repoGitStore: store, branchActions: stubBranchRefActions(), startActions: stubWorkspaceStartActions() }, pins)
       openMenu()
       fireEvent.click(screen.getByTestId('workspace-checkout-menu'))
-      expect(itemsOf('workspace-context-menu')).toEqual(expect.arrayContaining(['New Tab Here', 'Inspect Changes', 'Unpin', 'Switch to Branch…']))
+      expect(itemsOf('branch-context-menu')).toEqual(expect.arrayContaining(['New Tab Here', 'Inspect Changes', 'Unpin', 'Switch to Branch…', 'Copy Repository Path']))
     })
 
     it('has the menu of the folder for a folder without a repository, also in the archive', () => {

@@ -100,6 +100,16 @@ export const branchHeader = style({
   color: 'var(--muted-foreground)',
 })
 
+/** The button of the base branch. A long name ends inside the row, in a sidebar of any width. */
+export const baseBranchTrigger = style({
+  selectors: {
+    // The chip of a menu has a fixed maximum width, which is wider than this row at the default width.
+    '&&': {
+      maxWidth: '100%',
+    },
+  },
+})
+
 export const branchProgress = style({
   display: 'flex',
   justifyContent: 'space-between',

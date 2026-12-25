@@ -5,6 +5,7 @@ import type { RepoGitStore, RepoKey } from '~/stores/repoGit'
 import type { FileReviewState, NewReviewComment, ReviewMarksStore, ReviewSummary } from '~/stores/reviewMarks.store'
 import { createMemo } from 'solid-js'
 import { compareReviewComments } from '~/lib/reviewMessage'
+import { isHeadDetached } from '~/stores/branchChanges'
 import { fileInCheckout } from '~/stores/reviewMarks.store'
 
 /** The Worker answers a review request on a detached HEAD with the same sentence. */
@@ -65,9 +66,9 @@ export function createFileReview(deps: {
       change,
       viewedBlob,
       state: createMemo(() => marks.stateOf(key, change() ?? { path: file, blobOid: '' })),
-      disabledReason: () => branch()?.branch
-        ? undefined
-        : DETACHED_HEAD,
+      disabledReason: () => isHeadDetached(branch())
+        ? DETACHED_HEAD
+        : undefined,
       summary: createMemo(() => marks.summaryOf(key)),
       drafts: createMemo(() => marks.commentsOf(key).filter(({ filePath }) => filePath === file).toSorted(compareReviewComments)),
       draftCount: () => marks.commentsOf(key).length,

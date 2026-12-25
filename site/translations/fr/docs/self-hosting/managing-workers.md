@@ -3,7 +3,7 @@ title: "Gérer les Workers"
 description: "Enregistrez un Worker par script, protégez ses fichiers, déplacez-le ou supprimez-le, contrôlez ses connexions SSH et listez tous les Workers (administrateur)."
 type: docs
 weight: 7
-source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
+source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
 ---
 
 Cette page s’adresse à la personne qui gère un Hub, ou qui prépare des machines à l’aide d’un script. Elle explique comment enregistrer une machine depuis un script, quels fichiers un Worker conserve, comment déplacer ou supprimer un Worker, et ce qu’un administrateur peut voir.
@@ -91,6 +91,8 @@ Un Worker en ligne supprime son enregistrement et s’arrête. Un Worker hors li
 Pour supprimer aussi le service en arrière-plan, exécutez `leapmux daemon worker disable` sur la machine.
 
 Le Worker supprimé connaît encore la [clé des titres](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) de vos espaces de travail. C’est pourquoi l’application, `leapmux worker deregister` et `leapmux ssh remove` créent une nouvelle clé des titres après la suppression. Les deux autres commandes ne possèdent pas la clé des titres. Après ces commandes, l’application crée une nouvelle clé des titres la prochaine fois que le propriétaire du Worker ouvre l’application.
+
+La nouvelle clé des titres nécessite un autre de vos Workers, qui la transmet à vos autres appareils. Sans autre Worker, l’ancienne clé des titres reste en place jusqu’à ce que vous en ajoutiez un. L’application crée alors la nouvelle.
 
 Si une commande indique que la clé des titres n’a pas changé, LeapMux a tout de même supprimé le Worker. Importez votre clé de récupération avec `leapmux workspace recovery-key import <file>`, ou ouvrez l’application sur un appareil qui affiche vos titres. Dans les deux cas, la nouvelle clé des titres est créée.
 

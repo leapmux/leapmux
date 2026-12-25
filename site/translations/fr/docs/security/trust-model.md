@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -53,7 +53,7 @@ Le Hub stocke les titres de vos espaces de travail, car chacun de vos appareils 
 La clé protège les titres contre un Hub qui lit sa mémoire, sa base de données et son trafic. Cette protection a deux limites :
 
 - **Un Hub qui agit contre vous peut obtenir les titres.** Il peut donner à votre application une fausse clé, en la présentant comme celle d’un Worker que l’application n’a encore jamais vu. L’application envoie alors la clé des titres au Hub, et non au Worker. Le Hub peut aussi créer lui-même une clé des titres et la donner à un Worker. Un nouvel appareil qui reçoit cette clé du Worker chiffre alors les titres sous une forme que le Hub peut lire.
-- **Un Worker que vous avez supprimé conserve l’ancienne clé des titres.** L’un de vos appareils crée une nouvelle clé des titres après la suppression. Le Worker supprimé ne peut pas lire les titres que vous écrivez à partir de ce moment. Il peut toujours lire les titres plus anciens qu’il a enregistrés.
+- **Un Worker que vous avez supprimé conserve l’ancienne clé des titres.** Si vous avez un autre Worker, l’un de vos appareils crée une [nouvelle clé des titres](/docs/self-hosting/managing-workers/#remove-a-worker) après la suppression, et le Worker supprimé ne peut donc pas lire les titres que vous écrivez à partir de ce moment. Sans autre Worker, l’ancienne clé des titres reste utilisée jusqu’à ce que vous en ajoutiez un. Le Worker supprimé peut toujours lire les titres plus anciens qu’il a enregistrés.
 
 La section [Sauvegarder votre clé de récupération](/docs/preferences/account/#save-your-recovery-key) explique comment conserver une copie de la clé des titres.
 

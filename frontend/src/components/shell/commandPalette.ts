@@ -1,16 +1,18 @@
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { WorkspaceTitleFn } from '~/lib/workspaceSort'
+import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { permissionSubject } from '~/components/workspace/attentionQueue'
 import { permissionOf } from '~/components/workspace/permissionAnswers'
+import { buildTree, NO_BRANCH_LABEL, workspacePlaceText } from '~/components/workspace/workspaceTabTree.model'
 import { getAllCommands } from '~/lib/shortcuts/commands'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { workspaceTitleText } from '~/lib/workspaceTitle'
-import { repoGitView } from '~/stores/repoGit'
-import { isSubagentTab, tabDisplayLabel } from '~/stores/tab.helpers'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 
 /** How many changed files stand in the list before the user searches. */
 const FILES_WITHOUT_SEARCH = 10
@@ -71,16 +73,11 @@ function promptLabel(item: AttentionItem): string {
   return `${item.workspaceTitle} · ${text}`
 }
 
-/** The branch of a workspace whose work is on one branch. */
-function branchOf(tabs: readonly Tab[], repoGitStore: RepoGitStore): string {
-  const branches = new Set(tabs
-    .filter(tab => !tab.parentTabId && !isSubagentTab(tab))
-    .map(tab => repoGitView(tab, repoGitStore).branchLabel)
-    .filter(Boolean))
-  const [branch = '', ...others] = branches
-  return others.length === 0
-    ? branch
-    : ''
+/** The place of a workspace in parentheses. A checkout without a branch has a label with parentheses already. */
+function inParentheses(place: string): string {
+  return place === NO_BRANCH_LABEL
+    ? place
+    : `(${place})`
 }
 
 /** Read everything that the palette can open. Call it before the dialog opens, because it takes the focus. */
@@ -91,6 +88,8 @@ export function paletteContent(sources: {
   titleOf: WorkspaceTitleFn
   activeWorkspaceId: string | null
   tabsOf: (workspaceId: string) => readonly Tab[]
+  pinsOf: (workspaceId: string) => readonly ResolvedPin[]
+  workerInfoFn: (workerId: string) => WorkerInfo | null
   repoGitStore: RepoGitStore
 }, actions: PaletteActions): PaletteContent {
   const nextAttention = getPrimaryShortcutHintText('app.nextAttentionTab')
@@ -111,11 +110,11 @@ export function paletteContent(sources: {
       run: () => actions.openPrompt(item),
     })),
     workspaces: workspaces.map(({ id, title, tabs }) => {
-      const branchName = branchOf(tabs, sources.repoGitStore)
+      // The order of the tiles and the state of the Workers do not change the place, so the tree gets neither.
+      const place = workspacePlaceText(buildTree([...tabs], sources.repoGitStore, undefined, sources.workerInfoFn, undefined, sources.pinsOf(id)), title)
       return {
         id: `workspace:${id}`,
-        // A workspace with the name of its branch shows it once.
-        label: `Workspace · ${title}${branchName && branchName !== title ? ` (${branchName})` : ''}`,
+        label: `Workspace · ${title}${place ? ` ${inParentheses(place)}` : ''}`,
         detail: id === sources.activeWorkspaceId
           ? 'Active'
           : undefined,

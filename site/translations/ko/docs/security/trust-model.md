@@ -3,7 +3,7 @@ title: "신뢰 모델"
 description: "LeapMux Hub가 볼 수 있는 것과 볼 수 없는 것, 암호화가 장악된 Hub로부터 사용자를 보호하지 못하는 이유, 에이전트와 탭과 SSH 컴퓨터가 접근할 수 있는 범위를 설명합니다."
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 이 페이지에서는 Hub가 볼 수 있는 것, 암호화가 막아 주지 못하는 것, 에이전트가 접근할 수 있는 범위를 설명합니다. Hub는 앱과 컴퓨터 사이에 있는 서버입니다. LeapMux 홈페이지에서는 Hub를 릴레이 서버라고 부릅니다.
@@ -53,7 +53,7 @@ flowchart LR
 Hub가 자신의 메모리, 데이터베이스, 트래픽을 읽더라도 이 키가 제목을 보호합니다. 하지만 다음 두 가지 한계가 있습니다.
 
 - **악의적인 Hub는 제목을 알아낼 수 있습니다.** 이런 Hub는 가짜 키를 앱이 처음 보는 Worker의 키인 것처럼 속여 앱에 전달할 수 있습니다. 그러면 앱은 제목 암호화 키를 Worker가 아니라 Hub로 보냅니다. Hub가 직접 만든 제목 암호화 키를 Worker에 줄 수도 있습니다. 그러면 Worker에서 이 키를 받은 새 기기는 Hub가 읽을 수 있는 형태로 제목을 암호화합니다.
-- **제거한 Worker에는 이전에 쓰던 제목 암호화 키가 남아 있습니다.** Worker를 제거하면 사용자의 기기 중 하나가 제목 암호화 키를 새로 만듭니다. 제거한 Worker는 그때부터 작성한 제목을 읽을 수 없습니다. 하지만 저장해 둔 이전 제목은 계속 읽을 수 있습니다.
+- **제거한 Worker에는 이전에 쓰던 제목 암호화 키가 남아 있습니다.** 다른 Worker가 있으면, Worker를 제거한 뒤 사용자의 기기 중 하나가 [제목 암호화 키](/docs/self-hosting/managing-workers/#remove-a-worker)를 새로 만듭니다. 그러면 제거한 Worker는 그때부터 작성한 제목을 읽을 수 없습니다. 다른 Worker가 없으면, Worker를 추가할 때까지 이전에 쓰던 제목 암호화 키가 계속 사용됩니다. 제거한 Worker는 저장해 둔 이전 제목을 계속 읽을 수 있습니다.
 
 제목 암호화 키의 사본을 보관하는 방법은 [Recovery Key 저장하기](/docs/preferences/account/#save-your-recovery-key)에서 설명합니다.
 

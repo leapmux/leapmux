@@ -366,6 +366,23 @@ function checkoutBase(seed: DraftSeed): CheckoutDraftBase {
   }
 }
 
+/**
+ * The patch that clears each field of a form that a scratch launch cannot carry. The Worker
+ * refuses a request that has `scratch` and one of these fields. This is the one list of them.
+ */
+export function scratchFormPatch<M extends 'agent' | 'terminal'>(mode: M): Partial<DraftForms[M]>
+export function scratchFormPatch(mode: 'agent' | 'terminal'): Partial<AgentDraftForm> | Partial<TerminalDraftForm> {
+  const checkout = {
+    workingDir: '',
+    checkoutPinId: '',
+    git: undefined,
+    initialGitMode: GitMode.Current,
+  }
+  return mode === 'agent'
+    ? { ...checkout, additionalDirs: [], resume: '' }
+    : { ...checkout, shellStartDir: '' }
+}
+
 function agentForm(seed: DraftSeed): AgentDraftForm {
   return {
     ...checkoutBase(seed),

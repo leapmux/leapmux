@@ -1,5 +1,6 @@
 import type { PaletteActions } from './commandPalette'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { ControlRequest } from '~/stores/control.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { AgentTab, Tab } from '~/stores/tab.types'
@@ -65,7 +66,7 @@ afterEach(() => {
   fireEvent(window, new Event('blur'))
 })
 
-function content(sources: { approvals?: AttentionItem[], workspaces?: Record<string, Tab[]>, files?: string[] } = {}) {
+function content(sources: { approvals?: AttentionItem[], workspaces?: Record<string, Tab[]>, pins?: Record<string, ResolvedPin[]>, files?: string[] } = {}) {
   const workspaces = sources.workspaces ?? {}
   const repoGitStore = createRepoGitStore()
   repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce' })
@@ -76,6 +77,8 @@ function content(sources: { approvals?: AttentionItem[], workspaces?: Record<str
     titleOf: fakeTitleOf,
     activeWorkspaceId: Object.keys(workspaces)[0] ?? null,
     tabsOf: id => workspaces[id] ?? [],
+    pinsOf: id => sources.pins?.[id] ?? [],
+    workerInfoFn: () => null,
     repoGitStore: {
       ...repoGitStore,
       focusedKey: () => 'w1\0/repo',
@@ -129,10 +132,36 @@ describe('the entries of the palette', () => {
     expect(screen.getByTestId('command-palette')).toHaveTextContent('Workspaces and tabs (1 open)')
   })
 
-  it('show the branch of a workspace only when its title does not say it', () => {
+  it('show the place of a workspace only when its title does not say it', () => {
     const inRepo = (id: string) => agent(id, id, 'ws-1', { gitToplevel: '/repo' })
-    open(content({ workspaces: { 'feat/pkce': [inRepo('a1')], 'Auth PKCE': [inRepo('a2')] } }))
-    expect(rows()).toEqual(expect.arrayContaining(['Workspace · feat/pkceActive', 'Workspace · Auth PKCE (feat/pkce)']))
+    const inNotes = (id: string) => agent(id, id, 'ws-1', { workingDir: '~/meeting-notes' })
+    const inScratch = (id: string) => agent(id, id, 'ws-1', { workingDir: '/data/scratch/V1StGXR8', scratchId: 'V1StGXR8' })
+    open(content({
+      workspaces: {
+        'feat/pkce': [inRepo('a1')],
+        'Auth PKCE': [inRepo('a2')],
+        '~/meeting-notes': [inNotes('a3')],
+        'Notes': [inNotes('a4')],
+        'Try an idea': [inScratch('a5')],
+        'Scratch': [inScratch('a6')],
+        // The row in the sidebar shows both places on a second level, so no single place is that of the workspace.
+        'Two places': [inRepo('a7'), inNotes('a8')],
+        'Another repository': [agent('a9', 'a9', 'ws-1', { gitToplevel: '/unborn' })],
+        'Pinned only': [],
+      },
+      pins: { 'Pinned only': [{ pinId: 'pin', workerId: 'w1', path: '/repo', gitToplevel: '/repo', branchName: 'main', state: 'ready' }] },
+    }))
+    expect(rows().filter(row => row?.startsWith('Workspace · '))).toEqual([
+      'Workspace · feat/pkceActive',
+      'Workspace · Auth PKCE (feat/pkce)',
+      'Workspace · ~/meeting-notes',
+      'Workspace · Notes (~/meeting-notes)',
+      'Workspace · Try an idea (Scratch)',
+      'Workspace · Scratch',
+      'Workspace · Two places',
+      'Workspace · Another repository (no branch)',
+      'Workspace · Pinned only (main)',
+    ])
   })
 
   it('stand below a search field that shows the key to leave', () => {
@@ -189,12 +218,17 @@ describe('the entries of the palette', () => {
 describe('Enter in the palette', () => {
   it.each([
     ['a workspace', 'token', () => expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Token store')],
+    ['a workspace by its folder', 'meeting', () => expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Notes')],
     ['a tab beyond the ninth', 'agent 12', () => expect(actions.openTab.mock.calls[0]?.[0].id).toBe('t12')],
     ['a file', 'scope', () => expect(actions.openFile).toHaveBeenCalledExactlyOnceWith('backend/scope.go')],
     ['a command', 'prefer', () => expect(actions.runCommand).toHaveBeenCalledExactlyOnceWith('app.openPreferences')],
   ])('opens %s that the search finds', (_, query, check) => {
     const palette = open(content({
-      workspaces: { 'Auth PKCE': Array.from({ length: 14 }, (_, i) => agent(`t${i}`, `Agent ${i}`)), 'Token store': [] },
+      workspaces: {
+        'Auth PKCE': Array.from({ length: 14 }, (_, i) => agent(`t${i}`, `Agent ${i}`)),
+        'Token store': [],
+        'Notes': [agent('n1', 'Writer', 'ws-3', { workingDir: '~/meeting-notes' })],
+      },
       files: ['backend/scope.go'],
     }))
     palette.type(query)

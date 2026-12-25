@@ -1,7 +1,7 @@
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createMemo, createRoot } from 'solid-js'
+import { createEffect, createMemo, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitFileStatusCode, GitRepoStatusSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListGitBranchesResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
@@ -9,7 +9,7 @@ import { KEY_REVIEW_BASES, localStorageSet, setStorageAccountForTests } from '~/
 import { refLabel } from '~/lib/gitRefs'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { resetReviewBases, reviewBaseOf, setReviewBase } from '~/stores/reviewBases'
+import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
 import { deferred, settle } from '~/test-support/async'
 
 const mockGetGitFileStatus = vi.fn()
@@ -1144,6 +1144,115 @@ describe('createRepoGitStore', () => {
     })
   })
 
+  describe('ensureFiles', () => {
+    const key = repoKey('w1', '/repo')
+    const repoAnswer = () => create(GetGitFileStatusResponseSchema, { repoRoot: '/repo', status: { toplevel: '/repo', branch: 'main' } })
+
+    it('loads the files of a checkout once, also when they are empty', async () => {
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      const store = createRepoGitStore()
+      store.ensureFiles(key)
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(store.get(key)?.filesSeen).toBe(true))
+      store.ensureFiles(key)
+      expect(mockGetGitFileStatus).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' })
+      expect(store.focusedKey()).toBeUndefined()
+    })
+
+    it('loads the files after an event that states only the branch, and after a failure', async () => {
+      const store = createRepoGitStore()
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      expect(store.get(key)).toMatchObject({ gitStatusSeen: true, files: [], filesSeen: false })
+      mockGetGitFileStatus.mockRejectedValueOnce(new Error('offline'))
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(mockGetGitFileStatus).toHaveBeenCalledOnce())
+      await settle()
+      expect(store.loading()).toBe(false)
+      expect(store.get(key)?.filesSeen).toBe(false)
+
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(store.get(key)?.filesSeen).toBe(true))
+      // A later event keeps the files, and the mark with them.
+      store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'next' }))
+      expect(store.get(key)?.filesSeen).toBe(true)
+    })
+
+    it('loads the files once more after an event that arrives while they load', async () => {
+      const answers = [deferred<ReturnType<typeof repoAnswer>>(), deferred<ReturnType<typeof repoAnswer>>()]
+      let asked = 0
+      mockGetGitFileStatus.mockImplementation(async () => answers[asked++]!.promise)
+      const store = createRepoGitStore()
+      const event = () => store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      event()
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(asked).toBe(1))
+      // The first answer can be older than these events, and two events need only one more request.
+      event()
+      store.ensureFiles(key)
+      event()
+      store.ensureFiles(key)
+      answers[0]!.resolve(repoAnswer())
+      await vi.waitFor(() => expect(asked).toBe(2))
+      answers[1]!.resolve(repoAnswer())
+      await vi.waitFor(() => expect(store.loading()).toBe(false))
+      store.ensureFiles(key)
+      expect(store.get(key)).toMatchObject({ filesSeen: true, filesBehind: 0 })
+      expect(asked).toBe(2)
+    })
+
+    it('writes and asks nothing more for an account that the user left while the files loaded', async () => {
+      const answer = deferred<ReturnType<typeof repoAnswer>>()
+      mockGetGitFileStatus.mockImplementation(async () => answer.promise)
+      const store = createRepoGitStore()
+      const event = () => store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      event()
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(mockGetGitFileStatus).toHaveBeenCalledOnce())
+      event()
+      store.ensureFiles(key)
+      store.clearAll()
+      answer.resolve(repoAnswer())
+      await settle()
+      expect(store.get(key)).toBeUndefined()
+      expect(mockGetGitFileStatus).toHaveBeenCalledOnce()
+
+      // The same checkout loads again for the next account.
+      store.ensureFiles(key)
+      await vi.waitFor(() => expect(store.get(key)?.filesSeen).toBe(true))
+    })
+
+    it('loads the files again for the next event after a request that failed', async () => {
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      const store = createRepoGitStore()
+      await store.refresh('w1', '/repo')
+      const event = () => store.applyWorkerGitRepo('w1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'main', modified: true }))
+      await createRoot(async (dispose) => {
+        createEffect(() => store.ensureFiles(key))
+        mockGetGitFileStatus.mockRejectedValueOnce(new Error('offline'))
+        event()
+        await vi.waitFor(() => expect(mockGetGitFileStatus).toHaveBeenCalledTimes(2))
+        await settle()
+        expect(store.get(key)?.filesBehind, 'a failure asks for nothing by itself').toBe(1)
+        event()
+        await vi.waitFor(() => expect(store.get(key)?.filesBehind).toBe(0))
+        expect(mockGetGitFileStatus).toHaveBeenCalledTimes(3)
+        dispose()
+      })
+    })
+
+    it('forgets the files of a repository that is gone', async () => {
+      mockGetGitFileStatus.mockImplementation(async () => repoAnswer())
+      const store = createRepoGitStore()
+      await store.refresh('w1', '/repo')
+      mockGetGitFileStatus.mockImplementation(async () => create(GetGitFileStatusResponseSchema, { errorHint: 'not a git repository' }))
+      await store.refresh('w1', '/repo', { repoKey: key })
+      expect(store.get(key)?.filesSeen, 'the first answer can be transient').toBe(true)
+      await store.refresh('w1', '/repo', { repoKey: key })
+      expect(store.get(key)).toMatchObject({ toplevel: '', files: [], filesSeen: false })
+    })
+  })
+
   describe('branch changes', () => {
     const key = repoKey('w1', '/repo')
     const answer = (...paths: string[]) => create(ListGitBranchChangesResponseSchema, {
@@ -1288,13 +1397,14 @@ describe('createRepoGitStore', () => {
         expect(store.branches.get(key)).toMatchObject({ baseRef: release, defaultBaseRef: '' })
       }))
 
-      it('drops the choice of a deleted branch, and loads the default base', () => withStore(async (store) => {
+      it('replaces the choice of a deleted branch with an empty entry, and loads the default base', () => withStore(async (store) => {
         answerByBase({ '': 'default.ts' })
         setReviewBase(key, 'refs/heads/gone')
         store.branches.watch(new Set([key]))
         await settle()
         expect(mockListGitBranches).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' })
-        expect(reviewBaseOf(key)).toBe('')
+        // Without the entry, an open file tab would go back to the base of its opening.
+        expect(reviewBases()).toEqual({ [key]: '' })
         expect(store.branches.get(key)).toMatchObject({ baseRef: 'main', files: [{ path: 'default.ts' }], error: '' })
       }))
 

@@ -31,10 +31,12 @@ const (
 	newSide = leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW
 )
 
-// reviewWorker is a Worker with one checkout at /repo. The blob ID of a content is "oid:" and the
-// content, so a test reads which content a call meant.
+// reviewWorker is a Worker with one checkout. The blob ID of a content is "oid:" and the content, so
+// a test reads which content a call meant.
 type reviewWorker struct {
 	mu sync.Mutex
+	// root is the root of the checkout, as Git writes it: /repo, or C:/src for a Worker on Windows.
+	root string
 	// working holds the files of the checkout, and base those of the merge base.
 	working, base map[string]string
 	// marks holds the content that the user viewed. nil is a viewed deletion.
@@ -52,9 +54,8 @@ type reviewWorker struct {
 	callerIsAgent bool
 	// failDelete fails each deletion.
 	failDelete bool
-	// claim is the claim that holds the comments, and otherClaims refuses a new one.
-	claim       string
-	otherClaims bool
+	// claims holds the ID of the claim of each comment that a client sends now, by the ID of the comment.
+	claims map[string]string
 	// queue holds the inputs that wait, accepted those that the agent read, and gone those that
 	// somebody removed. steerErr fails a steer.
 	queue, accepted, gone map[string]string
@@ -78,8 +79,8 @@ type reviewWorker struct {
 
 func newReviewWorker() *reviewWorker {
 	return &reviewWorker{
-		working: map[string]string{}, base: map[string]string{}, marks: map[string]*string{}, lostBlobs: map[string]bool{},
-		queue: map[string]string{}, accepted: map[string]string{}, gone: map[string]string{}, readLimit: 1 << 20,
+		root: "/repo", working: map[string]string{}, base: map[string]string{}, marks: map[string]*string{}, lostBlobs: map[string]bool{},
+		claims: map[string]string{}, queue: map[string]string{}, accepted: map[string]string{}, gone: map[string]string{}, readLimit: 1 << 20,
 	}
 }
 
@@ -120,12 +121,23 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 	w.calls = append(w.calls, req.GetMethod())
 	fail := func(code codes.Code, message string) { _ = rw.SendError(int32(code), message) }
 	decode := func(in proto.Message) { _ = proto.Unmarshal(req.GetPayload(), in) }
-	relative := func(path string) string { return strings.TrimPrefix(path, "/repo/") }
+	relative := func(path string) string { return strings.TrimPrefix(path, w.root+"/") }
 	refused := func() bool {
 		if w.callerIsAgent {
 			fail(codes.PermissionDenied, "an agent can read the review of the user, but it cannot change it")
 		}
 		return w.callerIsAgent
+	}
+	// claimed refuses a call when a claim other than claimID holds one of the comments.
+	claimed := func(claimID string, comments []string) bool {
+		held := slices.ContainsFunc(comments, func(comment string) bool { return w.claims[comment] != "" && w.claims[comment] != claimID })
+		if held {
+			fail(codes.Aborted, "Another device or command sends these comments now.")
+		}
+		return held
+	}
+	release := func(claimID string) {
+		maps.DeleteFunc(w.claims, func(_, claim string) bool { return claim == claimID })
 	}
 	branch := "feat/pkce"
 	if w.detached {
@@ -135,19 +147,26 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 	case leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure:
 		var in leapmuxv1.GetGitInfoRequest
 		decode(&in)
-		if !strings.HasPrefix(in.GetPath(), "/repo") && in.GetPath() != "/link" {
+		if !strings.HasPrefix(slashWorkerPath(in.GetPath()), w.root) && in.GetPath() != "/link" {
 			writeProtoResponse(rw, &leapmuxv1.GetGitInfoResponse{})
 			return
 		}
-		writeProtoResponse(rw, &leapmuxv1.GetGitInfoResponse{IsGitRepo: true, CheckoutRoot: "/repo", CurrentBranch: "feat/pkce", AttachedBranch: branch})
+		writeProtoResponse(rw, &leapmuxv1.GetGitInfoResponse{IsGitRepo: true, CheckoutRoot: w.root, CurrentBranch: "feat/pkce", AttachedBranch: branch})
 	case leapmuxv1connect.WorkerFileServiceStatFileProcedure:
 		var in leapmuxv1.StatFileRequest
 		decode(&in)
-		// /link is a symbolic link to the checkout. The directory /repo/gone does not exist.
-		path := strings.Replace(in.GetPath(), "/link", "/repo", 1)
-		if strings.HasPrefix(path, "/repo/gone") {
+		// /link is a symbolic link to the checkout. The directory gone of the checkout does not exist.
+		path := strings.Replace(in.GetPath(), "/link", w.root, 1)
+		if strings.HasPrefix(path, w.root+"/gone") {
 			fail(codes.NotFound, "no such file")
 			return
+		}
+		if isWindowsWorkerPath(path) {
+			if strings.HasSuffix(path, ":") {
+				fail(codes.InvalidArgument, "path must be absolute") // C: is the current folder of the drive.
+				return
+			}
+			path = strings.ReplaceAll(path, "/", `\`)
 		}
 		writeProtoResponse(rw, &leapmuxv1.StatFileResponse{CanonicalPath: path})
 	case leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure:
@@ -162,7 +181,7 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 		if base == "" {
 			base = "main"
 		}
-		writeProtoResponse(rw, &leapmuxv1.ListGitBranchChangesResponse{RepoRoot: "/repo", Branch: branch, BaseRef: base, MergeBaseOid: "abc", Files: w.changedFiles(), Truncated: w.truncated})
+		writeProtoResponse(rw, &leapmuxv1.ListGitBranchChangesResponse{RepoRoot: w.root, Branch: branch, BaseRef: base, MergeBaseOid: "abc", Files: w.changedFiles(), Truncated: w.truncated})
 		maps.Copy(w.working, w.editsAfterList)
 	case leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure:
 		resp := &leapmuxv1.ListReviewMarksResponse{}
@@ -229,15 +248,13 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 	case leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure:
 		var in leapmuxv1.ClaimReviewDraftCommentsRequest
 		decode(&in)
-		if refused() {
+		if refused() || claimed("", in.GetIds()) {
 			return
 		}
-		if w.claim != "" || w.otherClaims {
-			fail(codes.Aborted, "Another device or command sends these comments now.")
-			return
+		resp := &leapmuxv1.ClaimReviewDraftCommentsResponse{ClaimId: id.Generate(), Branch: branch}
+		for _, comment := range in.GetIds() {
+			w.claims[comment] = resp.GetClaimId()
 		}
-		w.claim = id.Generate()
-		resp := &leapmuxv1.ClaimReviewDraftCommentsResponse{ClaimId: w.claim, Branch: branch}
 		parts := []string{in.GetAgentId()}
 		for _, comment := range w.comments {
 			if slices.Contains(in.GetIds(), comment.GetId()) {
@@ -252,9 +269,7 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 	case leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure:
 		var in leapmuxv1.ReleaseReviewDraftCommentsRequest
 		decode(&in)
-		if in.GetClaimId() == w.claim {
-			w.claim = ""
-		}
+		release(in.GetClaimId())
 		writeProtoResponse(rw, &leapmuxv1.ReleaseReviewDraftCommentsResponse{})
 	case leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure:
 		var in leapmuxv1.DeleteReviewDraftCommentsRequest
@@ -266,11 +281,10 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 			fail(codes.Internal, "failed to delete the draft comments")
 			return
 		}
-		if w.claim != "" && w.claim != in.GetClaimId() {
-			fail(codes.Aborted, "Another device or command sends these comments now.")
+		if claimed(in.GetClaimId(), in.GetIds()) {
 			return
 		}
-		w.claim = ""
+		release(in.GetClaimId())
 		w.comments = slices.DeleteFunc(w.comments, func(c *leapmuxv1.ReviewDraftComment) bool { return slices.Contains(in.GetIds(), c.GetId()) })
 		writeProtoResponse(rw, &leapmuxv1.DeleteReviewDraftCommentsResponse{})
 	case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
@@ -693,6 +707,56 @@ func TestGitReviewComment_CreatesListsAndDeletes(t *testing.T) {
 	assert.Equal(t, "comment-2", w.comments[0].GetId())
 }
 
+// Another device sends one of the comments at this moment, so the Worker refuses to delete only that one.
+func TestGitReviewCommentDelete_GoesOnAfterAFailure(t *testing.T) {
+	w := newReviewWorker()
+	w.comments = reviewComments()
+	w.claims["comment-1"] = "the claim of another device"
+	startReviewWorker(t, w)
+
+	out := runReview(t, "comment", "delete", "nothing", "comment-1", "comment-2")
+	assert.Equal(t, cli.ExitNotFound, out.Code, "the exit status of the first failure")
+	assert.Contains(t, out.Stdout, `{"deleted":["comment-2"]}`)
+	assert.Contains(t, out.Stderr, "this branch has no comment nothing")
+	assert.Contains(t, out.Stderr, "Another device or command sends these comments now.")
+	require.Len(t, w.comments, 1)
+	assert.Equal(t, "comment-1", w.comments[0].GetId())
+
+	out = runReview(t, "comment", "delete", "comment-1", "nothing")
+	f := out.requireFailure(t, cli.CodeConflict)
+	assert.Contains(t, f.Message, "Another device or command sends these comments now.")
+	assert.Contains(t, out.Stderr, "this branch has no comment nothing", "every failure prints, also when every comment stays")
+	assert.Len(t, w.comments, 1)
+}
+
+// The Worker can run on Windows although this command does not. A backslash is a separator there, and
+// two paths that differ only in case are the same file.
+func TestGitReviewCommentCreate_FindsTheFileOnAWorkerOnWindows(t *testing.T) {
+	w := newReviewWorker()
+	w.root = "C:/src"
+	w.working = map[string]string{"a.go": "one\r\ntwo\r\nthree\r\n", "lib/b.go": "only\r\n"}
+	startReviewWorker(t, w)
+	create := func(dir, location string) cliOutcome {
+		return runControl(t, "git", "review", "comment", "create", location, "Check this.", "--dir", dir)
+	}
+	for _, tc := range []struct{ dir, location, path, lines, quoted string }{
+		{`C:\src`, `C:\src\a.go:3`, "a.go", "3", "three"},
+		{`C:\src`, `C:\src\a.go:2-3`, "a.go", "2-3", "two\nthree"},
+		{`C:\src`, `c:\SRC\a.go:3`, "a.go", "3", "three"},
+		{`C:\src`, `C:/src/a.go:3`, "a.go", "3", "three"},
+		{`C:\src`, `lib\b.go:1`, "lib/b.go", "1", "only"},
+		{`C:\src\lib`, `..\a.go:3`, "a.go", "3", "three"},
+	} {
+		created := create(tc.dir, tc.location).Data(t)
+		assert.Equal(t, tc.path, created["path"], "%s in %s", tc.location, tc.dir)
+		assert.Equal(t, tc.lines, created["lines"], "%s in %s", tc.location, tc.dir)
+		assert.Equal(t, tc.quoted, created["quoted"], "%s in %s", tc.location, tc.dir)
+	}
+	f := create(`C:\src`, `C:\a.go:3`).requireFailure(t, cli.CodeUsage)
+	assert.Equal(t, `C:\a.go is not a file in the checkout C:/src`, f.Message)
+	assert.Len(t, w.comments, 6)
+}
+
 func TestGitReviewCommentCreate_Refusals(t *testing.T) {
 	w := newReviewWorker()
 	w.working = map[string]string{"a.go": "one\n"}
@@ -745,7 +809,7 @@ func TestGitReviewSend_SendsOneMessageAndDeletesTheComments(t *testing.T) {
 func TestGitReviewSend_SendsNothingWhileAnotherDeviceSends(t *testing.T) {
 	w := newReviewWorker()
 	w.comments = reviewComments()
-	w.otherClaims = true
+	w.claims["comment-1"] = "the claim of another device"
 	startReviewWorker(t, w)
 	f := runReview(t, "send", reviewAgent).requireFailure(t, cli.CodeConflict)
 	assert.Contains(t, f.Message, "Another device or command sends these comments now.")
@@ -786,7 +850,7 @@ func TestGitReviewSend_KeepsTheCommentsWhenTheWorkerRefusesTheMessage(t *testing
 	assert.Contains(t, f.Message, "the agent does not run")
 	assert.Len(t, w.comments, 2)
 	assert.Empty(t, w.queue)
-	assert.Empty(t, w.claim, "the user can send the comments to another agent at once")
+	assert.Empty(t, w.claims, "the user can send the comments to another agent at once")
 }
 
 // The message stays in the queue, but the agent did not confirm it. A second message would then give
@@ -834,7 +898,7 @@ func TestGitReviewSend_AnInterruptReleasesTheComments(t *testing.T) {
 	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"git", "review", "send", reviewAgent, "--dir", "/repo", "--json"}, strings.NewReader(""), &stdout, &stderr)
 	assert.NotEqual(t, cli.ExitOK, code)
 	assert.Equal(t, 1, w.called(leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure))
-	assert.Empty(t, w.claim, "the next send must not wait for the end of the claim")
+	assert.Empty(t, w.claims, "the next send must not wait for the end of the claim")
 	assert.Len(t, w.comments, 2)
 }
 
@@ -849,7 +913,7 @@ func TestGitReviewSend_ASecondRunAfterEveryAnswerWasLostQueuesNothingTwice(t *te
 	assert.Contains(t, f.Message, "the agent can have the comments already, because its answer did not arrive")
 	assert.Equal(t, []string{"send the same comments to the same agent again, which it accepts only once: leapmux git review send " + reviewAgent}, f.Hints)
 	assert.Len(t, w.comments, 2)
-	assert.Empty(t, w.claim)
+	assert.Empty(t, w.claims)
 	require.Len(t, w.queue, 1)
 
 	runReview(t, "send", reviewAgent).Data(t)
@@ -867,7 +931,7 @@ func TestGitReviewSend_ASecondRunSendsNothingTwice(t *testing.T) {
 	assert.Equal(t, "The agent has the comments, but the drafts were not deleted.", f.Message)
 	assert.Equal(t, []string{"leapmux git review comment delete comment-2 comment-1"}, f.Hints)
 	assert.Len(t, w.comments, 2)
-	assert.Empty(t, w.claim, "the command of the hint must work at once")
+	assert.Empty(t, w.claims, "the command of the hint must work at once")
 
 	w.failDelete = false
 	runReview(t, "send", reviewAgent).Data(t)

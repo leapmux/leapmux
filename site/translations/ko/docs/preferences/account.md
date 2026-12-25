@@ -3,7 +3,7 @@ title: "계정과 연결된 앱"
 description: "LeapMux에 로그인하고, 패스키를 추가하고, 비밀번호나 이메일을 바꾸고, 잃어버린 계정을 복구하고, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 이 페이지에서는 로그인하는 방법, 계정을 보호하고 복구하는 방법, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다.
@@ -93,7 +93,7 @@ Recovery Key로 볼 수 있는 것은 제목뿐입니다. 비밀번호가 아니
 
 **Download Recovery Key**는 계정에 워크스페이스가 생길 때까지 비활성화되어 있습니다. 제목 암호화 키가 없거나 이전 키만 있는 기기에서도 비활성화됩니다.
 
-Worker를 제거하면, 그 Worker가 새 제목을 읽지 못하도록 사용자의 기기 중 하나가 제목 암호화 키를 새로 만듭니다. 그러면 Recovery Key를 다운로드했던 브라우저에서 버튼 위에 알림이 표시됩니다. Recovery Key를 다시 다운로드하고 이전 파일을 삭제하세요.
+Worker를 제거한 뒤 다른 Worker가 남아 있으면, 제거한 Worker가 새 제목을 읽지 못하도록 사용자의 기기 중 하나가 [제목 암호화 키](/docs/self-hosting/managing-workers/#remove-a-worker)를 새로 만듭니다. 그러면 Recovery Key를 다운로드했던 브라우저에서 버튼 위에 알림이 표시됩니다. Recovery Key를 다시 다운로드하고 이전 파일을 삭제하세요.
 
 ### 기기가 제목을 읽지 못하는 경우 {#a-device-cannot-read-the-titles}
 

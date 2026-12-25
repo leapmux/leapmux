@@ -24,7 +24,7 @@ describe('pressAnchorRect', () => {
     // `calcPopoverPosition` puts the popover below `bottom` and left-aligned to
     // `left`, so collapsing the band onto the point lands the menu's corner there.
     expect(pressAnchorRect({ clientX: 150, clientY: 108 }))
-      .toEqual({ top: 108, bottom: 108, left: 150 })
+      .toEqual({ top: 108, bottom: 108, left: 150, right: 150 })
   })
 
   it('carries no finger-clearance offset for touch', () => {
@@ -32,7 +32,7 @@ describe('pressAnchorRect', () => {
     // covers a corner of it for the moment before the lift and nothing after.
     // One rule serves both inputs.
     expect(pressAnchorRect({ clientX: 40, clientY: 0 }))
-      .toEqual({ top: 0, bottom: 0, left: 40 })
+      .toEqual({ top: 0, bottom: 0, left: 40, right: 40 })
   })
 })
 

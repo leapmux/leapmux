@@ -100,6 +100,7 @@ import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { repoKeyFromTab } from '~/stores/repoGit'
 import { fileTabBaseOf } from '~/stores/reviewBases'
+import { fileInCheckout } from '~/stores/reviewMarks.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
@@ -1962,17 +1963,37 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 homeDir: fileHomeDir,
                 activateSource: () => activateTabSource(ft()),
               })
-              // Single lookup shared by `gitFileStatus` and
-              // `hasStagedAndUnstaged` so both props read from one memo
-              // cell instead of walking the file-status map on every
-              // reactive tick.
-              const gitEntry = createMemo(() => repoGitStore.getFileStatus(filePath()))
+              // The status of the file in its own checkout, whichever checkout has the focus: null
+              // for a file without an uncommitted change, and undefined while nobody knows it.
+              // `gitFileStatus` and `hasStagedAndUnstaged` read this one memo cell instead of
+              // searching the changed files on every reactive tick.
+              const gitEntry = createMemo(() => {
+                const key = fileCheckout()
+                const file = key && fileInCheckout(key, filePath())
+                const git = key && repoGitStore.get(key)
+                return file && git?.filesSeen
+                  ? git.files.find(({ path }) => path === file) ?? null
+                  : undefined
+              })
               const hasStagedAndUnstaged = createMemo(() => {
                 const entry = gitEntry()
                 if (!entry)
                   return false
                 return entry.stagedStatus !== GitFileStatusCode.UNSPECIFIED
                   && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
+              })
+              const shown = () => fileTab()?.id === fileTabId
+              const fileWorkerOnline = createMemo(() => {
+                const workerId = ft()?.workerId ?? ''
+                return workerOnline.isOnline(workerId) && (opts.branch?.isWorkerKnownOnline?.(workerId) ?? true)
+              })
+              // The app loads only the status of the checkout with the focus. Without these requests, one
+              // now and one after each Git event, the base of a diff would change when the user moves the
+              // focus to this tile.
+              createEffect(() => {
+                const key = fileCheckout()
+                if (key && shown() && fileWorkerOnline() && repoGitStore.focusedKey() !== key)
+                  repoGitStore.ensureFiles(key)
               })
               return (
                 <div
@@ -1982,14 +2003,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   tabIndex={-1}
                   aria-label={basename(filePath())}
                   class={styles.tilePane}
-                  classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}
+                  classList={{ [styles.tilePaneHidden]: !shown() }}
                 >
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
-                      workerOnline={workerOnline.isOnline(ft()?.workerId ?? '') && (opts.branch?.isWorkerKnownOnline?.(ft()?.workerId ?? '') ?? true)}
+                      workerOnline={fileWorkerOnline()}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
-                      visible={fileTab()?.id === fileTabId}
+                      visible={shown()}
                       rootPath={fileRootPath()}
                       homeDir={fileHomeDir()}
                       workspaceId={ft()?.workspaceId ?? ''}

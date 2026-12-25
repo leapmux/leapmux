@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces und Ordner anheften, alte Arbeit archivieren oder löschen und mehrere Geräte verwenden."
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie alte Workspaces archivieren oder löschen.
@@ -31,7 +31,7 @@ Um den Titel zu ändern, doppelklicken Sie darauf. Wenn Sie zu einem anderen Wor
 Das Menü **`⋯`** neben **Workspaces** bietet weitere Möglichkeiten für den Start:
 
 - **In einem Repository:** Wählen Sie unter **New Workspace In** ein Repository aus. Der Launcher startet dann in diesem Ordner, mit dem [Git-Modus](/docs/workspace/worktrees-and-branches/#the-five-git-modes), den Sie dort zuletzt verwendet haben. Das Menü listet bis zu acht Repositorys auf, die Ihre geöffneten Tabs verwenden.
-- **Ohne Projekt:** Wählen Sie **New Scratch Agent** oder **New Scratch Terminal**. Der Launcher verwendet dann einen [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). Die Schaltfläche mit der Kiste neben **In Progress** bewirkt dasselbe wie **New Scratch Agent**.
+- **Ohne Projekt:** Wählen Sie **New Scratch Agent** oder **New Scratch Terminal**. Der Launcher verwendet dann einen [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). Die Schaltfläche mit der Kiste neben **In Progress** bewirkt dasselbe wie **New Scratch Agent**. In einer breiten Seitenleiste, wie auf einem Smartphone, zeigt diese Schaltfläche **+ Scratch**.
 
 {{< screenshot src="workspace-section-menu" alt="Menü des Abschnitts Workspaces mit New Workspace, New Scratch Agent, New Scratch Terminal, vier Repositorys unter New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All und Locate Active Tab" caption="Das Menü öffnet sich neben Workspaces." >}}
 

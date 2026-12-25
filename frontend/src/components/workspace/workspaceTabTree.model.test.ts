@@ -19,6 +19,7 @@ import {
   sumDiffStatsFromTabs,
   tabBuildKey,
   workerProjectionsEqual,
+  workspacePlaceText,
 } from './workspaceTabTree.model'
 
 let repoGitStore = createRepoGitStore()
@@ -666,6 +667,36 @@ describe('mergedPlace', () => {
     expect(mergedOf(agent('a', '/notes'), makeArtifact({ id: 'v' }))).toBeUndefined()
     expect(mergedOf(makeArtifact({ id: 'v' }))).toBeUndefined()
     expect(mergedOf(makeAgent({ id: 'p', workerId: 'w1' }))).toBeUndefined()
+  })
+})
+
+describe('workspacePlaceText', () => {
+  const agent = (workingDir: string, over: Partial<AgentTab> = {}) => makeAgent({ id: workingDir, workerId: 'w1', workingDir, ...over })
+  const placeOf = (title: string, ...tabs: Tab[]) => workspacePlaceText(buildTree(tabs, repoGitStore), title)
+  const checkout = agent('/repo', { gitToplevel: '/repo' })
+  const scratch = agent('/data/scratch/V1StGXR8', { scratchId: 'V1StGXR8' })
+
+  it.each<[string, Tab, string]>([
+    ['the branch of a checkout', checkout, 'feat/pkce'],
+    ['the label of a folder', agent('/home/dev/meeting-notes'), '…/meeting-notes'],
+    ['a scratch folder without its random name', scratch, 'Scratch'],
+  ])('is %s, unless the title says the same', (_label, tab, text) => {
+    seedRepo('w1', '/repo', { branch: 'feat/pkce' })
+    expect(placeOf('Notes', tab)).toBe(text)
+    expect(placeOf(`${text} again`, tab)).toBe(text)
+    expect(placeOf(text, tab)).toBeUndefined()
+  })
+
+  it('says that a checkout has no branch', () => {
+    seedRepo('w1', '/repo')
+    expect(placeOf('Notes', checkout)).toBe(NO_BRANCH_LABEL)
+  })
+
+  it('is absent without a single place', () => {
+    seedRepo('w1', '/repo', { branch: 'main' })
+    expect(placeOf('Notes')).toBeUndefined()
+    expect(placeOf('Notes', checkout, scratch)).toBeUndefined()
+    expect(placeOf('Notes', makeArtifact({ id: 'v' }))).toBeUndefined()
   })
 })
 

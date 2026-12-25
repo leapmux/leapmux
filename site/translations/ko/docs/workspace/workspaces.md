@@ -3,7 +3,7 @@ title: "워크스페이스 관리하기"
 description: "워크스페이스를 만들고, 사이드바에서 탭을 찾고, 작업과 폴더를 고정하고, 지난 작업을 보관하거나 삭제하고, 한 워크스페이스를 여러 기기에서 사용하는 방법을 설명합니다."
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 **워크스페이스**에는 기능 개발이나 버그 수정처럼 한 가지 작업에 쓰는 탭이 들어 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 이 페이지에서는 워크스페이스를 만드는 방법, 그 안에서 탭을 찾는 방법, 지난 작업을 정리하는 방법을 설명합니다.
@@ -31,7 +31,7 @@ source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
 **Workspaces** 옆의 **`⋯`** 메뉴에는 다른 시작 방법도 있습니다.
 
 - **저장소에서:** **New Workspace In** 아래에서 저장소를 선택하세요. 그러면 런처가 그 폴더와, 그 폴더에서 마지막으로 사용한 [Git 모드](/docs/workspace/worktrees-and-branches/#the-five-git-modes)를 선택한 상태로 시작합니다. 메뉴에는 열려 있는 탭에서 사용하는 저장소가 최대 8개까지 표시됩니다.
-- **프로젝트 없이:** **New Scratch Agent** 또는 **New Scratch Terminal**을 선택하세요. 그러면 런처가 [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용합니다. **In Progress** 옆의 상자 모양 아이콘은 **New Scratch Agent**와 같은 역할을 합니다.
+- **프로젝트 없이:** **New Scratch Agent** 또는 **New Scratch Terminal**을 선택하세요. 그러면 런처가 [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)를 사용합니다. **In Progress** 옆에 있는 상자 아이콘 버튼은 **New Scratch Agent**와 같은 역할을 합니다. 휴대폰에서처럼 사이드바가 넓으면, 이 버튼에 **+ Scratch**가 표시됩니다.
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 섹션의 메뉴. New Workspace, New Scratch Agent, New Scratch Terminal, New Workspace In 아래의 저장소 네 개, Filter Workspaces, Sort By, Collapse All, Expand All, Locate Active Tab이 있습니다." caption="Workspaces 옆의 메뉴." >}}
 

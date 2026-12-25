@@ -42,8 +42,9 @@ service WorkerPrivateService {
   rpc GetAccountKeyring(GetAccountKeyringRequest) returns (GetAccountKeyringResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
   }
-  // OpenWorkspaceMeta opens sealed workspace metadata with the keys of this worker,
-  // so that a process in a tab can read titles without a key.
+  // OpenWorkspaceMeta opens sealed workspace metadata with the keys of this worker, so
+  // that a caller without account:write can read titles without a key: a process in a
+  // tab, or a command outside a tab.
   rpc OpenWorkspaceMeta(OpenWorkspaceMetaRequest) returns (OpenWorkspaceMetaResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }

@@ -1,21 +1,27 @@
-// The checks of the colors of the built site against the theme contract (contracts/theme-default.json).
+// The checks of the look of the built site: its colors against the theme contract (contracts/theme-default.json), and
+// the style of the parts that Hextra draws.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '../frontend/src/styles/diagramPaletteCore.ts'
 import { walkFilesByExtension, withDocument } from './built-site.mjs'
 
+/** Put each local stylesheet into the page, so that jsdom applies it. Returns how many the page has. */
+function inlineStylesheets(document, publicDir) {
+  const stylesheets = document.querySelectorAll('link[rel~="stylesheet"][href^="/"]:not([href^="//"])')
+  for (const link of stylesheets) {
+    const style = document.createElement('style')
+    style.textContent = readFileSync(join(publicDir, link.getAttribute('href')), 'utf8')
+    link.replaceWith(style)
+  }
+  return stylesheets.length
+}
+
 /** Check that the built CSS shows one provider icon per slot in both themes. */
 export function providerIconThemeErrors(html, publicDir) {
   return withDocument(html, (document, window) => {
-    const stylesheets = document.querySelectorAll('link[rel~="stylesheet"][href^="/"]:not([href^="//"])')
-    if (stylesheets.length === 0)
+    if (inlineStylesheets(document, publicDir) === 0)
       return ['the supported-agents page has no local stylesheet']
-    for (const link of stylesheets) {
-      const style = document.createElement('style')
-      style.textContent = readFileSync(join(publicDir, link.getAttribute('href')), 'utf8')
-      link.replaceWith(style)
-    }
 
     const iconSlots = [
       ['logo grid', '.provider-logos > .provider-link'],
@@ -44,6 +50,38 @@ export function providerIconThemeErrors(html, publicDir) {
       }
     }
     return [...errors]
+  })
+}
+
+/**
+ * Check in both themes that no tab of a page has a bar on one side, and that a fill marks the selected tab. Hextra
+ * draws a line below its selected tab, and site/assets/css/custom.css removes it. The check reads the computed style,
+ * so it also fails when a new version of Hextra draws a bar that no rule of the site removes.
+ */
+export function tabStyleErrors(html, publicDir) {
+  return withDocument(html, (document, window) => {
+    inlineStylesheets(document, publicDir)
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'))
+    const [selected, other] = ['true', 'false'].map(state => tabs.find(tab => tab.getAttribute('aria-selected') === state))
+    if (!selected || !other)
+      return ['the page has no selected tab beside another one']
+
+    const hasBar = (tab) => {
+      const style = window.getComputedStyle(tab)
+      const borders = ['top', 'right', 'bottom', 'left'].map(side => style.getPropertyValue(`border-${side}-width`))
+      const drawn = ['::before', '::after']
+        .map(pseudo => window.getComputedStyle(tab, pseudo))
+        .some(({ content, position }) => content.startsWith('"') && position === 'absolute')
+      return new Set(borders).size > 1 || /\binset\b/.test(style.boxShadow) || drawn
+    }
+    const fillOf = tab => window.getComputedStyle(tab).backgroundColor
+    return ['light', 'dark'].flatMap((theme) => {
+      document.documentElement.classList.toggle('dark', theme === 'dark')
+      const errors = tabs.filter(hasBar).map(tab => `the tab ${tab.textContent.trim()} has a bar on one side in the ${theme} theme`)
+      if (fillOf(selected) === fillOf(other))
+        errors.push(`no fill marks the selected tab in the ${theme} theme`)
+      return errors
+    })
   })
 }
 

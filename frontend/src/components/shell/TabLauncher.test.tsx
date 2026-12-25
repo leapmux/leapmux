@@ -455,6 +455,36 @@ describe('launcher lifetime', () => {
     })
   }))
 
+  it('starts an agent in a scratch folder that the user chose in the mode Terminal', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(create(ListAvailableProvidersResponseSchema, {
+      providers: [create(AvailableAgentProviderSchema, {
+        provider: AgentProvider.CLAUDE_CODE,
+        supportsAdditionalDirs: true,
+        supportsAdditionalDirsOnResume: true,
+      })],
+    }))
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({ shells: ['/bin/sh'], defaultShell: '/bin/sh' } as never)
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+    const { draft, drafts } = setup('agent')
+    drafts.edit(draft.id, { workingDir: '/checkout', directoryChoice: 'selected', additionalDirs: ['/srv/lib'], resume: 'session-1' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
+    await settle()
+    fireEvent.click(screen.getByTestId('launcher-scratch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Agent' }))
+    await settle()
+    expect(screen.getByTestId('launcher-scratch')).toHaveAttribute('aria-pressed', 'true')
+
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+    const request = openAgent.mock.calls[0]![1]
+    expect(request).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
+    expect(request.sessionSource?.case).toBeUndefined()
+    expect(request.gitSetup).toBeUndefined()
+  }))
+
   it('keeps an explicit same-host route and raw URL across mode changes', () => withTestLayoutBridge(async () => {
     const { drafts, draft, launcher } = setup('agent')
     drafts.edit(draft.id, { prompt: 'Keep these edits' })

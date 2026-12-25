@@ -14,6 +14,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { motion } from '~/styles/tokens'
 import { deferred } from '~/test-support/async'
+import { hoverForTooltip, stubFitting, stubRect, unhoverTooltip } from '~/test-support/clipStub'
 import { ANSWER_SETTLE_MS, NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionPanel, NeedsAttentionSection } from './NeedsAttentionSection'
 
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
@@ -722,6 +723,23 @@ describe('NeedsAttentionSection answers', () => {
     elsewhere.remove()
   })
 
+  it('gives the whole command in the tooltip when the box cuts it after two lines', () => {
+    const command = 'cd backend &&\n  go test -short ./internal/hub/auth/... &&\n  rm -rf ./build'
+    renderQueue([request('a', { command })])
+    const subject = row('a').getByTestId('needs-attention-subject')
+    stubFitting(subject)
+    expect(hoverForTooltip(subject), 'a command that fits needs no tooltip').toBeNull()
+    unhoverTooltip(subject)
+
+    // Each line is short enough, so the box cuts only the height.
+    subject.style.overflowY = 'hidden'
+    Object.defineProperties(subject, {
+      scrollHeight: { value: 54, configurable: true },
+      clientHeight: { value: 36, configurable: true },
+    })
+    expect(hoverForTooltip(subject)?.textContent).toBe(command)
+  })
+
   it('snoozes for 30 minutes with the label, and for a time from the menu', async () => {
     const queue = renderQueue([request('a'), request('b')])
     const untilOf = (call: number) => queue.snooze.mock.calls[call]?.[1].toISOString()
@@ -790,6 +808,23 @@ describe('NeedsAttentionSection answers', () => {
       for (const [i, button] of buttons.entries())
         expect(button).toHaveAccessibleName(names[i])
       expect(buttons).toHaveLength(names.length)
+    })
+
+    // The menu then covers the entries below it, and not the chat beside the sidebar.
+    it('lines each menu up with the outer edge of its split button', () => {
+      renderQueue([request('a')], () => both)
+      const open = (group: string, menu: string, edges: Partial<DOMRect>) => {
+        const box = { top: 100, bottom: 124, height: 24 }
+        stubRect(row('a').getByRole('group', { name: group }), { ...box, ...edges })
+        const more = row('a').getByTestId(`needs-attention-${menu}-choose`)
+        stubRect(more, { ...box, left: edges.right! - 20, right: edges.right!, width: 20 })
+        const popover = row('a').getByTestId(`needs-attention-${menu}-menu`)
+        stubRect(popover, { width: 200, height: 80 })
+        fireEvent.click(more)
+        return popover.style.left
+      }
+      expect(open('Snooze', 'snooze', { left: 8, right: 56, width: 48 })).toBe('8px')
+      expect(open('Allow', 'allow', { left: 160, right: 240, width: 80 })).toBe('40px')
     })
 
     it.each<[string, PermissionPresetController | undefined, string[]]>([

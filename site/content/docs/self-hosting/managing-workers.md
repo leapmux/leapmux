@@ -91,6 +91,8 @@ To remove the background service too, run `leapmux daemon worker disable` on the
 
 The removed Worker still knows the [title key](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) of your workspaces. So the app, `leapmux worker deregister`, and `leapmux ssh remove` create a new title key after the removal. The other two commands do not have the title key. After them, the app creates a new title key when the owner of the Worker opens it the next time.
 
+The new title key needs another Worker of yours, which gives it to your other devices. Without one, the old title key stays until you add a Worker. Then the app creates the new one.
+
 When a command says that the title key did not change, LeapMux removed the Worker anyway. Import your Recovery Key with `leapmux workspace recovery-key import <file>`, or open the app on a device that shows your titles. Both create the new title key.
 
 Two kinds of Workers are different:

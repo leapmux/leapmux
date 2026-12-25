@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
+source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -91,6 +91,8 @@ Un Worker que está en línea elimina su registro y finaliza. Un Worker que est�
 Para eliminar también el servicio en segundo plano, ejecute `leapmux daemon worker disable` en la máquina.
 
 El Worker eliminado todavía conoce la [clave de los títulos](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) de sus espacios de trabajo. Por eso, la aplicación, `leapmux worker deregister` y `leapmux ssh remove` crean una nueva clave de los títulos después de la eliminación. Los otros dos comandos no tienen la clave de los títulos. Cuando se usa uno de estos comandos, la aplicación crea una nueva clave de los títulos la próxima vez que el propietario del Worker abra la aplicación.
+
+La nueva clave de los títulos necesita otro de sus Workers, que la entrega a sus demás dispositivos. Sin otro Worker, la antigua clave de los títulos se mantiene hasta que usted añada uno. A continuación, la aplicación crea la nueva.
 
 Si un comando indica que la clave de los títulos no cambió, LeapMux eliminó el Worker de todos modos. Importe su clave de recuperación con `leapmux workspace recovery-key import <file>`, o abra la aplicación en un dispositivo que muestre sus títulos. Ambas opciones crean la nueva clave de los títulos.
 

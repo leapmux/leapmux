@@ -2,6 +2,7 @@ import type { IdbStores } from './idb'
 import Dexie from 'dexie'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '~/test-support/async'
 import {
   createIdbConnection,
   IDB_NATIVE_SCHEMA_VERSION,
@@ -479,6 +480,11 @@ describe('createIdbConnection when an open is blocked', () => {
 })
 
 describe('createIdbConnection when an open hangs silently', () => {
+  // The limit passes only when a test advances this clock. With the real clock, a healthy open on a
+  // busy machine can take longer than a short limit. The fake IndexedDB does not use `setTimeout`.
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  afterEach(() => void vi.useRealTimers())
+
   function hangingOpenRequest(): IDBOpenDBRequest {
     const target = new EventTarget()
     return Object.assign(target, {
@@ -512,7 +518,9 @@ describe('createIdbConnection when an open hangs silently', () => {
     vi.stubGlobal('indexedDB', factory)
 
     const conn = createIdbConnection('hang-recover', STORES, { openTimeoutMs: 25 })
-    await expect(conn.open()).rejects.toThrow(/timed out/)
+    const timedOut = expect(conn.open()).rejects.toThrow(/timed out/)
+    await vi.advanceTimersByTimeAsync(25)
+    await timedOut
 
     // The cached promise must be evicted on timeout so the next open retries.
     shouldHang = false
@@ -566,7 +574,9 @@ describe('createIdbConnection when an open hangs silently', () => {
     vi.stubGlobal('indexedDB', factory)
 
     const conn = createIdbConnection('hang-late-close', STORES, { openTimeoutMs: 25 })
-    await expect(conn.open()).rejects.toThrow(/timed out/)
+    const timedOut = expect(conn.open()).rejects.toThrow(/timed out/)
+    await vi.advanceTimersByTimeAsync(25)
+    await timedOut
     await vi.waitFor(() => expect(releaseLateOpen).toBeDefined())
 
     const closeSpy = vi.spyOn(openedHandle!, 'close')
@@ -605,11 +615,13 @@ describe('createIdbConnection when an open hangs silently', () => {
     })
 
     let deleteCalls = 0
+    const deleting = deferred<void>()
     const factory = new Proxy(underlying, {
       get(target, prop) {
         if (prop === 'deleteDatabase') {
           return () => {
             deleteCalls++
+            deleting.resolve()
             // Never fires success/error/blocked.
             return Object.assign(new EventTarget(), {
               onblocked: null,
@@ -630,7 +642,10 @@ describe('createIdbConnection when an open hangs silently', () => {
     const conn = createIdbConnection('hang-delete-recreate', STORES, { openTimeoutMs: 25 })
     // deleteDatabase timed out and fell through to reopen, which still sees the
     // un-deleted mismatched schema and fails cleanly instead of hanging forever.
-    await expect(conn.open()).rejects.toThrow(/schema still unusable after recreate/)
+    const unusable = expect(conn.open()).rejects.toThrow(/schema still unusable after recreate/)
+    await deleting.promise
+    await vi.advanceTimersByTimeAsync(25)
+    await unusable
     expect(deleteCalls).toBe(1)
     conn.reset()
   })

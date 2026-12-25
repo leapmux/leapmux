@@ -3,7 +3,7 @@ title: "帳號與已連結的應用程式"
 description: "登入 LeapMux、新增密碼金鑰、變更密碼或電子郵件地址、復原無法登入的帳號，以及控制哪些應用程式可以使用您的帳號。"
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 本頁說明如何登入、如何保護與復原您的帳號，以及如何控制可以使用該帳號的應用程式。
@@ -93,7 +93,7 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 
 如果您的帳號還沒有工作空間，**Download Recovery Key** 會停用。如果裝置沒有目前使用中的標題金鑰，此按鈕也會停用。
 
-移除 Worker 後，您的其中一部裝置會建立新的標題金鑰，讓已移除的 Worker 無法讀取新的標題。您先前用來下載復原金鑰的瀏覽器隨後會在按鈕上方顯示通知。請重新下載復原金鑰，並刪除舊檔案。
+移除 Worker 後，如果您還有其他 Worker，您的其中一部裝置會建立[新的標題金鑰](/docs/self-hosting/managing-workers/#remove-a-worker)，讓已移除的 Worker 無法讀取新的標題。您先前用來下載復原金鑰的瀏覽器隨後會在按鈕上方顯示通知。請重新下載復原金鑰，並刪除舊檔案。
 
 ### 裝置無法讀取標題 {#a-device-cannot-read-the-titles}
 

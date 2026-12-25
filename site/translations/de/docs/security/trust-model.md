@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -53,7 +53,7 @@ Der Hub speichert die Titel Ihrer Workspaces, weil jedes Ihrer Geräte sie benö
 Der Schlüssel schützt die Titel vor einem Hub, der seinen Arbeitsspeicher, seine Datenbank und seinen Datenverkehr liest. Dieser Schutz hat zwei Grenzen:
 
 - **Ein Hub, der gegen Sie arbeitet, kann an die Titel gelangen.** Er kann Ihrer App einen falschen Schlüssel geben, der angeblich zu einem Worker gehört, den die App noch nie gesehen hat. Die App sendet den Titelschlüssel dann an den Hub statt an den Worker. Der Hub kann auch einem Worker einen Titelschlüssel geben, den der Hub selbst erstellt hat. Ein neues Gerät, das diesen Schlüssel vom Worker erhält, verschlüsselt Titel dann in einer Form, die der Hub lesen kann.
-- **Ein Worker, den Sie entfernt haben, behält den alten Titelschlüssel.** Nach dem Entfernen erstellt eines Ihrer Geräte einen neuen Titelschlüssel. Titel, die Sie von da an schreiben, kann der entfernte Worker nicht lesen. Ältere Titel, die er gespeichert hat, kann er weiterhin lesen.
+- **Ein Worker, den Sie entfernt haben, behält den alten Titelschlüssel.** Wenn Sie einen weiteren Worker haben, erstellt eines Ihrer Geräte nach dem Entfernen einen [neuen Titelschlüssel](/docs/self-hosting/managing-workers/#remove-a-worker), sodass der entfernte Worker die Titel, die Sie von da an schreiben, nicht lesen kann. Ohne einen weiteren Worker bleibt der alte Titelschlüssel in Verwendung, bis Sie einen Worker hinzufügen. Ältere Titel, die der entfernte Worker gespeichert hat, kann er weiterhin lesen.
 
 Der Abschnitt [Ihren Recovery Key speichern](/docs/preferences/account/#save-your-recovery-key) zeigt, wie Sie eine Kopie des Titelschlüssels aufbewahren.
 

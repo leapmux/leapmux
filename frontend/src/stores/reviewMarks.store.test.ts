@@ -1,4 +1,4 @@
-import type { GitBranchChange, ReviewDraftComment, ReviewMark } from '~/generated/proto/leapmux/v1/git_pb'
+import type { GitBranchChange, ListGitBranchChangesResponse, ReviewDraftComment, ReviewMark } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot } from 'solid-js'
@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgentInput, workerGit } from '~/api/workerRpc'
 import { EnqueueAgentInputResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ClaimReviewDraftCommentsResponseSchema, GitBranchChangeSchema, ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema, MarkFileReviewedResponseSchema, ReviewCommentSide, ReviewDraftCommentSchema, ReviewMarkSchema, SaveReviewDraftCommentResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { ReviewChangedSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { ChannelError } from '~/lib/channelError'
 import { createBranchChanges } from '~/stores/branchChanges'
 import { repoKey } from '~/stores/repoGit'
@@ -223,7 +224,7 @@ describe('refresh', () => {
     await follow(h)
     worker.marks = { 'a.ts': 'a1' }
     worker.comments = [comment('c1')]
-    h.marks.refresh('w1', { repoRoot: '/src/app', branch: 'feat' })
+    h.marks.refresh('w1', { repoRoot: '/src/app' })
     await settle()
     expect(asked()).toEqual(['w1 /src/app'])
     expect(h.marks.stateOf(KEY, worker.files[0]!)).toBe('viewed')
@@ -232,16 +233,16 @@ describe('refresh', () => {
 
     worker.marks = {}
     worker.comments = []
-    h.marks.refresh('w1', { repoRoot: '/src/app', branch: 'feat' })
+    h.marks.refresh('w1', { repoRoot: '/src/app' })
     await settle()
     expect(h.marks.stateOf(KEY, worker.files[0]!)).toBe('unviewed')
     expect(h.marks.commentsOf(KEY)).toEqual([])
   }))
 
-  it('reads nothing for another branch', () => withStore(async (h) => {
+  it('reads nothing for another repository or another Worker', () => withStore(async (h) => {
     await follow(h)
-    h.marks.refresh('w1', { repoRoot: '/src/app', branch: 'main' })
-    h.marks.refresh('w3', { repoRoot: '/src/app', branch: 'feat' })
+    h.marks.refresh('w1', { repoRoot: '/src/elsewhere' })
+    h.marks.refresh('w3', { repoRoot: '/src/app' })
     await settle()
     expect(asked()).toEqual([])
   }))
@@ -257,11 +258,47 @@ describe('refresh', () => {
     expect(asked()).toEqual(['w1 /src/other'])
   }))
 
-  it('reads a checkout whose branch it does not know', () => withStore(async (h) => {
+  /** The signal of a mark or a comment on `next`, the branch that KEY switched to. */
+  const onNext = create(ReviewChangedSchema, { repoRoot: '/src/app', branch: 'next' })
+
+  // The marks and the comments of the new branch arrive before the list of its files, which is slower.
+  it('shows a change of the new branch while the files of that branch still load', () => withStore(async (h) => {
+    worker.files = [change('a.ts', 'a1')]
+    await follow(h)
+    const files = deferred<ListGitBranchChangesResponse>()
+    listChanges.mockReturnValueOnce(files.promise)
+    void h.branches.load(KEY)
+    await settle()
+    expect(asked()).toEqual(['w1 /src/app'])
+    worker.marks = { 'a.ts': 'a1' }
+    worker.comments = [comment('c1')]
+    h.marks.refresh('w1', onNext)
+    files.resolve(create(ListGitBranchChangesResponseSchema, { repoRoot: '/src/app', branch: 'next', baseRef: 'main', files: worker.files }))
+    await settle()
+    expect(h.branches.get(KEY)?.branch).toBe('next')
+    expect(asked()).toEqual(['w1 /src/app'])
+    expect(h.marks.stateOf(KEY, worker.files[0]!)).toBe('viewed')
+    expect(h.marks.commentsOf(KEY).map(({ id }) => id)).toEqual(['c1'])
+  }))
+
+  it('shows a change of the new branch although the files of that branch do not load', () => withStore(async (h) => {
+    await follow(h)
+    listChanges.mockRejectedValue(new ConnectError('This branch and main have no common history.', Code.FailedPrecondition))
+    await h.branches.load(KEY)
+    expect(h.branches.get(KEY)).toMatchObject({ branch: 'feat', error: 'This branch and main have no common history.' })
+    asked()
+    worker.comments = [comment('c1')]
+    h.marks.refresh('w1', onNext)
+    await settle()
+    expect(asked()).toEqual(['w1 /src/app'])
+    expect(h.marks.commentsOf(KEY).map(({ id }) => id)).toEqual(['c1'])
+  }))
+
+  it('reads a checkout whose repository it does not know', () => withStore(async (h) => {
     listChanges.mockRejectedValue(new ConnectError('no default base', Code.FailedPrecondition))
     await h.load()
     asked()
-    h.marks.refresh('w1', { repoRoot: '/src/app', branch: 'feat' })
+    h.marks.refresh('w1', { repoRoot: '/src/app' })
     await settle()
     expect(asked()).toEqual(['w1 /src/app'])
   }))
@@ -342,7 +379,7 @@ describe('sendComments', () => {
     expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'rejected'])
     expect(enqueue).toHaveBeenCalledOnce()
     // The deletion wakes the other device, which then sees that nothing is left.
-    other.marks.refresh('w1', { repoRoot: '/src/app', branch: 'feat' })
+    other.marks.refresh('w1', { repoRoot: '/src/app' })
     await settle()
     expect(ids(other)).toEqual([])
     expect(await other.marks.sendComments(KEY, agent)).toBe(0)
@@ -477,19 +514,47 @@ describe('sendComments', () => {
     expect(enqueue).toHaveBeenCalledOnce()
   }))
 
+  it('shows what another device changed during a send whose deletion fails', () => withStore(async (h) => {
+    worker.files = [change('a.ts', 'a1')]
+    await h.load()
+    const late = deferred<ReturnType<typeof marksAnswer>>()
+    listMarks.mockReturnValueOnce(late.promise)
+    worker.marks = { 'a.ts': 'a1' }
+    h.marks.refresh('w1', { repoRoot: '/src/app' })
+    await settle()
+    deleteDrafts.mockRejectedValueOnce(new Error('the channel closed'))
+    expect(await h.marks.sendComments(KEY, agent)).toBe(2)
+    late.resolve(marksAnswer(worker.marks))
+    await settle()
+    expect(h.marks.stateOf(KEY, worker.files[0]!)).toBe('viewed')
+  }))
+
+  it('does not repeat a deletion without end while the Worker refuses it', () => withStore(async (h) => {
+    await h.load()
+    deleteDrafts.mockRejectedValue(new Error('the channel closed'))
+    expect(await h.marks.sendComments(KEY, agent)).toBe(2)
+    for (let i = 0; i < 10; i++)
+      await settle()
+    expect(deleteDrafts, 'once in the send, and once in the load after it').toHaveBeenCalledTimes(2)
+    expect(ids(h)).toEqual([])
+  }))
+
   it('remembers an earlier message whose drafts still wait for their deletion', () => withStore(async (h) => {
     await h.load()
-    deleteDrafts.mockRejectedValueOnce(new Error('the channel closed'))
+    const deletes = deleteDrafts.getMockImplementation()!
+    deleteDrafts.mockRejectedValue(new Error('the channel closed'))
     await h.marks.sendComments(KEY, agent)
-    // The user writes another comment and sends it, before a load of the branch tries again.
+    // The user writes another comment and sends it, and each load until then fails to delete the drafts.
     vi.mocked(workerGit.saveReviewDraftComment).mockResolvedValueOnce(create(SaveReviewDraftCommentResponseSchema, { comment: comment('three', 'c.ts') }))
     worker.comments.push(comment('three', 'c.ts'))
-    deleteDrafts.mockRejectedValueOnce(new Error('the channel closed'))
-    const saved = h.marks.addComment(KEY, comment('', 'c.ts'))
-    await saved
+    await h.marks.addComment(KEY, comment('', 'c.ts'))
+    await settle()
+    expect(ids(h)).toEqual(['three'])
+    deleteDrafts.mockClear()
+    deleteDrafts.mockImplementation(deletes)
     expect(await h.marks.sendComments(KEY, agent)).toBe(1)
     // Each message has its own claim, and the Worker deletes a comment only for the claim that holds it.
-    expect(deleteDrafts.mock.calls.slice(1).map(([, request]) => request)).toEqual(expect.arrayContaining([
+    expect(deleteDrafts.mock.calls.map(([, request]) => request)).toEqual(expect.arrayContaining([
       { ids: ['two', 'one'], claimId: 'claim-1' },
       { ids: ['three'], claimId: 'claim-2' },
     ]))
@@ -508,10 +573,20 @@ describe('sendComments', () => {
     expect(worker.comments).toEqual([])
   }))
 
-  it('sends nothing on a detached HEAD', () => withStore(async (h) => {
+  it('sends the comments although the first list of the branch failed', () => withStore(async (h) => {
+    listChanges.mockRejectedValue(new ConnectError('This repository has no default base branch. Choose a base branch.', Code.FailedPrecondition))
+    await h.load()
+    expect(h.branches.get(KEY)).toMatchObject({ branch: '', error: 'This repository has no default base branch. Choose a base branch.' })
+    expect(await h.marks.sendComments(KEY, agent)).toBe(2)
+    expect(enqueue).toHaveBeenCalledOnce()
+    expect(ids(h)).toEqual([])
+  }))
+
+  it('sends nothing on a detached HEAD, and gives the reason of the Worker', () => withStore(async (h) => {
     listChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: '', baseRef: 'main' }))
     await h.load()
-    expect(await h.marks.sendComments(KEY, agent)).toBe(0)
+    claimDrafts.mockRejectedValue(new ChannelError('rpc', 'Check out a branch to review it.', { code: Code.FailedPrecondition }))
+    await expect(h.marks.sendComments(KEY, agent)).rejects.toThrow('Check out a branch to review it.')
     expect(enqueue).not.toHaveBeenCalled()
   }))
 })

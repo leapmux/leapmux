@@ -3,7 +3,7 @@ title: "Modelo de confianza"
 description: "Qué puede ver y qué no un Hub de LeapMux, por qué el cifrado no protege de un Hub comprometido y a qué pueden acceder un agente, una pestaña y una máquina SSH."
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 Esta página indica qué puede ver el Hub, frente a qué no protege el cifrado y a qué puede acceder un agente. El Hub es el servidor situado entre su aplicación y sus máquinas. La página de inicio de LeapMux lo llama servidor de retransmisión.
@@ -53,7 +53,7 @@ El Hub almacena los títulos de sus espacios de trabajo, porque cada uno de sus 
 La clave protege los títulos frente a un Hub que lee su propia memoria, su base de datos y su tráfico. Esta protección tiene dos límites:
 
 - **Un Hub que actúa en contra de usted puede obtener los títulos.** Puede dar a la aplicación una clave falsa como si fuera la de un Worker que la aplicación nunca ha visto. En ese caso, la aplicación envía la clave de los títulos al Hub, y no al Worker. El Hub también puede dar a un Worker una clave de los títulos creada por el propio Hub. Si ese Worker entrega esta clave a un dispositivo nuevo, el dispositivo cifra los títulos de una forma que el Hub puede leer.
-- **Un Worker que usted eliminó conserva la antigua clave de los títulos.** Después de la eliminación, uno de sus dispositivos crea una nueva clave de los títulos. El Worker eliminado no puede leer los títulos que usted escriba a partir de ese momento. Todavía puede leer los títulos anteriores que guardó.
+- **Un Worker que usted eliminó conserva la antigua clave de los títulos.** Si usted tiene otro Worker, uno de sus dispositivos crea una [nueva clave de los títulos](/docs/self-hosting/managing-workers/#remove-a-worker) después de la eliminación, así que el Worker eliminado no puede leer los títulos que usted escriba a partir de ese momento. Sin otro Worker, la antigua clave de los títulos se sigue usando hasta que usted añada uno. El Worker eliminado todavía puede leer los títulos anteriores que guardó.
 
 La sección [Guardar su clave de recuperación](/docs/preferences/account/#save-your-recovery-key) muestra cómo conservar una copia de la clave de los títulos.
 

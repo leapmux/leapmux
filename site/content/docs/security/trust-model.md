@@ -52,7 +52,7 @@ The Hub stores the titles of your workspaces, because each of your devices needs
 The key protects the titles from a Hub that reads its memory, its database, and its traffic. It has two limits:
 
 - **A Hub that acts against you can get the titles.** It can give your app a false key, as if it belonged to a Worker that the app never saw before. The app then sends the title key to the Hub instead of the Worker. It can also give a Worker a title key that the Hub made. A new device that gets this key from the Worker then encrypts titles in a form that the Hub can read.
-- **A Worker that you removed keeps the old title key.** One of your devices creates a new title key after the removal. The removed Worker cannot read the titles that you write from then on. It can still read older titles that it saved.
+- **A Worker that you removed keeps the old title key.** If you have another Worker, one of your devices creates a [new title key](/docs/self-hosting/managing-workers/#remove-a-worker) after the removal, so the removed Worker cannot read the titles that you write from then on. Without another Worker, the old title key stays in use until you add one. The removed Worker can still read older titles that it saved.
 
 [Save your Recovery Key](/docs/preferences/account/#save-your-recovery-key) shows how to keep a copy of the title key.
 

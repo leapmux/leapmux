@@ -693,7 +693,7 @@ Design rules:
   - `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined `var(--*)` reads and surface-as-text `color`)
   - `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all 31 variants, Default card-surface AA, scrollbar alpha parity)
   - `backend/internal/hub/service/oauth_page_css_internal_test.go` (OAuth token resolution)
-  - `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site palette, design tokens, `.dark` gray ramp, zero Tailwind callout classes)
+  - `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site palette, design tokens, `.dark` gray ramp, zero Tailwind callout classes, and tabs with a fill and without a bar on one side)
 
 #### Capitalization and ellipses
 

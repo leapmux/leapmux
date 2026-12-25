@@ -168,6 +168,8 @@ interface RenderPanelOptions {
   agentProvider?: AgentProvider
   /** The presets that the agent publishes; the Worker's presets for its provider by default. */
   permissionPresets?: AgentInfo['permissionPresets']
+  /** The parent of a subagent; a main agent by default. */
+  parentAgentId?: string
   controlStore?: ReturnType<typeof createControlStore>
   onControlAnswer?: AgentEditorPanelProps['onControlAnswer']
   onControlAnswerGroup?: AgentEditorPanelProps['onControlAnswerGroup']
@@ -216,6 +218,9 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
           workerId,
           agentProvider: options.agentProvider ?? AgentProvider.CLAUDE_CODE,
           permissionPresets: options.permissionPresets ?? WORKER_PERMISSION_PRESETS[options.agentProvider ?? AgentProvider.CLAUDE_CODE] ?? [],
+          ...(options.parentAgentId !== undefined
+            ? { parentAgentId: options.parentAgentId }
+            : {}),
           ...(options.optionGroups !== undefined
             ? { optionGroups: options.optionGroups }
             : {}),
@@ -1013,6 +1018,48 @@ describe('AgentEditorPanel', () => {
 
     await waitFor(() => expect(screen.getByRole('radiogroup', { name: 'Permissions' })).toBeInTheDocument())
     expect(within(screen.getByRole('radiogroup', { name: 'Permissions' })).getByRole('radio', { name: 'Smart' })).toBeChecked()
+  })
+
+  // The Worker refuses a settings change of a subagent. The answer to a plan carries its mode
+  // itself, and the Worker applies that mode, so only the plan offers the choice.
+  it('offers the permission choice of a subagent for its plan, and not for an ordinary request', async () => {
+    const controlStore = createControlStore()
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockResolvedValue(undefined)
+    const onSettingChange = vi.fn()
+    addControlRequest(controlStore, {
+      requestId: 'plan-1',
+      ...planRequest(),
+      claimToken: 'claim-1',
+    })
+    renderPanel({
+      controlStore,
+      onControlAnswer,
+      onSettingChange,
+      optionGroups: [
+        claudePermissionModeGroup(),
+      ],
+      parentAgentId: 'root-1',
+    })
+
+    await waitForControlActionsReady()
+    const choices = within(screen.getByRole('radiogroup', { name: 'Permissions' }))
+    expect(choices.getAllByRole('radio')).toHaveLength(3)
+    expect(choices.getByRole('radio', { name: 'Smart' })).toBeChecked()
+    fireEvent.click(choices.getByRole('radio', { name: 'Bypass' }))
+    fireEvent.click(screen.getByTestId('plan-approve-btn'))
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledOnce())
+    const [, answer] = onControlAnswer.mock.calls[0] ?? []
+    expect(planDecisionOf(answer)).toMatchObject({ approve: true, permissionMode: CLAUDE_MODE.BypassPermissions })
+    expect(onSettingChange).not.toHaveBeenCalled()
+
+    controlStore.removeRequest('a1', 'plan-1', 'claim-1')
+    addControlRequest(controlStore, {
+      requestId: 'bash-1',
+      ...permissionRequest(),
+      claimToken: 'claim-2',
+    })
+    await waitFor(() => expect(screen.getByTestId('control-allow-btn')).toBeInTheDocument())
+    expect(screen.queryByRole('radiogroup', { name: 'Permissions' })).not.toBeInTheDocument()
   })
 
   // The panel is the only scope that holds BOTH halves the opening choice needs

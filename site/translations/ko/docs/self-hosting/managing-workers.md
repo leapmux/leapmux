@@ -3,7 +3,7 @@ title: "Worker 관리하기"
 description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
 type: docs
 weight: 7
-source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
+source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
 ---
 
 이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
@@ -91,6 +91,8 @@ Worker의 등록을 해제하면 Hub는 그 Worker에서 실행 중인 모든 �
 백그라운드 서비스도 제거하려면 그 컴퓨터에서 `leapmux daemon worker disable`을 실행하세요.
 
 제거한 Worker에는 워크스페이스의 [제목 암호화 키](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)가 남아 있습니다. 그래서 앱, `leapmux worker deregister`, `leapmux ssh remove`는 Worker를 제거한 뒤 제목 암호화 키를 새로 만듭니다. 나머지 두 명령에는 제목 암호화 키가 없습니다. 이 두 명령을 쓴 경우에는 Worker의 소유자가 다음에 앱을 열 때 앱이 제목 암호화 키를 새로 만듭니다.
+
+제목 암호화 키를 새로 만들려면 자신의 Worker가 하나 더 있어야 합니다. 이 Worker가 새 키를 사용자의 다른 기기에 전달합니다. 다른 Worker가 없으면, Worker를 추가할 때까지 이전에 쓰던 제목 암호화 키가 그대로 유지됩니다. Worker를 추가하면 앱이 새 키를 만듭니다.
 
 제목 암호화 키가 바뀌지 않았다고 명령이 알려 주더라도 Worker는 이미 제거된 상태입니다. `leapmux workspace recovery-key import <file>`로 Recovery Key를 가져오거나, 제목이 보이는 기기에서 앱을 여세요. 어느 쪽이든 제목 암호화 키가 새로 만들어집니다.
 

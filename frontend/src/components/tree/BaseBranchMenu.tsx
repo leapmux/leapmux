@@ -100,6 +100,7 @@ export const BaseBranchMenu: Component<{
       variant="chip"
       ariaLabel="Base Branch"
       triggerLabel={changesLabel(props.changes)}
+      triggerClass={styles.baseBranchTrigger}
       triggerTestId="files-base-branch"
       data-testid="files-base-branch-menu"
       optionTestIdPrefix="files-base-branch-option"

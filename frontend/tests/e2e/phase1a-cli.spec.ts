@@ -5,18 +5,24 @@
  *   workspace pin|unpin|move-checkout, workspace scratch list|delete,
  *   workspace recovery-key export|import|start-over,
  *   git review status|mark|unmark|diff|send, git review comment create|list|delete,
- *   agent approve --permissions, tab snooze|dismiss.
+ *   agent approve --permissions, tab snooze|dismiss, worker deregister (the key of the titles).
  */
 
+import type { HubMethod } from './helpers/api'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { workspaceMetaEpoch } from '../../src/lib/metadataCrypto'
 import { test } from './fixtures'
-import { deleteWorkspaceViaAPI, openAgentViaAPI, signUpViaAPI, trackCreatedWorkspaces } from './helpers/api'
+import { callHub, deleteWorkspaceViaAPI, openAgentViaAPI, signUpViaAPI, trackCreatedWorkspaces } from './helpers/api'
 import { askInBackground, attentionEntry } from './helpers/backgroundPrompt'
+import { finishCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, mintInteractiveOAuthCLI, runCLI } from './helpers/cli'
+import { spawnRegisteredWorker } from './helpers/nativeWorker'
+import { stopProcess } from './helpers/process'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
+import { createServerOutput } from './helpers/serverOutput'
 import { messageBubbles, openWorkspace, tabById, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { closeTerminalViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
@@ -149,16 +155,34 @@ test('pins a workspace, moves a checkout to a new workspace, and deletes a scrat
     const repo = createGitRepo(dataDir, 'cli-move')
     git(repo, ['checkout', '-b', 'move-this'])
     const inRepo = await openAgentViaAPI(leapmuxServer, workspaceId, repo)
+    const repoOnDefault = createGitRepo(dataDir, 'cli-move-default')
+    const onDefault = await openAgentViaAPI(leapmuxServer, workspaceId, repoOnDefault)
     const elsewhere = await openAgentViaAPI(leapmuxServer, workspaceId, createTestDirectory('cli-stays-'))
     await expect(tabById(page, elsewhere)).toBeVisible()
     // The Worker states the checkout of a tab a moment after the tab opens.
-    const moved = await retryUntilPass(async () =>
-      await runCLI(cli, ['workspace', 'move-checkout', workspaceId, repo]) as { id: string, title: string, moved: string[] })
+    const moveCheckout = async (path: string) => await retryUntilPass(async () =>
+      await runCLI(cli, ['workspace', 'move-checkout', workspaceId, path]) as { id: string, title: string, moved: string[] })
+    const moved = await moveCheckout(repo)
     expect(moved).toMatchObject({ title: 'move-this', moved: [inRepo] })
     await expect(workspaceRowTitle(page, moved.id)).toHaveText('move-this')
     await expect(workspaceRow(page, moved.id)).toHaveAttribute('data-place-kind', 'checkout')
     await expect(workspaceRow(page, moved.id).getByTestId('workspace-place'), 'the title says the branch').toHaveCount(0)
     await expect(tabById(page, inRepo)).toHaveCount(0)
+
+    // No tab uses the worktree inside the repository, so the tabs of the repository must not move in its place.
+    const idleWorktree = join(repoOnDefault, 'worktrees', 'idle')
+    git(repoOnDefault, ['worktree', 'add', '-b', 'idle', idleWorktree])
+    await expect(runCLI(cli, ['workspace', 'move-checkout', workspaceId, idleWorktree, '--archive'])).rejects.toMatchObject({
+      message: expect.stringContaining('works in a Git checkout that holds'),
+    })
+    await expect(tabById(page, onDefault)).toBeVisible()
+
+    // The name of the default branch says nothing about the work, so the folder of the repository gives the title.
+    const movedDefault = await moveCheckout(repoOnDefault)
+    expect(movedDefault).toMatchObject({ title: 'cli-move-default', moved: [onDefault] })
+    await expect(workspaceRowTitle(page, movedDefault.id)).toHaveText('cli-move-default')
+    await expect(workspaceRow(page, movedDefault.id).getByTestId('workspace-place')).toHaveText('· main')
+    await expect(tabById(page, onDefault)).toHaveCount(0)
     await expect(tabById(page, elsewhere)).toBeVisible()
     await openWorkspace(page, moved.id)
     await expect(tabById(page, inRepo)).toBeVisible()
@@ -225,4 +249,43 @@ test('moves the key of the titles to another computer, and starts over without i
   expect(after).toHaveLength(2)
   expect(after).toContainEqual({ title: 'Fresh start', locked: false })
   expect(after).toContainEqual({ title: '(locked)', locked: true })
+})
+
+test('replaces the key of the titles when it removes a Worker', async ({ leapmuxServer }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const workspaces = await trackCreatedWorkspaces(hubUrl, adminToken)
+  const read = async <T>(method: HubMethod) => await callHub<T>(hubUrl, method, {}, { cookie: adminToken, operation: 'read the key of the titles' })
+  const titleEpoch = async (workspaceId: string) => {
+    const rows = await read<{ workspaces: Array<{ id: string, sealedMeta: string }> }>('WorkspaceService/ListWorkspaces')
+    return workspaceMetaEpoch(Buffer.from(rows.workspaces.find(row => row.id === workspaceId)!.sealedMeta, 'base64'))
+  }
+  const create = async (title: string) => (await runCLI(cli, ['workspace', 'create', title]) as { id: string }).id
+  const second = await spawnRegisteredWorker({ hubUrl, adminToken }, {
+    name: 'cli-knows-the-title-key',
+    dataDir: createTestDirectory('cli-removed-worker-'),
+    env: leapmuxServer.agentEnv,
+    output: createServerOutput(),
+  })
+  try {
+    const before = await create('Before the removal')
+    const epoch = await titleEpoch(before)
+
+    expect(await runCLI(cli, ['worker', 'deregister', second.workerId])).toEqual({ id: second.workerId, deregistered: true })
+    // The next title would also replace a key that the removed Worker knows, so the key must be new before it.
+    const { head } = await read<{ head: { currentEpoch: number, rotationRequired?: boolean } }>('AccountKeyService/GetAccountKeyHead')
+    expect(head.currentEpoch).toBe(epoch + 1)
+    expect(head.rotationRequired ?? false).toBe(false)
+
+    const after = await create('After the removal')
+    expect(await titleEpoch(after)).toBe(epoch + 1)
+    expect(await titleEpoch(before), 'the old title keeps its key').toBe(epoch)
+    const listed = (await runCLI(cli, ['workspace', 'list']) as { workspaces: Array<{ id: string, title: string, locked?: boolean }> }).workspaces
+    const titleOf = (workspaceId: string) => listed.find(row => row.id === workspaceId)
+    expect(titleOf(before)).toMatchObject({ title: 'Before the removal' })
+    expect(titleOf(after)).toMatchObject({ title: 'After the removal' })
+  }
+  finally {
+    await finishCleanup([stopProcess(second.proc), workspaces.deleteAll()])
+  }
 })

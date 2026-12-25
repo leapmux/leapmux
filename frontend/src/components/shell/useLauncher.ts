@@ -29,6 +29,7 @@ import {
   newDraft,
   NO_WORKSPACE_TILE_ID,
   parentChoiceTabId,
+  scratchFormPatch,
 } from '~/stores/draftTabs.store'
 import { agentTabToInfo, isTabReadyForGitStatus } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
@@ -148,6 +149,11 @@ function findRestorableClosedDraft(
     return { entry, item }
   }
   return undefined
+}
+
+/** Whether the form of a mode has a folder, and so also the scratch choice. */
+function hasFolderForm(mode: LaunchMode): mode is 'agent' | 'terminal' {
+  return mode === 'agent' || mode === 'terminal'
 }
 
 export function useLauncher(opts: LauncherOptions) {
@@ -270,42 +276,46 @@ export function useLauncher(opts: LauncherOptions) {
     const previousMode = draft.mode
     batch(() => {
       drafts.promote(draft.id)
-      if ((previousMode === 'agent' && mode === 'terminal') || (previousMode === 'terminal' && mode === 'agent')) {
-        const source = draft.forms[previousMode]
-        const target = draft.forms[mode]
-        const canCarryLocation = Boolean(
-          source.workerId
-          && source.workingDir
-          && !draft.scratch
-          && source.directoryChoice !== 'retained'
-          && target.directoryChoice === 'suggested'
-          && !hasMeaningfulFormContent(draft.forms, draft.origin, mode)
-          && (
-            target.workerId !== source.workerId
-            || target.workingDir !== source.workingDir
-            || target.checkoutPinId !== source.checkoutPinId
-            || target.directoryChoice !== source.directoryChoice
-          ),
-        )
-        if (canCarryLocation) {
-          drafts.editForm(draft.id, mode, {
-            workerId: source.workerId,
-            workingDir: source.workingDir,
-            checkoutPinId: source.checkoutPinId,
-            directoryChoice: source.directoryChoice,
-          }, false)
-        }
-        else if (draft.scratch) {
-          // A scratch launch has no folder. The Worker refuses a request with both.
-          drafts.editForm(draft.id, mode, {
-            workerId: source.workerId,
-            workingDir: '',
-            checkoutPinId: '',
-            directoryChoice: 'suggested',
-            git: undefined,
-            initialGitMode: GitMode.Current,
-          }, false)
-        }
+      if (!hasFolderForm(mode))
+        return
+      const source = hasFolderForm(previousMode)
+        ? draft.forms[previousMode]
+        : undefined
+      if (draft.scratch) {
+        // The scratch choice holds for every mode, so each switch clears what this form cannot carry,
+        // also on the way through a mode without a folder.
+        drafts.editForm(draft.id, mode, {
+          ...scratchFormPatch(mode),
+          ...(source
+            ? { workerId: source.workerId }
+            : {}),
+          directoryChoice: 'suggested',
+        }, false)
+        return
+      }
+      if (!source)
+        return
+      const target = draft.forms[mode]
+      const canCarryLocation = Boolean(
+        source.workerId
+        && source.workingDir
+        && source.directoryChoice !== 'retained'
+        && target.directoryChoice === 'suggested'
+        && !hasMeaningfulFormContent(draft.forms, draft.origin, mode)
+        && (
+          target.workerId !== source.workerId
+          || target.workingDir !== source.workingDir
+          || target.checkoutPinId !== source.checkoutPinId
+          || target.directoryChoice !== source.directoryChoice
+        ),
+      )
+      if (canCarryLocation) {
+        drafts.editForm(draft.id, mode, {
+          workerId: source.workerId,
+          workingDir: source.workingDir,
+          checkoutPinId: source.checkoutPinId,
+          directoryChoice: source.directoryChoice,
+        }, false)
       }
     })
     if (mode === 'file' && openFile(draft))

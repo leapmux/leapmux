@@ -148,17 +148,20 @@ export function createReviewMarksStore(repoGit: Pick<RepoGitStore, 'branches'>) 
   }))
 
   /**
-   * Read the review of a Worker again. `changed` is the branch that the Worker says has another mark
-   * or comment, from this app, another device, or the command line. Without it, the app can have
+   * Read the review of a Worker again. `changed` is the repository that the Worker says has another
+   * mark or comment, from this app, another device, or the command line. Without it, the app can have
    * missed such a signal, so it reads the review of each checkout.
+   *
+   * The signal also states the branch, but the branch of `repoGit.branches` cannot rule a checkout
+   * out: it is the previous one while the list of a new branch loads, and after that load failed.
    */
-  function refresh(workerId: string, changed?: Pick<ReviewChanged, 'repoRoot' | 'branch'>): void {
+  function refresh(workerId: string, changed?: Pick<ReviewChanged, 'repoRoot'>): void {
     for (const key of followed) {
       if (repoKeyParts(key).workerId !== workerId)
         continue
-      const shown = repoGit.branches.get(key)
-      // The branch is not known while its changes load, or when nobody can list them.
-      if (!changed || !shown?.branch || (shown.branch === changed.branch && shown.repoRoot === changed.repoRoot))
+      const repoRoot = repoGit.branches.get(key)?.repoRoot
+      // The repository is not known before the first list of its files.
+      if (!changed || !repoRoot || repoRoot === changed.repoRoot)
         void reload.request(key)
     }
   }
@@ -256,16 +259,22 @@ export function createReviewMarksStore(repoGit: Pick<RepoGitStore, 'branches'>) 
       : drafts.filter(({ id }) => !done.some(({ ids }) => ids.includes(id)))
   }
 
-  /** Delete the drafts that an agent has. After a failure, the next load of the checkout tries again. */
-  async function deleteSent(key: RepoKey): Promise<void> {
-    await Promise.all((sent[key] ?? []).map(async ({ claimId, ids }) => {
+  /**
+   * Delete the drafts that an agent has, and answer whether the Worker deleted all of them. After a
+   * failure, the next load of the checkout tries again.
+   */
+  async function deleteSent(key: RepoKey): Promise<boolean> {
+    const deleted = await Promise.all((sent[key] ?? []).map(async ({ claimId, ids }) => {
       try {
         await deleteComments(key, ids, claimId)
+        return true
       }
       catch (error) {
         log.warn('cannot delete the review comments that an agent has', { path: repoKeyParts(key).path, error })
+        return false
       }
     }))
+    return deleted.every(Boolean)
   }
 
   /**
@@ -309,7 +318,7 @@ export function createReviewMarksStore(repoGit: Pick<RepoGitStore, 'branches'>) 
 
   async function send(key: RepoKey, agent: ReviewRecipient): Promise<number> {
     const ids = commentsOf(key).map(({ id }) => id)
-    if (!repoGit.branches.get(key)?.branch || ids.length === 0)
+    if (ids.length === 0)
       return 0
     const { workerId, path } = repoKeyParts(key)
     let claim: ClaimReviewDraftCommentsResponse
@@ -317,7 +326,7 @@ export function createReviewMarksStore(repoGit: Pick<RepoGitStore, 'branches'>) 
       claim = await workerGit.claimReviewDraftComments(workerId, { path, ids, agentId: agent.agentId })
     }
     catch (error) {
-      // Another device sent or changed the comments, so this list is old.
+      // The checkout has no branch now, or another device sent or changed the comments. This list is old.
       void reload.request(key)
       throw error
     }
@@ -334,7 +343,10 @@ export function createReviewMarksStore(repoGit: Pick<RepoGitStore, 'branches'>) 
     changes.set(key, (changes.get(key) ?? 0) + 1)
     // An earlier message can still wait for the deletion of its drafts.
     setSent(key, (earlier = []) => [...earlier, { claimId: claim.claimId, ids }])
-    await deleteSent(key)
+    // The new count in `changes` drops a load that runs now, and only a deletion that succeeds
+    // requests another one. That load tries the deletion once more.
+    if (!await deleteSent(key))
+      void reload.request(key)
     return ids.length
   }
 

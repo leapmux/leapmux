@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -73,21 +75,59 @@ type AccountKeys struct {
 	client *HubClient
 	// dir replaces <StateDir>/account-keys/<hub>. Empty uses that directory.
 	dir string
-	// askWorker reads the keyring that one online Worker holds.
-	askWorker func(ctx context.Context, workerID string) (*leapmuxv1.GetAccountKeyringResponse, error)
+	// openWorker opens a channel to one online Worker.
+	openWorker func(ctx context.Context, workerID string) (workerChannel, error)
 	// askAgain holds the waits between two questions for a key that another device just created.
 	askAgain []time.Duration
 
-	// askMu covers a whole question to the Workers, and the two fields below.
+	// askMu covers a whole question to the Workers, and the three fields below.
 	askMu sync.Mutex
 	// asked holds each epoch for which this command already asked the online Workers.
 	asked map[uint32]bool
-	// unstored holds the answers of the Workers that this computer could not store.
-	unstored []*leapmuxv1.AccountMetadataKey
+	// keyringRefused reports that the credential of this command cannot read a keyring, so the
+	// Workers open the titles for it.
+	keyringRefused bool
+	// workerTitles holds each title that this command already asked the Workers to open.
+	workerTitles map[sealedTitle]workerTitle
 
+	// mu covers the two fields below.
 	mu sync.Mutex
 	// userID caches the owner of the keys.
 	userID string
+	// unstored holds the keys that the Workers returned and this computer could not store.
+	unstored []*leapmuxv1.AccountMetadataKey
+}
+
+// workerChannel is an open channel to one Worker, such as a *tunnel.Channel.
+type workerChannel interface {
+	// UserID returns the user that the Hub opened the channel for.
+	UserID() string
+	CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error)
+	Close()
+}
+
+// sealedTitle identifies one title of one workspace. The seal binds the workspace ID, so the
+// envelope alone does not identify it.
+type sealedTitle struct{ workspaceID, envelope string }
+
+func sealedTitleOf(workspace *leapmuxv1.Workspace) sealedTitle {
+	return sealedTitle{workspaceID: workspace.GetId(), envelope: string(workspace.GetSealedMeta())}
+}
+
+// workerTitle is the answer of the Workers for one title. opened is false when none of them could
+// open it.
+type workerTitle struct {
+	title  string
+	opened bool
+}
+
+// workerAnswer is what one or more Workers returned to one question.
+type workerAnswer struct {
+	keys []*leapmuxv1.AccountMetadataKey
+	// refused reports that a Worker does not give its keys to the credential of this command. titles
+	// then holds the titles that it opened instead, by workspace ID.
+	refused bool
+	titles  map[string]string
 }
 
 // AccountKeys returns the account metadata keys of the user that c is signed in as.
@@ -101,9 +141,17 @@ func (c *HubClient) AccountKeys() *AccountKeys {
 }
 
 func newAccountKeys(c *HubClient, dir string) *AccountKeys {
-	k := &AccountKeys{client: c, dir: dir, asked: map[uint32]bool{}, askAgain: []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}}
-	k.askWorker = k.askWorkerOverChannel
-	return k
+	return &AccountKeys{
+		client: c, dir: dir, asked: map[uint32]bool{}, workerTitles: map[sealedTitle]workerTitle{},
+		askAgain: []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second},
+		openWorker: func(ctx context.Context, workerID string) (workerChannel, error) {
+			channel, err := c.OpenE2EEChannel(ctx, ctx, workerID)
+			if err != nil {
+				return nil, err // A nil *tunnel.Channel in the interface would not equal nil.
+			}
+			return channel, nil
+		},
+	}
 }
 
 // AccountKeyService returns a ConnectRPC client for the head of the account metadata key
@@ -207,44 +255,67 @@ func readAccountKeys(path string) ([]*leapmuxv1.AccountMetadataKey, error) {
 	return keys, nil
 }
 
-// load returns every stored key.
-func (k *AccountKeys) load(ctx context.Context) ([]*leapmuxv1.AccountMetadataKey, error) {
+// known returns every key that this command has: the stored ones, and the ones that this computer
+// could not store. Everything that reads a key or passes the keyring on uses it, because a key that
+// is missing in the file can still be the current one.
+func (k *AccountKeys) known(ctx context.Context) ([]*leapmuxv1.AccountMetadataKey, error) {
 	path, err := k.path(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return readAccountKeys(path)
+	keys, err := readAccountKeys(path)
+	if err != nil {
+		return nil, err
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	keys, _ = seal.MergeKeys(keys, k.unstored)
+	return keys, nil
 }
 
-// add merges keys into the file, and returns every stored key after it. It holds a file
-// lock from the read to the write, so two commands cannot lose the key of each other.
-func (k *AccountKeys) add(ctx context.Context, keys ...*leapmuxv1.AccountMetadataKey) (stored []*leapmuxv1.AccountMetadataKey, changed bool, err error) {
+// keep stores keys that the Workers returned. When this computer cannot store them, they still
+// serve this command.
+func (k *AccountKeys) keep(ctx context.Context, keys []*leapmuxv1.AccountMetadataKey) {
+	if len(keys) == 0 {
+		return
+	}
+	if err := k.add(ctx, keys...); err != nil {
+		slog.Warn("cannot store the account keys on this computer", "error", err)
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		k.unstored, _ = seal.MergeKeys(k.unstored, keys)
+	}
+}
+
+// add merges keys into the file. It holds a file lock from the read to the write, so two commands
+// cannot lose the key of each other.
+func (k *AccountKeys) add(ctx context.Context, keys ...*leapmuxv1.AccountMetadataKey) error {
 	path, err := k.path(ctx)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, false, fmt.Errorf("create the directory of the account keys: %w", err)
+		return fmt.Errorf("create the directory of the account keys: %w", err)
 	}
 	lock, err := filelock.Open(path+".lock", false)
 	if err != nil {
-		return nil, false, fmt.Errorf("open the lock of the account keys: %w", err)
+		return fmt.Errorf("open the lock of the account keys: %w", err)
 	}
 	defer func() { _ = lock.Close() }()
 	lockCtx, cancel := context.WithTimeout(ctx, accountKeyLockTimeout)
 	defer cancel()
 	if err := filelock.Lock(lockCtx, lock); err != nil {
-		return nil, false, fmt.Errorf("lock the account keys: %w", err)
+		return fmt.Errorf("lock the account keys: %w", err)
 	}
 	defer func() { _ = filelock.Unlock(lock) }()
 
-	stored, err = readAccountKeys(path)
+	stored, err := readAccountKeys(path)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	stored, changed = seal.MergeKeys(stored, keys)
+	stored, changed := seal.MergeKeys(stored, keys)
 	if !changed {
-		return stored, false, nil
+		return nil
 	}
 	file := accountKeyFile{Keys: make([]accountKeyEntry, len(stored))}
 	for i, key := range stored {
@@ -252,39 +323,47 @@ func (k *AccountKeys) add(ctx context.Context, keys ...*leapmuxv1.AccountMetadat
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	if err := atomicfile.WriteFile(path, data, 0o600); err != nil {
-		return nil, false, fmt.Errorf("store the account keys: %w", err)
+		return fmt.Errorf("store the account keys: %w", err)
 	}
-	return stored, true, nil
+	return nil
 }
 
-// OpenTitles opens the titles of workspaces, by workspace ID. The result omits a title that
-// no key opens. When the file lacks a key, it asks each online Worker once for the epoch.
+// OpenTitles opens the titles of workspaces, by workspace ID. The result omits a title that nothing
+// reachable opens. When this command lacks a key, it asks the online Workers (see askWorkersFor).
 func (k *AccountKeys) OpenTitles(ctx context.Context, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
 	titles := make(map[string]string, len(workspaces))
 	if len(workspaces) == 0 {
 		return titles, nil
 	}
-	keys, err := k.load(ctx)
-	if err != nil {
-		return nil, err
-	}
 	userID, err := k.UserID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	locked := openTitles(titles, keys, userID, workspaces)
+	keys, err := k.known(ctx)
+	if err != nil {
+		return nil, err
+	}
 	epochs := map[uint32]bool{}
-	for _, workspace := range locked {
-		if epoch, err := seal.WorkspaceMetaEpoch(workspace.GetSealedMeta()); err == nil {
-			epochs[epoch] = true
+	locked := slices.DeleteFunc(openTitles(titles, keys, userID, workspaces), func(workspace *leapmuxv1.Workspace) bool {
+		epoch, err := seal.WorkspaceMetaEpoch(workspace.GetSealedMeta())
+		if err != nil {
+			return true // No key opens a damaged envelope.
 		}
+		epochs[epoch] = true
+		return false
+	})
+	if len(locked) == 0 {
+		return titles, nil
 	}
-	if len(epochs) > 0 {
-		openTitles(titles, k.askWorkersFor(ctx, epochs), userID, locked)
+	opened := k.askWorkersFor(ctx, epochs, locked)
+	if keys, err = k.known(ctx); err != nil {
+		return nil, err
 	}
+	openTitles(titles, keys, userID, locked)
+	maps.Copy(titles, opened)
 	return titles, nil
 }
 
@@ -400,36 +479,49 @@ func (k *AccountKeys) fetchHeadKey(ctx context.Context) error {
 	return err
 }
 
-// replaceKey creates a new key while the Hub asks for one, which it does after the removal of a
-// Worker. The head decides: when another device was faster, there is nothing left to do.
+// replaceKey replaces the key that a removed Worker knows. One replacement is a success, whatever
+// fails after it: the removed Worker does not know the new key.
 func (k *AccountKeys) replaceKey(ctx context.Context) error {
+	replaced, err := k.replaceKeyWhileRequired(ctx)
+	if replaced && err != nil {
+		slog.Debug("the title key changed, and the Hub can still ask for another one", "error", err)
+		return nil
+	}
+	return err
+}
+
+// replaceKeyWhileRequired creates a new key while the Hub asks for one, which it does after each
+// removal of a Worker. The head decides: when another device was faster, there is nothing left to do.
+// replaced reports that the key changed at least once, also when a later step failed.
+func (k *AccountKeys) replaceKeyWhileRequired(ctx context.Context) (replaced bool, _ error) {
 	// failed is why the last attempt ended without its key, and tried is the key that it replaced.
 	var failed error
 	var tried string
 	for range maxKeyReplacements {
 		head, _, err := k.head(ctx)
 		if err != nil {
-			return err
+			return replaced, err
 		}
 		if head == nil || !head.GetRotationRequired() {
-			return nil
+			return replaced, nil
 		}
 		if failed != nil && head.GetKeyFingerprint() == tried {
-			return failed
+			return replaced, failed
 		}
 		key, err := k.findHeadKey(ctx, head)
 		if err != nil {
-			return err
+			return replaced, err
 		}
 		if key == nil {
-			return errKeyNotHere
+			return replaced, errKeyNotHere
 		}
 		if _, err = k.advanceKey(ctx, head, workerRemoved); errors.Is(err, errNoWorkerForKey) {
-			return err
+			return replaced, err
 		}
 		failed, tried = err, head.GetKeyFingerprint()
+		replaced = replaced || failed == nil
 	}
-	return failed
+	return replaced, failed
 }
 
 func (k *AccountKeys) head(ctx context.Context) (*leapmuxv1.AccountKeyHead, []string, error) {
@@ -440,17 +532,21 @@ func (k *AccountKeys) head(ctx context.Context) (*leapmuxv1.AccountKeyHead, []st
 	return resp.GetHead(), resp.GetWorkerIdsWithoutKey(), nil
 }
 
-// findHeadKey returns the key of head, from the file or from an online Worker, or nil when neither
-// has it.
+// findHeadKey returns the key of head, from this command or from an online Worker, or nil when
+// neither has it.
 func (k *AccountKeys) findHeadKey(ctx context.Context, head *leapmuxv1.AccountKeyHead) (*leapmuxv1.AccountMetadataKey, error) {
-	keys, err := k.load(ctx)
+	keys, err := k.known(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if key := keyOfHead(keys, head); key != nil {
 		return key, nil
 	}
-	return keyOfHead(k.askWorkersFor(ctx, map[uint32]bool{head.GetCurrentEpoch(): true}), head), nil
+	k.askWorkersFor(ctx, map[uint32]bool{head.GetCurrentEpoch(): true}, nil)
+	if keys, err = k.known(ctx); err != nil {
+		return nil, err
+	}
+	return keyOfHead(keys, head), nil
 }
 
 // headKey is findHeadKey for a caller that cannot continue without the key.
@@ -534,7 +630,8 @@ func (k *AccountKeys) createKey(ctx context.Context, expected *leapmuxv1.Account
 // The head has the key of this computer, or the one of another device that was faster.
 //
 // It stores the key before it calls the Hub. So whatever happens to the answer, this computer
-// holds the key if the Hub accepted it, and an unused key does no harm.
+// holds the key if the Hub accepted it, and an unused key does no harm. It also stores the older
+// keys that an earlier write could not store, because the next command needs them for the old titles.
 func (k *AccountKeys) advanceKey(ctx context.Context, expected *leapmuxv1.AccountKeyHead, reason keyReason) (*leapmuxv1.AccountKeyHead, error) {
 	epoch := expected.GetCurrentEpoch() + 1
 	key, err := seal.NewMetadataKey(epoch)
@@ -547,22 +644,22 @@ func (k *AccountKeys) advanceKey(ctx context.Context, expected *leapmuxv1.Accoun
 	}
 	// Seal first: a Worker key that differs from its pin must end the command before it
 	// changes anything.
-	stored, err := k.load(ctx)
+	keys, err := k.known(ctx)
 	if err != nil {
 		return nil, err
 	}
-	stored, _ = seal.MergeKeys(stored, []*leapmuxv1.AccountMetadataKey{key})
+	keys, _ = seal.MergeKeys(keys, []*leapmuxv1.AccountMetadataKey{key})
 	// After a new installation of a Worker, its key differs from the pin and nothing holds the
 	// old key. That is a reason to start over, so such a Worker must not stop it. It must not stop
 	// a replacement either, which protects the titles from a Worker that is gone.
-	envelopes, err := k.sealToWorkers(ctx, workerIDs, keysUpTo(stored, epoch), reason == firstKey)
+	envelopes, err := k.sealToWorkers(ctx, workerIDs, keysUpTo(keys, epoch), reason == firstKey)
 	if err != nil {
 		return nil, err
 	}
 	if reason == workerRemoved && len(envelopes) == 0 {
 		return nil, errNoWorkerForKey
 	}
-	if _, _, err := k.add(ctx, key); err != nil {
+	if err := k.add(ctx, keys...); err != nil {
 		return nil, err
 	}
 	_, advanceErr := k.client.AccountKeyService().AdvanceAccountKeyEpoch(ctx, &leapmuxv1.AdvanceAccountKeyEpochRequest{
@@ -671,12 +768,15 @@ func (k *AccountKeys) passOn(ctx context.Context, head *leapmuxv1.AccountKeyHead
 	}
 }
 
-// giveKeys seals every key up to the head to the Workers. This computer must have the key of the
-// head, because the Hub then lists these Workers as Workers with it.
+// giveKeys seals every key up to the head to the Workers. Without the key of the head it sends
+// nothing, because the Hub then lists these Workers as Workers with it.
 func (k *AccountKeys) giveKeys(ctx context.Context, head *leapmuxv1.AccountKeyHead, workerIDs []string) error {
-	keys, err := k.load(ctx)
+	keys, err := k.known(ctx)
 	if err != nil {
 		return err
+	}
+	if keyOfHead(keys, head) == nil {
+		return errKeyNotHere
 	}
 	envelopes, err := k.sealToWorkers(ctx, workerIDs, keysUpTo(keys, head.GetCurrentEpoch()), false)
 	if err != nil || len(envelopes) == 0 {
@@ -688,10 +788,12 @@ func (k *AccountKeys) giveKeys(ctx context.Context, head *leapmuxv1.AccountKeyHe
 	return err
 }
 
-// askWorkersFor asks each online Worker for its keyring, once for each epoch, and stores
-// what they return. It returns every key that this computer has then. A second lookup of the
-// same command waits for the answers of the first one, and does not ask again.
-func (k *AccountKeys) askWorkersFor(ctx context.Context, epochs map[uint32]bool) []*leapmuxv1.AccountMetadataKey {
+// askWorkersFor asks each online Worker for its keyring, once for each epoch, and keeps the keys
+// that they return (see known). When the credential of this command cannot read a keyring, the
+// Workers open the titles of workspaces instead, each title once, and askWorkersFor returns them by
+// workspace ID. A second lookup of the same command waits for the answers of the first one, and does
+// not ask again.
+func (k *AccountKeys) askWorkersFor(ctx context.Context, epochs map[uint32]bool, workspaces []*leapmuxv1.Workspace) map[string]string {
 	k.askMu.Lock()
 	defer k.askMu.Unlock()
 	news := false
@@ -699,66 +801,113 @@ func (k *AccountKeys) askWorkersFor(ctx context.Context, epochs map[uint32]bool)
 		news = news || !k.asked[epoch]
 		k.asked[epoch] = true
 	}
-	if !news {
-		stored, _ := k.load(ctx)
-		stored, _ = seal.MergeKeys(stored, k.unstored)
-		return stored
+	unasked := slices.DeleteFunc(slices.Clone(workspaces), func(workspace *leapmuxv1.Workspace) bool {
+		_, asked := k.workerTitles[sealedTitleOf(workspace)]
+		return asked
+	})
+	if news || k.keyringRefused && len(unasked) > 0 {
+		answer := k.askWorkers(ctx, unasked)
+		k.keep(ctx, answer.keys)
+		k.keyringRefused = k.keyringRefused || answer.refused
+		if k.keyringRefused {
+			for _, workspace := range unasked {
+				title, opened := answer.titles[workspace.GetId()]
+				k.workerTitles[sealedTitleOf(workspace)] = workerTitle{title: title, opened: opened}
+			}
+		}
 	}
+	titles := map[string]string{}
+	for _, workspace := range workspaces {
+		if answer := k.workerTitles[sealedTitleOf(workspace)]; answer.opened {
+			titles[workspace.GetId()] = answer.title
+		}
+	}
+	return titles
+}
+
+// askWorkers asks each online Worker at the same time, and returns their answers together.
+func (k *AccountKeys) askWorkers(ctx context.Context, workspaces []*leapmuxv1.Workspace) workerAnswer {
 	workerIDs, err := k.workerIDs(ctx, true)
 	if err != nil {
 		slog.Debug("cannot ask the Workers for the account keys", "error", err)
 	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	all := workerAnswer{titles: map[string]string{}}
 	var mu sync.Mutex
-	var found []*leapmuxv1.AccountMetadataKey
 	var group errgroup.Group
 	group.SetLimit(accountKeyWorkerLimit)
 	for _, workerID := range workerIDs {
 		group.Go(func() error {
 			askCtx, cancel := context.WithTimeout(ctx, accountKeyWorkerTimeout)
 			defer cancel()
-			resp, err := k.askWorker(askCtx, workerID)
+			answer, err := k.askWorker(askCtx, workerID, workspaces)
 			if err != nil {
 				slog.Debug("a Worker returned no account keys", "worker_id", workerID, "error", err)
-				return nil
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			for _, key := range resp.GetKeyring().GetKeys() {
-				if seal.CheckMetadataKey(key) == nil {
-					found = append(found, key)
-				}
+			all.keys = append(all.keys, answer.keys...)
+			all.refused = all.refused || answer.refused
+			maps.Copy(all.titles, answer.titles)
+			locked := slices.ContainsFunc(workspaces, func(workspace *leapmuxv1.Workspace) bool {
+				_, opened := all.titles[workspace.GetId()]
+				return !opened
+			})
+			if len(answer.titles) > 0 && !locked {
+				// One Worker that opens a title is enough. Every Worker refuses its keys to this
+				// credential, so the other answers bring nothing new.
+				stop()
 			}
 			return nil
 		})
 	}
 	_ = group.Wait()
-	stored, _, err := k.add(ctx, found...)
-	if err != nil {
-		// The keys still serve this command.
-		slog.Warn("cannot store the account keys on this computer", "error", err)
-		k.unstored, _ = seal.MergeKeys(k.unstored, found)
-		stored, _ = k.load(ctx)
-		stored, _ = seal.MergeKeys(stored, k.unstored)
-	}
-	return stored
+	return all
 }
 
-func (k *AccountKeys) askWorkerOverChannel(ctx context.Context, workerID string) (*leapmuxv1.GetAccountKeyringResponse, error) {
-	channel, err := k.client.OpenE2EEChannel(ctx, ctx, workerID)
+// askWorker asks one Worker for its keyring. Only a credential with account:write can read one. For
+// another credential, the Worker opens the titles of workspaces itself, which needs workspace:read.
+func (k *AccountKeys) askWorker(ctx context.Context, workerID string, workspaces []*leapmuxv1.Workspace) (workerAnswer, error) {
+	userID, err := k.UserID(ctx)
 	if err != nil {
-		return nil, err
+		return workerAnswer{}, err
+	}
+	channel, err := k.openWorker(ctx, workerID)
+	if err != nil {
+		return workerAnswer{}, err
 	}
 	defer channel.Close()
-	payload, err := proto.Marshal(&leapmuxv1.GetAccountKeyringRequest{})
-	if err != nil {
-		return nil, err
+	// The Worker answers with the keys and the titles of the user of the channel.
+	if channel.UserID() != userID {
+		return workerAnswer{}, errors.New("the channel to the Worker belongs to another user")
 	}
-	reply, err := channel.CallRPC(ctx, leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure, payload)
-	if err != nil {
-		return nil, err
+	call := func(method string, in, out proto.Message) error {
+		payload, err := proto.Marshal(in)
+		if err != nil {
+			return err
+		}
+		reply, err := channel.CallRPC(ctx, method, payload)
+		if err != nil {
+			return err
+		}
+		return proto.Unmarshal(reply.GetPayload(), out)
 	}
-	resp := &leapmuxv1.GetAccountKeyringResponse{}
-	return resp, proto.Unmarshal(reply.GetPayload(), resp)
+	reply := &leapmuxv1.GetAccountKeyringResponse{}
+	err = call(leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure, &leapmuxv1.GetAccountKeyringRequest{}, reply)
+	if err == nil {
+		return workerAnswer{keys: slices.DeleteFunc(reply.GetKeyring().GetKeys(), func(key *leapmuxv1.AccountMetadataKey) bool {
+			return seal.CheckMetadataKey(key) != nil
+		})}, nil
+	}
+	if refusal, ok := errors.AsType[*channelwire.RPCError](err); !ok || refusal.Code != int32(connect.CodePermissionDenied) {
+		return workerAnswer{}, err
+	}
+	answer := workerAnswer{refused: true}
+	if len(workspaces) > 0 {
+		answer.titles, err = OpenTitlesAtWorker(workspaces, call)
+	}
+	return answer, err
 }
 
 // ExportRecoveryKey returns the Recovery Key, which holds every key up to the head.
@@ -773,7 +922,7 @@ func (k *AccountKeys) ExportRecoveryKey(ctx context.Context) (string, error) {
 	if _, err := k.headKey(ctx, head); err != nil {
 		return "", err
 	}
-	keys, err := k.load(ctx)
+	keys, err := k.known(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -791,7 +940,7 @@ func (k *AccountKeys) ImportRecoveryKey(ctx context.Context, text string) (older
 	if err != nil {
 		return false, err
 	}
-	if _, _, err := k.add(ctx, keyring.GetKeys()...); err != nil || head == nil {
+	if err := k.add(ctx, keyring.GetKeys()...); err != nil || head == nil {
 		return false, err
 	}
 	if key, err := k.findHeadKey(ctx, head); key == nil || err != nil {

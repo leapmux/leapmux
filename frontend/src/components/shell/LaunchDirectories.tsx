@@ -34,6 +34,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { splitQuickFolderLabel } from '~/lib/paths'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import { scratchFormPatch } from '~/stores/draftTabs.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { breakpoints } from '~/styles/tokens'
 import { DirectorySelector } from './DirectorySelector'
@@ -641,15 +642,19 @@ export const LaunchDirectories: Component<{
       : '')
   }
   const scratch = () => {
-    if (disposed || !props.binding.isEditing())
+    const { binding } = props
+    if (disposed || !binding.isEditing())
       return
     const snapshot = captureUndoSnapshot()
     clearScratchUndo()
     closePicker()
     batch(() => {
       props.location.setLocation('')
-      props.binding.setScratch(true)
-      agentBinding()?.edit({ additionalDirs: [] })
+      binding.setScratch(true)
+      if (binding.mode === 'agent')
+        binding.edit(scratchFormPatch('agent'))
+      else
+        binding.edit(scratchFormPatch('terminal'))
     })
     offerScratchUndo(snapshot, false)
   }

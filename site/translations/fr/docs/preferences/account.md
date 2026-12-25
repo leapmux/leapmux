@@ -3,7 +3,7 @@ title: "Compte et applications connectées"
 description: "Connectez-vous à LeapMux, ajoutez une clé d’accès, changez de mot de passe ou d’adresse e-mail, récupérez un compte et contrôlez l’accès des applications."
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 Cette page explique comment vous connecter, comment protéger et récupérer votre compte, et comment contrôler les applications qui peuvent l’utiliser.
@@ -93,7 +93,7 @@ La clé de récupération ne donne accès qu’aux titres. Ce n’est pas un mot
 
 **Download Recovery Key** est désactivé tant que votre compte n’a pas d’espace de travail. Ce bouton est aussi désactivé sur un appareil qui ne possède pas la clé des titres actuelle.
 
-Après la suppression d’un Worker, l’un de vos appareils crée une nouvelle clé des titres, afin que le Worker supprimé ne puisse pas lire les nouveaux titres. Le navigateur avec lequel vous avez téléchargé la clé de récupération affiche alors un avis au-dessus des boutons. Téléchargez de nouveau la clé de récupération, et supprimez l’ancien fichier.
+Lorsque vous supprimez un Worker et qu’il en reste un autre, l’un de vos appareils crée une [nouvelle clé des titres](/docs/self-hosting/managing-workers/#remove-a-worker), afin que le Worker supprimé ne puisse pas lire les nouveaux titres. Le navigateur avec lequel vous avez téléchargé la clé de récupération affiche alors un avis au-dessus des boutons. Téléchargez de nouveau la clé de récupération, et supprimez l’ancien fichier.
 
 ### Un appareil ne peut pas lire les titres {#a-device-cannot-read-the-titles}
 

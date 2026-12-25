@@ -34,7 +34,7 @@ To change the title, double-click it. If you go to another workspace before you 
 The **`⋯`** menu beside **Workspaces** has more ways to start:
 
 - **In a repository:** Choose a repository under **New Workspace In**. The launcher then starts in that folder, with the [Git mode](/docs/workspace/worktrees-and-branches/#the-five-git-modes) that you used there last. The menu lists up to eight repositories that your open tabs use.
-- **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The icon of a box beside **In Progress** does the same as **New Scratch Agent**.
+- **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The button with a box beside **In Progress** does the same as **New Scratch Agent**. In a wide sidebar, as on a phone, this button shows **+ Scratch**.
 
 {{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, four repositories under New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All, and Locate Active Tab" caption="The menu beside Workspaces." >}}
 

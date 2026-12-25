@@ -64,7 +64,7 @@ export const row = style({
       position: 'absolute',
       insetInline: 0,
       top: '-1px',
-      height: rowGap,
+      height: '1px',
       backgroundColor: 'var(--border)',
       pointerEvents: 'none',
     },

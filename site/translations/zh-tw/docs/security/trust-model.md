@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -53,7 +53,7 @@ flowchart LR
 即使 Hub 讀取自己的記憶體、資料庫與流量，標題金鑰也能保護標題。不過，這項保護有兩項限制：
 
 - **蓄意攻擊您的 Hub 可以取得標題。**\ 對於應用程式從未見過的 Worker，Hub 可以向應用程式提供假的 Worker 金鑰。應用程式就會將標題金鑰傳送給 Hub，而不是傳送給該 Worker。Hub 也可以向 Worker 提供由 Hub 產生的標題金鑰。如果新裝置從該 Worker 取得這個標題金鑰，之後就會以 Hub 能夠讀取的形式加密標題。
-- **您移除的 Worker 會保留舊的標題金鑰。**\ 移除之後，您的其中一部裝置會建立新的標題金鑰。已移除的 Worker 無法讀取您在此之後撰寫的標題，但仍然可以讀取該 Worker 已儲存的舊標題。
+- **您移除的 Worker 會保留舊的標題金鑰。**\ 如果您有其他 Worker，您的其中一部裝置會在移除之後建立[新的標題金鑰](/docs/self-hosting/managing-workers/#remove-a-worker)，因此已移除的 Worker 無法讀取您在此之後撰寫的標題。如果沒有其他 Worker，則會繼續使用舊的標題金鑰，直到您新增 Worker 為止。已移除的 Worker 仍然可以讀取該 Worker 已儲存的舊標題。
 
 如需保留標題金鑰副本的方法，請參閱[儲存復原金鑰](/docs/preferences/account/#save-your-recovery-key)。
 

@@ -196,14 +196,16 @@ export function usablePresets(
  * The composer and the sidebar both build their controller here, so an approval offers the same
  * presets in both places. The Worker publishes the presets of the provider with the agent. A preset
  * counts only when the live catalog has every option that it sets, as {@link usablePresets} says,
- * so an agent whose catalog has not arrived yet has none. A subagent has none either, because the
- * Worker refuses each change of its settings.
+ * so an agent whose catalog has not arrived yet has none.
+ *
+ * A subagent has no `apply`, because the Worker refuses each change of its settings. An approval of
+ * its plan still offers the presets, because that answer carries the mode itself.
  */
 export function permissionPresetController(
   agent: Pick<AgentInfo, 'optionGroups' | 'parentAgentId' | 'permissionPresets'> | undefined,
   apply: ProviderSettingChangeHandler | undefined,
 ): PermissionPresetController | undefined {
-  if (!agent || agent.parentAgentId)
+  if (!agent)
     return undefined
   const usable = usablePresets(permissionPresetsFromProto(agent.permissionPresets), agent.optionGroups)
   if (Object.keys(usable).length === 0)
@@ -212,7 +214,7 @@ export function permissionPresetController(
   const active = activePermissionPreset(usable, agent.optionGroups, undefined)
   return {
     ...usable,
-    ...(apply !== undefined
+    ...(apply !== undefined && !agent.parentAgentId
       ? { apply }
       : {}),
     ...(active !== undefined

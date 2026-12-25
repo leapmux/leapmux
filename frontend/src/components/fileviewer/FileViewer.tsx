@@ -178,14 +178,16 @@ interface FileViewerProps {
   fileDiffBase?: FileDiffBase
   hasStagedAndUnstaged?: boolean
   /**
-   * The file's current git-status entry, if any. Drives two
-   * behaviors:
+   * The git-status entry of the file in its own checkout. Null means that
+   * git lists no uncommitted change of the file, and undefined that nobody
+   * knows the status yet. Drives three behaviors:
    *   - the Unified/Split toolbar buttons are shown for a changed file or an active diff.
+   *   - without a chosen base, a diff of a committed file starts at the merge base.
    *   - for binary files, the diff verdict (identical/differs/added/
    *     deleted) is derived from this entry instead of attempted byte
    *     comparison (our readFile only sees the first FILE_READ_LIMIT_BYTES).
    */
-  gitFileStatus?: GitFileStatusEntry
+  gitFileStatus?: GitFileStatusEntry | null | undefined
   /** The base branch of a merge base. Empty or absent means the default base. */
   baseRef?: string | undefined
   /** The Worker does not find the branch `baseRef`. Without another `baseRef`, the viewer shows the reason. */
@@ -283,9 +285,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   ))
   const sinceReview = createMemo(() => sinceReviewChosen() && changedSinceReview())
 
-  // A commit leaves the file without a git status, and the branch then holds its change.
+  // A commit leaves the file without a git status, and the branch then holds its change. An unknown
+  // status says nothing about a commit.
   const diffBase = createMemo<FileDiffBase>(() => props.fileDiffBase
-    ?? (!props.gitFileStatus && props.review?.change()
+    ?? (props.gitFileStatus === null && props.review?.change()
       ? 'merge-base-vs-working'
       : 'head-vs-working'))
 
@@ -929,17 +932,21 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       const firstRect = firstEl.getBoundingClientRect()
       const lastRect = lastEl.getBoundingClientRect()
 
-      // Calculate the midpoint of the diff area relative to scroll.
+      // The top and the bottom of the diff area relative to scroll.
       const diffTop = firstRect.top - containerRect.top + container.scrollTop
       const diffBottom = lastRect.bottom - containerRect.top + container.scrollTop
-      const diffMid = (diffTop + diffBottom) / 2
-      const viewportHeight = container.clientHeight
 
-      // Center the midpoint, but ensure the first diff line stays visible.
-      let targetScroll = diffMid - viewportHeight / 2
-      targetScroll = Math.min(targetScroll, diffTop)
-      targetScroll = Math.max(0, targetScroll)
-      container.scrollTop = targetScroll
+      // Stay at the top of the file when the first diff line already stands in the upper half of the
+      // room below the floating bar. A scroll would then only put the first lines of the file under
+      // the bar. Otherwise, center the diff area in that room, but keep the first diff line in it. The
+      // space above the first line of the file grows with the bar. So a bar that wraps later moves the
+      // lines down by as much as it grows, and the first diff line stays below it.
+      const roomTop = topBar.clearance()
+      const roomMiddle = (roomTop + container.clientHeight) / 2
+      const centered = (diffTop + diffBottom) / 2 - roomMiddle
+      container.scrollTop = diffTop <= roomMiddle
+        ? 0
+        : Math.max(0, Math.min(centered, diffTop - roomTop))
     },
   })
 

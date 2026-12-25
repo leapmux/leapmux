@@ -125,12 +125,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
             >
               <button
                 type="button"
-                // Intentionally NOT calling triggerProps.ref — that would
-                // make the chevron the positioning anchor. We want the whole
-                // splitButton container (passed via anchorRef above) to be
-                // the anchor, so the menu's left edge aligns with the
-                // button's left edge instead of being clamped leftward by
-                // auto-flip near the viewport's right edge.
+                ref={triggerProps.ref}
                 onPointerDown={triggerProps.onPointerDown}
                 onClick={triggerProps.onClick}
                 aria-expanded={triggerProps['aria-expanded']}

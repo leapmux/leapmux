@@ -7,12 +7,13 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI, trackCreatedWorkspaces } from './helpers/api'
 import { askInBackground, attentionEntry } from './helpers/backgroundPrompt'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal } from './helpers/terminal'
-import { chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openWorkspace, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, waitForAgentIdle, waitForControlBanner, workspaceRow } from './helpers/ui'
+import { chatScrollContainer, chatScrollTop, clickBranchMenuItem, clickContextMenuItem, clickWorkspaceMenuItem, composerEditor, focusComposer, loginViaToken, messageBubbles, openSettingsAt, openWorkspace, openWorkspaceRowMenu, pickMenuOption, platformModifier, reopenWorkspace, selectedTabRow, sendMessage, sidebarSectionHeader, tabById, treeRow, waitForAgentIdle, waitForControlBanner, workspaceMenuItem, workspaceRow } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
 
@@ -194,6 +195,62 @@ test('keeps the first line of a reviewed file below the toolbar, in a narrow til
   await expect.poll(gap).toBeGreaterThanOrEqual(0)
 })
 
+test('opens a tall diff at the top of the file, and in a short window at its first change, right below the toolbar', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const repo = createGitRepo(dataDir, 'tall-review')
+  // The lines are short, so none of them wraps in a narrow tile. More lines change than a tile shows.
+  const text = (changed: string) => Array.from({ length: 240 }, (_, index) => `row ${index + 1}${index >= 60 && index < 200
+    ? changed
+    : ''}\n`).join('')
+  commitFile(repo, 'tall.txt', text(' old'), 'Add a long file')
+  git(repo, ['checkout', '-b', 'feature'])
+  commitFile(repo, 'tall.txt', text(' new'), 'Change most lines')
+  const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo)
+  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+  await tabById(page, agentId).click()
+  await page.getByTestId('files-filter-branch').click()
+  await page.getByTestId('files-flat-list').getByText('tall.txt').click()
+
+  const bar = page.locator('[data-testid="file-viewer-top-bar"]:visible')
+  const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+  const firstChange = viewer.locator('[data-line-type^="change-"]').first()
+  const barHeight = async () => Math.round((await bar.boundingBox())!.height)
+  /** The viewer scrolled past the lines before the first change, and the bar covers no part of it. */
+  const expectFirstChangeBelowBar = async () => {
+    await expect.poll(async () => {
+      const [above, line] = await Promise.all([bar.boundingBox(), firstChange.boundingBox()])
+      return Math.round(line!.y - above!.y - above!.height)
+    }, 'the gap below the bar').toBe(8)
+    expect(await viewer.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+  }
+  // The diff folds the equal lines, so its first change stands in the upper half of the viewer.
+  await expect(firstChange).toBeInViewport()
+  await settleFrames(page)
+  expect(await viewer.evaluate(element => element.scrollTop), 'the bar covers no line of the file').toBe(0)
+  const oneRow = await barHeight()
+
+  await page.locator('[data-testid="tile"]').first().getByTestId('split-vertical').click()
+  await expect(page.locator('[data-testid="tile"]')).toHaveCount(2)
+  await expect.poll(barHeight, 'the bar wraps in a narrow tile').toBeGreaterThan(oneRow)
+  // In a viewer with a height of 200 pixels, the first change stands in the lower half.
+  const { width, height: tallHeight } = page.viewportSize()!
+  const height = tallHeight - await viewer.evaluate(element => element.clientHeight) + 200
+  await page.setViewportSize({ width, height })
+  // Each layout of the diff has a position of its own, so this one opens at its first change.
+  await page.locator('[data-testid="diff-mode-split"]:visible').click()
+  await expect(viewer.locator('pre[data-diff-type="split"]')).toBeVisible()
+  await expectFirstChangeBelowBar()
+
+  // The height of the bar changes after the viewer chose its position.
+  await page.setViewportSize({ width: width + 500, height })
+  await expect.poll(barHeight).toBe(oneRow)
+  await expectFirstChangeBelowBar()
+  await page.setViewportSize({ width, height })
+  await expect.poll(barHeight).toBeGreaterThan(oneRow)
+  await expectFirstChangeBelowBar()
+})
+
 test('closes the Files drawer of a phone when a file opens from it, and not before', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
   const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
   const { workspaceId } = authenticatedEmptyWorkspace
@@ -276,6 +333,7 @@ test('keeps the buttons for a new workspace in view on a phone, below the approv
     await expect.poll(() => position()).toEqual({ scrolled: false, whole: true })
     expect(await position(1000), 'the header stays when the rows move').toEqual({ scrolled: true, whole: true })
     await expect(header.getByRole('button', { name: 'New Workspace' })).toBeInViewport({ ratio: 1 })
+    await expectGroupButtons(header, 'words')
     await expectAnswerRow(page, attentionEntry(page, asked[0]!))
 
     for (const agentId of asked) {
@@ -289,9 +347,25 @@ test('keeps the buttons for a new workspace in view on a phone, below the approv
   }
 })
 
-/** The snooze stands at the left end of the row, and **Allow** at the right end. Both menus open inside the window. */
+/** With room for the words, the buttons beside **In Progress** say **+ Scratch** and **+ New Workspace**. Otherwise each one is an icon. */
+async function expectGroupButtons(header: Locator, form: 'words' | 'icons'): Promise<void> {
+  const words = form === 'words'
+  const scratch = header.getByRole('button', { name: 'New Scratch Agent' })
+  const workspace = header.getByRole('button', { name: 'New Workspace' })
+  await expect(scratch.getByText('Scratch', { exact: true })).toBeVisible({ visible: words })
+  await expect(scratch.locator('.lucide-plus')).toBeVisible({ visible: words })
+  await expect(scratch.locator('.lucide-box')).toBeVisible({ visible: !words })
+  await expect(workspace.getByText('New Workspace', { exact: true })).toBeVisible({ visible: words })
+  await expect(workspace.locator('.lucide-plus')).toBeVisible()
+}
+
+/**
+ * The snooze stands at the left end of the row, and **Allow** at the right end. The menu of each one lines up with its
+ * end of the row, inside the window.
+ */
 async function expectAnswerRow(page: Page, entry: Locator): Promise<void> {
-  const edges = await entry.getByTestId('needs-attention-actions').evaluate((row) => {
+  const actions = entry.getByTestId('needs-attention-actions')
+  const edges = await actions.evaluate((row) => {
     const at = (testId: string) => row.querySelector(`[data-testid="needs-attention-${testId}"]`)!.getBoundingClientRect()
     const box = row.getBoundingClientRect()
     return {
@@ -301,11 +375,19 @@ async function expectAnswerRow(page: Page, entry: Locator): Promise<void> {
     }
   })
   expect(edges).toEqual({ start: 0, end: 0, inOrder: true })
+  const row = (await actions.boundingBox())!
   const window = page.viewportSize()!
-  for (const [button, menu] of [['Choose How Long', 'snooze'], ['More Ways to Allow', 'allow']] as const) {
+  for (const [button, menu, edge] of [['Choose How Long', 'snooze', 'left'], ['More Ways to Allow', 'allow', 'right']] as const) {
     await entry.getByRole('button', { name: button }).click()
     const opened = entry.getByTestId(`needs-attention-${menu}-menu`)
     await expect(opened).toBeVisible()
+    // The menu is smaller while its opening animation runs.
+    await expect.poll(async () => {
+      const box = (await opened.boundingBox())!
+      return edge === 'left'
+        ? box.x - row.x
+        : box.x + box.width - row.x - row.width
+    }, `the ${edge} edge of the menu of ${button}, beside the one of the row`).toBeCloseTo(0, 0)
     const box = (await opened.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(window.width)
@@ -598,8 +680,7 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
     expect(new Set(edges).size, `the left edges ${edges.join(', ')}`).toBe(1)
     const header = page.locator('[data-testid="workspace-group-in-progress"]:visible')
     expect(await onOneLine(header, 'span, button')).toMatchObject({ lines: 1, inside: true })
-    await expect(header.getByRole('button', { name: 'New Workspace' })).toHaveText('New Workspace')
-    expect(await header.getByText('New Workspace').isVisible(), 'only a wide sidebar shows the words').toBe(false)
+    await expectGroupButtons(header, 'icons')
 
     // The place appears only beside a title that leaves it enough room.
     const row = (id: string) => workspaceRow(page, id)
@@ -621,6 +702,30 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
     await expect(filters.getByTestId('files-filter-unstaged')).toBeVisible()
     expect(await onOneLine(filters, '[role="tab"]')).toEqual({ parts: 5, lines: 1, inside: true })
 
+    // The button of the base branch, with a name that is longer than the row.
+    git(repo, ['branch', 'feature/a-very-long-name-of-a-base-branch'])
+    await filters.getByTestId('files-filter-branch').click()
+    const base = page.locator('[data-testid="files-base-branch"]:visible')
+    await base.click()
+    await page.getByTestId('files-base-branch-option-refs/heads/feature/a-very-long-name-of-a-base-branch').click()
+    await expect(base).toHaveText('0 changed since feature/a-very-long-name-of-a-base-branch')
+    expect(await base.evaluate(button => Array.from(button.querySelectorAll('span')).some(text => text.scrollWidth > text.clientWidth)), 'the name is longer than the button').toBe(true)
+    expect(await onOneLine(page.locator('[data-testid="files-branch-header"]:visible'), '[data-testid="files-base-branch"], [data-testid="files-base-branch"] svg'), 'the button, the icon of the branch, and the chevron').toEqual({ parts: 3, lines: 1, inside: true })
+
+    // The words need a section of 320 pixels, and they fit there on the line of the title.
+    const widthOf = async () => (await header.boundingBox())!.width
+    for (const [width, form] of [[319, 'icons'], [320, 'words']] as const) {
+      const handle = (await page.getByTestId('resize-handle').first().boundingBox())!
+      const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2]
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + width - await widthOf(), y, { steps: 5 })
+      await page.mouse.up()
+      await expect.poll(widthOf).toBe(width)
+      await expectGroupButtons(header, form)
+      expect(await onOneLine(header, 'button')).toEqual({ parts: 2, lines: 1, inside: true })
+    }
+
     await modelScript.queue({ text: 'I leave the file alone.' })
     await runCLI(cli, ['agent', 'deny', asked.agentId])
     await modelScript.waitForSteps()
@@ -628,4 +733,39 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
   finally {
     await workspaces.deleteAll()
   }
+})
+
+test('draws the same border on each side of an alert, a toast, and the active tab, and colors the text of a failure', async ({ page, authenticatedWorkspace }) => {
+  const { workspaceId } = authenticatedWorkspace
+  /** The widths of the four borders of a box, and the color of its text. */
+  const look = (box: Locator) => box.evaluate((element) => {
+    const { borderTopWidth, borderRightWidth, borderBottomWidth, borderLeftWidth } = getComputedStyle(element)
+    const text = element.querySelector('.toast-message') ?? element
+    return { borders: [borderTopWidth, borderRightWidth, borderBottomWidth, borderLeftWidth], color: getComputedStyle(text).color }
+  })
+  const thin = ['1px', '1px', '1px', '1px']
+
+  const tab = await look(page.locator('[data-testid="tab"][aria-selected="true"]:visible'))
+  expect(new Set(tab.borders).size, `the borders ${tab.borders.join(', ')} of the active tab`).toBe(1)
+
+  const settings = await openSettingsAt(page, 'admin-advanced')
+  const alert = await look(settings.getByRole('alert').filter({ hasText: 'Changes in this group apply after a restart of the Hub.' }))
+  expect(alert.borders).toEqual(thin)
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+
+  // A toast leaves after three seconds, so one call reads all of its look.
+  await openWorkspaceRowMenu(page, workspaceId)
+  await workspaceRow(page, workspaceId).getByTestId('workspace-info-button').click()
+  const information = await look(page.locator('output[data-variant="success"]').filter({ hasText: 'Workspace info copied to clipboard' }))
+  // A menu that still closes takes no click.
+  await expect(workspaceMenuItem(page, workspaceId, 'Pin Workspace')).toBeHidden()
+  await page.route('**/leapmux.v1.WorkspaceService/SetWorkspacePinned', route => route.fulfill({
+    status: 403,
+    json: { code: 'permission_denied', message: 'The test refused this pin.' },
+  }))
+  await clickWorkspaceMenuItem(page, workspaceId, 'Pin Workspace')
+  const failure = await look(page.locator('output[data-variant="danger"]').filter({ hasText: 'The test refused this pin.' }))
+  expect([information.borders, failure.borders]).toEqual([thin, thin])
+  expect(failure.color).not.toBe(information.color)
 })

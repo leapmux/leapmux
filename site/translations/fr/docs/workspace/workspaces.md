@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez, épinglez, archivez ou supprimez un espace de travail, trouvez un onglet dans la barre latérale, épinglez un dossier et utilisez plusieurs appareils."
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment archiver ou supprimer un espace de travail dont vous n’avez plus besoin.
@@ -31,7 +31,7 @@ Pour changer le titre, double-cliquez dessus. Si vous passez à un autre espace 
 Le menu **`⋯`** à côté de **Workspaces** propose d’autres façons de commencer :
 
 - **Dans un dépôt :** choisissez un dépôt sous **New Workspace In**. Le lanceur démarre alors dans ce dossier, avec le [mode Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que vous y avez utilisé en dernier. Le menu répertorie jusqu’à huit dépôts utilisés par vos onglets ouverts.
-- **Sans projet :** choisissez **New Scratch Agent** ou **New Scratch Terminal**. Le lanceur utilise alors un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). L’icône en forme de boîte à côté de **In Progress** a le même effet que **New Scratch Agent**.
+- **Sans projet :** choisissez **New Scratch Agent** ou **New Scratch Terminal**. Le lanceur utilise alors un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). Le bouton avec une boîte à côté de **In Progress** a le même effet que **New Scratch Agent**. Dans une barre latérale large, comme sur un téléphone, ce bouton affiche **+ Scratch**.
 
 {{< screenshot src="workspace-section-menu" alt="Menu de la section Workspaces avec New Workspace, New Scratch Agent, New Scratch Terminal, quatre dépôts sous New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All et Locate Active Tab" caption="Le menu à côté de Workspaces." >}}
 

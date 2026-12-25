@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { renderSiteDiagramPaletteCss } from './prepare-site-diagrams.mjs'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
-import { themeColors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+import { tabStyleErrors, themeColors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
 describe('themeColors', () => {
   it('gives each plain color as hex, under the name that the token stylesheet writes', () => {
@@ -574,5 +574,51 @@ describe('verifyCalloutClasses', () => {
     expect(verifyCalloutClasses(publicDir)).toEqual([
       'docs/guide/index.html: leaked Tailwind callout classes: hx:bg-blue-100, hx:bg-green-100',
     ])
+  })
+})
+
+describe('tabStyleErrors', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  // The style of a tab as Hextra writes it: no fill, and a line below each tab that has a color only on the selected one.
+  const HEXTRA = '@layer base{button{background-color:#0000}}@layer utilities{.border-b-2{border-bottom:2px solid #0000}.selected\\:border[data-state=selected]{border-color:teal}}'
+  const OVERRIDE = '.tab{border:0}.tab[data-state=selected]{background-color:var(--fill)}:root{--fill:#e8e6e1}.dark{--fill:#33302d}'
+  const TABS = '<button role="tab" class="tab border-b-2 selected:border" aria-selected="true" data-state="selected">macOS</button>'
+    + '<button role="tab" class="tab border-b-2 selected:border" aria-selected="false">Linux</button>'
+  const check = (css, tabs = TABS) => {
+    const publicDir = scratch.create('site-tabs')
+    writeFiles(publicDir, { 'css/main.css': css })
+    return tabStyleErrors(`<html><head><link rel="stylesheet" href="/css/main.css"></head><body><div role="tablist">${tabs}</div></body></html>`, publicDir)
+  }
+  const barErrors = ['light', 'dark'].flatMap(theme => ['macOS', 'Linux'].map(tab => `the tab ${tab} has a bar on one side in the ${theme} theme`))
+
+  it('accepts tabs whose line the site removes, with a fill on the selected one', () => {
+    expect(check(HEXTRA + OVERRIDE)).toEqual([])
+  })
+
+  it('reports the line of Hextra and the missing fill when the override is gone', () => {
+    const errors = check(HEXTRA)
+    expect(errors).toEqual(expect.arrayContaining([
+      ...barErrors,
+      'no fill marks the selected tab in the light theme',
+      'no fill marks the selected tab in the dark theme',
+    ]))
+    expect(errors).toHaveLength(6)
+  })
+
+  // A new version of Hextra can draw its bar in a way that `border: 0` does not remove.
+  it.each([
+    ['an inset shadow', '.border-b-2{box-shadow:inset 0 -2px 0 teal}'],
+    ['a pseudo-element', '.border-b-2::after{content:"";position:absolute;bottom:0;height:2px}'],
+  ])('reports a bar that the override does not remove: %s', (_, css) => {
+    expect(check(HEXTRA + OVERRIDE + css)).toEqual(barErrors)
+  })
+
+  it('reports a fill that only one theme has', () => {
+    expect(check(`${HEXTRA}${OVERRIDE}.dark .tab{--fill:transparent}`)).toEqual(['no fill marks the selected tab in the dark theme'])
+  })
+
+  it('reports a page without tabs', () => {
+    expect(check(OVERRIDE, '')).toEqual(['the page has no selected tab beside another one'])
   })
 })

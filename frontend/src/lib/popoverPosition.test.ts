@@ -176,6 +176,34 @@ describe('calcPopoverPosition', () => {
     expect(result.left).toBe(200) // unchanged
   })
 
+  describe('aligned with the end edge of the anchor', () => {
+    it.each([
+      ['ends where the anchor ends', { left: 400, right: 500 }, 300],
+      ['ends where an anchor wider than the popover ends', { left: 100, right: 500 }, 300],
+      ['stops at the start of the window', { left: 100, right: 150 }, 0],
+      ['stops at the end of the window', { left: 1150, right: 1250 }, 1000],
+    ])('%s', (_, edges, left) => {
+      vi.stubGlobal('innerHeight', 800)
+      vi.stubGlobal('innerWidth', 1200)
+      const popover = mockElement({ width: 200, height: 150 })
+
+      expect(calcPopoverPosition(mockElement({ top: 100, bottom: 130, ...edges }), popover, { align: 'end' }))
+        .toEqual({ top: 130, left, flipped: false })
+    })
+
+    it('uses the layout width while the opening animation scales the popover', () => {
+      vi.stubGlobal('innerHeight', 800)
+      vi.stubGlobal('innerWidth', 1200)
+      const popover = mockElement({ width: 194, height: 145.5 })
+      Object.defineProperties(popover, {
+        offsetWidth: { value: 200 },
+        offsetHeight: { value: 150 },
+      })
+
+      expect(calcPopoverPosition(mockElement({ top: 100, bottom: 130, left: 400, right: 500 }), popover, { align: 'end' }).left).toBe(300)
+    })
+  })
+
   // A rect anchor is what a right-click or a touch long press supplies: the
   // pressed row's vertical band, with the pointer's x as the left edge.
   describe('rect anchor', () => {
@@ -185,7 +213,7 @@ describe('calcPopoverPosition', () => {
 
       const popover = mockElement({ width: 200, height: 150 })
 
-      const result = calcPopoverPosition({ top: 100, bottom: 122, left: 340 }, popover)
+      const result = calcPopoverPosition({ top: 100, bottom: 122, left: 340, right: 340 }, popover)
 
       expect(result.top).toBe(122) // the row's bottom, not the pointer's y
       expect(result.left).toBe(340) // the pointer's x
@@ -198,7 +226,7 @@ describe('calcPopoverPosition', () => {
 
       const popover = mockElement({ width: 200, height: 150 })
 
-      const result = calcPopoverPosition({ top: 300, bottom: 322, left: 50 }, popover)
+      const result = calcPopoverPosition({ top: 300, bottom: 322, left: 50, right: 50 }, popover)
 
       expect(result.top).toBe(150) // 300 - 150
       expect(result.flipped).toBe(true)
@@ -210,7 +238,7 @@ describe('calcPopoverPosition', () => {
 
       const popover = mockElement({ width: 200, height: 150 })
 
-      const result = calcPopoverPosition({ top: 100, bottom: 122, left: 460 }, popover)
+      const result = calcPopoverPosition({ top: 100, bottom: 122, left: 460, right: 460 }, popover)
 
       // 460 + 200 = 660 > 500, overflow = 160 -> left = 300
       expect(result.left).toBe(300)
@@ -223,7 +251,7 @@ describe('calcPopoverPosition', () => {
       const popover = mockElement({ width: 200, height: 100 })
 
       const result = calcPopoverPosition(
-        { top: 300, bottom: 322, left: 100 },
+        { top: 300, bottom: 322, left: 100, right: 100 },
         popover,
         { placement: 'above', offset: 8 },
       )

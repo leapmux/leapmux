@@ -37,6 +37,7 @@ import { clearPerTurnLiveState } from '~/hooks/agentEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { isKeyPinRejectedError } from '~/lib/channelError'
+import { createLogger } from '~/lib/logger'
 import { sameKeys } from '~/lib/sameKeys'
 import { deliverTabCloseOutcome, pendingTabCloseWorkers } from '~/lib/tabCloseOutcomes'
 import { tabPayloadTypeForView } from '~/lib/tabPayload'
@@ -157,6 +158,13 @@ export interface UseWorkerPrivateStreamsOpts {
    */
   revealTab: (tab: Tab) => void
   revealWorkspace: (workspaceId: string) => void
+  /**
+   * Load an archived workspace, because the Hub sends none to this client. It does nothing for a
+   * workspace that is not in the archive.
+   */
+  loadArchivedWorkspace?: (workspaceId: string) => Promise<void>
+  /** The same for the archived workspace that holds a tab. */
+  loadArchivedWorkspaceOfTab?: (tabId: string) => Promise<void>
 }
 
 export interface WorkerBootstrapAttentionSnapshot {
@@ -222,6 +230,8 @@ interface PrivateStreamEntry {
   settleSeqByAgent: Map<string, bigint>
 }
 
+const log = createLogger('useWorkerPrivateStreams')
+
 const PRE_BOOTSTRAP_DISCONNECT_THRESHOLD = 2
 
 export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
@@ -259,6 +269,26 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   let prevTabs: LayoutState['tabs'] | undefined
   let prevOwnerTenant: string | undefined
   const retiredTabIds = new Set<string>()
+  /** The number of the newest reveal command or opened notification, over every Worker. */
+  let lastOpening = 0
+
+  /**
+   * Open a tab or a workspace that this client holds. `open` answers whether it does. A workspace
+   * of the archive arrives only when the client asks for it, so `load` does that first. A later
+   * opening wins over one that still loads.
+   */
+  function openOrLoad(isCurrent: () => boolean, open: () => boolean, load: () => Promise<void> | undefined) {
+    const opening = ++lastOpening
+    if (open())
+      return
+    load()?.then(
+      () => {
+        if (isCurrent() && opening === lastOpening)
+          open()
+      },
+      (err: unknown) => log.warn('Failed to load an archived workspace to open', { err }),
+    )
+  }
 
   const markTabRetired = (id: string) => {
     retiredTabIds.delete(id)
@@ -551,9 +581,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             run: () => {
               if (!isCurrent())
                 return
-              const current = findTab()
-              if (current)
-                opts.revealTab(current)
+              openOrLoad(isCurrent, () => {
+                const current = findTab()
+                if (current)
+                  opts.revealTab(current)
+                return current !== undefined
+              }, () => opts.loadArchivedWorkspaceOfTab?.(target.value.tabId))
             },
           }
         }
@@ -563,8 +596,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             run: () => {
               if (!isCurrent())
                 return
-              if (opts.state()?.workspaces[target.value])
-                opts.revealWorkspace(target.value)
+              openOrLoad(isCurrent, () => {
+                const held = opts.state()?.workspaces[target.value] !== undefined
+                if (held)
+                  opts.revealWorkspace(target.value)
+                return held
+              }, () => opts.loadArchivedWorkspace?.(target.value))
             },
           }
         }
@@ -1040,9 +1077,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           // A tab this client does not know is not an error: the command
           // reaches every window of the account, and this one may not have
           // received the tab yet.
-          const tab = placedTabOnWorker(opts.view, workerId, evt.tabId)
-          if (tab)
-            opts.revealTab(tab)
+          openOrLoad(isCurrent, () => {
+            const tab = placedTabOnWorker(opts.view, workerId, evt.tabId)
+            if (tab)
+              opts.revealTab(tab)
+            return tab !== undefined
+          }, () => opts.loadArchivedWorkspaceOfTab?.(evt.tabId))
         },
         onTabPayloadRevoked: (evt) => {
           if (!isCurrent())

@@ -3,7 +3,7 @@ title: "管理工作空間"
 description: "建立工作空間、從側邊欄尋找分頁、釘選工作空間與資料夾、封存或刪除舊的工作，並在多部裝置上使用同一個工作空間。"
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 **工作空間**包含一項工作的所有分頁，例如一項功能或一項錯誤修正。其中的分頁可以使用您任何一台機器上的任何資料夾。本頁說明如何建立工作空間、如何在其中尋找分頁，以及如何整理舊的工作。
@@ -31,7 +31,7 @@ source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
 **Workspaces** 旁的 **`⋯`** 選單提供更多開始方式：
 
 - **在儲存庫中：**\ 在 **New Workspace In** 下選擇儲存庫。啟動器隨即在該資料夾中啟動，並使用您上次在該處使用的 [Git 模式](/docs/workspace/worktrees-and-branches/#the-five-git-modes)。選單會列出已開啟的分頁所使用的儲存庫，最多 8 個。
-- **不使用專案：**\ 選擇 **New Scratch Agent** 或 **New Scratch Terminal**。啟動器隨即使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子圖示與 **New Scratch Agent** 的作用相同。
+- **不使用專案：**\ 選擇 **New Scratch Agent** 或 **New Scratch Terminal**。啟動器隨即使用 [Scratch 資料夾](/docs/agents/start-an-agent/#work-without-a-project)。**In Progress** 旁的盒子圖示按鈕與 **New Scratch Agent** 的作用相同。當側邊欄較寬時（例如在手機上），此按鈕會顯示 **+ Scratch**。
 
 {{< screenshot src="workspace-section-menu" alt="Workspaces 區段的選單，包含 New Workspace、New Scratch Agent、New Scratch Terminal、New Workspace In 下的 4 個儲存庫、Filter Workspaces、Sort By、Collapse All、Expand All 與 Locate Active Tab" caption="Workspaces 旁的選單" >}}
 

@@ -422,6 +422,26 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   border-radius: var(--lm-radius-pill);
 }
 
+/*
+  Tabs of a page: the active tab has a neutral fill and no line below it, as in
+  the app. Hextra writes its own look of a tab in a CSS layer, so these rules win.
+*/
+.hextra-tabs-toggle {
+  margin-bottom: 0.25rem;
+  border: 0;
+  border-radius: var(--lm-radius-pill);
+  color: var(--lm-theme-muted-foreground);
+}
+
+.hextra-tabs-toggle:hover,
+.hextra-tabs-toggle[data-state="selected"] {
+  color: var(--lm-theme-foreground);
+}
+
+.hextra-tabs-toggle[data-state="selected"] {
+  background-color: var(--lm-theme-secondary);
+}
+
 /* Frosted floating search results and page context menus. */
 .hextra-search-results,
 .hextra-page-context-menu [role="menu"] {

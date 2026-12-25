@@ -3,7 +3,7 @@ title: "Workerを管理する"
 description: "スクリプトからのLeapMux Workerの登録、ファイルの保護、Workerの移動または削除、SSH接続の制御、管理者によるすべてのWorkerの一覧表示について説明します。"
 type: docs
 weight: 7
-source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
+source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
 ---
 
 このページは、Hubを運用する人や、スクリプトでマシンを準備する人を対象としています。スクリプトからマシンを登録する方法、Workerが保持するファイル、Workerを移動または削除する方法、管理者が確認できる内容を説明します。
@@ -91,6 +91,8 @@ Workerの登録を解除すると、Hubは、そのWorkerで動作している�
 バックグラウンドサービスも削除するには、マシンで`leapmux daemon worker disable`を実行してください。
 
 削除したWorkerには、ワークスペースの[タイトルの鍵](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)が残っています。そのため、アプリ、`leapmux worker deregister`、`leapmux ssh remove`は、Workerを削除した後に、タイトルの新しい鍵を作成します。ほかの2つのコマンドは、タイトルの鍵を持っていません。これらのコマンドを使った場合は、Workerの所有者が次にアプリを開いたときに、アプリがタイトルの新しい鍵を作成します。
+
+タイトルの新しい鍵を作成するには、自分のWorkerがもう1つ必要です。そのWorkerが、新しい鍵をほかのデバイスに渡します。別のWorkerがない場合は、Workerを追加するまで、タイトルの古い鍵が残ります。Workerを追加すると、アプリが新しい鍵を作成します。
 
 コマンドの実行時に、タイトルの鍵が変わらなかったと表示された場合でも、Workerは削除されています。`leapmux workspace recovery-key import <file>`でRecovery Keyをインポートするか、タイトルが表示されるデバイスでアプリを開いてください。どちらの方法でも、タイトルの新しい鍵が作成されます。
 

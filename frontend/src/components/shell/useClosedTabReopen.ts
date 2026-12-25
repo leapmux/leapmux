@@ -511,7 +511,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
             ? { presentation }
             : {}),
           request: {
-            payload: fileTabPayload(item.filePath, item.workingDir),
+            payload: fileTabPayload(item.filePath, item.workingDir, item.fileBaseRef),
           },
         })
         break

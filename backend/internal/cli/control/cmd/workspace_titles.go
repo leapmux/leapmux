@@ -5,19 +5,21 @@ import (
 	"log/slog"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 )
 
-// lockedTitle stands for the title of a workspace that no key of the caller opens.
+// lockedTitle stands for the title of a workspace that nothing reachable opens for the caller.
 const lockedTitle = "(locked)"
 
 // openWorkspaceTitles opens the titles of workspaces, by workspace ID, and omits each title
 // that the caller cannot open. The Hub stores only sealed titles. A command outside a tab
-// opens them with the keys of this computer. A process in a tab holds no key, so its own
-// Worker opens them.
+// opens them with the keys of this computer, or lets an online Worker open them when its
+// credential cannot read the keys (see control.AccountKeys.OpenTitles). A process in a tab
+// holds no key, so its own Worker opens them.
 func openWorkspaceTitles(ctx context.Context, c control.Peer, workspaces []*leapmuxv1.Workspace) (map[string]string, error) {
 	if len(workspaces) == 0 {
 		return map[string]string{}, nil
@@ -25,22 +27,10 @@ func openWorkspaceTitles(ctx context.Context, c control.Peer, workspaces []*leap
 	if hub, ok := c.(*control.HubClient); ok {
 		return hub.AccountKeys().OpenTitles(ctx, workspaces)
 	}
-	request := &leapmuxv1.OpenWorkspaceMetaRequest{Workspaces: make([]*leapmuxv1.SealedWorkspaceMeta, len(workspaces))}
-	for i, workspace := range workspaces {
-		request.Workspaces[i] = &leapmuxv1.SealedWorkspaceMeta{WorkspaceId: workspace.GetId(), SealedMeta: workspace.GetSealedMeta()}
-	}
-	var reply leapmuxv1.OpenWorkspaceMetaResponse
-	// An empty Worker ID selects the Worker of the tab.
-	if err := callInnerRPC(ctx, c, "", leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure, request, &reply); err != nil {
-		return nil, err
-	}
-	titles := make(map[string]string, len(workspaces))
-	for _, opened := range reply.GetWorkspaces() {
-		if opened.GetMeta() != nil {
-			titles[opened.GetWorkspaceId()] = opened.GetMeta().GetTitle()
-		}
-	}
-	return titles, nil
+	return control.OpenTitlesAtWorker(workspaces, func(method string, in, out proto.Message) error {
+		// An empty Worker ID selects the Worker of the tab.
+		return callInnerRPC(ctx, c, "", method, in, out)
+	})
 }
 
 // currentWorkspaceTitles returns the title that each of the workspaces ids has now. It omits

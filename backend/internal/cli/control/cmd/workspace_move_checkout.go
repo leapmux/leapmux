@@ -224,7 +224,7 @@ func (s *session) findTabCheckout(state *layoutSnapshot, workspaceID string, tab
 }
 
 // checkoutOnWorker returns the checkout of tabs that holds location, or nil when this Worker has
-// none. When one checkout lies in another, the inner one holds the path.
+// none. When one checkout lies in another, the inner one holds the path, even when no tab uses it.
 func (s *session) checkoutOnWorker(workerID string, tabs []layoutTabRef, location string) (*tabCheckout, error) {
 	var result *tabCheckout
 	err := withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
@@ -247,26 +247,34 @@ func (s *session) checkoutOnWorker(workerID string, tabs []layoutTabRef, locatio
 				return cli.Newf(cli.CodeUnavailable, "cannot read the checkout of tab %s: %s", item.GetTab().GetTabId(), hint)
 			}
 		}
-		target := slashWorkerPath(stat.GetCanonicalPath())
-		for _, checkout := range review.GetCheckouts() {
-			root := slashWorkerPath(checkout.GetCheckoutPath())
-			if _, inside := relativeWorkerPath(root, target); !inside || result != nil && len(root) <= len(result.path) {
-				continue
-			}
-			result = &tabCheckout{workerID: workerID, path: root, tabs: map[string]bool{}}
-			for _, tab := range checkout.GetTabs() {
-				result.tabs[tab.GetTabId()] = true
-			}
+		// GetGitInfo takes a folder. The folder of a file keeps its last slash, because "C:" without
+		// it is not the root of the drive.
+		folder := slashWorkerPath(stat.GetCanonicalPath())
+		if !stat.GetInfo().GetIsDir() {
+			folder = folder[:strings.LastIndex(folder, "/")+1]
 		}
-		if result == nil {
-			return nil
-		}
-		// The review gives a commit in place of the branch of a detached HEAD.
+		// The review lists only the checkouts that tabs use, so it does not show a checkout without
+		// tabs that lies inside one of them. It also gives a commit in place of the branch of a
+		// detached HEAD.
 		var info leapmuxv1.GetGitInfoResponse
-		if err := w.Call(s.ctx, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: result.path}, &info); err != nil {
+		if err := w.Call(s.ctx, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, &leapmuxv1.GetGitInfoRequest{Path: folder}, &info); err != nil {
 			return err
 		}
-		result.repoRoot, result.branch = cmp.Or(info.GetRepoRoot(), result.path), info.GetAttachedBranch()
+		root := slashWorkerPath(info.GetCheckoutRoot())
+		if root == "" {
+			return nil
+		}
+		index := slices.IndexFunc(review.GetCheckouts(), func(checkout *leapmuxv1.TabCloseCheckoutReview) bool {
+			relative, inside := relativeWorkerPath(root, slashWorkerPath(checkout.GetCheckoutPath()))
+			return inside && relative == ""
+		})
+		if index < 0 {
+			return nil
+		}
+		result = &tabCheckout{workerID: workerID, path: root, repoRoot: info.GetRepoRoot(), branch: info.GetAttachedBranch(), tabs: map[string]bool{}}
+		for _, tab := range review.GetCheckouts()[index].GetTabs() {
+			result.tabs[tab.GetTabId()] = true
+		}
 		if result.branch != "" {
 			// A repository without a default base has no default branch.
 			var changes leapmuxv1.ListGitBranchChangesResponse

@@ -3,7 +3,7 @@ title: "Eine App für LeapMux entwickeln"
 description: "App registrieren, mit Erlaubnis einer Person ein Token abrufen, einen LeapMux-Hub mit curl aufrufen und erfahren, was über HTTPS möglich ist und was nicht."
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: 1b97933e0b92906e1920397c4b53f0b15dd3e5ff
 ---
 
 Diese Anleitung führt Sie vom ersten Schritt bis zu einem funktionierenden Aufruf: Am Ende listet Ihre App die Workspaces einer Person auf. Sie verwenden dabei nur `curl` und `openssl` und sehen daher jede Anfrage.
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-Sie sehen Ihre Workspaces:
+Sie sehen Ihre nicht archivierten Workspaces:
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
 ```
+
+Der Hub gibt den Titel eines Workspaces nur [verschlüsselt](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) zurück, als `sealedMeta`. Der Befehl `leapmux workspace list` zeigt den Titel an, wenn einer Ihrer Worker online ist.
 
 Jeder Aufruf hat diese Form ([Connect-Protokoll](https://connectrpc.com/docs/protocol/)):
 
@@ -103,8 +105,8 @@ Der Hub beantwortet nur die Aufrufe, die er selbst verarbeiten kann. Agents, Ter
 
 | Berechtigung | Über HTTPS | Über den verschlüsselten Kanal |
 | --- | --- | --- |
-| `account:read`, `account:write` | Das Profil und die Einstellungen des Kontos | |
-| `workspace:read`, `workspace:write` | Workspaces, das Layout und welche Tabs existieren | Benachrichtigungen und der Statustext eines Tabs |
+| `account:read`, `account:write` | Das Profil und die Einstellungen des Kontos | Der Schlüssel, der die Titel der Workspaces verschlüsselt, nur mit `account:write` |
+| `workspace:read`, `workspace:write` | Workspaces, das Layout und welche Tabs existieren | Die Titel der Workspaces, Benachrichtigungen und der Statustext eines Tabs |
 | `worker:read` | Die Liste der Worker und welche davon online sind | Der Name und das System eines Workers und der Kanal selbst |
 | `worker:admin` | Registrierungsschlüssel und das Entfernen eines Workers | Ein neuer Name, ein Neustart und Rechner über SSH |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Einen Tab dieses Typs schließen, zusammen mit `workspace:write` und `worker:read` | Alles andere |

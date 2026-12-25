@@ -77,8 +77,9 @@ func HashWorkingFiles(ctx context.Context, root string, paths []string, write bo
 			}
 		case !info.Mode().IsRegular():
 			// A socket or a device has no content that Git stores.
-		case strings.ContainsAny(path, "\n\r"):
-			// --stdin-paths reads one path on each line.
+		case strings.ContainsAny(path, "\n\r") || strings.HasPrefix(path, `"`):
+			// --stdin-paths reads one path on each line, and a line that starts with a quotation mark
+			// is a quoted path there.
 			oid, err := hashObject(ctx, root, write, nil, "--", path)
 			if err != nil {
 				if ctx.Err() != nil {

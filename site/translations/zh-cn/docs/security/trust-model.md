@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -53,7 +53,7 @@ Hub 会存储您的工作空间标题，因为您的每台设备都需要这些�
 即使 Hub 读取自己的内存、数据库和流量，该密钥也能保护标题。这种保护有两项限制：
 
 - **恶意的 Hub 可以获取标题。**\ 如果应用从未见过某个 Worker，Hub 可以向应用提供该 Worker 的伪造密钥。应用随后会将标题密钥发送给 Hub，而不是该 Worker。Hub 还可以向 Worker 提供由 Hub 自己生成的标题密钥。如果新设备从该 Worker 获取了这个标题密钥，该设备加密的标题就能被 Hub 读取。
-- **您移除的 Worker 会保留旧的标题密钥。**\ 移除之后，您的某台设备会创建新的标题密钥。被移除的 Worker 无法读取您此后设置的标题，但仍然可以读取它已保存的旧标题。
+- **您移除的 Worker 会保留旧的标题密钥。**\ 如果您有其他 Worker，您的某台设备会在移除之后创建[新的标题密钥](/docs/self-hosting/managing-workers/#remove-a-worker)，因此被移除的 Worker 无法读取您此后设置的标题。如果没有其他 Worker，则会继续使用旧的标题密钥，直到您添加 Worker。被移除的 Worker 仍然可以读取它已保存的旧标题。
 
 如需了解如何保留标题密钥的副本，请参阅[保存恢复密钥](/docs/preferences/account/#save-your-recovery-key)。
 

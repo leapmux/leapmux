@@ -3,7 +3,7 @@ title: "ワークスペースを管理する"
 description: "ワークスペースを作成する、サイドバーでタブを見つける、作業やフォルダーをピン留めする、古い作業をアーカイブまたは削除する、1つのワークスペースを複数のデバイスで使う方法を説明します。"
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 **ワークスペース**は、機能の開発やバグの修正など、1つの作業で使うタブをまとめたものです。タブごとに、自分のどのマシンのどのフォルダーでも使えます。このページでは、ワークスペースを作成する方法、その中でタブを見つける方法、古い作業を片付ける方法を説明します。
@@ -31,7 +31,7 @@ source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
 **Workspaces**の横にある\ **`⋯`**\ メニューからは、次の方法でも作成できます。
 
 - **リポジトリを指定して作成する:** **New Workspace In**の下でリポジトリを選択してください。ランチャーは、そのフォルダーと、そこで最後に使った[Gitモード](/docs/workspace/worktrees-and-branches/#the-five-git-modes)が選択された状態で開きます。メニューには、開いているタブが使っているリポジトリが最大8つ表示されます。
-- **プロジェクトなしで作成する:** **New Scratch Agent**または**New Scratch Terminal**を選択してください。この場合、ランチャーは[スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)を使います。**In Progress**の横にある箱のアイコンは、**New Scratch Agent**と同じ動作をします。
+- **プロジェクトなしで作成する:** **New Scratch Agent**または**New Scratch Terminal**を選択してください。この場合、ランチャーは[スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)を使います。**In Progress**の横にある箱のアイコンのボタンは、**New Scratch Agent**と同じ動作をします。スマートフォンのようにサイドバーの幅が広い場合、このボタンには\ **+ Scratch**と表示されます。
 
 {{< screenshot src="workspace-section-menu" alt="Workspacesセクションのメニュー。New Workspace、New Scratch Agent、New Scratch Terminal、New Workspace Inの下の4つのリポジトリ、Filter Workspaces、Sort By、Collapse All、Expand All、Locate Active Tabがある画面" caption="Workspacesの横にあるメニューです。" >}}
 

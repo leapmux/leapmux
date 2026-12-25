@@ -13,6 +13,8 @@ export const list = style({
   padding: 'var(--space-1) 0',
 })
 
+const sectionContainer = createContainer()
+
 /**
  * The workspace tree's row container, constrained to the sidebar width.
  *
@@ -20,8 +22,13 @@ export const list = style({
  * directory paths, and child context pills ellipsize cleanly inside the
  * sidebar without shifting hover action buttons or introducing horizontal
  * scrollbar jitter.
+ *
+ * It is the container that tells the group headers how wide the section is. It
+ * has no padding, so a container query measures the whole width of the section.
  */
 export const sectionItems = style({
+  containerType: 'inline-size',
+  containerName: sectionContainer,
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
@@ -141,8 +148,6 @@ export const placeLabel = style([
 
 export const pinnedIcon = style({ flexShrink: 0, color: 'var(--primary)' })
 
-const groupContainer = createContainer()
-
 /** The height of a group header, which covers the top of the list while the list scrolls. */
 const GROUP_HEADER_PX = 30
 const COARSE_GROUP_HEADER_PX = 40
@@ -157,8 +162,6 @@ export const groupHeader = style({
   // Above the rows, which isolate their own layers.
   zIndex: 2,
   backgroundColor: 'var(--card)',
-  containerType: 'inline-size',
-  containerName: groupContainer,
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
@@ -194,12 +197,18 @@ export const groupButton = style({
   },
 })
 
-/** The words of a button, which only a wide sidebar and the drawer of a phone have room for. */
-export const groupButtonText = style({
+/** A sidebar that is wide enough for the words of the group buttons, as the drawer of a phone is. */
+const wideSection = `${sectionContainer} (min-width: 320px)`
+
+/** The words of a button, and the plus sign before them. */
+export const groupButtonWide = style({
   'display': 'none',
-  '@container': {
-    [`${groupContainer} (min-width: 320px)`]: { display: 'inline' },
-  },
+  '@container': { [wideSection]: { display: 'inline' } },
+})
+
+/** The icon that stands for the words in a narrow sidebar. */
+export const groupButtonNarrow = style({
+  '@container': { [wideSection]: { display: 'none' } },
 })
 
 /** The notice lines up with the header of the group above it. */

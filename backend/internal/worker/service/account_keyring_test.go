@@ -150,6 +150,33 @@ func TestOpenWorkspaceMetaTriesEachKeyOfTheEpoch(t *testing.T) {
 	}
 }
 
+// The token of site/content/docs/guides/run-in-ci.md selects a workspace by its title, but it can
+// change nothing of the account, so it gets no key.
+func TestAWorkerOpensTitlesForATokenThatCannotReadTheKeyring(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	key := accountTestKey(t, 1)
+	require.NoError(t, svc.syncAccountKeyring(t.Context(), accountKeyringTestKeypair(), fixedEnvelopes(sealedKeyringFor(t, svc.WorkerID, key))))
+	grant, err := authscope.Parse("workspace:write agent:write worker:exec git:read")
+	require.NoError(t, err)
+	caller := channel.NewCaller(svc.RegisteredBy(), grant.Close())
+
+	refused := newTestWriter()
+	dispatchBrowserCaller(d, caller, leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure, &leapmuxv1.GetAccountKeyringRequest{}, refused)
+	assert.Equal(t, []testError{{code: codePermissionDenied, message: authscope.NotGrantedDenial(leapmuxv1.Scope_SCOPE_ACCOUNT_WRITE)}}, refused.rejections())
+
+	envelope, err := seal.SealWorkspaceMeta(key, svc.RegisteredBy().String(), "workspace-1", &leapmuxv1.WorkspacePrivateMeta{Title: "CI"})
+	require.NoError(t, err)
+	opened := newTestWriter()
+	dispatchBrowserCaller(d, caller, leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure, &leapmuxv1.OpenWorkspaceMetaRequest{
+		Workspaces: []*leapmuxv1.SealedWorkspaceMeta{{WorkspaceId: "workspace-1", SealedMeta: envelope}},
+	}, opened)
+	requireNoRejection(t, opened)
+	var reply leapmuxv1.OpenWorkspaceMetaResponse
+	require.NoError(t, proto.Unmarshal(opened.responsesSnapshot()[0].GetPayload(), &reply))
+	assert.Equal(t, "CI", reply.GetWorkspaces()[0].GetMeta().GetTitle())
+}
+
 // ownerClient is a client of the owner outside a tab, such as the browser.
 func ownerClient(svc *Service) channel.Caller {
 	return channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())

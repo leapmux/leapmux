@@ -1250,6 +1250,64 @@ describe('launch eligibility', () => {
     expect(termDraft.forms.terminal.workingDir).toBe('/srv/term-repo')
   }))
 
+  // The Worker refuses a scratch launch that also has one of these fields, and Scratch hides
+  // the field of the session, so the user could not see the cause.
+  it('clears each field that a scratch launch cannot carry when Scratch crosses a mode switch', () => withLauncher(async ({ launcher, drafts, a }) => {
+    const noFolder = { workingDir: '', checkoutPinId: '', directoryChoice: 'suggested', initialGitMode: GitMode.Current } as const
+    const folder = {
+      workerId: 'w-2',
+      workingDir: '/srv/repo',
+      checkoutPinId: 'pin-2',
+      directoryChoice: 'selected',
+      git: initialIntentForMode(GitMode.CreateWorktree),
+      initialGitMode: GitMode.CreateWorktree,
+    } as const
+
+    // Agent, with a folder, an extra folder, and a session. Then Terminal, Scratch, and Agent again.
+    const agentFirst = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(agentFirst.id, 'agent', { ...folder, additionalDirs: ['/srv/lib'], resume: 'session-1', prompt: 'Fix the parser' })
+    launcher.changeMode(agentFirst, 'terminal')
+    // Nothing leaves the agent form before Scratch reaches it.
+    expect(agentFirst.forms.agent).toMatchObject({ additionalDirs: ['/srv/lib'], resume: 'session-1' })
+    drafts.editForm(agentFirst.id, 'terminal', { workingDir: '' })
+    drafts.update(agentFirst.id, { scratch: true })
+    launcher.changeMode(agentFirst, 'agent')
+    expect(agentFirst.forms.agent).toMatchObject({ ...noFolder, workerId: 'w-2', additionalDirs: [], resume: '', prompt: 'Fix the parser' })
+    expect(agentFirst.forms.agent.git).toBeUndefined()
+
+    // The same from the other side, with the folder in which the shell starts.
+    const terminalFirst = launcher.open('terminal', {}, a.tileId)!
+    drafts.editForm(terminalFirst.id, 'terminal', { ...folder, shellStartDir: '/srv/repo/sub', initialCommand: 'task test' })
+    launcher.changeMode(terminalFirst, 'agent')
+    drafts.editForm(terminalFirst.id, 'agent', { workingDir: '' })
+    drafts.update(terminalFirst.id, { scratch: true })
+    launcher.changeMode(terminalFirst, 'terminal')
+    expect(terminalFirst.forms.terminal).toMatchObject({ ...noFolder, workerId: 'w-2', shellStartDir: '', initialCommand: 'task test' })
+    expect(terminalFirst.forms.terminal.git).toBeUndefined()
+  }))
+
+  // The Browser form has no folder and no scratch choice, but the choice of the draft stays on.
+  it('clears the same fields when Scratch reaches a form through the mode Browser', () => withLauncher(async ({ launcher, drafts, a }) => {
+    const folder = { workerId: 'w-2', workingDir: '/srv/repo', checkoutPinId: 'pin-2', directoryChoice: 'selected' } as const
+    const noFolder = { workerId: 'w-2', workingDir: '', checkoutPinId: '', directoryChoice: 'suggested' } as const
+
+    const agentFirst = launcher.open('agent', {}, a.tileId)!
+    drafts.editForm(agentFirst.id, 'agent', { ...folder, additionalDirs: ['/srv/lib'], resume: 'session-1', prompt: 'Fix the parser' })
+    launcher.changeMode(agentFirst, 'terminal')
+    drafts.update(agentFirst.id, { scratch: true })
+    launcher.changeMode(agentFirst, 'browser')
+    launcher.changeMode(agentFirst, 'agent')
+    expect(agentFirst.forms.agent).toMatchObject({ ...noFolder, additionalDirs: [], resume: '', prompt: 'Fix the parser' })
+
+    const terminalFirst = launcher.open('terminal', {}, a.tileId)!
+    drafts.editForm(terminalFirst.id, 'terminal', { ...folder, shellStartDir: '/srv/repo/sub', initialCommand: 'task test' })
+    launcher.changeMode(terminalFirst, 'agent')
+    drafts.update(terminalFirst.id, { scratch: true })
+    launcher.changeMode(terminalFirst, 'browser')
+    launcher.changeMode(terminalFirst, 'terminal')
+    expect(terminalFirst.forms.terminal).toMatchObject({ ...noFolder, shellStartDir: '', initialCommand: 'task test' })
+  }))
+
   it('salvages multiple unused authored modes and welcome-screen drafts after workspace adoption', () => withLauncher(async ({ launcher, drafts, creation, onDraftClosed, first }) => {
     using _openTerminal = vi.spyOn(creation, 'openTerminal').mockImplementation(async (origin) => {
       origin.onCommitted?.({} as never, () => true, '/repo')

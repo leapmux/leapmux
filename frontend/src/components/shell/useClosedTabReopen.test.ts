@@ -540,6 +540,7 @@ describe('useClosedTabReopen', () => {
         fileDiffBase: 'head-vs-working',
         displayMode: 'split',
         fileOpenSource: 'changed',
+        fileBaseRef: 'refs/heads/release/1.4',
       },
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
@@ -549,6 +550,12 @@ describe('useClosedTabReopen', () => {
         fileViewMode: TabFileViewMode.UNIFIED_DIFF,
         fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
         displayMode: TabDisplayMode.SPLIT,
+      },
+      request: {
+        payload: {
+          workingDir: '/repo',
+          kind: { case: 'file', value: { filePath: '/repo/README.md', baseRef: 'refs/heads/release/1.4' } },
+        },
       },
     })
 

@@ -3,7 +3,7 @@ title: "账户与已连接的应用"
 description: "登录 LeapMux、添加通行密钥、更改密码或电子邮件地址、恢复无法登录的账户，以及控制哪些应用可以使用您的账户。"
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 本页介绍如何登录、如何保护和恢复您的账户，以及如何控制可以使用该账户的应用。
@@ -93,7 +93,7 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 在您的账户拥有工作空间之前，**Download Recovery Key** 处于禁用状态。在没有当前标题密钥的设备上，该按钮也处于禁用状态。
 
-移除 Worker 后，您的某台设备会创建新的标题密钥，使被移除的 Worker 无法读取新的标题。随后，您下载恢复密钥时使用的浏览器会在这些按钮上方显示通知。请重新下载恢复密钥，并删除旧文件。
+移除 Worker 后，如果您还有其他 Worker，您的某台设备会创建[新的标题密钥](/docs/self-hosting/managing-workers/#remove-a-worker)，使被移除的 Worker 无法读取新的标题。随后，您下载恢复密钥时使用的浏览器会在这些按钮上方显示通知。请重新下载恢复密钥，并删除旧文件。
 
 ### 设备无法读取标题 {#a-device-cannot-read-the-titles}
 

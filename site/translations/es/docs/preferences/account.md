@@ -3,7 +3,7 @@ title: "Cuenta y aplicaciones conectadas"
 description: "Inicie sesión en LeapMux, añada una llave de acceso, cambie su contraseña o su correo, recupere su cuenta y controle qué aplicaciones pueden usarla."
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 Esta página explica cómo iniciar sesión, cómo proteger y recuperar su cuenta, y cómo controlar las aplicaciones que pueden usarla.
@@ -93,7 +93,7 @@ La clave de recuperación descifra únicamente los títulos. No es una contrase�
 
 **Download Recovery Key** está desactivado hasta que su cuenta tenga un espacio de trabajo. También está desactivado en un dispositivo que no tiene la actual clave de los títulos.
 
-Después de que usted elimine un Worker, uno de sus dispositivos crea una nueva clave de los títulos, para que el Worker eliminado no pueda leer los títulos nuevos. A continuación, el navegador con el que descargó la clave de recuperación muestra un aviso encima de los botones. Descargue de nuevo la clave de recuperación y elimine el archivo anterior.
+Cuando usted elimina un Worker y queda otro, uno de sus dispositivos crea una [nueva clave de los títulos](/docs/self-hosting/managing-workers/#remove-a-worker), para que el Worker eliminado no pueda leer los títulos nuevos. A continuación, el navegador con el que descargó la clave de recuperación muestra un aviso encima de los botones. Descargue de nuevo la clave de recuperación y elimine el archivo anterior.
 
 ### Un dispositivo no puede leer los títulos {#a-device-cannot-read-the-titles}
 

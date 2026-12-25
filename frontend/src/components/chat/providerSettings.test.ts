@@ -253,11 +253,19 @@ describe('permissionPresetController', () => {
     expect(presets).toEqual({ bypass: { sets: { permissionMode: 'bypassPermissions' } } })
   })
 
+  it('gives a subagent the presets for an approval of its plan, and no way to change its settings', () => {
+    const subagent = agent({ parentAgentId: 'root', optionGroups: [group('permissionMode', MODES, 'auto')] })
+    expect(permissionPresetController(subagent, () => {})).toEqual({
+      smart: { sets: { permissionMode: 'auto' } },
+      bypass: { sets: { permissionMode: 'bypassPermissions' } },
+      active: 'smart',
+    })
+  })
+
   it.each([
     ['no agent', undefined],
     ['an agent whose option catalog has not arrived', agent({ optionGroups: [] })],
     ['a provider without a preset', agent({ permissionPresets: [] })],
-    ['a subagent, whose settings the Worker does not change', agent({ parentAgentId: 'root' })],
   ])('gives nothing for %s', (_, subject) => {
     expect(permissionPresetController(subject, () => {})).toBeUndefined()
   })

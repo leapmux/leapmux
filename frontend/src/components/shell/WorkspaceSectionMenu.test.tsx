@@ -366,12 +366,14 @@ describe('WorkspaceSectionMenu', () => {
       })
       openMenu(ARCHIVED)
 
+      // The start of the text, because an item with a shortcut shows it after its label.
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
-      expect(items).not.toContain('New Workspace…')
+      expect(items.filter(item => /^New (?:Workspace|Scratch Agent|Scratch Terminal)/.test(item))).toEqual([])
       expect(screen.queryByText('New Workspace In')).not.toBeInTheDocument()
-      // And the In-progress-only test id stays off it, or every Playwright
-      // lookup for it fails strict mode.
-      expect(screen.queryByTestId('sidebar-new-workspace')).not.toBeInTheDocument()
+      // And the In-progress-only test ids stay off it, or every Playwright
+      // lookup for them fails strict mode.
+      for (const id of ['sidebar-new-workspace', 'sidebar-new-scratch-agent', 'sidebar-new-scratch-terminal'])
+        expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
     })
 
     it('offers the bulk operations', () => {

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { GitBranchChangeSchema, ListGitBranchesResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { repoKey } from '~/stores/repoGit'
-import { resetReviewBases, reviewBaseOf, setReviewBase } from '~/stores/reviewBases'
+import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
 import { settle } from '~/test-support/async'
 import { menuOptionLabels } from '~/test-support/menu'
 import { BaseBranchMenu } from './BaseBranchMenu'
@@ -74,20 +74,19 @@ describe('BaseBranchMenu', () => {
     expect(screen.getByTestId('files-base-branch-option-default')).toHaveAttribute('aria-checked', 'true')
   })
 
-  it('stores the full ref of a choice, and Default Base removes it', async () => {
-    const other = repoKey('w1', '/other')
+  it('stores the full ref of a choice, and Default Base stores an empty entry', async () => {
     render(() => <BaseBranchMenu repoKey={KEY} changes={changes()} />)
     await open()
     pick('refs/heads/release/1.4')
-    expect(reviewBaseOf(KEY)).toBe('refs/heads/release/1.4')
-    expect(reviewBaseOf(other)).toBe('')
+    expect(reviewBases()).toEqual({ [KEY]: 'refs/heads/release/1.4' })
     await open()
     expect(screen.getByTestId('files-base-branch-option-refs/heads/release/1.4')).toHaveAttribute('aria-checked', 'true')
     pick('refs/remotes/origin/main')
-    expect(reviewBaseOf(KEY)).toBe('refs/remotes/origin/main')
+    expect(reviewBases()).toEqual({ [KEY]: 'refs/remotes/origin/main' })
     await open()
     pick('default')
-    expect(reviewBaseOf(KEY)).toBe('')
+    // Without the entry, an open file tab would go back to the base of its opening.
+    expect(reviewBases()).toEqual({ [KEY]: '' })
   })
 
   it('finds a branch by a part of its name', async () => {

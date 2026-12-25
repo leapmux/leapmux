@@ -182,8 +182,8 @@ func newSshCommand() *cobra.Command {
 		Mutates:     true,
 		Destructive: true,
 		Long: `Remove a saved SSH host, and deregister its Worker. The removed Worker still knows
-the key of your workspace titles, so the command then creates a new key, as
-"leapmux worker deregister" does.`,
+the key of your workspace titles, so the command then creates a new key when you
+have another Worker, as "leapmux worker deregister" does.`,
 		Args: map[string]string{
 			"host": "SSH host ID, unique ID prefix, display name, or target",
 		},

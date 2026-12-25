@@ -5,6 +5,7 @@ import { createMemo, createSignal, untrack } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import { workerGit } from '~/api/workerRpc'
 import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
+import { createKeyedReload } from '~/lib/keyedReload'
 import { createLogger } from '~/lib/logger'
 import { detectFlavor, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import { createBranchChanges } from './branchChanges'
@@ -45,6 +46,9 @@ export {
  * directories. See `evictLeastRecentlyUsed` for what it refuses to evict.
  */
 const MAX_REPO_ENTRIES = 256
+
+/** How many checkouts load their changed files at a time for a view without the focus. */
+const MAX_FILE_LOADS = 4
 
 function emptyRepoState(): RepoGitState {
   return {
@@ -346,20 +350,6 @@ export function createRepoGitStore() {
     void branches.load(repoKey(workerId, effectiveStatus.toplevel))
   }
 
-  const clearAll = () => {
-    const hadKeys = workerKeys.size > 0
-    setRepos(reconcile({}))
-    setFocusedKeySignal(undefined)
-    workerKeys.clear()
-    touchOrder.clear()
-    lastCompletedByKey.clear()
-    probeGen.clear()
-    inflightByProbe.clear()
-    branches.clear()
-    if (hadKeys)
-      bumpWorkerKeyIndex()
-  }
-
   const realignFocusedKeyAfterRefresh = (
     writtenKey: RepoKey | undefined,
     workerId: string,
@@ -538,6 +528,47 @@ export function createRepoGitStore() {
     }
   }
 
+  const fileLoads = createKeyedReload<RepoKey>(async (key) => {
+    const { workerId, path } = repoKeyParts(key)
+    await refresh(workerId, path, { repoKey: key })
+  }, MAX_FILE_LOADS)
+  /** For each load of `ensureFiles` that runs, how far behind the files were at its last request. */
+  const requestedBehind = new Map<RepoKey, number>()
+
+  /**
+   * Load the changed files of a checkout when no response listed them yet, or when an event of the
+   * Worker came after that response. It serves a view of a checkout without the focus, which nothing
+   * else loads. Call it in an effect, which then runs again for each event.
+   */
+  const ensureFiles = (key: RepoKey): void => {
+    const state = peek(key)
+    const behind = state?.filesBehind ?? 0
+    if (state?.filesSeen && behind === 0)
+      return
+    // One request serves this state, also when somebody else sent it.
+    const { workerId, path } = repoKeyParts(key)
+    if (requestedBehind.get(key) === behind || (behind === 0 && inflightByProbe.has(probeIdFor(workerId, path))))
+      return
+    requestedBehind.set(key, behind)
+    void untrack(() => fileLoads.request(key)).then(() => requestedBehind.delete(key))
+  }
+
+  const clearAll = () => {
+    const hadKeys = workerKeys.size > 0
+    setRepos(reconcile({}))
+    setFocusedKeySignal(undefined)
+    workerKeys.clear()
+    touchOrder.clear()
+    lastCompletedByKey.clear()
+    probeGen.clear()
+    inflightByProbe.clear()
+    fileLoads.clear()
+    requestedBehind.clear()
+    branches.clear()
+    if (hadKeys)
+      bumpWorkerKeyIndex()
+  }
+
   const focusedState = createMemo(() => {
     const key = focusedKey()
     return key ? repos[key] : undefined
@@ -614,6 +645,7 @@ export function createRepoGitStore() {
     focusedKey,
     setFocusedKey: setFocusedKeySignal,
     refresh,
+    ensureFiles,
     branches,
     loading,
     focusedState,

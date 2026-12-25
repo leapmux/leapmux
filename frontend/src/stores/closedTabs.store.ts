@@ -89,6 +89,8 @@ export type ClosedTabItem
     fileDiffBase?: FileDiffBase | undefined
     displayMode?: FileDisplayMode | undefined
     fileOpenSource?: FileOpenSource | undefined
+    /** The base branch when the tab opened first. */
+    fileBaseRef?: string | undefined
     parentTabId?: string | undefined
     tileId?: string | undefined
   }
@@ -324,6 +326,9 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
           : {}),
         ...(tab.fileOpenSource
           ? { fileOpenSource: tab.fileOpenSource }
+          : {}),
+        ...(tab.fileBaseRef
+          ? { fileBaseRef: tab.fileBaseRef }
           : {}),
         ...(parentTabId
           ? { parentTabId }

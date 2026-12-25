@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: fb11c7458306188479de25c6d2c7277f10e517ca
+source_blob: 5a22748c9a5169cf9f0c3c0b39730ad1fd3c4ab9
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -53,7 +53,7 @@ O Hub armazena os títulos dos seus workspaces, porque cada um dos seus disposit
 Essa chave protege os títulos contra um Hub que lê a própria memória, o próprio banco de dados e o próprio tráfego. A proteção tem dois limites:
 
 - **Um Hub que age contra você pode obter os títulos.** Ele pode fornecer ao seu aplicativo uma chave falsa como se fosse a de um Worker que o aplicativo nunca viu antes. Nesse caso, o aplicativo envia a chave dos títulos ao Hub, e não ao Worker. O Hub também pode fornecer a um Worker uma chave dos títulos que o próprio Hub criou. Um novo dispositivo que recebe do Worker essa chave dos títulos passa a criptografar os títulos em um formato que o Hub consegue ler.
-- **Um Worker que você removeu mantém a chave antiga dos títulos.** Um dos seus dispositivos cria uma nova chave dos títulos depois da remoção. O Worker removido não consegue ler os títulos que você escrever a partir desse momento. No entanto, ele ainda consegue ler os títulos mais antigos que salvou.
+- **Um Worker que você removeu mantém a chave antiga dos títulos.** Se você tiver outro Worker, um dos seus dispositivos cria uma [nova chave dos títulos](/docs/self-hosting/managing-workers/#remove-a-worker) depois da remoção; por isso, o Worker removido não consegue ler os títulos que você escrever a partir desse momento. Sem outro Worker, a chave antiga dos títulos continua em uso até você adicionar um. O Worker removido ainda consegue ler os títulos mais antigos que salvou.
 
 A seção [Salvar a sua Recovery Key](/docs/preferences/account/#save-your-recovery-key) mostra como guardar uma cópia da chave dos títulos.
 

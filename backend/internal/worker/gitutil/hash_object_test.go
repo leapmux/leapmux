@@ -38,9 +38,11 @@ func TestHashWorkingFiles_MatchesTheIndexForEachKindOfFile(t *testing.T) {
 	writeHashTestFile(t, root, "empty", "")
 	if runtime.GOOS != "windows" {
 		writeHashTestFile(t, root, "line\nbreak", "three\n")
+		writeHashTestFile(t, root, `"a.txt"`, "four\n")
+		writeHashTestFile(t, root, `"b`, "five\n")
 		require.NoError(t, os.Symlink("a.txt", filepath.Join(root, "link")))
 		require.NoError(t, os.Symlink("missing-target", filepath.Join(root, "dangling")))
-		names = append(names, "line\nbreak", "link", "dangling")
+		names = append(names, "line\nbreak", `"a.txt"`, `"b`, "link", "dangling")
 	}
 
 	hashes, err := HashWorkingFiles(t.Context(), root, append([]string{"absent.txt"}, names...), false)

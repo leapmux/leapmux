@@ -498,6 +498,7 @@ describe('closedTabItemFromTab', () => {
       fileDiffBase: 'head-vs-working',
       displayMode: 'split',
       fileOpenSource: 'changed',
+      fileBaseRef: 'refs/heads/release/1.4',
     }
     expect(closedTabItemFromTab(file)).toEqual({
       kind: 'file',
@@ -510,7 +511,10 @@ describe('closedTabItemFromTab', () => {
       fileDiffBase: 'head-vs-working',
       displayMode: 'split',
       fileOpenSource: 'changed',
+      fileBaseRef: 'refs/heads/release/1.4',
     })
+    const withoutBase = closedTabItemFromTab({ ...file, fileBaseRef: undefined })
+    expect(withoutBase?.kind === 'file' && 'fileBaseRef' in withoutBase).toBe(false)
 
     const badDisplayMode = closedTabItemFromTab({ ...file, displayMode: 'invalid-mode' })
     expect(badDisplayMode?.kind === 'file' && 'displayMode' in badDisplayMode).toBe(false)

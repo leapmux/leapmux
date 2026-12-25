@@ -3,7 +3,7 @@ title: "Konto und verbundene Apps"
 description: "Bei LeapMux anmelden, einen Passkey hinzufügen, Passwort oder E-Mail-Adresse ändern, ein Konto wiederherstellen und den Zugriff von Apps steuern."
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 Diese Seite zeigt, wie Sie sich anmelden, wie Sie Ihr Konto schützen und wiederherstellen und wie Sie festlegen, welche Apps es verwenden dürfen.
@@ -93,7 +93,7 @@ Mit dem Recovery Key lassen sich nur die Titel entschlüsseln. Er ist kein Passw
 
 **Download Recovery Key** ist deaktiviert, bis Ihr Konto einen Workspace hat. Auch auf einem Gerät, das den aktuellen Titelschlüssel nicht hat, ist die Schaltfläche deaktiviert.
 
-Nachdem Sie einen Worker entfernt haben, erstellt eines Ihrer Geräte einen neuen Titelschlüssel, damit dieser Worker neue Titel nicht lesen kann. Der Browser, mit dem Sie den Recovery Key heruntergeladen haben, zeigt dann einen Hinweis über den Schaltflächen. Laden Sie den Recovery Key noch einmal herunter und löschen Sie die alte Datei.
+Wenn Sie einen Worker entfernen und ein weiterer übrig bleibt, erstellt eines Ihrer Geräte einen [neuen Titelschlüssel](/docs/self-hosting/managing-workers/#remove-a-worker), damit der entfernte Worker neue Titel nicht lesen kann. Der Browser, mit dem Sie den Recovery Key heruntergeladen haben, zeigt dann einen Hinweis über den Schaltflächen. Laden Sie den Recovery Key noch einmal herunter und löschen Sie die alte Datei.
 
 ### Ein Gerät kann die Titel nicht lesen {#a-device-cannot-read-the-titles}
 

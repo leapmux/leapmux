@@ -1,4 +1,5 @@
 import type { SelectionComment } from '~/components/common/selectionComment'
+import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -7,7 +8,7 @@ import { createSignal, useContext } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
-import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { ChannelError } from '~/lib/channelError'
@@ -110,6 +111,8 @@ async function renderViewer(init: {
   baseRef?: string
   filePath?: string
   fake?: ReturnType<typeof fakeFileReview>
+  /** The Git status of the file. The default is a file without an uncommitted change. */
+  status?: () => GitFileStatusEntry | null | undefined
   /** The owner of the viewer goes back to the default base. */
   dropGoneBase?: boolean
 }) {
@@ -126,6 +129,9 @@ async function renderViewer(init: {
         ? {}
         : { fileDiffBase: diffBase()! })}
       baseRef={baseRef()}
+      gitFileStatus={init.status
+        ? init.status()
+        : null}
       review={init.fake?.review}
       onFileViewModeChange={setMode}
       onFileDiffBaseChange={setDiffBase}
@@ -232,6 +238,22 @@ describe('the base of a branch', () => {
     expect(refsRead()).toEqual([GitFileRef.HEAD])
     expect(screen.queryByTestId('review-comments-bar')).toBeNull()
     expect(screen.queryByTestId('review-mark-viewed')).toBeNull()
+  })
+
+  it('compares with HEAD until the Git status is known, and with the merge base only for a committed file', async () => {
+    const [status, setStatus] = createSignal<GitFileStatusEntry | null>()
+    const viewer = await renderViewer({ mode: 'unified-diff', fake: fakeFileReview(), status })
+    expect(refsRead()).toEqual([GitFileRef.HEAD])
+    setStatus(create(GitFileStatusEntrySchema, { path: 'notes.txt', unstagedStatus: GitFileStatusCode.MODIFIED }))
+    await shown()
+    expect(refsRead()).toEqual([GitFileRef.HEAD])
+    expect(viewer.text()).toContain('head')
+
+    // Somebody commits the change.
+    setStatus(null)
+    await shown()
+    expect(refsRead()).toEqual([GitFileRef.HEAD, GitFileRef.MERGE_BASE])
+    expect(viewer.text()).toContain('base')
   })
 
   it('checks both committed versions with one request for a stated base, and one by one for the default base', async () => {

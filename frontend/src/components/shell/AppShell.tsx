@@ -874,6 +874,8 @@ export const AppShell: Component = () => {
     // further down, and a reveal arrives from an event, after they do.
     revealTab,
     revealWorkspace: handleSelectWorkspace,
+    loadArchivedWorkspace: archivedWorkspaces.loadWorkspace,
+    loadArchivedWorkspaceOfTab: archivedWorkspaces.loadWorkspaceOfTab,
   })
 
   // Streaming connection management (FULL content for visible tabs and active Quake panels)
@@ -2207,6 +2209,8 @@ export const AppShell: Component = () => {
         titleOf: keyring.titleOf,
         activeWorkspaceId: workspace.activeWorkspaceId() ?? null,
         tabsOf: id => tabView.forWorkspace(id),
+        pinsOf: pins.forWorkspace,
+        workerInfoFn: workerSection.workerInfoFn,
         repoGitStore,
       }, {
         // The user can answer the prompt elsewhere while the palette is open.
@@ -2360,6 +2364,10 @@ export const AppShell: Component = () => {
     }
     const authorize = async (link: ArtifactLink) => {
       const address = artifactLinkAddress(link)
+      // The Hub does not send an archived workspace to the app. Without this load, the link
+      // looks like one to a deleted workspace.
+      if (untrack(() => isWorkspaceArchived(link.workspaceId)))
+        await archivedWorkspaces.loadWorkspace(link.workspaceId)
       if (!untrack(() => ownsDestination(link)))
         return false
       // A tab-sourced link may reach an archived workspace before its private

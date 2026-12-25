@@ -935,16 +935,24 @@ func runGitReviewCommentDelete(inv *cli.Invocation) (any, error) {
 		}
 		for _, handle := range handles {
 			comment, err := findReviewComment(comments, handle)
+			if err == nil {
+				if slices.Contains(result.Deleted, comment.GetId()) {
+					continue
+				}
+				// Each comment has its own call: the Worker refuses a whole call when another device
+				// sends one of its comments.
+				err = r.deleteComments("", comment.GetId())
+			}
+			if errors.Is(err, errReviewByAgent) {
+				return err // The Worker refuses every other comment for the same reason.
+			}
 			if err != nil {
 				failures = append(failures, err)
-			} else if !slices.Contains(result.Deleted, comment.GetId()) {
-				result.Deleted = append(result.Deleted, comment.GetId())
+				continue
 			}
+			result.Deleted = append(result.Deleted, comment.GetId())
 		}
-		if len(result.Deleted) == 0 {
-			return nil
-		}
-		return r.deleteComments("", result.Deleted...)
+		return nil
 	})
 	if err != nil {
 		return nil, err

@@ -51,7 +51,7 @@ export const NO_BRANCH_LABEL = '(no branch)'
 /** How much of the random name of a scratch folder tells it apart from another one. */
 const SCRATCH_NAME_LENGTH = 6
 
-export function branchText(branchName: string | null): string {
+function branchText(branchName: string | null): string {
   return branchName?.trim() || NO_BRANCH_LABEL
 }
 
@@ -339,6 +339,24 @@ export function mergedPlace(tree: TabTree): MergeablePlace | undefined {
   return only.kind === 'checkout' || only.kind === 'directory' || only.kind === 'scratch'
     ? only
     : undefined
+}
+
+/**
+ * What a workspace shows beside its title: the branch, the folder, or "Scratch". Undefined when
+ * the workspace has no single place, and when the title says the same.
+ */
+export function workspacePlaceText(tree: TabTree, title: string): string | undefined {
+  const place = mergedPlace(tree)
+  if (!place)
+    return undefined
+  const text = place.kind === 'checkout'
+    ? branchText(place.branchName)
+    : place.kind === 'scratch'
+      ? 'Scratch'
+      : place.displayLabel
+  return text === title
+    ? undefined
+    : text
 }
 
 /**

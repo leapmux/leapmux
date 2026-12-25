@@ -22,8 +22,10 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/seal"
 	"github.com/leapmux/leapmux/internal/seal/sealtest"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -64,6 +66,10 @@ type hubChannelHarness struct {
 	ctx              context.Context
 	opens            atomic.Int32
 	relayFromWorkerA atomic.Bool
+	// granted is the grant of the credential. The hub and the worker refuse every call that it does
+	// not reach, as the real ones do. startHubChannelHarness sets the grant of the control CLI,
+	// which limits nothing.
+	granted authscope.ScopeSet
 
 	mu sync.Mutex
 	// relays maps a channel id to the socket that carries its frames. The hub
@@ -133,13 +139,13 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	key, keys := sharedHarnessCompositeKeypair(t)
 
 	h := &hubChannelHarness{
-		hub: hub, key: key, keys: keys, dispatcher: harnessDispatcher(disp), ctx: t.Context(),
+		hub: hub, key: key, keys: keys, dispatcher: harnessDispatcher(disp), ctx: t.Context(), granted: authscope.UnscopedGrant(),
 		relays: map[string]*websocket.Conn{}, workers: map[string]*channel.Manager{}, channels: map[string]*channel.Manager{},
 	}
 	h.dispatcher.Handle(leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, channel.Registration{}, h.refuseTunnelDial)
 	t.Cleanup(h.closeWorkers)
 
-	connectServer := connect.NewServer()
+	connectServer := connect.NewServer(h.refuseUngranted)
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterLayoutServiceHandler(connectServer, h)
@@ -211,13 +217,73 @@ func harnessDispatcher(disp controlipc.LocalDispatcher) *channel.Dispatcher {
 			_ = w.SendResponse(channelwire.NewPayloadResponse(nil))
 		})
 	for _, procedure := range harnessWorkerProcedures {
-		dispatcher.Handle(procedure, channel.Registration{}, disp.DispatchWith)
+		dispatcher.Handle(procedure, channel.Registration{}, granted(procedure, disp.DispatchWith))
 	}
 	// A close waits for its outcome on the Worker's private events, so the
 	// harness forwards that stream too. Without it, a close under the harness
 	// could not subscribe, and would resubscribe until its client wait passed.
 	dispatcher.Handle(leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, channel.Registration{Streaming: true}, disp.DispatchWith)
 	return dispatcher
+}
+
+// scopeOf returns the scope that the protocol declares for procedure.
+func scopeOf(procedure string) leapmuxv1.Scope {
+	method, _ := rpcaccess.Lookup(procedure)
+	return method.Access.GetScope()
+}
+
+// granted refuses a call that the grant of its caller does not reach, as the registrar of the worker
+// does.
+func granted(procedure string, handle channel.HandlerFunc) channel.HandlerFunc {
+	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		if scope := scopeOf(procedure); !caller.Allows(scope) {
+			_ = w.SendError(int32(codes.PermissionDenied), authscope.NotGrantedDenial(scope))
+			return
+		}
+		handle(ctx, caller, req, w)
+	}
+}
+
+// refuseUngranted is granted for the hub.
+func (h *hubChannelHarness) refuseUngranted(next connect.ServerFunc) connect.ServerFunc {
+	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+		if scope := scopeOf(spec.Procedure); !h.granted.IsUnscoped() && !h.granted.Allows(scope) {
+			return connect.NewError(connect.CodePermissionDenied, authscope.NotGrantedDenial(scope))
+		}
+		return next(ctx, spec, stream)
+	}
+}
+
+// holdAccountKey makes the worker answer for the titles as a real one that holds the key of sealtest.
+func (h *hubChannelHarness) holdAccountKey() {
+	keys := []*leapmuxv1.AccountMetadataKey{sealtest.Key()}
+	handle := func(procedure string, answer func(caller channel.Caller, payload []byte) (proto.Message, error)) {
+		h.dispatcher.Handle(procedure, channel.Registration{}, granted(procedure, func(_ context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+			reply, err := answer(caller, req.GetPayload())
+			if err != nil {
+				_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+				return
+			}
+			writeProtoResponse(w, reply)
+		}))
+	}
+	handle(leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure, func(channel.Caller, []byte) (proto.Message, error) {
+		return &leapmuxv1.GetAccountKeyringResponse{Keyring: &leapmuxv1.AccountMetadataKeyring{Keys: keys}}, nil
+	})
+	handle(leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure, func(caller channel.Caller, payload []byte) (proto.Message, error) {
+		var in leapmuxv1.OpenWorkspaceMetaRequest
+		if err := proto.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		reply := &leapmuxv1.OpenWorkspaceMetaResponse{}
+		for _, sealed := range in.GetWorkspaces() {
+			reply.Workspaces = append(reply.Workspaces, &leapmuxv1.OpenedWorkspaceMeta{
+				WorkspaceId: sealed.GetWorkspaceId(),
+				Meta:        seal.OpenWorkspaceMetaWithAny(keys, caller.UserID.String(), sealed.GetWorkspaceId(), sealed.GetSealedMeta()),
+			})
+		}
+		return reply, nil
+	})
 }
 
 // channelOpens returns how many channels the hub opened, each of which is one
@@ -376,7 +442,7 @@ func (h *hubChannelHarness) OpenChannel(_ context.Context, req *leapmuxv1.OpenCh
 		HandshakePayload: req.GetHandshakePayload(),
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		RelayWorkerId:    relayWorkerID,
-		GrantedScopes:    []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_ALL},
+		GrantedScopes:    authscope.ScopesToWire(h.granted),
 	})
 	if reason := opened.GetError(); reason != "" {
 		return nil, connect.NewError(connect.CodeInternal, reason)

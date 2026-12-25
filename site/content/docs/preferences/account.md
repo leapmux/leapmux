@@ -104,7 +104,7 @@ The Recovery Key opens only the titles. It is not a password, so nobody can sign
 
 **Download Recovery Key** is off until your account has a workspace. It is also off on a device that does not have the current title key.
 
-After you remove a Worker, one of your devices creates a new title key, so that the removed Worker cannot read new titles. The browser with which you downloaded the Recovery Key then shows a notice above the buttons. Download the Recovery Key again, and delete the old file.
+When you remove a Worker and another Worker remains, one of your devices creates a [new title key](/docs/self-hosting/managing-workers/#remove-a-worker), so that the removed Worker cannot read new titles. The browser with which you downloaded the Recovery Key then shows a notice above the buttons. Download the Recovery Key again, and delete the old file.
 
 ### A device cannot read the titles
 

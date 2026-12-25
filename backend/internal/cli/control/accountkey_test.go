@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -32,7 +34,10 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
-const advanceProcedure = leapmuxv1connect.AccountKeyServiceAdvanceAccountKeyEpochProcedure
+const (
+	advanceProcedure = leapmuxv1connect.AccountKeyServiceAdvanceAccountKeyEpochProcedure
+	headProcedure    = leapmuxv1connect.AccountKeyServiceGetAccountKeyHeadProcedure
+)
 
 // accountKeyEnv is one computer that is signed in to a Hub.
 type accountKeyEnv struct {
@@ -41,9 +46,15 @@ type accountKeyEnv struct {
 	keys   *AccountKeys
 
 	mu sync.Mutex
-	// held is the keyring that each Worker returns. asked counts the questions.
+	// held is the keyring of each Worker. asked counts the questions for it.
 	held  map[string][]*leapmuxv1.AccountMetadataKey
 	asked map[string]int
+	// denied holds the procedures that each Worker refuses, because the credential lacks the scope.
+	denied map[string][]string
+	// opened holds the IDs of the workspaces whose titles each Worker had to open.
+	opened map[string][]string
+	// hangs makes a Worker answer nothing, and gets the reason why the command gave up on it.
+	hangs map[string]chan error
 	// arrives runs before each answer. It can give a Worker a key that is still on its way.
 	arrives func(workerID string)
 }
@@ -51,7 +62,10 @@ type accountKeyEnv struct {
 func newAccountKeyEnv(t *testing.T) *accountKeyEnv {
 	t.Helper()
 	controltest.IsolateLocalDataRoot(t)
-	e := &accountKeyEnv{hub: controltest.NewAccountHub(t), held: map[string][]*leapmuxv1.AccountMetadataKey{}, asked: map[string]int{}}
+	e := &accountKeyEnv{
+		hub: controltest.NewAccountHub(t), held: map[string][]*leapmuxv1.AccountMetadataKey{}, asked: map[string]int{},
+		denied: map[string][]string{}, opened: map[string][]string{}, hangs: map[string]chan error{},
+	}
 	e.userID = e.hub.AddUser(t, "alice")
 	e.keys = e.nextCommand(t, e.userID)
 	return e
@@ -66,20 +80,72 @@ func (e *accountKeyEnv) nextCommand(t *testing.T, userID string) *AccountKeys {
 	require.NoError(t, err)
 	keys := client.AccountKeys()
 	keys.askAgain = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
-	keys.askWorker = func(_ context.Context, workerID string) (*leapmuxv1.GetAccountKeyringResponse, error) {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		e.asked[workerID]++
+	keys.openWorker = func(_ context.Context, workerID string) (workerChannel, error) {
+		return &fakeWorker{env: e, id: workerID, userID: userID}, nil
+	}
+	return keys
+}
+
+// fakeWorker is an open channel to a Worker of the environment.
+type fakeWorker struct {
+	env        *accountKeyEnv
+	id, userID string
+}
+
+func (w *fakeWorker) UserID() string { return w.userID }
+
+func (w *fakeWorker) Close() {}
+
+func (w *fakeWorker) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
+	if gaveUp := w.env.hangs[w.id]; gaveUp != nil {
+		<-ctx.Done()
+		gaveUp <- ctx.Err()
+		return nil, ctx.Err()
+	}
+	reply, err := w.answer(method, payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err := proto.Marshal(reply)
+	return channelwire.NewPayloadResponse(body), err
+}
+
+func (w *fakeWorker) answer(method string, payload []byte) (proto.Message, error) {
+	e := w.env
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if method == leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure {
+		e.asked[w.id]++
+	}
+	if slices.Contains(e.denied[w.id], method) {
+		return nil, &channelwire.RPCError{Code: int32(connect.CodePermissionDenied), Message: "this app was not granted the permission"}
+	}
+	switch method {
+	case leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure:
 		if e.arrives != nil {
-			e.arrives(workerID)
+			e.arrives(w.id)
 		}
-		held, ok := e.held[workerID]
+		held, ok := e.held[w.id]
 		if !ok {
 			return nil, errors.New("the Worker does not answer")
 		}
 		return &leapmuxv1.GetAccountKeyringResponse{Keyring: &leapmuxv1.AccountMetadataKeyring{Keys: held}}, nil
+	case leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure:
+		var in leapmuxv1.OpenWorkspaceMetaRequest
+		if err := proto.Unmarshal(payload, &in); err != nil {
+			return nil, err
+		}
+		reply := &leapmuxv1.OpenWorkspaceMetaResponse{}
+		for _, sealed := range in.GetWorkspaces() {
+			e.opened[w.id] = append(e.opened[w.id], sealed.GetWorkspaceId())
+			reply.Workspaces = append(reply.Workspaces, &leapmuxv1.OpenedWorkspaceMeta{
+				WorkspaceId: sealed.GetWorkspaceId(), Meta: seal.OpenWorkspaceMetaWithAny(e.held[w.id], w.userID, sealed.GetWorkspaceId(), sealed.GetSealedMeta()),
+			})
+		}
+		return reply, nil
+	default:
+		return nil, errors.New("unexpected call: " + method)
 	}
-	return keys
 }
 
 func (e *accountKeyEnv) addWorker(t *testing.T, online bool, held ...*leapmuxv1.AccountMetadataKey) (string, *noise.CompositeKeypair) {
@@ -133,7 +199,9 @@ func (e *accountKeyEnv) keyringOf(t *testing.T, workerID string, pair *noise.Com
 
 func (e *accountKeyEnv) stored(t *testing.T, keys *AccountKeys) []string {
 	t.Helper()
-	stored, err := keys.load(t.Context())
+	path, err := keys.path(t.Context())
+	require.NoError(t, err)
+	stored, err := readAccountKeys(path)
 	require.NoError(t, err)
 	return fingerprints(stored...)
 }
@@ -170,7 +238,7 @@ func TestAccountKeys_AStoredKeyAsksNoWorker(t *testing.T) {
 	key := newKey(t, 1)
 	e.advance(t, key, false)
 	workerID, _ := e.addWorker(t, true, key)
-	_, _, err := e.keys.add(t.Context(), key)
+	err := e.keys.add(t.Context(), key)
 	require.NoError(t, err)
 
 	got, err := e.nextCommand(t, e.userID).EnsureKeyring(t.Context())
@@ -268,7 +336,7 @@ func TestAccountKeys_AnotherKeyOfTheSameEpochDoesNotCount(t *testing.T) {
 	e := newAccountKeyEnv(t)
 	lost, current := newKey(t, 1), newKey(t, 1)
 	e.advance(t, current, false)
-	_, _, err := e.keys.add(t.Context(), lost)
+	err := e.keys.add(t.Context(), lost)
 	require.NoError(t, err)
 	e.addWorker(t, true, current)
 
@@ -312,6 +380,7 @@ func TestAccountKeys_AnOlderKeyOpensOnlyTheOldTitles(t *testing.T) {
 	_, err = command.SealTitle(t.Context(), "ws-old", "Renamed")
 	requireImportHint(t, err)
 	assert.Equal(t, 2, e.asked[workerID], "one command asks a Worker once for an epoch")
+	assert.Empty(t, e.opened, "a credential that can read the keyring opens the titles itself")
 }
 
 // One command looks two titles up at the same time, and both need the key that a Worker returns.
@@ -322,11 +391,11 @@ func TestAccountKeys_TwoLookupsOfOneCommandShareTheAnswerOfTheWorker(t *testing.
 	workerID, _ := e.addWorker(t, true, key)
 	command := e.nextCommand(t, e.userID)
 	asking, answer := make(chan struct{}), make(chan struct{})
-	ask := command.askWorker
-	command.askWorker = func(ctx context.Context, id string) (*leapmuxv1.GetAccountKeyringResponse, error) {
+	open := command.openWorker
+	command.openWorker = func(ctx context.Context, id string) (workerChannel, error) {
 		close(asking)
 		<-answer
-		return ask(ctx, id)
+		return open(ctx, id)
 	}
 	lookup := func(id string) <-chan map[string]string {
 		found := make(chan map[string]string, 1)
@@ -402,10 +471,9 @@ func TestAccountKeys_AHubThatHangsBlocksNoOtherCommand(t *testing.T) {
 	testutil.Receive(t, arrived, "the call that hangs")
 
 	other := newKey(t, 1)
-	stored, changed, err := e.nextCommand(t, e.userID).add(ctx, other)
-	require.NoError(t, err)
-	assert.True(t, changed)
-	assert.Len(t, stored, 2)
+	next := e.nextCommand(t, e.userID)
+	require.NoError(t, next.add(ctx, other))
+	assert.Len(t, e.stored(t, next), 2)
 	close(release)
 	require.Error(t, testutil.Receive(t, done, "the end of the first command"))
 }
@@ -420,7 +488,7 @@ func TestAccountKeys_TwoCommandsLoseNoKeyOfEachOther(t *testing.T) {
 		want[i] = seal.KeyFingerprint(key)
 		command := e.nextCommand(t, e.userID)
 		group.Go(func() {
-			_, _, err := command.add(context.Background(), key)
+			err := command.add(context.Background(), key)
 			assert.NoError(t, err)
 		})
 	}
@@ -445,7 +513,7 @@ func TestAccountKeys_AChangedWorkerKeyGetsNoEnvelope(t *testing.T) {
 	// The account has a key now. The command still works, and the changed Worker gets no key.
 	key := newKey(t, 1)
 	e.advance(t, key, false)
-	_, _, err = e.keys.add(t.Context(), key)
+	err = e.keys.add(t.Context(), key)
 	require.NoError(t, err)
 	_, err = e.keys.EnsureKeyring(t.Context())
 	require.NoError(t, err)
@@ -457,7 +525,7 @@ func TestAccountKeys_AWorkerWithoutTheKeyGetsItFromTheNextCommand(t *testing.T) 
 	key, err := e.keys.EnsureKeyring(t.Context())
 	require.NoError(t, err)
 	above := newKey(t, 2)
-	_, _, err = e.keys.add(t.Context(), above)
+	err = e.keys.add(t.Context(), above)
 	require.NoError(t, err)
 	workerID, pair := e.addWorker(t, true)
 
@@ -477,7 +545,7 @@ func TestAccountKeys_AnImportPassesTheOlderKeysOnToEveryWorker(t *testing.T) {
 	first, second := newKey(t, 1), newKey(t, 2)
 	e.advance(t, first, false)
 	e.advance(t, second, true)
-	_, _, err := e.keys.add(t.Context(), second)
+	err := e.keys.add(t.Context(), second)
 	require.NoError(t, err)
 	online, onlinePair := e.addWorker(t, true)
 	offline, offlinePair := e.addWorker(t, false)
@@ -505,7 +573,7 @@ func TestAccountKeys_AnImportThatNoWorkerGotCanRunAgain(t *testing.T) {
 	first, second := newKey(t, 1), newKey(t, 2)
 	e.advance(t, first, false)
 	e.advance(t, second, true)
-	_, _, err := e.keys.add(t.Context(), second)
+	err := e.keys.add(t.Context(), second)
 	require.NoError(t, err)
 	worker, pair := e.addWorker(t, true)
 	_, err = e.keys.EnsureKeyring(t.Context())
@@ -548,7 +616,7 @@ func TestAccountKeys_RecoveryKeyExport(t *testing.T) {
 
 	key, err := e.keys.EnsureKeyring(t.Context())
 	require.NoError(t, err)
-	_, _, err = e.keys.add(t.Context(), newKey(t, 2))
+	err = e.keys.add(t.Context(), newKey(t, 2))
 	require.NoError(t, err)
 	text, err := e.keys.ExportRecoveryKey(t.Context())
 	require.NoError(t, err)
@@ -587,10 +655,10 @@ func TestAccountKeys_ADamagedFileFailsWithoutItsContent(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	for _, content := range []string{`{"keys":[{"epoch":1,"material":"c2VjcmV0"}]}`, `{"keys":[{"epoch":"c2VjcmV0"`, ""} {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		_, err := e.keys.load(t.Context())
+		_, err := e.keys.known(t.Context())
 		require.ErrorContains(t, err, "damaged")
 		assert.NotContains(t, err.Error(), "c2VjcmV0")
-		_, _, err = e.keys.add(t.Context(), newKey(t, 1))
+		err = e.keys.add(t.Context(), newKey(t, 1))
 		require.ErrorContains(t, err, "damaged")
 		after, readErr := os.ReadFile(path)
 		require.NoError(t, readErr)
@@ -613,7 +681,7 @@ func TestAccountKeys_StartOverCreatesTheNextEpochForEveryWorker(t *testing.T) {
 	oldest, lost := newKey(t, 1), newKey(t, 2)
 	e.advance(t, oldest, false)
 	e.advance(t, lost, true)
-	_, _, err := e.keys.add(t.Context(), oldest)
+	err := e.keys.add(t.Context(), oldest)
 	require.NoError(t, err)
 	online, onlinePair := e.addWorker(t, true, oldest)
 	offline, offlinePair := e.addWorker(t, false)
@@ -708,6 +776,14 @@ func (e *accountKeyEnv) envelopes(t *testing.T, workerID string) int {
 	rows, err := e.hub.Store.AccountKeys().ListEnvelopes(t.Context(), userid.MustNew(e.userID), workerID)
 	require.NoError(t, err)
 	return len(rows)
+}
+
+// deregister removes a Worker without a replacement of the title key, as a device without the key does.
+func (e *accountKeyEnv) deregister(t *testing.T, workerID string) {
+	t.Helper()
+	rows, err := e.hub.Store.Workers().Deregister(t.Context(), store.DeregisterWorkerParams{ID: workerID, RegisteredBy: userid.MustNew(e.userID)})
+	assert.NoError(t, err)
+	assert.EqualValues(t, 1, rows)
 }
 
 func TestRemoveWorker_ReplacesTheKeyThatTheWorkerKnows(t *testing.T) {
@@ -946,6 +1022,50 @@ func TestRemoveWorker_ALostAnswerThatTheHubCommittedCounts(t *testing.T) {
 	assert.Contains(t, e.stored(t, e.keys), e.head(t).GetKeyFingerprint())
 }
 
+// After the Hub accepted the new key, the removed Worker does not know the current key. No later
+// failure of the command changes that.
+func TestRemoveWorker_NoFailureAfterTheReplacementCounts(t *testing.T) {
+	unavailable := func(w http.ResponseWriter, _ *http.Request, _ http.Handler) {
+		http.Error(w, "no answer", http.StatusServiceUnavailable)
+	}
+	for name, tc := range map[string]struct {
+		// after runs when the Hub has the new key. other is a second Worker that goes away then.
+		after         func(t *testing.T, e *accountKeyEnv, other string)
+		wantRotation  bool
+		keepNoWorkers bool
+	}{
+		"the Hub does not return the head": {after: func(_ *testing.T, e *accountKeyEnv, _ string) {
+			e.hub.Intercept(headProcedure, unavailable)
+		}},
+		"the replacement for a second removal fails": {after: func(t *testing.T, e *accountKeyEnv, other string) {
+			e.deregister(t, other)
+			e.hub.Intercept(advanceProcedure, unavailable)
+		}, wantRotation: true},
+		"a second removal leaves no Worker": {after: func(t *testing.T, e *accountKeyEnv, other string) {
+			e.deregister(t, other)
+		}, wantRotation: true, keepNoWorkers: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, gone, kept, _ := removalEnv(t)
+			other, _ := e.addWorker(t, false)
+			if tc.keepNoWorkers {
+				e.deregister(t, kept)
+			}
+			e.hub.Intercept(advanceProcedure, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				next.ServeHTTP(w, r)
+				tc.after(t, e, other)
+			})
+			result, err := e.keys.client.RemoveWorker(t.Context(), gone)
+			require.NoError(t, err)
+			assert.Equal(t, TitleKeyResult{}, result)
+			row, err := e.hub.Store.AccountKeys().GetHead(t.Context(), userid.MustNew(e.userID))
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, row.CurrentEpoch)
+			assert.Equal(t, tc.wantRotation, row.RotationRequired, "the next client replaces the key for the second removal")
+		})
+	}
+}
+
 func TestAccountKeys_AnImportReplacesAKeyThatARemovedWorkerKnows(t *testing.T) {
 	e := newAccountKeyEnv(t)
 	key := newKey(t, 1)
@@ -986,6 +1106,81 @@ func TestLocalSshManager_RemoveReplacesTheTitleKey(t *testing.T) {
 	assert.Empty(t, left)
 }
 
+// refuseWrites makes each write of the key file fail until the returned function runs.
+func (e *accountKeyEnv) refuseWrites(t *testing.T) (allow func()) {
+	t.Helper()
+	path, err := e.keys.path(t.Context())
+	require.NoError(t, err)
+	// A directory in the place of the lock file makes each write fail on every platform.
+	if err := os.Remove(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.MkdirAll(path+".lock", 0o700))
+	return func() { assert.NoError(t, os.Remove(path+".lock")) }
+}
+
+// unstorableEnv is an account whose current key only the Worker holder has. This computer has the
+// older key, and it cannot store another one.
+func unstorableEnv(t *testing.T) (e *accountKeyEnv, keys []*leapmuxv1.AccountMetadataKey, holder string, allow func()) {
+	t.Helper()
+	e = newAccountKeyEnv(t)
+	first, second := newKey(t, 1), newKey(t, 2)
+	e.advance(t, first, false)
+	e.advance(t, second, true)
+	err := e.keys.add(t.Context(), first)
+	require.NoError(t, err)
+	holder, _ = e.addWorker(t, true, first, second)
+	return e, []*leapmuxv1.AccountMetadataKey{first, second}, holder, e.refuseWrites(t)
+}
+
+// The Hub then lists the Worker as one with the key, so no other client seals to it again.
+func TestAccountKeys_AWorkerAlsoGetsAKeyThatThisComputerCannotStore(t *testing.T) {
+	e, keys, _, _ := unstorableEnv(t)
+	offline, pair := e.addWorker(t, false)
+	_, err := e.keys.SealTitle(t.Context(), "ws-1", "Title")
+	require.NoError(t, err)
+	assert.Equal(t, fingerprints(keys...), e.keyringOf(t, offline, pair))
+	assert.Equal(t, fingerprints(keys[0]), e.stored(t, e.keys))
+}
+
+func TestAccountKeys_ARecoveryKeyHoldsAKeyThatThisComputerCannotStore(t *testing.T) {
+	e, keys, _, _ := unstorableEnv(t)
+	text, err := e.keys.ExportRecoveryKey(t.Context())
+	require.NoError(t, err)
+	keyring, err := seal.ParseRecoveryKey(text)
+	require.NoError(t, err)
+	assert.Equal(t, fingerprints(keys...), fingerprints(keyring.GetKeys()...))
+}
+
+// The Hub deletes the older envelopes of a Worker when it gets a new one, so the new one must hold
+// every key. Here the first write fails and the second one succeeds.
+func TestRemoveWorker_TheNewKeyringHoldsAKeyThatAnEarlierWriteCouldNotStore(t *testing.T) {
+	e, keys, holder, allow := unstorableEnv(t)
+	kept, keptPair := e.addWorker(t, false)
+	defer e.hub.Intercept(leapmuxv1connect.WorkerManagementServiceDeregisterWorkerProcedure, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		allow()
+		next.ServeHTTP(w, r)
+	})()
+	result, err := e.keys.client.RemoveWorker(t.Context(), holder)
+	require.NoError(t, err)
+	require.Equal(t, TitleKeyResult{}, result)
+	want := append(fingerprints(keys...), e.head(t).GetKeyFingerprint())
+	assert.Equal(t, want, e.keyringOf(t, kept, keptPair))
+	assert.Equal(t, want, e.stored(t, e.keys), "the next command also needs the older keys")
+}
+
+func TestAccountKeys_AKeyringWithoutTheCurrentKeyGoesToNoWorker(t *testing.T) {
+	e := newAccountKeyEnv(t)
+	first := newKey(t, 1)
+	e.advance(t, first, false)
+	e.advance(t, newKey(t, 2), true)
+	err := e.keys.add(t.Context(), first)
+	require.NoError(t, err)
+	worker, _ := e.addWorker(t, false)
+	require.ErrorIs(t, e.keys.giveKeys(t.Context(), e.head(t), []string{worker}), errKeyNotHere)
+	assert.Zero(t, e.envelopes(t, worker))
+}
+
 func TestAccountKeys_AComputerThatCannotStoreTheKeyStillShowsTheTitles(t *testing.T) {
 	e := newAccountKeyEnv(t)
 	key := newKey(t, 1)
@@ -993,8 +1188,7 @@ func TestAccountKeys_AComputerThatCannotStoreTheKeyStillShowsTheTitles(t *testin
 	holder, _ := e.addWorker(t, true, key)
 	path, err := e.keys.path(t.Context())
 	require.NoError(t, err)
-	// A directory in the place of the lock file makes each write fail on every platform.
-	require.NoError(t, os.MkdirAll(path+".lock", 0o700))
+	e.refuseWrites(t)
 
 	workspaces := []*leapmuxv1.Workspace{sealedWorkspace(t, key, e.userID, "ws-1", "Alpha")}
 	for range 2 {
@@ -1004,6 +1198,123 @@ func TestAccountKeys_AComputerThatCannotStoreTheKeyStillShowsTheTitles(t *testin
 	}
 	assert.Equal(t, 1, e.asked[holder], "the command keeps the key for itself")
 	assert.NoFileExists(t, path)
+}
+
+const (
+	keyringProcedure    = leapmuxv1connect.WorkerPrivateServiceGetAccountKeyringProcedure
+	openTitlesProcedure = leapmuxv1connect.WorkerPrivateServiceOpenWorkspaceMetaProcedure
+)
+
+// requireNoKeyFile checks that the command left nothing where the key file of the account belongs.
+func (e *accountKeyEnv) requireNoKeyFile(t *testing.T) {
+	t.Helper()
+	path, err := e.keys.path(t.Context())
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Dir(path))
+}
+
+// A credential without account:write cannot read a keyring, but a Worker opens the titles for it.
+func TestAccountKeys_WithoutTheScopeForTheKeyAWorkerOpensTheTitles(t *testing.T) {
+	e := newAccountKeyEnv(t)
+	key, lost := newKey(t, 1), newKey(t, 1)
+	e.advance(t, key, false)
+	refusing, _ := e.addWorker(t, true, key)
+	willing, _ := e.addWorker(t, true, key)
+	offline, _ := e.addWorker(t, false)
+	e.denied[refusing] = []string{keyringProcedure, openTitlesProcedure}
+	e.denied[willing] = []string{keyringProcedure}
+
+	workspaces := []*leapmuxv1.Workspace{
+		sealedWorkspace(t, key, e.userID, "ws-1", "Alpha"), sealedWorkspace(t, lost, e.userID, "ws-lost", "Lost"),
+		{Id: "ws-damaged", CreatedBy: e.userID, SealedMeta: []byte("no envelope")},
+	}
+	// The Hub states the owner of a workspace, and it can lie. The Worker opens only what its own user sealed.
+	foreign := sealedWorkspace(t, key, "another-owner", "ws-foreign", "Foreign")
+	foreign.CreatedBy = e.userID
+	// The seal binds the ID, so the Hub cannot show the title of one workspace for another one.
+	swapped := &leapmuxv1.Workspace{Id: "ws-swapped", CreatedBy: e.userID, SealedMeta: workspaces[0].GetSealedMeta()}
+	workspaces = append(workspaces, foreign, swapped)
+	for range 2 {
+		titles, err := e.keys.OpenTitles(t.Context(), workspaces)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"ws-1": "Alpha"}, titles)
+	}
+	assert.Equal(t, map[string]int{refusing: 1, willing: 1}, e.asked, "one command asks a Worker once for a title")
+	assert.Equal(t, map[string][]string{willing: {"ws-1", "ws-lost", "ws-foreign", "ws-swapped"}}, e.opened)
+	assert.Zero(t, e.asked[offline])
+
+	// Another title of the same epoch, as `leapmux events` gets it after a rename.
+	titles, err := e.keys.OpenTitles(t.Context(), []*leapmuxv1.Workspace{sealedWorkspace(t, key, e.userID, "ws-1", "Beta"), workspaces[1]})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"ws-1": "Beta"}, titles)
+	assert.Equal(t, "ws-1", e.opened[willing][4], "the command asks only for the new title")
+	assert.Len(t, e.opened[willing], 5)
+
+	_, err = e.keys.SealTitle(t.Context(), "ws-1", "Gamma")
+	requireImportHint(t, err)
+	e.requireNoKeyFile(t)
+}
+
+func TestAccountKeys_AWorkerThatHangsDoesNotDelayATitleThatAnotherOneOpens(t *testing.T) {
+	e := newAccountKeyEnv(t)
+	key := newKey(t, 1)
+	e.advance(t, key, false)
+	hanging, _ := e.addWorker(t, true)
+	willing, _ := e.addWorker(t, true, key)
+	e.denied[willing] = []string{keyringProcedure}
+	gaveUp := make(chan error, 1)
+	e.hangs[hanging] = gaveUp
+	titles, err := e.keys.OpenTitles(t.Context(), []*leapmuxv1.Workspace{sealedWorkspace(t, key, e.userID, "ws-1", "Alpha")})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"ws-1": "Alpha"}, titles)
+	assert.ErrorIs(t, <-gaveUp, context.Canceled, "the command gives up before the time limit of the Worker")
+}
+
+// Each Worker holds one key of the account, so no Worker alone opens both titles.
+func TestAccountKeys_TheWorkersOpenTheTitlesTogether(t *testing.T) {
+	for name, denied := range map[string][]bool{"both refuse their keys": {true, true}, "one refuses its keys": {true, false}} {
+		t.Run(name, func(t *testing.T) {
+			e := newAccountKeyEnv(t)
+			keys := []*leapmuxv1.AccountMetadataKey{newKey(t, 1), newKey(t, 2)}
+			e.advance(t, keys[0], false)
+			e.advance(t, keys[1], true)
+			for i, key := range keys {
+				worker, _ := e.addWorker(t, true, key)
+				if denied[i] {
+					e.denied[worker] = []string{keyringProcedure}
+				}
+			}
+			titles, err := e.keys.OpenTitles(t.Context(), []*leapmuxv1.Workspace{
+				sealedWorkspace(t, keys[0], e.userID, "ws-1", "Old"), sealedWorkspace(t, keys[1], e.userID, "ws-2", "New"),
+			})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"ws-1": "Old", "ws-2": "New"}, titles)
+		})
+	}
+}
+
+// A Worker answers with the keys and the titles of the user of the channel. The Hub opens the
+// channel, so the command checks that this is the signed-in user.
+func TestAccountKeys_AnAnswerForAnotherUserDoesNotCount(t *testing.T) {
+	for name, denied := range map[string][]string{"titles": {keyringProcedure}, "keys": nil} {
+		t.Run(name, func(t *testing.T) {
+			e := newAccountKeyEnv(t)
+			key := newKey(t, 1)
+			e.advance(t, key, false)
+			worker, _ := e.addWorker(t, true, key)
+			e.denied[worker] = denied
+			e.keys.openWorker = func(_ context.Context, workerID string) (workerChannel, error) {
+				return &fakeWorker{env: e, id: workerID, userID: "another-user"}, nil
+			}
+			workspace := sealedWorkspace(t, key, "another-user", "ws-1", "Theirs")
+			workspace.CreatedBy = e.userID
+			titles, err := e.keys.OpenTitles(t.Context(), []*leapmuxv1.Workspace{workspace})
+			require.NoError(t, err)
+			assert.Empty(t, titles)
+			assert.Empty(t, e.asked)
+			e.requireNoKeyFile(t)
+		})
+	}
 }
 
 func TestAccountKeys_TheFirstKeyReachesTheWorkersOfEachPage(t *testing.T) {

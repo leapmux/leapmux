@@ -906,6 +906,48 @@ describe('DropdownMenu opening position', () => {
       frame(0)
     expect(popover.style.top).not.toBe(firstPass)
   })
+
+  // The chevron of a split button opens the menu, and the menu lines up with the whole button.
+  it.each([
+    ['start', undefined, '100px'],
+    ['end', { align: 'end' }, '140px'],
+  ] as const)('opens at the %s edge of its anchor, and its trigger stays the button', (_, placement, left) => {
+    let split: HTMLElement | undefined
+    render(() => (
+      <div ref={(el) => { split = el }} data-testid="split" role="group" aria-label="Allow">
+        <button type="button">Allow</button>
+        <DropdownMenu
+          data-testid="split-popover"
+          anchorRef={() => split}
+          placement={placement}
+          trigger={p => <button {...p} type="button">More</button>}
+        >
+          <button role="menuitem">Item</button>
+        </DropdownMenu>
+      </div>
+    ))
+    const group = screen.getByTestId('split')
+    const trigger = screen.getByRole('button', { name: 'More' })
+    const popover = screen.getByTestId('split-popover')
+    stubRect(group, { top: 100, bottom: 124, left: 100, right: 200, width: 100, height: 24 })
+    stubRect(trigger, { top: 100, bottom: 124, left: 180, right: 200, width: 20, height: 24 })
+    stubRect(popover, { width: 60, height: 80 })
+
+    fireEvent.click(trigger)
+    expect(popover.style.left).toBe(left)
+    expect(popover.style.top).toBe('124px')
+    expect(trigger).toHaveAttribute('data-dropdown-trigger')
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(group).not.toHaveAttribute('aria-expanded')
+
+    const item = screen.getByRole('menuitem', { name: 'Item', hidden: true })
+    item.focus()
+    fireEvent.keyDown(item, { key: 'Escape' })
+    expect(popover.matches(':popover-open')).toBe(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(group).not.toHaveAttribute('aria-expanded')
+    expect(trigger).toHaveFocus()
+  })
 })
 
 describe('DropdownMenuCheckableItem', () => {
@@ -1427,7 +1469,7 @@ describe('DropdownMenu visualViewport repositioning', () => {
       <DropdownMenu
         data-testid="point-menu"
         open={open}
-        anchorRef={() => ({ top: 200, bottom: 224, left: 40 })}
+        anchorRef={() => ({ top: 200, bottom: 224, left: 40, right: 40 })}
         onToggle={isOpen => setOpen(isOpen)}
       >
         <button role="menuitem">Delete</button>

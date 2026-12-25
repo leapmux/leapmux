@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Crie um workspace, encontre uma aba na barra lateral, fixe workspaces e pastas, arquive ou exclua trabalhos antigos e use um workspace em vários dispositivos."
 type: docs
 weight: 1
-source_blob: a2c9b68a69616d6277f34acfb7f6e7c3735982b8
+source_blob: 4a20132d64bcd1e250c2cd20ca33e906d27292d6
 ---
 
 Um **workspace** reúne as abas de um mesmo trabalho, como uma nova funcionalidade ou uma correção de bug. As abas dele podem usar qualquer pasta em qualquer uma das suas máquinas. Esta página mostra como criar um workspace, como encontrar uma aba nele e como guardar trabalhos antigos.
@@ -31,7 +31,7 @@ Para mudar o título, clique duas vezes nele. Se você for para outro workspace 
 O menu **`⋯`** ao lado de **Workspaces** oferece outras formas de começar:
 
 - **Em um repositório:** Escolha um repositório em **New Workspace In**. O launcher já começa nessa pasta, com o último [modo do Git](/docs/workspace/worktrees-and-branches/#the-five-git-modes) que você usou nela. O menu lista até oito repositórios usados pelas suas abas abertas.
-- **Sem um projeto:** Escolha **New Scratch Agent** ou **New Scratch Terminal**. Nesse caso, o launcher usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). O ícone de caixa ao lado de **In Progress** faz o mesmo que **New Scratch Agent**.
+- **Sem um projeto:** Escolha **New Scratch Agent** ou **New Scratch Terminal**. Nesse caso, o launcher usa uma [pasta Scratch](/docs/agents/start-an-agent/#work-without-a-project). O botão com a caixa ao lado de **In Progress** faz o mesmo que **New Scratch Agent**. Em uma barra lateral larga, como no celular, esse botão mostra **+ Scratch**.
 
 {{< screenshot src="workspace-section-menu" alt="Menu da seção Workspaces com New Workspace, New Scratch Agent, New Scratch Terminal, quatro repositórios em New Workspace In, Filter Workspaces, Sort By, Collapse All, Expand All e Locate Active Tab" caption="Este é o menu ao lado de Workspaces." >}}
 

@@ -100,6 +100,15 @@ interface Session {
    * does not know it, because an envelope states only the epoch of its newest key.
    */
   workersWithoutOlderKey: ReadonlySet<string> | 'all'
+  /** Counts the events that call `refresh`. */
+  events: number
+  /** The last event that the head of the Hub answered. A repeated read can answer it later. */
+  answeredEvent: number
+  /**
+   * The last event whose rotation began, or found no Worker for the key. An event begins at most
+   * one rotation, because each attempt stores a new key.
+   */
+  rotationEvent: number
   running: Promise<void> | undefined
   again: boolean
   opening: Promise<void>
@@ -411,19 +420,35 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
   /**
    * Create the next epoch when the Hub asks for it, which it does after somebody removed a
    * Worker. Without a Worker that can receive the new key, no other device could get it, so
-   * the rotation then waits for the next event.
+   * the rotation then waits for the next event. It also waits after a failure, because a timer
+   * that repeats it would store one more key each time.
    */
   async function rotateIfRequired(s: Session): Promise<void> {
     const current = untrack(head)
-    if (!current?.rotationRequired || !untrack(currentKey))
+    if (!current?.rotationRequired || !untrack(currentKey) || s.rotationEvent === s.answeredEvent)
       return
+    s.rotationEvent = s.answeredEvent
     const recipients = await trustedRecipients(s, activeWorkerIds())
     if (recipients.length > 0)
       await advance(s, current, recipients)
   }
 
+  /**
+   * Rotate when the Hub asks for it, and give the keyring to the Workers that lack a key of it.
+   * After a failed rotation, the present key still works, so the Workers get it. The error of
+   * the rotation goes to the caller.
+   */
   async function passKeysOn(s: Session): Promise<void> {
-    await rotateIfRequired(s)
+    try {
+      await rotateIfRequired(s)
+    }
+    catch (error) {
+      if (!s.ended) {
+        await sealKeyringToWorkers(s).catch((sealError: unknown) =>
+          log.debug('the Workers did not get the account keyring after a failed rotation', { error: sealError }))
+      }
+      throw error
+    }
     await sealKeyringToWorkers(s)
   }
 
@@ -469,7 +494,7 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
         // Another tab can have created it, and its key is in the shared row.
         await loadRow(s)
         if (lacksCurrentKey())
-          void refresh()
+          void update()
         return now
       }
       throw error
@@ -479,14 +504,17 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
   // ---- The events ----
 
   async function runPass(s: Session): Promise<void> {
+    // An event that arrives during the read starts another pass, whose head is newer.
+    const event = s.events
     try {
       await readHead(s)
+      s.answeredEvent = event
       s.headBackoff.reset('')
     }
     catch (error) {
       if (!s.ended) {
         log.debug('cannot read the state of the account key', { error })
-        s.headBackoff.schedule('', () => void refresh())
+        s.headBackoff.schedule('', () => void update())
       }
     }
     assertLive(s)
@@ -505,11 +533,9 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
 
   /**
    * Read the head, get the keys that this browser lacks, and give the Workers the keys that
-   * they lack. The app calls it at each event that can change one of them: its start, each
-   * bootstrap of the user events, each change of the Worker list, and each change of the
-   * keyring that the Hub announces. A call during a pass starts one more pass after it.
+   * they lack. A call during a pass starts one more pass after it.
    */
-  function refresh(): Promise<void> {
+  function update(): Promise<void> {
     const s = session
     if (!s)
       return Promise.resolve()
@@ -539,6 +565,18 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
       s.running = undefined
     })()
     return s.running
+  }
+
+  /**
+   * Bring the keyring up to date after an event that can change the head or a Worker: the start
+   * of the app, each bootstrap of the user events, each change of the Worker list, and each
+   * change of the keyring that the Hub announces. Only these events begin a rotation, so every
+   * other reason for a pass calls `update`.
+   */
+  function refresh(): Promise<void> {
+    if (session)
+      session.events++
+    return update()
   }
 
   // ---- The titles ----
@@ -609,7 +647,7 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
     const key = untrack(currentKey)
     if (!key) {
       // The question to the Hub can have shown a new key, which a pass then gets from the Workers.
-      void refresh()
+      void update()
       throw new LockedKeyringError()
     }
     return key
@@ -683,7 +721,7 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
     const found = await metadataCrypto('parseRecoveryKey', { text })
     assertLive(s)
     await mergeKeys(s, found)
-    await refresh()
+    await update()
     assertLive(s)
     return { older: lacksCurrentKey() }
   }
@@ -730,6 +768,9 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
       headReads: 0,
       appliedHeadRead: 0,
       workersWithoutOlderKey: NO_WORKERS,
+      events: 0,
+      answeredEvent: 0,
+      rotationEvent: 0,
       running: undefined,
       again: false,
       opening: Promise.resolve(),
@@ -757,7 +798,7 @@ export function createAccountKeyringStore(deps: AccountKeyringDeps) {
       // A title that arrives after the last event, for example from the archive, can need a
       // key that nobody asked for yet.
       if (!s.ended && lockedEnvelopes().some(envelope => !s.askedEnvelopes.has(envelope)))
-        void refresh()
+        void update()
     })
   })
 

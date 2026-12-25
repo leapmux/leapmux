@@ -3,7 +3,7 @@ title: "以 LeapMux 為基礎開發應用程式"
 description: "註冊應用程式、在使用者同意後取得權杖，並使用 curl 對 LeapMux Hub 發出第一個呼叫。接著了解哪些功能可以透過 HTTPS 使用，哪些不行。"
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: 1b97933e0b92906e1920397c4b53f0b15dd3e5ff
 ---
 
 本指南會帶您從零開始，做出一個能成功發出呼叫的應用程式：列出使用者的工作空間。過程只使用 `curl` 與 `openssl`，因此您可以看到每個請求。
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-您會看到自己的工作空間：
+您會看到自己未封存的工作空間：
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
 ```
+
+Hub 只會以[加密形式](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)傳回工作空間的標題，對應的欄位是 `sealedMeta`。只要您有一個 Worker 在線上，`leapmux workspace list` 命令就會顯示標題。
 
 每個呼叫都採用下列形式（[Connect 通訊協定](https://connectrpc.com/docs/protocol/)）：
 
@@ -103,8 +105,8 @@ Hub 只會回應可以自行處理的呼叫。代理程式、終端機與檔案�
 
 | 權限 | 透過 HTTPS | 透過加密連線 |
 | --- | --- | --- |
-| `account:read`、`account:write` | 帳號的個人資料與偏好設定 | |
-| `workspace:read`、`workspace:write` | 工作空間、版面配置，以及現有的分頁 | 通知，以及分頁的狀態文字 |
+| `account:read`、`account:write` | 帳號的個人資料與偏好設定 | 用來加密工作空間標題的金鑰，僅限 `account:write` |
+| `workspace:read`、`workspace:write` | 工作空間、版面配置，以及現有的分頁 | 工作空間的標題、通知，以及分頁的狀態文字 |
 | `worker:read` | Worker 清單，以及哪些 Worker 在線上 | Worker 的名稱與系統，以及加密連線本身 |
 | `worker:admin` | 註冊金鑰，以及移除 Worker | 重新命名、重新啟動，以及透過 SSH 連線的機器 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 關閉該類型的分頁，須同時具備 `workspace:write` 與 `worker:read` | 其他所有功能 |

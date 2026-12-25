@@ -3,7 +3,7 @@ title: "基于 LeapMux 构建应用"
 description: "注册应用，在用户许可后获取令牌，并使用 curl 首次调用 LeapMux Hub。然后了解哪些操作可以通过 HTTPS 完成，哪些不可以。"
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: 1b97933e0b92906e1920397c4b53f0b15dd3e5ff
 ---
 
 本指南带您从零开始完成一次成功的调用：构建一个列出用户工作空间的应用。整个过程只使用 `curl` 和 `openssl`，因此您可以看到每一个请求。
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-您会看到自己的工作空间：
+您会看到自己未归档的工作空间：
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","sealedMeta":"TE1YTQEAAAAB...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z","revision":"1"}]}
 ```
+
+Hub 仅以[加密形式](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)返回工作空间的标题，对应的字段是 `sealedMeta`。只要您有一个 Worker 在线，`leapmux workspace list` 命令就会显示标题。
 
 每个调用都采用以下形式（[Connect 协议](https://connectrpc.com/docs/protocol/)）：
 
@@ -103,8 +105,8 @@ Hub 只响应它自己能够处理的调用。智能体、终端和文件都在 
 
 | 权限 | 通过 HTTPS | 通过加密通道 |
 | --- | --- | --- |
-| `account:read`、`account:write` | 账户的个人资料和偏好设置 | |
-| `workspace:read`、`workspace:write` | 工作空间、布局，以及存在哪些标签页 | 通知，以及标签页的状态文本 |
+| `account:read`、`account:write` | 账户的个人资料和偏好设置 | 用于加密工作空间标题的密钥，仅限 `account:write` |
+| `workspace:read`、`workspace:write` | 工作空间、布局，以及存在哪些标签页 | 工作空间的标题、通知，以及标签页的状态文本 |
 | `worker:read` | Worker 列表，以及哪些 Worker 在线 | Worker 的名称和系统，以及通道本身 |
 | `worker:admin` | 注册密钥，以及移除 Worker | 重命名、重启，以及通过 SSH 连接的机器 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | 关闭此类型的标签页，同时需要 `workspace:write` 和 `worker:read` | 其他所有操作 |

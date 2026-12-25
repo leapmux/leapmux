@@ -87,6 +87,7 @@ function makeAllVariantItems(workspaceId: string): ClosedTabItem[] {
       fileDiffBase: 'head-vs-working',
       displayMode: 'split',
       fileOpenSource: 'changed',
+      fileBaseRef: 'refs/heads/release/1.4',
       tileId: 'tile-1',
     },
     {
@@ -175,6 +176,23 @@ describe('closedTabs.persistence', () => {
       expect(restoredDraft.draft.forms.agent.prompt).toBe('Persisted draft prompt')
     expect(restored['ws-1']![0]!.items.slice(1)).toEqual(ws1Items.slice(1))
     expect(restored['ws-2']![0]!.id).toBe('entry-ws2')
+  })
+
+  it.each([undefined, '', 7])('restores a file without a base branch when the stored one is %j', (fileBaseRef) => {
+    const restored = deserializeClosedTabs({
+      byWorkspace: {
+        'ws-1': [{
+          id: 'e-1',
+          workspaceId: 'ws-1',
+          closedAt: 1,
+          label: 'a.ts',
+          items: [{ kind: 'file', originalTabId: 'f-1', label: 'a.ts', workerId: 'w-1', workingDir: '/repo', filePath: '/repo/a.ts', fileBaseRef }],
+        }],
+      },
+    })
+    expect(restored['ws-1']![0]!.items).toStrictEqual([
+      { kind: 'file', originalTabId: 'f-1', label: 'a.ts', workerId: 'w-1', workingDir: '/repo', filePath: '/repo/a.ts' },
+    ])
   })
 
   it('drops corrupt or invalid entries and trims arrays past 20 cleanly', () => {

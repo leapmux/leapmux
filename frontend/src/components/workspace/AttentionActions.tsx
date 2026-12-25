@@ -40,6 +40,10 @@ interface MoreChoicesProps {
   disabled: boolean
   settling?: boolean
   testId: string
+  /** The whole split button, which the menu lines up with. */
+  anchor: () => HTMLElement | undefined
+  /** The edge of the split button that the menu lines up with, so that the menu does not cover the chat beside the sidebar. */
+  align: 'start' | 'end'
   /** The menu closes when this changes, because its entries then act on something else. */
   subject?: string
   children: JSX.Element
@@ -57,6 +61,8 @@ const MoreChoices: Component<MoreChoicesProps> = (props) => {
     <DropdownMenu
       aria-label={props.label}
       data-testid={`${props.testId}-menu`}
+      anchorRef={props.anchor}
+      placement={{ align: props.align }}
       popoverRef={(element) => { menu = element }}
       trigger={trigger => (
         <Tooltip text={props.refusal ?? props.label} ariaLabel={props.label}>
@@ -102,6 +108,8 @@ export const AttentionActions: Component<AttentionActionsProps> = (props) => {
   const denyLabel = () => deny().option?.endsTurn
     ? 'Cancel'
     : 'Deny'
+  let snoozeButton: HTMLElement | undefined
+  let allowButton: HTMLElement | undefined
 
   /** The one way to answer, so that each guard holds for the buttons and for the menu. */
   const send = (button: HTMLButtonElement, { option }: ShortAnswer, preset: PermissionPresetChoice = 'unspecified') => {
@@ -146,7 +154,7 @@ export const AttentionActions: Component<AttentionActionsProps> = (props) => {
       </Show>
       <div class={css.actions} data-testid="needs-attention-actions">
         <Show when={props.canSnooze}>
-          <div class={css.splitStart} role="group" aria-label="Snooze">
+          <div ref={(element) => { snoozeButton = element }} class={css.splitStart} role="group" aria-label="Snooze">
             <Tooltip text={DEFAULT_SNOOZE_NAME} ariaLabel>
               <button
                 type="button"
@@ -158,7 +166,14 @@ export const AttentionActions: Component<AttentionActionsProps> = (props) => {
                 <Icon icon={AlarmClock} size="xs" />
               </button>
             </Tooltip>
-            <MoreChoices label="Choose How Long" class="outline" disabled={props.busy} testId="needs-attention-snooze">
+            <MoreChoices
+              label="Choose How Long"
+              class="outline"
+              disabled={props.busy}
+              testId="needs-attention-snooze"
+              anchor={() => snoozeButton}
+              align="start"
+            >
               <For each={SNOOZE_CHOICES}>
                 {choice => (
                   <button
@@ -176,7 +191,7 @@ export const AttentionActions: Component<AttentionActionsProps> = (props) => {
         <Show when={permission()}>
           {answerButton({ label: denyLabel, answer: deny, class: () => 'outline', danger: true, testId: 'needs-attention-deny' })}
           {/* The button stays the same element when the presets arrive, so it keeps the focus. */}
-          <div class={css.split} role="group" aria-label="Allow">
+          <div ref={(element) => { allowButton = element }} class={css.split} role="group" aria-label="Allow">
             {answerButton({
               label: () => 'Allow',
               hint: 'Allow only this request',
@@ -193,6 +208,8 @@ export const AttentionActions: Component<AttentionActionsProps> = (props) => {
                 disabled={props.busy}
                 settling={props.settling}
                 testId="needs-attention-allow"
+                anchor={() => allowButton}
+                align="end"
                 subject={requestInstanceId(props.request)}
               >
                 <For each={choices()}>

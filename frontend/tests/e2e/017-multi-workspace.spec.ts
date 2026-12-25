@@ -190,6 +190,9 @@ test.describe('Multi-Workspace', () => {
     const current = sidebarLeaves(page, workspaceId).first()
     await expect(current).toHaveAttribute('data-active', 'true')
     const header = workspaceRow(page, workspaceId)
+    // The tab stands below a pending group until the Worker states its folder. Then the group joins the
+    // row of the workspace, and the tab moves away from the pointer.
+    await expect(header).toHaveAttribute('data-place-kind', /./)
     const fill = (row: Locator) => row.evaluate(el => getComputedStyle(el).backgroundColor)
     const surface = await header.evaluate(el => getComputedStyle(el).getPropertyValue('--card').trim())
     await header.hover()

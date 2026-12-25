@@ -351,7 +351,7 @@ func TestRefresh_InvalidGrantDeletesTheCredential(t *testing.T) {
 	require.NoError(t, err)
 	key, err := seal.NewMetadataKey(1)
 	require.NoError(t, err)
-	_, _, err = c.AccountKeys().add(t.Context(), key)
+	err = c.AccountKeys().add(t.Context(), key)
 	require.NoError(t, err)
 	err = c.EnsureFreshBearer(context.Background())
 	require.ErrorIs(t, err, ErrCredentialRejected)
@@ -359,7 +359,7 @@ func TestRefresh_InvalidGrantDeletesTheCredential(t *testing.T) {
 
 	_, err = LoadCredentials(rs.server.URL)
 	assert.ErrorIs(t, err, ErrNotLoggedIn)
-	stored, err := c.AccountKeys().load(t.Context())
+	stored, err := c.AccountKeys().known(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, stored, 1, "a rejected token is no sign-out, so the keys of the workspace titles stay")
 }

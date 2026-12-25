@@ -161,7 +161,8 @@ test.describe('sidebar section menu', () => {
     const popover = await openSectionMenu(page, 'workspaces_archived', 'Unarchive All')
     await expect(popover.getByRole('menuitem', { name: 'Empty Archive…', exact: true })).toBeVisible()
     // No create items: a workspace created into Archived is born read-only.
-    await expect(popover.getByRole('menuitem', { name: /^New Workspace…/ })).toHaveCount(0)
+    for (const id of ['sidebar-new-workspace', 'sidebar-new-scratch-agent', 'sidebar-new-scratch-terminal'])
+      await expect(popover.getByTestId(id)).toHaveCount(0)
   })
 
   // The filter box lives in the section BODY, and this menu opens while the

@@ -199,6 +199,28 @@ describe('a workspace with one place', () => {
     }
   })
 
+  it('shows the branch that a checkout changes to, beside a title that says the old one', () => {
+    const repoGitStore = createRepoGitStore()
+    repoGitStore.upsert(repoKey('w1', '/repo'), { workerId: 'w1', toplevel: '/repo', branch: 'feat/pkce' })
+    renderSection({ repoGitStore, titleOf: () => ({ kind: 'open', title: 'feat/pkce' }), getTabsForWorkspace: () => [folderTab('a', '/repo', { gitToplevel: '/repo' })] })
+    expect(place()).toBeNull()
+    vi.useFakeTimers()
+    try {
+      const tooltip = hoverForTooltip(screen.getByTestId('workspace-title').closest('button')!)!
+      const branches = () => within(tooltip).queryAllByTestId('working-tree-name').map(name => name.textContent)
+      expect(branches()).toEqual([])
+      repoGitStore.upsert(repoKey('w1', '/repo'), { branch: 'fix/refresh' })
+      expect(place()).toHaveTextContent('· fix/refresh')
+      expect(branches()).toEqual(['fix/refresh'])
+      repoGitStore.upsert(repoKey('w1', '/repo'), { branch: 'feat/pkce' })
+      expect(place()).toBeNull()
+      expect(branches()).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows a folder and a scratch folder only when the title does not say it', () => {
     const [tabs, setTabs] = createSignal<Tab[]>([folderTab('a', '/notes')])
     const [title, setTitle] = createSignal('/notes')

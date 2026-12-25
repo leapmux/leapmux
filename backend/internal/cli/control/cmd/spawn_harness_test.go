@@ -172,6 +172,20 @@ func (h *recordingHub) recordedListCalls() []recordedListCall {
 	return append([]recordedListCall(nil), h.listRequests...)
 }
 
+// requestedWorkspace returns the row of workspaces that a GetWorkspaceRequest asks for, or nil.
+func (h *recordingHub) requestedWorkspace(payload []byte) *leapmuxv1.Workspace {
+	var req leapmuxv1.GetWorkspaceRequest
+	if err := proto.Unmarshal(payload, &req); err != nil {
+		return nil
+	}
+	for _, workspace := range h.workspaces {
+		if workspace.GetId() == req.GetWorkspaceId() {
+			return workspace
+		}
+	}
+	return nil
+}
+
 func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure string, payload []byte) ([]byte, error) {
 	h.mu.Lock()
 	h.procedures = append(h.procedures, procedure)
@@ -276,6 +290,8 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 			return nil, err
 		}
 		return proto.Marshal(response)
+	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.requestedWorkspace(payload) != nil:
+		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{Workspace: h.requestedWorkspace(payload)})
 	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.canonicalPlacement:
 		var req leapmuxv1.GetWorkspaceRequest
 		if err := proto.Unmarshal(payload, &req); err != nil {

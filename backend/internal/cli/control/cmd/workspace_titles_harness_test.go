@@ -4,8 +4,10 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -24,16 +26,40 @@ const fakeSealPrefix = "sealed:"
 // process never opens a title itself: it asks its Worker, and titleOpeningDispatcher is
 // that Worker. A command outside a tab opens titles itself, so its fixtures need
 // sealtest.WorkspaceMeta.
-// accountKeyHead answers a fake Hub with one fixed state of the account key. Without a head, the
-// account has no key yet, so nothing needs a replacement after the removal of a Worker.
+// accountKeyHead answers a fake Hub with the state of the account key, and replaces the key when a
+// client asks for it. Without a head, the account has no key yet, so nothing needs a replacement
+// after the removal of a Worker.
 type accountKeyHead struct {
 	leapmuxv1connect.UnimplementedAccountKeyServiceHandler
 
+	mu   sync.Mutex
 	head *leapmuxv1.AccountKeyHead
+	// advances holds each request that replaced the key.
+	advances []*leapmuxv1.AdvanceAccountKeyEpochRequest
 }
 
 func (h *accountKeyHead) GetAccountKeyHead(context.Context, *leapmuxv1.GetAccountKeyHeadRequest) (*leapmuxv1.GetAccountKeyHeadResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return &leapmuxv1.GetAccountKeyHeadResponse{Head: h.head}, nil
+}
+
+func (h *accountKeyHead) AdvanceAccountKeyEpoch(_ context.Context, req *leapmuxv1.AdvanceAccountKeyEpochRequest) (*leapmuxv1.AdvanceAccountKeyEpochResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if req.GetExpectedEpoch() != h.head.GetCurrentEpoch() || req.GetExpectedKeyFingerprint() != h.head.GetKeyFingerprint() {
+		return nil, connect.Errorf(connect.CodeFailedPrecondition, "the account has another key")
+	}
+	h.advances = append(h.advances, req)
+	h.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: req.GetExpectedEpoch() + 1, KeyFingerprint: req.GetKeyFingerprint()}
+	return &leapmuxv1.AdvanceAccountKeyEpochResponse{Head: h.head}, nil
+}
+
+// requireRotation asks for another key, as the Hub does after the removal of a Worker.
+func (h *accountKeyHead) requireRotation() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.head = &leapmuxv1.AccountKeyHead{CurrentEpoch: h.head.GetCurrentEpoch(), KeyFingerprint: h.head.GetKeyFingerprint(), RotationRequired: true}
 }
 
 func fakeSealedTitle(title string) []byte { return []byte(fakeSealPrefix + title) }

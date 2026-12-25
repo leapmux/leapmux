@@ -3,7 +3,7 @@ title: "Conta e aplicativos conectados"
 description: "Faça login no LeapMux, adicione uma chave de acesso, mude a senha ou o e-mail, recupere a sua conta e controle quais aplicativos podem usá-la."
 type: docs
 weight: 3
-source_blob: 1daf7230a6c092a6f045bd7816d9faa86fdcf0bb
+source_blob: 168a53db1ab5161761d7547e29bb7e4a33cd7c94
 ---
 
 Esta página mostra como fazer login, como proteger e recuperar a sua conta e como controlar os aplicativos que podem usá-la.
@@ -93,7 +93,7 @@ A Recovery Key abre somente os títulos. Ela não é uma senha, portanto ningué
 
 **Download Recovery Key** fica desativado até que a sua conta tenha um workspace. O botão também fica desativado em um dispositivo que não tem a chave atual dos títulos.
 
-Depois que você remove um Worker, um dos seus dispositivos cria uma nova chave dos títulos, para que o Worker removido não consiga ler novos títulos. O navegador com o qual você baixou a Recovery Key passa a mostrar um aviso acima dos botões. Baixe a Recovery Key novamente e exclua o arquivo antigo.
+Quando você remove um Worker e ainda resta outro, um dos seus dispositivos cria uma [nova chave dos títulos](/docs/self-hosting/managing-workers/#remove-a-worker), para que o Worker removido não consiga ler novos títulos. O navegador com o qual você baixou a Recovery Key passa a mostrar um aviso acima dos botões. Baixe a Recovery Key novamente e exclua o arquivo antigo.
 
 ### Um dispositivo não consegue ler os títulos {#a-device-cannot-read-the-titles}
 

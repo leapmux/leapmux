@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: a7c5ca9532c48912dd0ca66be402ce1ba35aa15c
+source_blob: 94a67d32eb99766bf9010e641e2ee450840b76ef
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -91,6 +91,8 @@ leapmux daemon worker start
 若要一併移除背景服務，請在機器上執行 `leapmux daemon worker disable`。
 
 已移除的 Worker 仍然知道您工作空間的[標題金鑰](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)。因此，應用程式、`leapmux worker deregister` 與 `leapmux ssh remove` 會在移除之後建立新的標題金鑰。另外兩個命令沒有標題金鑰。使用這兩個命令之後，應用程式會在該 Worker 的擁有者下次開啟應用程式時建立新的標題金鑰。
+
+若要建立新的標題金鑰，您必須有另一個 Worker，由該 Worker 將金鑰提供給您的其他裝置。如果沒有其他 Worker，舊的標題金鑰會一直保留，直到您新增 Worker 為止。之後，應用程式會建立新的標題金鑰。
 
 即使命令指出標題金鑰沒有變更，LeapMux 也已移除該 Worker。請使用 `leapmux workspace recovery-key import <file>` 匯入您的復原金鑰，或在能夠顯示標題的裝置上開啟應用程式。這兩種方式都會建立新的標題金鑰。
 

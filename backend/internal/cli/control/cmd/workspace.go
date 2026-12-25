@@ -169,7 +169,7 @@ func newWorkspaceCommand() *cobra.Command {
 // workspaceRow is one workspace in a result.
 type workspaceRow struct {
 	ID string `json:"id" table:"ID,short"`
-	// Title is "(locked)" when no key of the caller opens it.
+	// Title is "(locked)" when nothing reachable opens it for the caller.
 	Title     string `json:"title" table:"TITLE"`
 	Locked    bool   `json:"locked,omitempty"`
 	Pinned    bool   `json:"pinned,omitempty"`

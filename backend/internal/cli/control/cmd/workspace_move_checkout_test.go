@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -31,7 +32,8 @@ type checkoutMoveEnv struct {
 	layout *stateBuilder
 	hub    *recordingHub
 	url    string
-	// checkouts maps the root of each checkout to its tabs, and branches to its branch.
+	// checkouts maps the root of each checkout to its tabs, and branches to its branch. A checkout
+	// without tabs exists on the Worker only.
 	checkouts map[string][]string
 	branches  map[string]string
 	// defaultBase is the base of the repository. An empty one is a repository without a default.
@@ -213,11 +215,11 @@ func (e *checkoutMoveEnv) DispatchWith(_ context.Context, _ channel.Caller, req 
 		if ok {
 			canonical = "/src/app" + canonical
 		}
-		if !strings.HasPrefix(canonical, "/src") {
+		if !strings.HasPrefix(canonical, "/src") && !isWindowsWorkerPath(canonical) {
 			_ = rw.SendError(int32(codes.NotFound), "no such file")
 			return
 		}
-		writeProtoResponse(rw, &leapmuxv1.StatFileResponse{CanonicalPath: canonical})
+		writeProtoResponse(rw, &leapmuxv1.StatFileResponse{CanonicalPath: canonical, Info: &leapmuxv1.FileInfo{IsDir: isTestDir(canonical)}})
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
 		var in leapmuxv1.InspectTabsCloseRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -243,7 +245,20 @@ func (e *checkoutMoveEnv) DispatchWith(_ context.Context, _ channel.Caller, req 
 	case leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure:
 		var in leapmuxv1.GetGitInfoRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
-		writeProtoResponse(rw, &leapmuxv1.GetGitInfoResponse{IsGitRepo: true, RepoRoot: mainCheckout, CheckoutRoot: in.GetPath(), AttachedBranch: e.branches[in.GetPath()]})
+		if in.GetPath() == "D:" {
+			_ = rw.SendError(int32(codes.PermissionDenied), "access denied: the path is not absolute")
+			return
+		}
+		if !isTestDir(in.GetPath()) {
+			_ = rw.SendError(int32(codes.Internal), "cannot change to '"+in.GetPath()+"': Not a directory")
+			return
+		}
+		root := e.checkoutRoot(in.GetPath())
+		if root == "" {
+			writeProtoResponse(rw, &leapmuxv1.GetGitInfoResponse{CheckoutDiscovery: leapmuxv1.GitCheckoutDiscovery_GIT_CHECKOUT_DISCOVERY_NO_WORKTREE})
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.GetGitInfoResponse{IsGitRepo: true, RepoRoot: mainCheckout, CheckoutRoot: root, AttachedBranch: e.branches[root]})
 	case leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure:
 		var in leapmuxv1.ListGitBranchChangesRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -255,6 +270,20 @@ func (e *checkoutMoveEnv) DispatchWith(_ context.Context, _ channel.Caller, req 
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}
+}
+
+// isTestDir reports whether a path of the Worker is a folder. Only a file has an extension there.
+func isTestDir(p string) bool { return path.Ext(p) == "" }
+
+// checkoutRoot returns the innermost checkout that holds dir, as Git finds it, or "".
+func (e *checkoutMoveEnv) checkoutRoot(dir string) string {
+	innermost := ""
+	for root := range e.checkouts {
+		if _, inside := relativeWorkerPath(root, dir); inside && len(root) > len(innermost) {
+			innermost = root
+		}
+	}
+	return innermost
 }
 
 func (e *checkoutMoveEnv) run(t *testing.T, args ...string) cliOutcome {
@@ -330,11 +359,43 @@ func TestWorkspaceMoveCheckout_SaysThatATabLostItsParent(t *testing.T) {
 	assert.Contains(t, out.Stderr, "tab "+childTab+" moved, but it no longer belongs to tab "+rootTab)
 }
 
+// idleWorktree leaves the nested worktree without tabs.
+func idleWorktree(e *checkoutMoveEnv) { e.checkouts[movedCheckout] = nil }
+
 func TestWorkspaceMoveCheckout_TakesTheInnerCheckout(t *testing.T) {
-	e := newCheckoutMoveEnv(t)
-	assert.Len(t, e.run(t, "id:"+moveSource, mainCheckout+"/main.go").Data(t)["moved"], 2, "other, and guest below it")
-	assert.Equal(t, map[string]string{"other": "", "guest": "other"}, e.placement(e.created[0].GetWorkspaceId()))
-	assert.Equal(t, "app", e.createdTitle(t), "the default branch says nothing about the work")
+	inMain := map[string]string{"other": "", "guest": "other"}
+	inWorktree := map[string]string{"root": "", "child": "root", "grandchild": "child", "subagent": "", "second": ""}
+	for _, tc := range []struct {
+		name, path string
+		change     func(e *checkoutMoveEnv)
+		// title is the folder of the repository for the outer checkout, because the name of its
+		// default branch says nothing about the work.
+		title string
+		moved map[string]string
+	}{
+		{name: "the outer checkout", path: mainCheckout, title: "app", moved: inMain},
+		{name: "a file in the outer checkout", path: mainCheckout + "/main.go", title: "app", moved: inMain},
+		{name: "the folder of the worktrees", path: mainCheckout + "/worktrees", title: "app", moved: inMain},
+		{name: "the outer checkout of an idle worktree", path: mainCheckout, change: idleWorktree, title: "app", moved: inMain},
+		{name: "the folder of an idle worktree", path: mainCheckout + "/worktrees", change: idleWorktree, title: "app", moved: inMain},
+		{name: "the nested worktree", path: movedCheckout, title: "feat/pkce", moved: inWorktree},
+		{name: "a folder in the nested worktree", path: movedCheckout + "/src", title: "feat/pkce", moved: inWorktree},
+		{name: "a file at the root of the nested worktree", path: movedCheckout + "/main.go", title: "feat/pkce", moved: inWorktree},
+		{
+			name: "a file at the root of a Windows drive", path: `D:\main.go`, title: "app", moved: inMain,
+			change: func(e *checkoutMoveEnv) { e.checkouts = map[string][]string{"D:/": {otherTab}} },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newCheckoutMoveEnv(t)
+			if tc.change != nil {
+				tc.change(e)
+			}
+			e.run(t, "id:"+moveSource, tc.path).Data(t)
+			assert.Equal(t, tc.title, e.createdTitle(t))
+			assert.Equal(t, tc.moved, e.placement(e.created[0].GetWorkspaceId()))
+		})
+	}
 }
 
 func TestWorkspaceMoveCheckout_TakesTheBranchOfARepositoryWithoutADefault(t *testing.T) {
@@ -375,7 +436,7 @@ func TestWorkspaceMoveCheckout_AsksForTheWorkerWhenTwoHaveThePath(t *testing.T) 
 	assert.Equal(t, map[string]string{"second": ""}, e.placement(e.created[0].GetWorkspaceId()))
 }
 
-// Each refusal comes before the new workspace, so it leaves nothing behind.
+// Each refusal comes before the new workspace, so it leaves nothing behind and stops no tab.
 func TestWorkspaceMoveCheckout_Refusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
@@ -386,6 +447,10 @@ func TestWorkspaceMoveCheckout_Refusals(t *testing.T) {
 	}{
 		{name: "a relative path", path: "worktrees/pkce", code: cli.CodeUsage, message: "is not an absolute path on the Worker"},
 		{name: "a path outside every checkout", path: "/src/elsewhere", code: cli.CodeNotFound, message: "works in a Git checkout that holds /src/elsewhere"},
+		{name: "a file outside every checkout", path: "/src/notes.txt", code: cli.CodeNotFound, message: "works in a Git checkout that holds /src/notes.txt"},
+		{name: "a folder that holds a checkout", path: "/src", code: cli.CodeNotFound, message: "works in a Git checkout that holds /src"},
+		{name: "a nested worktree that no tab uses", path: movedCheckout, change: idleWorktree, code: cli.CodeNotFound, message: "works in a Git checkout that holds " + movedCheckout},
+		{name: "a file in a nested worktree that no tab uses", path: movedCheckout + "/src/login.ts", change: idleWorktree, code: cli.CodeNotFound, message: "works in a Git checkout that holds " + movedCheckout},
 		{name: "a path that no Worker has", path: "/nowhere", code: cli.CodeNotFound, message: "works in a Git checkout that holds /nowhere"},
 		{
 			name: "every tab of the workspace", path: movedCheckout, code: cli.CodeConflict, message: "holds every tab of workspace", hint: "leapmux workspace archive",
@@ -404,17 +469,19 @@ func TestWorkspaceMoveCheckout_Refusals(t *testing.T) {
 			change: func(e *checkoutMoveEnv) { e.archived = true },
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newCheckoutMoveEnv(t)
-			if tc.change != nil {
-				tc.change(e)
-			}
-			f := e.run(t, "id:"+moveSource, tc.path).requireFailure(t, tc.code)
-			assert.Contains(t, f.Message, tc.message)
-			assert.Contains(t, strings.Join(f.Hints, "\n"), tc.hint)
-			assert.Empty(t, e.created)
-			assert.Empty(t, e.log)
-		})
+		for _, flags := range [][]string{nil, {"--archive"}} {
+			t.Run(strings.Join(append([]string{tc.name}, flags...), " "), func(t *testing.T) {
+				e := newCheckoutMoveEnv(t)
+				if tc.change != nil {
+					tc.change(e)
+				}
+				f := e.run(t, append([]string{"id:" + moveSource, tc.path}, flags...)...).requireFailure(t, tc.code)
+				assert.Contains(t, f.Message, tc.message)
+				assert.Contains(t, strings.Join(f.Hints, "\n"), tc.hint)
+				assert.Empty(t, e.created)
+				assert.Empty(t, e.log)
+			})
+		}
 	}
 }
 

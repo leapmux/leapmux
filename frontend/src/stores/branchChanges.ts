@@ -23,7 +23,7 @@ const MAX_LOADS = 4
 export interface BranchChanges {
   /** The shared root of the repository. Empty before the first answer. */
   repoRoot: string
-  /** Empty while HEAD is detached. */
+  /** Empty while HEAD is detached, and before the first answer. {@link isHeadDetached} tells them apart. */
   branch: string
   /** The base of `files`. Empty until the Worker resolved the default base. */
   baseRef: string
@@ -49,6 +49,14 @@ export interface BranchLoadListener {
 /** Before the first answer. A new object each time, because the store changes its list in place. */
 function noChanges(): BranchChanges {
   return { repoRoot: '', branch: '', baseRef: '', chosenBase: '', defaultBaseRef: '', files: [], truncated: false, error: '' }
+}
+
+/**
+ * Whether the last list says that the checkout has no branch. A list that failed leaves the branch
+ * unknown, which is no detached HEAD. The Worker then decides about each request.
+ */
+export function isHeadDetached(changes: BranchChanges | undefined): boolean {
+  return changes !== undefined && !changes.branch && !changes.error
 }
 
 /** Whether the checkout lists its branches, and the ref is not among them. */

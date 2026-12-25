@@ -87,6 +87,8 @@ func newWorkerCommand() *cobra.Command {
 workspace titles. So the command then creates a new key, and gives it to your
 other Workers. The removed Worker cannot read the titles that you write later.
 
+Without another Worker, the present key stays in use until you add one.
+
 When this computer cannot get the present key, the Worker is removed
 nevertheless, and the command fails with the reason and the next step.`,
 			Examples: []cli.Example{

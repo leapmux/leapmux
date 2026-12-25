@@ -47,6 +47,17 @@ export interface RepoGitState {
    */
   gitStatusSeen?: boolean
   /**
+   * Set when a GetGitFileStatus response wrote `files`. A git-status proto carries no file list, so
+   * without this mark, an empty `files` can also mean that nobody asked for it yet.
+   */
+  filesSeen?: boolean
+  /**
+   * How many events of the Worker came since `files` was loaded. An event carries no file list, so
+   * `files` can be old then. It is a number and not a flag, so a view also sees the next event after a
+   * load that failed.
+   */
+  filesBehind?: number
+  /**
    * Set when a probe answered "not a git repository" and this entry kept its
    * last-good state instead. It makes that allowance ONE-SHOT: the next
    * non-repo answer for the same path writes the stub.
@@ -467,6 +478,8 @@ export function applyFullGitStatusUpsert(
     branch,
     branchPinnedUntilRefresh,
     gitStatusSeen: true,
+    filesSeen: true,
+    filesBehind: 0,
     // The repo answered, so give back the one-shot allowance that a previous
     // non-repo answer consumed. `upsert` merges, so this must be written and
     // not omitted.
@@ -499,7 +512,12 @@ export function upsertRepoGitFromProtoStatus(
   const prev = store.get(key)
   // `nonRepoProbeIgnored: false` for the same reason as in
   // `applyFullGitStatusUpsert`: a real status restores the one-shot allowance.
-  let next: Partial<RepoGitState> = { ...patch, gitStatusSeen: true, nonRepoProbeIgnored: false }
+  let next: Partial<RepoGitState> = {
+    ...patch,
+    gitStatusSeen: true,
+    nonRepoProbeIgnored: false,
+    filesBehind: (prev?.filesBehind ?? 0) + 1,
+  }
 
   if (prev?.branchPinnedUntilRefresh)
     next.branch = prev.branch
@@ -521,6 +539,7 @@ export function upsertRepoGitFromProtoStatus(
       diffDeleted: 0,
       diffUntracked: 0,
       files: [],
+      filesSeen: false,
       errorHint: '',
     }
   }
@@ -641,6 +660,7 @@ export function patchFromNonRepoGetGitFileStatus(
       diffDeleted: 0,
       diffUntracked: 0,
       files: [],
+      filesSeen: false,
       errorHint: resp.errorHint ?? '',
       gitStatusSeen: true,
       // A branch stamp may have set the pin before this probe returned

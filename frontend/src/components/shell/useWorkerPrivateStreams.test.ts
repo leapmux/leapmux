@@ -1,4 +1,5 @@
 /// <reference types="vitest/globals" />
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -1726,7 +1727,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
   const running: TabStatusView = { text: 'Running the tests', progressPercent: 40, tone: 'warning' }
 
   /** Mount with an agent tab a1 on w1 and an agent tab a2 on w2. */
-  function mountTwoWorkers() {
+  function mountTwoWorkers(archive: Pick<Parameters<typeof useWorkerPrivateStreams>[0], 'loadArchivedWorkspace' | 'loadArchivedWorkspaceOfTab'> = {}) {
     const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
     const publisher = createCanonicalTabPublisher(harness)
@@ -1734,6 +1735,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     publisher.publish(TabType.AGENT, 'a2', { workerId: 'w2' })
     stores.metadata.patch('a1', { title: 'Builder' })
     const revealTab = vi.fn<(tab: Tab) => void>()
+    const revealWorkspace = vi.fn<(workspaceId: string) => void>()
     useWorkerPrivateStreams({
       state: () => getLayoutBridge()?.speculativeState() ?? null,
       view: stores.view,
@@ -1742,7 +1744,8 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       tabStatuses: stores.statuses,
       tabTunnels: stores.tunnels,
       revealTab,
-      revealWorkspace: () => {},
+      revealWorkspace,
+      ...archive,
     })
     const streamOf = (workerId: string) => {
       const stream = opened.find(o => o.workerId === workerId && !o.closed)
@@ -1755,6 +1758,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       stores,
       publisher,
       revealTab,
+      revealWorkspace,
       streamOf,
     }
   }
@@ -1812,6 +1816,100 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         expect(s.revealTab).toHaveBeenCalledOnce()
       }
       finally { dispose() }
+    })
+  })
+
+  // The Hub sends no archived workspace to a client, so a click on the notification loads it.
+  describe('a notification that opens something in the archive', () => {
+    const ARCHIVED = 'ws-archived'
+
+    function mountWithArchive() {
+      const loaded = deferred<void>()
+      const loadArchivedWorkspace = vi.fn((_workspaceId: string) => loaded.promise)
+      const loadArchivedWorkspaceOfTab = vi.fn((_tabId: string) => loaded.promise)
+      const s = mountTwoWorkers({ loadArchivedWorkspace, loadArchivedWorkspaceOfTab })
+      const open = (target: NonNullable<MessageInitShape<typeof NotificationDestinationSchema>['target']>) => {
+        showUserNotification.mockClear()
+        s.streamOf('w1').onUserNotification({
+          id: 'notice',
+          title: 'Done',
+          body: '',
+          sourceTabId: '',
+          destination: create(NotificationDestinationSchema, { target }),
+        })
+        const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
+        content?.destination?.run()
+      }
+      const arrive = async () => {
+        s.harness.mutateConfirmed(state => ({ ...state, workspaces: { ...state.workspaces, [ARCHIVED]: { ...state.workspaces[WS]!, workspaceId: ARCHIVED } } }))
+        s.publisher.publish(TabType.AGENT, 'late', { workerId: 'w1' })
+        loaded.resolve()
+        await flush()
+      }
+      return { ...s, loadArchivedWorkspace, loadArchivedWorkspaceOfTab, open, arrive }
+    }
+
+    it('asks for nothing when this client holds the workspace', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: WS })
+          expect(s.revealWorkspace).toHaveBeenCalledExactlyOnceWith(WS)
+          expect(s.loadArchivedWorkspace).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('loads the workspace, and then opens it', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: ARCHIVED })
+          expect(s.loadArchivedWorkspace).toHaveBeenCalledExactlyOnceWith(ARCHIVED)
+          expect(s.revealWorkspace).not.toHaveBeenCalled()
+          await s.arrive()
+          expect(s.revealWorkspace).toHaveBeenCalledExactlyOnceWith(ARCHIVED)
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('opens nothing for an account that the user left while the workspace loaded', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: ARCHIVED })
+          s.open({ case: 'tab', value: { tabId: 'late', tabType: TabType.AGENT } })
+          setStorageAccountForTests('account-b')
+          await s.arrive()
+          expect(s.revealTab).not.toHaveBeenCalled()
+          expect(s.revealWorkspace).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+          setStorageAccountForTests(TEST_USER_ID)
+        }
+      })
+    })
+
+    it('opens only the tab of a later click', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: ARCHIVED })
+          s.open({ case: 'tab', value: { tabId: 'late', tabType: TabType.AGENT } })
+          expect(s.loadArchivedWorkspaceOfTab).toHaveBeenCalledExactlyOnceWith('late')
+          await s.arrive()
+          expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'late' }))
+          expect(s.revealWorkspace).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
     })
   })
 
@@ -1958,6 +2056,66 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         const s = mountTwoWorkers()
         await flush()
         s.streamOf('w1').onTabRevealCommand({ tabId })
+        expect(s.revealTab).not.toHaveBeenCalled()
+      }
+      finally { dispose() }
+    })
+  })
+
+  // The Hub sends no archived workspace to a client, so the tab arrives only after a load.
+  it('loads the archived workspace of an unknown tab, and then reveals the tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const loaded = deferred<void>()
+        const load = vi.fn((_tabId: string) => loaded.promise)
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: load })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'archived' })
+        expect(load).toHaveBeenCalledExactlyOnceWith('archived')
+        expect(s.revealTab).not.toHaveBeenCalled()
+        s.publisher.publish(TabType.TERMINAL, 'archived', { workerId: 'w1' })
+        loaded.resolve()
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'archived', workerId: 'w1' }))
+
+        // A known tab needs no load.
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'archived' })
+        expect(load).toHaveBeenCalledOnce()
+        expect(s.revealTab).toHaveBeenCalledTimes(2)
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('leaves the tab of a later reveal on screen when the load of an earlier one ends', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const loaded = deferred<void>()
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: () => loaded.promise })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'archived' })
+        s.streamOf('w2').onTabRevealCommand({ tabId: 'a2' })
+        s.publisher.publish(TabType.TERMINAL, 'archived', { workerId: 'w1' })
+        loaded.resolve()
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a2' }))
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('reveals nothing when the load of the archived workspace fails or finds no tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const load = vi.fn((_tabId: string) => Promise.resolve())
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: load })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'unknown' })
+        await flush()
+        load.mockImplementationOnce(() => Promise.reject(new Error('unavailable')))
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'unknown' })
+        await flush()
+        expect(load).toHaveBeenCalledTimes(2)
         expect(s.revealTab).not.toHaveBeenCalled()
       }
       finally { dispose() }

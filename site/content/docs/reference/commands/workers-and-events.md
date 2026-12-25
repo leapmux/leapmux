@@ -189,6 +189,8 @@ leapmux worker rename ssh:gpu-box "GPU Box"
 
 Remove a Worker from your account. The removed Worker still knows the key of your workspace titles. So the command then creates a new key, and gives it to your other Workers. The removed Worker cannot read the titles that you write later.
 
+Without another Worker, the present key stays in use until you add one.
+
 When this computer cannot get the present key, the Worker is removed nevertheless, and the command fails with the reason and the next step.
 
 _Aliases: `rm` · Mutates state._
@@ -490,7 +492,7 @@ leapmux ssh update gpu-box --worker-binary ./leapmux-linux-amd64
 
 ### `leapmux ssh remove`
 
-Remove a saved SSH host, and deregister its Worker. The removed Worker still knows the key of your workspace titles, so the command then creates a new key, as `leapmux worker deregister` does.
+Remove a saved SSH host, and deregister its Worker. The removed Worker still knows the key of your workspace titles, so the command then creates a new key when you have another Worker, as `leapmux worker deregister` does.
 
 _Aliases: `rm` · Mutates state._
 

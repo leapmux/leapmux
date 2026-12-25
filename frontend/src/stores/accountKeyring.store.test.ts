@@ -237,6 +237,14 @@ function fingerprints(...keys: MetadataKey[]): string[] {
   return keys.map(keyFingerprint)
 }
 
+/** No request for a new epoch reaches the Hub from now on. */
+function loseAdvances(): void {
+  hub.nextAdvance = () => {
+    loseAdvances()
+    throw new ConnectError('lost', Code.Unavailable)
+  }
+}
+
 /** Fake the timers of the backoff alone. fake-indexeddb needs a real `setImmediate`. */
 function useBackoffClock(): void {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -246,6 +254,14 @@ function useBackoffClock(): void {
 async function idle(): Promise<void> {
   for (let i = 0; i < 60; i++)
     await new Promise(resolve => setImmediate(resolve))
+}
+
+/** Run the timers of the backoff one after another, each with the longest wait. */
+async function runBackoffTimers(count: number): Promise<void> {
+  for (let i = 0; i < count; i++) {
+    await vi.advanceTimersByTimeAsync(30_000)
+    await idle()
+  }
 }
 
 describe('the first key of an account', () => {
@@ -690,6 +706,176 @@ describe('a rotation', () => {
     await tab.store.refresh()
     expect(hub.advances).toHaveLength(2)
     expect(hub.head!.epoch).toBe(2)
+  })
+
+  // Start Over leaves such a title, and its Worker can still send the old key.
+  it('does not repeat a rotation that failed while a Worker still gets its keys', async () => {
+    useBackoffClock()
+    const [old, key] = [newMetadataKey(1), newMetadataKey(2)]
+    await storeKeys(key)
+    const worker = hub.addWorker('worker', { syncing: true })
+    hub.setHead(key, ['worker'])
+    const tab = openTab({ workspaces: [workspace('ws-1', old, 'Title')] })
+    await tab.store.refresh()
+    hub.head!.rotationRequired = true
+    loseAdvances()
+    await tab.store.refresh()
+    expect(hub.advances).toHaveLength(1)
+
+    const asked = worker.asked
+    await runBackoffTimers(6)
+    expect(worker.asked, 'the browser still asks for the old key').toBeGreaterThan(asked)
+    expect(hub.advances).toHaveLength(1)
+    expect(await storedFingerprints(), 'each attempt stores one key').toHaveLength(2)
+
+    await tab.store.refresh()
+    expect(hub.advances).toHaveLength(2)
+  })
+
+  it('waits for the head of a new event, and rotates once when a repeated read brings it', async () => {
+    useBackoffClock()
+    const key = newMetadataKey(1)
+    await storeKeys(key)
+    hub.addWorker('worker')
+    hub.setHead(key, ['worker'])
+    const tab = openTab()
+    await tab.store.refresh()
+    hub.head!.rotationRequired = true
+    loseAdvances()
+    await tab.store.refresh()
+    expect(hub.advances).toHaveLength(1)
+
+    hub.getAccountKeyHead.mockRejectedValueOnce(new ConnectError('lost', Code.Unavailable))
+    await tab.store.refresh()
+    expect(hub.advances, 'the browser does not know the present head').toHaveLength(1)
+    await runBackoffTimers(1)
+    expect(hub.advances).toHaveLength(2)
+    await runBackoffTimers(6)
+    expect(hub.advances).toHaveLength(2)
+  })
+
+  it('begins once when a repeated question brings the key of the head', async () => {
+    useBackoffClock()
+    const key = newMetadataKey(1)
+    const worker = hub.addWorker('worker', { syncing: true })
+    hub.setHead(key, ['worker'])
+    hub.head!.rotationRequired = true
+    loseAdvances()
+    const tab = openTab({ workspaces: [workspace('ws-1', newMetadataKey(1), 'Title')] })
+    await tab.store.refresh()
+    expect(hub.advances).toEqual([])
+    worker.held = [key]
+    await runBackoffTimers(1)
+    expect(tab.store.access()).toBe('current')
+    expect(hub.advances).toHaveLength(1)
+    await runBackoffTimers(6)
+    expect(hub.advances).toHaveLength(1)
+  })
+
+  it('does not repeat a rotation that failed for a title that arrives later', async () => {
+    const [old, key] = [newMetadataKey(1), newMetadataKey(2)]
+    await storeKeys(key)
+    const worker = hub.addWorker('worker')
+    hub.setHead(key, ['worker'])
+    const tab = openTab()
+    await tab.store.refresh()
+    hub.head!.rotationRequired = true
+    loseAdvances()
+    await tab.store.refresh()
+    const asked = worker.asked
+    tab.setWorkspaces([workspace('ws-1', old, 'Title')])
+    await idle()
+    expect(worker.asked).toBe(asked + 1)
+    expect(hub.advances).toHaveLength(1)
+  })
+
+  it('begins again for an event that arrives while a rotation fails', async () => {
+    const key = newMetadataKey(1)
+    await storeKeys(key)
+    hub.addWorker('worker')
+    hub.setHead(key, ['worker'])
+    const tab = openTab()
+    await tab.store.refresh()
+    hub.head!.rotationRequired = true
+    let next = Promise.resolve()
+    hub.nextAdvance = () => {
+      next = tab.store.refresh()
+      throw new ConnectError('lost', Code.Unavailable)
+    }
+    await tab.store.refresh()
+    await next
+    expect(hub.advances).toHaveLength(2)
+    expect(hub.head!.epoch).toBe(2)
+  })
+
+  describe('that fails', () => {
+    const ADVANCE_ERROR = new ConnectError('the new epoch is lost', Code.Unavailable)
+
+    /** A browser with the key of the head. At its next event, a Worker lacks that key, and the rotation fails. */
+    async function openTabBeforeFailure() {
+      const key = newMetadataKey(1)
+      await storeKeys(key)
+      hub.addWorker('ready')
+      hub.setHead(key, ['ready'])
+      const tab = openTab()
+      await tab.store.refresh()
+      const fresh = hub.addWorker('fresh')
+      hub.head!.rotationRequired = true
+      hub.nextAdvance = () => {
+        throw ADVANCE_ERROR
+      }
+      return { key, fresh, tab }
+    }
+
+    /** What the store reports at the level `warn`. */
+    function reports() {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      return () => warn.mock.calls.map(([, message, error]) => [message, error])
+    }
+
+    it('still gives the present key to the Workers that lack it', async () => {
+      const reported = reports()
+      const { key, fresh, tab } = await openTabBeforeFailure()
+      await tab.store.refresh()
+      expect(hub.advances).toHaveLength(1)
+      expect(hub.puts).toEqual([['fresh']])
+      expect(fingerprints(...fresh.envelopes.at(-1)!), 'the key that never won stays here').toEqual([keyFingerprint(key)])
+      expect(reported()).toEqual([['the account keyring is not up to date', ADVANCE_ERROR]])
+    })
+
+    it('reports its own error when the Workers get no key either', async () => {
+      const reported = reports()
+      const { tab } = await openTabBeforeFailure()
+      hub.putWorkerSealedAccountKeys.mockRejectedValueOnce(new ConnectError('the envelopes are lost', Code.Unavailable))
+      await tab.store.refresh()
+      expect(hub.putWorkerSealedAccountKeys).toHaveBeenCalledOnce()
+      expect(reported()).toEqual([['the account keyring is not up to date', ADVANCE_ERROR]])
+
+      await tab.store.refresh()
+      expect(hub.head!.epoch, 'the next event begins again').toBe(2)
+    })
+
+    // The store then holds the head and the keys of the next account.
+    it('contacts no Worker for an account that the user left', async () => {
+      const reported = reports()
+      const { key, fresh, tab } = await openTabBeforeFailure()
+      const next = storageAccountFor(TEST_HUB, 'next')
+      await updateAccountKeyring(next, row => ({ ...row, keys: [key] }))
+      hub.nextAdvance = async () => {
+        hub.head!.rotationRequired = false
+        fresh.envelopeEpochs.add(key.epoch)
+        tab.setAccount(next)
+        await tab.store.refresh()
+        expect(tab.store.access()).toBe('current')
+        hub.getWorkerPublicKeys.mockClear()
+        throw ADVANCE_ERROR
+      }
+      await tab.store.refresh()
+      expect(hub.advances).toHaveLength(1)
+      expect(hub.getWorkerPublicKeys).not.toHaveBeenCalled()
+      expect(hub.puts).toEqual([])
+      expect(reported()).toEqual([])
+    })
   })
 
   it('gets the key of the device that was faster', async () => {
